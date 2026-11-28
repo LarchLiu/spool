@@ -371,6 +371,7 @@ function App() {
         turn.user_id || chat.user_id || "",
         ...(turn.actions?.map((action) => action.user_id) || []),
       ]) || []),
+      ...(chat?.transcript.parts.map((part) => part.user_id || "") || []),
       ...online.map((person) => person.id),
     ]);
     return [...ids]
@@ -2756,12 +2757,6 @@ function App() {
               </section>
             ) : (
               chat.turns.map((turn) => {
-                const operator = turnOperator(
-                  chat,
-                  turn,
-                  displayUser,
-                  resolveProfile,
-                );
                 const parts = chat.transcript.parts.slice(
                   turn.part_start,
                   turn.part_end,
@@ -2772,6 +2767,7 @@ function App() {
                   input: TranscriptPart[],
                   initial = false,
                 ) => {
+                  const operator = turnOperator(chat, turn, displayUser, resolveProfile, input);
                   const start = parts.indexOf(input[0]);
                   const first = initial || start === 0;
                   const userText = input

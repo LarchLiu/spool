@@ -155,6 +155,8 @@ export type ApprovalField = {
   step?: number;
 };
 export type TranscriptPart = {
+  input_id?: string;
+  user_id?: string;
   client_message_id?: string;
   id?: string;
   timestamp?: number;

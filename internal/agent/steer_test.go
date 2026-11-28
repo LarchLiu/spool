@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -225,6 +226,85 @@ func TestCodexSteerJoinsTheRunningTurn(t *testing.T) {
 func TestCodexSteerIsRecognizedByItsText(t *testing.T) {
 	turn := steerDuringTurn(t, chatmodel.BackendCodex, "steer-wait steer-unnamed")
 	turn.settled(t, "steered")
+}
+
+func TestCodexSteerMatchingKeepsIdenticalInputsIndependent(t *testing.T) {
+	for _, client := range []string{"bob", "carol", "unrelated", ""} {
+		t.Run("client="+client, func(t *testing.T) {
+			p := &agentProcess{steerPending: []pendingSteer{{id: "bob", text: "same message"}, {id: "carol", text: "same message"}}}
+			item := map[string]any{"clientId": client, "content": []any{map[string]any{"type": "text", "text": "same message"}}}
+			want, remaining := []string{client}, []string{"bob", "carol"}
+			switch client {
+			case "bob", "":
+				want, remaining = []string{"bob"}, []string{"carol"}
+			case "carol":
+				remaining = []string{"bob"}
+			case "unrelated":
+				want = nil
+			}
+			if got := p.codexSteerTaken(item); !slices.Equal(got, want) {
+				t.Fatalf("consumed inputs = %q, want %q", got, want)
+			}
+			for _, id := range remaining {
+				if got := p.codexSteerTaken(map[string]any{"clientId": id}); !slices.Equal(got, []string{id}) {
+					t.Fatalf("remaining input %q was consumed by another message: %q", id, got)
+				}
+			}
+			if len(p.steerPending) != 0 {
+				t.Fatal("consumed inputs remained pending")
+			}
+		})
+	}
+}
+
+func TestCodexSteerEventsOnlyAliasIndividualInputs(t *testing.T) {
+	for _, combined := range []bool{false, true} {
+		name := "individual"
+		if combined {
+			name = "combined"
+		}
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			const turnID = "turn-one"
+			p := &agentProcess{initialized: true, sessionID: "thread", ctx: ctx, stdin: &approvalWriter{}, messages: make(chan map[string]any, 8)}
+			p.messages <- map[string]any{"id": float64(1), "result": map[string]any{"turn": map[string]any{"id": turnID}}}
+			content := []any{map[string]any{"type": "text", "text": "Bob steers"}}
+			item := map[string]any{"id": "native-input", "type": "userMessage", "clientId": "bob", "content": content}
+			if combined {
+				delete(item, "clientId")
+				item["content"] = append(content, map[string]any{"type": "text", "text": "Carol steers"})
+			}
+			for _, method := range []string{"item/started", "item/completed"} {
+				p.messages <- map[string]any{"method": method, "params": map[string]any{"threadId": "thread", "turnId": turnID, "item": item}}
+			}
+			p.messages <- map[string]any{"method": "item/agentMessage/delta", "params": map[string]any{"threadId": "thread", "turnId": turnID, "itemId": "reply", "delta": "Done"}}
+			p.messages <- map[string]any{"method": "turn/completed", "params": map[string]any{"threadId": "thread", "turn": map[string]any{"id": turnID, "status": "completed"}}}
+			var events []AgentEvent
+			result, err, reusable := p.runCodex(ctx, AgentRequest{Prompt: "Start"}, func(event AgentEvent) error {
+				if event.Type == "turn" {
+					p.steerMu.Lock()
+					p.steerPending = []pendingSteer{{id: "bob", text: "Bob steers"}, {id: "carol", text: "Carol steers"}}
+					p.steerMu.Unlock()
+				}
+				if event.Type == "steered" {
+					events = append(events, event)
+				}
+				return nil
+			})
+			wantCount, wantNative := 1, "native-input"
+			if combined {
+				wantCount, wantNative = 2, ""
+			}
+			if err != nil || !reusable || result.Steered != wantCount || len(events) != wantCount {
+				t.Fatalf("steer events=%+v result=%+v reusable=%v error=%v", events, result, reusable, err)
+			}
+			for i, event := range events {
+				if event.SteerID != []string{"bob", "carol"}[i] || event.Part == nil || event.Part.InputID != wantNative {
+					t.Fatalf("wrong input alias: %+v, part=%+v", event, event.Part)
+				}
+			}
+		})
+	}
 }
 
 func TestClaudeSteerJoinsTheRunningTurn(t *testing.T) {

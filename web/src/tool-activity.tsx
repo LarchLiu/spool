@@ -291,9 +291,11 @@ export function activitiesFromParts(
   for (const [index, part] of parts.entries()) {
     if (part.role === "user") {
       const last = out[out.length - 1];
-      const inputID = last?.input?.reduce((id, input) => input.id || id, "");
+      const inputID = last?.input?.reduce((id, input) => input.input_id || input.id || id, "");
+      const partID = part.input_id || part.id;
+      const inputUser = last?.input?.find(input => input.user_id)?.user_id;
       const inputTime = last?.input?.find(input => input.timestamp)?.timestamp;
-      if (parts[index - 1]?.role === "user" && last?.kind === "user" && (!inputID || !part.id || inputID === part.id) && (!inputTime || !part.timestamp || inputTime === part.timestamp)) last.input!.push(part);
+      if (parts[index - 1]?.role === "user" && last?.kind === "user" && (!inputID || !partID || inputID === partID) && (!inputUser || !part.user_id || inputUser === part.user_id) && (!inputTime || !part.timestamp || inputTime === part.timestamp)) last.input!.push(part);
       else out.push({ kind: "user", label: "", detail: "", use: part, input: [part] });
       continue;
     }

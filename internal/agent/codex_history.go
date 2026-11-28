@@ -359,6 +359,10 @@ func codexThreadParts(items []any, startedAt int64) []chatmodel.Part {
 			}
 			for _, part := range projectUserParts(input) {
 				part.Timestamp = stamp
+				part.InputID = stringValue(item["clientId"])
+				if part.InputID == "" {
+					part.InputID = stringValue(item["id"])
+				}
 				if part.Text != "" || part.ImageURL != "" {
 					parts = append(parts, part)
 				}

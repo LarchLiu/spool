@@ -57,6 +57,7 @@ func (s *Store) userProfiles(user string, online []PresenceUser) (ProfileSnapsho
 	), operators AS (
 		SELECT user_id FROM selected s WHERE COALESCE((SELECT source_offset FROM turn_actors WHERE session_id=s.id ORDER BY started_at,turn_id LIMIT 1),-1)<>0
 		UNION SELECT a.user_id FROM turn_actors a JOIN selected s ON s.id=a.session_id
+		UNION SELECT a.user_id FROM turn_input_actors a JOIN selected s ON s.id=a.session_id
 		UNION SELECT a.user_id FROM turn_actions a JOIN selected s ON s.id=a.session_id
 	), allowed AS (`+allowed+`)
 	SELECT u.id,u.nickname,COALESCE(a.style,?),COALESCE(a.seed,''),COALESCE(fu.peer_id,''),COALESCE(json_extract(fp.config,'$.name'),'') FROM users u

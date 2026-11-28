@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { turnExchanges, exchangeFiles, turnPresentation } from "../.test-build/components/web/src/turn-presentation.js";
+import { activitiesFromParts } from "../.test-build/components/web/src/tool-activity.js";
 
 test("Web and Android split steering inputs at the same chronological boundaries", () => {
   const fixtures = JSON.parse(readFileSync(new URL("../../android/app/src/test/resources/turn-exchanges.json", import.meta.url), "utf8"));
@@ -10,6 +11,8 @@ test("Web and Android split steering inputs at the same chronological boundaries
     const ranges = turnExchanges(fixture.parts);
     assert.deepEqual(ranges.map(range => [range.start, range.inputEnd, range.end]), fixture.ranges, fixture.id);
     assert.deepEqual(ranges.flatMap(range => fixture.parts.slice(range.start, range.end)), fixture.parts, fixture.id + " preserves every part");
+    const activityInputs = activitiesFromParts(fixture.parts, "codex", text => text).filter(activity => activity.kind === "user").map(activity => activity.input);
+    assert.deepEqual(activityInputs, ranges.filter(range => range.inputEnd > range.start).map(range => fixture.parts.slice(range.start, range.inputEnd)), fixture.id + " preserves each input in process details");
     assert.equal(JSON.stringify(fixture.parts), before);
   }
 });

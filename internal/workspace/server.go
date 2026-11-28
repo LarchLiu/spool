@@ -1254,7 +1254,16 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 		requeued := false
 		switch event.Type {
 		case "steered", "unsteered":
-			requeued = a.settleSteeringLocked(id, &current, event.SteerID, event.Type == "steered")
+			nativeID := ""
+			if event.Part != nil {
+				nativeID = event.Part.InputID
+			}
+			var err error
+			requeued, err = a.settleSteeringLocked(id, &current, event.SteerID, nativeID, event.Type == "steered")
+			if err != nil {
+				a.liveMu.Unlock()
+				return err
+			}
 		case "compaction":
 			current.Compacting = event.Compacting
 		case "turn":

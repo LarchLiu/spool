@@ -58,12 +58,16 @@ final class NativeActivityModel {
             int index = position++;
             if (part.optString("role").equals("user")) {
                 Activity last = activities.isEmpty() ? null : activities.get(activities.size() - 1);
-                String inputID = "";
+                String inputID = "", inputUser = "";
                 long inputTime = 0;
-                if (last != null) for (JSONObject input : last.input) if (!input.optString("id").isEmpty()) inputID = input.optString("id");
+                if (last != null) for (JSONObject input : last.input) {
+                    if (!NativeTurnExchange.inputID(input).isEmpty()) inputID = NativeTurnExchange.inputID(input);
+                    if (!input.optString("user_id").isEmpty()) inputUser = input.optString("user_id");
+                }
                 if (last != null) for (JSONObject input : last.input) if (input.optLong("timestamp") > 0) inputTime = input.optLong("timestamp");
                 if (last != null && last.kind.equals("user") && last.inputStart + last.input.size() == index
-                        && (inputID.isEmpty() || part.optString("id").isEmpty() || inputID.equals(part.optString("id")))
+                        && (inputID.isEmpty() || NativeTurnExchange.inputID(part).isEmpty() || inputID.equals(NativeTurnExchange.inputID(part)))
+                        && (inputUser.isEmpty() || part.optString("user_id").isEmpty() || inputUser.equals(part.optString("user_id")))
                         && (inputTime == 0 || part.optLong("timestamp") == 0 || inputTime == part.optLong("timestamp"))) last.input.add(part);
                 else {
                     Activity item = new Activity(); item.kind = "user"; item.label = ""; item.detail = ""; item.use = part;

@@ -56,6 +56,23 @@ func TestCodexThreadPartsUserImages(t *testing.T) {
 	}
 }
 
+func TestCodexHistoryRetainsEachInputsIdentity(t *testing.T) {
+	for _, clientID := range []string{"", "spool-input"} {
+		item := map[string]any{"type": "userMessage", "id": "native-input", "clientId": clientID, "content": []any{
+			map[string]any{"type": "text", "text": "Change course"},
+			map[string]any{"type": "localImage", "path": "/work/screen.png"},
+		}}
+		parts := codexThreadParts([]any{item}, 1234)
+		want := clientID
+		if want == "" {
+			want = "native-input"
+		}
+		if len(parts) != 2 || parts[0].InputID != want || parts[1].InputID != want {
+			t.Fatalf("client ID %q: input identity lost between text and attachment: %+v", clientID, parts)
+		}
+	}
+}
+
 func TestCodexHistoryRPCReadsPagesAndLocatesItemsWithoutResume(t *testing.T) {
 	for _, fallback := range []bool{false, true} {
 		t.Run(fmt.Sprint(fallback), func(t *testing.T) {

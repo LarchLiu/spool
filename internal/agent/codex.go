@@ -575,12 +575,18 @@ func (p *agentProcess) runCodex(ctx context.Context, request AgentRequest, emit 
 				if itemID != "" && steerItems[itemID] {
 					continue
 				}
-				for _, id := range p.codexSteerTaken(item) {
+				taken := p.codexSteerTaken(item)
+				nativeID := ""
+				if len(taken) == 1 {
+					nativeID = itemID
+				}
+				for _, id := range taken {
 					if itemID != "" {
 						steerItems[itemID] = true
 					}
 					result.Steered++
-					if err := emit(AgentEvent{Type: "steered", SteerID: id}); err != nil {
+					// A combined item cannot be an alias for each input it carries.
+					if err := emit(AgentEvent{Type: "steered", SteerID: id, Part: &chatmodel.Part{InputID: nativeID}}); err != nil {
 						return result, err, false
 					}
 				}

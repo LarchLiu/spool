@@ -222,6 +222,155 @@ type queueFixture struct {
 	csrf    string
 }
 
+func TestSteeringKeepsTheActualSender(t *testing.T) {
+	for _, test := range []struct {
+		backend chatmodel.Backend
+		starter string
+	}{
+		{chatmodel.BackendCodex, "local"},
+		{chatmodel.BackendCodex, "federated"},
+		{chatmodel.BackendClaude, "local"},
+		{chatmodel.BackendClaude, "federated"},
+	} {
+		t.Run(string(test.backend)+"/"+test.starter, func(t *testing.T) {
+			backend := test.backend
+			f := newQueueFixture(t, backend)
+			if backend == chatmodel.BackendCodex {
+				f.app.runner = &pendingSteerRunner{CLIRunner: f.app.runner.(*agent.CLIRunner), delivered: func() bool {
+					return fixtureCount(t, f.request, "steer") > 0
+				}}
+			}
+			bob := testUser(t, f.store, "bob")
+			project, err := f.store.Project(f.chat.ProjectID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			project.Members = []string{f.chat.UserID, bob.ID}
+			project.SharedChats = true
+			if _, err := f.store.SaveProject(project); err != nil {
+				t.Fatal(err)
+			}
+			starter := f.chat.UserID
+			if test.starter == "federated" {
+				peer := federationPairForTest(t, f.store, testStore(t), "https://source.spool.test", true, nil, []FederationProject{{ID: project.ID, Access: "control", OwnAccess: "create"}})
+				token, _, err := f.store.federationLogin(peer, federationSubject{ID: "source-alice", Nickname: "Alice", Avatar: DefaultAvatar(), SourceRef: randomToken(), Remaining: loginSessionTTL.Milliseconds()}, time.Now())
+				if err != nil {
+					t.Fatal(err)
+				}
+				alice, err := f.store.authenticate(token)
+				if err != nil {
+					t.Fatal(err)
+				}
+				starter = alice.User.ID
+				f.chat, err = f.store.CreateChat(starter, project.ID, backend)
+				if err != nil {
+					t.Fatal(err)
+				}
+				f.cookie, f.csrf = &http.Cookie{Name: authCookie, Value: token}, alice.CSRF
+			}
+			f.run(t, "steer-wait steer-ack-gate")
+			before, _ := f.store.getSession(f.chat.ID)
+			cookie, csrf := loginRequest(t, f.app, bob.Username)
+			w := apiRequest(f.app, "POST", "/api/chats/"+f.chat.ID+"/messages", `{"message":"Bob changes course","delivery":"steer","client_message_id":"bob-steer"}`, cookie, csrf)
+			if w.Code != http.StatusAccepted {
+				t.Fatalf("steer: %d %s", w.Code, w.Body.String())
+			}
+			var response chatmodel.Session
+			if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
+				t.Fatal(err)
+			}
+			check := func(chat chatmodel.Session) {
+				t.Helper()
+				for _, part := range chat.Transcript.Parts {
+					if part.Text == "Bob changes course" {
+						if part.UserID != bob.ID {
+							t.Fatalf("Bob's steer is attributed to %q (starter %q), want %q", part.UserID, starter, bob.ID)
+						}
+						return
+					}
+				}
+				t.Fatal("accepted steering message missing from the chat")
+			}
+			check(response)
+			if response.UpdatedAt <= before.UpdatedAt || !slices.Contains(participantIDs(response), bob.ID) {
+				t.Fatalf("steering did not publish its participant at a new revision: %+v", response)
+			}
+			f.releaseSteer(t)
+			done := f.settled(t, 1)
+			check(done)
+			var inputID, nativeInput string
+			if err := f.store.db.QueryRow(`SELECT input_id,native_input_id FROM turn_input_actors WHERE session_id=?`, f.chat.ID).Scan(&inputID, &nativeInput); err != nil {
+				t.Fatal(err)
+			}
+			parent, _ := f.store.runtimeTurn(f.chat.ID)
+			native := filepath.Join(t.TempDir(), "native.jsonl")
+			file, err := os.Create(native)
+			if err != nil {
+				t.Fatal(err)
+			}
+			encoder := json.NewEncoder(file)
+			if backend == chatmodel.BackendCodex {
+				for _, value := range []any{
+					map[string]any{"type": "event_msg", "payload": map[string]any{"type": "task_started", "turn_id": parent.NativeTurnID}},
+					map[string]any{"type": "response_item", "payload": map[string]any{"type": "message", "role": "user", "content": []any{map[string]any{"type": "input_text", "text": "steer-wait steer-ack-gate"}}}},
+					map[string]any{"type": "response_item", "payload": map[string]any{"type": "message", "role": "assistant", "content": []any{map[string]any{"type": "output_text", "text": "Hello world"}}}},
+					// Older rollout bodies have neither client nor native input IDs.
+					map[string]any{"type": "response_item", "payload": map[string]any{"type": "message", "role": "user", "content": []any{map[string]any{"type": "input_text", "text": "Bob changes course"}}}},
+					map[string]any{"type": "event_msg", "payload": map[string]any{"type": "task_complete", "turn_id": parent.NativeTurnID}},
+				} {
+					if err := encoder.Encode(value); err != nil {
+						t.Fatal(err)
+					}
+				}
+			} else {
+				for _, value := range []any{
+					map[string]any{"type": "user", "uuid": parent.NativeTurnID, "promptId": "first", "message": map[string]any{"content": "steer-wait steer-ack-gate"}},
+					map[string]any{"type": "assistant", "uuid": "answer", "parentUuid": parent.NativeTurnID, "message": map[string]any{"content": "Hello world", "stop_reason": "end_turn"}},
+					// Claude can give a steer a native turn of its own.
+					map[string]any{"type": "user", "uuid": inputID, "parentUuid": "answer", "promptId": "second", "message": map[string]any{"content": "Bob changes course"}},
+				} {
+					if err := encoder.Encode(value); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if err := file.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.app.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.store.SetNativeSessionPath(f.chat.ID, parentNativeSession(t, f.store, f.chat.ID), native); err != nil {
+				t.Fatal(err)
+			}
+			loaded, _ := f.store.Get(f.chat.ID)
+			check(loaded)
+			if len(loaded.Turns) == 0 || loaded.Turns[0].UserID != starter {
+				t.Fatal("steer changed the first message's author")
+			}
+			if err := f.store.Close(); err != nil {
+				t.Fatal(err)
+			}
+			reopened, err := OpenStore(f.store.Root())
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = reopened.Close() })
+			loaded, _ = reopened.Get(f.chat.ID)
+			check(loaded)
+		})
+	}
+}
+
+func parentNativeSession(t *testing.T, store *Store, chatID string) string {
+	t.Helper()
+	chat, ok := store.getSession(chatID)
+	if !ok || chat.NativeSessionID == "" {
+		t.Fatal("native session not recorded")
+	}
+	return chat.NativeSessionID
+}
+
 func TestMessageDeliveryCorrelationSurvivesUploadsAndStartingATurn(t *testing.T) {
 	f := newQueueFixture(t, chatmodel.BackendCodex)
 	f.post(t, "messages", map[string]string{"message": "steer-wait", "delivery": "queue", "client_message_id": "starting"}, 202)

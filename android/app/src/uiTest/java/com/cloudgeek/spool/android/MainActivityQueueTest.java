@@ -14,16 +14,56 @@ import org.junit.runner.RunWith;
 import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.GraphicsMode;
+import org.robolectric.annotation.Implementation;
+import org.robolectric.annotation.Implements;
 import org.robolectric.annotation.LooperMode;
 import spoolnet.Client;
 import org.robolectric.util.ReflectionHelpers;
 
 /** Queued messages in the real Activity, with a deterministic gomobile boundary. */
 @RunWith(org.robolectric.RobolectricTestRunner.class)
-@Config(sdk = {26, 35}, shadows = {MainActivityGoalTest.ShadowClient.class, MainActivityGoalTest.ShadowSeq.class})
+@Config(sdk = {26, 35}, shadows = {MainActivityGoalTest.ShadowClient.class, MainActivityGoalTest.ShadowSeq.class, MainActivityQueueTest.ShadowRemoteAgents.class})
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @LooperMode(LooperMode.Mode.PAUSED)
 public class MainActivityQueueTest {
+    // Remote-agent polling has its own tests. Keep it out of the IO queue
+    // whose requests and ordering these message-delivery tests assert.
+    @Implements(value = NativeRemoteAgents.class, isInAndroidSdk = false)
+    public static class ShadowRemoteAgents {
+        @Implementation protected void schedule() {}
+    }
+
+    @Test public void steeringFromAnotherAccountShowsThatInputsAuthor() throws Exception {
+        for (boolean external : new boolean[] {false, true}) for (boolean recycler : new boolean[] {false, true}) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true, recycler)) {
+            JSONObject alice = new JSONObject().put("id", "alice").put("nickname", "Alice");
+            if (external) alice.put("source_server_id", "server-a").put("source_server_name", "Server A");
+            JSONObject bob = new JSONObject().put("id", "bob").put("nickname", "Bob");
+            h.set("user", bob);
+            h.set("profiles", new JSONArray().put(alice).put(bob));
+            JSONObject value = running(0);
+            value.put("user_id", "alice");
+            value.getJSONObject("transcript").getJSONArray("parts").put(new JSONObject().put("role", "user").put("kind", "text")
+                    .put("text", "Bob steers").put("input_id", "bob-steer").put("user_id", "bob").put("pending", true));
+            value.getJSONArray("turns").getJSONObject(0).put("part_end", 3);
+            show(h, value);
+            List<NativeUserRow> rows = new ArrayList<>();
+            collectUserRows(h.get("root"), rows);
+            assertEquals(2, rows.size());
+            assertEquals(external ? "Alice · Server A" : "Alice", rows.get(0).message.footer.author.getText().toString());
+            assertEquals("Bob", rows.get(1).message.footer.author.getText().toString());
+            value.getJSONObject("transcript").getJSONArray("parts").getJSONObject(2).remove("pending");
+            show(h, new JSONObject(value.toString()));
+            rows.clear(); collectUserRows(h.get("root"), rows);
+            assertEquals("Bob", rows.get(1).getContentDescription());
+        }
+    }
+
+    private void collectUserRows(View view, List<NativeUserRow> rows) {
+        if (view.getVisibility() == View.GONE) return;
+        if (view instanceof NativeUserRow) rows.add((NativeUserRow) view);
+        if (view instanceof ViewGroup) for (int i = 0; i < ((ViewGroup) view).getChildCount(); i++) collectUserRows(((ViewGroup) view).getChildAt(i), rows);
+    }
+
     private JSONObject running(int queued) throws Exception {
         JSONArray parts = new JSONArray().put(new JSONObject().put("role", "user").put("kind", "text").put("text", "Hello"))
                 .put(new JSONObject().put("role", "assistant").put("kind", "text").put("text", "Partial reply"));

@@ -252,6 +252,20 @@ func (a *App) steerTurn(ctx context.Context, chat chatmodel.Session, entry *queu
 		}
 		a.steering[chat.ID] = state
 	}
+	for i := range steer.parts {
+		steer.parts[i].InputID = steer.id
+		if steer.parts[i].UserID == "" {
+			steer.parts[i].UserID = current.UserID
+		}
+	}
+	user := entry.input.userID
+	if user == "" {
+		user = current.UserID
+	}
+	if err := a.store.recordInputActor(chat.ID, current.ID, steer.id, user, steer.parts); err != nil {
+		a.liveMu.Unlock()
+		return err
+	}
 	// Registered first: the turn may report the message taken before the
 	// provider's answer to this request is read.
 	state.pending = append(state.pending, steer)
@@ -272,10 +286,16 @@ func (a *App) steerTurn(ctx context.Context, chat chatmodel.Session, entry *queu
 	switch {
 	case err != nil:
 		state.pending = slices.DeleteFunc(state.pending, func(pending *steeringMessage) bool { return pending == steer })
+		a.discardSteeringActor(chat.ID, steer.id)
 	case steer.ended && steer.requeue:
 		// The turn stopped or failed with the message still unseen.
 		a.restoreQueued(chat.ID, entry)
+		a.discardSteeringActor(chat.ID, steer.id)
 		requeued = true
+	case steer.ended:
+		if persistErr := a.store.settleInputActor(chat.ID, steer.id, "", true, 0); persistErr != nil {
+			err = persistErr
+		}
 	}
 	a.liveMu.Unlock()
 	if requeued {
@@ -295,6 +315,7 @@ func steeringParts(input messageInput, files []chatmodel.AgentAttachment, at int
 	}
 	for i := range parts {
 		parts[i].ClientMessageID = input.ClientMessageID
+		parts[i].UserID = input.userID
 	}
 	return parts
 }
@@ -347,26 +368,35 @@ func (a *App) withSteeringLocked(chatID string, turn chatmodel.Turn) chatmodel.T
 // model is about to see it, so it joins the turn where the turn now stands,
 // or no turn will take it, so it returns to the head of the queue. It
 // reports whether the queue changed. The caller holds liveMu.
-func (a *App) settleSteeringLocked(chatID string, turn *chatmodel.Turn, id string, taken bool) bool {
+func (a *App) settleSteeringLocked(chatID string, turn *chatmodel.Turn, id, nativeID string, taken bool) (bool, error) {
 	state := a.steering[chatID]
 	if state == nil || state.turn != turn.ID {
-		return false
+		return false, nil
 	}
 	if taken {
 		state.taken++
 	}
 	at := slices.IndexFunc(state.pending, func(pending *steeringMessage) bool { return pending.id == id })
 	if at < 0 {
-		return false
+		return false, nil
 	}
 	steer := state.pending[at]
+	if err := a.store.settleInputActor(chatID, id, nativeID, taken, inputOccurrence(steer.parts, turn.Parts)); err != nil {
+		return false, err
+	}
 	state.pending = slices.Delete(state.pending, at, at+1)
 	if taken {
 		turn.Parts = appendSteering(turn.Parts, steer.parts, turn.StartedAt)
-		return false
+		return false, nil
 	}
 	a.restoreQueued(chatID, steer.entry)
-	return true
+	return true, nil
+}
+
+func (a *App) discardSteeringActor(chatID, inputID string) {
+	if err := a.store.settleInputActor(chatID, inputID, "", false, 0); err != nil {
+		log.Printf("chat %s: discard steering actor: %v", chatID, err)
+	}
 }
 
 // steeredLocked counts the messages the model took in during a turn.
@@ -393,6 +423,9 @@ func (a *App) endSteeringLocked(chatID, turnID string, requeue bool) bool {
 			steer.ended, steer.requeue = true, requeue
 		} else if requeue || steer.unconfirmed {
 			unseen = append(unseen, steer.entry)
+			a.discardSteeringActor(chatID, steer.id)
+		} else if err := a.store.settleInputActor(chatID, steer.id, "", true, 0); err != nil {
+			log.Printf("chat %s: settle steering actor: %v", chatID, err)
 		}
 	}
 	state.pending = nil

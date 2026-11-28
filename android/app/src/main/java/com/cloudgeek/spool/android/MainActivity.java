@@ -3778,10 +3778,19 @@ public final class MainActivity extends Activity {
         return id.isEmpty() ? null : person(id);
     }
 
+    private JSONObject inputOperator(JSONObject page, JSONObject turn, JSONArray parts, int start, int end) {
+        for (int i = start; i < end; i++) {
+            JSONObject part = at(parts, i);
+            String id = part.optString("user_id");
+            if (part.optString("role").equals("user") && !id.isEmpty()) return person(id);
+        }
+        return turnOperator(page, turn);
+    }
+
     private NativeActivityList.UserInput turnUserInput(JSONObject page, NativeTurnPresentation value) {
-        JSONObject operator = turnOperator(page, value.turn);
         return (row, parts) -> {
             JSONArray input = new JSONArray(parts);
+            JSONObject operator = inputOperator(page, value.turn, input, 0, input.length());
             String text = NativeUserRow.text(input, 0, input.length());
             row.setVisibility(NativeUserRow.hasContent(text, new JSONArray(), input, 0, input.length()) ? View.VISIBLE : View.GONE);
             row.bind(operator, text, NativeUserRow.timestamp(input, 0, input.length(), value.turn.optLong("started_at")),
@@ -3791,7 +3800,7 @@ public final class MainActivity extends Activity {
     }
 
     private void renderTurn(JSONObject page, NativeTurnPresentation value, String key, NativeKeyedViews transcriptViews, boolean renderAnswer) {
-        JSONObject turn = value.turn, operator = turnOperator(page, turn);
+        JSONObject turn = value.turn, operator = inputOperator(page, turn, value.parts, 0, value.inputEnd);
         if (NativeUserRow.hasContent(value.input, value.attachments, value.parts, 0, value.inputEnd)) {
             NativeUserRow userRow = (NativeUserRow) transcriptViews.use(renderAnswer ? key + "/user" : "user", "user",
                     () -> new NativeUserRow(ui, operator, value.input, value.inputTimestamp, null, this::openMessageLink));

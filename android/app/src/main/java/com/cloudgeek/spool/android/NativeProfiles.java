@@ -81,6 +81,12 @@ final class NativeProfiles {
                 JSONObject action = actions.optJSONObject(j); if (action != null) ids.add(action.optString("user_id"));
             }
         }
+        JSONObject transcript = chat == null ? null : chat.optJSONObject("transcript");
+        JSONArray parts = transcript == null ? null : transcript.optJSONArray("parts");
+        if (parts != null) for (int i = 0; i < parts.length(); i++) {
+            JSONObject part = parts.optJSONObject(i);
+            if (part != null && part.optString("role").equals("user")) ids.add(part.optString("user_id"));
+        }
         for (int i = 0; i < presence.length(); i++) {
             JSONObject person = presence.optJSONObject(i); if (person != null) ids.add(person.optString("id"));
         }

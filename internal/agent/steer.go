@@ -257,7 +257,9 @@ func (p *agentProcess) codexSteerTaken(item map[string]any) []string {
 	waiting := p.steerPending[:0]
 	for _, pending := range p.steerPending {
 		at := slices.Index(texts, pending.text)
-		if (client != "" && pending.id == client) || at >= 0 {
+		// A named input belongs only to that request, even if another pending
+		// message has identical text. Text is a fallback for unnamed items.
+		if (client != "" && pending.id == client) || (client == "" && at >= 0) {
 			taken = append(taken, pending.id)
 			if at >= 0 {
 				texts = slices.Delete(texts, at, at+1)

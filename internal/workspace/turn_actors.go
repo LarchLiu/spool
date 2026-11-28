@@ -161,7 +161,7 @@ func (s *Store) attributeTurns(chat *chatmodel.Session) error {
 			turn.Actions = append([]chatmodel.TurnAction(nil), byTurn[v.id]...)
 		}
 	}
-	return nil
+	return s.attributeInputs(chat)
 }
 
 func insertTurnAction(tx *sql.Tx, chat, turn, user, kind, approval, summary string) (chatmodel.TurnAction, error) {
@@ -208,6 +208,7 @@ func populateParticipants(db chatMetadataReader, chats []chatmodel.Session) erro
 		rows, err := db.Query(`WITH selected AS (SELECT id,user_id FROM sessions WHERE id IN (`+placeholders+`)), operators AS (
 			SELECT id AS session_id,user_id FROM selected s WHERE COALESCE((SELECT source_offset FROM turn_actors WHERE session_id=s.id ORDER BY started_at,turn_id LIMIT 1),-1)<>0
 			UNION SELECT a.session_id,a.user_id FROM turn_actors a JOIN selected s ON s.id=a.session_id
+			UNION SELECT a.session_id,a.user_id FROM turn_input_actors a JOIN selected s ON s.id=a.session_id
 			UNION SELECT a.session_id,a.user_id FROM turn_actions a JOIN selected s ON s.id=a.session_id
 		), people AS (
 			SELECT o.session_id,u.id,0 AS bot FROM operators o JOIN users u ON u.id=o.user_id

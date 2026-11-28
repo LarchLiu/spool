@@ -90,6 +90,19 @@ test("turn identity uses actual sender and falls back to the creator for legacy 
   );
 });
 
+test("each steering input uses its own sender for local and external turn starters", () => {
+  for (const starter of [alice, { ...alice, source_server_id: "server-a", source_server_name: "Server A" }]) {
+    const lookup = profileLookup({ revision: 1, people: [starter, bob] });
+    const started = { ...turn, user_id: alice.id };
+    const input = [{ role: "user", kind: "text", text: "Change course", user_id: bob.id }];
+    const operator = turnOperator(chat, started, starter, lookup, input);
+    assert.deepEqual(operator, bob);
+    assert.match(render(TurnOperatorAvatar, { person: operator }), /title="Bob"/);
+    assert.deepEqual(turnOperator(chat, started, bob, lookup), starter);
+    assert.deepEqual(turnOperator(chat, started, bob, lookup, [{ ...input[0], user_id: undefined }]), starter);
+  }
+});
+
 test("Spool Bot renders the logo, while human operators use their selected avatars", () => {
   const logo = render(TurnOperatorAvatar, { person: bot });
   assert.match(logo, /aria-label="Spool Bot"/);

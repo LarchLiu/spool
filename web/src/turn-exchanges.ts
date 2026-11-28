@@ -7,19 +7,22 @@ export type TurnExchange = { start: number; inputEnd: number; end: number };
 export function turnExchanges(parts: readonly TranscriptPart[]): TurnExchange[] {
   const exchanges: TurnExchange[] = [];
   let current: TurnExchange = { start: 0, inputEnd: 0, end: 0 };
-  let response = false, inputID = "", inputTime = 0;
+  let response = false, inputID = "", inputTime = 0, inputUser = "";
   exchanges.push(current);
   parts.forEach((part, index) => {
     if (part.role === "user") {
-      if (response || (inputID && part.id && inputID !== part.id) || (inputTime && part.timestamp && inputTime !== part.timestamp)) {
+      const id = part.input_id || part.id;
+      if (response || (inputID && id && inputID !== id) || (inputUser && part.user_id && inputUser !== part.user_id) || (inputTime && part.timestamp && inputTime !== part.timestamp)) {
         current = { start: index, inputEnd: index, end: index };
         exchanges.push(current);
         response = false;
         inputID = "";
         inputTime = 0;
+        inputUser = "";
       }
       current.inputEnd = index + 1;
-      if (part.id) inputID = part.id;
+      if (id) inputID = id;
+      if (part.user_id) inputUser = part.user_id;
       if (part.timestamp) inputTime = part.timestamp;
     } else response = true;
     current.end = index + 1;

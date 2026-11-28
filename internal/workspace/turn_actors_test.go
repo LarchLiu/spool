@@ -2,9 +2,12 @@ package workspace
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 
 	"spool/internal/agent"
 	chatmodel "spool/internal/model"
@@ -16,6 +19,73 @@ func participantIDs(chat chatmodel.Session) []string {
 		ids = append(ids, person.ID)
 	}
 	return ids
+}
+
+func TestFederatedChatFollowupsKeepTheirSenders(t *testing.T) {
+	for _, backend := range []chatmodel.Backend{chatmodel.BackendCodex, chatmodel.BackendClaude} {
+		t.Run(string(backend), func(t *testing.T) {
+			store, source := testStore(t), testStore(t)
+			bob := testUser(t, store, "bob")
+			project := testProject(t, store, bob)
+			project.SharedChats = true
+			if _, err := store.SaveProject(project); err != nil {
+				t.Fatal(err)
+			}
+			peer := federationPairForTest(t, store, source, "https://source.spool.test", true, nil, []FederationProject{{ID: project.ID, Access: "control", OwnAccess: "create"}})
+			person := federationSubject{ID: "source-alice", Nickname: "Alice", Avatar: DefaultAvatar(), SourceRef: randomToken(), Remaining: loginSessionTTL.Milliseconds()}
+			token, _, err := store.federationLogin(peer, person, time.Now())
+			if err != nil {
+				t.Fatal(err)
+			}
+			alice, err := store.authenticate(token)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := store.saveAgent(AgentInfo{Backend: backend, Enabled: true, Installed: true}); err != nil {
+				t.Fatal(err)
+			}
+			app := NewApp(store, &historyRunner{}, "", "")
+			t.Cleanup(func() { _ = app.Close() })
+			chat, err := store.CreateChat(alice.User.ID, project.ID, backend)
+			if err != nil {
+				t.Fatal(err)
+			}
+			bobCookie, bobCSRF := loginRequest(t, app, bob.Username)
+			for i, sender := range []struct {
+				id, message, csrf string
+				cookie            *http.Cookie
+			}{
+				{alice.User.ID, "Alice starts", alice.CSRF, &http.Cookie{Name: authCookie, Value: token}},
+				{bob.ID, "Bob continues", bobCSRF, bobCookie},
+				{alice.User.ID, "Alice returns", alice.CSRF, &http.Cookie{Name: authCookie, Value: token}},
+			} {
+				body, _ := json.Marshal(map[string]string{"message": sender.message})
+				w := apiRequest(app, "POST", "/api/chats/"+chat.ID+"/messages", string(body), sender.cookie, sender.csrf)
+				if w.Code != http.StatusAccepted {
+					t.Fatalf("send: %d %s", w.Code, w.Body.String())
+				}
+				loaded := waitChat(t, store, chat.ID)
+				if len(loaded.Turns) != i+1 || loaded.Turns[i].UserID != sender.id {
+					t.Fatalf("sender of follow-up %d: %+v", i, loaded.Turns)
+				}
+			}
+			if err := app.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if err := store.Close(); err != nil {
+				t.Fatal(err)
+			}
+			reopened, err := OpenStore(store.Root())
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = reopened.Close() })
+			loaded, ok := reopened.Get(chat.ID)
+			if !ok || len(loaded.Turns) != 3 || loaded.Turns[0].UserID != alice.User.ID || loaded.Turns[1].UserID != bob.ID || loaded.Turns[2].UserID != alice.User.ID {
+				t.Fatalf("federated and local senders changed after restart: %+v", loaded.Turns)
+			}
+		})
+	}
 }
 
 func TestTurnActorsSurviveRestartWithLegacyOwnerFallback(t *testing.T) {

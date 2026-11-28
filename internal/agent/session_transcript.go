@@ -102,6 +102,12 @@ func parseTranscriptReader(backend chatmodel.Backend, reader io.Reader, model st
 		for _, part := range parts {
 			if part.Role == "user" {
 				part.Timestamp = nativeTimestamp(record["timestamp"])
+				if backend == chatmodel.BackendClaude {
+					part.InputID = stringValue(record["uuid"])
+				} else if part.InputID == "" {
+					payload, _ := record["payload"].(map[string]any)
+					part.InputID = stringValue(payload["id"])
+				}
 			}
 			chatmodel.AppendPart(&transcript, part)
 		}

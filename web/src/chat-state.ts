@@ -12,8 +12,9 @@ export function turnOperator(
   turn: Turn,
   currentUser?: AvatarIdentity | null,
   resolve?: (id: string) => AvatarIdentity,
+  input?: readonly TranscriptPart[],
 ): AvatarIdentity | undefined {
-  const id = turn.user_id || chat.user_id;
+  const id = input?.find((part) => part.role === "user" && part.user_id)?.user_id || turn.user_id || chat.user_id;
   if (!id) return undefined;
   return (
     resolve?.(id) ||

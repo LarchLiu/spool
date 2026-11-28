@@ -7,6 +7,10 @@ type Part struct {
 	NativeTurnID string `json:"-"` // original owner when native turns share a response
 	Phase        string `json:"phase,omitempty"`
 	Timestamp    int64  `json:"timestamp,omitempty"`
+	// InputID identifies one user message inside a provider turn. UserID is
+	// assigned by Spool from its authenticated sender, never by the provider.
+	InputID string `json:"input_id,omitempty"`
+	UserID  string `json:"user_id,omitempty"`
 	// Correlates a client's optimistic message with its accepted input.
 	ClientMessageID string `json:"client_message_id,omitempty"`
 	// Pending marks a steering message its model has yet to take in. It is

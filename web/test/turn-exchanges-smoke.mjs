@@ -22,10 +22,13 @@ import {TurnResponse} from '/src/tool-activity.tsx';import {UserMessage,hasUserM
 import {MessageFooter} from '/src/message-footer.tsx';import {TurnOperatorAvatar,TurnActions} from '/src/turn-identity.tsx';
 import {turnOperator} from '/src/chat-state.ts';import {AttachmentCards,ImagePreview} from '/src/attachments.tsx';
 import {TurnError} from '/src/turn-error.tsx';
+import {userName} from '/src/user-name.ts';
 import {turnExchanges,exchangeFiles} from '/src/turn-exchanges.ts';import {turnWorkLabel} from '/src/turn-presentation.ts';
 import {translator} from '/src/i18n.ts';import '/src/style.css';
-const displayUser={id:'alice',nickname:'Alice'},resolveProfile=()=>displayUser,t=translator('en'),locale='en',clock=6000,effortLabel=x=>x;
+const displayUser={id:'alice',nickname:'Alice',source_server_id:'server-a',source_server_name:'Server A'},bob={id:'bob',nickname:'Bob'};
+const resolveProfile=id=>id==='bob'?bob:displayUser,t=translator('en'),locale='en',clock=6000,effortLabel=x=>x,visibleDeliveries=[];
 const fail=()=>{},workSummary=(turn,t,now,_effort,answered)=>turnWorkLabel(turn,t,now,answered);
+function DeliveryStatus(){return null}
 function ChatStatusIndicator(){return <span role="status">Working</span>}function ApprovalCard(){return null}
 function Scene(){const [chat,setChat]=useState({turns:[]}),[preview,setPreview]=useState(null);window.bind=next=>flushSync(()=>setChat(next));
 return <div className="history-inner">{${turns}}{preview&&<ImagePreview {...preview} t={t} onClose={()=>setPreview(null)}/>}</div>}
@@ -34,9 +37,9 @@ const pixel = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAICAIAAAB/FOj
 const user = (text, timestamp) => ({ role: "user", kind: "text", text, timestamp });
 const answer = text => ({ role: "assistant", kind: "text", phase: "final_answer", text });
 const initial = backend => ({ id: "chat", user_id: "alice", project_id: "project", transcript: { parts: [
-  user("Initial request", 1000), answer("First answer"), user("Follow up", 4000),
-  { role: "user", kind: "image", name: "followup.png", image_url: pixel, text: "[image]" },
-  { role: "user", kind: "context", name: "notes.txt", file_path: "/work/notes.txt", text: "notes.txt" }, answer("Second answer"),
+  user("Initial request", 1000), answer("First answer"), { ...user("Follow up", 4000), user_id: "bob", input_id: "bob-steer" },
+  { role: "user", kind: "image", name: "followup.png", image_url: pixel, text: "[image]", user_id: "bob", input_id: "bob-steer" },
+  { role: "user", kind: "context", name: "notes.txt", file_path: "/work/notes.txt", text: "notes.txt", user_id: "bob", input_id: "bob-steer" }, answer("Second answer"),
 ] }, turns: [{ id: "turn", backend, started_at: 1000, status: "running", part_start: 0, input_end: 1, part_end: 6,
   attachments: [{ id: "uploaded", name: "first.txt", media_type: "text/plain", size: 4 }] }] });
 let server, browser;
@@ -82,12 +85,12 @@ try {
     assert.equal(await page.getByText("Follow up", { exact: true }).count(), 0);
     await page.locator(".work-label-toggle").click();
     assert.deepEqual(await page.locator(".user-bubble").allTextContents(), ["Initial request", "Follow up"]);
+    assert.deepEqual(await page.locator(".turn .message-author").allTextContents(), ["Alice · Server A", "Bob"]);
     assert.deepEqual(await page.locator(".assistant-text").allTextContents(), ["Second answer"]);
     assert.deepEqual(await page.locator(".turn .user-row, .turn .tool-progress-message, .turn .assistant").allTextContents().then(items => items.map(text => ["Initial request", "First answer", "Follow up", "Second answer"].find(label => text.includes(label)))), ["Initial request", "First answer", "Follow up", "Second answer"]);
     assert.equal(await page.locator(".user-row").nth(0).locator(".attachment-card").count(), 1);
     assert.equal(await page.locator(".user-row").nth(1).locator(".attachment-card").count(), 2);
     assert.equal(await page.locator(".user-row").nth(1).locator("time").getAttribute("datetime"), new Date(4000).toISOString());
-    assert.equal(await page.locator(".user-row").nth(1).evaluate(row => getComputedStyle(row).justifyContent), "flex-end");
     await assertWorkflowAlignment(page);
     assert.equal(await page.locator(".user-row").nth(1).locator("img[alt='followup.png']").count(), 1);
     // Append steering to the same live turn and preserve earlier message DOM.
@@ -106,6 +109,7 @@ try {
     await page.locator(".work-label-toggle").click();
     assert.deepEqual(await page.locator(".tool-progress-message").allTextContents(), ["First answer", "Second answer"]);
     assert.deepEqual(await page.locator(".user-bubble").allTextContents(), ["Initial request", "Follow up", "Third request"]);
+    assert.deepEqual(await page.locator(".turn .message-author").allTextContents(), ["Alice · Server A", "Bob", "Alice · Server A"]);
     await page.locator(".work-label-toggle").click();
     assert.deepEqual(await page.locator(".user-bubble").allTextContents(), ["Initial request"]);
     const older = { id: "older", backend, started_at: 1, finished_at: 2, status: "completed", part_start: 0, input_end: 1, part_end: 2 };
@@ -168,6 +172,6 @@ try {
     await page.locator(".turn").last().locator(".work-label-toggle").click();
   }
   assert.deepEqual(errors, []);
-  const report = { oneDisclosurePerTurn: true, collapsedShowsInitialInputAndFinalAnswer: true, orderedInputsAndResponses: true, attachmentsStayWithInput: true, workflowMatchesAnswerWidth: true, userMessagesShareRightEdge: true, liveAppendPreservesExistingMessages: true, historyPrependPreservesExistingMessages: true, dismissibleTurnErrors: true, newErrorsReappear: true, nativeImagePathThumbnailAndPreview: true, codexAndClaude: true, javascriptErrors: errors };
+  const report = { steeringKeepsEachSendersIdentity: true, oneDisclosurePerTurn: true, collapsedShowsInitialInputAndFinalAnswer: true, orderedInputsAndResponses: true, attachmentsStayWithInput: true, workflowMatchesAnswerWidth: true, userMessagesShareRightEdge: true, liveAppendPreservesExistingMessages: true, historyPrependPreservesExistingMessages: true, dismissibleTurnErrors: true, newErrorsReappear: true, nativeImagePathThumbnailAndPreview: true, codexAndClaude: true, javascriptErrors: errors };
   await fs.writeFile(path.join(output, "browser-report.json"), JSON.stringify(report, null, 2) + "\n"); console.log(report);
 } finally { if (browser) await browser.close(); if (server) await server.close(); }

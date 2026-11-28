@@ -78,6 +78,23 @@ func TestConvertedHistoryRestoresToolsInFullAndTurnReads(t *testing.T) {
 				{Role: "tool", Kind: "tool_result", Text: "[error]\nfile not found"},
 				{Role: "assistant", Kind: "text", Text: items[5].Text},
 			}
+			if backend == chatmodel.BackendClaude {
+				// Input IDs are provider record IDs, including synthetic records.
+				for _, line := range bytes.Split(before, []byte("\n")) {
+					var record struct {
+						Type, UUID string
+						Message    struct{ Content string }
+					}
+					if json.Unmarshal(line, &record) != nil || record.Type != "user" {
+						continue
+					}
+					for i := range want {
+						if want[i].Role == "user" && want[i].Text == record.Message.Content {
+							want[i].InputID = record.UUID
+						}
+					}
+				}
+			}
 			full, err := ParseSessionTranscript(backend, converted.Path)
 			if err != nil || !reflect.DeepEqual(full.Parts, want) {
 				t.Fatalf("full history misplaced a converted tool: %+v, %v", full.Parts, err)
