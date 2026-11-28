@@ -70,7 +70,7 @@
     await type("/");
     await wait(() => has("/code-review") && has("/project:check"), "Claude catalog");
     report.cachedCatalog = !has("/context") && !has("/model") && !has("/compact") && !has("/simplify");
-    report.claudeList = options().map(item => item.dataset.command).join(",") === "code-review,deep-research,goal,loop,plan,project:check" && document.querySelector(".slash-command-group")?.textContent === "Skills" && options().find(item => item.dataset.command === "project:check")?.textContent.includes("Project");
+    report.claudeList = options().map(item => item.dataset.command).filter(name => !["mcp", "wiki"].includes(name)).join(",") === "code-review,deep-research,goal,loop,plan,project:check" && document.querySelector(".slash-command-group")?.textContent === "Skills" && options().find(item => item.dataset.command === "project:check")?.textContent.includes("Project");
     report.claudePresentation = checkPresentation("code-review");
     if (!(await fetch("/smoke/capture?agent=claude")).ok) throw Error("Claude screenshot failed");
     options().find(item => item.dataset.command === "code-review").click(); await pause(40);
@@ -90,7 +90,7 @@
     report.agentSwitch = true;
     report.codexPresentation = checkPresentation("review");
     await wait(() => has("Inspect project") && has("Documentation"), "native skills loaded");
-    const names = options().map(item => item.dataset.command);
+    const names = options().map(item => item.dataset.command).filter(name => !["mcp", "wiki"].includes(name));
     report.skillList = names.slice(0, 3).join(",") === "review,goal,plan" && names.length === 10 && document.querySelector(".slash-command-group")?.textContent === "Skills" && options().some(item => item.textContent.includes("Project")) && options().some(item => item.textContent.includes("Personal"));
     const rect = document.querySelector(".slash-command-menu").getBoundingClientRect();
     report.bounds = rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight && rect.height <= innerHeight * .5 + 1;

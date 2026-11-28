@@ -1495,5 +1495,20 @@
   "Capture": "截取",
   "Show Spool": "显示 Spool",
   "Screenshot options": "截图选项",
-  "Could not load this web page.": "无法加载此网页。"
+  "Could not load this web page.": "无法加载此网页。",
+  "Wiki": "Wiki",
+  "Create, maintain and ask about this project's Wiki": "创建、维护和询问当前项目的 Wiki",
+  "Create Wiki": "创建 Wiki",
+  "Analyze this project for the first time and generate documents and a graph": "首次分析当前项目，生成文档与图谱",
+  "Update Wiki": "更新 Wiki",
+  "Compare source changes, update affected content and validate again": "比较源码变化，更新相关内容并重新校验",
+  "Regenerate Wiki": "重新生成",
+  "Analyze the entire current scope again": "对当前范围重新全量分析",
+  "Ask Wiki": "询问 Wiki",
+  "Read the documents and check source code when needed to answer": "读取文档，必要时回查源码回答问题",
+  "Assess changes": "评估变更",
+  "Analyze the features, flows, states and clients affected by a requirement": "分析需求涉及的功能、流程、状态及客户端",
+  "Choose a Wiki action": "请选择 Wiki 操作",
+  "Enter a question for Wiki": "请输入要询问 Wiki 的问题",
+  "Describe the change to assess": "请描述需要评估的需求变更"
 }

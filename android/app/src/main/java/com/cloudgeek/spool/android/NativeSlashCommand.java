@@ -15,7 +15,7 @@ final class NativeSlashCommand {
     final List<String> aliases = new ArrayList<>();
 
     NativeSlashCommand(JSONObject value) {
-        local = false; enabled = true; next = false; localIcon = "";
+        local = false; enabled = true; next = value.optString("name").equals("wiki"); localIcon = "";
         name = value.optString("name"); displayName = value.optString("displayName");
         description = value.optString("description"); argumentHint = value.optString("argumentHint");
         kind = value.optString("kind"); scope = value.optString("scope"); pluginId = value.optString("pluginId");
@@ -54,6 +54,7 @@ final class NativeSlashCommand {
     }
 
     static NativeSlashCommand find(List<NativeSlashCommand> commands, String name) {
+        if (name.equalsIgnoreCase("wiki")) name = "wiki";
         for (NativeSlashCommand command : commands) if (command.name.equals(name)) return command;
         for (NativeSlashCommand command : commands) if (command.aliases.contains(name)) return command;
         return null;
@@ -91,6 +92,7 @@ final class NativeSlashCommand {
 
     String title(NativeUi ui) {
         if (local) return displayName;
+        if (NativeWikiCommands.wiki(name)) return ui.t(displayName);
         if (skill()) return displayName.isEmpty() ? name : displayName;
         switch (name) {
             case "goal": return ui.t("Goal");
@@ -103,6 +105,7 @@ final class NativeSlashCommand {
     }
     String detail(NativeUi ui) {
         if (local) return description;
+        if (NativeWikiCommands.wiki(name)) return ui.t(description);
         if (!skill()) switch (name) {
             case "goal": return ui.t("Set a goal to keep pursuing");
             case "plan": return ui.t("Turn plan mode on");
@@ -123,6 +126,7 @@ final class NativeSlashCommand {
     }
     String icon() {
         if (local) return localIcon;
+        if (NativeWikiCommands.wiki(name)) return "book-open";
         if (skill()) return "package";
         switch (name) {
             case "goal": return "goal";

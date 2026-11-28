@@ -1495,5 +1495,20 @@
   "Capture": "撮影",
   "Show Spool": "Spool を表示",
   "Screenshot options": "スクリーンショットのオプション",
-  "Could not load this web page.": "このページを読み込めませんでした。"
+  "Could not load this web page.": "このページを読み込めませんでした。",
+  "Wiki": "Wiki",
+  "Create, maintain and ask about this project's Wiki": "このプロジェクトの Wiki を作成・更新・質問する",
+  "Create Wiki": "Wiki を作成",
+  "Analyze this project for the first time and generate documents and a graph": "プロジェクトを初めて分析し、文書とグラフを生成",
+  "Update Wiki": "Wiki を更新",
+  "Compare source changes, update affected content and validate again": "ソースの変更を比較し、関連内容を更新して再検証",
+  "Regenerate Wiki": "Wiki を再生成",
+  "Analyze the entire current scope again": "現在の対象範囲全体を再分析",
+  "Ask Wiki": "Wiki に質問",
+  "Read the documents and check source code when needed to answer": "文書を読み、必要に応じてソースを確認して回答",
+  "Assess changes": "変更を評価",
+  "Analyze the features, flows, states and clients affected by a requirement": "要件に関わる機能・フロー・状態・クライアントを分析",
+  "Choose a Wiki action": "Wiki の操作を選んでください",
+  "Enter a question for Wiki": "Wiki への質問を入力してください",
+  "Describe the change to assess": "評価する変更内容を入力してください"
 }

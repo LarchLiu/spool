@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"spool/internal/builtinskills"
 	chatmodel "spool/internal/model"
 	"spool/internal/netproxy"
 )
@@ -252,6 +253,12 @@ func (r *CLIRunner) Run(ctx context.Context, request AgentRequest, emit func(Age
 	}
 	if request.NativeSessionID != "" && !chatmodel.ValidID(request.NativeSessionID) {
 		return AgentResult{}, fmt.Errorf("invalid provider session ID")
+	}
+	// Application-owned commands are expanded per request, after validating the
+	// user's input and before native slash routing. No CLI skill is installed.
+	request.Prompt, err = builtinskills.Expand(request.Prompt)
+	if err != nil {
+		return AgentResult{}, err
 	}
 	if err := ctx.Err(); err != nil {
 		return AgentResult{}, contextError(ctx)

@@ -33,6 +33,9 @@ final class NativeText {
             case "Allow once": value = "仅允许一次"; break;
             case "Allow unattended access": value = "允许无人值守访问"; break;
             case "Always allow": value = "始终允许"; break;
+            case "Analyze the entire current scope again": value = "对当前范围重新全量分析"; break;
+            case "Analyze the features, flows, states and clients affected by a requirement": value = "分析需求涉及的功能、流程、状态及客户端"; break;
+            case "Analyze this project for the first time and generate documents and a graph": value = "首次分析当前项目，生成文档与图谱"; break;
             case "Android could not keep phone sharing running. Try again from Spool.": value = "Android 无法保持手机共享运行，请回到 Spool 重试。"; break;
             case "Answered by {name}": value = "{name} 提交了回答"; break;
             case "App updates are available in release builds.": value = "正式版 APK 支持应用更新。"; break;
@@ -47,8 +50,10 @@ final class NativeText {
             case "Approve this phone in Spool Desktop. Compare the device fingerprint on both screens.": value = "请在 Spool Desktop 中确认这台手机，并对比两边显示的设备指纹。"; break;
             case "Approved by {name}": value = "{name} 批准了操作"; break;
             case "Archive": value = "归档"; break;
+            case "Ask Wiki": value = "询问 Wiki"; break;
             case "Ask for approval": value = "询问审批"; break;
             case "Ask your desktop administrator to create a project and grant you access.": value = "请在桌面控制台创建项目，并将你的账号加入项目成员。"; break;
+            case "Assess changes": value = "评估变更"; break;
             case "Attach at most 6 files, up to 16 MB total": value = "最多添加 6 个文件，总大小不超过 16 MB"; break;
             case "Attachments": value = "附件"; break;
             case "Auto": value = "自动审批"; break;
@@ -79,6 +84,7 @@ final class NativeText {
             case "Checking project permissions…": value = "正在检查项目权限…"; break;
             case "Choose 1-31 other people. Groups support up to 32 members.": value = "请选择 1 至 31 位其他成员，每个群最多 32 人。"; break;
             case "Choose MCP tools for this chat": value = "选择当前聊天使用的 MCP"; break;
+            case "Choose a Wiki action": value = "请选择 Wiki 操作"; break;
             case "Choose a model for this conversation": value = "选择本会话使用的模型"; break;
             case "Choose a project to browse its files.": value = "选择项目以浏览本地文件。"; break;
             case "Choose agent and model": value = "选择 Agent 和模型"; break;
@@ -111,6 +117,7 @@ final class NativeText {
             case "Commit staged changes": value = "提交已暂存修改"; break;
             case "Compact context": value = "压缩上下文"; break;
             case "Compacting context…": value = "正在压缩上下文…"; break;
+            case "Compare source changes, update affected content and validate again": value = "比较源码变化，更新相关内容并重新校验"; break;
             case "Compare this identity with Spool Desktop before connecting.": value = "连接前，请核对这里的身份指纹与 Spool Desktop 显示的一致。"; break;
             case "Complete authorization on the linked page, then confirm here.": value = "请在链接页面完成授权，然后在这里确认。"; break;
             case "Completed": value = "已完成"; break;
@@ -146,8 +153,10 @@ final class NativeText {
             case "Could not open the system installer.": value = "无法打开系统安装器。"; break;
             case "Could not save avatar": value = "无法保存头像"; break;
             case "Could not sign in. Try again.": value = "登录失败，请重试。"; break;
+            case "Create Wiki": value = "创建 Wiki"; break;
             case "Create files": value = "创建文件"; break;
             case "Create group": value = "创建群聊"; break;
+            case "Create, maintain and ask about this project's Wiki": value = "创建、维护和询问当前项目的 Wiki"; break;
             case "Created files": value = "创建文件"; break;
             case "Created {path}": value = "创建 {path}"; break;
             case "Croodles": value = "Croodles"; break;
@@ -170,6 +179,7 @@ final class NativeText {
             case "Deny and save network rule": value = "拒绝并保存网络规则"; break;
             case "Deny and stop": value = "拒绝并停止"; break;
             case "Deny operations that are not already permitted.": value = "不再询问，直接拒绝未获允许的操作。"; break;
+            case "Describe the change to assess": value = "请描述需要评估的需求变更"; break;
             case "Describe your idea. Your agent takes it from here.": value = "描述你的想法，剩下的交给 agent。"; break;
             case "Detached HEAD · {commit}": value = "游离 HEAD · {commit}"; break;
             case "Device approval": value = "设备配对确认"; break;
@@ -210,6 +220,7 @@ final class NativeText {
             case "Enter a chat title of 1–200 characters": value = "请输入 1–200 个字符的对话标题"; break;
             case "Enter a conversation name": value = "请输入会话名称"; break;
             case "Enter a message of up to 2000 characters.": value = "请输入不超过 2000 字的消息。"; break;
+            case "Enter a question for Wiki": value = "请输入要询问 Wiki 的问题"; break;
             case "Enter a valid HTTP or HTTPS address.": value = "请输入有效的 HTTP 或 HTTPS 地址。"; break;
             case "Enter a web address": value = "输入网页地址"; break;
             case "Enter commit message": value = "输入提交信息"; break;
@@ -402,6 +413,7 @@ final class NativeText {
             case "Raw input": value = "原始输入"; break;
             case "Raw output": value = "原始输出"; break;
             case "Read files": value = "读取文件"; break;
+            case "Read the documents and check source code when needed to answer": value = "读取文档，必要时回查源码回答问题"; break;
             case "Read {path}": value = "读取 {path}"; break;
             case "Read-only": value = "只读"; break;
             case "Reasoning level": value = "推理级别"; break;
@@ -413,6 +425,7 @@ final class NativeText {
             case "Refresh file preview": value = "刷新文件预览"; break;
             case "Refresh files": value = "刷新文件"; break;
             case "Refresh page": value = "刷新网页"; break;
+            case "Regenerate Wiki": value = "重新生成"; break;
             case "Relay": value = "中继"; break;
             case "Relay HTTPS address": value = "中继 HTTPS 地址"; break;
             case "Remote agents": value = "跨服 Agent"; break;
@@ -572,6 +585,7 @@ final class NativeText {
             case "Unstage {path}": value = "取消暂存 {path}"; break;
             case "Unstaged": value = "未暂存"; break;
             case "Untracked": value = "未跟踪"; break;
+            case "Update Wiki": value = "更新 Wiki"; break;
             case "Update v{version}": value = "更新 v{version}"; break;
             case "Updates automatically when your name changes": value = "名字变更后，头像会自动更新"; break;
             case "Updating presence…": value = "正在更新在线状态…"; break;
@@ -598,6 +612,7 @@ final class NativeText {
             case "Web panel": value = "Web"; break;
             case "Welcome back": value = "欢迎回来"; break;
             case "What shall we build today?": value = "今天，我们做点什么？"; break;
+            case "Wiki": value = "Wiki"; break;
             case "Wireless debugging is not reachable. Waiting for it to come back…": value = "无法连接无线调试，正在等待它恢复…"; break;
             case "Word preview": value = "Word 预览"; break;
             case "Worked for {minutes}m {seconds}s": value = "已工作 {minutes} 分 {seconds} 秒"; break;
@@ -664,6 +679,9 @@ final class NativeText {
             case "Allow once": value = "今回のみ許可"; break;
             case "Allow unattended access": value = "無人アクセスを許可"; break;
             case "Always allow": value = "常に許可"; break;
+            case "Analyze the entire current scope again": value = "現在の対象範囲全体を再分析"; break;
+            case "Analyze the features, flows, states and clients affected by a requirement": value = "要件に関わる機能・フロー・状態・クライアントを分析"; break;
+            case "Analyze this project for the first time and generate documents and a graph": value = "プロジェクトを初めて分析し、文書とグラフを生成"; break;
             case "Android could not keep phone sharing running. Try again from Spool.": value = "Android がスマートフォンの共有を維持できませんでした。Spool を開いて、もう一度お試しください。"; break;
             case "Answered by {name}": value = "{name} が回答しました"; break;
             case "App updates are available in release builds.": value = "アプリの更新は正式版 APK で利用できます。"; break;
@@ -678,8 +696,10 @@ final class NativeText {
             case "Approve this phone in Spool Desktop. Compare the device fingerprint on both screens.": value = "Spool Desktop でこのスマートフォンを承認してください。両画面の端末の指紋を比較してください。"; break;
             case "Approved by {name}": value = "{name} が操作を承認しました"; break;
             case "Archive": value = "アーカイブ"; break;
+            case "Ask Wiki": value = "Wiki に質問"; break;
             case "Ask for approval": value = "承認を求める"; break;
             case "Ask your desktop administrator to create a project and grant you access.": value = "デスクトップ管理者にプロジェクトの作成とアクセス許可を依頼してください。"; break;
+            case "Assess changes": value = "変更を評価"; break;
             case "Attach at most 6 files, up to 16 MB total": value = "添付は最大6ファイル、合計16 MBまでです"; break;
             case "Attachments": value = "添付ファイル"; break;
             case "Auto": value = "自動承認"; break;
@@ -710,6 +730,7 @@ final class NativeText {
             case "Checking project permissions…": value = "プロジェクトの権限を確認中…"; break;
             case "Choose 1-31 other people. Groups support up to 32 members.": value = "他のメンバーを 1〜31 人選択してください。グループは最大 32 人です。"; break;
             case "Choose MCP tools for this chat": value = "このチャットで使用する MCP を選択"; break;
+            case "Choose a Wiki action": value = "Wiki の操作を選んでください"; break;
             case "Choose a model for this conversation": value = "この会話のモデルを選択"; break;
             case "Choose a project to browse its files.": value = "プロジェクトを選択してファイルを表示します。"; break;
             case "Choose agent and model": value = "エージェントとモデルを選択"; break;
@@ -742,6 +763,7 @@ final class NativeText {
             case "Commit staged changes": value = "ステージ済みの変更をコミット"; break;
             case "Compact context": value = "コンテキストを圧縮"; break;
             case "Compacting context…": value = "コンテキストを圧縮中…"; break;
+            case "Compare source changes, update affected content and validate again": value = "ソースの変更を比較し、関連内容を更新して再検証"; break;
             case "Compare this identity with Spool Desktop before connecting.": value = "Compare this identity with Spool Desktop before connecting."; break;
             case "Complete authorization on the linked page, then confirm here.": value = "リンク先で認証を完了してから、ここで確認してください。"; break;
             case "Completed": value = "完了"; break;
@@ -777,8 +799,10 @@ final class NativeText {
             case "Could not open the system installer.": value = "システムのインストーラーを開けませんでした。"; break;
             case "Could not save avatar": value = "アバターを保存できませんでした"; break;
             case "Could not sign in. Try again.": value = "ログインできませんでした。もう一度お試しください。"; break;
+            case "Create Wiki": value = "Wiki を作成"; break;
             case "Create files": value = "ファイルを作成"; break;
             case "Create group": value = "グループを作成"; break;
+            case "Create, maintain and ask about this project's Wiki": value = "このプロジェクトの Wiki を作成・更新・質問する"; break;
             case "Created files": value = "ファイルを作成"; break;
             case "Created {path}": value = "{path} を作成"; break;
             case "Croodles": value = "Croodles"; break;
@@ -801,6 +825,7 @@ final class NativeText {
             case "Deny and save network rule": value = "拒否してネットワークルールを保存"; break;
             case "Deny and stop": value = "拒否して停止"; break;
             case "Deny operations that are not already permitted.": value = "許可されていない操作は確認せずに拒否します。"; break;
+            case "Describe the change to assess": value = "評価する変更内容を入力してください"; break;
             case "Describe your idea. Your agent takes it from here.": value = "アイデアを伝えて、あとはエージェントに任せましょう。"; break;
             case "Detached HEAD · {commit}": value = "分離 HEAD · {commit}"; break;
             case "Device approval": value = "端末の承認"; break;
@@ -841,6 +866,7 @@ final class NativeText {
             case "Enter a chat title of 1–200 characters": value = "チャットのタイトルを1～200文字で入力してください"; break;
             case "Enter a conversation name": value = "会話名を入力してください"; break;
             case "Enter a message of up to 2000 characters.": value = "2000 文字以内のメッセージを入力してください。"; break;
+            case "Enter a question for Wiki": value = "Wiki への質問を入力してください"; break;
             case "Enter a valid HTTP or HTTPS address.": value = "有効な HTTP または HTTPS アドレスを入力してください。"; break;
             case "Enter a web address": value = "Web アドレスを入力"; break;
             case "Enter commit message": value = "コミットメッセージを入力"; break;
@@ -1033,6 +1059,7 @@ final class NativeText {
             case "Raw input": value = "元の入力"; break;
             case "Raw output": value = "元の出力"; break;
             case "Read files": value = "ファイルを読み取り"; break;
+            case "Read the documents and check source code when needed to answer": value = "文書を読み、必要に応じてソースを確認して回答"; break;
             case "Read {path}": value = "{path} を読み取り"; break;
             case "Read-only": value = "読み取り専用"; break;
             case "Reasoning level": value = "推論レベル"; break;
@@ -1044,6 +1071,7 @@ final class NativeText {
             case "Refresh file preview": value = "ファイルプレビューを更新"; break;
             case "Refresh files": value = "ファイルを更新"; break;
             case "Refresh page": value = "ページを更新"; break;
+            case "Regenerate Wiki": value = "Wiki を再生成"; break;
             case "Relay": value = "リレー"; break;
             case "Relay HTTPS address": value = "Relay HTTPS address"; break;
             case "Remote agents": value = "リモート Agent"; break;
@@ -1203,6 +1231,7 @@ final class NativeText {
             case "Unstage {path}": value = "{path} のステージを解除"; break;
             case "Unstaged": value = "未ステージ"; break;
             case "Untracked": value = "未追跡"; break;
+            case "Update Wiki": value = "Wiki を更新"; break;
             case "Update v{version}": value = "更新 v{version}"; break;
             case "Updates automatically when your name changes": value = "名前の変更に合わせて自動更新"; break;
             case "Updating presence…": value = "オンライン状態を更新中…"; break;
@@ -1229,6 +1258,7 @@ final class NativeText {
             case "Web panel": value = "Web"; break;
             case "Welcome back": value = "おかえりなさい"; break;
             case "What shall we build today?": value = "今日は何を作りましょう？"; break;
+            case "Wiki": value = "Wiki"; break;
             case "Wireless debugging is not reachable. Waiting for it to come back…": value = "ワイヤレスデバッグに接続できません。復帰を待っています…"; break;
             case "Word preview": value = "Word プレビュー"; break;
             case "Worked for {minutes}m {seconds}s": value = "実行時間 {minutes} 分 {seconds} 秒"; break;

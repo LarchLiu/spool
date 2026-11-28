@@ -26,7 +26,7 @@ final class NativeComposerCommands {
     private LinearLayout errorRow;
     private final NativeUi ui;
     private final NativeUi.Composer composer;
-    private boolean writable, posting, running, dismissed, hiding, localMenu;
+    private boolean writable, posting, running, dismissed, hiding, localMenu, wikiMenu;
     private int handledKey;
     private int activeIndex;
     private java.util.List<NativeSlashCommand> catalog = java.util.Collections.emptyList(), suggestions;
@@ -55,12 +55,12 @@ final class NativeComposerCommands {
         composer.input.setOnKeyListener((view, key, event) -> {
             if (event.getAction() == KeyEvent.ACTION_UP && handledKey == key) { handledKey = 0; return true; }
             if (event.getAction() != KeyEvent.ACTION_DOWN || composing()) return false;
-            boolean complete = menu.isShowing() && !options.isEmpty() && (key == KeyEvent.KEYCODE_DPAD_RIGHT && suggestions != null && suggestions.get(activeIndex).local
+            boolean complete = menu.isShowing() && !options.isEmpty() && (key == KeyEvent.KEYCODE_DPAD_RIGHT && suggestions != null && (suggestions.get(activeIndex).local || suggestions.get(activeIndex).name.equals("wiki"))
                     || key == KeyEvent.KEYCODE_TAB || key == KeyEvent.KEYCODE_ENTER
                     && !event.isMetaPressed() && !event.isAltPressed() && !event.isShiftPressed());
             boolean navigation = menu.isShowing() && !options.isEmpty() && (key == KeyEvent.KEYCODE_DPAD_DOWN || key == KeyEvent.KEYCODE_DPAD_UP);
             boolean escape = menu.isShowing() && key == KeyEvent.KEYCODE_ESCAPE;
-            boolean back = menu.isShowing() && key == KeyEvent.KEYCODE_DPAD_LEFT && clientMenu != null && clientMenu.canBack();
+            boolean back = menu.isShowing() && key == KeyEvent.KEYCODE_DPAD_LEFT && (wikiMenu || clientMenu != null && clientMenu.canBack());
             // Enter sends and Shift+Enter breaks the line. A touch keyboard has no
             // Shift+Enter, so its Enter keeps the line break and the button sends.
             boolean hardware = (event.getFlags() & KeyEvent.FLAG_SOFT_KEYBOARD) == 0
@@ -76,7 +76,7 @@ final class NativeComposerCommands {
                 activeIndex = (activeIndex + (key == KeyEvent.KEYCODE_DPAD_DOWN ? 1 : options.size() - 1)) % options.size();
                 for (int i = 0; i < options.size(); i++) options.get(i).setActive(i == activeIndex);
                 menu.reveal(options.get(activeIndex));
-            } else if (back) { clientMenu.back(); }
+            } else if (back) { if (wikiMenu) wikiBack(); else clientMenu.back(); }
             else if (escape) { dismissed = true; hide(); }
             else if (send && writable && !posting) {
                 // The key never stops a running turn; that is the button's job.
@@ -117,6 +117,8 @@ final class NativeComposerCommands {
         }
         suggestions = clientMenu == null ? null : clientMenu.suggestions(text);
         localMenu = suggestions != null;
+        wikiMenu = !localMenu && NativeSlashCommand.find(catalog, "wiki") != null && NativeWikiCommands.submenu(text);
+        if (wikiMenu) suggestions = NativeWikiCommands.suggestions(text);
         if (suggestions == null) suggestions = NativeSlashCommand.suggestions(text, commands);
         if (!localMenu && clientMenu != null && !clientMenu.commandsEnabled()) suggestions = null;
         StringBuilder state = new StringBuilder();
@@ -134,7 +136,11 @@ final class NativeComposerCommands {
 
     private void renderOptions() {
         options.clear(); menu.content.removeAllViews(); boolean skills = false;
-        if (suggestions.isEmpty() || !localMenu && catalog.isEmpty()) {
+        if (wikiMenu) {
+            NativeSlashCommand back = new NativeSlashCommand("wiki-back", "Wiki", ui.t("Back"), "back", true, false);
+            menu.content.addView(new NativeSlashCommandMenu(ui, back, false, this::wikiBack), new LinearLayout.LayoutParams(-1, -2));
+        }
+        if (suggestions.isEmpty() || !localMenu && !wikiMenu && !catalogMessage.isEmpty()) {
             TextView empty = ui.text(catalogMessage.isEmpty() ? ui.t("No matching agent commands") : catalogMessage, 12, ui.subtle);
             ui.normalFallbackLineSpacing(empty); empty.setPadding(ui.dp(12), ui.dp(8), ui.dp(12), ui.dp(8));
             empty.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -163,8 +169,11 @@ final class NativeComposerCommands {
         if (!command.enabled) return;
         if (command.local && clientMenu != null) { clientMenu.select(command); refresh(); composer.input.requestFocus(); return; }
         composer.input.setText("/" + command.name + " "); composer.input.setSelection(composer.input.length());
+        if (command.name.equals("wiki")) { dismissed = false; refresh(); composer.input.requestFocus(); return; }
         dismissed = false; hide(); composer.input.requestFocus();
     }
+
+    private void wikiBack() { composer.input.setText("/"); composer.input.setSelection(1); dismissed = false; refresh(); composer.input.requestFocus(); }
 
     private void hide() {
         hiding = true;

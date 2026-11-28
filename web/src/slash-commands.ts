@@ -18,12 +18,70 @@ export function goalSuggestion(message: string): boolean {
 }
 import type { AgentCommand } from "./types";
 
+export const wikiCommand: AgentCommand = {
+  name: "wiki",
+  displayName: "Wiki",
+  description: "Create, maintain and ask about this project's Wiki",
+  builtin: true,
+  kind: "prompt",
+};
+
+export const wikiActions: AgentCommand[] = [
+  {
+    name: "wiki create",
+    displayName: "Create Wiki",
+    description:
+      "Analyze this project for the first time and generate documents and a graph",
+  },
+  {
+    name: "wiki update",
+    displayName: "Update Wiki",
+    description:
+      "Compare source changes, update affected content and validate again",
+  },
+  {
+    name: "wiki regenerate",
+    displayName: "Regenerate Wiki",
+    description: "Analyze the entire current scope again",
+  },
+  {
+    name: "wiki ask",
+    displayName: "Ask Wiki",
+    description:
+      "Read the documents and check source code when needed to answer",
+  },
+  {
+    name: "wiki assess",
+    displayName: "Assess changes",
+    description:
+      "Analyze the features, flows, states and clients affected by a requirement",
+  },
+].map((command) => ({ ...command, builtin: true, kind: "prompt" }));
+
+export function wikiSubmenu(message: string) {
+  return /^\/wiki\s+[^\s]*$/i.test(message);
+}
+
+export function wikiCommandError(message: string) {
+  const command = parseSlashCommand(message);
+  if (command?.name.toLowerCase() !== "wiki") return null;
+  const [action, ...rest] = command.arguments.split(/\s+/);
+  if (!wikiActions.some((item) => item.name === `wiki ${action}`))
+    return "Choose a Wiki action" as const;
+  if (!rest.join(" ").trim()) {
+    if (action === "ask") return "Enter a question for Wiki" as const;
+    if (action === "assess") return "Describe the change to assess" as const;
+  }
+  return null;
+}
+
 export function parseSlashCommand(message: string) {
   const match = /^\/([^\s/\\`"]+)(?:\s+([\s\S]*))?$/.exec(message.trim());
   return match ? { name: match[1], arguments: (match[2] || "").trim() } : null;
 }
 
 export function findSlashCommand(commands: AgentCommand[], name: string) {
+  if (name.toLowerCase() === "wiki") name = "wiki";
   return (
     commands.find((command) => command.name === name) ||
     commands.find((command) => command.aliases?.includes(name))
@@ -31,6 +89,17 @@ export function findSlashCommand(commands: AgentCommand[], name: string) {
 }
 
 export function commandSuggestions(message: string, commands: AgentCommand[]) {
+  if (
+    commands.some((command) => command.name === "wiki") &&
+    wikiSubmenu(message)
+  ) {
+    const query = message.trim().slice(5).trim().toLowerCase();
+    return wikiActions.filter((command) =>
+      `${command.name.slice(5)} ${command.displayName} ${command.description}`
+        .toLowerCase()
+        .includes(query),
+    );
+  }
   const match = /^\/([^\s/\\]*)$/.exec(message);
   if (!match) return null;
   const query = match[1].toLowerCase();

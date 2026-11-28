@@ -15,6 +15,9 @@ var frontend embed.FS
 //go:embed locales/*.json
 var locales embed.FS
 
+//go:embed skills/business-wiki
+var builtinSkills embed.FS
+
 //go:embed tray.png
 var trayIcon []byte
 
@@ -24,10 +27,11 @@ var appIcon []byte
 //go:embed mygo.json
 var appMetadata []byte
 
-func Frontend() fs.FS        { return frontend }
-func Locales() fs.ReadFileFS { return locales }
-func TrayIcon() []byte       { return append([]byte(nil), trayIcon...) }
-func AppIcon() []byte        { return append([]byte(nil), appIcon...) }
+func Frontend() fs.FS              { return frontend }
+func Locales() fs.ReadFileFS       { return locales }
+func BuiltinSkills() fs.ReadFileFS { return builtinSkills }
+func TrayIcon() []byte             { return append([]byte(nil), trayIcon...) }
+func AppIcon() []byte              { return append([]byte(nil), appIcon...) }
 
 // Version supplies build metadata when running outside a packaged app bundle.
 func Version() string {

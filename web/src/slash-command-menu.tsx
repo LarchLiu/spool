@@ -9,8 +9,10 @@ import {
   Terminal,
   ChevronRight,
   Plug,
+  BookOpen,
+  ArrowLeft,
 } from "lucide-react";
-import type { Translator } from "./i18n";
+import type { MessageKey, Translator } from "./i18n";
 import type { AgentCommand } from "./types";
 
 export function SlashCommandMenu({
@@ -19,12 +21,16 @@ export function SlashCommandMenu({
   commands,
   activeIndex,
   onActiveIndex,
+  wiki = false,
+  onBack,
 }: {
   t: Translator;
   commands: AgentCommand[];
   activeIndex: number;
   onActiveIndex: (index: number) => void;
   onSelect: (command: AgentCommand) => void;
+  wiki?: boolean;
+  onBack?: () => void;
 }) {
   const active = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
@@ -35,8 +41,19 @@ export function SlashCommandMenu({
       className="slash-command-menu"
       id="slash-command-menu"
       role="listbox"
-      aria-label={t("Chat commands")}
+      aria-label={wiki ? "Wiki" : t("Chat commands")}
     >
+      {wiki && (
+        <button
+          type="button"
+          aria-label={t("Back")}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={onBack}
+        >
+          <ArrowLeft size={14} aria-hidden="true" />
+          <span>Wiki</span>
+        </button>
+      )}
       {!commands.length && (
         <p className="slash-command-empty" role="status">
           {t("No matching agent commands")}
@@ -62,7 +79,9 @@ export function SlashCommandMenu({
             onMouseEnter={() => onActiveIndex(index)}
             onClick={() => onSelect(command)}
           >
-            {command.name === "mcp" ? (
+            {command.name === "wiki" || wiki ? (
+              <BookOpen size={18} aria-hidden="true" />
+            ) : command.name === "mcp" ? (
               <Plug size={18} aria-hidden="true" />
             ) : command.kind === "skill" ? (
               <Package size={18} aria-hidden="true" />
@@ -81,40 +100,44 @@ export function SlashCommandMenu({
             )}
             <span className="slash-command-content">
               <strong>
-                {command.name === "mcp"
-                  ? "mcp"
-                  : command.kind === "skill"
-                    ? command.displayName || command.name
-                    : command.name === "goal"
-                      ? t("Goal")
-                      : command.name === "plan"
-                        ? t("Plan mode")
-                        : command.name === "review" ||
-                            command.name === "code-review"
-                          ? t("Code review")
-                          : command.name === "loop"
-                            ? t("Loop")
-                            : command.name === "deep-research"
-                              ? t("Deep research")
-                              : `/${command.name}`}
+                {command.name === "wiki" || wiki
+                  ? t((command.displayName || "Wiki") as MessageKey)
+                  : command.name === "mcp"
+                    ? "mcp"
+                    : command.kind === "skill"
+                      ? command.displayName || command.name
+                      : command.name === "goal"
+                        ? t("Goal")
+                        : command.name === "plan"
+                          ? t("Plan mode")
+                          : command.name === "review" ||
+                              command.name === "code-review"
+                            ? t("Code review")
+                            : command.name === "loop"
+                              ? t("Loop")
+                              : command.name === "deep-research"
+                                ? t("Deep research")
+                                : `/${command.name}`}
               </strong>
               <small title={command.description}>
-                {command.name === "mcp"
-                  ? t("Choose MCP tools for this chat")
-                  : command.name === "goal" && command.kind !== "skill"
-                    ? t("Set a goal to keep pursuing")
-                    : command.kind !== "skill" &&
-                        (command.name === "review" ||
-                          command.name === "code-review")
-                      ? t(
-                          "Review uncommitted changes or compare against a branch",
-                        )
-                      : command.kind !== "skill" && command.name === "plan"
-                        ? t("Turn plan mode on")
-                        : command.description}
+                {command.name === "wiki" || wiki
+                  ? t(command.description as MessageKey)
+                  : command.name === "mcp"
+                    ? t("Choose MCP tools for this chat")
+                    : command.name === "goal" && command.kind !== "skill"
+                      ? t("Set a goal to keep pursuing")
+                      : command.kind !== "skill" &&
+                          (command.name === "review" ||
+                            command.name === "code-review")
+                        ? t(
+                            "Review uncommitted changes or compare against a branch",
+                          )
+                        : command.kind !== "skill" && command.name === "plan"
+                          ? t("Turn plan mode on")
+                          : command.description}
               </small>
             </span>
-            {command.name === "mcp" && (
+            {(command.name === "mcp" || command.name === "wiki") && (
               <ChevronRight
                 className="slash-command-next"
                 size={15}

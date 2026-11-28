@@ -41,7 +41,26 @@ public class MainActivityCommandsTest {
     }
 
     private List<NativeSlashCommandMenu> agentOptions(MainActivityGoalTest.Harness h) {
-        return h.composer().commands.options.stream().filter(row -> !row.title.getText().toString().equals("mcp")).toList();
+        return h.composer().commands.options.stream().filter(row -> !row.title.getText().toString().equals("mcp") && !row.title.getText().toString().equals("Wiki")).toList();
+    }
+
+    @Test public void wikiExpandsLocallyAndUsesTheMessageRouteOnlyAfterExplicitSend() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            h.send("/wiki");
+            assertEquals("/wiki ", h.composer().input.getText().toString());
+            assertTrue(h.io.jobs.isEmpty());
+            h.send("/wiki ask");
+            assertEquals("Enter a question for Wiki", h.<String>get("goalError"));
+            assertTrue(h.io.jobs.isEmpty());
+            h.send("/wiki assess");
+            assertEquals("Describe the change to assess", h.<String>get("goalError"));
+            assertTrue(h.io.jobs.isEmpty());
+            String text = "/Wiki ask How do project permissions work?";
+            h.send(text); complete(h);
+            List<List<String>> messages = MainActivityGoalTest.ShadowClient.calls.stream().filter(call -> call.get(1).endsWith("/messages")).toList();
+            assertEquals(1, messages.size());
+            assertEquals(text, new JSONObject(messages.get(0).get(2)).getString("message"));
+        }
     }
 
     @Test public void missingServerCatalogShowsUpgradeMessageAndRecoversWhenDevServerProvidesCommands() throws Exception {
@@ -65,7 +84,8 @@ public class MainActivityCommandsTest {
             assertEquals(1, agentOptions(h).size());
             assertEquals("Plan mode", agentOptions(h).get(0).title.getText().toString());
             commands(h, "[]"); Shadows.shadowOf(Looper.getMainLooper()).idle();
-            assertEquals("No matching agent commands", emptyMessage(h));
+            assertTrue(agentOptions(h).isEmpty());
+            assertTrue(h.composer().commands.options.stream().anyMatch(row -> row.title.getText().toString().equals("Wiki")));
         }
     }
 

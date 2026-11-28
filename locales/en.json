@@ -1495,5 +1495,20 @@
   "Capture": "Capture",
   "Show Spool": "Show Spool",
   "Screenshot options": "Screenshot options",
-  "Could not load this web page.": "Could not load this web page."
+  "Could not load this web page.": "Could not load this web page.",
+  "Wiki": "Wiki",
+  "Create, maintain and ask about this project's Wiki": "Create, maintain and ask about this project's Wiki",
+  "Create Wiki": "Create Wiki",
+  "Analyze this project for the first time and generate documents and a graph": "Analyze this project for the first time and generate documents and a graph",
+  "Update Wiki": "Update Wiki",
+  "Compare source changes, update affected content and validate again": "Compare source changes, update affected content and validate again",
+  "Regenerate Wiki": "Regenerate Wiki",
+  "Analyze the entire current scope again": "Analyze the entire current scope again",
+  "Ask Wiki": "Ask Wiki",
+  "Read the documents and check source code when needed to answer": "Read the documents and check source code when needed to answer",
+  "Assess changes": "Assess changes",
+  "Analyze the features, flows, states and clients affected by a requirement": "Analyze the features, flows, states and clients affected by a requirement",
+  "Choose a Wiki action": "Choose a Wiki action",
+  "Enter a question for Wiki": "Enter a question for Wiki",
+  "Describe the change to assess": "Describe the change to assess"
 }

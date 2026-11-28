@@ -4228,6 +4228,10 @@ public final class MainActivity extends Activity {
     }
 
     private JSONArray agentCommands() {
+        return NativeWikiCommands.catalog(nativeAgentCommands());
+    }
+
+    private JSONArray nativeAgentCommands() {
         JSONArray commands = permissionCatalog == null ? null : permissionCatalog.optJSONArray("commands");
         if (commands != null) return commands;
         for (int i = 0; i < agents.length(); i++) {
@@ -4241,7 +4245,7 @@ public final class MainActivity extends Activity {
     }
 
     private String commandCatalogMessage() {
-        if (agentCommands() != null) return "";
+        if (nativeAgentCommands() != null) return "";
         if (permissionLoading) return ui.t("Loading agent commands…");
         if (permissionFailed) return ui.t("Could not load agent commands. Check project permissions and retry.");
         if (permissionCatalog != null) return ui.t("This server does not provide an agent command catalog. Update Spool on the server.");
@@ -4603,6 +4607,11 @@ public final class MainActivity extends Activity {
         }
         NativeGoalCommand command = NativeGoalCommand.parse(submitted.text);
         NativeSlashCommand.Input slash = NativeSlashCommand.parse(submitted.text);
+        if (slash != null && slash.name.equalsIgnoreCase("wiki") && slash.arguments.isEmpty()) {
+            composer.setText("/wiki "); updateComposer(); return;
+        }
+        String wikiError = NativeWikiCommands.error(submitted.text);
+        if (!wikiError.isEmpty()) { goalError = ui.t(wikiError); updateComposer(); return; }
         NativeSlashCommand definition = slash == null ? null : NativeSlashCommand.find(NativeSlashCommand.catalog(agentCommands()), slash.name);
         if (slash != null && !submitted.files.isEmpty()) {
             goalError = ui.t("Agent commands do not accept attachments"); updateComposer(); return;

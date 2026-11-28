@@ -1,0 +1,39 @@
+package builtinskills
+
+import (
+	"strings"
+	"testing"
+
+	resources "spool"
+)
+
+func TestWikiActivation(t *testing.T) {
+	instructions, err := resources.BuiltinSkills().ReadFile("skills/business-wiki/SKILL.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	history, err := resources.BuiltinSkills().ReadFile("skills/business-wiki/references/version-history.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, prompt := range []string{"/wiki create", "/wiki update", "/wiki regenerate", "/Wiki ask 如何创建项目？", "/wiki ask 查看 Wiki 更新记录", "/wiki ask 比较版本 rev-a 与 rev-b", "/wiki assess 增加审批流程\n覆盖 Android"} {
+		expanded, err := Expand(prompt)
+		if err != nil || strings.Count(expanded, string(instructions)) != 1 || strings.Count(expanded, string(history)) != 1 || !strings.HasSuffix(expanded, "</app-context>\n"+prompt) {
+			t.Fatalf("%q: missing bundled instructions or original input: %v", prompt, err)
+		}
+	}
+	for _, prompt := range []string{"普通问题", "请解释 /wiki create", "/wiki/file.md", "`/wiki ask`", "/wikipedia create", " /plan "} {
+		expanded, err := Expand(prompt)
+		if err != nil || expanded != prompt {
+			t.Fatalf("unrelated input activated the skill: %q: %v", prompt, err)
+		}
+	}
+}
+
+func TestWikiRequiresAnActionAndQuestion(t *testing.T) {
+	for _, prompt := range []string{"/wiki", "/wiki delete", "/wiki ask", "/wiki assess\n\t"} {
+		if expanded, err := Expand(prompt); err == nil || expanded != "" {
+			t.Fatalf("invalid Wiki task was accepted: %q", prompt)
+		}
+	}
+}

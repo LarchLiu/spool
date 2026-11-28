@@ -161,6 +161,9 @@ import {
   findSlashCommand,
   parseSlashCommand,
   parseGoalCommand,
+  wikiCommand,
+  wikiSubmenu,
+  wikiCommandError,
 } from "./slash-commands";
 import { hasUserMessage, UserMessage } from "./user-message";
 import { MessageFooter } from "./message-footer";
@@ -1536,8 +1539,8 @@ function App() {
     onDraft: setDraft,
   });
   const agentCommands = useMemo(
-    () => [mcpCommand, ...(permissions.catalog?.commands || selectedAgent?.catalog.commands || [])
-      .filter(command => command.name !== "mcp")],
+    () => [mcpCommand, wikiCommand, ...(permissions.catalog?.commands || selectedAgent?.catalog.commands || [])
+      .filter(command => command.name !== "mcp" && command.name !== "wiki")],
     [permissions.catalog?.commands, selectedAgent?.catalog.commands],
   );
   const suggestions = useMemo(
@@ -1995,6 +1998,16 @@ function App() {
     const slash = parseSlashCommand(draft);
     if (slash?.name.toLowerCase() === "mcp") {
       mcp.show();
+      return;
+    }
+    if (slash?.name.toLowerCase() === "wiki" && !slash.arguments) {
+      setDraft("/wiki ");
+      setCommandDismissed(false);
+      return;
+    }
+    const wikiError = wikiCommandError(draft);
+    if (wikiError) {
+      setError(t(wikiError));
       return;
     }
     const definition = slash
@@ -3133,6 +3146,8 @@ function App() {
                   setCommandSelection({ key: commandSelectionKey, index })
                 }
                 onSelect={selectCommand}
+                wiki={wikiSubmenu(draft)}
+                onBack={() => setDraft("/")}
               />
             )}
             <RemoteTargetChip remote={remote} t={t} />
@@ -3194,7 +3209,7 @@ function App() {
                   commandOpen &&
                   !!suggestions?.length &&
                   (e.key === "Tab" ||
-                    (e.key === "ArrowRight" && suggestions[commandIndex]?.name === "mcp") ||
+                    (e.key === "ArrowRight" && ["mcp", "wiki"].includes(suggestions[commandIndex]?.name)) ||
                     (e.key === "Enter" &&
                       !e.metaKey &&
                       !e.altKey &&
@@ -3218,6 +3233,11 @@ function App() {
                           (e.key === "ArrowDown" ? 1 : count - 1)) %
                         count,
                     });
+                  return;
+                }
+                if (commandOpen && e.key === "ArrowLeft" && wikiSubmenu(draft)) {
+                  e.preventDefault();
+                  setDraft("/");
                   return;
                 }
                 if (commandOpen && e.key === "Escape") {
