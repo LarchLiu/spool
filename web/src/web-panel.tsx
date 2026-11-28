@@ -6,6 +6,7 @@ import {
   Globe,
   PanelRightClose,
   RefreshCw,
+  X,
 } from "lucide-react";
 import type { Translator } from "./i18n";
 import { webPanelURL } from "./web-panel-url";
@@ -136,6 +137,24 @@ export function WebPanel({
         >
           <ArrowRight size={18} />
         </button>
+        {url && (
+          <button
+            type="button"
+            className="icon"
+            title={t("Close web page")}
+            aria-label={t("Close web page")}
+            onClick={() => {
+              editing.current = false;
+              setAddress("");
+              setURL("");
+              setError(false);
+              setAction("navigate");
+              setRevision((value) => value + 1);
+            }}
+          >
+            <X size={18} />
+          </button>
+        )}
         {url && (
           <a
             className="icon"

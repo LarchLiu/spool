@@ -119,6 +119,49 @@ public class NativeWebPanelTest {
         }
     }
 
+    @Test public void closingThePageReleasesItsSessionAndKeepsWebOpenForAnotherAddress() {
+        try (ActivityController<Activity> activity = Robolectric.buildActivity(Activity.class).setup()) {
+            NativeUi ui = new NativeUi(activity.get(), false, "en");
+            NativeFileModel state = new NativeFileModel("");
+            NativeFileBrowser browser = new NativeFileBrowser(ui, "", state, null, (path, done) -> {}, value -> {}, address -> {}, () -> {}, value -> {});
+            activity.get().setContentView(browser); browser.showWeb(); browser.start();
+            assertEquals(View.GONE, browser.webPanel.closePage.getVisibility());
+            browser.webPanel.navigate("https://example.com/");
+            NativeWebSession session = state.webSession;
+            android.webkit.WebView page = session.view;
+            var shadow = org.robolectric.Shadows.shadowOf(page);
+            shadow.setCanGoBack(true);
+            assertEquals(View.VISIBLE, browser.webPanel.closePage.getVisibility());
+            browser.webPanel.address.setText("javascript:alert(1)");
+            browser.webPanel.address.onEditorAction(EditorInfo.IME_ACTION_GO);
+            assertEquals(View.VISIBLE, browser.webPanel.error.getVisibility());
+
+            browser.webPanel.closePage.performClick();
+            assertTrue(session.closed); assertTrue(shadow.wasDestroyCalled()); assertNull(page.getParent());
+            assertNull(state.webSession); assertEquals("", state.webAddress);
+            assertTrue(state.webPanel); assertEquals(View.VISIBLE, browser.webPanel.getVisibility());
+            assertEquals(0, browser.webPanel.page.getChildCount());
+            assertEquals("", browser.webPanel.address.getText().toString());
+            assertTrue(browser.webPanel.address.hasFocus());
+            assertFalse(browser.webPanel.refresh.isEnabled());
+            assertEquals(View.GONE, browser.webPanel.externalButton.getVisibility());
+            assertEquals(View.GONE, browser.webPanel.closePage.getVisibility());
+            assertEquals(View.GONE, browser.webPanel.error.getVisibility());
+            assertFalse(browser.webBack());
+            // A late callback from the destroyed page must not restore its address.
+            shadow.getWebViewClient().onPageFinished(page, "https://example.com/late");
+            assertEquals("", browser.webPanel.address.getText().toString());
+            browser.selectPanel(false); browser.showWeb();
+            assertNull(state.webSession); assertEquals(0, browser.webPanel.page.getChildCount());
+
+            browser.webPanel.navigate("https://example.org/new");
+            assertNotSame(session, state.webSession); assertNotSame(page, state.webSession.view);
+            assertEquals("https://example.org/new", org.robolectric.Shadows.shadowOf(state.webSession.view).getLastLoadedUrl());
+            assertEquals(View.VISIBLE, browser.webPanel.closePage.getVisibility());
+            browser.deactivate(); state.closeWeb();
+        }
+    }
+
     @Test public void filePreviewWebLinksUseTheSameInternalBrowserAndRetainTheSelectedFile() throws Exception {
         try (ActivityController<Activity> activity = Robolectric.buildActivity(Activity.class).setup()) {
             NativeUi ui = new NativeUi(activity.get(), false, "en");

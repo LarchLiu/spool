@@ -56,8 +56,13 @@ func desktopWebPanelNavigation(address, target string) (desktopWebPanelRequest, 
 		len(params.Get("state")) > 16384 || json.Unmarshal([]byte(params.Get("state")), &request) != nil {
 		return request, true, false
 	}
-	if request.ID == "" || len(request.ID) > 128 || request.Command == "" || len(request.Command) > 128 ||
-		(request.Action != "navigate" && request.Action != "reload") || !webPanelAddressAllowed(request.URL) {
+	if request.ID == "" || len(request.ID) > 128 || request.Command == "" || len(request.Command) > 128 {
+		return request, true, false
+	}
+	if request.Action == "close" {
+		return request, true, request.URL == "" && !request.Visible && request.Bounds == [4]float64{}
+	}
+	if (request.Action != "navigate" && request.Action != "reload") || !webPanelAddressAllowed(request.URL) {
 		return request, true, false
 	}
 	x, y, w, h := request.Bounds[0], request.Bounds[1], request.Bounds[2], request.Bounds[3]
@@ -128,6 +133,12 @@ func closeDesktopWebPanel(chat *desktopServerChat) {
 
 func (p *panel) updateDesktopWebPanel(chat *desktopServerChat, request desktopWebPanelRequest) {
 	if p.quitting || p.chatView != chat.view || p.tab != "Chat" {
+		return
+	}
+	if request.Action == "close" {
+		closeDesktopWebPanel(chat)
+		_ = desktopWebPanelChanged.EmitPage(chat.view.Page(), desktopWebPanelStatus{Request: request.ID})
+		p.window.Invalidate()
 		return
 	}
 	web := chat.webPanel

@@ -19,6 +19,9 @@ Switching panels or collapsing the sidebar keeps the page mounted. Desktop
 and Android can refresh the current page. Addresses and pages stay in the
 current app session and are not synchronized or saved to the server.
 Addresses refer to the client computer, so `localhost` is not a remote Spool host.
+Use the **Close web page** (×) button beside the address to release the current
+page and clear the address. The Web panel stays open for another address;
+switching to Project or collapsing the sidebar continues to preserve the page.
 
 Desktop uses an independent system WebView inside the sidebar. Websites load as
 top-level pages, so sites that refuse iframe embedding can still display. Each

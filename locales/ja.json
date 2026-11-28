@@ -1378,6 +1378,7 @@
   "Enter a web address": "Web アドレスを入力",
   "Go to address": "アドレスを開く",
   "Refresh page": "ページを更新",
+  "Close web page": "Web ページを閉じる",
   "Web page": "Web ページ",
   "Enter a valid HTTP or HTTPS address.": "有効な HTTP または HTTPS アドレスを入力してください。",
   "Git panel": "Git",

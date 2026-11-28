@@ -65,6 +65,33 @@ func TestDesktopWebPanelRejectsUnusableURL(t *testing.T) {
 	}
 }
 
+func TestDesktopWebPanelCloseHint(t *testing.T) {
+	const origin = "http://127.0.0.1:8787"
+	request := desktopWebPanelRequest{ID: "close-1", Command: "page-2", Action: "close"}
+	accepted := func(r desktopWebPanelRequest) bool {
+		data, _ := json.Marshal(r)
+		target := origin + desktopWebPanelPath + "?" + url.Values{"state": {string(data)}}.Encode()
+		got, reserved, ok := desktopWebPanelNavigation(origin, target)
+		return reserved && ok && got == r
+	}
+	if !accepted(request) {
+		t.Fatal("closing an unloaded page must not require a URL or viewport")
+	}
+	for _, mutate := range []func(*desktopWebPanelRequest){
+		func(r *desktopWebPanelRequest) { r.Visible = true },
+		func(r *desktopWebPanelRequest) { r.URL = "https://example.org/" },
+		func(r *desktopWebPanelRequest) { r.Bounds[2] = .5 },
+		func(r *desktopWebPanelRequest) { r.ID = "" },
+		func(r *desktopWebPanelRequest) { r.Command = "" },
+	} {
+		invalid := request
+		mutate(&invalid)
+		if accepted(invalid) {
+			t.Errorf("invalid close accepted: %+v", invalid)
+		}
+	}
+}
+
 func TestDesktopWebPanelPopupPolicy(t *testing.T) {
 	request := mygo.WindowOpenRequest{URL: "https://example.org/"}
 	if desktopWebPanelPopupAllowed(request, true) {

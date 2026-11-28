@@ -1378,6 +1378,7 @@
   "Enter a web address": "输入网页地址",
   "Go to address": "访问地址",
   "Refresh page": "刷新网页",
+  "Close web page": "关闭网页",
   "Web page": "网页",
   "Enter a valid HTTP or HTTPS address.": "请输入有效的 HTTP 或 HTTPS 地址。",
   "Git panel": "Git",

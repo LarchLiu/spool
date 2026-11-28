@@ -32,6 +32,7 @@ func (p *panel) smokeWebPanelOnly(report string, result chan<- error) {
 			"project_switch_preserves_page": true, "modal_hides_page": true, "refresh_reloads": true,
 			"menu_backdrop_hides_page":      true,
 			"same_document_address_updates": true, "refresh_retries_failed_address": true,
+			"close_destroys_page": true, "reopen_after_close_starts_fresh": true,
 			"external_url": os.Getenv("SPOOL_WEB_PANEL_EXTERNAL_URL"),
 		})
 		err = os.WriteFile(report, body, 0o600)
@@ -309,6 +310,41 @@ input.dispatchEvent(new Event('input', {bubbles:true}));`, encoded))
 				return err
 			}
 		}
+	}
+	closePage := func() error {
+		_, err := page.EvalContext(ctx, `document.querySelector('.web-panel-address .lucide-x').closest('button').click();`)
+		return err
+	}
+	if err := closePage(); err != nil {
+		return err
+	}
+	if err := p.waitDesktopServerUI(ctx, func() bool { return chat.webPanel == nil && website.IsDestroyed() }); err != nil {
+		return fmt.Errorf("close destroys website: %w", err)
+	}
+	if err := waitChatScript(ctx, page, `return !document.querySelector('.web-panel').hidden && !document.querySelector('.web-panel-native-slot') && document.querySelector('.web-panel-address input').value === '';`); err != nil {
+		return fmt.Errorf("close clears page and address: %w", err)
+	}
+	if err := goTo(upstream.URL); err != nil {
+		return err
+	}
+	var reopened *mygo.WebView
+	if err := p.waitDesktopServerUI(ctx, func() bool {
+		if chat.webPanel == nil || !chat.webPanel.request.Visible || chat.webPanel.view == website {
+			return false
+		}
+		reopened = chat.webPanel.view
+		return true
+	}); err != nil {
+		return fmt.Errorf("new website after closing: %w", err)
+	}
+	if err := waitChatScript(ctx, reopened.Page(), `return document.querySelector('#note')?.value === '' && localStorage.getItem('visits') === '1';`); err != nil {
+		return fmt.Errorf("new website has a fresh session: %w", err)
+	}
+	if err := closePage(); err != nil {
+		return err
+	}
+	if err := p.waitDesktopServerUI(ctx, func() bool { return chat.webPanel == nil && reopened.IsDestroyed() }); err != nil {
+		return fmt.Errorf("close reopened website: %w", err)
 	}
 	return nil
 }

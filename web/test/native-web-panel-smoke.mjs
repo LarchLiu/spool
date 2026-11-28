@@ -54,13 +54,16 @@ const server = await createTestViteServer(
           };
           function Scene() {
             const [active, setActive] = React.useState(false);
+            const [url, setURL] = React.useState('https://example.org/');
             const [revision, revise] = React.useState(0);
-            const { slot, status } = useNativeWebPanel(active, 'https://example.org/', revision, 'navigate', send);
+            const { slot, status } = useNativeWebPanel(active, url, revision, 'navigate', send);
             return React.createElement('div', { className: 'app right-collapsed' },
               React.createElement('button', { id: 'open', onClick: () => setActive(true) }, 'Open'),
               React.createElement('button', { id: 'retry', onClick: () => revise((n) => n + 1) }, 'Retry'),
+              React.createElement('button', { id: 'close', onClick: () => { setURL(''); revise((n) => n + 1); } }, 'Close page'),
+              React.createElement('button', { id: 'navigate', onClick: () => { setURL('https://example.org/'); revise((n) => n + 1); } }, 'Navigate'),
               React.createElement('aside', { className: 'file-sidebar' + (active ? ' open' : '') },
-                React.createElement('div', { id: 'slot', ref: slot, style: {width:'100%',height:'70vh'} })),
+                url && React.createElement('div', { id: 'slot', ref: slot, style: {width:'100%',height:'70vh'} })),
               status?.failed && React.createElement('p', { role: 'alert' }, 'Not acknowledged'));
           }
           createRoot(document.getElementById('root')).render(React.createElement(Scene));`;
@@ -116,6 +119,16 @@ try {
         .locator(".chat-menu-backdrop")
         .evaluate((node) => node.click());
       await page.waitForFunction(() => hints.at(-1).visible);
+      await page.locator("#close").evaluate((button) => button.click());
+      await page.waitForFunction(() => hints.at(-1).action === "close");
+      const closed = await page.evaluate(() => hints.at(-1));
+      assert.equal(closed.visible, false);
+      assert.equal(closed.url, "");
+      assert.deepEqual(closed.bounds, [0, 0, 0, 0]);
+      assert.equal(await page.locator("#slot").count(), 0);
+      await page.locator("#navigate").evaluate((button) => button.click());
+      await page.waitForFunction(() => hints.at(-1).visible && hints.at(-1).action === "navigate");
+      assert.notEqual(await page.evaluate(() => hints.at(-1).command), closed.command);
       await page.evaluate(() => {
         window.acknowledge = false;
       });
@@ -132,7 +145,7 @@ try {
     }
   }
   console.log(
-    "Native bridge verified with Chrome and WebKit: slide-in bounds, menu backdrop, and bounded unacknowledged requests.",
+    "Native bridge verified with Chrome and WebKit: slide-in bounds, menu backdrop, page close/reopen, and bounded unacknowledged requests.",
   );
 } finally {
   for (const finish of cleanups.reverse()) await finish();

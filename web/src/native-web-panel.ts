@@ -36,7 +36,7 @@ export function webPanelBounds(rect: DOMRect, width: number, height: number) {
 type NativeWebPanelHint = {
   id: string;
   command: string;
-  action: "navigate" | "reload";
+  action: "navigate" | "reload" | "close";
   url: string;
   visible: boolean;
   bounds: number[];
@@ -66,8 +66,7 @@ export function useNativeWebPanel(
   const sequence = useRef(0);
   const command = instance.current + ":" + revision;
   useEffect(() => {
-    const node = slot.current;
-    if (!supported || !url || !node) return;
+    if (!supported) return;
     let stopped = false;
     let frame = 0;
     let retry: ReturnType<typeof setTimeout> | undefined;
@@ -111,6 +110,27 @@ export function useNativeWebPanel(
       retry = setTimeout(resend, 150);
       sendHint(hint);
     };
+    const stopRequest = () => {
+      stopped = true;
+      clearTimeout(retry);
+      window.removeEventListener("spool:web-panel", receive);
+    };
+    window.addEventListener("spool:web-panel", receive);
+    if (!url) {
+      send({
+        command,
+        action: "close",
+        url: "",
+        visible: false,
+        bounds: [0, 0, 0, 0],
+      });
+      return stopRequest;
+    }
+    const node = slot.current;
+    if (!node) {
+      stopRequest();
+      return;
+    }
     const measure = () => {
       frame = 0;
       const rect = node.getBoundingClientRect();
@@ -180,7 +200,6 @@ export function useNativeWebPanel(
       cancelAnimationFrame(frame);
       measure();
     });
-    window.addEventListener("spool:web-panel", receive);
     window.addEventListener("resize", schedule);
     window.addEventListener("scroll", schedule, true);
     // Re-send unchanged geometry on selecting a previously backgrounded tab.
@@ -199,12 +218,10 @@ export function useNativeWebPanel(
     });
     measure();
     return () => {
-      stopped = true;
-      clearTimeout(retry);
+      stopRequest();
       cancelAnimationFrame(frame);
       resize.disconnect();
       mutation.disconnect();
-      window.removeEventListener("spool:web-panel", receive);
       window.removeEventListener("resize", schedule);
       window.removeEventListener("scroll", schedule, true);
       window.removeEventListener("spool:server-selected", selected);

@@ -107,6 +107,7 @@ try {
       const address = page.getByRole("textbox", { name: "Web address", exact: true });
       assert.equal(await address.evaluate(node => node === document.activeElement), true);
       assert.equal(await page.locator(".web-panel-frame").count(), 0);
+      assert.equal(await button("Close web page").count(), 0);
       assert.equal(await button("Refresh page").count(), 0);
       await address.fill("javascript:alert(1)"); await address.press("Enter");
       assert.equal(await address.getAttribute("aria-invalid"), "true");
@@ -118,7 +119,9 @@ try {
       await frame.getByText("Workspace isolated", { exact: true }).waitFor();
       const externalBounds = await page.getByRole("link", {name: "Open in Browser", exact: true}).boundingBox();
       const goBounds = await button("Go to address").boundingBox();
-      assert.ok(externalBounds.x >= goBounds.x + goBounds.width, "external browser action is rightmost in the URL row");
+      const closeBounds = await button("Close web page").boundingBox();
+      assert.ok(closeBounds.x >= goBounds.x + goBounds.width, "page close action follows Go in the URL row");
+      assert.ok(externalBounds.x >= closeBounds.x + closeBounds.width, "external browser action is rightmost in the URL row");
       assert.ok(Math.abs(externalBounds.y - goBounds.y) < 2, "URL actions stay on one row");
       await frame.getByRole("button", { name: "0", exact: true }).click();
       await frame.getByRole("textbox", { name: "Page note" }).fill("Preserve page state");
@@ -152,7 +155,9 @@ try {
       await button("Web").click();
       assert.equal(await frame.getByRole("textbox", { name: "Page note" }).inputValue(), "Preserve page state");
       assert.equal(await frame.getByRole("button", { name: "1", exact: true }).count(), 1);
-      await button("Collapse file sidebar").click(); await page.evaluate(() => window.setSidebarActive(true));
+      await button("Collapse file sidebar").click();
+      await panel.waitFor({ state: "hidden" });
+      await page.evaluate(() => window.setSidebarActive(true));
       await panel.waitFor();
       assert.equal(await frame.getByRole("textbox", { name: "Page note" }).inputValue(), "Preserve page state");
       await frame.getByRole("link", { name: "Next page" }).click();
@@ -165,6 +170,21 @@ try {
       await button("Project panel").click(); await button("Web").click();
       await frame.getByRole("heading", { name: "Cross-origin fixture page" }).waitFor();
       await button("Go to address").click();
+      await frame.getByRole("button", { name: "0", exact: true }).waitFor();
+      assert.equal(await frame.getByRole("textbox", { name: "Page note" }).inputValue(), "");
+      await address.fill("javascript:alert(1)"); await address.press("Enter");
+      await page.getByRole("alert").waitFor();
+      await button("Close web page").click();
+      assert.equal(await panel.isVisible(), true, "closing the page keeps the Web panel open");
+      assert.equal(await page.locator(".web-panel-frame").count(), 0, "closing the page removes its browsing context");
+      assert.equal(await address.inputValue(), "");
+      assert.equal(await address.evaluate(node => node === document.activeElement), true);
+      assert.equal(await page.getByRole("alert").count(), 0);
+      assert.equal(await button("Close web page").count(), 0);
+      assert.equal(await page.getByRole("link", { name: "Open in Browser" }).count(), 0);
+      await button("Project panel").click(); await button("Web").click();
+      assert.equal(await page.locator(".web-panel-frame").count(), 0, "switching panels cannot restore a closed page");
+      await address.fill(`${origin}/__preview`); await address.press("Enter");
       await frame.getByRole("button", { name: "0", exact: true }).waitFor();
       assert.equal(await frame.getByRole("textbox", { name: "Page note" }).inputValue(), "");
       await address.fill(`${origin}/__blocked`); await address.press("Enter");
@@ -182,7 +202,7 @@ try {
     } finally { await context.close(); await browser.close(); browser = undefined; }
   }
   await writeFile(path.join(output, "browser-report.json"), JSON.stringify(reports, null, 2) + "\n");
-  console.log(`Verified Web/Project switching, URL validation, sandboxing, iframe navigation, explicit address reopening and external fallback in ${reports.length} browser scenes.`);
+  console.log(`Verified Web/Project switching, page closing/reopening, URL validation, sandboxing, iframe navigation and external fallback in ${reports.length} browser scenes.`);
 } finally {
   await browser?.close(); for (const finish of cleanup.reverse()) await finish();
 }

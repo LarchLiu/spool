@@ -99,6 +99,7 @@ final class NativeText {
             case "Close private chat": value = "关闭私聊"; break;
             case "Close settings": value = "关闭设置"; break;
             case "Close sidebar": value = "关闭侧边栏"; break;
+            case "Close web page": value = "关闭网页"; break;
             case "Code copied": value = "代码已复制"; break;
             case "Code review": value = "代码审查"; break;
             case "Collapse commit area": value = "收起提交区"; break;
@@ -729,6 +730,7 @@ final class NativeText {
             case "Close private chat": value = "プライベートチャットを閉じる"; break;
             case "Close settings": value = "設定を閉じる"; break;
             case "Close sidebar": value = "サイドバーを閉じる"; break;
+            case "Close web page": value = "Web ページを閉じる"; break;
             case "Code copied": value = "コードをコピーしました"; break;
             case "Code review": value = "コードレビュー"; break;
             case "Collapse commit area": value = "コミット欄を折りたたむ"; break;

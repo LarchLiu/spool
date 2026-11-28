@@ -18,7 +18,7 @@ final class NativeWebPanel extends LinearLayout {
     final EditText address;
     final TextView error;
     final FrameLayout page;
-    final NativeUi.IconButton refresh, externalButton;
+    final NativeUi.IconButton refresh, closePage, externalButton;
     private final NativeUi ui;
     private final NativeFileModel state;
     private boolean active, editing, syncing, invalidAddress;
@@ -59,6 +59,9 @@ final class NativeWebPanel extends LinearLayout {
         };
         LayoutParams go = new LayoutParams(ui.dp(32), ui.dp(32)); go.setMarginStart(ui.dp(4));
         form.addView(ui.icon("arrow-right", 18, ui.t("Go to address"), submit), go);
+        closePage = ui.icon("close", 18, ui.t("Close web page"), this::closePage);
+        closePage.setVisibility(GONE);
+        form.addView(closePage, new LayoutParams(ui.dp(32), ui.dp(32)));
         externalButton = ui.icon("external-link", 18, ui.t("Open in Browser"), () -> {
             if (active && state.webSession != null && !state.webSession.url.isEmpty()) external.accept(state.webSession.url);
         });
@@ -99,13 +102,24 @@ final class NativeWebPanel extends LinearLayout {
 
     boolean back() { return active && state.webSession != null && state.webSession.back(); }
 
+    private void closePage() {
+        if (!active) return;
+        state.closeWeb();
+        editing = invalidAddress = false;
+        syncing = true; address.setText(""); syncing = false;
+        refresh.setEnabled(false); closePage.setVisibility(GONE); externalButton.setVisibility(GONE);
+        bindError(); address.requestFocus();
+    }
+
     private void bindPage() {
         NativeWebSession session = state.webSession;
         if (session == null || session.listener != listener) return;
         if (!editing) {
             syncing = true; address.setText(session.url); syncing = false;
         }
-        refresh.setEnabled(!session.url.isEmpty()); externalButton.setVisibility(session.url.isEmpty() ? GONE : VISIBLE);
+        refresh.setEnabled(!session.url.isEmpty());
+        closePage.setVisibility(session.url.isEmpty() ? GONE : VISIBLE);
+        externalButton.setVisibility(session.url.isEmpty() ? GONE : VISIBLE);
         bindError();
         if (session.view != null && session.view.getParent() != page) {
             if (session.view.getParent() instanceof android.view.ViewGroup)
