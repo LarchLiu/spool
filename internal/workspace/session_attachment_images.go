@@ -18,13 +18,14 @@ func archivedUserImage(chat chatmodel.Session, path string) string {
 }
 
 // Native history can retain a temporary image path after its upload directory
-// is gone. Recover only pixels paired with that exact user attachment, on demand.
+// is gone, including during a live turn with no history page yet. Recover only
+// pixels paired with that exact user attachment, on demand.
 func (a *App) archivedUserImageResponse(w http.ResponseWriter, r *http.Request, chat chatmodel.Session, path string) bool {
 	if r.URL.Query().Get("office") == "1" || r.URL.Query().Get("preview") == "1" {
 		return false
 	}
 	source := archivedUserImage(chat, path)
-	if source == "" && chat.History != nil && chat.History.Native && chat.NativeSessionPath != "" {
+	if source == "" && chat.NativeSessionPath != "" {
 		err := a.store.historyCache.read(chat.Backend, chat.NativeSessionPath, func(file *nativeHistory) error {
 			complete, err := a.store.readHistorySnapshot(chat, file)
 			if err == nil {
@@ -77,7 +78,7 @@ func (a *App) archivedUploadResponse(w http.ResponseWriter, r *http.Request, cha
 	}
 	snapshot := a.snapshot(chat)
 	path := uploadedImagePath(snapshot, id)
-	if path == "" && snapshot.History != nil && snapshot.History.Native && chat.NativeSessionPath != "" {
+	if path == "" && chat.NativeSessionPath != "" {
 		err := a.store.historyCache.read(chat.Backend, chat.NativeSessionPath, func(file *nativeHistory) error {
 			complete, err := a.store.readHistorySnapshot(chat, file)
 			if err == nil {

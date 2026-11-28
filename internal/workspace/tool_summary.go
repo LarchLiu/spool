@@ -252,7 +252,7 @@ func toolChangeSuffix(text string) string {
 }
 
 func toolPartRef(chatID string, turn chatmodel.Turn, index int, part chatmodel.Part) string {
-	if turn.NativeHistory && turn.NativeTurnID != "" && part.ID != "" {
+	if (turn.NativeHistory || nativeImageView(turn, part)) && nativePartTurnID(turn, part) != "" && part.ID != "" {
 		return nativeToolRef(chatID, nativePartTurnID(turn, part), part)
 	}
 	return toolBodyVersion(chatID + ":" + turn.ID + ":" + strconv.Itoa(index-turn.PartStart) + ":" + part.Kind + ":" + part.ID)
@@ -286,7 +286,7 @@ func slimToolDetails(chat chatmodel.Session) chatmodel.Session {
 			part.Tool.Href = "/chats/" + chat.ID + "/tool-detail?ref=" + part.Tool.Ref
 			part.Tool.ImageURLs = nil
 			imageCount := len(part.Images)
-			if turn.NativeHistory && part.Kind == "tool_use" && part.Tool.Kind == "image" {
+			if (turn.NativeHistory || nativeImageView(turn, *part)) && part.Kind == "tool_use" && part.Tool.Kind == "image" {
 				imageCount = max(imageCount, len(part.Tool.ImagePaths))
 			}
 			for index := range imageCount {

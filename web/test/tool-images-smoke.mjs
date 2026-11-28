@@ -46,6 +46,8 @@ async function until(check) {
   throw new Error('Timed out: ' + check.toString());
 }
 const errors = [];
+const reportError = console.error.bind(console);
+console.error = (...args) => { errors.push(args.map(String).join(' ')); reportError(...args); };
 window.addEventListener('error', event => errors.push(event.message));
 window.addEventListener('unhandledrejection', event => errors.push(String(event.reason)));
 (async () => {
@@ -64,6 +66,12 @@ window.addEventListener('unhandledrejection', event => errors.push(String(event.
     report.noRawToolBodies = !document.querySelector('.tool-detail, .tool-detail-block, .tool-result-source');
     const claude = document.querySelectorAll('.viewed-images')[1];
     report.claudeResultsPaired = claude.querySelector('img').alt === 'claude page 1.png' && claude.querySelector('img').src.includes('ref=claude-0');
+    document.querySelector('.viewed-image[aria-label="Image unavailable: codex page 6.png"]').click();
+    const missingDialog = await until(() => document.querySelector('dialog.image-preview[open]'));
+    await until(() => missingDialog.querySelector('[role="status"]')?.textContent.includes('File not found'));
+    report.failedSavedImageKeepsItsPreviewAndRetry = missingDialog.querySelector('a[download]').getAttribute('href').includes('/tool-image?ref=native-tool-') && [...missingDialog.querySelectorAll('button')].some(button => button.textContent === 'Retry');
+    missingDialog.querySelector('[aria-label="Close preview"]').click();
+    await until(() => !document.querySelector('dialog.image-preview'));
     const group = document.querySelector('.viewed-images');
     group.querySelector('button').click();
     await until(() => !group.querySelector('.viewed-image-thumbnails'));
@@ -122,7 +130,8 @@ const server = createServer(async (req, res) => {
     res.setHeader("Content-Type", "image/png");
     return res.end(image);
   }
-  if (path.startsWith("/api/")) return json({ path: ".", entries: [], truncated: false });
+  if (path.endsWith("/files")) return json({ path: ".", entries: [], truncated: false });
+  if (path.startsWith("/api/")) return json([]);
   try {
     assert.ok(!path.includes(".."));
     const file = path === "/" ? "index.html" : path.slice(1);

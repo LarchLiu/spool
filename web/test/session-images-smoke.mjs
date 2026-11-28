@@ -23,12 +23,17 @@ try {
       if (surface === "desktop") await context.addInitScript(() => { window.spoolDesktop = true; window.mygo = { platform: "darwin" }; });
       assert.equal((await context.request.post(origin + "/api/login", { headers: { Origin: origin }, data: { username: "owner", password: "test-password-2026" } })).status(), 200);
       const page = await context.newPage();
-      await page.route("**/__desktop/view?*", route => route.fulfill({ status: 204 }));
+      // The native window consumes all presentation notifications. A browser
+      // fixture must cancel them too, including session and server changes.
+      await page.route("**/__desktop/**", route => route.fulfill({ status: 204 }));
       const errors = [];
+      const consoleErrors = [];
       page.on("pageerror", error => errors.push(error.message));
+      page.on("console", message => { if (message.type() === "error") consoleErrors.push(message.text()); });
       await page.goto(origin + "/?chat=" + process.env.SPOOL_IMAGE_CHAT);
       const card = page.locator(".user-row .attachment-open").first();
-      await card.waitFor();
+      try { await card.waitFor(); }
+      catch (error) { throw new Error(JSON.stringify({ surface, errors, consoleErrors, page: await page.locator("body").innerText() }), { cause: error }); }
       await card.locator("img").evaluate(async image => { if (!image.complete) await new Promise(resolve => image.addEventListener("load", resolve, { once: true })); assertImage(image); function assertImage(image) { if (!image.naturalWidth) throw new Error("Image did not load"); } });
       const source = await card.locator("img").getAttribute("src");
       assert.ok(source.includes("image=1"));

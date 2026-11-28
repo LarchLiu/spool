@@ -5,9 +5,19 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	chatmodel "spool/internal/model"
 )
 
 var imageToolName = regexp.MustCompile(`(?:^|\.|__)(?:view_?image|image_?view)$`)
+
+// Codex's live imageView item omits pixels just like its history item. Keep
+// the native locator from the first live frame so removing the source file,
+// completing the turn or reloading history does not change the image resource.
+func nativeImageView(turn chatmodel.Turn, part chatmodel.Part) bool {
+	return turn.Backend == chatmodel.BackendCodex && part.Kind == "tool_use" &&
+		part.ID != "" && nativePartTurnID(turn, part) != "" && len(viewedImagePaths(part.Name, part.Text)) > 0
+}
 
 // Preserve the complete native path separately from the shortened activity
 // label. Lazy tool bodies are omitted from history responses.

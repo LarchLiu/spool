@@ -463,15 +463,16 @@ function ViewedImage({ path = "", source, t }: { path?: string; source?: string;
   const name = path.replaceAll("\\", "/").split("/").pop() || "image";
   const [failedURL, setFailedURL] = useState<string>();
   const available = url && failedURL !== url;
+  const canPreview = url && previewImage && (source || available);
   return (
     <button
       type="button"
       className="viewed-image"
       title={path}
       aria-label={available ? t("Preview {name}", { name }) : t("Image unavailable: {name}", { name })}
-      disabled={!available && (!target || !openFile)}
+      disabled={!available && !canPreview && (!target || !openFile)}
       onClick={() => {
-        if (available && previewImage) previewImage(name, url);
+        if (canPreview) previewImage(name, url);
         else if (target) openFile?.(target);
       }}
     >

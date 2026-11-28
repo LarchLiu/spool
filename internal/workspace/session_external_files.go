@@ -172,7 +172,7 @@ func (a *App) externalSessionFile(w http.ResponseWriter, r *http.Request, chat c
 	// Only when the loaded turns cannot settle this explicit file read is the
 	// authoritative rollout inspected; opening history and tool details still
 	// use native paging.
-	if snapshot.History != nil && snapshot.History.Native && chat.NativeSessionPath != "" && !referenced {
+	if chat.NativeSessionPath != "" && !referenced {
 		var complete chatmodel.Session
 		err := a.store.historyCache.read(chat.Backend, chat.NativeSessionPath, func(file *nativeHistory) error {
 			var err error

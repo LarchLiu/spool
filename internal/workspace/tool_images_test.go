@@ -124,14 +124,114 @@ func TestCodexNativeImageViewPreviewsSavedPixelsAfterFileRemovalAndWindowEvictio
 		part.ID = "call-without-saved-output"
 		body, _ := json.Marshal(map[string]string{"path": test.path})
 		part.Text = string(body)
-		turn := chatmodel.Turn{NativeHistory: true, NativeTurnID: "image-turn", PartEnd: 1}
-		chat.NativeSessionPath, chat.Turns = native, []chatmodel.Turn{turn}
-		chat.Transcript.Parts = []chatmodel.Part{part}
-		w := httptest.NewRecorder()
-		r := httptest.NewRequest("GET", "/?index=0&ref="+url.QueryEscape(toolPartRef(chat.ID, turn, 0, part)), nil)
-		a.toolImageResponse(w, r, chat)
-		if w.Code != test.status || w.Code == 200 && !bytes.Equal(w.Body.Bytes(), image) {
-			t.Fatalf("file fallback: %d, want %d: %s", w.Code, test.status, w.Body.String())
+		for _, history := range []bool{false, true} {
+			turn := chatmodel.Turn{Backend: chatmodel.BackendCodex, NativeHistory: history, NativeTurnID: "image-turn", PartEnd: 1}
+			chat.NativeSessionPath, chat.Turns = native, []chatmodel.Turn{turn}
+			chat.Transcript.Parts = []chatmodel.Part{part}
+			w := httptest.NewRecorder()
+			r := httptest.NewRequest("GET", "/?index=0&ref="+url.QueryEscape(toolPartRef(chat.ID, turn, 0, part)), nil)
+			a.toolImageResponse(w, r, chat)
+			if w.Code != test.status || w.Code == 200 && !bytes.Equal(w.Body.Bytes(), image) {
+				t.Fatalf("file fallback (history=%v): %d, want %d: %s", history, w.Code, test.status, w.Body.String())
+			}
+		}
+	}
+}
+
+func TestCodexLiveImageViewUsesSavedPixelsBeforeAndAfterCompletion(t *testing.T) {
+	s := testStore(t)
+	owner, member := testUser(t, s, "owner"), testUser(t, s, "member")
+	project := testProject(t, s, owner, member)
+	project.AllowExternalFiles = false
+	if _, err := s.SaveProject(project); err != nil {
+		t.Fatal(err)
+	}
+	chat, err := s.CreateChat(owner.ID, project.ID, chatmodel.BackendCodex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pixels := imageFixture(t)
+	imagePath := writeSessionFile(t, t.TempDir(), "temporary screenshot.png", string(pixels))
+	native := filepath.Join(t.TempDir(), "rollout.jsonl")
+	appendTitleRecord(t, native, map[string]any{"type": "event_msg", "payload": map[string]any{"type": "task_started", "turn_id": "image-turn"}})
+	appendTitleRecord(t, native, map[string]any{"type": "response_item", "payload": map[string]any{"type": "function_call_output", "call_id": "image-call", "output": []any{map[string]any{"type": "input_image", "image_url": "data:image/png;base64," + base64.StdEncoding.EncodeToString(pixels)}}}})
+	if err := s.SetNativeSessionPath(chat.ID, "native-image-thread", native); err != nil {
+		t.Fatal(err)
+	}
+	fake := &imageCodexHistory{path: imagePath}
+	s.codexHistory.reader = fake
+	a := NewApp(s, &fakeRunner{}, "", "")
+	t.Cleanup(func() { _ = a.Close() })
+	cookie, _ := loginRequest(t, a, owner.Username)
+	other, _ := loginRequest(t, a, member.Username)
+	turn, err := s.BeginTurn(chat.ID, "Inspect the screenshot")
+	if err != nil {
+		t.Fatal(err)
+	}
+	turn.NativeTurnID = "image-turn"
+	turn.Parts = append(turn.Parts, fake.imagePart())
+	turn = a.seedLiveTurn(chat, turn)
+	if err := s.SaveRunningTurn(chat.ID, turn); err != nil {
+		t.Fatal(err)
+	}
+
+	var endpoint string
+	for _, phase := range []string{"live", "original removed", "completed", "history"} {
+		switch phase {
+		case "original removed":
+			if err := os.Remove(imagePath); err != nil {
+				t.Fatal(err)
+			}
+		case "completed":
+			if err := s.FinishTurn(chat.ID, turn.ID, agent.AgentResult{TurnID: "image-turn"}, nil, chatmodel.StatusCompleted); err != nil {
+				t.Fatal(err)
+			}
+			turn.Status = chatmodel.StatusCompleted
+			a.liveMu.Lock()
+			delete(a.live, chat.ID)
+			a.completed[chat.ID] = completedTurn{turn: turn, spans: 1}
+			a.liveMu.Unlock()
+		case "history":
+			a.liveMu.Lock()
+			delete(a.completed, chat.ID)
+			a.liveMu.Unlock()
+		}
+		w := apiRequest(a, "GET", "/api/chats/"+chat.ID+"?tool_details=lazy", "", cookie, "")
+		var page chatmodel.Session
+		if err := json.Unmarshal(w.Body.Bytes(), &page); err != nil || w.Code != 200 {
+			t.Fatalf("%s history: %d %s (%v)", phase, w.Code, w.Body.String(), err)
+		}
+		var image *chatmodel.ToolSummary
+		for _, part := range page.Transcript.Parts {
+			if part.ID == "image-call" && part.Kind == "tool_use" {
+				image = part.Tool
+			}
+		}
+		if image == nil || len(image.ImageURLs) != 1 || !strings.Contains(image.ImageURLs[0], "ref=native-tool-") {
+			t.Fatalf("%s image has no persistent URL: %+v", phase, image)
+		}
+		if endpoint == "" {
+			endpoint = image.ImageURLs[0]
+		} else if endpoint != image.ImageURLs[0] {
+			t.Fatalf("%s replaced the image's identity: %s -> %s", phase, endpoint, image.ImageURLs[0])
+		}
+		w = apiRequest(a, "GET", endpoint, "", cookie, "")
+		if w.Code != 200 || !bytes.Equal(w.Body.Bytes(), pixels) || w.Header().Get("Content-Type") != "image/png" {
+			t.Fatalf("%s image: %d %s", phase, w.Code, w.Body.String())
+		}
+		if w := apiRequest(a, "HEAD", endpoint, "", cookie, ""); w.Code != 200 || w.Body.Len() != 0 {
+			t.Fatalf("%s HEAD image: %d %s", phase, w.Code, w.Body.String())
+		}
+		if w := apiRequest(a, "GET", strings.Replace(endpoint, "index=0", "index=1", 1), "", cookie, ""); w.Code != 404 {
+			t.Fatalf("%s out-of-range image: %d %s", phase, w.Code, w.Body.String())
+		}
+		for _, denied := range []struct {
+			cookie *http.Cookie
+			status int
+		}{{other, 404}, {nil, 401}} {
+			if w := apiRequest(a, "GET", endpoint, "", denied.cookie, ""); w.Code != denied.status {
+				t.Fatalf("%s image authorization: %d, want %d", phase, w.Code, denied.status)
+			}
 		}
 	}
 }

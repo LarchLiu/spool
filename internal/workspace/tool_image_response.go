@@ -11,7 +11,7 @@ import (
 
 // Native image results carry their pixels in the transcript. Serve them
 // on demand through the same chat authorization as tool details, even after the
-// original file has been removed. History responses carry only these URLs.
+// original file has been removed. Live and history responses carry only URLs.
 func (a *App) toolImageResponse(w http.ResponseWriter, r *http.Request, chat chatmodel.Session) {
 	if chat.History != nil && chat.History.Error != "" {
 		apiError(w, 503, "Native session history is unavailable")
@@ -31,7 +31,7 @@ func (a *App) toolImageResponse(w http.ResponseWriter, r *http.Request, chat cha
 			}
 			images := part.Images
 			paths := viewedImagePaths(part.Name, part.Text)
-			if len(images) == 0 && turn.NativeHistory && part.Kind == "tool_use" && index < len(paths) && chat.NativeSessionPath != "" {
+			if len(images) == 0 && (turn.NativeHistory || nativeImageView(turn, part)) && part.Kind == "tool_use" && index < len(paths) && chat.NativeSessionPath != "" {
 				images, err = agent.ReadCodexToolImages(r.Context(), chat.NativeSessionPath, nativePartTurnID(turn, part), part.ID)
 				if err != nil {
 					apiError(w, 503, "Native session history is unavailable")
