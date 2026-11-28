@@ -117,42 +117,44 @@ export function FileSidebar(props: Props) {
       inert={!props.active}
       aria-label={props.t(webOpen ? "Web panel" : "Project files")}
     >
-      <div className="file-workspace-panel" hidden={webOpen}>
-        {props.project ? (
-          <ProjectFiles
-            key={directoryScope}
-            {...props}
-            active={props.active && !webOpen && !pending}
-            workspacePending={pending}
-            onWeb={openWeb}
-            chatID={directory.chatID}
-            workspace={directory.workspace}
-            workspaces={directory.workspaces}
-            directoryScope={directoryScope}
-            panel={panel}
-            onSelectPanel={setPanel}
-            project={props.project}
-            onDownload={download.download}
-            downloading={download.downloading}
+      <div className="file-sidebar-panels">
+        <div className="file-workspace-panel" hidden={webOpen} inert={webOpen}>
+          {props.project ? (
+            <ProjectFiles
+              key={directoryScope}
+              {...props}
+              active={props.active && !webOpen && !pending}
+              workspacePending={pending}
+              onWeb={openWeb}
+              chatID={directory.chatID}
+              workspace={directory.workspace}
+              workspaces={directory.workspaces}
+              directoryScope={directoryScope}
+              panel={panel}
+              onSelectPanel={setPanel}
+              project={props.project}
+              onDownload={download.download}
+              downloading={download.downloading}
+            />
+          ) : (
+            <>
+              <FileSidebarHeader t={props.t} onClose={props.onClose} onWeb={openWeb} />
+              <p className="file-panel-empty">
+                {props.t("Choose a project to browse its files.")}
+              </p>
+            </>
+          )}
+        </div>
+        {webVisited && (
+          <WebPanel
+            active={webOpen && props.active}
+            navigation={props.webNavigation}
+            t={props.t}
+            onProject={() => setWebOpen(false)}
+            onClose={props.onClose}
           />
-        ) : (
-          <>
-            <FileSidebarHeader t={props.t} onClose={props.onClose} onWeb={openWeb} />
-            <p className="file-panel-empty">
-              {props.t("Choose a project to browse its files.")}
-            </p>
-          </>
         )}
       </div>
-      {webVisited && (
-        <WebPanel
-          active={webOpen && props.active}
-          navigation={props.webNavigation}
-          t={props.t}
-          onProject={() => setWebOpen(false)}
-          onClose={props.onClose}
-        />
-      )}
       <FileDownloadStatus notice={download.notice} dismiss={download.dismiss} t={props.t} />
       <PanelResizeHandle
         side="right"

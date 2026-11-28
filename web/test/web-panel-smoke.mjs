@@ -13,6 +13,16 @@ const root = fileURLToPath(new URL("../../", import.meta.url));
 const { chromium, webkit } = createRequire(path.join(process.env.SPOOL_NODE_MODULES || path.join(root, "web/node_modules"), "__web_panel__.cjs"))("playwright");
 const output = path.join(root, "build/artifacts/web-panel");
 const cleanup = [], reports = [];
+const projectLayout = () => {
+  const panel = document.querySelector(".file-workspace-panel");
+  const split = panel.querySelector(".has-preview");
+  const tree = split.querySelector(".file-tree-pane");
+  const preview = split.querySelector(".file-preview-pane");
+  return [panel, split, tree, preview].map(node => {
+    const { x, y, width, height } = node.getBoundingClientRect();
+    return { x, y, width, height };
+  });
+};
 const source = `
 import React,{useState} from 'react';import {createRoot} from 'react-dom/client';
 import {FileSidebar} from '/src/file-sidebar.tsx';import {translator} from '/src/i18n.ts';import '/src/style.css';
@@ -55,9 +65,10 @@ try {
     ["chromium", chromium, 1280, "light", ""], ["chromium", chromium, 320, "light", ""],
     ["chromium", chromium, 1280, "dark", ""], ["chromium", chromium, 390, "dark", ""],
     ["webkit", webkit, 1280, "light", "&desktop=1"], ["chromium", chromium, 390, "light", "&empty=1"],
+    ["chromium", chromium, 1280, "light", "&compact=1"], ["webkit", webkit, 1280, "dark", "&desktop=1&compact=1"],
   ]) {
     browser = await driver.launch({ ...(engine === "chromium" ? { channel: "chrome" } : process.env.WEBKIT_BIN ? { executablePath: process.env.WEBKIT_BIN } : {}), headless: true });
-    const context = await browser.newContext({ viewport: { width, height: 900 }, serviceWorkers: "block" });
+    const context = await browser.newContext({ viewport: { width, height: extra.includes("compact") ? 420 : 900 } });
     const page = await context.newPage(); const errors = [];
     page.on("pageerror", error => errors.push(String(error)));
     page.setDefaultTimeout(15000);
@@ -71,9 +82,14 @@ try {
       await page.route(crossOriginURL, route => route.fulfill({
         contentType: "text/html", body: "<h1>Cross-origin fixture page</h1>",
       }));
+      await page.addInitScript(() => {
+        if (window === window.top && location.pathname === "/__web-panel")
+          localStorage.setItem("spool.file-preview-split.v1", "0.15");
+      });
       await page.goto(`${origin}/__web-panel?theme=${theme}${extra}`);
       const button = name => page.getByRole("button", { name, exact: true });
       const panel = page.locator(".web-panel");
+      let layout;
       if (!extra.includes("empty")) {
         await page.locator('[data-item-path="readme.txt"]').click();
         await page.getByRole("region", { name: "File preview", exact: true }).waitFor();
@@ -82,8 +98,12 @@ try {
         const webBounds = await button("Web").boundingBox();
         const searchBounds = await page.getByRole("searchbox", { name: "Search files", exact: true }).boundingBox();
         assert.ok(webBounds.x >= searchBounds.x + searchBounds.width, "Web control stays beside file search at narrow widths");
+        layout = await page.evaluate(projectLayout);
       }
       await button("Web").click(); await panel.waitFor();
+      if (layout) {
+        assert.equal(await page.getByRole("tree", { name: "Project file tree" }).count(), 0, "inactive Project controls stay out of the accessibility tree");
+      }
       const address = page.getByRole("textbox", { name: "Web address", exact: true });
       assert.equal(await address.evaluate(node => node === document.activeElement), true);
       assert.equal(await page.locator(".web-panel-frame").count(), 0);
@@ -105,9 +125,27 @@ try {
       const bounds = await page.locator(".file-sidebar").boundingBox();
       assert.ok(bounds.x >= -1 && bounds.x + bounds.width <= width + 1);
       assert.equal(await page.locator(".web-panel").evaluate(node => node.scrollWidth <= node.clientWidth), true);
-      await page.locator(".file-sidebar").screenshot({ path: path.join(output, `${engine}-${width}-${theme}${extra.includes("empty") ? "-empty" : ""}.png`) });
+      await page.locator(".file-sidebar").screenshot({ path: path.join(output, `${engine}-${width}-${theme}${extra.includes("empty") ? "-empty" : ""}${extra.includes("compact") ? "-compact" : ""}.png`) });
+      if (layout) {
+        await button("Project panel").evaluate(node => node.addEventListener("click", () => {
+          window.projectFrames = [];
+          const sample = () => {
+            const panel = document.querySelector(".file-workspace-panel");
+            const split = panel.querySelector(".has-preview");
+            window.projectFrames.push([panel, split, split.querySelector(".file-tree-pane"), split.querySelector(".file-preview-pane")].map(node => {
+              const { x, y, width, height } = node.getBoundingClientRect();
+              return { x, y, width, height };
+            }));
+            if (window.projectFrames.length < 10) requestAnimationFrame(sample);
+          };
+          requestAnimationFrame(sample);
+        }, { once: true }));
+      }
       await button("Project panel").click();
       if (!extra.includes("empty")) {
+        await page.waitForFunction(() => window.projectFrames?.length === 10);
+        for (const frame of await page.evaluate(() => window.projectFrames))
+          assert.deepEqual(frame, layout, "Project geometry stays stable from the first frame after returning from Web");
         assert.equal(await page.getByRole("searchbox", { name: "Search files", exact: true }).inputValue(), "readme");
         await page.getByRole("region", { name: "File preview", exact: true }).waitFor();
       } else await page.getByText("Choose a project to browse its files.", { exact: true }).waitFor();
@@ -140,7 +178,7 @@ try {
         assert.equal(await panel.isVisible(), false);
       }
       assert.deepEqual(errors, []);
-      reports.push({ engine, width, theme, emptyProject: extra.includes("empty"), passed: true });
+      reports.push({ engine, width, theme, compact: extra.includes("compact"), emptyProject: extra.includes("empty"), passed: true });
     } finally { await context.close(); await browser.close(); browser = undefined; }
   }
   await writeFile(path.join(output, "browser-report.json"), JSON.stringify(reports, null, 2) + "\n");

@@ -1,12 +1,23 @@
+.file-sidebar-panels {
+  display: grid;
+  flex: 1;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+}
 .file-workspace-panel,
 .web-panel {
+  grid-area: 1 / 1;
   display: flex;
   flex: 1;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
 }
-.file-workspace-panel[hidden],
+.file-workspace-panel[hidden] {
+  /* Keep the tree viewport and preview split measured while Web is shown. */
+  visibility: hidden;
+}
 .web-panel[hidden] {
   display: none;
 }
