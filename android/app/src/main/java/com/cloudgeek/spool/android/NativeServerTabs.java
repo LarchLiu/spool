@@ -48,9 +48,32 @@ final class NativeServerTabs extends NativeTabs {
     }
 
     @Override Button addTab(String key, String label, Runnable choose) {
-        Button tab = super.addTab(key, label, choose);
+        Button tab = super.addTab(key, label, () -> {
+            if (button(key).isSelected()) revealTab(key);
+            choose.run();
+        });
         tab.setPadding(ui.dp(12), ui.dp(6), ui.dp(12), ui.dp(6));
         return tab;
+    }
+
+    @Override protected void onMeasure(int width, int height) {
+        int viewport = MeasureSpec.getSize(width) - getPaddingLeft() - getPaddingRight() - track.getPaddingLeft() - track.getPaddingRight();
+        for (int i = 0; i < tabs.getChildCount(); i++) if (tabs.getChildAt(i) instanceof Button) {
+            Button tab = (Button) tabs.getChildAt(i);
+            int maximum = Math.min(ui.dp(isTrustedTab((String) tab.getTag()) ? 160 : 200), Math.max(0, viewport));
+            if (tab.getMaxWidth() != maximum) tab.setMaxWidth(maximum);
+        }
+        super.onMeasure(width, height);
+    }
+
+    @Override int revealRight(Button selected) {
+        if (add != null && add.getRight() - selected.getLeft() <= scroll.getWidth()) {
+            for (int i = tabs.getChildCount() - 1; i >= 0; i--) {
+                if (tabs.getChildAt(i) instanceof Button && tabs.getChildAt(i).isEnabled())
+                    return tabs.getChildAt(i) == selected ? add.getRight() : selected.getRight();
+            }
+        }
+        return selected.getRight();
     }
 
     private void addServer(ServerProfiles.Server server, Consumer<String> choose) {

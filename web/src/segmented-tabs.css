@@ -15,6 +15,7 @@
 }
 .segmented-tabs-viewport {
   min-width: 0;
+  container-type: inline-size;
   overflow-x: auto;
   scrollbar-width: none;
   user-select: none;
@@ -59,7 +60,7 @@
   gap: var(--tab-gap);
   flex: 1 0 auto;
   min-width: var(--tab-min-width);
-  max-width: var(--tab-max-width);
+  max-width: min(var(--tab-max-width), 100cqi);
   height: var(--tab-height);
   padding: 6px var(--tab-padding);
   border: 1px solid transparent;
@@ -86,14 +87,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.segmented-tabs[data-overflow] .segmented-tabs-viewport,
-.segmented-tabs[data-overflow] .segmented-tab {
-  cursor: grab;
-}
-.segmented-tabs[data-dragging] .segmented-tabs-viewport,
-.segmented-tabs[data-dragging] .segmented-tabs-viewport * {
-  cursor: grabbing;
 }
 :root[data-theme="dark"] .segmented-tabs-indicator,
 :root[data-theme="dark"]

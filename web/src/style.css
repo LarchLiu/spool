@@ -5241,6 +5241,9 @@ option {
   margin: 6px;
   padding: 3px;
 }
+.desktop-server-tabs :focus-visible {
+  outline: none;
+}
 .desktop-server-tabs .desktop-server-add {
   width: var(--tab-height);
   height: var(--tab-height);
@@ -5254,8 +5257,8 @@ option {
 }
 /* Trusted destinations keep their capsule shape in every selection state. */
 .desktop-server-tabs .desktop-federation-target {
+  --tab-max-width: 160px;
   height: calc(var(--tab-height) - 6px);
-  max-width: 160px;
   flex: 0 0 auto;
   border: 1px solid var(--border-strong);
   border-radius: 999px;
@@ -5291,6 +5294,12 @@ option {
   flex: 0 0 7px;
   border-radius: 50%;
   background: var(--server-status-color);
+}
+.server-status-slot {
+  display: inline-flex;
+  flex: 0 0 13px;
+  width: 13px;
+  height: 13px;
 }
 .server-status-trusted {
   flex: 0 0 auto;

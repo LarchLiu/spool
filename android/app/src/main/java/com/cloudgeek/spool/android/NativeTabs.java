@@ -12,6 +12,7 @@ import android.graphics.drawable.StateListDrawable;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.animation.PathInterpolator;
 import android.widget.Button;
 import android.widget.FrameLayout;
@@ -51,6 +52,14 @@ class NativeTabs extends FrameLayout {
         scroll = new HorizontalScrollView(ui.context);
         scroll.setHorizontalScrollBarEnabled(false); scroll.setFillViewport(true);
         scroll.setOverScrollMode(OVER_SCROLL_NEVER); scroll.setContentDescription(label);
+        scroll.setOnGenericMotionListener((view, event) -> {
+            if (event.getAction() != MotionEvent.ACTION_SCROLL || (event.getMetaState() & (KeyEvent.META_CTRL_ON | KeyEvent.META_META_ON)) != 0
+                    || scroll.getChildCount() == 0 || scroll.getChildAt(0).getWidth() <= scroll.getWidth()) return false;
+            float horizontal = event.getAxisValue(MotionEvent.AXIS_HSCROLL), vertical = event.getAxisValue(MotionEvent.AXIS_VSCROLL);
+            float delta = Math.abs(horizontal) > Math.abs(vertical) ? horizontal : -vertical;
+            if (delta == 0) return false;
+            scroll.scrollBy(Math.round(delta * ui.dp(48)), 0); return true;
+        });
         track.addView(scroll, new LinearLayout.LayoutParams(-1, -2));
         tabs = new LinearLayout(ui.context) {
             @Override protected void dispatchDraw(Canvas canvas) {
@@ -187,6 +196,19 @@ class NativeTabs extends FrameLayout {
 
     int tabRadius(String key) { return 4; }
 
+    int revealRight(Button selected) { return selected.getRight(); }
+
+    void revealTab(String key) {
+        Button selected = buttons.get(key);
+        int viewport = scroll.getWidth();
+        if (selected == null || viewport <= 0) return;
+        int target = initialScroll >= 0 ? initialScroll : scroll.getScrollX();
+        initialScroll = -1;
+        if (selected.getLeft() < target) target = selected.getLeft();
+        else if (revealRight(selected) > target + viewport) target = revealRight(selected) - viewport;
+        scroll.scrollTo(Math.max(0, Math.min(target, tabs.getWidth() - viewport)), 0);
+    }
+
     @Override protected void onSizeChanged(int width, int height, int previousWidth, int previousHeight) {
         super.onSizeChanged(width, height, previousWidth, previousHeight);
         if (width != previousWidth) revealSelection = true;
@@ -194,17 +216,15 @@ class NativeTabs extends FrameLayout {
 
     @Override protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
         super.onLayout(changed, left, top, right, bottom);
+        if (revealSelection) {
+            int previousScroll = scroll.getScrollX();
+            revealTab(selection);
+            // Keep the painted indicator in the same screen position while
+            // the selected tab is brought into the scroll viewport.
+            if (animateSelection) indicatorBounds.offset(scroll.getScrollX() - previousScroll, 0);
+            revealSelection = false;
+        }
         updateIndicator();
-        if (!revealSelection) return;
-        Button selected = buttons.get(selection);
-        int viewport = scroll.getWidth();
-        if (selected == null || viewport <= 0) return;
-        int target = initialScroll >= 0 ? initialScroll : scroll.getScrollX();
-        initialScroll = -1;
-        if (selected.getLeft() < target) target = selected.getLeft();
-        else if (selected.getRight() > target + viewport) target = selected.getRight() - viewport;
-        scroll.scrollTo(Math.max(0, Math.min(target, tabs.getWidth() - viewport)), 0);
-        revealSelection = false;
     }
 
     @Override protected void onDetachedFromWindow() {

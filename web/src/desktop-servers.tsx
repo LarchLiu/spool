@@ -21,6 +21,7 @@ import {
   requestDesktopFederationLogin,
   selectDesktopServer,
   subscribeDesktopFederation,
+  subscribeDesktopServerReadyAck,
   subscribeDesktopServers,
   type DesktopFederationProgress,
   type DesktopServerStatus,
@@ -179,14 +180,16 @@ function federationOption(
     activateCurrent: true,
     state: current?.state,
     disabled: pending,
-    icon: pending ? (
-      <LoaderCircle
-        size={13}
-        className="server-action-spinner"
-        aria-hidden="true"
-      />
-    ) : (
-      <ServerStatusIcon status={status} trusted />
+    // Keep the slot mounted while React replaces the status icon. WebKit
+    // otherwise clamps end-of-strip scroll during the temporary removal.
+    icon: (
+      <span className="server-status-slot" aria-hidden="true">
+        {pending ? (
+          <LoaderCircle size={13} className="server-action-spinner" />
+        ) : (
+          <ServerStatusIcon status={status} trusted />
+        )}
+      </span>
     ),
   };
 }
@@ -276,6 +279,16 @@ export function DesktopServerTabs({
     desktopServers,
   );
   const progress = useFederationProgress(account);
+  const [presented, setPresented] = useState<string>();
+  // Native holds the incoming cached page behind the outgoing page until
+  // this acknowledgement. Its indicator must wait for the same handoff.
+  useEffect(
+    () =>
+      subscribeDesktopServerReadyAck((paint) => {
+        if (paint.selection === servers.selection) setPresented(paint.selection);
+      }),
+    [servers.selection],
+  );
   if (!isDesktopChat()) return null;
   return (
     <DesktopServerTabBar
@@ -283,6 +296,7 @@ export function DesktopServerTabs({
       servers={servers}
       targets={account ? targets : undefined}
       progress={progress}
+      ready={!servers.selection || presented === servers.selection}
       className={className}
     />
   );
@@ -293,12 +307,14 @@ export function DesktopServerTabBar({
   servers,
   targets,
   progress = {},
+  ready = true,
   className = "",
 }: {
   t: Translator;
   servers: DesktopServerTabsSnapshot;
   targets?: FederationTarget[];
   progress?: FederationProgress;
+  ready?: boolean;
   className?: string;
 }) {
   const { aliases, selection, options } = serverOptions(
@@ -330,6 +346,7 @@ export function DesktopServerTabBar({
           from: selection(servers.transition.from, servers.transition.from_tab),
           startedAt: servers.transition.started_at,
           scrollLeft: servers.transition.scroll_left,
+          ready,
         }
       }
       options={options}

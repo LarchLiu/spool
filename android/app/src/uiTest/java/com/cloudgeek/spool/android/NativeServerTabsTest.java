@@ -6,10 +6,13 @@ import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.view.InputDevice;
+import android.view.MotionEvent;
 import android.view.View;
 import android.widget.Button;
 import java.io.File;
 import java.nio.file.Files;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import org.junit.Test;
@@ -28,11 +31,73 @@ import org.robolectric.util.ReflectionHelpers;
 @LooperMode(LooperMode.Mode.PAUSED)
 public class NativeServerTabsTest {
     private static void layout(NativeServerTabs tabs) {
-        tabs.measure(View.MeasureSpec.makeMeasureSpec(640, View.MeasureSpec.EXACTLY),
+        layout(tabs, 640);
+    }
+
+    private static void layout(NativeServerTabs tabs, int width) {
+        tabs.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(120, View.MeasureSpec.AT_MOST));
-        tabs.layout(0, 0, 640, tabs.getMeasuredHeight());
+        tabs.layout(0, 0, width, tabs.getMeasuredHeight());
         ValueAnimator animation = ReflectionHelpers.getField(tabs, "animation");
         if (animation != null) animation.end();
+    }
+
+    private static void assertVisible(NativeServerTabs tabs, View view) {
+        assertTrue("The selected tab or action starts inside the viewport", view.getLeft() >= tabs.scroll.getScrollX());
+        assertTrue("The selected tab or action ends inside the viewport", view.getRight() <= tabs.scroll.getScrollX() + tabs.scroll.getWidth());
+    }
+
+    private static void wheel(NativeServerTabs tabs, int axis, float value) {
+        MotionEvent.PointerProperties pointer = new MotionEvent.PointerProperties();
+        pointer.id = 0; pointer.toolType = MotionEvent.TOOL_TYPE_MOUSE;
+        MotionEvent.PointerCoords coordinates = new MotionEvent.PointerCoords();
+        coordinates.setAxisValue(axis, value);
+        MotionEvent event = MotionEvent.obtain(0, 0, MotionEvent.ACTION_SCROLL, 1,
+                new MotionEvent.PointerProperties[]{pointer}, new MotionEvent.PointerCoords[]{coordinates},
+                0, 0, 1, 1, 0, 0, InputDevice.SOURCE_MOUSE, 0);
+        try { assertTrue(tabs.scroll.dispatchGenericMotionEvent(event)); }
+        finally { event.recycle(); }
+    }
+
+    @Test public void wheelAndSelectionRevealTheFinalTabAndAddWhenTheyFit() {
+        RuntimeEnvironment.setQualifiers("w640dp-h120dp-mdpi");
+        try (ActivityController<Activity> activity = Robolectric.buildActivity(Activity.class).setup()) {
+            NativeUi ui = new NativeUi(activity.get(), false, "en");
+            ServerProfiles profiles = new ServerProfiles(new ConnectionPlan("https://home.example.com", "", ConnectionMode.DIRECT));
+            for (int i = 1; i < 8; i++) profiles.add("Server " + i);
+            List<String> choices = new ArrayList<>();
+            NativeServerTabs tabs = new NativeServerTabs(ui, profiles, Map.of(), choices::add, true, () -> {});
+            activity.get().setContentView(tabs); layout(tabs, 298);
+            tabs.scroll.scrollTo(0, 0);
+            wheel(tabs, MotionEvent.AXIS_VSCROLL, -2);
+            assertTrue(tabs.scroll.getScrollX() > 0); assertTrue(choices.isEmpty());
+            wheel(tabs, MotionEvent.AXIS_HSCROLL, -20);
+            assertEquals(0, tabs.scroll.getScrollX());
+            Button last = tabs.button(profiles.entries.get(7).id);
+            for (int i = 0; i < 2; i++) {
+                profiles.selected = profiles.entries.get(7).id; tabs.status(Map.of()); layout(tabs, 298);
+                tabs.scroll.scrollTo(last.getRight() - tabs.scroll.getWidth(), 0);
+                assertTrue(tabs.add.getRight() > tabs.scroll.getScrollX() + tabs.scroll.getWidth());
+                last.performClick(); assertVisible(tabs, last);
+                assertVisible(tabs, tabs.add);
+            }
+            last.setText(new android.text.SpannableString("A very long final server name"));
+            layout(tabs, 220); last.performClick(); assertVisible(tabs, last);
+            assertTrue("A long final tab does not reserve room for +", tabs.add.getRight() > tabs.scroll.getScrollX() + tabs.scroll.getWidth());
+            wheel(tabs, MotionEvent.AXIS_VSCROLL, -20); assertVisible(tabs, tabs.add);
+            last.setText(new android.text.SpannableString("Server 7")); layout(tabs, 298);
+            last.setEnabled(false);
+            Button available = tabs.button(profiles.entries.get(6).id);
+            tabs.scroll.scrollTo(0, 0);
+            available.performClick();
+            profiles.selected = profiles.entries.get(6).id; tabs.status(Map.of()); layout(tabs, 298);
+            assertVisible(tabs, available);
+            assertVisible(tabs, tabs.add);
+
+            available.setText(new android.text.SpannableString("A long selected server name"));
+            profiles.selected = profiles.entries.get(6).id; tabs.status(Map.of()); layout(tabs, 240);
+            available.performClick(); assertVisible(tabs, available);
+        }
     }
 
     private static Bitmap image(View view, int background) {

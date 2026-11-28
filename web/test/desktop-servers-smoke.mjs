@@ -826,34 +826,32 @@ try {
       const selections = await page.evaluate(
         () => window.fixtureSelections.length,
       );
-      for (let i = 0; i < 3; i++) {
-        await page.mouse.move(
-          initialScroll.x + initialScroll.width - 12,
-          initialScroll.y + initialScroll.height / 2,
+      await page.mouse.move(
+        initialScroll.x + initialScroll.width / 2,
+        initialScroll.y + initialScroll.height / 2,
+      );
+      await page.mouse.wheel(0, 10000);
+      await page.waitForFunction(() => {
+        const scroll = document.querySelector(
+          ".sidebar .desktop-server-tabs .segmented-tabs-viewport",
         );
-        await page.mouse.down();
-        await page.mouse.move(
-          initialScroll.x + 12,
-          initialScroll.y + initialScroll.height / 2,
-          { steps: 10 },
-        );
-        await page.mouse.up();
-      }
+        return scroll.scrollLeft >= scroll.scrollWidth - scroll.clientWidth - 1;
+      });
       assert.ok(
         await scroll.evaluate((element) => element.scrollLeft > 100),
-        "holding the mouse scrolls the server tabs",
+        "the mouse wheel scrolls the server tabs",
       );
       assert.equal(
         await page.evaluate(() => window.fixtureSelections.length),
         selections,
-        "dragging does not activate tabs or the add action",
+        "wheel scrolling does not activate tabs or the add action",
       );
       const addAtEnd = await add.boundingBox();
       await verifyTabPositions(tabs);
       assert.ok(
         addAtEnd.x + addAtEnd.width <=
           initialScroll.x + initialScroll.width + 1,
-        "dragging to the end reveals add",
+        "scrolling to the end reveals add",
       );
       await add.hover();
       const outline = await add.evaluate((element) => {
@@ -2040,7 +2038,7 @@ try {
         sharedShell: true,
         sharedSidebarWidth: true,
         trailingAdd: true,
-        dragScrolling: true,
+        wheelScrolling: true,
         animatedTabs: true,
         acknowledgedPaint: true,
         signedOutStatus: true,

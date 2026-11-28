@@ -2,7 +2,7 @@
   --tab-height: 32px;
   --tab-font-size: 11px;
   --tab-min-width: 0px;
-  --tab-max-width: none;
+  --tab-max-width: 100cqi;
   --tab-padding: 6px;
   --tab-gap: 6px;
   margin-bottom: 10px;

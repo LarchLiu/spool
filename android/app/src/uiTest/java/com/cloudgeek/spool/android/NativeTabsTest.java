@@ -131,4 +131,44 @@ public class NativeTabsTest {
             assertNull(ReflectionHelpers.getField(tabs, "animation")); assertEquals(ui.thumb, tabs.button("history").getCurrentTextColor());
         } finally { ReflectionHelpers.callStaticMethod(ValueAnimator.class, "setDurationScale", ReflectionHelpers.ClassParameter.from(float.class, previous)); }
     }
+
+    @Test public void scrollingAndInterruptedSelectionsContinueFromThePaintedScreenPosition() {
+        RuntimeEnvironment.setQualifiers("w360dp-h800dp-mdpi");
+        try (ActivityController<Activity> activity = Robolectric.buildActivity(Activity.class).setup()) {
+            NativeUi ui = new NativeUi(activity.get(), true, "en");
+            FrameLayout page = new FrameLayout(activity.get()); activity.get().setContentView(page);
+            NativeTabs tabs = new NativeTabs(ui, "Servers");
+            tabs.addTab("changes", "Home Dev", () -> tabs.select("changes"));
+            for (int i = 1; i < 8; i++) {
+                String key = "server-" + i;
+                tabs.addTab(key, "Server " + i, () -> tabs.select(key));
+            }
+            tabs.select("changes"); page.addView(tabs); layout(page, 240);
+            int before = markerLeft(tabs, ui) - tabs.scroll.getScrollX();
+            tabs.button("server-2").performClick(); layout(page, 240);
+            assertTrue("The later tab is revealed", tabs.scroll.getScrollX() > 0);
+            assertEquals("Scroll reveal does not displace the first animation frame", before,
+                    markerLeft(tabs, ui) - tabs.scroll.getScrollX(), 1);
+            ValueAnimator outgoing = ReflectionHelpers.getField(tabs, "animation"); assertNotNull(outgoing);
+            outgoing.setCurrentPlayTime(40);
+            int middle = markerLeft(tabs, ui) - tabs.scroll.getScrollX();
+            tabs.button("server-1").performClick(); layout(page, 240);
+            assertEquals("Interrupted selection continues from the painted position", middle,
+                    markerLeft(tabs, ui) - tabs.scroll.getScrollX(), 1);
+            ValueAnimator returning = ReflectionHelpers.getField(tabs, "animation"); assertNotNull(returning); returning.end();
+            before = markerLeft(tabs, ui) - tabs.scroll.getScrollX();
+            tabs.button("changes").performClick(); layout(page, 240);
+            assertEquals("Returning to the first tab preserves the starting screen position", before,
+                    markerLeft(tabs, ui) - tabs.scroll.getScrollX(), 1);
+            ValueAnimator home = ReflectionHelpers.getField(tabs, "animation"); assertNotNull(home);
+            int previous = before;
+            for (int time : new int[]{30, 60, 100, 160, 220}) {
+                home.setCurrentPlayTime(time);
+                int current = markerLeft(tabs, ui) - tabs.scroll.getScrollX();
+                assertTrue("The indicator moves toward home without reversing", current <= previous + 1);
+                previous = current;
+            }
+            home.end(); assertAligned(tabs, ui, "changes");
+        }
+    }
 }

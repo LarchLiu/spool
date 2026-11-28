@@ -20,6 +20,7 @@ export type TabTransition<T extends string> = {
   from: T;
   startedAt: number;
   scrollLeft?: number;
+  ready?: boolean;
 };
 
 // A scrollable segmented control, also usable for navigation between pages.
@@ -53,61 +54,36 @@ export function SegmentedTabs<T extends string>({
   const indicator = useRef<HTMLSpanElement>(null);
   const buttons = useRef(new Map<T, HTMLButtonElement>());
   const animation = useRef<Animation | null>(null);
-  const scrollFrame = useRef<number | undefined>(undefined);
   const position = useRef<IndicatorPosition | null>(null);
   const lastValue = useRef<T | undefined>(undefined);
   const lastTransition = useRef<number | undefined>(undefined);
-  const lastScrollTransition = useRef<number | undefined>(undefined);
-  const drag = useRef<{
-    pointer: number;
-    x: number;
-    y: number;
-    scroll: number;
-    active: boolean;
-  } | null>(null);
-  const suppressClick = useRef(false);
   const Container = navigation ? "nav" : "div";
-  const lastOption = options.at(-1)?.value;
-  const hasTrailing = !!trailing;
-  const stopScroll = () => {
-    if (scrollFrame.current !== undefined)
-      cancelAnimationFrame(scrollFrame.current);
-    scrollFrame.current = undefined;
-  };
+  const lastOption = options
+    .filter((option) => !option.disabled && !option.action)
+    .at(-1)?.value;
   const reveal = (target: T, shared?: TabTransition<T>) => {
     const scroller = viewport.current;
     const button = buttons.current.get(target);
     if (!scroller || !button) return;
-    stopScroll();
     const start = shared?.scrollLeft ?? scroller.scrollLeft;
-    const end =
-      target === lastOption && hasTrailing
-        ? trailingAction.current || button
-        : button;
     const left = button.offsetLeft;
-    const right = end.offsetLeft + end.offsetWidth;
-    const destination = Math.max(
+    let right = left + button.offsetWidth;
+    const end = target === lastOption ? trailingAction.current : null;
+    // Reveal the trailing action in the same scroll update when both fit.
+    // A long selected tab keeps the entire viewport for itself.
+    if (end && end.offsetLeft + end.offsetWidth - left <= scroller.clientWidth)
+      right = end.offsetLeft + end.offsetWidth;
+    scroller.scrollLeft = Math.max(
       0,
       Math.min(
         scroller.scrollWidth - scroller.clientWidth,
-        right > start + scroller.clientWidth
-          ? right - scroller.clientWidth
-          : left < start
-            ? left
+        left < start
+          ? left
+          : right > start + scroller.clientWidth
+            ? right - scroller.clientWidth
             : start,
       ),
     );
-    const startedAt = shared?.startedAt ?? Date.now();
-    const tick = () => {
-      const progress = matchMedia("(prefers-reduced-motion: reduce)").matches
-        ? 1
-        : Math.min(1, Math.max(0, (Date.now() - startedAt) / 220));
-      scroller.scrollLeft =
-        start + (destination - start) * (1 - (1 - progress) ** 3);
-      scrollFrame.current =
-        progress < 1 ? requestAnimationFrame(tick) : undefined;
-    };
-    tick();
   };
 
   useLayoutEffect(() => {
@@ -115,86 +91,123 @@ export function SegmentedTabs<T extends string>({
     const track = content.current;
     const marker = indicator.current;
     if (!scroller || !track || !marker) return;
-    const measure = () => {
+    const measure = (resizedViewport = false) => {
       const selected = buttons.current.get(value);
       if (!selected) return;
-      root.current?.toggleAttribute(
-        "data-overflow",
-        scroller.scrollWidth > scroller.clientWidth + 1,
-      );
-      const next = indicatorPosition(selected);
-      const changed = lastValue.current !== value;
-      const elapsed = transition ? Date.now() - transition.startedAt : Infinity;
-      const replay =
-        !!transition &&
-        transition.startedAt !== lastTransition.current &&
-        elapsed >= 0 &&
-        elapsed < 220;
-      const previousButton = replay
-        ? buttons.current.get(transition.from)
-        : undefined;
       const previous = position.current;
+      const changed = lastValue.current !== value;
+      const shared =
+        transition?.startedAt !== lastTransition.current
+          ? transition
+          : undefined;
+      const elapsed = transition ? Date.now() - transition.startedAt : Infinity;
+      const waiting = transition?.ready === false;
+      const replay = !!shared && (waiting || (elapsed >= 0 && elapsed < 220));
+      // Cached/native pages need the outgoing tab as their starting point.
+      // A live control must continue from what is currently painted instead.
+      const previousButton =
+        replay && (waiting || !previous || !changed)
+          ? buttons.current.get(shared.from)
+          : undefined;
+      const current = marker.getBoundingClientRect();
+      const startScroll = shared?.scrollLeft ?? scroller.scrollLeft;
+      // Native clears presentation metadata on the outgoing page. That is
+      // not a selection: leave a manually scrolled-away tab where it is.
+      if (!previous || changed || shared || resizedViewport)
+        reveal(value, shared);
+      const next = indicatorPosition(selected);
       lastValue.current = value;
       lastTransition.current = transition?.startedAt;
       if (previous && samePosition(previous, next) && !replay) return;
-      const current = getComputedStyle(marker);
-      const from = previousButton
-        ? indicatorStyle(indicatorPosition(previousButton))
-        : {
-            transform: current.transform,
+      const trackBox = track.getBoundingClientRect();
+      const source = previousButton && indicatorPosition(previousButton);
+      const from = source
+        ? indicatorStyle({
+            ...source,
+            x: source.x + scroller.scrollLeft - startScroll,
+          })
+        : indicatorStyle({
+            x: current.left - trackBox.left,
+            y: current.top - trackBox.top,
             width: current.width,
             height: current.height,
-          };
+          });
+      const shouldAnimate =
+        (previous && changed) ||
+        previousButton ||
+        (waiting && animation.current?.playState === "paused");
       animation.current?.cancel();
       const target = indicatorStyle(next);
       Object.assign(marker.style, target);
       root.current?.setAttribute("data-positioned", "");
       position.current = next;
       if (
-        ((previous && changed) || previousButton) &&
+        shouldAnimate &&
         !matchMedia("(prefers-reduced-motion: reduce)").matches
       ) {
         animation.current = marker.animate([from, target], {
           duration: 220,
           easing: "cubic-bezier(0.2, 0.8, 0.2, 1)",
         });
-        if (previousButton) animation.current.currentTime = elapsed;
+        // Native prepares cached pages behind the outgoing page. Hold the
+        // first frame until presentation instead of skipping elapsed time.
+        if (waiting) animation.current.pause();
       }
     };
     measure();
-    const resize = new ResizeObserver(measure);
+    let measuredWidth = scroller.clientWidth;
+    const resize = new ResizeObserver(() => {
+      const resizedViewport = measuredWidth !== scroller.clientWidth;
+      measuredWidth = scroller.clientWidth;
+      measure(resizedViewport);
+    });
     resize.observe(scroller);
     resize.observe(track);
     for (const button of buttons.current.values()) resize.observe(button);
     return () => resize.disconnect();
-  });
+  }, [value, transition?.startedAt, transition?.ready, lastOption]);
 
   useLayoutEffect(() => {
-    const shared =
-      transition?.startedAt !== lastScrollTransition.current
-        ? transition
-        : undefined;
-    lastScrollTransition.current = transition?.startedAt;
-    reveal(value, shared);
-    return stopScroll;
-  }, [value, transition?.startedAt, lastOption, hasTrailing]);
+    if (
+      transition?.ready !== false &&
+      animation.current?.playState === "paused"
+    )
+      animation.current.play();
+  }, [transition?.ready, transition?.startedAt]);
 
   useEffect(
     () => () => {
       animation.current?.cancel();
-      stopScroll();
     },
     [],
   );
-  const stopDrag = (pointer: number) => {
-    const current = drag.current;
-    if (!current || current.pointer !== pointer) return;
-    suppressClick.current = current.active;
-    drag.current = null;
-    root.current?.removeAttribute("data-dragging");
-    if (viewport.current?.hasPointerCapture(pointer))
-      viewport.current.releasePointerCapture(pointer);
-  };
+  useEffect(() => {
+    const scroller = viewport.current;
+    if (!scroller) return;
+    const wheel = (event: WheelEvent) => {
+      if (
+        event.ctrlKey ||
+        event.metaKey ||
+        scroller.scrollWidth <= scroller.clientWidth
+      )
+        return;
+      const delta =
+        Math.abs(event.deltaX) > Math.abs(event.deltaY)
+          ? event.deltaX
+          : event.deltaY;
+      if (!delta) return;
+      const unit =
+        event.deltaMode === WheelEvent.DOM_DELTA_LINE
+          ? 16
+          : event.deltaMode === WheelEvent.DOM_DELTA_PAGE
+            ? scroller.clientWidth
+            : 1;
+      event.preventDefault();
+      scroller.scrollLeft += delta * unit;
+    };
+    scroller.addEventListener("wheel", wheel, { passive: false });
+    return () => scroller.removeEventListener("wheel", wheel);
+  }, []);
 
   return (
     <Container
@@ -209,60 +222,6 @@ export function SegmentedTabs<T extends string>({
         ref={viewport}
         className={`segmented-tabs-viewport ${trackClassName}`}
         onDragStart={(event) => event.preventDefault()}
-        onWheel={stopScroll}
-        onPointerDown={(event) => {
-          suppressClick.current = false;
-          // Keep the pressed tab under the pointer through mouseup, including
-          // clicks and the movement before a drag reaches its threshold.
-          stopScroll();
-          if (
-            event.pointerType !== "mouse" ||
-            event.button !== 0 ||
-            event.currentTarget.scrollWidth <= event.currentTarget.clientWidth
-          )
-            return;
-          drag.current = {
-            pointer: event.pointerId,
-            x: event.clientX,
-            y: event.clientY,
-            scroll: event.currentTarget.scrollLeft,
-            active: false,
-          };
-        }}
-        onPointerMove={(event) => {
-          const current = drag.current;
-          if (!current || current.pointer !== event.pointerId) return;
-          const dx = event.clientX - current.x;
-          if (!current.active) {
-            if (
-              Math.abs(dx) < 5 ||
-              Math.abs(dx) <= Math.abs(event.clientY - current.y)
-            )
-              return;
-            current.active = true;
-            // Take over from the current animated position, rather than the
-            // position captured before the drag threshold was reached.
-            stopScroll();
-            current.scroll = event.currentTarget.scrollLeft;
-            event.currentTarget.setPointerCapture(event.pointerId);
-            root.current?.setAttribute("data-dragging", "");
-          }
-          event.preventDefault();
-          event.currentTarget.scrollLeft = current.scroll - dx;
-        }}
-        onPointerUp={(event) => stopDrag(event.pointerId)}
-        onPointerCancel={(event) => stopDrag(event.pointerId)}
-        onLostPointerCapture={(event) => stopDrag(event.pointerId)}
-        onPointerLeave={(event) => {
-          if (!drag.current?.active) stopDrag(event.pointerId);
-        }}
-        onClickCapture={(event) => {
-          if (suppressClick.current && event.detail !== 0) {
-            event.preventDefault();
-            event.stopPropagation();
-            suppressClick.current = false;
-          }
-        }}
       >
         <div ref={content} className="segmented-tabs-content">
           <span
@@ -293,11 +252,21 @@ export function SegmentedTabs<T extends string>({
               aria-label={option.accessibleLabel}
               tabIndex={option.action || option.value === value ? 0 : -1}
               disabled={option.disabled}
+              onMouseDown={(event) => {
+                if (event.button !== 0) return;
+                // Native focus scrolling must not move a clipped tab between
+                // mousedown and click, changing which tab is under the pointer.
+                event.preventDefault();
+                event.currentTarget.focus({ preventScroll: true });
+              }}
               onClick={() => {
+                const scrollLeft = viewport.current?.scrollLeft || 0;
                 if (option.action) option.action();
-                else if (option.value !== value || option.activateCurrent)
-                  onChange(option.value, viewport.current?.scrollLeft || 0);
-                else reveal(option.value);
+                else {
+                  if (option.value === value) reveal(option.value);
+                  if (option.value !== value || option.activateCurrent)
+                    onChange(option.value, scrollLeft);
+                }
               }}
               onKeyDown={(event) => {
                 if (
@@ -330,11 +299,9 @@ export function SegmentedTabs<T extends string>({
                 event.preventDefault();
                 const button = buttons.current.get(available[next].value);
                 button?.focus({ preventScroll: true });
+                const scrollLeft = viewport.current?.scrollLeft || 0;
                 if (available[next].value !== value)
-                  onChange(
-                    available[next].value,
-                    viewport.current?.scrollLeft || 0,
-                  );
+                  onChange(available[next].value, scrollLeft);
                 else reveal(available[next].value);
               }}
             >
@@ -342,7 +309,7 @@ export function SegmentedTabs<T extends string>({
               <span className="segmented-tab-label">{option.label}</span>
             </button>
           ))}
-          {hasTrailing && (
+          {trailing && (
             <div ref={trailingAction} className="segmented-tabs-trailing">
               {trailing}
             </div>
@@ -361,11 +328,13 @@ type IndicatorPosition = {
 };
 
 function indicatorPosition(button: HTMLElement): IndicatorPosition {
+  const box = button.getBoundingClientRect();
+  const parent = button.offsetParent?.getBoundingClientRect();
   return {
-    x: button.offsetLeft,
-    y: button.offsetTop,
-    width: button.offsetWidth,
-    height: button.offsetHeight,
+    x: box.left - (parent?.left ?? 0),
+    y: box.top - (parent?.top ?? 0),
+    width: box.width,
+    height: box.height,
   };
 }
 

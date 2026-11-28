@@ -21,10 +21,11 @@ WebSocket error or close reports an interruption immediately; 45 seconds without
 messages also counts as an interruption. Reconnection continues without an
 attempt limit, with exponential backoff from 0.5 to 30 seconds plus up to 20%
 jitter. Status does not wait for a fixed number of failed retries.
-Tabs scroll horizontally when they exceed the sidebar width, including
-by holding and dragging the mouse. **+** scrolls with the list after the last tab.
-Selecting the last server also scrolls **+** into view.
-Selection and scrolling animate smoothly, respecting the system's reduced motion setting.
+Use the mouse wheel or horizontal trackpad scrolling to view tabs that exceed
+the sidebar width. Clicking a tab brings it fully into view. **+** scrolls with
+the list after the last tab. Selecting the last available tab also reveals **+**
+when both fit; a long selected tab takes priority in a narrow sidebar.
+The selection indicator animates smoothly, respecting the system's reduced motion setting.
 Selecting a tab always switches its sidebar, including disconnected or disabled
 servers. Use **Connect**, **Retry**, or **Sign in** in that sidebar to continue.
 The sign-in page shows the current server name beside **Settings**; its back
