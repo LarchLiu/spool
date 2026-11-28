@@ -42,7 +42,7 @@ const icons = {
   book_open:'BookOpen', file_pen:'FilePenLine', file_plus:'FilePlus2', file_x:'FileX2', crosshair:'Crosshair',
   goal:'Goal', lightbulb:'Lightbulb', bug:'Bug', repeat_2:'Repeat2', scan_search:'ScanSearch', package:'Package', command_terminal:'Terminal',
   keyboard:'Keyboard', pan:'Move', minus:'Minus', fit:'Scan', maximize_2:'Maximize2', fullscreen:'Maximize', fullscreen_exit:'Minimize',
-  escape:'CornerUpLeft', tab:'ArrowRightToLine', alt:'Option', shift:'ArrowBigUp', arrow_right:'ArrowRight',
+  escape:'CornerUpLeft', tab:'ArrowRightToLine', alt:'Option', shift:'ArrowBigUp', arrow_right:'ArrowRight', external_link:'ExternalLink',
 };
 function attrs(source) {
   return Object.fromEntries([...source.matchAll(/([\w:-]+)="([^"]*)"/g)].map(m => [m[1], m[2]]));
@@ -197,8 +197,8 @@ for (const file of ['approval_protocol.go','codex_permissions.go','claude_approv
  }
 }
 for(const key of textKeys)if(!(key in english)||!(key in chinese)||!(key in japanese))throw new Error(`Missing shared UI translation: ${key}`);
-const translations=locale=>[...textKeys].sort().map(key=>`            case ${JSON.stringify(key)}: value = ${JSON.stringify(locale[key])}; break;`).join('\n');
-write('android/app/src/main/java/com/cloudgeek/spool/android/NativeText.java',`package com.cloudgeek.spool.android;\n\n/** Generated from the Web locale catalogs for native components. */\nfinal class NativeText {\n    static String translate(String key, String locale, Object... pairs) {\n        String value = key;\n        if (locale.equals("zh-CN")) switch (key) {\n${translations(chinese)}\n            default: break;\n        }\n        else if (locale.equals("ja")) switch (key) {\n${translations(japanese)}\n            default: break;\n        }\n        for (int i = 0; i + 1 < pairs.length; i += 2) value = value.replace("{" + pairs[i] + "}", String.valueOf(pairs[i + 1]));\n        return value;\n    }\n}\n`);
+const translations=(locale,keys=[...textKeys])=>keys.sort().map(key=>`            case ${JSON.stringify(key)}: value = ${JSON.stringify(locale[key])}; break;`).join('\n');
+write('android/app/src/main/java/com/cloudgeek/spool/android/NativeText.java',`package com.cloudgeek.spool.android;\n\n/** Generated from the Web locale catalogs for native components. */\nfinal class NativeText {\n    static String translate(String key, String locale, Object... pairs) {\n        String value = key;\n        if (locale.equals("zh-CN")) switch (key) {\n${translations(chinese)}\n            default: break;\n        }\n        else if (locale.equals("ja")) switch (key) {\n${translations(japanese)}\n            default: break;\n        }\n        else switch (key) {\n${translations(english,[...textKeys].filter(key=>english[key]!==key))}\n            default: break;\n        }\n        for (int i = 0; i + 1 < pairs.length; i += 2) value = value.replace("{" + pairs[i] + "}", String.valueOf(pairs[i + 1]));\n        return value;\n    }\n}\n`);
 // Golden vectors verify the official Go renderer against the exact Web versions.
 const avatarNames=['clay','pixel-art','croodles','lorelei','notionists','toon-head','voxel-art','thumbs'];
 const avatarDefinitions=Object.fromEntries(avatarNames.map(name=>[name,JSON.parse(fs.readFileSync(require.resolve(`@dicebear/styles/${name}.json`),'utf8'))]));

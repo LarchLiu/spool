@@ -272,6 +272,17 @@ func (p *panel) loadDesktopServerChat(id, address string) error {
 				}
 				return
 			}
+			if request, reserved, ok := desktopWebPanelNavigation(state.address, e.URL); reserved {
+				e.PreventDefault()
+				if ok {
+					p.window.Update(func() {
+						if p.serverChats[id] == state {
+							p.updateDesktopWebPanel(state, request)
+						}
+					})
+				}
+				return
+			}
 			if width, ok := desktopSidebarWidthNavigation(state.address, e.URL); ok {
 				e.PreventDefault()
 				p.window.Update(func() {
@@ -362,6 +373,7 @@ func (p *panel) loadDesktopServerChat(id, address string) error {
 		})
 		page.OnDidNavigate(func(string) {
 			if p.serverChats[id] == state {
+				closeDesktopWebPanel(state)
 				state.renderFailed = false
 			}
 		})
@@ -410,6 +422,7 @@ func (p *panel) loadDesktopServerChat(id, address string) error {
 	if state.address != address || state.failed {
 		if state.address != address {
 			closeDesktopRemoteDesktop(state)
+			closeDesktopWebPanel(state)
 		}
 		state.address, state.loaded, state.failed = address, false, false
 		state.authenticated = false

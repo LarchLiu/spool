@@ -25,6 +25,8 @@ import remarkGfm from "remark-gfm";
 import { RenderBoundary } from "./render-boundary.js";
 import { LocalFileContext } from "./local-file-context.js";
 import { localFileTarget } from "./local-file-links.js";
+import { WebPanelNavigationContext } from "./web-panel-navigation.js";
+import { webLinkURL } from "./web-panel-url.js";
 import { copyMessageText } from "./copy-text.js";
 import { remarkCodexFileCitations } from "./codex-file-citations.js";
 import { applyCodeHighlight, highlightCode } from "./code-highlight.js";
@@ -230,6 +232,8 @@ function MarkdownLink({
   children?: ReactNode;
 }) {
   const { openFile, basePath } = useContext(LocalFileContext);
+  const openWeb = useContext(WebPanelNavigationContext);
+  const web = href ? webLinkURL(href) : null;
   const file = href ? localFileTarget(href, basePath) : null;
   if (file)
     return (
@@ -247,8 +251,22 @@ function MarkdownLink({
     <a
       href={href}
       title={title}
-      target={href.startsWith("#") ? undefined : "_blank"}
+      target={href.startsWith("#") || (openWeb && web) ? undefined : "_blank"}
       rel="noopener noreferrer"
+      onClick={(event) => {
+        if (
+          !openWeb ||
+          !web ||
+          event.button !== 0 ||
+          event.metaKey ||
+          event.ctrlKey ||
+          event.shiftKey ||
+          event.altKey
+        )
+          return;
+        event.preventDefault();
+        openWeb(web);
+      }}
     >
       {children}
     </a>

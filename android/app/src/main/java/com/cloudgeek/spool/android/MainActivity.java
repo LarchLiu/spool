@@ -57,7 +57,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicReference;
 
-/** All workspace views are native. Only explicit external links use a browser. */
+/** Native workspace views; user-selected websites use a separate system WebView. */
 public final class MainActivity extends Activity {
     private static final int PICK_FILES = 10;
     private static final int SAVE_FILE = 11;
@@ -1728,6 +1728,7 @@ public final class MainActivity extends Activity {
         if (fileBrowser != null) fileBrowser.deactivate();
         closeProjectUpload();
         fileBrowser = null;
+        if (fileState != null) fileState.closeWeb();
         fileState = null;
         if (forget) avatarImages.clear();
         fileImages.clear();
@@ -5447,7 +5448,7 @@ public final class MainActivity extends Activity {
                     });
                 }
             });
-        }, this::openMessageLink);
+        }, this::openExternalLink);
         avatarDialog.setOnDismissListener(dialog -> avatarDialog = null);
         avatarDialog.show();
     }
@@ -5602,11 +5603,16 @@ public final class MainActivity extends Activity {
     }
 
     private void openFiles(String path, boolean animate, NativeProjectUpload retainedUpload) {
+        openFiles(path, animate, retainedUpload, "");
+    }
+
+    private void openFiles(String path, boolean animate, NativeProjectUpload retainedUpload, String webURL) {
         closeDrawer();
         panel = "files";
         NativeDrawer overlay = new NativeDrawer(ui, true, this::closeDrawer);
         drawer = overlay;
         if (fileState == null || !fileState.project.equals(projectID) || !fileState.chat.equals(chatID)) {
+            if (fileState != null) fileState.closeWeb();
             fileState = new NativeFileModel(projectID, chatID);
             fileState.split = getPreferences(MODE_PRIVATE).getFloat("fileTreeFraction", .32f);
         }
@@ -5646,6 +5652,7 @@ public final class MainActivity extends Activity {
         overlay.sheet.addView(fileBrowser, new LinearLayout.LayoutParams(-1, -1));
         root.addView(overlay, new FrameLayout.LayoutParams(-1, -1));
         overlay.show(animate);
+        if (!webURL.isEmpty()) fileBrowser.openWeb(webURL);
         fileBrowser.start();
     }
 
@@ -5796,7 +5803,12 @@ public final class MainActivity extends Activity {
         NativeFileTarget file = NativeFileTarget.parse(address);
         if (file != null) {
             if (!projectID.isEmpty()) openFile(file);
-        } else openExternalLink(address);
+        } else {
+            String url = NativeWebSession.webURL(address);
+            if (url == null) openExternalLink(address);
+            else if (fileBrowser != null) fileBrowser.openWeb(url);
+            else openFiles(".", true, null, url);
+        }
     }
 
     private void openExternalLink(String address) {
@@ -6100,6 +6112,7 @@ public final class MainActivity extends Activity {
             return;
         }
         if (drawer != null) {
+            if (fileBrowser != null && fileBrowser.webBack()) return;
             closeDrawer();
             return;
         }
@@ -6208,6 +6221,7 @@ public final class MainActivity extends Activity {
         closeProjectUpload();
         fileBrowser = null;
         destroyed = true;
+        if (fileState != null) fileState.closeWeb();
         if (historyScroll != null) historyScroll.dispose();
         if (transcriptViewport != null) transcriptViewport.dispose();
         if (markwonHistory != null) markwonHistory.dispose();

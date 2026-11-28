@@ -22,6 +22,10 @@ func desktopPageOptions(preload string) mygo.PageOptions {
 }
 
 const desktopWindowPreload = `Object.defineProperty(window, "spoolDesktop", {value: true});
+Object.defineProperty(window, "spoolNativeWebPanel", {value: true});
+window.mygo?.on("spool:web-panel", state => {
+  window.dispatchEvent(new CustomEvent("spool:web-panel", {detail: state}));
+});
 window.mygo?.on("spool:servers", servers => {
   window.spoolServers = servers;
   window.dispatchEvent(new Event("spool:servers-changed"));

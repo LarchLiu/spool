@@ -136,10 +136,14 @@ import { Sidebar } from "./sidebar";
 import { loadFederationTargets, type FederationTarget } from "./desktop-federation";
 import { FileSidebar, type FileSelection } from "./file-sidebar";
 import { LocalFileContext } from "./local-file-context";
+import { WebPanelNavigationContext, type WebPanelNavigation } from "./web-panel-navigation";
+import { webLinkURL } from "./web-panel-url";
 import { projectFileURL, type LocalFileTarget } from "./local-file-links";
 import { useSessionWorkspace } from "./use-session-workspace";
 import {
   fitPanelLayout,
+  minimumChatWidth,
+  rightPanelMaxWidth,
   panelStorageKey,
   parsePanelLayout,
   type PanelSide,
@@ -397,14 +401,27 @@ function App() {
     () => matchMedia("(max-width: 900px)").matches,
   );
   const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth);
-  const [preferredPanel, setPreferredPanel] = useState<PanelSide>("left");
   const [historyScrollbarWidth, setHistoryScrollbarWidth] = useState(0);
+  const [preferredPanel, setPreferredPanel] = useState<PanelSide>("left");
+  const [rightResizeAnchor, setRightResizeAnchor] = useState<{
+    viewportWidth: number;
+    savedLeftWidth: number;
+    leftWidth: number;
+  }>();
   const visiblePanels = fitPanelLayout(
     { ...panels, rightOpen: panels.rightOpen && !!user },
     viewportWidth,
     preferredPanel,
     historyScrollbarWidth,
+    rightResizeAnchor?.viewportWidth === viewportWidth &&
+      rightResizeAnchor.savedLeftWidth === panels.leftWidth && preferredPanel === "right"
+      ? rightResizeAnchor.leftWidth
+      : undefined,
   );
+  useLayoutEffect(() => {
+    if (preferredPanel === "left") setRightResizeAnchor(undefined);
+  }, [preferredPanel]);
+  useLayoutEffect(() => setRightResizeAnchor(undefined), [viewportWidth, panels.leftWidth, panels.leftOpen]);
   useEffect(() => {
     if (!isDesktopChat()) return;
     const reveal = () => {
@@ -452,6 +469,17 @@ function App() {
   const [fileSelection, setFileSelection] = useState<FileSelection | null>(
     null,
   );
+  const [webNavigation, setWebNavigation] = useState<WebPanelNavigation | null>(null);
+  useEffect(() => setWebNavigation(null), [user?.id]);
+  const openWebLink = useCallback((address: string) => {
+    const url = webLinkURL(address);
+    if (!url) return;
+    setWebNavigation((old) => ({ url, request: (old?.request || 0) + 1 }));
+    setPanels((old) => ({ ...old, rightOpen: true }));
+    setPreferredPanel("right");
+    setFileSidebarMobile(matchMedia("(max-width: 900px)").matches);
+    setSidebar(false);
+  }, []);
   const [fileContext, setFileContext] = useState({ project, chatID });
   if (
     fileContext.project !== project ||
@@ -1429,11 +1457,9 @@ function App() {
     const scroller = history.current;
     if (!element || !scroller) return;
     const resize = new ResizeObserver(() => {
-      setHistoryScrollbarWidth(scroller.offsetWidth - scroller.clientWidth);
-      scroller.parentElement?.style.setProperty(
-        "--history-scrollbar-width",
-        `${scroller.offsetWidth - scroller.clientWidth}px`,
-      );
+      const width = scroller.offsetWidth - scroller.clientWidth;
+      scroller.parentElement?.style.setProperty("--history-scrollbar-width", `${width}px`);
+      setHistoryScrollbarWidth(width);
       if (follow.current) scroller.scrollTop = scroller.scrollHeight;
     });
     resize.observe(element);
@@ -2448,6 +2474,7 @@ function App() {
         {
           "--left-panel-width": `${visiblePanels.leftWidth}px`,
           "--right-panel-width": `${visiblePanels.rightWidth}px`,
+          "--minimum-chat-width": `${minimumChatWidth(historyScrollbarWidth)}px`,
         } as CSSProperties
       }
     >
@@ -3266,17 +3293,27 @@ function App() {
         active={narrowLayout ? fileSidebarMobile : visiblePanels.rightOpen}
         mobileOpen={narrowLayout && fileSidebarMobile}
         width={visiblePanels.rightWidth}
+        maxWidth={rightPanelMaxWidth(visiblePanels, viewportWidth, historyScrollbarWidth)}
         selection={fileSelection?.scope === fileScope ? fileSelection : null}
+        webNavigation={webNavigation}
         t={t}
         theme={theme}
         onOpen={openLocalFile}
         onClear={() => setFileSelection(null)}
         onClose={() => {
           setFileSidebarMobile(false);
+          setRightResizeAnchor(undefined);
           if (!narrowLayout) setPanels((old) => ({ ...old, rightOpen: false }));
         }}
         onResize={(width) => {
           setPreferredPanel("right");
+          // Hold the opposite track in place in this viewport without saving
+          // or broadcasting a left width the user did not set.
+          if (visiblePanels.leftOpen) setRightResizeAnchor({
+            viewportWidth,
+            savedLeftWidth: panels.leftWidth,
+            leftWidth: visiblePanels.leftWidth,
+          });
           setPanels((old) => ({ ...old, rightWidth: width }));
         }}
       />}
@@ -3300,9 +3337,11 @@ function App() {
     </div>
   );
   return (
-    <LocalFileContext.Provider value={localFileContext}>
-      {workspace}
-    </LocalFileContext.Provider>
+    <WebPanelNavigationContext.Provider value={openWebLink}>
+      <LocalFileContext.Provider value={localFileContext}>
+        {workspace}
+      </LocalFileContext.Provider>
+    </WebPanelNavigationContext.Provider>
   );
 }
 function workSummary(

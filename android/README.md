@@ -1,8 +1,9 @@
 # Spool Android Native Workspace
 
 Android 8.0+ native views following the Web client's mobile layout and palette.
-The phone does not run Spool Server or local agents, and does not load a remote
-HTML document or bundle React in a WebView.
+The phone does not run Spool Server or local agents. The workspace uses native
+views; user-selected websites open in a separate system WebView without bundling
+React or a browser engine.
 
 Tool bodies are now fetched only for expanded details, with matching bounded
 pages/caches on Web and Android. See [lazy tool protocol and performance
@@ -320,13 +321,17 @@ than an ordinary Web href and are identified separately in the reference
 vectors; malformed UTF-8 also stays inert as in the Web renderer. Project-local
 links still use authenticated native file APIs, and Markdown images never load
 on their own. File-preview Markdown uses the same link components and policy.
-The native-only confirmation dialog has been removed: the Web's real external
-anchors open immediately rather than adding another in-app modal. Generated
-reference vectors now also retain each actual anchor's `href`, `target` and `rel`.
+Ordinary HTTP(S) message and file-preview links open the native [Web panel](../docs/web-panel.md),
+matching Desktop and Web/PWA. Other supported schemes and the address bar's
+explicit browser action retain their system-app handoff without a confirmation
+dialog. The website does not receive the Go client's login cookies or APIs.
+Generated standalone-renderer reference vectors retain each actual anchor's
+`href`, `target` and `rel`.
 API26/35 Activity tests invoke production Markdown spans, check `_blank` plus
 `noopener noreferrer` against the Web renderer, and verify exactly one matching
-`ACTION_VIEW` / `CATEGORY_BROWSABLE` handoff with no dialog or Go request. Rendering
-alone never dispatches an Intent. Stopped/destroyed and revoked workspaces cannot
+WebView navigation or explicit `ACTION_VIEW` / `CATEGORY_BROWSABLE` handoff with
+no dialog or Go request. Rendering alone never loads a website or dispatches an
+Intent. Stopped/destroyed and revoked workspaces cannot
 launch; foreground read-only/posting states keep links usable without replacing
 the draft or selection. Tailscale login retains its separate pre-authentication
 browser route and the original HTTPS policy. These tests shadow Intents rather
@@ -2450,10 +2455,15 @@ entry point retains its bounded three-attempt behavior for explicit callers;
 Android's supervisor uses the single-attempt `Health` entry point.
 
 The native client currently includes the primary workspace, people messaging,
-text/Markdown and image/file-preview flows. It is not an embedded browser: complex
-HTML, the Web client's full Markdown/plugin renderer, group administration,
+text/Markdown and image/file-preview flows. The Web client's full Markdown/plugin
+renderer, group administration,
 background workspace notifications and automatic APK downloads/installation
 are not included. Manual APK updates are available as described above.
+The right sidebar's globe icon opens a native Web panel backed by the system
+WebView; submitting an address or clicking a chat web link loads it in the panel.
+The address bar's rightmost icon opens the system browser. The folder icon
+returns to the existing Project/Git panel. See
+[Web panel behavior and platform differences](../docs/web-panel.md).
 The desktop remains responsible for account/project/
 agent/service administration. People-message history and unsent attachments stay
 in app-session memory, not retained diagnostic reports.

@@ -8,6 +8,7 @@ import {
   MarkdownPreview,
 } from "../.test-build/markdown-message.js";
 import { LocalFileContext } from "../.test-build/local-file-context.js";
+import { WebPanelNavigationContext } from "../.test-build/web-panel-navigation.js";
 
 function render(content) {
   return renderToStaticMarkup(createElement(MarkdownMessage, null, content));
@@ -196,6 +197,25 @@ test("local images never auto-load and encoded unsafe schemes stay inert", () =>
 test("external links keep their encoded query and path semantics", () => {
   const html = render("[Website](https://example.com/a%2Fb?q=a%26b)");
   assert.match(html, /href="https:\/\/example\.com\/a%2Fb\?q=a%26b"/);
+});
+
+test("workspace web links retain real hrefs without announcing a new window", () => {
+  const html = renderToStaticMarkup(
+    createElement(
+      WebPanelNavigationContext.Provider,
+      { value() {} },
+      createElement(
+        MarkdownMessage,
+        null,
+        "[Website](https://example.com/a%2Fb?q=a%26b) [Email](mailto:team@example.com)",
+      ),
+    ),
+  );
+  const website = html.match(/<a[^>]*href="https:[^>]*>/)[0];
+  assert.match(website, /href="https:\/\/example.com\/a%2Fb\?q=a%26b"/);
+  assert.doesNotMatch(website, /target=/);
+  assert.match(html, /href="mailto:team@example.com"[^>]*target="_blank"/);
+  assert.doesNotMatch(html, /<iframe/);
 });
 
 test("plain text and newlines remain readable without Markdown syntax", () => {

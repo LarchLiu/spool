@@ -141,11 +141,11 @@ func runDesktop() (runErr error) {
 	development := mygo.IsDev()
 	root := flag.String("data-dir", workspace.DefaultDataDir(development), "Data directory (database in db/spool.sqlite)")
 	smoke := flag.String("release-smoke", "", "Probe the packaged desktop using fresh temporary data; write a JSON report")
-	smokeProbe := flag.String("smoke-probe", "", "Run only the notifications, servers, server-startup, settings-startup, renderer or attachments native probe (requires --release-smoke)")
+	smokeProbe := flag.String("smoke-probe", "", "Run only the notifications, servers, server-startup, settings-startup, renderer, attachments or web-panel native probe (requires --release-smoke)")
 	smokeHistoryPath := flag.String("smoke-release-history", "", "ReleaseHistory JSON fixture for --release-smoke screenshots only")
 	flag.Parse()
-	if *smokeProbe != "" && (*smoke == "" || (*smokeProbe != "notifications" && *smokeProbe != "servers" && *smokeProbe != "server-startup" && *smokeProbe != "settings-startup" && *smokeProbe != "renderer" && *smokeProbe != "attachments")) {
-		return fmt.Errorf("--smoke-probe only accepts notifications, servers, server-startup, settings-startup, renderer or attachments and requires --release-smoke")
+	if *smokeProbe != "" && (*smoke == "" || (*smokeProbe != "notifications" && *smokeProbe != "servers" && *smokeProbe != "server-startup" && *smokeProbe != "settings-startup" && *smokeProbe != "renderer" && *smokeProbe != "attachments" && *smokeProbe != "web-panel")) {
+		return fmt.Errorf("--smoke-probe only accepts notifications, servers, server-startup, settings-startup, renderer, attachments or web-panel and requires --release-smoke")
 	}
 	var smokeHistory *appupdate.ReleaseHistory
 	if *smokeHistoryPath != "" {
@@ -220,7 +220,7 @@ func runDesktop() (runErr error) {
 	}
 	defer service.Close()
 	devURL := os.Getenv("MYGO_DEV_URL")
-	if *smoke != "" && *smokeProbe != "server-startup" {
+	if *smoke != "" && *smokeProbe != "server-startup" && *smokeProbe != "web-panel" {
 		devURL = ""
 	}
 	devFrontend, err := startDesktopDevFrontend(development, devURL, service.LocalWebURL)
@@ -399,6 +399,8 @@ func runDesktop() (runErr error) {
 				go p.smokeRendererOnly(*smoke, smokeResult)
 			} else if *smokeProbe == "attachments" {
 				go p.smokeAttachmentsOnly(*smoke, smokeResult)
+			} else if *smokeProbe == "web-panel" {
+				go p.smokeWebPanelOnly(*smoke, smokeResult)
 			} else if *smokeProbe == "settings-startup" {
 				go p.smokeSettingsStartupOnly(*smoke, smokeResult)
 			} else if startupProbe != nil {
@@ -509,6 +511,7 @@ func (p *panel) view(c *ui.Context) {
 		ui.WebView(c, p.serverDialog).Absolute().Left((width-w)/2).Top((height-h)/2).Size(w, h)
 	}
 	p.mainContent(c)
+	p.webPanelContent(c)
 	p.serverDialogContent(c)
 }
 

@@ -42,6 +42,9 @@ final class NativeFileModel {
     NativeFileTarget target;
     NativeFileTarget loadedTarget;
     boolean searchOpen, truncated, gitPanel;
+    boolean webPanel;
+    String webAddress = "";
+    NativeWebSession webSession;
     int epoch, fileRequest;
     // Unlike read epochs, workspace ownership survives the system picker pause.
     int scope;
@@ -49,6 +52,8 @@ final class NativeFileModel {
 
     NativeFileModel(String project) { this(project, ""); }
     NativeFileModel(String project, String chat) { this.project = project; this.chat = chat; }
+
+    void closeWeb() { if (webSession != null) webSession.close(); webSession = null; }
 
     String apiBase() { return NativeFileData.apiBase(project, chat); }
     String workspacePath() { return workspaces.length() > 0 && workspace != null ? workspace.optString("path") : ""; }

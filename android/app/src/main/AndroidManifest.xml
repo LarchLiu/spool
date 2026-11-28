@@ -16,7 +16,8 @@
         android:icon="@mipmap/ic_spool"
         android:roundIcon="@mipmap/ic_spool"
         android:theme="@style/SpoolTheme"
-        android:usesCleartextTraffic="false">
+        android:usesCleartextTraffic="true">
+        <!-- User-selected HTTP websites use WebView; the Go workspace transport still requires HTTPS. -->
         <provider
             android:name=".NativeUpdateProvider"
             android:authorities="${applicationId}.updates"

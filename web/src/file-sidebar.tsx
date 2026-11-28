@@ -38,6 +38,8 @@ import { imageSource } from "./image-resource";
 import { ResourceImage } from "./resource-image";
 import { FileUploadMenu } from "./file-upload-menu";
 import { FileDownloadStatus, useFileDownload } from "./use-file-download";
+import { WebPanel } from "./web-panel";
+import type { WebPanelNavigation } from "./web-panel-navigation";
 
 const readOffice = (path: string, signal: AbortSignal) => api<OfficeDocument>(apiPath(path), undefined, signal);
 
@@ -57,7 +59,9 @@ type Props = {
   active: boolean;
   mobileOpen: boolean;
   width: number;
+  maxWidth?: number;
   selection: FileSelection | null;
+  webNavigation?: WebPanelNavigation | null;
   t: Translator;
   theme: "light" | "dark";
   onOpen: (target: LocalFileTarget) => void;
@@ -68,6 +72,12 @@ type Props = {
 
 export function FileSidebar(props: Props) {
   const download = useFileDownload();
+  const [webOpen, setWebOpen] = useState(false);
+  const [webVisited, setWebVisited] = useState(false);
+  function openWeb() {
+    setWebVisited(true);
+    setWebOpen(true);
+  }
   const [panel, setPanel] = useState<"project" | "git">("project");
   const context = {
     projectID: props.project?.id,
@@ -92,39 +102,62 @@ export function FileSidebar(props: Props) {
     directory.workspace?.path,
     !!directory.workspace?.available,
   ]);
-  useEffect(() => { if (props.selection) setPanel("project"); }, [props.selection]);
+  useEffect(() => {
+    if (props.selection) {
+      setPanel("project");
+      setWebOpen(false);
+    }
+  }, [props.selection]);
+  useEffect(() => {
+    if (props.webNavigation) openWeb();
+  }, [props.webNavigation]);
   return (
     <aside
       className={`file-sidebar ${props.mobileOpen ? "open" : ""}`}
-      inert={!props.active || pending}
-      aria-label={props.t("Project files")}
+      inert={!props.active}
+      aria-label={props.t(webOpen ? "Web panel" : "Project files")}
     >
-      {props.project ? (
-        <ProjectFiles
-          key={directoryScope}
-          {...props}
-          chatID={directory.chatID}
-          workspace={directory.workspace}
-          workspaces={directory.workspaces}
-          directoryScope={directoryScope}
-          panel={panel}
-          onSelectPanel={setPanel}
-          project={props.project}
-          onDownload={download.download}
-          downloading={download.downloading}
+      <div className="file-workspace-panel" hidden={webOpen}>
+        {props.project ? (
+          <ProjectFiles
+            key={directoryScope}
+            {...props}
+            active={props.active && !webOpen && !pending}
+            workspacePending={pending}
+            onWeb={openWeb}
+            chatID={directory.chatID}
+            workspace={directory.workspace}
+            workspaces={directory.workspaces}
+            directoryScope={directoryScope}
+            panel={panel}
+            onSelectPanel={setPanel}
+            project={props.project}
+            onDownload={download.download}
+            downloading={download.downloading}
+          />
+        ) : (
+          <>
+            <FileSidebarHeader t={props.t} onClose={props.onClose} onWeb={openWeb} />
+            <p className="file-panel-empty">
+              {props.t("Choose a project to browse its files.")}
+            </p>
+          </>
+        )}
+      </div>
+      {webVisited && (
+        <WebPanel
+          active={webOpen && props.active}
+          navigation={props.webNavigation}
+          t={props.t}
+          onProject={() => setWebOpen(false)}
+          onClose={props.onClose}
         />
-      ) : (
-        <>
-          <FileSidebarHeader t={props.t} onClose={props.onClose} />
-          <p className="file-panel-empty">
-            {props.t("Choose a project to browse its files.")}
-          </p>
-        </>
       )}
       <FileDownloadStatus notice={download.notice} dismiss={download.dismiss} t={props.t} />
       <PanelResizeHandle
         side="right"
         width={props.width}
+        maxWidth={props.maxWidth}
         onResize={props.onResize}
         t={props.t}
       />
@@ -152,7 +185,9 @@ function ProjectFiles({
   directoryScope,
   onDownload,
   downloading,
-}: Props & { project: Project; panel: "project" | "git"; onSelectPanel: (panel: "project" | "git") => void; directoryScope: string; onDownload: (url: string, name: string, t: Translator) => Promise<void>; downloading: boolean }) {
+  onWeb,
+  workspacePending,
+}: Props & { project: Project; panel: "project" | "git"; onSelectPanel: (panel: "project" | "git") => void; directoryScope: string; onDownload: (url: string, name: string, t: Translator) => Promise<void>; downloading: boolean; onWeb: () => void; workspacePending: boolean }) {
   const ready = !chatID || !!workspace?.available;
   const workspacePath = workspace?.path;
   const [error, setError] = useState("");
@@ -368,12 +403,14 @@ function ProjectFiles({
   return (
     <>
       <FileSidebarHeader
+        onWeb={onWeb}
         name={project.name}
         workspace={workspace}
         workspaces={workspaces}
         onSelectWorkspace={onSelectWorkspace}
         workspaceError={workspaceError}
         showWorkspaceInfo={!!chatID}
+        pending={workspacePending}
         t={t}
         search={panel === "project" ? {
           isOpen: search.isOpen,
@@ -385,6 +422,13 @@ function ProjectFiles({
         refreshLabel={t(panel === "git" ? "Refresh Git information" : "Refresh files")}
         onClose={onClose}
       />
+      {workspacePending && (
+        <p className="file-panel-empty" role="status">
+          <LoaderCircle size={14} className="stop-spinner" />{" "}
+          {t("Loading session directory…")}
+        </p>
+      )}
+      <div className="file-sidebar-content" inert={workspacePending}>
       <FilePanelTabs variant="underline" label={t("Project panels")} value={panel} onChange={onSelectPanel} options={[
         { value: "project", label: t("Project panel"), icon: <FolderTree size={14} /> },
         { value: "git", label: t("Git panel"), icon: <GitBranch size={14} /> },
@@ -413,20 +457,12 @@ function ProjectFiles({
                   if (item && "expand" in item) item.expand();
                 }
               }}>
-              {!ready && (
+              {!ready && !workspacePending && (
                 <p
                   className={workspaceError || workspace ? "file-panel-notice" : "file-panel-empty"}
                   role={workspaceError ? "alert" : "status"}
                 >
-                  {!workspace && !workspaceError && (
-                    <><LoaderCircle size={14} className="stop-spinner" />{" "}</>
-                  )}
-                  {workspaceError ||
-                    t(
-                      workspace
-                        ? "Session directory is unavailable"
-                        : "Loading session directory…",
-                    )}
+                  {workspaceError || t("Session directory is unavailable")}
                   {workspaceError && (
                     <button onClick={reload}>{t("Retry")}</button>
                   )}
@@ -560,6 +596,7 @@ function ProjectFiles({
           ) : null
         }
       />
+      </div>
       </div>
     </>
   );

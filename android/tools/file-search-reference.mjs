@@ -79,10 +79,10 @@ export async function renderFileSearchReferences({browser,url,output,fontCSS,pro
      await fs.writeFile(path.join(output,'web-file-search-paint-probe.json'),JSON.stringify(paints,null,2)+'\n');
     }
    }
-   const toggle=page.locator('.file-sidebar-actions button').first();
+   const toggle=page.locator('.file-sidebar-actions button[aria-expanded]');
    await capture('closed');await toggle.click();await capture('open-empty');
    await page.locator('.file-sidebar-search input').fill(locale==='en'?'plain':locale==='ja'?'共有':'共享');await capture('typed');
-   await page.locator('.file-sidebar-actions button').nth(1).focus();await capture('blurred');
+   await page.locator('.file-sidebar-actions button').nth(2).focus();await capture('blurred');
    await page.locator('.file-sidebar-search input').focus();await capture('refocused');
    const cancel=records.at(-1).ua.find(node=>node.attributes?.includes('-webkit-search-cancel-button'));
    if(!cancel||cancel.width<=0||cancel.height<=0)throw new Error('Missing actual UA cancel geometry: '+JSON.stringify(records.at(-1).ua));

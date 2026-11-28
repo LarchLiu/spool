@@ -12,6 +12,7 @@ final class NativeFileHeader extends LinearLayout {
     final NativeSearchField searchField;
     final EditText search;
     final NativeUi.IconButton searchToggle, refresh, info, workspaceToggle;
+    final NativeUi.IconButton web;
     final NativeSessionWorkspace workspaceInfo;
     private final NativeUi ui;
     private final TextView project;
@@ -19,6 +20,7 @@ final class NativeFileHeader extends LinearLayout {
     NativePopover workspaceMenu;
     private NativeFileModel state;
     java.util.function.Consumer<String> selectWorkspace;
+    Runnable openWeb = () -> {};
 
     NativeFileHeader(NativeUi ui, String name, Runnable toggle, Runnable reload, Runnable close) {
         super(ui.context);
@@ -52,6 +54,8 @@ final class NativeFileHeader extends LinearLayout {
         LayoutParams titleParams = new LayoutParams(0, -2, 1); titleParams.setMarginEnd(ui.dp(8)); addView(title, titleParams);
         searchField = new NativeSearchField(ui, ui.t("Search files"), ui.t("Clear file search")); search = searchField.input;
         LayoutParams searchParams = new LayoutParams(0, ui.dp(32)); searchParams.setMarginEnd(ui.dp(8)); addView(searchField, searchParams);
+        web = ui.icon("globe", 18, ui.t("Web panel"), () -> openWeb.run());
+        LayoutParams webParams = new LayoutParams(ui.dp(32), ui.dp(32)); webParams.setMarginEnd(ui.dp(2)); addView(web, webParams);
         searchToggle = ui.icon("search", 18, ui.t("Search files"), toggle); addView(searchToggle);
         refresh = ui.icon("refresh", 18, ui.t("Refresh files"), reload);
         LayoutParams action = new LayoutParams(ui.dp(32), ui.dp(32)); action.setMarginStart(ui.dp(2)); addView(refresh, action);
@@ -107,7 +111,7 @@ final class NativeFileHeader extends LinearLayout {
         if (searchField.getVisibility() != GONE) {
             LayoutParams flexible = (LayoutParams) searchField.getLayoutParams();
             // Round total fixed CSS length once, not each independent flex term.
-            flexible.width = Math.max(0, MeasureSpec.getSize(widthSpec) - ui.dp(14 * 2 + 8 + 32 * 3 + 2 * 2));
+            flexible.width = Math.max(0, MeasureSpec.getSize(widthSpec) - ui.dp(14 * 2 + 8 + 32 * 4 + 2 * 3));
         }
         super.onMeasure(widthSpec, heightSpec);
     }

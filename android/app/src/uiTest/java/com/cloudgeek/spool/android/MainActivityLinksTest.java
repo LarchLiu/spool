@@ -43,6 +43,16 @@ public class MainActivityLinksTest {
         assertNull("One click must dispatch exactly once", Shadows.shadowOf(h.activity).getNextStartedActivity());
     }
 
+    private void routed(MainActivityGoalTest.Harness h, String address) {
+        String url = NativeWebSession.webURL(address);
+        if (url == null) { handedOff(h, address); return; }
+        NativeFileBrowser browser = h.get("fileBrowser"); assertNotNull(browser);
+        assertTrue(browser.state.webPanel); assertEquals(View.VISIBLE, browser.webPanel.getVisibility());
+        assertEquals(url, browser.webPanel.address.getText().toString());
+        assertEquals(url, Shadows.shadowOf(browser.state.webSession.view).getLastLoadedUrl());
+        assertNull("Web message links stay inside Spool", Shadows.shadowOf(h.activity).getNextStartedActivity());
+    }
+
     private TextView paragraph(View view) {
         if (view instanceof TextView) return (TextView) view;
         if (view instanceof ViewGroup) for (int i = 0; i < ((ViewGroup) view).getChildCount(); i++) {
@@ -51,12 +61,12 @@ public class MainActivityLinksTest {
         return null;
     }
 
-    @Test public void userLinkClicksOpenImmediatelyWithoutAnExtraNativeDialogOrGoRequest() throws Exception {
+    @Test public void webLinksOpenInSpoolAndOtherSchemesUseTheirHandlersWithoutADialogOrGoRequest() throws Exception {
         try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
             int dialogs = ShadowDialog.getShownDialogs().size();
             for (String address : new String[] {"https://example.com/a%2Fb?q=a%26b", "HTTP://example.org/a", "mailto:a+b@example.org?subject=Hello%20there",
                     "irc://irc.example.org/channel", "ircs://irc.example.org/channel", "xmpp:person@example.com"}) {
-                open(h, address); handedOff(h, address);
+                open(h, address); routed(h, address);
                 external(h, address); handedOff(h, address);
                 assertEquals("The original Web anchor has no confirmation modal", dialogs, ShadowDialog.getShownDialogs().size());
             }
@@ -64,7 +74,7 @@ public class MainActivityLinksTest {
         }
     }
 
-    @Test public void actualWebLinkVectorsReachTheSameHandoffThroughProductionMarkdownSpans() throws Exception {
+    @Test public void actualWebLinkVectorsRouteThroughProductionMarkdownSpans() throws Exception {
         JSONArray cases;
         try (java.io.InputStream input = getClass().getResourceAsStream("/web-markdown-links.json")) {
             assertNotNull(input); cases = new JSONObject(new String(input.readAllBytes(), StandardCharsets.UTF_8)).getJSONArray("cases");
@@ -94,12 +104,35 @@ public class MainActivityLinksTest {
                     assertNotNull("The real Web renderer must produce an external anchor", anchor);
                     assertEquals(address, anchor.getString("href")); assertEquals("_blank", anchor.getString("target"));
                     assertEquals("noopener noreferrer", anchor.getString("rel"));
-                    spans.get(j).onClick(view); handedOff(h, address); clicks++;
+                    spans.get(j).onClick(view); routed(h, address); clicks++;
                 }
                 assertEquals(dialogs, ShadowDialog.getShownDialogs().size());
             }
             assertTrue("Exercise the real Web external-link fixtures", clicks > 25);
             assertTrue(h.io.jobs.isEmpty()); assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty());
+        }
+    }
+
+    @Test public void avatarAttributionOpensTheSystemBrowserWithoutDismissingThePickerOrOpeningAWebPanel() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            h.call("openAvatarPicker");
+            NativeAvatarPicker picker = h.get("avatarDialog"); assertNotNull(picker);
+            assertTrue(picker.isShowing());
+            List<String> urls = List.of("https://www.dicebear.com/", "https://www.dicebear.com", "https://www.dicebear.com", "https://creativecommons.org/publicdomain/zero/1.0/");
+            TextView attribution = null;
+            for (int i = 0; i < picker.body.getChildCount(); i++) {
+                if (picker.body.getChildAt(i) instanceof TextView text && text.getText().toString().contains("CC0 1.0")) attribution = text;
+            }
+            assertNotNull(attribution);
+            Spanned text = (Spanned) attribution.getText();
+            ClickableSpan[] links = text.getSpans(0, text.length(), ClickableSpan.class);
+            java.util.Arrays.sort(links, Comparator.comparingInt(text::getSpanStart));
+            assertEquals(urls.size(), links.length);
+            for (int i = 0; i < links.length; i++) {
+                links[i].onClick(attribution); handedOff(h, urls.get(i));
+                assertTrue(picker.isShowing()); assertNull(h.get("fileBrowser"));
+            }
+            assertTrue(h.io.jobs.isEmpty());
         }
     }
 
@@ -113,7 +146,7 @@ public class MainActivityLinksTest {
             open(h, "https://background.example.org"); external(h, "https://background.example.org");
             assertNull(Shadows.shadowOf(h.activity).getNextStartedActivity());
             h.set("client", null); h.controller.start().resume();
-            open(h, "https://foreground.example.org"); handedOff(h, "https://foreground.example.org");
+            open(h, "https://foreground.example.org"); routed(h, "https://foreground.example.org");
             h.call("clearWorkspace");
             open(h, "https://revoked.example.org"); external(h, "https://revoked.example.org");
             assertNull(Shadows.shadowOf(h.activity).getNextStartedActivity());
@@ -129,11 +162,27 @@ public class MainActivityLinksTest {
             h.composer().input.setText("Unsent draft"); h.composer().input.setSelection(2, 7);
             Object document = h.composer().input.getText();
             h.<JSONObject>get("chat").put("can_control", false); h.set("busy", true);
-            open(h, "https://example.org"); handedOff(h, "https://example.org");
+            open(h, "https://example.org"); routed(h, "https://example.org");
             assertSame(document, h.composer().input.getText()); assertEquals("Unsent draft", document.toString());
             assertEquals(2, h.composer().input.getSelectionStart()); assertEquals(7, h.composer().input.getSelectionEnd());
             assertTrue(h.<Boolean>get("busy")); assertEquals("chat-one", h.<String>get("chatID"));
             assertTrue(h.io.jobs.isEmpty()); assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty());
+        }
+    }
+
+    @Test public void backUsesWebsiteHistoryBeforeClosingAndThePageSurvivesReopening() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            open(h, "https://example.com/first"); routed(h, "https://example.com/first");
+            NativeFileModel state = h.get("fileState");
+            android.webkit.WebView page = state.webSession.view;
+            var browser = Shadows.shadowOf(page);
+            browser.setCanGoBack(true); h.call("back");
+            assertEquals(1, browser.getGoBackInvocations()); assertNotNull(h.get("fileBrowser"));
+            browser.setCanGoBack(false); h.call("back");
+            assertNull(h.get("fileBrowser")); assertFalse(browser.wasDestroyCalled());
+            open(h, "https://example.com/next"); routed(h, "https://example.com/next");
+            assertSame(page, h.<NativeFileModel>get("fileState").webSession.view);
+            h.call("clearWorkspace"); assertTrue(browser.wasDestroyCalled());
         }
     }
 }

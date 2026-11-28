@@ -135,7 +135,7 @@ public class NativeFileSearchTest {
                     assertEquals(start, browser.search.getSelectionStart()); assertEquals(end, browser.search.getSelectionEnd());
                     assertEquals(2, android.view.inputmethod.BaseInputConnection.getComposingSpanStart(document));
                     assertEquals(4, android.view.inputmethod.BaseInputConnection.getComposingSpanEnd(document));
-                    assertEquals(browser.header.getWidth() - ui.dp(136), browser.searchField.getWidth());
+                    assertEquals(browser.header.getWidth() - ui.dp(170), browser.searchField.getWidth());
                     assertEquals(View.VISIBLE, browser.searchField.clear.getVisibility());
                 }
                 browser.deactivate();
@@ -161,7 +161,9 @@ public class NativeFileSearchTest {
                 NativeFileBrowser browser = new NativeFileBrowser(ui, "Mobile project", state, null,
                         (path, done) -> fail("Search fixtures are already loaded"), file -> {}, address -> {}, () -> {}, value -> {});
                 FrameLayout root = new FrameLayout(ui.context); root.setBackgroundColor(ui.surface); root.setFocusableInTouchMode(true);
-                root.addView(browser, new FrameLayout.LayoutParams(Math.min(ui.dp(360), Math.round(ui.dp(width) * .92f)), -1, android.view.Gravity.RIGHT));
+                NativeDrawer drawer = new NativeDrawer(ui, true);
+                drawer.sheet.addView(browser, new android.widget.LinearLayout.LayoutParams(-1, -1));
+                root.addView(drawer, new FrameLayout.LayoutParams(-1, -1)); drawer.show(false);
                 controller.get().setContentView(root); root.requestFocus();
                 JSONArray records = scene.getJSONArray("records");
                 for (int r = 0; r < records.length(); r++) {

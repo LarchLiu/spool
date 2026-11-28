@@ -13,8 +13,13 @@ export const defaultPanelLayout: PanelLayout = {
 };
 export const panelLimits = {
   left: { min: 220, max: 480 },
-  right: { min: 280, max: 720 },
+  right: { min: 280, max: Infinity },
 };
+export function minimumChatWidth(scrollbarWidth = 0) {
+  // The 400px composer content box excludes its two 1px borders and the
+  // workspace's two 26px minimum inline gutters, plus the history scrollbar.
+  return 400 + 2 + 2 * 26 + scrollbarWidth;
+}
 export const panelStorageKey = "spool.panel-layout.v1";
 export const previewSplitStorageKey = "spool.file-preview-split.v1";
 export const defaultFileTreeFraction = 0.32;
@@ -49,30 +54,44 @@ export function parsePreviewSplit(raw: string | null) {
   }
 }
 
-export function panelWidth(side: PanelSide, value: number) {
+export function panelWidth(
+  side: PanelSide,
+  value: number,
+  maximum = panelLimits[side].max,
+) {
   const { min, max } = panelLimits[side];
   return Math.max(
     min,
     Math.min(
-      max,
+      Math.min(max, maximum),
       Number.isFinite(value) ? value : defaultPanelLayout[`${side}Width`],
     ),
   );
 }
 
-// Keep 400px for composer labels, plus its border, gutters and history scrollbar.
+export function rightPanelMaxWidth(
+  layout: PanelLayout,
+  viewportWidth: number,
+  scrollbarWidth = 0,
+) {
+  return Math.max(
+    panelLimits.right.min,
+    viewportWidth - minimumChatWidth(scrollbarWidth) -
+      (layout.leftOpen ? layout.leftWidth : 0),
+  );
+}
+
 // Fit a rendered copy so resizing never overwrites the user's saved panel layout.
 export function fitPanelLayout(
   layout: PanelLayout,
   viewportWidth: number,
   preferredSide: PanelSide = "left",
   scrollbarWidth = 0,
+  anchoredLeftWidth?: number,
 ): PanelLayout {
   if (viewportWidth <= 900) return layout;
   const fitted = { ...layout };
-  const available =
-    viewportWidth -
-    Math.ceil(402 + Math.max(26, viewportWidth * 0.04) * 2 + scrollbarWidth);
+  const available = viewportWidth - minimumChatWidth(scrollbarWidth);
   const minimum = () =>
     (fitted.leftOpen ? panelLimits.left.min : 0) +
     (fitted.rightOpen ? panelLimits.right.min : 0);
@@ -88,8 +107,16 @@ export function fitPanelLayout(
   );
   fitted.rightWidth = Math.max(
     panelLimits.right.min,
-    Math.min(layout.rightWidth, viewportWidth * 0.42),
+    Math.min(layout.rightWidth, available),
   );
+  if (fitted.leftOpen && fitted.rightOpen && anchoredLeftWidth !== undefined) {
+    fitted.leftWidth = Math.min(
+      fitted.leftWidth,
+      anchoredLeftWidth,
+      available - panelLimits.right.min,
+    );
+    fitted.rightWidth = Math.min(fitted.rightWidth, available - fitted.leftWidth);
+  }
   const total =
     (fitted.leftOpen ? fitted.leftWidth : 0) +
     (fitted.rightOpen ? fitted.rightWidth : 0);

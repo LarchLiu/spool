@@ -16,6 +16,7 @@ import {
   parsePanelLayout,
   fitPanelLayout,
   panelWidth,
+  rightPanelMaxWidth,
   defaultPanelLayout,
   defaultFileTreeFraction,
   parsePreviewSplit,
@@ -168,42 +169,68 @@ test("sidebar widths clamp invalid persisted values and retain independent colla
     leftOpen: false,
     rightOpen: true,
     leftWidth: 220,
-    rightWidth: 720,
+    rightWidth: 99999,
   });
   assert.equal(panelWidth("left", NaN), 298);
   assert.equal(panelWidth("right", 450), 450);
+  assert.equal(panelWidth("right", Infinity), 360);
+  assert.equal(fitPanelLayout(layout, 1280).rightWidth, 826);
 });
 
-test("sidebars shrink before folding and restore without changing saved preferences", () => {
+test("sidebars make room for composer labels and restore saved widths as the window grows", () => {
   const saved = { ...defaultPanelLayout };
-  const shrunken = fitPanelLayout(saved, 1050);
+  const scrollbar = 15;
+  const shrunken = fitPanelLayout(saved, 1050, "left", scrollbar);
   assert.equal(shrunken.leftOpen, true);
   assert.equal(shrunken.rightOpen, true);
   assert.ok(shrunken.leftWidth < saved.leftWidth);
   assert.ok(shrunken.rightWidth < saved.rightWidth);
   assert.ok(shrunken.leftWidth >= 220 && shrunken.rightWidth >= 280);
-  assert.ok(1050 - shrunken.leftWidth - shrunken.rightWidth - 84 - 2 >= 400);
-  assert.equal(fitPanelLayout(saved, 980).rightOpen, false);
-  assert.equal(fitPanelLayout(saved, 980).leftOpen, true);
-  assert.equal(fitPanelLayout(saved, 980, "right").leftOpen, false);
-  assert.equal(fitPanelLayout(saved, 980, "right").rightOpen, true);
-  assert.deepEqual(fitPanelLayout(saved, 1280), saved);
+  assert.ok(1050 - shrunken.leftWidth - shrunken.rightWidth >= 469);
+  assert.deepEqual(fitPanelLayout(saved, 1280, "left", scrollbar), saved);
   assert.deepEqual(saved, defaultPanelLayout);
   assert.equal(
     fitPanelLayout({ ...saved, rightOpen: false }, 1600).rightOpen,
     false,
   );
-  // Native scrollbar space can require folding before a window without one.
-  assert.equal(fitPanelLayout(saved, 1000).rightOpen, true);
-  assert.equal(fitPanelLayout(saved, 1000, "left", 20).rightOpen, false);
-  const resized = { ...saved, leftWidth: 460, rightWidth: 680 };
-  for (const viewport of [901, 980, 1000, 1050, 1280, 1600, 2000]) {
-    const fitted = fitPanelLayout(resized, viewport);
-    const sidebars = (fitted.leftOpen ? fitted.leftWidth : 0) +
-      (fitted.rightOpen ? fitted.rightWidth : 0);
-    assert.ok(viewport - sidebars - Math.max(26, viewport * 0.04) * 2 - 2 >= 400);
+  const resized = { ...saved, leftWidth: 460, rightWidth: 1400 };
+  for (const viewport of [969, 980, 1000, 1050, 1280, 1600, 2000, 2560]) {
+    const fitted = fitPanelLayout(resized, viewport, "left", scrollbar);
+    assert.equal(fitted.leftOpen, true);
+    assert.equal(fitted.rightOpen, true);
+    assert.ok(fitted.leftWidth >= 220 && fitted.rightWidth >= 280);
+    assert.ok(viewport - fitted.leftWidth - fitted.rightWidth >= 469);
   }
-  assert.deepEqual(fitPanelLayout(resized, 2000), resized);
+  assert.deepEqual(fitPanelLayout(resized, 2560, "left", scrollbar), resized);
+  const left = fitPanelLayout(resized, 901, "left", scrollbar);
+  assert.deepEqual([left.leftOpen, left.rightOpen], [true, false]);
+  const right = fitPanelLayout(resized, 901, "right", scrollbar);
+  assert.deepEqual([right.leftOpen, right.rightOpen], [false, true]);
+  assert.ok(901 - right.rightWidth >= 469);
+  // Narrow clients retain their full-width drawer layout.
+  assert.deepEqual(fitPanelLayout(resized, 900, "right", scrollbar), resized);
+});
+
+test("the right resize limit leaves room for labels beside the visible left sidebar", () => {
+  const layout = { ...defaultPanelLayout };
+  const maximum = rightPanelMaxWidth(layout, 1920, 15);
+  assert.equal(maximum, 1153);
+  assert.equal(panelWidth("right", 2000, maximum), maximum);
+  assert.equal(panelWidth("right", 1000, maximum), 1000);
+  assert.equal(rightPanelMaxWidth({ ...layout, leftOpen: false }, 1920, 15), 1451);
+  const fitted = fitPanelLayout(layout, 901, "right", 15);
+  assert.equal(rightPanelMaxWidth(fitted, 901, 15), 432);
+  assert.equal(rightPanelMaxWidth(layout, 480), 280);
+});
+
+test("resizing the right sidebar can anchor the fitted left width without changing its preference", () => {
+  const fitted = fitPanelLayout(defaultPanelLayout, 1050);
+  const width = rightPanelMaxWidth(fitted, 1050);
+  const saved = { ...defaultPanelLayout, rightWidth: width };
+  const dragged = fitPanelLayout(saved, 1050, "right", 0, fitted.leftWidth);
+  assert.equal(dragged.leftWidth, fitted.leftWidth);
+  assert.equal(dragged.rightWidth, width);
+  assert.deepEqual(fitPanelLayout(saved, 1920), saved);
 });
 
 test("the file sidebar title contains the project name and refresh before close", () => {

@@ -282,6 +282,7 @@ button:disabled {
   white-space: nowrap;
 }
 .sidebar-scroll,
+.git-panel .file-tree-pane,
 .history,
 .settings-sidebar-content,
 .settings-main {
@@ -696,7 +697,7 @@ button:disabled {
   box-shadow: 0 0 0 3px var(--hover);
 }
 .workspace {
-  --chat-inline-padding: max(4vw, 26px);
+  --chat-inline-padding: max(4%, 26px);
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -4567,16 +4568,18 @@ option {
   font-size: 12px;
 }
 
-/* The center track always keeps room for the conversation; sidebars can fold. */
+/* Reserve space for the labeled composer; sidebars can shrink or fold. */
 .app {
   --workspace-header-height: 54px;
   --left-track: clamp(220px, var(--left-panel-width, 298px), 30vw);
   --right-track: clamp(
     280px,
     var(--right-panel-width, 360px),
-    min(42vw, calc(100vw - var(--left-track) - 300px))
+    calc(100vw - var(--left-track) - var(--minimum-chat-width, 454px))
   );
-  grid-template-columns: var(--left-track) minmax(300px, 1fr) var(--right-track);
+  grid-template-columns:
+    var(--left-track) minmax(var(--minimum-chat-width, 454px), 1fr)
+    var(--right-track);
 }
 .sidebar > .brand,
 .workspace > header,
@@ -5205,7 +5208,8 @@ option {
     transform: translateX(105%);
   }
   .app > .sidebar.open,
-  .app > .file-sidebar.open {
+  .app > .file-sidebar.open,
+  .app.right-collapsed > .file-sidebar.open {
     transform: translateX(0);
   }
   .panel-resize-handle {

@@ -56,6 +56,81 @@ const model = {
   defaultReasoningEffort: "high",
   supportedReasoningEfforts: [{ reasoningEffort: "high", description: "High" }],
 };
+async function panelBounds(page) {
+  return page.evaluate(() => {
+    const bounds = (selector) =>
+      document.querySelector(selector).getBoundingClientRect();
+    const composer = bounds(".composer");
+    const controls = [
+      ...document.querySelectorAll(
+        ".composer-bottom button, .composer-bottom a[role=button]",
+      ),
+    ]
+      .map((button) => button.getBoundingClientRect())
+      .filter((r) => r.width > 0)
+      .sort((a, b) => a.left - b.left);
+    return {
+      left: bounds(".sidebar").width,
+      right: bounds(".file-sidebar").width,
+      chat: bounds(".workspace").width,
+      composer: document.querySelector(".composer").clientWidth,
+      scrollbar:
+        document.querySelector(".history").offsetWidth -
+        document.querySelector(".history").clientWidth,
+      maximum: Number(
+        document
+          .querySelector(".panel-resize-handle.right")
+          .getAttribute("aria-valuemax"),
+      ),
+      controlsFit: controls.every(
+        (r, i) =>
+          r.left >= composer.left &&
+          r.right <= composer.right &&
+          (i === 0 || r.left >= controls[i - 1].right),
+      ),
+      overflow: document.documentElement.scrollWidth > innerWidth,
+    };
+  });
+}
+function readPanelPreferences() {
+  return JSON.parse(localStorage.getItem("spool.panel-layout.v1"));
+}
+async function resizeViewport(page, width) {
+  await page.setViewportSize({ width, height: 800 });
+  // Let the resize event and React commit before checking responsive layout.
+  await page.evaluate(
+    () =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ),
+  );
+}
+async function expectRightMaximum(page, leftWidth) {
+  await page.waitForFunction(() => {
+    const sidebar = document.querySelector(".file-sidebar");
+    const handle = sidebar.querySelector(".panel-resize-handle.right");
+    return Math.abs(sidebar.getBoundingClientRect().width - Number(handle.getAttribute("aria-valuemax"))) < 1;
+  });
+  const bounds = await panelBounds(page);
+  assert.ok(
+    Math.abs(bounds.left - leftWidth) < 1,
+    "resizing right moved the left sidebar",
+  );
+  assert.ok(
+    Math.abs(bounds.right - bounds.maximum) < 1,
+    "right width differs from the accessible resize limit",
+  );
+  assert.equal(bounds.chat, 454 + bounds.scrollbar);
+  assert.ok(bounds.composer >= 400);
+  assert.equal(await page.locator(".permission-summary > span").isVisible(), true);
+  assert.equal(await page.locator(".picker-summary > span").first().isVisible(), true);
+  assert.ok(
+    bounds.controlsFit,
+    "composer controls overlap or overflow at the minimum chat width",
+  );
+  assert.equal(bounds.overflow, false);
+  return bounds;
+}
 try {
   await mkdir(output, { recursive: true });
   await server.listen();
@@ -84,6 +159,7 @@ try {
           let permissionMode = "ask",
             fullAccessAvailable = true,
             currentChat = structuredClone(chat);
+          const { promise: workspaceReady, resolve: releaseWorkspace } = Promise.withResolvers();
           page.on("pageerror", (error) => errors.push(String(error)));
           await page.addInitScript(
             ({ desktop, locale }) => {
@@ -115,7 +191,7 @@ try {
             },
             { desktop, locale },
           );
-          await page.route("**/api/**", (route) => {
+          await page.route("**/api/**", async (route) => {
             const endpoint = new URL(route.request().url()).pathname;
             let value = { path: ".", entries: [], truncated: false };
             if (endpoint === "/api/me")
@@ -192,9 +268,10 @@ try {
               };
               return route.fulfill({ status: 202, json: currentChat });
             } else if (endpoint === "/api/chats/chat") value = currentChat;
-            else if (endpoint.endsWith("/workspace"))
+            else if (endpoint.endsWith("/workspace")) {
+              await workspaceReady;
               value = { path: "/work", kind: "main", available: true };
-            else if (endpoint.endsWith("/events"))
+            } else if (endpoint.endsWith("/events"))
               return route.fulfill({
                 contentType: "text/event-stream",
                 body: `event: snapshot\ndata: ${JSON.stringify(currentChat)}\n\n`,
@@ -221,31 +298,54 @@ try {
               await page.locator("html").getAttribute("data-theme"),
               "dark",
             );
-            // Sidebars yield space before the model name has to disappear.
+            const closeFiles = page.getByRole("button", {
+              name: t("Collapse file sidebar"), exact: true,
+            });
+            const openFiles = page.getByRole("button", {
+              name: t("Open file sidebar"), exact: true,
+            });
+            const loading = page.getByRole("status").filter({ hasText: t("Loading session directory…") });
+            await loading.waitFor();
+            const refreshFiles = page.getByRole("button", { name: t("Refresh files"), exact: true });
+            assert.equal(await refreshFiles.isDisabled(), true);
+            const gitTab = page.getByRole("tab", { name: t("Git panel"), exact: true });
+            assert.equal(await gitTab.evaluate((button) => {
+              button.focus();
+              return document.activeElement === button;
+            }), false);
+            await closeFiles.click();
+            await openFiles.click();
+            await page.getByRole("button", { name: t("Web panel"), exact: true }).click();
+            await page.getByRole("textbox", { name: t("Web address") }).waitFor();
+            await page.locator(".file-sidebar").getByRole("button", { name: t("Project panel"), exact: true }).click();
+            await loading.waitFor();
+            releaseWorkspace();
+            await loading.waitFor({ state: "hidden" });
+            assert.equal(await refreshFiles.isEnabled(), true);
+
+            // Both sidebars may stay open when the composer can still show labels.
             for (const viewport of [
               1280, 1100, 1050, 1000, 980, 901, 900, 480, 1280,
             ]) {
-              await page.setViewportSize({ width: viewport, height: 800 });
-              await page.waitForFunction(() => {
-                const composer = document.querySelector(".composer");
-                return (
-                  composer &&
-                  composer.clientWidth >= 400 &&
-                  getComputedStyle(
-                    composer.querySelector(".picker-summary > span"),
-                  ).display !== "none"
-                );
-              });
-              const app = page.locator(".app");
-              if (viewport > 900 && viewport <= 980)
-                assert.ok(
-                  (await app.getAttribute("class")).includes("right-collapsed"),
-                );
-              if (viewport === 1280)
-                assert.doesNotMatch(
-                  await app.getAttribute("class"),
-                  /(?:left|right)-collapsed/,
-                );
+              await resizeViewport(page, viewport);
+              const bounds = await panelBounds(page);
+              if (viewport > 900) {
+                assert.ok(bounds.composer >= 400);
+                assert.equal(await page.locator(".permission-summary > span").isVisible(), true);
+                assert.equal(await page.locator(".picker-summary > span").first().isVisible(), true);
+                if (viewport === 901) {
+                  assert.equal(bounds.left, 0);
+                  assert.ok(bounds.right >= 280);
+                } else {
+                  assert.ok(bounds.left >= 220);
+                  assert.ok(bounds.right >= 280);
+                }
+              }
+              assert.ok(
+                bounds.controlsFit,
+                `controls at ${viewport}: ${JSON.stringify(bounds)}`,
+              );
+              assert.equal(bounds.overflow, false);
               if (viewport === 1050) {
                 const widths = await page.evaluate(() => [
                   document.querySelector(".sidebar").getBoundingClientRect()
@@ -266,41 +366,89 @@ try {
                   path: path.join(output, `${engine}-panels-${viewport}.png`),
                 });
               assert.deepEqual(
-                await page.evaluate(() => {
-                  const saved = JSON.parse(
-                    localStorage.getItem("spool.panel-layout.v1"),
-                  );
-                  return [saved.leftOpen, saved.rightOpen];
-                }),
-                [true, true],
+                await page.evaluate(readPanelPreferences),
+                { leftOpen: true, rightOpen: true, leftWidth: 298, rightWidth: 360 },
               );
             }
-            // Explicitly opening the folded side makes room on the other side.
-            await page.setViewportSize({ width: 980, height: 800 });
+            const openSessions = page.getByRole("button", { name: t("Open sidebar"), exact: true });
+            const handle = page.locator(".panel-resize-handle.right");
+            await resizeViewport(page, 901);
+            await openSessions.click();
+            assert.equal((await panelBounds(page)).right, 0);
+            await openFiles.click();
+            assert.equal((await panelBounds(page)).left, 0);
+            // Even in a one-sidebar layout, resize changes only its preference.
+            await handle.press("End");
+            const narrowWidth = (await expectRightMaximum(page, 0)).right;
+            assert.equal((await page.evaluate(readPanelPreferences)).leftWidth, 298);
+            await resizeViewport(page, 1920);
+            assert.equal((await panelBounds(page)).left, 298);
+            assert.equal((await panelBounds(page)).right, narrowWidth);
+            await handle.dblclick();
+
+            // Resizing from a fitted layout keeps the visible left width fixed.
+            await resizeViewport(page, 1050);
+            await page.waitForFunction(
+              () =>
+                document.querySelector(".sidebar").getBoundingClientRect()
+                  .width < 298,
+            );
+            let leftWidth = (await panelBounds(page)).left;
+            await handle.press("End");
+            await expectRightMaximum(page, leftWidth);
+            assert.equal((await page.evaluate(readPanelPreferences)).leftWidth, 298);
+            await resizeViewport(page, 1920);
+            assert.equal((await panelBounds(page)).left, 298);
+            await handle.press("Home");
+            await page.waitForFunction(
+              () =>
+                document.querySelector(".file-sidebar").getBoundingClientRect()
+                  .width === 280,
+            );
+            const grip = await handle.boundingBox();
+            leftWidth = (await panelBounds(page)).left;
+            await page.mouse.move(
+              grip.x + grip.width / 2,
+              grip.y + grip.height / 2,
+            );
+            await page.mouse.down();
+            await page.mouse.move(100, grip.y + grip.height / 2, { steps: 12 });
+            await page.mouse.up();
+            const expanded = await expectRightMaximum(page, leftWidth);
+            assert.ok(expanded.right > 720 && expanded.right > 1920 * 0.42);
+            await handle.press("ArrowLeft");
+            assert.equal((await panelBounds(page)).right, expanded.right);
+            // Window resizing fits a copy, then restores the chosen wide layout.
+            await resizeViewport(page, 901);
+            const fitted = await panelBounds(page);
+            assert.ok(fitted.composer >= 400 && fitted.controlsFit);
+            assert.equal(fitted.left, 0);
+            await resizeViewport(page, 1920);
+            await expectRightMaximum(page, leftWidth);
             await page
-              .getByRole("button", {
-                name: t("Open file sidebar"),
-                exact: true,
-              })
+              .getByRole("button", { name: t("Collapse sidebar"), exact: true })
               .click();
-            await page.waitForFunction(() => {
-              const app = document.querySelector(".app");
-              return (
-                app.classList.contains("left-collapsed") &&
-                !app.classList.contains("right-collapsed")
-              );
-            });
+            await handle.press("End");
+            const single = await expectRightMaximum(page, 0);
+            assert.equal(single.right + single.chat, 1920);
+            await resizeViewport(page, 3840);
+            await handle.press("End");
+            const wide = await expectRightMaximum(page, 0);
+            assert.equal(wide.right + wide.chat, 3840);
+            if (desktop && locale === "zh-CN")
+              await page.locator(".workspace").screenshot({
+                path: path.join(output, `${engine}-chat-minimum.png`),
+              });
+            await handle.dblclick();
+            await page.waitForFunction(
+              () =>
+                document.querySelector(".file-sidebar").getBoundingClientRect()
+                  .width === 360,
+            );
             await page
               .getByRole("button", { name: t("Open sidebar"), exact: true })
               .click();
-            await page.waitForFunction(() => {
-              const app = document.querySelector(".app");
-              return (
-                !app.classList.contains("left-collapsed") &&
-                app.classList.contains("right-collapsed")
-              );
-            });
-            await page.setViewportSize({ width: 1280, height: 800 });
+            await resizeViewport(page, 1280);
             await page
               .getByRole("button", { name: t("Collapse sidebar"), exact: true })
               .click();
@@ -325,7 +473,7 @@ try {
               [480, null, false],
               [1280, 600, false],
             ]) {
-              await page.setViewportSize({ width: viewport, height: 800 });
+              await resizeViewport(page, viewport);
               await page.locator(".composer").evaluate((element, width) => {
                 element.style.width = width ? `${width}px` : "";
               }, width);
@@ -409,6 +557,21 @@ try {
                   ),
                 });
               }
+            }
+            if (process.argv.includes("--panels-only")) {
+              assert.deepEqual(errors, []);
+              console.log({
+                engine,
+                surface: desktop ? "desktop" : "web",
+                locale,
+                minimumComposerWidth: 400,
+                pendingDirectoryControls: true,
+                dynamicPanelLimit: true,
+                dragAndKeyboard: true,
+                windowResizeAndRestore: true,
+                composerBounds: true,
+              });
+              continue;
             }
             const summary = page.locator(".permission-summary");
             const fullAccess = page.locator(".permission-option").filter({
@@ -546,6 +709,9 @@ try {
               permissionMode,
               saves,
               submissions,
+              viewport: page.viewportSize(),
+              panels: await panelBounds(page),
+              stack: error.stack,
               state: await page
                 .locator(".composer")
                 .textContent()
@@ -559,6 +725,7 @@ try {
             });
             throw error;
           } finally {
+            releaseWorkspace();
             await page.close();
           }
         }

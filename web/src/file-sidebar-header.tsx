@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   FolderOpen,
+  Globe,
   PanelRightClose,
   RefreshCw,
   Search,
@@ -26,11 +27,13 @@ export function FileSidebarHeader({
   onSelectWorkspace,
   workspaceError,
   showWorkspaceInfo,
+  pending = false,
   t,
   search,
   onRefresh,
   refreshLabel,
   onClose,
+  onWeb,
 }: {
   name?: string;
   workspace?: SessionWorkspace;
@@ -38,11 +41,13 @@ export function FileSidebarHeader({
   onSelectWorkspace?: (path: string) => void;
   workspaceError?: string;
   showWorkspaceInfo?: boolean;
+  pending?: boolean;
   t: Translator;
   search?: FileSearch;
   onRefresh?: () => void;
   refreshLabel?: string;
   onClose: () => void;
+  onWeb?: () => void;
 }) {
   const [query, setQuery] = useState("");
   const input = useRef<HTMLInputElement>(null);
@@ -84,6 +89,7 @@ export function FileSidebarHeader({
             value={query}
             placeholder={t("Search files")}
             aria-label={t("Search files")}
+            disabled={pending}
             autoComplete="off"
             spellCheck={false}
             onChange={(event) => {
@@ -100,7 +106,7 @@ export function FileSidebarHeader({
               ? workspaceDirectoryName(workspace.path)
               : name || t("Files")}
           </strong>
-          {workspace &&
+          {!pending && workspace &&
             workspaces &&
             workspaces.length > 1 &&
             onSelectWorkspace && (
@@ -120,7 +126,7 @@ export function FileSidebarHeader({
                 />
               </div>
             )}
-          {showWorkspaceInfo && (
+          {!pending && showWorkspaceInfo && (
             <SessionWorkspacePopover
               workspace={workspace}
               error={workspaceError}
@@ -130,10 +136,16 @@ export function FileSidebarHeader({
         </div>
       )}
       <div className="file-sidebar-actions">
+        {onWeb && (
+          <button className="icon" onClick={onWeb} title={t("Web panel")} aria-label={t("Web panel")}>
+            <Globe size={18} />
+          </button>
+        )}
         {search && (
           <button
             ref={searchToggle}
             className="icon"
+            disabled={pending}
             onClick={() => {
               if (search.isOpen) closeSearch();
               else {
@@ -151,6 +163,7 @@ export function FileSidebarHeader({
         {onRefresh && (
           <button
             className="icon"
+            disabled={pending}
             onClick={onRefresh}
             title={refreshLabel || t("Refresh files")}
             aria-label={refreshLabel || t("Refresh files")}

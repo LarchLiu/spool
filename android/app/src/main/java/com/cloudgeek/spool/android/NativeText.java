@@ -141,6 +141,7 @@ final class NativeText {
             case "Could not download or verify the update. Try again.": value = "更新下载或验证失败，请重试。"; break;
             case "Could not download {name}: {error}": value = "下载 {name} 失败：{error}"; break;
             case "Could not load agent commands. Check project permissions and retry.": value = "无法加载 Agent 命令，请检查项目权限后重试。"; break;
+            case "Could not load this web page.": value = "无法加载此网页。"; break;
             case "Could not open the system installer.": value = "无法打开系统安装器。"; break;
             case "Could not save avatar": value = "无法保存头像"; break;
             case "Could not sign in. Try again.": value = "登录失败，请重试。"; break;
@@ -208,6 +209,8 @@ final class NativeText {
             case "Enter a chat title of 1–200 characters": value = "请输入 1–200 个字符的对话标题"; break;
             case "Enter a conversation name": value = "请输入会话名称"; break;
             case "Enter a message of up to 2000 characters.": value = "请输入不超过 2000 字的消息。"; break;
+            case "Enter a valid HTTP or HTTPS address.": value = "请输入有效的 HTTP 或 HTTPS 地址。"; break;
+            case "Enter a web address": value = "输入网页地址"; break;
             case "Enter commit message": value = "输入提交信息"; break;
             case "Enter pairing code": value = "输入配对码"; break;
             case "Enter workspace": value = "进入工作空间"; break;
@@ -238,6 +241,7 @@ final class NativeText {
             case "Git panel": value = "Git"; break;
             case "Git remote actions": value = "Git 远端操作"; break;
             case "Git views": value = "Git 视图"; break;
+            case "Go to address": value = "访问地址"; break;
             case "Goal": value = "目标"; break;
             case "Goal commands do not accept attachments": value = "目标指令不支持附件"; break;
             case "Goal conditions must be at most 4000 characters": value = "目标条件最多 4000 个字符"; break;
@@ -337,6 +341,7 @@ final class NativeText {
             case "Only sending with another agent creates a new chat. The original chat stays unchanged.": value = "仅选择不会创建聊天；使用另一个 Agent 发送消息时才创建新聊天，原聊天保持不变。"; break;
             case "Open authorization page": value = "打开授权页面"; break;
             case "Open file sidebar": value = "展开文件侧栏"; break;
+            case "Open in Browser": value = "在浏览器中打开"; break;
             case "Open sidebar": value = "打开侧边栏"; break;
             case "Or pick one you like": value = "也可以选一个喜欢的"; break;
             case "Other answer": value = "其他回答"; break;
@@ -406,6 +411,7 @@ final class NativeText {
             case "Refresh diff preview": value = "刷新差异预览"; break;
             case "Refresh file preview": value = "刷新文件预览"; break;
             case "Refresh files": value = "刷新文件"; break;
+            case "Refresh page": value = "刷新网页"; break;
             case "Relay": value = "中继"; break;
             case "Relay HTTPS address": value = "中继 HTTPS 地址"; break;
             case "Remote agents": value = "跨服 Agent"; break;
@@ -586,6 +592,9 @@ final class NativeText {
             case "Wait for the running response before using agent commands": value = "请等待当前回复结束后再使用 Agent 命令"; break;
             case "Waiting for MCP authorization": value = "等待 MCP 授权"; break;
             case "Waiting for project access": value = "等待项目授权"; break;
+            case "Web address": value = "网页地址"; break;
+            case "Web page": value = "网页"; break;
+            case "Web panel": value = "Web"; break;
             case "Welcome back": value = "欢迎回来"; break;
             case "What shall we build today?": value = "今天，我们做点什么？"; break;
             case "Wireless debugging is not reachable. Waiting for it to come back…": value = "无法连接无线调试，正在等待它恢复…"; break;
@@ -762,6 +771,7 @@ final class NativeText {
             case "Could not download or verify the update. Try again.": value = "更新のダウンロードまたは検証に失敗しました。もう一度お試しください。"; break;
             case "Could not download {name}: {error}": value = "{name} をダウンロードできませんでした：{error}"; break;
             case "Could not load agent commands. Check project permissions and retry.": value = "エージェントコマンドを読み込めませんでした。プロジェクトの権限を確認して再試行してください。"; break;
+            case "Could not load this web page.": value = "このページを読み込めませんでした。"; break;
             case "Could not open the system installer.": value = "システムのインストーラーを開けませんでした。"; break;
             case "Could not save avatar": value = "アバターを保存できませんでした"; break;
             case "Could not sign in. Try again.": value = "ログインできませんでした。もう一度お試しください。"; break;
@@ -829,6 +839,8 @@ final class NativeText {
             case "Enter a chat title of 1–200 characters": value = "チャットのタイトルを1～200文字で入力してください"; break;
             case "Enter a conversation name": value = "会話名を入力してください"; break;
             case "Enter a message of up to 2000 characters.": value = "2000 文字以内のメッセージを入力してください。"; break;
+            case "Enter a valid HTTP or HTTPS address.": value = "有効な HTTP または HTTPS アドレスを入力してください。"; break;
+            case "Enter a web address": value = "Web アドレスを入力"; break;
             case "Enter commit message": value = "コミットメッセージを入力"; break;
             case "Enter pairing code": value = "ペア設定コードを入力"; break;
             case "Enter workspace": value = "ワークスペースを開く"; break;
@@ -859,6 +871,7 @@ final class NativeText {
             case "Git panel": value = "Git"; break;
             case "Git remote actions": value = "Git リモート操作"; break;
             case "Git views": value = "Git ビュー"; break;
+            case "Go to address": value = "アドレスを開く"; break;
             case "Goal": value = "目標"; break;
             case "Goal commands do not accept attachments": value = "目標コマンドに添付ファイルは使用できません"; break;
             case "Goal conditions must be at most 4000 characters": value = "目標条件は 4000 文字以内で入力してください"; break;
@@ -958,6 +971,7 @@ final class NativeText {
             case "Only sending with another agent creates a new chat. The original chat stays unchanged.": value = "選択だけでは作成せず、別のエージェントで送信したときに新しいチャットを作成します。元のチャットは変更されません。"; break;
             case "Open authorization page": value = "認証ページを開く"; break;
             case "Open file sidebar": value = "ファイルサイドバーを開く"; break;
+            case "Open in Browser": value = "ブラウザーで開く"; break;
             case "Open sidebar": value = "サイドバーを開く"; break;
             case "Or pick one you like": value = "好きなアバターを選ぶ"; break;
             case "Other answer": value = "その他の回答"; break;
@@ -1027,6 +1041,7 @@ final class NativeText {
             case "Refresh diff preview": value = "差分プレビューを更新"; break;
             case "Refresh file preview": value = "ファイルプレビューを更新"; break;
             case "Refresh files": value = "ファイルを更新"; break;
+            case "Refresh page": value = "ページを更新"; break;
             case "Relay": value = "リレー"; break;
             case "Relay HTTPS address": value = "Relay HTTPS address"; break;
             case "Remote agents": value = "リモート Agent"; break;
@@ -1207,6 +1222,9 @@ final class NativeText {
             case "Wait for the running response before using agent commands": value = "現在の応答が完了してからエージェントコマンドを使用してください"; break;
             case "Waiting for MCP authorization": value = "MCP の承認を待機中"; break;
             case "Waiting for project access": value = "プロジェクトへのアクセスを待機中"; break;
+            case "Web address": value = "Web アドレス"; break;
+            case "Web page": value = "Web ページ"; break;
+            case "Web panel": value = "Web"; break;
             case "Welcome back": value = "おかえりなさい"; break;
             case "What shall we build today?": value = "今日は何を作りましょう？"; break;
             case "Wireless debugging is not reachable. Waiting for it to come back…": value = "ワイヤレスデバッグに接続できません。復帰を待っています…"; break;
@@ -1244,6 +1262,10 @@ final class NativeText {
             case "{minutes}m {seconds}s": value = "{minutes} 分 {seconds} 秒"; break;
             case "{previous}, {next}": value = "{previous}、{next}"; break;
             case "{seconds}s": value = "{seconds} 秒"; break;
+            default: break;
+        }
+        else switch (key) {
+            case "Web panel": value = "Web"; break;
             default: break;
         }
         for (int i = 0; i + 1 < pairs.length; i += 2) value = value.replace("{" + pairs[i] + "}", String.valueOf(pairs[i + 1]));

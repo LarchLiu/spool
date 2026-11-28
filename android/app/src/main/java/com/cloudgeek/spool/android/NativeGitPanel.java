@@ -63,7 +63,7 @@ final class NativeGitPanel extends LinearLayout {
         tabs.addTab("history", ui.t("History"), () -> chooseMode("history")); tabs.select(mode);
         LayoutParams tabLayout = new LayoutParams(-1, -2); tabLayout.setMargins(ui.dp(10), ui.dp(6), ui.dp(10), ui.dp(6)); addView(tabs, tabLayout);
         content = ui.column(); historyViews = new NativeKeyedViews(content);
-        scroll = new ScrollView(ui.context); scroll.setFillViewport(true); scroll.addView(content);
+        scroll = new ScrollView(ui.context); scroll.setVerticalScrollBarEnabled(false); scroll.setFillViewport(true); scroll.addView(content);
         scroll.setOnScrollChangeListener((view, x, y, oldX, oldY) -> loadHistoryAtBottom());
         content.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
             removeCallbacks(checkHistoryEnd); post(checkHistoryEnd);

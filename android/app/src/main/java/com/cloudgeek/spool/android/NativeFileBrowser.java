@@ -42,6 +42,8 @@ final class NativeFileBrowser extends LinearLayout {
     final NativeFilePreview preview;
     final NativePanelTabs panelTabs;
     final NativeGitPanel gitPanel;
+    final NativeWebPanel webPanel;
+    private final View headerBorder;
     java.util.function.BooleanSupplier canUpload = () -> false;
     Consumer<String> upload = directory -> {};
     Runnable uploadScopeChanged = () -> {};
@@ -57,7 +59,7 @@ final class NativeFileBrowser extends LinearLayout {
     private final Paint borderPaint = new Paint();
     private final Set<String> pending = new LinkedHashSet<>();
     private List<NativeFileModel.Row> rows = new ArrayList<>();
-    private boolean active = true, syncingSearch, started, workspacePending;
+    private boolean active = true, syncingSearch, started, workspacePending, running;
     private int workspaceRequest, directoryRequest;
     private final Runnable workspacePoll = this::refreshWorkspace;
     private String revealing = "";
@@ -85,9 +87,10 @@ final class NativeFileBrowser extends LinearLayout {
         setContentDescription(ui.t("Project files"));
         header = new NativeFileHeader(ui, name, () -> toggleSearch(!state.searchOpen), this::reload, close);
         header.selectWorkspace = this::selectWorkspace;
+        header.openWeb = this::showWeb;
         title = header.title; searchField = header.searchField; search = header.search; searchToggle = header.searchToggle;
         addView(header, new LayoutParams(-1, ui.dp(49)));
-        addView(ui.divider(), new LayoutParams(-1, ui.dp(50) - ui.dp(49)));
+        headerBorder = ui.divider(); addView(headerBorder, new LayoutParams(-1, ui.dp(50) - ui.dp(49)));
         panelTabs = new NativePanelTabs(ui, ui.t("Project panels"));
         panelTabs.add("project", ui.t("Project panel"), "file-list", () -> selectPanel(false));
         panelTabs.add("git", ui.t("Git panel"), "git-branch", () -> selectPanel(true));
@@ -140,14 +143,22 @@ final class NativeFileBrowser extends LinearLayout {
         split = new NativeFileSplit(ui, treePane, state.split, value -> { state.split = value; resize.accept(value); });
         addView(split, new LayoutParams(-1, 0, 1));
         preview = new NativeFilePreview(ui, state.project, state.chat, images, pdfFactory, this::select,
-                address -> { if (active) external.accept(address); }, file -> { if (active) download.accept(file); }, this::clearPreview);
+                address -> {
+                    if (!active) return;
+                    String url = NativeWebSession.webURL(address);
+                    if (url == null) external.accept(address); else openWeb(url);
+                }, file -> { if (active) download.accept(file); }, this::clearPreview);
         preview.reload = () -> { if (state.target != null) { preview.releaseDocuments(); select(state.target); } };
         preview.officeReader = (address, completion) -> {
             int epoch = state.epoch;
             if (active) read.read(address, (value, error) -> { if (active && epoch == state.epoch) completion.done(value,error); });
         };
         gitPanel = new NativeGitPanel(ui, state, read, resize); addView(gitPanel, new LayoutParams(-1, 0, 1));
+        webPanel = new NativeWebPanel(ui, state, address -> { if (active) external.accept(address); }, () -> selectPanel(state.gitPanel), close);
+        addView(webPanel, new LayoutParams(-1, 0, 1));
+        boolean restoreWeb = state.webPanel;
         selectPanel(state.gitPanel);
+        if (restoreWeb) showWeb();
         search.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence value, int start, int count, int after) {}
             public void onTextChanged(CharSequence value, int start, int before, int count) { if (!syncingSearch) { state.search(value.toString()); renderTree(); loadExpanded(); } }
@@ -167,16 +178,18 @@ final class NativeFileBrowser extends LinearLayout {
     }
 
     void start() {
-        if (state.project.isEmpty() || started) return;
-        active = true; started = true;
+        active = true; running = true; webPanel.activate(state.webPanel);
+        if (state.webPanel || state.project.isEmpty() || started) return;
+        started = true;
         if (!state.chat.isEmpty()) refreshWorkspace();
         else { loadDirectory("."); loadExpanded(); }
-        gitPanel.activate(state.gitPanel);
-        if (state.target != null && !state.gitPanel) select(state.target);
+        gitPanel.activate(state.gitPanel && !state.webPanel);
+        if (state.target != null && !state.gitPanel && !state.webPanel) select(state.target);
     }
     void resume() { if (!active) { started = false; start(); } else refreshWorkspace(); }
     void deactivate() {
-        active = false; state.epoch++; state.fileRequest++;
+        active = false; running = false; state.epoch++; state.fileRequest++;
+        webPanel.activate(false);
         gitPanel.activate(false);
         preview.releaseDocuments();
         workspaceRequest++; workspacePending = false; removeCallbacks(workspacePoll);
@@ -212,7 +225,7 @@ final class NativeFileBrowser extends LinearLayout {
     }
 
     void refreshWorkspace() {
-        if (!active || state.chat.isEmpty() || workspacePending) return;
+        if (!active || state.webPanel || state.chat.isEmpty() || workspacePending) return;
         removeCallbacks(workspacePoll);
         workspacePending = true;
         int request = ++workspaceRequest;
@@ -232,16 +245,18 @@ final class NativeFileBrowser extends LinearLayout {
                 NativeFileTarget target = previous == null || oldPath.equals(newPath) ? state.target : null;
                 state.clearScope(); pending.clear(); revealing = "";
                 gitPanel.scopeChanged();
-                bindSearch(); bindPreview();
-                if (target != null && !state.gitPanel) select(target);
+                bindSearch();
+                // Restore the file for the same scope without switching away from Web.
+                if (target != null) loadPreview(target);
+                else bindPreview();
             }
-            if (state.ready() && !state.gitPanel) {
+            if (state.ready() && !state.gitPanel && !state.webPanel) {
                 loadDirectory("."); loadExpanded();
                 if (state.file != null && !state.file.optBoolean("external")) reveal(state.file.optString("path"));
             }
-            if (state.gitPanel) gitPanel.reload(true);
+            if (state.gitPanel && !state.webPanel) gitPanel.reload(true);
             renderTree();
-            postDelayed(workspacePoll, 10_000);
+            if (!state.webPanel) postDelayed(workspacePoll, 10_000);
         });
     }
     void selectWorkspace(String path) {
@@ -271,7 +286,11 @@ final class NativeFileBrowser extends LinearLayout {
 
     void select(NativeFileTarget target) {
         if (!active) return;
-        if (state.gitPanel) selectPanel(false);
+        if (state.gitPanel || state.webPanel) selectPanel(false);
+        loadPreview(target);
+    }
+
+    private void loadPreview(NativeFileTarget target) {
         state.target = target; state.selected = target.path; state.fileError = ""; revealing = "";
         int request = ++state.fileRequest, epoch = state.epoch;
         bindPreview(); renderTree();
@@ -307,12 +326,39 @@ final class NativeFileBrowser extends LinearLayout {
 
     void selectPanel(boolean git) {
         dismissUploadMenu();
+        boolean wasWeb = state.webPanel;
+        state.webPanel = false;
+        webPanel.activate(false);
+        setContentDescription(ui.t("Project files"));
+        header.setVisibility(VISIBLE); headerBorder.setVisibility(VISIBLE); webPanel.setVisibility(GONE);
+        panelTabs.setVisibility(state.project.isEmpty() ? GONE : VISIBLE);
         state.gitPanel = git;
         header.refresh.setContentDescription(ui.t(git ? "Refresh Git information" : "Refresh files"));
         panelTabs.select(git ? "git" : "project"); split.setVisibility(git ? GONE : VISIBLE); gitPanel.setVisibility(git ? VISIBLE : GONE);
-        searchToggle.setVisibility(git ? GONE : VISIBLE); bindSearch();
-        if (started) gitPanel.activate(git);
+        searchToggle.setVisibility(git || state.project.isEmpty() ? GONE : VISIBLE); bindSearch();
+        if (started) {
+            gitPanel.activate(git);
+            if (wasWeb && running) refreshWorkspace();
+        }
+        else if (running) start();
     }
+
+    void showWeb() {
+        dismissUploadMenu(); header.dismiss(); hideKeyboard();
+        removeCallbacks(workspacePoll);
+        state.webPanel = true;
+        setContentDescription(ui.t("Web panel"));
+        header.setVisibility(GONE); headerBorder.setVisibility(GONE); panelTabs.setVisibility(GONE);
+        split.setVisibility(GONE); gitPanel.setVisibility(GONE); gitPanel.activate(false);
+        webPanel.setVisibility(VISIBLE);
+        webPanel.activate(active);
+    }
+
+    void openWeb(String url) {
+        if (NativeWebSession.webURL(url) == null) return;
+        showWeb(); start(); webPanel.navigate(url);
+    }
+    boolean webBack() { return active && state.webPanel && webPanel.back(); }
 
     private static String parentDirectory(String path) { int slash = path.lastIndexOf('/'); return slash < 0 ? "." : path.substring(0, slash); }
     private void dismissUploadMenu() { if (uploadMenu != null) { uploadMenu.dismiss(); uploadMenu = null; } }

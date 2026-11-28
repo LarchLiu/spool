@@ -107,6 +107,7 @@ final class NativeIcons {
             case "alt": resource = R.drawable.web_icon_alt; break;
             case "shift": resource = R.drawable.web_icon_shift; break;
             case "arrow_right": resource = R.drawable.web_icon_arrow_right; break;
+            case "external_link": resource = R.drawable.web_icon_external_link; break;
             case "codex": resource = R.drawable.web_icon_codex; break;
             case "claude": resource = R.drawable.web_icon_claude; break;
             case "diff_symbol_added": resource = R.drawable.web_icon_diff_symbol_added; break;

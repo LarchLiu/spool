@@ -67,7 +67,9 @@ public class NativeArchitectureTest {
                         start, source.indexOf("private void saveLocalPreferences()", start));
         assertTrue(settings.contains("new NativeConnectionSettings("));
         assertTrue(settings.contains("serverInput ="));
-        assertTrue(settings.contains("this::enrollTailscale"));
+        // Enrollment now commits the selected server in a callback before invoking the action.
+        // Its persistence and click behavior are covered by MainActivityServerSettingsTest.
+        assertTrue("Settings must retain the Tailscale enrollment action", settings.contains("enrollTailscale"));
         assertTrue(settings.contains("this::closeSettings"));
     }
 
@@ -178,7 +180,15 @@ public class NativeArchitectureTest {
     @Test public void navigationUsesSharedNativeSidebarStateInsteadOfActivityOwnedFlatButtons() throws Exception {
         String activity = source();
         String navigation = activity.substring(activity.indexOf("private void openSidebar()"), activity.indexOf("private void refreshWorkspace()"));
-        assertTrue(navigation.contains("new NativeSidebar(")); assertTrue(navigation.contains("sidebar.bind(")); assertTrue(navigation.contains("sidebarState.select(")); assertTrue(navigation.contains("sidebar.deactivate()"));
+        assertTrue(navigation.contains("new NativeSidebar("));
+        // Both the mounted and prepared sidebar use bindSidebar(NativeSidebar target).
+        assertTrue("Mounted sidebars must use the shared binder", navigation.contains("bindSidebar(sidebar)"));
+        assertTrue("Prepared sidebars must use the shared binder", navigation.contains("bindSidebar(preparedSidebar)"));
+        int bindingStart = navigation.indexOf("private void bindSidebar(NativeSidebar target)");
+        assertTrue("Missing shared sidebar binder", bindingStart >= 0);
+        String binding = navigation.substring(bindingStart, navigation.indexOf("private void loginFromSidebar()", bindingStart));
+        assertTrue("The shared binder must populate the supplied native sidebar", binding.contains("target.bind("));
+        assertTrue(navigation.contains("sidebarState.select(")); assertTrue(navigation.contains("sidebar.deactivate()"));
         assertFalse(navigation.contains("navigationButton(")); assertFalse(navigation.contains("new AlertDialog")); assertTrue(activity.contains("sidebarState.reset()"));
         for (String component : new String[] {"NativeSidebar", "NativeSidebarState", "NativeChatLink", "NativeChatOperators", "NativeProjectRow"}) {
             String text = Files.readString(root().resolve("android/app/src/main/java/com/cloudgeek/spool/android/" + component + ".java"));

@@ -1373,6 +1373,13 @@
   "Chat was archived, but the native session list could not be refreshed": "アーカイブは完了しましたが、セッション一覧を更新できませんでした。後でもう一度更新してください",
   "Project panels": "プロジェクトパネル",
   "Project panel": "プロジェクト",
+  "Web panel": "Web",
+  "Web address": "Web アドレス",
+  "Enter a web address": "Web アドレスを入力",
+  "Go to address": "アドレスを開く",
+  "Refresh page": "ページを更新",
+  "Web page": "Web ページ",
+  "Enter a valid HTTP or HTTPS address.": "有効な HTTP または HTTPS アドレスを入力してください。",
   "Git panel": "Git",
   "Git views": "Git ビュー",
   "Changes": "変更",
@@ -1486,5 +1493,6 @@
   "Select again": "選択し直す",
   "Capture": "撮影",
   "Show Spool": "Spool を表示",
-  "Screenshot options": "スクリーンショットのオプション"
+  "Screenshot options": "スクリーンショットのオプション",
+  "Could not load this web page.": "このページを読み込めませんでした。"
 }
