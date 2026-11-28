@@ -44,6 +44,30 @@ public class NativeComposerLayoutTest {
         return new JSONObject().put("x", x).put("y", y).put("width", view.getWidth()).put("height", view.getHeight());
     }
 
+    @Test public void phoneChoiceLabelsStayVisibleFrom400dpWithoutOverlapping() {
+        RuntimeEnvironment.setQualifiers("w411dp-h800dp-420dpi");
+        for (String locale : new String[] {"en", "zh-CN", "ja"}) {
+            try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
+                NativeUi ui = new NativeUi(controller.get(), false, locale);
+                NativeUi.Composer composer = ui.new Composer("Message Codex", () -> {}, () -> {}, () -> {}, () -> {});
+                composer.model.bind("GPT-6.1 Sol · quya", "codex", ui.t("Choose a model"));
+                controller.get().setContentView(composer);
+                for (String mode : new String[] {"Ask for approval", "Full access"}) {
+                    composer.permission.bind(ui.t(mode), "shield-question", "Permissions");
+                    for (int width : new int[] {399, 400, 411, 480, 399, 411}) {
+                        layout(composer, ui.dp(width), ui.dp(200));
+                        assertEquals(width >= 400, composer.permission.label.getVisibility() == View.VISIBLE);
+                        assertEquals(width >= 400, composer.model.label.getVisibility() == View.VISIBLE);
+                        assertTrue(composer.add.getRight() <= composer.permission.getLeft());
+                        assertTrue(composer.permission.getRight() <= composer.model.getLeft());
+                        assertTrue(composer.model.getRight() <= composer.send.getLeft());
+                        assertTrue(composer.send.getRight() <= composer.bottom.getWidth());
+                    }
+                }
+            }
+        }
+    }
+
     @Test public void composedComposerRecordsLive420dpiGrowthKeyboardAndWindowTransitions() throws Exception {
         RuntimeEnvironment.setQualifiers("w900dp-h800dp-420dpi");
         File directory = new File(System.getProperty("spool.ui.artifacts"));
@@ -79,7 +103,7 @@ public class NativeComposerLayoutTest {
                     Editable document = composer.input.getText();
                     int start = composer.input.getSelectionStart(), end = composer.input.getSelectionEnd();
                     layout(page, ui.dp(item.getInt("width")), ui.dp(item.getInt("height")));
-                    boolean compact = composer.bottom.getWidth() <= ui.dp(480);
+                    boolean compact = (item.getInt("width") <= 600 ? ui.dp(item.getInt("width")) : composer.bottom.getWidth()) < ui.dp(400);
                     assertEquals(!compact, composer.permission.label.getVisibility() == View.VISIBLE);
                     assertEquals(!compact, composer.model.label.getVisibility() == View.VISIBLE);
                     assertTrue(composer.permission.isClickable()); assertTrue(composer.model.isClickable());

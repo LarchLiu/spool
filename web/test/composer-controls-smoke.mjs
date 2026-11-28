@@ -93,7 +93,7 @@ try {
               );
               localStorage.setItem(
                 "spool.panel-layout.v1",
-                JSON.stringify({ leftOpen: false, rightOpen: false }),
+                JSON.stringify({ leftOpen: true, rightOpen: true }),
               );
               if (desktop) {
                 window.spoolDesktop = true;
@@ -221,13 +221,108 @@ try {
               await page.locator("html").getAttribute("data-theme"),
               "dark",
             );
+            // Sidebars yield space before the model name has to disappear.
+            for (const viewport of [
+              1280, 1100, 1050, 1000, 980, 901, 900, 480, 1280,
+            ]) {
+              await page.setViewportSize({ width: viewport, height: 800 });
+              await page.waitForFunction(() => {
+                const composer = document.querySelector(".composer");
+                return (
+                  composer &&
+                  composer.clientWidth >= 400 &&
+                  getComputedStyle(
+                    composer.querySelector(".picker-summary > span"),
+                  ).display !== "none"
+                );
+              });
+              const app = page.locator(".app");
+              if (viewport > 900 && viewport <= 980)
+                assert.ok(
+                  (await app.getAttribute("class")).includes("right-collapsed"),
+                );
+              if (viewport === 1280)
+                assert.doesNotMatch(
+                  await app.getAttribute("class"),
+                  /(?:left|right)-collapsed/,
+                );
+              if (viewport === 1050) {
+                const widths = await page.evaluate(() => [
+                  document.querySelector(".sidebar").getBoundingClientRect()
+                    .width,
+                  document
+                    .querySelector(".file-sidebar")
+                    .getBoundingClientRect().width,
+                ]);
+                assert.ok(widths[0] >= 220 && widths[0] < 298);
+                assert.ok(widths[1] >= 280 && widths[1] < 360);
+              }
+              if (
+                desktop &&
+                locale === "zh-CN" &&
+                [1050, 980].includes(viewport)
+              )
+                await page.screenshot({
+                  path: path.join(output, `${engine}-panels-${viewport}.png`),
+                });
+              assert.deepEqual(
+                await page.evaluate(() => {
+                  const saved = JSON.parse(
+                    localStorage.getItem("spool.panel-layout.v1"),
+                  );
+                  return [saved.leftOpen, saved.rightOpen];
+                }),
+                [true, true],
+              );
+            }
+            // Explicitly opening the folded side makes room on the other side.
+            await page.setViewportSize({ width: 980, height: 800 });
+            await page
+              .getByRole("button", {
+                name: t("Open file sidebar"),
+                exact: true,
+              })
+              .click();
+            await page.waitForFunction(() => {
+              const app = document.querySelector(".app");
+              return (
+                app.classList.contains("left-collapsed") &&
+                !app.classList.contains("right-collapsed")
+              );
+            });
+            await page
+              .getByRole("button", { name: t("Open sidebar"), exact: true })
+              .click();
+            await page.waitForFunction(() => {
+              const app = document.querySelector(".app");
+              return (
+                !app.classList.contains("left-collapsed") &&
+                app.classList.contains("right-collapsed")
+              );
+            });
+            await page.setViewportSize({ width: 1280, height: 800 });
+            await page
+              .getByRole("button", { name: t("Collapse sidebar"), exact: true })
+              .click();
+            await page
+              .getByRole("button", {
+                name: t("Collapse file sidebar"),
+                exact: true,
+              })
+              .click();
             // Resize only the composer in a wide viewport, then the whole viewport.
             for (const [viewport, width, compact] of [
               [1280, 600, false],
-              [1280, 482, true],
+              [1280, 482, false],
+              [1280, 402, false],
+              [1280, 401, true],
               [1280, 328, true],
               [1280, 600, false],
               [390, null, true],
+              [399, null, true],
+              [400, null, false],
+              [411, null, false],
+              [480, null, false],
               [1280, 600, false],
             ]) {
               await page.setViewportSize({ width: viewport, height: 800 });
@@ -246,7 +341,7 @@ try {
               );
               assert.equal(
                 await picker.locator("span").last().isVisible(),
-                !compact,
+                !compact && viewport > 600,
               );
               assert.ok(await permission.getAttribute("title"));
               assert.match(await picker.getAttribute("title"), /GPT-6.1 Sol/);
@@ -256,19 +351,23 @@ try {
                   const surface = element
                     .closest(".composer")
                     .getBoundingClientRect();
-                  return [
+                  const buttons = [
                     ...element.querySelectorAll("button, a[role=button]"),
-                  ].map((button) => {
-                    const r = button.getBoundingClientRect();
+                  ]
+                    .map((button) => button.getBoundingClientRect())
+                    .filter((r) => r.width > 0)
+                    .sort((a, b) => a.left - b.left);
+                  return buttons.map((r, index) => {
                     return (
-                      r.width === 0 ||
-                      (r.left >= surface.left && r.right <= surface.right)
+                      r.left >= surface.left &&
+                      r.right <= surface.right &&
+                      (index === 0 || r.left >= buttons[index - 1].right)
                     );
                   });
                 });
               assert.ok(
                 bounds.every(Boolean),
-                `controls overflow: ${engine}/${desktop}/${locale}/${viewport}/${width}`,
+                `controls overlap or overflow: ${engine}/${desktop}/${locale}/${viewport}/${width}`,
               );
               await permission.click();
               await page.locator(".permission-popover").waitFor();
@@ -298,13 +397,15 @@ try {
                 );
               if (
                 locale === "zh-CN" &&
-                (width === 328 || (width === 600 && viewport === 1280))
+                (viewport === 411 ||
+                  width === 328 ||
+                  (width === 600 && viewport === 1280))
               ) {
                 await page.locator("#chat-message").focus();
                 await page.locator(".composer").screenshot({
                   path: path.join(
                     output,
-                    `${engine}-${desktop ? "desktop" : "web"}-${compact ? "narrow" : "wide"}.png`,
+                    `${engine}-${desktop ? "desktop" : "web"}-${viewport === 411 ? "phone-411" : compact ? "narrow" : "wide"}.png`,
                   ),
                 });
               }

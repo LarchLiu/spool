@@ -14,6 +14,7 @@ import {
 } from "../.test-build/local-file-links.js";
 import {
   parsePanelLayout,
+  fitPanelLayout,
   panelWidth,
   defaultPanelLayout,
   defaultFileTreeFraction,
@@ -171,6 +172,38 @@ test("sidebar widths clamp invalid persisted values and retain independent colla
   });
   assert.equal(panelWidth("left", NaN), 298);
   assert.equal(panelWidth("right", 450), 450);
+});
+
+test("sidebars shrink before folding and restore without changing saved preferences", () => {
+  const saved = { ...defaultPanelLayout };
+  const shrunken = fitPanelLayout(saved, 1050);
+  assert.equal(shrunken.leftOpen, true);
+  assert.equal(shrunken.rightOpen, true);
+  assert.ok(shrunken.leftWidth < saved.leftWidth);
+  assert.ok(shrunken.rightWidth < saved.rightWidth);
+  assert.ok(shrunken.leftWidth >= 220 && shrunken.rightWidth >= 280);
+  assert.ok(1050 - shrunken.leftWidth - shrunken.rightWidth - 84 - 2 >= 400);
+  assert.equal(fitPanelLayout(saved, 980).rightOpen, false);
+  assert.equal(fitPanelLayout(saved, 980).leftOpen, true);
+  assert.equal(fitPanelLayout(saved, 980, "right").leftOpen, false);
+  assert.equal(fitPanelLayout(saved, 980, "right").rightOpen, true);
+  assert.deepEqual(fitPanelLayout(saved, 1280), saved);
+  assert.deepEqual(saved, defaultPanelLayout);
+  assert.equal(
+    fitPanelLayout({ ...saved, rightOpen: false }, 1600).rightOpen,
+    false,
+  );
+  // Native scrollbar space can require folding before a window without one.
+  assert.equal(fitPanelLayout(saved, 1000).rightOpen, true);
+  assert.equal(fitPanelLayout(saved, 1000, "left", 20).rightOpen, false);
+  const resized = { ...saved, leftWidth: 460, rightWidth: 680 };
+  for (const viewport of [901, 980, 1000, 1050, 1280, 1600, 2000]) {
+    const fitted = fitPanelLayout(resized, viewport);
+    const sidebars = (fitted.leftOpen ? fitted.leftWidth : 0) +
+      (fitted.rightOpen ? fitted.rightWidth : 0);
+    assert.ok(viewport - sidebars - Math.max(26, viewport * 0.04) * 2 - 2 >= 400);
+  }
+  assert.deepEqual(fitPanelLayout(resized, 2000), resized);
 });
 
 test("the file sidebar title contains the project name and refresh before close", () => {

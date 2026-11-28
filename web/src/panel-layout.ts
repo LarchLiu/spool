@@ -60,6 +60,52 @@ export function panelWidth(side: PanelSide, value: number) {
   );
 }
 
+// Keep 400px for composer labels, plus its border, gutters and history scrollbar.
+// Fit a rendered copy so resizing never overwrites the user's saved panel layout.
+export function fitPanelLayout(
+  layout: PanelLayout,
+  viewportWidth: number,
+  preferredSide: PanelSide = "left",
+  scrollbarWidth = 0,
+): PanelLayout {
+  if (viewportWidth <= 900) return layout;
+  const fitted = { ...layout };
+  const available =
+    viewportWidth -
+    Math.ceil(402 + Math.max(26, viewportWidth * 0.04) * 2 + scrollbarWidth);
+  const minimum = () =>
+    (fitted.leftOpen ? panelLimits.left.min : 0) +
+    (fitted.rightOpen ? panelLimits.right.min : 0);
+  for (const side of [
+    preferredSide === "left" ? "right" : "left",
+    preferredSide,
+  ] as const) {
+    if (minimum() > available) fitted[`${side}Open`] = false;
+  }
+  fitted.leftWidth = Math.max(
+    panelLimits.left.min,
+    Math.min(layout.leftWidth, viewportWidth * 0.3),
+  );
+  fitted.rightWidth = Math.max(
+    panelLimits.right.min,
+    Math.min(layout.rightWidth, viewportWidth * 0.42),
+  );
+  const total =
+    (fitted.leftOpen ? fitted.leftWidth : 0) +
+    (fitted.rightOpen ? fitted.rightWidth : 0);
+  const flexible = total - minimum();
+  const shrink = flexible > 0 ? Math.max(0, total - available) / flexible : 0;
+  for (const side of ["left", "right"] as const) {
+    if (fitted[`${side}Open`]) {
+      fitted[`${side}Width`] = Math.floor(
+        fitted[`${side}Width`] -
+          (fitted[`${side}Width`] - panelLimits[side].min) * shrink,
+      );
+    }
+  }
+  return fitted;
+}
+
 export function parsePanelLayout(raw: string | null): PanelLayout {
   try {
     const value = JSON.parse(raw || "null");

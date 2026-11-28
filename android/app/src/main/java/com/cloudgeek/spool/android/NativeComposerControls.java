@@ -29,7 +29,8 @@ final class NativeComposerControls extends ViewGroup {
         int buttonSpec = MeasureSpec.makeMeasureSpec(ui.dp(32), MeasureSpec.EXACTLY);
         int modelHeight = MeasureSpec.makeMeasureSpec(ui.dp(30), MeasureSpec.EXACTLY);
         int natural = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED);
-        boolean compact = width <= ui.dp(480);
+        // Match Web: phone gutters do not count toward the 400dp label breakpoint.
+        boolean compact = (phone ? permission.viewportWidth : width) < ui.dp(400);
         permission.setCompact(compact); model.setCompact(compact);
         add.measure(buttonSpec, buttonSpec); send.measure(buttonSpec, buttonSpec);
         permission.measure(natural, buttonSpec);
@@ -40,8 +41,11 @@ final class NativeComposerControls extends ViewGroup {
         float actions = model.getMeasuredWidth() + actionGap + send.getMeasuredWidth();
         float deficit = tools + ui.dp(phone ? 5 : 10) + actions - available;
         // Both groups have min-width:0 and flex-shrink:1; their bases determine the shrink ratio.
+        float toolWidth = tools - Math.max(0, deficit) * tools / (tools + actions);
         float actionWidth = actions - Math.max(0, deficit) * actions / (tools + actions);
         if (phone) actionWidth = Math.min(actionWidth, available * (permission.viewportWidth <= ui.dp(400) ? .72f : .57f));
+        int permissionWidth = Math.max(0, Math.round(toolWidth) - add.getMeasuredWidth() - ui.dp(6));
+        permission.measure(MeasureSpec.makeMeasureSpec(permissionWidth, MeasureSpec.EXACTLY), buttonSpec);
         int modelWidth = Math.max(0, Math.round(actionWidth) - actionGap - send.getMeasuredWidth());
         model.measure(MeasureSpec.makeMeasureSpec(modelWidth, MeasureSpec.EXACTLY), modelHeight);
         setMeasuredDimension(resolveSize(width, widthSpec), resolveSize(ui.dp(49), heightSpec));

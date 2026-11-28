@@ -138,7 +138,12 @@ import { FileSidebar, type FileSelection } from "./file-sidebar";
 import { LocalFileContext } from "./local-file-context";
 import { projectFileURL, type LocalFileTarget } from "./local-file-links";
 import { useSessionWorkspace } from "./use-session-workspace";
-import { panelStorageKey, parsePanelLayout } from "./panel-layout";
+import {
+  fitPanelLayout,
+  panelStorageKey,
+  parsePanelLayout,
+  type PanelSide,
+} from "./panel-layout";
 import { AgentModelMenu } from "./agent-model-menu";
 import { AgentIcon } from "./agent-icon";
 import { AutosizeTextarea } from "./autosize-textarea";
@@ -391,6 +396,15 @@ function App() {
   const [narrowLayout, setNarrowLayout] = useState(
     () => matchMedia("(max-width: 900px)").matches,
   );
+  const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth);
+  const [preferredPanel, setPreferredPanel] = useState<PanelSide>("left");
+  const [historyScrollbarWidth, setHistoryScrollbarWidth] = useState(0);
+  const visiblePanels = fitPanelLayout(
+    { ...panels, rightOpen: panels.rightOpen && !!user },
+    viewportWidth,
+    preferredPanel,
+    historyScrollbarWidth,
+  );
   useEffect(() => {
     if (!isDesktopChat()) return;
     const reveal = () => {
@@ -398,6 +412,7 @@ function App() {
       setDesktopLoginOpen(false);
       setSidebar(matchMedia("(max-width: 900px)").matches);
       setFileSidebarMobile(false);
+      setPreferredPanel("left");
       setPanels((old) => ({ ...old, leftOpen: true }));
     };
     reveal();
@@ -464,6 +479,7 @@ function App() {
         scope: fileScope,
       }));
       setPanels((old) => ({ ...old, rightOpen: true }));
+      setPreferredPanel("right");
       setFileSidebarMobile(matchMedia("(max-width: 900px)").matches);
       setSidebar(false);
     },
@@ -481,16 +497,22 @@ function App() {
   }, [fileScope]);
   useLayoutEffect(() => {
     const media = matchMedia("(max-width: 900px)");
+    const resized = () => setViewportWidth(window.innerWidth);
     const changed = () => {
       setNarrowLayout(media.matches);
       setSidebar(false);
       setFileSidebarMobile(false);
     };
     media.addEventListener("change", changed);
+    window.addEventListener("resize", resized);
     // Embedded views can acquire their final size between render and
     // subscription. Recheck before paint instead of waiting for another resize.
     changed();
-    return () => media.removeEventListener("change", changed);
+    resized();
+    return () => {
+      media.removeEventListener("change", changed);
+      window.removeEventListener("resize", resized);
+    };
   }, []);
   useEffect(() => {
     const closePanels = (event: KeyboardEvent) => {
@@ -1407,6 +1429,7 @@ function App() {
     const scroller = history.current;
     if (!element || !scroller) return;
     const resize = new ResizeObserver(() => {
+      setHistoryScrollbarWidth(scroller.offsetWidth - scroller.clientWidth);
       scroller.parentElement?.style.setProperty(
         "--history-scrollbar-width",
         `${scroller.offsetWidth - scroller.clientWidth}px`,
@@ -1570,6 +1593,7 @@ function App() {
           openChat(found);
         } else {
           setSidebar(true);
+          setPreferredPanel("left");
           setPanels(old => ({ ...old, leftOpen: true }));
         }
       } else {
@@ -2419,11 +2443,11 @@ function App() {
     );
   const workspace = (
     <div
-      className={`app ${serverStart ? "desktop-server-start" : ""} ${panels.leftOpen ? "" : "left-collapsed"} ${panels.rightOpen && user ? "" : "right-collapsed"}`}
+      className={`app ${serverStart ? "desktop-server-start" : ""} ${visiblePanels.leftOpen ? "" : "left-collapsed"} ${visiblePanels.rightOpen ? "" : "right-collapsed"}`}
       style={
         {
-          "--left-panel-width": `${panels.leftWidth}px`,
-          "--right-panel-width": `${panels.rightWidth}px`,
+          "--left-panel-width": `${visiblePanels.leftWidth}px`,
+          "--right-panel-width": `${visiblePanels.rightWidth}px`,
         } as CSSProperties
       }
     >
@@ -2446,9 +2470,9 @@ function App() {
         chatID={chatID}
         activeBackend={chat?.turns.length === 0 ? backend : undefined}
         open={narrowLayout && sidebar}
-        active={narrowLayout ? sidebar : panels.leftOpen}
+        active={narrowLayout ? sidebar : visiblePanels.leftOpen}
         posting={posting}
-        width={panels.leftWidth}
+        width={visiblePanels.leftWidth}
         t={t}
         locale={locale}
         onClose={() => {
@@ -2456,6 +2480,7 @@ function App() {
           if (!narrowLayout) setPanels((old) => ({ ...old, leftOpen: false }));
         }}
         onResize={(width) => {
+          setPreferredPanel("left");
           setPanels((old) => ({ ...old, leftWidth: width }));
           notifyDesktopSidebarWidth(width);
         }}
@@ -2477,10 +2502,11 @@ function App() {
       <main className="workspace">
         <header>
           <div className="heading">
-            {!(narrowLayout ? sidebar : panels.leftOpen) && (
+            {!(narrowLayout ? sidebar : visiblePanels.leftOpen) && (
               <button
                 className="icon panel-toggle-left"
                 onClick={() => {
+                  setPreferredPanel("left");
                   if (narrowLayout) {
                     setSidebar(true);
                     setFileSidebarMobile(false);
@@ -2591,12 +2617,13 @@ function App() {
                 </span>
               )}
             </button>
-            {!(narrowLayout ? fileSidebarMobile : panels.rightOpen) && (
+            {!(narrowLayout ? fileSidebarMobile : visiblePanels.rightOpen) && (
               <button
                 className="icon"
                 aria-label={t("Open file sidebar")}
                 title={t("Open file sidebar")}
                 onClick={() => {
+                  setPreferredPanel("right");
                   if (narrowLayout) {
                     setFileSidebarMobile(true);
                     setSidebar(false);
@@ -3236,9 +3263,9 @@ function App() {
         onSelectWorkspace={sessionWorkspace.select}
         workspaceError={sessionWorkspace.error}
         onRefreshWorkspace={sessionWorkspace.reload}
-        active={narrowLayout ? fileSidebarMobile : panels.rightOpen}
+        active={narrowLayout ? fileSidebarMobile : visiblePanels.rightOpen}
         mobileOpen={narrowLayout && fileSidebarMobile}
-        width={panels.rightWidth}
+        width={visiblePanels.rightWidth}
         selection={fileSelection?.scope === fileScope ? fileSelection : null}
         t={t}
         theme={theme}
@@ -3248,9 +3275,10 @@ function App() {
           setFileSidebarMobile(false);
           if (!narrowLayout) setPanels((old) => ({ ...old, rightOpen: false }));
         }}
-        onResize={(width) =>
-          setPanels((old) => ({ ...old, rightWidth: width }))
-        }
+        onResize={(width) => {
+          setPreferredPanel("right");
+          setPanels((old) => ({ ...old, rightWidth: width }));
+        }}
       />}
       {appearance}
       {user && avatarOpen && (
