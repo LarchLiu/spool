@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -16,6 +17,8 @@ import (
 
 	"github.com/egoist/mygo"
 
+	"spool/internal/agent"
+	chatmodel "spool/internal/model"
 	"spool/internal/workspace"
 )
 
@@ -29,44 +32,94 @@ type desktopServerStartupProbe struct {
 	socketOnline atomic.Bool
 	token        string
 	seedError    error
+	remoteStore  *workspace.Store
+	remoteApp    *workspace.App
+	csrf         string
+	viewed       string
+	background   string
+	release      chan struct{}
+}
+
+type startupProbeRunner struct{ release <-chan struct{} }
+
+func (startupProbeRunner) Binary(chatmodel.Backend) (string, error) { return "/fixture-agent", nil }
+
+func (r startupProbeRunner) Run(ctx context.Context, req agent.AgentRequest, _ func(agent.AgentEvent) error) (agent.AgentResult, error) {
+	if req.Prompt == "Finish after switching servers" {
+		select {
+		case <-r.release:
+		case <-ctx.Done():
+			return agent.AgentResult{}, ctx.Err()
+		}
+	}
+	return agent.AgentResult{Text: "Finished"}, nil
 }
 
 func prepareDesktopServerStartupProbe(p *panel) (_ *desktopServerStartupProbe, err error) {
-	probe := &desktopServerStartupProbe{}
+	probe := &desktopServerStartupProbe{release: make(chan struct{}, 1)}
 	defer func() {
 		if err != nil {
 			probe.close()
 		}
 	}()
-	if _, err = p.service.Store.SaveUser(workspace.UserInput{Username: "startup-probe", Nickname: "Startup account", Password: "startup-probe-password"}); err != nil {
+	if probe.remoteStore, err = workspace.OpenStore(filepath.Join(p.service.Store.Root(), "remote-fixture")); err != nil {
 		return nil, err
 	}
-	if err = p.service.Start(); err != nil {
-		return nil, err
-	}
-	address, err := p.service.LocalWebURL()
+	user, err := probe.remoteStore.SaveUser(workspace.UserInput{Username: "startup-probe", Nickname: "Startup account", Password: "startup-probe-password"})
 	if err != nil {
 		return nil, err
 	}
-	request, _ := http.NewRequest("POST", address+"/api/login", strings.NewReader(`{"username":"startup-probe","password":"startup-probe-password"}`))
+	project, err := probe.remoteStore.SaveProject(workspace.Project{Name: "Background notifications", Path: probe.remoteStore.Root(), Members: []string{user.ID}})
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range []*string{&probe.background, &probe.viewed} {
+		chat, err := probe.remoteStore.CreateChat(user.ID, project.ID, chatmodel.BackendCodex)
+		if err != nil {
+			return nil, err
+		}
+		*id = chat.ID
+	}
+	db, err := sql.Open("sqlite", probe.remoteStore.DatabasePath())
+	if err != nil {
+		return nil, err
+	}
+	if _, err = db.Exec(`INSERT INTO agents VALUES('codex','{"backend":"codex","enabled":true,"installed":true}')`); err == nil {
+		_, err = db.Exec(`UPDATE sessions SET title = CASE WHEN id=? THEN 'Background completion' ELSE 'Watching conversation' END,
+			updated_at = CASE WHEN id=? THEN updated_at-2 ELSE updated_at END`, probe.background, probe.background)
+	}
+	_ = db.Close()
+	if err != nil {
+		return nil, err
+	}
+	probe.remoteApp = workspace.NewApp(probe.remoteStore, startupProbeRunner{probe.release}, "", "")
+	remote := httptest.NewServer(probe.remoteApp)
+	probe.upstreams = append(probe.upstreams, remote)
+	if err = p.service.Start(); err != nil {
+		return nil, err
+	}
+	request, _ := http.NewRequest("POST", remote.URL+"/api/login", strings.NewReader(`{"username":"startup-probe","password":"startup-probe-password"}`))
 	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set("Origin", address)
+	request.Header.Set("Origin", remote.URL)
 	client := &http.Client{Timeout: 5 * time.Second}
 	defer client.CloseIdleConnections()
 	response, err := client.Do(request)
 	if err != nil {
 		return nil, err
 	}
+	var login struct{ CSRF string }
+	err = json.NewDecoder(response.Body).Decode(&login)
 	response.Body.Close()
 	for _, cookie := range response.Cookies() {
 		if cookie.Name == "spool_session" {
 			probe.token = cookie.Value
 		}
 	}
-	if response.StatusCode != http.StatusOK || probe.token == "" {
+	if err != nil || response.StatusCode != http.StatusOK || probe.token == "" || login.CSRF == "" {
 		return nil, fmt.Errorf("startup fixture login failed: HTTP %d", response.StatusCode)
 	}
-	target, _ := url.Parse(address)
+	probe.csrf = login.CSRF
+	target, _ := url.Parse(remote.URL)
 	profiles := defaultDesktopServers()
 	for index, name := range []string{"Signed in at startup", "Signed out at startup", "Offline at startup", "Disabled at startup"} {
 		proxy := &httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) {
@@ -100,9 +153,15 @@ func prepareDesktopServerStartupProbe(p *panel) (_ *desktopServerStartupProbe, e
 }
 
 func (probe *desktopServerStartupProbe) close() {
+	if probe.remoteApp != nil {
+		_ = probe.remoteApp.Close()
+	}
 	for _, upstream := range probe.upstreams {
 		upstream.CloseClientConnections()
 		upstream.Close()
+	}
+	if probe.remoteStore != nil {
+		_ = probe.remoteStore.Close()
 	}
 }
 
@@ -191,7 +250,21 @@ func (probe *desktopServerStartupProbe) run(p *panel, report string, result chan
 		}
 	}
 	if err == nil {
-		body, _ := json.Marshal(map[string]any{"scope": "server-startup", "native": true, "dev_frontend": p.devFrontend != nil, "saved_profiles": true, "background_signed_in": true, "background_signed_out": true, "first_socket_retry_preserved": true, "startup_failure_recovery": true, "disabled_requests": probe.requests[3].Load(), "selection_preserved": true, "cookie_migration": true, "session_isolation": persistentDesktopSessions()})
+		for _, inBackground := range []bool{true, false} {
+			if err = probe.verifyCompletion(ctx, p, inBackground); err != nil {
+				break
+			}
+		}
+	}
+	if err == nil {
+		for _, hideWindow := range []bool{false, true} {
+			if err = probe.verifyBackgroundCompletion(ctx, p, hideWindow); err != nil {
+				break
+			}
+		}
+	}
+	if err == nil {
+		body, _ := json.Marshal(map[string]any{"scope": "server-startup", "native": true, "dev_frontend": p.devFrontend != nil, "saved_profiles": true, "background_signed_in": true, "background_signed_out": true, "first_socket_retry_preserved": true, "startup_failure_recovery": true, "disabled_requests": probe.requests[3].Load(), "selection_preserved": true, "cookie_migration": true, "session_isolation": persistentDesktopSessions(), "remote_session_completion": true, "completion_retained_on_server_switch": true, "completion_retained_on_window_hide": true})
 		err = os.WriteFile(report, body, 0600)
 	}
 	if err != nil {
@@ -203,6 +276,212 @@ func (probe *desktopServerStartupProbe) run(p *panel, report string, result chan
 	}
 	result <- err
 	mygo.App.Quit()
+}
+
+const startupBackgroundBadge = `!![...document.querySelectorAll('.nav-chat')].find(row => row.querySelector('.nav-chat-title')?.textContent === 'Background completion' && row.querySelector('.session-notification-icon[data-status="completed"]'))`
+const startupOpenBackground = `[...document.querySelectorAll('.nav-chat-open')].find(row => row.querySelector('.nav-chat-title')?.textContent === 'Background completion').click()`
+
+func (probe *desktopServerStartupProbe) verifyBackgroundCompletion(parent context.Context, p *panel, hideWindow bool) error {
+	ctx, cancel := context.WithTimeout(parent, 8*time.Second)
+	defer cancel()
+	id := probe.profiles[0].ID
+	var page *mygo.Page
+	if err := p.rendererSmokeUI(ctx, func() error {
+		page = p.serverChats[id].view.Page()
+		// Native focus can be denied by the test machine. Drive the same
+		// notification policy with actual visibility for the isolated window.
+		p.notificationFocused = p.window.IsVisible
+		p.setDesktopNotificationFocused(p.window.IsVisible())
+		return nil
+	}); err != nil {
+		return err
+	}
+	defer p.window.Update(func() { p.notificationFocused = nil })
+	if _, err := page.EvalContext(ctx, startupOpenBackground+`; window.probeWorkspaceCompletions = window.probeWorkspaceReconnects = 0;`); err != nil {
+		return err
+	}
+	if err := waitChatScript(ctx, page, fmt.Sprintf(`return window.probeWorkspaceView?.focused === true && window.probeWorkspaceView.chat === %q && !(%s);`, probe.background, startupBackgroundBadge)); err != nil {
+		return err
+	}
+	if err := probe.startTurn(ctx, "Finish after switching servers"); err != nil {
+		return err
+	}
+	if err := p.rendererSmokeUI(ctx, func() error {
+		if hideWindow {
+			p.window.Hide()
+			return nil
+		}
+		return p.selectDesktopServer(localDesktopServer)
+	}); err != nil {
+		return err
+	}
+	if err := p.waitDesktopServerUI(ctx, func() bool {
+		if hideWindow {
+			return !p.window.IsVisible()
+		}
+		return p.chatPresentedView == p.serverChats[localDesktopServer].view
+	}); err != nil {
+		return err
+	}
+	if err := waitChatScript(ctx, page, `return window.spoolSessionForeground === false && window.probeWorkspaceView?.focused === false;`); err != nil {
+		return fmt.Errorf("page did not report its background view (window hidden: %v): %w", hideWindow, err)
+	}
+	notifications := (&workspace.Service{Store: probe.remoteStore}).SubscribeDesktopNotifications()
+	defer notifications.Close()
+	probe.release <- struct{}{}
+	select {
+	case <-notifications.Events():
+	case <-ctx.Done():
+		return fmt.Errorf("task did not finish while the page was in the background: %w", ctx.Err())
+	}
+	// A window that is hidden can defer delivery in WebKit until it is shown.
+	// A parked server tab must receive the frame before it is presented again.
+	if !hideWindow {
+		if err := waitChatScript(ctx, page, `return window.probeWorkspaceCompletions === 1 && window.probeWorkspaceReconnects === 0;`); err != nil {
+			return fmt.Errorf("parked server page did not receive the live completion: %w", err)
+		}
+	}
+	if err := p.rendererSmokeUI(ctx, func() error {
+		if hideWindow {
+			p.showMainWindow()
+			return nil
+		}
+		return p.selectDesktopServer(id)
+	}); err != nil {
+		return err
+	}
+	if err := p.waitDesktopServerUI(ctx, func() bool { return p.chatPresentedView == p.serverChats[id].view }); err != nil {
+		return err
+	}
+	if err := waitChatScript(ctx, page, `return `+startupBackgroundBadge+`;`); err != nil {
+		diagnosticCtx, cancel := context.WithTimeout(parent, 2*time.Second)
+		defer cancel()
+		detail, _ := page.EvalContext(diagnosticCtx, `return JSON.stringify({
+			foreground: window.spoolSessionForeground, view: window.probeWorkspaceView,
+			completions: window.probeWorkspaceCompletions, reconnects: window.probeWorkspaceReconnects,
+			rows: [...document.querySelectorAll('.nav-chat')].map(row => ({
+				title: row.querySelector('.nav-chat-title')?.textContent, selected: row.querySelector('.nav-chat-open')?.getAttribute('aria-current'),
+				badge: row.querySelector('.session-notification-icon')?.getAttribute('data-status')
+			}))
+		});`)
+		return fmt.Errorf("background completion not visible after returning (window hidden: %v): %w; rendered state: %v", hideWindow, err, detail)
+	}
+	if _, err := page.EvalContext(ctx, startupOpenBackground+`;`); err != nil {
+		return err
+	}
+	return waitChatScript(ctx, page, `return !(`+startupBackgroundBadge+`);`)
+}
+
+func (probe *desktopServerStartupProbe) verifyCompletion(parent context.Context, p *panel, inBackground bool) error {
+	ctx, cancel := context.WithTimeout(parent, 8*time.Second)
+	defer cancel()
+	var view *mygo.WebView
+	id := probe.profiles[0].ID
+	if err := p.rendererSmokeUI(ctx, func() error {
+		view = p.serverChats[id].view
+		return nil
+	}); err != nil {
+		return err
+	}
+	page := view.Page()
+	const marker = startupBackgroundBadge
+	const viewingChat = `document.querySelector('.nav-chat-open[aria-current="page"] .nav-chat-title')?.textContent === 'Watching conversation'`
+	if !inBackground {
+		// Mark the first completion read, then return to the other chat before
+		// starting a new turn in the same session with the remote tab visible.
+		if _, err := page.EvalContext(ctx, `for (const title of ['Background completion', 'Watching conversation']) [...document.querySelectorAll('.nav-chat-open')].find(row => row.querySelector('.nav-chat-title')?.textContent === title)?.click();`); err != nil {
+			return err
+		}
+	}
+	precondition := `return ` + viewingChat
+	if !inBackground {
+		precondition += ` && !(` + marker + `)`
+	}
+	if err := waitChatScript(ctx, page, precondition+`;`); err != nil {
+		return err
+	}
+	if inBackground {
+		if _, err := page.EvalContext(ctx, `
+			window.probeWorkspaceCompletions = 0;
+			window.probeWorkspaceReconnects = 0;
+			const data = Object.getOwnPropertyDescriptor(MessageEvent.prototype, 'data');
+			Object.defineProperty(MessageEvent.prototype, 'data', {...data, get() {
+				const value = data.get.call(this);
+				if (this.currentTarget instanceof WebSocket) {
+					try {
+						const event = JSON.parse(value);
+						if (event.type === 'ready') window.probeWorkspaceReconnects++;
+						if (event.type === 'session_notification' && event.data.kind === 'completed') window.probeWorkspaceCompletions++;
+					} catch {}
+				}
+				return value;
+			}});
+			const send = WebSocket.prototype.send;
+			WebSocket.prototype.send = function(value) {
+				const result = send.call(this, value);
+				if (this.url.endsWith('/api/events')) {
+					try { window.probeWorkspaceView = JSON.parse(value); } catch {}
+				}
+				return result;
+			};
+		`); err != nil {
+			return err
+		}
+	}
+	notifications := (&workspace.Service{Store: probe.remoteStore}).SubscribeDesktopNotifications()
+	defer notifications.Close()
+	if err := probe.startTurn(ctx, "Background completion"); err != nil {
+		return err
+	}
+	select {
+	case <-notifications.Events():
+	case <-ctx.Done():
+		return fmt.Errorf("remote fixture task did not publish a completion: %w", ctx.Err())
+	}
+	if inBackground {
+		if err := waitChatScript(ctx, page, `return window.probeWorkspaceCompletions === 1;`); err != nil {
+			return fmt.Errorf("connected background WebView did not receive the completion frame: %w", err)
+		}
+		if err := p.rendererSmokeUI(ctx, func() error { return p.selectDesktopServer(id) }); err != nil {
+			return err
+		}
+	}
+	if err := waitChatScript(ctx, page, `return `+marker+`;`); err != nil {
+		diagnosticCtx, cancel := context.WithTimeout(parent, 2*time.Second)
+		defer cancel()
+		detail, _ := page.EvalContext(diagnosticCtx, `return JSON.stringify({
+			selected: window.spoolServers?.selected, focused: document.hasFocus(),
+			completions: window.probeWorkspaceCompletions, reconnects: window.probeWorkspaceReconnects,
+			rows: [...document.querySelectorAll('.nav-chat')].map(row => ({
+				title: row.querySelector('.nav-chat-title')?.textContent, selected: row.querySelector('.nav-chat-open')?.getAttribute('aria-current'),
+				badge: row.querySelector('.session-notification-icon')?.getAttribute('data-status')
+			}))
+		});`)
+		return fmt.Errorf("remote completion (server initially in background %v): %w; rendered state: %v", inBackground, err, detail)
+	}
+	if inBackground {
+		return waitChatScript(ctx, page, `return window.probeWorkspaceReconnects === 0;`)
+	}
+	return nil
+}
+
+func (probe *desktopServerStartupProbe) startTurn(ctx context.Context, prompt string) error {
+	upstream := probe.upstreams[0].URL
+	body, _ := json.Marshal(map[string]string{"message": prompt})
+	request, _ := http.NewRequestWithContext(ctx, http.MethodPost, upstream+"/api/chats/"+probe.background+"/messages", strings.NewReader(string(body)))
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Origin", upstream)
+	request.Header.Set("X-CSRF-Token", probe.csrf)
+	request.AddCookie(&http.Cookie{Name: "spool_session", Value: probe.token})
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		return err
+	}
+	response.Body.Close()
+	if response.StatusCode != http.StatusAccepted {
+		return fmt.Errorf("remote fixture task returned HTTP %d", response.StatusCode)
+	}
+	return nil
 }
 
 func (probe *desktopServerStartupProbe) verifySessionMigration(ctx context.Context, p *panel) error {

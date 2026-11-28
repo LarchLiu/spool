@@ -375,6 +375,7 @@ func (p *panel) loadDesktopServerChat(id, address string) error {
 			if p.serverChats[id] == state {
 				closeDesktopWebPanel(state)
 				state.renderFailed = false
+				state.notificationForeground = false
 			}
 		})
 		page.OnDidFinishLoad(func() {
@@ -409,6 +410,7 @@ func (p *panel) loadDesktopServerChat(id, address string) error {
 				return
 			}
 			state.failed = true
+			p.syncRemoteSessionForeground(p.desktopNotificationFocused())
 			p.recordDesktopServerState(id, "error")
 			if p.chatView == view {
 				p.chatFailed = true

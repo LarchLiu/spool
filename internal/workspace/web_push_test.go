@@ -368,8 +368,8 @@ func TestPushSuppressesOnlyViewedSessionOnItsBrowser(t *testing.T) {
 			browserToken = tokenHash(cookie.Value)
 		}
 	}
-	first := s.notifications.subscribe(browserToken)
-	second := s.notifications.subscribe(browserToken)
+	first := s.notifications.subscribe(browserToken, false)
+	second := s.notifications.subscribe(browserToken, false)
 	t.Cleanup(first.Close)
 	t.Cleanup(second.Close)
 	first.SetView(true, viewed.ID)

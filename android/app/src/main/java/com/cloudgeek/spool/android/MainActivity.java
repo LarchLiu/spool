@@ -3597,7 +3597,7 @@ public final class MainActivity extends Activity {
     }
 
     private void openChat(String id) {
-        sessionNotifications.dismiss(id);
+        dismissSessionNotification(id);
         boolean deferred = sidebarPageDeferred;
         closeDrawer(false); sidebarPageDeferred = false;
         composerFocusPending = true;
@@ -3608,7 +3608,7 @@ public final class MainActivity extends Activity {
 
     /** Restoring a selection from workspace data must preserve the user's open sidebar. */
     private void selectChat(String id) {
-        sessionNotifications.dismiss(id);
+        dismissSessionNotification(id);
         if (id.equals(chatID)) return;
         goalNotice = goalError = "";
         discardComposerDrafts();
@@ -5248,7 +5248,10 @@ public final class MainActivity extends Activity {
             presenceStale = true;
             disconnectPeople(); updateHeaderPeople(); updateMissingProfiles();
         } else renderPeople();
-        if (value) { updateConnectionSettings(); renderNavigation(); }
+        if (value) {
+            sendSessionNotificationReads(sessionNotifications.readSnapshot());
+            updateConnectionSettings(); renderNavigation();
+        }
     }
 
     private void resumeWorkspace() {
@@ -5305,8 +5308,14 @@ public final class MainActivity extends Activity {
     private void applyWorkspaceEvent(String kind, Object value, int epoch) throws Exception {
         if (destroyed || workspaceEpoch != epoch || user == null) return;
         switch (kind) {
-            case "session_notification":
-                if (value instanceof JSONObject && sessionNotifications.receive((JSONObject) value, user.optString("id"), viewedNotificationChat())) renderNavigation();
+            case "session_notification": {
+                if (!(value instanceof JSONObject)) break;
+                JSONObject notification = (JSONObject) value;
+                String account = user.optString("id"), viewed = viewedNotificationChat();
+                if (sessionNotifications.receive(notification, account, viewed)) renderNavigation();
+                String read = sessionNotifications.lastRead(notification);
+                if (!read.isEmpty() && account.equals(notification.optString("user")))
+                    sendSessionNotificationReads(java.util.Collections.singletonMap(read, notification.optString("chat")));
                 break;
             case "server":
                 rememberServerName(serverProfiles.active(), (JSONObject) value);
@@ -5387,7 +5396,22 @@ public final class MainActivity extends Activity {
     }
 
     private void readSessionNotification() {
-        if (sessionNotifications.dismiss(viewedNotificationChat())) renderNavigation();
+        if (dismissSessionNotification(viewedNotificationChat())) renderNavigation();
+    }
+
+    private boolean dismissSessionNotification(String chat) {
+        String id = sessionNotifications.eventID(chat);
+        if (!sessionNotifications.dismiss(chat)) return false;
+        if (!id.isEmpty()) sendSessionNotificationReads(java.util.Collections.singletonMap(id, chat));
+        return true;
+    }
+
+    private void sendSessionNotificationReads(Map<String, String> reads) {
+        if (!reads.isEmpty() && workspaceEvents != null && !routeLoginRequired)
+            workspaceEvents.send((stream, visible) -> {
+                for (Map.Entry<String, String> read : reads.entrySet())
+                    stream.send(object("type", "view", "visible", visible, "read_chat", read.getValue(), "read_event", read.getKey()).toString());
+            });
     }
 
     private JSONObject person(String id) {

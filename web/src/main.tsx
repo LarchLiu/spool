@@ -34,6 +34,9 @@ import { api, APIError, getCSRF, setCSRF } from "./api";
 import {
   isDesktopChat,
   isLocalDesktopChat,
+  isRemoteDesktopChat,
+  desktopSessionForeground,
+  subscribeDesktopSessionForeground,
   notifyDesktopViewChanged,
   subscribeDesktopNotifications,
   takeDesktopNotification,
@@ -1143,7 +1146,10 @@ function App() {
         csrf: getCSRF,
         visible: () => document.visibilityState === "visible",
         view: () => ({
-          focused: !isLocalDesktopChat() && document.visibilityState === "visible" && document.hasFocus(),
+          focused: !isLocalDesktopChat() && (
+            (isRemoteDesktopChat() ? desktopSessionForeground() : undefined)
+            ?? (document.visibilityState === "visible" && document.hasFocus())
+          ),
           chat: activeID.current,
         }),
         checkAuth: (signal) => api("/me", undefined, signal),
@@ -1261,6 +1267,7 @@ function App() {
               model: v.model,
               reasoning_effort: v.reasoning_effort,
               permission_mode: v.permission_mode,
+        explicitRead: isRemoteDesktopChat(),
               status: v.status,
               transcript: v.transcript,
               history: v.history,
@@ -1270,6 +1277,9 @@ function App() {
             });
           });
           setChats((old) =>
+    const offSessionForeground = isRemoteDesktopChat()
+      ? subscribeDesktopSessionForeground(stream.view)
+      : undefined;
             old.map((c) =>
               c.id === chatID
                 ? {
@@ -1294,6 +1304,7 @@ function App() {
         open: (path) => new EventSource(appURL(path)),
         snapshot: (signal) => api<Chat>("/chats/" + chatID, undefined, signal),
         checkAuth: (signal) => api("/me", undefined, signal),
+      offSessionForeground?.();
       },
     );
   }, [project, chatID, draftVersion, user?.id]);
@@ -2417,7 +2428,10 @@ function App() {
                 <DesktopSettingsLink t={t} />
               </div>
             )}
+    const notificationID = sessionNotifications.eventID(chat.id);
             <form onSubmit={login}>
+    if (isRemoteDesktopChat() && notificationID)
+      messageStream.current?.readChat(chat.id, notificationID);
               <span className="eyebrow">{t("Welcome back")}</span>
               <h2>{t("Sign in to your workspace")}</h2>
               <p>

@@ -18,6 +18,7 @@ import (
 
 	"github.com/coder/websocket"
 	"golang.org/x/crypto/bcrypt"
+	"spool/internal/agent"
 	chatmodel "spool/internal/model"
 	"spool/internal/workspace"
 )
@@ -448,6 +449,151 @@ func TestDesktopServerGatewayStreamsSSEAndWebSockets(t *testing.T) {
 	if err != nil || string(data) != "hello" {
 		t.Fatal("WebSocket stopped streaming", string(data), err)
 	}
+}
+
+type gatewayNotificationRunner struct{}
+
+func (gatewayNotificationRunner) Binary(chatmodel.Backend) (string, error) {
+	return "/fixture-agent", nil
+}
+
+func (gatewayNotificationRunner) Run(ctx context.Context, request agent.AgentRequest, _ func(agent.AgentEvent) error) (agent.AgentResult, error) {
+	switch request.Prompt {
+	case "fail":
+		return agent.AgentResult{}, errors.New("fixture failure")
+	case "approve":
+		_, err := request.Approve(ctx, chatmodel.ApprovalRequest{Title: "Fixture approval"})
+		return agent.AgentResult{}, err
+	default:
+		return agent.AgentResult{Text: "done"}, nil
+	}
+}
+
+func TestDesktopRemoteGatewayPushesOwnSessionNotifications(t *testing.T) {
+	store, err := workspace.OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	newGatewayTestUser(t, store, "alice", "Alice")
+	db, err := sql.Open("sqlite", store.DatabasePath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec(`INSERT OR REPLACE INTO agents VALUES('codex','{"backend":"codex","enabled":true,"installed":true}')`)
+	db.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := workspace.NewApp(store, gatewayNotificationRunner{}, "", "")
+	upstream := httptest.NewServer(app)
+	t.Cleanup(func() { _ = app.Close(); upstream.Close() })
+	profiles, err := defaultDesktopServers().save(desktopServer{Name: "Remote", Address: upstream.URL, Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gateway := newTestServerGateway(t, profiles)
+	base := gateway.url + desktopServerMount(profiles.Entries[1]) + "api/"
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar, Timeout: 5 * time.Second}
+	post := func(path, auth, body string, want int) string {
+		t.Helper()
+		req, err := http.NewRequest("POST", base+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", gateway.url)
+		req.Header.Set("X-CSRF-Token", auth)
+		status, result := devRequest(t, client, req)
+		if status != want {
+			t.Fatalf("%s returned %d, want %d: %s", path, status, want, result)
+		}
+		return result
+	}
+	var me struct {
+		User workspace.User `json:"user"`
+		CSRF string         `json:"csrf"`
+	}
+	if err := json.Unmarshal([]byte(post("login", "", `{"username":"alice","password":"fixture-password"}`, 200)), &me); err != nil {
+		t.Fatal(err)
+	}
+	project, err := store.SaveProject(workspace.Project{Name: "Notification fixture", Path: t.TempDir(), Members: []string{me.User.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	native := (&workspace.Service{Store: store}).SubscribeDesktopNotifications()
+	t.Cleanup(native.Close)
+	start := func(prompt string) string {
+		t.Helper()
+		chat, err := store.CreateChat(me.User.ID, project.ID, chatmodel.BackendCodex)
+		if err != nil {
+			t.Fatal(err)
+		}
+		post("chats/"+chat.ID+"/messages", me.CSRF, `{"message":"`+prompt+`"}`, 202)
+		select {
+		case <-native.Events():
+		case <-time.After(5 * time.Second):
+			t.Fatal("agent did not publish a notification")
+		}
+		return chat.ID
+	}
+	read := func(conn *websocket.Conn, kind string) json.RawMessage {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		for {
+			_, body, err := conn.Read(ctx)
+			if err != nil {
+				t.Fatalf("waiting for %s through gateway: %v", kind, err)
+			}
+			var frame struct {
+				Type string          `json:"type"`
+				Data json.RawMessage `json:"data"`
+			}
+			if err := json.Unmarshal(body, &frame); err != nil {
+				t.Fatal(err)
+			}
+			if frame.Type == kind {
+				return frame.Data
+			}
+		}
+	}
+	connect := func() *websocket.Conn {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		conn, _, err := websocket.Dial(ctx, base+"events", &websocket.DialOptions{
+			HTTPClient: client, HTTPHeader: http.Header{"Origin": {gateway.url}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = conn.CloseNow() })
+		hello, _ := json.Marshal(map[string]any{"type": "hello", "csrf": me.CSRF, "visible": true})
+		if err := conn.Write(ctx, websocket.MessageText, hello); err != nil {
+			t.Fatal(err)
+		}
+		read(conn, "ready")
+		return conn
+	}
+	expect := func(conn *websocket.Conn, chat, kind string) {
+		t.Helper()
+		body := read(conn, "session_notification")
+		var note struct{ Chat, User, Kind string }
+		if err := json.Unmarshal(body, &note); err != nil || note.Chat != chat || note.Kind != kind || note.User != me.User.ID {
+			t.Fatalf("remote notification = %s (%v), want %s for %s", body, err, kind, chat)
+		}
+	}
+	conn := connect()
+	completed := start("finish")
+	expect(conn, completed, "completed")
+	_ = conn.CloseNow()
+	failed, approval := start("fail"), start("approve")
+	conn = connect()
+	expect(conn, completed, "completed")
+	expect(conn, failed, "failed")
+	expect(conn, approval, "approval")
 }
 
 func TestDesktopServerGatewayUpdatesRoutesDuringRequests(t *testing.T) {

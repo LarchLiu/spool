@@ -159,7 +159,7 @@ try {
                 owner = user,
                 native = mode === "local",
               ) => {
-                const note = { chat, kind, user: owner };
+                const note = { id: crypto.randomUUID(), chat, kind, user: owner };
                 if (native) {
                   window.spoolSessionNotifications = [note];
                   window.dispatchEvent(
@@ -426,6 +426,7 @@ try {
             "remote pages report the viewed session through their own socket",
           );
           assert.equal(view.chat, chats[0].id);
+          assert.equal(!!view.explicit_read, mode === "remote");
           for (const chat of chats.slice(1, 4)) {
             await notify(chat.id, chat.title);
             await expectStatus(chat.title, chat.title);
@@ -491,7 +492,9 @@ try {
           );
           await toggleProject.click();
           await expectProjectStatuses(["approval", "failed", "completed"]);
-          await notify(chats[0].id, "completed");
+          // The server suppresses events that finish while the remote
+          // conversation is being viewed, before the frame reaches Desktop.
+          if (mode !== "remote") await notify(chats[0].id, "completed");
           await expectStatus("current", "");
           await notify(chats[3].id, "failed", "another-user-12345678");
           // Local sockets cannot overwrite native state; remote pages ignore local native events.
@@ -564,6 +567,17 @@ try {
               window.dispatchEvent(new Event("focus"));
             });
           }
+          if (mode === "remote") {
+            await expectStatus("completed", "failed");
+            const sent = await page.evaluate(() => window.fixtureSent.length);
+            await row("completed").locator(".nav-chat-open").click();
+            await page.waitForFunction(
+              ({ id, sent }) => window.fixtureSent.slice(sent).some(
+                (value) => value.type === "view" && value.read_chat === id && typeof value.read_event === "string",
+              ),
+              { id: chats[1].id, sent },
+            );
+          }
           await expectStatus("completed", "");
           if (mode !== "local") {
             await page.evaluate(() => {
@@ -576,6 +590,10 @@ try {
               window.fixtureVisible = true;
               document.dispatchEvent(new Event("visibilitychange"));
             });
+            if (mode === "remote") {
+              await expectStatus("completed", "approval");
+              await row("completed").locator(".nav-chat-open").click();
+            }
             await expectStatus("completed", "");
           }
           if (mode === "remote") {
@@ -583,12 +601,15 @@ try {
               window.fixtureFocused = false;
               window.dispatchEvent(new Event("blur"));
             });
-            await notify(chats[1].id, "completed");
-            await expectStatus("completed", "completed");
             await page.evaluate(() => {
               window.fixtureFocused = true;
               window.dispatchEvent(new Event("spool:server-selected"));
             });
+            // A parked WebView can dispatch queued frames only after the
+            // desktop has focused it again. Neither ordering loses the badge.
+            await notify(chats[1].id, "completed");
+            await expectStatus("completed", "completed");
+            await row("completed").locator(".nav-chat-open").click();
             await expectStatus("completed", "");
           }
           await expectStatus("failed", "failed");

@@ -10,6 +10,7 @@ import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.GraphicsMode;
 import org.robolectric.annotation.LooperMode;
+import spoolnet.EventStream;
 
 @RunWith(org.robolectric.RobolectricTestRunner.class)
 @Config(sdk = {26, 35}, shadows = {MainActivityGoalTest.ShadowClient.class, MainActivityGoalTest.ShadowSeq.class,
@@ -18,7 +19,10 @@ import org.robolectric.annotation.LooperMode;
 @LooperMode(LooperMode.Mode.PAUSED)
 public class MainActivitySessionNotificationsTest {
     private void event(String chat, String kind, String user) throws Exception {
-        MainActivityWorkspaceEventsTest.event("session_notification", new JSONObject().put("chat", chat).put("kind", kind).put("user", user).toString());
+        event(chat, kind, user, "event-" + chat + "-" + kind);
+    }
+    private void event(String chat, String kind, String user, String id) throws Exception {
+        MainActivityWorkspaceEventsTest.event("session_notification", new JSONObject().put("id", id).put("chat", chat).put("kind", kind).put("user", user).toString());
     }
     private void drain(MainActivityGoalTest.Harness h) {
         while (!h.io.jobs.isEmpty()) { h.io.jobs.remove(0).run(); Shadows.shadowOf(Looper.getMainLooper()).idle(); }
@@ -51,9 +55,39 @@ public class MainActivitySessionNotificationsTest {
             NativeSidebar sidebar = h.get("sidebar");
             sidebar.chatRows.stream().filter(row -> row.chatID.equals("chat-two")).findFirst().get().open.performClick();
             assertEquals("chat-two", h.<String>get("chatID")); assertEquals("", states.kind("chat-two"));
+            drain(h);
+            MainActivityWorkspaceEventsTest.ShadowStream stream = MainActivityWorkspaceEventsTest.ShadowStream.streams.get(h.<EventStream>get("workspaceStream"));
+            assertTrue(stream.sent.stream().anyMatch(message -> message.optString("read_chat").equals("chat-two")
+                    && message.optString("read_event").equals("event-chat-two-approval")));
             h.call("openSidebar"); for (NativeChatLink row : h.<NativeSidebar>get("sidebar").chatRows) assertNull(row.notification);
             assertEquals(android.view.View.GONE, h.<NativeSidebar>get("sidebar").projectRows.get(0).status.getVisibility());
             h.call("clearWorkspace"); assertEquals("", states.kind("chat-one")); assertEquals("", states.kind("chat-two"));
+        }
+    }
+
+    @Test public void readDuringHandshakeIsRetriedWithoutHidingANewerEvent() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            start(h);
+            event("chat-two", "completed", "alice", "event-initial-completion");
+            NativeSessionNotifications states = h.get("sessionNotifications");
+            assertEquals("completed", states.kind("chat-two"));
+            MainActivityWorkspaceEventsTest.event("transport_error", "{}");
+            assertFalse(h.<Boolean>get("workspaceReady"));
+            org.robolectric.util.ReflectionHelpers.callInstanceMethod(h.activity, "selectChat",
+                    org.robolectric.util.ReflectionHelpers.ClassParameter.from(String.class, "chat-two"));
+            assertEquals("", states.kind("chat-two"));
+            drain(h);
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(600));
+            drain(h);
+            MainActivityWorkspaceEventsTest.event("ready", "true");
+            drain(h);
+            MainActivityWorkspaceEventsTest.ShadowStream stream = MainActivityWorkspaceEventsTest.ShadowStream.streams.get(h.<EventStream>get("workspaceStream"));
+            assertTrue(stream.sent.stream().anyMatch(message -> message.optString("read_event").equals("event-initial-completion")));
+            h.controller.windowFocusChanged(false); drain(h);
+            event("chat-two", "completed", "alice", "event-initial-completion");
+            assertEquals("", states.kind("chat-two"));
+            event("chat-two", "approval", "alice", "event-next-approval");
+            assertEquals("approval", states.kind("chat-two"));
         }
     }
 

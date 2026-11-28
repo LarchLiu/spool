@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"fmt"
 	"net/url"
 	"strings"
 	"testing"
@@ -156,6 +157,78 @@ func TestDesktopNotificationsWakeOnEventsAndClose(t *testing.T) {
 	}
 }
 
+func TestSessionNotificationReplayTracksLatestUnreadStatePerAuthSession(t *testing.T) {
+	s := testStore(t)
+	a := NewApp(s, &fakeRunner{}, "", "")
+	t.Cleanup(func() { a.Close() })
+	owner := testUser(t, s, "owner")
+	project := testProject(t, s, owner)
+	chat, _ := s.CreateChat(owner.ID, project.ID, chatmodel.BackendCodex)
+	other, _ := s.CreateChat(owner.ID, project.ID, chatmodel.BackendCodex)
+	// Publication must retain state even before the first page has connected.
+	a.enqueuePush(pushJob{chatID: chat.ID, kind: "failed"})
+	a.enqueuePush(pushJob{chatID: chat.ID, kind: "completed"})
+	a.enqueuePush(pushJob{chatID: other.ID, kind: "failed"})
+	first := s.notifications.subscribe("auth-first", false)
+	first.SetView(true, chat.ID)
+	if replay := first.takeReplay(owner.ID); len(replay) != 1 || replay[0].job.chatID != other.ID || replay[0].job.kind != "failed" {
+		t.Fatalf("initial unread state = %+v", replay)
+	}
+	first.Close()
+	first = s.notifications.subscribe("auth-first", false)
+	replay := first.takeReplay(owner.ID)
+	if len(replay) != 1 || replay[0].job.chatID != other.ID {
+		t.Fatalf("reconnect replayed a read session: %+v", replay)
+	}
+	first.markRead(other.ID, replay[0].id)
+	first.Close()
+	first = s.notifications.subscribe("auth-first", false)
+	if len(first.takeReplay(owner.ID)) != 0 {
+		t.Fatal("read receipts did not survive reconnect")
+	}
+	// A different login/device has independent unread state.
+	second := s.notifications.subscribe("auth-second", false)
+	t.Cleanup(second.Close)
+	if len(second.takeReplay(owner.ID)) != 2 {
+		t.Fatal("reading on one auth session silenced another device")
+	}
+	// A subsequent turn in the same chat starts a new unread state.
+	a.enqueuePush(pushJob{chatID: chat.ID, kind: "failed"})
+	first.Close()
+	first = s.notifications.subscribe("auth-first", false)
+	t.Cleanup(first.Close)
+	if replay := first.takeReplay(owner.ID); len(replay) != 1 || replay[0].job.chatID != chat.ID || replay[0].job.kind != "failed" {
+		t.Fatalf("new turn did not reset its read receipt: %+v", replay)
+	}
+	// Native subscriptions retain their existing live-only popup delivery.
+	native := (&Service{Store: s}).SubscribeDesktopNotifications()
+	t.Cleanup(native.Close)
+	if len(native.takeReplay(owner.ID)) != 0 {
+		t.Fatal("web reconnect replay created old native popups")
+	}
+}
+
+func TestSessionNotificationReplayExpiresAndStaysBounded(t *testing.T) {
+	s := testStore(t)
+	a := NewApp(s, &fakeRunner{}, "", "")
+	t.Cleanup(func() { a.Close() })
+	for i := range sessionNotificationLimit + 10 {
+		a.enqueuePush(pushJob{chatID: fmt.Sprintf("chat-%08d", i), kind: "completed"})
+	}
+	if len(s.notifications.retained) != sessionNotificationLimit {
+		t.Fatal("retained session state exceeded its queue bound")
+	}
+	for _, retained := range s.notifications.retained {
+		retained.event.job.queuedAt = time.Now().Add(-sessionNotificationLifetime - time.Second)
+	}
+	a.enqueuePush(pushJob{kind: "direct_message"})
+	sub := s.notifications.subscribe("auth-expired", false)
+	t.Cleanup(sub.Close)
+	if len(sub.takeReplay("owner")) != 0 || len(s.notifications.retained) != 0 {
+		t.Fatal("expired session state or private-message events replayed")
+	}
+}
+
 func TestDesktopTaskNotificationsWithoutPushSubscriptions(t *testing.T) {
 	s := testStore(t)
 	alice, bob, carol := testUser(t, s, "alice"), testUser(t, s, "bob"), testUser(t, s, "carol")
@@ -283,7 +356,7 @@ func TestDesktopNotificationLifetimeAndApprovalChecks(t *testing.T) {
 	t.Cleanup(func() { a.Close() })
 	s.SaveDesktopNotificationsEnabled(true)
 	token, _, _ := s.login("alice", "test-password-2026")
-	event := DesktopNotificationEvent{a, pushJob{chatID: chat.ID, turnID: "turn-12345678", approvalID: "native-approval", kind: "approval", queuedAt: time.Now()}}
+	event := DesktopNotificationEvent{app: a, job: pushJob{chatID: chat.ID, turnID: "turn-12345678", approvalID: "native-approval", kind: "approval", queuedAt: time.Now()}}
 	a.approvals[event.job.approvalID] = &pendingApproval{chatID: chat.ID, turnID: event.job.turnID}
 	if note, ok := event.Resolve(token, "zh-CN"); !ok || note.Title != "Spool · 需要审核：审核任务" || note.ChatID != chat.ID || note.Kind != "approval" {
 		t.Fatal("native approval not delivered")

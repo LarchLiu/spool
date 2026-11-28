@@ -53,6 +53,7 @@ export function subscribeWorkspaceEvents(
     visible: () => boolean;
     checkAuth: (signal: AbortSignal) => Promise<unknown>;
     view?: () => { focused: boolean; chat: string };
+    explicitRead?: boolean;
   },
 ) {
   const controller = new AbortController();
@@ -64,6 +65,9 @@ export function subscribeWorkspaceEvents(
   let lastMessage = 0;
   let checkingAuth = false;
   let sequence = 0;
+  // Recent reads are idempotent. Keep them across connection attempts both to
+  // retry a lost receipt and to suppress replay before the server processes it.
+  const reads = new Map<string, string>();
   const pending = new Map<
     string,
     {
@@ -85,7 +89,10 @@ export function subscribeWorkspaceEvents(
     clearTimeout(watchdog);
     retry = watchdog = undefined;
   };
-  const send = (type: string) => {
+  const send = (
+    type: string,
+    fields?: { read_chat: string; read_event: string },
+  ) => {
     const current = socket;
     if (current?.readyState !== 1) return;
     try {
@@ -94,6 +101,7 @@ export function subscribeWorkspaceEvents(
           type,
           visible: transport.visible(),
           ...transport.view?.(),
+          ...fields,
         }),
       );
     } catch {
@@ -146,6 +154,7 @@ export function subscribeWorkspaceEvents(
           JSON.stringify({
             type: "hello",
             csrf: transport.csrf(),
+            explicit_read: transport.explicitRead || undefined,
             visible: transport.visible(),
             ...transport.view?.(),
           }),
@@ -181,7 +190,10 @@ export function subscribeWorkspaceEvents(
           handlers.navigation(message.data as Navigation);
           break;
         case "session_notification":
-          if (isSessionNotification(message.data))
+          if (
+            isSessionNotification(message.data) &&
+            (!message.data.id || !reads.has(message.data.id))
+          )
             handlers.sessionNotification?.(message.data);
           break;
         case "agents":
@@ -240,7 +252,9 @@ export function subscribeWorkspaceEvents(
         case "ready":
           ready = true;
           attempts = 0;
-          handlers.connected(true);
+          for (const [id, chat] of reads)
+            send("view", { read_chat: chat, read_event: id });
+          if (socket === current) handlers.connected(true);
           break;
       }
     };
@@ -257,6 +271,7 @@ export function subscribeWorkspaceEvents(
     controller.abort();
     clearTimers();
     ready = false;
+    reads.clear();
     rejectPending();
     const current = socket;
     socket = undefined;
@@ -321,6 +336,12 @@ export function subscribeWorkspaceEvents(
       request<PeopleChatGroup>("group_invite", { to, members }),
     visibility: () => send("visibility"),
     view: () => send("view"),
+    readChat: (chat: string, id: string) => {
+      if (controller.signal.aborted) return;
+      reads.set(id, chat);
+      if (reads.size > 128) reads.delete(reads.keys().next().value!);
+      if (ready) send("view", { read_chat: chat, read_event: id });
+    },
     resume: () => {
       if (controller.signal.aborted) return;
       if (ready && Date.now() - lastMessage < 45000) send("refresh");

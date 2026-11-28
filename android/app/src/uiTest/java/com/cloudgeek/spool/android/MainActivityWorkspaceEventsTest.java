@@ -63,10 +63,13 @@ public class MainActivityWorkspaceEventsTest {
     }
 
     static void install(MainActivityGoalTest.Harness h) {
+        install(h, h.io);
+    }
+    static void install(MainActivityGoalTest.Harness h, MainActivityGoalTest.Queue sockets) {
         ShadowStream.streams.clear();
         MainActivityGoalTest.ShadowClient.workspaceFactory = EventStream::new;
         Handler main = new Handler(Looper.getMainLooper());
-        h.set("workspaceEvents", new NativeWorkspaceEvents<EventStream>(h.io, new NativeWorkspaceEvents.Scheduler() {
+        h.set("workspaceEvents", new NativeWorkspaceEvents<EventStream>(sockets, new NativeWorkspaceEvents.Scheduler() {
             public void post(Runnable task) { main.post(task); }
             public void postDelayed(Runnable task, long millis) { main.postDelayed(task, millis); }
             public void remove(Runnable task) { main.removeCallbacks(task); }
@@ -84,7 +87,10 @@ public class MainActivityWorkspaceEventsTest {
         Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(time - SystemClock.uptimeMillis()));
     }
     private ShadowStream start(MainActivityGoalTest.Harness h) {
-        install(h); h.call("startWorkspace"); h.io.run(); event("ready", "{}");
+        return start(h, h.io);
+    }
+    private ShadowStream start(MainActivityGoalTest.Harness h, MainActivityGoalTest.Queue sockets) {
+        install(h, sockets); h.call("startWorkspace"); sockets.run(); event("ready", "{}");
         return ShadowStream.streams.get(h.<EventStream>get("workspaceStream"));
     }
     private void presence() { event("presence", "[{id:'bob',nickname:'Bob',state:'online'}]"); }
@@ -212,12 +218,13 @@ public class MainActivityWorkspaceEventsTest {
 
     @Test public void productionRetryUsesWebBackoffAndOnlyReadyResetsAttempts() throws Exception {
         try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
-            start(h);
+            MainActivityGoalTest.Queue sockets = new MainActivityGoalTest.Queue();
+            start(h, sockets);
             for (long delay : new long[] {550, 1100, 550}) {
                 event("transport_error", "{}"); long lostAt = SystemClock.uptimeMillis();
-                assertEquals(1, h.io.jobs.size()); h.io.run();
-                until(lostAt + delay - 1); assertTrue(h.io.jobs.isEmpty());
-                until(lostAt + delay); h.io.run();
+                assertEquals(1, sockets.jobs.size()); sockets.run();
+                until(lostAt + delay - 1); assertTrue(sockets.jobs.isEmpty());
+                until(lostAt + delay); sockets.run();
                 if (delay == 1100) event("ready", "{}");
             }
             assertEquals(4, MainActivityGoalTest.ShadowClient.workspaceSubscriptions.size());
@@ -259,12 +266,13 @@ public class MainActivityWorkspaceEventsTest {
 
     @Test public void pingFramesRearmTheFortyFiveSecondWatchdogAndNeverReachTheJsonUiParser() throws Exception {
         try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
-            ShadowStream stream = start(h); presence();
+            MainActivityGoalTest.Queue sockets = new MainActivityGoalTest.Queue();
+            ShadowStream stream = start(h, sockets); presence();
             Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(44000)); event("ping", "null");
             long pingAt = SystemClock.uptimeMillis(); until(pingAt + 44999);
-            assertTrue(h.<Boolean>get("workspaceReady")); assertFalse(stream.closed); assertTrue(h.io.jobs.isEmpty());
+            assertTrue(h.<Boolean>get("workspaceReady")); assertFalse(stream.closed); assertTrue(sockets.jobs.isEmpty());
             until(pingAt + 45000); assertFalse(h.<Boolean>get("workspaceReady")); assertTrue(stream.closed);
-            assertEquals(1, h.<JSONArray>get("presence").length()); assertEquals(1, h.io.jobs.size());
+            assertEquals(1, h.<JSONArray>get("presence").length()); assertEquals(1, sockets.jobs.size());
         }
     }
 

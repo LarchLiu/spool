@@ -7,6 +7,8 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	chatmodel "spool/internal/model"
 )
 
 // The native host resolves notifications with its HTTPOnly session cookie.
@@ -20,25 +22,40 @@ type DesktopNotification struct {
 type DesktopNotificationEvent struct {
 	app *App
 	job pushJob
+	id  string
 }
 
 type notificationHub struct {
-	mu   sync.Mutex
-	subs map[*DesktopNotificationSubscription]struct{}
+	mu       sync.Mutex
+	subs     map[*DesktopNotificationSubscription]struct{}
+	retained []*retainedSessionNotification // publication order, oldest first
 }
 
+// Keep a bounded set of session events across socket gaps. The latest event
+// visible to one account may not be the latest event visible to another.
+// Read receipts belong to one event and one authenticated login.
+type retainedSessionNotification struct {
+	event DesktopNotificationEvent
+	read  map[string]bool
+}
+
+const sessionNotificationLifetime = 5 * time.Minute
+const sessionNotificationLimit = 128
+
 type DesktopNotificationSubscription struct {
-	hub      *notificationHub
-	events   chan DesktopNotificationEvent
-	ready    chan struct{}
-	focused  bool
-	chatID   string
-	webToken string
-	viewAt   time.Time
+	hub          *notificationHub
+	events       chan DesktopNotificationEvent
+	ready        chan struct{}
+	replay       []*retainedSessionNotification
+	focused      bool
+	chatID       string
+	webToken     string
+	explicitRead bool
+	viewAt       time.Time
 }
 
 func (s *Service) SubscribeDesktopNotifications() *DesktopNotificationSubscription {
-	return s.Store.notifications.subscribe("")
+	return s.Store.notifications.subscribe("", false)
 }
 
 func (s *Service) DesktopNotificationAccount(token string) string {
@@ -52,15 +69,103 @@ func (s *Service) DesktopNotificationAccount(token string) string {
 	return identity.User.ID
 }
 
-func (h *notificationHub) subscribe(webToken string) *DesktopNotificationSubscription {
+func (h *notificationHub) subscribe(webToken string, explicitRead bool) *DesktopNotificationSubscription {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.subs == nil {
 		h.subs = map[*DesktopNotificationSubscription]struct{}{}
 	}
-	s := &DesktopNotificationSubscription{hub: h, events: make(chan DesktopNotificationEvent, 128), ready: make(chan struct{}, 1), webToken: webToken}
+	s := &DesktopNotificationSubscription{hub: h, events: make(chan DesktopNotificationEvent, sessionNotificationLimit), ready: make(chan struct{}, 1), webToken: webToken, explicitRead: explicitRead}
 	h.subs[s] = struct{}{}
+	if webToken != "" {
+		h.pruneSessions()
+		for _, retained := range h.retained {
+			if !retained.read[webToken] {
+				s.replay = append(s.replay, retained)
+			}
+		}
+	}
 	return s
+}
+
+func (s *DesktopNotificationSubscription) takeReplay(user string) []DesktopNotificationEvent {
+	s.hub.mu.Lock()
+	var pending []DesktopNotificationEvent
+	for _, retained := range s.replay {
+		if !retained.read[s.webToken] {
+			pending = append(pending, retained.event)
+		}
+	}
+	s.replay = nil
+	s.hub.mu.Unlock()
+
+	// Coalesce after checking this recipient's access. For example, a newer
+	// approval must not hide a completion from a read-only participant.
+	seen := make(map[string]bool)
+	var replay []DesktopNotificationEvent
+	for i := len(pending) - 1; i >= 0; i-- {
+		event := pending[i]
+		if chat := event.job.chatID; !seen[chat] && event.authorized(user) {
+			seen[chat] = true
+			replay = append(replay, event)
+		}
+	}
+	slices.Reverse(replay)
+	return replay
+}
+
+func (s *DesktopNotificationSubscription) markRead(chatID, eventID string) {
+	s.hub.mu.Lock()
+	defer s.hub.mu.Unlock()
+	for i, retained := range s.hub.retained {
+		if retained.event.id == eventID && retained.event.job.chatID == chatID {
+			s.markThroughLocked(chatID, s.hub.retained[:i+1])
+			return
+		}
+	}
+}
+
+func (s *DesktopNotificationSubscription) markThroughLocked(chatID string, events []*retainedSessionNotification) {
+	if chatID == "" || s.webToken == "" {
+		return
+	}
+	for _, retained := range events {
+		if retained.event.job.chatID == chatID {
+			retained.markRead(s.webToken)
+		}
+	}
+}
+
+func (n *retainedSessionNotification) markRead(token string) {
+	if n == nil || token == "" {
+		return
+	}
+	if n.read == nil {
+		n.read = make(map[string]bool)
+	}
+	n.read[token] = true
+}
+
+func (s *DesktopNotificationSubscription) hasRead(eventID string) bool {
+	s.hub.mu.Lock()
+	defer s.hub.mu.Unlock()
+	for _, retained := range s.hub.retained {
+		if retained.event.id == eventID {
+			return retained.read[s.webToken]
+		}
+	}
+	return false
+}
+
+// Called under mu only on publication or subscription. Expired read receipts
+// disappear with their event, and a busy server retains a bounded snapshot.
+func (h *notificationHub) pruneSessions() {
+	h.retained = slices.DeleteFunc(h.retained, func(retained *retainedSessionNotification) bool {
+		return time.Since(retained.event.job.queuedAt) > sessionNotificationLifetime
+	})
+	if excess := len(h.retained) - sessionNotificationLimit; excess > 0 {
+		h.retained = slices.Delete(h.retained, 0, excess)
+	}
 }
 
 func (s *DesktopNotificationSubscription) Events() <-chan DesktopNotificationEvent { return s.events }
@@ -71,7 +176,8 @@ func (s *DesktopNotificationSubscription) Ready() <-chan struct{} { return s.rea
 
 // SetView suppresses the session being read in the foreground. Other sessions
 // still notify, while message notifications retain their background-only policy.
-// Discard suppressed events now so losing focus never replays them later.
+// A client with explicit reads keeps events published while it was in the
+// background, even when the same conversation is visible again.
 func (s *DesktopNotificationSubscription) SetView(focused bool, chatID string) {
 	s.hub.mu.Lock()
 	defer s.hub.mu.Unlock()
@@ -80,7 +186,8 @@ func (s *DesktopNotificationSubscription) SetView(focused bool, chatID string) {
 	}
 	s.focused, s.chatID = focused, chatID
 	s.viewAt = time.Now()
-	if focused {
+	if focused && !s.explicitRead {
+		s.markThroughLocked(chatID, s.hub.retained)
 		var pending []DesktopNotificationEvent
 		for {
 			select {
@@ -132,6 +239,14 @@ func (h *notificationHub) suppressesWebPush(token string, job pushJob) bool {
 func (h *notificationHub) publish(a *App, job pushJob) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	event := DesktopNotificationEvent{app: a, job: job}
+	var retained *retainedSessionNotification
+	if job.chatID != "" && (job.kind == "completed" || job.kind == "failed" || job.kind == "approval") {
+		event.id = chatmodel.NewID()
+		retained = &retainedSessionNotification{event: event}
+		h.retained = append(h.retained, retained)
+		h.pruneSessions()
+	}
 	if len(h.subs) == 0 {
 		return
 	}
@@ -142,11 +257,15 @@ func (h *notificationHub) publish(a *App, job pushJob) {
 		}
 	}
 	for sub := range h.subs {
+		if job.isMessage() && sub.webToken != "" {
+			continue // Workspace sockets deliver messages through their own stream.
+		}
 		if sub.suppresses(job) {
+			retained.markRead(sub.webToken)
 			continue
 		}
 		select {
-		case sub.events <- DesktopNotificationEvent{a, job}:
+		case sub.events <- event:
 			select {
 			case sub.ready <- struct{}{}:
 			default:
@@ -207,7 +326,7 @@ func (event DesktopNotificationEvent) Resolve(token, language string) (DesktopNo
 
 func (event DesktopNotificationEvent) authorized(user string) bool {
 	a, job := event.app, event.job
-	if a == nil || time.Since(job.queuedAt) > 5*time.Minute || !a.pushJobCurrent(job) {
+	if a == nil || time.Since(job.queuedAt) > sessionNotificationLifetime || !a.pushJobCurrent(job) {
 		return false
 	}
 	select {

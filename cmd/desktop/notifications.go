@@ -31,6 +31,7 @@ type sessionNotification struct {
 
 var desktopSessionNotification = mygo.NewEvent[sessionNotification]("spool:session-notification")
 var desktopSessionView = mygo.NewEvent[string]("spool:session-view")
+var desktopSessionForeground = mygo.NewEvent[bool]("spool:session-foreground")
 
 func notificationID(target notificationTarget) string {
 	body, _ := json.Marshal(target)
@@ -135,6 +136,23 @@ func (p *panel) setDesktopNotificationFocused(focused bool) {
 	}
 	if !p.quitting && p.selectedDesktopServer() == localDesktopServer && p.chatView != nil && p.chatLoaded && !p.chatFailed {
 		_ = desktopSessionView.EmitPage(p.chatView.Page(), chat)
+	}
+	p.syncRemoteSessionForeground(focused)
+}
+
+func (p *panel) syncRemoteSessionForeground(focused bool) {
+	if p.quitting {
+		return
+	}
+	for id, chat := range p.serverChats {
+		if id == localDesktopServer || chat.view == nil || !chat.loaded {
+			continue
+		}
+		foreground := focused && p.tab == "Chat" && !p.serverDialogOpen && !chat.failed && !chat.renderFailed &&
+			id == p.selectedDesktopServer() && chat.view == p.chatPresentedView
+		if foreground != chat.notificationForeground && desktopSessionForeground.EmitPage(chat.view.Page(), foreground) == nil {
+			chat.notificationForeground = foreground
+		}
 	}
 }
 

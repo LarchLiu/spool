@@ -175,6 +175,28 @@ test("browser view follows selection and focus on hello, navigation, visibility 
   assert.deepEqual(socket.sent.at(-1), { type: "pong", visible: false, ...view });
 });
 
+test("a read during a socket gap suppresses its replay but not a newer event for the same chat", (t) => {
+  const f = fixture(t);
+  const first = f.sockets[0];
+  first.opened();
+  first.emit("ready", true);
+  const note = { id: "event-12345678", chat: "chat-12345678", user: "user-12345678", kind: "completed" };
+  first.emit("session_notification", note);
+  first.onclose({ code: 1006 });
+  f.stream.readChat(note.chat, note.id);
+  f.stream.resume();
+  const second = f.sockets[1];
+  second.opened();
+  second.emit("ready", true);
+  assert.deepEqual(second.sent.at(-1), { type: "view", visible: true, read_chat: note.chat, read_event: note.id });
+  second.emit("session_notification", note);
+  const next = { ...note, id: "event-98765432", kind: "approval" };
+  second.emit("session_notification", next);
+  assert.deepEqual(f.received.filter(([type]) => type === "sessionNotification"), [
+    ["sessionNotification", note], ["sessionNotification", next],
+  ]);
+});
+
 test("session status events are delivered independently of push and reject malformed payloads", (t) => {
   const f = fixture(t);
   const socket = f.sockets[0];

@@ -3,6 +3,7 @@ import {
   type Locale,
   type UIPreferences,
 } from "./preferences.js";
+import { appBasePath } from "./app-path.js";
 
 // A presentation-only hint injected by the desktop's page preload. It must
 // never be used for authentication or to grant API/native privileges.
@@ -183,8 +184,14 @@ export function desktopServers(
 }
 
 export function isLocalDesktopChat(surface: unknown = globalThis): boolean {
-  // Each cached page receives its own server as selected, even in the background.
-  return isDesktopChat(surface) && desktopServers(surface).selected === "local";
+  return isDesktopChat(surface) && !isRemoteDesktopChat(surface);
+}
+
+export function isRemoteDesktopChat(surface: unknown = globalThis): boolean {
+  if (!isDesktopChat(surface)) return false;
+  // The mount belongs to this page even while the selected server changes.
+  const pathname = (surface as { location?: Location }).location?.pathname;
+  return appBasePath(pathname ?? "/") !== "/";
 }
 
 export function subscribeDesktopServers(
@@ -525,6 +532,7 @@ export type DesktopNotificationTarget = { url: string; user: string };
 
 export type SessionNotificationKind = "completed" | "failed" | "approval";
 export type SessionNotification = {
+  id?: string;
   chat: string;
   user: string;
   kind: SessionNotificationKind;
@@ -544,6 +552,7 @@ export function isSessionNotification(
     "user" in value &&
     typeof value.user === "string" &&
     validID.test(value.user) &&
+    (!("id" in value) || (typeof value.id === "string" && validID.test(value.id))) &&
     "kind" in value &&
     (value.kind === "completed" ||
       value.kind === "failed" ||
@@ -588,6 +597,15 @@ export function subscribeDesktopSessionView(
   surface: unknown = globalThis,
 ): () => void {
   return subscribeDesktopEvent("spool:session-view-changed", listener, surface);
+}
+
+export function desktopSessionForeground(): boolean | undefined {
+  const focused = (globalThis as { spoolSessionForeground?: unknown }).spoolSessionForeground;
+  return typeof focused === "boolean" ? focused : undefined;
+}
+
+export function subscribeDesktopSessionForeground(listener: () => void): () => void {
+  return subscribeDesktopEvent("spool:session-foreground-changed", listener, globalThis);
 }
 
 export function takeDesktopNotification(

@@ -39,7 +39,8 @@ public class MainActivityWorkspaceDataTest {
         ReflectionHelpers.callInstanceMethod(h.activity, "workspaceEvent", ReflectionHelpers.ClassParameter.from(String.class, kind),
                 ReflectionHelpers.ClassParameter.from(String.class, value.toString()), ReflectionHelpers.ClassParameter.from(int.class, h.<Integer>get("workspaceEpoch")));
     }
-    private void run(MainActivityGoalTest.Harness h, int index) { h.io.jobs.remove(index).run(); Shadows.shadowOf(Looper.getMainLooper()).idle(); }
+    private void run(MainActivityGoalTest.Harness h, int index) { run(h.io, index); }
+    private void run(MainActivityGoalTest.Queue worker, int index) { worker.jobs.remove(index).run(); Shadows.shadowOf(Looper.getMainLooper()).idle(); }
 
     private void decode(MainActivityGoalTest.Harness h, Object value) {
         ReflectionHelpers.callInstanceMethod(h.activity, "decodeWorkspaceEvent", ReflectionHelpers.ClassParameter.from(String.class, "navigation"),
@@ -157,10 +158,14 @@ public class MainActivityWorkspaceDataTest {
 
     @Test public void socketReconnectDoesNotTurnTheFifteenSecondDataFallbackIntoRapidPolling() throws Exception {
         try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            // Match production's separate data executor; the API queue also receives remote-call polls.
+            MainActivityGoalTest.Queue reads = new MainActivityGoalTest.Queue();
+            h.set("workspaceWorker", reads);
             source(nav("REST"), new JSONObject("{revision:1,people:[{id:'alice',nickname:'Alice'}]}"));
             long boundAt = SystemClock.uptimeMillis(); h.call("refreshWorkspace");
             assertEquals("The fallback is scheduled at binding, before response rendering", boundAt, SystemClock.uptimeMillis());
-            run(h, 0); run(h, 0); run(h, 0);
+            assertEquals(3, reads.jobs.size());
+            run(reads, 0); run(reads, 0); run(reads, 0);
             MainActivityWorkspaceEventsTest.install(h); h.call("startWorkspace"); h.io.run();
             MainActivityWorkspaceEventsTest.event("ready", "{}");
             MainActivityWorkspaceEventsTest.event("transport_error", "{}");
@@ -175,9 +180,11 @@ public class MainActivityWorkspaceDataTest {
             long beforeFallback = boundAt + 14999;
             assertTrue("Response rendering must finish before the fallback deadline", SystemClock.uptimeMillis() <= beforeFallback);
             Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(beforeFallback - SystemClock.uptimeMillis()));
-            assertEquals(beforeFallback, SystemClock.uptimeMillis()); assertTrue(h.io.jobs.isEmpty());
-            Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1)); assertEquals(3, h.io.jobs.size());
-            run(h, 0); run(h, 0); run(h, 0);
+            assertEquals(beforeFallback, SystemClock.uptimeMillis());
+            assertEquals("No workspace data reads before the fallback deadline", 0, reads.jobs.size());
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1));
+            assertEquals("The fallback queues one batch at fifteen seconds", 3, reads.jobs.size());
+            run(reads, 0); run(reads, 0); run(reads, 0);
             for (String path : List.of("/api/navigation", "/api/agents", "/api/profiles"))
                 assertEquals(path, 2, MainActivityGoalTest.ShadowClient.calls.stream().filter(call -> call.get(1).equals(path)).count());
         }

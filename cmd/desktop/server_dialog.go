@@ -153,6 +153,7 @@ func (p *panel) revealServerDialog() {
 		return
 	}
 	p.serverDialogOpen = true
+	p.syncRemoteSessionForeground(p.desktopNotificationFocused())
 	p.sendDesktopAppearance(p.serverDialog)
 	p.window.Invalidate()
 	p.serverDialog.Focus()
@@ -165,6 +166,7 @@ func (p *panel) hideServerDialog() {
 	wasOpen := p.serverDialogOpen || p.serverDialogRequested
 	p.serverDialogRequested = false
 	p.serverDialogOpen = false
+	p.syncRemoteSessionForeground(p.desktopNotificationFocused())
 	if p.serverPairing != nil {
 		p.serverPairing.Close()
 		p.serverPairing = nil

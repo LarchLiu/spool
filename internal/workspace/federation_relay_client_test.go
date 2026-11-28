@@ -15,6 +15,7 @@ import (
 
 	"github.com/coder/websocket"
 	"spool/android/transport/spoolnet"
+	chatmodel "spool/internal/model"
 	"spool/relay"
 )
 
@@ -86,11 +87,14 @@ func federationRelayHostForTest(t *testing.T, store *Store, app *App) (string, *
 
 func TestFederationRelayAutomaticAdmissionBindsTheClientAndRevokes(t *testing.T) {
 	sa, sb := testStore(t), testStore(t)
-	a, b := NewApp(sa, nil, "", ""), NewApp(sb, nil, "", "")
+	testAgent(t, sb)
+	project := testProject(t, sb)
+	a, b := NewApp(sa, nil, "", ""), NewApp(sb, &fakeRunner{text: "Remote turn completed"}, "", "")
+	t.Cleanup(func() { _ = a.Close(); _ = b.Close() })
 	alice := testUser(t, sa, "alice")
 	as := httptest.NewTLSServer(a)
 	t.Cleanup(as.Close)
-	pa := federationPairForTest(t, sb, sa, as.URL, true, nil, nil)
+	pa := federationPairForTest(t, sb, sa, as.URL, true, nil, []FederationProject{{ID: project.ID, Access: "read-only", OwnAccess: "create"}})
 	b.federationDial = func(ctx context.Context, peer FederationPeer, body []byte) ([]byte, error) {
 		return federationHTTP(ctx, peer.Address, body, as.Client().Transport.(*http.Transport).Clone())
 	}
@@ -224,8 +228,31 @@ func TestFederationRelayAutomaticAdmissionBindsTheClientAndRevokes(t *testing.T)
 	if err := socket.Write(ctx, websocket.MessageText, hello); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := socket.Read(ctx); err != nil {
-		t.Fatal("workspace stream failed after admission", err)
+	realtimeReady(t, socket)
+	chat, err := sb.CreateChat(signedIn.User.ID, project.ID, chatmodel.BackendCodex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requestURL := relay.Origin(pb.ID) + "/api/chats/" + chat.ID + "/messages"
+	start, err := http.NewRequestWithContext(t.Context(), http.MethodPost, requestURL, strings.NewReader(`{"message":"Run in other conversation"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	start.Header.Set("Origin", relay.Origin(pb.ID))
+	start.Header.Set("Content-Type", "application/json")
+	start.Header.Set("X-CSRF-Token", signedIn.CSRF)
+	response, err = client.Do(start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response.Body.Close()
+	if response.StatusCode != http.StatusAccepted {
+		t.Fatalf("federated owner could not start its own task: %d", response.StatusCode)
+	}
+	message := realtimeUntil(t, socket, func(m realtimeMessage) bool { return m.Type == "session_notification" })
+	var note struct{ Chat, User, Kind string }
+	if json.Unmarshal(message.Data, &note) != nil || note.Chat != chat.ID || note.User != signedIn.User.ID || note.Kind != "completed" {
+		t.Fatalf("completion did not reach the federated owner: %s", message.Data)
 	}
 	// Revoking the last ordinary device retires its broker credential at once.
 	// An independent federated session must still reconnect with its saved route.

@@ -24,10 +24,10 @@ vm.runInNewContext(compiled, {
 });
 const { receiveSessionNotifications } = module.exports;
 const user = "user-12345678";
-const note = (chat, kind, owner = user) => ({ chat, kind, user: owner });
+const note = (chat, kind, owner = user) => ({ id: `${chat}-${kind}`, chat, kind, user: owner });
 
 test("session states keep the latest status per chat and isolate recipient accounts", () => {
-  const previous = { first: "completed" };
+  const previous = { first: note("first", "completed") };
   const next = receiveSessionNotifications(
     previous,
     [
@@ -37,19 +37,19 @@ test("session states keep the latest status per chat and isolate recipient accou
     ],
     user,
   );
-  assert.deepEqual({ ...next }, { first: "failed", second: "approval" });
-  assert.deepEqual(previous, { first: "completed" });
+  assert.deepEqual({ ...next }, { first: note("first", "failed"), second: note("second", "approval") });
+  assert.deepEqual(previous, { first: note("first", "completed") });
 });
 
 test("foreground current-session events clear its indicator while other and background sessions update", () => {
-  const previous = { current: "approval", other: "completed" };
+  const previous = { current: note("current", "approval"), other: note("other", "completed") };
   const pending = [note("current", "completed"), note("other", "failed")];
   assert.deepEqual(
     { ...receiveSessionNotifications(previous, pending, user, "current") },
-    { other: "failed" },
+    { other: note("other", "failed") },
   );
   assert.deepEqual(
     { ...receiveSessionNotifications(previous, pending, user) },
-    { current: "completed", other: "failed" },
+    { current: note("current", "completed"), other: note("other", "failed") },
   );
 });

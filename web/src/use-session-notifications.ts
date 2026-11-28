@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   desktopViewedChat,
   isLocalDesktopChat,
-  subscribeDesktopServerSelection,
+  isRemoteDesktopChat,
   subscribeDesktopSessionNotifications,
   subscribeDesktopSessionView,
   takeDesktopSessionNotifications,
@@ -13,16 +13,16 @@ import {
 export type SessionNotifications = Record<string, SessionNotificationKind>;
 
 export function receiveSessionNotifications(
-  previous: SessionNotifications,
+  previous: Record<string, SessionNotification>,
   pending: SessionNotification[],
   user: string,
   viewedChat = "",
-): SessionNotifications {
+): Record<string, SessionNotification> {
   const next = { ...previous };
   for (const notification of pending) {
     if (notification.user !== user) continue;
     if (notification.chat === viewedChat) delete next[notification.chat];
-    else next[notification.chat] = notification.kind;
+    else next[notification.chat] = notification;
   }
   return next;
 }
@@ -36,8 +36,16 @@ export function useSessionNotifications(
   activeChat.current = chat;
   const [state, setState] = useState<{
     user?: string;
-    notifications: SessionNotifications;
+    notifications: Record<string, SessionNotification>;
   }>({ notifications: {} });
+  const latest = useRef(state);
+  latest.current = state;
+  const eventID = useCallback(
+    (chat: string) => latest.current.user === user
+      ? latest.current.notifications[chat]?.id
+      : undefined,
+    [user],
+  );
   useEffect(() => {
     setState({ user, notifications: {} });
     if (!user || !native) return;
@@ -70,6 +78,7 @@ export function useSessionNotifications(
     (notification: SessionNotification) => {
       if (!user || isLocalDesktopChat()) return;
       const viewedChat =
+        !isRemoteDesktopChat() &&
         document.visibilityState === "visible" && document.hasFocus()
           ? activeChat.current
           : "";
@@ -86,7 +95,10 @@ export function useSessionNotifications(
     [user],
   );
   useEffect(() => {
-    if (!user) return;
+    // For a remote desktop, the server filters events from the foreground
+    // conversation when they happen. A delivered event may have been queued
+    // while its page was parked. Wait for the user to open the conversation.
+    if (!user || isRemoteDesktopChat()) return;
     const read = () => {
       if (
         native
@@ -97,17 +109,21 @@ export function useSessionNotifications(
     };
     read();
     if (native) return subscribeDesktopSessionView(read);
-    const unsubscribe = subscribeDesktopServerSelection(read);
     window.addEventListener("focus", read);
     document.addEventListener("visibilitychange", read);
     return () => {
-      unsubscribe();
       window.removeEventListener("focus", read);
       document.removeEventListener("visibilitychange", read);
     };
   }, [user, chat, dismiss, native]);
+  const notifications: SessionNotifications = {};
+  if (state.user === user) {
+    for (const [chat, note] of Object.entries(state.notifications))
+      notifications[chat] = note.kind;
+  }
   return {
-    notifications: state.user === user ? state.notifications : {},
+    notifications,
+    eventID,
     dismiss,
     receive,
   };

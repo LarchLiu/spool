@@ -11,6 +11,7 @@ final class NativeWorkspaceEvents<C> {
         double random();
     }
     interface Events { void event(String kind, String value); }
+    interface Control<C> { void send(C connection, boolean visible) throws Exception; }
     interface Source<C> {
         C open(Events events) throws Exception;
         void close(C connection);
@@ -76,6 +77,11 @@ final class NativeWorkspaceEvents<C> {
     }
 
     boolean ready() { return scope != null && scope.ready; }
+
+    void send(Control<C> control) {
+        Scope<C> current = scope;
+        if (current != null && current.ready) send(current, control);
+    }
 
     void stop() {
         Scope<C> old = scope; scope = null;
@@ -222,6 +228,10 @@ final class NativeWorkspaceEvents<C> {
     }
 
     private void send(Scope<C> current, String type) {
+        send(current, (connection, visible) -> current.source.send(connection, type, visible));
+    }
+
+    private void send(Scope<C> current, Control<C> control) {
         Attempt<C> attempt = current.attempt;
         if (attempt == null || !attempt.opened) return;
         worker.execute(() -> {
@@ -229,7 +239,7 @@ final class NativeWorkspaceEvents<C> {
                 if (scope != current || current.attempt != attempt) return;
                 // Workers can start out of order during a rapid hide/show.
                 // Sample the latest visibility only when the send owns the wire.
-                try { current.source.send(attempt.connection, type, current.visible); }
+                try { control.send(attempt.connection, current.visible); }
                 catch (Exception error) { scheduler.post(() -> lost(current, attempt)); }
             }
         });

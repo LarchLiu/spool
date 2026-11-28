@@ -69,6 +69,12 @@ window.mygo?.on("spool:session-view", chat => {
   window.spoolViewedChat = chat;
   window.dispatchEvent(new Event("spool:session-view-changed"));
 });
+window.spoolSessionForeground = false;
+window.mygo?.on("spool:session-foreground", focused => {
+  if (typeof focused !== "boolean" || window.spoolSessionForeground === focused) return;
+  window.spoolSessionForeground = focused;
+  window.dispatchEvent(new Event("spool:session-foreground-changed"));
+});
 window.mygo?.on("spool:update-available", available => {
   const next = available === true;
   if (window.spoolUpdateAvailable === next) return;

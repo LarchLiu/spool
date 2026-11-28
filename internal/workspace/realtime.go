@@ -17,16 +17,19 @@ import (
 )
 
 type realtimeInput struct {
-	Type      string   `json:"type"`
-	CSRF      string   `json:"csrf,omitempty"`
-	Visible   bool     `json:"visible"`
-	Focused   bool     `json:"focused"`
-	Chat      string   `json:"chat,omitempty"`
-	RequestID string   `json:"request_id,omitempty"`
-	To        string   `json:"to,omitempty"`
-	Text      string   `json:"text,omitempty"`
-	Name      string   `json:"name,omitempty"`
-	Members   []string `json:"members,omitempty"`
+	Type         string   `json:"type"`
+	CSRF         string   `json:"csrf,omitempty"`
+	Visible      bool     `json:"visible"`
+	Focused      bool     `json:"focused"`
+	Chat         string   `json:"chat,omitempty"`
+	ReadChat     string   `json:"read_chat,omitempty"`
+	ReadEvent    string   `json:"read_event,omitempty"`
+	ExplicitRead bool     `json:"explicit_read,omitempty"`
+	RequestID    string   `json:"request_id,omitempty"`
+	To           string   `json:"to,omitempty"`
+	Text         string   `json:"text,omitempty"`
+	Name         string   `json:"name,omitempty"`
+	Members      []string `json:"members,omitempty"`
 }
 
 func (a *App) realtimeConnectSources(r *http.Request) string {
@@ -113,7 +116,7 @@ func (a *App) realtimeStream(w http.ResponseWriter, r *http.Request, identity au
 	a.presence.Touch(identity, client, hello.Visible)
 	direct := a.directMessages.subscribe(identity.User.ID)
 	defer a.directMessages.unsubscribe(direct)
-	notifications := a.store.notifications.subscribe(identity.TokenHash)
+	notifications := a.store.notifications.subscribe(identity.TokenHash, hello.ExplicitRead)
 	defer notifications.Close()
 	notifications.SetView(hello.Focused && hello.Visible, hello.Chat)
 	messageTokens, messageRefill := 10.0, time.Now()
@@ -207,9 +210,28 @@ func (a *App) realtimeStream(w http.ResponseWriter, r *http.Request, identity au
 	syncGroups := func() bool {
 		return syncState(changeAuth) && send("chat_groups", a.directMessages.groupsFor(identity.User.ID)) == nil
 	}
+	sendSessionNotification := func(event DesktopNotificationEvent) bool {
+		if !syncState(changeAuth) {
+			return false
+		}
+		if notifications.hasRead(event.id) || !event.authorized(identity.User.ID) {
+			return true
+		}
+		return send("session_notification", struct {
+			ID   string `json:"id"`
+			Chat string `json:"chat"`
+			User string `json:"user"`
+			Kind string `json:"kind"`
+		}{event.id, event.job.chatID, identity.User.ID, event.job.kind}) == nil
+	}
 	const initialChanges = changeNavigation | changeAgents | changePresence | changeRemoteDesktop | changeServer | changeFederationTargets
 	if !syncState(initialChanges) || !syncGroups() || send("ready", true) != nil {
 		return
+	}
+	for _, event := range notifications.takeReplay(identity.User.ID) {
+		if !sendSessionNotification(event) {
+			return
+		}
 	}
 	incoming := make(chan realtimeInput)
 	readDone := make(chan struct{})
@@ -244,22 +266,8 @@ func (a *App) realtimeStream(w http.ResponseWriter, r *http.Request, identity au
 		case <-direct.done:
 			return
 		case event := <-notifications.Events():
-			if event.job.isMessage() {
-				continue
-			}
-			if !syncState(changeAuth) {
+			if !sendSessionNotification(event) {
 				return
-			}
-			if event.authorized(identity.User.ID) {
-				// Events can repeat for successive turns in the same session.
-				delete(last, "session_notification")
-				if send("session_notification", struct {
-					Chat string `json:"chat"`
-					User string `json:"user"`
-					Kind string `json:"kind"`
-				}{event.job.chatID, identity.User.ID, event.job.kind}) != nil {
-					return
-				}
 			}
 		case <-direct.groups:
 			if !syncGroups() {
@@ -283,6 +291,16 @@ func (a *App) realtimeStream(w http.ResponseWriter, r *http.Request, identity au
 				a.presence.Remove(identity.TokenHash)
 				_ = conn.Close(websocket.StatusPolicyViolation, "session expired")
 				return
+			}
+			// Acknowledge an individual badge without changing the view. Desktop
+			// tabs can come to the foreground without opening a conversation.
+			if input.Type == "view" && (input.ReadChat != "" || input.ReadEvent != "") {
+				// Ignore old chat-only receipts: the event they meant to dismiss
+				// may no longer be the latest one in that conversation.
+				if chatmodel.ValidID(input.ReadChat) && chatmodel.ValidID(input.ReadEvent) {
+					notifications.markRead(input.ReadChat, input.ReadEvent)
+				}
+				continue
 			}
 			a.presence.Touch(current, client, input.Visible)
 			notifications.SetView(input.Focused && input.Visible, input.Chat)
