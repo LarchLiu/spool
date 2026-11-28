@@ -239,10 +239,9 @@ func (p *agentProcess) rejectedSteers() []string {
 	return ids
 }
 
-// codexSteerTaken matches a user message item of the running turn to the
-// steering messages it carries: by the ID sent with one, or else by its text.
-// Codex adds the item when the model is about to see them.
-func (p *agentProcess) codexSteerTaken(item map[string]any) []string {
+// codexSteerTaken matches a user message item to the inputs it carries, in
+// provider order. Only an individual item can alias one steering input.
+func (p *agentProcess) codexSteerTaken(item map[string]any) (taken []string, nativeID string) {
 	client := stringValue(item["clientId"])
 	var texts []string
 	content, _ := item["content"].([]any)
@@ -253,23 +252,26 @@ func (p *agentProcess) codexSteerTaken(item map[string]any) []string {
 	}
 	p.steerMu.Lock()
 	defer p.steerMu.Unlock()
-	var taken []string
-	waiting := p.steerPending[:0]
-	for _, pending := range p.steerPending {
-		at := slices.Index(texts, pending.text)
+	take := func(match func(pendingSteer) bool) {
+		if i := slices.IndexFunc(p.steerPending, match); i >= 0 {
+			taken = append(taken, p.steerPending[i].id)
+			p.steerPending = slices.Delete(p.steerPending, i, i+1)
+		}
+	}
+	if client != "" {
 		// A named input belongs only to that request, even if another pending
 		// message has identical text. Text is a fallback for unnamed items.
-		if (client != "" && pending.id == client) || (client == "" && at >= 0) {
-			taken = append(taken, pending.id)
-			if at >= 0 {
-				texts = slices.Delete(texts, at, at+1)
-			}
-			continue
+		take(func(pending pendingSteer) bool { return pending.id == client })
+	} else {
+		for _, text := range texts {
+			take(func(pending pendingSteer) bool { return pending.text == text })
 		}
-		waiting = append(waiting, pending)
 	}
-	p.steerPending = waiting
-	return taken
+	// Several text blocks can carry other input even if only one block matched.
+	if len(taken) == 1 && len(texts) <= 1 {
+		nativeID = stringValue(item["id"])
+	}
+	return taken, nativeID
 }
 
 func (p *agentProcess) steerClaude(steerID string, request AgentRequest) error {

@@ -49,7 +49,7 @@ func TestCodexSteerKeepsLateAcknowledgementAfterCancellation(t *testing.T) {
 	if !p.steerResponse(map[string]any{"id": request, "result": map[string]any{"turnId": "turn"}}) {
 		t.Fatal("late acknowledgement was not handled")
 	}
-	taken := p.codexSteerTaken(map[string]any{"clientId": id})
+	taken, _ := p.codexSteerTaken(map[string]any{"clientId": id})
 	if len(taken) != 1 || taken[0] != id {
 		t.Fatalf("consumed messages = %q, want %s", taken, id)
 	}
@@ -65,7 +65,7 @@ func TestCodexSteerReportsLateRejectionToTheTurn(t *testing.T) {
 	if len(rejected) != 1 || rejected[0] != id || len(p.rejectedSteers()) != 0 {
 		t.Fatalf("rejections = %q, want exactly one for %s", rejected, id)
 	}
-	if len(p.codexSteerTaken(map[string]any{"clientId": id})) != 0 || len(p.steerWaiters) != 0 {
+	if taken, _ := p.codexSteerTaken(map[string]any{"clientId": id}); len(taken) != 0 || len(p.steerWaiters) != 0 {
 		t.Fatal("rejected message remained pending")
 	}
 }
@@ -74,7 +74,7 @@ func TestCodexSteerEndsOutstandingAcknowledgements(t *testing.T) {
 	p, request, id := detachedCodexSteer(t)
 	p.endSteering()
 	p.steerResponse(map[string]any{"id": request, "result": map[string]any{}})
-	if len(p.steerWaiters) != 0 || len(p.codexSteerTaken(map[string]any{"clientId": id})) != 0 {
+	if taken, _ := p.codexSteerTaken(map[string]any{"clientId": id}); len(p.steerWaiters) != 0 || len(taken) != 0 {
 		t.Fatal("a reply after turn end revived an outstanding message")
 	}
 }
@@ -109,7 +109,8 @@ func TestCodexSteerAcknowledgementTimeout(t *testing.T) {
 					response = map[string]any{"id": request["id"], "error": map[string]any{"message": "no active turn"}}
 				}
 				p.steerResponse(response)
-				taken, rejected := p.codexSteerTaken(map[string]any{"clientId": id}), p.rejectedSteers()
+				taken, _ := p.codexSteerTaken(map[string]any{"clientId": id})
+				rejected := p.rejectedSteers()
 				if outcome == "accepted" && (len(taken) != 1 || taken[0] != id || len(rejected) != 0) {
 					t.Fatalf("late acceptance: taken=%q rejected=%q", taken, rejected)
 				}
@@ -242,11 +243,11 @@ func TestCodexSteerMatchingKeepsIdenticalInputsIndependent(t *testing.T) {
 			case "unrelated":
 				want = nil
 			}
-			if got := p.codexSteerTaken(item); !slices.Equal(got, want) {
+			if got, _ := p.codexSteerTaken(item); !slices.Equal(got, want) {
 				t.Fatalf("consumed inputs = %q, want %q", got, want)
 			}
 			for _, id := range remaining {
-				if got := p.codexSteerTaken(map[string]any{"clientId": id}); !slices.Equal(got, []string{id}) {
+				if got, _ := p.codexSteerTaken(map[string]any{"clientId": id}); !slices.Equal(got, []string{id}) {
 					t.Fatalf("remaining input %q was consumed by another message: %q", id, got)
 				}
 			}
@@ -258,22 +259,26 @@ func TestCodexSteerMatchingKeepsIdenticalInputsIndependent(t *testing.T) {
 }
 
 func TestCodexSteerEventsOnlyAliasIndividualInputs(t *testing.T) {
-	for _, combined := range []bool{false, true} {
-		name := "individual"
-		if combined {
-			name = "combined"
-		}
-		t.Run(name, func(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		clientID   string
+		texts, ids []string
+		nativeID   string
+	}{
+		{"individual", "bob", []string{"Bob steers"}, []string{"bob"}, "native-input"},
+		{"combined", "", []string{"Carol steers", "Bob steers"}, []string{"carol", "bob"}, ""},
+		{"partially recognized", "", []string{"Bob steers", "Another input"}, []string{"bob"}, ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
 			ctx := t.Context()
 			const turnID = "turn-one"
 			p := &agentProcess{initialized: true, sessionID: "thread", ctx: ctx, stdin: &approvalWriter{}, messages: make(chan map[string]any, 8)}
 			p.messages <- map[string]any{"id": float64(1), "result": map[string]any{"turn": map[string]any{"id": turnID}}}
-			content := []any{map[string]any{"type": "text", "text": "Bob steers"}}
-			item := map[string]any{"id": "native-input", "type": "userMessage", "clientId": "bob", "content": content}
-			if combined {
-				delete(item, "clientId")
-				item["content"] = append(content, map[string]any{"type": "text", "text": "Carol steers"})
+			var content []any
+			for _, text := range test.texts {
+				content = append(content, map[string]any{"type": "text", "text": text})
 			}
+			item := map[string]any{"id": "native-input", "type": "userMessage", "clientId": test.clientID, "content": content}
 			for _, method := range []string{"item/started", "item/completed"} {
 				p.messages <- map[string]any{"method": method, "params": map[string]any{"threadId": "thread", "turnId": turnID, "item": item}}
 			}
@@ -291,15 +296,11 @@ func TestCodexSteerEventsOnlyAliasIndividualInputs(t *testing.T) {
 				}
 				return nil
 			})
-			wantCount, wantNative := 1, "native-input"
-			if combined {
-				wantCount, wantNative = 2, ""
-			}
-			if err != nil || !reusable || result.Steered != wantCount || len(events) != wantCount {
+			if err != nil || !reusable || result.Steered != len(test.ids) || len(events) != len(test.ids) {
 				t.Fatalf("steer events=%+v result=%+v reusable=%v error=%v", events, result, reusable, err)
 			}
 			for i, event := range events {
-				if event.SteerID != []string{"bob", "carol"}[i] || event.Part == nil || event.Part.InputID != wantNative {
+				if event.SteerID != test.ids[i] || event.Part == nil || event.Part.InputID != test.nativeID {
 					t.Fatalf("wrong input alias: %+v, part=%+v", event, event.Part)
 				}
 			}

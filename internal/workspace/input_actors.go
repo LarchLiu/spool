@@ -14,7 +14,7 @@ import (
 // Only identity metadata is stored here; transcript bodies remain provider
 // owned. Native message IDs survive paging and restarts. Older Codex rollouts
 // can omit them, so a consumed message also has a digest and occurrence scoped
-// to its original native turn, never a global search by message text.
+// to its original logical turn, never a global search by message text.
 func inputDigest(parts []chatmodel.Part) string {
 	var text, files []string
 	for _, part := range parts {
@@ -110,91 +110,195 @@ func (s *Store) settleInputActor(chatID, inputID, nativeID string, taken bool, o
 	return err
 }
 
+type inputActor struct {
+	id, native, user, digest, turn, nativeTurn string
+	occurrence                                 int
+}
+
+func (a *inputActor) belongsTo(turn *chatmodel.Turn) bool {
+	return turn.ID == a.turn || a.nativeTurn != "" && (turn.NativeTurnID == a.nativeTurn || slices.Contains(turn.NativeTurnIDs, a.nativeTurn))
+}
+
 func (s *Store) attributeInputs(chat *chatmodel.Session) error {
-	rows, err := s.db.Query(`SELECT i.input_id,i.native_input_id,i.user_id,i.digest,i.occurrence,i.consumed,t.turn_id,t.native_turn_id
+	rows, err := s.db.Query(`SELECT i.input_id,i.native_input_id,i.user_id,i.digest,i.occurrence,t.turn_id,t.native_turn_id
 		FROM turn_input_actors i JOIN turn_actors t ON t.session_id=i.session_id AND t.turn_id=i.turn_id
-		WHERE i.session_id=? AND (t.native_session_id='' OR t.native_session_id=?)`, chat.ID, chat.NativeSessionID)
+		WHERE i.session_id=? AND i.consumed=1 AND (t.native_session_id='' OR t.native_session_id=?)`, chat.ID, chat.NativeSessionID)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
-	type actor struct {
-		id, native, user, digest, turn, nativeTurn string
-		occurrence                                 int
-		consumed                                   bool
-	}
-	var actors []actor
-	byID := map[string]string{}
-	byNative := map[string]string{}
+	byID, byNative := map[string]*inputActor{}, map[string]*inputActor{}
 	for rows.Next() {
-		var a actor
-		if err := rows.Scan(&a.id, &a.native, &a.user, &a.digest, &a.occurrence, &a.consumed, &a.turn, &a.nativeTurn); err != nil {
+		a := new(inputActor)
+		if err := rows.Scan(&a.id, &a.native, &a.user, &a.digest, &a.occurrence, &a.turn, &a.nativeTurn); err != nil {
 			return err
 		}
-		actors = append(actors, a)
-		byID[a.id] = a.user
+		byID[a.id] = a
 		if a.native != "" {
-			// Older bindings may give one native item to multiple inputs. An
-			// ambiguous alias must use the scoped digest/occurrence fallback.
+			// A native item may have been bound to several inputs. In that case
+			// only the scoped digest/occurrence can distinguish them.
 			if _, exists := byNative[a.native]; exists {
-				byNative[a.native] = ""
+				byNative[a.native] = nil
 			} else {
-				byNative[a.native] = a.user
+				byNative[a.native] = a
 			}
 		}
 	}
 	if err := rows.Err(); err != nil {
 		return err
 	}
-	if len(actors) == 0 {
+	if len(byID) == 0 {
 		return nil
 	}
 	for i := range chat.Turns {
 		turn := &chat.Turns[i]
 		parts := chat.Transcript.Parts[turn.PartStart:turn.PartEnd]
-		copied := false
-		occurrences := map[string]int{}
-		for _, span := range inputRanges(parts) {
-			input := parts[span[0]:span[1]]
-			digest := inputDigest(input)
-			nativeTurn := input[0].NativeTurnID
-			key := nativeTurn + "\x00" + digest
-			occurrences[key]++
-			user := byID[input[0].InputID]
-			if user == "" {
-				user = byNative[input[0].InputID]
+		attributeTurnInputs(turn, parts, byID, byNative)
+	}
+	return nil
+}
+
+type inputOccurrenceKey struct {
+	digest string
+	n      int
+}
+
+func attributeTurnInputs(turn *chatmodel.Turn, parts []chatmodel.Part, byID, byNative map[string]*inputActor) {
+	byOccurrence := map[inputOccurrenceKey]*inputActor{}
+	for _, a := range byID {
+		if a.occurrence <= 0 || !a.belongsTo(turn) {
+			continue
+		}
+		key := inputOccurrenceKey{a.digest, a.occurrence}
+		if _, exists := byOccurrence[key]; exists {
+			byOccurrence[key] = nil
+		} else {
+			byOccurrence[key] = a
+		}
+	}
+
+	spans := inputRanges(parts)
+	exact := make([]*inputActor, len(spans))
+	digests := make([]string, len(spans))
+	used := map[*inputActor]int{}
+	for i, span := range spans {
+		input := parts[span[0]:span[1]]
+		digests[i] = inputDigest(input)
+		id := input[0].InputID
+		a := byID[id]
+		if a == nil {
+			// Older runs could bind the entire item after matching only one of
+			// its blocks. Trust a multi-text item alias only with a full match.
+			if native := byNative[id]; native != nil && native.belongsTo(turn) && (native.digest == digests[i] || !multipleInputTexts(input)) {
+				a = native
 			}
-			if user == "" {
-				for _, a := range actors {
-					parent := turn.ID == a.turn || a.nativeTurn != "" && (turn.NativeTurnID == a.nativeTurn || slices.Contains(turn.NativeTurnIDs, a.nativeTurn))
-					if nativeTurn != "" {
-						parent = a.nativeTurn == nativeTurn
-					}
-					if parent && a.consumed && a.digest == digest && a.occurrence == occurrences[key] {
-						user = a.user
-						break
+		}
+		if a != nil {
+			used[a]++
+			exact[i] = a
+		}
+	}
+
+	copied := false
+	apply := func(start, end int, id, user string) {
+		if !copied {
+			// Runtime turns and native history caches can share these parts.
+			// Attribution belongs only to this response.
+			turn.Parts = slices.Clone(turn.Parts)
+			copied = true
+		}
+		for j := start; j < end; j++ {
+			parts[j].UserID, parts[j].InputID = user, id
+			if j < len(turn.Parts) {
+				turn.Parts[j].UserID, turn.Parts[j].InputID = user, id
+			}
+		}
+		if start == 0 && user != "" {
+			turn.UserID = user
+		}
+	}
+
+	// Count the opener and steers in logical turn order, as the live turn does.
+	// A child native turn's ID still identifies its parts for other purposes,
+	// but doesn't reset the occurrence or rule out the actor of the root turn.
+	occurrences := map[string]int{}
+	for i, span := range spans {
+		digest := digests[i]
+		occurrences[digest]++
+		if actor := exact[i]; actor != nil && used[actor] == 1 {
+			apply(span[0], span[1], actor.id, actor.user)
+			continue
+		}
+		key := inputOccurrenceKey{digest, occurrences[digest]}
+		actor, whole := byOccurrence[key]
+		input := parts[span[0]:span[1]]
+		if turn.Backend == chatmodel.BackendCodex && len(input) > 1 {
+			// Do not divide prose or guess attachment ownership. Only separate
+			// text blocks when every one matches and no whole input also fits.
+			if group := groupedInputActors(input, byOccurrence, occurrences, used); group != nil {
+				if !whole {
+					occurrences[digest]--
+					for j, a := range group {
+						apply(span[0]+j, span[0]+j+1, a.id, a.user)
+						used[a] = 1
+						occurrences[a.digest]++
 					}
 				}
-			}
-			if user == "" {
 				continue
 			}
-			if !copied {
-				// Runtime turns and native history caches can share these parts.
-				// Attribution belongs only to this response.
-				turn.Parts = slices.Clone(turn.Parts)
-				copied = true
-			}
-			for j := span[0]; j < span[1]; j++ {
-				parts[j].UserID = user
-				if j < len(turn.Parts) {
-					turn.Parts[j].UserID = user
-				}
-			}
-			if span[0] == 0 {
-				turn.UserID = user
+		}
+		if actor != nil && used[actor] == 0 {
+			apply(span[0], span[1], actor.id, actor.user)
+			used[actor] = 1
+		}
+	}
+	if !copied {
+		return
+	}
+	// Clients need two nonempty identities to separate adjacent inputs of the
+	// same time. Keep ID-less native neighbors, especially the initial prompt
+	// of a grouped response, out of the bubbles of matched steers.
+	for _, span := range spans {
+		start, end := span[0], span[1]
+		if parts[start].InputID != "" {
+			continue
+		}
+		named := func(at int) bool {
+			return at >= 0 && at < len(parts) && parts[at].Role == "user" && byID[parts[at].InputID] != nil
+		}
+		if named(start-1) || named(end) {
+			apply(start, end, fmt.Sprintf("%s-input-%d", turn.ID, start), parts[start].UserID)
+		}
+	}
+}
+
+func multipleInputTexts(parts []chatmodel.Part) bool {
+	count := 0
+	for _, part := range parts {
+		if part.Kind == "text" {
+			count++
+			if count > 1 {
+				return true
 			}
 		}
 	}
-	return nil
+	return false
+}
+
+func groupedInputActors(parts []chatmodel.Part, byOccurrence map[inputOccurrenceKey]*inputActor, occurrences map[string]int, used map[*inputActor]int) []*inputActor {
+	var actors []*inputActor
+	counts := map[string]int{}
+	for i, part := range parts {
+		if part.Kind != "text" || part.Cut != 0 || strings.TrimSpace(part.Text) == "" {
+			return nil
+		}
+		digest := inputDigest(parts[i : i+1])
+		counts[digest]++
+		actor := byOccurrence[inputOccurrenceKey{digest, occurrences[digest] + counts[digest]}]
+		if actor == nil || used[actor] != 0 {
+			return nil
+		}
+		actors = append(actors, actor)
+	}
+	return actors
 }

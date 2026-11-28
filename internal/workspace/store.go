@@ -850,8 +850,22 @@ func activityPreview(name, text string) string {
 }
 
 func (s *Store) SetInterrupted() error {
-	_, err := s.db.Exec(`UPDATE sessions SET status=?,updated_at=MAX(updated_at+1,?) WHERE status=?`, chatmodel.StatusInterrupted, time.Now().UnixMilli(), chatmodel.StatusRunning)
+	tx, err := s.db.Begin()
 	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	// The caller owns the runtime lease. Pending steering belonged to the old
+	// process, even if its turn finished before the steering RPC returned.
+	if _, err := tx.Exec(`UPDATE sessions SET status=CASE WHEN status=?1 THEN ?2 ELSE status END,updated_at=MAX(updated_at+1,?3)
+		WHERE status=?1 OR id IN (SELECT session_id FROM turn_input_actors WHERE consumed=0)`,
+		chatmodel.StatusRunning, chatmodel.StatusInterrupted, time.Now().UnixMilli()); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM turn_input_actors WHERE consumed=0`); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
 		return err
 	}
 	s.runtimeMu.Lock()

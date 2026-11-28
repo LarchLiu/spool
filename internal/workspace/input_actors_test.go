@@ -141,6 +141,197 @@ func TestInputActorsMatchConsumedOrderAndStayInTheirSession(t *testing.T) {
 	}
 }
 
+func TestCodexHistoryAttributesGroupedSteeringInputs(t *testing.T) {
+	for _, test := range []struct {
+		name, itemID, otherText  string
+		child, mixed, alias      bool
+		single, unrelated, whole bool
+		otherOccurrence          int
+		want                     bool
+	}{
+		{name: "shared native input", itemID: "grouped-item", want: true},
+		{name: "shared old alias", itemID: "grouped-item", alias: true, want: true},
+		{name: "ID-less child", child: true, want: true},
+		{name: "single ID-less steer in child", child: true, single: true, want: true},
+		{name: "ID-less steer outside actor's grouped response", child: true, single: true, unrelated: true},
+		{name: "identical text counts opener in another native turn", child: true, otherText: "repeat", otherOccurrence: 3, want: true},
+		{name: "duplicate digest and occurrence are ambiguous", child: true, otherText: "repeat", otherOccurrence: 2},
+		{name: "whole and split both match", itemID: "grouped-item", whole: true},
+		{name: "mixed content remains grouped", itemID: "grouped-item", mixed: true, alias: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			store := testStore(t)
+			alice, bob, carol := testUser(t, store, "alice"), testUser(t, store, "bob"), testUser(t, store, "carol")
+			project := testProject(t, store, alice)
+			chat, err := store.CreateChat(alice.ID, project.ID, chatmodel.BackendCodex)
+			if err != nil {
+				t.Fatal(err)
+			}
+			part := func(text, id string) chatmodel.Part {
+				return chatmodel.Part{Role: "user", Kind: "text", Text: text, InputID: id, Timestamp: 12}
+			}
+			turn, err := store.BeginTurn(chat.ID, "repeat")
+			if err != nil {
+				t.Fatal(err)
+			}
+			turn.NativeTurnID = "root"
+			chat.NativeSessionID = "native-session"
+			if err := store.setTurnNativeSession(chat.ID, turn.ID, chat.NativeSessionID); err != nil {
+				t.Fatal(err)
+			}
+			if err := store.SaveRunningTurn(chat.ID, turn); err != nil {
+				t.Fatal(err)
+			}
+			otherText, otherOccurrence := test.otherText, test.otherOccurrence
+			if otherText == "" {
+				otherText, otherOccurrence = "Carol's steer", 1
+			}
+			if test.whole {
+				whole := []chatmodel.Part{part("repeat\n"+otherText, "whole")}
+				if err := store.recordInputActor(chat.ID, turn.ID, "whole", alice.ID, whole); err != nil {
+					t.Fatal(err)
+				}
+				if err := store.settleInputActor(chat.ID, "whole", "", true, 1); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, actor := range []struct {
+				id, user, text string
+				occurrence     int
+			}{
+				{"bob-input", bob.ID, "repeat", 2},
+				{"carol-input", carol.ID, otherText, otherOccurrence},
+			} {
+				if err := store.recordInputActor(chat.ID, turn.ID, actor.id, actor.user, []chatmodel.Part{part(actor.text, actor.id)}); err != nil {
+					t.Fatal(err)
+				}
+				alias := ""
+				if test.alias && (actor.id == "bob-input" || !test.mixed) {
+					alias = test.itemID
+				}
+				if err := store.settleInputActor(chat.ID, actor.id, alias, true, actor.occurrence); err != nil {
+					t.Fatal(err)
+				}
+			}
+			reply := chatmodel.Part{Role: "assistant", Kind: "text", Text: "native reply"}
+			root := agent.CodexHistoryTurn{ID: "root", Parts: []chatmodel.Part{part("repeat", ""), reply}}
+			steers := []chatmodel.Part{part("repeat", test.itemID), part(otherText, test.itemID)}
+			if test.single {
+				steers = steers[:1]
+			}
+			if test.unrelated {
+				root.ID = "unrelated-root"
+			}
+			if test.mixed {
+				steers = append(steers, chatmodel.Part{Role: "user", Kind: "image", Text: "[image]", InputID: test.itemID, Timestamp: 12})
+			}
+			var native []agent.CodexHistoryTurn
+			steerStart := 2
+			if test.child {
+				steerStart = 1 // Native history groups the root and child's opening inputs before the reply.
+				native = []agent.CodexHistoryTurn{{ID: "child", RootID: root.ID, Parts: steers}, root}
+			} else {
+				root.Parts = append(root.Parts, steers...)
+				native = []agent.CodexHistoryTurn{root}
+			}
+			loaded := store.codexHistorySession(chat, native, "", false)
+			if err := store.attributeTurns(&loaded); err != nil {
+				t.Fatal(err)
+			}
+			if loaded.Transcript.Source != "codex-native" || len(loaded.Turns) != 1 || loaded.Turns[0].UserID != alice.ID || loaded.Transcript.Parts[0].UserID != "" {
+				t.Fatalf("unexpected native history: %+v", loaded)
+			}
+			if test.child && test.want && loaded.Transcript.Parts[0].InputID == "" {
+				t.Fatal("adjacent ID-less opener would merge into the first attributed steer")
+			}
+			actors := []struct{ user, id string }{{bob.ID, "bob-input"}, {carol.ID, "carol-input"}}
+			for i, actor := range actors[:min(len(steers), len(actors))] {
+				want := steers[i]
+				want.NativeTurnID = "root"
+				if test.child {
+					want.NativeTurnID = "child"
+				}
+				if test.want {
+					want.UserID, want.InputID = actor.user, actor.id
+				}
+				if got := loaded.Transcript.Parts[steerStart+i]; !reflect.DeepEqual(got, want) || !reflect.DeepEqual(got, loaded.Turns[0].Parts[steerStart+i]) {
+					t.Fatalf("steer %d = %+v, want %+v", i, got, want)
+				}
+				if steers[i].UserID != "" || steers[i].InputID != test.itemID {
+					t.Fatalf("provider cache was mutated: %+v", steers)
+				}
+			}
+		})
+	}
+}
+
+func TestRecoveryDropsOnlyUnconsumedInputActors(t *testing.T) {
+	root := t.TempDir()
+	store, err := OpenStore(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	alice, bob, carol := testUser(t, store, "alice"), testUser(t, store, "bob"), testUser(t, store, "carol")
+	project := testProject(t, store, alice, bob, carol)
+	chats := make(map[string]chatmodel.Session)
+	for _, terminal := range []bool{false, true} {
+		chat, err := store.CreateChat(alice.ID, project.ID, chatmodel.BackendCodex)
+		if err != nil {
+			t.Fatal(err)
+		}
+		turn, err := store.BeginTurn(chat.ID, "initial")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, input := range []struct{ id, user string }{{"consumed", bob.ID}, {"awaiting-ack", carol.ID}} {
+			parts := []chatmodel.Part{{Role: "user", Kind: "text", Text: input.id}}
+			if err := store.recordInputActor(chat.ID, turn.ID, input.id, input.user, parts); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := store.settleInputActor(chat.ID, "consumed", "native-input", true, 1); err != nil {
+			t.Fatal(err)
+		}
+		if terminal {
+			if err := store.FinishTurn(chat.ID, turn.ID, agent.AgentResult{}, nil, chatmodel.StatusCompleted); err != nil {
+				t.Fatal(err)
+			}
+		}
+		before, _ := store.getSession(chat.ID)
+		if !slices.Contains(participantIDs(before), carol.ID) || !slices.Contains(participantIDs(before), bob.ID) {
+			t.Fatalf("pending and consumed steer senders must be visible before recovery: %+v", before.Participants)
+		}
+		chats[chat.ID] = before
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// Service startup recovers the database after taking the runtime lease.
+	service, err := OpenAdministration(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer service.Close()
+	for id, before := range chats {
+		after, _ := service.Store.getSession(id)
+		wantStatus := before.Status
+		if wantStatus == chatmodel.StatusRunning {
+			wantStatus = chatmodel.StatusInterrupted
+		}
+		if after.Status != wantStatus || after.UpdatedAt <= before.UpdatedAt || slices.Contains(participantIDs(after), carol.ID) || !slices.Contains(participantIDs(after), bob.ID) {
+			t.Fatalf("recovered status=%s participants=%+v revision=%d, previous revision=%d", after.Status, after.Participants, after.UpdatedAt, before.UpdatedAt)
+		}
+	}
+	profiles, err := service.Store.userProfiles(alice.ID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.ContainsFunc(profiles.People, func(p UserProfile) bool { return p.ID == carol.ID }) || !slices.ContainsFunc(profiles.People, func(p UserProfile) bool { return p.ID == bob.ID }) {
+		t.Fatalf("recovered profiles: %+v", profiles.People)
+	}
+}
+
 func TestInputActorChangesPublishParticipantsAtANewRevision(t *testing.T) {
 	store := testStore(t)
 	alice, bob := testUser(t, store, "alice"), testUser(t, store, "bob")
