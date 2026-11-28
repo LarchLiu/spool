@@ -13,15 +13,12 @@ import (
 // on demand through the same chat authorization as tool details, even after the
 // original file has been removed. Live and history responses carry only URLs.
 func (a *App) toolImageResponse(w http.ResponseWriter, r *http.Request, chat chatmodel.Session) {
-	if chat.History != nil && chat.History.Error != "" {
-		apiError(w, 503, "Native session history is unavailable")
-		return
-	}
 	index, err := strconv.Atoi(r.URL.Query().Get("index"))
 	if err != nil || index < 0 {
 		apiError(w, 400, "Invalid tool image index")
 		return
 	}
+	historyUnavailable := chat.History != nil && chat.History.Error != ""
 	ref := r.URL.Query().Get("ref")
 	for _, turn := range chat.Turns {
 		for i := max(0, turn.PartStart); i < min(turn.PartEnd, len(chat.Transcript.Parts)); i++ {
@@ -29,13 +26,21 @@ func (a *App) toolImageResponse(w http.ResponseWriter, r *http.Request, chat cha
 			if !toolPart(part) || toolPartRef(chat.ID, turn, i, part) != ref {
 				continue
 			}
+			// A resolved live item does not depend on earlier history being readable.
+			liveView := !turn.NativeHistory && nativeImageView(turn, part)
+			if historyUnavailable && !liveView {
+				continue
+			}
 			images := part.Images
 			paths := viewedImagePaths(part.Name, part.Text)
-			if len(images) == 0 && (turn.NativeHistory || nativeImageView(turn, part)) && part.Kind == "tool_use" && index < len(paths) && chat.NativeSessionPath != "" {
-				images, err = agent.ReadCodexToolImages(r.Context(), chat.NativeSessionPath, nativePartTurnID(turn, part), part.ID)
-				if err != nil {
-					apiError(w, 503, "Native session history is unavailable")
-					return
+			if len(images) == 0 && part.Kind == "tool_use" && index < len(paths) && (liveView || turn.NativeHistory && chat.NativeSessionPath != "") {
+				if chat.NativeSessionPath != "" {
+					var readErr error
+					images, readErr = agent.ReadCodexToolImages(r.Context(), chat.NativeSessionPath, nativePartTurnID(turn, part), part.ID)
+					if readErr != nil && !liveView {
+						apiError(w, 503, "Native session history is unavailable")
+						return
+					}
 				}
 				if len(images) == 0 {
 					fileRequest := r.Clone(r.Context())
@@ -44,12 +49,17 @@ func (a *App) toolImageResponse(w http.ResponseWriter, r *http.Request, chat cha
 					return
 				}
 			}
-			if index >= len(images) {
-				break
+			if index < len(images) {
+				serveInlineImage(w, r, "image-"+strconv.Itoa(index+1), images[index])
+			} else {
+				apiError(w, 404, "Tool image is no longer available")
 			}
-			serveInlineImage(w, r, "image-"+strconv.Itoa(index+1), images[index])
 			return
 		}
+	}
+	if historyUnavailable {
+		apiError(w, 503, "Native session history is unavailable")
+		return
 	}
 	apiError(w, 404, "Tool image is no longer available")
 }

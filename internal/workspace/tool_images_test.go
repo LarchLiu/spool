@@ -136,6 +136,89 @@ func TestCodexNativeImageViewPreviewsSavedPixelsAfterFileRemovalAndWindowEvictio
 			}
 		}
 	}
+	// An evicted historical item can still be located by app-server, but a
+	// failed rollout read must not substitute current file contents for it.
+	fake.path = writeSessionFile(t, project.Path, "historical.png", string(image))
+	if err := os.Remove(native); err != nil {
+		t.Fatal(err)
+	}
+	if w := apiRequest(a, "GET", endpoint, "", cookie, ""); w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("missing historical rollout: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestCodexLiveImageViewFallsBackToSessionFile(t *testing.T) {
+	t.Setenv("CODEX_HOME", t.TempDir())
+	s := testStore(t)
+	owner, member := testUser(t, s, "owner"), testUser(t, s, "member")
+	project := testProject(t, s, owner, member)
+	pixels := imageFixture(t)
+	writeSessionFile(t, project.Path, "current screen.png", string(pixels))
+	writeSessionFile(t, project.Path, ".env.screen.png", string(pixels))
+	rollouts := t.TempDir()
+	unreadable := filepath.Join(rollouts, "unreadable.jsonl")
+	if err := os.Mkdir(unreadable, 0700); err != nil {
+		t.Fatal(err)
+	}
+	pending := filepath.Join(rollouts, "pending.jsonl")
+	appendTitleRecord(t, pending, map[string]any{"type": "event_msg", "payload": map[string]any{"type": "task_started", "turn_id": "image-turn"}})
+
+	a := NewApp(s, &fakeRunner{}, "", "")
+	t.Cleanup(func() { _ = a.Close() })
+	cookie, _ := loginRequest(t, a, owner.Username)
+	other, _ := loginRequest(t, a, member.Username)
+	for _, tc := range []struct{ name, rollout string }{
+		{"path not located", ""},
+		{"rollout missing", filepath.Join(rollouts, "missing.jsonl")},
+		{"rollout unreadable", unreadable},
+		{"pixels not recorded", pending},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			chat, err := s.CreateChat(owner.ID, project.ID, chatmodel.BackendCodex)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.SetNativeSessionPath(chat.ID, chat.ID, tc.rollout); err != nil {
+				t.Fatal(err)
+			}
+			chat, _ = s.Get(chat.ID) // A live turn may start with unavailable prior history.
+			turn, err := s.BeginTurn(chat.ID, "Inspect the screenshot")
+			if err != nil {
+				t.Fatal(err)
+			}
+			turn.NativeTurnID = "image-turn"
+			view := (&imageCodexHistory{path: "current screen.png"}).imagePart()
+			protected := (&imageCodexHistory{path: ".env.screen.png"}).imagePart()
+			protected.ID = "protected-image-call"
+			turn.Parts = append(turn.Parts, view, protected)
+			a.seedLiveTurn(chat, turn)
+
+			w := apiRequest(a, http.MethodGet, "/api/chats/"+chat.ID+"?tool_details=lazy", "", cookie, "")
+			var page chatmodel.Session
+			if err := json.Unmarshal(w.Body.Bytes(), &page); err != nil || w.Code != http.StatusOK || len(page.Transcript.Parts) != 3 {
+				t.Fatalf("live view: %d %s (%v)", w.Code, w.Body.String(), err)
+			}
+			var endpoints []string
+			for _, part := range page.Transcript.Parts[1:] {
+				if part.Tool == nil || len(part.Tool.ImageURLs) != 1 || !strings.Contains(part.Tool.ImageURLs[0], "ref=native-tool-") {
+					t.Fatalf("missing live image URL: %+v", part.Tool)
+				}
+				endpoints = append(endpoints, part.Tool.ImageURLs[0])
+			}
+			if w := apiRequest(a, http.MethodGet, endpoints[0], "", cookie, ""); w.Code != http.StatusOK || !bytes.Equal(w.Body.Bytes(), pixels) || w.Header().Get("Content-Type") != "image/png" {
+				t.Fatalf("live file fallback: %d %s", w.Code, w.Body.String())
+			}
+			if w := apiRequest(a, http.MethodHead, endpoints[0], "", cookie, ""); w.Code != http.StatusOK || w.Body.Len() != 0 {
+				t.Fatalf("live fallback HEAD: %d %s", w.Code, w.Body.String())
+			}
+			if w := apiRequest(a, http.MethodGet, endpoints[1], "", cookie, ""); w.Code != http.StatusForbidden {
+				t.Fatalf("fallback bypassed the protected path check: %d %s", w.Code, w.Body.String())
+			}
+			if w := apiRequest(a, http.MethodGet, endpoints[0], "", other, ""); w.Code != http.StatusNotFound {
+				t.Fatalf("another member accessed the live image: %d %s", w.Code, w.Body.String())
+			}
+		})
+	}
 }
 
 func TestCodexLiveImageViewUsesSavedPixelsBeforeAndAfterCompletion(t *testing.T) {

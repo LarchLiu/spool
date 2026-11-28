@@ -83,8 +83,11 @@ try {
         contentType: "text/html", body: "<h1>Cross-origin fixture page</h1>",
       }));
       await page.addInitScript(() => {
-        if (window === window.top && location.pathname === "/__web-panel")
+        if (window === window.top && location.pathname === "/__web-panel") {
           localStorage.setItem("spool.file-preview-split.v1", "0.15");
+          // Loopback HTTP is treated as secure; simulate plain HTTP elsewhere.
+          Object.defineProperty(Crypto.prototype, "randomUUID", { value: undefined });
+        }
       });
       await page.goto(`${origin}/__web-panel?theme=${theme}${extra}`);
       const button = name => page.getByRole("button", { name, exact: true });

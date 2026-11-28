@@ -1,5 +1,7 @@
 package com.cloudgeek.spool.android;
 
+import android.icu.text.IDNA;
+import android.net.Uri;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.text.InputType;
@@ -15,6 +17,8 @@ import java.util.function.Consumer;
 
 /** Native controls around the system WebView; no authenticated workspace bridge. */
 final class NativeWebPanel extends LinearLayout {
+    private static final IDNA WEB_IDNA = IDNA.getUTS46Instance(
+            IDNA.NONTRANSITIONAL_TO_ASCII | IDNA.CHECK_BIDI | IDNA.CHECK_CONTEXTJ);
     final EditText address;
     final TextView error;
     final FrameLayout page;
@@ -149,12 +153,26 @@ final class NativeWebPanel extends LinearLayout {
         try {
             URI uri = new URI(explicit ? input : "https://" + input.replaceFirst("^//", ""));
             String host = uri.getHost();
-            if (host == null || uri.getRawUserInfo() != null || uri.getPort() > 65535) return null;
+            int port = uri.getPort();
+            if (host == null) {
+                // Java URI does not recognize Unicode DNS names as hosts. Match the browser's
+                // nontransitional IDNA conversion without re-encoding the path, query or fragment.
+                String authority = uri.getRawAuthority();
+                if (authority == null || authority.indexOf('@') >= 0 || authority.startsWith("[")) return null;
+                int separator = authority.lastIndexOf(':');
+                String rawHost = separator < 0 ? authority : authority.substring(0, separator);
+                IDNA.Info info = new IDNA.Info();
+                String ascii = WEB_IDNA.nameToASCII(Uri.decode(rawHost), new StringBuilder(), info).toString();
+                if (info.hasErrors() || !ascii.matches("[a-zA-Z0-9.-]+")) return null;
+                URI dns = new URI(uri.getScheme() + "://" + ascii + (separator < 0 ? "" : authority.substring(separator)));
+                host = dns.getHost();
+                port = dns.getPort();
+            }
+            if (host == null || uri.getRawUserInfo() != null || port > 65535) return null;
             String scheme = uri.getScheme().toLowerCase(Locale.ROOT);
             if (!scheme.equals("https") && !scheme.equals("http")) return null;
             host = host.toLowerCase(Locale.ROOT);
             if (!explicit && host.matches("(?:localhost|127(?:\\.\\d+){3}|\\[::1\\])")) scheme = "http";
-            int port = uri.getPort();
             String authority = host + (port < 0 || port == (scheme.equals("https") ? 443 : 80) ? "" : ":" + port);
             String path = uri.getRawPath();
             String normalized = scheme + "://" + authority + (path == null || path.isEmpty() ? "/" : path)

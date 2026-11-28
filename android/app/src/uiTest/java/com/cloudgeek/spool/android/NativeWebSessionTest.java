@@ -112,7 +112,11 @@ public class NativeWebSessionTest {
             assertFalse(client.shouldOverrideUrlLoading(view, request(redirect, true, false)));
             rejectCertificate(view, client, "https://untrusted.example.com/page");
             assertEquals(View.VISIBLE, panel.error.getVisibility());
-            panel.navigate(page); assertEquals(View.GONE, panel.error.getVisibility());
+            assertEquals(redirect, panel.address.getText().toString());
+            panel.refresh.performClick();
+            assertEquals(redirect, Shadows.shadowOf(view).getLastLoadedUrl());
+            assertEquals(View.GONE, panel.error.getVisibility());
+            panel.navigate(page);
 
             // Error details are unused; only the WebView's frame signal drives this UI.
             client.onReceivedError(view, request(page, false, false), null);
@@ -120,6 +124,31 @@ public class NativeWebSessionTest {
             client.onReceivedError(view, request(page, true, false), null);
             assertEquals(View.VISIBLE, panel.error.getVisibility());
             model.closeWeb();
+        }
+    }
+
+    @Test public void refreshRetriesTheFailedMainFrameRatherThanThePreviousDocument() {
+        try (ActivityController<Activity> activity = Robolectric.buildActivity(Activity.class).setup()) {
+            NativeWebSession session = new NativeWebSession(activity.get()); session.activate(true);
+            String previous = "https://example.com/loaded";
+            String failed = "https://example.com/unreachable";
+            session.navigate(previous);
+            var browser = Shadows.shadowOf(session.view);
+            WebViewClient client = browser.getWebViewClient();
+            client.onPageCommitVisible(session.view, previous);
+            client.onPageFinished(session.view, previous);
+            client.onReceivedError(session.view, request(failed, true, false), null);
+            client.doUpdateVisitedHistory(session.view, previous, false);
+            client.onPageFinished(session.view, previous);
+            assertEquals(previous, browser.getLastLoadedUrl());
+            assertTrue(session.failed);
+            assertEquals(failed, session.url);
+
+            session.reload();
+            assertFalse(session.failed);
+            assertEquals(failed, browser.getLastLoadedUrl());
+            assertEquals(0, browser.getReloadInvocations());
+            session.close();
         }
     }
 

@@ -87,7 +87,9 @@ final class NativeWebSession {
                 }
                 @Override public void onPageStarted(WebView owner, String address, android.graphics.Bitmap favicon) {
                     if (owner != view) return;
-                    pendingPage = webURL(address); failed = false; committed(address);
+                    String target = webURL(address);
+                    if (target == null) return;
+                    pendingPage = url = target; failed = false; changed();
                 }
                 @Override public void onPageCommitVisible(WebView owner, String address) {
                     if (owner == view && samePage(pendingPage, address)) pendingPage = null;
@@ -101,17 +103,17 @@ final class NativeWebSession {
                     committed(address);
                 }
                 @Override public void onReceivedError(WebView owner, WebResourceRequest request, WebResourceError error) {
-                    if (owner == view && request.isForMainFrame()) reportFailure();
+                    if (owner == view && request.isForMainFrame()) reportFailure(request.getUrl().toString());
                 }
                 @Override public void onReceivedSslError(WebView owner, SslErrorHandler handler, SslError error) {
                     handler.cancel();
                     // This callback has no frame flag. A canceled certificate request may not be
                     // reported by onReceivedError; use only the pending top-level URL as a fallback.
-                    if (owner == view && samePage(pendingPage, error.getUrl())) reportFailure();
+                    if (owner == view && samePage(pendingPage, error.getUrl())) reportFailure(pendingPage);
                 }
                 @Override public boolean onRenderProcessGone(WebView owner, RenderProcessGoneDetail detail) {
                     if (owner == view) {
-                        view = null; remove(owner); owner.destroy(); reportFailure();
+                        view = null; remove(owner); owner.destroy(); reportFailure(null);
                     }
                     return true;
                 }
@@ -126,10 +128,14 @@ final class NativeWebSession {
 
     private void committed(String address) {
         String target = webURL(address);
-        if (target != null) { url = target; changed(); }
+        // WebView may finish or update history for the old/error document after a failure.
+        if (!failed && target != null) { url = target; changed(); }
     }
     private void changed() { if (listener != null) listener.changed(); }
-    private void reportFailure() {
+    private void reportFailure(String address) {
+        String target = webURL(address);
+        if (pendingPage != null && (target == null || samePage(pendingPage, target))) target = pendingPage;
+        if (target != null) url = target;
         pendingPage = null; failed = true; changed();
     }
     private static boolean samePage(String expected, String address) {
@@ -152,8 +158,8 @@ final class NativeWebSession {
     }
     void reload() {
         if (closed || url.isEmpty()) return;
-        failed = false;
-        if (view == null) navigate(url);
+        // getUrl() still points at the previous document if navigation failed before commit.
+        if (failed || view == null) navigate(url);
         else {
             String current = webURL(view.getUrl());
             pendingPage = current == null ? url : current;

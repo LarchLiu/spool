@@ -62,7 +62,14 @@ export function useNativeWebPanel(
     status: NativeWebPanelStatus;
   }>();
   const supported = nativeWebPanelSupported();
-  const instance = useRef(crypto.randomUUID());
+  const instance = useRef<string>(null);
+  if (supported && instance.current === null) {
+    // Native views may load over HTTP, where randomUUID is unavailable.
+    instance.current = Array.from(
+      crypto.getRandomValues(new Uint32Array(4)),
+      (word) => word.toString(16).padStart(8, "0"),
+    ).join("");
+  }
   const sequence = useRef(0);
   const command = instance.current + ":" + revision;
   useEffect(() => {

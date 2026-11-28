@@ -88,6 +88,10 @@ try {
       const page = await browser.newPage({
         viewport: { width: 780, height: 800 },
       });
+      await page.addInitScript(() => {
+        // Native views can run in insecure contexts even though this fixture uses loopback.
+        Object.defineProperty(Crypto.prototype, "randomUUID", { value: undefined });
+      });
       await page.goto(
         `http://127.0.0.1:${server.httpServer.address().port}/__native-panel`,
       );
