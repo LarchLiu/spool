@@ -61,6 +61,8 @@ import java.util.concurrent.atomic.AtomicReference;
 public final class MainActivity extends Activity {
     private static final int PICK_FILES = 10;
     private static final int SAVE_FILE = 11;
+    private static final int DRAFT_COUNT_LIMIT = 32, DRAFT_FILE_LIMIT = 48;
+    private static final long DRAFT_BYTE_LIMIT = 48L * 1024 * 1024;
     private NativeAppUpdate appUpdates;
     private NativeUpdateView updateView;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -211,6 +213,12 @@ public final class MainActivity extends Activity {
             presence = new JSONArray(),
             groups = new JSONArray();
     private final Map<String, Draft> drafts = new HashMap<>();
+    private long draftClock;
+    private String pendingDraftProject = "";
+    private boolean pendingDraftRemoved;
+    private LinearLayout failedSendRows;
+    private List<NativeSubmission<Attachment>> displayedFailedSends = java.util.Collections.emptyList();
+    private boolean failedSendEditable;
     private final Map<String, Draft> editedQueueDrafts = new HashMap<>();
     private final Map<String, NativeActivityList.State> activityStates = new java.util.LinkedHashMap<>() {
         @Override protected boolean removeEldestEntry(Map.Entry<String, NativeActivityList.State> entry) { return size() > 200; }
@@ -351,8 +359,13 @@ public final class MainActivity extends Activity {
     }
 
     private static final class Draft {
-        String text = "";
+        String project = "", text = "";
+        long touched;
         final List<Attachment> files = new ArrayList<>();
+        final List<NativeSubmission<Attachment>> failed = new ArrayList<>();
+        boolean occupied() { return !text.isEmpty() || !files.isEmpty(); }
+        boolean empty() { return !occupied() && failed.isEmpty(); }
+        void clear() { text = ""; files.clear(); failed.clear(); }
     }
 
     private interface Result {
@@ -581,16 +594,95 @@ public final class MainActivity extends Activity {
         return chatID.isEmpty() ? "new/" + projectID : chatID;
     }
 
-    private Draft draft() {
-        return drafts.computeIfAbsent(selectionKey(), key -> new Draft());
+    private Draft composerDraft(String key, String project) {
+        return drafts.computeIfAbsent(key, id -> {
+            Draft value = new Draft(); value.project = project; value.touched = ++draftClock;
+            return value;
+        });
     }
+
+    private Draft draft() { return composerDraft(selectionKey(), projectID); }
 
     private void captureDraft() {
         if (composer != null) draft().text = composer.getText().toString();
     }
 
-    private void discardComposerDrafts() {
-        // Web resets the composer on navigation, not on first-send ID adoption or a rerender.
+    private void touchDraft(Draft draft) {
+        draft.touched = ++draftClock;
+        trimDraftCache();
+    }
+
+    /** One budget for the visible workspace and cached server tabs. */
+    private void trimDraftCache() {
+        List<Map<String, Draft>> caches = new ArrayList<>();
+        caches.add(drafts);
+        for (Map.Entry<String, ServerWorkspace> state : serverWorkspaces.entrySet())
+            if (!state.getKey().equals(serverProfiles.selected)) caches.add(state.getValue().drafts);
+        int count = 0, attachments = 0;
+        long bytes = 0;
+        List<Runnable> evict = new ArrayList<>();
+        List<Draft> entries = new ArrayList<>();
+        Draft active = drafts.get(selectionKey());
+        for (Map<String, Draft> cache : caches) {
+            for (Map.Entry<String, Draft> entry : cache.entrySet()) {
+                Draft value = entry.getValue();
+                count += 1 + value.failed.size();
+                attachments += value.files.size(); bytes += draftBytes(value.text, value.files);
+                for (NativeSubmission<Attachment> failed : value.failed) {
+                    attachments += failed.files.size(); bytes += draftBytes(failed.message, failed.files);
+                }
+                if (value != active) {
+                    String key = entry.getKey();
+                    entries.add(value); evict.add(() -> cache.remove(key));
+                }
+            }
+        }
+        List<Integer> order = new ArrayList<>();
+        for (int i = 0; i < entries.size(); i++) order.add(i);
+        order.sort(java.util.Comparator.comparingLong(i -> entries.get(i).touched));
+        for (int i : order) {
+            if (count <= DRAFT_COUNT_LIMIT && attachments <= DRAFT_FILE_LIMIT && bytes <= DRAFT_BYTE_LIMIT) break;
+            Draft value = entries.get(i);
+            evict.get(i).run(); count -= 1 + value.failed.size();
+            attachments -= value.files.size(); bytes -= draftBytes(value.text, value.files);
+            for (NativeSubmission<Attachment> failed : value.failed) {
+                attachments -= failed.files.size(); bytes -= draftBytes(failed.message, failed.files);
+            }
+        }
+        while (active != null && !active.failed.isEmpty()
+                && (count > DRAFT_COUNT_LIMIT || attachments > DRAFT_FILE_LIMIT || bytes > DRAFT_BYTE_LIMIT)) {
+            NativeSubmission<Attachment> failed = active.failed.remove(0);
+            count--; attachments -= failed.files.size(); bytes -= draftBytes(failed.message, failed.files);
+        }
+    }
+
+    private static long draftBytes(String text, List<Attachment> files) {
+        long total = text.length() * 2L;
+        for (Attachment file : files) total += file.data.length;
+        return total;
+    }
+
+    private static boolean draftDestinationRemoved(String key, String project, JSONArray projects,
+                                                   JSONArray previousChats, JSONArray incoming, String removedChat) {
+        if (!containsChat(projects, project)) return true;
+        return !key.startsWith("new/") && (key.equals(removedChat) || (containsChat(previousChats, key) && !containsChat(incoming, key)));
+    }
+
+    private static void pruneComposerDrafts(Map<String, Draft> cache, JSONArray projects,
+                                            JSONArray previousChats, JSONArray incoming, String removedChat) {
+        cache.entrySet().removeIf(entry -> {
+            Draft draft = entry.getValue();
+            if (!draftDestinationRemoved(entry.getKey(), draft.project, projects, previousChats, incoming, removedChat)) return false;
+            draft.clear(); return true;
+        });
+    }
+
+    private void leaveComposer() {
+        captureDraft();
+        detachComposer();
+    }
+
+    private void detachComposer() {
         if (remoteAgents != null) remoteAgents.reset();
         composerFocusPending = false;
         if (composer != null) {
@@ -600,7 +692,11 @@ public final class MainActivity extends Activity {
         }
         composer = null;
         pickerDraft = null;
-        for (Draft value : drafts.values()) { value.text = ""; value.files.clear(); }
+    }
+
+    private void discardComposerDrafts() {
+        detachComposer();
+        for (Draft value : drafts.values()) value.clear();
         drafts.clear();
     }
 
@@ -610,6 +706,7 @@ public final class MainActivity extends Activity {
         Draft current = draft();
         current.text = restored.text + (restored.text.isEmpty() || current.text.isEmpty() ? "" : "\n\n") + current.text;
         current.files.addAll(restored.files);
+        touchDraft(current);
         if (composer != null) {
             composer.setText(current.text); composer.setSelection(current.text.length());
             renderFiles(); composer.requestFocus();
@@ -2102,10 +2199,14 @@ public final class MainActivity extends Activity {
         state.activityStates.clear(); state.activityStates.putAll(activityStates);
         state.drafts.clear();
         for (Map.Entry<String, Draft> entry : drafts.entrySet()) {
-            Draft copy = new Draft(); copy.text = entry.getValue().text; copy.files.addAll(entry.getValue().files);
+            Draft value = entry.getValue();
+            if (value.empty()) continue;
+            Draft copy = new Draft(); copy.project = value.project; copy.touched = value.touched;
+            copy.text = value.text; copy.files.addAll(value.files); copy.failed.addAll(value.failed);
             state.drafts.put(entry.getKey(), copy);
         }
         serverWorkspaces.put(serverProfiles.selected, state);
+        trimDraftCache();
         workspaceUserID = owner; workspaceCached = state.cached;
         ServerRuntime runtime = serverRuntimes.get(serverProfiles.selected);
         if (user != null && !routeLoginRequired && runtime != null && runtime.candidate != null && runtime.candidate.client == client) {
@@ -2133,7 +2234,7 @@ public final class MainActivity extends Activity {
         sidebarState.copyFrom(state.sidebar); navigation.copyFrom(state.navigation);
         sessionNotifications.copyFrom(state.notifications);
         profileCache.copyFrom(state.directory); historyScrollState.copyFrom(state.history);
-        activityStates.putAll(state.activityStates); drafts.putAll(state.drafts);
+        activityStates.putAll(state.activityStates); drafts.putAll(state.drafts); state.drafts.clear();
         workspaceUserID = state.userID; workspaceCached = state.cached;
     }
 
@@ -2657,6 +2758,7 @@ public final class MainActivity extends Activity {
         cache.sidebar.acceptPreferences(value.optJSONObject("sidebar"));
         cache.projects = array(value, "projects");
         JSONArray incoming = array(value, "chats");
+        pruneComposerDrafts(cache.drafts, cache.projects, cache.chats, incoming, "");
         cache.chats = NativeNavigation.merge(cache.chats, incoming);
         NativeNavigation.Selection next = cache.navigation.select(cache.projectID, cache.chatID, cache.projects, incoming);
         if (!next.project.equals(cache.projectID) || !next.chat.equals(cache.chatID)) { cache.chat = null; cache.permission = ""; }
@@ -2988,11 +3090,15 @@ public final class MainActivity extends Activity {
         composerView.addView(queuedView, composerView.indexOfChild(composerView.box), new LinearLayout.LayoutParams(-1, -2));
         composerView.commands.steer = () -> deliver(true);
         composerView.commands.queue = () -> deliver(false);
+        failedSendRows = ui.column();
+        displayedFailedSends = java.util.Collections.emptyList();
+        composerView.addView(failedSendRows, composerView.indexOfChild(composerView.box), new LinearLayout.LayoutParams(-1, -2));
+        touchDraft(draft());
         composer.setText(draft().text);
         composer.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence value, int start, int count, int after) {}
             public void onTextChanged(CharSequence value, int start, int before, int count) {
-                draft().text = value.toString();
+                Draft current = draft(); current.text = value.toString(); touchDraft(current);
                 updateComposer();
             }
             public void afterTextChanged(Editable value) {}
@@ -3029,6 +3135,28 @@ public final class MainActivity extends Activity {
         renderFiles();
         renderChat();
         updateComposer();
+    }
+
+    private void updateFailedSends() {
+        Draft current = draft();
+        List<NativeSubmission<Attachment>> failed = writable() ? current.failed : java.util.Collections.emptyList();
+        boolean editable = !current.occupied();
+        if (displayedFailedSends.equals(failed) && failedSendEditable == editable) return;
+        displayedFailedSends = new ArrayList<>(failed); failedSendEditable = editable;
+        failedSendRows.removeAllViews();
+        for (NativeSubmission<Attachment> send : displayedFailedSends) {
+            LinearLayout row = ui.row();
+            row.addView(new NativeDeliveryStatus(ui, "failed", editable ? () -> {
+                if (draft() != current || current.occupied() || !current.failed.remove(send)) return;
+                current.text = send.message; current.files.addAll(send.files); touchDraft(current);
+                composer.setText(current.text); composer.setSelection(current.text.length());
+                renderFiles(); composer.requestFocus();
+            } : null), new LinearLayout.LayoutParams(0, -2, 1));
+            row.addView(ui.icon("close", 15, ui.t("Dismiss"), () -> {
+                if (draft() == current && current.failed.remove(send)) updateComposer();
+            }), new LinearLayout.LayoutParams(dp(32), dp(32)));
+            failedSendRows.addView(row);
+        }
     }
 
     private String composerHint() {
@@ -3081,6 +3209,7 @@ public final class MainActivity extends Activity {
         composerView.commands.bind(writable(), busy || remoteBusy, running);
         composerView.commands.notice(goalNotice, () -> { goalNotice = ""; updateComposer(); });
         composerView.commands.error(goalError, () -> { goalError = ""; updateComposer(); });
+        updateFailedSends();
         boolean editing = delivering() && editingQueue;
         boolean enabled = writable() && !editing && !remoteBusy;
         boolean focused = composer.hasFocus();
@@ -3402,7 +3531,9 @@ public final class MainActivity extends Activity {
         projects = array(value, "projects");
         if (projectUpload != null) projectUpload.permissionsChanged();
         if (fileBrowser != null) fileBrowser.uploadPermissionsChanged();
-        JSONArray incoming = array(value, "chats");
+        JSONArray incoming = array(value, "chats"), previous = chats;
+        if (pendingSend != null && draftDestinationRemoved(pendingSend.key, pendingDraftProject, projects, previous, incoming, removedChat))
+            pendingDraftRemoved = true;
         chats = NativeNavigation.merge(chats, incoming);
         NativeNavigation.Selection selected = navigation.select(projectID, chatID, projects, incoming);
         // A command response also covers a newly created chat that has not appeared in SSE yet.
@@ -3410,7 +3541,7 @@ public final class MainActivity extends Activity {
             selected = new NativeNavigation.Selection(selected.project, "");
         if (!selected.project.equals(projectID) || !selected.chat.equals(chatID)) {
             goalNotice = goalError = "";
-            discardComposerDrafts();
+            leaveComposer();
             projectID = selected.project;
             chatID = "";
             chat = null;
@@ -3422,6 +3553,7 @@ public final class MainActivity extends Activity {
             if (!selected.chat.isEmpty()) selectChat(selected.chat);
             else { render(); loadPermissions(); }
         }
+        pruneComposerDrafts(drafts, projects, previous, incoming, removedChat);
         if (chat != null)
             for (int i = 0; i < incoming.length(); i++)
                 if (at(incoming, i).optString("id").equals(chatID)) {
@@ -3455,7 +3587,7 @@ public final class MainActivity extends Activity {
     private void newChat(String id) {
         if (busy) return;
         goalNotice = goalError = "";
-        discardComposerDrafts();
+        leaveComposer();
         ++draftVersion;
         ++selectionEpoch;
         composerFocusPending = true;
@@ -3611,7 +3743,7 @@ public final class MainActivity extends Activity {
         dismissSessionNotification(id);
         if (id.equals(chatID)) return;
         goalNotice = goalError = "";
-        discardComposerDrafts();
+        leaveComposer();
         ++selectionEpoch;
         composerFocusPending = true;
         stopChat();
@@ -4271,7 +4403,7 @@ public final class MainActivity extends Activity {
         long bytes = 0; for (Attachment file : combined) bytes += file.data.length;
         if (combined.size() > 6 || bytes > 16 * 1024 * 1024) { goalError = ui.t("Attach at most 6 files, up to 16 MB total"); updateComposer(); return; }
         current.text = delivery.message + (current.text.isEmpty() ? "" : "\n\n" + current.text);
-        current.files.clear(); current.files.addAll(combined); localDeliveries.remove(delivery);
+        current.files.clear(); current.files.addAll(combined); touchDraft(current); localDeliveries.remove(delivery);
         composer.setText(current.text); composer.setSelection(composer.length()); renderFiles(); renderChat(); composer.requestFocus();
     }
 
@@ -4514,6 +4646,7 @@ public final class MainActivity extends Activity {
         final List<Attachment> files = sending.files;
         final String agent = backend;
         pendingSend = optimisticSend = sending;
+        pendingDraftProject = pid; pendingDraftRemoved = false;
         JSONArray attached = new JSONArray();
         for (Attachment file : files) {
             attached.put(object("id", file.id, "name", file.name, "media_type", file.file.mediaType, "size", file.data.length, "excerpt", file.excerpt));
@@ -4541,13 +4674,17 @@ public final class MainActivity extends Activity {
                             if (id.isEmpty()) throw new IOException(tr("The server returned an invalid response", "服务器返回了无效响应"));
                             post(token, () -> {
                                 if (session != authEpoch || pendingSend != sending) return;
+                                if (pendingDraftRemoved) return;
                                 boolean current = sending.current(authEpoch, selectionKey());
-                                sending.adopt(created.optString("id"));
+                                String createdID = created.optString("id");
+                                chats = containsChat(chats, createdID) ? NativeChatState.reconcileList(chats, created) : chats.put(created);
                                 if (current) {
                                     captureDraft();
+                                    Draft currentDraft = draft();
+                                    drafts.remove(sending.key);
                                     if (remoteAgents != null) remoteAgents.adoptChat(created.optString("id"));
-                                    chatID = created.optString("id"); drafts.put(chatID, submitted);
-                                    drafts.remove("new/" + pid);
+                                    chatID = created.optString("id"); drafts.put(chatID, currentDraft);
+                                    sending.adopt(chatID);
                                     ++selectionEpoch;
                                     chat = NativeChatState.adoptCreated(chat, created);
                                     NativeChatState.put(chat, "can_control", created.optBoolean("can_control", true));
@@ -4591,7 +4728,7 @@ public final class MainActivity extends Activity {
                                 () -> {
                                     if (session != authEpoch || pendingSend != sending) return;
                                     busy = false;
-                                    boolean current = sending.current(authEpoch, selectionKey());
+                                    boolean current = !pendingDraftRemoved && sending.current(authEpoch, selectionKey());
                                     if (current) {
                                         captureDraft();
                                         Draft currentDraft = draft();
@@ -4622,25 +4759,28 @@ public final class MainActivity extends Activity {
                                         expire();
                                         return;
                                     }
-                                    if (sending.current(authEpoch, selectionKey())) {
-                                        // Web restores the submitted draft, including exact whitespace and attachments.
-                                        Draft restored = draft();
-                                        restored.text = sending.message;
-                                        restored.files.clear(); restored.files.addAll(files);
-                                        composer.setText(restored.text);
-                                        goalError = e.getMessage() == null ? e.toString() : e.getMessage();
-                                        if (createdID.isEmpty()) chat = null;
-                                        else {
-                                            // Keep any live SSE state until the authoritative recovery read finishes.
-                                            chatID = createdID; drafts.put(chatID, restored);
-                                            final String target = createdID;
-                                            final int selected = selectionEpoch;
-                                            api("/chats/" + Uri.encode(target), null, value -> {
-                                                if (selected != selectionEpoch || !target.equals(chatID)) return;
-                                                chat = (JSONObject) value; renderChat();
-                                            }, ignored -> {});
+                                    if (!pendingDraftRemoved) {
+                                        boolean current = sending.current(authEpoch, selectionKey());
+                                        if (current) captureDraft();
+                                        Draft restored = composerDraft(sending.key, pid);
+                                        boolean occupied = restored.occupied();
+                                        if (occupied) restored.failed.add(sending);
+                                        else { restored.text = sending.message; restored.files.addAll(files); }
+                                        touchDraft(restored);
+                                        if (current) {
+                                            if (!occupied && composer != null) composer.setText(restored.text);
+                                            if (!occupied) goalError = e.getMessage() == null ? e.toString() : e.getMessage();
+                                            if (createdID.isEmpty() || !createdID.equals(chatID)) chat = null;
+                                            else {
+                                                // Keep any live SSE state until the authoritative recovery read finishes.
+                                                final int selected = selectionEpoch;
+                                                api("/chats/" + Uri.encode(createdID), null, value -> {
+                                                    if (selected != selectionEpoch || !createdID.equals(chatID)) return;
+                                                    chat = (JSONObject) value; renderChat();
+                                                }, ignored -> {});
+                                            }
+                                            renderFiles(); renderChat();
                                         }
-                                        renderFiles(); renderChat();
                                     }
                                     updateComposer();
                                 });
@@ -5007,6 +5147,7 @@ public final class MainActivity extends Activity {
                                         return;
                                     }
                                     target.files.addAll(picked);
+                                    touchDraft(target);
                                     renderFiles();
                                 });
                     } catch (Exception e) {
@@ -5025,7 +5166,7 @@ public final class MainActivity extends Activity {
             NativeAttachmentCard card = new NativeAttachmentCard(ui, file.name, file.file.mediaType, file.excerpt, null,
                     NativeFileData.image(file.file.mediaType) ? () -> previewLocalImage(file) : null, () -> {
                 if (!busy) {
-                    owner.files.remove(file);
+                    owner.files.remove(file); touchDraft(owner);
                     if (owner == draft()) renderFiles();
                 }
             });
@@ -5317,6 +5458,7 @@ public final class MainActivity extends Activity {
                 if (!read.isEmpty() && account.equals(notification.optString("user")))
                     sendSessionNotificationReads(java.util.Collections.singletonMap(read, notification.optString("chat")));
                 break;
+            }
             case "server":
                 rememberServerName(serverProfiles.active(), (JSONObject) value);
                 renderNavigation();

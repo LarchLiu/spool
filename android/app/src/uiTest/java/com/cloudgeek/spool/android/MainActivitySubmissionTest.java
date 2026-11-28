@@ -43,7 +43,21 @@ public class MainActivitySubmissionTest {
             } catch (Exception error) { throw new AssertionError(error); }
         };
     }
+    private MainActivityGoalTest.Harness submission(boolean existing, Boolean markwon) throws Exception {
+        MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(existing, markwon);
+        // Keep remote-call polling out of locally ordered POST/recovery assertions.
+        h.<JSONObject>get("user").put("source_server_id", "submission-fixture");
+        h.call("updateComposer");
+        return h;
+    }
     private String kind(NativeUi.Composer composer) { return ReflectionHelpers.getField(composer.send, "kind"); }
+    private void takeFailedDraft(MainActivityGoalTest.Harness h) {
+        h.composer().input.setText("");
+        android.widget.LinearLayout rows = h.get("failedSendRows");
+        android.widget.LinearLayout row = (android.widget.LinearLayout) rows.getChildAt(0);
+        NativeDeliveryStatus failed = (NativeDeliveryStatus) row.getChildAt(0);
+        assertTrue(failed.getChildAt(2).performClick());
+    }
     private void attach(MainActivityGoalTest.Harness h) throws Exception {
         attach(h, "note.txt", "text/plain", new byte[] {65, 66});
     }
@@ -72,7 +86,7 @@ public class MainActivitySubmissionTest {
     }
 
     @Test public void sendImmediatelyRendersThePromptAndKeepsTheSameWritableEditorThroughAcknowledgement() throws Exception {
-        for (boolean existing : new boolean[] {false, true}) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(existing)) {
+        for (boolean existing : new boolean[] {false, true}) try (MainActivityGoalTest.Harness h = submission(existing, null)) {
             respond(existing ? "chat-one" : "created-one");
             NativeUi.Composer composer = h.composer();
             android.view.View root = h.get("root");
@@ -112,7 +126,7 @@ public class MainActivitySubmissionTest {
     }
 
     @Test public void immediateStopWaitsForTheAcceptedServerTurnAndDeduplicatesRepeatedClicks() throws Exception {
-        for (boolean existing : new boolean[] {false, true}) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(existing)) {
+        for (boolean existing : new boolean[] {false, true}) try (MainActivityGoalTest.Harness h = submission(existing, null)) {
             respond(existing ? "chat-one" : "created-one"); h.send("Hello");
             h.call("sendOrStop"); h.call("sendOrStop");
             assertEquals(1, h.io.jobs.size()); assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty());
@@ -134,7 +148,7 @@ public class MainActivitySubmissionTest {
     }
 
     @Test public void aStopRequestedDuringAForkTargetsTheReturnedChatAndNeverThePendingId() throws Exception {
-        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+        try (MainActivityGoalTest.Harness h = submission(true, null)) {
             respond("forked-chat"); h.send("Hello"); h.call("sendOrStop"); h.io.run();
             assertEquals("forked-chat", h.<String>get("chatID"));
             h.io.jobs.remove(0).run(); org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
@@ -145,7 +159,7 @@ public class MainActivitySubmissionTest {
     }
 
     @Test public void directStopPreservesEditingDoesNotReviveFinishedTurnsAndReportsErrorsInline() throws Exception {
-        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+        try (MainActivityGoalTest.Harness h = submission(true, null)) {
             respond("chat-one"); h.set("chat", server("chat-one", "running")); h.call("renderChat");
             assertEquals("stop", kind(h.composer())); assertEquals(((NativeUi) h.get("ui")).dp(9), h.composer().send.getPaddingLeft());
             h.call("sendOrStop"); h.call("sendOrStop"); assertEquals(1, h.io.jobs.size());
@@ -163,7 +177,7 @@ public class MainActivitySubmissionTest {
     }
 
     @Test public void attachmentUploadRestoresTheExactSubmittedDraftOnFailureLikeWeb() throws Exception {
-        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+        try (MainActivityGoalTest.Harness h = submission(true, null)) {
             attach(h); assertEquals(1, h.composer().attachments.getChildCount());
             MainActivityGoalTest.ShadowClient.responder = call -> envelope(409, NativeChatState.put(new JSONObject(), "error", "Upload failed"));
             h.send("  Hello\n");
@@ -171,8 +185,11 @@ public class MainActivitySubmissionTest {
             assertEquals(1, NativeChatState.runningTurn(h.get("chat")).getJSONArray("attachments").length());
             assertEquals(2, h.<JSONObject>get("chat").getJSONObject("transcript").getJSONArray("parts").length());
             h.composer().input.setText("New text while uploading"); h.io.run();
+            assertEquals("New text while uploading", h.composer().input.getText().toString());
+            assertEquals(0, h.composer().attachments.getChildCount());
+            takeFailedDraft(h);
             assertEquals("  Hello\n", h.composer().input.getText().toString());
-            assertEquals(1, h.composer().attachments.getChildCount()); assertEquals("Upload failed", h.<String>get("goalError"));
+            assertEquals(1, h.composer().attachments.getChildCount());
             List<String> call = MainActivityGoalTest.ShadowClient.calls.get(0);
             assertEquals("UPLOAD", call.get(0)); JSONObject payload = new JSONObject(call.get(2));
             assertEquals("  Hello\n", payload.getJSONObject("fields").getString("message"));
@@ -181,7 +198,7 @@ public class MainActivitySubmissionTest {
     }
 
     @Test public void aFailedPendingStopDoesNotCallStopAndNewChatCreationFailureRestoresTheDraft() throws Exception {
-        for (boolean creationFails : new boolean[] {false, true}) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(!creationFails)) {
+        for (boolean creationFails : new boolean[] {false, true}) try (MainActivityGoalTest.Harness h = submission(!creationFails, null)) {
             MainActivityGoalTest.ShadowClient.responder = call -> {
                 try { return call.get(0).equals("GET") ? envelope(200, server("chat-one", "idle"))
                         : envelope(503, NativeChatState.put(new JSONObject(), "error", "Unavailable")); }
@@ -199,7 +216,7 @@ public class MainActivitySubmissionTest {
     }
 
     @Test public void failedPostKeepsNewerSseStateUntilTheAuthoritativeRecoveryRead() throws Exception {
-        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+        try (MainActivityGoalTest.Harness h = submission(true, null)) {
             h.call("startChat"); h.send("Submitted text");
             JSONObject live = server("chat-one", "completed").put("updated_at", 40).put("title", "Live title");
             event("snapshot", live);
@@ -209,7 +226,7 @@ public class MainActivitySubmissionTest {
                 catch (Exception error) { throw new AssertionError(error); }
             };
             h.composer().input.setText("A newer draft"); h.io.run();
-            assertEquals("Submitted text", h.composer().input.getText().toString());
+            assertEquals("A newer draft", h.composer().input.getText().toString());
             assertEquals("Live title", h.<JSONObject>get("chat").getString("title"));
             assertEquals(40, h.<JSONObject>get("chat").getLong("updated_at"));
             assertEquals("Partial reply", h.<JSONObject>get("chat").getJSONObject("transcript").getJSONArray("parts").getJSONObject(1).getString("text"));
@@ -218,13 +235,14 @@ public class MainActivitySubmissionTest {
             assertEquals("GET", MainActivityGoalTest.ShadowClient.calls.get(1).get(0));
             assertEquals("/api/chats/chat-one", MainActivityGoalTest.ShadowClient.calls.get(1).get(1));
             assertEquals("idle", h.<JSONObject>get("chat").getString("status"));
-            assertEquals("Rejected", h.<String>get("goalError"));
+            assertEquals("A newer draft", h.composer().input.getText().toString());
+            takeFailedDraft(h);
             assertEquals("Submitted text", h.composer().input.getText().toString());
         }
     }
 
     @Test public void failedRecoveryReadLeavesLiveStateAndTheOriginalPostErrorVisible() throws Exception {
-        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+        try (MainActivityGoalTest.Harness h = submission(true, null)) {
             h.call("startChat"); h.send("Retry this");
             MainActivityGoalTest.ShadowClient.responder = call -> envelope(503,
                     NativeChatState.put(new JSONObject(), "error", call.get(0).equals("GET") ? "Recovery unavailable" : "Send unavailable"));
@@ -242,7 +260,7 @@ public class MainActivitySubmissionTest {
     }
 
     @Test public void successfulCreationThenFailedUploadRestoresFilesUnderTheAdoptedChat() throws Exception {
-        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(false)) {
+        try (MainActivityGoalTest.Harness h = submission(false, null)) {
             attach(h);
             MainActivityGoalTest.ShadowClient.responder = call -> {
                 try { return call.get(1).equals("/api/chats") || call.get(0).equals("GET")
@@ -254,6 +272,9 @@ public class MainActivitySubmissionTest {
             NativeSubmission<?> submitted = h.get("pendingSend"); h.io.run();
             assertEquals("created-one", h.<String>get("chatID"));
             assertEquals("created-one", h.<JSONObject>get("chat").getString("id"));
+            assertEquals("Newer text", h.composer().input.getText().toString());
+            assertEquals(0, h.composer().attachments.getChildCount());
+            takeFailedDraft(h);
             assertEquals("  Original upload\n", h.composer().input.getText().toString());
             assertEquals(1, h.composer().attachments.getChildCount());
             assertSame(submitted, h.get("optimisticSend")); assertNull(h.get("pendingSend"));
@@ -267,7 +288,7 @@ public class MainActivitySubmissionTest {
     }
 
     @Test public void failedOptimisticImageStaysLocalEvenAfterRemovingItsRestoredDraftAttachment() throws Exception {
-        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true, false)) {
+        try (MainActivityGoalTest.Harness h = submission(true, false)) {
             h.set("fileImages", new NativeImages(task -> {}, path -> { throw new AssertionError("A pending image cannot use an API URL"); }));
             byte[] image = java.util.Base64.getDecoder().decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=");
             attach(h, "pixel.png", "image/png", image);
@@ -293,7 +314,7 @@ public class MainActivitySubmissionTest {
     }
 
     @Test public void failureAndRecoveryCallbacksCannotRestoreIntoAnotherChatOrRevokedSession() throws Exception {
-        for (boolean recovery : new boolean[] {false, true}) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+        for (boolean recovery : new boolean[] {false, true}) try (MainActivityGoalTest.Harness h = submission(true, null)) {
             MainActivityGoalTest.ShadowClient.responder = call -> {
                 try { return call.get(0).equals("GET") ? envelope(200, server("chat-one", "idle"))
                         : envelope(409, NativeChatState.put(new JSONObject(), "error", "Rejected")); }
@@ -307,7 +328,7 @@ public class MainActivitySubmissionTest {
             assertEquals("Other draft", h.composer().input.getText().toString()); assertEquals("", h.<String>get("goalError"));
             assertTrue(h.io.jobs.isEmpty());
         }
-        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+        try (MainActivityGoalTest.Harness h = submission(true, null)) {
             MainActivityGoalTest.ShadowClient.responder = call -> envelope(401, NativeChatState.put(new JSONObject(), "error", "Expired"));
             h.send("Private draft"); h.io.run();
             assertNull(h.get("user")); assertNull(h.get("pendingSend")); assertNull(h.get("optimisticSend"));
@@ -316,7 +337,7 @@ public class MainActivitySubmissionTest {
     }
 
     @Test public void invalidAcceptedChatResponsesRestoreTheDraftAndRecoverWithoutSendingAStop() throws Exception {
-        for (boolean existing : new boolean[] {false, true}) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(existing)) {
+        for (boolean existing : new boolean[] {false, true}) try (MainActivityGoalTest.Harness h = submission(existing, null)) {
             MainActivityGoalTest.ShadowClient.responder = call -> envelope(200, new JSONObject());
             h.send("Original draft"); h.call("sendOrStop"); h.io.run();
             assertEquals("Original draft", h.composer().input.getText().toString());
@@ -329,11 +350,11 @@ public class MainActivitySubmissionTest {
     }
 
     @Test public void revokedQueuedMessagesAndLateAcknowledgementsCannotTouchAnotherSelection() throws Exception {
-        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+        try (MainActivityGoalTest.Harness h = submission(true, null)) {
             respond("chat-one"); h.send("Hello"); h.call("clearWorkspace"); h.io.run();
             assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty()); assertNull(h.get("pendingSend"));
         }
-        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+        try (MainActivityGoalTest.Harness h = submission(true, null)) {
             respond("chat-one"); h.send("Hello"); h.set("selectionEpoch", h.<Integer>get("selectionEpoch") + 1);
             h.set("chatID", "other-chat"); h.set("chat", server("other-chat", "idle"));
             h.composer().input.setText("Other draft"); h.io.run();

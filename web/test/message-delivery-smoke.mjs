@@ -51,6 +51,7 @@ try {
       const errors = [];
       const requests = [];
       page.on("pageerror", error => errors.push(String(error)));
+      page.on("console", message => { if (message.type() === "error" && message.text().includes("Spool rendering failed")) errors.push(message.text()); });
       await page.addInitScript(desktop => {
         localStorage.setItem("spool.ui-preferences.v1", JSON.stringify({ language: "en", theme: "light" }));
         if (desktop) {
@@ -89,6 +90,7 @@ try {
         if (endpoint === "/api/version") return json({ version: "fixture" });
         if (endpoint === "/api/profiles") return json({ revision: 1, people: [{ id: "owner", nickname: "Owner" }] });
         if (endpoint === "/api/navigation") return json({ projects: [{ id: "project", name: "Project", can_create: true }], chats: [a, b] });
+        if (endpoint === "/api/federation/agents" || endpoint === "/api/remote-calls") return json([]);
         if (endpoint === "/api/agents") return json([{ backend: "codex", enabled: true, installed: true, catalog: { models: [] } }]);
         if (endpoint === "/api/permissions") return json({ backend: "codex", default: "ask", modes: [{ id: "ask", available: true }] });
         if (request.method() === "POST" && endpoint.endsWith("/queue")) {
@@ -148,6 +150,13 @@ try {
       });
       await page.goto(origin + "/?chat=chat-A");
       const composer = page.locator("#chat-message");
+      const openChat = async (title) => {
+        try {
+          await page.locator(".nav-chat-open").filter({ hasText: title }).first().click({ timeout: 5000 });
+        } catch (error) {
+          throw new Error(`${scenario}: ${title} navigation failed; ${JSON.stringify(errors)}; ${(await page.locator("body").innerText()).slice(0, 1200)}`, { cause: error });
+        }
+      };
       if (touch) {
         assert.equal(await page.evaluate(() => matchMedia("(pointer: coarse)").matches), true);
         let draft = "Touch draft";
@@ -163,7 +172,7 @@ try {
         await composer.fill("");
       }
       if (shortcuts) {
-        await page.locator(".nav-chat").filter({ hasText: "Running B" }).first().click();
+        await openChat("Running B");
         await page.getByText("B is working", { exact: true }).waitFor();
         const queueIDs = () => page.locator(".queued-message").evaluateAll(rows => rows.map(row => row.dataset.queueId));
         const queueResponse = () => page.waitForResponse(response => new URL(response.url()).pathname.endsWith("/queue"));
@@ -224,11 +233,11 @@ try {
         continue;
       }
       if (editing) {
-        await page.locator(".nav-chat").filter({ hasText: "Running B" }).first().click();
+        await openChat("Running B");
         await page.getByText("B is working", { exact: true }).waitFor();
         await composer.fill("Existing draft");
         if (scenario === "edit-limit") {
-          await page.locator("input[type=file]").setInputFiles(Array.from({ length: 6 }, (_, i) => ({ name: `existing-${i}.txt`, mimeType: "text/plain", buffer: Buffer.from("existing") })));
+          await page.locator('input[type="file"][aria-label="Add files or images"]').setInputFiles(Array.from({ length: 6 }, (_, i) => ({ name: `existing-${i}.txt`, mimeType: "text/plain", buffer: Buffer.from("existing") })));
           await page.getByText("existing-5.txt", { exact: true }).waitFor();
         }
         const edited = page.waitForResponse(response => new URL(response.url()).pathname.endsWith("/queue") && response.request().postDataJSON().action === (scenario === "edit-limit" ? "draft" : "edit"), { timeout: 10000 }).catch(async error => {
@@ -239,10 +248,10 @@ try {
         await page.getByRole("menuitem", { name: "Edit message" }).click();
         if (scenario === "edit-navigation") {
           await editPosted;
-          await page.locator(".nav-chat").filter({ hasText: "Chat A" }).first().click();
+          await openChat("Chat A");
           releaseFirst(); await edited;
           await page.waitForFunction(() => !document.querySelector("#chat-message").disabled);
-          await page.locator(".nav-chat").filter({ hasText: "Running B" }).first().click();
+          await openChat("Running B");
         } else await edited;
         if (["edit-conflict", "edit-error", "edit-limit"].includes(scenario)) {
           await page.getByText(scenario === "edit-conflict" ? "This message is no longer queued" : scenario === "edit-error" ? "Edit request failed" : "Attach at most 6 files, up to 16 MB total", { exact: true }).waitFor();
@@ -250,7 +259,7 @@ try {
           assert.equal(await page.locator(".queued-message").count(), 1);
           assert.deepEqual(requests.map(request => request.action), scenario === "edit-limit" ? ["draft"] : ["draft", "edit"]);
         } else {
-          const expected = "  Queued original\nmessage  " + (scenario === "edit-navigation" ? "" : "\n\nExisting draft");
+          const expected = "  Queued original\nmessage  \n\nExisting draft";
           await page.waitForFunction(value => document.querySelector("#chat-message").value === value, expected);
           assert.equal(await page.locator(".queued-message").count(), 0);
           await page.locator(".composer-wrap").getByText("notes.txt", { exact: true }).waitFor();
@@ -265,7 +274,7 @@ try {
       await page.getByRole("button", { name: "Send message", exact: true }).click();
       await firstPosted;
       if (scenario !== "same-chat") {
-        await page.locator(".nav-chat").filter({ hasText: "Running B" }).first().click();
+        await openChat("Running B");
         await page.getByText("B is working", { exact: true }).waitFor();
       }
       const action = page.locator(".composer-actions .send");
@@ -292,7 +301,7 @@ try {
       if (scenario.includes("attachment")) {
         releaseFirst();
         await page.waitForFunction(() => !document.querySelector(".attachment-add").disabled);
-        await page.locator("input[type=file]").setInputFiles({ name: "retained.png", mimeType: "image/png", buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a/nkAAAAASUVORK5CYII=", "base64") });
+        await page.locator('input[type="file"][aria-label="Add files or images"]').setInputFiles({ name: "retained.png", mimeType: "image/png", buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a/nkAAAAASUVORK5CYII=", "base64") });
         await page.getByRole("button", { name: "Remove retained.png", exact: true }).waitFor();
       }
       const matchesDelivery = request => request.url().includes("/messages") && request.method() === "POST" &&
@@ -335,7 +344,7 @@ try {
         await page.screenshot({ path: path.join(root, `build/artifacts/message-delivery/web-${scenario}-sending.png`) });
       }
       if (scenario === "queue-navigation") {
-        await page.locator(".nav-chat").filter({ hasText: "Chat A" }).first().click();
+        await openChat("Chat A");
         await composer.fill("Other chat draft");
         assert.equal(await page.locator(".message-delivery-status").count(), 0);
       }
@@ -370,7 +379,7 @@ try {
       releaseFirst();
       if (scenario === "queue") {
         await page.waitForFunction(() => !document.querySelector(".attachment-add").disabled);
-        await page.locator("input[type=file]").setInputFiles({ name: "followup.txt", mimeType: "text/plain", buffer: Buffer.from("Attachment only") });
+        await page.locator('input[type="file"][aria-label="Add files or images"]').setInputFiles({ name: "followup.txt", mimeType: "text/plain", buffer: Buffer.from("Attachment only") });
         const remove = page.getByRole("button", { name: "Remove followup.txt", exact: true });
         await remove.waitFor();
         await assertAction("Send message", "submit");

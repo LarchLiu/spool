@@ -193,6 +193,14 @@ import {
 } from "./permission-picker";
 import type { MessageKey } from "./i18n";
 import "./style.css";
+
+type ComposerContent = { text: string; files: DraftAttachment[] };
+type FailedComposerSend = ComposerContent & { id: string; error: string };
+type ComposerDraft = ComposerContent & { failed: FailedComposerSend[] };
+const emptyComposer: ComposerDraft = { text: "", files: [], failed: [] };
+const composerKey = (project: string, chat: string) => JSON.stringify([project, chat]);
+const hasComposerContent = ({ text, files }: ComposerContent) => !!text || !!files.length;
+
 function App() {
   const [preferences, setPreferences] = useState<UIPreferences>(() => {
     try { return parsePreferences(localStorage.getItem((appBasePath() === "/" ? "" : appBasePath()) + preferencesStorageKey)); }
@@ -250,7 +258,6 @@ function App() {
   const sidebarPreferences = useSidebarPreferences(user?.id, fail);
   const sessionNotifications = useSessionNotifications(user?.id, chatID);
   const [online, setOnline] = useState<Online[]>([]),
-    [draft, setDraft] = useState(""),
     [posting, setPosting] = useState(false),
     [connected, setConnected] = useState(true),
     [sidebar, setSidebar] = useState(false),
@@ -570,14 +577,71 @@ function App() {
   );
   const [install, setInstall] = useState<BeforeInstallPromptEvent | null>(null),
     [update, setUpdate] = useState(false);
-  const [files, setFiles] = useState<DraftAttachment[]>([]);
+  const composerDrafts = useRef(new Map<string, ComposerDraft>());
+  const composerURLs = useRef(new Set<string>());
+  const latestComposerNavigation = useRef(new Set<string>());
+  const composerSession = useRef(0);
+  const pendingComposer = useRef<{ key: string; removed: boolean; files: DraftAttachment[] } | null>(null);
+  const [, refreshComposer] = useState(0);
+  const draftKey = composerKey(project, chatID);
+  const { text: draft, files, failed: failedSends } = composerDrafts.current.get(draftKey) || emptyComposer;
+  function updateComposerDraft(key: string, next: ComposerDraft, activeKey = draftKey) {
+    const cache = composerDrafts.current;
+    cache.delete(key);
+    if (hasComposerContent(next) || next.failed.length) cache.set(key, next);
+    // Bound retained drafts (including failed sends) by count and byte size.
+    // Keep the current editor intact; evict the oldest unopened drafts first.
+    const size = (value: ComposerDraft) => [value, ...value.failed].reduce(
+      (total, entry) => total + entry.text.length * 2 + entry.files.reduce((bytes, file) => bytes + file.size, 0), 0,
+    );
+    const fileCount = (value: ComposerDraft) => [value, ...value.failed].reduce((total, entry) => total + entry.files.length, 0);
+    let count = 0, bytes = 0, attachments = 0;
+    for (const value of cache.values()) {
+      count += 1 + value.failed.length;
+      bytes += size(value);
+      attachments += fileCount(value);
+    }
+    const overLimit = () => count > 32 || attachments > 48 || bytes > 48 * 1024 * 1024;
+    for (const [id, value] of cache) {
+      if (!overLimit()) break;
+      if (id === activeKey) continue;
+      cache.delete(id);
+      count -= 1 + value.failed.length;
+      bytes -= size(value);
+      attachments -= fileCount(value);
+    }
+    const current = cache.get(activeKey);
+    if (current) {
+      const failed = [...current.failed];
+      while (failed.length && overLimit()) {
+        const removed = failed.shift()!;
+        bytes -= size({ ...emptyComposer, ...removed });
+        attachments -= removed.files.length;
+        count--;
+      }
+      if (failed.length !== current.failed.length) cache.set(activeKey, { ...current, failed });
+    }
+    refreshComposer((value) => value + 1);
+  }
+  function setDraft(value: string | ((text: string) => string)) {
+    const current = composerDrafts.current.get(draftKey) || emptyComposer;
+    updateComposerDraft(draftKey, { ...current, text: typeof value === "string" ? value : value(current.text) });
+  }
+  function setFiles(value: DraftAttachment[] | ((files: DraftAttachment[]) => DraftAttachment[])) {
+    const current = composerDrafts.current.get(draftKey) || emptyComposer;
+    const files = typeof value === "function" ? value(current.files) : value;
+    trackComposerAttachments(files);
+    updateComposerDraft(draftKey, { ...current, files });
+  }
+  function trackComposerAttachments(files: DraftAttachment[]) {
+    for (const file of files) if (file.preview_url) composerURLs.current.add(file.preview_url);
+  }
   const [localDeliveries, setLocalDeliveries] = useState<LocalDelivery[]>([]);
   const localDeliveriesRef = useRef(localDeliveries);
   localDeliveriesRef.current = localDeliveries;
-  function retireDelivery(value: LocalDelivery, keepFiles = false) {
+  function retireDelivery(value: LocalDelivery) {
     if (value.retired) return;
     value.retired = true;
-    if (!keepFiles) releaseAttachments(value.files);
     setLocalDeliveries(current => current.filter(item => item !== value));
   }
   const visibleDeliveries = localDeliveries.filter(value => value.owner === user?.id && (value.first?.chatID || value.chatID) === chat?.id);
@@ -601,7 +665,7 @@ function App() {
     if (issue) { setError(t(issue as MessageKey)); return; }
     setDraft(current => [value.message, current].filter(Boolean).join("\n\n"));
     setFiles(current => [...current, ...value.files]);
-    retireDelivery(value, true);
+    retireDelivery(value);
     requestAnimationFrame(() => document.getElementById("chat-message")?.focus());
   }
   const [draftVersion, setDraftVersion] = useState(0);
@@ -628,15 +692,16 @@ function App() {
   const editedQueueDrafts = useRef(
     new Map<string, { message: string; files: DraftAttachment[] }>(),
   );
-  const editedDraftKey = (owner: string | undefined, id: string) =>
-    `${owner}/${id}`;
   function restoreEditedQueueDraft(id: string) {
-    const key = editedDraftKey(activeUser.current, id);
-    const restored = editedQueueDrafts.current.get(key);
+    const destination = composerKey(selection.current.project, id);
+    const restored = editedQueueDrafts.current.get(destination);
     if (!restored) return;
-    editedQueueDrafts.current.delete(key);
-    setDraft(current => [restored.message, current].filter(Boolean).join("\n\n"));
-    setFiles(current => [...current, ...restored.files]);
+    editedQueueDrafts.current.delete(destination);
+    const current = composerDrafts.current.get(destination) || emptyComposer;
+    trackComposerAttachments(restored.files);
+    updateComposerDraft(destination, {
+      ...current, text: [restored.message, current.text].filter(Boolean).join("\n\n"), files: [...current.files, ...restored.files],
+    }, destination);
     requestAnimationFrame(() =>
       document.getElementById("chat-message")?.focus(),
     );
@@ -670,8 +735,8 @@ function App() {
   const filesRef = useRef(files);
   filesRef.current = files;
   useEffect(() => () => {
-    releaseAttachments(filesRef.current);
-    for (const value of localDeliveriesRef.current) releaseAttachments(value.files);
+    for (const url of composerURLs.current) URL.revokeObjectURL(url);
+    composerURLs.current.clear();
     for (const draft of editedQueueDrafts.current.values())
       releaseAttachments(draft.files);
   }, []);
@@ -698,6 +763,61 @@ function App() {
   const adoptedChatID = useRef("");
   selection.current = { project, chatID, draftVersion };
   activeUser.current = user?.id;
+  useLayoutEffect(() => {
+    const value = composerDrafts.current.get(draftKey);
+    if (value) {
+      composerDrafts.current.delete(draftKey);
+      composerDrafts.current.set(draftKey, value);
+    }
+  }, [draftKey]);
+  // Cached draft, optimistic turn, and open preview may share the same URL.
+  // Release only once the last consumer is gone, including after eviction.
+  useEffect(() => {
+    const used = new Set<string>();
+    const retain = (items: readonly Attachment[]) => {
+      for (const file of items) if (file.preview_url) used.add(file.preview_url);
+    };
+    for (const value of composerDrafts.current.values()) {
+      retain(value.files);
+      for (const failed of value.failed) retain(failed.files);
+    }
+    if (pendingComposer.current && !pendingComposer.current.removed) retain(pendingComposer.current.files);
+    for (const turn of chat?.turns || []) retain(turn.attachments || []);
+    for (const delivery of localDeliveries) if (!delivery.retired) retain(delivery.files);
+    if (preview) used.add(preview.url);
+    for (const url of composerURLs.current) if (!used.has(url)) {
+      URL.revokeObjectURL(url);
+      composerURLs.current.delete(url);
+    }
+  });
+  function adoptComposer(from: string, to: string) {
+    const cached = composerDrafts.current.get(from);
+    if (from === to || !cached) return;
+    composerDrafts.current.delete(from);
+    updateComposerDraft(to, cached, to);
+  }
+  function pruneComposerDrafts(nextProjects: Project[], nextChats: Chat[], removedChat?: Chat) {
+    const projects = new Set(nextProjects.map(item => item.id));
+    const chats = new Set(nextChats.map(item => composerKey(item.project_id, item.id)));
+    const removed = removedChat && composerKey(removedChat.project_id, removedChat.id);
+    const isRemoved = (key: string) => {
+      const [project] = JSON.parse(key) as [string, string];
+      return !projects.has(project) || key === removed || (latestComposerNavigation.current.has(key) && !chats.has(key));
+    };
+    const pending = pendingComposer.current;
+    if (pending && isRemoved(pending.key)) pending.removed = true;
+    let changed = false;
+    for (const key of composerDrafts.current.keys()) if (isRemoved(key)) {
+      composerDrafts.current.delete(key);
+      changed = true;
+    }
+    for (const [key, draft] of editedQueueDrafts.current) if (isRemoved(key)) {
+      releaseAttachments(draft.files);
+      editedQueueDrafts.current.delete(key);
+    }
+    latestComposerNavigation.current = chats;
+    if (changed) refreshComposer(value => value + 1);
+  }
   function latest() {
     follow.current = true;
     history.current?.scrollTo({
@@ -771,11 +891,10 @@ function App() {
       setChatID("");
       setAppearanceOpen(false);
       setAvatarOpen(false);
-      setDraft("");
-      setFiles((old) => {
-        releaseAttachments(old);
-        return [];
-      });
+      composerSession.current++;
+      pendingComposer.current = null;
+      composerDrafts.current.clear();
+      latestComposerNavigation.current.clear();
       setPreview(null);
       setCSRF("");
     };
@@ -987,6 +1106,7 @@ function App() {
           can_control: next.can_control,
         };
       });
+      pruneComposerDrafts(p, navigationChats);
       setProjects(p);
       setChats((old) => mergeNavigationChats(old, navigationChats));
       const current = selection.current;
@@ -1144,6 +1264,7 @@ function App() {
           return new WebSocket(url);
         },
         csrf: getCSRF,
+        explicitRead: isRemoteDesktopChat(),
         visible: () => document.visibilityState === "visible",
         view: () => ({
           focused: !isLocalDesktopChat() && (
@@ -1156,6 +1277,9 @@ function App() {
       },
     );
     messageStream.current = stream;
+    const offSessionForeground = isRemoteDesktopChat()
+      ? subscribeDesktopSessionForeground(stream.view)
+      : undefined;
     const resume = () => {
       if (document.visibilityState === "visible") directInbox.read();
       stream.resume();
@@ -1180,6 +1304,7 @@ function App() {
       cancelled = true;
       controller.abort();
       offSelection?.();
+      offSessionForeground?.();
       stream.close();
       if (messageStream.current === stream) messageStream.current = null;
       clearInterval(refresh);
@@ -1216,11 +1341,6 @@ function App() {
     if (adoptedChatID.current !== chatID || !chatID) {
       setError("");
       setChat(null);
-      setDraft("");
-      setFiles((old) => {
-        releaseAttachments(old);
-        return [];
-      });
     }
     adoptedChatID.current = "";
     historyAnchor.current = null;
@@ -1267,7 +1387,6 @@ function App() {
               model: v.model,
               reasoning_effort: v.reasoning_effort,
               permission_mode: v.permission_mode,
-        explicitRead: isRemoteDesktopChat(),
               status: v.status,
               transcript: v.transcript,
               history: v.history,
@@ -1277,9 +1396,6 @@ function App() {
             });
           });
           setChats((old) =>
-    const offSessionForeground = isRemoteDesktopChat()
-      ? subscribeDesktopSessionForeground(stream.view)
-      : undefined;
             old.map((c) =>
               c.id === chatID
                 ? {
@@ -1304,7 +1420,6 @@ function App() {
         open: (path) => new EventSource(appURL(path)),
         snapshot: (signal) => api<Chat>("/chats/" + chatID, undefined, signal),
         checkAuth: (signal) => api("/me", undefined, signal),
-      offSessionForeground?.();
       },
     );
   }, [project, chatID, draftVersion, user?.id]);
@@ -1604,12 +1719,19 @@ function App() {
   async function runSessionCommand(name: string, argument: string) {
     const target = chat,
       owner = user?.id,
-      origin = selection.current;
+      origin = selection.current,
+      session = composerSession.current,
+      message = draft;
     const current = () =>
-      activeUser.current === owner &&
+      composerSession.current === session && activeUser.current === owner &&
       selection.current.project === origin.project &&
       selection.current.chatID === origin.chatID &&
       selection.current.draftVersion === origin.draftVersion;
+    const consume = () => {
+      const cached = composerDrafts.current.get(draftKey);
+      if (composerSession.current === session && activeUser.current === owner && cached?.text === message)
+        updateComposerDraft(draftKey, { ...cached, text: "" }, composerKey(selection.current.project, activeID.current));
+    };
     submission.current = true;
     setPosting(true);
     setError("");
@@ -1617,7 +1739,8 @@ function App() {
     try {
       if (name === "clear" || name === "new") {
         if (argument) throw new Error(`Usage: /${name}`);
-        if (!current()) return;
+        if (!current() || !projects.some(item => item.id === project && item.can_create !== false)) return;
+        consume();
         submission.current = false;
         newChat();
       } else if (name === "agents" || name === "resume") {
@@ -1652,6 +1775,7 @@ function App() {
             model,
             reasoning_effort: effort,
           });
+          consume();
           if (!current()) return;
           setChats((old) => [
             fork,
@@ -1660,15 +1784,7 @@ function App() {
           openChat(fork);
         }
       }
-      if (
-        activeUser.current === owner &&
-        (current() ||
-          name === "fork" ||
-          name === "resume" ||
-          name === "new" ||
-          name === "clear")
-      )
-        setDraft("");
+      consume();
     } catch (error) {
       if (current()) fail(error);
     } finally {
@@ -1681,12 +1797,13 @@ function App() {
       projectID = project,
       message = draft,
       origin = selection.current;
-    let target = chat;
+    let target = chat, acceptedSelection = origin;
+    const session = composerSession.current;
     const current = () =>
-      activeUser.current === owner &&
-      selection.current.project === origin.project &&
-      selection.current.chatID === origin.chatID &&
-      selection.current.draftVersion === origin.draftVersion;
+      composerSession.current === session && activeUser.current === owner &&
+      selection.current.project === acceptedSelection.project &&
+      selection.current.chatID === acceptedSelection.chatID &&
+      selection.current.draftVersion === acceptedSelection.draftVersion;
     submission.current = true;
     setPosting(true);
     setError("");
@@ -1710,9 +1827,11 @@ function App() {
         ]);
         permissions.adoptChat(target.id);
         mcp.adoptChat(target.id);
+        adoptComposer(draftKey, composerKey(projectID, target.id));
         adoptedChatID.current = target.id;
         activeID.current = target.id;
-        origin.chatID = target.id;
+        acceptedSelection = { ...origin, chatID: target.id };
+        selection.current = acceptedSelection;
         setChatID(target.id);
         setChat(target);
       }
@@ -1746,7 +1865,9 @@ function App() {
         project: projectID,
         text: result.message,
       });
-      setDraft((value) => (value === message ? "" : value));
+      const key = composerKey(projectID, target.id);
+      const cached = composerDrafts.current.get(key);
+      if (cached?.text === message) updateComposerDraft(key, { ...cached, text: "" }, key);
     } catch (error) {
       if (current()) fail(error);
     } finally {
@@ -1835,6 +1956,7 @@ function App() {
           remote.adoptOrigin(id);
           permissions.adoptChat(id);
           mcp.adoptChat(id);
+          adoptComposer(draftKey, composerKey(origin.project, id));
           adoptedChatID.current = id;
           activeID.current = id;
           selection.current = { ...origin, chatID: id };
@@ -1918,16 +2040,16 @@ function App() {
     let id = chatID;
     const message = draft,
       projectID = project,
-      owner = user?.id;
+      owner = user?.id,
+      session = composerSession.current;
     const attached = files;
     const inputParts = makeInputTranscriptParts(message, attached);
-    let restoredFiles = false;
-    const isCurrent = () =>
-      activeUser.current === owner &&
-      activeID.current === id &&
-      selection.current.project === projectID;
-    setDraft("");
-    setFiles([]);
+    const destination = { key: draftKey, removed: false, files: attached };
+    pendingComposer.current = destination;
+    const sameSession = () => composerSession.current === session && activeUser.current === owner;
+    const isCurrent = () => sameSession() && !destination.removed &&
+      activeID.current === id && selection.current.project === projectID;
+    updateComposerDraft(draftKey, { ...emptyComposer, failed: failedSends });
     setPreview(null);
     setPermissionOpen(false);
     setPicker(false);
@@ -1968,11 +2090,14 @@ function App() {
         const stillCurrent = isCurrent();
         id = created.id;
         sending.chatID = id;
-        if (activeUser.current !== owner) return;
+        if (!sameSession() || destination.removed) return;
         setChats((old) => [created, ...old.filter((c) => c.id !== id)]);
         if (stillCurrent) {
           permissions.adoptChat(id);
           mcp.adoptChat(id);
+          const nextKey = composerKey(projectID, id);
+          adoptComposer(destination.key, nextKey);
+          destination.key = nextKey;
           adoptedChatID.current = id;
           activeID.current = id;
           selection.current = { project: projectID, chatID: id, draftVersion };
@@ -2001,13 +2126,14 @@ function App() {
       acknowledge(v);
       const stillCurrent = isCurrent();
       if (v.id !== id) {
-        if (activeUser.current !== owner) return;
+        if (!sameSession() || destination.removed) return;
         setChats((old) => [v, ...old.filter((item) => item.id !== v.id)]);
         id = v.id;
         sending.chatID = id;
         if (stillCurrent) {
           permissions.adoptChat(id);
           mcp.adoptChat(id);
+          adoptComposer(destination.key, composerKey(projectID, id));
           adoptedChatID.current = id;
           activeID.current = id;
           selection.current = { project: projectID, chatID: id, draftVersion };
@@ -2016,28 +2142,29 @@ function App() {
         }
       } else if (stillCurrent) setChat((old) => reconcile(old, v));
     } catch (e) {
-      if (isCurrent()) {
-        setDraft(message);
-        setFiles(attached);
-        restoredFiles = true;
-        fail(e);
-        if (
-          e instanceof APIError &&
-          e.code === "permission_discovery_unavailable"
-        )
-          permissions.retry();
-        if (!id) setChat(null);
-        else
-          api<Chat>("/chats/" + id)
-            .then((v) => {
-              if (isCurrent()) setChat(v);
-            })
+      if (sameSession() && !destination.removed) {
+        const activeKey = composerKey(selection.current.project, activeID.current);
+        const cached = composerDrafts.current.get(destination.key) || emptyComposer;
+        const error = e instanceof Error ? e.message : t("Request failed");
+        const failed = { id: sending.turnID, text: message, files: attached, error };
+        const occupied = hasComposerContent(cached);
+        trackComposerAttachments(attached);
+        updateComposerDraft(destination.key, occupied
+          ? { ...cached, failed: [...cached.failed, failed] }
+          : { ...cached, text: message, files: attached }, activeKey);
+        if (activeKey === destination.key) {
+          if (!occupied) setError(error);
+          if (e instanceof APIError && e.code === "permission_discovery_unavailable") permissions.retry();
+          if (!id || id !== activeID.current) setChat(null);
+          else api<Chat>("/chats/" + id)
+            .then((v) => { if (isCurrent()) setChat(v); })
             .catch(() => {});
+        }
       }
     } finally {
       acknowledge(null);
       if (pendingSend.current === sending) pendingSend.current = null;
-      if (!restoredFiles) releaseAttachments(attached);
+      if (pendingComposer.current === destination) pendingComposer.current = null;
       submission.current = false;
       setPosting(false);
     }
@@ -2161,9 +2288,10 @@ function App() {
     if (!chat || !composerWritable || deliverRef.current || preparingFiles) return;
     const target = chat.id,
       owner = user?.id,
+      session = composerSession.current,
       origin = selection.current;
     const isCurrent = () =>
-      activeUser.current === owner &&
+      composerSession.current === session && activeUser.current === owner &&
       activeID.current === target &&
       selection.current.draftVersion === origin.draftVersion;
     let prepared: DraftAttachment[] = [],
@@ -2186,8 +2314,8 @@ function App() {
       const next = await api<Chat>("/chats/" + target + "/queue", {
         id, action: "edit",
       });
-      if (activeUser.current !== owner) return;
-      const key = editedDraftKey(owner, target);
+      if (composerSession.current !== session || activeUser.current !== owner) return;
+      const key = composerKey(origin.project, target);
       const earlier = editedQueueDrafts.current.get(key);
       editedQueueDrafts.current.set(key, {
         message: [earlier?.message, restored.message]
@@ -2259,13 +2387,14 @@ function App() {
       setError(t(validation as MessageKey));
       return;
     }
+    const session = composerSession.current;
     const key = `${project}/${chatID}/${draftVersion}/${user?.id}`;
     setPreparingFiles(true);
     setError("");
     try {
       const prepared = await prepareAttachments(selected);
       if (
-        key !==
+        composerSession.current !== session || key !==
         `${selection.current.project}/${activeID.current}/${selection.current.draftVersion}/${activeUser.current}`
       ) {
         releaseAttachments(prepared);
@@ -2299,7 +2428,10 @@ function App() {
     setPreferences(next);
   }
   function openChat(chat: Chat) {
+    const notificationID = sessionNotifications.eventID(chat.id);
     sessionNotifications.dismiss(chat.id);
+    if (isRemoteDesktopChat() && notificationID)
+      messageStream.current?.readChat(chat.id, notificationID);
     activeID.current = chat.id;
     selection.current = {
       project: chat.project_id,
@@ -2322,6 +2454,7 @@ function App() {
     const navigation = await api<Navigation>("/chats/" + chat.id + "/" + action, {});
     if (activeUser.current !== owner) return;
     sidebarPreferences.accept(navigation.sidebar);
+    pruneComposerDrafts(navigation.projects, navigation.chats, navigation.chats.some(item => item.id === chat.id) ? undefined : chat);
     setProjects(navigation.projects);
     setChats((old) => mergeNavigationChats(old, navigation.chats));
     if (activeID.current === chat.id && !navigation.chats.some((item) => item.id === chat.id)) {
@@ -2428,10 +2561,7 @@ function App() {
                 <DesktopSettingsLink t={t} />
               </div>
             )}
-    const notificationID = sessionNotifications.eventID(chat.id);
             <form onSubmit={login}>
-    if (isRemoteDesktopChat() && notificationID)
-      messageStream.current?.readChat(chat.id, notificationID);
               <span className="eyebrow">{t("Welcome back")}</span>
               <h2>{t("Sign in to your workspace")}</h2>
               <p>
@@ -2926,6 +3056,21 @@ function App() {
               </button>
             </div>
           )}
+          {composerWritable && failedSends.map(failed => (
+            <div className="error dismissible-error" role="alert" key={failed.id}>
+              <span>{failed.error || t("Send failed")}</span>
+              <button type="button" disabled={hasComposerContent({ text: draft, files })} onClick={() => {
+                const current = composerDrafts.current.get(draftKey);
+                if (!current || hasComposerContent(current)) return;
+                updateComposerDraft(draftKey, { text: failed.text, files: failed.files, failed: current.failed.filter(item => item !== failed) });
+                requestAnimationFrame(() => document.getElementById("chat-message")?.focus());
+              }}>{t("Edit message")}</button>
+              <button type="button" className="icon" aria-label={t("Dismiss")} title={t("Dismiss")} onClick={() => {
+                const current = composerDrafts.current.get(draftKey);
+                if (current) updateComposerDraft(draftKey, { ...current, failed: current.failed.filter(item => item !== failed) });
+              }}><X size={15} /></button>
+            </div>
+          ))}
           {composerWritable && selectedAvailable && !activeTurn && !remote.target && (
             <PermissionStatus
               value={permissions}
@@ -3000,10 +3145,7 @@ function App() {
                   t={t}
                   onPreview={(file, url) => setPreview({ file, url })}
                   onRemove={(id) =>
-                    setFiles((old) => {
-                      releaseAttachments(old.filter((file) => file.id === id));
-                      return old.filter((file) => file.id !== id);
-                    })
+                    setFiles((old) => old.filter((file) => file.id !== id))
                   }
                 />
               </div>

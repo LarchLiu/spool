@@ -71,6 +71,10 @@ try {
       page.setDefaultTimeout(10000);
       const errors = [],
         submissions = [];
+      let releaseCreation;
+      let creationGate;
+      let rejectMessage = false, messageGate, releaseMessage, createdCount = 0;
+      const rejectedBodies = [];
       page.on("pageerror", (error) => errors.push(String(error)));
       await page.addInitScript((desktop) => {
         localStorage.setItem(
@@ -83,6 +87,7 @@ try {
         }
         window.WebSocket = class extends EventTarget {
           readyState = 0;
+          constructor() { super(); window.workspaceSocket = this; }
           send() {}
           close() {
             this.readyState = 3;
@@ -104,6 +109,12 @@ try {
           can_control: false,
         },
       ];
+      const projects = [
+        { id: "project", name: "Project" },
+        { id: "other", name: "Other project" },
+        { id: "read-only", name: "Read-only project", can_create: false },
+      ];
+      const publishNavigation = () => page.evaluate(data => window.workspaceSocket.onmessage({ data: JSON.stringify({ type: "navigation", data }) }), { projects, chats });
       await page.route("**/api/**", async (route) => {
         const request = route.request(),
           endpoint = new URL(request.url()).pathname;
@@ -117,6 +128,8 @@ try {
             user: { id: "owner", nickname: "Owner" },
             csrf: "fixture",
           });
+        if (endpoint === "/api/login")
+          return json({ user: { id: "owner", nickname: "Owner" }, csrf: "fixture" });
         if (endpoint === "/api/version") return json({ version: "fixture" });
         if (endpoint === "/api/profiles")
           return json({
@@ -126,10 +139,7 @@ try {
         if (endpoint === "/api/federation/agents") return json([]);
         if (endpoint === "/api/navigation")
           return json({
-            projects: [
-              { id: "project", name: "Project" },
-              { id: "read-only", name: "Read-only project", can_create: false },
-            ],
+            projects,
             chats,
           });
         const commands = ["review", "reset"].map((name) => ({
@@ -138,6 +148,7 @@ try {
           builtin: true,
           kind: "prompt",
         }));
+        commands.push({ name: "resume", description: "resume", builtin: true, kind: "client" });
         if (endpoint === "/api/agents")
           return json([
             {
@@ -154,10 +165,22 @@ try {
             modes: [{ id: "ask", available: true }],
             commands,
           });
+        if (endpoint === "/api/chats" && request.method() === "POST") {
+          if (creationGate) await creationGate;
+          const created = fixture(++createdCount === 1 ? "Created chat" : `Created ${createdCount}`, []);
+          created.project_id = request.postDataJSON().project_id;
+          chats.unshift(created);
+          return json(created);
+        }
         const chat = chats.find((chat) =>
           endpoint.startsWith(`/api/chats/${encodeURIComponent(chat.id)}`),
         );
         if (endpoint.endsWith("/messages") && request.method() === "POST") {
+          if (messageGate) await messageGate;
+          if (rejectMessage) {
+            rejectedBodies.push(request.postData());
+            return route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ error: "Draft rejected" }) });
+          }
           const message = request.postDataJSON().message;
           submissions.push(message);
           Object.assign(chat, fixture(chat.id, [...messages, message]));
@@ -175,6 +198,8 @@ try {
           return json(chat);
         return json({ path: ".", entries: [], truncated: false });
       });
+      // The native shell consumes this account-cleanup navigation.
+      await page.route("**/__desktop/remote-desktop-close", route => route.fulfill({ status: 204 }));
       await page.goto(
         `http://127.0.0.1:${server.httpServer.address().port}/?chat=${encodeURIComponent(chats[0].id)}`,
       );
@@ -185,12 +210,13 @@ try {
           () =>
             document.activeElement === document.getElementById("chat-message"),
         );
-      const expectValue = (expected) =>
-        page.waitForFunction(
-          (expected) =>
-            document.getElementById("chat-message").value === expected,
-          expected,
-        );
+      const expectValue = async (expected) => {
+        try {
+          await page.waitForFunction(expected => document.getElementById("chat-message")?.value === expected, expected);
+        } catch (error) {
+          throw new Error(`Expected ${JSON.stringify(expected)}, got ${JSON.stringify(await composer.inputValue())}`, { cause: error });
+        }
+      };
       const caret = (start, end = start) =>
         composer.evaluate(
           (element, [start, end]) => element.setSelectionRange(start, end),
@@ -304,10 +330,7 @@ try {
       await page.locator("#slash-command-menu").waitFor();
       await composer.press("ArrowDown");
       await expectValue("/");
-      assert.equal(
-        await composer.getAttribute("aria-activedescendant"),
-        "slash-command-1",
-      );
+      assert.equal(await composer.getAttribute("aria-activedescendant"), "slash-command-1");
       await composer.fill("");
       await composer.press("ArrowUp");
       await composer.press("ArrowUp");
@@ -316,9 +339,15 @@ try {
       await composer.press("ArrowUp");
       await expectValue(messages[1]);
 
+      const sendMessage = page.getByRole("button", { name: "Send message", exact: true });
+      const waitUntilSendable = () => page.waitForFunction(() => {
+        const send = document.querySelector('button.send[aria-label="Send message"]');
+        return send && !send.disabled;
+      });
       // Sending a recalled input resets browsing; chat navigation resets scope.
       await composer.fill("");
       await composer.press("ArrowUp");
+      await waitUntilSendable();
       const accepted = page.waitForResponse((response) =>
         new URL(response.url()).pathname.endsWith("/messages"),
       );
@@ -345,16 +374,185 @@ try {
       await composer.press("ArrowDown");
       await expectValue("");
 
-      // Each new draft focuses the composer, even when already in a draft.
+      const openChat = async (name) => {
+        await page.locator(".nav-chat-open").filter({ hasText: name }).first().click();
+        await expectFocus();
+      };
+      // Existing conversations retain exact text and live attachment previews.
+      await openChat("Chat A");
+      await expectValue("Latest input");
+      const savedText = "  Unsent message\nWith trailing spaces  \n";
+      await composer.fill(savedText);
+      await page.locator('input[type="file"][aria-label="Add files or images"]').setInputFiles({
+        name: "draft-image.png", mimeType: "image/png",
+        buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aT1sAAAAASUVORK5CYII=", "base64"),
+      });
+      await page.locator(".composer-attachments").getByRole("button", { name: "Preview draft-image.png", exact: true }).waitFor();
+      await openChat("Chat B");
+      await expectValue("");
+      assert.equal(await page.locator(".composer-attachments").count(), 0);
+      await composer.fill("Independent B draft");
+      await openChat("Chat A");
+      await expectValue(savedText);
+      await page.waitForFunction(() => document.querySelector(".composer-attachments img")?.naturalWidth === 1);
+      const cachedAttachmentURL = await page.locator(".composer-attachments img").getAttribute("src");
+      await openChat("Chat B");
+      await expectValue("Independent B draft");
+      await composer.fill("");
+      await openChat("Chat A");
+      await openChat("Chat B");
+      await expectValue("");
+
+      // The project's new-chat draft survives repeated opens and navigation.
+      let newDraft = "";
       for (const draft of ["First new draft", "Second new draft"]) {
         await page
           .getByRole("button", { name: "New chat in Project", exact: true })
           .click();
         await expectFocus();
-        await expectValue("");
-        await page.keyboard.insertText(draft);
+        await expectValue(newDraft);
+        await composer.fill(draft);
         await expectValue(draft);
+        newDraft = draft;
       }
+      await openChat("Chat A");
+      await expectValue(savedText);
+      await page.getByRole("button", { name: "New chat in Project", exact: true }).click();
+      await expectValue(newDraft);
+      await page.getByRole("button", { name: "New chat in Other project", exact: true }).click();
+      await expectValue("");
+      await composer.fill("Other project's draft");
+      await page.getByRole("button", { name: "New chat in Project", exact: true }).click();
+      await expectValue(newDraft);
+      await page.getByRole("button", { name: "New chat in Other project", exact: true }).click();
+      await expectValue("Other project's draft");
+
+      // Assigning the first chat ID keeps text typed while creation is pending.
+      await page.getByRole("button", { name: "New chat in Project", exact: true }).click();
+      await composer.fill("First message");
+      await waitUntilSendable();
+      creationGate = new Promise(resolve => { releaseCreation = resolve; });
+      const creating = page.waitForRequest(request => new URL(request.url()).pathname === "/api/chats" && request.method() === "POST");
+      await composer.press("Enter");
+      await creating;
+      await expectValue("");
+      await composer.fill("Newer draft during first send");
+      const firstSent = page.waitForResponse(response => new URL(response.url()).pathname.endsWith("/messages"));
+      releaseCreation();
+      await firstSent;
+      await expectValue("Newer draft during first send");
+      await openChat("Chat B");
+      await expectValue("");
+      await openChat("Created chat");
+      await expectValue("Newer draft during first send");
+      await page.getByRole("button", { name: "New chat in Project", exact: true }).click();
+      await expectValue("");
+      await openChat("Created chat");
+      await expectValue("Newer draft during first send");
+      rejectMessage = true;
+      await composer.fill("  Failed send draft  ");
+      await sendMessage.click();
+      await page.getByRole("alert").filter({ hasText: "Draft rejected" }).waitFor();
+      await expectValue("  Failed send draft  ");
+      await openChat("Chat B");
+      await openChat("Created chat");
+      await expectValue("  Failed send draft  ");
+
+      const imageInput = page.locator('input[type="file"][aria-label="Add files or images"]');
+      const image = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aT1sAAAAASUVORK5CYII=", "base64");
+      const pauseMessage = () => {
+        messageGate = new Promise(resolve => { releaseMessage = resolve; });
+        return page.waitForRequest(request => request.method() === "POST" && new URL(request.url()).pathname.endsWith("/messages"));
+      };
+      const finishMessage = async () => {
+        const replied = page.waitForResponse(response => new URL(response.url()).pathname.endsWith("/messages"));
+        releaseMessage(); messageGate = undefined;
+        await replied;
+      };
+      const imageLoaded = () => page.waitForFunction(() => document.querySelector(".composer-attachments img")?.naturalWidth === 1);
+      const exact = "  Rejected image\nwith trailing spaces  \n";
+      for (const newer of [false, true]) {
+        await composer.fill(exact);
+        await imageInput.setInputFiles({ name: "retry.png", mimeType: "image/png", buffer: image });
+        await imageLoaded();
+        await waitUntilSendable();
+        const uploadStarted = pauseMessage();
+        await sendMessage.click();
+        await uploadStarted;
+        await expectValue("");
+        if (newer) await composer.fill("Newer input in the origin");
+        await openChat("Chat B");
+        await composer.fill("Keep B independent");
+        await finishMessage();
+        await expectValue("Keep B independent");
+        await openChat("Created chat");
+        if (newer) {
+          await expectValue("Newer input in the origin");
+          const edit = page.getByRole("button", { name: "Edit message", exact: true });
+          await edit.waitFor();
+          assert.equal(await edit.isEnabled(), false);
+          await composer.fill("");
+          await edit.click();
+        }
+        await expectValue(exact);
+        await imageLoaded();
+        await page.getByRole("button", { name: "Remove retry.png", exact: true }).click();
+        assert.match(rejectedBodies.at(-1), /filename="retry.png"/);
+      }
+      // If creation completed in the background, the project draft never adopted its ID.
+      await page.getByRole("button", { name: "New chat in Project", exact: true }).click();
+      await composer.fill("  Background first message\n");
+      await waitUntilSendable();
+      creationGate = new Promise(resolve => { releaseCreation = resolve; });
+      const backgroundCreating = page.waitForRequest(request => new URL(request.url()).pathname === "/api/chats" && request.method() === "POST");
+      const backgroundSending = pauseMessage();
+      await composer.press("Enter");
+      await backgroundCreating;
+      await openChat("Chat B");
+      releaseCreation(); creationGate = undefined;
+      await backgroundSending;
+      await finishMessage();
+      await expectValue("Keep B independent");
+      await page.getByRole("button", { name: "New chat in Project", exact: true }).click();
+      await expectValue("  Background first message\n");
+      await openChat("Created 2");
+      await expectValue("");
+
+      // A navigation command consumes only its origin; the destination's draft stays put.
+      await composer.fill("/resume Chat B");
+      await sendMessage.click();
+      await expectValue("Keep B independent");
+      await openChat("Created 2");
+      await expectValue("");
+
+      // An authoritative removal prunes inactive drafts and revokes only their URLs.
+      const removed = fixture("Removed chat", []);
+      chats.push(removed);
+      await publishNavigation();
+      await openChat(removed.id);
+      await composer.fill("Draft for removed chat");
+      await imageInput.setInputFiles({ name: "removed.png", mimeType: "image/png", buffer: image });
+      await imageLoaded();
+      const removedURL = await page.locator(".composer-attachments img").getAttribute("src");
+      await openChat("Chat B");
+      chats.splice(chats.indexOf(removed), 1);
+      await publishNavigation();
+      await page.waitForFunction(url => fetch(url).then(() => false, () => true), removedURL);
+      assert.equal(await page.evaluate(url => fetch(url).then(response => response.ok), cachedAttachmentURL), true);
+
+      // The global count bound evicts the oldest unopened draft, including its image URL.
+      const overflow = Array.from({ length: 32 }, (_, i) => fixture(`Overflow-${String(i).padStart(2, "0")}`, []));
+      for (const [index, item] of overflow.entries()) {
+        item.updated_at = 100 + index;
+        chats.push(item);
+        await publishNavigation();
+        await openChat(item.id);
+        await composer.fill(`Draft for ${item.id}`);
+      }
+      await page.waitForFunction(url => fetch(url).then(() => false, () => true), cachedAttachmentURL);
+      await expectValue("Draft for Overflow-31");
+      chats.splice(chats.length - overflow.length, overflow.length);
+      await publishNavigation();
 
       await page
         .locator(".nav-chat-open")
@@ -371,12 +569,39 @@ try {
       );
       await page.keyboard.insertText("Cannot edit");
       await expectValue("");
+
+      // Expiring an account clears both active and cached drafts and blob URLs.
+      await openChat("Chat A");
+      await imageInput.setInputFiles({ name: "expire.png", mimeType: "image/png", buffer: image });
+      await imageLoaded();
+      const expiredURL = await page.locator(".composer-attachments img").getAttribute("src");
+      await page.getByRole("button", { name: "New chat in Other project", exact: true }).click();
+      await composer.fill("Account-owned local draft");
+      await page.evaluate(() => window.dispatchEvent(new Event("auth-expired")));
+      if (desktop) await page.locator(".desktop-server-welcome").getByRole("button", { name: "Sign in", exact: true }).click();
+      await page.getByRole("textbox", { name: "Username", exact: true }).fill("owner");
+      await page.getByLabel("Password", { exact: true }).fill("fixture-password");
+      await page.getByRole("button", { name: "Enter workspace", exact: true }).click();
+      await openChat("Chat A");
+      await expectValue("");
+      assert.equal(await page.locator(".composer-attachments").count(), 0);
+      assert.equal(await page.evaluate(url => fetch(url).then(() => false, () => true), expiredURL), true);
+      await openChat("Created chat");
+      await expectValue("");
+      await page.getByRole("button", { name: "New chat in Other project", exact: true }).click();
+      await expectValue("");
       assert.deepEqual(errors, []);
       console.log({
         shell: desktop ? "desktop" : "web",
         historyRecall: true,
         historyCaretAtEnd: true,
         draftRestored: true,
+        perChatDrafts: true,
+        attachmentDrafts: true,
+        perProjectNewChatDrafts: true,
+        firstSendDraftAdoption: true,
+        failedSendDraftRestored: true,
+        expiredAccountDraftsCleared: true,
         editing: true,
         cursorAndIME: true,
         slashMenu: true,
