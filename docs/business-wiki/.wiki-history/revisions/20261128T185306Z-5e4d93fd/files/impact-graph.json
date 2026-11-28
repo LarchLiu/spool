@@ -1,0 +1,1698 @@
+{
+  "schema_version": "1.0.0",
+  "project_name": "Spool",
+  "source_sha": "0429488f4caadabaa5746fa3027e85171aa59172",
+  "generated_at": "2026-11-28T18:53:06.435Z",
+  "scope": {
+    "domain_count": 7,
+    "feature_count": 44,
+    "flow_count": 14,
+    "state_machine_count": 5,
+    "feature_count_definition": "各业务域功能能力清单中的一行对应一项；同一业务链路的多个入口分别列示，不等同于端点总数",
+    "risk_severity_basis": "管理决策分析，不代表生产事件发生率",
+    "partial_feature_count": 3,
+    "analysis_boundary": "当前仓库工作区；已列关系按源码核实。partial 的缺口见 unknowns；不承诺第三方工具内部依赖完整。"
+  },
+  "domains": [
+    {
+      "id": "access",
+      "name": "身份与授权",
+      "doc": "domains/access.md"
+    },
+    {
+      "id": "workspace",
+      "name": "项目与文件资产",
+      "doc": "domains/workspace.md"
+    },
+    {
+      "id": "agent",
+      "name": "AI 会话与执行",
+      "doc": "domains/agent.md"
+    },
+    {
+      "id": "collaboration",
+      "name": "团队协作与通知",
+      "doc": "domains/collaboration.md"
+    },
+    {
+      "id": "automation",
+      "name": "自动化交付",
+      "doc": "domains/automation.md"
+    },
+    {
+      "id": "connectivity",
+      "name": "跨设备与跨服务器访问",
+      "doc": "domains/connectivity.md"
+    },
+    {
+      "id": "devices",
+      "name": "远程桌面与设备共享",
+      "doc": "domains/devices.md"
+    }
+  ],
+  "features": [
+    {
+      "id": "acc_accounts",
+      "name": "账号创建、修改、禁用与移除",
+      "domain_id": "access",
+      "trigger": "admin_action",
+      "actors": [
+        "主机管理者"
+      ],
+      "flow_doc": "flows/login-and-revocation.md",
+      "reads_entities": [
+        "User"
+      ],
+      "writes_entities": [
+        "User",
+        "Login",
+        "PushSubscription"
+      ],
+      "external_deps": [],
+      "code_refs": [
+        "internal/workspace/management.go:224"
+      ],
+      "analysis_status": "confirmed",
+      "unknowns": []
+    },
+    {
+      "id": "acc_login",
+      "name": "登录与退出",
+      "domain_id": "access",
+      "trigger": "user_action",
+      "actors": [
+        "本地用户"
+      ],
+      "flow_doc": "flows/login-and-revocation.md",
+      "reads_entities": [
+        "User"
+      ],
+      "writes_entities": [
+        "Login",
+        "PushSubscription"
+      ],
+      "external_deps": [],
+      "code_refs": [
+        "internal/workspace/server.go:258",
+        "internal/workspace/auth.go:89"
+      ],
+      "analysis_status": "confirmed",
+      "unknowns": []
+    },
+    {
+      "id": "acc_project_permissions",
+      "name": "项目成员与会话权限配置",
+      "domain_id": "access",
+      "trigger": "admin_action",
+      "actors": [
+        "主机管理者"
+      ],
+      "flow_doc": "flows/project-access.md",
+      "reads_entities": [
+        "User",
+        "Project"
+      ],
+      "writes_entities": [
+        "Membership"
+      ],
+      "external_deps": [],
+      "code_refs": [
+        "internal/workspace/management.go:447"
+      ],
+      "analysis_status": "confirmed",
+      "unknowns": []
+    },
+    {
+      "id": "acc_chat_access",
+      "name": "持续检查会话操作资格",
+      "domain_id": "access",
+      "trigger": "request_check",
+      "actors": [
+        "项目成员",
+        "任务负责人"
+      ],
+      "flow_doc": "flows/chat-turn.md",
+      "reads_entities": [
+        "User",
+        "Project",
+        "Membership",
+        "Session"
+      ],
+      "writes_entities": [],
+      "external_deps": [],
+      "code_refs": [
+        "internal/workspace/server.go:754"
+      ],
+      "analysis_status": "confirmed",
+      "unknowns": []
+    },
+    {
+      "id": "acc_federated_identity",
+      "name": "联邦身份进入本机",
+      "domain_id": "access",
+      "trigger": "external_callback",
+      "actors": [
+        "联邦访问者"
+      ],
+      "flow_doc": "flows/federation-trust-login.md",
+      "reads_entities": [
+        "Trust",
+        "Ticket"
+      ],
+      "writes_entities": [
+        "User",
+        "Login",
+        "Membership"
+      ],
+      "external_deps": [
+        "SpoolPeer"
+      ],
+      "code_refs": [
+        "internal/workspace/federation.go:297"
+      ],
+      "analysis_status": "confirmed",
+      "unknowns": []
+    },
+    {
+      "id": "ws_projects",
+      "name": "建立项目与归档项目",
+      "domain_id": "workspace",
+      "trigger": "admin_action",
+      "actors": [
+        "主机管理者"
+      ],
+      "flow_doc": "flows/project-access.md",
+      "reads_entities": [
+        "User",
+        "File"
+      ],
+      "writes_entities": [
+        "Project",
+        "Membership",
+        "AutomationSchedule"
+      ],
+      "external_deps": [
+        "Git"
+      ],
+      "code_refs": [
+        "internal/workspace/management.go:415"
+      ],
+      "analysis_status": "confirmed",
+      "unknowns": []
+    },
+    {
+      "id": "ws_file_read",
+      "name": "文件树、预览与下载",
+      "domain_id": "workspace",
+      "trigger": "user_action",
+      "actors": [
+        "项目成员"
+      ],
+      "flow_doc": "flows/files-and-git.md",
+      "reads_entities": [
+        "Project",
+        "Membership",
+        "Session",
+        "File"
+      ],
+      "writes_entities": [],
+      "external_deps": [],
+      "code_refs": [
+        "internal/workspace/project_files.go:86"
+      ],
+      "analysis_status": "confirmed",
+      "unknowns": []
+    },
+    {
+      "id": "ws_worktrees",
+      "name": "跟随会话目录、切换工作副本",
+      "domain_id": "workspace",
+      "trigger": "user_action",
+      "actors": [
+        "会话查看者"
+      ],
+      "flow_doc": "flows/files-and-git.md",
+      "reads_entities": [
+        "Project",
+        "Session",
+        "Worktree"
+      ],
+      "writes_entities": [],
+      "external_deps": [
+        "Git"
+      ],
+      "code_refs": [
+        "internal/workspace/session_files.go:158"
+      ],
+      "analysis_status": "confirmed",
+      "unknowns": []
+    },
+    {
+      "id": "ws_upload",
+      "name": "上传项目文件",
+      "domain_id": "workspace",
+      "trigger": "user_action",
+      "actors": [
+        "文件上传者"
+      ],
+      "flow_doc": "flows/files-and-git.md",
+      "reads_entities": [
+        "Membership",
+        "Project"
+      ],
+      "writes_entities": [
+        "File"
+      ],
+      "external_deps": [],
+      "code_refs": [
+        "internal/workspace/project_upload.go:18"
+      ],
+      "analysis_status": "confirmed",
+      "unknowns": []
+    },
+    {
+      "id": "ws_git",
+      "name": "查看变更与版本记录及执行 Git 操作",
+      "domain_id": "workspace",
+      "trigger": "user_action",
+      "actors": [
+        "会话操作者",
+        "项目成员"
+      ],
+      "flow_doc": "flows/files-and-git.md",
+      "reads_entities": [
+        "Project",
+        "Membership",
+        "Session",
+        "File",
+        "Worktree"
+      ],
+      "writes_entities": [
+        "File",
+        "Worktree"
+      ],
+      "external_deps": [
+        "Git"
+      ],
+      "code_refs": [
+        "internal/workspace/workspace_git_operations.go:365"
+      ],
+      "analysis_status": "confirmed",
+      "unknowns": []
+    },
+    {
+      "id": "ws_external_files",
+      "name": "读取会话引用的项目外文件",
+      "domain_id": "workspace",
+      "trigger": "user_action",
+      "actors": [
+        "会话查看者"
+      ],
+      "flow_doc": "flows/files-and-git.md",
+      "reads_entities": [
+        "Project",
+        "Session",
+        "File"
+      ],
+      "writes_entities": [],
+      "external_deps": [
+        "AgentCLI"
+      ],
+      "code_refs": [
+        "internal/workspace/session_external_files.go:154"
+      ],
+      "analysis_status": "confirmed",
+      "unknowns": []
+    },
+    {
+      "id": "ai_create",
+      "name": "新建会话、选择工具、模型与思考级别",
+      "domain_id": "agent",
+      "trigger": "user_action",
+      "actors": [
+        "会话操作者"
+      ],
+      "flow_doc": "flows/chat-turn.md",
+      "reads_entities": [
+        "Project",
+        "Membership",
+        "AgentCatalog"
+      ],
+      "writes_entities": [
+        "Session"
+      ],
+      "external_deps": [
+        "AgentCLI"
+      ],
+      "code_refs": [
+        "internal/workspace/server.go:460",
+        "internal/workspace/server.go:938"
+      ],
+      "analysis_status": "confirmed",
+      "unknowns": []
+    },
+    {
+      "id": "ai_send",
+      "name": "发送文字、附件与截图材料并查看执行",
+      "domain_id": "agent",
+      "trigger": "user_action",
+      "actors": [
+        "会话操作者",
+        "会话查看者"
+      ],
+      "flow_doc": "flows/chat-turn.md",
+      "reads_entities": [
+        "Session",
+        "AgentCatalog",
+        "File",
+        "ExecutionPolicy"
+      ],
+      "writes_entities": [
+        "Session",
+        "Turn",
+        "File",
+        "Action"
+      ],
+      "external_deps": [
+        "AgentCLI"
+      ],
+      "code_refs": [
+        "internal/workspace/server.go:837",
+        "internal/workspace/server.go:1104"
+      ],
+      "analysis_status": "confirmed",
+      "unknowns": []
+    },
+    {
+      "id": "ai_queue",
+      "name": "排队、调整待发顺序、编辑、删除或插入执行",
+      "domain_id": "agent",
+      "trigger": "user_action",
+      "actors": [
+        "会话操作者"
+      ],
+      "flow_doc": "flows/chat-turn.md",
+      "reads_entities": [
+        "Session",
+        "Turn",
+        "Queue"
+      ],
+      "writes_entities": [
+        "Queue",
+        "Turn"
+      ],
+      "external_deps": [
+        "AgentCLI"
+      ],
+      "code_refs": [
+        "internal/workspace/message_queue.go:444",
+        "internal/workspace/message_queue.go:486"
+      ],
+      "analysis_status": "confirmed",
+      "unknowns": []
+    },
+    {
+      "id": "ai_stop",
+      "name": "停止与继续",
+      "domain_id": "agent",
+      "trigger": "user_action",
+      "actors": [
+        "会话操作者"
+      ],
+      "flow_doc": "flows/chat-turn.md",
+      "reads_entities": [
+        "Session",
+        "Turn"
+      ],
+      "writes_entities": [
+        "Session",
+        "Turn",
+        "Queue",
+        "Action"
+      ],
+      "external_deps": [
+        "AgentCLI"
+      ],
+      "code_refs": [
+        "internal/workspace/turn_control.go:125"
+      ],
+      "analysis_status": "confirmed",
+      "unknowns": []
+    },
+    {
+      "id": "ai_approval",
+      "name": "权限模式、执行审批与交互问题",
+      "domain_id": "agent",
+      "trigger": "agent_request",
+      "actors": [
+        "会话操作者",
+        "AI 执行者"
+      ],
+      "flow_doc": "flows/approval-and-questions.md",
+      "reads_entities": [
+        "Session",
+        "Turn",
+        "Membership",
+        "AgentCatalog",
+        "ExecutionPolicy"
+      ],
+      "writes_entities": [
+        "Approval",
+        "Action",
+        "ExecutionPolicy"
+      ],
+      "external_deps": [
+        "AgentCLI"
+      ],
+      "code_refs": [
+        "internal/workspace/composer_api.go:177",
+        "internal/workspace/composer_api.go:246"
+      ],
+      "analysis_status": "confirmed",
+      "unknowns": []
+    },
+    {
+      "id": "ai_history",
+      "name": "历史分页与本机原生会话发现",
+      "domain_id": "agent",
+      "trigger": "user_action_and_background",
+      "actors": [
+        "会话查看者",
+        "系统"
+      ],
+      "flow_doc": "flows/chat-turn.md",
+      "reads_entities": [
+        "Session",
+        "Project",
+        "File"
+      ],
+      "writes_entities": [
+        "Session"
+      ],
+      "external_deps": [
+        "AgentCLI"
+      ],
+      "code_refs": [
+        "internal/workspace/server.go:715",
+        "internal/workspace/preferences.go:118"
+      ],
+      "analysis_status": "confirmed",
+      "unknowns": []
+    },
+    {
+      "id": "ai_manage",
+      "name": "改名、分叉、切换工具、归档与删除",
+      "domain_id": "agent",
+      "trigger": "user_action",
+      "actors": [
+        "会话操作者"
+      ],
+      "flow_doc": "flows/chat-turn.md",
+      "reads_entities": [
+        "Session",
+        "Membership",
+        "Queue"
+      ],
+      "writes_entities": [
+        "Session",
+        "File",
+        "Action"
+      ],
+      "external_deps": [
+        "AgentCLI"
+      ],
+      "code_refs": [
+        "internal/workspace/server.go:760",
+        "internal/workspace/session_conversion.go:29"
+      ],
+      "analysis_status": "confirmed",
+      "unknowns": []
+    },
+    {
+      "id": "ai_commands",
+      "name": "工具原生命令与目标管理",
+      "domain_id": "agent",
+      "trigger": "user_action",
+      "actors": [
+        "会话操作者"
+      ],
+      "flow_doc": "flows/chat-turn.md",
+      "reads_entities": [
+        "Session",
+        "AgentCatalog"
+      ],
+      "writes_entities": [
+        "Session",
+        "File"
+      ],
+      "external_deps": [
+        "AgentCLI"
+      ],
+      "code_refs": [
+        "internal/workspace/goal_command.go:31",
+        "internal/workspace/server.go:829"
+      ],
+      "analysis_status": "partial",
+      "unknowns": [
+        "第三方工具每条原生命令的内部副作用与依赖未逐条拆解；已确认的是 Spool 入口、能力发现与目标管理规则。"
+      ]
+    },
+    {
+      "id": "co_share",
+      "name": "项目共享会话与任务负责人协作",
+      "domain_id": "collaboration",
+      "trigger": "admin_action_and_user_action",
+      "actors": [
+        "主机管理者",
+        "项目成员",
+        "任务负责人"
+      ],
+      "flow_doc": "flows/collaboration-messaging.md",
+      "reads_entities": [
+        "Project",
+        "Membership",
+        "Session"
+      ],
+      "writes_entities": [
+        "Project",
+        "Membership",
+        "Session"
+      ],
+      "external_deps": [],
+      "code_refs": [
+        "internal/workspace/management.go:555",
+        "internal/workspace/issues_settings.go:127"
+      ],
+      "analysis_status": "confirmed",
+      "unknowns": []
+    },
+    {
+      "id": "co_presence",
+      "name": "在线成员与资料展示",
+      "domain_id": "collaboration",
+      "trigger": "client_connection",
+      "actors": [
+        "已登录用户"
+      ],
+      "flow_doc": "flows/collaboration-messaging.md",
+      "reads_entities": [
+        "User",
+        "Login"
+      ],
+      "writes_entities": [
+        "Presence"
+      ],
+      "external_deps": [],
+      "code_refs": [
+        "internal/workspace/server.go:325",
+        "internal/workspace/server.go:434"
+      ],
+      "analysis_status": "confirmed",
+      "unknowns": []
+    },
+    {
+      "id": "co_messages",
+      "name": "私信、临时群组及在线群聊",
+      "domain_id": "collaboration",
+      "trigger": "user_action",
+      "actors": [
+        "在线用户",
+        "临时群成员"
+      ],
+      "flow_doc": "flows/collaboration-messaging.md",
+      "reads_entities": [
+        "User",
+        "Login",
+        "Group"
+      ],
+      "writes_entities": [
+        "Message",
+        "Group"
+      ],
+      "external_deps": [],
+      "code_refs": [
+        "internal/workspace/direct_messages.go:130",
+        "internal/workspace/direct_messages.go:234"
+      ],
+      "analysis_status": "confirmed",
+      "unknowns": []
+    },
+    {
+      "id": "co_events",
+      "name": "完成、失败与待审批提示",
+      "domain_id": "collaboration",
+      "trigger": "execution_event",
+      "actors": [
+        "会话参与者",
+        "任务负责人"
+      ],
+      "flow_doc": "flows/notifications.md",
+      "reads_entities": [
+        "Session",
+        "Turn",
+        "Membership",
+        "Approval"
+      ],
+      "writes_entities": [
+        "Notification"
+      ],
+      "external_deps": [],
+      "code_refs": [
+        "internal/workspace/server.go:1189",
+        "internal/workspace/composer_api.go:263"
+      ],
+      "analysis_status": "confirmed",
+      "unknowns": []
+    },
+    {
+      "id": "co_push",
+      "name": "浏览器推送订阅与撤销",
+      "domain_id": "collaboration",
+      "trigger": "user_action_and_execution_event",
+      "actors": [
+        "浏览器用户"
+      ],
+      "flow_doc": "flows/notifications.md",
+      "reads_entities": [
+        "User",
+        "Login",
+        "Session",
+        "Membership",
+        "Notification"
+      ],
+      "writes_entities": [
+        "PushSubscription"
+      ],
+      "external_deps": [
+        "PushProvider"
+      ],
+      "code_refs": [
+        "internal/workspace/web_push.go:142",
+        "internal/workspace/web_push.go:327"
+      ],
+      "analysis_status": "confirmed",
+      "unknowns": []
+    },
+    {
+      "id": "co_preferences",
+      "name": "外观、语言、头像与侧栏偏好",
+      "domain_id": "collaboration",
+      "trigger": "user_action",
+      "actors": [
+        "已登录用户"
+      ],
+      "flow_doc": "flows/collaboration-messaging.md",
+      "reads_entities": [
+        "User",
+        "Session"
+      ],
+      "writes_entities": [
+        "User",
+        "Preference"
+      ],
+      "external_deps": [],
+      "code_refs": [
+        "internal/workspace/server.go:332",
+        "internal/workspace/server.go:355"
+      ],
+      "analysis_status": "confirmed",
+      "unknowns": []
+    },
+    {
+      "id": "au_config",
+      "name": "配置 Issue 计划、标签、工具与负责人",
+      "domain_id": "automation",
+      "trigger": "admin_action",
+      "actors": [
+        "主机管理者"
+      ],
+      "flow_doc": "flows/issue-to-delivery.md",
+      "reads_entities": [
+        "Project",
+        "Membership",
+        "AgentCatalog"
+      ],
+      "writes_entities": [
+        "AutomationSchedule"
+      ],
+      "external_deps": [
+        "Git",
+        "GitHub"
+      ],
+      "code_refs": [
+        "internal/workspace/issues_settings.go:33",
+        "internal/workspace/management.go:431"
+      ],
+      "analysis_status": "confirmed",
+      "unknowns": []
+    },
+    {
+      "id": "au_schedule",
+      "name": "定期发现与领取 Issue",
+      "domain_id": "automation",
+      "trigger": "scheduled",
+      "actors": [
+        "调度系统"
+      ],
+      "flow_doc": "flows/issue-to-delivery.md",
+      "reads_entities": [
+        "Project",
+        "Membership",
+        "AutomationSchedule",
+        "IssueTask"
+      ],
+      "writes_entities": [
+        "AutomationSchedule",
+        "AutomationRun",
+        "IssueTask"
+      ],
+      "external_deps": [
+        "GitHub",
+        "Git"
+      ],
+      "code_refs": [
+        "internal/workspace/issues_scheduler.go:64",
+        "internal/issues/ledger.go:281"
+      ],
+      "analysis_status": "confirmed",
+      "unknowns": []
+    },
+    {
+      "id": "au_execute",
+      "name": "隔离执行与任务会话",
+      "domain_id": "automation",
+      "trigger": "scheduled",
+      "actors": [
+        "AI 执行者",
+        "任务负责人"
+      ],
+      "flow_doc": "flows/issue-to-delivery.md",
+      "reads_entities": [
+        "Project",
+        "IssueTask",
+        "AgentCatalog"
+      ],
+      "writes_entities": [
+        "Session",
+        "Turn",
+        "IssueTask",
+        "Worktree",
+        "File",
+        "PullRequest"
+      ],
+      "external_deps": [
+        "AgentCLI",
+        "GitHub",
+        "Git"
+      ],
+      "code_refs": [
+        "internal/workspace/issues_scheduler.go:269",
+        "internal/workspace/issues_prompt.go:67"
+      ],
+      "analysis_status": "confirmed",
+      "unknowns": []
+    },
+    {
+      "id": "au_recover",
+      "name": "故障恢复和产出核验",
+      "domain_id": "automation",
+      "trigger": "execution_event_and_scheduled",
+      "actors": [
+        "调度系统",
+        "任务负责人"
+      ],
+      "flow_doc": "flows/issue-to-delivery.md",
+      "reads_entities": [
+        "IssueTask",
+        "PullRequest",
+        "AutomationRun"
+      ],
+      "writes_entities": [
+        "IssueTask",
+        "AutomationRun",
+        "Session"
+      ],
+      "external_deps": [
+        "GitHub"
+      ],
+      "code_refs": [
+        "internal/workspace/issues_state.go:106",
+        "internal/issues/ledger.go:193"
+      ],
+      "analysis_status": "confirmed",
+      "unknowns": []
+    },
+    {
+      "id": "au_followup",
+      "name": "负责人继续任务会话",
+      "domain_id": "automation",
+      "trigger": "user_action",
+      "actors": [
+        "任务负责人"
+      ],
+      "flow_doc": "flows/issue-to-delivery.md",
+      "reads_entities": [
+        "Session",
+        "IssueTask",
+        "Membership"
+      ],
+      "writes_entities": [
+        "AutomationRun",
+        "IssueTask",
+        "Session",
+        "Turn",
+        "File",
+        "PullRequest"
+      ],
+      "external_deps": [
+        "AgentCLI",
+        "GitHub",
+        "Git"
+      ],
+      "code_refs": [
+        "internal/workspace/issues_followup.go:19"
+      ],
+      "analysis_status": "confirmed",
+      "unknowns": []
+    },
+    {
+      "id": "cn_network",
+      "name": "本机、公开加密地址与专用网络访问",
+      "domain_id": "connectivity",
+      "trigger": "admin_action_and_user_action",
+      "actors": [
+        "主机管理者",
+        "项目成员"
+      ],
+      "flow_doc": "flows/login-and-revocation.md",
+      "reads_entities": [
+        "Server",
+        "Login"
+      ],
+      "writes_entities": [
+        "Server"
+      ],
+      "external_deps": [
+        "Tailscale"
+      ],
+      "code_refs": [
+        "internal/workspace/ingress.go:35",
+        "internal/workspace/tailnet.go:25"
+      ],
+      "analysis_status": "confirmed",
+      "unknowns": []
+    },
+    {
+      "id": "cn_multiserver",
+      "name": "多服务器连接与切换",
+      "domain_id": "connectivity",
+      "trigger": "user_action",
+      "actors": [
+        "多主机用户"
+      ],
+      "flow_doc": "flows/federation-trust-login.md",
+      "reads_entities": [
+        "Server",
+        "Login"
+      ],
+      "writes_entities": [
+        "Preference"
+      ],
+      "external_deps": [
+        "SpoolPeer"
+      ],
+      "code_refs": [
+        "cmd/desktop/servers.go:146",
+        "android/app/src/main/java/com/cloudgeek/spool/android/MainActivity.java:2248"
+      ],
+      "analysis_status": "confirmed",
+      "unknowns": []
+    },
+    {
+      "id": "cn_pairing",
+      "name": "中继注册、邀请、设备审批与撤销",
+      "domain_id": "connectivity",
+      "trigger": "admin_and_device_action",
+      "actors": [
+        "主机管理者",
+        "设备用户"
+      ],
+      "flow_doc": "flows/relay-pairing.md",
+      "reads_entities": [
+        "Server",
+        "Device"
+      ],
+      "writes_entities": [
+        "Server",
+        "Device"
+      ],
+      "external_deps": [
+        "SpoolRelay"
+      ],
+      "code_refs": [
+        "internal/workspace/relay.go:243",
+        "relay/devices.go:190"
+      ],
+      "analysis_status": "confirmed",
+      "unknowns": []
+    },
+    {
+      "id": "cn_relay_web",
+      "name": "可选中继 Web/PWA 发布",
+      "domain_id": "connectivity",
+      "trigger": "admin_action",
+      "actors": [
+        "主机管理者",
+        "浏览器用户"
+      ],
+      "flow_doc": "flows/relay-pairing.md",
+      "reads_entities": [
+        "Server"
+      ],
+      "writes_entities": [
+        "Server"
+      ],
+      "external_deps": [
+        "SpoolRelay"
+      ],
+      "code_refs": [
+        "internal/workspace/relay.go:105",
+        "internal/workspace/server.go:183"
+      ],
+      "analysis_status": "confirmed",
+      "unknowns": []
+    },
+    {
+      "id": "cn_trust",
+      "name": "服务器信任申请、批准、撤销与范围设置",
+      "domain_id": "connectivity",
+      "trigger": "admin_action_and_external_callback",
+      "actors": [
+        "主机管理者"
+      ],
+      "flow_doc": "flows/federation-trust-login.md",
+      "reads_entities": [
+        "Server",
+        "Project",
+        "User"
+      ],
+      "writes_entities": [
+        "Trust",
+        "Membership",
+        "User",
+        "Login"
+      ],
+      "external_deps": [
+        "SpoolPeer"
+      ],
+      "code_refs": [
+        "internal/workspace/federation_trust.go:550",
+        "internal/workspace/federation_trust_revocation.go:145"
+      ],
+      "analysis_status": "confirmed",
+      "unknowns": []
+    },
+    {
+      "id": "cn_login",
+      "name": "跨服务器登录与持续复核",
+      "domain_id": "connectivity",
+      "trigger": "user_action_and_scheduled",
+      "actors": [
+        "联邦访问者",
+        "系统"
+      ],
+      "flow_doc": "flows/federation-trust-login.md",
+      "reads_entities": [
+        "Trust",
+        "User",
+        "Ticket"
+      ],
+      "writes_entities": [
+        "Ticket",
+        "Login",
+        "User",
+        "Membership"
+      ],
+      "external_deps": [
+        "SpoolPeer"
+      ],
+      "code_refs": [
+        "internal/workspace/federation.go:273",
+        "internal/workspace/federation_lifecycle.go:72"
+      ],
+      "analysis_status": "confirmed",
+      "unknowns": []
+    },
+    {
+      "id": "cn_remote_agents",
+      "name": "远端 AI 任务发现、委派、查询、人工审批与取消",
+      "domain_id": "connectivity",
+      "trigger": "user_or_agent_action",
+      "actors": [
+        "本地会话操作者",
+        "当前 AI"
+      ],
+      "flow_doc": "flows/remote-agent-delegation.md",
+      "reads_entities": [
+        "Trust",
+        "Login",
+        "Project",
+        "Membership",
+        "Session",
+        "AgentCatalog"
+      ],
+      "writes_entities": [
+        "RemoteTask",
+        "Session",
+        "Turn",
+        "Approval",
+        "Action"
+      ],
+      "external_deps": [
+        "SpoolPeer",
+        "AgentCLI"
+      ],
+      "code_refs": [
+        "internal/workspace/federation_agents.go:123",
+        "internal/workspace/agent_mcp.go:131"
+      ],
+      "analysis_status": "confirmed",
+      "unknowns": []
+    },
+    {
+      "id": "dv_desktop_setup",
+      "name": "安装启用远程桌面助手与人员授权",
+      "domain_id": "devices",
+      "trigger": "admin_action",
+      "actors": [
+        "主机管理者"
+      ],
+      "flow_doc": "flows/remote-desktop.md",
+      "reads_entities": [
+        "Server",
+        "User"
+      ],
+      "writes_entities": [
+        "Server",
+        "User"
+      ],
+      "external_deps": [
+        "Voxl"
+      ],
+      "code_refs": [
+        "internal/workspace/remote_desktop.go:275",
+        "internal/workspace/management.go:295"
+      ],
+      "analysis_status": "confirmed",
+      "unknowns": []
+    },
+    {
+      "id": "dv_desktop_connect",
+      "name": "显式连接桌面及音视频、文件能力",
+      "domain_id": "devices",
+      "trigger": "user_action",
+      "actors": [
+        "获桌面许可的用户"
+      ],
+      "flow_doc": "flows/remote-desktop.md",
+      "reads_entities": [
+        "User",
+        "Login",
+        "Server"
+      ],
+      "writes_entities": [
+        "DesktopView",
+        "File"
+      ],
+      "external_deps": [
+        "Voxl"
+      ],
+      "code_refs": [
+        "internal/workspace/remote_desktop.go:31",
+        "internal/workspace/remote_desktop.go:128"
+      ],
+      "analysis_status": "partial",
+      "unknowns": [
+        "已确认连接许可、入口与持续复核；第三方桌面助手内部文件上传、保留和失败恢复未深度拆解。"
+      ]
+    },
+    {
+      "id": "dv_desktop_revoke",
+      "name": "主动断开或管理员断开用户桌面",
+      "domain_id": "devices",
+      "trigger": "user_or_admin_action",
+      "actors": [
+        "连接用户",
+        "主机管理者"
+      ],
+      "flow_doc": "flows/remote-desktop.md",
+      "reads_entities": [
+        "DesktopView",
+        "User"
+      ],
+      "writes_entities": [
+        "DesktopView"
+      ],
+      "external_deps": [
+        "Voxl"
+      ],
+      "code_refs": [
+        "internal/workspace/remote_desktop.go:81",
+        "internal/workspace/remote_desktop.go:319"
+      ],
+      "analysis_status": "confirmed",
+      "unknowns": []
+    },
+    {
+      "id": "dv_adb_setup",
+      "name": "启用主机 ADB 能力及用户许可",
+      "domain_id": "devices",
+      "trigger": "admin_action",
+      "actors": [
+        "主机管理者"
+      ],
+      "flow_doc": "flows/adb-sharing.md",
+      "reads_entities": [
+        "Server",
+        "User"
+      ],
+      "writes_entities": [
+        "Server",
+        "User"
+      ],
+      "external_deps": [
+        "AndroidDebug"
+      ],
+      "code_refs": [
+        "internal/workspace/adb_bridge.go:199",
+        "internal/workspace/management.go:298"
+      ],
+      "analysis_status": "confirmed",
+      "unknowns": []
+    },
+    {
+      "id": "dv_usb",
+      "name": "浏览器 USB 手机共享",
+      "domain_id": "devices",
+      "trigger": "user_action",
+      "actors": [
+        "浏览器用户"
+      ],
+      "flow_doc": "flows/adb-sharing.md",
+      "reads_entities": [
+        "Server",
+        "User",
+        "Login",
+        "Device"
+      ],
+      "writes_entities": [
+        "Device"
+      ],
+      "external_deps": [
+        "AndroidDebug"
+      ],
+      "code_refs": [
+        "web/src/adb-usb.ts:1",
+        "internal/workspace/adb_bridge.go:90"
+      ],
+      "analysis_status": "confirmed",
+      "unknowns": []
+    },
+    {
+      "id": "dv_android",
+      "name": "Android 无线配对与本机手机共享",
+      "domain_id": "devices",
+      "trigger": "user_action",
+      "actors": [
+        "Android 用户"
+      ],
+      "flow_doc": "flows/adb-sharing.md",
+      "reads_entities": [
+        "Server",
+        "User",
+        "Login",
+        "Device"
+      ],
+      "writes_entities": [
+        "Device",
+        "Notification"
+      ],
+      "external_deps": [
+        "AndroidDebug"
+      ],
+      "code_refs": [
+        "android/app/src/main/java/com/cloudgeek/spool/android/NativeAdbSettings.java:123",
+        "internal/workspace/adb_bridge.go:185"
+      ],
+      "analysis_status": "confirmed",
+      "unknowns": []
+    },
+    {
+      "id": "ai_wiki",
+      "name": "创建、更新、重新生成、询问 Wiki 与评估变更",
+      "domain_id": "agent",
+      "trigger": "user_action",
+      "actors": [
+        "会话操作者"
+      ],
+      "flow_doc": "flows/wiki-lifecycle.md",
+      "reads_entities": [
+        "Project",
+        "Session",
+        "File",
+        "WikiArtifact",
+        "WikiRevision"
+      ],
+      "writes_entities": [
+        "Turn",
+        "WikiArtifact",
+        "WikiRevision"
+      ],
+      "external_deps": [
+        "AgentCLI",
+        "Git"
+      ],
+      "code_refs": [
+        "internal/builtinskills/wiki.go:24",
+        "internal/agent/process.go:258",
+        "resources.go:18",
+        "web/src/slash-commands.ts:29",
+        "android/app/src/main/java/com/cloudgeek/spool/android/MainActivity.java:4610",
+        "android/app/src/main/java/com/cloudgeek/spool/android/NativeWikiCommands.java:11",
+        "skills/business-wiki/SKILL.md:50",
+        "skills/business-wiki/references/version-history.md:60"
+      ],
+      "analysis_status": "partial",
+      "unknowns": [
+        "当前入口负责参数校验与说明注入；写入互斥、快照校验、只读边界和发布仍由执行者遵守 skill，未发现独立后台验收器。",
+        "读写关系按操作区分：询问与评估只读；创建、更新和重新生成才管理 Wiki 产物与版本。Git 用于可用时检查源码基线，不是保存版本的必需服务。"
+      ]
+    }
+  ],
+  "entities": [
+    {
+      "id": "User",
+      "name": "用户账号",
+      "has_state_machine": false,
+      "doc": "domains/access.md"
+    },
+    {
+      "id": "Login",
+      "name": "登录资格",
+      "has_state_machine": false,
+      "doc": "domains/access.md"
+    },
+    {
+      "id": "Project",
+      "name": "项目",
+      "has_state_machine": true,
+      "doc": "diagrams/entities-and-states.md"
+    },
+    {
+      "id": "Membership",
+      "name": "项目成员授权",
+      "has_state_machine": false,
+      "doc": "domains/access.md"
+    },
+    {
+      "id": "Session",
+      "name": "AI 会话",
+      "has_state_machine": true,
+      "doc": "diagrams/entities-and-states.md"
+    },
+    {
+      "id": "Turn",
+      "name": "执行回合",
+      "has_state_machine": false,
+      "doc": "domains/agent.md"
+    },
+    {
+      "id": "Approval",
+      "name": "人工请求",
+      "has_state_machine": true,
+      "doc": "diagrams/entities-and-states.md"
+    },
+    {
+      "id": "Action",
+      "name": "操作者记录",
+      "has_state_machine": false,
+      "doc": "domains/agent.md"
+    },
+    {
+      "id": "File",
+      "name": "文件及附件",
+      "has_state_machine": false,
+      "doc": "domains/workspace.md"
+    },
+    {
+      "id": "Worktree",
+      "name": "隔离工作副本",
+      "has_state_machine": false,
+      "doc": "domains/workspace.md"
+    },
+    {
+      "id": "Queue",
+      "name": "待发消息",
+      "has_state_machine": false,
+      "doc": "domains/agent.md"
+    },
+    {
+      "id": "Message",
+      "name": "实时人员消息",
+      "has_state_machine": false,
+      "doc": "domains/collaboration.md"
+    },
+    {
+      "id": "Group",
+      "name": "临时群",
+      "has_state_machine": false,
+      "doc": "domains/collaboration.md"
+    },
+    {
+      "id": "Preference",
+      "name": "个人偏好",
+      "has_state_machine": false,
+      "doc": "domains/collaboration.md"
+    },
+    {
+      "id": "AutomationSchedule",
+      "name": "Issue 计划",
+      "has_state_machine": false,
+      "doc": "domains/automation.md"
+    },
+    {
+      "id": "IssueTask",
+      "name": "Issue 任务台账",
+      "has_state_machine": true,
+      "doc": "diagrams/entities-and-states.md"
+    },
+    {
+      "id": "AutomationRun",
+      "name": "自动化运行轮次",
+      "has_state_machine": false,
+      "doc": "domains/automation.md"
+    },
+    {
+      "id": "PullRequest",
+      "name": "代码审阅请求",
+      "has_state_machine": false,
+      "doc": "domains/automation.md"
+    },
+    {
+      "id": "Server",
+      "name": "服务器及接入配置",
+      "has_state_machine": false,
+      "doc": "domains/connectivity.md"
+    },
+    {
+      "id": "Trust",
+      "name": "单方向信任授权",
+      "has_state_machine": true,
+      "doc": "diagrams/entities-and-states.md"
+    },
+    {
+      "id": "Ticket",
+      "name": "一次性身份凭据",
+      "has_state_machine": false,
+      "doc": "domains/connectivity.md"
+    },
+    {
+      "id": "RemoteTask",
+      "name": "远端委派任务",
+      "has_state_machine": false,
+      "doc": "domains/connectivity.md"
+    },
+    {
+      "id": "Device",
+      "name": "设备及准入许可",
+      "has_state_machine": false,
+      "doc": "domains/devices.md"
+    },
+    {
+      "id": "DesktopView",
+      "name": "桌面连接许可",
+      "has_state_machine": false,
+      "doc": "domains/devices.md"
+    },
+    {
+      "id": "PushSubscription",
+      "name": "浏览器推送订阅",
+      "has_state_machine": false,
+      "doc": "domains/collaboration.md"
+    },
+    {
+      "id": "AgentCatalog",
+      "name": "工具、模型及能力目录",
+      "has_state_machine": false,
+      "doc": "domains/agent.md"
+    },
+    {
+      "id": "Notification",
+      "name": "工作提醒",
+      "has_state_machine": false,
+      "doc": "domains/collaboration.md"
+    },
+    {
+      "id": "Presence",
+      "name": "在线状态",
+      "has_state_machine": false,
+      "doc": "domains/collaboration.md"
+    },
+    {
+      "id": "ExecutionPolicy",
+      "name": "项目执行权限偏好",
+      "has_state_machine": false,
+      "doc": "domains/agent.md"
+    },
+    {
+      "id": "WikiArtifact",
+      "name": "项目 Wiki 文档与影响图谱",
+      "has_state_machine": false,
+      "doc": "flows/wiki-lifecycle.md"
+    },
+    {
+      "id": "WikiRevision",
+      "name": "Wiki 版本快照",
+      "has_state_machine": false,
+      "doc": "history.md"
+    }
+  ],
+  "external_services": [
+    {
+      "id": "AgentCLI",
+      "name": "Codex / Claude Code 及模型服务",
+      "criticality": "high"
+    },
+    {
+      "id": "Git",
+      "name": "Git 与配置的代码远端",
+      "criticality": "high"
+    },
+    {
+      "id": "GitHub",
+      "name": "GitHub 及登录工具",
+      "criticality": "high"
+    },
+    {
+      "id": "SpoolRelay",
+      "name": "Spool 中继服务",
+      "criticality": "high"
+    },
+    {
+      "id": "Tailscale",
+      "name": "Tailscale 网络与证书服务",
+      "criticality": "medium"
+    },
+    {
+      "id": "SpoolPeer",
+      "name": "其他 Spool 服务器",
+      "criticality": "high"
+    },
+    {
+      "id": "Voxl",
+      "name": "voxl 远程桌面助手",
+      "criticality": "medium"
+    },
+    {
+      "id": "AndroidDebug",
+      "name": "Android 调试服务及用户手机",
+      "criticality": "medium"
+    },
+    {
+      "id": "PushProvider",
+      "name": "浏览器推送服务",
+      "criticality": "medium"
+    }
+  ],
+  "risks": [
+    {
+      "id": "R01",
+      "title": "待发消息不跨主机进程重启保存",
+      "severity": "high",
+      "affected_features": [
+        "ai_queue",
+        "ai_send",
+        "ai_stop"
+      ],
+      "doc": "impact-and-risks.md",
+      "code_refs": [
+        "internal/workspace/message_queue.go:32"
+      ]
+    },
+    {
+      "id": "R02",
+      "title": "人员消息及临时群缺少服务端历史归档",
+      "severity": "high",
+      "affected_features": [
+        "co_messages"
+      ],
+      "doc": "impact-and-risks.md",
+      "code_refs": [
+        "internal/workspace/direct_messages.go:50"
+      ]
+    },
+    {
+      "id": "R03",
+      "title": "联邦资格存在离线复核与撤销传播窗口",
+      "severity": "high",
+      "affected_features": [
+        "acc_federated_identity",
+        "cn_login",
+        "cn_trust",
+        "cn_remote_agents"
+      ],
+      "doc": "impact-and-risks.md",
+      "code_refs": [
+        "internal/workspace/federation_store.go:75"
+      ]
+    },
+    {
+      "id": "R04",
+      "title": "自动化固定 dev 分支与工作副本命名",
+      "severity": "medium",
+      "affected_features": [
+        "au_config",
+        "au_execute",
+        "au_followup"
+      ],
+      "doc": "impact-and-risks.md",
+      "code_refs": [
+        "internal/workspace/issues_prompt.go:67"
+      ]
+    },
+    {
+      "id": "R05",
+      "title": "部分自动化质量约束依赖 AI 执行约定",
+      "severity": "high",
+      "affected_features": [
+        "au_execute",
+        "au_recover",
+        "au_followup"
+      ],
+      "doc": "impact-and-risks.md",
+      "code_refs": [
+        "internal/workspace/issues_prompt.go:71"
+      ]
+    },
+    {
+      "id": "R06",
+      "title": "有会话的项目不能更换目录",
+      "severity": "medium",
+      "affected_features": [
+        "ws_projects",
+        "ws_worktrees",
+        "ai_history"
+      ],
+      "doc": "impact-and-risks.md",
+      "code_refs": [
+        "internal/workspace/management.go:482"
+      ]
+    },
+    {
+      "id": "R07",
+      "title": "工作通知容量和期限有限且不提供必达承诺",
+      "severity": "medium",
+      "affected_features": [
+        "co_events",
+        "co_push"
+      ],
+      "doc": "impact-and-risks.md",
+      "code_refs": [
+        "internal/workspace/web_push.go:275"
+      ]
+    },
+    {
+      "id": "R08",
+      "title": "人工请求没有统一业务超时处置策略",
+      "severity": "medium",
+      "affected_features": [
+        "ai_approval",
+        "au_execute",
+        "cn_remote_agents"
+      ],
+      "doc": "impact-and-risks.md",
+      "code_refs": [
+        "internal/workspace/composer_api.go:274"
+      ]
+    },
+    {
+      "id": "R09",
+      "title": "执行权限偏好按项目和工具共享",
+      "severity": "medium",
+      "affected_features": [
+        "ai_approval",
+        "ai_send",
+        "cn_remote_agents"
+      ],
+      "doc": "impact-and-risks.md",
+      "code_refs": [
+        "internal/workspace/permission_preferences.go:10"
+      ]
+    },
+    {
+      "id": "R10",
+      "title": "原生工具历史与能力变化影响多个业务",
+      "severity": "high",
+      "affected_features": [
+        "ai_history",
+        "ai_manage",
+        "ai_create",
+        "ai_approval",
+        "ws_external_files"
+      ],
+      "doc": "impact-and-risks.md",
+      "code_refs": [
+        "internal/workspace/server.go:715"
+      ]
+    },
+    {
+      "id": "R11",
+      "title": "附件、项目上传和桌面文件规则不同",
+      "severity": "medium",
+      "affected_features": [
+        "ai_send",
+        "ws_upload",
+        "dv_desktop_connect"
+      ],
+      "doc": "impact-and-risks.md",
+      "code_refs": [
+        "internal/workspace/attachments.go:26"
+      ]
+    },
+    {
+      "id": "R12",
+      "title": "Wiki 版本保存依赖 AI 执行约定且源码 SHA 无法还原未提交代码",
+      "severity": "medium",
+      "affected_features": [
+        "ai_wiki"
+      ],
+      "code_refs": [
+        "internal/builtinskills/wiki.go:52",
+        "skills/business-wiki/references/version-history.md:20",
+        "skills/business-wiki/references/version-history.md:49"
+      ],
+      "doc": "impact-and-risks.md"
+    }
+  ],
+  "source_dirty": true
+}

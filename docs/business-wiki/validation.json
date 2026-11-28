@@ -1,0 +1,278 @@
+{
+  "schema_version": "1.0.0",
+  "status": "passed",
+  "checked_at": "2026-11-28T18:57:27.823Z",
+  "skill_version": "1.2.0",
+  "state_schema_version": "3.0.0",
+  "graph_schema_version": "1.0.0",
+  "source_sha": "0429488f4caadabaa5746fa3027e85171aa59172",
+  "source_dirty": true,
+  "scope": [
+    "."
+  ],
+  "analysis_mode": "full",
+  "counts": {
+    "managed_artifacts": 29,
+    "markdown_files": 27,
+    "domains": 7,
+    "features": 44,
+    "flows": 14,
+    "state_machines": 5,
+    "entities": 31,
+    "external_services": 9,
+    "risks": 12,
+    "partial_features": 3,
+    "mermaid_blocks": 21,
+    "source_anchors_checked": 789,
+    "graph_source_references": 96,
+    "source_files_referenced": 78,
+    "mapped_source_files": 86,
+    "internal_links_checked": 98
+  },
+  "checks": {
+    "required_artifacts": "passed",
+    "markdown_fences": "passed",
+    "internal_links_and_headings": "passed",
+    "json_fields_types_enums_and_relations": "passed",
+    "capability_counts": "passed",
+    "source_files_and_line_ranges": "passed",
+    "dependency_maps": "passed",
+    "source_consistency": "passed",
+    "mermaid_parse_and_render": "passed"
+  },
+  "semantic_review": {
+    "method": "逐域阅读全部现有文档，复核入口、共享模型及关键分支；对未改动来源比对旧内容摘要，抽查关键规则语义；新增 Wiki 入口与任务约定逐段核实。",
+    "unchanged_previous_source_hashes": 68,
+    "previous_source_hashes": 69,
+    "reviewed_rules": [
+      "账号密码与登录限流/撤销",
+      "项目/会话/上传的独立授权",
+      "消息排队、插入与审批绑定",
+      "附件与项目上传限额和不覆盖写入",
+      "Git 分支/暂存/远端目标复核",
+      "Issue 槽位、失败恢复、固定 dev 与 PR 独立核验",
+      "联邦逐次兑换、离线复核及禁止再委派",
+      "设备配对/撤销、桌面许可与手机共享复核",
+      "通知容量、期限、当前收件资格与无必达保证",
+      "Wiki 五项操作、跨端草稿/发送、按请求注入及版本约定"
+    ],
+    "coverage": "Desktop 与 Web/PWA 共享界面及 Android 原生入口分别检查；设计规划未计为已交付能力。"
+  },
+  "limitations": [
+    "未逐条拆解第三方 AI 工具原生命令与桌面助手内部文件处理。",
+    "Wiki 快照/互斥/只读边界由执行者遵守约定，应用没有独立后台验收器。",
+    "含未提交源码；快照保存文档，不保存完整源码内容。",
+    "未运行产品运行时测试、外部服务联调或生产容量/通知到达测量；本次只修改 Wiki 产物。"
+  ],
+  "mermaid": {
+    "renderer": "Repository Mermaid 11.16.0 in isolated headless Chrome",
+    "diagram_count": 21,
+    "rendered": [
+      {
+        "file": "business-architecture.md",
+        "diagram_type": "flowchart-v2",
+        "width": 740,
+        "height": 345,
+        "visible_text_characters": 5037,
+        "svg_bytes": 41567
+      },
+      {
+        "file": "diagrams/entities-and-states.md",
+        "diagram_type": "er",
+        "width": 740,
+        "height": 850,
+        "visible_text_characters": 3478,
+        "svg_bytes": 32888
+      },
+      {
+        "file": "diagrams/entities-and-states.md",
+        "diagram_type": "stateDiagram",
+        "width": 329,
+        "height": 258,
+        "visible_text_characters": 5562,
+        "svg_bytes": 10644
+      },
+      {
+        "file": "diagrams/entities-and-states.md",
+        "diagram_type": "stateDiagram",
+        "width": 740,
+        "height": 287,
+        "visible_text_characters": 5634,
+        "svg_bytes": 19724
+      },
+      {
+        "file": "diagrams/entities-and-states.md",
+        "diagram_type": "stateDiagram",
+        "width": 652,
+        "height": 370,
+        "visible_text_characters": 5635,
+        "svg_bytes": 32449
+      },
+      {
+        "file": "diagrams/entities-and-states.md",
+        "diagram_type": "stateDiagram",
+        "width": 740,
+        "height": 269,
+        "visible_text_characters": 5760,
+        "svg_bytes": 24900
+      },
+      {
+        "file": "diagrams/entities-and-states.md",
+        "diagram_type": "stateDiagram",
+        "width": 740,
+        "height": 346,
+        "visible_text_characters": 5655,
+        "svg_bytes": 19920
+      },
+      {
+        "file": "flows/adb-sharing.md",
+        "diagram_type": "flowchart-v2",
+        "width": 706,
+        "height": 2134,
+        "visible_text_characters": 5038,
+        "svg_bytes": 31458
+      },
+      {
+        "file": "flows/approval-and-questions.md",
+        "diagram_type": "flowchart-v2",
+        "width": 740,
+        "height": 1087,
+        "visible_text_characters": 5007,
+        "svg_bytes": 31701
+      },
+      {
+        "file": "flows/chat-turn.md",
+        "diagram_type": "flowchart-v2",
+        "width": 740,
+        "height": 1186,
+        "visible_text_characters": 5076,
+        "svg_bytes": 38428
+      },
+      {
+        "file": "flows/collaboration-messaging.md",
+        "diagram_type": "flowchart-v2",
+        "width": 740,
+        "height": 1166,
+        "visible_text_characters": 5073,
+        "svg_bytes": 32185
+      },
+      {
+        "file": "flows/federation-trust-login.md",
+        "diagram_type": "flowchart-v2",
+        "width": 740,
+        "height": 1705,
+        "visible_text_characters": 5125,
+        "svg_bytes": 32780
+      },
+      {
+        "file": "flows/files-and-git.md",
+        "diagram_type": "flowchart-v2",
+        "width": 740,
+        "height": 888,
+        "visible_text_characters": 5096,
+        "svg_bytes": 33310
+      },
+      {
+        "file": "flows/issue-to-delivery.md",
+        "diagram_type": "flowchart-v2",
+        "width": 740,
+        "height": 1937,
+        "visible_text_characters": 5151,
+        "svg_bytes": 39465
+      },
+      {
+        "file": "flows/login-and-revocation.md",
+        "diagram_type": "flowchart-v2",
+        "width": 740,
+        "height": 1506,
+        "visible_text_characters": 5050,
+        "svg_bytes": 28949
+      },
+      {
+        "file": "flows/notifications.md",
+        "diagram_type": "flowchart-v2",
+        "width": 740,
+        "height": 1371,
+        "visible_text_characters": 5104,
+        "svg_bytes": 32627
+      },
+      {
+        "file": "flows/project-access.md",
+        "diagram_type": "flowchart-v2",
+        "width": 740,
+        "height": 1570,
+        "visible_text_characters": 5079,
+        "svg_bytes": 27765
+      },
+      {
+        "file": "flows/relay-pairing.md",
+        "diagram_type": "flowchart-v2",
+        "width": 666,
+        "height": 1878,
+        "visible_text_characters": 5080,
+        "svg_bytes": 30196
+      },
+      {
+        "file": "flows/remote-agent-delegation.md",
+        "diagram_type": "flowchart-v2",
+        "width": 740,
+        "height": 1467,
+        "visible_text_characters": 5132,
+        "svg_bytes": 34716
+      },
+      {
+        "file": "flows/remote-desktop.md",
+        "diagram_type": "flowchart-v2",
+        "width": 540,
+        "height": 1894,
+        "visible_text_characters": 5066,
+        "svg_bytes": 27210
+      },
+      {
+        "file": "flows/wiki-lifecycle.md",
+        "diagram_type": "flowchart-v2",
+        "width": 740,
+        "height": 1745,
+        "visible_text_characters": 5289,
+        "svg_bytes": 40349
+      }
+    ]
+  },
+  "source_consistency": {
+    "head_unchanged": true,
+    "path_list_unchanged": true,
+    "source_contents_unchanged": true,
+    "scoped_source_paths": 2093,
+    "source_path_digest": "826195278409f1a123550f4a4cc2f52dfeffed1c3290769498affc770af648a8",
+    "source_content_digest": "37c7b97ad465d5c85b4c7cb5bdc4204df4b4cf4516df251c90f15d41554c4c22",
+    "uncommitted_paths": [
+      "android/app/src/main/java/com/cloudgeek/spool/android/MainActivity.java",
+      "android/app/src/main/java/com/cloudgeek/spool/android/NativeComposerCommands.java",
+      "android/app/src/main/java/com/cloudgeek/spool/android/NativeSlashCommand.java",
+      "android/app/src/main/java/com/cloudgeek/spool/android/NativeText.java",
+      "android/app/src/uiTest/java/com/cloudgeek/spool/android/MainActivityCommandsTest.java",
+      "android/app/src/uiTest/java/com/cloudgeek/spool/android/NativeComposerCommandsTest.java",
+      "docs/plugins-design.zh-CN.md",
+      "internal/agent/process.go",
+      "internal/workspace/testdata/slash-commands-browser.js",
+      "locales/en.json",
+      "locales/ja.json",
+      "locales/zh-CN.json",
+      "resources.go",
+      "web/src/main.tsx",
+      "web/src/slash-command-menu.tsx",
+      "web/src/slash-commands.ts",
+      "web/test/slash-commands.test.mjs",
+      "android/app/src/main/java/com/cloudgeek/spool/android/NativeWikiCommands.java",
+      "docs/wiki-reader-design.zh-CN.md",
+      "internal/agent/wiki_test.go",
+      "internal/builtinskills/wiki.go",
+      "internal/builtinskills/wiki_test.go",
+      "internal/workspace/testdata/wiki-commands-browser.js",
+      "internal/workspace/wiki_browser_test.go",
+      "skills/business-wiki/SKILL.md",
+      "skills/business-wiki/references/version-history.md"
+    ],
+    "checked_at": "2026-11-28T18:57:27.823Z"
+  }
+}
