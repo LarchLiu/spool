@@ -39,7 +39,8 @@ final class NativeWikiReader extends Dialog {
     private final List<View> headings = new ArrayList<>();
     private final TextView title, notice;
     private int epoch, viewEpoch;
-    private boolean closed, loadingBundle, relatedExpanded, referencesExpanded;
+    private boolean closed, loadingBundle;
+    private final NativeWikiInspector.State inspectorState = new NativeWikiInspector.State();
     private String loadError;
     private Runnable refreshDetail, refreshNavigation;
     private android.window.OnBackInvokedCallback backCallback;
@@ -64,19 +65,19 @@ final class NativeWikiReader extends Dialog {
             return insets;
         });
         header = ui.row(); header.setPadding(ui.dp(8), ui.dp(12), ui.dp(8), ui.dp(12));
-        navigationButton = ui.icon("menu", 18, ui.t("Documents"), this::toggleNavigation);
+        navigationButton = headerButton("menu", 17, ui.t("Documents"), this::toggleNavigation);
         header.addView(navigationButton);
         FrameLayout mark = new FrameLayout(ui.context);
         ImageView logo = ui.decorativeIcon("book_open", 19); logo.setImageTintList(android.content.res.ColorStateList.valueOf(ui.primary));
         mark.addView(logo, new FrameLayout.LayoutParams(ui.dp(19), ui.dp(19), Gravity.CENTER));
         LinearLayout.LayoutParams markParams = new LinearLayout.LayoutParams(ui.dp(24), ui.dp(30)); markParams.setMarginStart(ui.dp(6)); header.addView(mark, markParams);
-        title = ui.bold("Wiki", 14); title.setSingleLine(true); title.setPadding(ui.dp(6), 0, ui.dp(6), 0); header.addView(title);
-        header.addView(new View(ui.context), new LinearLayout.LayoutParams(0, 1, 1));
+        title = ui.bold("Wiki", 14); title.setSingleLine(true); title.setEllipsize(android.text.TextUtils.TruncateAt.END); title.setPadding(ui.dp(6), 0, ui.dp(6), 0); header.addView(title,new LinearLayout.LayoutParams(0,-2,1));
         toolbar = ui.row(); toolbar.setPadding(ui.dp(2), ui.dp(2), ui.dp(2), ui.dp(2)); toolbar.setBackground(ui.shape(ui.sidebar, 8, 0)); header.addView(toolbar);
-        askButton = ui.icon("message", 17, ui.t("Ask Wiki"), this::ask); askButton.setEnabled(false); header.addView(askButton);
-        header.addView(ui.icon("refresh", 17, ui.t("Refresh"), () -> load(true)));
-        inspectorButton = ui.icon("list", 17, ui.t("Contents"), this::toggleInspector); header.addView(inspectorButton);
-        shell.addView(header); shell.addView(ui.divider());
+        askButton = headerButton("message", 17, ui.t("Ask Wiki"), this::ask); askButton.setEnabled(false); header.addView(askButton);
+        header.addView(headerButton("refresh", 17, ui.t("Refresh"), () -> load(true)));
+        inspectorButton = headerButton("list", 17, ui.t("Contents"), this::toggleInspector); header.addView(inspectorButton);
+        header.addView(headerButton("close",17,ui.t("Close"),this::dismiss));
+        shell.addView(header,new LinearLayout.LayoutParams(-1,ui.dp(56))); shell.addView(ui.divider());
         detailToolbar = ui.row(); detailToolbar.addView(ui.icon("back", 18, ui.t("Back"), this::back)); shell.addView(detailToolbar);
         notice = ui.text("", 11, ui.muted); notice.setPadding(ui.dp(18), ui.dp(9), ui.dp(18), ui.dp(9)); notice.setBackgroundColor(ui.sidebar); notice.setVisibility(View.GONE); notice.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE); shell.addView(notice);
         scroll = new ScrollView(ui.context); scroll.setFillViewport(true);
@@ -91,6 +92,11 @@ final class NativeWikiReader extends Dialog {
             return true;
         });
         render();
+    }
+    private NativeUi.IconButton headerButton(String icon,int size,String label,Runnable action) {
+        NativeUi.IconButton button=ui.icon(icon,size,label,action);
+        button.setPadding(ui.dp((28-size)/2f),ui.dp((28-size)/2f),ui.dp((28-size)/2f),ui.dp((28-size)/2f));
+        button.setLayoutParams(new LinearLayout.LayoutParams(ui.dp(28),ui.dp(28)));return button;
     }
     @Override public void show() {
         ui.dismissMenus(); super.show();
@@ -154,16 +160,25 @@ final class NativeWikiReader extends Dialog {
         if (!documents.containsKey(path)) return;
         closeNavigation(); ui.dismissMenus();
         inspector = new NativeDrawer(ui, true, this::closeInspector);
-        LinearLayout heading = ui.row(); heading.setPadding(ui.dp(16), ui.dp(12), ui.dp(12), ui.dp(12));
-        heading.addView(ui.bold(ui.t("Contents"), 15), new LinearLayout.LayoutParams(0, -2, 1)); heading.addView(ui.icon("close", 18, ui.t("Close"), this::closeInspector)); inspector.sheet.addView(heading);
-        ScrollView list = new ScrollView(ui.context); LinearLayout content = ui.column(); content.setPadding(ui.dp(18), ui.dp(12), ui.dp(18), ui.dp(24)); contents(content); list.addView(content); inspector.sheet.addView(list, new LinearLayout.LayoutParams(-1, 0, 1));
-        viewport.addView(inspector, new FrameLayout.LayoutParams(-1, -1)); inspector.show(); inspectorButton.setSelected(true);
-        shell.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        inspector.limitSheetWidth(ui.dp(260));inspector.setBackgroundColor(0x33000000);inspector.setOnClickListener(view->closeInspector());
+        inspector.sheet.setBackgroundColor(ui.surface);
+        ScrollView list = new ScrollView(ui.context); list.setFillViewport(true);
+        list.setForeground(new android.graphics.drawable.Drawable() {
+            final android.graphics.Paint paint=new android.graphics.Paint();
+            @Override public void draw(android.graphics.Canvas canvas){paint.setColor(ui.line);canvas.drawRect(0,0,ui.dp(1),getBounds().height(),paint);}
+            @Override public void setAlpha(int alpha){paint.setAlpha(alpha);}
+            @Override public void setColorFilter(android.graphics.ColorFilter filter){paint.setColorFilter(filter);}
+            @Override public int getOpacity(){return android.graphics.PixelFormat.TRANSLUCENT;}
+        });
+        LinearLayout content = ui.column(); contents(content); list.addView(content); inspector.sheet.addView(list, new LinearLayout.LayoutParams(-1, 0, 1));
+        FrameLayout.LayoutParams at=new FrameLayout.LayoutParams(-1,-1);at.topMargin=header.getBottom()+ui.dp(1);
+        viewport.addView(inspector, at); inspector.show(); inspectorButton.setSelected(true);
+        scroll.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
     }
     private void closeInspector() {
         if (inspector == null) return;
         NativeDrawer previous = inspector; inspector = null; previous.dismiss(); inspectorButton.setSelected(false);
-        shell.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+        scroll.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
         if (!closed) inspectorButton.requestFocus();
     }
     private void ask() {
@@ -254,7 +269,7 @@ final class NativeWikiReader extends Dialog {
         detailToolbar.setVisibility(mode.equals("Evidence") || mode.equals("Comparison") ? View.VISIBLE : View.GONE);
         for (String tab : new String[]{"Read", "Source", "History"}) {
             String icon = tab.equals("Read") ? "book_open" : tab.equals("Source") ? "code-xml" : "history";
-            NativeUi.IconButton button = ui.icon(icon, 14, ui.t(tab), () -> selectTab(tab));
+            NativeUi.IconButton button = headerButton(icon, 14, ui.t(tab), () -> selectTab(tab));
             button.setSelected(mode.equals(tab)); button.setEnabled(!documents.isEmpty());
             button.setBackground(ui.states(mode.equals(tab) ? ui.surface : 0x00000000, 6, 0, ui.controlActive, 0x00000000));
             toolbar.addView(button);
@@ -363,23 +378,11 @@ final class NativeWikiReader extends Dialog {
     private void collectHeadings(View view) { if (String.valueOf(view.getTag()).matches("markdown:h[1-6]")) headings.add(view); if (view instanceof ViewGroup) { ViewGroup group=(ViewGroup)view; for (int i=0;i<group.getChildCount();i++) collectHeadings(group.getChildAt(i)); } }
     private void jump(View view) { int y=0; for (View current=view; current!=scroll && current.getParent() instanceof View; current=(View)current.getParent()) y+=current.getTop(); scroll.scrollTo(0,Math.max(0,y-ui.dp(20))); }
     private void contents(LinearLayout parent) {
-        JSONObject d=documents.get(path); TextView title=ui.bold(ui.t("On this page"),16); title.setPadding(0,ui.dp(12),0,ui.dp(10)); parent.addView(title);
+        JSONObject d=documents.get(path);
         // Headings come from actual rendered Markdown views, including setext.
         if (!headingPath.equals(path) || !headingContent.equals(d.optString("content"))) { LinearLayout markdown=NativeMarkdown.view(ui, NativeWikiModel.evidence(d.optString("content")), false, this::openLink); headings.clear(); collectHeadings(markdown); headingPath=path; headingContent=d.optString("content"); }
-        List<View> toc=new ArrayList<>(headings);
-        for (int i=0;i<toc.size();i++) if (toc.get(i) instanceof TextView) { String label=((TextView)toc.get(i)).getText().toString(); final int at=i; parent.addView(ui.quietButton(label,()->{closeInspector();selectTab("Read");body.post(()->{if(at<headings.size())jump(headings.get(at));});}),new LinearLayout.LayoutParams(-1,-2)); }
-        Map<String,String> related = NativeWikiModel.related(d,bundle);
-        disclosure(parent, "Related content", "git-branch", related.size(), relatedExpanded, value -> relatedExpanded=value, content -> {
-            for (Map.Entry<String,String> e : related.entrySet()) {
-                content.addView(ui.quietButton(documents.get(e.getKey()).optString("title"),()->open(e.getKey())), new LinearLayout.LayoutParams(-1,-2));
-                content.addView(ui.text(ui.t(e.getValue()),11,ui.muted));
-            }
-            if (related.isEmpty()) content.addView(ui.text(ui.t("No linked documents"),12,ui.muted));
-        });
-        List<NativeWikiModel.Ref> references = NativeWikiModel.references(d,bundle);
-        if (!references.isEmpty()) disclosure(parent, "Source evidence", "code-xml", references.size(), referencesExpanded, value -> referencesExpanded=value, content -> {
-            for (NativeWikiModel.Ref ref : references) content.addView(ui.quietButton(ref.value(),()->source(ref)),new LinearLayout.LayoutParams(-1,-2));
-        });
+        parent.addView(new NativeWikiInspector(ui,d,bundle,new ArrayList<>(headings),inspectorState,
+            at->{closeInspector();selectTab("Read");body.post(()->{if(at<headings.size())jump(headings.get(at));});},this::open,this::source),new LinearLayout.LayoutParams(-1,-2));
     }
     private void disclosure(String label, String symbol, int count, boolean expanded, Consumer<Boolean> remember, Consumer<LinearLayout> populate) {
         disclosure(body, label, symbol, count, expanded, remember, populate);

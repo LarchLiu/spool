@@ -202,7 +202,7 @@ public class NativeViewportTest {
                 assertTrue(hidden > 0 && hidden < 1); layout(root, 220, 500);
                 JSONObject resized = motion(drawer);
                 assertSame(motion, ReflectionHelpers.getField(drawer, "animation"));
-                assertEquals((right ? 1 : -1) * drawer.sheet.getWidth() * 1.05f * hidden, drawer.sheet.getTranslationX(), .0001f);
+                assertEquals((right ? 1 : -1) * drawer.sheet.getWidth() * hidden, drawer.sheet.getTranslationX(), .0001f);
                 motion.end(); assertEquals(0f, drawer.sheet.getTranslationX(), 0f);
                 drawer.dismiss(); ValueAnimator closing = ReflectionHelpers.getField(drawer, "animation"); assertNotNull(closing);
                 assertEquals(1, drawer.getChildCount()); assertNull(drawer.getBackground()); drawer.dismiss();
@@ -210,11 +210,28 @@ public class NativeViewportTest {
                 closing.setCurrentPlayTime(80); hidden = ReflectionHelpers.getField(drawer, "hidden"); JSONObject closingBefore = motion(drawer); layout(root, 412, 800);
                 samples.put(right ? "right" : "left", new JSONObject().put("opening", new JSONObject().put("before", before).put("resized", resized))
                         .put("closing", new JSONObject().put("before", closingBefore).put("resized", motion(drawer))));
-                assertEquals((right ? 1 : -1) * drawer.sheet.getWidth() * 1.05f * hidden, drawer.sheet.getTranslationX(), .0001f);
+                assertEquals((right ? 1 : -1) * drawer.sheet.getWidth() * hidden, drawer.sheet.getTranslationX(), .0001f);
                 root.removeView(drawer); assertNull(ReflectionHelpers.getField(drawer, "animation"));
                 root.addView(drawer); closing.end(); assertSame("A detached animation must not remove a reattached view", root, drawer.getParent()); root.removeView(drawer);
             }
             save("native-viewport-motion-api" + Build.VERSION.SDK_INT, samples);
+        } finally { durationScale(saved); }
+    }
+
+    @Test public void boundedWikiDrawerFollowsTheFingerBeforeLayoutAndFitsSmallerWindows() {
+        RuntimeEnvironment.setQualifiers("w900dp-h800dp-mdpi");
+        float saved = durationScale(); durationScale(0);
+        try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
+            NativeUi ui = new NativeUi(controller.get(), false); FrameLayout root = new FrameLayout(ui.context);
+            controller.get().setContentView(root); layout(root, 400, 800);
+            NativeDrawer drawer = new NativeDrawer(ui, true); drawer.limitSheetWidth(260);
+            root.addView(drawer, new FrameLayout.LayoutParams(-1, -1)); drawer.drag(52, true);
+            assertEquals(208, drawer.sheet.getTranslationX(), .001f);
+            layout(root, 400, 800); assertEquals(260, drawer.sheet.getWidth()); assertEquals(208, drawer.sheet.getTranslationX(), .001f);
+            drawer.show(false); drawer.drag(52, false); assertEquals(52, drawer.sheet.getTranslationX(), .001f);
+            layout(root, 220, 500); assertEquals(220, drawer.sheet.getWidth()); assertEquals(52, drawer.sheet.getTranslationX(), .001f);
+            drawer.show(false); assertEquals(0, drawer.sheet.getTranslationX(), .001f);
+            drawer.dismiss(); assertNull(drawer.getParent());
         } finally { durationScale(saved); }
     }
 

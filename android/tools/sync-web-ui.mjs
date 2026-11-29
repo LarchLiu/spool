@@ -39,7 +39,7 @@ const icons = {
   copy:'Copy', clipboard_paste:'ClipboardPaste', code_xml:'CodeXml', circle_alert:'CircleAlert', circle_check:'CircleCheck', circle_x:'CircleX', shield_check:'ShieldCheck', shield_question:'ShieldQuestion',
   message:'MessageCircle', search:'Search', refresh:'RefreshCw', repeat:'Repeat', spinner:'LoaderCircle', plug:'Plug',
   brain:'Brain', wrench:'Wrench', workflow:'Workflow', bot:'Bot', terminal:'Terminal', globe:'Globe', list:'List', image:'Image',
-  book_open:'BookOpen', history:'History', file_pen:'FilePenLine', file_plus:'FilePlus2', file_x:'FileX2', crosshair:'Crosshair',
+  book_open:'BookOpen', history:'History', file_pen:'FilePenLine', file_plus:'FilePlus2', file_x:'FileX2', crosshair:'Crosshair', arrow_up_right:'ArrowUpRight',
   goal:'Goal', lightbulb:'Lightbulb', bug:'Bug', repeat_2:'Repeat2', scan_search:'ScanSearch', package:'Package', command_terminal:'Terminal',
   keyboard:'Keyboard', pan:'Move', minus:'Minus', fit:'Scan', maximize_2:'Maximize2', fullscreen:'Maximize', fullscreen_exit:'Minimize',
   escape:'CornerUpLeft', tab:'ArrowRightToLine', alt:'Option', shift:'ArrowBigUp', arrow_right:'ArrowRight', external_link:'ExternalLink',

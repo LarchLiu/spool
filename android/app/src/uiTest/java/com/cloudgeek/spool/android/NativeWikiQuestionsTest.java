@@ -26,6 +26,43 @@ public class NativeWikiQuestionsTest {
         for (View control : views(root, View.class)) if (control.isFocusable())
             assertFalse("Unexpected focus highlight: " + control.getClass().getSimpleName() + " " + control.getContentDescription(), control.getDefaultFocusHighlightEnabled());
     }
+    @Test public void floatingComposerUsesPageBreakpointsAndKeepsWebGuttersAcrossWindowResizes() throws Exception {
+        RuntimeEnvironment.setQualifiers("w1200dp-h950dp-mdpi");
+        for (boolean dark : new boolean[]{false, true}) try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+            NativeUi ui = new NativeUi(controller.get(), dark, "en");
+            NativeWikiQuestions window = new NativeWikiQuestions(ui, "/api/project-plugins/project-123/wiki",
+                    (path, done) -> done.done(path.contains("/permissions?") ? permissions() : agents(), null),
+                    (path, body, done) -> done.done(ready(), null), link -> {});
+            controller.get().setContentView(window); window.bind("index.md", "Project overview", "version-12345678901234567890");
+            for (int[] item : new int[][]{{399,375,0},{400,376,1},{411,387,1},{480,300,1},{600,300,1},{601,431,0},{601,432,1},{1200,431,0},{1200,432,1},{1200,600,1}}) {
+                window.update(new NativeFloatingWindow.Bounds(12, 12, item[1], 520));
+                layout(window, ui.dp(item[0]));
+                assertEquals("Permission at page/window " + item[0] + "/" + item[1], item[2] == 1, window.composer.permission.label.getVisibility() == View.VISIBLE);
+                assertEquals("Model at page/window " + item[0] + "/" + item[1], item[2] == 1, window.composer.model.label.getVisibility() == View.VISIBLE);
+                if (item[2] == 1 && item[1] >= 376) {
+                    assertTrue(window.composer.permission.label.getWidth() > 0); assertTrue(window.composer.model.label.getWidth() > 0);
+                }
+                assertEquals(ui.dp(14), window.composer.getPaddingLeft()); assertEquals(ui.dp(10), window.composer.getPaddingTop());
+                assertEquals(item[0] <= 600 ? 16 : 14, window.editor.getTextSize(), .01);
+                assertTrue(window.composer.add.getRight() <= window.composer.permission.getLeft());
+                assertTrue(window.composer.permission.getRight() <= window.composer.model.getLeft());
+                assertTrue(window.composer.model.getRight() <= window.composer.send.getLeft());
+                assertTrue(window.composer.send.getRight() <= window.composer.bottom.getWidth());
+                assertNotNull(text(window, "Current document · Project overview")); assertNotNull(text(window, "version-12345678"));
+                noFocusHighlights(window);
+                if (item[0] == 400 || item[0] == 1200 && item[1] == 600) {
+                    android.graphics.Bitmap image = android.graphics.Bitmap.createBitmap(ui.dp(item[0]), ui.dp(950), android.graphics.Bitmap.Config.ARGB_8888);
+                    window.draw(new android.graphics.Canvas(image));
+                    java.nio.file.Path output = java.nio.file.Path.of(System.getProperty("spool.ui.artifacts")); java.nio.file.Files.createDirectories(output);
+                    try (java.io.OutputStream stream = java.nio.file.Files.newOutputStream(output.resolve("wiki-question-empty-" + item[0] + "-" + (dark ? "dark" : "light") + ".png"))) {
+                        assertTrue(image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, stream));
+                    }
+                    image.recycle();
+                }
+            }
+            window.close();
+        }
+    }
     @Test public void windowAndDetachedModelMenusKeepFocusWithoutHighlightsAfterModelChanges() throws Exception {
         for (boolean dark : new boolean[]{false, true}) try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
             NativeUi ui = new NativeUi(controller.get(), dark, "en");
@@ -80,7 +117,7 @@ public class NativeWikiQuestionsTest {
             noFocusHighlights(window);
             assertTrue(calls.isEmpty());window.editor.setText("说明权限");assertTrue(window.send.isEnabled());window.send.performClick();assertEquals(2,calls.size());
             assertEquals("index.md",sent.get(0).optString("document"));assertEquals("version-1",sent.get(0).optString("revision"));assertEquals("requirements.md",sent.get(0).optJSONArray("files").optJSONObject(0).optString("name"));assertEquals(0,window.composer.attachments.getChildCount());
-            assertNotNull(text(window.log,"说明权限"));assertNotNull(text(window.log,"权限说明"));assertNull(text(window.log,"/wiki ask 说明权限"));assertEquals(ui.t("Stop response"),window.send.getContentDescription().toString());assertSame(window.editor,window.composer.input);assertSame(window.send,window.composer.send);
+            assertNotNull(text(window.log,"说明权限"));assertNotNull(text(window.log,"权限说明"));assertEquals(17,text(window.log,"权限说明").getTextSize(),.01);assertNull(text(window.log,"/wiki ask 说明权限"));assertEquals(ui.t("Stop response"),window.send.getContentDescription().toString());assertSame(window.editor,window.composer.input);assertSame(window.send,window.composer.send);
             assertNotNull(text(window.log,"requirements.md"));assertNull(text(window.log,"Hidden tool process"));assertEquals(1,views(window.log,NativeChatStatus.class).size());
             List<NativeAttachmentCard> cards=views(window.log,NativeAttachmentCard.class);assertEquals(2,cards.size());assertNull(cards.get(0).remove);assertNull(cards.get(1).remove);
             noFocusHighlights(window);

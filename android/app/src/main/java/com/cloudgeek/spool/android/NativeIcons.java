@@ -89,6 +89,7 @@ final class NativeIcons {
             case "file_plus": resource = R.drawable.web_icon_file_plus; break;
             case "file_x": resource = R.drawable.web_icon_file_x; break;
             case "crosshair": resource = R.drawable.web_icon_crosshair; break;
+            case "arrow_up_right": resource = R.drawable.web_icon_arrow_up_right; break;
             case "goal": resource = R.drawable.web_icon_goal; break;
             case "lightbulb": resource = R.drawable.web_icon_lightbulb; break;
             case "bug": resource = R.drawable.web_icon_bug; break;

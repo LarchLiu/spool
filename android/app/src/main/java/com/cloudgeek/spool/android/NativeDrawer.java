@@ -17,6 +17,7 @@ final class NativeDrawer extends NativeSwipeLayout {
     private float hidden = 1;
     private float dragOrigin, dragDistance;
     private boolean dismissing, dragging, opening;
+    private int maximumSheetWidth = Integer.MAX_VALUE;
 
     NativeDrawer(NativeUi ui, boolean right) {
         this(ui, right, null);
@@ -49,6 +50,8 @@ final class NativeDrawer extends NativeSwipeLayout {
     void show() {
         show(true);
     }
+
+    void limitSheetWidth(int width) { maximumSheetWidth = width; requestLayout(); }
 
     void show(boolean animate) {
         if (dismissing) return;
@@ -108,8 +111,8 @@ final class NativeDrawer extends NativeSwipeLayout {
         int width = sheet.getMeasuredWidth();
         if (width == 0 && getParent() instanceof ViewGroup) {
             ViewGroup parent = (ViewGroup) getParent();
-            width = Math.max(0, parent.getWidth() - parent.getPaddingLeft() - parent.getPaddingRight()
-                    - getPaddingLeft() - getPaddingRight());
+            width = Math.min(maximumSheetWidth, Math.max(0, parent.getWidth() - parent.getPaddingLeft() - parent.getPaddingRight()
+                    - getPaddingLeft() - getPaddingRight()));
         }
         if (dragging && width > 0) hidden = Math.max(0, Math.min(1, dragOrigin + (opening ? -1 : 1) * dragDistance / width));
         sheet.setTranslationX((right ? 1 : -1) * width * hidden);
@@ -118,7 +121,7 @@ final class NativeDrawer extends NativeSwipeLayout {
     @Override protected void onMeasure(int widthSpec, int heightSpec) {
         int width = MeasureSpec.getSize(widthSpec);
         int available = Math.max(0, width - getPaddingLeft() - getPaddingRight());
-        sheet.getLayoutParams().width = available;
+        sheet.getLayoutParams().width = Math.min(available, maximumSheetWidth);
         super.onMeasure(widthSpec, heightSpec);
         positionSheet();
     }

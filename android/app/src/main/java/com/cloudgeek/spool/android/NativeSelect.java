@@ -76,6 +76,11 @@ final class NativeSelect extends LinearLayout {
         selected.setText(label);
     }
 
+    void bindLabel(String value, String label) {
+        for (int i = 0; i < values.length; i++) if (values[i].equals(value)) labels[i] = label;
+        bind(this.value);
+    }
+
     void open(boolean last) {
         if (!isEnabled() || values.length == 0) return;
         menu = new NativePopover(ui, 180, 10, 5);

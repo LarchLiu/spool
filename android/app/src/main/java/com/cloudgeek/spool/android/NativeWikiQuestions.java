@@ -46,6 +46,7 @@ final class NativeWikiQuestions extends NativeFloatingWindow {
     private NativeImagePreview imagePreview;
     private final NativeImages images = new NativeImages(java.util.concurrent.ForkJoinPool.commonPool(), (NativeImages.Source) value -> { throw new java.io.IOException("Only local attachments are supported"); });
     private String backend="", model="", scopeValue="document", path="", revision="";
+    private final TextView working;
     private boolean busy, closed, canAsk, shown=true, pollingNow, loadingHistory, failedHistory, contextAvailable = true;
     private int epoch, historyEpoch;
     private View scrollAnchor;
@@ -58,13 +59,17 @@ final class NativeWikiQuestions extends NativeFloatingWindow {
         super(ui,null,value->{});this.endpoint=endpoint;this.read=read;this.write=write;this.links=links;
         setContentDescription(ui.t("Ask Wiki"));
         toolbar=ui.row();toolbar.setPadding(ui.dp(14),ui.dp(6),ui.dp(10),ui.dp(6));
-        TextView title=ui.bold(ui.t("Ask Wiki"),14);toolbar.addView(title,new LinearLayout.LayoutParams(0,-1,1));title.setGravity(Gravity.CENTER_VERTICAL);gesture(title,"move");
-        toolbar.addView(ui.icon("plus",17,ui.t("New conversation"),this::newConversation));
-        toolbar.addView(ui.icon("close",17,ui.t("Close"),this::hide));sheet.addView(toolbar,new LinearLayout.LayoutParams(-1,ui.dp(44)));sheet.addView(ui.divider());
+        LinearLayout move=ui.row();move.addView(ui.decorativeIcon("message",17));
+        TextView title=ui.bold(ui.t("Ask Wiki"),13);LinearLayout.LayoutParams titleAt=new LinearLayout.LayoutParams(0,-1,1);titleAt.leftMargin=ui.dp(10);move.addView(title,titleAt);title.setGravity(Gravity.CENTER_VERTICAL);
+        working=ui.text("Wiki",11,ui.muted);move.addView(working);gesture(move,"move");toolbar.addView(move,new LinearLayout.LayoutParams(0,-1,1));
+        for(NativeUi.IconButton button:new NativeUi.IconButton[]{ui.icon("plus",17,ui.t("New conversation"),this::newConversation),ui.icon("close",17,ui.t("Close"),this::hide)}){LinearLayout.LayoutParams at=new LinearLayout.LayoutParams(ui.dp(32),ui.dp(32));at.leftMargin=ui.dp(10);toolbar.addView(button,at);}
+        sheet.addView(toolbar,new LinearLayout.LayoutParams(-1,ui.dp(44)));sheet.addView(ui.divider());
         scope=new NativeSelect(ui,ui.t("Question scope"),scopeValue,new String[]{"document","project"},new String[]{ui.t("Current document"),ui.t("Entire Wiki")},false,value->{scopeValue=value;scopeBind();});
-        LinearLayout scopeRow=ui.row();scopeRow.setPadding(ui.dp(14),ui.dp(8),ui.dp(14),ui.dp(6));scopeRow.addView(scope,new LinearLayout.LayoutParams(-1,-2));sheet.addView(scopeRow);
-        context=ui.text("",10,ui.muted);context.setSingleLine(true);context.setEllipsize(android.text.TextUtils.TruncateAt.END);context.setPadding(ui.dp(14),0,ui.dp(14),ui.dp(6));sheet.addView(context);
-        history=new ScrollView(ui.context);history.setFillViewport(true);history.setContentDescription(ui.t("Wiki conversation"));log=ui.column();log.setPadding(ui.dp(14),ui.dp(12),ui.dp(14),ui.dp(12));history.addView(log);sheet.addView(history,new LinearLayout.LayoutParams(-1,0,1));
+        scope.setPadding(ui.dp(8),ui.dp(6),ui.dp(8),ui.dp(6));
+        LinearLayout scopeRow=ui.row();scopeRow.setPadding(ui.dp(14),ui.dp(9),ui.dp(14),ui.dp(9));scopeRow.addView(ui.decorativeIcon("book_open",13));
+        LinearLayout.LayoutParams scopeAt=new LinearLayout.LayoutParams(0,-2,1);scopeAt.leftMargin=ui.dp(8);scopeRow.addView(scope,scopeAt);
+        context=ui.text("",10,ui.muted);context.setSingleLine(true);context.setMaxWidth(ui.dp(90));context.setEllipsize(android.text.TextUtils.TruncateAt.END);LinearLayout.LayoutParams contextAt=new LinearLayout.LayoutParams(-2,-2);contextAt.leftMargin=ui.dp(8);scopeRow.addView(context,contextAt);sheet.addView(scopeRow);sheet.addView(ui.divider());
+        history=new ScrollView(ui.context);history.setFillViewport(true);history.setContentDescription(ui.t("Wiki conversation"));log=ui.column();log.setPadding(ui.dp(16),ui.dp(16),ui.dp(16),ui.dp(16));history.addView(log);sheet.addView(history,new LinearLayout.LayoutParams(-1,0,1));
         rows = new NativeKeyedViews(log);
         historyAction = ui.quietButton(ui.t("Load older messages"), this::loadOlder);
         historyAction.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -86,12 +91,13 @@ final class NativeWikiQuestions extends NativeFloatingWindow {
         });
     }
     private void withoutFocusHighlights(View view){view.setDefaultFocusHighlightEnabled(false);if(view instanceof ViewGroup){ViewGroup group=(ViewGroup)view;for(int i=0;i<group.getChildCount();i++)withoutFocusHighlights(group.getChildAt(i));}}
-    @Override protected void onMeasure(int widthSpec,int heightSpec){if(editor!=null){float density=getResources().getDisplayMetrics().density;Bounds fitted=fit(bounds,MeasureSpec.getSize(widthSpec)/density,MeasureSpec.getSize(heightSpec)/density);int rows=Math.max(1,Math.min(5,(int)((fitted.height-320)/26)));if(editor.getMaxLines()!=rows)editor.setMaxLines(rows);}super.onMeasure(widthSpec,heightSpec);}
+    @Override protected void onMeasure(int widthSpec,int heightSpec){if(editor!=null){composer.setFloatingViewportWidth(MeasureSpec.getSize(widthSpec));float density=getResources().getDisplayMetrics().density;Bounds fitted=fit(bounds,MeasureSpec.getSize(widthSpec)/density,MeasureSpec.getSize(heightSpec)/density);int rows=Math.max(1,Math.min(5,(int)((fitted.height-320)/20)));if(editor.getMaxLines()!=rows)editor.setMaxLines(rows);}super.onMeasure(widthSpec,heightSpec);}
     private void scopeBind(){scope.bind(scopeValue);}
     private String url(String suffix){int query=endpoint.indexOf('?');return (query<0?endpoint:endpoint.substring(0,query))+"/"+suffix+"?"+(query<0?"":endpoint.substring(query+1)+"&")+"tool_details=lazy";}
     void bind(String path, String title, String revision) {
         this.path = path; this.revision = revision; contextAvailable = true;
-        context.setText(title + " · " + (revision.isEmpty() ? ui.t("Latest version") : revision)); controls();
+        scope.bindLabel("document",ui.t("Current document")+" · "+title);
+        context.setText(revision.isEmpty()?ui.t("Latest version"):revision.substring(0,Math.min(16,revision.length())));context.setContentDescription(revision);controls();
     }
     void unbindContext() {
         contextAvailable = false; context.setText(ui.t("Wiki unavailable")); controls();
@@ -134,6 +140,7 @@ final class NativeWikiQuestions extends NativeFloatingWindow {
     private JSONObject turn(){JSONArray list=chat==null?null:chat.optJSONArray("turns");return list==null||list.length()==0?null:list.optJSONObject(list.length()-1);}
     private void controls(){
         boolean writable=!closed&&canAsk&&agent()!=null;
+        working.setText(running()?ui.t("Working…"):"Wiki");
         editor.setEnabled(writable&&!busy);composer.commands.bind(writable,busy,running());
         send.setKind(running()?(busy?"spinner":"stop"):"send");send.setContentDescription(ui.t(running()?(busy?"Stopping…":"Stop response"):"Send message"));send.setEnabled(!closed&&!busy&&(running()||contextAvailable&&writable&&permissionReady()&&(!editor.getText().toString().trim().isEmpty()||files.length()>0)));
         composer.add.setEnabled(writable&&!busy&&picker!=null);composer.model.setEnabled(writable&&!busy&&!running());composer.permission.setEnabled(writable&&!busy&&!running());
@@ -259,9 +266,10 @@ final class NativeWikiQuestions extends NativeFloatingWindow {
             }
         }
         if (count == 0) rows.use("empty", "", () -> {
-            LinearLayout panel = ui.column();
-            TextView empty = ui.bold(ui.t("What would you like to know?"), 16); empty.setPadding(0, ui.dp(20), 0, ui.dp(10));
-            panel.addView(empty); panel.addView(ui.text(ui.t("Ask about features, business flows, or source evidence."), 12, ui.muted));
+            LinearLayout panel = ui.column(); panel.setGravity(Gravity.CENTER); panel.setMinimumHeight(ui.dp(160));
+            ImageView icon=ui.decorativeIcon("book_open",25);icon.setImageTintList(android.content.res.ColorStateList.valueOf(ui.primary));panel.addView(icon);panel.addView(ui.space(10));
+            TextView empty = ui.bold(ui.t("What would you like to know?"), 15);empty.setGravity(Gravity.CENTER);panel.addView(empty);panel.addView(ui.space(10));
+            TextView hint=ui.text(ui.t("Ask about features, business flows, or source evidence."),12,ui.muted);hint.setMaxWidth(ui.dp(280));hint.setGravity(Gravity.CENTER);ui.lineHeight(hint,1.7f);panel.addView(hint,new LinearLayout.LayoutParams(-2,-2));
             return panel;
         });
         rows.end(); withoutFocusHighlights(log); controls();
@@ -312,14 +320,14 @@ final class NativeWikiQuestions extends NativeFloatingWindow {
                 }
                 if(!text.trim().isEmpty()){
                     TextView message=ui.text(text,13,ui.text);message.setTextIsSelectable(true);
-                    message.setPadding(ui.dp(10),ui.dp(8),ui.dp(10),ui.dp(8));message.setBackground(ui.shape(ui.sidebar,9,0));
+                    ui.lineHeight(message,1.5f);message.setPadding(ui.dp(12),ui.dp(9),ui.dp(12),ui.dp(9));message.setBackground(ui.shape(ui.sidebar,10,0));
                     LinearLayout.LayoutParams at=new LinearLayout.LayoutParams(-2,-2);at.gravity=Gravity.END;at.leftMargin=ui.dp(28);row.addView(message,at);
                 }
             }
             for(int i=exchange.inputEnd;i<exchange.end;i++){
                 JSONObject part=parts.optJSONObject(i);
                 if(part==null||!part.optString("role").equals("assistant")||!part.optString("kind").equals("text")||part.optString("text").trim().isEmpty())continue;
-                author(row,false);row.addView(NativeMarkdown.view(ui,NativeWikiModel.evidence(part.optString("text")),false,links));
+                author(row,false);row.addView(NativeMarkdown.wikiQuestion(ui,NativeWikiModel.evidence(part.optString("text")),links));
             }
         }
         return row;

@@ -5875,12 +5875,17 @@ public final class MainActivity extends Activity {
                 }
             };
         }
-        if (projectPluginWindow != null) projectPluginWindow.show();
+        if (projectPluginWindow != null) {
+            android.app.Dialog opened = projectPluginWindow;
+            opened.setOnDismissListener(dialog -> { if (projectPluginWindow == opened) closeProjectPlugin(); });
+            opened.show();
+        }
     }
 
     private void closeProjectPlugin() {
+        android.app.Dialog previous = projectPluginWindow; projectPluginWindow = null;
         if (wikiAttachments != null) { wikiAttachments.close(); wikiAttachments = null; }
-        if (projectPluginWindow != null) { projectPluginWindow.dismiss(); projectPluginWindow = null; }
+        if (previous != null && previous.isShowing()) previous.dismiss();
     }
 
     private void readProjectFile(String path, NativeFileBrowser.Completion completion) {

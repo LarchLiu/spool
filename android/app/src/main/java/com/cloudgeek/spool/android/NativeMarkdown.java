@@ -49,6 +49,7 @@ final class NativeMarkdown {
     private final int codeContainerSize;
     private boolean preview;
     private boolean normalWhitespace;
+    private boolean wikiQuestion;
     private String source;
     private int sourceOffset;
     private NativeMarkdownBlocks.NativeBlock boundBlock;
@@ -98,6 +99,12 @@ final class NativeMarkdown {
 
     static LinearLayout view(NativeUi ui, String source, boolean mine, Consumer<String> open) {
         return render(new NativeMarkdown(ui, mine, open), source);
+    }
+
+    static LinearLayout wikiQuestion(NativeUi ui, String source, Consumer<String> open) {
+        NativeMarkdown renderer = new NativeMarkdown(ui, open, 13, 1.85f);
+        renderer.wikiQuestion = true;
+        return render(renderer, source);
     }
 
     static LinearLayout detail(NativeUi ui, String source, Consumer<String> open) {
@@ -302,6 +309,7 @@ final class NativeMarkdown {
     }
 
     private float headingScale(Heading node) {
+        if (wikiQuestion && node.getLevel() <= 3) return (node.getLevel() == 1 ? 20f : node.getLevel() == 2 ? 17f : 15f) / fontSize;
         return node.getLevel() == 1 ? 1.65f : node.getLevel() == 2 ? 1.4f : node.getLevel() == 3 ? 1.18f : 1;
     }
 

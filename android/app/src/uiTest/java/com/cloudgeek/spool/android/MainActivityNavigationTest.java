@@ -141,6 +141,10 @@ public class MainActivityNavigationTest {
             java.util.ArrayList<View> emptyState = new java.util.ArrayList<>();
             reader.body.findViewsWithText(emptyState, "Your project, documented.", View.FIND_VIEWS_WITH_TEXT);
             assertEquals(1, emptyState.size());
+            java.util.ArrayList<View> close = new java.util.ArrayList<>();
+            reader.header.findViewsWithText(close, "Close", View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION);
+            assertEquals(1, close.size()); close.get(0).performClick(); Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertFalse(reader.isShowing()); assertNull(h.get("projectPluginWindow")); assertNull(h.get("wikiAttachments"));
         }
     }
 

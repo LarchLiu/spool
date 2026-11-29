@@ -344,6 +344,44 @@ try {
       await page.waitForFunction(
         () => !document.querySelector(".picker-summary").disabled,
       );
+      if (width === 1440) {
+        const saved = await popup.boundingBox();
+        const drag = async (control, dx, dy = 0) => {
+          const box = await control.boundingBox();
+          await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+          await page.mouse.down();
+          await page.mouse.move(box.x + box.width / 2 + dx, box.y + box.height / 2 + dy);
+          await page.mouse.up();
+        };
+        for (const [pageWidth, windowWidth, labels] of [
+          [399, 375, false], [400, 376, true], [411, 387, true],
+          [480, 300, true], [600, 300, true], [601, 431, false],
+          [601, 432, true], [1200, 431, false], [1200, 432, true], [1200, 600, true],
+        ]) {
+          await page.setViewportSize({ width: pageWidth, height: 950 });
+          await page.waitForFunction(() => document.querySelector(".wiki-question-window").getBoundingClientRect().right <= innerWidth - 12);
+          let box = await popup.boundingBox();
+          await drag(popup.locator(".direct-message-drag"), 12 - box.x);
+          box = await popup.boundingBox();
+          await drag(popup.locator('[data-edge="e"]'), windowWidth - box.width);
+          assert.equal(Math.round((await popup.boundingBox()).width), windowWidth);
+          for (const selector of [".permission-summary > span", ".picker-summary > span"]) {
+            // At the 300px minimum, flex shrink can exhaust a label's width even
+            // when the page breakpoint permits it. Match Android's GONE/VISIBLE
+            // policy, then verify readable labels when the window has room.
+            assert.equal(await popup.locator(selector).evaluate(element => getComputedStyle(element).display !== "none"), labels, `Web labels at page/window ${pageWidth}/${windowWidth}`);
+            if (labels && windowWidth >= 376) assert.ok(await popup.locator(selector).isVisible());
+          }
+          assert.equal(await popup.locator("textarea").evaluate(element => getComputedStyle(element).fontSize), pageWidth <= 600 ? "16px" : "14px");
+          if (pageWidth === 400 || pageWidth === 1200 && windowWidth === 600)
+            await page.screenshot({ path: path.join(output, `questions-empty-${pageWidth}-${theme}-${engine}.png`) });
+        }
+        await page.setViewportSize({ width, height: 950 });
+        let box = await popup.boundingBox();
+        await drag(popup.locator('[data-edge="e"]'), saved.width - box.width);
+        box = await popup.boundingBox();
+        await drag(popup.locator(".direct-message-drag"), saved.x - box.x, saved.y - box.y);
+      }
       // Safari's default Tab navigation skips buttons; Option-Tab includes all controls.
       const tab = engine === "webkit" ? "Alt+Tab" : "Tab";
       const checkControlsWithoutHighlight = async (container = popup, activateKeyboard = true) => {

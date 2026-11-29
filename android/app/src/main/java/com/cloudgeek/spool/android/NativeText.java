@@ -332,6 +332,7 @@ final class NativeText {
             case "Loading tool details…": value = "正在加载工具详情…"; break;
             case "Loading…": value = "正在加载…"; break;
             case "Local agent workspace": value = "本地 agent 工作空间"; break;
+            case "Local documents": value = "项目内文档"; break;
             case "Local session": value = "本地会话"; break;
             case "Loop": value = "循环任务"; break;
             case "Lorelei": value = "Lorelei"; break;
@@ -374,6 +375,7 @@ final class NativeText {
             case "No other people online.": value = "暂无其他在线成员。"; break;
             case "No pinned chats": value = "还没有置顶聊天"; break;
             case "No saved versions yet. Update the Wiki to begin recording history.": value = "尚无版本记录，更新 Wiki 后开始留存历史。"; break;
+            case "No sections in this view": value = "当前视图没有章节"; break;
             case "No servers yet.": value = "尚未添加服务器。"; break;
             case "No textual changes.": value = "没有文本变更。"; break;
             case "No trusted servers available": value = "没有可用的互信服务器"; break;
@@ -1064,6 +1066,7 @@ final class NativeText {
             case "Loading tool details…": value = "ツールの詳細を読み込み中…"; break;
             case "Loading…": value = "読み込み中…"; break;
             case "Local agent workspace": value = "ローカルエージェントのワークスペース"; break;
+            case "Local documents": value = "ローカルドキュメント"; break;
             case "Local session": value = "ローカルセッション"; break;
             case "Loop": value = "繰り返しタスク"; break;
             case "Lorelei": value = "Lorelei"; break;
@@ -1106,6 +1109,7 @@ final class NativeText {
             case "No other people online.": value = "他にオンラインのメンバーはいません。"; break;
             case "No pinned chats": value = "ピン留めされたチャットはありません"; break;
             case "No saved versions yet. Update the Wiki to begin recording history.": value = "保存済みバージョンはありません。Wiki を更新すると履歴の記録が始まります。"; break;
+            case "No sections in this view": value = "このビューにセクションはありません"; break;
             case "No servers yet.": value = "サーバーがまだありません。"; break;
             case "No textual changes.": value = "テキストの変更はありません。"; break;
             case "No trusted servers available": value = "利用可能な信頼済みサーバーがありません"; break;

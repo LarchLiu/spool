@@ -695,6 +695,7 @@ final class NativeUi extends WebPalette {
         final NativeComposerControls bottom;
         final NativeComposerCommands commands;
         private Boolean phoneLayout;
+        private int floatingViewportWidth;
         Composer(String hint, Runnable addFiles, Runnable chooseModel, Runnable choosePermission, Runnable submit) {
             super(context);
             setOrientation(VERTICAL);
@@ -722,11 +723,14 @@ final class NativeUi extends WebPalette {
             commands = new NativeComposerCommands(NativeUi.this, this, submit);
         }
 
+        void setFloatingViewportWidth(int width) { floatingViewportWidth = width; }
+
         @Override protected void onMeasure(int widthSpec, int heightSpec) {
             int width = MeasureSpec.getSize(widthSpec);
-            boolean phone = width <= dp(600);
-            int horizontal = phone ? dp(12) : Math.max(Math.round(width * .04f), dp(26));
-            setPadding(horizontal, 0, horizontal, dp(phone ? 10 : 12));
+            int viewport = floatingViewportWidth > 0 ? floatingViewportWidth : width;
+            boolean floating = floatingViewportWidth > 0, phone = viewport <= dp(600);
+            int horizontal = floating ? dp(14) : phone ? dp(12) : Math.max(Math.round(width * .04f), dp(26));
+            setPadding(horizontal, floating ? dp(10) : 0, horizontal, dp(floating || phone ? 10 : 12));
             if (phoneLayout == null || phoneLayout != phone) {
                 phoneLayout = phone;
                 input.setTextSize(TypedValue.COMPLEX_UNIT_SP, phone ? 16 : 14);
@@ -744,7 +748,7 @@ final class NativeUi extends WebPalette {
                 if (queued) params.bottomMargin = -dp(1);
                 params.width = Math.max(0, boxParams.width - inset); params.gravity = Gravity.CENTER_HORIZONTAL;
             }
-            bottom.setViewportWidth(width);
+            bottom.setViewportWidth(viewport);
             super.onMeasure(widthSpec, heightSpec);
         }
 
