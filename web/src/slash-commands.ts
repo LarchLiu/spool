@@ -40,6 +40,12 @@ export const wikiActions: AgentCommand[] = [
       "Compare source changes, update affected content and validate again",
   },
   {
+    name: "wiki revise",
+    displayName: "Revise Wiki",
+    description:
+      "Revision results and summaries are visible to project members",
+  },
+  {
     name: "wiki regenerate",
     displayName: "Regenerate Wiki",
     description: "Analyze the entire current scope again",
@@ -69,6 +75,7 @@ export function wikiCommandError(message: string) {
   if (!wikiActions.some((item) => item.name === `wiki ${action}`))
     return "Choose a Wiki action" as const;
   if (!rest.join(" ").trim()) {
+    if (action === "revise") return "Describe how to revise the Wiki" as const;
     if (action === "ask") return "Enter a question for Wiki" as const;
     if (action === "assess") return "Describe the change to assess" as const;
   }

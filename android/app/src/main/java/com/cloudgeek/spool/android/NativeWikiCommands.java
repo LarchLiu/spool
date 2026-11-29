@@ -11,6 +11,7 @@ final class NativeWikiCommands {
     private static final String[][] ACTIONS = {
         {"create", "Create Wiki", "Analyze this project for the first time and generate documents and a graph"},
         {"update", "Update Wiki", "Compare source changes, update affected content and validate again"},
+        {"revise", "Revise Wiki", "Revision results and summaries are visible to project members"},
         {"regenerate", "Regenerate Wiki", "Analyze the entire current scope again"},
         {"ask", "Ask Wiki", "Read the documents and check source code when needed to answer"},
         {"assess", "Assess changes", "Analyze the features, flows, states and clients affected by a requirement"}
@@ -56,6 +57,7 @@ final class NativeWikiCommands {
         String input = NativeGoalCommand.trim(parsed.arguments.substring(end));
         for (String[] action : ACTIONS) if (action[0].equals(operation)) {
             if (input.isEmpty()) {
+                if (action[0].equals("revise")) return "Describe how to revise the Wiki";
                 if (action[0].equals("ask")) return "Enter a question for Wiki";
                 if (action[0].equals("assess")) return "Describe the change to assess";
             }

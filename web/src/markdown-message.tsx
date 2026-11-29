@@ -363,9 +363,11 @@ export const MarkdownPreview = memo(function MarkdownPreview({
 export const MarkdownMessage = memo(function MarkdownMessage({
   children,
   t = defaultTranslator,
+  components: overrides,
 }: {
   children: string;
   t?: CodeTranslator;
+  components?: Components;
 }) {
   return (
     <div className="markdown">
@@ -375,7 +377,9 @@ export const MarkdownMessage = memo(function MarkdownMessage({
         <MarkdownTranslator.Provider value={t}>
           <ReactMarkdown
             remarkPlugins={plugins}
-            components={components}
+            components={
+              overrides ? { ...components, ...overrides } : components
+            }
             urlTransform={messageURL}
             skipHtml
           >

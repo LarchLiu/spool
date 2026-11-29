@@ -20,7 +20,7 @@ func TestWikiSkillUsesOrdinaryTurnTransportWithoutInstalling(t *testing.T) {
 		t.Run(string(backend), func(t *testing.T) {
 			request := newAgentFixture(t, backend)
 			runner := newTestRunner(t)
-			const command = "/wiki ask 比较最近两次 Wiki 更新的文档差异"
+			const command = "/wiki revise 面向产品负责人调整权限说明\n保留跨客户端差异"
 			request.Prompt = command
 			result, _ := runFixture(t, runner, request)
 			request = nextFixtureTurn(request, result.SessionID)
@@ -62,7 +62,7 @@ func TestWikiSkillUsesOrdinaryTurnTransportWithoutInstalling(t *testing.T) {
 func TestInvalidWikiTaskDoesNotStartCLI(t *testing.T) {
 	request := newAgentFixture(t, chatmodel.BackendCodex)
 	runner := newTestRunner(t)
-	for _, prompt := range []string{"/wiki", "/wiki ask", "/wiki assess", "/wiki missing"} {
+	for _, prompt := range []string{"/wiki", "/wiki ask", "/wiki assess", "/wiki revise", "/wiki missing"} {
 		request.Prompt = prompt
 		if _, err := runner.Run(context.Background(), request, nil); err == nil {
 			t.Fatalf("invalid task accepted: %q", prompt)

@@ -378,10 +378,18 @@ button:disabled {
 .project-row:has(:focus-visible) .project-chat-status {
   opacity: 0;
 }
-.project-new {
+.project-actions {
   grid-area: 1 / 2;
+  display: flex;
   justify-self: end;
+  align-items: center;
   opacity: 0;
+}
+.project-new,
+.project-plugin {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: 27px;
   height: 27px;
   margin-right: 4px;
@@ -389,8 +397,8 @@ button:disabled {
   padding: 5px;
   border-radius: 50%;
 }
-.project-row:hover .project-new,
-.project-row:has(:focus-visible) .project-new {
+.project-row:hover .project-actions,
+.project-row:has(:focus-visible) .project-actions {
   opacity: 1;
 }
 .nav-chat {
@@ -2899,6 +2907,9 @@ a.attachment-open {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.slash-command-menu button[data-command="wiki revise"] small {
+  white-space: normal;
+}
 .slash-command-empty {
   padding: 8px 12px;
   font-size: 12px;
@@ -4545,7 +4556,7 @@ option {
     var(--sidebar);
 }
 @media (hover: none) {
-  .project-new {
+  .project-actions {
     opacity: 1;
   }
 }
@@ -5516,4 +5527,29 @@ option {
   display: block;
   margin-bottom: 6px;
   color: var(--muted);
+}
+
+.project-plugin-action {
+  position: relative;
+  display: flex;
+}
+.project-plugin[aria-disabled="true"] {
+  opacity: 0.4;
+  pointer-events: none;
+}
+.project-plugin-fallback {
+  position: absolute;
+  top: 30px;
+  right: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 8px 12px;
+  white-space: nowrap;
+  color: var(--text);
+  background: var(--elevated);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 3px 14px #0002;
 }

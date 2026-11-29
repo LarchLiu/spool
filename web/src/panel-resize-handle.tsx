@@ -3,7 +3,6 @@ import type { Translator } from "./i18n";
 import {
   defaultPanelLayout,
   panelLimits,
-  panelWidth,
   minimumChatWidth,
   type PanelSide,
 } from "./panel-layout";
@@ -11,26 +10,38 @@ import {
 export function PanelResizeHandle({
   side,
   width,
+  minWidth = panelLimits[side].min,
   maxWidth,
+  defaultWidth = defaultPanelLayout[`${side}Width`],
   onResize,
   t,
 }: {
   side: PanelSide;
   width: number;
+  minWidth?: number;
   maxWidth?: number;
+  defaultWidth?: number;
   onResize: (width: number) => void;
   t: Translator;
 }) {
   const start = useRef({ x: 0, width, moved: false });
-  const maximum =
+  const maximum = Math.max(
+    minWidth,
     maxWidth ??
-    (side === "left"
-      ? panelLimits.left.max
-      : Math.max(
-          panelLimits.right.min,
-          (globalThis.innerWidth || 1280) - minimumChatWidth(),
-        ));
-  const resize = (value: number) => onResize(panelWidth(side, value, maximum));
+      (side === "left"
+        ? panelLimits.left.max
+        : Math.max(
+            panelLimits.right.min,
+            (globalThis.innerWidth || 1280) - minimumChatWidth(),
+          )),
+  );
+  const resize = (value: number) =>
+    onResize(
+      Math.max(
+        minWidth,
+        Math.min(maximum, Number.isFinite(value) ? value : defaultWidth),
+      ),
+    );
   const label = t(
     side === "left" ? "Resize left sidebar" : "Resize right sidebar",
   );
@@ -40,7 +51,7 @@ export function PanelResizeHandle({
       role="separator"
       aria-orientation="vertical"
       aria-label={label}
-      aria-valuemin={panelLimits[side].min}
+      aria-valuemin={minWidth}
       aria-valuemax={maximum}
       aria-valuenow={Math.round(width)}
       tabIndex={0}
@@ -81,7 +92,7 @@ export function PanelResizeHandle({
       onLostPointerCapture={(event) =>
         event.currentTarget.classList.remove("resizing")
       }
-      onDoubleClick={() => resize(defaultPanelLayout[`${side}Width`])}
+      onDoubleClick={() => resize(defaultWidth)}
       onKeyDown={(event) => {
         if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
           event.preventDefault();
@@ -92,7 +103,7 @@ export function PanelResizeHandle({
           );
         } else if (event.key === "Home" || event.key === "End") {
           event.preventDefault();
-          resize(event.key === "Home" ? panelLimits[side].min : maximum);
+          resize(event.key === "Home" ? minWidth : maximum);
         }
       }}
     />

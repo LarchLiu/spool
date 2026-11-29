@@ -179,6 +179,14 @@ for (const key of [
  'This request contains an unsupported authorization link.',
  'This request requires device verification in the Codex app.',
 ]) textKeys.add(key);
+// Wiki API errors also arrive dynamically from the server.
+for (const key of [
+ 'Project plugin is unavailable',
+ 'This window belongs to another account. Open Wiki again.',
+ 'Wiki artifacts are incomplete or damaged',
+ 'Wiki version is unavailable',
+ 'Wiki response is too large',
+]) textKeys.add(key);
 for(const file of fs.readdirSync(nativeSource).filter(file=>file.endsWith('.java')&&file!=='NativeText.java')) {
  const source=fs.readFileSync(path.join(nativeSource,file),'utf8');
  for(const match of source.matchAll(/\bui\.t\("((?:[^"\\]|\\.)*)"/g))textKeys.add(JSON.parse('"'+match[1]+'"'));

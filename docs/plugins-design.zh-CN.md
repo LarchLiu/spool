@@ -1,6 +1,6 @@
 # Spool 插件系统设计
 
-状态：设计草案，尚未实现。文中的命令、文件格式和协议均为提案。
+状态：通用插件系统仍为设计草案。Wiki 已通过静态 `project_plugins` 注册接入独立阅读器，范围见 [Wiki 阅读器](wiki-reader-design.zh-CN.md)；本文的通用安装、管理命令和包协议仍为提案。
 
 ## 1. 目标与范围
 
@@ -20,6 +20,7 @@
 
 | 插件类型 | 可选组件 | 插件负责 | Spool 核心保留 |
 | --- | --- | --- | --- |
+| 项目插件 `project_plugins` | 内置 Wiki 阅读器 | Wiki 快照、文档索引、阅读 UI 与 skill 资源 | 项目授权、窗口、受限源码访问与任务执行 |
 | 远程入口 `ingress` | Relay 主机连接器、Tailscale `tsnet` | 网络接入、协议握手及连接状态 | 可信入口注册、HTTP 路由、登录、来源与 CSRF 校验、设备配对和授权 |
 | 主机扩展 `host-integration` | Voxl、ADB Bridge | 远程桌面 helper 或设备传输桥 | 用户授权、客户端 API、连接的归属与撤销 |
 | 消息渠道 `channel` | Telegram；后续飞书 / Lark、Discord、Slack | 平台协议、收发、平台确认和格式化 | 成员绑定和 Route、会话及任务、审批、持久去重和 Outbox、外发策略 |

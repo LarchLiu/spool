@@ -30,14 +30,14 @@ const commands = [
   },
 ];
 
-test("Wiki stays above Skills and exposes five ordered submenu actions", () => {
+test("Wiki stays above Skills and exposes six ordered submenu actions", () => {
   const skill = { name: "docs", displayName: "Documentation", kind: "skill", description: "Write guides" };
   const catalog = [skill, wikiCommand, ...commands];
   const root = commandSuggestions("/", catalog);
   assert.ok(root.indexOf(wikiCommand) < root.indexOf(skill));
   assert.notEqual(wikiCommand.kind, "skill");
   assert.deepEqual(commandSuggestions("/wiki ", catalog).map(item => item.name), [
-    "wiki create", "wiki update", "wiki regenerate", "wiki ask", "wiki assess",
+    "wiki create", "wiki update", "wiki revise", "wiki regenerate", "wiki ask", "wiki assess",
   ]);
   assert.deepEqual(commandSuggestions("/Wiki up", catalog), [wikiActions[1]]);
   assert.equal(findSlashCommand(catalog, "Wiki"), wikiCommand);
@@ -53,7 +53,9 @@ test("Wiki validates explicit operations and requires question or change details
   for (const input of ["/wiki", "/wiki missing"]) assert.equal(wikiCommandError(input), "Choose a Wiki action");
   assert.equal(wikiCommandError("/wiki ask\n\t"), "Enter a question for Wiki");
   assert.equal(wikiCommandError("/wiki assess\u3000"), "Describe the change to assess");
-  for (const input of ["/wiki create", "/wiki update", "/wiki regenerate", "/Wiki ask\u3000如何创建项目？", "/wiki assess 增加审批\n覆盖 Android", "ordinary text", "/wiki/file"])
+  assert.equal(wikiCommandError("/wiki revise\n\t"), "Describe how to revise the Wiki");
+  assert.deepEqual(commandSuggestions("/wiki revi", [wikiCommand]), [wikiActions[2]]);
+  for (const input of ["/wiki create", "/wiki update", "/wiki revise 调整术语\n保留 Android 差异", "/wiki regenerate", "/Wiki ask\u3000如何创建项目？", "/wiki assess 增加审批\n覆盖 Android", "ordinary text", "/wiki/file"])
     assert.equal(wikiCommandError(input), null, input);
 });
 

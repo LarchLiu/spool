@@ -263,6 +263,30 @@ func (p *panel) loadDesktopServerChat(id, address string) error {
 				})
 				return
 			}
+			viewHint, hasViewHint := desktopViewNavigation(state.address, e.URL)
+			if hasViewHint || chatSessionChangedNavigation(state.address, e.URL) {
+				e.PreventDefault()
+				p.window.Update(func() {
+					if p.quitting || p.serverChats[id] != state {
+						return
+					}
+					sessionChanged := !hasViewHint || viewHint.sessionChanged
+					if sessionChanged {
+						// A background page can switch accounts while its Wiki window is open.
+						closeDesktopProjectPlugins(state)
+					}
+					if id == localDesktopServer && p.chatView == view {
+						if hasViewHint {
+							p.notificationChat = viewHint.chat
+							p.setDesktopNotificationFocused(p.desktopNotificationFocused())
+						}
+						if sessionChanged {
+							p.refreshDesktopNotificationSession()
+						}
+					}
+				})
+				return
+			}
 			if p.chatView != view {
 				// Background pages still load their own document and accept dev
 				// reloads, but cannot invoke foreground navigation actions.
@@ -301,6 +325,11 @@ func (p *panel) loadDesktopServerChat(id, address string) error {
 				}
 				return
 			}
+			if request, ok := projectPluginNavigation(state.address, e.URL); ok {
+				e.PreventDefault()
+				p.window.Update(func() { p.openProjectPlugin(id, state, request) })
+				return
+			}
 			if chatReservedNavigation(state.address, e.URL, desktopRemoteDesktopPath) {
 				e.PreventDefault()
 				p.window.Update(func() { p.openRemoteDesktop(id, state) })
@@ -318,27 +347,6 @@ func (p *panel) loadDesktopServerChat(id, address string) error {
 						p.showServerDialog(p.selectedDesktopServer())
 					}
 				})
-				return
-			}
-			if view, ok := desktopViewNavigation(p.chatURL, e.URL); ok {
-				e.PreventDefault()
-				if id != localDesktopServer {
-					return
-				}
-				p.window.Update(func() {
-					p.notificationChat = view.chat
-					p.setDesktopNotificationFocused(p.desktopNotificationFocused())
-					if view.sessionChanged {
-						p.refreshDesktopNotificationSession()
-					}
-				})
-				return
-			}
-			if chatSessionChangedNavigation(p.chatURL, e.URL) {
-				e.PreventDefault()
-				if id == localDesktopServer {
-					p.window.Update(p.refreshDesktopNotificationSession)
-				}
 				return
 			}
 			if target, ok := attachmentAccessNavigation(p.chatURL, e.URL); ok {
@@ -424,6 +432,7 @@ func (p *panel) loadDesktopServerChat(id, address string) error {
 	if state.address != address || state.failed {
 		if state.address != address {
 			closeDesktopRemoteDesktop(state)
+			closeDesktopProjectPlugins(state)
 			closeDesktopWebPanel(state)
 		}
 		state.address, state.loaded, state.failed = address, false, false

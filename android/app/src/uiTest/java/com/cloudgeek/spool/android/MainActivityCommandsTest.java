@@ -55,7 +55,10 @@ public class MainActivityCommandsTest {
             h.send("/wiki assess");
             assertEquals("Describe the change to assess", h.<String>get("goalError"));
             assertTrue(h.io.jobs.isEmpty());
-            String text = "/Wiki ask How do project permissions work?";
+            h.send("/wiki revise");
+            assertEquals("Describe how to revise the Wiki", h.<String>get("goalError"));
+            assertTrue(h.io.jobs.isEmpty());
+            String text = "/wiki revise Clarify roles\nInclude Android entry differences";
             h.send(text); complete(h);
             List<List<String>> messages = MainActivityGoalTest.ShadowClient.calls.stream().filter(call -> call.get(1).endsWith("/messages")).toList();
             assertEquals(1, messages.size());

@@ -1,0 +1,96 @@
+package workspace
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strings"
+
+	chatmodel "spool/internal/model"
+	"spool/internal/wiki"
+)
+
+// This registry is the host seam for built-in project plugins. Modules own their
+// routes and payloads; the host supplies only an authorized project and identity.
+type projectPlugin struct {
+	id     string
+	read   func(http.ResponseWriter, *http.Request, Project, string)
+	source bool
+}
+
+var projectPlugins = []projectPlugin{{id: "wiki", read: readWikiPlugin, source: true}}
+
+func (a *App) projectPluginRoute(w http.ResponseWriter, r *http.Request, user, route string) {
+	parts := strings.Split(strings.TrimPrefix(route, "/api/project-plugins/"), "/")
+	if (len(parts) != 2 && len(parts) != 3) || !chatmodel.ValidID(parts[0]) || r.Method != http.MethodGet || !a.store.CanAccessProject(user, parts[0]) {
+		apiError(w, 404, "Project plugin is unavailable")
+		return
+	}
+	project, err := a.store.Project(parts[0])
+	if err == nil {
+		for _, module := range projectPlugins {
+			if module.id == parts[1] {
+				w.Header().Set("Cache-Control", "no-store")
+				if account := r.URL.Query().Get("account"); account != "" && account != user {
+					apiError(w, 403, "This window belongs to another account. Open Wiki again.")
+					return
+				}
+				if len(parts) == 3 {
+					if module.source && parts[2] == "source" {
+						a.serveProjectFiles(w, r, project.Path, "file", nil)
+						return
+					}
+					break
+				}
+				module.read(w, r, project, user)
+				return
+			}
+		}
+	}
+	apiError(w, 404, "Project plugin is unavailable")
+}
+
+func readWikiPlugin(w http.ResponseWriter, r *http.Request, project Project, user string) {
+	bundle, err := wiki.Load(project.Path, r.URL.Query().Get("revision"))
+	if err != nil {
+		status := http.StatusConflict
+		switch {
+		case errors.Is(err, wiki.ErrRevision):
+			status = http.StatusNotFound
+		case errors.Is(err, wiki.ErrResponseTooLarge):
+			status = http.StatusRequestEntityTooLarge
+		}
+		apiError(w, status, err.Error())
+		return
+	}
+	payload := struct {
+		wiki.Bundle
+		ProjectID   string `json:"project_id"`
+		ProjectName string `json:"project_name"`
+		AccountID   string `json:"account_id"`
+	}{bundle, project.ID, project.Name, user}
+	// Match apiJSON's escaping and trailing newline. Check the complete wire
+	// body before committing headers; do not encode the successful response twice.
+	var body wikiJSONBody
+	if err := json.NewEncoder(&body).Encode(payload); err != nil {
+		if errors.Is(err, wiki.ErrResponseTooLarge) {
+			apiError(w, http.StatusRequestEntityTooLarge, err.Error())
+		} else {
+			apiError(w, http.StatusConflict, wiki.ErrInvalid.Error())
+		}
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(body.Bytes())
+}
+
+type wikiJSONBody struct{ bytes.Buffer }
+
+func (b *wikiJSONBody) Write(p []byte) (int, error) {
+	if len(p) > wiki.MaxResponseBytes-b.Len() {
+		return 0, wiki.ErrResponseTooLarge
+	}
+	return b.Buffer.Write(p)
+}

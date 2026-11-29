@@ -415,6 +415,8 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		apiJSON(w, 200, projects)
+	case strings.HasPrefix(path, "/api/project-plugins/"):
+		a.projectPluginRoute(w, r, id.User.ID, path)
 	case strings.HasPrefix(path, "/api/projects/"):
 		a.projectFileRoute(w, r, id.User.ID, path)
 	case path == "/api/permissions" && (r.Method == "GET" || r.Method == "POST"):

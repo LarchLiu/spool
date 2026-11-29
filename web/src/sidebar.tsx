@@ -1,3 +1,4 @@
+import { ProjectPluginActions } from "./project-plugins";
 import { userName } from "./user-name";
 import { appURL } from "./app-path";
 import { useEffect, useMemo, useState } from "react";
@@ -362,18 +363,30 @@ export function Sidebar(props: Props) {
                         notifications={props.notifications}
                         t={t}
                       />
-                      <button
-                        type="button"
-                        className="project-new icon"
-                        disabled={props.posting || p.can_create === false}
-                        title={t("New chat in {project}", { project: p.name })}
-                        aria-label={t("New chat in {project}", {
-                          project: p.name,
-                        })}
-                        onClick={() => props.onNew(p.id)}
-                      >
-                        <Plus size={14} />
-                      </button>
+                      <div className="project-actions">
+                        <ProjectPluginActions
+                          project={p.id}
+                          name={p.name}
+                          account={props.user?.id || ""}
+                          server={props.serverLabel || props.serverName}
+                          disabled={!authenticated}
+                          t={t}
+                        />
+                        <button
+                          type="button"
+                          className="project-new icon"
+                          disabled={props.posting || p.can_create === false}
+                          title={t("New chat in {project}", {
+                            project: p.name,
+                          })}
+                          aria-label={t("New chat in {project}", {
+                            project: p.name,
+                          })}
+                          onClick={() => props.onNew(p.id)}
+                        >
+                          <Plus size={14} />
+                        </button>
+                      </div>
                     </div>
                     {isOpen && (
                       <div

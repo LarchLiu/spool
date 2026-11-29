@@ -74,7 +74,7 @@ public class NativeComposerCommandsTest {
         idle();
     }
 
-    @Test public void wikiHasFiveActionsAboveSkillsAndSelectionNeverSubmits() {
+    @Test public void wikiHasSixActionsAboveSkillsAndSelectionNeverSubmits() {
         RuntimeEnvironment.setQualifiers("w360dp-h800dp-mdpi");
         try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
             NativeUi ui = new NativeUi(controller.get(), false);
@@ -86,9 +86,11 @@ public class NativeComposerCommandsTest {
             assertEquals("Wiki", composer.commands.options.get(0).title.getText().toString());
             key(composer, KeyEvent.KEYCODE_DPAD_RIGHT, 0);
             assertEquals("/wiki ", composer.input.getText().toString());
-            assertEquals(5, composer.commands.options.size());
-            String[] labels = {"Create Wiki", "Update Wiki", "Regenerate Wiki", "Ask Wiki", "Assess changes"};
+            assertEquals(6, composer.commands.options.size());
+            String[] labels = {"Create Wiki", "Update Wiki", "Revise Wiki", "Regenerate Wiki", "Ask Wiki", "Assess changes"};
             for (int i = 0; i < labels.length; i++) assertEquals(labels[i], composer.commands.options.get(i).title.getText().toString());
+            assertEquals("Revision results and summaries are visible to project members", composer.commands.options.get(2).detail.getText().toString());
+            assertEquals("修订结果和摘要对项目成员可见", NativeText.translate("Revision results and summaries are visible to project members", "zh-CN"));
             key(composer, KeyEvent.KEYCODE_DPAD_LEFT, 0);
             assertEquals("/", composer.input.getText().toString());
             key(composer, KeyEvent.KEYCODE_ENTER, 0);
@@ -96,12 +98,19 @@ public class NativeComposerCommandsTest {
             key(composer, KeyEvent.KEYCODE_ENTER, 0);
             assertEquals("/wiki update ", composer.input.getText().toString());
             assertFalse(composer.commands.menu.isShowing());
+            open(composer, "/wiki revi");
+            assertEquals(1, composer.commands.options.size());
+            key(composer, KeyEvent.KEYCODE_TAB, 0);
+            assertEquals("/wiki revise ", composer.input.getText().toString());
             open(composer, "/Wiki\u3000as");
             assertEquals(2, composer.commands.options.size());
             key(composer, KeyEvent.KEYCODE_TAB, 0);
             assertEquals("/wiki ask ", composer.input.getText().toString());
             assertEquals(0, submits.get());
             assertEquals("创建 Wiki", NativeText.translate("Create Wiki", "zh-CN"));
+            assertEquals("修订 Wiki", NativeText.translate("Revise Wiki", "zh-CN"));
+            assertEquals("Describe how to revise the Wiki", NativeWikiCommands.error("/wiki revise\n\t"));
+            assertEquals("", NativeWikiCommands.error("/wiki revise\u3000补充 Android 入口"));
             assertEquals("Enter a question for Wiki", NativeWikiCommands.error("/wiki ask\u3000"));
             assertEquals("Describe the change to assess", NativeWikiCommands.error("/wiki assess\n\t"));
             assertEquals("", NativeWikiCommands.error("/Wiki ask\u3000如何创建项目？"));

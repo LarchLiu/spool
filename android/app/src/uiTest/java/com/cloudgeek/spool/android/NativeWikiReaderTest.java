@@ -1,0 +1,291 @@
+package com.cloudgeek.spool.android;
+
+import static org.junit.Assert.*;
+import android.app.Activity;
+import android.os.Looper;
+import android.text.Spanned;
+import android.view.*;
+import android.widget.*;
+import java.io.IOException;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import org.json.*;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.*;
+import org.robolectric.annotation.Config;
+import java.util.concurrent.atomic.AtomicInteger;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk=35)
+@org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+public class NativeWikiReaderTest {
+    private JSONObject bundle(String id,String text) throws Exception {
+        return new JSONObject().put("project_id","project-123").put("account_id","account-123").put("project_name","Example").put("status","published")
+          .put("state",new JSONObject().put("source_sha","abc")).put("revision",new JSONObject().put("revision_id",id))
+          .put("documents",new JSONArray().put(new JSONObject().put("path","index.md").put("title","Overview").put("content",text)).put(new JSONObject().put("path","flows/login.md").put("title","Login").put("content","# Login\n\n## State\nReady")))
+          .put("revisions",new JSONArray().put(new JSONObject().put("revision_id","latest").put("validation","passed").put("created_at","2026-11-29T00:00:00Z")).put(new JSONObject().put("revision_id","old").put("validation","passed").put("created_at","2026-11-28T00:00:00Z")));
+    }
+    private TextView text(View root,String value) { if(root instanceof TextView&&((TextView)root).getText().toString().equals(value))return (TextView)root;if(root instanceof ViewGroup)for(int i=0;i<((ViewGroup)root).getChildCount();i++){TextView found=text(((ViewGroup)root).getChildAt(i),value);if(found!=null)return found;}return null; }
+    private boolean visible(View view) { if(view==null)return false;for(View current=view;;){if(current.getVisibility()!=View.VISIBLE)return false;if(!(current.getParent() instanceof View))return true;current=(View)current.getParent();} }
+    @Test public void documentGroupsCollapseIndependentlyAndSearchRestoresNavigationState() throws Exception {
+        try(var controller=Robolectric.buildActivity(Activity.class).setup()) {
+            NativeUi ui=new NativeUi(controller.get(),false,"en");
+            ui.beforeDisclosure=view->fail("Wiki groups must not change the chat scroll state");
+            JSONObject value=bundle("latest","# Start");
+            value.getJSONArray("documents")
+                .put(new JSONObject().put("path","overview.md").put("title","Project guide").put("content","# Project guide"))
+                .put(new JSONObject().put("path","domains/access.md").put("title","Access").put("content","# Access\n\nPermissions"))
+                .put(new JSONObject().put("path","diagrams/entities.md").put("title","Entities").put("content","# Entities"));
+            NativeWikiReader reader=new NativeWikiReader(ui,"project-123","account-123","Example","Server",(path,done)->done.done(value,null),link->{});
+            reader.show();Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();text(reader.toolbar,"Documents").performClick();
+            String[] labels={"Overview","Business domains","Business flows","Diagrams and models"};
+            for(String label:labels)assertTrue(reader.body.findViewWithTag("wiki:"+label).isSelected());
+            View overview=reader.body.findViewWithTag("wiki:Overview"),domains=reader.body.findViewWithTag("wiki:Business domains");
+            assertEquals("Overview · 2",overview.getContentDescription());
+            overview.performClick();assertFalse(visible(text(reader.body,"Project guide")));assertTrue(visible(text(reader.body,"Access")));
+            overview.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_EXPAND,null);assertTrue(visible(text(reader.body,"Project guide")));
+            overview.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_COLLAPSE,null);assertFalse(visible(text(reader.body,"Project guide")));
+            domains.performClick();assertFalse(visible(text(reader.body,"Access")));assertTrue(visible(text(reader.body,"Login")));assertTrue(visible(text(reader.body,"Entities")));
+            EditText search=(EditText)text(reader.body,"");assertNotNull(search);
+            search.setText("domains/access.md");assertTrue(visible(text(reader.body,"Access")));assertNull(reader.body.findViewWithTag("wiki:Overview"));
+            domains=reader.body.findViewWithTag("wiki:Business domains");assertEquals("Business domains · 1",domains.getContentDescription());
+            domains.performClick();assertFalse(visible(text(reader.body,"Access")));
+            search.setText("Permissions");assertTrue(visible(text(reader.body,"Access")));
+            search.setText("no-document-matches-this-query");assertNotNull(text(reader.body,"No matching documents"));
+            search.setText("");assertFalse(reader.body.findViewWithTag("wiki:Overview").isSelected());assertFalse(reader.body.findViewWithTag("wiki:Business domains").isSelected());
+            assertFalse(visible(text(reader.body,"Project guide")));assertFalse(visible(text(reader.body,"Access")));
+            text(reader.body,"Login").performClick();assertNotNull(text(reader.body,"State"));
+            text(reader.toolbar,"Source").performClick();text(reader.toolbar,"Documents").performClick();
+            assertFalse(reader.body.findViewWithTag("wiki:Overview").isSelected());assertFalse(reader.body.findViewWithTag("wiki:Business domains").isSelected());
+            assertTrue(reader.body.findViewWithTag("wiki:Business flows").isSelected());
+            reader.dismiss();
+        }
+    }
+    @Test public void readerUsesFixedBindingAndNavigatesRealMarkdownAndHistory() throws Exception {
+        try(var controller=Robolectric.buildActivity(Activity.class).setup()) {
+            Activity activity=controller.get();NativeUi ui=new NativeUi(activity,false,"en");
+            ui.beforeDisclosure=view->fail("Wiki controls must not change the chat scroll state");
+            JSONObject latest=bundle("latest","# Overview\n\n## Goals\nCurrent\n\n[Login](flows/login.md)\n\n[ref: src/main.go:2]");JSONObject old=bundle("old","# Overview\n\nEarlier");
+            NativeWikiReader reader=new NativeWikiReader(ui,"project-123","account-123","Example","Server",(path,done)->{assertTrue(path.startsWith("/api/project-plugins/project-123/wiki"));assertEquals("account-123",android.net.Uri.parse(path).getQueryParameter("account"));done.done(path.contains("revision=old")?old:latest,null);},link->fail("Unexpected external link"));
+            reader.show();Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+            assertNotNull(text(reader.body,"Overview"));
+            text(reader.toolbar,"Contents").performClick();assertNotNull(text(reader.body,"Goals"));
+            View related=reader.body.findViewWithTag("wiki:Related content"),references=reader.body.findViewWithTag("wiki:Source evidence");
+            assertNotNull(related);assertNotNull(references);assertFalse(related.isSelected());assertFalse(references.isSelected());
+            assertNull(text(reader.body,"Login"));assertNull(text(reader.body,"src/main.go:2"));
+            related.performClick();assertTrue(related.isSelected());assertNotNull(text(reader.body,"Login"));
+            references.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_EXPAND,null);
+            assertTrue(references.isSelected());assertNotNull(text(reader.body,"src/main.go:2"));
+            references.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_COLLAPSE,null);assertFalse(references.isSelected());
+            text(reader.toolbar,"Documents").performClick();text(reader.body,"Login").performClick();assertNotNull(text(reader.body,"State"));
+            text(reader.toolbar,"History").performClick();assertNotNull(text(reader.body,"Version history"));assertNotNull(text(reader.body,"Compare versions"));
+            text(reader.body,"Compare").performClick();assertNotNull(text(reader.body,"1 changed documents"));
+            reader.dismiss();assertEquals(0,reader.body.getChildCount());
+        }
+    }
+    private View control(View root, String label) {
+        ArrayList<View> matches = new ArrayList<>();
+        root.findViewsWithText(matches, label, View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION);
+        return matches.stream().filter(view -> label.contentEquals(view.getContentDescription())).findFirst().orElseThrow();
+    }
+    private void clickLink(TextView view) {
+        Spanned value = (Spanned) view.getText();
+        NativeMarkdownLink[] links = value.getSpans(0, value.length(), NativeMarkdownLink.class);
+        assertEquals(1, links.length);
+        links[0].onClick(view);
+    }
+    private void layout(NativeWikiReader reader) {
+        reader.shell.measure(View.MeasureSpec.makeMeasureSpec(390, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(500, View.MeasureSpec.EXACTLY));
+        reader.shell.layout(0, 0, 390, 500);
+        reader.shell.getViewTreeObserver().dispatchOnPreDraw();
+    }
+    @Test public void pollingPreservesEvidenceAndManualRefreshRereadsTheSameSource() throws Exception {
+        try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+            JSONObject latest = bundle("latest", "# Initial Wiki\n\n[ref: src/main.go:2]");
+            JSONObject updated = bundle("latest", "# Changed Wiki").put("updating", true);
+            JSONObject[] current = {latest};
+            AtomicInteger bundleReads = new AtomicInteger();
+            List<NativeFileBrowser.Completion> source = new ArrayList<>();
+            NativeWikiReader reader = new NativeWikiReader(new NativeUi(controller.get(), false, "en"),
+                    "project-123", "account-123", "Example", "Server", (path, done) -> {
+                        if (path.contains("/source?")) {
+                            assertEquals("src/main.go", android.net.Uri.parse(path).getQueryParameter("path"));
+                            source.add(done);
+                        } else { bundleReads.incrementAndGet(); done.done(current[0], null); }
+                    }, link -> fail("Unexpected external link"));
+            try {
+                var looper = Shadows.shadowOf(Looper.getMainLooper());
+                reader.show(); looper.idle();
+                text(reader.toolbar, "Contents").performClick();
+                reader.body.findViewWithTag("wiki:Source evidence").performClick();
+                text(reader.body, "src/main.go:2").performClick();
+                assertFalse(text(reader.toolbar, "Contents").isSelected());
+                assertEquals(1, source.size());
+                int beforePoll = bundleReads.get();
+                current[0] = updated;
+                looper.idleFor(Duration.ofSeconds(31));
+                assertTrue(bundleReads.get() > beforePoll);
+                assertNotNull(text(reader.body, "Loading…"));
+                assertNull(text(reader.body, "Changed Wiki"));
+                assertTrue(visible(text(reader.shell, "Wiki is updating. Showing the last published version.")));
+                assertEquals(1, source.size());
+                source.get(0).done(new JSONObject().put("kind", "text").put("content", "before"), null);
+                assertTrue(visible(text(reader.body, "1  before\n")));
+                control(reader.shell, "Refresh").performClick();
+                assertEquals(2, source.size());
+                assertTrue(visible(text(reader.body, "src/main.go:2")));
+                source.get(1).done(new JSONObject().put("kind", "text").put("content", "after"), null);
+                assertTrue(visible(text(reader.body, "1  after\n")));
+                control(reader.shell, "Back").performClick();
+                assertTrue(text(reader.toolbar, "Read").isSelected());
+                assertTrue(visible(text(reader.body, "Changed Wiki")));
+            } finally { reader.dismiss(); }
+        }
+    }
+    @Test public void comparisonSurvivesPollingAndRefreshButClearsOnBundleFailure() throws Exception {
+        try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+            JSONObject old = bundle("old", "# Old"), saved = bundle("latest", "# Saved");
+            JSONObject[] current = {saved};
+            AtomicInteger bundleReads = new AtomicInteger();
+            List<String> versions = new ArrayList<>();
+            List<NativeFileBrowser.Completion> responses = new ArrayList<>();
+            NativeWikiReader reader = new NativeWikiReader(new NativeUi(controller.get(), false, "en"),
+                    "project-123", "account-123", "Example", "Server", (path, done) -> {
+                        String revision = android.net.Uri.parse(path).getQueryParameter("revision");
+                        if (revision.isEmpty()) {
+                            bundleReads.incrementAndGet();
+                            done.done(current[0], current[0] == null ? new IOException("Access removed") : null);
+                        } else { versions.add(revision); responses.add(done); }
+                    }, link -> fail("Unexpected external link"));
+            try {
+                var looper = Shadows.shadowOf(Looper.getMainLooper());
+                reader.show(); looper.idle();
+                text(reader.toolbar, "History").performClick(); text(reader.body, "Compare").performClick();
+                responses.get(0).done(old, null); responses.get(1).done(saved, null);
+                View diff = text(reader.body, "1 changed documents");
+                assertNotNull(diff);
+                assertFalse(text(reader.toolbar, "History").isSelected());
+                int beforePoll = bundleReads.get();
+                current[0] = bundle("latest", "# Changed Wiki");
+                looper.idleFor(Duration.ofSeconds(31));
+                assertTrue(bundleReads.get() > beforePoll);
+                assertSame(diff, text(reader.body, "1 changed documents"));
+                assertEquals(List.of("old", "latest"), versions);
+                control(reader.shell, "Refresh").performClick();
+                responses.get(2).done(old, null);
+                assertEquals(List.of("old", "latest", "old", "latest"), versions);
+                assertTrue(visible(text(reader.body, "old → latest")));
+                current[0] = null;
+                looper.idleFor(Duration.ofSeconds(31));
+                assertTrue(visible(text(reader.body, "Access removed")));
+                responses.get(3).done(saved, null);
+                assertNull(text(reader.body, "1 changed documents"));
+                assertTrue(visible(text(reader.body, "Wiki unavailable")));
+                current[0] = saved;
+                looper.idleFor(Duration.ofSeconds(31));
+                responses.get(4).done(old, null); responses.get(5).done(saved, null);
+                assertTrue(visible(text(reader.body, "1 changed documents")));
+                control(reader.shell, "Back").performClick();
+                assertTrue(text(reader.toolbar, "Read").isSelected());
+                assertTrue(visible(text(reader.body, "Saved")));
+            } finally { reader.dismiss(); }
+        }
+    }
+    @Test public void relativeHeadingLinksKeepUniqueAnchorsWhenHeadingsContainSuffixes() throws Exception {
+        try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+            NativeUi ui = new NativeUi(controller.get(), false, "en");
+            String spacer = "Paragraph before heading.\n\n".repeat(15);
+            JSONObject value = bundle("latest", "[Second](#note-1)\n\n[Third](#note-1-1)\n\n"
+                    + spacer + "## Note\n\n" + spacer + "## Note\n\n" + spacer + "## Note-1\n\n" + spacer.repeat(2));
+            NativeWikiReader reader = new NativeWikiReader(ui, "project-123", "account-123", "Example", "Server",
+                    (path, done) -> done.done(value, null), link -> fail("Unexpected external link"));
+            try {
+                reader.show(); Shadows.shadowOf(Looper.getMainLooper()).idle(); layout(reader);
+                clickLink(text(reader.body, "Second")); layout(reader);
+                int second = reader.scroll.getScrollY();
+                assertTrue(second > 0);
+                clickLink(text(reader.body, "Third")); layout(reader);
+                TextView target = text(reader.body, "Note-1");
+                int top = 0;
+                for (View view = target; view != reader.scroll; view = (View) view.getParent()) top += view.getTop();
+                assertEquals(top - ui.dp(20), reader.scroll.getScrollY());
+                assertTrue(reader.scroll.getScrollY() > second);
+            } finally { reader.dismiss(); }
+        }
+    }
+    @Test public void wikiResponseTooLargeUsesTheReadersLocale() {
+        try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+            NativeWikiReader reader = new NativeWikiReader(new NativeUi(controller.get(), false, "zh-CN"),
+                    "project-123", "account-123", "Example", "Server",
+                    (path, done) -> done.done(null, new IOException("Wiki response is too large")), link -> fail("Unexpected external link"));
+            try {
+                reader.show();
+                assertTrue(visible(text(reader.body, "Wiki 响应超过大小限制")));
+                assertNull(text(reader.body, "Wiki response is too large"));
+            } finally { reader.dismiss(); }
+        }
+    }
+    @Test public void staleResponsesCannotRepopulateDismissedReader() throws Exception {
+        try(var controller=Robolectric.buildActivity(Activity.class).setup()) {
+            NativeFileBrowser.Completion[] response=new NativeFileBrowser.Completion[1];
+            NativeWikiReader reader=new NativeWikiReader(new NativeUi(controller.get(),true),"project-123","account-123","Example","Server",(path,done)->response[0]=done,link->{});
+            reader.show();reader.dismiss();response[0].done(bundle("latest","# Private"),null);assertEquals(0,reader.body.getChildCount());
+        }
+    }
+    @Test public void revisionContextHistoryShowsOriginalRoundsAsPlainTextAndKeepsOlderVersions() throws Exception {
+        try(var controller=Robolectric.buildActivity(Activity.class).setup()) {
+            JSONObject value=bundle("latest","# Overview\nExisting content").put("history_incomplete",true);
+            String first="/wiki revise 调整权限说明\n保留源码依据",second="选第二种。\n[原话](#wiki-source=src/private.go:1) <img src=x>";
+            String context="助手：1. 合并角色；2. 保留角色，仅调整术语。";
+            value.getJSONArray("revisions").getJSONObject(0).put("kind","revise").put("revision_context",new JSONObject().put("id","revision-task-1").put("previous_revision_id","old").put("requests",new JSONArray()
+                .put(new JSONObject().put("text",first).put("status","superseded").put("resolution","已被后续要求替代").put("files",new JSONArray().put("index.md")))
+                .put(new JSONObject().put("text",second).put("context",context).put("status","partial").put("resolution","仅调整术语，未实现的入口保留未知说明。").put("files",new JSONArray()))));
+            NativeWikiReader reader=new NativeWikiReader(new NativeUi(controller.get(),false,"zh-CN"),"project-123","account-123","Example","Server",(path,done)->done.done(value,null),link->fail("Historical requirements cannot open links"));
+            reader.show();Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+            text(reader.toolbar,"历史").performClick();
+            assertNotNull(text(reader.body,"已修订"));assertNull(text(reader.body,first));
+            assertTrue(visible(text(reader.body,"Wiki 历史不完整，部分已保存的版本不可用。")));
+            View toggle=reader.body.findViewWithTag("wiki:Revision requests and results");assertNotNull(toggle);assertFalse(toggle.isSelected());
+            toggle.performClick();
+            assertEquals(first,text(reader.body,first).getText().toString());assertEquals(second,text(reader.body,second).getText().toString());
+            assertNotNull(text(reader.body,"要求 2 · 部分采纳"));assertNotNull(text(reader.body,context));
+            assertNotNull(text(reader.body,"上次修订版本 · old"));
+            assertEquals(0,text(reader.body,second).getUrls().length);
+            assertNotNull(text(reader.body,"2026-11-28T00:00:00Z"));
+            toggle.performClick();assertFalse(toggle.isSelected());reader.dismiss();
+        }
+    }
+    @Test public void readOnlyMembersCanOpenWikiWithoutCreatingChats() throws Exception {
+        Activity activity=Robolectric.buildActivity(Activity.class).setup().get();AtomicInteger opened=new AtomicInteger();NativeProjectRow row=new NativeProjectRow(new NativeUi(activity,false),()->{},()->fail("New chat"),opened::incrementAndGet);
+        row.bind(new JSONObject().put("id","project-123").put("name","Example").put("can_create",false),false,false);
+        assertFalse(row.create.isEnabled());assertTrue(row.wiki.isEnabled());assertEquals("Open Wiki for Example",row.wiki.getContentDescription());row.wiki.performClick();assertEquals(1,opened.get());
+    }
+    @Test public void moduleIndexConfinesLinksAndBuildsReadableDiffs() {
+        assertNull(NativeWikiModel.reference("../secret:2"));assertNull(NativeWikiModel.reference("/etc/passwd:2"));assertEquals("src/main.go",NativeWikiModel.reference("src/main.go:2-4").path);
+        assertEquals("flows/login.md",NativeWikiModel.resolve("domains/access.md","../flows/login.md#state"));assertEquals("",NativeWikiModel.resolve("index.md","../outside.md"));
+        assertTrue(NativeWikiModel.patch("a\nold\nz","a\nnew\nz").contains("-old\n+new\n"));assertEquals("",NativeWikiModel.patch("same","same"));
+    }
+    @Test public void nativeReaderHasScrollablePhoneLayoutInBothThemes() throws Exception {
+        for (boolean dark : new boolean[]{false,true}) try(var controller=Robolectric.buildActivity(Activity.class).setup()) {
+            NativeUi ui=new NativeUi(controller.get(),dark,"zh-CN");
+            JSONObject value=bundle("latest","# 项目业务全景\n\nSpool 为个人与团队提供统一的 AI 编程工作区。\n\n## 阅读入口与边界\n\n浏览项目的业务域、功能和端到端流程。\n\n- 业务架构与流程\n- 源码依据和授权边界\n\n## 三端一致性\n\nDesktop 使用独立窗口，Web 使用独立页面，Android 使用原生阅读页。\n\n[ref: src/main.go:2]");
+            NativeWikiReader reader=new NativeWikiReader(ui,"project-123","account-123","Spool","Development",(path,done)->done.done(value,null),link->{});
+            reader.show();Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+            reader.shell.measure(View.MeasureSpec.makeMeasureSpec(390,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(900,View.MeasureSpec.EXACTLY));reader.shell.layout(0,0,390,900);
+            assertTrue(reader.scroll.getHeight()>500);assertNotNull(text(reader.body,"项目业务全景"));
+            android.graphics.Bitmap image=android.graphics.Bitmap.createBitmap(390,900,android.graphics.Bitmap.Config.ARGB_8888);reader.shell.draw(new android.graphics.Canvas(image));
+            java.nio.file.Path output=java.nio.file.Path.of(System.getProperty("spool.ui.artifacts"));java.nio.file.Files.createDirectories(output);
+            try(java.io.OutputStream stream=java.nio.file.Files.newOutputStream(output.resolve("wiki-reader-"+(dark?"dark":"light")+".png"))){assertTrue(image.compress(android.graphics.Bitmap.CompressFormat.PNG,100,stream));}
+            text(reader.toolbar,"文档").performClick();
+            View overview=reader.body.findViewWithTag("wiki:Overview");assertEquals("概览 · 1",overview.getContentDescription());assertTrue(overview.isSelected());
+            overview.performClick();assertFalse(overview.isSelected());assertNotNull(text(reader.body,"业务流程"));assertTrue(visible(text(reader.body,"Login")));
+            reader.shell.measure(View.MeasureSpec.makeMeasureSpec(390,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(900,View.MeasureSpec.EXACTLY));reader.shell.layout(0,0,390,900);
+            image.eraseColor(android.graphics.Color.TRANSPARENT);reader.shell.draw(new android.graphics.Canvas(image));
+            try(java.io.OutputStream stream=java.nio.file.Files.newOutputStream(output.resolve("wiki-navigation-"+(dark?"dark":"light")+".png"))){assertTrue(image.compress(android.graphics.Bitmap.CompressFormat.PNG,100,stream));}image.recycle();reader.dismiss();
+        }
+    }
+
+}

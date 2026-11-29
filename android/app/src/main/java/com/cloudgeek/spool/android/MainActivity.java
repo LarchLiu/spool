@@ -203,6 +203,7 @@ public final class MainActivity extends Activity {
     private int adbPermissionPort, adbPermissionSession = -1;
     private final Runnable adbPoll = this::refreshAdbAvailability;
     private NativeFileBrowser fileBrowser;
+    private android.app.Dialog projectPluginWindow;
     private NativeProjectUpload projectUpload;
     private NativeFileModel fileState;
     private Button loginSubmit;
@@ -1805,6 +1806,7 @@ public final class MainActivity extends Activity {
     private void clearWorkspaceData(boolean forget) { clearWorkspaceData(forget, false); }
 
     private void clearWorkspaceData(boolean forget, boolean preserveAdb) {
+        closeProjectPlugin();
         modelSelectionMemory.clear();
         closeChatMenu();
         chatActionPending = "";
@@ -3318,6 +3320,7 @@ public final class MainActivity extends Activity {
         NativeSidebar next = new NativeSidebar(ui, sidebarState, this::person, this::closeDrawer, this::openChat, this::newChat,
                 () -> { closeDrawer(); openAvatarPicker(); }, this::openSettings, this::logout, this::loginFromSidebar, this::openAppearance);
         next.chatOptions((value, anchor) -> openChatOptions(value, anchor, false));
+        next.projectPlugins(this::openProjectPlugin);
         return next;
     }
 
@@ -5840,6 +5843,23 @@ public final class MainActivity extends Activity {
         fileBrowser.start();
     }
 
+    private void openProjectPlugin(String plugin, String project) {
+        if (user == null || routeLoginRequired) return;
+        if (!connected || client == null) {
+            toast(new IOException(ui.t("Connect to this server")));
+            return;
+        }
+        closeDrawer(); closeProjectPlugin();
+        String name = project;
+        for (int i=0;i<projects.length();i++) if (projects.optJSONObject(i).optString("id").equals(project)) name = projects.optJSONObject(i).optString("name");
+        projectPluginWindow = NativeProjectPlugins.open(plugin, ui, project, user.optString("id"), name, serverProfiles.active() == null ? "Spool" : serverProfiles.active().displayName(), this::readProjectFile, this::openExternalLink);
+        if (projectPluginWindow != null) projectPluginWindow.show();
+    }
+
+    private void closeProjectPlugin() {
+        if (projectPluginWindow != null) { projectPluginWindow.dismiss(); projectPluginWindow = null; }
+    }
+
     private void readProjectFile(String path, NativeFileBrowser.Completion completion) {
         requestProjectFile(path, null, completion);
     }
@@ -6390,6 +6410,7 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        closeProjectPlugin();
         if (remoteAgents != null) remoteAgents.reset();
         closeChatMenu();
         clearSidebarPreparation();

@@ -2,6 +2,7 @@ package com.cloudgeek.spool.android;
 
 import static org.junit.Assert.*;
 import android.os.Looper;
+import android.view.View;
 import android.view.inputmethod.EditorInfo;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -106,6 +107,41 @@ public class MainActivityNavigationTest {
         h.call("pickFiles"); assertNotNull(h.get("pickerDraft"));
         h.activity.onActivityResult(10, android.app.Activity.RESULT_OK, new android.content.Intent().setData(uri));
         assertNull(h.get("pickerDraft"));
+    }
+
+    @Test public void wikiOpensForLiveReadOnlyProjectsButDoesNotRequestDataOffline() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(false)) {
+            JSONObject project = new JSONObject().put("id", "project-one").put("name", "Project").put("can_create", false);
+            JSONObject navigation = new JSONObject().put("projects", new JSONArray().put(project)).put("chats", new JSONArray());
+            org.robolectric.util.ReflectionHelpers.callInstanceMethod(h.activity, "acceptNavigation",
+                    org.robolectric.util.ReflectionHelpers.ClassParameter.from(JSONObject.class, navigation));
+            JSONObject wiki = new JSONObject().put("project_id", "project-one").put("project_name", "Project").put("account_id", "alice");
+            MainActivityGoalTest.ShadowClient.responder = call -> envelope(200, wiki);
+            h.call("openSidebar");
+            NativeSidebar sidebar = h.get("sidebar");
+            View wikiButton = sidebar.findViewWithTag("wiki:project-one");
+            assertNotNull(wikiButton);
+            assertFalse(sidebar.findViewWithTag("new:project-one").isEnabled());
+            int before = h.io.jobs.size();
+            h.set("connected", false);
+            wikiButton.performClick();
+            assertSame(sidebar, h.get("sidebar"));
+            assertNull(h.get("projectPluginWindow"));
+            assertEquals(before, h.io.jobs.size());
+            assertEquals("Connect to this server", org.robolectric.shadows.ShadowToast.getTextOfLatestToast());
+
+            h.set("connected", true);
+            assertTrue(wikiButton.performClick());
+            NativeWikiReader reader = h.get("projectPluginWindow");
+            assertNotNull(reader);
+            assertTrue(reader.isShowing());
+            while (!h.io.jobs.isEmpty()) run(h, 0);
+            assertTrue(MainActivityGoalTest.ShadowClient.calls.stream().anyMatch(call -> call.get(0).equals("GET")
+                    && call.get(1).equals("/api/project-plugins/project-one/wiki?revision=&account=alice")));
+            java.util.ArrayList<View> emptyState = new java.util.ArrayList<>();
+            reader.body.findViewsWithText(emptyState, "Your project, documented.", View.FIND_VIEWS_WITH_TEXT);
+            assertEquals(1, emptyState.size());
+        }
     }
 
     @Test public void actualChatSelectionRestoresIndependentTextAndAttachmentDrafts() throws Exception {

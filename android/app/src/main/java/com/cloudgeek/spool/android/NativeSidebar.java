@@ -27,6 +27,8 @@ final class NativeSidebar extends LinearLayout {
     final NativeSidebarState state;
     private final NativeUi ui;
     private final Consumer<String> select, create;
+    private BiConsumer<String,String> projectPlugins = (plugin, project) -> {};
+    void projectPlugins(BiConsumer<String,String> action) { projectPlugins = action; }
     private final Runnable avatar, settings, logout, login;
     private String serverLabel = "Spool", serverID = "";
     private String serverName = "Home";
@@ -220,7 +222,7 @@ final class NativeSidebar extends LinearLayout {
         if (heading("Projects", "projects")) {
             for (int i = 0; i < Math.min(projects.length(), state.projectLimit); i++) {
                 JSONObject value = projects.optJSONObject(i); String id = value.optString("id"); boolean open = state.expanded.contains(id);
-                NativeProjectRow row = new NativeProjectRow(ui, () -> { if (!active) return; state.toggle(id); render(); }, () -> { if (active && !cached) create.accept(id); }); row.bind(value, open, posting || cached); row.toggle.setTag("project:" + id); row.create.setTag("new:" + id);
+                NativeProjectRow row = new NativeProjectRow(ui, () -> { if (!active) return; state.toggle(id); render(); }, () -> { if (active && !cached) create.accept(id); }, () -> { if (active && !cached) projectPlugins.accept(NativeProjectPlugins.WIKI, id); }); row.bind(value, open, posting || cached); row.toggle.setTag("project:" + id); row.create.setTag("new:" + id); row.wiki.setTag("wiki:" + id); row.wiki.setEnabled(!cached); row.wiki.setAlpha(cached ? .45f : 1f);
                 row.status(chats, notifications);
                 navigation.addView(row, new LayoutParams(-1, ui.dp(31))); projectRows.add(row); if (open) list(id, true); navigation.addView(ui.space(5));
             }

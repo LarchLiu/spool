@@ -29,6 +29,7 @@ type desktopServerChat struct {
 	sessionReady           bool
 	sessionPreparing       bool
 	remoteDesktop          *mygo.Window
+	projectPlugins         map[string]*mygo.Window
 	webPanel               *desktopWebPanel
 	address                string
 	loaded                 bool
@@ -278,6 +279,7 @@ func (p *panel) setDesktopServers(next desktopServers) error {
 		server, exists := next.find(id)
 		if !exists || old.Enabled != server.Enabled || desktopServerMount(old) != desktopServerMount(server) || old.ConnectionID != server.ConnectionID {
 			closeDesktopRemoteDesktop(chat)
+			closeDesktopProjectPlugins(chat)
 			closeDesktopWebPanel(chat)
 			if p.chatPresentedView == chat.view {
 				p.chatPresentedView = nil
@@ -546,6 +548,7 @@ func (p *panel) recordDesktopServerConnection(id string, connection desktopServe
 			p.refreshDesktopFederationTargets(id, state)
 		} else {
 			closeDesktopRemoteDesktop(state)
+			closeDesktopProjectPlugins(state)
 			state.federationRevision++
 			state.federationFingerprint = ""
 			state.federationTargets = nil
@@ -575,6 +578,7 @@ func (p *panel) recordDesktopServerState(id, status string) {
 		state.authenticated = true
 	} else if status == "login" || status == "disconnected" {
 		closeDesktopRemoteDesktop(state)
+		closeDesktopProjectPlugins(state)
 		if status == "login" {
 			closeDesktopWebPanel(state)
 		}

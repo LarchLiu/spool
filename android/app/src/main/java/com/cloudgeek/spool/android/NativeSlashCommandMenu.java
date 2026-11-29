@@ -22,6 +22,10 @@ final class NativeSlashCommandMenu extends LinearLayout {
         addView(symbol, new LayoutParams(ui.dp(14), ui.dp(14)));
         copy = ui.row(); copy.setGravity(Gravity.CENTER_VERTICAL); copy.setBaselineAligned(true);
         title = label(command.title(ui), 13, ui.text); detail = label(command.detail(ui), 13, ui.subtle);
+        if (command.name.equals("wiki revise")) {
+            detail.setSingleLine(false);
+            detail.setEllipsize(null);
+        }
         copy.addView(title, new LayoutParams(-2, -2));
         LayoutParams description = new LayoutParams(0, -2, 1); description.leftMargin = ui.dp(8); copy.addView(detail, description);
         LayoutParams content = new LayoutParams(0, -2, 1); content.leftMargin = ui.dp(9); addView(copy, content);

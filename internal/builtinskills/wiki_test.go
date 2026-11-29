@@ -16,9 +16,13 @@ func TestWikiActivation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, prompt := range []string{"/wiki create", "/wiki update", "/wiki regenerate", "/Wiki ask 如何创建项目？", "/wiki ask 查看 Wiki 更新记录", "/wiki ask 比较版本 rev-a 与 rev-b", "/wiki assess 增加审批流程\n覆盖 Android"} {
+	revisionContext, err := resources.BuiltinSkills().ReadFile("skills/business-wiki/references/content-revision.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, prompt := range []string{"/wiki create", "/wiki update", "/wiki revise 面向产品负责人改写权限说明\n补充 Android 差异", "/wiki revise 继续修订 revision-task-1：保留原来的术语", "/wiki regenerate", "/Wiki ask 如何创建项目？", "/wiki ask 查看 Wiki 更新记录", "/wiki ask 比较版本 rev-a 与 rev-b", "/wiki assess 增加审批流程\n覆盖 Android"} {
 		expanded, err := Expand(prompt)
-		if err != nil || strings.Count(expanded, string(instructions)) != 1 || strings.Count(expanded, string(history)) != 1 || !strings.HasSuffix(expanded, "</app-context>\n"+prompt) {
+		if err != nil || strings.Count(expanded, string(instructions)) != 1 || strings.Count(expanded, string(history)) != 1 || strings.Count(expanded, string(revisionContext)) != 1 || !strings.HasSuffix(expanded, "</app-context>\n"+prompt) {
 			t.Fatalf("%q: missing bundled instructions or original input: %v", prompt, err)
 		}
 	}
@@ -31,7 +35,7 @@ func TestWikiActivation(t *testing.T) {
 }
 
 func TestWikiRequiresAnActionAndQuestion(t *testing.T) {
-	for _, prompt := range []string{"/wiki", "/wiki delete", "/wiki ask", "/wiki assess\n\t"} {
+	for _, prompt := range []string{"/wiki", "/wiki delete", "/wiki ask", "/wiki revise\n\t", "/wiki assess\n\t"} {
 		if expanded, err := Expand(prompt); err == nil || expanded != "" {
 			t.Fatalf("invalid Wiki task was accepted: %q", prompt)
 		}
