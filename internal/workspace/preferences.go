@@ -83,7 +83,7 @@ func (s *Store) UserNavigation(user string) (Navigation, error) {
 		JOIN project_members member ON member.project_id=s.project_id AND member.user_id=?
 		JOIN projects p ON p.id=s.project_id
 		LEFT JOIN users u ON u.id=s.user_id
-		WHERE (s.user_id=? OR p.shared_chats=1 OR EXISTS(SELECT 1 FROM chat_collaborators WHERE session_id=s.id AND user_id=?)) AND p.archived=0 AND `+visibleSessionSQL+` AND (u.disabled=0 OR EXISTS(SELECT 1 FROM automation_chats WHERE session_id=s.id) OR EXISTS(SELECT 1 FROM local_sessions WHERE session_id=s.id)) ORDER BY s.updated_at DESC,s.id`, user, user, user)
+		WHERE (s.user_id=? OR p.shared_chats=1 OR EXISTS(SELECT 1 FROM chat_collaborators WHERE session_id=s.id AND user_id=?)) AND p.archived=0 AND `+mainSessionSQL+` AND `+visibleSessionSQL+` AND (u.disabled=0 OR EXISTS(SELECT 1 FROM automation_chats WHERE session_id=s.id) OR EXISTS(SELECT 1 FROM local_sessions WHERE session_id=s.id)) ORDER BY s.updated_at DESC,s.id`, user, user, user)
 	if err != nil {
 		return Navigation{}, err
 	}
@@ -113,7 +113,11 @@ func (s *Store) UserNavigation(user string) (Navigation, error) {
 	return Navigation{Projects: projects, Chats: chats, Sidebar: sidebar}, err
 }
 
-const qualifiedSessionColumns = `s.id,COALESCE(s.user_id,''),COALESCE(s.project_id,''),s.title,s.backend,s.native_session_id,s.native_session_path,s.model,s.reasoning_effort,s.permission_mode,s.status,s.created_at,s.updated_at,EXISTS(SELECT 1 FROM local_sessions WHERE session_id=s.id)`
+const qualifiedSessionColumns = `s.id,COALESCE(s.user_id,''),COALESCE(s.project_id,''),s.title,s.backend,s.native_session_id,s.native_session_path,s.model,s.reasoning_effort,s.permission_mode,s.status,s.created_at,s.updated_at,EXISTS(SELECT 1 FROM local_sessions WHERE session_id=s.id),COALESCE((SELECT plugin_id FROM project_plugin_chats WHERE session_id=s.id),'')`
+
+// Plugin conversations remain addressable by their host without joining the
+// main workspace's project chat lists, recents, pins or automatic selection.
+const mainSessionSQL = `NOT EXISTS(SELECT 1 FROM project_plugin_chats WHERE session_id=s.id)`
 
 const visibleSessionSQL = `(NOT EXISTS(SELECT 1 FROM local_sessions WHERE session_id=s.id) OR (p.shared_chats=1 AND EXISTS(SELECT 1 FROM project_local_sharing WHERE project_id=p.id AND enabled=1) AND EXISTS(SELECT 1 FROM local_sessions WHERE session_id=s.id AND visible=1) AND NOT EXISTS(SELECT 1 FROM spool_native_sessions owned WHERE owned.backend=s.backend AND owned.native_session_id=s.native_session_id)))`
 

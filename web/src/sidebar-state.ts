@@ -36,7 +36,9 @@ export function parseSidebarPreferences(
 }
 
 export function pinnedSidebarChats(chats: Chat[], pinned: string[]): Chat[] {
-  const available = new Map(chats.map((chat) => [chat.id, chat]));
+  const available = new Map(
+    chats.filter((chat) => !chat.project_plugin).map((chat) => [chat.id, chat]),
+  );
   return pinned.flatMap((id) => {
     const chat = available.get(id);
     return chat ? [chat] : [];
@@ -44,7 +46,9 @@ export function pinnedSidebarChats(chats: Chat[], pinned: string[]): Chat[] {
 }
 
 export function sortedSidebarChats(chats: Chat[]): Chat[] {
-  return [...chats].sort((a, b) => b.updated_at - a.updated_at);
+  return chats
+    .filter((chat) => !chat.project_plugin)
+    .sort((a, b) => b.updated_at - a.updated_at);
 }
 
 export function sidebarChatAge(timestamp: number, now: number): string | null {

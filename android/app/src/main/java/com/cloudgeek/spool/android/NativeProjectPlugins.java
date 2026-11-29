@@ -7,8 +7,8 @@ import java.util.function.Consumer;
 final class NativeProjectPlugins {
     static final String WIKI = "wiki";
     static Dialog open(String id, NativeUi ui, String project, String account, String name, String server,
-                       NativeFileBrowser.Read read, Consumer<String> external) {
+                       NativeFileBrowser.Read read, NativeFileBrowser.Write write, Consumer<String> external) {
         if (!id.equals(WIKI)) return null;
-        return new NativeWikiReader(ui, project, account, name, server, read, external);
+        return new NativeWikiReader(ui, project, account, name, server, read, write, external);
     }
 }

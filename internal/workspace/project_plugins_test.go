@@ -58,7 +58,7 @@ func TestProjectPluginAuthorizationAndReadOnlyWiki(t *testing.T) {
 	for _, tt := range []struct {
 		method, path string
 		code         int
-	}{{"GET", route + "?account=" + other.ID, 403}, {"POST", route, 404}, {"GET", route + "?revision=hidden", 404}, {"GET", "/api/project-plugins/" + p.ID + "/unknown", 404}} {
+	}{{"GET", route + "?account=" + other.ID, 403}, {"POST", route, 404}, {"GET", "/api/project-plugins/" + p.ID + "/unknown", 404}} {
 		if got := apiRequest(a, tt.method, tt.path, "", cookie, csrf); got.Code != tt.code {
 			t.Errorf("%s %s: %d %s", tt.method, tt.path, got.Code, got.Body.String())
 		}
@@ -71,8 +71,13 @@ func TestProjectPluginAuthorizationAndReadOnlyWiki(t *testing.T) {
 		t.Fatalf("source account boundary: %d", got.Code)
 	}
 	outsider, token := loginRequest(t, a, other.Username)
-	if got := apiRequest(a, "GET", route, "", outsider, token); got.Code != 404 {
-		t.Fatalf("outsider: %d", got.Code)
+	const missingRevision = "wiki_revision_unavailable"
+	missingRoute := route + "?revision=hidden"
+	if got := apiRequest(a, "GET", missingRoute, "", cookie, csrf); got.Code != 404 || !strings.Contains(got.Body.String(), `"code":"`+missingRevision+`"`) {
+		t.Fatalf("authorized missing revision: %d %s", got.Code, got.Body.String())
+	}
+	if got := apiRequest(a, "GET", missingRoute, "", outsider, token); got.Code != 404 || strings.Contains(got.Body.String(), missingRevision) {
+		t.Fatalf("outsider: %d %s", got.Code, got.Body.String())
 	}
 	if got := apiRequest(a, "GET", route, "", nil, ""); got.Code != 401 {
 		t.Fatalf("anonymous: %d", got.Code)

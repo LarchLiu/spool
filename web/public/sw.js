@@ -8,6 +8,13 @@ function notificationURL(value) {
     const url = new URL(value || "/", self.location.origin);
     if (url.origin === self.location.origin && (url.pathname === "/" || url.pathname === BASE)) {
       target.search = url.search;
+    } else if (url.origin === self.location.origin && (url.pathname === "/wiki.html" || url.pathname === at("wiki.html"))) {
+      const keys = ["project", "account", "conversation"];
+      const validID = /^[a-zA-Z0-9_][a-zA-Z0-9_-]{7,127}$/;
+      if ([...url.searchParams].length === keys.length && keys.every((key) => validID.test(url.searchParams.get(key) || ""))) {
+        target.pathname = at("wiki.html");
+        target.search = url.search;
+      }
     }
   } catch {}
   return target;
@@ -43,12 +50,48 @@ self.addEventListener("push", (event) => {
     })(),
   );
 });
+function notifyClient(client, message) {
+  return new Promise((resolve) => {
+    const channel = new MessageChannel();
+    const finish = (value) => {
+      clearTimeout(timeout);
+      channel.port1.close();
+      channel.port2.close();
+      resolve(value);
+    };
+    const timeout = setTimeout(() => finish(false), 1500);
+    channel.port1.onmessage = (event) => finish(event.data?.handled === true);
+    try {
+      client.postMessage(message, [channel.port2]);
+    } catch {
+      finish(false);
+    }
+  });
+}
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   event.waitUntil(
     (async () => {
       const target = notificationURL(event.notification.data?.url);
       const windows = await self.clients.matchAll({ type: "window" });
+      if (target.pathname === at("wiki.html")) {
+        const project = target.searchParams.get("project");
+        const account = target.searchParams.get("account");
+        const id = target.searchParams.get("conversation");
+        for (const client of windows) {
+          const url = new URL(client.url);
+          if (url.origin !== target.origin || url.pathname !== target.pathname ||
+              url.searchParams.get("project") !== project || url.searchParams.get("account") !== account)
+            continue;
+          const handled = await notifyClient(client, { type: "OPEN_WIKI_CONVERSATION", id, project, account });
+          if (handled) {
+            await client.focus();
+            return;
+          }
+        }
+        await self.clients.openWindow(target.href);
+        return;
+      }
       for (const client of windows) {
         const url = new URL(client.url);
         if (url.origin !== self.location.origin || url.pathname !== BASE)
@@ -64,22 +107,7 @@ self.addEventListener("notificationclick", (event) => {
               ? { type: "OPEN_CHAT", chatID }
               : null;
         if (message) {
-          const handled = await new Promise((resolve) => {
-            const channel = new MessageChannel();
-            const finish = (value) => {
-              clearTimeout(timeout);
-              channel.port1.close();
-              channel.port2.close();
-              resolve(value);
-            };
-            const timeout = setTimeout(() => finish(false), 1500);
-            channel.port1.onmessage = () => finish(true);
-            try {
-              client.postMessage(message, [channel.port2]);
-            } catch {
-              finish(false);
-            }
-          });
+          const handled = await notifyClient(client, message);
           // Old app versions and the offline page have no message listener.
           if (!handled) await client.navigate(target.href);
         }

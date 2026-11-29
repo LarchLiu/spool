@@ -39,7 +39,7 @@ const icons = {
   copy:'Copy', clipboard_paste:'ClipboardPaste', code_xml:'CodeXml', circle_alert:'CircleAlert', circle_check:'CircleCheck', circle_x:'CircleX', shield_check:'ShieldCheck', shield_question:'ShieldQuestion',
   message:'MessageCircle', search:'Search', refresh:'RefreshCw', repeat:'Repeat', spinner:'LoaderCircle', plug:'Plug',
   brain:'Brain', wrench:'Wrench', workflow:'Workflow', bot:'Bot', terminal:'Terminal', globe:'Globe', list:'List', image:'Image',
-  book_open:'BookOpen', file_pen:'FilePenLine', file_plus:'FilePlus2', file_x:'FileX2', crosshair:'Crosshair',
+  book_open:'BookOpen', history:'History', file_pen:'FilePenLine', file_plus:'FilePlus2', file_x:'FileX2', crosshair:'Crosshair',
   goal:'Goal', lightbulb:'Lightbulb', bug:'Bug', repeat_2:'Repeat2', scan_search:'ScanSearch', package:'Package', command_terminal:'Terminal',
   keyboard:'Keyboard', pan:'Move', minus:'Minus', fit:'Scan', maximize_2:'Maximize2', fullscreen:'Maximize', fullscreen_exit:'Minimize',
   escape:'CornerUpLeft', tab:'ArrowRightToLine', alt:'Option', shift:'ArrowBigUp', arrow_right:'ArrowRight', external_link:'ExternalLink',
@@ -186,6 +186,7 @@ for (const key of [
  'Wiki artifacts are incomplete or damaged',
  'Wiki version is unavailable',
  'Wiki response is too large',
+ 'Enter a question of up to 16000 UTF-16 code units.',
 ]) textKeys.add(key);
 for(const file of fs.readdirSync(nativeSource).filter(file=>file.endsWith('.java')&&file!=='NativeText.java')) {
  const source=fs.readFileSync(path.join(nativeSource,file),'utf8');

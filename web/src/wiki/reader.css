@@ -16,6 +16,131 @@
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
+.wiki-access .wiki-brand .brand-mark {
+  width: 26px;
+  height: 26px;
+}
+.wiki-access-content {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 40px 24px;
+  text-align: center;
+}
+.wiki-access-mark {
+  display: grid;
+  place-items: center;
+  width: 60px;
+  height: 60px;
+  margin-bottom: 24px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--soft);
+  color: var(--muted);
+}
+.wiki-access-content .eyebrow {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.wiki-access-content h1 {
+  font-size: 24px;
+  font-weight: 550;
+  letter-spacing: -0.6px;
+  margin: 12px 0;
+}
+.wiki-access-content p {
+  max-width: 420px;
+  color: var(--muted);
+  line-height: 1.8;
+  margin: 0;
+}
+.wiki-access-content .primary {
+  width: auto;
+  justify-content: center;
+  gap: 10px;
+  padding-inline: 24px;
+}
+.wiki-access-content .quiet {
+  margin-top: 24px;
+}
+.wiki-login-dialog {
+  width: min(880px, calc(100vw - 48px));
+  max-width: none;
+  max-height: calc(100dvh - 48px);
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 24px 90px #0003;
+}
+.wiki-login-dialog::backdrop {
+  background: #0005;
+  backdrop-filter: blur(5px);
+}
+.wiki-login-layout {
+  min-height: 560px;
+  grid-template-columns: 0.95fr 1fr;
+}
+.wiki-login-dialog .login-story {
+  padding: 32px;
+}
+.wiki-login-dialog .login-story > * {
+  position: relative;
+  z-index: 1;
+}
+.wiki-login-dialog .login-story h1 {
+  font-size: 42px;
+  letter-spacing: -1.6px;
+}
+.wiki-login-dialog .login-panel {
+  position: relative;
+  padding: 48px 36px 36px;
+}
+.wiki-login-close {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  z-index: 2;
+}
+.wiki-login-dialog .login-panel h2 {
+  font-size: 24px;
+}
+.wiki-login-dialog .login-panel .error {
+  color: var(--error-text);
+  margin-bottom: 0;
+}
+@media (max-width: 720px) {
+  .wiki-login-dialog {
+    width: calc(100vw - 24px);
+    max-height: calc(100dvh - 24px);
+    border-radius: 12px;
+  }
+  .wiki-login-layout {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .wiki-login-dialog .login-story {
+    min-height: 0;
+    padding: 24px;
+  }
+  .wiki-login-dialog .login-story-copy,
+  .wiki-login-dialog .login-foot {
+    display: none;
+  }
+  .wiki-login-dialog .login-panel {
+    padding: 28px 24px 32px;
+  }
+  .wiki-login-close {
+    top: 12px;
+    right: 12px;
+  }
+}
 .wiki-toolbar {
   height: 60px;
   flex: 0 0 auto;
@@ -42,6 +167,168 @@
   align-items: center;
   gap: 12px;
   min-width: 0;
+}
+.wiki-ask-button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 9px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.wiki-ask-button:hover {
+  background: var(--hover);
+}
+@media (max-width: 720px) {
+  .wiki-ask-button {
+    padding: 7px;
+  }
+  .wiki-ask-button span {
+    display: none;
+  }
+  .wiki-toolbar-actions {
+    gap: 6px;
+  }
+}
+.wiki-question-window {
+  font-size: 13px;
+  z-index: 30;
+}
+.wiki-question-window .direct-message-drag:focus-visible,
+.wiki-question-window .direct-message-edge:focus-visible,
+.wiki-question-window .wiki-question-log:focus-visible,
+.wiki-question-window .custom-select-menu button:focus-visible {
+  outline-offset: -2px;
+}
+.wiki-question-context {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 14px;
+  flex-shrink: 0;
+}
+.wiki-question-context {
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+}
+.wiki-question-context > .custom-select {
+  flex: 1;
+  min-width: 0;
+}
+.wiki-question-context > span {
+  font-size: 10px;
+  max-width: 90px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.wiki-question-log {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 16px;
+  scrollbar-width: thin;
+  overflow-anchor: none;
+}
+.wiki-question-history {
+  display: flex;
+  justify-content: center;
+  padding-bottom: 12px;
+}
+.wiki-question-empty {
+  min-height: 160px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  text-align: center;
+  color: var(--muted);
+}
+.wiki-question-empty > svg {
+  color: var(--color-primary);
+}
+.wiki-question-empty strong {
+  font-size: 15px;
+  color: var(--text);
+}
+.wiki-question-empty p {
+  font-size: 12px;
+  margin: 0;
+  max-width: 280px;
+  line-height: 1.7;
+}
+.wiki-question-message + .wiki-question-message {
+  margin-top: 20px;
+}
+.wiki-question-message > small {
+  display: block;
+  font-size: 10px;
+  color: var(--muted);
+  margin-bottom: 6px;
+}
+.wiki-question-message.user {
+  margin-left: 28px;
+  text-align: right;
+}
+.wiki-question-message.user > p {
+  display: inline-block;
+  background: var(--sidebar);
+  border-radius: 10px;
+  text-align: left;
+  padding: 9px 12px;
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.wiki-question-message.user .attachment-cards {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  overflow: visible;
+  margin-bottom: 8px;
+}
+.wiki-question-message .markdown {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.wiki-question-message .markdown > :first-child {
+  margin-top: 0;
+}
+.wiki-question-message .markdown pre {
+  max-width: 100%;
+  overflow: auto;
+}
+.wiki-question-message .markdown h1 {
+  font-size: 20px;
+}
+.wiki-question-message .markdown h2 {
+  font-size: 17px;
+}
+.wiki-question-message .markdown h3 {
+  font-size: 15px;
+}
+.wiki-question-composer .composer-tools {
+  min-width: 0;
+  flex: 1;
+}
+.wiki-question-composer .custom-select-trigger {
+  padding: 6px 8px;
+  font-size: 11px;
+}
+.wiki-question-error {
+  margin: 6px 14px 0;
+  font-size: 11px;
+}
+.wiki-question-composer {
+  flex-shrink: 0;
+  margin: 10px 14px;
+}
+.wiki-question-window .direct-message-drag > small {
+  margin-left: auto;
 }
 .wiki-brand strong {
   font-size: 15px;
@@ -978,6 +1265,13 @@
 .wiki-mobile-contents,
 .wiki-scrim {
   display: none;
+}
+@media (max-width: 360px) {
+  .wiki-shell .wiki-toolbar {
+    padding-right: 8px;
+    padding-left: 8px;
+    gap: 6px;
+  }
 }
 @media (min-width: 1600px) {
   .wiki-inspector {

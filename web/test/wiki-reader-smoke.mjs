@@ -70,6 +70,7 @@ try {
       await context.route("**/api/**", async route => {
         assert.equal(route.request().method(), "GET", "Reading never creates an agent task or writes artifacts");
         const url = new URL(route.request().url());
+        if (url.pathname === "/api/me") return route.fulfill({ json: { user: { id: "account-123" }, csrf: "wiki-csrf" } });
         assert.equal(url.searchParams.get("account"), "account-123");
         if (revoked) return route.fulfill({ status: 403, json: { error: "Project access revoked" } });
         if (url.pathname.endsWith("/source")) return route.fulfill({ json: { path: url.searchParams.get("path"), name: "source.go", kind: "text", content: "package example\n\n// Authorized current source\nfunc Example() {}", media_type: "text/plain", truncated: false } });
@@ -87,7 +88,21 @@ try {
       await page.locator(".wiki-article h1").waitFor();
       assert.equal(await page.locator(".wiki-document-list button").count(), latest.documents.length);
       assert.deepEqual(await page.locator(".wiki-document-list button").evaluateAll(nodes => nodes.slice(0,2).map(n => n.textContent)), [latest.documents.find(d => d.path === "index.md").title, latest.documents.find(d => d.path === "overview.md").title]);
-      if (width < 720) await page.locator(".wiki-mobile-navigation").click();
+      if (width < 720) {
+        await page.setViewportSize({ width: 320, height: 950 });
+        const toolbar = await page.locator(".wiki-toolbar").boundingBox();
+        for (const button of await page.locator(".wiki-toolbar button:visible").all()) {
+          const bounds = await button.boundingBox();
+          assert.ok(bounds.x >= toolbar.x && bounds.x + bounds.width <= toolbar.x + toolbar.width, "All narrow toolbar actions stay within 320px");
+        }
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+        await page.setViewportSize({ width, height: 950 });
+        const navigationButton = page.locator(".wiki-mobile-navigation");
+        const navigationBox = await navigationButton.boundingBox(), logo = await page.locator(".wiki-brand-mark").boundingBox();
+        assert.ok(navigationBox.x + navigationBox.width <= logo.x, "Mobile navigation precedes the Wiki logo");
+        await navigationButton.click();
+        assert.equal(await navigationButton.getAttribute("aria-expanded"), "true");
+      }
       await assertContextHeading(page, "Spool", "Development");
       const navigation = page.locator(".wiki-document-list");
       const groups = navigation.locator("details");
@@ -121,7 +136,7 @@ try {
       await flowGroup.getByRole("button", { name: flowDoc.title, exact: true }).click();
       await page.locator(".wiki-article h1").filter({ hasText: flowDoc.title }).waitFor();
       await page.locator(".wiki-mode button").nth(1).click(); await page.locator(".wiki-raw-source").waitFor();
-      await Promise.all([page.waitForResponse(response => new URL(response.url()).pathname.endsWith("/wiki")), page.locator(".wiki-toolbar-actions > .icon").nth(1).click()]);
+      await Promise.all([page.waitForResponse(response => new URL(response.url()).pathname.endsWith("/wiki")), page.getByRole("button", { name: locale === "en" ? "Refresh" : "刷新", exact: true }).click()]);
       if (width < 720) await page.locator(".wiki-mobile-navigation").click();
       assert.deepEqual(await groups.evaluateAll(nodes => nodes.map(n => n.open)), [false, false, true, true], "Navigation, mode changes and data refresh keep group state");
       await page.screenshot({ path: path.join(output, `navigation-collapsed-${width}-${theme}.png`) });
@@ -305,7 +320,7 @@ try {
         await saved.waitFor({ state: "detached" });
         await page.locator(".wiki-article h1").filter({ hasText: doc.title }).waitFor();
       }
-      empty = true; await page.locator(".wiki-toolbar-actions > .icon").nth(1).click(); await page.locator(".wiki-empty code").waitFor();
+      empty = true; await page.getByRole("button", { name: locale === "en" ? "Refresh" : "刷新", exact: true }).click(); await page.locator(".wiki-empty code").waitFor();
       await page.screenshot({ path: path.join(output, `empty-${width}-${theme}.png`) });
       revoked = true; await page.evaluate(() => window.dispatchEvent(new Event("focus")));
       const alert = page.getByRole("alert");
@@ -334,7 +349,7 @@ try {
     const filler = "\n\nA line of article content.\n\n".repeat(36);
     const index = { path: "index.md", title: "Navigation fixture", content: `# Navigation fixture\n\n## Note${filler}## Note${filler}## Note-1${filler}` };
     const other = { path: "other.md", title: "Other document", content: "# Other document" };
-    await navigationContext.route("**/api/**", route => route.fulfill({ json: { ...latest, documents: [index, other] } }));
+    await navigationContext.route("**/api/**", route => route.fulfill({ json: new URL(route.request().url()).pathname === "/api/me" ? { user: { id: "account-123" }, csrf: "wiki-csrf" } : { ...latest, documents: [index, other] } }));
     const page = await navigationContext.newPage();
     const errors = []; page.on("pageerror", error => errors.push(String(error)));
     const readerURL = base + "wiki.html?project=project-123&account=account-123";
@@ -389,7 +404,7 @@ try {
     const serverName = width === 1280 ? "Development shared workspace for the product team" : "Development";
     try {
       await context.addInitScript({ content: 'window.mygo = {platform:"darwin",locale:"zh-CN",on:()=>()=>{}};\n' + desktopPreload });
-      await context.route("**/api/**", route => { assert.equal(route.request().method(), "GET"); return route.fulfill({ json: { ...latest, project_name: projectName } }); });
+      await context.route("**/api/**", route => { assert.equal(route.request().method(), "GET"); return route.fulfill({ json: new URL(route.request().url()).pathname === "/api/me" ? { user: { id: "account-123" }, csrf: "wiki-csrf" } : { ...latest, project_name: projectName } }); });
       const page = await context.newPage();page.on("pageerror", error => errors.push(String(error)));
       await page.goto(base + "wiki.html?" + new URLSearchParams({ project: "project-123", account: "account-123", server: serverName }));
       await page.locator(".wiki-article h1").waitFor();
@@ -404,7 +419,7 @@ try {
       assert.equal((await page.locator(".wiki-brand").boundingBox()).x, 96, "Brand leaves room for native traffic lights");
       await page.locator(".wiki-mode button").nth(1).click();await page.locator(".wiki-raw-source").waitFor();
       await page.locator(".wiki-mode button").first().click();await page.locator(".wiki-article h1").waitFor();
-      await page.locator(".wiki-toolbar-actions > .icon").nth(1).click();
+      await page.getByRole("button", { name: "刷新", exact: true }).click();
       assert.equal(await page.locator(".wiki-toolbar").evaluate(e => getComputedStyle(e).getPropertyValue("--app-region").trim()), "drag");
       assert.equal(await page.locator(".wiki-mode button").first().evaluate(e => getComputedStyle(e).getPropertyValue("--app-region").trim()), "no-drag");
       await page.evaluate(() => document.documentElement.style.setProperty("--mygo-titlebar-inset-left", "0px"));

@@ -174,15 +174,15 @@ func permissionDiscoveryUnavailable(w http.ResponseWriter) {
 	})
 }
 
-func (a *App) permissionResponse(w http.ResponseWriter, r *http.Request, user string) {
-	chat := chatmodel.Session{ProjectID: r.URL.Query().Get("project_id"), Backend: chatmodel.Backend(r.URL.Query().Get("backend"))}
+func (a *App) permissionResponse(w http.ResponseWriter, r *http.Request, user, projectID, plugin string) {
+	chat := chatmodel.Session{ProjectID: projectID, Backend: chatmodel.Backend(r.URL.Query().Get("backend"))}
 	if !a.store.CanAccessProject(user, chat.ProjectID) || !chat.Backend.Valid() {
 		apiError(w, 404, "Permission discovery is unavailable")
 		return
 	}
 	if id := r.URL.Query().Get("chat_id"); id != "" {
 		owned, ok := a.accessibleChat(user, id)
-		if !ok || owned.ProjectID != chat.ProjectID || !a.store.CanControlChat(user, id) {
+		if !ok || owned.ProjectID != chat.ProjectID || (plugin != "" && (owned.UserID != user || owned.ProjectPlugin != plugin)) || !*owned.CanControl {
 			apiError(w, 404, "聊天不存在")
 			return
 		}

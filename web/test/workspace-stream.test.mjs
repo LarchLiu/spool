@@ -41,6 +41,13 @@ test("older activity metadata still updates current session control permissions"
   assert.equal(result[0].can_control, false);
 });
 
+test("navigation never restores plugin conversations from incoming or cached records", () => {
+  const regular = { id: "main", updated_at: 1 };
+  const question = { id: "question", updated_at: 100, project_plugin: "wiki" };
+  assert.deepEqual(mergeNavigationChats([], [question, regular]), [regular]);
+  assert.deepEqual(mergeNavigationChats([question], [{ id: "question", updated_at: 1 }, regular]), [regular]);
+});
+
 function fixture(t, view) {
   const sockets = [];
   const received = [];

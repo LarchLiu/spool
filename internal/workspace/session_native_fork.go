@@ -46,6 +46,7 @@ func (a *App) forkNativeChat(ctx context.Context, source chatmodel.Session, opti
 	}
 	now := time.Now().UnixMilli()
 	chat := chatmodel.Session{ID: chatmodel.NewID(), UserID: user, ProjectID: source.ProjectID, Title: source.Title, Backend: source.Backend, NativeSessionID: native, Model: options.Model, ReasoningEffort: options.ReasoningEffort, PermissionMode: source.PermissionMode, Status: chatmodel.StatusReady, CreatedAt: now, UpdatedAt: now}
+	chat.ProjectPlugin = source.ProjectPlugin
 	tx, err := a.store.db.Begin()
 	if err != nil {
 		return chat, err

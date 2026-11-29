@@ -11,6 +11,7 @@ import {
   History,
   List,
   Menu,
+  MessageCircle,
   RefreshCw,
   Search,
   ShieldCheck,
@@ -24,8 +25,10 @@ import { PlainFileSource } from "../file-source";
 import { PanelResizeHandle } from "../panel-resize-handle";
 import { CustomSelect } from "../custom-select";
 import { appBasePath } from "../app-path";
+import { APIError } from "../api";
 import type { ProjectFile } from "../types";
 import type { WikiHost } from "./host";
+import { WikiQuestionWindow } from "./question-window";
 import {
   defaultWikiWidths,
   fitWikiWidths,
@@ -49,7 +52,26 @@ import {
   type RevisionContext,
 } from "./model";
 
-export function WikiReader({ host }: { host: WikiHost }) {
+type QuestionWindows = {
+  selected: number;
+  open: boolean;
+  conversations: { initial?: string; id?: string; title?: string }[];
+};
+const noQuestions: QuestionWindows = {
+  selected: 0,
+  open: false,
+  conversations: [],
+};
+
+export function WikiReader({
+  host,
+  conversation,
+  conversationRequest,
+}: {
+  host: WikiHost;
+  conversation?: string;
+  conversationRequest?: number;
+}) {
   const { t } = host;
   const storageKey = `spool.wiki.v1:${location.pathname}:${host.account}:${host.project}`;
   const layoutKey = appBasePath() + "spool.wiki-layout.v1";
@@ -102,6 +124,9 @@ export function WikiReader({ host }: { host: WikiHost }) {
   >([]);
   const [activeHeading, setActiveHeading] = useState("");
   const [source, setSource] = useState<SourceRef | null>(null);
+  const [questions, setQuestions] = useState(noQuestions);
+  const [questionAccess, setQuestionAccess] = useState(false);
+  const handledConversation = useRef<{ id: string; request?: number }>(null);
   const scroll = useRef<HTMLDivElement>(null);
   const article = useRef<HTMLElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
@@ -111,6 +136,35 @@ export function WikiReader({ host }: { host: WikiHost }) {
     bundle?.documents.find((d) => d.path === path) ||
     bundle?.documents.find((d) => d.path === "index.md") ||
     bundle?.documents[0];
+  useEffect(() => {
+    if (
+      !questionAccess ||
+      !conversation ||
+      (handledConversation.current?.id === conversation &&
+        handledConversation.current.request === conversationRequest)
+    )
+      return;
+    handledConversation.current = {
+      id: conversation,
+      request: conversationRequest,
+    };
+    setDrawer(null);
+    setQuestions((previous) => {
+      const selected = previous.conversations.findIndex(
+        (item) => item.id === conversation,
+      );
+      return selected >= 0
+        ? { ...previous, selected, open: true }
+        : {
+            selected: previous.conversations.length,
+            open: true,
+            conversations: [
+              ...previous.conversations,
+              { initial: conversation, id: conversation },
+            ],
+          };
+    });
+  }, [conversation, conversationRequest, questionAccess]);
   const related = useMemo(
     () => (bundle && current ? relatedDocuments(current, bundle) : []),
     [bundle, current],
@@ -139,6 +193,10 @@ export function WikiReader({ host }: { host: WikiHost }) {
   useEffect(() => {
     let stopped = false;
     let running: AbortController | null = null;
+    const revokeQuestions = () => {
+      setQuestionAccess(false);
+      setQuestions(noQuestions);
+    };
     const load = async () => {
       running?.abort();
       const controller = new AbortController();
@@ -149,14 +207,24 @@ export function WikiReader({ host }: { host: WikiHost }) {
         if (
           value.account_id !== host.account ||
           value.project_id !== host.project
-        )
+        ) {
+          revokeQuestions();
           throw new Error(t("Project plugin is unavailable"));
+        }
+        setQuestionAccess(true);
         setBundle((previous) =>
           JSON.stringify(previous) === JSON.stringify(value) ? previous : value,
         );
         setError("");
       } catch (e) {
         if (!controller.signal.aborted && !stopped) {
+          if (
+            e instanceof APIError &&
+            (e.status === 401 ||
+              e.status === 403 ||
+              (e.status === 404 && e.code !== "wiki_revision_unavailable"))
+          )
+            revokeQuestions();
           setBundle(null);
           setSource(null);
           setError((e as Error).message);
@@ -172,6 +240,7 @@ export function WikiReader({ host }: { host: WikiHost }) {
     };
     const expired = () => {
       running?.abort();
+      revokeQuestions();
       setBundle(null);
       setSource(null);
       setError(t("Sign in again to read this Wiki."));
@@ -246,8 +315,8 @@ export function WikiReader({ host }: { host: WikiHost }) {
       }
     }
   }
-  const components = useMemo<Components>(
-    () => ({
+  function linkComponents(base: string): Components {
+    return {
       a: ({ href, children }) => {
         if (href?.startsWith("#wiki-source=")) {
           let ref: SourceRef | null = null;
@@ -267,9 +336,7 @@ export function WikiReader({ host }: { host: WikiHost }) {
             </button>
           );
         }
-        const target = href
-          ? resolveDocument(current?.path || "index.md", href)
-          : null;
+        const target = href ? resolveDocument(base, href) : null;
         if (target && bundle?.documents.some((d) => d.path === target.path))
           return (
             <a
@@ -290,7 +357,14 @@ export function WikiReader({ host }: { host: WikiHost }) {
           );
         return <span title={href}>{children}</span>;
       },
-    }),
+    };
+  }
+  const components = useMemo(
+    () => linkComponents(current?.path || "index.md"),
+    [bundle, current],
+  );
+  const questionComponents = useMemo(
+    () => linkComponents("index.md"),
     [bundle, current],
   );
 
@@ -398,6 +472,17 @@ export function WikiReader({ host }: { host: WikiHost }) {
     <main className="wiki-shell">
       <header className="wiki-toolbar">
         <div className="wiki-brand">
+          <button
+            className="wiki-mobile-navigation icon"
+            title={t("Documents")}
+            aria-label={t("Documents")}
+            aria-expanded={drawer === "navigation"}
+            onClick={() =>
+              setDrawer(drawer === "navigation" ? null : "navigation")
+            }
+          >
+            <Menu size={17} />
+          </button>
           <span className="wiki-brand-mark">
             <BookOpen size={19} />
           </span>
@@ -408,16 +493,6 @@ export function WikiReader({ host }: { host: WikiHost }) {
           </span>
         </div>
         <div className="wiki-toolbar-actions">
-          <button
-            className="wiki-mobile-navigation icon"
-            title={t("Documents")}
-            aria-label={t("Documents")}
-            onClick={() =>
-              setDrawer(drawer === "navigation" ? null : "navigation")
-            }
-          >
-            <Menu size={17} />
-          </button>
           <div className="wiki-mode" aria-label={t("View")}>
             {(
               [
@@ -442,6 +517,27 @@ export function WikiReader({ host }: { host: WikiHost }) {
               </button>
             ))}
           </div>
+          <button
+            className="wiki-ask-button"
+            aria-label={t("Ask Wiki")}
+            title={t("Ask Wiki")}
+            disabled={
+              !questionAccess || (!current && !questions.conversations.length)
+            }
+            onClick={() => {
+              setQuestions((previous) => ({
+                ...previous,
+                open: true,
+                conversations: previous.conversations.length
+                  ? previous.conversations
+                  : [{}],
+              }));
+              setDrawer(null);
+            }}
+          >
+            <MessageCircle size={15} />
+            <span>{t("Ask Wiki")}</span>
+          </button>
           <button
             className={"icon " + (loading ? "wiki-refreshing" : "")}
             aria-label={t("Refresh")}
@@ -829,6 +925,61 @@ export function WikiReader({ host }: { host: WikiHost }) {
           />
         </div>
       </div>
+      {questionAccess &&
+        questions.conversations.map((item, index) => (
+          <WikiQuestionWindow
+            key={index}
+            host={host}
+            open={questions.open && questions.selected === index}
+            initialChatID={item.initial}
+            document={current}
+            revision={bundle?.revision?.revision_id || ""}
+            components={questionComponents}
+            conversationPicker={
+              questions.conversations.length > 1 && (
+                <CustomSelect
+                  iconOnly
+                  label={t("Choose conversation")}
+                  value={String(questions.selected)}
+                  options={questions.conversations.map((entry, i) => ({
+                    value: String(i),
+                    label:
+                      entry.title ||
+                      (entry.id
+                        ? `Wiki · ${entry.id.slice(0, 12)}`
+                        : t("New conversation")),
+                  }))}
+                  onChange={(selected) =>
+                    setQuestions((previous) => ({
+                      ...previous,
+                      selected: Number(selected),
+                    }))
+                  }
+                />
+              )
+            }
+            onClose={() =>
+              setQuestions((previous) =>
+                previous.selected === index
+                  ? { ...previous, open: false }
+                  : previous,
+              )
+            }
+            onChatChange={(id, title) =>
+              setQuestions((previous) => {
+                const entry = previous.conversations[index];
+                if (!entry || (entry.id === id && entry.title === title))
+                  return previous;
+                return {
+                  ...previous,
+                  conversations: previous.conversations.map((entry, i) =>
+                    i === index ? { ...entry, id, title } : entry,
+                  ),
+                };
+              })
+            }
+          />
+        ))}
       {source && bundle && (
         <SourceViewer
           host={host}

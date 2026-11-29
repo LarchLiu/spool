@@ -25,12 +25,14 @@ export function mergeNavigationChats(
   const byID = new Map(previous.map((item) => [item.id, item]));
   // Snapshot membership is authoritative, even if a removed chat has a newer
   // SSE revision. Keep newer metadata only for IDs still authorized/listed.
-  return incoming.map((next) => {
-    const old = byID.get(next.id);
-    return old && old.updated_at > next.updated_at
-      ? { ...old, can_control: next.can_control }
-      : next;
-  });
+  return incoming
+    .filter((next) => !next.project_plugin && !byID.get(next.id)?.project_plugin)
+    .map((next) => {
+      const old = byID.get(next.id);
+      return old && old.updated_at > next.updated_at
+        ? { ...old, can_control: next.can_control }
+        : next;
+    });
 }
 
 export function subscribeWorkspaceEvents(

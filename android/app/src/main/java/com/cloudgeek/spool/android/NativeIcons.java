@@ -84,6 +84,7 @@ final class NativeIcons {
             case "list": resource = R.drawable.web_icon_list; break;
             case "image": resource = R.drawable.web_icon_image; break;
             case "book_open": resource = R.drawable.web_icon_book_open; break;
+            case "history": resource = R.drawable.web_icon_history; break;
             case "file_pen": resource = R.drawable.web_icon_file_pen; break;
             case "file_plus": resource = R.drawable.web_icon_file_plus; break;
             case "file_x": resource = R.drawable.web_icon_file_x; break;

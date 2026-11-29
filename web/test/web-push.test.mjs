@@ -485,6 +485,45 @@ test("notification click focuses an existing app without reload or opens the tar
   assert.equal(fresh.opened[1], "https://spool.test/");
 });
 
+test("Wiki notification opens its mounted project and reuses only a matching reader", async () => {
+  const base = `/web/${"a".repeat(52)}/`;
+  const path = "/wiki.html?project=project-123&account=account-123&conversation=wiki-chat-123";
+  const expected = "https://spool.test" + base + path.slice(1);
+  const calls = [];
+  const wrong = (url) => ({
+    url,
+    postMessage() { throw new Error("wrong Wiki window"); },
+    focus() { throw new Error("wrong Wiki window"); },
+  });
+  const existing = serviceWorker([
+    wrong("https://spool.test" + base),
+    wrong(expected.replace("account-123", "account-456")),
+    wrong(expected.replace("project-123", "project-456")),
+    wrong(expected.replace(base, "/")),
+    {
+      url: "https://spool.test" + base + "wiki.html?project=project-123&account=account-123&doc=index.md",
+      postMessage(data, [port]) {
+        calls.push([data.type, data.project, data.account, data.id]);
+        port.postMessage({ handled: true });
+      },
+      async focus() { calls.push("focus"); },
+    },
+  ], base);
+  await existing.dispatch("push", { data: { json: () => ({ url: path }) } });
+  assert.equal(existing.shown[0].options.data.url, expected);
+  const notification = { close() {}, data: existing.shown[0].options.data };
+  await existing.dispatch("notificationclick", { notification });
+  assert.deepEqual(calls, [["OPEN_WIKI_CONVERSATION", "project-123", "account-123", "wiki-chat-123"], "focus"]);
+  assert.deepEqual(existing.opened, []);
+  const fresh = serviceWorker([], base);
+  await fresh.dispatch("notificationclick", { notification });
+  assert.deepEqual(fresh.opened, [expected]);
+  for (const url of [path + "&account=account-456", path.replace("wiki-chat-123", "short"), "https://other.test" + path]) {
+    await fresh.dispatch("push", { data: { json: () => ({ url }) } });
+    assert.equal(fresh.shown.at(-1).options.data.url, "https://spool.test" + base);
+  }
+});
+
 test("notification click navigates an old or offline app that cannot acknowledge the chat message", async () => {
   const navigated = [];
   const worker = serviceWorker([

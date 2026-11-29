@@ -75,6 +75,7 @@ CREATE TABLE IF NOT EXISTS project_permission_preferences(project_id TEXT NOT NU
 CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY,user_id TEXT REFERENCES users(id),project_id TEXT REFERENCES projects(id),title TEXT NOT NULL,backend TEXT NOT NULL,native_session_id TEXT NOT NULL DEFAULT '',native_session_path TEXT NOT NULL DEFAULT '',model TEXT NOT NULL DEFAULT '',reasoning_effort TEXT NOT NULL DEFAULT '',permission_mode TEXT NOT NULL DEFAULT '',status TEXT NOT NULL,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS sessions_owner ON sessions(user_id,project_id,updated_at DESC);
 CREATE INDEX IF NOT EXISTS sessions_native ON sessions(backend,native_session_id);
+CREATE TABLE IF NOT EXISTS project_plugin_chats(session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,plugin_id TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS local_sessions(session_id TEXT PRIMARY KEY REFERENCES sessions(id),visible INTEGER NOT NULL DEFAULT 1,directory TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS local_session_files(session_id TEXT PRIMARY KEY REFERENCES local_sessions(session_id),generation TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS spool_native_sessions(backend TEXT NOT NULL,native_session_id TEXT NOT NULL,PRIMARY KEY(backend,native_session_id));
@@ -196,6 +197,9 @@ func insertSession(tx *sql.Tx, s chatmodel.Session) error {
 	if err == nil {
 		err = registerSpoolNative(tx, s.ID)
 	}
+	if err == nil && s.ProjectPlugin != "" {
+		_, err = tx.Exec(`INSERT INTO project_plugin_chats(session_id,plugin_id) VALUES(?,?)`, s.ID, s.ProjectPlugin)
+	}
 	return err
 }
 
@@ -204,11 +208,11 @@ func registerSpoolNative(tx *sql.Tx, id string) error {
 	return err
 }
 
-const sessionColumns = `id,COALESCE(user_id,''),COALESCE(project_id,''),title,backend,native_session_id,native_session_path,model,reasoning_effort,permission_mode,status,created_at,updated_at,EXISTS(SELECT 1 FROM local_sessions WHERE session_id=sessions.id)`
+const sessionColumns = `id,COALESCE(user_id,''),COALESCE(project_id,''),title,backend,native_session_id,native_session_path,model,reasoning_effort,permission_mode,status,created_at,updated_at,EXISTS(SELECT 1 FROM local_sessions WHERE session_id=sessions.id),COALESCE((SELECT plugin_id FROM project_plugin_chats WHERE session_id=sessions.id),'')`
 
 func scanSession(row interface{ Scan(...any) error }) (chatmodel.Session, error) {
 	var s chatmodel.Session
-	err := row.Scan(&s.ID, &s.UserID, &s.ProjectID, &s.Title, &s.Backend, &s.NativeSessionID, &s.NativeSessionPath, &s.Model, &s.ReasoningEffort, &s.PermissionMode, &s.Status, &s.CreatedAt, &s.UpdatedAt, &s.LocalSession)
+	err := row.Scan(&s.ID, &s.UserID, &s.ProjectID, &s.Title, &s.Backend, &s.NativeSessionID, &s.NativeSessionPath, &s.Model, &s.ReasoningEffort, &s.PermissionMode, &s.Status, &s.CreatedAt, &s.UpdatedAt, &s.LocalSession, &s.ProjectPlugin)
 	s.Turns = []chatmodel.Turn{}
 	s.Transcript.Parts = []chatmodel.Part{}
 	return s, err
@@ -296,10 +300,15 @@ func (s *Store) Sessions() []chatmodel.Session {
 }
 
 func (s *Store) createSession(user, project string, backend chatmodel.Backend) (chatmodel.Session, error) {
+	return s.createSessionWithPlugin(user, project, backend, "")
+}
+
+func (s *Store) createSessionWithPlugin(user, project string, backend chatmodel.Backend, plugin string) (chatmodel.Session, error) {
 	if !backend.Valid() {
 		return chatmodel.Session{}, fmt.Errorf("unsupported agent backend")
 	}
 	v := chatmodel.Session{ID: chatmodel.NewID(), UserID: user, ProjectID: project, Title: "New chat", Backend: backend, CreatedAt: time.Now().UnixMilli(), UpdatedAt: time.Now().UnixMilli(), Status: chatmodel.StatusReady, Transcript: chatmodel.Transcript{Parts: []chatmodel.Part{}}, Turns: []chatmodel.Turn{}}
+	v.ProjectPlugin = plugin
 	tx, err := s.db.Begin()
 	if err != nil {
 		return v, err

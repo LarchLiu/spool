@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 
+	"spool/internal/i18n"
 	chatmodel "spool/internal/model"
 	"spool/internal/wiki"
 )
@@ -21,9 +22,10 @@ type projectPlugin struct {
 
 var projectPlugins = []projectPlugin{{id: "wiki", read: readWikiPlugin, source: true}}
 
-func (a *App) projectPluginRoute(w http.ResponseWriter, r *http.Request, user, route string) {
+func (a *App) projectPluginRoute(w http.ResponseWriter, r *http.Request, identity authIdentity, route string) {
+	user := identity.User.ID
 	parts := strings.Split(strings.TrimPrefix(route, "/api/project-plugins/"), "/")
-	if (len(parts) != 2 && len(parts) != 3) || !chatmodel.ValidID(parts[0]) || r.Method != http.MethodGet || !a.store.CanAccessProject(user, parts[0]) {
+	if len(parts) < 2 || !chatmodel.ValidID(parts[0]) || !a.store.CanAccessProject(user, parts[0]) {
 		apiError(w, 404, "Project plugin is unavailable")
 		return
 	}
@@ -36,11 +38,21 @@ func (a *App) projectPluginRoute(w http.ResponseWriter, r *http.Request, user, r
 					apiError(w, 403, "This window belongs to another account. Open Wiki again.")
 					return
 				}
+				if module.id == "wiki" && len(parts) >= 3 && (parts[2] == "conversations" || parts[2] == "agents" || parts[2] == "permissions") {
+					a.wikiConversationRoute(w, r, identity, project, parts[2:])
+					return
+				}
+				if r.Method != http.MethodGet {
+					break
+				}
 				if len(parts) == 3 {
 					if module.source && parts[2] == "source" {
 						a.serveProjectFiles(w, r, project.Path, "file", nil)
 						return
 					}
+					break
+				}
+				if len(parts) != 2 {
 					break
 				}
 				module.read(w, r, project, user)
@@ -57,7 +69,11 @@ func readWikiPlugin(w http.ResponseWriter, r *http.Request, project Project, use
 		status := http.StatusConflict
 		switch {
 		case errors.Is(err, wiki.ErrRevision):
-			status = http.StatusNotFound
+			apiJSON(w, http.StatusNotFound, map[string]string{
+				"code":  "wiki_revision_unavailable",
+				"error": i18n.Translate(w.Header().Get("Content-Language"), err.Error()),
+			})
+			return
 		case errors.Is(err, wiki.ErrResponseTooLarge):
 			status = http.StatusRequestEntityTooLarge
 		}

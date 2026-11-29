@@ -26,6 +26,7 @@ import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import androidx.core.widget.NestedScrollView;
 import android.widget.TextView;
@@ -204,6 +205,7 @@ public final class MainActivity extends Activity {
     private final Runnable adbPoll = this::refreshAdbAvailability;
     private NativeFileBrowser fileBrowser;
     private android.app.Dialog projectPluginWindow;
+    private NativeChatAttachments wikiAttachments;
     private NativeProjectUpload projectUpload;
     private NativeFileModel fileState;
     private Button loginSubmit;
@@ -373,12 +375,15 @@ public final class MainActivity extends Activity {
         void accept(Object value) throws Exception;
     }
 
-    private static final class ApiFailure extends IOException {
+    static final class ApiFailure extends IOException {
         final int status;
+        final String code;
 
-        ApiFailure(int status, String message) {
+        ApiFailure(int status, String message) { this(status, message, ""); }
+        ApiFailure(int status, String message, String code) {
             super(message);
             this.status = status;
+            this.code = code;
         }
     }
 
@@ -736,12 +741,10 @@ public final class MainActivity extends Activity {
         } catch (Exception e) {
             throw new ApiFailure(code, tr("The server returned an invalid response", "服务器返回了无效响应"));
         }
-        if (code < 200 || code >= 300)
-            throw new ApiFailure(
-                    code,
-                    value instanceof JSONObject
-                            ? ((JSONObject) value).optString("error", "HTTP " + code)
-                            : "HTTP " + code);
+        if (code < 200 || code >= 300) {
+            JSONObject error = value instanceof JSONObject ? (JSONObject) value : new JSONObject();
+            throw new ApiFailure(code, error.optString("error", "HTTP " + code), error.optString("code"));
+        }
         return value;
     }
 
@@ -4992,6 +4995,10 @@ public final class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == NativeChatAttachments.REQUEST) {
+            if (wikiAttachments != null) wikiAttachments.result(resultCode, data);
+            return;
+        }
         if (NativeProjectUpload.handles(requestCode)) {
             if (projectUpload != null) projectUpload.result(requestCode, resultCode, data);
             return;
@@ -5852,11 +5859,27 @@ public final class MainActivity extends Activity {
         closeDrawer(); closeProjectPlugin();
         String name = project;
         for (int i=0;i<projects.length();i++) if (projects.optJSONObject(i).optString("id").equals(project)) name = projects.optJSONObject(i).optString("name");
-        projectPluginWindow = NativeProjectPlugins.open(plugin, ui, project, user.optString("id"), name, serverProfiles.active() == null ? "Spool" : serverProfiles.active().displayName(), this::readProjectFile, this::openExternalLink);
+        projectPluginWindow = NativeProjectPlugins.open(plugin, ui, project, user.optString("id"), name, serverProfiles.active() == null ? "Spool" : serverProfiles.active().displayName(), this::readProjectFile, this::requestProjectFile, this::openExternalLink);
+        if (projectPluginWindow instanceof NativeWikiReader) {
+            wikiAttachments = new NativeChatAttachments(this, io);
+            NativeWikiReader reader = (NativeWikiReader) projectPluginWindow;
+            reader.attachmentPicker = wikiAttachments::pick;
+            reader.attachmentAssets = new NativeWikiQuestions.Assets() {
+                public void load(NativeImageResource resource, ImageView target) {
+                    resource.load(fileImages, target, Math.min(512, dp(120)), null);
+                }
+                public void open(NativeImageResource resource, boolean image) {
+                    if (projectPluginWindow != reader || !reader.isShowing()) return;
+                    if (image) previewImage(resource);
+                    else downloadFile(resource.source, resource.name);
+                }
+            };
+        }
         if (projectPluginWindow != null) projectPluginWindow.show();
     }
 
     private void closeProjectPlugin() {
+        if (wikiAttachments != null) { wikiAttachments.close(); wikiAttachments = null; }
         if (projectPluginWindow != null) { projectPluginWindow.dismiss(); projectPluginWindow = null; }
     }
 

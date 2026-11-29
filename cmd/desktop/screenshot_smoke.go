@@ -10,6 +10,8 @@ import (
 	"image/color"
 	"image/draw"
 	"image/png"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"time"
 
@@ -205,7 +207,78 @@ document.addEventListener('click', event=>{
 	if err := p.probeScreenshotVisibility(ctx, report); err != nil {
 		return fmt.Errorf("screenshot visibility: %w", err)
 	}
+	if err := p.probeScreenshotWikiNavigation(ctx); err != nil {
+		return fmt.Errorf("screenshot Wiki navigation: %w", err)
+	}
 	return nil
+}
+
+// Exercise a standalone source window changing its Wiki URL while hidden.
+// Its renderer may receive a cancellation acknowledgement, but not the image.
+func (p *panel) probeScreenshotWikiNavigation(ctx context.Context) error {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = fmt.Fprint(w, `<h1>Wiki screenshot fixture</h1><script>
+window.screenshotReply = null;
+window.addEventListener('spool:screenshot', event => { window.screenshotReply = event.detail; });
+</script>`)
+	}))
+	defer server.Close()
+	address := server.URL + "/wiki.html?account=fixture&doc=index&project=fixture"
+	var window *mygo.Window
+	if err := p.rendererSmokeUI(ctx, func() error {
+		window = mygo.NewWindow(mygo.WindowOptions{Title: "Wiki Screenshot Fixture", Page: desktopPageOptions(desktopWindowPreload)})
+		return window.Page().LoadURL(address)
+	}); err != nil {
+		return err
+	}
+	defer p.window.Update(window.Close)
+	page := window.Page()
+	if err := waitChatScript(ctx, page, `return window.screenshotReply === null;`); err != nil {
+		return err
+	}
+	const token = "wiki-navigation-probe"
+	capture := screenshotCapture{
+		permission: func() bool { return true },
+		displays: func(_ context.Context, displays []screencapture.Display) (*screencapture.Snapshot, error) {
+			return screenshotSmokeSnapshot(displays)
+		},
+	}
+	if err := p.rendererSmokeUI(ctx, func() error {
+		window.Show()
+		p.captureScreenshotFrom(screenshotOrigin{window, page, func() bool { return page.URL() == address }}, screenshotRequest{Token: token, Visibility: "hide"}, capture)
+		if window.IsVisible() || p.screenshotSourceWindow != window {
+			return fmt.Errorf("capture did not hide its Wiki source window")
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	if _, err := page.EvalContext(ctx, `const url = new URL(location.href); url.searchParams.set('doc', 'next'); history.replaceState(null, '', url);`); err != nil {
+		return err
+	}
+	var overlay *mygo.Window
+	if err := p.waitDesktopServerUI(ctx, func() bool {
+		if page.URL() == address || len(p.screenshotWindows) == 0 || !p.screenshotWindows[0].IsVisible() {
+			return false
+		}
+		overlay = p.screenshotWindows[0]
+		return true
+	}); err != nil {
+		return fmt.Errorf("Wiki changed document while capture was active: %w", err)
+	}
+	if err := editSmokeScreenshot(ctx, overlay.Page(), "region", 100, 100); err != nil {
+		return err
+	}
+	if err := waitChatScript(ctx, page, fmt.Sprintf(`return window.screenshotReply?.token === %q && !window.screenshotReply.files && !window.screenshotReply.error;`, token)); err != nil {
+		return fmt.Errorf("navigated Wiki must receive only an empty acknowledgement: %w", err)
+	}
+	return p.rendererSmokeUI(ctx, func() error {
+		if !window.IsVisible() || p.screenshotCancel != nil || len(p.screenshotWindows) != 0 {
+			return fmt.Errorf("capture did not restore the navigated Wiki window and settle")
+		}
+		return nil
+	})
 }
 
 // Match the production capture contract: one frozen image and window target

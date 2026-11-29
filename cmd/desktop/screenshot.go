@@ -77,18 +77,47 @@ func screenshotChoiceNavigation(target, token string) (string, screenshotChoice,
 	return "", screenshotChoice{}, false
 }
 
-// Runs on the UI thread, only for a clicked link in the foreground chat page.
-func (p *panel) takeScreenshot(view *mygo.WebView, request screenshotRequest) {
-	capture := screenshotCapture{
-		permission:   screencapture.RequestPermission,
-		displays:     screencapture.CaptureDisplays,
-		systemPicker: screencapture.SystemPicker(),
+// Runs on the UI thread for a clicked link in a foreground chat or Wiki page.
+type screenshotOrigin struct {
+	window  *mygo.Window
+	page    *mygo.Page
+	current func() bool
+}
+
+func (source screenshotOrigin) alive() bool {
+	if source.window == nil || source.window.IsDestroyed() || source.page == nil {
+		return false
 	}
+	return source.page.WebView() == nil || !source.page.WebView().IsDestroyed()
+}
+func (source screenshotOrigin) valid() bool {
+	return source.alive() && source.current != nil && source.current()
+}
+func (source screenshotOrigin) focus() {
+	source.window.Focus()
+	if view := source.page.WebView(); view != nil {
+		view.Focus()
+	}
+}
+func (p *panel) chatScreenshotOrigin(view *mygo.WebView) screenshotOrigin {
+	if view == nil {
+		return screenshotOrigin{}
+	}
+	address := p.chatURL
+	return screenshotOrigin{p.window, view.Page(), func() bool {
+		return !view.IsDestroyed() && p.chatView == view && p.chatPresentedView == view && p.chatURL == address && p.tab == "Chat" && !p.serverDialogOpen
+	}}
+}
+func (p *panel) takeScreenshot(view *mygo.WebView, request screenshotRequest) {
+	p.takeScreenshotFrom(p.chatScreenshotOrigin(view), request)
+}
+func (p *panel) takeScreenshotFrom(source screenshotOrigin, request screenshotRequest) {
+	capture := screenshotCapture{permission: screencapture.RequestPermission, displays: screencapture.CaptureDisplays, systemPicker: screencapture.SystemPicker()}
 	if runtime.GOOS == "darwin" {
 		capture.authorize = desktopScreenshotPermission
 		capture.permission = func() bool { return true }
 	}
-	p.takeScreenshotWithCapture(view, request, capture)
+	p.captureScreenshotFrom(source, request, capture)
 }
 
 type screenshotCapture struct {
@@ -99,22 +128,25 @@ type screenshotCapture struct {
 }
 
 func (p *panel) takeScreenshotWithCapture(view *mygo.WebView, request screenshotRequest, capture screenshotCapture) {
-	if p.quitting || !screencapture.Supported() || p.chatView != view || p.chatPresentedView != view || p.tab != "Chat" || p.serverDialogOpen || !p.window.IsVisible() {
-		if view != nil && !view.IsDestroyed() {
-			_ = desktopScreenshotResult.EmitPage(view.Page(), screenshotResult{Token: request.Token})
+	p.captureScreenshotFrom(p.chatScreenshotOrigin(view), request, capture)
+}
+func (p *panel) captureScreenshotFrom(source screenshotOrigin, request screenshotRequest, capture screenshotCapture) {
+	if p.quitting || !screencapture.Supported() || !source.valid() || !source.window.IsVisible() {
+		if source.alive() {
+			_ = desktopScreenshotResult.EmitPage(source.page, screenshotResult{Token: request.Token})
 		}
 		return
 	}
 	if p.screenshotCancel != nil {
-		_ = desktopScreenshotResult.EmitPage(view.Page(), screenshotResult{Token: request.Token, Error: "A screenshot is already in progress"})
+		_ = desktopScreenshotResult.EmitPage(source.page, screenshotResult{Token: request.Token, Error: "A screenshot is already in progress"})
 		return
 	}
 	if capture.authorize != nil {
-		p.authorizeScreenshot(view, request, capture)
+		p.authorizeScreenshotFrom(source, request, capture)
 		return
 	}
 	if !capture.permission() {
-		_ = desktopScreenshotResult.EmitPage(view.Page(), screenshotResult{Token: request.Token, Error: screencapture.ErrFailed.Error()})
+		_ = desktopScreenshotResult.EmitPage(source.page, screenshotResult{Token: request.Token, Error: screencapture.ErrFailed.Error()})
 		return
 	}
 	var displays []screencapture.Display
@@ -126,9 +158,10 @@ func (p *panel) takeScreenshotWithCapture(view *mygo.WebView, request screenshot
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	done := make(chan struct{})
 	p.screenshotCancel, p.screenshotDone = cancel, done
-	address := p.chatURL
-	if request.Visibility == "hide" {
-		p.window.Hide()
+	p.screenshotSourceWindow = source.window
+	hiddenForCapture := request.Visibility == "hide"
+	if hiddenForCapture {
+		source.window.Hide()
 	}
 	type captureResult struct {
 		snapshot *screencapture.Snapshot
@@ -140,7 +173,7 @@ func (p *panel) takeScreenshotWithCapture(view *mygo.WebView, request screenshot
 		// Window hiding can finish before the compositor drops its pixels. Allow
 		// it to settle; 50 ms can leave Spool visible in the frozen desktop.
 		// Keeping Spool visible requires no settling delay.
-		if request.Visibility == "hide" {
+		if hiddenForCapture {
 			timer := time.NewTimer(250 * time.Millisecond)
 			defer timer.Stop()
 			select {
@@ -209,13 +242,21 @@ func (p *panel) takeScreenshotWithCapture(view *mygo.WebView, request screenshot
 		p.window.Update(func() {
 			p.closeScreenshotWindows()
 			p.screenshotCancel, p.screenshotDone = nil, nil
+			p.screenshotSourceWindow = nil
 			if p.quitting {
 				return
 			}
-			p.showMainWindow()
+			if source.window == p.window {
+				p.showMainWindow()
+			} else if source.valid() {
+				source.window.Show()
+			} else if hiddenForCapture && !source.window.IsDestroyed() && !source.window.IsVisible() {
+				// Restore a window we hid even if navigation invalidated the result.
+				source.window.ShowInactive()
+			}
 			result := screenshotResult{Token: request.Token}
-			if p.chatView == view && p.chatPresentedView == view && p.chatURL == address && p.tab == "Chat" && !p.serverDialogOpen {
-				view.Focus()
+			if source.valid() {
+				source.focus()
 				if err != nil && !errors.Is(err, context.Canceled) {
 					result.Error = screencapture.ErrFailed.Error()
 					if err == screencapture.ErrTooLarge {
@@ -228,8 +269,8 @@ func (p *panel) takeScreenshotWithCapture(view *mygo.WebView, request screenshot
 					result.Files = []desktopDroppedFile{{Name: "screenshot-" + now.Format("20060102-150405") + ".png", Type: "image/png", Data: data, Modified: now.UnixMilli()}}
 				}
 			}
-			if !view.IsDestroyed() {
-				_ = desktopScreenshotResult.EmitPage(view.Page(), result)
+			if source.alive() {
+				_ = desktopScreenshotResult.EmitPage(source.page, result)
 			}
 		})
 	}()
@@ -238,10 +279,14 @@ func (p *panel) takeScreenshotWithCapture(view *mygo.WebView, request screenshot
 // The permission guide must run off the UI thread. Its worker closes done
 // before dispatching, so quitting never waits for a queued UI callback.
 func (p *panel) authorizeScreenshot(view *mygo.WebView, request screenshotRequest, capture screenshotCapture) {
+	p.authorizeScreenshotFrom(p.chatScreenshotOrigin(view), request, capture)
+}
+func (p *panel) authorizeScreenshotFrom(source screenshotOrigin, request screenshotRequest, capture screenshotCapture) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	done := make(chan struct{})
 	p.screenshotCancel, p.screenshotDone = cancel, done
 	p.screenshotAuthorizing = true
+	p.screenshotSourceWindow = source.window
 	go func() {
 		err := capture.authorize(ctx)
 		if err == nil {
@@ -254,19 +299,20 @@ func (p *panel) authorizeScreenshot(view *mygo.WebView, request screenshotReques
 				return
 			}
 			p.screenshotCancel, p.screenshotDone = nil, nil
+			p.screenshotSourceWindow = nil
 			p.screenshotAuthorizing = false
 			if err != nil {
 				result := screenshotResult{Token: request.Token}
 				if !errors.Is(err, context.Canceled) {
 					result.Error = err.Error()
 				}
-				if !view.IsDestroyed() {
-					_ = desktopScreenshotResult.EmitPage(view.Page(), result)
+				if source.alive() {
+					_ = desktopScreenshotResult.EmitPage(source.page, result)
 				}
 				return
 			}
 			capture.authorize = nil
-			p.takeScreenshotWithCapture(view, request, capture)
+			p.captureScreenshotFrom(source, request, capture)
 		})
 	}()
 }

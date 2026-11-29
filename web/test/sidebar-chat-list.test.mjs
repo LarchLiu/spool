@@ -97,6 +97,15 @@ test("sidebar sort is newest-first, stable for equal timestamps and leaves navig
   assert.equal(sorted[0], chats[1]);
 });
 
+test("Wiki questions stay out of recents, project lists and persisted pins", () => {
+  const regular = { id: "main", updated_at: 1 };
+  const question = { id: "question", updated_at: 100, project_plugin: "wiki" };
+  const chats = [question, regular];
+  assert.deepEqual(sortedSidebarChats(chats), [regular]);
+  assert.deepEqual(pinnedSidebarChats(chats, ["question", "main"]), [regular]);
+  assert.deepEqual(chats, [question, regular]);
+});
+
 test("selection reveals an off-page project and chat without collapsing an expanded list", () => {
   const projects = Array.from({ length: 9 }, (_, i) => ({ id: `p-${i}` }));
   const chats = Array.from({ length: 20 }, (_, i) => ({ id: `c-${i}` }));

@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -297,6 +298,32 @@ func TestPushTestEncryptsSignsAndPrunesExpiredSubscriptions(t *testing.T) {
 		if (remaining == 0) != (code == 404 || code == 410) {
 			t.Fatalf("bad pruning for provider status %d", code)
 		}
+	}
+}
+
+func TestWebPushWikiConversationTarget(t *testing.T) {
+	s := testStore(t)
+	owner, other := testUser(t, s, "alice"), testUser(t, s, "bob")
+	p := testProject(t, s, owner, other)
+	a := NewApp(s, &fakeRunner{}, "", "")
+	t.Cleanup(func() { a.Close() })
+	wiki, err := s.createProjectPluginChat(owner.ID, p.ID, chatmodel.BackendCodex, "wiki")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ordinary, err := s.CreateChat(owner.ID, p.ID, chatmodel.BackendCodex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := url.Parse(a.webPushChatURL(owner.ID, wiki.ID))
+	if err != nil || got.Path != "/wiki.html" || got.Query().Get("project") != p.ID || got.Query().Get("account") != owner.ID || got.Query().Get("conversation") != wiki.ID {
+		t.Fatalf("wiki push target: %v (%v)", got, err)
+	}
+	if got := a.webPushChatURL(owner.ID, ordinary.ID); got != "/?chat="+ordinary.ID {
+		t.Fatalf("ordinary push target changed: %s", got)
+	}
+	if got := a.webPushChatURL(other.ID, wiki.ID); got != "/?chat="+wiki.ID {
+		t.Fatalf("non-owner target disclosed plugin binding: %s", got)
 	}
 }
 

@@ -35,6 +35,11 @@ async function until(check) {
   throw new Error('Timed out: ' + check.toString());
 }
 const errors = [];
+const originalConsoleError = console.error;
+console.error = (...values) => {
+  errors.push(values.map(value => value instanceof Error ? value.stack : String(value)).join(' '));
+  originalConsoleError(...values);
+};
 window.addEventListener('error', event => errors.push(event.message));
 window.addEventListener('unhandledrejection', event => errors.push(String(event.reason)));
 (async () => {
@@ -63,7 +68,7 @@ window.addEventListener('unhandledrejection', event => errors.push(String(event.
       report.newChatUsesProjectChoice = summary().textContent.includes('Approve for me') && !document.querySelector('.permission-status');
       const beforeExisting = (await stats()).requests;
       document.querySelector('[aria-label="Open sidebar"]')?.click();
-      document.querySelector('.nav-chat-open[title="Permission recovery"]').click();
+      (await until(() => [...document.querySelectorAll('.nav-chat-open')].find(button => button.textContent.includes('Permission recovery')))).click();
       await until(async () => (await stats()).requests > beforeExisting && summary()?.textContent.includes('Approve for me'));
       report.existingChatUsesProjectChoice = !document.querySelector('.permission-status');
       summary().click();
@@ -76,7 +81,7 @@ window.addEventListener('unhandledrejection', event => errors.push(String(event.
       report.latestChoiceReplacesPreviousDefault = (await stats()).preference === 'ask' && (await stats()).saves === 3 && (await stats()).messages === 0;
       const beforeReturn = (await stats()).requests;
       document.querySelector('[aria-label="Open sidebar"]')?.click();
-      document.querySelector('.nav-chat-open[title="Permission recovery"]').click();
+      (await until(() => [...document.querySelectorAll('.nav-chat-open')].find(button => button.textContent.includes('Permission recovery')))).click();
       await until(async () => (await stats()).requests > beforeReturn && summary()?.textContent.includes('Ask for approval'));
       const beforePending = (await stats()).newChatReads;
       summary().click();
@@ -176,6 +181,7 @@ const server = createServer(async (req, res) => {
         catalog: { models: [], defaultModel: "" },
       },
     ]);
+  if (path === "/api/federation/agents") return json([]);
   if (path === "/api/permissions") {
     if (req.method === "POST") {
       let body = "";

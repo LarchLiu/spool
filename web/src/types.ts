@@ -290,6 +290,7 @@ export type Chat = {
   participants?: { id: string }[];
   history?: { before?: string; has_more?: boolean; error?: string };
   automation_chat?: boolean;
+  project_plugin?: string;
   collaborator_ids?: string[];
   artifacts?: { type: "pull_request"; url: string }[];
   id: string;
@@ -320,6 +321,7 @@ export type ChatMetadata = Pick<
   | "id"
   | "updated_at"
   | "automation_chat"
+  | "project_plugin"
   | "collaborator_ids"
   | "artifacts"
   | "participants"

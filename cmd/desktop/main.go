@@ -40,6 +40,7 @@ type panel struct {
 	fileAccessPending      bool
 	attachmentDropPending  bool
 	screenshotCancel       context.CancelFunc
+	screenshotSourceWindow *mygo.Window
 	screenshotDone         <-chan struct{}
 	screenshotAuthorizing  bool
 	screenshotWindows      []*mygo.Window

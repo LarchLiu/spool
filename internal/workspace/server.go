@@ -107,12 +107,13 @@ type chatMetadata struct {
 	Title           string                      `json:"title"`
 	UpdatedAt       int64                       `json:"updated_at"`
 	AutomationChat  bool                        `json:"automation_chat,omitempty"`
+	ProjectPlugin   string                      `json:"project_plugin,omitempty"`
 	CollaboratorIDs []string                    `json:"collaborator_ids,omitempty"`
 	Artifacts       []chatmodel.Artifact        `json:"artifacts,omitempty"`
 }
 
 func sessionMetadata(chat chatmodel.Session) chatMetadata {
-	return chatMetadata{chat.CanControl, chat.Participants, chat.ID, chat.Title, chat.UpdatedAt, chat.AutomationChat, chat.CollaboratorIDs, chat.Artifacts}
+	return chatMetadata{chat.CanControl, chat.Participants, chat.ID, chat.Title, chat.UpdatedAt, chat.AutomationChat, chat.ProjectPlugin, chat.CollaboratorIDs, chat.Artifacts}
 }
 
 func NewApp(store *Store, runner agent.AgentRunner, _, _ string) *App {
@@ -416,11 +417,11 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 		}
 		apiJSON(w, 200, projects)
 	case strings.HasPrefix(path, "/api/project-plugins/"):
-		a.projectPluginRoute(w, r, id.User.ID, path)
+		a.projectPluginRoute(w, r, id, path)
 	case strings.HasPrefix(path, "/api/projects/"):
 		a.projectFileRoute(w, r, id.User.ID, path)
 	case path == "/api/permissions" && (r.Method == "GET" || r.Method == "POST"):
-		a.permissionResponse(w, r, id.User.ID)
+		a.permissionResponse(w, r, id.User.ID, r.URL.Query().Get("project_id"), "")
 	case path == "/api/agents" && r.Method == "GET":
 		agents, err := a.store.Agents()
 		if err != nil {
@@ -676,21 +677,27 @@ func nativeOutputCovers(native, live []chatmodel.Part) bool {
 
 func (a *App) chatRoute(w http.ResponseWriter, r *http.Request, id authIdentity, path string) {
 	started := time.Now()
-	parts := strings.Split(strings.TrimPrefix(path, "/api/chats/"), "/")
-	if len(parts) > 2 || !chatmodel.ValidID(parts[0]) {
+	chatID, action, hasAction := strings.Cut(strings.TrimPrefix(path, "/api/chats/"), "/")
+	if hasAction && (action == "" || strings.Contains(action, "/")) || !chatmodel.ValidID(chatID) {
 		apiError(w, 404, "聊天不存在")
 		return
 	}
-	chat, ok := a.accessibleChat(id.User.ID, parts[0])
+	chat, ok := a.accessibleChat(id.User.ID, chatID)
 	if !ok {
 		apiError(w, 404, "聊天不存在")
 		return
 	}
-	if len(parts) == 1 && r.Method == "GET" {
+	a.chatAction(w, r, id, chat, action, started)
+}
+
+// Both the ordinary chat route and project-plugin routes dispatch an already
+// authorized chat here. Plugins must allowlist their supported actions first.
+func (a *App) chatAction(w http.ResponseWriter, r *http.Request, id authIdentity, chat chatmodel.Session, action string, started time.Time) {
+	if action == "" && r.Method == "GET" {
 		apiJSON(w, 200, transportWindow(r, a.snapshot(chat)))
 		return
 	}
-	if len(parts) == 2 && parts[1] == "upload" && r.Method == http.MethodPost {
+	if action == "upload" && r.Method == http.MethodPost {
 		if !a.store.CanUploadProject(id.User.ID, chat.ProjectID) {
 			apiError(w, 403, "File upload permission is disabled")
 			return
@@ -698,23 +705,23 @@ func (a *App) chatRoute(w http.ResponseWriter, r *http.Request, id authIdentity,
 		a.sessionFilesResponse(w, r, chat, "upload")
 		return
 	}
-	if len(parts) == 2 && (parts[1] == "workspace" || parts[1] == "files" || parts[1] == "file" || parts[1] == "git") && (r.Method == "GET" || r.Method == "HEAD" || parts[1] == "git" && r.Method == "POST") {
+	if (action == "workspace" || action == "files" || action == "file" || action == "git") && (r.Method == "GET" || r.Method == "HEAD" || action == "git" && r.Method == "POST") {
 		if r.Method == "POST" && !a.store.CanControlChat(id.User.ID, chat.ID) {
 			apiError(w, 403, "Chat is read-only")
 			return
 		}
-		a.sessionFilesResponse(w, r, chat, parts[1])
+		a.sessionFilesResponse(w, r, chat, action)
 		return
 	}
-	if len(parts) == 2 && parts[1] == "tool-detail" && r.Method == "GET" {
+	if action == "tool-detail" && r.Method == "GET" {
 		a.toolDetailResponse(w, r, a.snapshotWithTool(r.Context(), chat, r.URL.Query().Get("ref")), started)
 		return
 	}
-	if len(parts) == 2 && parts[1] == "tool-image" && (r.Method == "GET" || r.Method == "HEAD") {
+	if action == "tool-image" && (r.Method == "GET" || r.Method == "HEAD") {
 		a.toolImageResponse(w, r, a.snapshotWithTool(r.Context(), chat, r.URL.Query().Get("ref")))
 		return
 	}
-	if len(parts) == 2 && parts[1] == "history" && r.Method == "GET" {
+	if action == "history" && r.Method == "GET" {
 		before := r.URL.Query().Get("before")
 		if strings.HasPrefix(before, "native-") {
 			// Codex continues from its own cursor; no loaded window is involved.
@@ -745,11 +752,11 @@ func (a *App) chatRoute(w http.ResponseWriter, r *http.Request, id authIdentity,
 		apiJSON(w, 200, transportSession(r, page))
 		return
 	}
-	if len(parts) == 2 && parts[1] == "events" && r.Method == "GET" {
+	if action == "events" && r.Method == "GET" {
 		a.chatStream(w, r, id.User.ID, chat.ID)
 		return
 	}
-	if len(parts) == 2 && parts[1] == "attachments" && (r.Method == "GET" || r.Method == "HEAD") {
+	if action == "attachments" && (r.Method == "GET" || r.Method == "HEAD") {
 		a.attachmentResponse(w, r, chat)
 		return
 	}
@@ -759,19 +766,19 @@ func (a *App) chatRoute(w http.ResponseWriter, r *http.Request, id authIdentity,
 		apiError(w, 404, "聊天不存在")
 		return
 	}
-	if len(parts) == 2 && parts[1] == "rename" && r.Method == "POST" {
+	if action == "rename" && r.Method == "POST" {
 		a.renameChatResponse(w, r, id.User.ID, chat)
 		return
 	}
-	if len(parts) == 2 && parts[1] == "archive" && r.Method == "POST" {
+	if action == "archive" && r.Method == "POST" {
 		a.archiveChatResponse(w, r, id.User.ID, chat)
 		return
 	}
-	if len(parts) == 2 && parts[1] == "delete" && r.Method == "POST" {
+	if action == "delete" && r.Method == "POST" {
 		a.deleteChatResponse(w, r, id.User.ID, chat)
 		return
 	}
-	if len(parts) == 2 && parts[1] == "fork" && r.Method == "POST" {
+	if action == "fork" && r.Method == "POST" {
 		if !a.store.CanCreateChat(id.User.ID, chat.ProjectID) {
 			apiError(w, 403, "无权在该项目创建聊天")
 			return
@@ -812,32 +819,41 @@ func (a *App) chatRoute(w http.ResponseWriter, r *http.Request, id authIdentity,
 		apiJSON(w, 201, transportWindow(r, fork))
 		return
 	}
-	if len(parts) == 2 && parts[1] == "approvals" && r.Method == "POST" {
+	if action == "approvals" && r.Method == "POST" {
 		a.approvalResponse(w, r, chat, id.User.ID)
 		return
 	}
-	if len(parts) == 2 && parts[1] == "stop" && r.Method == "POST" {
+	if action == "stop" && r.Method == "POST" {
 		a.stopTurnResponse(w, r, chat, id.User.ID)
 		return
 	}
-	if len(parts) == 2 && parts[1] == "queue" && r.Method == "POST" {
+	if action == "queue" && r.Method == "POST" {
 		a.queueResponse(w, r, chat, id.User.ID)
 		return
 	}
-	if len(parts) == 2 && parts[1] == "goal" && r.Method == "POST" {
+	if action == "goal" && r.Method == "POST" {
 		a.goalCommandResponse(w, r, chat)
 		return
 	}
-	if len(parts) == 2 && parts[1] == "commands" && r.Method == "POST" {
+	if action == "commands" && r.Method == "POST" {
 		a.agentCommandResponse(w, r, chat)
 		return
 	}
-	if len(parts) != 2 || parts[1] != "messages" || r.Method != "POST" {
+	if action != "messages" || r.Method != "POST" {
 		apiError(w, 404, "接口不存在")
 		return
 	}
 	input, valid := readMessageInput(w, r)
 	if !valid {
+		return
+	}
+	a.submitChatMessage(w, r, id, chat, input)
+}
+
+// Shared submission path for the main composer and authorized project plugins.
+func (a *App) submitChatMessage(w http.ResponseWriter, r *http.Request, id authIdentity, chat chatmodel.Session, input messageInput) {
+	if !a.store.CanControlChat(id.User.ID, chat.ID) {
+		apiError(w, http.StatusForbidden, "Chat is read-only")
 		return
 	}
 	input.userID = id.User.ID

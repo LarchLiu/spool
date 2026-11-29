@@ -58,15 +58,10 @@ import { DesktopServerWelcome } from "./desktop-servers";
 import { DesktopWindowChrome } from "./desktop-window-chrome";
 import { LoginStory } from "./login-story";
 import { ComposerSendButton } from "./composer-send-button";
-import { ComposerScreenshot } from "./composer-screenshot";
 import { RemoteCalls, RemoteTargetChip, RemoteTargetMenu, useRemoteAgents } from "./remote-agents";
 import { mcpCommand, MCPChips, MCPMenu, useComposerMCP } from "./composer-mcp";
 import { DeliveryStatus, deliveryReceipt, type LocalDelivery } from "./message-delivery";
-import {
-  composerEnterAction,
-  inputMethodKey,
-  QueuedMessages,
-} from "./queued-messages";
+import { QueuedMessages } from "./queued-messages";
 import { subscribeChatEvents } from "./chat-stream";
 import {
   mergeNavigationChats,
@@ -136,6 +131,11 @@ import {
   type ProfileSnapshot,
 } from "./user-profiles";
 import { Sidebar } from "./sidebar";
+import {
+  desktopProjectPluginURL,
+  projectPlugins,
+  projectPluginURL,
+} from "./project-plugins";
 import { loadFederationTargets, type FederationTarget } from "./desktop-federation";
 import { FileSidebar, type FileSelection } from "./file-sidebar";
 import { LocalFileContext } from "./local-file-context";
@@ -151,9 +151,8 @@ import {
   parsePanelLayout,
   type PanelSide,
 } from "./panel-layout";
-import { AgentModelMenu } from "./agent-model-menu";
 import { AgentIcon } from "./agent-icon";
-import { AutosizeTextarea } from "./autosize-textarea";
+import { ChatComposer, ChatComposerInput, ChatComposerControls, ComposerAttachmentTools, ComposerModelPicker } from "./chat-composer";
 import { useComposerHistory } from "./composer-history";
 import { SlashCommandMenu } from "./slash-command-menu";
 import {
@@ -168,7 +167,7 @@ import {
 import { hasUserMessage, UserMessage } from "./user-message";
 import { MessageFooter } from "./message-footer";
 import { TurnActions, TurnOperatorAvatar } from "./turn-identity";
-import { TurnError } from "./turn-error";
+import { ErrorNotice, TurnError } from "./turn-error";
 import { TurnResponse } from "./tool-activity";
 import { exchangeFiles, turnExchanges } from "./turn-exchanges";
 import { turnWorkLabel } from "./turn-presentation";
@@ -178,6 +177,7 @@ import type { Translator } from "./i18n";
 import { parsePreferences, preferencesStorageKey, type UIPreferences } from "./preferences";
 import { usePresentation } from "./use-presentation";
 import { AttachmentCards, ImagePreview } from "./attachments";
+import { ChatStatusIndicator } from "./chat-status-indicator";
 import { useAttachmentDrop } from "./use-attachment-drop";
 import {
   pasteAttachments,
@@ -734,7 +734,6 @@ function App() {
     }),
     [project, fileChatID, openLocalFile],
   );
-  const fileInput = useRef<HTMLInputElement>(null);
   const filesRef = useRef(files);
   filesRef.current = files;
   useEffect(() => () => {
@@ -745,11 +744,13 @@ function App() {
   }, []);
   const history = useRef<HTMLDivElement>(null),
     content = useRef<HTMLDivElement>(null),
-    pickerRef = useRef<HTMLDivElement>(null),
     serviceWorker = useRef<ServiceWorkerRegistration | null>(null),
     follow = useRef(true),
     activeID = useRef(chatID);
-  const notificationChat = useRef(notificationChatFromURL(window.location.href));
+  const [notificationChat, setNotificationChat] = useState<{
+    id: string;
+    account?: string;
+  }>(() => ({ id: notificationChatFromURL(window.location.href) }));
   const desktopAccount = useRef<string | null>(null);
   const [notificationInbox, setNotificationInbox] = useState(() =>
     notificationInboxFromURL(window.location.href),
@@ -945,19 +946,60 @@ function App() {
       return;
     }
     const id = notificationChatFromURL(url.href);
-    if (!id) return;
-    const owner = user.id;
-    notificationChat.current = id;
-    void api<Chat>("/chats/" + encodeURIComponent(id))
-      .then((chat) => {
-        if (activeUser.current !== owner || notificationChat.current !== id)
-          return;
-        notificationChat.current = "";
-        directInbox.close();
-        openChat(chat);
-      })
-      .catch(fail);
+    if (id) setNotificationChat({ id, account: user.id });
   }, [desktopNotification, user?.id]);
+  useEffect(() => {
+    const owner = user?.id;
+    const id = notificationChat.id;
+    if (!owner || !id) return;
+    const controller = new AbortController();
+    const current = () =>
+      !controller.signal.aborted && activeUser.current === owner;
+    const consume = () => {
+      const url = new URL(location.href);
+      if (url.searchParams.get("chat") === id) {
+        url.searchParams.delete("chat");
+        window.history.replaceState(null, "", url);
+      }
+      setNotificationChat((target) =>
+        target === notificationChat ? { id: "" } : target,
+      );
+    };
+    if (notificationChat.account && notificationChat.account !== owner) {
+      consume();
+      return;
+    }
+    // 插件会话不会出现在侧栏，通知必须直接解析已授权的会话。
+    void api<Chat>(
+      "/chats/" + encodeURIComponent(id),
+      undefined,
+      controller.signal,
+    )
+      .then((chat) => {
+        if (!current()) return;
+        consume();
+        if (!chat.project_plugin) {
+          directInbox.close();
+          openChat(chat);
+          return;
+        }
+        const plugin = projectPlugins.find(
+          (item) => item.id === chat.project_plugin,
+        );
+        if (!plugin) throw new Error(t("Project plugin is unavailable"));
+        location.assign(
+          isDesktopChat()
+            ? desktopProjectPluginURL(plugin, chat.project_id, owner, chat.id)
+            : projectPluginURL(plugin, chat.project_id, owner, serverName, chat.id),
+        );
+      })
+      .catch((error) => {
+        if (!current()) return;
+        consume();
+        fail(error);
+      });
+    return () => controller.abort();
+  }, [notificationChat, user?.id]);
   useEffect(() => {
     if (!user || !messagingConnected || !notificationInbox) return;
     setNotificationInbox(null);
@@ -994,7 +1036,6 @@ function App() {
   ]);
   useEffect(() => {
     if (isDesktopChat() || !("serviceWorker" in navigator)) return;
-    const owner = user?.id;
     const receive = (event: MessageEvent) => {
       if (
         event.data?.type === "OPEN_INBOX" &&
@@ -1028,22 +1069,13 @@ function App() {
         ).href,
       );
       if (!id) return;
-      notificationChat.current = id;
       event.ports[0]?.postMessage({ handled: true });
-      if (!owner) return;
-      void api<Chat>("/chats/" + encodeURIComponent(id))
-        .then((chat) => {
-          if (activeUser.current !== owner || notificationChat.current !== id)
-            return;
-          notificationChat.current = "";
-          openChat(chat);
-        })
-        .catch(fail);
+      setNotificationChat({ id });
     };
     navigator.serviceWorker.addEventListener("message", receive);
     return () =>
       navigator.serviceWorker.removeEventListener("message", receive);
-  }, [user?.id]);
+  }, []);
   useEffect(() => {
     // Desktop updates ship these assets with the executable, not a PWA.
     if (isDesktopChat()) return;
@@ -1096,7 +1128,7 @@ function App() {
       navigationVersion++;
       const p = Array.isArray(navigation?.projects) ? navigation.projects : [];
       const navigationChats = Array.isArray(navigation?.chats)
-        ? navigation.chats
+        ? navigation.chats.filter((item) => !item.project_plugin)
         : [];
       setChat((old) => {
         const next = navigationChats.find((item) => item.id === old?.id);
@@ -1113,16 +1145,7 @@ function App() {
       setProjects(p);
       setChats((old) => mergeNavigationChats(old, navigationChats));
       const current = selection.current;
-      const requested = navigationChats.find(
-        (item) => item.id === notificationChat.current,
-      );
-      if (requested) {
-        notificationChat.current = "";
-        const url = new URL(window.location.href);
-        url.searchParams.delete("chat");
-        window.history.replaceState(null, "", url);
-        openChat(requested);
-      } else if (
+      if (
         !p.some((v) => v.id === current.project) ||
         (!previousIDs && !current.chatID)
       ) {
@@ -1643,21 +1666,6 @@ function App() {
       window.clearInterval(timer);
     };
   }, [user?.id, chatID, turnRunning]);
-  useEffect(() => {
-    if (!picker) return;
-    const click = (e: PointerEvent) => {
-      if (!pickerRef.current?.contains(e.target as Node)) setPicker(false);
-    };
-    const key = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setPicker(false);
-    };
-    document.addEventListener("pointerdown", click);
-    document.addEventListener("keydown", key);
-    return () => {
-      document.removeEventListener("pointerdown", click);
-      document.removeEventListener("keydown", key);
-    };
-  }, [picker]);
   async function login(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -3056,18 +3064,7 @@ function App() {
             </button>
           )}
           {error && (
-            <div className="error dismissible-error" role="alert">
-              <span>{error}</span>
-              <button
-                type="button"
-                className="icon"
-                onClick={() => setError("")}
-                aria-label={t("Dismiss")}
-                title={t("Dismiss")}
-              >
-                <X size={15} />
-              </button>
-            </div>
+            <ErrorNotice message={error} t={t} onDismiss={() => setError("")} />
           )}
           {composerWritable && failedSends.map(failed => (
             <div className="error dismissible-error" role="alert" key={failed.id}>
@@ -3120,9 +3117,9 @@ function App() {
               onMove={(id, beforeID) => void queueAction(id, "move", beforeID)}
             />
           )}
-          <form
+          <ChatComposer
             ref={attachmentDrop.ref}
-            className={attachmentDrop.active ? "composer composer-dragging" : "composer"}
+            className={attachmentDrop.active ? "composer-dragging" : ""}
             {...attachmentDrop.events}
             onSubmit={(e) => {
               e.preventDefault();
@@ -3165,7 +3162,7 @@ function App() {
                 />
               </div>
             )}
-            <AutosizeTextarea
+            <ChatComposerInput
               id="chat-message"
               aria-label={t("Message")}
               aria-haspopup="listbox"
@@ -3202,7 +3199,6 @@ function App() {
                   setCommandFocused(false);
               }}
               onKeyDown={(e) => {
-                if (inputMethodKey(e.nativeEvent)) return;
                 if (mcp.onKeyDown(e)) return;
                 if (remote.onKeyDown(e)) return;
                 if (
@@ -3249,22 +3245,13 @@ function App() {
                   setCommandDismissed(true);
                   return;
                 }
-                const action = composerEnterAction(
-                  e.nativeEvent,
-                  matchMedia("(pointer: coarse)").matches,
-                );
-                if (action) {
-                  e.preventDefault();
-                  if (
-                    action === "steer" &&
-                    !draft.trim() &&
-                    !files.length
-                  ) {
-                    const next = chat?.queued_messages?.[0];
-                    if (next && composerWritable && !preparingFiles)
-                      void queueAction(next.id, "steer");
-                  } else submitDraft(action === "steer");
-                }
+              }}
+              onSubmitAction={(steer) => {
+                if (steer && !draft.trim() && !files.length) {
+                  const next = chat?.queued_messages?.[0];
+                  if (next && composerWritable && !preparingFiles)
+                    void queueAction(next.id, "steer");
+                } else submitDraft(steer);
               }}
               maxLength={131072}
             />
@@ -3273,31 +3260,9 @@ function App() {
                 {t("/goal <condition> · /goal to view · /goal clear to remove")}
               </div>
             )}
-            <div className="composer-bottom">
-              <div className="composer-tools">
-                <input
-                  ref={fileInput}
-                  type="file"
-                  multiple
-                  hidden
-                  aria-label={t("Add files or images")}
-                  onChange={(event) => {
-                    const selected = [...(event.target.files || [])];
-                    event.target.value = "";
-                    void addFiles(selected);
-                  }}
-                />
-                <button
-                  type="button"
-                  className="icon attachment-add"
-                  aria-label={t("Add files or images")}
-                  title={t("Add files or images")}
-                  disabled={!composerWritable || posting || preparingFiles || !!remote.target}
-                  onClick={() => fileInput.current?.click()}
-                >
-                  <Plus size={20} />
-                </button>
-                <ComposerScreenshot
+            <ChatComposerControls
+              tools={<>
+                <ComposerAttachmentTools
                   enabled={composerWritable && !posting && !preparingFiles && !remote.target}
                   context={JSON.stringify([user?.id, project, chatID, draftVersion])}
                   onFiles={addFiles}
@@ -3320,35 +3285,13 @@ function App() {
                     }}
                   />
                 )}
-              </div>
-              <div className="composer-actions">
+              </>}
+              actions={<>
                 {project && (
-                  <div className="model-picker" ref={pickerRef}>
-                    <button
-                      className="picker-summary"
-                      type="button"
-                      aria-label={t("Choose agent and model")}
-                      title={`${currentModel?.displayName || composerSelection.model || t("CLI default")}${composerSelection.effort ? ` · ${effortLabel(composerSelection.effort)}` : ""}`}
-                      aria-expanded={picker}
-                      disabled={
-                        !composerWritable ||
-                        (!remote.target && chat?.status === "running") ||
-                        posting
-                      }
-                      onClick={() => {
-                        setPicker(!picker);
-                        setPermissionOpen(false);
-                      }}
-                    >
-                      <AgentIcon backend={composerSelection.backend} size={14} />
-                      <span>
-                        {currentModel?.displayName || composerSelection.model || t("CLI default")}
-                      </span>
-                      {composerSelection.effort && <span>· {effortLabel(composerSelection.effort)}</span>}
-                      <ChevronDown size={12} />
-                    </button>
-                    {picker && (
-                      <AgentModelMenu
+                  <ComposerModelPicker
+                    open={picker}
+                    onOpen={(open) => { setPicker(open); if (open) setPermissionOpen(false); }}
+                    disabled={!composerWritable || (!remote.target && chat?.status === "running") || posting}
                         agents={
                           remote.target ? remote.agents.filter(item => !remote.target?.conversation || item.backend === remote.selection.backend) : canCreate || !chat
                             ? agents
@@ -3370,9 +3313,7 @@ function App() {
                           setModel(next.model);
                           setEffort(next.effort);
                         }}
-                      />
-                    )}
-                  </div>
+                  />
                 )}
                 <ComposerSendButton
                   active={!remote.target && !!activeTurn && !hasDraft}
@@ -3391,9 +3332,9 @@ function App() {
                         posting
                   }
                 />
-              </div>
-            </div>
-          </form>
+              </>}
+            />
+          </ChatComposer>
         </footer>
         </>}
       </main>
@@ -3540,20 +3481,6 @@ function workSummary(
         <span className="work-metadata"> · {metadata.join(" · ")}</span>
       )}
     </>
-  );
-}
-
-function ChatStatusIndicator({ t }: { t: Translator }) {
-  return (
-    <div
-      className="chat-status-grid-beat"
-      role="status"
-      aria-label={t("Working")}
-    >
-      {Array.from({ length: 9 }, (_, index) => (
-        <span key={index} aria-hidden="true" />
-      ))}
-    </div>
   );
 }
 

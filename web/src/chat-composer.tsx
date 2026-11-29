@@ -1,0 +1,174 @@
+import {
+  useEffect,
+  useRef,
+  type ComponentProps,
+  type ComponentPropsWithRef,
+  type ReactNode,
+} from "react";
+import { ChevronDown, Plus } from "lucide-react";
+import { AutosizeTextarea } from "./autosize-textarea";
+import { ComposerScreenshot } from "./composer-screenshot";
+import { AgentModelMenu } from "./agent-model-menu";
+import { AgentIcon } from "./agent-icon";
+import { effortLabel, type Translator } from "./i18n";
+import type { Agent } from "./types";
+import { composerEnterAction, inputMethodKey } from "./queued-messages";
+
+/** Shared composer surface, input behavior and controls for project conversations. */
+export function ChatComposer({
+  className = "",
+  ...props
+}: ComponentPropsWithRef<"form">) {
+  return <form {...props} className={`composer ${className}`.trim()} />;
+}
+
+export function ChatComposerInput({
+  onKeyDown,
+  onSubmitAction,
+  ...props
+}: ComponentProps<typeof AutosizeTextarea> & {
+  onSubmitAction: (steer: boolean) => void;
+}) {
+  return (
+    <AutosizeTextarea
+      maxLength={131072}
+      {...props}
+      onKeyDown={(event) => {
+        if (inputMethodKey(event.nativeEvent)) return;
+        onKeyDown?.(event);
+        if (event.defaultPrevented) return;
+        const action = composerEnterAction(
+          event.nativeEvent,
+          matchMedia("(pointer: coarse)").matches,
+        );
+        if (action) {
+          event.preventDefault();
+          onSubmitAction(action === "steer");
+        }
+      }}
+    />
+  );
+}
+
+export function ChatComposerControls({
+  tools,
+  actions,
+}: {
+  tools?: ReactNode;
+  actions: ReactNode;
+}) {
+  return (
+    <div className="composer-bottom">
+      <div className="composer-tools">{tools}</div>
+      <div className="composer-actions">{actions}</div>
+    </div>
+  );
+}
+
+export function ComposerAttachmentTools({
+  enabled,
+  context,
+  onFiles,
+  onError,
+  onComplete,
+  t,
+  children,
+}: {
+  enabled: boolean;
+  context: string;
+  onFiles: (files: File[]) => void;
+  onError: (message: string) => void;
+  onComplete: () => void;
+  t: Translator;
+  children?: ReactNode;
+}) {
+  const input = useRef<HTMLInputElement>(null);
+  return (
+    <>
+      <input
+        ref={input}
+        type="file"
+        multiple
+        hidden
+        aria-label={t("Add files or images")}
+        onChange={(event) => {
+          const files = [...(event.target.files || [])];
+          event.target.value = "";
+          onFiles(files);
+        }}
+      />
+      <button
+        type="button"
+        className="icon attachment-add"
+        aria-label={t("Add files or images")}
+        title={t("Add files or images")}
+        disabled={!enabled}
+        onClick={() => input.current?.click()}
+      >
+        <Plus size={20} />
+      </button>
+      <ComposerScreenshot
+        enabled={enabled}
+        context={context}
+        onFiles={onFiles}
+        onError={onError}
+        onComplete={onComplete}
+        t={t}
+      />
+      {children}
+    </>
+  );
+}
+
+export function ComposerModelPicker({
+  open,
+  onOpen,
+  disabled,
+  ...props
+}: ComponentProps<typeof AgentModelMenu> & {
+  open: boolean;
+  onOpen: (open: boolean) => void;
+  disabled: boolean;
+}) {
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const click = (event: PointerEvent) => {
+      if (!root.current?.contains(event.target as Node)) onOpen(false);
+    };
+    const key = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onOpen(false);
+    };
+    document.addEventListener("pointerdown", click);
+    document.addEventListener("keydown", key);
+    return () => {
+      document.removeEventListener("pointerdown", click);
+      document.removeEventListener("keydown", key);
+    };
+  }, [open, onOpen]);
+  const { selection, t } = props;
+  const model = props.agents
+    .find((a: Agent) => a.backend === selection.backend)
+    ?.catalog.models?.find((m) => m.model === selection.model);
+  const name = model?.displayName || selection.model || t("CLI default");
+  const effort = selection.effort ? effortLabel(selection.effort, t) : "";
+  return (
+    <div className="model-picker" ref={root}>
+      <button
+        className="picker-summary"
+        type="button"
+        aria-label={t("Choose agent and model")}
+        title={`${name}${effort ? ` · ${effort}` : ""}`}
+        aria-expanded={open}
+        disabled={disabled}
+        onClick={() => onOpen(!open)}
+      >
+        <AgentIcon backend={selection.backend} size={14} />
+        <span>{name}</span>
+        {effort && <span>· {effort}</span>}
+        <ChevronDown size={12} />
+      </button>
+      {open && <AgentModelMenu {...props} />}
+    </div>
+  );
+}

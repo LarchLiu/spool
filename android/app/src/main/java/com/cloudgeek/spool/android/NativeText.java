@@ -54,6 +54,8 @@ final class NativeText {
             case "Approved by {name}": value = "{name} 批准了操作"; break;
             case "Archive": value = "归档"; break;
             case "Ask Wiki": value = "询问 Wiki"; break;
+            case "Ask a question": value = "输入问题"; break;
+            case "Ask about features, business flows, or source evidence.": value = "可以询问功能、业务流程或源码依据。"; break;
             case "Ask for approval": value = "询问审批"; break;
             case "Ask your desktop administrator to create a project and grant you access.": value = "请在桌面控制台创建项目，并将你的账号加入项目成员。"; break;
             case "Assess changes": value = "评估变更"; break;
@@ -80,6 +82,7 @@ final class NativeText {
             case "Change default permission mode": value = "更改默认权限模式"; break;
             case "Changes": value = "变更"; break;
             case "Chat commands": value = "聊天指令"; break;
+            case "Chat creation permission is required to ask Wiki.": value = "询问 Wiki 需要在此项目创建聊天的权限。"; break;
             case "Chat disconnected. Wait for reconnection before sending.": value = "聊天连接已断开，请等待重连后再发送。"; break;
             case "Chat options": value = "对话选项"; break;
             case "Chat session changed. Try again.": value = "对话会话已变更，请重试。"; break;
@@ -102,6 +105,7 @@ final class NativeText {
             case "Clarification context": value = "澄清上下文"; break;
             case "Clay": value = "Clay"; break;
             case "Clear file search": value = "清空文件搜索"; break;
+            case "Clear search": value = "清空搜索"; break;
             case "Close": value = "关闭"; break;
             case "Close avatar picker": value = "关闭头像选择器"; break;
             case "Close diff": value = "关闭差异预览"; break;
@@ -172,6 +176,7 @@ final class NativeText {
             case "Created files": value = "创建文件"; break;
             case "Created {path}": value = "创建 {path}"; break;
             case "Croodles": value = "Croodles"; break;
+            case "Current document": value = "当前文档"; break;
             case "Current source file. It may differ from the Wiki source baseline.": value = "当前源码文件，可能与 Wiki 的源码基线不同。"; break;
             case "Current version: {version}": value = "当前版本：{version}"; break;
             case "Dark": value = "深色"; break;
@@ -224,6 +229,7 @@ final class NativeText {
             case "Downloading {name}…": value = "正在下载 {name}…"; break;
             case "Drag to reorder": value = "拖动调整顺序"; break;
             case "Drop files or images here": value = "将文件或图片拖到这里"; break;
+            case "Each attachment must be nonempty and at most 4 MB": value = "每个附件不能为空，且不能超过 4 MB"; break;
             case "Each uploaded file must be at most 64 MB": value = "每个上传文件不能超过 64 MB"; break;
             case "Edit files": value = "编辑文件"; break;
             case "Edit message": value = "编辑消息"; break;
@@ -238,11 +244,13 @@ final class NativeText {
             case "Enter a conversation name": value = "请输入会话名称"; break;
             case "Enter a message of up to 2000 characters.": value = "请输入不超过 2000 字的消息。"; break;
             case "Enter a question for Wiki": value = "请输入要询问 Wiki 的问题"; break;
+            case "Enter a question of up to 16000 UTF-16 code units.": value = "请输入问题，长度不超过 16000 个 UTF-16 代码单元。"; break;
             case "Enter a valid HTTP or HTTPS address.": value = "请输入有效的 HTTP 或 HTTPS 地址。"; break;
             case "Enter a web address": value = "输入网页地址"; break;
             case "Enter commit message": value = "输入提交信息"; break;
             case "Enter pairing code": value = "输入配对码"; break;
             case "Enter workspace": value = "进入工作空间"; break;
+            case "Entire Wiki": value = "整个 Wiki"; break;
             case "Everyone online can read this group chat.": value = "所有在线成员都能看到群聊消息。"; break;
             case "Excel preview": value = "Excel 预览"; break;
             case "Exit code {code}": value = "退出码 {code}"; break;
@@ -304,6 +312,7 @@ final class NativeText {
             case "Language server recommendation": value = "语言服务器推荐"; break;
             case "Large directories show up to 2,000 entries.": value = "大型目录最多显示 2,000 项。"; break;
             case "Latest update": value = "最新进展"; break;
+            case "Latest version": value = "最新版本"; break;
             case "Leave blank to use the name from the server's settings.": value = "留空时使用服务器设置中的名称。"; break;
             case "Less": value = "较少"; break;
             case "Light": value = "浅色"; break;
@@ -346,6 +355,7 @@ final class NativeText {
             case "Never suggest this plugin": value = "不再推荐此插件"; break;
             case "New chat": value = "新建聊天"; break;
             case "New chat in {project}": value = "在 {project} 新建聊天"; break;
+            case "New conversation": value = "新对话"; break;
             case "New group chat": value = "新建群聊"; break;
             case "New remote conversation": value = "新建远端会话"; break;
             case "Next page": value = "下一页"; break;
@@ -428,6 +438,7 @@ final class NativeText {
             case "Private message": value = "私聊消息"; break;
             case "Private messages": value = "私聊"; break;
             case "Project": value = "项目"; break;
+            case "Project Wiki": value = "项目 Wiki"; break;
             case "Project file actions": value = "项目文件操作"; break;
             case "Project file tree": value = "项目文件树"; break;
             case "Project files": value = "项目文件"; break;
@@ -441,6 +452,7 @@ final class NativeText {
             case "Public HTTPS address": value = "公网 HTTPS 地址"; break;
             case "Publish branch": value = "发布分支"; break;
             case "Push": value = "推送"; break;
+            case "Question scope": value = "提问范围"; break;
             case "Queued message actions": value = "排队消息操作"; break;
             case "Queued messages": value = "排队中的消息"; break;
             case "Ran command": value = "运行命令"; break;
@@ -673,8 +685,10 @@ final class NativeText {
             case "Web panel": value = "Web"; break;
             case "Welcome back": value = "欢迎回来"; break;
             case "What shall we build today?": value = "今天，我们做点什么？"; break;
+            case "What would you like to know?": value = "想了解什么？"; break;
             case "Wiki": value = "Wiki"; break;
             case "Wiki artifacts are incomplete or damaged": value = "Wiki 产物不完整或已损坏"; break;
+            case "Wiki conversation": value = "Wiki 问答"; break;
             case "Wiki history is incomplete. Some saved versions are unavailable.": value = "Wiki 历史不完整，部分已保存的版本不可用。"; break;
             case "Wiki is updating. Showing the last published version.": value = "Wiki 正在更新，当前显示最近发布的版本。"; break;
             case "Wiki response is too large": value = "Wiki 响应超过大小限制"; break;
@@ -693,6 +707,7 @@ final class NativeText {
             case "Workspace": value = "工作空间"; break;
             case "Workspace file changes": value = "修改工作区文件"; break;
             case "Worktree": value = "Worktree"; break;
+            case "You": value = "你"; break;
             case "You approve requests outside the sandbox.": value = "沙箱之外的操作由你审批。"; break;
             case "You are sending too quickly. Try again shortly.": value = "发送过于频繁，请稍后再试。"; break;
             case "You are up to date.": value = "当前已是最新版本。"; break;
@@ -771,6 +786,8 @@ final class NativeText {
             case "Approved by {name}": value = "{name} が操作を承認しました"; break;
             case "Archive": value = "アーカイブ"; break;
             case "Ask Wiki": value = "Wiki に質問"; break;
+            case "Ask a question": value = "質問を入力"; break;
+            case "Ask about features, business flows, or source evidence.": value = "機能、業務フロー、ソースの根拠について質問できます。"; break;
             case "Ask for approval": value = "承認を求める"; break;
             case "Ask your desktop administrator to create a project and grant you access.": value = "デスクトップ管理者にプロジェクトの作成とアクセス許可を依頼してください。"; break;
             case "Assess changes": value = "変更を評価"; break;
@@ -797,6 +814,7 @@ final class NativeText {
             case "Change default permission mode": value = "既定の権限モードを変更"; break;
             case "Changes": value = "変更"; break;
             case "Chat commands": value = "チャットコマンド"; break;
+            case "Chat creation permission is required to ask Wiki.": value = "Wiki への質問には、このプロジェクトでのチャット作成権限が必要です。"; break;
             case "Chat disconnected. Wait for reconnection before sending.": value = "チャットの接続が切れました。再接続してから送信してください。"; break;
             case "Chat options": value = "チャットのオプション"; break;
             case "Chat session changed. Try again.": value = "チャットのセッションが変更されました。もう一度お試しください。"; break;
@@ -819,6 +837,7 @@ final class NativeText {
             case "Clarification context": value = "確認の文脈"; break;
             case "Clay": value = "Clay"; break;
             case "Clear file search": value = "ファイル検索をクリア"; break;
+            case "Clear search": value = "検索をクリア"; break;
             case "Close": value = "閉じる"; break;
             case "Close avatar picker": value = "アバター選択を閉じる"; break;
             case "Close diff": value = "差分を閉じる"; break;
@@ -889,6 +908,7 @@ final class NativeText {
             case "Created files": value = "ファイルを作成"; break;
             case "Created {path}": value = "{path} を作成"; break;
             case "Croodles": value = "Croodles"; break;
+            case "Current document": value = "現在のドキュメント"; break;
             case "Current source file. It may differ from the Wiki source baseline.": value = "現在のソースファイルです。Wiki のソース基準とは異なる場合があります。"; break;
             case "Current version: {version}": value = "バージョン：{version}"; break;
             case "Dark": value = "ダーク"; break;
@@ -941,6 +961,7 @@ final class NativeText {
             case "Downloading {name}…": value = "{name} をダウンロード中…"; break;
             case "Drag to reorder": value = "ドラッグして並べ替え"; break;
             case "Drop files or images here": value = "ここにファイル・画像をドロップ"; break;
+            case "Each attachment must be nonempty and at most 4 MB": value = "各添付ファイルは空でない4 MB以下のファイルにしてください"; break;
             case "Each uploaded file must be at most 64 MB": value = "各アップロードファイルは 64 MB 以下にしてください"; break;
             case "Edit files": value = "ファイルを編集"; break;
             case "Edit message": value = "メッセージを編集"; break;
@@ -955,11 +976,13 @@ final class NativeText {
             case "Enter a conversation name": value = "会話名を入力してください"; break;
             case "Enter a message of up to 2000 characters.": value = "2000 文字以内のメッセージを入力してください。"; break;
             case "Enter a question for Wiki": value = "Wiki への質問を入力してください"; break;
+            case "Enter a question of up to 16000 UTF-16 code units.": value = "UTF-16 コード単位で 16000 以内の質問を入力してください。"; break;
             case "Enter a valid HTTP or HTTPS address.": value = "有効な HTTP または HTTPS アドレスを入力してください。"; break;
             case "Enter a web address": value = "Web アドレスを入力"; break;
             case "Enter commit message": value = "コミットメッセージを入力"; break;
             case "Enter pairing code": value = "ペア設定コードを入力"; break;
             case "Enter workspace": value = "ワークスペースを開く"; break;
+            case "Entire Wiki": value = "Wiki 全体"; break;
             case "Everyone online can read this group chat.": value = "オンラインの全員がこのグループチャットを閲覧できます。"; break;
             case "Excel preview": value = "Excel プレビュー"; break;
             case "Exit code {code}": value = "終了コード {code}"; break;
@@ -1021,6 +1044,7 @@ final class NativeText {
             case "Language server recommendation": value = "言語サーバーの提案"; break;
             case "Large directories show up to 2,000 entries.": value = "大きなフォルダーは最大 2,000 件まで表示します。"; break;
             case "Latest update": value = "最新の進捗"; break;
+            case "Latest version": value = "最新バージョン"; break;
             case "Leave blank to use the name from the server's settings.": value = "空欄の場合、サーバー設定の名前を使用します。"; break;
             case "Less": value = "少なめ"; break;
             case "Light": value = "ライト"; break;
@@ -1063,6 +1087,7 @@ final class NativeText {
             case "Never suggest this plugin": value = "このプラグインを今後提案しない"; break;
             case "New chat": value = "新しいチャット"; break;
             case "New chat in {project}": value = "{project} に新しいチャット"; break;
+            case "New conversation": value = "新しい会話"; break;
             case "New group chat": value = "グループチャットを作成"; break;
             case "New remote conversation": value = "新しいリモート会話"; break;
             case "Next page": value = "次のページ"; break;
@@ -1145,6 +1170,7 @@ final class NativeText {
             case "Private message": value = "プライベートメッセージを入力"; break;
             case "Private messages": value = "プライベートメッセージ"; break;
             case "Project": value = "プロジェクト"; break;
+            case "Project Wiki": value = "プロジェクト Wiki"; break;
             case "Project file actions": value = "プロジェクトファイル操作"; break;
             case "Project file tree": value = "プロジェクトのファイルツリー"; break;
             case "Project files": value = "プロジェクトファイル"; break;
@@ -1158,6 +1184,7 @@ final class NativeText {
             case "Public HTTPS address": value = "公開HTTPSアドレス"; break;
             case "Publish branch": value = "ブランチを公開"; break;
             case "Push": value = "プッシュ"; break;
+            case "Question scope": value = "質問の範囲"; break;
             case "Queued message actions": value = "待機メッセージの操作"; break;
             case "Queued messages": value = "待機中のメッセージ"; break;
             case "Ran command": value = "コマンドを実行"; break;
@@ -1390,8 +1417,10 @@ final class NativeText {
             case "Web panel": value = "Web"; break;
             case "Welcome back": value = "おかえりなさい"; break;
             case "What shall we build today?": value = "今日は何を作りましょう？"; break;
+            case "What would you like to know?": value = "何を知りたいですか？"; break;
             case "Wiki": value = "Wiki"; break;
             case "Wiki artifacts are incomplete or damaged": value = "Wiki の成果物が不完全または破損しています"; break;
+            case "Wiki conversation": value = "Wiki の会話"; break;
             case "Wiki history is incomplete. Some saved versions are unavailable.": value = "Wiki の履歴が不完全です。一部の保存済みバージョンを利用できません。"; break;
             case "Wiki is updating. Showing the last published version.": value = "Wiki を更新中です。最新の公開済みバージョンを表示しています。"; break;
             case "Wiki response is too large": value = "Wiki の応答がサイズ上限を超えています"; break;
@@ -1410,6 +1439,7 @@ final class NativeText {
             case "Workspace": value = "ワークスペース"; break;
             case "Workspace file changes": value = "ワークスペースのファイル変更"; break;
             case "Worktree": value = "Worktree"; break;
+            case "You": value = "あなた"; break;
             case "You approve requests outside the sandbox.": value = "サンドボックス外の操作を自分で承認します。"; break;
             case "You are sending too quickly. Try again shortly.": value = "送信が速すぎます。少し待ってからお試しください。"; break;
             case "You are up to date.": value = "最新のバージョンです。"; break;

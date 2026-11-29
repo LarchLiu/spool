@@ -79,6 +79,7 @@ type Session struct {
 	Participants      []ChatParticipant `json:"participants,omitempty"`
 	History           *HistoryState     `json:"history,omitempty"`
 	AutomationChat    bool              `json:"automation_chat,omitempty"`
+	ProjectPlugin     string            `json:"project_plugin,omitempty"`
 	CollaboratorIDs   []string          `json:"collaborator_ids,omitempty"`
 	Artifacts         []Artifact        `json:"artifacts,omitempty"`
 	UserID            string            `json:"user_id"`

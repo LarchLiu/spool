@@ -72,6 +72,23 @@ public class NativeWorkspaceDataTest {
         }
     }
 
+    @Test public void wikiQuestionsNeverEnterNavigationOrAutomaticSelection() throws Exception {
+        JSONObject question = new JSONObject().put("id", "question").put("project_id", "project").put("project_plugin", "wiki").put("updated_at", 100);
+        JSONObject regular = new JSONObject().put("id", "main").put("project_id", "project").put("updated_at", 1);
+        JSONArray projects = new JSONArray().put(new JSONObject().put("id", "project"));
+        JSONArray chats = new JSONArray().put(question).put(regular);
+        JSONArray merged = NativeNavigation.merge(new JSONArray(), chats);
+        assertEquals(1, merged.length()); assertEquals("main", merged.getJSONObject(0).getString("id"));
+        NativeNavigation.Selection selection = new NativeNavigation().select("project", "", projects, chats);
+        assertEquals("main", selection.chat);
+        selection = new NativeNavigation().select("project", "", projects, new JSONArray().put(question));
+        assertEquals("", selection.chat);
+        JSONArray cached = NativeNavigation.merge(new JSONArray().put(question), new JSONArray().put(new JSONObject().put("id", "question").put("updated_at", 1)).put(regular));
+        assertEquals(1, cached.length()); assertEquals("main", cached.getJSONObject(0).getString("id"));
+        JSONObject metadata = NativeChatState.metadata(question, new JSONObject().put("id", "question").put("updated_at", 101).put("title", "Answer"));
+        assertEquals("wiki", metadata.getString("project_plugin"));
+    }
+
     @Test public void batchedRestAndSameRevisionProfileRacesMatchActualWebEffect() throws Exception {
         JSONArray cases = reference().getJSONArray("loadingCases");
         for (int c = 0; c < cases.length(); c++) {

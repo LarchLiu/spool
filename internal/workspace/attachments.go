@@ -40,11 +40,22 @@ func readAttachment(part *multipart.Part) (uploadedAttachment, error) {
 		return uploadedAttachment{}, fmt.Errorf("Invalid attachment filename")
 	}
 	data, err := io.ReadAll(io.LimitReader(part, maxAttachmentBytes+1))
-	if err != nil || len(data) == 0 || len(data) > maxAttachmentBytes {
+	if err != nil {
+		return uploadedAttachment{}, fmt.Errorf("Each attachment must be nonempty and at most 4 MB")
+	}
+	return validateAttachment(name, part.Header.Get("Content-Type"), data)
+}
+
+func validateAttachment(name, claimedType string, data []byte) (uploadedAttachment, error) {
+	name = filepath.Base(strings.TrimSpace(strings.ReplaceAll(name, "\\", "/")))
+	if name == "." || name == ".." || name == "" || len(name) > 240 || strings.IndexFunc(name, unicode.IsControl) >= 0 {
+		return uploadedAttachment{}, fmt.Errorf("Invalid attachment filename")
+	}
+	if len(data) == 0 || len(data) > maxAttachmentBytes {
 		return uploadedAttachment{}, fmt.Errorf("Each attachment must be nonempty and at most 4 MB")
 	}
 	mediaType := http.DetectContentType(data)
-	if strings.HasPrefix(mediaType, "image/") || strings.HasPrefix(part.Header.Get("Content-Type"), "image/") {
+	if strings.HasPrefix(mediaType, "image/") || strings.HasPrefix(claimedType, "image/") {
 		config, format, e := image.DecodeConfig(bytes.NewReader(data))
 		if e != nil || config.Width <= 0 || config.Height <= 0 || int64(config.Width)*int64(config.Height) > 25_000_000 {
 			return uploadedAttachment{}, fmt.Errorf("Images must be valid PNG, JPEG, GIF or WebP, up to 25 megapixels")

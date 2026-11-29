@@ -21,6 +21,10 @@ final class NativeTurnError extends LinearLayout {
     final NativeUi.IconButton close;
 
     NativeTurnError(NativeUi ui, State state) {
+        this(ui, state, null);
+    }
+
+    NativeTurnError(NativeUi ui, State state, Runnable onDismiss) {
         super(ui.context);
         setOrientation(HORIZONTAL); setGravity(Gravity.TOP);
         setPadding(ui.dp(14), ui.dp(11), ui.dp(14), ui.dp(11));
@@ -28,7 +32,7 @@ final class NativeTurnError extends LinearLayout {
         text = ui.text(state.message, 12, ui.error); ui.fixedLineHeight(text, 1.7f);
         text.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_ASSERTIVE);
         addView(text, new LayoutParams(0, -2, 1));
-        close = ui.icon("close", 15, ui.t("Dismiss"), () -> { state.dismissed = true; setVisibility(GONE); });
+        close = ui.icon("close", 15, ui.t("Dismiss"), () -> { state.dismissed = true; setVisibility(GONE); if (onDismiss != null) onDismiss.run(); });
         close.setTranslationX(ui.dp(12)); close.setTranslationY(-ui.dp(6));
         LayoutParams button = new LayoutParams(ui.dp(32), ui.dp(32)); button.leftMargin = ui.dp(10);
         addView(close, button);

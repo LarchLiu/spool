@@ -14,7 +14,15 @@ export function TurnError({ turn, t }: { turn: Turn; t: Translator }) {
   );
 }
 
-function ErrorNotice({ message, t }: { message: string; t: Translator }) {
+export function ErrorNotice({
+  message,
+  t,
+  onDismiss,
+}: {
+  message: string;
+  t: Translator;
+  onDismiss?: () => void;
+}) {
   const [dismissed, setDismissed] = useState(false);
   if (dismissed) return null;
   return (
@@ -23,7 +31,10 @@ function ErrorNotice({ message, t }: { message: string; t: Translator }) {
       <button
         type="button"
         className="icon"
-        onClick={() => setDismissed(true)}
+        onClick={() => {
+          if (onDismiss) onDismiss();
+          else setDismissed(true);
+        }}
         aria-label={t("Dismiss")}
         title={t("Dismiss")}
       >

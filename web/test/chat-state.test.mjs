@@ -62,6 +62,15 @@ test("permission metadata revokes controls without replacing history at the same
   assert.equal(next.transcript, previous.transcript);
 });
 
+test("Wiki conversation metadata retains its plugin marker without replacing history", () => {
+  const previous = { ...chat([running], 10, helloTranscript), project_plugin: "wiki" };
+  for (const metadata of [{}, { project_plugin: "wiki" }]) {
+    const next = reconcileMetadata(previous, { id: previous.id, updated_at: 11, title: "Answer", ...metadata });
+    assert.equal(next.project_plugin, "wiki");
+    assert.equal(next.transcript, previous.transcript);
+  }
+});
+
 test("a late stop snapshot retains projected shared controls after terminal SSE metadata", () => {
   for (const local of [false, true]) {
     const previous = {

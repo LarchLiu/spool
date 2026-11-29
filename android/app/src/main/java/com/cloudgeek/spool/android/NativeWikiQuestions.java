@@ -1,0 +1,386 @@
+package com.cloudgeek.spool.android;
+
+import android.os.Handler;
+import android.os.Looper;
+import android.view.*;
+import android.view.inputmethod.BaseInputConnection;
+import android.widget.*;
+import java.util.*;
+import java.util.function.Consumer;
+import org.json.*;
+
+/** Wiki conversation using the host's floating shell, composer and custom selects. */
+final class NativeWikiQuestions extends NativeFloatingWindow {
+    final LinearLayout log, toolbar;
+    final NativeUi.Composer composer;
+    final EditText editor;
+    final NativeSelect scope;
+    interface Pick { void pick(Consumer<JSONArray> done, Consumer<Exception> failed); }
+    interface Assets {
+        void load(NativeImageResource resource, ImageView target);
+        void open(NativeImageResource resource, boolean image);
+    }
+    private Pick picker;
+    private Assets assets;
+    private final NativeModelSelection.Memory memory=new NativeModelSelection.Memory();
+    private JSONArray files=new JSONArray();
+    private JSONObject permissionCatalog;
+    private String permission="", effort="";
+    private int permissionEpoch;
+    private boolean loadingPermission, failedPermission;
+    final NativeUi.IconButton send;
+    private final ScrollView history;
+    private final NativeKeyedViews rows;
+    private final Button historyAction;
+    private final LinearLayout error;
+    private final TextView context;
+    private final NativeTurnError.State requestError = new NativeTurnError.State();
+    private final Map<String, NativeTurnError.State> turnErrors = new HashMap<>();
+    private final NativeFileBrowser.Read read;
+    private final NativeFileBrowser.Write write;
+    private final Consumer<String> links;
+    private final String endpoint;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final List<JSONObject> available = new ArrayList<>();
+    private JSONObject chat;
+    private NativeImagePreview imagePreview;
+    private final NativeImages images = new NativeImages(java.util.concurrent.ForkJoinPool.commonPool(), (NativeImages.Source) value -> { throw new java.io.IOException("Only local attachments are supported"); });
+    private String backend="", model="", scopeValue="document", path="", revision="";
+    private boolean busy, closed, canAsk, shown=true, pollingNow, loadingHistory, failedHistory, contextAvailable = true;
+    private int epoch, historyEpoch;
+    private View scrollAnchor;
+    private int anchorOffset;
+    private boolean scrollPending, followLatest;
+    private final ViewTreeObserver.OnPreDrawListener restoreScroll = this::restoreScroll;
+    private final Runnable polling=this::poll;
+
+    NativeWikiQuestions(NativeUi ui, String endpoint, NativeFileBrowser.Read read, NativeFileBrowser.Write write, Consumer<String> links) {
+        super(ui,null,value->{});this.endpoint=endpoint;this.read=read;this.write=write;this.links=links;
+        setContentDescription(ui.t("Ask Wiki"));
+        toolbar=ui.row();toolbar.setPadding(ui.dp(14),ui.dp(6),ui.dp(10),ui.dp(6));
+        TextView title=ui.bold(ui.t("Ask Wiki"),14);toolbar.addView(title,new LinearLayout.LayoutParams(0,-1,1));title.setGravity(Gravity.CENTER_VERTICAL);gesture(title,"move");
+        toolbar.addView(ui.icon("plus",17,ui.t("New conversation"),this::newConversation));
+        toolbar.addView(ui.icon("close",17,ui.t("Close"),this::hide));sheet.addView(toolbar,new LinearLayout.LayoutParams(-1,ui.dp(44)));sheet.addView(ui.divider());
+        scope=new NativeSelect(ui,ui.t("Question scope"),scopeValue,new String[]{"document","project"},new String[]{ui.t("Current document"),ui.t("Entire Wiki")},false,value->{scopeValue=value;scopeBind();});
+        LinearLayout scopeRow=ui.row();scopeRow.setPadding(ui.dp(14),ui.dp(8),ui.dp(14),ui.dp(6));scopeRow.addView(scope,new LinearLayout.LayoutParams(-1,-2));sheet.addView(scopeRow);
+        context=ui.text("",10,ui.muted);context.setSingleLine(true);context.setEllipsize(android.text.TextUtils.TruncateAt.END);context.setPadding(ui.dp(14),0,ui.dp(14),ui.dp(6));sheet.addView(context);
+        history=new ScrollView(ui.context);history.setFillViewport(true);history.setContentDescription(ui.t("Wiki conversation"));log=ui.column();log.setPadding(ui.dp(14),ui.dp(12),ui.dp(14),ui.dp(12));history.addView(log);sheet.addView(history,new LinearLayout.LayoutParams(-1,0,1));
+        rows = new NativeKeyedViews(log);
+        historyAction = ui.quietButton(ui.t("Load older messages"), this::loadOlder);
+        historyAction.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
+        error=ui.column();error.setPadding(ui.dp(14),0,ui.dp(14),0);error.setVisibility(GONE);sheet.addView(error);
+        composer=ui.new Composer(ui.t("Ask a question"),this::pickFiles,this::chooseModel,this::choosePermission,this::submit);
+        sheet.addView(composer,new LinearLayout.LayoutParams(-1,-2));
+        editor=composer.input;editor.setContentDescription(ui.t("Ask a question"));editor.setDefaultFocusHighlightEnabled(false);history.setDefaultFocusHighlightEnabled(false);editor.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(16000)});
+        send=composer.send;send.setDefaultFocusHighlightEnabled(false);
+        withoutFocusHighlights(this);
+        editor.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence s,int start,int count,int after){}public void onTextChanged(CharSequence s,int start,int before,int count){controls();}public void afterTextChanged(android.text.Editable value){}});
+        render();
+        read.read(url("agents"),(value,failure)->{
+            if(closed)return;if(failure!=null||value==null){fail(failure);return;}
+            canAsk=value.optBoolean("can_ask");JSONArray list=value.optJSONArray("agents");
+            if(list!=null)for(int i=0;i<list.length();i++){JSONObject a=list.optJSONObject(i);if(a!=null&&a.optBoolean("enabled")&&a.optBoolean("installed"))available.add(a);}
+            if(!available.isEmpty())backend=available.get(0).optString("backend");
+            if(!available.isEmpty()){JSONObject a=available.get(0),catalog=a.optJSONObject("catalog");JSONArray choices=catalog==null?null:catalog.optJSONArray("models");String id=catalog==null?"":catalog.optString("defaultModel");if(id.isEmpty()&&choices!=null&&choices.length()>0)id=choices.optJSONObject(0).optString("model");NativeModelSelection selected=NativeModelSelection.choose(a,id);model=selected.model;effort=selected.effort;}
+            loadPermissions();if(!canAsk)showError(ui.t("Chat creation permission is required to ask Wiki."));controls();
+        });
+    }
+    private void withoutFocusHighlights(View view){view.setDefaultFocusHighlightEnabled(false);if(view instanceof ViewGroup){ViewGroup group=(ViewGroup)view;for(int i=0;i<group.getChildCount();i++)withoutFocusHighlights(group.getChildAt(i));}}
+    @Override protected void onMeasure(int widthSpec,int heightSpec){if(editor!=null){float density=getResources().getDisplayMetrics().density;Bounds fitted=fit(bounds,MeasureSpec.getSize(widthSpec)/density,MeasureSpec.getSize(heightSpec)/density);int rows=Math.max(1,Math.min(5,(int)((fitted.height-320)/26)));if(editor.getMaxLines()!=rows)editor.setMaxLines(rows);}super.onMeasure(widthSpec,heightSpec);}
+    private void scopeBind(){scope.bind(scopeValue);}
+    private String url(String suffix){int query=endpoint.indexOf('?');return (query<0?endpoint:endpoint.substring(0,query))+"/"+suffix+"?"+(query<0?"":endpoint.substring(query+1)+"&")+"tool_details=lazy";}
+    void bind(String path, String title, String revision) {
+        this.path = path; this.revision = revision; contextAvailable = true;
+        context.setText(title + " · " + (revision.isEmpty() ? ui.t("Latest version") : revision)); controls();
+    }
+    void unbindContext() {
+        contextAvailable = false; context.setText(ui.t("Wiki unavailable")); controls();
+    }
+    void reveal(){if(closed)return;boolean opening=!shown;shown=true;setVisibility(VISIBLE);main.removeCallbacks(polling);poll();if(opening)editor.requestFocus();}
+    void hide(){shown=false;setVisibility(GONE);ui.dismissMenus();main.removeCallbacks(polling);}
+    void close(){closed=true;epoch++;historyEpoch++;permissionEpoch++;main.removeCallbacksAndMessages(null);cancelScroll();composer.commands.bind(false,false,false);composer.model.setEnabled(false);composer.permission.setEnabled(false);scope.setEnabled(false);chat=null;turnErrors.clear();showError("");files=new JSONArray();images.clear();if(imagePreview!=null){imagePreview.dismiss();imagePreview=null;}rows.begin();rows.end();editor.setText("");}
+    private void newConversation() {
+        if (closed || busy || running()) return;
+        epoch++; historyEpoch++; pollingNow = loadingHistory = failedHistory = false;
+        main.removeCallbacks(polling); cancelScroll(); history.scrollTo(0, 0);
+        chat = null; turnErrors.clear(); showError(""); loadPermissions(); render();
+    }
+    private JSONObject agent(){for(JSONObject a:available)if(a.optString("backend").equals(backend))return a;return null;}
+    void attachmentPicker(Pick picker){this.picker=picker;controls();}
+    void attachmentAssets(Assets assets){this.assets=assets;}
+    private JSONArray agentArray(){JSONArray values=new JSONArray();for(JSONObject a:available)values.put(a);return values;}
+    private void chooseModel(){
+        NativePopover menu=NativePopover.model(ui);
+        menu.content.addView(new NativeAgentModelMenu(ui,agentArray(),new NativeModelSelection(backend,model,effort),chat==null?"":chat.optString("backend"),false,memory,next->{boolean changed=!backend.equals(next.backend);backend=next.backend;model=next.model;effort=next.effort;if(changed){permission="";loadPermissions();}controls();}),new LinearLayout.LayoutParams(-1,-2));menu.show(composer.model,true);
+    }
+    private String permissionURL(){return url("permissions")+"&backend="+android.net.Uri.encode(backend)+(chat==null?"":"&chat_id="+android.net.Uri.encode(chat.optString("id")));}
+    private boolean permissionReady(){JSONArray modes=permissionCatalog==null?null:permissionCatalog.optJSONArray("modes");if(modes!=null)for(int i=0;i<modes.length();i++){JSONObject mode=modes.optJSONObject(i);if(mode!=null&&mode.optString("id").equals(permission)&&mode.optBoolean("available"))return true;}return false;}
+    private void loadPermissions(){
+        if(!canAsk||agent()==null)return;int request=++permissionEpoch;loadingPermission=true;failedPermission=false;permissionCatalog=null;
+        read.read(permissionURL(),(value,failure)->{if(closed||request!=permissionEpoch)return;loadingPermission=false;failedPermission=failure!=null||value==null;permissionCatalog=value;if(value!=null)permission=value.optString("current",value.optString("default",backend.equals("claude")?"acceptEdits":"ask"));else fail(failure);controls();});
+    }
+    private void choosePermission(){
+        NativePermissionMenu menu=new NativePermissionMenu(ui,backend,permission,permissionCatalog,loadingPermission,failedPermission,value->{String selectedBackend=backend;int request=++permissionEpoch;busy=true;controls();write.write(permissionURL(),json("mode",value),(catalog,failure)->{if(closed||request!=permissionEpoch)return;busy=false;if(failure!=null||catalog==null)fail(failure);else if(backend.equals(selectedBackend)){permissionCatalog=catalog;permission=catalog.optString("current",value);}controls();});},this::loadPermissions);menu.show(composer.permission);
+    }
+    private void pickFiles(){if(picker==null||closed||busy)return;int request=epoch;picker.pick(value->{if(closed||request!=epoch)return;int bytes=0;for(int i=0;i<files.length();i++)bytes+=files.optJSONObject(i).optInt("size");for(int i=0;i<value.length();i++)bytes+=value.optJSONObject(i).optInt("size");if(files.length()+value.length()>6||bytes>16*1024*1024){showError(ui.t("Attach at most 6 files, up to 16 MB total"));return;}for(int i=0;i<value.length();i++)files.put(value.opt(i));renderFiles();controls();},this::fail);}
+    private void renderFiles(){
+        composer.attachments.removeAllViews();composer.attachmentScroll.setVisibility(files.length()==0?GONE:VISIBLE);
+        for(int i=0;i<files.length();i++){JSONObject file=files.optJSONObject(i);NativeAttachmentCard card=new NativeAttachmentCard(ui,file.optString("name"),file.optString("media_type"),file.optString("excerpt"),null,()->preview(file),()->{if(busy)return;JSONArray kept=new JSONArray();for(int j=0;j<files.length();j++)if(files.optJSONObject(j)!=file)kept.put(files.optJSONObject(j));files=kept;renderFiles();controls();});if(card.image!=null)loadImage(card.image,file,512,null);composer.attachments.addView(card);}
+        withoutFocusHighlights(composer.attachments);
+    }
+    private void loadImage(ImageView image, JSONObject file, int edge, Consumer<Exception> completion){try{byte[] bytes=android.util.Base64.decode(file.optString("data"),android.util.Base64.DEFAULT);images.local(image,file.optString("id"),new NativeFileData(file.optString("media_type"),bytes),edge,completion);}catch(Exception failure){if(completion!=null)completion.accept(failure);else fail(failure);}}
+    private void preview(JSONObject file){if(!file.optString("media_type").startsWith("image/"))return;if(imagePreview!=null)imagePreview.dismiss();imagePreview=new NativeImagePreview(ui,file.optString("name"),()->{});imagePreview.show();imagePreview.content.download.setVisibility(GONE);loadImage(imagePreview.content.image,file,2048,imagePreview.completion());}
+    private boolean running(){return chat!=null&&chat.optString("status").equals("running");}
+    private JSONObject turn(){JSONArray list=chat==null?null:chat.optJSONArray("turns");return list==null||list.length()==0?null:list.optJSONObject(list.length()-1);}
+    private void controls(){
+        boolean writable=!closed&&canAsk&&agent()!=null;
+        editor.setEnabled(writable&&!busy);composer.commands.bind(writable,busy,running());
+        send.setKind(running()?(busy?"spinner":"stop"):"send");send.setContentDescription(ui.t(running()?(busy?"Stopping…":"Stop response"):"Send message"));send.setEnabled(!closed&&!busy&&(running()||contextAvailable&&writable&&permissionReady()&&(!editor.getText().toString().trim().isEmpty()||files.length()>0)));
+        composer.add.setEnabled(writable&&!busy&&picker!=null);composer.model.setEnabled(writable&&!busy&&!running());composer.permission.setEnabled(writable&&!busy&&!running());
+        JSONObject chosen=agent()==null?new JSONObject():NativeModelSelection.model(agent(),model);String name=chosen.optString("displayName",model.isEmpty()?ui.t("CLI default"):model);composer.model.bind(name,backend.equals("claude")?"claude":"codex",ui.t("Choose agent and model"));String label=NativePermissionMenu.label(ui,backend,permission);composer.permission.bind(label,permission.equals("ask")||permission.equals("manual")?"shield-question":"shield-check",ui.t("Permissions")+": "+label);composer.permission.setDanger(permission.equals("fullAccess")||permission.equals("bypassPermissions"));
+    }
+    private void showError(String text){requestError.update(text,0);error.removeAllViews();if(!text.isEmpty())error.addView(new NativeTurnError(ui,requestError,()->showError("")));error.setVisibility(text.isEmpty()?GONE:VISIBLE);withoutFocusHighlights(error);}
+    private void fail(Exception failure){showError(ui.t(failure==null||failure.getMessage()==null?"Project plugin is unavailable":failure.getMessage()));}
+    private void submit(){
+        if(closed||busy)return;
+        if(running()){JSONObject turn=turn();if(turn!=null)mutate(conversationRoute()+"/stop",json("turn_id",turn.optString("id")),this::acceptSnapshot,()->{});return;}
+        if (!contextAvailable) return;
+        String question=editor.getText().toString().trim();JSONObject a=agent();if((question.isEmpty()&&files.length()==0)||a==null||!canAsk||!permissionReady()||BaseInputConnection.getComposingSpanStart(editor.getText())>=0)return;
+        String document=scopeValue.equals("document")?path:"",version=revision,selectedModel=model;
+        Runnable sendQuestion = () -> mutate(conversationRoute()+"/messages",
+                json("question",question,"document",document,"revision",version,"model",selectedModel,"backend",backend,"reasoning_effort",effort,"permission_mode",permission,"files",files),
+                answer->{files=new JSONArray();editor.setText("");renderFiles();acceptSnapshot(answer);},()->{});
+        if (chat == null) mutate("conversations", json("backend", a.optString("backend")), value -> {
+            acceptSnapshot(value);
+            if (contextAvailable && version.equals(revision) && (document.isEmpty() || document.equals(path))) sendQuestion.run();
+        }, () -> {});
+        else sendQuestion.run();
+    }
+    private String conversationRoute() { return "conversations/" + android.net.Uri.encode(chat.optString("id")); }
+    private void mutate(String route, JSONObject input, Consumer<JSONObject> done, Runnable failed) {
+        busy = true; pollingNow = false; int request = ++epoch;
+        main.removeCallbacks(polling); showError(""); controls();
+        write.write(url(route), input, (value, failure) -> {
+            if (closed || request != epoch) return;
+            busy = false;
+            if (failure != null || value == null) { fail(failure); failed.run(); }
+            else done.accept(value);
+            controls(); schedulePoll();
+        });
+    }
+    private void schedulePoll() {
+        if (!closed && shown && !busy && !pollingNow && chat != null) {
+            main.removeCallbacks(polling); main.postDelayed(polling, 1000);
+        }
+    }
+    private void poll() {
+        if (closed || !shown || busy || pollingNow || chat == null) return;
+        int request = epoch; pollingNow = true;
+        read.read(url(conversationRoute()), (value, failure) -> {
+            if (closed || request != epoch) return;
+            pollingNow = false;
+            if (failure != null || value == null) fail(failure); else acceptSnapshot(value);
+            schedulePoll();
+        });
+    }
+    private void acceptSnapshot(JSONObject value) {
+        NativeChatState.Merge merged = NativeChatState.reconcileHistory(chat, value);
+        chat = merged.chat;
+        if (!merged.unchanged) render();
+    }
+    private JSONObject historyState() { return chat == null ? null : chat.optJSONObject("history"); }
+    private String cursor(JSONObject state) { return state == null || state.isNull("before") ? "" : state.optString("before"); }
+    private boolean historyUnavailable(JSONObject state) { return state != null && !state.isNull("error") && !state.optString("error").isEmpty(); }
+    private boolean moreHistory(JSONObject state) { return state != null && state.optBoolean("has_more"); }
+    private void loadOlder() {
+        JSONObject state = historyState(); String before = cursor(state);
+        if (closed || loadingHistory || !moreHistory(state) || historyUnavailable(state) || before.isEmpty()) return;
+        String id = chat.optString("id"); int request = ++historyEpoch;
+        loadingHistory = true; failedHistory = false; updateHistoryAction();
+        read.read(url(conversationRoute() + "/history") + "&before=" + android.net.Uri.encode(before), (page, failure) -> {
+            if (closed || request != historyEpoch || chat == null || !id.equals(chat.optString("id"))) return;
+            loadingHistory = false;
+            JSONObject next = page == null ? null : page.optJSONObject("history");
+            if (!before.equals(cursor(historyState()))) { updateHistoryAction(); return; }
+            if (failure != null || page == null || !id.equals(page.optString("id")) || historyUnavailable(next)
+                    || moreHistory(next) && (cursor(next).isEmpty() || before.equals(cursor(next)))) {
+                failedHistory = true; updateHistoryAction(); return;
+            }
+            queueScroll(false, visibleRow());
+            chat = NativeChatState.prepend(chat, page);
+            render();
+        });
+    }
+    private void updateHistoryAction() {
+        JSONObject state = historyState();
+        boolean unavailable = historyUnavailable(state) || moreHistory(state) && cursor(state).isEmpty();
+        historyAction.setEnabled(moreHistory(state) && !loadingHistory && !unavailable);
+        String label = ui.t(unavailable ? "Native session history is unavailable"
+                : loadingHistory ? "Loading earlier messages…" : failedHistory ? "Retry loading earlier messages" : "Load older messages");
+        if (!label.contentEquals(historyAction.getText())) historyAction.setText(label);
+    }
+    private View visibleRow() {
+        for (int i = 0; i < log.getChildCount(); i++) {
+            View row = log.getChildAt(i);
+            if (row != historyAction && row.getBottom() > history.getScrollY()) return row;
+        }
+        return null;
+    }
+    private void queueScroll(boolean follow, View anchor) {
+        if (scrollPending || !isAttachedToWindow()) return;
+        scrollPending = true; followLatest = follow; scrollAnchor = anchor;
+        anchorOffset = anchor == null ? 0 : anchor.getTop() - history.getScrollY();
+        history.getViewTreeObserver().addOnPreDrawListener(restoreScroll);
+    }
+    private boolean restoreScroll() {
+        if (followLatest) history.scrollTo(0, log.getHeight());
+        else if (scrollAnchor != null && scrollAnchor.getParent() == log) history.scrollTo(0, scrollAnchor.getTop() - anchorOffset);
+        cancelScroll();
+        return true;
+    }
+    private void cancelScroll() {
+        if (scrollPending) history.getViewTreeObserver().removeOnPreDrawListener(restoreScroll);
+        scrollPending = false; scrollAnchor = null;
+    }
+    private void render() {
+        if (log.getHeight() - history.getScrollY() - history.getHeight() < ui.dp(64) && !history.hasFocus()) queueScroll(true, null);
+        rows.begin();
+        JSONObject state = historyState(); updateHistoryAction();
+        if (historyUnavailable(state) || moreHistory(state)) rows.use("history", "", () -> historyAction);
+        JSONObject transcript = chat == null ? null : chat.optJSONObject("transcript");
+        JSONArray parts = transcript == null ? null : transcript.optJSONArray("parts");
+        if (parts == null) parts = new JSONArray();
+        int count = 0;
+        if (chat != null) {
+            JSONArray turns = chat.optJSONArray("turns");
+            if (turns == null || turns.length() == 0) count += renderTurn(parts, json("id", chat.optString("id"), "part_start", 0, "part_end", parts.length()));
+            else for (int i = 0; i < turns.length(); i++) {
+                JSONObject turn = turns.optJSONObject(i); if (turn != null) count += renderTurn(parts, turn);
+            }
+        }
+        if (count == 0) rows.use("empty", "", () -> {
+            LinearLayout panel = ui.column();
+            TextView empty = ui.bold(ui.t("What would you like to know?"), 16); empty.setPadding(0, ui.dp(20), 0, ui.dp(10));
+            panel.addView(empty); panel.addView(ui.text(ui.t("Ask about features, business flows, or source evidence."), 12, ui.muted));
+            return panel;
+        });
+        rows.end(); withoutFocusHighlights(log); controls();
+    }
+    private void author(LinearLayout row, boolean user) {
+        TextView label=ui.text(user?ui.t("You"):"Wiki",10,ui.muted);
+        label.setPadding(0,ui.dp(12),0,ui.dp(6));label.setGravity(user?Gravity.END:Gravity.START);row.addView(label);
+    }
+    private int renderTurn(JSONArray parts,JSONObject turn){
+        int start = Math.max(0, turn.optInt("part_start")), end = Math.min(parts.length(), turn.optInt("part_end", parts.length()));
+        String key = chat.optString("id") + "/" + NativeChatState.renderKey(turn);
+        JSONArray content = new JSONArray();
+        for (int i = start; i < end; i++) content.put(parts.opt(i));
+        LinearLayout row = (LinearLayout) rows.use(key + "/body", new JSONArray().put(content).put(turn.opt("attachments")),
+                () -> turnBody(content, turn));
+        int count = row.getChildCount();
+        JSONObject approval = turn.optJSONObject("pending_approval");
+        if (approval != null) {
+            String turnKey = NativeChatState.renderKey(turn);
+            rows.use(key + "/approval/" + approval.optString("id"), approval, () -> approvalCard(approval, turnKey));
+            count++;
+        }
+        NativeTurnError.State error = turnErrors.computeIfAbsent(key, ignored -> new NativeTurnError.State());
+        String message = turn.optString("status").equals("stopped") ? "" : turn.optString("error");
+        error.update(message, turn.optLong("finished_at"));
+        if (!message.isEmpty()) {
+            rows.use(key + "/error", new JSONArray().put(message).put(error.finishedAt), () -> new NativeTurnError(ui, error));
+            count++;
+        }
+        if (turn.optString("status").equals("running")) {
+            rows.use(key + "/status", "", () -> new NativeChatStatus(ui));
+            count++;
+        }
+        return count;
+    }
+    private View turnBody(JSONArray parts, JSONObject turn) {
+        LinearLayout row = ui.column();
+        for(NativeTurnExchange exchange:NativeTurnExchange.split(parts,0,parts.length())){
+            String text=NativeUserRow.text(parts,exchange.start,exchange.inputEnd);
+            String marker="\n\n<app-context>\nWiki reader context: ";int context=text.lastIndexOf(marker);
+            if(text.startsWith("/wiki ask "))text=text.substring(10,context<0?text.length():context);
+            List<NativeAttachmentCards.Item> files=sentFiles(parts,turn,exchange);
+            if(!text.trim().isEmpty()||!files.isEmpty()){
+                author(row,true);
+                if(!files.isEmpty()){
+                    NativeAttachmentCards cards=new NativeAttachmentCards(ui,true);cards.bind(files);
+                    LinearLayout.LayoutParams at=new LinearLayout.LayoutParams(-1,-2);at.topMargin=ui.dp(2);at.bottomMargin=ui.dp(8);row.addView(cards,at);
+                }
+                if(!text.trim().isEmpty()){
+                    TextView message=ui.text(text,13,ui.text);message.setTextIsSelectable(true);
+                    message.setPadding(ui.dp(10),ui.dp(8),ui.dp(10),ui.dp(8));message.setBackground(ui.shape(ui.sidebar,9,0));
+                    LinearLayout.LayoutParams at=new LinearLayout.LayoutParams(-2,-2);at.gravity=Gravity.END;at.leftMargin=ui.dp(28);row.addView(message,at);
+                }
+            }
+            for(int i=exchange.inputEnd;i<exchange.end;i++){
+                JSONObject part=parts.optJSONObject(i);
+                if(part==null||!part.optString("role").equals("assistant")||!part.optString("kind").equals("text")||part.optString("text").trim().isEmpty())continue;
+                author(row,false);row.addView(NativeMarkdown.view(ui,NativeWikiModel.evidence(part.optString("text")),false,links));
+            }
+        }
+        return row;
+    }
+    private List<NativeAttachmentCards.Item> sentFiles(JSONArray parts,JSONObject turn,NativeTurnExchange exchange){
+        List<NativeAttachmentCards.Item> result=new ArrayList<>();JSONArray attachments=turn.optJSONArray("attachments");
+        String chatID=chat.optString("id");
+        if(exchange.start==0&&attachments!=null&&attachments.length()>0){
+            for(int i=0;i<attachments.length();i++){
+                JSONObject file=attachments.optJSONObject(i);if(file==null||file.optString("id").isEmpty())continue;
+                String name=file.optString("name"),media=file.optString("media_type");
+                NativeImageResource resource=NativeImageResource.source(name,NativeFileData.attachmentPath(chatID,file.optString("id")));
+                result.add(sentFile(file.optString("id"),name,media,file.optString("excerpt"),resource));
+            }
+        }else for(int i=exchange.start;i<exchange.inputEnd;i++){
+            JSONObject part=parts.optJSONObject(i);if(part==null||!part.optString("role").equals("user"))continue;
+            String kind=part.optString("kind"),name=part.optString("name"),source=part.optString("image_url"),filePath=part.optString("file_path");
+            if(!kind.equals("image")&&!kind.equals("context"))continue;
+            String media=NativeFileData.imageType(name);NativeImageResource resource=null;
+            if(kind.equals("image")&&NativeFileData.inlineImage(source)){
+                if(name.isEmpty())name="image";media=source.substring(5,source.indexOf(';'));resource=NativeImageResource.source(name,source);
+            }else if(!filePath.isEmpty()&&!name.isEmpty()){
+                String address=NativeFileData.filePath(chat.optString("project_id"),chatID,filePath,media.isEmpty()?"download":"image");
+                resource=NativeImageResource.source(name,address);
+            }else if(name.isEmpty())continue;
+            result.add(sentFile(turn.optString("id")+"-file-"+i,name,media.isEmpty()?"application/octet-stream":media,"",resource));
+        }
+        return result;
+    }
+    private NativeAttachmentCards.Item sentFile(String id,String name,String media,String excerpt,NativeImageResource resource){
+        return new NativeAttachmentCards.Item(id,name,media,excerpt,resource==null?"":resource.source,
+                assets==null||resource==null?null:()->{if(!closed&&shown)assets.open(resource,NativeFileData.image(media));},
+                assets==null||resource==null?null:target->{if(!closed)assets.load(resource,target);});
+    }
+    private View approvalCard(JSONObject approval, String turnKey) {
+        LinearLayout row = ui.column();
+        row.addView(ui.bold(ui.t(approval.optString("title")), 13));
+        row.addView(ui.text(approval.optString("detail"), 12, ui.muted));
+        String link = approval.optString("url");
+        if (!link.isEmpty()) row.addView(ui.quietButton(ui.t("Open authorization page"), () -> links.accept(link)));
+        NativeApprovalForm form = new NativeApprovalForm(ui, approval); row.addView(form);
+        TextView detail = ui.text("", 11, ui.muted); row.addView(detail);
+        NativeApprovalActions[] actions = new NativeApprovalActions[1];
+        String chatID = chat.optString("id"), approvalID = approval.optString("id");
+        actions[0] = new NativeApprovalActions(ui, approval, detail, choice -> {
+            if (closed || !shown || busy || !actions[0].isEnabled() || chat == null || !chatID.equals(chat.optString("id"))) return;
+            JSONObject turn = turn(), pending = turn == null ? null : turn.optJSONObject("pending_approval");
+            if (pending == null || !turnKey.equals(NativeChatState.renderKey(turn)) || !approvalID.equals(pending.optString("id"))) return;
+            JSONObject input;
+            try {
+                boolean allow = NativeApprovalActions.contentRequired(choice);
+                input = json("id", approvalID, "turn_id", turn.optString("id"), "allow", allow,
+                        "decision", choice.optString("id"), "content", allow ? form.content() : null, "feedback", form.feedback());
+            } catch (IllegalArgumentException failure) { fail(failure); return; }
+            form.setEnabled(false); actions[0].setEnabled(false);
+            mutate(conversationRoute() + "/approvals", input, value -> poll(), () -> {
+                form.setEnabled(true); actions[0].setEnabled(true);
+            });
+        });
+        row.addView(actions[0]);
+        return row;
+    }
+    private static JSONObject json(Object... pairs){JSONObject value=new JSONObject();for(int i=0;i+1<pairs.length;i+=2)try{value.put(String.valueOf(pairs[i]),pairs[i+1]);}catch(JSONException error){throw new IllegalArgumentException(error);}return value;}
+}

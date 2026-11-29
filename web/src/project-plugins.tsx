@@ -16,12 +16,21 @@ export function projectPluginURL(
   project: string,
   account: string,
   server: string,
+  conversation?: string,
 ) {
-  return (
-    appURL("/" + app.page) +
-    "?" +
-    new URLSearchParams({ project, account, server })
-  );
+  const query = new URLSearchParams({ project, account, server });
+  if (conversation) query.set("conversation", conversation);
+  return appURL("/" + app.page) + "?" + query;
+}
+export function desktopProjectPluginURL(
+  app: ProjectPluginDescriptor,
+  project: string,
+  account: string,
+  conversation?: string,
+) {
+  const query = new URLSearchParams({ plugin: app.id, project, account });
+  if (conversation) query.set("conversation", conversation);
+  return "/__desktop/project-plugin?" + query;
 }
 export function projectPluginWindowName(
   app: ProjectPluginDescriptor,
@@ -72,8 +81,7 @@ export function ProjectPluginActions({
                 if (disabled) return;
                 if (isDesktopChat()) {
                   location.assign(
-                    "/__desktop/project-plugin?" +
-                      new URLSearchParams({ plugin: app.id, project, account }),
+                    desktopProjectPluginURL(app, project, account),
                   );
                 } else {
                   const page = window.open(href, target);

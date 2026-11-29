@@ -25,6 +25,7 @@ const chats = [
   { id: "chat-one", title: "Review the sidebar navigation", backend: "codex", can_control: true, updated_at: 3 },
   { id: "chat-two", title: "Read only shared conversation", backend: "claude", can_control: false, updated_at: 2 },
   { id: "chat-three", title: "Local session", backend: "codex", local_session: true, updated_at: 1 },
+  { id: "wiki-question", title: "Wiki question stays in reader", backend: "codex", project_plugin: "wiki", updated_at: 100 },
 ].map(chat => ({ ...chat, project_id: "project", user_id: "alice", status: "completed", turns: [], transcript: { parts: [] } }));
 const projects = [{ id: "project", name: "Workspace project", can_create: true }];
 try {
@@ -53,6 +54,10 @@ try {
           const scope = new URL(request.url()).pathname.slice(0, -endpoint.length) + ":" + owner;
           const preferences = () => structuredClone(stored.get(scope) || { revision: 0, pinned: [] });
           const json = value => route.fulfill({ contentType: "application/json", body: JSON.stringify(value) });
+          if (endpoint === "/api/federation/agents") {
+            assert.ok(["servers", "calls"].includes(request.postDataJSON().operation), "Only read-only federation discovery is expected");
+            return json([]);
+          }
           if (request.method() !== "GET") writes.push(endpoint);
           if (endpoint === "/api/me") return json({ user: { id: owner, nickname: owner }, csrf: "fixture" });
           if (endpoint === "/api/version") return json({ version: "fixture" });
@@ -113,7 +118,11 @@ try {
           await page.goto(origin + base + "/?chat=chat-one");
           await page.locator(".chat-title-trigger").waitFor();
         };
-        await load(); await showSidebar();
+        await page.goto(origin + "/");
+        await page.waitForFunction(title => document.querySelector(".chat-title-trigger strong")?.textContent === title, chats[0].title);
+        await showSidebar();
+        assert.equal(await sidebar.getByText(chats[3].title, { exact: true }).count(), 0, "Wiki questions stay out of all main sidebar lists");
+        assert.deepEqual(await titles("recents"), chats.slice(0, 3).map(chat => chat.title));
         for (const section of ["pinned", "projects", "recents"]) {
           assert.equal(await heading(section).getAttribute("aria-expanded"), "true");
           await heading(section).click();
@@ -194,7 +203,7 @@ try {
         assert.equal(await rows("pinned").count(), 0);
         await load(); await showSidebar();
         assert.deepEqual(await titles("pinned"), [chats[1].title]);
-        assert.equal(writes.length, 5); assert.ok(writes.every(path => path === "/api/sidebar-preferences")); assert.deepEqual(errors, []);
+        assert.equal(writes.length, 5, JSON.stringify(writes)); assert.ok(writes.every(path => path === "/api/sidebar-preferences")); assert.deepEqual(errors, []);
         console.log(`${engine} ${width}px ${theme}: pin/unpin, sections, independent device restore, live navigation sync, cache removal and account/server isolation passed`);
       } finally { await context.close(); }
     }

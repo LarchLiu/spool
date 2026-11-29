@@ -44,6 +44,7 @@ export function reconcileMetadata(
     title: next.title ?? previous.title,
     updated_at: next.updated_at,
     automation_chat: next.automation_chat ?? false,
+    project_plugin: next.project_plugin ?? previous.project_plugin,
     collaborator_ids: next.collaborator_ids ?? [],
     artifacts: next.artifacts ?? [],
     participants: next.participants ?? previous.participants,

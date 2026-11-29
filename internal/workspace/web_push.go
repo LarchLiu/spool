@@ -469,6 +469,18 @@ func (a *App) pushNotificationText(language string, job pushJob) (string, string
 	return i18n.Translate(language, title, "name", titleName), i18n.Translate(language, message, "name", bodyName)
 }
 
+func (a *App) webPushChatURL(user, chat string) string {
+	var project string
+	// 只读索引字段，不为通知链接加载原生对话历史。
+	err := a.store.db.QueryRow(`SELECT s.project_id FROM sessions s
+		JOIN project_plugin_chats plugin ON plugin.session_id=s.id
+		WHERE s.id=? AND s.user_id=? AND plugin.plugin_id='wiki'`, chat, user).Scan(&project)
+	if err == nil {
+		return "/wiki.html?" + url.Values{"project": {project}, "account": {user}, "conversation": {chat}}.Encode()
+	}
+	return "/?chat=" + url.QueryEscape(chat)
+}
+
 func (a *App) sendPush(ctx context.Context, sub pushSubscription, job pushJob) error {
 	if a.store.notifications.suppressesWebPush(sub.token, job) {
 		return nil
@@ -490,7 +502,7 @@ func (a *App) sendPush(ctx context.Context, sub pushSubscription, job pushJob) e
 	tag := "spool-" + job.chatID + "-" + job.turnID + "-" + job.kind
 	topic := ""
 	if job.chatID != "" {
-		target += "?chat=" + url.QueryEscape(job.chatID)
+		target = a.webPushChatURL(sub.user, job.chatID)
 	}
 	if job.isMessage() {
 		peer := job.messageFrom

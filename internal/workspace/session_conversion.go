@@ -96,6 +96,7 @@ func (s *Store) createFork(ctx context.Context, id string, backend chatmodel.Bac
 	}()
 	now := time.Now().UnixMilli()
 	chat := chatmodel.Session{ID: chatmodel.NewID(), UserID: source.UserID, ProjectID: source.ProjectID, Title: source.Title, Backend: backend, NativeSessionID: converted.ID, NativeSessionPath: converted.Path, Model: options.Model, ReasoningEffort: options.ReasoningEffort, PermissionMode: chatmodel.DefaultPermissionMode(backend), CreatedAt: now, UpdatedAt: now, Status: chatmodel.StatusReady}
+	chat.ProjectPlugin = source.ProjectPlugin
 	if len(owner) > 0 {
 		chat.UserID = owner[0]
 	}

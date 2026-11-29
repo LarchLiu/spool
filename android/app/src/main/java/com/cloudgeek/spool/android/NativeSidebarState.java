@@ -23,10 +23,11 @@ final class NativeSidebarState {
 
     static List<JSONObject> sorted(JSONArray chats, String project) {
         List<JSONObject> result = new ArrayList<>();
-        for (int i = 0; i < chats.length(); i++) { JSONObject chat = chats.optJSONObject(i); if (chat != null && (project == null || chat.optString("project_id").equals(project))) result.add(chat); }
+        for (int i = 0; i < chats.length(); i++) { JSONObject chat = chats.optJSONObject(i); if (mainChat(chat) && (project == null || chat.optString("project_id").equals(project))) result.add(chat); }
         result.sort(Comparator.comparingDouble((JSONObject chat) -> chat.optDouble("updated_at", 0)).reversed());
         return result;
     }
+    static boolean mainChat(JSONObject chat) { return chat != null && chat.optString("project_plugin").isEmpty(); }
     static int nextLimit(int total, int limit) { return total > limit ? Math.min(limit + 10, total) : 5; }
     void bindPreferences(android.content.Context context, String server, String user) {
         String key = user.isEmpty() ? null : new JSONArray().put(server).put(user).toString();
@@ -64,7 +65,7 @@ final class NativeSidebarState {
     void toggleSection(String section) { if (sync != null) { sync.toggleSection(section); refreshPreferences(); } else if (!collapsed.add(section)) collapsed.remove(section); }
     List<JSONObject> pinnedChats(JSONArray chats) {
         Map<String, JSONObject> available = new LinkedHashMap<>();
-        for (int i = 0; i < chats.length(); i++) { JSONObject chat = chats.optJSONObject(i); if (chat != null) available.put(chat.optString("id"), chat); }
+        for (int i = 0; i < chats.length(); i++) { JSONObject chat = chats.optJSONObject(i); if (mainChat(chat)) available.put(chat.optString("id"), chat); }
         List<JSONObject> result = new ArrayList<>();
         for (String id : pinned) if (available.containsKey(id)) result.add(available.get(id));
         return result;

@@ -96,6 +96,28 @@ public class NativeSidebarTest {
         }
     }
 
+    @Test public void wikiQuestionsAreHiddenFromEverySidebarSection() throws Exception {
+        try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
+            NativeUi ui = new NativeUi(controller.get(), false); NativeSidebarState state = new NativeSidebarState();
+            state.togglePin("question"); state.expanded.add("project");
+            NativeSidebar sidebar = new NativeSidebar(ui, state, id -> new JSONObject(), () -> {}, id -> {}, id -> {}, () -> {}, () -> {}, () -> {});
+            JSONArray projects = new JSONArray().put(new JSONObject().put("id", "project").put("name", "Project"));
+            JSONArray chats = new JSONArray().put(new JSONObject().put("id", "question").put("project_id", "project").put("title", "Wiki answer").put("project_plugin", "wiki").put("updated_at", 100))
+                    .put(new JSONObject().put("id", "main").put("project_id", "project").put("title", "Normal chat").put("backend", "codex").put("updated_at", 1));
+            controller.get().setContentView(sidebar);
+            sidebar.bind(new JSONObject().put("id", "alice"), projects, chats, "project", "main", "codex", false);
+            layout(sidebar, 360, 800);
+            assertTrue(state.pinnedChats(chats).isEmpty());
+            assertEquals(1, NativeSidebarState.sorted(chats, "project").size());
+            assertEquals(1, NativeSidebarState.sorted(chats, null).size());
+            assertNull(sidebar.findViewWithTag("pinned:question"));
+            assertNull(sidebar.findViewWithTag("project:question"));
+            assertNull(sidebar.findViewWithTag("recent:question"));
+            assertNotNull(sidebar.findViewWithTag("recent:main"));
+            sidebar.deactivate();
+        }
+    }
+
     @Test public void longPressOpensOptionsWithoutSelectingAndCachedOrClosedRowsCannotAct() throws Exception {
         JSONObject fixture = fixtures(); JSONArray profiles = fixture.getJSONArray("peopleProfiles"), projects = fixture.getJSONArray("sidebarProjects"), chats = fixture.getJSONArray("sidebarChats");
         try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {

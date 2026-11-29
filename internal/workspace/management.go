@@ -599,6 +599,13 @@ func (s *Store) CreateChat(user, project string, backend chatmodel.Backend) (cha
 	}
 	return s.createSession(user, project, backend)
 }
+
+func (s *Store) createProjectPluginChat(user, project string, backend chatmodel.Backend, plugin string) (chatmodel.Session, error) {
+	if !s.CanCreateChat(user, project) {
+		return chatmodel.Session{}, os.ErrPermission
+	}
+	return s.createSessionWithPlugin(user, project, backend, plugin)
+}
 func (s *Store) UserProjects(user string) ([]Project, error) {
 	all, err := s.Projects()
 	if err != nil {
@@ -626,7 +633,7 @@ func (s *Store) UserSessions(user, project string) ([]chatmodel.Session, error) 
 	if err != nil {
 		return nil, err
 	}
-	query := `SELECT ` + qualifiedSessionColumns + ` FROM sessions s JOIN projects p ON p.id=s.project_id LEFT JOIN users u ON u.id=s.user_id WHERE s.project_id=? AND ` + visibleSessionSQL + ` AND (u.disabled=0 OR EXISTS(SELECT 1 FROM automation_chats WHERE session_id=s.id) OR EXISTS(SELECT 1 FROM local_sessions WHERE session_id=s.id))`
+	query := `SELECT ` + qualifiedSessionColumns + ` FROM sessions s JOIN projects p ON p.id=s.project_id LEFT JOIN users u ON u.id=s.user_id WHERE s.project_id=? AND ` + mainSessionSQL + ` AND ` + visibleSessionSQL + ` AND (u.disabled=0 OR EXISTS(SELECT 1 FROM automation_chats WHERE session_id=s.id) OR EXISTS(SELECT 1 FROM local_sessions WHERE session_id=s.id))`
 	args := []any{project}
 	if !p.SharedChats {
 		query += ` AND (s.user_id=? OR EXISTS(SELECT 1 FROM chat_collaborators WHERE session_id=s.id AND user_id=?))`

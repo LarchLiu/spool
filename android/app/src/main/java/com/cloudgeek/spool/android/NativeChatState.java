@@ -107,6 +107,7 @@ final class NativeChatState {
         for (String key : new String[] {"title", "participants", "can_control"}) put(result, key, coalesce(next, key, previous.opt(key)));
         nullable(result, next, "updated_at");
         put(result, "automation_chat", coalesce(next, "automation_chat", false));
+        put(result, "project_plugin", coalesce(next, "project_plugin", previous.opt("project_plugin")));
         for (String key : new String[] {"collaborator_ids", "artifacts"}) put(result, key, coalesce(next, key, new JSONArray()));
         return result;
     }
@@ -202,16 +203,28 @@ final class NativeChatState {
     static JSONObject reconcile(JSONObject previous, JSONObject next) { return reconcileTracked(previous, next).chat; }
 
     static Merge reconcileTracked(JSONObject previous, JSONObject next) {
+        return reconcileTracked(previous, next, false);
+    }
+
+    /** Wiki detail and mutation responses are tail windows, not replacements for loaded pages. */
+    static Merge reconcileHistory(JSONObject previous, JSONObject next) {
+        return reconcileTracked(previous, next, true);
+    }
+
+    private static Merge reconcileTracked(JSONObject previous, JSONObject next, boolean tailWindow) {
         if (previous == null || !previous.optString("id").equals(next.optString("id"))) return Merge.all(next);
         if (previous.optDouble("updated_at") > next.optDouble("updated_at")) return Merge.same(previous);
-        return mergeTurnsTracked(previous, next, false);
+        // With no turn ranges, the transcript cannot be rebased; render it as a single row.
+        if (tailWindow && array(previous, "turns").length() == 0 && array(next, "turns").length() == 0)
+            return equivalent(previous, next) ? Merge.same(previous) : Merge.all(next);
+        return mergeTurnsTracked(previous, next, false, tailWindow);
     }
 
     static JSONObject prepend(JSONObject previous, JSONObject page) { return prependTracked(previous, page).chat; }
 
     static Merge prependTracked(JSONObject previous, JSONObject page) {
         if (previous == null || !previous.optString("id").equals(page.optString("id"))) return Merge.same(previous);
-        return mergeTurnsTracked(previous, page, true);
+        return mergeTurnsTracked(previous, page, true, false);
     }
 
     /** A merged chat plus the turns whose data changed, so a render can rebind only those rows. */
@@ -298,7 +311,7 @@ final class NativeChatState {
         Entry(JSONObject turn, JSONArray parts) { this.turn = turn; this.parts = parts; }
     }
 
-    private static Merge mergeTurnsTracked(JSONObject previous, JSONObject next, boolean older) {
+    private static Merge mergeTurnsTracked(JSONObject previous, JSONObject next, boolean older, boolean tailWindow) {
         java.util.Set<String> changedIDs = new java.util.HashSet<>();
         Map<String, Entry> entries = new LinkedHashMap<>(); Map<String, String> aliases = new LinkedHashMap<>(), renamed = new LinkedHashMap<>();
         JSONArray oldTurns = array(previous, "turns"), incoming = array(next, "turns");
@@ -340,7 +353,7 @@ final class NativeChatState {
             entries.put(id, new Entry(merged, parts));
         }
         JSONObject history = next.optJSONObject("history");
-        boolean nativeSnapshot = !older && nativeSource && (history == null || history.optString("error").isEmpty() && !history.optBoolean("has_more"));
+        boolean nativeSnapshot = !older && !tailWindow && nativeSource && (history == null || history.optString("error").isEmpty() && !history.optBoolean("has_more"));
         java.util.Set<String> incomingSet = new java.util.HashSet<>(incomingIDs);
         List<String> missing = new ArrayList<>();
         for (int i = 0; i < oldTurns.length(); i++) {

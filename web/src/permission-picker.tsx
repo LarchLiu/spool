@@ -40,12 +40,16 @@ const descriptions: Record<string, MessageKey> = {
   bypassPermissions: "Skip permission checks. Only use in trusted projects.",
 };
 
+export type PermissionRequest = (params: URLSearchParams, body?: { mode: string }, signal?: AbortSignal) => Promise<PermissionCatalog | null>;
+const permissionRequest: PermissionRequest = (params, body, signal) => api(`/permissions?${params}`, body, signal);
+
 export function usePermissionModes(
   project: string,
   chatID: string,
   backend: Backend,
   enabled: boolean,
   savedMode?: string,
+  request: PermissionRequest = permissionRequest,
 ) {
   const key = `${project}/${chatID}/${backend}`;
   const [result, setResult] = useState<{
@@ -68,15 +72,15 @@ export function usePermissionModes(
     const params = new URLSearchParams({ project_id: project, backend });
     if (chatID) params.set("chat_id", chatID);
     const load = async () => {
-      const request = new AbortController();
-      controller = request;
-      const timeout = setTimeout(() => request.abort(), 25_000);
+      const cancellation = new AbortController();
+      controller = cancellation;
+      const timeout = setTimeout(() => cancellation.abort(), 25_000);
       setResult({ key });
       try {
-        const catalog = await api<PermissionCatalog | null>(
-          `/permissions?${params}`,
+        const catalog = await request(
+          params,
           undefined,
-          request.signal,
+          cancellation.signal,
         );
         if (!cancelled)
           setResult({ key, catalog: normalizeCatalog(catalog, backend) });
@@ -98,7 +102,7 @@ export function usePermissionModes(
       controller.abort();
       clearTimeout(retryTimer);
     };
-  }, [key, enabled, revision, savedMode]);
+  }, [key, enabled, revision, savedMode, request]);
   const catalog = result.key === key ? result.catalog : undefined;
   const mode =
     catalog?.current ||
@@ -122,7 +126,7 @@ export function usePermissionModes(
       const params = new URLSearchParams({ project_id: project, backend });
       if (chatID) params.set("chat_id", chatID);
       try {
-        const updated = await api<PermissionCatalog>(`/permissions?${params}`, {
+        const updated = await request(params, {
           mode,
         });
         if (activeKey.current === key)
