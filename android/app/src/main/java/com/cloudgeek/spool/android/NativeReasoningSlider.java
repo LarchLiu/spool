@@ -25,6 +25,7 @@ final class NativeReasoningSlider extends SeekBar {
         setProgress(selected);
         setEnabled(levels >= 2);
         setContentDescription(ui.t("Reasoning level"));
+        setDefaultFocusHighlightEnabled(false);
         setBackground(null);
     }
 

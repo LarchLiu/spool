@@ -54,6 +54,7 @@ final class NativeAgentModelMenu extends LinearLayout {
             }
         };
         catalog.setVerticalScrollBarEnabled(false);
+        catalog.setDefaultFocusHighlightEnabled(false);
         catalog.setNestedScrollingEnabled(true);
         catalog.setOnTouchListener((view, event) -> {
             if (event.getActionMasked() == MotionEvent.ACTION_DOWN) view.getParent().requestDisallowInterceptTouchEvent(true);
@@ -151,6 +152,7 @@ final class NativeAgentModelMenu extends LinearLayout {
                 }
                 row.setContentDescription(name.getText());
                 row.setFocusable(true);
+                row.setDefaultFocusHighlightEnabled(false);
                 row.setSelected(active);
                 row.setEnabled(available);
                 row.setAlpha(available ? 1 : .45f);

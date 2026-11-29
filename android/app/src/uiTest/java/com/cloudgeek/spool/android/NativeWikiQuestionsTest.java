@@ -22,6 +22,42 @@ public class NativeWikiQuestionsTest {
     private JSONObject permissions(){return json("default","ask","current","ask","modes",new JSONArray().put(json("id","ask","available",true)));}
     private JSONObject ready(){return json("id","conversation-123","project_id","project-123","backend","codex","status","ready","transcript",json("parts",new JSONArray()),"turns",new JSONArray());}
     private void layout(View view,int width){view.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(950,View.MeasureSpec.EXACTLY));view.layout(0,0,width,950);}
+    private void noFocusHighlights(View root) {
+        for (View control : views(root, View.class)) if (control.isFocusable())
+            assertFalse("Unexpected focus highlight: " + control.getClass().getSimpleName() + " " + control.getContentDescription(), control.getDefaultFocusHighlightEnabled());
+    }
+    @Test public void windowAndDetachedModelMenusKeepFocusWithoutHighlightsAfterModelChanges() throws Exception {
+        for (boolean dark : new boolean[]{false, true}) try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+            NativeUi ui = new NativeUi(controller.get(), dark, "en");
+            JSONObject model = json("model", "fixture-model", "displayName", "Fixture model", "defaultReasoningEffort", "low",
+                    "supportedReasoningEfforts", new JSONArray().put(json("reasoningEffort", "low")).put(json("reasoningEffort", "high")));
+            JSONObject catalog = agents();
+            catalog.getJSONArray("agents").getJSONObject(0).getJSONObject("catalog").getJSONArray("models").put(0, model)
+                    .put(json("model", "other-model", "displayName", "Other model", "supportedReasoningEfforts", model.getJSONArray("supportedReasoningEfforts")));
+            NativeWikiQuestions window = new NativeWikiQuestions(ui, "/api/project-plugins/project-123/wiki",
+                    (path, done) -> done.done(path.contains("/permissions?") ? permissions() : catalog, null),
+                    (path, body, done) -> done.done(ready(), null), link -> {});
+            controller.get().setContentView(window); window.bind("index.md", "Overview", "version-1"); layout(window, 900);
+            Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+            noFocusHighlights(window);
+            window.composer.model.performClick();
+            NativePopover popup = ui.activePopover;
+            assertNotNull(popup); noFocusHighlights(popup.content.getRootView());
+            View option = (View) text(popup.content, "Other model").getParent();
+            option.setFocusableInTouchMode(true); assertTrue(option.requestFocus()); assertTrue(option.isFocused());
+            option.performClick();
+            noFocusHighlights(popup.content.getRootView());
+            NativeReasoningSlider slider = views(popup.content, NativeReasoningSlider.class).get(0);
+            slider.setFocusableInTouchMode(true); assertTrue(slider.requestFocus());
+            assertTrue(slider.onKeyDown(KeyEvent.KEYCODE_DPAD_RIGHT, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT)));
+            assertEquals(1, slider.getProgress());
+            assertEquals("Other model", window.composer.model.label.getText().toString());
+            ui.dismissMenus();
+            window.scope.performClick(); noFocusHighlights(ui.activePopover.content.getRootView()); ui.dismissMenus();
+            window.composer.permission.performClick(); noFocusHighlights(ui.activePopover.content.getRootView());
+            ui.dismissMenus(); window.close();
+        }
+    }
     @Test public void scopedQuestionsUseMemberChatShellAndRenderMarkdownAcrossTurns() throws Exception {
         for(boolean dark:new boolean[]{false,true})try(var controller=Robolectric.buildActivity(Activity.class).setup()){
             NativeUi ui=new NativeUi(controller.get(),dark,"zh-CN");JSONObject[] conversation={ready()};List<JSONObject> sent=new ArrayList<>();List<String> calls=new ArrayList<>();
@@ -41,11 +77,13 @@ public class NativeWikiQuestionsTest {
             assertTrue(window.composer.getHeight()>0);assertTrue(window.composer.getBottom()<=window.sheet.getHeight());
             assertFalse(window.editor.getDefaultFocusHighlightEnabled());assertFalse(window.composer.model.getDefaultFocusHighlightEnabled());
             window.attachmentPicker((done,failed)->done.accept(new JSONArray().put(json("id","file-1","name","requirements.md","media_type","text/markdown","size",4,"data","dGVzdA==","excerpt","test")).put(json("id","file-2","name","screen.png","media_type","image/png","size",68,"data","iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII="))));window.composer.add.performClick();assertEquals(2,window.composer.attachments.getChildCount());
+            noFocusHighlights(window);
             assertTrue(calls.isEmpty());window.editor.setText("说明权限");assertTrue(window.send.isEnabled());window.send.performClick();assertEquals(2,calls.size());
             assertEquals("index.md",sent.get(0).optString("document"));assertEquals("version-1",sent.get(0).optString("revision"));assertEquals("requirements.md",sent.get(0).optJSONArray("files").optJSONObject(0).optString("name"));assertEquals(0,window.composer.attachments.getChildCount());
             assertNotNull(text(window.log,"说明权限"));assertNotNull(text(window.log,"权限说明"));assertNull(text(window.log,"/wiki ask 说明权限"));assertEquals(ui.t("Stop response"),window.send.getContentDescription().toString());assertSame(window.editor,window.composer.input);assertSame(window.send,window.composer.send);
             assertNotNull(text(window.log,"requirements.md"));assertNull(text(window.log,"Hidden tool process"));assertEquals(1,views(window.log,NativeChatStatus.class).size());
             List<NativeAttachmentCard> cards=views(window.log,NativeAttachmentCard.class);assertEquals(2,cards.size());assertNull(cards.get(0).remove);assertNull(cards.get(1).remove);
+            noFocusHighlights(window);
             assertTrue(loaded.stream().anyMatch(value->value.equals("/api/chats/conversation-123/attachments?id=file-2")));
             cards.get(0).open.performClick();cards.get(1).open.performClick();assertEquals(List.of("requirements.md:false","screen.png:true"),opened);
             double x=window.bounds.x;window.toolbar.getChildAt(0).dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_DPAD_RIGHT));assertTrue(window.bounds.x>=x); // Phone is constrained to the viewport.
@@ -63,6 +101,7 @@ public class NativeWikiQuestionsTest {
             NativeWikiQuestions window=new NativeWikiQuestions(new NativeUi(controller.get(),false,"en"),"/api/project-plugins/project-123/wiki?account=account-123",(path,done)->done.done(path.contains("/permissions?")?permissions():agents(),null),(path,body,done)->{if(path.contains("/messages?"))done.done(null,new Exception("Offline"));else done.done(conversation,null);},link->{});
             window.bind("index.md","Overview","version-1");window.editor.setText("Keep my question");window.send.performClick();assertEquals("Keep my question",window.editor.getText().toString());assertNotNull(text(window,"Offline"));
             NativeTurnError failure=views(window,NativeTurnError.class).get(0);assertEquals("Dismiss",failure.close.getContentDescription());failure.close.performClick();assertNull(text(window,"Offline"));assertEquals("Keep my question",window.editor.getText().toString());window.send.performClick();assertNotNull(text(window,"Offline"));
+            noFocusHighlights(window);
             NativeWikiQuestions late=new NativeWikiQuestions(new NativeUi(controller.get(),false,"en"),"/api/project-plugins/project-123/wiki?account=account-123",(path,done)->pending[0]=done,(path,body,done)->{},link->{});late.close();pending[0].done(agents(),null);assertEquals(0,late.log.getChildCount());window.close();
         }
     }
@@ -160,6 +199,7 @@ public class NativeWikiQuestionsTest {
             NativeApprovalForm form = views(window.log, NativeApprovalForm.class).get(0);
             EditText input = views(form, EditText.class).get(0);
             assertTrue(input.requestFocus()); input.setText("Keep my answer"); input.setSelection(2, 4);
+            noFocusHighlights(window);
             latest[0] = window("tail", "Partial streamed", null, NativeChatState.copy(approval), 3);
             Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1)); layout(window, 390);
             assertNotNull(text(window.log, "Partial streamed"));
@@ -172,6 +212,7 @@ public class NativeWikiQuestionsTest {
             Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1));
             NativeApprovalForm next = views(window.log, NativeApprovalForm.class).get(0);
             assertNotSame(form, next); assertEquals("", views(next, EditText.class).get(0).getText().toString());
+            noFocusHighlights(window);
             window.close();
         }
     }
