@@ -347,10 +347,12 @@ try {
   const navigationContext = await browser.newContext({ viewport: { width: 1440, height: 850 }, serviceWorkers: "block" });
   try {
     const filler = "\n\nA line of article content.\n\n".repeat(36);
-    const index = { path: "index.md", title: "Navigation fixture", content: `# Navigation fixture\n\n## Note${filler}## Note${filler}## Note-1${filler}` };
-    const other = { path: "other.md", title: "Other document", content: "# Other document" };
+    const endSections = Array.from({ length: 36 }, (_, i) => `## End note ${i + 1}\n\nShort section.\n\n`).join("");
+    const index = { path: "index.md", title: "Navigation fixture", content: `# Navigation fixture\n\n## Note${filler}## Note${filler}## Note-1${filler}${endSections}` };
+    const other = { path: "other.md", title: "Other document", content: "# Other document\n\n## First\n\n## Last" };
     await navigationContext.route("**/api/**", route => route.fulfill({ json: new URL(route.request().url()).pathname === "/api/me" ? { user: { id: "account-123" }, csrf: "wiki-csrf" } : { ...latest, documents: [index, other] } }));
     const page = await navigationContext.newPage();
+    page.setDefaultTimeout(10_000);
     const errors = []; page.on("pageerror", error => errors.push(String(error)));
     const readerURL = base + "wiki.html?project=project-123&account=account-123";
     await page.goto(readerURL);
@@ -360,15 +362,16 @@ try {
     const toc = page.locator(".wiki-toc a");
     await toc.first().waitFor();
     const anchors = await toc.evaluateAll(nodes => nodes.map(n => n.getAttribute("href")));
-    assert.deepEqual(anchors, ["#note", "#note-1", "#note-1-1"], "TOC identifiers remain unique after a generated suffix collides with another heading");
+    assert.deepEqual(anchors.slice(0, 3), ["#note", "#note-1", "#note-1-1"], "TOC identifiers remain unique after a generated suffix collides with another heading");
     assert.deepEqual(await page.locator(".wiki-article h2").evaluateAll(nodes => nodes.map(n => `#${n.id}`)), anchors);
-    const waitForPosition = offset => page.waitForFunction(value => Math.abs(document.querySelector(".wiki-reading-scroll")?.scrollTop - value) < 1, offset);
+    const waitForPosition = offset => page.waitForFunction(value => Math.abs(document.querySelector(".wiki-reading-scroll")?.scrollTop - value) < 1, offset)
+      .catch(async error => { throw new Error(`Expected scrollTop ${offset}; got ${await scroller.evaluate(e => e.scrollTop)}`, { cause: error }); });
     const scrollTo = async offset => {
       await scroller.evaluate((e, value) => e.scrollTop = value, offset);
       await page.waitForFunction(value => {
         const stored = JSON.parse(sessionStorage.getItem("spool.wiki.v1:/wiki.html:account-123:project-123") || "{}");
         return stored.path === "index.md" && Math.abs(stored.scroll - value) < 1;
-      }, offset);
+      }, offset).catch(async error => { throw new Error(`Expected to save index.md at ${offset}; got ${await page.evaluate(() => sessionStorage.getItem("spool.wiki.v1:/wiki.html:account-123:project-123"))}`, { cause: error }); });
     };
     await scrollTo(340);
     await nav.getByRole("button", { name: other.title, exact: true }).click();
@@ -383,15 +386,53 @@ try {
       if (!heading) return false;
       const offset = heading.getBoundingClientRect().top - document.querySelector(".wiki-reading-scroll").getBoundingClientRect().top;
       return offset >= 0 && offset < 60;
-    }, hash);
+    }, hash).catch(error => { throw new Error(`Expected ${hash} near the top of the reader`, { cause: error }); });
     await page.locator(".wiki-toc").getByRole("link", { name: "Note-1", exact: true }).click();
     assert.equal(new URL(page.url()).hash, anchors[2]);
     await waitForAnchor(anchors[2]);
     await page.goto(readerURL + "&doc=index.md" + anchors[1]);
     await waitForAnchor(anchors[1]);
     assert.equal(await page.locator(`.wiki-article ${anchors[1]}`).textContent(), "Note");
+
+    const active = hash => page.locator(`.wiki-toc a[href="${hash}"][aria-current="location"]`);
+    const last = anchors.at(-1), penultimate = anchors.at(-2);
+    await active(anchors[1]).waitFor();
+    const second = await scroller.evaluate(e => e.scrollTop);
+    await scrollTo(second - 60);
+    await active(anchors[0]).waitFor();
+    await scrollTo(second + 2);
+    await active(anchors[1]).waitFor();
+    const end = await scroller.evaluate(e => e.scrollHeight - e.clientHeight);
+    const lastTopAtEnd = await scroller.evaluate((e, { last, end }) =>
+      e.querySelector(last).getBoundingClientRect().top - e.getBoundingClientRect().top + e.scrollTop - end, { last, end });
+    assert.ok(lastTopAtEnd > 100, "The final heading cannot reach the top of the viewport");
+    await scrollTo(end);
+    await active(last).waitFor();
+    assert.ok(await active(last).evaluate(entry => entry.getBoundingClientRect().bottom <= entry.closest(".wiki-inspector").getBoundingClientRect().bottom + 1), "An offscreen active entry scrolls into view");
+    await page.screenshot({ path: path.join(output, "reader-toc-at-end.png") });
+    await toc.filter({ hasText: /^End note 35$/ }).click();
+    await active(penultimate).waitFor();
+    await waitForPosition(end);
+    await scrollTo(end - 80);
+    await page.waitForFunction(hash => document.querySelector('.wiki-toc [aria-current="location"]')?.getAttribute("href") !== hash, penultimate);
+    await scrollTo(end);
+    await active(last).waitFor();
+
+    await page.setViewportSize({ width: 390, height: 850 });
+    await scroller.evaluate(e => e.scrollTop = e.scrollHeight);
+    await page.locator(".wiki-mobile-contents").click();
+    await active(last).waitFor();
+    await page.keyboard.press("Escape");
+    await page.locator(".wiki-mobile-navigation").click();
+    await nav.getByRole("button", { name: other.title, exact: true }).click();
+    await page.locator(".wiki-mobile-contents").click();
+    assert.equal(await toc.evaluateAll(entries => entries.some(entry => entry.hasAttribute("aria-current"))), false, "A page that fits without scrolling does not start at the last section");
     assert.deepEqual(errors, []);
-    report.push({ scrollRestorationAndUniqueAnchors: true, passed: true });
+    report.push({ scrollRestorationAndUniqueAnchors: true, contentsFollowsScroll: true, passed: true });
+  } catch (error) {
+    const page = navigationContext.pages().at(-1);
+    if (page) await page.screenshot({ path: path.join(output, "reader-failure.png") });
+    throw error;
   } finally { await navigationContext.close(); }
   // The native host hides macOS's title bar. Exercise the reader's traffic-light
   // clearance and toolbar hit targets with the real desktop preload.

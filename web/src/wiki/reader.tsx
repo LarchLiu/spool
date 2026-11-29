@@ -62,6 +62,8 @@ const noQuestions: QuestionWindows = {
   open: false,
   conversations: [],
 };
+const headingInset = 26;
+const positionTolerance = 1;
 
 export function WikiReader({
   host,
@@ -119,6 +121,7 @@ export function WikiReader({
   >({});
   const [mode, setMode] = useState<"read" | "source" | "history">("read");
   const [drawer, setDrawer] = useState<"navigation" | "contents" | null>(null);
+  const contentsVisible = viewport > 1150 || drawer === "contents";
   const [headings, setHeadings] = useState<
     { id: string; text: string; level: number }[]
   >([]);
@@ -128,7 +131,11 @@ export function WikiReader({
   const [questionAccess, setQuestionAccess] = useState(false);
   const handledConversation = useRef<{ id: string; request?: number }>(null);
   const scroll = useRef<HTMLDivElement>(null);
+  const readingPage = useRef<HTMLDivElement>(null);
   const article = useRef<HTMLElement>(null);
+  const inspector = useRef<HTMLElement>(null);
+  const sections = useRef<HTMLElement[]>([]);
+  const clampedAnchor = useRef<{ id: string; offset: number } | null>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   const hash = useRef(decodeHash());
   const positions = useRef(new Map<string, number>());
@@ -310,7 +317,7 @@ export function WikiReader({
         `#${CSS.escape(anchor)}`,
       );
       if (target) {
-        target.scrollIntoView({ block: "start" });
+        jumpToHeading(target);
         hash.current = "";
       }
     }
@@ -370,15 +377,19 @@ export function WikiReader({
 
   useLayoutEffect(() => {
     const element = article.current;
+    clampedAnchor.current = null;
     if (!element || mode !== "read") {
+      sections.current = [];
       setHeadings([]);
+      setActiveHeading("");
       return;
     }
     const used = new Set<string>();
     const nextSuffix = new Map<string, number>();
-    const list = [
+    const targets = [
       ...element.querySelectorAll<HTMLElement>("h1,h2,h3,h4,h5,h6"),
-    ].map((h) => {
+    ];
+    const list = targets.map((h) => {
       const text = h.textContent || "";
       const slug = headingID(text);
       let id = slug;
@@ -393,14 +404,15 @@ export function WikiReader({
       h.id = id;
       return { id, text, level: Number(h.tagName[1]) };
     });
-    setHeadings(list);
-    const target = hash.current
-      ? element.querySelector<HTMLElement>(`#${CSS.escape(hash.current)}`)
-      : null;
+    sections.current = targets.filter((h) => h.tagName !== "H1");
+    setHeadings(list.filter((h) => h.level > 1));
+    const target = targets.find((h) => h.id === hash.current);
     hash.current = "";
     if (target) {
-      target.scrollIntoView({ block: "start" });
-    } else if (scroll.current && current) {
+      jumpToHeading(target);
+      return;
+    }
+    if (scroll.current && current) {
       let stored: number | undefined;
       try {
         const value = JSON.parse(sessionStorage.getItem(storageKey) || "{}");
@@ -414,17 +426,78 @@ export function WikiReader({
     }
     rememberScroll();
   }, [current, mode, bundle?.revision?.revision_id, storageKey]);
+  useLayoutEffect(() => {
+    const container = scroll.current;
+    const page = readingPage.current;
+    if (mode !== "read" || !current || !container || !page) return;
+    const observer = new ResizeObserver(() => rememberScroll());
+    observer.observe(container);
+    observer.observe(page);
+    return () => observer.disconnect();
+  }, [current, mode, storageKey]);
+
+  useLayoutEffect(() => {
+    const panel = inspector.current;
+    if (!contentsVisible || !panel || !activeHeading) return;
+    const entry = panel.querySelector('[aria-current="location"]');
+    if (!entry) return;
+    const viewport = panel.getBoundingClientRect();
+    const bounds = entry.getBoundingClientRect();
+    if (bounds.top < viewport.top) panel.scrollTop += bounds.top - viewport.top;
+    else if (bounds.bottom > viewport.bottom)
+      panel.scrollTop += bounds.bottom - viewport.bottom;
+  }, [activeHeading, contentsVisible, headings]);
+
+  function jumpToHeading(target: HTMLElement) {
+    const container = scroll.current;
+    if (!container) return;
+    const offset =
+      container.scrollTop +
+      target.getBoundingClientRect().top -
+      container.getBoundingClientRect().top -
+      headingInset;
+    container.scrollTop = offset;
+    // 几个靠近页尾的标题可能共用同一滚动位置。保留明确选择的项，直到正文再次滚动。
+    clampedAnchor.current =
+      target.tagName !== "H1" &&
+      container.scrollHeight - container.clientHeight - container.scrollTop <=
+        positionTolerance
+        ? { id: target.id, offset: container.scrollTop }
+        : null;
+    rememberScroll();
+  }
+
   function rememberScroll() {
-    if (mode !== "read" || !current || !scroll.current) return;
-    const offset = scroll.current.scrollTop;
+    const container = scroll.current;
+    if (mode !== "read" || !current || !container) return;
+    const { scrollTop: offset, scrollHeight, clientHeight } = container;
     positions.current.set(current.path, offset);
-    const top = scroll.current.getBoundingClientRect().top;
-    const targets =
-      article.current?.querySelectorAll<HTMLElement>("h1,h2,h3,h4,h5,h6");
-    const active = [...(targets || [])]
-      .filter((h) => h.getBoundingClientRect().top <= top + 100)
-      .at(-1);
-    setActiveHeading(active?.id || targets?.[0]?.id || "");
+    const end = scrollHeight - clientHeight;
+    const targets = sections.current;
+    const pinned = clampedAnchor.current;
+    if (
+      pinned &&
+      offset === pinned.offset &&
+      end - offset <= positionTolerance
+    ) {
+      setActiveHeading(pinned.id);
+    } else {
+      clampedAnchor.current = null;
+      if (end > positionTolerance && end - offset <= positionTolerance) {
+        setActiveHeading(targets.at(-1)?.id || "");
+      } else {
+        const line =
+          container.getBoundingClientRect().top +
+          headingInset +
+          positionTolerance;
+        let active = "";
+        for (const heading of targets) {
+          if (heading.getBoundingClientRect().top > line) break;
+          active = heading.id;
+        }
+        setActiveHeading(active);
+      }
+    }
     try {
       sessionStorage.setItem(
         storageKey,
@@ -756,9 +829,10 @@ export function WikiReader({
             <div
               className="wiki-reading-scroll"
               ref={scroll}
+              style={{ scrollPaddingTop: headingInset }}
               onScroll={rememberScroll}
             >
-              <div className="wiki-reading-page">
+              <div className="wiki-reading-page" ref={readingPage}>
                 <div className="wiki-breadcrumb">
                   <BookOpen size={12} />
                   <span>{t("Documents")}</span>
@@ -812,33 +886,34 @@ export function WikiReader({
             "wiki-inspector-panel " + (drawer === "contents" ? "is-open" : "")
           }
         >
-          <aside className="wiki-inspector" aria-label={t("Contents")}>
+          <aside
+            className="wiki-inspector"
+            ref={inspector}
+            aria-label={t("Contents")}
+          >
             <section>
               <h2>
                 <List size={13} />
                 {t("On this page")}
               </h2>
               <nav className="wiki-toc">
-                {headings
-                  .filter((h) => h.level > 1)
-                  .map((h) => (
-                    <a
-                      key={h.id}
-                      className={h.id === activeHeading ? "active" : ""}
-                      style={{
-                        paddingLeft: 10 + Math.max(0, h.level - 2) * 10,
-                      }}
-                      href={"#" + h.id}
-                      onClick={(event) => {
-                        event.preventDefault();
-                        open(current!.path, h.id);
-                        setActiveHeading(h.id);
-                      }}
-                    >
-                      {h.text}
-                    </a>
-                  ))}
-                {!headings.some((h) => h.level > 1) && (
+                {headings.map((h) => (
+                  <a
+                    key={h.id}
+                    aria-current={
+                      h.id === activeHeading ? "location" : undefined
+                    }
+                    style={{ paddingLeft: 10 + (h.level - 2) * 10 }}
+                    href={"#" + h.id}
+                    onClick={(event) => {
+                      event.preventDefault();
+                      open(current!.path, h.id);
+                    }}
+                  >
+                    {h.text}
+                  </a>
+                ))}
+                {headings.length === 0 && (
                   <p className="wiki-muted">{t("No sections in this view")}</p>
                 )}
               </nav>

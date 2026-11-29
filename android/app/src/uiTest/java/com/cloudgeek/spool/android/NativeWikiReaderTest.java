@@ -75,6 +75,63 @@ public class NativeWikiReaderTest {
             control(reader.header, "Close").performClick(); assertFalse(reader.isShowing());
         }
     }
+    @Test public void contentsFollowsTheReadingPositionIncludingShortSectionsAtTheEnd() throws Exception {
+        RuntimeEnvironment.setQualifiers("w390dp-h850dp-mdpi");
+        try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+            NativeUi ui = new NativeUi(controller.get(), false, "en");
+            String filler = "A line of article content.\n\n".repeat(36);
+            StringBuilder markdown = new StringBuilder("# Wiki\n\n## First section\n\n" + filler);
+            for (int i = 1; i <= 36; i++) markdown.append("## End note ").append(i).append("\n\nShort section.\n\n");
+            JSONObject value = bundle("latest", markdown.toString());
+            NativeWikiReader reader = new NativeWikiReader(ui, "project-123", "account-123", "Example", "Server",
+                    (path, done) -> done.done(value, null), link -> fail("Unexpected external link"));
+            try {
+                reader.show(); Shadows.shadowOf(Looper.getMainLooper()).idle();
+                layoutViewport(reader, 390, 850);
+                View contents = control(reader.header, "Contents");
+                TextView firstHeading = text(reader.body, "First section");
+                int firstTop = 0;
+                for (View node = firstHeading; node != reader.scroll; node = (View) node.getParent()) firstTop += node.getTop();
+                reader.scroll.scrollTo(0, firstTop - ui.dp(20));
+                contents.performClick();
+                layoutViewport(reader, 390, 850);
+                assertTrue(text(reader.inspector.sheet, "First section").isSelected());
+                contents.performClick();
+
+                reader.scroll.scrollTo(0, reader.body.getHeight());
+                int end = reader.scroll.getScrollY(), lastTop = 0;
+                for (View node = text(reader.body, "End note 36"); node != reader.scroll; node = (View) node.getParent()) lastTop += node.getTop();
+                assertTrue("The final heading cannot reach the top", lastTop - end > ui.dp(100));
+                contents.performClick(); reader.inspector.show(false);
+                layoutViewport(reader, 390, 850);
+                TextView last = text(reader.inspector.sheet, "End note 36");
+                assertTrue(last.isSelected());
+                assertEquals(ui.primary, last.getCurrentTextColor());
+                android.graphics.Rect visible = new android.graphics.Rect();
+                assertTrue(last.getGlobalVisibleRect(visible));
+                assertEquals(last.getHeight(), visible.height());
+                text(reader.inspector.sheet, "End note 35").performClick();
+                assertNull(reader.inspector);
+                assertEquals(end, reader.scroll.getScrollY());
+                contents.performClick();
+                layoutViewport(reader, 390, 850);
+                assertTrue(text(reader.inspector.sheet, "End note 35").isSelected());
+                assertFalse(text(reader.inspector.sheet, "End note 36").isSelected());
+                reader.scroll.scrollTo(0, end - ui.dp(80));
+                assertFalse(text(reader.inspector.sheet, "End note 35").isSelected());
+                reader.scroll.scrollTo(0, end);
+                assertTrue(text(reader.inspector.sheet, "End note 36").isSelected());
+
+                control(reader.toolbar, "Source").performClick();
+                contents.performClick();
+                assertFalse(text(reader.inspector.sheet, "First section").isSelected());
+                text(reader.inspector.sheet, "First section").performClick();
+                layoutViewport(reader, 390, 850);
+                assertEquals(firstTop - ui.dp(20), reader.scroll.getScrollY());
+            } finally { reader.dismiss(); }
+        }
+    }
+
     @Test public void closingReaderDisposesItsQuestionWindowWithoutStoppingTheAnswer() throws Exception {
         try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
             JSONObject latest = bundle("version-1", "# Overview");

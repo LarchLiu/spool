@@ -1,6 +1,13 @@
 package com.cloudgeek.spool.android;
 
+import android.content.res.ColorStateList;
+import android.graphics.Rect;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.LayerDrawable;
+import android.graphics.drawable.StateListDrawable;
 import android.text.TextUtils;
+import android.util.SparseArray;
 import android.view.Gravity;
 import android.view.View;
 import android.view.accessibility.AccessibilityNodeInfo;
@@ -19,6 +26,14 @@ import org.json.JSONObject;
 final class NativeWikiInspector extends LinearLayout {
     static final class State { boolean relatedExpanded, referencesExpanded; }
     private final NativeUi ui;
+    private final SparseArray<TextView> sections = new SparseArray<>();
+    private int activeHeading = -1;
+
+    static boolean isSection(View view) {
+        Object tag = view.getTag();
+        return view instanceof TextView && tag instanceof String && ((String) tag).startsWith("markdown:h")
+                && !tag.equals("markdown:h1");
+    }
 
     NativeWikiInspector(NativeUi ui, JSONObject document, JSONObject bundle, List<View> headings, State state,
             IntConsumer jump, Consumer<String> open, Consumer<NativeWikiModel.Ref> source) {
@@ -30,35 +45,39 @@ final class NativeWikiInspector extends LinearLayout {
         setContentDescription(ui.t("Contents"));
         addView(heading("On this page", "list"));
         LinearLayout toc = ui.column();
-        boolean hasSections = false;
         for (int i = 0; i < headings.size(); i++) {
             View view = headings.get(i);
-            String tag = String.valueOf(view.getTag());
-            if (!(view instanceof TextView) || !tag.matches("markdown:h[2-6]")) continue;
-            hasSections = true;
+            if (!isSection(view)) continue;
+            String tag = (String) view.getTag();
             int index = i, level = tag.charAt(tag.length() - 1) - '0';
             TextView entry = ui.text(((TextView) view).getText().toString(), 11, ui.muted);
+            int[][] colorStates = {{android.R.attr.state_selected}, {}};
+            entry.setTextColor(new ColorStateList(colorStates, new int[]{ui.primary, ui.muted}));
+            StateListDrawable indicator = new StateListDrawable();
+            indicator.addState(colorStates[0], new ColorDrawable(ui.primary));
+            indicator.addState(colorStates[1], new ColorDrawable(ui.line));
+            LayerDrawable background = new LayerDrawable(new Drawable[]{ui.states(0, 0, 0, ui.hover, 0), indicator});
+            background.setLayerWidth(1, ui.dp(1));
+            background.setLayerGravity(1, Gravity.LEFT | Gravity.FILL_VERTICAL);
+            entry.setBackground(background);
             ui.lineHeight(entry, 1.55f);
             entry.setPadding(ui.dp(10 + (level - 2) * 10), ui.dp(5), ui.dp(4), ui.dp(5));
-            entry.setBackground(ui.states(0, 0, 0, ui.hover, 0));
             ui.focusOnPress(entry); ui.buttonKeys(entry);
             entry.setOnClickListener(button -> jump.accept(index));
+            sections.put(index, entry);
             toc.addView(entry, new LayoutParams(-1, -2));
         }
-        if (!hasSections) {
+        if (sections.size() == 0) {
             TextView empty = ui.text(ui.t("No sections in this view"), 11, ui.muted);
             empty.setPadding(ui.dp(10), ui.dp(5), 0, ui.dp(5));
             toc.addView(empty);
         }
         LinearLayout.LayoutParams tocAt = new LayoutParams(-1, -2);
         tocAt.leftMargin = ui.dp(5); tocAt.bottomMargin = ui.dp(27);
-        toc.setBackground(new android.graphics.drawable.Drawable() {
-            final android.graphics.Paint paint = new android.graphics.Paint();
-            @Override public void draw(android.graphics.Canvas canvas) { paint.setColor(ui.line); canvas.drawRect(0, 0, ui.dp(1), getBounds().height(), paint); }
-            @Override public void setAlpha(int alpha) { paint.setAlpha(alpha); }
-            @Override public void setColorFilter(android.graphics.ColorFilter filter) { paint.setColorFilter(filter); }
-            @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
-        });
+        LayerDrawable track = new LayerDrawable(new Drawable[]{new ColorDrawable(ui.line)});
+        track.setLayerWidth(0, ui.dp(1));
+        track.setLayerGravity(0, Gravity.LEFT | Gravity.FILL_VERTICAL);
+        toc.setBackground(track);
         addView(toc, tocAt);
         Map<String, JSONObject> documents = NativeWikiModel.documents(bundle);
         Map<String, String> related = NativeWikiModel.related(document, bundle);
@@ -105,6 +124,25 @@ final class NativeWikiInspector extends LinearLayout {
             TextView sourceNote = ui.text(ui.t("Source baseline") + " · " + sha.substring(0, Math.min(8, sha.length()))
                     + (baseline.optBoolean("source_dirty") ? " · " + ui.t("Working changes included") : ""), 10, ui.muted);
             ui.lineHeight(sourceNote, 1.8f); sourceNote.setPadding(0, ui.dp(5), 0, 0); addView(sourceNote);
+        }
+    }
+
+    void setActiveHeading(int index) {
+        if (index == activeHeading) return;
+        TextView previous = sections.get(activeHeading);
+        if (previous != null) previous.setSelected(false);
+        activeHeading = index;
+        TextView current = sections.get(index);
+        if (current != null) {
+            current.setSelected(true);
+            revealActiveHeading();
+        }
+    }
+
+    void revealActiveHeading() {
+        TextView current = sections.get(activeHeading);
+        if (current != null && current.isLaidOut()) {
+            current.requestRectangleOnScreen(new Rect(0, 0, current.getWidth(), current.getHeight()), true);
         }
     }
 

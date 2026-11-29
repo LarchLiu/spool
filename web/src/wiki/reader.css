@@ -659,9 +659,6 @@
   font-weight: 650;
   margin: 25px 0 10px;
 }
-.wiki-article .markdown :is(h1, h2, h3, h4, h5, h6) {
-  scroll-margin-top: 26px;
-}
 .wiki-article .markdown p {
   margin: 12px 0 18px;
 }
@@ -807,7 +804,7 @@
 .wiki-toc a:hover {
   color: var(--text);
 }
-.wiki-toc a.active {
+.wiki-toc a[aria-current="location"] {
   color: var(--color-primary);
   border-left-color: var(--color-primary);
 }

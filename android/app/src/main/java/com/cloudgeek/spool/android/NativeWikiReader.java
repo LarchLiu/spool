@@ -37,6 +37,9 @@ final class NativeWikiReader extends Dialog {
     private final Map<String, Integer> positions = new HashMap<>();
     private final Set<String> collapsedDocumentGroups = new HashSet<>(), collapsedSearchGroups = new HashSet<>();
     private final List<View> headings = new ArrayList<>();
+    private View clampedHeading;
+    private int clampedOffset;
+    private NativeWikiInspector contentsView;
     private final TextView title, notice;
     private int epoch, viewEpoch;
     private boolean closed, loadingBundle;
@@ -82,7 +85,13 @@ final class NativeWikiReader extends Dialog {
         notice = ui.text("", 11, ui.muted); notice.setPadding(ui.dp(18), ui.dp(9), ui.dp(18), ui.dp(9)); notice.setBackgroundColor(ui.sidebar); notice.setVisibility(View.GONE); notice.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE); shell.addView(notice);
         scroll = new ScrollView(ui.context); scroll.setFillViewport(true);
         body = ui.column(); body.setPadding(ui.dp(20), ui.dp(24), ui.dp(20), ui.dp(32)); scroll.addView(body, new ScrollView.LayoutParams(-1, -2)); shell.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
-        scroll.setOnScrollChangeListener((view, x, y, oldX, oldY) -> { if (mode.equals("Read")) positions.put(path, y); });
+        scroll.setOnScrollChangeListener((view, x, y, oldX, oldY) -> {
+            if (mode.equals("Read")) positions.put(path, y);
+            updateContentsSelection();
+        });
+        View.OnLayoutChangeListener updateContents = (view, l, t, r, b, oldL, oldT, oldR, oldB) -> updateContentsSelection();
+        scroll.addOnLayoutChangeListener(updateContents);
+        body.addOnLayoutChangeListener(updateContents);
         viewport.addView(shell,new FrameLayout.LayoutParams(-1,-1));setContentView(viewport); setCanceledOnTouchOutside(false);
         Window window = getWindow();
         if (window != null) { window.setBackgroundDrawableResource(android.R.color.transparent); window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE); if (Build.VERSION.SDK_INT >= 30) window.setDecorFitsSystemWindows(false); window.setStatusBarColor(ui.surface); window.setNavigationBarColor(ui.surface); window.getDecorView().setSystemUiVisibility(ui.dark ? 0 : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR); }
@@ -174,10 +183,13 @@ final class NativeWikiReader extends Dialog {
         FrameLayout.LayoutParams at=new FrameLayout.LayoutParams(-1,-1);at.topMargin=header.getBottom()+ui.dp(1);
         viewport.addView(inspector, at); inspector.show(); inspectorButton.setSelected(true);
         scroll.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        updateContentsSelection();
+        NativeWikiInspector opened = contentsView;
+        androidx.core.view.OneShotPreDrawListener.add(opened, opened::revealActiveHeading);
     }
     private void closeInspector() {
         if (inspector == null) return;
-        NativeDrawer previous = inspector; inspector = null; previous.dismiss(); inspectorButton.setSelected(false);
+        NativeDrawer previous = inspector; inspector = null; contentsView = null; previous.dismiss(); inspectorButton.setSelected(false);
         scroll.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
         if (!closed) inspectorButton.requestFocus();
     }
@@ -278,6 +290,7 @@ final class NativeWikiReader extends Dialog {
     private void render() { render(""); }
     private void render(String anchor) {
         int renderedView = ++viewEpoch;
+        clampedHeading = null;
         renderToolbar(); updateNotice();
         body.removeAllViews();
         if (bundle == null) {
@@ -304,9 +317,18 @@ final class NativeWikiReader extends Dialog {
         JSONObject state = bundle.optJSONObject("state");
         if (state != null) paragraph(ui.t("Source baseline") + " · " + state.optString("source_sha") + (state.optBoolean("source_dirty") ? " · " + ui.t("Working changes included") : ""));
         View target = anchor.isEmpty() ? null : findHeading(anchor);
+        restoreReadingPosition(markdown, target, renderedView);
+    }
+    private void restoreReadingPosition(View layoutTarget, View heading, int renderedView) {
         int y = positions.getOrDefault(path, 0);
-        if (target == null) scroll.post(() -> { if (!closed && renderedView == viewEpoch) scroll.scrollTo(0, y); });
-        else androidx.core.view.OneShotPreDrawListener.add(markdown, () -> { if (!closed && renderedView == viewEpoch) jump(target); });
+        androidx.core.view.OneShotPreDrawListener.add(layoutTarget, () -> {
+            if (closed || renderedView != viewEpoch) return;
+            if (heading != null) jump(heading);
+            else {
+                scroll.scrollTo(0, y);
+                updateContentsSelection();
+            }
+        });
     }
     private void documentList(LinearLayout parent) {
         LinearLayout searchRow = ui.row(); searchRow.setPadding(ui.dp(10), 0, ui.dp(4), 0); searchRow.setBackground(ui.shape(ui.surface, 7, ui.line)); parent.addView(searchRow, new LinearLayout.LayoutParams(-1, -2));
@@ -376,13 +398,55 @@ final class NativeWikiReader extends Dialog {
         return null;
     }
     private void collectHeadings(View view) { if (String.valueOf(view.getTag()).matches("markdown:h[1-6]")) headings.add(view); if (view instanceof ViewGroup) { ViewGroup group=(ViewGroup)view; for (int i=0;i<group.getChildCount();i++) collectHeadings(group.getChildAt(i)); } }
-    private void jump(View view) { int y=0; for (View current=view; current!=scroll && current.getParent() instanceof View; current=(View)current.getParent()) y+=current.getTop(); scroll.scrollTo(0,Math.max(0,y-ui.dp(20))); }
+    private int headingTop(View heading) {
+        int top = 0;
+        for (View view = heading; view != scroll; view = (View) view.getParent()) top += view.getTop();
+        return top;
+    }
+    private int headingInset() { return ui.dp(20); }
+    private int scrollEnd() { return Math.max(0, body.getHeight() - scroll.getHeight()); }
+    private void jump(View heading) {
+        scroll.scrollTo(0, Math.max(0, headingTop(heading) - headingInset()));
+        // 页尾多个标题可能共用同一滚动位置，保留主动选中的标题直到再次滚动。
+        clampedOffset = scroll.getScrollY();
+        clampedHeading = clampedOffset == scrollEnd() && NativeWikiInspector.isSection(heading) ? heading : null;
+        updateContentsSelection();
+    }
+    private void updateContentsSelection() {
+        int offset = scroll.getScrollY(), end = scrollEnd();
+        if (offset != clampedOffset || offset != end) clampedHeading = null;
+        if (contentsView == null) return;
+        int active = -1;
+        if (mode.equals("Read") && scroll.isLaidOut()) {
+            if (clampedHeading != null) active = headings.indexOf(clampedHeading);
+            else {
+                boolean atEnd = end > 0 && offset >= end;
+                int line = offset + headingInset();
+                for (int i = 0; i < headings.size(); i++) {
+                    View heading = headings.get(i);
+                    if (!NativeWikiInspector.isSection(heading)) continue;
+                    if (!atEnd && headingTop(heading) > line) break;
+                    active = i;
+                }
+            }
+        }
+        contentsView.setActiveHeading(active);
+    }
+    private void openContentsHeading(int index) {
+        closeInspector();
+        if (mode.equals("Read")) { jump(headings.get(index)); return; }
+        selectTab("Read");
+        int renderedView = viewEpoch;
+        androidx.core.view.OneShotPreDrawListener.add(body, () -> {
+            if (!closed && renderedView == viewEpoch && index < headings.size()) jump(headings.get(index));
+        });
+    }
     private void contents(LinearLayout parent) {
         JSONObject d=documents.get(path);
         // Headings come from actual rendered Markdown views, including setext.
         if (!headingPath.equals(path) || !headingContent.equals(d.optString("content"))) { LinearLayout markdown=NativeMarkdown.view(ui, NativeWikiModel.evidence(d.optString("content")), false, this::openLink); headings.clear(); collectHeadings(markdown); headingPath=path; headingContent=d.optString("content"); }
-        parent.addView(new NativeWikiInspector(ui,d,bundle,new ArrayList<>(headings),inspectorState,
-            at->{closeInspector();selectTab("Read");body.post(()->{if(at<headings.size())jump(headings.get(at));});},this::open,this::source),new LinearLayout.LayoutParams(-1,-2));
+        contentsView = new NativeWikiInspector(ui, d, bundle, headings, inspectorState, this::openContentsHeading, this::open, this::source);
+        parent.addView(contentsView, new LinearLayout.LayoutParams(-1, -2));
     }
     private void disclosure(String label, String symbol, int count, boolean expanded, Consumer<Boolean> remember, Consumer<LinearLayout> populate) {
         disclosure(body, label, symbol, count, expanded, remember, populate);
