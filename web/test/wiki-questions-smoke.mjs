@@ -306,16 +306,26 @@ try {
       await page.locator(".wiki-ask-button").click();
       const popup = page.locator(".wiki-question-window");
       await popup.waitFor({ state: "visible" });
-      const visibleKeyboardFocus = async (control) => {
+      const focusWithoutHighlight = async (control, keyboard = true) => {
         const focus = await control.evaluate(element => {
-          const style = getComputedStyle(element);
+          const outlines = [];
+          for (let node = element; node; node = node.parentElement) {
+            const style = getComputedStyle(node);
+            if (style.outlineStyle !== "none" && parseFloat(style.outlineWidth) > 0)
+              outlines.push({ target: node.className, outline: style.outline });
+            if (node.matches(".wiki-question-window")) break;
+          }
           return { target: element.className, active: document.activeElement?.className,
             focused: element === document.activeElement, focusVisible: element.matches(":focus-visible"),
-            outline: style.outlineStyle, width: parseFloat(style.outlineWidth) };
+            outlines };
         });
-        assert.ok(focus.focused && focus.focusVisible && focus.outline !== "none" && focus.width >= 2,
-          `Wiki question controls show a ring when navigated by keyboard: ${JSON.stringify(focus)}`);
+        assert.ok(focus.focused && (!keyboard || focus.focusVisible) && focus.outlines.length === 0,
+          `Wiki question controls retain focus without highlighting themselves or their containers: ${JSON.stringify(focus)}`);
       };
+      const frame = control => control.evaluate(element => {
+        const style = getComputedStyle(element);
+        return { border: style.border, shadow: style.boxShadow, background: style.backgroundColor };
+      });
       assert.equal(
         await popup
           .getByText(
@@ -336,13 +346,28 @@ try {
       );
       // Safari's default Tab navigation skips buttons; Option-Tab includes all controls.
       const tab = engine === "webkit" ? "Alt+Tab" : "Tab";
+      const checkControlsWithoutHighlight = async (container = popup, activateKeyboard = true) => {
+        // Custom-select menus already use arrow-key focus; Tab dismisses them.
+        if (activateKeyboard) await page.keyboard.press(tab);
+        const controls = container.locator("button, input, textarea, select, summary, a[href], [tabindex]");
+        for (const control of await controls.all()) {
+          if (!await control.isVisible() || !await control.isEnabled()) continue;
+          await control.focus();
+          await focusWithoutHighlight(control);
+        }
+      };
+      await checkControlsWithoutHighlight();
       const original = await popup.boundingBox(),
         move = popup.locator(".direct-message-drag");
       const close = popup.locator("header button").last();
       await close.focus();
+      const idleTitle = await frame(move);
       await page.keyboard.press(`Shift+${tab}`);
+      await focusWithoutHighlight(popup.locator("header > button").first());
       await page.keyboard.press(`Shift+${tab}`);
-      await visibleKeyboardFocus(move);
+      await focusWithoutHighlight(move);
+      assert.deepEqual(await frame(move), idleTitle, "Focusing the title does not add a border, shadow or background highlight");
+      await page.screenshot({ path: path.join(output, `questions-title-focus-${width}-${theme}.png`) });
       await move.press("ArrowLeft");
       assert.equal((await popup.boundingBox()).x, Math.max(12, original.x - 10));
       await move.press("ArrowUp");
@@ -361,7 +386,7 @@ try {
       const before = await popup.boundingBox();
       await popup.locator('[data-edge="e"]').focus();
       await page.keyboard.press(`Shift+${tab}`);
-      await visibleKeyboardFocus(resize);
+      await focusWithoutHighlight(resize);
       await resize.press("ArrowUp");
       assert.equal((await popup.boundingBox()).height, before.height + 10);
       const corner = await popup.locator('[data-edge="nw"]').boundingBox();
@@ -373,19 +398,36 @@ try {
       const question = popup.locator("textarea"),
         send = popup.locator('button[type="submit"]');
       await popup.locator(".wiki-question-log").focus();
+      const composer = popup.locator(".wiki-question-composer");
+      const idleComposer = await frame(composer), idleInput = await frame(question);
       await page.keyboard.press(tab);
-      await visibleKeyboardFocus(question);
+      await focusWithoutHighlight(question);
+      assert.deepEqual(await frame(composer), idleComposer, "Focusing the input does not highlight the composer frame");
+      assert.deepEqual(await frame(question), idleInput, "Focusing the input does not add a border or shadow");
+      await page.screenshot({ path: path.join(output, `questions-input-focus-${width}-${theme}.png`) });
+      await page.keyboard.press(tab);
+      await focusWithoutHighlight(popup.locator("button.attachment-add"));
+      await question.click();
+      await focusWithoutHighlight(question, false);
       const model = popup.locator(".picker-summary");
       await question.fill("Enable the send button");
       await send.focus();
       await page.keyboard.press(`Shift+${tab}`);
-      await visibleKeyboardFocus(model);
+      await focusWithoutHighlight(model);
       await question.clear();
-      await model.click();
-      await popup
-        .getByRole("button", { name: "Fixture model", exact: true })
-        .click();
+      await model.press("Enter");
+      await page.keyboard.press(tab);
+      const modelOption = popup.getByRole("button", { name: "Fixture model", exact: true });
+      await focusWithoutHighlight(modelOption);
+      await checkControlsWithoutHighlight(popup.locator(".model-popover"));
+      await modelOption.press("Enter");
       await popup.locator(".picker-summary").click();
+      await popup.locator(".permission-summary").press("Enter");
+      await checkControlsWithoutHighlight(popup.locator(".permission-picker"));
+      await popup.locator(".permission-option.danger").click();
+      await popup.locator(".bypass-confirmation").waitFor();
+      await checkControlsWithoutHighlight(popup.locator(".permission-picker"));
+      await popup.locator(".permission-summary").click();
       await popup
         .locator("input[type=file]")
         .setInputFiles([{
@@ -396,6 +438,7 @@ try {
           name: "acceptance.md", mimeType: "text/markdown", buffer: Buffer.from("Show the sent attachments"),
         }]);
       await popup.locator(".attachment-card").first().waitFor();
+      await checkControlsWithoutHighlight(popup.locator(".composer-attachments"));
       assert.equal(await popup.locator(".file-excerpt").first().textContent(), "Members may read the Wiki", "The shared attachment preview reads the selected file bytes");
       if (width === 1440) {
         await popup.locator(".composer-screenshot > a").evaluate(link => link.addEventListener("click", event => {
@@ -436,8 +479,10 @@ try {
         await page.waitForFunction(() => document.querySelector(".wiki-question-message.user img")?.naturalWidth > 0);
         await sentFiles.locator(".image-card button").click();
         await page.locator(".image-preview img").waitFor();
+        await checkControlsWithoutHighlight(popup.locator(".image-preview"));
         await page.locator(".image-preview .icon").last().click();
       }
+      await checkControlsWithoutHighlight();
       await page.screenshot({ path: path.join(output, `questions-running-${width}-${theme}.png`) });
       assert.equal(created, 1);
       assert.equal(writes.at(-1).body.document, "index.md");
@@ -466,6 +511,25 @@ try {
         await popup.locator(".wiki-question-message.assistant pre").count(),
         1,
       );
+      chat.turns[0].pending_approval = {
+        id: "focus-approval", title: "Review Wiki scope", kind: "input",
+        fields: [
+          { name: "note", label: "Review note", type: "string" },
+          { name: "confirmed", label: "Scope confirmed", type: "boolean" },
+          { name: "scope", label: "Review scope", type: "string", options: [
+            { value: "project", label: "Project" }, { value: "document", label: "Document" },
+          ] },
+        ],
+        feedback: true,
+      };
+      const approval = popup.locator(".approval-card");
+      await approval.waitFor();
+      await checkControlsWithoutHighlight(approval);
+      await approval.locator(".custom-select-trigger").press("ArrowDown");
+      await checkControlsWithoutHighlight(popup.locator(".custom-select-menu"), false);
+      await page.keyboard.press("Escape");
+      delete chat.turns[0].pending_approval;
+      await approval.waitFor({ state: "detached" });
       const currentBounds = await popup.boundingBox();
       await popup.locator("header button").last().click();
       await popup.waitFor({ state: "hidden" });
@@ -507,6 +571,7 @@ try {
       const dismissLabel = locale === "en" ? "Dismiss" : "关闭";
       const turnFailure = popup.getByRole("alert").filter({ hasText: "Wiki agent failure" });
       await turnFailure.waitFor();
+      await checkControlsWithoutHighlight(turnFailure);
       await turnFailure.getByRole("button", { name: dismissLabel, exact: true }).click();
       await Promise.all([
         page.waitForResponse(response => response.request().method() === "GET" && new URL(response.url()).pathname.endsWith(`/conversations/${chat.id}`)),
@@ -535,7 +600,8 @@ try {
       await popup
         .locator(".wiki-question-context .custom-select-trigger")
         .press("ArrowDown");
-      await visibleKeyboardFocus(popup.getByRole("option").first());
+      await focusWithoutHighlight(popup.getByRole("option").first());
+      await checkControlsWithoutHighlight(popup.locator(".custom-select-menu"), false);
       await popup
         .getByRole("option", {
           name: locale === "en" ? "Entire Wiki" : "整个 Wiki",
@@ -622,7 +688,7 @@ try {
       await older.press("Enter");
       await oldest.waitFor();
       await older.waitFor({ state: "detached" });
-      await visibleKeyboardFocus(popup.locator(".wiki-question-log"));
+      await focusWithoutHighlight(popup.locator(".wiki-question-log"));
       assert.deepEqual(historyCursors, ["after-archive-1", "after-archive-1", "after-archive-0"]);
       await page.waitForResponse(response => response.request().method() === "GET" && new URL(response.url()).pathname.endsWith(`/conversations/${chat.id}`));
       assert.equal(await older.count(), 0, "A new tail cannot restore an exhausted cursor");
@@ -636,6 +702,7 @@ try {
         .waitFor();
       assert.equal(await question.inputValue(), "Keep this draft on failure");
       const requestFailure = popup.getByRole("alert").filter({ hasText: "Agent is temporarily unavailable" });
+      await checkControlsWithoutHighlight(requestFailure);
       await requestFailure.getByRole("button", { name: dismissLabel, exact: true }).click();
       await requestFailure.waitFor({ state: "detached" });
       assert.equal(await question.inputValue(), "Keep this draft on failure", "Dismissing a request failure preserves the draft");

@@ -198,11 +198,10 @@
   font-size: 13px;
   z-index: 30;
 }
-.wiki-question-window .direct-message-drag:focus-visible,
-.wiki-question-window .direct-message-edge:focus-visible,
-.wiki-question-window .wiki-question-log:focus-visible,
-.wiki-question-window .custom-select-menu button:focus-visible {
-  outline-offset: -2px;
+/* Keep keyboard focus functional without drawing rings in the question window. */
+.wiki-shell .wiki-question-window:is(:focus, :focus-visible, :focus-within),
+.wiki-shell .wiki-question-window :is(:focus, :focus-visible, :focus-within) {
+  outline: none;
 }
 .wiki-question-context {
   display: flex;
