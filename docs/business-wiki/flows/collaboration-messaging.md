@@ -25,8 +25,8 @@ flowchart TD
 
 ## 关键节点
 
-1. 共享会话先校验项目成员资格，再按会话归属、共享开关或任务负责人关系决定可见性；操作时再校验控制权。共同看会话不等于每个人都能批准请求。[ref: internal/workspace/management.go:555] [ref: internal/workspace/server.go:754]
-2. 工作区连接维持在线成员和资料；发私信时重新确认目标仍在线。消息要求非空、有效文本且不超过 2000 个字符，不能私信自己。[ref: internal/workspace/server.go:325] [ref: internal/workspace/server.go:434] [ref: internal/workspace/direct_messages.go:123]
+1. 共享会话先校验项目成员资格，再按会话归属、共享开关或任务负责人关系决定可见性；操作时再校验控制权。共同看会话不等于每个人都能批准请求。[ref: internal/workspace/management.go:555] [ref: internal/workspace/server.go:756]
+2. 工作区连接维持在线成员和资料；发私信时重新确认目标仍在线。消息要求非空、有效文本且不超过 2000 个字符，不能私信自己。[ref: internal/workspace/server.go:325] [ref: internal/workspace/server.go:436] [ref: internal/workspace/direct_messages.go:123]
 3. 建立临时群或邀请时，要求邀请对象在线且已连接；成员总数 2–32，名称至多 80 字符，同时检查每位创建者和主机的群数量上限。[ref: internal/workspace/direct_messages.go:234]
 4. 私信进入接收方当前连接的队列后才算接纳；同一发送者的其他连接可同步本次已接纳消息。临时群消息检查发送者成员资格，在线群聊则发给当前其他连接。[ref: internal/workspace/direct_messages.go:104] [ref: internal/workspace/direct_messages.go:174]
 5. 只有实时投递形成的收件人集合才用于后续人员消息推送。服务端没有供离线用户补领的消息历史；群中最后一个成员连接离开会清理临时群。[ref: internal/workspace/direct_messages.go:153] [ref: internal/workspace/direct_messages.go:75]

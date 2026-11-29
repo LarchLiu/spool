@@ -11,11 +11,13 @@ Spool 为个人与团队提供统一的 AI 编程工作区，用户可以从 Des
 - [影响关系图谱](impact-graph.json)：供问答与影响检索使用。
 - [更新记录与版本差异](history.md)：查看旧产物留存、成功快照与本次变化。
 
-本版为代码现状分析，按 business-wiki **1.2.0** 重新核对已有范围：源码根目录为当前 Spool 仓库，范围为整个仓库工作区（`.`），基线提交为 `0429488f4caadabaa5746fa3027e85171aa59172`，**包含未提交源码**，主要涉及新增 Wiki 命令及三端入口。实际分析时间见[校验记录](validation.json)的 `checked_at`（UTC），完整根目录、来源摘要和版本号见本目录状态文件。每条 ref 指向当时工作区的相对路径和行号；提交 SHA 不能还原未提交代码。排除第三方依赖、构建产物、锁文件及 Wiki 输出和历史，保留与业务有关的配置、文档与客户端资源。
+本版为代码现状分析，按 business-wiki **1.3.0** 全量核对已有范围：源码根目录为当前 Spool 仓库，范围为整个仓库工作区（`.`），基线提交为 `09ed65003337f610b85748bb96c3556ddcb87ddf`，**范围内源码没有未提交变更**。实际分析时间见[校验记录](validation.json)的 `checked_at`（UTC），完整根目录、来源摘要和版本号见本目录状态文件。每条 ref 指向本次核实的相对路径和行号。排除第三方依赖、构建产物、锁文件及 Wiki 输出和历史，保留与业务有关的配置、文档与客户端资源。
 
-覆盖七域、44 项能力、十四条主流程和五类核心状态机。重点复核了身份/项目授权、消息执行与人工决策、文件边界、Issue 交付核验、信任撤销及设备许可；未穷尽第三方 AI 工具每条原生命令的内部行为、桌面助手内部文件处理，也没有生产环境容量或通知必达测量。Wiki 的版本写入属于 AI 执行约定，尚无独立后台验收器；相关功能在图谱中标为部分分析。文中的“风险”是根据当前行为作出的决策分析，不表示已发生生产事故。
+覆盖七域、46 项能力、十五条主流程和六类状态机；其中 Wiki 维护运行状态遵循内置执行约定，另五类来自现有业务实现。重点复核了身份/项目授权、消息执行与人工决策、文件边界、Issue 交付核验、信任撤销、设备许可及 Wiki 阅读与修订；未穷尽第三方 AI 工具每条原生命令的内部行为、桌面助手内部文件处理，也没有生产环境容量或通知必达测量。Wiki 写入仍由 AI 执行约定落实，阅读器已经独立检查选中快照的文件摘要与状态一致性，但不验证业务结论是否正确；维护和修订功能因此仍标为部分分析。文中的风险是分析判断，不表示已发生生产事故。[ref: internal/wiki/reader.go:248] [ref: internal/wiki/reader.go:309]
 
-新增的项目 Wiki 入口已在当前工作区实现：用户在 `/` 菜单的 Wiki 二级菜单中选择创建、更新、重新生成、询问或评估变更；选择只填入草稿，发送后才执行。内置任务说明按请求提供给 AI，不安装到用户的 AI 工具目录，也不更改其配置。文档、图谱和版本历史保存在项目 Wiki 目录，具体流程见 [Wiki 维护](flows/wiki-lifecycle.md)。独立阅读窗口、动态关联内容和插件化仍是设计规划，本版不将它们计为已交付功能。[ref: web/src/slash-commands.ts:29] [ref: web/src/main.tsx:2003] [ref: android/app/src/main/java/com/cloudgeek/spool/android/NativeComposerCommands.java:168] [ref: internal/builtinskills/wiki.go:16] [ref: skills/business-wiki/references/version-history.md:5]
+Wiki 已提供六项会话操作：创建、更新、修订、重新生成、询问和评估变更；选择只填入草稿，发送后才执行。修订可调整已有内容、记录可共享的要求摘要与处理结果，并保留后续更新应沿用的表达约定；不把聊天原话或澄清对话写入项目文件。内置任务说明按请求提供给 AI，不安装到用户的工具目录，也不更改配置，详见 [Wiki 维护](flows/wiki-lifecycle.md)。[ref: web/src/slash-commands.ts:29] [ref: internal/builtinskills/wiki.go:29] [ref: skills/business-wiki/references/content-revision.md:7] [ref: skills/business-wiki/references/content-revision.md:55]
+
+成员可从项目侧栏的书本入口打开独立 Wiki 阅读器，搜索文档、查看目录与关联内容、打开源码依据、切换历史版本及比较差异。阅读器只读，不自动发起 AI 任务；更新期间显示上次成功快照。当前项目插件只有随应用发布的 Wiki，尚无任意第三方插件安装或运行能力，详见 [Wiki 阅读流程](flows/wiki-reading.md)。[ref: web/src/project-plugins.tsx:12] [ref: internal/workspace/project_plugins.go:26] [ref: internal/wiki/reader.go:208] [ref: web/src/wiki/reader.tsx:928]
 
 ## 用户角色与权限矩阵
 
@@ -25,7 +27,8 @@ Spool 为个人与团队提供统一的 AI 编程工作区，用户可以从 Des
 | --- | --- | --- | --- |
 | 主机管理者 | 维护账号、项目成员、AI 工具、远程连接与设备权限 | 管理页面限定在本机受信页面；服务器账号管理命令要求服务停止；并非远程登录账号的一项全局角色 | [ref: cmd/desktop/settings_web.go:118] [ref: cmd/desktop/settings_web.go:213] [ref: cmd/server/cli_users.go:35] |
 | 项目成员 | 阅读获授权项目、文件和会话 | 账号须启用、项目未归档、属于项目；会话还须属于自己、允许共享或被指定为协作者 | [ref: internal/workspace/management.go:547] [ref: internal/workspace/management.go:555] |
-| 会话操作者 | 向 AI 发消息、停止执行、处理审批、维护会话 | 自己的会话取决于个人创建权限；他人共享会话取决于共享控制权限；自动化任务负责人另有控制通道 | [ref: internal/workspace/preferences.go:122] [ref: internal/workspace/server.go:754] |
+| Wiki 阅读者 | 阅读项目知识、历史版本与可访问的源码依据 | 当前项目成员即可读取，不另要求会话控制权；Wiki 内容面向项目成员共享，发起会话的私密性不会延伸到 Wiki 文件 | [ref: internal/workspace/project_plugins.go:26] [ref: skills/business-wiki/references/content-revision.md:7] |
+| 会话操作者 | 向 AI 发消息、停止执行、处理审批、维护会话 | 自己的会话取决于个人创建权限；他人共享会话取决于共享控制权限；自动化任务负责人另有控制通道 | [ref: internal/workspace/preferences.go:122] [ref: internal/workspace/server.go:756] |
 | 文件上传者 | 把文件放入获授权项目目录 | 单独授权，不能从“可发消息”推断；新成员上传默认关闭 | [ref: internal/workspace/management.go:467] [ref: internal/workspace/management.go:590] |
 | 自动化任务负责人 | 审阅自动化会话、干预任务与继续处理 | 负责人必须是项目成员，任务归属人必须包含在负责人名单内 | [ref: internal/workspace/issues_settings.go:51] |
 | 联邦访问者 | 使用来源服务器身份进入目标服务器 | 目标服务器映射账号并决定项目权限；不能再向第三台服务器转委派 AI 任务 | [ref: internal/workspace/federation.go:346] [ref: internal/workspace/federation_agents.go:639] |
@@ -35,7 +38,7 @@ Spool 为个人与团队提供统一的 AI 编程工作区，用户可以从 Des
 
 | 外部系统 | 交互方向 | 业务用途 | 故障时的业务影响 | 依据 |
 | --- | --- | --- | --- | --- |
-| Codex / Claude Code 及其模型服务 | 主机启动已安装并登录的工具，接收执行结果与审批请求；工具访问其模型服务 | AI 编程、原生历史、模型与权限选择 | 未安装或未启用会阻止发送；执行失败会保留失败状态；原生历史不可用时部分历史和文件授权判断会返回暂不可用 | [ref: README.md:12] [ref: internal/workspace/server.go:858] [ref: internal/workspace/server.go:1201] [ref: internal/workspace/session_external_files.go:175] |
+| Codex / Claude Code 及其模型服务 | 主机启动已安装并登录的工具，接收执行结果与审批请求；工具访问其模型服务 | AI 编程、原生历史、模型与权限选择 | 未安装或未启用会阻止发送；执行失败会保留失败状态；原生历史不可用时部分历史和文件授权判断会返回暂不可用 | [ref: README.md:12] [ref: internal/workspace/server.go:860] [ref: internal/workspace/server.go:1203] [ref: internal/workspace/session_external_files.go:175] |
 | Git / GitHub / GitHub 登录工具 | 查询 Issue、评论和 PR，执行版本操作；AI 按任务指令交付 | 定时 Issue 处理、代码审阅与交付 | 仓库或认证不可用会阻止任务；未能核验产出的任务保留处理中，不能视作交付完成 | [ref: internal/workspace/issues_scheduler.go:161] [ref: internal/workspace/issues_state.go:129] [ref: internal/workspace/workspace_git_operations.go:517] |
 | Spool Relay 中继服务 | 主机和客户端向外建立连接；中继转送设备连接，可选发布 Web 入口 | 无需直接暴露主机的远程接入 | 中继断开影响该入口；已配对设备另有局域网接入路径；主机会自动重连，但注册被拒绝有单独停用处理 | [ref: internal/workspace/relay.go:153] [ref: relay/host.go:178] [ref: internal/workspace/relay.go:205] |
 | Tailscale 网络与证书服务 | 加入专用网络并提供访问地址 | 私有网络内远程接入 | 对应网络或证书不可用时该入口不可用；仍须通过 Spool 账号认证 | [ref: internal/workspace/tailnet.go:25] [ref: web/src/settings-pages.tsx:710] |
@@ -46,8 +49,10 @@ Spool 为个人与团队提供统一的 AI 编程工作区，用户可以从 Des
 
 ## 三端现状
 
-Desktop 与 Web/PWA 使用共享的工作区界面；Desktop 另有本机管理、系统通知与多服务器连接。Android 使用独立原生界面，连接同一服务端处理会话、审批、队列、文件及远程调用；手机不执行本机 AI 编程任务。三端都依赖服务端重新检查授权，客户端按钮是否显示不能作为权限依据。[ref: cmd/desktop/settings_web.go:122] [ref: web/src/runtime.ts:1] [ref: android/README.md:3] [ref: android/app/src/main/java/com/cloudgeek/spool/android/MainActivity.java:4089] [ref: internal/workspace/server.go:754]
+Desktop 与 Web/PWA 使用共享的工作区界面；Desktop 另有本机管理、系统通知与多服务器连接。Android 使用独立原生界面，连接同一服务端处理会话、审批、队列、文件及远程调用；手机不执行本机 AI 编程任务。三端都依赖服务端重新检查授权，客户端按钮是否显示不能作为权限依据。[ref: cmd/desktop/settings_web.go:122] [ref: web/src/runtime.ts:1] [ref: android/README.md:3] [ref: android/app/src/main/java/com/cloudgeek/spool/android/MainActivity.java:4092] [ref: internal/workspace/server.go:756]
 
 需保留的平台差异：Web/PWA 的后台推送依赖浏览器支持与用户许可；Android 已实现工作区会话提示和手机共享常驻通知，不能据此承诺与 Web Push 等价的离线到达能力。管理账号和项目的本机入口也不能等同于 Android 的服务器连接设置。[ref: web/src/web-push.ts:14] [ref: android/app/src/main/java/com/cloudgeek/spool/android/NativeSessionNotifications.java:9] [ref: android/app/src/main/java/com/cloudgeek/spool/android/AdbShareService.java:28] [ref: android/README.md:98]
 
-Wiki 五项操作在 Desktop/Web/PWA 共享界面和 Android 原生界面中使用同一命令语义，Wiki 位于普通命令区域、Skills 分组之前；三端均要求有效的问题或变更描述。它们复用当前会话授权及主机执行环境，没有新增一种可绕过项目权限的 Wiki 身份。[ref: web/src/main.tsx:1542] [ref: web/src/slash-commands.ts:87] [ref: android/app/src/main/java/com/cloudgeek/spool/android/NativeWikiCommands.java:11] [ref: android/app/src/main/java/com/cloudgeek/spool/android/NativeComposerCommands.java:154] [ref: internal/workspace/server.go:754]
+Wiki 六项操作在共享界面和 Android 原生界面中使用同一命令语义，修订、询问和评估均须填写内容，复用会话授权及主机执行环境。三端都有书本图标与只读阅读、源码依据、历史和比较入口；Desktop 使用独立桌面窗口，Web/PWA 使用浏览器窗口且提供弹窗受阻后的链接，Android 使用原生全屏阅读窗口。不能把随应用发布的插件入口解释为可安装第三方插件。[ref: web/src/slash-commands.ts:71] [ref: android/app/src/main/java/com/cloudgeek/spool/android/NativeWikiCommands.java:11] [ref: cmd/desktop/project_plugins.go:65] [ref: web/src/project-plugins.tsx:73] [ref: android/app/src/main/java/com/cloudgeek/spool/android/NativeProjectPlugins.java:9]
+
+阅读器目前固定读取项目内 `docs/business-wiki/`，生成任务允许其他独立目录；自定义目录尚不能直接在阅读器选择。历史文档的源码按钮读取当前项目文件，不还原旧提交，界面会提示可能与文档基线不同。选中快照还受到文件数、单文件与总响应预算限制，详见 [风险手册](impact-and-risks.md)。[ref: internal/wiki/reader.go:21] [ref: skills/business-wiki/SKILL.md:51] [ref: internal/workspace/project_plugins.go:41] [ref: web/src/wiki/reader.tsx:903]

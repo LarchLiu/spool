@@ -2,7 +2,7 @@
 
 ## 流程概述
 
-成员从项目或会话文件面板查看工作材料、切换工作副本，获单独许可后上传文件，具备控制权时执行版本操作。预期结果是在获授权的范围内查看和交付真实主机文件。[ref: internal/workspace/project_files.go:86] [ref: internal/workspace/server.go:691]
+成员从项目或会话文件面板查看工作材料、切换工作副本，获单独许可后上传文件，具备控制权时执行版本操作。预期结果是在获授权的范围内查看和交付真实主机文件。[ref: internal/workspace/project_files.go:86] [ref: internal/workspace/server.go:693]
 
 ```mermaid
 flowchart TD
@@ -26,7 +26,7 @@ flowchart TD
 
 ## 关键节点
 
-1. 未选会话时以项目范围读取；已有会话则依据会话工作目录、登记工作副本及项目归属限定范围。会话 Git 写操作要求会话控制权，项目 Git 写操作要求可创建会话的项目资格。[ref: internal/workspace/project_files.go:118] [ref: internal/workspace/server.go:699] [ref: internal/workspace/session_files.go:175]
+1. 未选会话时以项目范围读取；已有会话则依据会话工作目录、登记工作副本及项目归属限定范围。会话 Git 写操作要求会话控制权，项目 Git 写操作要求可创建会话的项目资格。[ref: internal/workspace/project_files.go:118] [ref: internal/workspace/server.go:701] [ref: internal/workspace/session_files.go:175]
 2. 相对路径和解析后的真实路径都要通过检查，内部目录和凭据文件被排除。项目外引用还要核实会话引用、项目设置及附件身份，不能由一个任意绝对路径读取主机文件。[ref: internal/workspace/project_files.go:31] [ref: internal/workspace/project_files.go:47] [ref: internal/workspace/session_external_files.go:154]
 3. 上传由独立许可控制，一次一个、不超过 64 MiB。先在目标目录暂存，完成后以不覆盖方式发布；同名冲突、取消、写入不完整均不会覆盖既有文件。[ref: internal/workspace/project_files.go:92] [ref: internal/workspace/project_upload.go:14] [ref: internal/workspace/project_upload.go:69]
 4. Git 操作只接受已定义的暂存、撤回暂存、丢弃、提交、获取远端信息与推送。先核对用户所见分支和版本；丢弃和提交还核对暂存状态，提交检查全部已暂存内容的访问范围。[ref: internal/workspace/workspace_git_operations.go:370] [ref: internal/workspace/workspace_git_operations.go:404] [ref: internal/workspace/workspace_git_operations.go:495]

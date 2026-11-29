@@ -2,7 +2,7 @@
 
 ## 流程概述
 
-会话完成、失败、待审批或人员消息投递后，系统向符合资格的客户端发布提醒，并在用户已订阅且浏览器支持时尝试后台推送。提醒用于引导回工作区，业务结果仍以当前会话和授权查询为准。[ref: internal/workspace/server.go:1189] [ref: internal/workspace/composer_api.go:263] [ref: internal/workspace/web_push.go:258]
+会话完成、失败、待审批或人员消息投递后，系统向符合资格的客户端发布提醒，并在用户已订阅且浏览器支持时尝试后台推送。提醒用于引导回工作区，业务结果仍以当前会话和授权查询为准。[ref: internal/workspace/server.go:1191] [ref: internal/workspace/composer_api.go:263] [ref: internal/workspace/web_push.go:258]
 
 ```mermaid
 flowchart TD
@@ -25,7 +25,7 @@ flowchart TD
 
 ## 关键节点
 
-1. 完成、失败和待审批分别发布事件；人员消息推送使用实时投递已形成的收件人集合。Desktop 和已连接工作区先接收同一业务事件来源。[ref: internal/workspace/server.go:1189] [ref: internal/workspace/direct_messages.go:153] [ref: internal/workspace/web_push.go:265]
+1. 完成、失败和待审批分别发布事件；人员消息推送使用实时投递已形成的收件人集合。Desktop 和已连接工作区先接收同一业务事件来源。[ref: internal/workspace/server.go:1191] [ref: internal/workspace/direct_messages.go:153] [ref: internal/workspace/web_push.go:265]
 2. 浏览器用户需具备推送支持并明确授权，订阅绑定有效登录；显式退出会删除该登录下的订阅，自然过期则暂停其投递资格。[ref: web/src/web-push.ts:14] [ref: web/src/web-push.ts:115] [ref: internal/workspace/auth.go:95] [ref: internal/workspace/web_push.go:331]
 3. 推送队列容量 128，满时记录并丢弃；入队超过五分钟不再投递。审批如果已经处理或失效，也不继续发送陈旧提醒。[ref: internal/workspace/web_push.go:275] [ref: internal/workspace/web_push.go:294] [ref: internal/workspace/web_push.go:317]
 4. 会话候选收件人为归属人、协作者或本回合参与者，再核对当前会话访问权；审批还要求控制权。人员消息也再次检查接收关系，不能通知被移除的群成员。[ref: internal/workspace/web_push.go:343] [ref: internal/workspace/web_push.go:381]

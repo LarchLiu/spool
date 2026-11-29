@@ -21,6 +21,8 @@ erDiagram
     RemoteTask["远端委派任务"]
     WikiArtifact["项目 Wiki 文档与图谱"]
     WikiRevision["Wiki 版本快照"]
+    WikiRun["Wiki 维护运行"]
+    WikiRevisionTask["Wiki 修订任务"]
     User ||--o{ Membership : "获得"
     Project ||--o{ Membership : "分配"
     Project ||--o{ Session : "容纳"
@@ -38,11 +40,14 @@ erDiagram
     RemoteTask }o--|| Session : "绑定目标会话"
     Project ||--o{ WikiArtifact : "保存知识产物"
     WikiRevision }o--|{ WikiArtifact : "留存受管理产物"
+    Project ||--o{ WikiRun : "记录维护与检查"
+    WikiRun ||--o| WikiRevision : "成功时发布"
+    WikiRevisionTask ||--o{ WikiRevision : "关联多轮修订版本"
 ```
 
-这是业务关系图，不是存储结构承诺：人工请求和部分实时状态保存在运行内存中，Issue 台账和原生会话还在独立文件中；一条自动化运行记录可能在尚未选到任务会话前就失败。[ref: internal/workspace/composer_api.go:238] [ref: internal/workspace/issues_scheduler.go:183] [ref: internal/workspace/issues_scheduler.go:197] [ref: internal/workspace/server.go:715]
+这是业务关系图，不是存储结构承诺：人工请求和部分实时状态保存在运行内存中，Issue 台账和原生会话还在独立文件中；一条自动化运行记录可能在尚未选到任务会话前就失败。[ref: internal/workspace/composer_api.go:238] [ref: internal/workspace/issues_scheduler.go:183] [ref: internal/workspace/issues_scheduler.go:197] [ref: internal/workspace/server.go:717]
 
-Wiki 产物和版本快照是项目目录中的文件，版本通过父版本关联；它们不是新增的会话数据库记录。图中的“留存”表示每版保存完整文档字节，同名文档可出现在多个版本中。根状态的进行中/完成与运行记录的完成/失败/无变化是维护结果，不能当作 AI 会话执行状态；本页仍只绘制原有五类核心状态机，维护分支见 [Wiki 流程](../flows/wiki-lifecycle.md)。[ref: skills/business-wiki/references/version-history.md:5] [ref: skills/business-wiki/references/version-history.md:20] [ref: skills/business-wiki/references/version-history.md:60]
+Wiki 产物、版本和运行记录保存在项目目录，版本通过父版本关联；它们不是新增的会话数据库记录。每版留存完整文档字节，一次维护运行可能发布一个版本，也可能失败或仅记无变化；同一修订任务可跨多个成功版本。只读阅读不生成这些记录，修订任务关联也不改变正常父版本顺序。[ref: skills/business-wiki/references/version-history.md:5] [ref: skills/business-wiki/references/version-history.md:66] [ref: skills/business-wiki/references/content-revision.md:15] [ref: internal/workspace/project_plugins.go:26]
 
 ## 一、项目可用状态
 
@@ -79,9 +84,9 @@ stateDiagram-v2
     Interrupted --> Running: "用户继续"
 ```
 
-状态对应就绪、运行中、完成、失败、停止、中断六种执行结果；会话可反复进入新回合。等待人工审批仍属于运行中；“完成”只表示当前回合结束，不代表 Issue 已交付，也不代表文件已提交。[ref: internal/model/session.go:21] [ref: internal/workspace/store.go:349] [ref: internal/workspace/server.go:1382] [ref: internal/workspace/store.go:852] [ref: internal/workspace/composer_api.go:254]
+状态对应就绪、运行中、完成、失败、停止、中断六种执行结果；会话可反复进入新回合。等待人工审批仍属于运行中；“完成”只表示当前回合结束，不代表 Issue 已交付，也不代表文件已提交。[ref: internal/model/session.go:21] [ref: internal/workspace/store.go:349] [ref: internal/workspace/server.go:1384] [ref: internal/workspace/store.go:852] [ref: internal/workspace/composer_api.go:254]
 
-会话归档、删除和项目归档是另外的可见性或维护动作，不应新增成上述执行状态。旧回合晚到结果也不能覆盖已经开始的新回合。[ref: internal/workspace/session_archive.go:64] [ref: internal/workspace/session_delete.go:57] [ref: internal/workspace/server.go:1174]
+会话归档、删除和项目归档是另外的可见性或维护动作，不应新增成上述执行状态。旧回合晚到结果也不能覆盖已经开始的新回合。[ref: internal/workspace/session_archive.go:64] [ref: internal/workspace/session_delete.go:57] [ref: internal/workspace/server.go:1176]
 
 ## 三、人工请求生命周期
 
@@ -154,13 +159,36 @@ stateDiagram-v2
 
 图按本端单个方向表达，申请、授权与撤销同步是不同记录；“过期”是申请无效的业务描述，不能当作已建立授权的期限。目标可先批准，来源稍后确认回执，因此两端界面可能短暂不同步。已撤销方向的旧回执或旧撤销通知不能覆盖后来新授权。[ref: internal/workspace/federation_trust.go:550] [ref: internal/workspace/federation_trust.go:623] [ref: internal/workspace/federation_trust.go:749] [ref: internal/workspace/federation_trust_revocation.go:181]
 
+## 六、Wiki 维护运行状态
+
+```mermaid
+stateDiagram-v2
+    state "已登记维护运行" as InProgress
+    state "改写前等待澄清" as AwaitingInput
+    state "校验并发布完成" as Complete
+    state "记录失败" as Failed
+    state "无变化检查完成" as NoChanges
+    [*] --> InProgress: "取得排他权并登记运行"
+    InProgress --> AwaitingInput: "仅修订在尚未改写时确需澄清"
+    AwaitingInput --> InProgress: "补齐要求并重新取得锁和核对现场"
+    InProgress --> Complete: "全套校验后保存快照并提交根状态"
+    InProgress --> Failed: "可确认失败且能写入失败记录"
+    InProgress --> NoChanges: "有效更新检查且内容、基线和范围未变"
+```
+
+该状态机表示内置约定要求执行者保存的运行记录，应用没有后台强制推动状态。进程突然中断可能仍留在进行中，不能擅自补写失败原因。根状态只用进行中/完成标志并保留成功版本指针；改写前等待澄清不推进根状态且释放锁。修订新增可共享要求或结果即使正文不变，也走发布完成路径。[ref: skills/business-wiki/references/version-history.md:53] [ref: skills/business-wiki/references/version-history.md:63] [ref: skills/business-wiki/references/version-history.md:65] [ref: skills/business-wiki/references/content-revision.md:13] [ref: skills/business-wiki/references/content-revision.md:17]
+
+Wiki 版本快照本身不另画可反复转换的状态机：成功保存后保持不可变，导入留存单独标为未验证；修订事项的采纳、部分采纳、未采纳和被替代是处理结果标签，已检查范围内没有统一自动流转机制。[ref: skills/business-wiki/references/version-history.md:19] [ref: skills/business-wiki/references/content-revision.md:48]
+
 ## 关键状态口径对照
 
 | 用户看到的事实 | 可以证明什么 | 仍需核实什么 |
 | --- | --- | --- |
-| AI 本回合完成 | 本次执行正常结束 | 文件验证、提交、PR 和 Issue 是否完成 [ref: internal/workspace/server.go:1382] [ref: internal/workspace/issues_state.go:129] |
+| AI 本回合完成 | 本次执行正常结束 | 文件验证、提交、PR 和 Issue 是否完成 [ref: internal/workspace/server.go:1384] [ref: internal/workspace/issues_state.go:129] |
 | 自动化本轮结束 | 本轮运行收尾完成 | 是否领到 Issue、是否仍处理中 [ref: internal/workspace/issues_scheduler.go:186] [ref: internal/workspace/issues_scheduler.go:229] |
 | 有开放 PR | 存在可审阅的交付入口 | 是否通过审阅、是否合并、Issue 是否关闭 [ref: internal/issues/ledger.go:224] |
 | 设备已配对 | 设备获得主机接入资格 | 人员是否登录且具备项目访问权 [ref: relay/devices.go:346] [ref: internal/workspace/server.go:287] |
 | 本端信任已撤销 | 本地对应方向不再放行 | 对端是否已收到撤销同步 [ref: internal/workspace/federation_trust_revocation.go:145] [ref: internal/workspace/federation_trust.go:129] |
-| Wiki 已发布成功版本 | 完整快照已保存、根状态指向该版本 | 图谱的未知项、未提交源码以及后续源码变化；AI 回合结束本身不足以证明发布 [ref: skills/business-wiki/references/version-history.md:60] [ref: skills/business-wiki/SKILL.md:324] |
+| Wiki 已发布成功版本 | 完整快照已保存、根状态指向该版本 | 图谱的未知项、未提交源码以及后续源码变化；AI 回合结束本身不足以证明发布 [ref: skills/business-wiki/references/version-history.md:60] [ref: skills/business-wiki/SKILL.md:275] |
+| 阅读器能够打开某版本 | 所选快照已通过读取时的文件一致性检查；导入版另有未验证提示 | 文档业务事实是否准确；源码按钮展示的是当前文件 [ref: internal/wiki/reader.go:245] [ref: internal/wiki/reader.go:309] [ref: internal/workspace/project_plugins.go:41] |
+| 修订任务已有成功版本 | 可共享的要求摘要和处理结果已随该版留存 | 后续是否有补充或未完成运行；只看文档字节相同不能判定未处理修订 [ref: skills/business-wiki/references/content-revision.md:15] [ref: skills/business-wiki/references/content-revision.md:17] |

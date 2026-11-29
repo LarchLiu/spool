@@ -1,0 +1,228 @@
+{
+  "schema_version": "1.1.0",
+  "status": "passed",
+  "checked_at": "2026-11-29T03:20:47.995Z",
+  "skill_version": "1.3.0",
+  "state_schema_version": "3.0.0",
+  "graph_schema_version": "1.0.0",
+  "source_sha": "09ed65003337f610b85748bb96c3556ddcb87ddf",
+  "source_dirty": false,
+  "scope": [
+    "."
+  ],
+  "analysis_mode": "full",
+  "counts": {
+    "managed_artifacts": 30,
+    "markdown_files": 28,
+    "domains": 7,
+    "features": 46,
+    "flows": 15,
+    "state_machines": 6,
+    "entities": 33,
+    "external_services": 9,
+    "risks": 14,
+    "partial_features": 4,
+    "mermaid_blocks": 23,
+    "source_anchors_checked": 938,
+    "unique_source_refs": 482,
+    "graph_source_references": 113,
+    "source_files_referenced": 88,
+    "internal_links_checked": 103,
+    "mapped_source_files": 116
+  },
+  "checks": {
+    "required_artifacts": "passed",
+    "markdown_fences": "passed",
+    "internal_links_and_headings": "passed",
+    "json_fields_types_enums_and_relations": "passed",
+    "capability_counts": "passed",
+    "source_files_and_line_ranges": "passed",
+    "dependency_maps": "passed",
+    "source_consistency": "passed",
+    "mermaid_static_syntax": "passed",
+    "mermaid_parse": "partial_environment_limit",
+    "mermaid_render": "not_performed"
+  },
+  "semantic_review": {
+    "method": "全套现有文档逐域复核；重新检查业务入口、共享数据和外部依赖；未变来源摘要与前版核对，抽查权限、限额、等待、交付核验、撤销和设备规则；新阅读器与修订入口纵向核实。",
+    "unchanged_previous_source_hashes": 74,
+    "previous_source_hashes": 86,
+    "reviewed_rules": [
+      "登录限流、七天登录与账号撤销",
+      "项目、会话、上传和 Wiki 阅读独立资格",
+      "队列持久性、人工请求绑定及无统一超时",
+      "文件范围、不覆盖上传及 Git 当前版本核对",
+      "Issue 恢复优先、dev 约定和 GitHub 独立核验",
+      "联邦离线复核、撤销及禁止转委派",
+      "中继持久许可回滚、桌面显式连接和 ADB 许可代次",
+      "通知预算与无必达保证",
+      "Wiki 六项命令、修订摘要共享及表达约定",
+      "阅读器成功父链、摘要核对、固定目录和预算",
+      "三端书本入口、独立窗口及源码/比较边界"
+    ],
+    "coverage": "分别检查 Desktop 容器、Web/PWA 共享阅读器与 Android 原生实现，以及本地化、图标生成来源和已生成资源。"
+  },
+  "limitations": [
+    "第三方 AI 原生命令和桌面助手内部文件处理未逐条拆解。",
+    "Wiki 写入、修订摘要共享筛选与业务内容验收由 AI 执行约定落实；阅读器独立检查快照一致性不等于业务事实验收。",
+    "未运行产品运行时测试、Android 交互或外部服务联调，也未测量生产容量和通知到达。",
+    "Mermaid 23 图仅静态检查，未验证渲染；现有无浏览器解析器仅 1 图可解析，22 图因 DOMPurify 缺少浏览器 DOM 环境未完成解析。",
+    "沙箱内 Chrome 启动失败，自动审批拒绝沙箱外 Chrome；没有扩大权限或安装依赖。"
+  ],
+  "mermaid": {
+    "static_checked": 23,
+    "parsed": 1,
+    "rendered": 0,
+    "parser": "Repository Mermaid 11.16.0 without browser",
+    "rendering": "not_performed",
+    "rendering_reason": "沙箱内 Chrome 启动失败，自动审批拒绝沙箱外浏览器；未扩大权限。",
+    "results": [
+      {
+        "file": "business-architecture.md",
+        "index": 0,
+        "status": "unavailable",
+        "reason": "DOMPurify.addHook is not a function. (In 'DOMPurify.addHook(\"beforeSanitizeAttributes\", (node) => {\n    if (node.tagName === \"A\" && node.hasAttribute(\"target\"))\n      node.setAttribute(\"data-temp-href-target\", node.getAt"
+      },
+      {
+        "file": "diagrams/entities-and-states.md",
+        "index": 0,
+        "status": "parsed"
+      },
+      {
+        "file": "diagrams/entities-and-states.md",
+        "index": 1,
+        "status": "unavailable",
+        "reason": "DOMPurify.addHook is not a function. (In 'DOMPurify.addHook(\"beforeSanitizeAttributes\", (node) => {\n    if (node.tagName === \"A\" && node.hasAttribute(\"target\"))\n      node.setAttribute(\"data-temp-href-target\", node.getAt"
+      },
+      {
+        "file": "diagrams/entities-and-states.md",
+        "index": 2,
+        "status": "unavailable",
+        "reason": "DOMPurify.addHook is not a function. (In 'DOMPurify.addHook(\"beforeSanitizeAttributes\", (node) => {\n    if (node.tagName === \"A\" && node.hasAttribute(\"target\"))\n      node.setAttribute(\"data-temp-href-target\", node.getAt"
+      },
+      {
+        "file": "diagrams/entities-and-states.md",
+        "index": 3,
+        "status": "unavailable",
+        "reason": "DOMPurify.addHook is not a function. (In 'DOMPurify.addHook(\"beforeSanitizeAttributes\", (node) => {\n    if (node.tagName === \"A\" && node.hasAttribute(\"target\"))\n      node.setAttribute(\"data-temp-href-target\", node.getAt"
+      },
+      {
+        "file": "diagrams/entities-and-states.md",
+        "index": 4,
+        "status": "unavailable",
+        "reason": "DOMPurify.addHook is not a function. (In 'DOMPurify.addHook(\"beforeSanitizeAttributes\", (node) => {\n    if (node.tagName === \"A\" && node.hasAttribute(\"target\"))\n      node.setAttribute(\"data-temp-href-target\", node.getAt"
+      },
+      {
+        "file": "diagrams/entities-and-states.md",
+        "index": 5,
+        "status": "unavailable",
+        "reason": "DOMPurify.addHook is not a function. (In 'DOMPurify.addHook(\"beforeSanitizeAttributes\", (node) => {\n    if (node.tagName === \"A\" && node.hasAttribute(\"target\"))\n      node.setAttribute(\"data-temp-href-target\", node.getAt"
+      },
+      {
+        "file": "diagrams/entities-and-states.md",
+        "index": 6,
+        "status": "unavailable",
+        "reason": "DOMPurify.addHook is not a function. (In 'DOMPurify.addHook(\"beforeSanitizeAttributes\", (node) => {\n    if (node.tagName === \"A\" && node.hasAttribute(\"target\"))\n      node.setAttribute(\"data-temp-href-target\", node.getAt"
+      },
+      {
+        "file": "flows/adb-sharing.md",
+        "index": 0,
+        "status": "unavailable",
+        "reason": "DOMPurify.addHook is not a function. (In 'DOMPurify.addHook(\"beforeSanitizeAttributes\", (node) => {\n    if (node.tagName === \"A\" && node.hasAttribute(\"target\"))\n      node.setAttribute(\"data-temp-href-target\", node.getAt"
+      },
+      {
+        "file": "flows/approval-and-questions.md",
+        "index": 0,
+        "status": "unavailable",
+        "reason": "DOMPurify.addHook is not a function. (In 'DOMPurify.addHook(\"beforeSanitizeAttributes\", (node) => {\n    if (node.tagName === \"A\" && node.hasAttribute(\"target\"))\n      node.setAttribute(\"data-temp-href-target\", node.getAt"
+      },
+      {
+        "file": "flows/chat-turn.md",
+        "index": 0,
+        "status": "unavailable",
+        "reason": "DOMPurify.addHook is not a function. (In 'DOMPurify.addHook(\"beforeSanitizeAttributes\", (node) => {\n    if (node.tagName === \"A\" && node.hasAttribute(\"target\"))\n      node.setAttribute(\"data-temp-href-target\", node.getAt"
+      },
+      {
+        "file": "flows/collaboration-messaging.md",
+        "index": 0,
+        "status": "unavailable",
+        "reason": "DOMPurify.addHook is not a function. (In 'DOMPurify.addHook(\"beforeSanitizeAttributes\", (node) => {\n    if (node.tagName === \"A\" && node.hasAttribute(\"target\"))\n      node.setAttribute(\"data-temp-href-target\", node.getAt"
+      },
+      {
+        "file": "flows/federation-trust-login.md",
+        "index": 0,
+        "status": "unavailable",
+        "reason": "DOMPurify.addHook is not a function. (In 'DOMPurify.addHook(\"beforeSanitizeAttributes\", (node) => {\n    if (node.tagName === \"A\" && node.hasAttribute(\"target\"))\n      node.setAttribute(\"data-temp-href-target\", node.getAt"
+      },
+      {
+        "file": "flows/files-and-git.md",
+        "index": 0,
+        "status": "unavailable",
+        "reason": "DOMPurify.addHook is not a function. (In 'DOMPurify.addHook(\"beforeSanitizeAttributes\", (node) => {\n    if (node.tagName === \"A\" && node.hasAttribute(\"target\"))\n      node.setAttribute(\"data-temp-href-target\", node.getAt"
+      },
+      {
+        "file": "flows/issue-to-delivery.md",
+        "index": 0,
+        "status": "unavailable",
+        "reason": "DOMPurify.addHook is not a function. (In 'DOMPurify.addHook(\"beforeSanitizeAttributes\", (node) => {\n    if (node.tagName === \"A\" && node.hasAttribute(\"target\"))\n      node.setAttribute(\"data-temp-href-target\", node.getAt"
+      },
+      {
+        "file": "flows/login-and-revocation.md",
+        "index": 0,
+        "status": "unavailable",
+        "reason": "DOMPurify.addHook is not a function. (In 'DOMPurify.addHook(\"beforeSanitizeAttributes\", (node) => {\n    if (node.tagName === \"A\" && node.hasAttribute(\"target\"))\n      node.setAttribute(\"data-temp-href-target\", node.getAt"
+      },
+      {
+        "file": "flows/notifications.md",
+        "index": 0,
+        "status": "unavailable",
+        "reason": "DOMPurify.addHook is not a function. (In 'DOMPurify.addHook(\"beforeSanitizeAttributes\", (node) => {\n    if (node.tagName === \"A\" && node.hasAttribute(\"target\"))\n      node.setAttribute(\"data-temp-href-target\", node.getAt"
+      },
+      {
+        "file": "flows/project-access.md",
+        "index": 0,
+        "status": "unavailable",
+        "reason": "DOMPurify.addHook is not a function. (In 'DOMPurify.addHook(\"beforeSanitizeAttributes\", (node) => {\n    if (node.tagName === \"A\" && node.hasAttribute(\"target\"))\n      node.setAttribute(\"data-temp-href-target\", node.getAt"
+      },
+      {
+        "file": "flows/relay-pairing.md",
+        "index": 0,
+        "status": "unavailable",
+        "reason": "DOMPurify.addHook is not a function. (In 'DOMPurify.addHook(\"beforeSanitizeAttributes\", (node) => {\n    if (node.tagName === \"A\" && node.hasAttribute(\"target\"))\n      node.setAttribute(\"data-temp-href-target\", node.getAt"
+      },
+      {
+        "file": "flows/remote-agent-delegation.md",
+        "index": 0,
+        "status": "unavailable",
+        "reason": "DOMPurify.addHook is not a function. (In 'DOMPurify.addHook(\"beforeSanitizeAttributes\", (node) => {\n    if (node.tagName === \"A\" && node.hasAttribute(\"target\"))\n      node.setAttribute(\"data-temp-href-target\", node.getAt"
+      },
+      {
+        "file": "flows/remote-desktop.md",
+        "index": 0,
+        "status": "unavailable",
+        "reason": "DOMPurify.addHook is not a function. (In 'DOMPurify.addHook(\"beforeSanitizeAttributes\", (node) => {\n    if (node.tagName === \"A\" && node.hasAttribute(\"target\"))\n      node.setAttribute(\"data-temp-href-target\", node.getAt"
+      },
+      {
+        "file": "flows/wiki-lifecycle.md",
+        "index": 0,
+        "status": "unavailable",
+        "reason": "DOMPurify.addHook is not a function. (In 'DOMPurify.addHook(\"beforeSanitizeAttributes\", (node) => {\n    if (node.tagName === \"A\" && node.hasAttribute(\"target\"))\n      node.setAttribute(\"data-temp-href-target\", node.getAt"
+      },
+      {
+        "file": "flows/wiki-reading.md",
+        "index": 0,
+        "status": "unavailable",
+        "reason": "DOMPurify.addHook is not a function. (In 'DOMPurify.addHook(\"beforeSanitizeAttributes\", (node) => {\n    if (node.tagName === \"A\" && node.hasAttribute(\"target\"))\n      node.setAttribute(\"data-temp-href-target\", node.getAt"
+      }
+    ]
+  },
+  "source_consistency": {
+    "head_unchanged": true,
+    "path_list_unchanged": true,
+    "source_contents_unchanged": true,
+    "scoped_source_paths": 2119,
+    "source_path_digest": "4b6e9c9f1fd6037c3a9f7dcc72bf080bd4ed502eef643d541f60c917ca66d430",
+    "source_content_digest": "d0fa2dd9f61a9187275ba3c7b295ef21d7ee2f611d5d76f5ddf4948ae130873e",
+    "uncommitted_paths": []
+  }
+}

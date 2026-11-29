@@ -825,40 +825,47 @@
   padding: 6px 0;
   font-size: 11px;
 }
+.wiki-comparison {
+  container: wiki-comparison / inline-size;
+}
 .wiki-compare-controls {
-  display: flex;
-  align-items: flex-end;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto;
+  align-items: end;
   gap: 10px;
   margin: 18px 0;
 }
 .wiki-compare-controls > svg {
-  margin-bottom: 10px;
+  margin-bottom: 9px;
   color: var(--muted);
-  flex-shrink: 0;
 }
-.wiki-compare-controls label {
-  flex: 1;
+.wiki-compare-field {
+  display: grid;
+  gap: 5px;
   min-width: 0;
   font-size: 11px;
   color: var(--muted);
 }
-.wiki-compare-controls select,
-.wiki-diff-title select {
-  width: 100%;
-  min-width: 0;
-  display: block;
-  margin-top: 5px;
-  border-radius: 6px;
-  padding: 8px;
-  border: 1px solid var(--line);
-  background: var(--surface);
-  color: var(--text);
-  font-size: 11px;
-}
-.wiki-compare-controls .primary {
+.wiki-empty > .primary,
+.wiki-compare-controls > .primary {
+  width: auto;
+  min-height: 34px;
+  justify-content: center;
+  margin: 0;
   padding: 8px 13px;
   font-size: 12px;
   border-radius: 6px;
+}
+@container wiki-comparison (width < 450px) {
+  .wiki-compare-controls {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .wiki-compare-controls > svg {
+    display: none;
+  }
+  .wiki-compare-controls > .primary {
+    justify-self: end;
+  }
 }
 .wiki-diff-title {
   display: flex;
@@ -868,10 +875,9 @@
   margin: 20px 0 12px;
   font-size: 12px;
 }
-.wiki-diff-title select {
-  width: auto;
-  max-width: 100%;
-  margin: 0 0 0 auto;
+.wiki-diff-title > .custom-select {
+  width: min(320px, 100%);
+  margin-inline-start: auto;
 }
 .wiki-change-summary,
 .wiki-graph-changes {
@@ -1076,15 +1082,6 @@
   }
   .wiki-history-page {
     padding: 28px 20px;
-  }
-  .wiki-compare-controls {
-    flex-wrap: wrap;
-  }
-  .wiki-compare-controls label {
-    flex-basis: 40%;
-  }
-  .wiki-compare-controls .primary {
-    margin-left: auto;
   }
   .wiki-revision {
     gap: 9px;

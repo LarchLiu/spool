@@ -223,30 +223,80 @@ try {
       await history.click();
       if (revisions.length > 1) {
         const controls = page.locator(".wiki-compare-controls");
+        const fromLabel = locale === "en" ? "From" : "从";
+        const toLabel = locale === "en" ? "To" : "到";
+        const from = controls.getByRole("button", { name: fromLabel, exact: true });
+        const to = controls.getByRole("button", { name: toLabel, exact: true });
+        const listbox = name => page.getByRole("listbox", { name, exact: true });
+        const versionOption = (name, index) => listbox(name).getByRole("option", { name: revisions[index].revision_id, exact: true });
         const compare = controls.getByRole("button", { name: locale === "en" ? "Compare" : "比较", exact: true });
         const pending = controls.getByRole("button", { name: locale === "en" ? "Loading…" : "正在加载…", exact: true });
+        async function assertComparisonLayout(stacked) {
+          const [form, older, newer, action] = await Promise.all([controls, from, to, compare].map(control => control.boundingBox()));
+          assert.ok(action.width < form.width / 2, "Compare stays compact");
+          assert.ok(older.width >= 160 && newer.width >= 160, "Both version selectors have room for revision IDs");
+          assert.ok(action.x + action.width <= form.x + form.width + 1, "Compare stays inside the form");
+          if (stacked) {
+            assert.ok(newer.y > older.y + older.height && action.y > newer.y + newer.height, "Version selectors and Compare stack without overlap in a narrow pane");
+          } else {
+            assert.ok(newer.x > older.x + older.width && action.x > newer.x + newer.width, "Version selectors and Compare share a row without overlap");
+            assert.ok(Math.abs(action.y + action.height - newer.y - newer.height) < 1, "Compare aligns with the selectors");
+          }
+        }
+        await assertComparisonLayout(width < 720);
+        await to.click();
+        await listbox(toLabel).waitFor();
+        assert.equal(await listbox(toLabel).getByRole("option", { selected: true }).textContent(), revisions[0].revision_id);
+        await page.keyboard.press("Escape");
+        await listbox(toLabel).waitFor({ state: "detached" });
+        assert.equal(await to.evaluate(button => button === document.activeElement), true, "Escape returns focus to the version picker");
         if (width === 1440 && theme === "light") {
+          await page.setViewportSize({ width: 730, height: 950 });
+          await assertComparisonLayout(true);
+          await page.setViewportSize({ width, height: 950 });
           holdComparison = true;
           await compare.click();
           await pending.waitFor();
-          await controls.getByRole("combobox", { name: "From" }).selectOption(revisions[0].revision_id);
+          await from.press("ArrowDown");
+          await versionOption(fromLabel, 1).waitFor();
+          assert.equal(await versionOption(fromLabel, 1).evaluate(option => option === document.activeElement), true, "Keyboard opening focuses the current revision");
+          await page.keyboard.press("Home");
+          await page.keyboard.press("Enter");
           await compare.waitFor();
           assert.equal(await compare.isDisabled(), true, "Equal versions are not compared and do not show a busy state");
           assert.equal(await page.locator(".wiki-diff-title").count(), 0);
           holdComparison = false;
           comparisonGate.resolve();
-          await controls.getByRole("combobox", { name: "From" }).selectOption(revisions[1].revision_id);
+          await from.click();
+          await versionOption(fromLabel, 1).click();
         } else await compare.click();
-        await page.locator(".wiki-diff-title select").waitFor();
-        assert.ok(await page.locator(".wiki-diff-title option").count() > 0);
+        const changedLabel = locale === "en" ? "Changed document" : "变更文档";
+        const changed = page.locator(".wiki-diff-title").getByRole("button", { name: changedLabel, exact: true });
+        await changed.click();
+        const documents = listbox(changedLabel).getByRole("option");
+        await documents.first().waitFor();
+        const selected = listbox(changedLabel).getByRole("option", { selected: true });
+        assert.equal(await changed.textContent(), await selected.textContent(), "The active document is marked in the menu");
+        if (await documents.count() > 1) {
+          const next = documents.nth(1);
+          const label = await next.textContent();
+          await next.click();
+          assert.equal(await changed.textContent(), label);
+          const path = label.slice(label.indexOf(" · ") + 3);
+          await page.locator("diffs-container").getByText(path, { exact: true }).waitFor();
+        } else await page.keyboard.press("Escape");
+        await listbox(changedLabel).waitFor({ state: "detached" });
         await page.locator("diffs-container").waitFor();
         await page.screenshot({ path: path.join(output, `history-${width}-${theme}.png`) });
-        const oldVersion = page.locator(".wiki-revision").nth(1).getByRole("button");
+        const archivedIndex = revisions.findIndex((r, index) => index > 0 && r.validation !== "passed");
+        const oldIndex = archivedIndex > 0 ? archivedIndex : 1;
+        const oldVersion = page.locator(".wiki-revision").nth(oldIndex).getByRole("button");
         const saved = page.locator(".wiki-notice").filter({ hasText: locale === "en" ? "Viewing a saved version" : "正在阅读历史版本" });
         await oldVersion.click();
         await saved.waitFor();
-        await page.locator(".wiki-notice").filter({ hasText: locale === "en" ? "not validated" : "未校验" }).waitFor();
         await page.locator(".wiki-article h1").waitFor();
+        const unverified = page.locator(".wiki-notice").filter({ hasText: locale === "en" ? "not validated" : "未校验" });
+        assert.equal(await unverified.isVisible(), archivedIndex > 0, "The historical notice follows the selected revision's validation");
         await page.locator(".wiki-mode button").nth(2).click();
         await oldVersion.click();
         await page.locator(".wiki-article h1").waitFor();
@@ -258,8 +308,15 @@ try {
       empty = true; await page.locator(".wiki-toolbar-actions > .icon").nth(1).click(); await page.locator(".wiki-empty code").waitFor();
       await page.screenshot({ path: path.join(output, `empty-${width}-${theme}.png`) });
       revoked = true; await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-      await page.getByRole("alert").waitFor(); assert.equal(await page.locator(".wiki-article").count(), 0, "Revoked access clears document content");
+      const alert = page.getByRole("alert");
+      await alert.waitFor(); assert.equal(await page.locator(".wiki-article").count(), 0, "Revoked access clears document content");
       assert.equal(await page.locator(".wiki-document-list button").count(), 0);
+      const retry = alert.getByRole("button", { name: locale === "en" ? "Retry" : "重试", exact: true });
+      const [container, action] = await Promise.all([alert.boundingBox(), retry.boundingBox()]);
+      assert.ok(action.width < container.width / 2, "Retry stays compact");
+      assert.ok(Math.abs(action.x + action.width / 2 - container.x - container.width / 2) < 1, "Retry stays centered");
+      revoked = false; empty = false;
+      await retry.click(); await page.locator(".wiki-article h1").waitFor();
       assert.deepEqual(errors, []); report.push({ width, theme, locale, documents: latest.documents.length, passed: true });
     } catch (error) {
       const page = context.pages().at(-1);

@@ -34,7 +34,7 @@ flowchart TD
 2. 检查项目归属账号、AI 工具、实际仓库来源与 GitHub 工具，再取得共享任务台账访问资格。执行中还使用单任务占用，避免同一任务被并行执行。[ref: internal/workspace/issues_scheduler.go:150] [ref: internal/workspace/issues_scheduler.go:174] [ref: internal/workspace/issues_scheduler.go:307]
 3. 从远端快照同步任务，先恢复已结束执行者留下的处理中任务，再选新任务；标签重叠的任务受共同占用限制，未配置标签则按项目整体占用。[ref: internal/workspace/issues_scheduler.go:202] [ref: internal/issues/ledger.go:269] [ref: internal/issues/ledger.go:281]
 4. 在认领前重新确认计划和资格，建立由负责人控制的任务会话；新任务固定分支与工作副本位置，保存认领和恢复记录后才交给 AI。[ref: internal/workspace/issues_scheduler.go:244] [ref: internal/workspace/issues_settings.go:140] [ref: internal/workspace/issues_scheduler.go:281]
-5. AI 获取任务说明、评论、仓库、工作副本及自己的任务记录；共享台账由系统维护。任务会话执行期间仍可出现人工审批，负责人应保持响应。[ref: internal/workspace/issues_scheduler.go:237] [ref: internal/workspace/issues_scheduler.go:324] [ref: internal/issues/task.go:26] [ref: internal/workspace/server.go:1225]
+5. AI 获取任务说明、评论、仓库、工作副本及自己的任务记录；共享台账由系统维护。任务会话执行期间仍可出现人工审批，负责人应保持响应。[ref: internal/workspace/issues_scheduler.go:237] [ref: internal/workspace/issues_scheduler.go:324] [ref: internal/issues/task.go:26] [ref: internal/workspace/server.go:1227]
 
    执行约定要求 AI 使用独立工作副本、从最新 `dev` 开始，验证通过才推送并创建 PR；登记的工作副本路径不代表目录已经创建。这些要求有赖执行工具遵守任务约定，独立验收边界见风险 R05。[ref: internal/workspace/issues_prompt.go:67] [ref: internal/workspace/issues_prompt.go:71]
 6. 等到实际执行清理结束并合并任务记录后才释放本轮占用。异常时最多用 30 秒的独立收尾窗口尝试合并本地进度；这不保证外部系统已恢复。[ref: internal/workspace/issues_scheduler.go:332] [ref: internal/workspace/issues_state.go:106]
@@ -42,4 +42,4 @@ flowchart TD
 
 ## 异常、逆向与兜底
 
-失败或中断保留处理中、分支、工作副本及恢复说明，下次符合条件的计划优先恢复；缺失恢复定位或台账归属冲突时要求人工核实。系统没有承诺无限自动重试次数，也不会因本轮失败自动回滚项目文件。负责人可进入原任务会话继续要求修正，后续消息走自动化专用续办流程。[ref: internal/workspace/issues_scheduler.go:234] [ref: internal/workspace/issues_scheduler.go:335] [ref: internal/workspace/issues_state.go:120] [ref: internal/workspace/server.go:981]
+失败或中断保留处理中、分支、工作副本及恢复说明，下次符合条件的计划优先恢复；缺失恢复定位或台账归属冲突时要求人工核实。系统没有承诺无限自动重试次数，也不会因本轮失败自动回滚项目文件。负责人可进入原任务会话继续要求修正，后续消息走自动化专用续办流程。[ref: internal/workspace/issues_scheduler.go:234] [ref: internal/workspace/issues_scheduler.go:335] [ref: internal/workspace/issues_state.go:120] [ref: internal/workspace/server.go:983]

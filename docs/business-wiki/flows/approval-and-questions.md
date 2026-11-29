@@ -33,4 +33,4 @@ flowchart TD
 
 ## 异常、逆向与兜底
 
-校验错误可修正后重交；已失效请求应刷新当前会话，不能凭旧界面继续操作。批准或拒绝只回答当前工具请求，工具如何继续或失败由其执行语义决定，不能把“拒绝一次命令”直接写成“整个任务已取消”。远端任务的审批也必须走人工控制入口，AI 自动委派工具没有代批能力。[ref: internal/workspace/composer_api.go:313] [ref: internal/workspace/server.go:1225] [ref: internal/workspace/agent_mcp.go:136]
+校验错误可修正后重交；已失效请求应刷新当前会话，不能凭旧界面继续操作。批准或拒绝只回答当前工具请求，工具如何继续或失败由其执行语义决定，不能把“拒绝一次命令”直接写成“整个任务已取消”。远端任务的审批也必须走人工控制入口，AI 自动委派工具没有代批能力。[ref: internal/workspace/composer_api.go:313] [ref: internal/workspace/server.go:1227] [ref: internal/workspace/agent_mcp.go:136]

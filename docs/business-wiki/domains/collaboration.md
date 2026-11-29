@@ -9,9 +9,9 @@
 | 功能名称 | 触发方式 | 适用角色 | 业务目的 | 涉及核心数据 | 关联流程文档 |
 | --- | --- | --- | --- | --- | --- |
 | 项目共享会话与任务负责人协作 | 管理配置后成员查看或操作 | 项目成员、任务负责人 | 共同阅读、接管或审批工作 [ref: internal/workspace/management.go:555] | 会话、成员、协作者 | [协作与人员消息](../flows/collaboration-messaging.md) |
-| 在线成员与资料展示 | 客户端保持连接、上报可见性 | 已登录用户 | 找到可沟通人员并识别参与者 [ref: internal/workspace/server.go:325] [ref: internal/workspace/server.go:434] | 资料、在线状态 | [协作与人员消息](../flows/collaboration-messaging.md) |
+| 在线成员与资料展示 | 客户端保持连接、上报可见性 | 已登录用户 | 找到可沟通人员并识别参与者 [ref: internal/workspace/server.go:325] [ref: internal/workspace/server.go:436] | 资料、在线状态 | [协作与人员消息](../flows/collaboration-messaging.md) |
 | 私信、临时群组及在线群聊 | 用户创建、邀请与发送 | 在线用户；临时群成员 | 进行即时沟通 [ref: internal/workspace/direct_messages.go:130] [ref: internal/workspace/direct_messages.go:234] | 临时群、实时消息 | [协作与人员消息](../flows/collaboration-messaging.md) |
-| 完成、失败与待审批提示 | 执行结束或 AI 请求审批 | 会话归属人、负责人、参与者中的获授权人员 | 将注意力引回待处理工作 [ref: internal/workspace/server.go:1189] [ref: internal/workspace/composer_api.go:263] | 执行事件、会话访问权 | [通知分发](../flows/notifications.md) |
+| 完成、失败与待审批提示 | 执行结束或 AI 请求审批 | 会话归属人、负责人、参与者中的获授权人员 | 将注意力引回待处理工作 [ref: internal/workspace/server.go:1191] [ref: internal/workspace/composer_api.go:263] | 执行事件、会话访问权 | [通知分发](../flows/notifications.md) |
 | 浏览器推送订阅与撤销 | 用户许可、订阅、退出登录 | 支持推送的浏览器用户 | 接收后台提醒 [ref: internal/workspace/web_push.go:142] [ref: internal/workspace/auth.go:95] | 推送订阅、登录记录 | [通知分发](../flows/notifications.md) |
 | 外观、语言、头像与侧栏偏好 | 用户操作 | 已登录用户 | 提供个人化工作环境 [ref: internal/workspace/server.go:332] [ref: internal/workspace/server.go:355] | 用户资料、偏好、导航 | [协作与人员消息](../flows/collaboration-messaging.md) |
 

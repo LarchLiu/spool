@@ -152,7 +152,8 @@ public class NativeWikiReaderTest {
             AtomicInteger bundleReads = new AtomicInteger();
             List<String> versions = new ArrayList<>();
             List<NativeFileBrowser.Completion> responses = new ArrayList<>();
-            NativeWikiReader reader = new NativeWikiReader(new NativeUi(controller.get(), false, "en"),
+            NativeUi ui = new NativeUi(controller.get(), false, "en");
+            NativeWikiReader reader = new NativeWikiReader(ui,
                     "project-123", "account-123", "Example", "Server", (path, done) -> {
                         String revision = android.net.Uri.parse(path).getQueryParameter("revision");
                         if (revision.isEmpty()) {
@@ -163,8 +164,28 @@ public class NativeWikiReaderTest {
             try {
                 var looper = Shadows.shadowOf(Looper.getMainLooper());
                 reader.show(); looper.idle();
-                text(reader.toolbar, "History").performClick(); text(reader.body, "Compare").performClick();
-                responses.get(0).done(old, null); responses.get(1).done(saved, null);
+                text(reader.toolbar, "History").performClick();
+                looper.idle();
+                View compare = text(reader.body, "Compare");
+                layout(reader);
+                reader.scroll.scrollTo(0, reader.body.getHeight());
+                assertTrue("Compare should be narrower than the version selectors", compare.getWidth() > 0 && compare.getWidth() < reader.body.getWidth() / 2);
+                View from = control(reader.body, "From"), to = control(reader.body, "To");
+                from.performClick(); looper.idle();
+                assertNotNull(ui.activePopover);
+                View latestOption = control(ui.activePopover.content, "latest");
+                assertTrue(control(ui.activePopover.content, "old").isSelected());
+                latestOption.performClick();
+                assertNull(ui.activePopover);
+                assertFalse("Identical revisions cannot be compared", compare.isEnabled());
+                assertTrue(versions.isEmpty());
+                to.performClick(); looper.idle();
+                assertNotNull(ui.activePopover);
+                assertTrue(control(ui.activePopover.content, "latest").isSelected());
+                control(ui.activePopover.content, "old").performClick();
+                assertTrue(compare.isEnabled());
+                compare.performClick();
+                responses.get(0).done(saved, null); responses.get(1).done(old, null);
                 View diff = text(reader.body, "1 changed documents");
                 assertNotNull(diff);
                 assertFalse(text(reader.toolbar, "History").isSelected());
@@ -173,20 +194,20 @@ public class NativeWikiReaderTest {
                 looper.idleFor(Duration.ofSeconds(31));
                 assertTrue(bundleReads.get() > beforePoll);
                 assertSame(diff, text(reader.body, "1 changed documents"));
-                assertEquals(List.of("old", "latest"), versions);
+                assertEquals(List.of("latest", "old"), versions);
                 control(reader.shell, "Refresh").performClick();
-                responses.get(2).done(old, null);
-                assertEquals(List.of("old", "latest", "old", "latest"), versions);
-                assertTrue(visible(text(reader.body, "old → latest")));
+                responses.get(2).done(saved, null);
+                assertEquals(List.of("latest", "old", "latest", "old"), versions);
+                assertTrue(visible(text(reader.body, "latest → old")));
                 current[0] = null;
                 looper.idleFor(Duration.ofSeconds(31));
                 assertTrue(visible(text(reader.body, "Access removed")));
-                responses.get(3).done(saved, null);
+                responses.get(3).done(old, null);
                 assertNull(text(reader.body, "1 changed documents"));
                 assertTrue(visible(text(reader.body, "Wiki unavailable")));
                 current[0] = saved;
                 looper.idleFor(Duration.ofSeconds(31));
-                responses.get(4).done(old, null); responses.get(5).done(saved, null);
+                responses.get(4).done(saved, null); responses.get(5).done(old, null);
                 assertTrue(visible(text(reader.body, "1 changed documents")));
                 control(reader.shell, "Back").performClick();
                 assertTrue(text(reader.toolbar, "Read").isSelected());

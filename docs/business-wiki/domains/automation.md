@@ -12,7 +12,7 @@
 | 定期发现与领取 Issue | 系统定时 | 调度系统 | 选择符合条件且未冲突的任务 [ref: internal/workspace/issues_scheduler.go:64] | Issue 快照、任务台账、调度运行 | [Issue 到交付](../flows/issue-to-delivery.md) |
 | 隔离执行与任务会话 | 调度选中任务 | AI 执行者、任务负责人 | 在独立工作副本中处理并供人员跟进 [ref: internal/workspace/issues_scheduler.go:269] | 任务会话、分支、工作副本 | [Issue 到交付](../flows/issue-to-delivery.md) |
 | 故障恢复和产出核验 | 执行结束、下一轮调度 | 调度系统、任务负责人 | 保留进度并以 GitHub 事实确认 PR 或关闭 [ref: internal/workspace/issues_state.go:106] | 台账、验证说明、PR | [Issue 到交付](../flows/issue-to-delivery.md) |
-| 负责人继续任务会话 | 人工发送后续要求 | 具备控制权的任务负责人 | 审查后继续修正，复用自动化后续处理规则 [ref: internal/workspace/server.go:981] | 任务会话、执行回合、台账 | [Issue 到交付](../flows/issue-to-delivery.md) |
+| 负责人继续任务会话 | 人工发送后续要求 | 具备控制权的任务负责人 | 审查后继续修正，复用自动化后续处理规则 [ref: internal/workspace/server.go:983] | 任务会话、执行回合、台账 | [Issue 到交付](../flows/issue-to-delivery.md) |
 
 ## 核心业务规则与限制
 
@@ -28,4 +28,4 @@
 
 ## 三端口径
 
-计划在主机执行，与打开哪个客户端无关；Desktop/服务器管理命令承担配置，获授权客户端通过任务会话查看与干预。不能把 Android 连接设置误写成独立的任务调度器。[ref: cmd/server/cli_issues.go:16] [ref: internal/workspace/issues_scheduler.go:23] [ref: internal/workspace/server.go:981] [ref: android/README.md:3]
+计划在主机执行，与打开哪个客户端无关；Desktop/服务器管理命令承担配置，获授权客户端通过任务会话查看与干预。不能把 Android 连接设置误写成独立的任务调度器。[ref: cmd/server/cli_issues.go:16] [ref: internal/workspace/issues_scheduler.go:23] [ref: internal/workspace/server.go:983] [ref: android/README.md:3]

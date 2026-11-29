@@ -1,58 +1,63 @@
-# 项目 Wiki 创建、更新与版本查询
+# 项目 Wiki 维护、修订与版本发布
 
 ## 流程概述
 
-获会话控制权的成员从 `/` 菜单进入 Wiki，再选择创建、更新、重新生成、询问或评估变更。选择只填入命令草稿，发送后由当前主机上的 AI 工具执行；项目知识以文档、影响图谱及版本快照保存在项目 Wiki 目录。[ref: web/src/slash-commands.ts:29] [ref: web/src/main.tsx:2003] [ref: android/app/src/main/java/com/cloudgeek/spool/android/NativeComposerCommands.java:168] [ref: internal/builtinskills/wiki.go:26]
+会话操作者从 Wiki 二级菜单选择创建、更新、修订、重新生成、询问或评估，选择只填入草稿，发送后由主机上的 AI 工具执行。写入产物保存在项目 Wiki 目录，阅读与版本比较另有[独立只读入口](wiki-reading.md)。[ref: web/src/slash-commands.ts:29] [ref: web/src/main.tsx:2003] [ref: internal/builtinskills/wiki.go:24]
 
 ```mermaid
 flowchart TD
-    menu["成员进入 Wiki 二级菜单并选择操作"] --> draft["填入草稿，按需补充问题或需求"]
-    draft --> send["用户发送，检查会话控制权与工具条件"]
-    send --> valid{"操作和必填内容有效？"}
-    valid -->|"否"| reject["提示修正，不执行 Wiki 任务"]
-    valid -->|"是"| inject["为本次请求提供内置任务说明与版本约定"]
-    inject --> mode{"本次要写入 Wiki？"}
-    mode -->|"询问或评估"| read["读取文档与快照，过期或未知时回查源码"]
-    read --> answer["回答问题、历史差异或变更影响，不写新版本"]
-    mode -->|"创建、更新或重新生成"| lock{"执行者能取得排他写入资格？"}
-    lock -->|"否"| wait["报告占用，保留现有产物"]
-    lock -->|"是"| preserve["登记运行，核对历史，必要时原样留存旧产物"]
-    preserve --> progress["记录进行中，保留最后成功版本指针"]
-    progress --> analyze["核对源码与范围，更新文档、关系图谱和证据"]
-    analyze --> check{"产物校验及源码一致性检查通过？"}
-    check -->|"否"| failed["记录失败或未完成，不推进成功版本"]
-    check -->|"是"| unchanged{"已有有效版本且内容、范围、基线均未变化？"}
-    unchanged -->|"是，且非重新生成或升级"| noop["只记录无变化检查，沿用原版本"]
-    unchanged -->|"否"| snapshot["保存完整候选快照并重读核对摘要与元数据"]
-    snapshot --> publish["先完成快照，再一次替换根状态发布成功版本"]
-    publish --> finish["完成运行记录，展示变化说明并释放写入资格"]
+    menu["选择 Wiki 操作并补全草稿"] --> send["发送并检查会话控制权及工具条件"]
+    send --> valid{"操作及必填内容有效？"}
+    valid -->|"否"| reject["提示修正"]
+    valid -->|"是"| inject["提供本次任务说明、版本与修订约定"]
+    inject --> mode{"是否写入 Wiki？"}
+    mode -->|"询问或评估"| read["读取文档与历史，必要时回查源码后回答"]
+    mode -->|"创建、更新、修订或重新生成"| existing{"修订时已有 Wiki？"}
+    existing -->|"否"| missing["提示先创建，不擅自建库"]
+    existing -->|"是或其他写入操作"| lock{"可取得排他写入资格？"}
+    lock -->|"否"| busy["报告占用，保留原产物"]
+    lock -->|"是"| preserve["核对成功历史，必要时留存工作副本并登记运行"]
+    preserve --> clarify{"修订在改写前确需澄清？"}
+    clarify -->|"是"| awaitInput["保存可共享摘要并释放锁等待；恢复时重新核对"]
+    awaitInput --> lock
+    clarify -->|"否"| progress["记录进行中，保留上次成功指针"]
+    progress --> analyze["分析源码或修订要求，更新文档与图谱"]
+    analyze --> check{"全套产物及源码一致性通过？"}
+    check -->|"否"| failed["保留未完成状态与旧指针"]
+    check -->|"是"| unchanged{"有效更新且内容、范围、基线及要求均未变？"}
+    unchanged -->|"是"| noop["只记无变化检查，沿用原版"]
+    unchanged -->|"否，包括仅新增修订结果"| snapshot["保存完整候选快照并重新核对"]
+    snapshot --> publish["完成快照后一次替换根状态发布"]
+    publish --> finish["完成运行记录并释放锁"]
 ```
 
-写入分支描述的是 **skill 约定的执行流程**。当前应用负责菜单、请求校验与说明注入，没有独立 Wiki 服务替执行者完成锁定和验收；发现历史损坏须在改写前停止，不能把图中的每一步都视为服务端自动事务。[ref: internal/builtinskills/wiki.go:52] [ref: skills/business-wiki/SKILL.md:65] [ref: skills/business-wiki/references/version-history.md:51]
+图中写入分支是内置执行约定，应用负责命令校验与说明注入，AI 执行者负责互斥、文件改写和发布。阅读器已有独立摘要检查，但不能替代生成时的规则核实或共享内容筛选。[ref: internal/builtinskills/wiki.go:50] [ref: skills/business-wiki/references/version-history.md:53] [ref: internal/wiki/reader.go:309]
 
-## 五项操作与边界
+## 六项操作与边界
 
-| 操作 | 使用时机 | 预期结果与限制 | 依据 |
+| 操作 | 使用时机 | 结果与限制 | 依据 |
 | --- | --- | --- | --- |
-| 创建 Wiki | 当前项目首次建库 | 分析范围并生成初始文档、图谱和首个成功版本；已有完整 Wiki 时提示更新或重新生成 | [ref: internal/builtinskills/wiki.go:26] |
-| 更新 Wiki | 源码或知识内容变化 | 比较变更、更新相关内容并校验全套产物；基线无效或上次含未提交源码时全量复核 | [ref: internal/builtinskills/wiki.go:28] [ref: skills/business-wiki/SKILL.md:65] |
-| 重新生成 | 需要重新分析当前全部范围 | 保留旧历史与用户维护文件，忽略增量跳过条件，校验后产生新版本 | [ref: internal/builtinskills/wiki.go:30] |
-| 询问 Wiki | 了解规则、更新记录或版本差异 | 须填写问题，默认只读；可读取文档、快照并回查对应源码 | [ref: internal/builtinskills/wiki.go:35] |
-| 评估变更 | 讨论需求影响 | 须填写需求描述，分析功能、流程、状态和客户端；默认不改文档或状态 | [ref: internal/builtinskills/wiki.go:40] |
+| 创建 | 首次建库 | 生成初始文档和版本；已有完整 Wiki 时提示更新或重新生成 | [ref: internal/builtinskills/wiki.go:25] |
+| 更新 | 源码变化 | 有效基线时比较变更；前次源码含未提交内容或基线失效时全量核对；真正无变化只登记检查 | [ref: internal/builtinskills/wiki.go:27] [ref: skills/business-wiki/SKILL.md:65] |
+| 修订 | 调整事实、遗漏、术语或表达 | 必须已有 Wiki；只保存可共享的要求摘要与处理结果；即使只有修订记录变化也发布版本 | [ref: internal/builtinskills/wiki.go:29] [ref: skills/business-wiki/references/content-revision.md:17] |
+| 重新生成 | 重查当前全范围 | 沿用已有范围，保留历史与用户文件，忽略增量跳过条件 | [ref: internal/builtinskills/wiki.go:34] |
+| 询问 | 查规则、历史或版本差异 | 须有问题，默认只读，必要时回查源码，不创建运行或版本 | [ref: internal/builtinskills/wiki.go:36] |
+| 评估 | 讨论需求影响 | 须有需求描述，核实流程、状态和三端影响，默认不改文件 | [ref: internal/builtinskills/wiki.go:41] |
 
-## 关键节点
+## 关键节点与数据变化
 
-1. **先检查操作资格。** Wiki 沿用当前项目和会话，发送仍要求控制权、工具可用和有效权限选择。会话忙碌时的命令不能插入当前执行或当作普通待发消息；菜单选择也不会绕过发送按钮立即执行。[ref: internal/workspace/server.go:754] [ref: internal/workspace/server.go:858] [ref: internal/workspace/message_queue.go:444] [ref: android/app/src/main/java/com/cloudgeek/spool/android/NativeComposerCommands.java:168]
-2. **按本次请求提供任务说明。** 主机在原始输入校验后，读取随应用内置的标准 skill 及版本约定，再交给 AI；普通输入原样通过。说明要求只处理本次显式 Wiki 任务，禁止安装 skill 或修改 AI 工具配置。后续普通消息不重新注入，既有说明可能仍在工具原生历史中。[ref: resources.go:18] [ref: internal/agent/process.go:258] [ref: internal/builtinskills/wiki.go:16] [ref: internal/builtinskills/wiki.go:52]
-3. **写入前保护旧知识。** 默认使用项目内已有的独立 Wiki 目录，否则使用 `docs/business-wiki/`；只管理本 skill 的产物。执行者先确认互斥、登记运行及核对上一成功快照。首次迁移旧文档时，原样保存旧文件和旧状态并标为未校验导入，不补造以往成功版本。[ref: skills/business-wiki/SKILL.md:51] [ref: skills/business-wiki/references/version-history.md:51]
-4. **区分文档版本与源码基线。** Wiki 版本号独立于源码提交；每版保存完整文档字节、状态、摘要和变化说明。同一源码提交可有多个 Wiki 版本；含未提交源码时，文档可以还原，源码 SHA 本身不能还原那部分代码。[ref: skills/business-wiki/references/version-history.md:19] [ref: skills/business-wiki/references/version-history.md:49]
-5. **校验后才发布。** 全套文档须通过链接、图谱字段/关系、源码引用和图表校验，并复核分析期间源码未变。执行者保存并校验候选快照，先完成版本目录，再一次替换根状态的完成标志和版本指针；根状态是唯一发布点。[ref: skills/business-wiki/SKILL.md:244] [ref: skills/business-wiki/references/version-history.md:60]
-6. **从快照比较历史。** 默认比较当前成功版本与其父版本，展示业务摘要、文档增删改和图谱关系变化；导入留存、失败记录和无变化检查分别标识。查询不自动生成新版本，也不回滚工作文件，查看方法见[版本指南](../history.md)。[ref: skills/business-wiki/references/version-history.md:69] [ref: internal/builtinskills/wiki.go:35]
+1. **资格与材料校验。** 发送仍要求会话控制权、有效工具及材料；菜单不会自行执行，命令也不能绕过忙碌保护。修订、询问和评估在共享界面、Android 及主机入口都有必填检查。[ref: internal/workspace/server.go:758] [ref: internal/workspace/message_queue.go:444] [ref: web/src/slash-commands.ts:71] [ref: android/app/src/main/java/com/cloudgeek/spool/android/NativeWikiCommands.java:51] [ref: internal/builtinskills/wiki.go:29]
+2. **按请求追加内置资源。** 主机在原始输入校验后，为显式 Wiki 请求附加任务、版本和修订说明；不安装到工具目录、不改配置。普通后续输入不重复注入，但说明可能仍存在于工具原生历史中；相关自然语言补充可在同一修订任务继续。[ref: internal/agent/process.go:258] [ref: internal/builtinskills/wiki.go:50] [ref: internal/agent/user_text.go:170] [ref: skills/business-wiki/references/content-revision.md:14]
+3. **保护更新前知识。** 沿用指定或已有独立目录，否则用默认目录；先确认成功快照可读，工作副本有编辑时原样导入留存。已登记成功历史损坏则停止，不能覆盖。进行中状态保留最后成功指针，供读者继续使用旧版。[ref: skills/business-wiki/SKILL.md:51] [ref: skills/business-wiki/SKILL.md:65] [ref: skills/business-wiki/references/version-history.md:53]
+4. **修订任务独立于版本。** 尚未发布时更新当前运行摘要，发布后继续补充则建立新运行和新版本，沿用同一修订任务身份；正常父版本始终指向项目最新成功版。改写前确需澄清时可保存可共享摘要并释放锁，恢复时重查现场；已改写不能伪装成尚未开始。[ref: skills/business-wiki/references/content-revision.md:12] [ref: skills/business-wiki/references/content-revision.md:13] [ref: skills/business-wiki/references/content-revision.md:15]
+5. **项目共享边界。** 不将聊天原话、私聊引用、敏感内容或澄清对话写入任何 Wiki 产物和记录。要求与源码不符时说明未采纳或部分采纳；持续适用的写作口径保存在完成状态，后续更新和重新生成继续读取。[ref: skills/business-wiki/references/content-revision.md:7] [ref: skills/business-wiki/references/content-revision.md:16] [ref: skills/business-wiki/references/content-revision.md:55]
+6. **校验与发布。** 检查全套链接、图谱关系、源码引用与图表，再核对源码未变；保存完整候选文档、状态、摘要和说明，重读后移入不可覆盖的版本目录，最后一次替换根状态发布。仅新增可共享修订结果也产生记录版本，不能被无变化快捷路径跳过。[ref: skills/business-wiki/SKILL.md:266] [ref: skills/business-wiki/references/version-history.md:61] [ref: skills/business-wiki/references/content-revision.md:17]
+7. **历史查询与比较。** AI 可按成功父链查询并结合运行记录解释失败、等待和无变化检查；阅读器展示成功父链和修订摘要，未完成运行另用会话询问。历史查看不恢复工作文件，具体方式见[版本指南](../history.md)。[ref: skills/business-wiki/references/version-history.md:76] [ref: internal/wiki/reader.go:214] [ref: skills/business-wiki/references/content-revision.md:17]
 
 ## 异常、逆向与兜底
 
-无写入资格、旧成功快照损坏或旧内容无法留存时，应停止改写。执行失败或被中断时，当前工作文件可能已有部分变化，根状态继续指向上一成功版本；首次尚无成功版本则保持空指针。候选快照或 AI 的完成回复不能代替成功发布证据，重试前需先核对运行记录、占用与文件摘要，不自动删除旧锁或历史。[ref: skills/business-wiki/SKILL.md:65] [ref: skills/business-wiki/references/version-history.md:52] [ref: skills/business-wiki/references/version-history.md:64]
+无写入资格、旧快照损坏或留存失败时停止改写；校验失败或中断保留旧成功指针，工作文件可能已有部分变化。候选快照存在和 AI 回合完成均不足以证明发布成功，需核对根状态与运行记录；重试不自动删除旧锁或历史。回退须有明确请求，本流程没有自动回滚用户源码的授权。[ref: skills/business-wiki/SKILL.md:65] [ref: skills/business-wiki/SKILL.md:72] [ref: skills/business-wiki/references/version-history.md:63] [ref: skills/business-wiki/references/version-history.md:68]
 
 ## 客户端覆盖与证据边界
 
-Desktop/Web/PWA 使用共享菜单，Android 有独立原生菜单，五项操作、必填校验与返回上级的语义一致，Wiki 位于 Skills 分组之前。当前核实的是这些入口和主机按请求注入说明；写入互斥、快照校验与只读执行仍依赖 AI 遵守说明，图谱标为 `partial`。项目文件可承载产物阅读，独立阅读窗口与插件化尚未交付。[ref: web/src/main.tsx:1542] [ref: web/src/slash-commands.ts:87] [ref: web/src/main.tsx:3238] [ref: android/app/src/main/java/com/cloudgeek/spool/android/NativeWikiCommands.java:11] [ref: android/app/src/main/java/com/cloudgeek/spool/android/NativeComposerCommands.java:154] [ref: internal/builtinskills/wiki.go:52]
+三端均有六项命令和参数校验；命令维护和修订属于 AI 按约定执行，图谱标为部分分析。阅读器已实现的只读、快照一致性检查及窗口差异见[阅读流程](wiki-reading.md)。本流程不把执行约定等同于后台独立强制验收。[ref: web/src/slash-commands.ts:29] [ref: android/app/src/main/java/com/cloudgeek/spool/android/NativeWikiCommands.java:11] [ref: internal/builtinskills/wiki.go:50]

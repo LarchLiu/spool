@@ -30,7 +30,6 @@ export function CustomSelect({
   maxVisibleOptions?: number;
 }) {
   const [open, setOpen] = useState(false);
-  const [layout, setLayout] = useState<ReturnType<typeof selectPopupLayout>>();
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLUListElement>(null);
   const initial = useRef("selected");
@@ -114,10 +113,16 @@ export function CustomSelect({
         minimumWidth,
         preferredHeight,
       );
-      // Apply the viewport before focusing the selected entry so a selection
-      // beyond the fifth row scrolls into view on the initial opening as well.
-      list.style.maxHeight = `${nextLayout.maxHeight}px`;
-      setLayout(nextLayout);
+      // Make the menu visible and positioned before focusing the selection.
+      // A hidden list cannot receive keyboard focus on its initial opening.
+      list.dataset.side = nextLayout.side;
+      Object.assign(list.style, {
+        left: `${nextLayout.left}px`,
+        top: `${nextLayout.top}px`,
+        width: `${nextLayout.width}px`,
+        maxHeight: `${nextLayout.maxHeight}px`,
+        visibility: "visible",
+      });
     };
     update();
     const available = enabledOptions();
@@ -285,17 +290,7 @@ export function CustomSelect({
                 : undefined
             }
             popover="manual"
-            data-side={layout?.side}
-            style={
-              layout
-                ? {
-                    left: layout.left,
-                    top: layout.top,
-                    width: layout.width,
-                    maxHeight: layout.maxHeight,
-                  }
-                : { visibility: "hidden" }
-            }
+            style={{ visibility: "hidden" }}
             onKeyDown={navigate}
             onBlur={(event) => {
               if (

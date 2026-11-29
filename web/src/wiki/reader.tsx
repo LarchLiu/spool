@@ -22,6 +22,7 @@ import { MarkdownMessage } from "../markdown-message";
 import { RenderBoundary } from "../render-boundary";
 import { PlainFileSource } from "../file-source";
 import { PanelResizeHandle } from "../panel-resize-handle";
+import { CustomSelect } from "../custom-select";
 import { appBasePath } from "../app-path";
 import type { ProjectFile } from "../types";
 import type { WikiHost } from "./host";
@@ -979,6 +980,10 @@ function WikiHistory({
     [comparison],
   );
   const selected = changes.find((d) => d.path === file);
+  const revisionOptions = bundle.revisions.map(({ revision_id }) => ({
+    value: revision_id,
+    label: revision_id,
+  }));
   return (
     <div className="wiki-reading-scroll">
       <div className="wiki-history-page">
@@ -1059,39 +1064,31 @@ function WikiHistory({
           <section className="wiki-comparison">
             <h2>{t("Compare versions")}</h2>
             <div className="wiki-compare-controls">
-              <label>
-                {t("From")}
-                <select
+              <div className="wiki-compare-field">
+                <span aria-hidden="true">{t("From")}</span>
+                <CustomSelect
+                  label={t("From")}
                   value={older}
-                  onChange={(e) => {
-                    setOlder(e.target.value);
+                  options={revisionOptions}
+                  onChange={(value) => {
+                    setOlder(value);
                     setComparison(null);
                   }}
-                >
-                  {bundle.revisions.map((r) => (
-                    <option key={r.revision_id} value={r.revision_id}>
-                      {r.revision_id}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <ChevronRight size={16} />
-              <label>
-                {t("To")}
-                <select
+                />
+              </div>
+              <ChevronRight size={16} aria-hidden="true" />
+              <div className="wiki-compare-field">
+                <span aria-hidden="true">{t("To")}</span>
+                <CustomSelect
+                  label={t("To")}
                   value={newer}
-                  onChange={(e) => {
-                    setNewer(e.target.value);
+                  options={revisionOptions}
+                  onChange={(value) => {
+                    setNewer(value);
                     setComparison(null);
                   }}
-                >
-                  {bundle.revisions.map((r) => (
-                    <option key={r.revision_id} value={r.revision_id}>
-                      {r.revision_id}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                />
+              </div>
               <button
                 className="primary"
                 disabled={!older || !newer || older === newer || busy}
@@ -1114,17 +1111,15 @@ function WikiHistory({
                     {t("{count} changed documents", { count: changes.length })}
                   </span>
                   {changes.length > 0 && (
-                    <select
-                      aria-label={t("Changed document")}
+                    <CustomSelect
+                      label={t("Changed document")}
                       value={file}
-                      onChange={(e) => setFile(e.target.value)}
-                    >
-                      {changes.map((d) => (
-                        <option value={d.path} key={d.path}>
-                          {t(d.kind)} · {d.path}
-                        </option>
-                      ))}
-                    </select>
+                      onChange={setFile}
+                      options={changes.map((d) => ({
+                        value: d.path,
+                        label: `${t(d.kind)} · ${d.path}`,
+                      }))}
+                    />
                   )}
                 </div>
                 {selected && (

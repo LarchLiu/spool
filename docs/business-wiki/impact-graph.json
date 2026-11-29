@@ -1,8 +1,8 @@
 {
   "schema_version": "1.0.0",
   "project_name": "Spool",
-  "source_sha": "0429488f4caadabaa5746fa3027e85171aa59172",
-  "generated_at": "2026-11-28T18:53:06.435Z",
+  "source_sha": "09ed65003337f610b85748bb96c3556ddcb87ddf",
+  "generated_at": "2026-11-29T03:16:22.290Z",
   "scope": {
     "domain_count": 7,
     "feature_count": 44,
@@ -141,7 +141,7 @@
       "writes_entities": [],
       "external_deps": [],
       "code_refs": [
-        "internal/workspace/server.go:754"
+        "internal/workspace/server.go:756"
       ],
       "analysis_status": "confirmed",
       "unknowns": []
@@ -345,8 +345,8 @@
         "AgentCLI"
       ],
       "code_refs": [
-        "internal/workspace/server.go:460",
-        "internal/workspace/server.go:938"
+        "internal/workspace/server.go:462",
+        "internal/workspace/server.go:940"
       ],
       "analysis_status": "confirmed",
       "unknowns": []
@@ -377,8 +377,8 @@
         "AgentCLI"
       ],
       "code_refs": [
-        "internal/workspace/server.go:837",
-        "internal/workspace/server.go:1104"
+        "internal/workspace/server.go:839",
+        "internal/workspace/server.go:1106"
       ],
       "analysis_status": "confirmed",
       "unknowns": []
@@ -493,7 +493,7 @@
         "AgentCLI"
       ],
       "code_refs": [
-        "internal/workspace/server.go:715",
+        "internal/workspace/server.go:717",
         "internal/workspace/preferences.go:118"
       ],
       "analysis_status": "confirmed",
@@ -522,7 +522,7 @@
         "AgentCLI"
       ],
       "code_refs": [
-        "internal/workspace/server.go:760",
+        "internal/workspace/server.go:762",
         "internal/workspace/session_conversion.go:29"
       ],
       "analysis_status": "confirmed",
@@ -550,7 +550,7 @@
       ],
       "code_refs": [
         "internal/workspace/goal_command.go:31",
-        "internal/workspace/server.go:829"
+        "internal/workspace/server.go:831"
       ],
       "analysis_status": "partial",
       "unknowns": [
@@ -605,7 +605,7 @@
       "external_deps": [],
       "code_refs": [
         "internal/workspace/server.go:325",
-        "internal/workspace/server.go:434"
+        "internal/workspace/server.go:436"
       ],
       "analysis_status": "confirmed",
       "unknowns": []
@@ -658,7 +658,7 @@
       ],
       "external_deps": [],
       "code_refs": [
-        "internal/workspace/server.go:1189",
+        "internal/workspace/server.go:1191",
         "internal/workspace/composer_api.go:263"
       ],
       "analysis_status": "confirmed",
@@ -1261,12 +1261,14 @@
         "Session",
         "File",
         "WikiArtifact",
-        "WikiRevision"
+        "WikiRevision",
+        "WikiRun"
       ],
       "writes_entities": [
         "Turn",
         "WikiArtifact",
-        "WikiRevision"
+        "WikiRevision",
+        "WikiRun"
       ],
       "external_deps": [
         "AgentCLI",
@@ -1275,18 +1277,84 @@
       "code_refs": [
         "internal/builtinskills/wiki.go:24",
         "internal/agent/process.go:258",
-        "resources.go:18",
+        "internal/workspace/server.go:758",
         "web/src/slash-commands.ts:29",
-        "android/app/src/main/java/com/cloudgeek/spool/android/MainActivity.java:4610",
         "android/app/src/main/java/com/cloudgeek/spool/android/NativeWikiCommands.java:11",
-        "skills/business-wiki/SKILL.md:50",
-        "skills/business-wiki/references/version-history.md:60"
+        "skills/business-wiki/references/version-history.md:61"
       ],
       "analysis_status": "partial",
       "unknowns": [
-        "当前入口负责参数校验与说明注入；写入互斥、快照校验、只读边界和发布仍由执行者遵守 skill，未发现独立后台验收器。",
-        "读写关系按操作区分：询问与评估只读；创建、更新和重新生成才管理 Wiki 产物与版本。Git 用于可用时检查源码基线，不是保存版本的必需服务。"
+        "写入互斥、业务事实验收和发布由 AI 按约定执行，不能只凭回合完成认定发布成功。"
       ]
+    },
+    {
+      "id": "ai_wiki_revise",
+      "name": "按要求修订 Wiki 并延续表达约定",
+      "domain_id": "agent",
+      "trigger": "user_action",
+      "actors": [
+        "会话操作者"
+      ],
+      "flow_doc": "flows/wiki-lifecycle.md",
+      "reads_entities": [
+        "Project",
+        "Session",
+        "WikiArtifact",
+        "WikiRevision",
+        "WikiRevisionTask",
+        "WikiRun"
+      ],
+      "writes_entities": [
+        "WikiArtifact",
+        "WikiRevision",
+        "WikiRevisionTask",
+        "WikiRun"
+      ],
+      "external_deps": [
+        "AgentCLI",
+        "Git"
+      ],
+      "code_refs": [
+        "internal/builtinskills/wiki.go:29",
+        "skills/business-wiki/references/content-revision.md:7",
+        "skills/business-wiki/references/content-revision.md:15",
+        "skills/business-wiki/references/content-revision.md:55"
+      ],
+      "analysis_status": "partial",
+      "unknowns": [
+        "可共享摘要筛选、连续修订关联和写作约定保留由 AI 按内置约定执行，未实现独立生成验收或自动脱敏保证。"
+      ]
+    },
+    {
+      "id": "ws_wiki_read",
+      "name": "Wiki 阅读、搜索、源码依据与版本比较",
+      "domain_id": "workspace",
+      "trigger": "user_action",
+      "actors": [
+        "项目成员"
+      ],
+      "flow_doc": "flows/wiki-reading.md",
+      "reads_entities": [
+        "Project",
+        "Membership",
+        "Login",
+        "WikiArtifact",
+        "WikiRevision",
+        "File"
+      ],
+      "writes_entities": [],
+      "external_deps": [],
+      "code_refs": [
+        "internal/workspace/project_plugins.go:26",
+        "internal/wiki/reader.go:208",
+        "internal/wiki/reader.go:309",
+        "web/src/project-plugins.tsx:56",
+        "web/src/wiki/reader.tsx:928",
+        "cmd/desktop/project_plugins.go:65",
+        "android/app/src/main/java/com/cloudgeek/spool/android/NativeWikiReader.java:283"
+      ],
+      "analysis_status": "confirmed",
+      "unknowns": []
     }
   ],
   "entities": [
@@ -1475,6 +1543,18 @@
       "name": "Wiki 版本快照",
       "has_state_machine": false,
       "doc": "history.md"
+    },
+    {
+      "id": "WikiRevisionTask",
+      "name": "Wiki 修订任务",
+      "has_state_machine": false,
+      "doc": "flows/wiki-lifecycle.md"
+    },
+    {
+      "id": "WikiRun",
+      "name": "Wiki 维护运行",
+      "has_state_machine": true,
+      "doc": "diagrams/entities-and-states.md"
     }
   ],
   "external_services": [
@@ -1662,7 +1742,7 @@
       ],
       "doc": "impact-and-risks.md",
       "code_refs": [
-        "internal/workspace/server.go:715"
+        "internal/workspace/server.go:717"
       ]
     },
     {
@@ -1681,18 +1761,52 @@
     },
     {
       "id": "R12",
-      "title": "Wiki 版本保存依赖 AI 执行约定且源码 SHA 无法还原未提交代码",
+      "title": "Wiki 生成验收及修订摘要共享筛选仍依赖 AI 执行约定",
       "severity": "medium",
       "affected_features": [
+        "ai_wiki",
+        "ai_wiki_revise",
+        "ws_wiki_read"
+      ],
+      "code_refs": [
+        "internal/builtinskills/wiki.go:50",
+        "internal/wiki/reader.go:309",
+        "skills/business-wiki/references/content-revision.md:7",
+        "web/src/wiki/reader.tsx:1213"
+      ],
+      "doc": "impact-and-risks.md"
+    },
+    {
+      "id": "R13",
+      "title": "Wiki 阅读器固定目录且有文件及响应预算",
+      "severity": "medium",
+      "affected_features": [
+        "ai_wiki",
+        "ws_wiki_read"
+      ],
+      "code_refs": [
+        "skills/business-wiki/SKILL.md:51",
+        "internal/wiki/reader.go:21",
+        "internal/workspace/project_plugins.go:75"
+      ],
+      "doc": "impact-and-risks.md"
+    },
+    {
+      "id": "R14",
+      "title": "历史源码依据读取当前文件且图谱修改不等于业务变化",
+      "severity": "medium",
+      "affected_features": [
+        "ws_wiki_read",
         "ai_wiki"
       ],
       "code_refs": [
-        "internal/builtinskills/wiki.go:52",
-        "skills/business-wiki/references/version-history.md:20",
-        "skills/business-wiki/references/version-history.md:49"
+        "internal/workspace/project_plugins.go:41",
+        "web/src/wiki/reader.tsx:903",
+        "web/src/wiki/model.ts:230",
+        "android/app/src/main/java/com/cloudgeek/spool/android/NativeWikiReader.java:378"
       ],
       "doc": "impact-and-risks.md"
     }
   ],
-  "source_dirty": true
+  "source_dirty": false
 }

@@ -295,7 +295,31 @@ final class NativeWikiReader extends Dialog {
             revisionContext(r.optJSONObject("revision_context"));
             action(ui.t("Read"),()->{revision=id;mode="Read";load(true);});body.addView(ui.divider());
         }
-        if(revisions.length()>1){heading(ui.t("Compare versions"));Spinner older=new Spinner(ui.context),newer=new Spinner(ui.context);List<String> ids=new ArrayList<>();for(int i=0;i<revisions.length();i++)ids.add(revisions.optJSONObject(i).optString("revision_id"));android.widget.ArrayAdapter<String> adapter=new android.widget.ArrayAdapter<>(ui.context,android.R.layout.simple_spinner_dropdown_item,ids);paragraph(ui.t("From"));older.setAdapter(adapter);older.setSelection(1);body.addView(older);paragraph(ui.t("To"));newer.setAdapter(adapter);body.addView(newer);action(ui.t("Compare"),()->compare(String.valueOf(older.getSelectedItem()),String.valueOf(newer.getSelectedItem())));}
+        if (revisions.length() > 1) comparisonControls(revisions);
+    }
+    private void comparisonControls(JSONArray revisions) {
+        heading(ui.t("Compare versions"));
+        String[] ids = new String[revisions.length()];
+        for (int i = 0; i < ids.length; i++) ids[i] = revisions.optJSONObject(i).optString("revision_id");
+        String[] selected = {ids[1], ids[0]};
+        Button compare = ui.button(ui.t("Compare"), true, () -> compare(selected[0], selected[1]));
+        compare.setMinimumHeight(ui.dp(48));
+        NativeSelect[] fields = new NativeSelect[2];
+        for (int i = 0; i < fields.length; i++) {
+            int index = i;
+            String label = ui.t(i == 0 ? "From" : "To");
+            paragraph(label);
+            fields[i] = new NativeSelect(ui, label, selected[i], ids, ids, false, value -> {
+                selected[index] = value;
+                fields[index].bind(value);
+                compare.setEnabled(!selected[0].equals(selected[1]));
+            });
+            fields[i].setMinimumHeight(ui.dp(48));
+            body.addView(fields[i], new LinearLayout.LayoutParams(-1, -2));
+        }
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, -2);
+        params.gravity = Gravity.END;
+        body.addView(compare, params);
     }
     private void revisionContext(JSONObject revisionContext) {
         if(revisionContext==null)return;
