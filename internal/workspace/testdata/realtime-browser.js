@@ -49,14 +49,17 @@ async function browser(commands, capture = "") {
 }
 
 async function openInbox() {
-  document.querySelector(".scrim")?.click();
   const mobile = matchMedia("(max-width: 900px)").matches;
-  if (mobile && !document.querySelector(".online").open)
-    document.querySelector(".online summary").click();
+  if (mobile) {
+    document.querySelector(".sidebar.open .sidebar-collapse")?.click();
+    if (!document.querySelector(".online").open)
+      document.querySelector(".online summary").click();
+  }
   const button = document.querySelector(mobile ? ".online-inbox-button" : ".direct-inbox-button");
-  const bounds = button.getBoundingClientRect();
-  if (!bounds.width || !bounds.height) throw new Error("Inbox action is hidden");
-  const x = bounds.x + bounds.width / 2, y = bounds.y + bounds.height / 2;
+  // 移动端侧栏的关闭动画结束前仍会遮挡顶部操作。
+  const center = (bounds) => [bounds.x + bounds.width / 2, bounds.y + bounds.height / 2];
+  await waitFor(() => button.contains(document.elementFromPoint(...center(button.getBoundingClientRect()))), "inbox action is reachable");
+  const [x, y] = center(button.getBoundingClientRect());
   await browser([
     { method: "Input.dispatchMouseEvent", params: { type: "mousePressed", x, y, button: "left", buttons: 1, clickCount: 1 } },
     { method: "Input.dispatchMouseEvent", params: { type: "mouseReleased", x, y, button: "left", buttons: 0, clickCount: 1 } },
@@ -392,8 +395,6 @@ async function run() {
     await waitFor(() => innerWidth === window.smokeWidth, "requested browser viewport");
     report.viewportWidth = innerWidth;
     await waitFor(() => row("Watching chat") && window.workspaceSocket?.readyState === 1, "initial navigation/socket");
-    await waitFor(() => row("Local browser-local-session")?.querySelector(".nav-chat-local svg"), "local session source icon");
-    report.localIcon = row("Local browser-local-session").querySelector(".nav-chat-local").getAttribute("aria-label") === "Local session";
     if (innerWidth < 900) document.querySelector(".panel-toggle-left")?.click();
     row("Watching chat").querySelector(".nav-chat-open").click();
     await waitFor(() => document.querySelector(".chat-heading strong")?.textContent === "Watching chat", "select watching chat");
@@ -592,6 +593,20 @@ async function run() {
     await checkUnreadHeader(report, bobID);
     await action("readonly");
     await waitFor(() => document.querySelector("#chat-message")?.disabled, "read-only controls");
+    // 验证能从普通会话列表打开并阅读本地历史，不依赖已移除的来源徽标。
+    const localTitle = "Local browser-local-session";
+    async function openSidebarChat(title) {
+      if (innerWidth < 900) document.querySelector(".panel-toggle-left")?.click();
+      const chatButton = () => row(title)?.querySelector(".nav-chat-open");
+      await waitFor(() => chatButton() && !chatButton().closest("[inert]"), `available sidebar session: ${title}`);
+      chatButton().click();
+    }
+    await openSidebarChat(localTitle);
+    await waitFor(() => document.querySelector(".chat-heading strong")?.textContent === localTitle &&
+      document.querySelector(".history")?.textContent.includes("Local response") && document.querySelector("#chat-message")?.disabled, "read-only local session history");
+    report.localHistory = true;
+    await openSidebarChat("Watching chat");
+    await waitFor(() => document.querySelector(".chat-heading strong")?.textContent === "Watching chat" && document.querySelector("#chat-message")?.disabled, "restore shared read-only session");
     await action("control");
     await waitFor(() => document.querySelector("#chat-message")?.disabled === false, "restored session controls");
     report.controlsUpdated = true;

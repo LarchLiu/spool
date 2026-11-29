@@ -32,13 +32,29 @@ try {
       });
       assert.equal(login.status(), 200);
       const page = await context.newPage();
-      await page.route("**/__desktop/view?*", route => route.fulfill({ status: 204 }));
+      if (surface === "desktop") {
+        // Desktop 预加载会启用导航提示；原生 OnWillNavigate 会拦截这些提示，保留聊天页面。
+        const hints = new Set([
+          "/__desktop/server-state",
+          "/__desktop/server-ready",
+          "/__desktop/server-name",
+          "/__desktop/view",
+        ]);
+        await page.route(url => url.origin === origin && hints.has(url.pathname), route => {
+          if (route.request().isNavigationRequest()) return route.fulfill({ status: 204 });
+          return route.fallback();
+        });
+      }
       page.on("pageerror", error => errors.push(error.message));
       let downloads = 0;
       page.on("download", () => downloads++);
       await page.goto(origin + "/?chat=" + process.env.SPOOL_ATTACHMENT_CHAT);
       const card = page.locator(".user-row .attachment-open").first();
-      await card.waitFor();
+      try {
+        await card.waitFor();
+      } catch (error) {
+        throw new Error(`${surface}: user attachment card not visible at ${new URL(page.url()).pathname}`, { cause: error });
+      }
       assert.equal(await card.evaluate(element => element.tagName), "BUTTON", surface);
       await card.click();
       await page.locator(".file-preview .office-document").waitFor();

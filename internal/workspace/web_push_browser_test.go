@@ -251,9 +251,33 @@ PushManager.prototype.subscribe = async function(options) {
 	a.enqueuePush(pushJob{chatID: first.ID, kind: "completed"})
 	a.enqueuePush(pushJob{chatID: target.ID, kind: "failed"})
 	checkWebStatus("Other chat", "Notification target", "failed")
-	// Native notification clicks use a preload event rather than Service Worker
-	// messaging. Keep authentication inside this disposable browser profile.
-	nativeSetup := fmt.Sprintf(`window.spoolDesktop = true; window.spoolNotificationTarget = {url: %q, user: %q};`, "/?inbox="+group.ID+"&recipient="+u.ID, u.ID)
+	// 本地 Desktop 聊天与 Web 共用根页面。模拟原生导航守卫拦截启动提示，
+	// 并发送确认以停止重试。通知点击仍由预加载事件触发。
+	nativeSetup := fmt.Sprintf(`
+window.spoolDesktop = true;
+window.spoolNotificationTarget = {url: %q, user: %q};
+window.navigation.addEventListener("navigate", (event) => {
+  const {origin, pathname, searchParams} = new URL(event.destination.url);
+  if (origin !== location.origin) return;
+  switch (pathname) {
+    case "/__desktop/server-state":
+    case "/__desktop/server-ready": {
+      event.preventDefault();
+      const detail = {
+        state: searchParams.get("state"),
+        authenticated: searchParams.get("authenticated") === "true",
+      };
+      if (pathname === "/__desktop/server-ready") detail.selection = searchParams.get("selection");
+      const name = pathname === "/__desktop/server-ready" ? "spool:server-ready-ack" : "spool:server-state-ack";
+      setTimeout(() => window.dispatchEvent(new CustomEvent(name, {detail})), 0);
+      break;
+    }
+    case "/__desktop/server-name":
+    case "/__desktop/federation-targets":
+      event.preventDefault();
+      break;
+  }
+});`, "/?inbox="+group.ID+"&recipient="+u.ID, u.ID)
 	if _, err := driver.run(ctx, []browserCommand{
 		{Method: "Page.enable"},
 		{Method: "Emulation.setDeviceMetricsOverride", Params: map[string]any{"width": 1440, "height": 900, "deviceScaleFactor": 1, "mobile": false}},
@@ -270,7 +294,7 @@ PushManager.prototype.subscribe = async function(options) {
 			break
 		}
 		if time.Now().After(nativeDeadline) {
-			detail, _ := driver.run(ctx, []browserCommand{{Method: "Runtime.evaluate", Params: map[string]any{"expression": "JSON.stringify({ready:document.readyState,native:window.spoolDesktop,target:window.spoolNotificationTarget,text:document.body?.innerText.slice(0,2500)})", "returnByValue": true}}})
+			detail, _ := driver.run(ctx, []browserCommand{{Method: "Runtime.evaluate", Params: map[string]any{"expression": "JSON.stringify({url: location.href, ready:document.readyState,native:window.spoolDesktop,target:window.spoolNotificationTarget,text:document.body?.innerText.slice(0,2500)})", "returnByValue": true}}})
 			t.Fatalf("native notification page did not become ready: %s", detail)
 		}
 		select {
