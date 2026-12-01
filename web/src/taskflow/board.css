@@ -364,15 +364,19 @@
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--sidebar);
+  touch-action: pan-y pinch-zoom;
 }
 .tf-column-items {
+  flex: 1;
   min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior-y: contain;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y pinch-zoom;
   scrollbar-width: thin;
 }
 .tf-column h2 {
   display: flex;
+  flex: none;
   align-items: center;
   gap: 8px;
   min-height: 24px;
@@ -637,10 +641,13 @@
     gap: 5px;
   }
   .tf-columns {
-    padding: 16px;
+    padding: 24px 16px;
     gap: 16px;
     scroll-padding-inline: 16px;
     scroll-snap-type: x mandatory;
+  }
+  .tf-columns.is-wheel-scrolling {
+    scroll-snap-type: none;
   }
   .tf-column {
     flex: 0 0 100%;

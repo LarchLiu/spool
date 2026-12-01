@@ -26,23 +26,39 @@ async function expectColumn(page, index) {
   }, index);
 }
 
-async function swipeColumn(page, forward, index) {
-  const bounds = await page.locator(".tf-columns").boundingBox();
+async function swipe(page, from, to) {
   const cdp = await page.context().newCDPSession(page);
   try {
-    const from = bounds.width * (forward ? 0.85 : 0.15);
-    const to = bounds.width * (forward ? 0.15 : 0.85);
-    const y = bounds.y + Math.min(90, bounds.height / 2);
-    await cdp.send("Input.dispatchTouchEvent", {type: "touchStart", touchPoints: [{x: bounds.x + from, y}]});
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [from],
+    });
     for (let step = 1; step <= 8; step++) {
-      await cdp.send("Input.dispatchTouchEvent", {type: "touchMove", touchPoints: [{x: bounds.x + from + (to - from) * step / 8, y}]});
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchMove",
+        touchPoints: [{
+          x: from.x + (to.x - from.x) * step / 8,
+          y: from.y + (to.y - from.y) * step / 8,
+        }],
+      });
     }
-    await cdp.send("Input.dispatchTouchEvent", {type: "touchEnd", touchPoints: []});
-    await expectColumn(page, index);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
   } finally {
     await cdp.detach();
   }
 }
+
+async function swipeColumn(page, forward, index) {
+  const bounds = await page.locator(".tf-columns").boundingBox();
+  const y = bounds.y + 12; // Start in the board gutter, not on a column.
+  await swipe(
+    page,
+    { x: bounds.x + bounds.width * (forward ? 0.85 : 0.15), y },
+    { x: bounds.x + bounds.width * (forward ? 0.15 : 0.85), y },
+  );
+  await expectColumn(page, index);
+}
+
 async function expectTaskNavigation(page, width) {
   const address = page.url();
   const projectTasks = page.getByRole("button", {
@@ -332,6 +348,13 @@ try {
     currentPage = page;
     let filteredTasks;
     let executionSession;
+    let canEditBoard = true;
+    let boardReadStatus = 200;
+    let delayBoardFilter;
+    let nextItemResponse;
+    let projectConfigured = true;
+    let resolutionRequests = 0;
+    const setupHint = "Ask a server administrator to configure task settings for this project first.";
     page.setDefaultTimeout(15000);
     page.on("pageerror", (error) => errors.push(String(error)));
     page.on("console", (message) => {
@@ -404,7 +427,9 @@ try {
             },
           },
         ]);
-      if (p.endsWith("/bots/resolve"))
+      if (p.endsWith("/bots/resolve")) {
+        resolutionRequests++;
+        if (!projectConfigured) return json({ error: setupHint }, 422);
         return json({
           config_version: config.version,
           target: config.target,
@@ -423,6 +448,7 @@ try {
             review: "readOnly",
           },
         });
+      }
       if (p.endsWith("/capabilities"))
         return json({
           use: true,
@@ -471,6 +497,7 @@ try {
           ? json({ items: [sharedBot], next_cursor: "" })
           : json({ items: bots, next_cursor: bot.id });
       if (p === "/api/projects/project/task-config") {
+        if (!projectConfigured) return json({ error: setupHint }, 422);
         if (input)
           Object.assign(config, input, { version: config.version + 1 });
         return json(config);
@@ -552,16 +579,25 @@ try {
         !p.slice("/api/projects/project/tasks/".length).includes("/")
       )
         return json(tasks.find((t) => t.id === p.split("/").at(-1)) || {});
-      if (p === "/api/project-plugins/project/kanban")
+      if (p === "/api/project-plugins/project/kanban") {
+        const priority = url.searchParams.get("priority");
+        if (priority) await delayBoardFilter;
+        if (boardReadStatus !== 200)
+          return json({ error: "Planning is unavailable." }, boardReadStatus);
         return json({
-          items: [...items, ...columnItems],
+          items: [...items, ...columnItems].filter((item) => !priority || item.priority === priority),
           collections,
           views,
           tasks,
-          can_edit: true,
+          can_edit: canEditBoard,
           next_cursor: "",
         });
+      }
       if (p === "/api/project-plugins/project/kanban/items") {
+        const pending = nextItemResponse;
+        nextItemResponse = undefined;
+        if (pending && await pending === 409)
+          return json({ error: "Could not save the item. Try again." }, 409);
         items.push({
           ...input,
           id: input.id || `new-item-${items.length}`,
@@ -888,8 +924,21 @@ try {
     }
     await page.keyboard.press("Escape");
     await taskSettings.waitFor({ state: "hidden" });
-    await page.getByRole("button", { name: "New task", exact: true }).click();
+    const newTask = page.getByRole("button", { name: "New task", exact: true });
     const form = page.getByRole("dialog", { name: "New task", exact: true });
+    projectConfigured = false;
+    await newTask.click();
+    const setupAlert = form.getByRole("alert");
+    await setupAlert.filter({ hasText: setupHint }).waitFor();
+    assert.equal(await setupAlert.count(), 1);
+    assert.equal(resolutionRequests, 0);
+    assert.ok(await form.getByRole("button", { name: "Create", exact: true }).isDisabled());
+    assert.ok(await form.getByRole("button", { name: "Create and execute", exact: true }).isDisabled());
+    await form.getByRole("textbox", { name: "Title", exact: true }).fill("Draft while waiting for setup");
+    projectConfigured = true;
+    await setupAlert.waitFor({ state: "hidden" });
+    await form.getByRole("button", { name: "Create", exact: true }).and(form.locator(":enabled")).waitFor();
+    assert.equal(await form.getByRole("textbox", { name: "Title", exact: true }).inputValue(), "Draft while waiting for setup");
     const reviewPolicy = form.getByRole("button", {
       name: "Review policy",
       exact: true,
@@ -955,30 +1004,103 @@ try {
     await columnForm.getByRole("button",{name:"Save",exact:true}).click();
     await columnForm.waitFor({state:"hidden"});
     assert.ok(writes.some(w=>w.input.title === `Ready from column ${width}` && w.input.status === "ready"));
-    await page.locator(".tf-columns").evaluate(el=>el.scrollTo({left:0,behavior:"instant"}));
-    assert.equal(await page.locator(".tf-columns").evaluate(el => el.scrollWidth > el.clientWidth), true);
+    const viewport = page.getByRole("region", { name: "Kanban", exact: true });
+    const readOnly = page.getByRole("status").filter({ hasText: "Read-only" });
+    const headerAdd = page.locator(".tf-board-content-header").getByRole("button", { name: "Add item", exact: true });
+    const priorityFilter = page.locator(".tf-board-filters").getByRole("button", { name: "Priority", exact: true });
+    const selectPriority = async (name) => {
+      await priorityFilter.click();
+      await page.getByRole("option", { name, exact: true }).click();
+    };
+    const assertWhileFiltering = async (check) => {
+      const filterReady = Promise.withResolvers();
+      delayBoardFilter = filterReady.promise;
+      try {
+        const request = page.waitForRequest((request) =>
+          new URL(request.url()).searchParams.get("priority") === "P1");
+        await selectPriority("P1");
+        await request;
+        await check();
+      } finally {
+        filterReady.resolve();
+        delayBoardFilter = undefined;
+      }
+      await selectPriority("All priorities");
+      await viewport.getByText("Ready item 1", { exact: true }).waitFor({ state: "attached" });
+    };
+    const title = columnForm.getByRole("textbox", { name: "Title", exact: true });
+    const saveItem = columnForm.getByRole("button", { name: "Save", exact: true });
+    const closeItem = columnForm.getByRole("button", { name: "Close", exact: true });
+    const convert = columnForm.getByRole("button", { name: "Convert to task", exact: true });
+    const openReadyItem = () => viewport.getByText("Ready item 1", { exact: true }).click();
+    const refreshBoard = page.locator(".tf-board-toolbar").getByRole("button", { name: "Refresh", exact: true });
+    if (width === 1440) await openReadyItem();
+    await assertWhileFiltering(async () => {
+      assert.equal(await readOnly.count(), 0);
+      assert.ok(await headerAdd.isEnabled());
+      if (width === 1440) {
+        assert.ok(await title.isEnabled());
+        assert.ok(await saveItem.isEnabled());
+        assert.ok(await convert.isEnabled());
+      }
+      await headerAdd.click();
+      assert.ok(await title.isEnabled());
+      assert.equal(await columnForm.getByRole("button", { name: "Priority", exact: true }).innerText(), "P1");
+      await closeItem.click();
+    });
+    await viewport.evaluate((el) => el.scrollTo({ left: 0, behavior: "instant" }));
+    const scrollLeft = () => viewport.evaluate((el) => el.scrollLeft);
+    const boardBounds = await viewport.boundingBox();
+    await page.mouse.move(boardBounds.x + boardBounds.width / 2, boardBounds.y + 12);
     if (width === 500) {
       await expectColumn(page, 0);
-      await swipeColumn(page, true, 1);
-      const cards = page.locator('.tf-column[aria-label="Ready"] .tf-column-items');
-      const header = page.locator('.tf-column[aria-label="Ready"] h2');
-      const headerTop = await header.evaluate(el => el.getBoundingClientRect().top);
-      const bounds = await cards.boundingBox();
-      await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + 80);
-      await page.mouse.wheel(0, 350);
-      await page.waitForFunction(()=>document.querySelector('.tf-column[aria-label="Ready"] .tf-column-items').scrollTop > 0);
-      assert.equal(await header.evaluate(el => el.getBoundingClientRect().top), headerTop);
+      const wheelBurst = (count, deltaY) => viewport.evaluate((el, { count, deltaY }) => {
+        for (let i = 0; i < count; i++)
+          el.dispatchEvent(new WheelEvent("wheel", { deltaY, bubbles: true, cancelable: true }));
+        return el.scrollLeft;
+      }, { count, deltaY });
+      const smallDelta = await wheelBurst(4, 8);
+      assert.ok(smallDelta > 0 && smallDelta < 64, `small wheel deltas moved ${smallDelta}px`);
+      await expectColumn(page, 0);
+      const nextDelta = await wheelBurst(12, 23);
+      assert.ok(nextDelta > 240 && nextDelta < 320, `wheel burst moved ${nextDelta}px before snapping`);
       await expectColumn(page, 1);
-      await swipeColumn(page, false, 0);
-      for (const index of [1, 2, 3]) await swipeColumn(page, true, index);
-      await page.locator(".tf-card-open").filter({hasText:"Review the task output"}).click();
-      await page.locator(".tf-item-detail").getByRole("button",{name:"Close",exact:true}).click();
-      await expectColumn(page, 3);
     } else {
-      const bounds = await page.locator(".tf-columns").boundingBox();
-      await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + 80);
-      await page.mouse.wheel(450, 0);
-      await page.waitForFunction(()=>document.querySelector(".tf-columns").scrollLeft > 100);
+      await page.mouse.wheel(0, 220);
+      await page.waitForFunction(() => document.querySelector(".tf-columns").scrollLeft > 100);
+      const left = await scrollLeft();
+      await page.mouse.wheel(100, 0);
+      await page.waitForFunction((left) => document.querySelector(".tf-columns").scrollLeft > left, left);
+    }
+    const ready = viewport.getByRole("region", { name: "Ready", exact: true });
+    const cards = ready.locator(".tf-column-items");
+    const header = ready.getByRole("heading");
+    const headerTop = await header.evaluate((el) => el.getBoundingClientRect().top);
+    const bounds = await cards.boundingBox();
+    const centerX = bounds.x + bounds.width / 2;
+    const left = await scrollLeft();
+    const readyScroll = () => cards.evaluate((el) => el.scrollTop);
+    const waitForReadyScroll = (previous) => page.waitForFunction((previous) =>
+      document.querySelector('.tf-column[aria-label="Ready"] .tf-column-items').scrollTop > previous, previous);
+    await page.mouse.move(centerX, bounds.y + 80);
+    await page.mouse.wheel(0, 350);
+    await waitForReadyScroll(0);
+    await page.mouse.wheel(170, 0);
+    assert.equal(await header.evaluate((el) => el.getBoundingClientRect().top), headerTop);
+    assert.equal(await scrollLeft(), left);
+    if (width === 500) {
+      const before = await readyScroll();
+      await swipe(page, { x: centerX, y: bounds.y + 340 }, { x: centerX, y: bounds.y + 100 });
+      await waitForReadyScroll(before);
+      await swipe(page, { x: bounds.x + bounds.width * 0.8, y: bounds.y + 100 }, { x: bounds.x + bounds.width * 0.2, y: bounds.y + 100 });
+      assert.equal(await scrollLeft(), left);
+      await swipeColumn(page, false, 0);
+      await swipeColumn(page, true, 1);
+      assert.ok(await readyScroll() > before);
+      for (const index of [2, 3]) await swipeColumn(page, true, index);
+      await page.locator(".tf-card-open").filter({ hasText: "Review the task output" }).tap();
+      await columnForm.getByRole("button", { name: "Close", exact: true }).click();
+      await expectColumn(page, 3);
     }
     if (width === 500) {
       assert.equal(await page.locator(".tf-collections").isVisible(), false);
@@ -1032,21 +1154,97 @@ try {
       .waitFor();
     if (width === 500)
       await page.getByRole("dialog", { name: "Collections", exact: true }).getByRole("button", { name: "Close sidebar", exact: true }).click();
-    await page.getByRole("button", { name: "Add item", exact: true }).click();
-    await page
-      .getByRole("textbox", { name: "Title", exact: true })
-      .fill("A native planning item");
-    await page
-      .getByRole("button", { name: "Save", exact: true })
-      .last()
-      .click();
+    const itemPost = (request) => request.method() === "POST" &&
+      new URL(request.url()).pathname === "/api/project-plugins/project/kanban/items";
+    const pendingItem = async (label, status, check) => {
+      const held = Promise.withResolvers();
+      nextItemResponse = held.promise;
+      try {
+        await headerAdd.click();
+        await title.fill(label);
+        const sent = page.waitForRequest(itemPost);
+        await saveItem.click();
+        await sent;
+        await check(held);
+      } finally {
+        held.resolve(status);
+        nextItemResponse = undefined;
+      }
+    };
+    for (const status of [200, 409]) {
+      await pendingItem(`Old draft ${width} (${status})`, status, async (held) => {
+        assert.ok(await saveItem.isDisabled());
+        await closeItem.click();
+        await headerAdd.click();
+        const otherTitle = `Other draft ${width} (${status})`;
+        await title.fill(otherTitle);
+        assert.ok(await saveItem.isEnabled());
+        const response = page.waitForResponse((response) => itemPost(response.request()));
+        const refreshed = status === 200 ? page.waitForResponse((response) =>
+          new URL(response.url()).pathname === "/api/project-plugins/project/kanban") : null;
+        held.resolve(status);
+        assert.equal((await response).status(), status);
+        if (refreshed) {
+          await refreshed;
+          await page.getByRole("row").filter({ hasText: `Old draft ${width} (${status})` }).waitFor();
+        } else {
+          // Let the client read the failed response and render before inspecting the new editor.
+          await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        }
+        assert.equal(await title.inputValue(), otherTitle);
+        assert.equal(await columnForm.getByRole("alert").count(), 0);
+        assert.ok(await saveItem.isEnabled());
+        await closeItem.click();
+      });
+    }
+    await headerAdd.click();
+    await title.fill(`A native planning item ${width}`);
+    nextItemResponse = Promise.resolve(409);
+    await saveItem.click();
+    await columnForm.getByRole("alert").filter({ hasText: "Could not save the item. Try again." }).waitFor();
+    assert.equal(await title.inputValue(), `A native planning item ${width}`);
+    await saveItem.click();
     await page.locator(".tf-item-detail").waitFor({ state: "hidden" });
     await page
       .getByRole("row")
-      .filter({ hasText: "A native planning item" })
-      .first()
+      .filter({ hasText: `A native planning item ${width}` })
       .waitFor();
     await page.screenshot({ animations: "disabled", path: path.join(output, `kanban-${width}.png`) });
+    await page.getByRole("tab", { name: "Kanban", exact: true }).click();
+    await openReadyItem();
+    boardReadStatus = 404;
+    await refreshBoard.click();
+    await page.getByRole("alert").filter({ hasText: "Planning is unavailable." }).waitFor();
+    assert.ok(await headerAdd.isDisabled());
+    assert.ok(await title.isDisabled());
+    assert.ok(await saveItem.isDisabled());
+    assert.ok(await convert.isDisabled());
+    assert.equal(await readOnly.count(), 0, "a request error does not confirm read-only access");
+    if (width === 500) await closeItem.click();
+    await assertWhileFiltering(async () => {
+      assert.ok(await headerAdd.isDisabled(), "changing filters must not restore stale edit access");
+      if (width === 1440) assert.ok(await convert.isDisabled());
+      boardReadStatus = 200;
+    });
+    assert.ok(await headerAdd.isEnabled());
+    if (width === 1440) assert.ok(await convert.isEnabled());
+    canEditBoard = false;
+    await refreshBoard.click();
+    await readOnly.waitFor();
+    const draftAdd = viewport.getByRole("region", { name: "Draft", exact: true })
+      .getByRole("button", { name: "Add item", exact: true });
+    const assertReadOnly = async () => {
+      assert.ok(await readOnly.isVisible());
+      assert.ok(await headerAdd.isDisabled());
+      assert.ok(await draftAdd.isDisabled());
+      if (width === 1440) {
+        assert.ok(await title.isDisabled());
+        assert.ok(await saveItem.isDisabled());
+        assert.ok(await convert.isDisabled());
+      }
+    };
+    await assertReadOnly();
+    await assertWhileFiltering(assertReadOnly);
     await page.goto(address);
     if (width === 500)
       await page
@@ -1118,19 +1316,44 @@ try {
     await page.getByRole("heading",{name:"Assistants",exact:true}).waitFor();
     assert.equal(await page.getByRole("dialog").count(),0);
     for(const name of ["Developer","Reviewer","Integrator"]) await page.getByRole("button",{name:new RegExp(`^${name}`)}).waitFor();
+    const pending = page.getByRole("region", { name: "Pending changes", exact: true });
+    const saveAssistant = pending.getByRole("button", { name: "Save assistant", exact: true });
+    const cancelAssistant = pending.getByRole("button", { name: "Cancel", exact: true });
     await page.getByRole("button",{name:/^Developer/}).click();
+    assert.equal(await page.getByRole("spinbutton", { name: timeoutLabel, exact: true }).inputValue(), "0");
+    await saveAssistant.waitFor({ state: "hidden" });
     assert.equal(await page.getByRole("switch",{name:"All projects",exact:true}).getAttribute("aria-checked"),"true");
     assert.equal(await page.getByRole("switch",{name:"Spool project",exact:true}).count(),0);
-    await page.getByRole("textbox",{name:"System prompt",exact:true}).fill("Updated default development instructions.");
-    await page.getByRole("button",{name:"Save",exact:true}).click();
+    const prompt = page.getByRole("textbox", { name: "System prompt", exact: true });
+    const originalPrompt = await prompt.inputValue();
+    await prompt.fill("Temporary prompt");
+    await saveAssistant.waitFor();
+    await prompt.fill(originalPrompt);
+    await saveAssistant.waitFor({ state: "hidden" });
+    await prompt.fill("Discarded prompt");
+    await cancelAssistant.click();
+    assert.equal(await prompt.inputValue(), originalPrompt);
+    await saveAssistant.waitFor({ state: "hidden" });
+    assert.equal(await page.evaluate(() => window.botWrites.length), 0);
+    await prompt.fill("Updated default development instructions.");
+    await page.locator('nav button[data-section="Appearance"]').click();
+    await saveAssistant.click();
     await page.waitForFunction(()=>document.querySelector(".settings-bot-heading p")?.textContent==="v2");
+    await saveAssistant.waitFor({ state: "hidden" });
     assert.ok(await page.evaluate(()=>window.botWrites.some(w=>w.bot.id==="builtin-developer" && w.bot.all_projects && w.bot.version===1)));
     await page.getByRole("button",{name:"Back to assistants",exact:true}).click();
     assert.ok((await page.locator(".settings-list").filter({hasText:"Choose or create an assistant"}).innerText()).includes("v2"));
     await page.screenshot({animations:"disabled",path:path.join(output,`bot-list-${width}.png`)});
-    await page
-      .getByRole("button", { name: "New assistant", exact: true })
-      .click();
+    const newAssistant = page.getByRole("button", { name: "New assistant", exact: true });
+    await newAssistant.click();
+    assert.equal(await page.getByRole("spinbutton", { name: timeoutLabel, exact: true }).inputValue(), "0");
+    await saveAssistant.click();
+    await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Nickname" && document.activeElement.validity.valueMissing);
+    assert.equal(await page.evaluate(() => window.botWrites.length), 1);
+    await cancelAssistant.click();
+    await newAssistant.waitFor();
+    await saveAssistant.waitFor({ state: "hidden" });
+    await newAssistant.click();
     await page
       .getByRole("textbox", { name: "Nickname", exact: true })
       .fill("Release helper");
@@ -1179,10 +1402,13 @@ try {
     await assistant.getByRole("switch",{name:"All projects",exact:true}).click();
     await assistant.getByRole("switch",{name:"Spool project",exact:true}).click();
     await assistant.getByRole("button",{name:"Add member permission",exact:true}).click();
+    await saveAssistant.click();
+    await page.getByRole("alert").filter({ hasText: "Select a person" }).waitFor();
+    assert.equal(await page.evaluate(() => window.botWrites.length), 1);
     await assistant.getByRole("button",{name:"Member",exact:true}).click();
     await page.getByRole("option",{name:"Owner",exact:true}).click();
     await assistant.getByRole("switch",{name:"View configuration",exact:true}).click();
-    await assistant.getByRole("button", { name: "Save", exact: true }).click();
+    await saveAssistant.click();
     await page.waitForFunction(
       () =>
         document.querySelector(".settings-bot-heading p")?.textContent === "v1",
@@ -1201,13 +1427,7 @@ try {
       name: "Nickname",
       exact: true,
     });
-    await assistant
-      .getByRole("button", { name: "Save", exact: true })
-      .waitFor({ state: "visible" });
-    await page.waitForFunction(
-      () =>
-        !document.querySelector(".settings-bot-editor button.settings-primary")?.disabled,
-    );
+    await saveAssistant.waitFor({ state: "hidden" });
     await nickname.focus();
     await page.locator(".settings-main").evaluate(el => {el.scrollTop=0;});
     assert.equal(
@@ -1239,18 +1459,35 @@ try {
     const download=page.waitForEvent("download");
     await assistant.getByRole("button",{name:"Export configuration",exact:true}).click();
     assert.equal((await download).suggestedFilename(),"spool-bot.json");
-    await assistant.getByRole("button",{name:"Copy",exact:true}).click();
+    const copyAssistant = assistant.getByRole("button", { name: "Copy", exact: true });
+    await copyAssistant.click();
+    await saveAssistant.waitFor();
+    assert.equal(await nickname.inputValue(), "Release helper (copy)");
+    await cancelAssistant.click();
+    await newAssistant.waitFor();
+    await saveAssistant.waitFor({ state: "hidden" });
+    await page.getByRole("button", { name: /^Release helper/ }).click();
+    await copyAssistant.click();
     assert.equal(await assistant.getByRole("switch",{name:"All projects",exact:true}).getAttribute("aria-checked"),"false");
-    await assistant.getByRole("textbox",{name:"Nickname",exact:true}).fill("Disposable helper");
-    await assistant.getByRole("button",{name:"Save",exact:true}).click();
+    await nickname.fill("Disposable helper");
+    await saveAssistant.click();
     await page.waitForFunction(()=>document.querySelector(".settings-bot-heading p")?.textContent==="v1");
+    await saveAssistant.waitFor({ state: "hidden" });
+    await nickname.fill("Unsaved name");
+    await saveAssistant.waitFor();
     await assistant.getByRole("button",{name:"Delete",exact:true}).click();
     await assistant.getByRole("button",{name:"Delete",exact:true}).last().click();
     await page.locator(".settings-list").filter({hasText:"Choose or create an assistant"}).waitFor();
+    await saveAssistant.waitFor({ state: "hidden" });
     await page.locator('.settings-bot-upload').setInputFiles({name:"assistant.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(bot))});
     await assistant.getByRole("switch",{name:"Disabled",exact:true}).waitFor();
     assert.equal(await assistant.getByRole("switch",{name:"Disabled",exact:true}).getAttribute("aria-checked"),"true");
     assert.equal(await assistant.getByRole("switch",{name:"All projects",exact:true}).getAttribute("aria-checked"),"false");
+    await saveAssistant.waitFor({ state: "hidden" });
+    await nickname.fill("Unsaved import edit");
+    await saveAssistant.waitFor();
+    await assistant.getByRole("button", { name: "Back to assistants", exact: true }).click();
+    await saveAssistant.waitFor({ state: "hidden" });
     assert.equal(writes.some(w=>w.path==="/api/bots"),false);
 
     const projectsTab = page.locator('nav button[data-section="Projects"]');

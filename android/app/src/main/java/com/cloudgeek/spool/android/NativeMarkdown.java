@@ -380,10 +380,10 @@ final class NativeMarkdown {
                         info.setCheckable(true); info.setChecked(checkedState.checked); info.setEnabled(false);
                     }
                 };
-                mark.setBackground(NativeCheckbox.glyph(ui, () -> checkedState.checked, () -> false));
+                mark.setBackground(NativeCheckbox.inlineGlyph(ui, () -> checkedState.checked));
                 mark.setEnabled(false);
                 mark.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
-                row.task(element(mark, "input"), ui.dp(13), ui.dp(20));
+                row.task(element(mark, "input"), ui.dp(NativeCheckbox.INLINE_SIZE), ui.dp(20));
             } else if (!marker.equals(rowState.marker) && !tasks) {
                 if (ordered) {
                     TextView bullet = ui.text(number + ".", fontSize, color);

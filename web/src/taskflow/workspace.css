@@ -80,15 +80,7 @@
   padding: 15px 22px;
   border-bottom: 1px solid var(--line);
 }
-.tf-workspace input,
-.tf-workspace select,
-.tf-workspace textarea,
-.tf-modal input,
-.tf-modal select,
-.tf-modal textarea,
-.tf-board input,
-.tf-board select,
-.tf-board textarea {
+:is(.tf-workspace, .tf-modal, .tf-board) :is(input:where(:not([type="checkbox"])), select, textarea) {
   font: inherit;
   color: inherit;
   background: var(--input);
@@ -98,19 +90,6 @@
   min-height: 32px;
   min-width: 0;
   max-width: 100%;
-}
-.tf-workspace input[type="checkbox"],
-.tf-modal input[type="checkbox"] {
-  width: auto;
-}
-:is(.tf-workspace, .tf-modal, .tf-board) input[type="checkbox"] {
-  width: 14px;
-  height: 14px;
-  min-height: 0;
-  flex: 0 0 14px;
-  padding: 0;
-  margin: 0;
-  accent-color: var(--color-primary);
 }
 .tf-select:has(.custom-select-trigger[aria-label="Projects"]) {
   min-width: 150px;

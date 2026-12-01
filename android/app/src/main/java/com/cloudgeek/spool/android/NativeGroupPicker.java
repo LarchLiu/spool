@@ -84,17 +84,14 @@ final class NativeGroupPicker extends Dialog {
         }
         for (int i = 0; i < available.length(); i++) {
             JSONObject person = available.optJSONObject(i); String id = person.optString("id");
-            LinearLayout row = ui.row(); row.setPadding(ui.dp(11), ui.dp(9), ui.dp(11), ui.dp(9)); row.setMinimumHeight(ui.dp(44));
+            int focusInset = ui.dp(NativeCheckbox.FOCUS_OUTSET);
+            LinearLayout row = ui.row(); row.setPaddingRelative(ui.dp(11) - focusInset, ui.dp(9), ui.dp(11), ui.dp(9)); row.setMinimumHeight(ui.dp(44));
             NativeCheckbox check = new NativeCheckbox(ui); check.setChecked(selected.contains(id)); check.setEnabled(!busy && (selected.contains(id) || selected.size() < limit)); check.setContentDescription(NativeAvatars.name(person));
-            check.setButtonDrawable(new android.graphics.drawable.InsetDrawable(NativeCheckbox.glyph(ui, check::isChecked, check::isEnabled), 0) {
-                @Override public int getIntrinsicWidth() { return ui.dp(16); }
-                @Override public int getIntrinsicHeight() { return ui.dp(16); }
-            });
-            row.addView(check, new LinearLayout.LayoutParams(ui.dp(16), ui.dp(16)));
+            row.addView(check, new LinearLayout.LayoutParams(-2, -2));
             int fill = selected.contains(id) ? androidx.core.graphics.ColorUtils.blendARGB(ui.elevated, ui.primary, .08f) : 0;
             int border = selected.contains(id) ? androidx.core.graphics.ColorUtils.setAlphaComponent(ui.primary, 64) : 0;
             row.setBackground(ui.states(fill, 9, border, ui.controlActive, fill)); row.setAlpha(check.isEnabled() ? 1 : .55f);
-            LinearLayout.LayoutParams avatar = new LinearLayout.LayoutParams(ui.dp(26), ui.dp(26)); avatar.setMarginStart(ui.dp(10)); row.addView(ui.avatar(person, 26), avatar);
+            LinearLayout.LayoutParams avatar = new LinearLayout.LayoutParams(ui.dp(26), ui.dp(26)); avatar.setMarginStart(ui.dp(10) - focusInset); row.addView(ui.avatar(person, 26), avatar);
             LinearLayout.LayoutParams label = new LinearLayout.LayoutParams(0, -2, 1); label.setMarginStart(ui.dp(10)); row.addView(ui.text(NativeAvatars.name(person), 13, ui.text), label);
             check.setOnCheckedChangeListener((view, checked) -> { if (checked) selected.add(id); else selected.remove(id); rows(); }); row.setOnClickListener(view -> { if (check.isEnabled()) check.toggle(); }); memberRows.addView(row);
         }

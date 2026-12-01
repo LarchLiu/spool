@@ -135,6 +135,7 @@ final class NativeTaskWorkspace extends Dialog {
     scroll = new ScrollView(ui.context);
     scroll.setFillViewport(true);
     body = ui.padded(16, 16);
+    body.setClipToPadding(false);
     scroll.addView(body);
     shell.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
     settingsActions = ui.padded(16, 12);
@@ -1562,12 +1563,22 @@ final class NativeTaskWorkspace extends Dialog {
 
   private void newTask(JSONObject source) {
     editing = true;
+    epoch++;
     toolbar.setVisibility(View.GONE);
     body.removeAllViews();
     scroll.scrollTo(0, 0);
-    notice.setText("");
-    notice.setVisibility(View.GONE);
+    notice.setVisibility(View.VISIBLE);
+    notice.setText(ui.t("Loading…"));
     heading("New task");
+    String path = taskEndpoint();
+    request(path + "/task-config", config -> {
+      notice.setText("");
+      notice.setVisibility(View.GONE);
+      taskDraft(path, source);
+    });
+  }
+
+  private void taskDraft(String path, JSONObject source) {
     EditText title = field("Title", source == null ? "" : source.optString("title"), false),
         description =
             field("Description", source == null ? "" : source.optString("description"), true),
@@ -1575,25 +1586,9 @@ final class NativeTaskWorkspace extends Dialog {
             field(
                 "Acceptance criteria", source == null ? "" : source.optString("acceptance"), true);
     requestAll(
-        taskEndpoint() + "/bots",
+        path + "/bots",
         result -> {
           JSONArray all = array(result);
-          List<String> ids = new ArrayList<>(), names = new ArrayList<>();
-          ids.add("");
-          names.add(ui.t("Default"));
-          for (int i = 0; i < all.length(); i++) {
-            JSONObject b = all.optJSONObject(i);
-            if (b.optBoolean("disabled") || b.optBoolean("archived")) continue;
-            ids.add(b.optString("id"));
-            names.add(
-                b.optString("name")
-                    + " · "
-                    + b.optString("backend")
-                    + " · "
-                    + b.optString("model")
-                    + " · v"
-                    + b.optInt("version"));
-          }
           NativeSelect
               delivery =
                   choices(
@@ -1672,11 +1667,15 @@ final class NativeTaskWorkspace extends Dialog {
                   } catch (JSONException ignored) {
                   }
                 String resolve =
-                    taskEndpoint()
+                    path
                         + "/bots/resolve?delivery="
                         + choice(delivery)
                         + "&review_policy="
                         + choice(review)
+                        + "&completion="
+                        + choice(completion)
+                        + "&auto_merge="
+                        + auto.isChecked()
                         + "&work="
                         + android.net.Uri.encode(choice(work))
                         + "&review="
@@ -1733,7 +1732,7 @@ final class NativeTaskWorkspace extends Dialog {
                                   input.put("config_version", resolution.optInt("config_version"));
                                 } catch (JSONException ignored) {
                                 }
-                                save(taskEndpoint() + "/tasks", input, this::load);
+                                save(path + "/tasks", input, this::load);
                               })
                           .show();
                     });
@@ -1787,6 +1786,11 @@ final class NativeTaskWorkspace extends Dialog {
     context.setSingleLine(true);
     context.setEllipsize(android.text.TextUtils.TruncateAt.END);
     actions.addView(context, new LinearLayout.LayoutParams(0, -2, 1));
+    if (!edit) {
+      TextView readOnly = ui.text(ui.t("Read-only"), 12, ui.muted);
+      readOnly.setPadding(ui.dp(8), 0, ui.dp(8), 0);
+      actions.addView(readOnly);
+    }
     NativeUi.IconButton add = ui.icon("plus", 17, ui.t("Add item"), () -> itemForm(newPlanningItem("status", "draft")));
     add.setEnabled(edit);
     actions.addView(add);
@@ -1874,7 +1878,11 @@ final class NativeTaskWorkspace extends Dialog {
         column.addView(cards, new LinearLayout.LayoutParams(-1, 0, 1));
         return column;
       }, state -> kanbanGroup = state);
-      body.addView(pager, new LinearLayout.LayoutParams(-1, 0, 1));
+      LinearLayout.LayoutParams pagerBounds = new LinearLayout.LayoutParams(-1, 0, 1);
+      // Include the body gutters in the pager's touch target, not in the column.
+      pagerBounds.leftMargin = -body.getPaddingLeft();
+      pagerBounds.rightMargin = -body.getPaddingRight();
+      body.addView(pager, pagerBounds);
     } else
       for (List<JSONObject> group : grouped.values())
         for (JSONObject item : group) button(itemSummary(item), () -> itemForm(item));

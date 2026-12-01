@@ -1,7 +1,7 @@
 import { TaskSelect } from "./select";
 import { SegmentedTabs } from "../segmented-tabs";
 import { TaskModal } from "./modal";
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -51,7 +51,12 @@ export function KanbanBoard({
     [view, setView] = useState("kanban"),
     [search, setSearch] = useState(""),
     [priority, setPriority] = useState(""),
-    [draft, setDraft] = useState<Item | null>(null),
+    [itemEditor, setItemEditor] = useState<{
+      session: symbol;
+      item: Item;
+      saving: boolean;
+      error: string;
+    } | null>(null),
     [taskItem, setTaskItem] = useState<Item | null>(null),
     [collectionDraft, setCollectionDraft] = useState<Collection | null>(null),
     [error, setError] = useState(""),
@@ -69,7 +74,19 @@ export function KanbanBoard({
   );
   const [navigationOpen, setNavigationOpen] = useState(false);
   const [actionsOpen, setActionsOpen] = useState(false);
+  const draft = itemEditor?.item;
+  const openItem = useCallback((item: Item) => {
+    setItemEditor({ session: Symbol(), item, saving: false, error: "" });
+  }, []);
+  const setDraft = (item: Item) => {
+    setItemEditor((current) =>
+      current && current.session === itemEditor?.session
+        ? { ...current, item }
+        : current,
+    );
+  };
   const navigation = useRef<HTMLElement>(null);
+  const columnViewport = useRef<HTMLDivElement>(null);
   const navigationButton = useRef<HTMLButtonElement>(null);
   const actionsButton = useRef<HTMLButtonElement>(null);
   const importPicker = useRef<HTMLInputElement>(null);
@@ -113,6 +130,43 @@ export function KanbanBoard({
       navigationButton.current?.focus({ preventScroll: true });
     };
   }, [compact, navigationOpen]);
+  useEffect(() => {
+    const viewport = columnViewport.current;
+    if (!viewport) return;
+    let snapTimer: number | undefined;
+    const restoreSnap = () => viewport.classList.remove("is-wheel-scrolling");
+    const wheel = (event: WheelEvent) => {
+      if (event.defaultPrevented || !event.cancelable || event.ctrlKey || event.metaKey)
+        return;
+      const { deltaMode, deltaX, deltaY } = event;
+      const horizontal = event.shiftKey || Math.abs(deltaX) >= Math.abs(deltaY);
+      if (event.target instanceof Element && event.target.closest(".tf-column")) {
+        if (horizontal) event.preventDefault();
+        return;
+      }
+      // Keep native horizontal scrolling and only map vertical wheel input on
+      // the space between or around columns.
+      if (horizontal || viewport.scrollWidth <= viewport.clientWidth) return;
+      const unit =
+        deltaMode === WheelEvent.DOM_DELTA_LINE
+          ? 16
+          : deltaMode === WheelEvent.DOM_DELTA_PAGE ? viewport.clientWidth : 1;
+      event.preventDefault();
+      if (compact) {
+        // Let the wheel deltas accumulate before snapping to the nearest column.
+        viewport.classList.add("is-wheel-scrolling");
+        clearTimeout(snapTimer);
+        snapTimer = window.setTimeout(restoreSnap, 150);
+      }
+      viewport.scrollBy({ left: deltaY * unit, behavior: "instant" });
+    };
+    viewport.addEventListener("wheel", wheel, { passive: false });
+    return () => {
+      viewport.removeEventListener("wheel", wheel);
+      clearTimeout(snapTimer);
+      restoreSnap();
+    };
+  }, [compact, view]);
   const sourceItem = useTaskData<Board>(
     boardPath(project.id) + "?item=" + encodeURIComponent(initialItem || ""),
     account,
@@ -121,10 +175,10 @@ export function KanbanBoard({
   useEffect(() => {
     const item = sourceItem.data?.items.find((item) => item.id === initialItem);
     if (item) {
-      setDraft(item);
+      openItem(item);
       setSourceOpened(item.id);
     }
-  }, [sourceItem.data, initialItem]);
+  }, [sourceItem.data, initialItem, openItem]);
   const [selectedView, setSelectedView] = useState<SavedView | null>(null),
     [group, setGroup] = useState("status"),
     [sort, setSort] = useState("manual"),
@@ -150,6 +204,28 @@ export function KanbanBoard({
       }),
     account,
   );
+  const editScope = `${account}\n${project.id}`;
+  const [lastPermission, setLastPermission] = useState<{
+    scope: string;
+    allowed: boolean | undefined;
+  }>({ scope: editScope, allowed: undefined });
+  // Reuse the project-wide permission while a filter loads, but never after
+  // an error (the data hook may still have a previous successful snapshot).
+  const editPermission = board.error
+    ? undefined
+    : board.data
+      ? board.data.can_edit
+      : lastPermission.scope === editScope
+        ? lastPermission.allowed
+        : undefined;
+  if (
+    lastPermission.scope !== editScope ||
+    lastPermission.allowed !== editPermission
+  ) {
+    setLastPermission({ scope: editScope, allowed: editPermission });
+  }
+  const canEdit = editPermission === true;
+  const itemDisabled = !canEdit || busy || itemEditor?.saving === true;
   const profiles = useTaskData<ProfileSnapshot>("/profiles", account);
   const assigneeName = (id: string) => {
     if (!id) return t("Unassigned");
@@ -195,6 +271,8 @@ export function KanbanBoard({
     updated_at: 0,
   });
   const save = async (kind: string, value: unknown) => {
+    // Saved views are personal and do not require planning edit access.
+    if (!canEdit && kind !== "views") return false;
     setBusy(true);
     setError("");
     try {
@@ -206,6 +284,26 @@ export function KanbanBoard({
       return false;
     } finally {
       setBusy(false);
+    }
+  };
+  const saveItem = async (item: Item) => {
+    if (!itemEditor || itemDisabled) return;
+    const { session } = itemEditor;
+    // A reopened item (or another new item with an empty ID) is a new editor.
+    const updateEditor = (update: typeof itemEditor | null) => {
+      setItemEditor((current) => current?.session === session ? update : current);
+    };
+    updateEditor({ ...itemEditor, saving: true, error: "" });
+    try {
+      await api(boardPath(project.id) + "/items", item);
+      board.refresh();
+      updateEditor(null);
+    } catch (e) {
+      updateEditor({
+        ...itemEditor,
+        saving: false,
+        error: e instanceof Error ? e.message : String(e),
+      });
     }
   };
   const items =
@@ -339,12 +437,12 @@ export function KanbanBoard({
     <article
       className="tf-board-card"
       key={item.id}
-      draggable={board.data?.can_edit}
+      draggable={canEdit}
       onDragStart={(e) =>
         e.dataTransfer.setData("application/spool-item", item.id)
       }
     >
-      <button className="tf-card-open" onClick={() => setDraft({ ...item })}>
+      <button className="tf-card-open" onClick={() => openItem({ ...item })}>
         <strong>{item.title}</strong>
         <span className="tf-card-meta">
           <span className="tf-card-priority" data-priority={item.priority}>
@@ -370,7 +468,7 @@ export function KanbanBoard({
           </small>
         )}
       </button>
-      {board.data?.can_edit && (
+      {canEdit && (
         <div className="tf-card-order">
           <button
             className="icon"
@@ -499,7 +597,7 @@ export function KanbanBoard({
               <h2>{t("Collections")}</h2>
               <button
                 className="icon"
-                disabled={!board.data?.can_edit}
+                disabled={!canEdit}
                 aria-label={t("New collection")}
                 onClick={() => {
                   setNavigationOpen(false);
@@ -544,7 +642,7 @@ export function KanbanBoard({
                   <Folder size={15} />
                   <span>{c.name}</span>
                 </button>
-                {board.data?.can_edit && collection === c.id && (
+                {canEdit && collection === c.id && (
                   <button
                     className="icon"
                     onClick={() => {
@@ -691,12 +789,16 @@ export function KanbanBoard({
             <div className="tf-board-context">
               <h2>{selectedView?.name || collectionName || t("All items")}</h2>
               <span>{items.length}</span>
+              {editPermission === false && (
+                <span role="status">{t("Read-only")}</span>
+              )}
             </div>
             <div className="tf-board-actions">
               <button
+                type="button"
                 className="tf-primary"
-                disabled={!board.data?.can_edit}
-                onClick={() => setDraft(fresh())}
+                disabled={!canEdit || busy}
+                onClick={() => openItem(fresh())}
               >
                 <Plus size={15} />
                 {t("Add item")}
@@ -820,6 +922,7 @@ export function KanbanBoard({
           )}
           {view === "kanban" ? (
             <div
+              ref={columnViewport}
               className="tf-columns"
               role="region"
               aria-label={t("Kanban")}
@@ -832,9 +935,12 @@ export function KanbanBoard({
                   aria-label={
                     group === "status" ? t(stage.label as "Draft") : stage.label
                   }
-                  onDragOver={(e) => e.preventDefault()}
+                  onDragOver={(e) => {
+                    if (canEdit) e.preventDefault();
+                  }}
                   onDrop={(e) => {
                     e.preventDefault();
+                    if (!canEdit) return;
                     const item = items.find(
                       (i) =>
                         i.id ===
@@ -877,9 +983,9 @@ export function KanbanBoard({
                         className="icon tf-column-add"
                         aria-label={t("Add item")}
                         title={t("Add item")}
-                        disabled={!board.data?.can_edit || busy}
+                        disabled={!canEdit || busy}
                         onClick={() =>
-                          setDraft({
+                          openItem({
                             ...fresh(),
                             ...(group === "status"
                               ? { status: stage.id }
@@ -941,7 +1047,7 @@ export function KanbanBoard({
                 </thead>
                 <tbody>
                   {items.map((item) => (
-                    <tr key={item.id} onClick={() => setDraft({ ...item })}>
+                    <tr key={item.id} onClick={() => openItem({ ...item })}>
                       {columns.map((column) => (
                         <td key={column}>
                           {column === "title" ? (
@@ -984,9 +1090,7 @@ export function KanbanBoard({
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                void save("items", draft).then((ok) => {
-                  if (ok) setDraft(null);
-                });
+                void saveItem(draft);
               }}
             >
               <div className="tf-toolbar">
@@ -995,12 +1099,12 @@ export function KanbanBoard({
                   type="button"
                   className="icon"
                   aria-label={t("Close")}
-                  onClick={() => setDraft(null)}
+                  onClick={() => setItemEditor(null)}
                 >
                   <X size={17} />
                 </button>
               </div>
-              <fieldset disabled={!board.data?.can_edit || busy}>
+              <fieldset disabled={itemDisabled}>
                 <label>
                   {t("Title")}
                   <input
@@ -1112,18 +1216,16 @@ export function KanbanBoard({
                     {c.name}
                   </label>
                 ))}
+                {itemEditor.error && (
+                  <p role="alert" className="tf-error">{itemEditor.error}</p>
+                )}
                 <div className="tf-toolbar">
                   <button className="tf-primary">{t("Save")}</button>
                   {draft.id && (
                     <button
                       type="button"
                       onClick={() =>
-                        void save("items", {
-                          ...draft,
-                          archived: !draft.archived,
-                        }).then((ok) => {
-                          if (ok) setDraft(null);
-                        })
+                        void saveItem({ ...draft, archived: !draft.archived })
                       }
                     >
                       {t(draft.archived ? "Reopen" : "Archive")}
@@ -1133,7 +1235,7 @@ export function KanbanBoard({
                     <button
                       type="button"
                       onClick={() =>
-                        setDraft({
+                        openItem({
                           ...draft,
                           id: "",
                           version: 0,
@@ -1150,13 +1252,7 @@ export function KanbanBoard({
                   {draft.id && (
                     <button
                       type="button"
-                      onClick={() =>
-                        void save("items", { ...draft, deleted: true }).then(
-                          (ok) => {
-                            if (ok) setDraft(null);
-                          },
-                        )
-                      }
+                      onClick={() => void saveItem({ ...draft, deleted: true })}
                     >
                       {t("Delete")}
                     </button>
@@ -1178,7 +1274,7 @@ export function KanbanBoard({
             ) : (
               draft.id && (
                 <button
-                  disabled={!board.data?.can_edit}
+                  disabled={itemDisabled}
                   onClick={() => setTaskItem(draft)}
                 >
                   {t("Convert to task")}
@@ -1247,12 +1343,13 @@ export function KanbanBoard({
               <button type="button" onClick={() => setCollectionDraft(null)}>
                 {t("Cancel")}
               </button>
-              <button className="tf-primary" disabled={busy}>
+              <button className="tf-primary" disabled={!canEdit || busy}>
                 {t("Save")}
               </button>
               {collectionDraft.id && (
                 <button
                   type="button"
+                  disabled={!canEdit || busy}
                   onClick={() =>
                     void save("collections", {
                       ...collectionDraft,
@@ -1271,6 +1368,7 @@ export function KanbanBoard({
               {collectionDraft.id && (
                 <button
                   type="button"
+                  disabled={!canEdit || busy}
                   onClick={() =>
                     void save("copy-collection", {
                       id: collectionDraft.id,
@@ -1315,7 +1413,7 @@ export function KanbanBoard({
             if (restore) actionsButton.current?.focus();
           }}
         >
-          {board.data?.can_edit && (
+          {canEdit && (
             <button
               role="menuitem"
               onClick={() => {
@@ -1335,7 +1433,7 @@ export function KanbanBoard({
             <Download size={15} />
             {t("Export Markdown")}
           </button>
-          {board.data?.can_edit && (
+          {canEdit && (
             <button
               role="menuitem"
               onClick={() => {
@@ -1399,7 +1497,7 @@ export function KanbanBoard({
               <button type="button" onClick={() => setExtraction(null)}>
                 {t("Cancel")}
               </button>
-              <button disabled={busy}>{t("Create items")}</button>
+              <button disabled={!canEdit || busy}>{t("Create items")}</button>
             </div>
           </form>
         </TaskModal>

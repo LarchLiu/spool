@@ -149,6 +149,52 @@ button:disabled {
 :where(button, input, select, textarea, summary, a):focus-visible {
   outline: none;
 }
+input[type="checkbox"] {
+  -webkit-appearance: none;
+  appearance: none;
+  width: var(--checkbox-size, 16px);
+  height: var(--checkbox-size, 16px);
+  flex: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--muted);
+  border-radius: 4px;
+  background: var(--input) center / 100% no-repeat;
+  vertical-align: middle;
+  cursor: pointer;
+}
+input[type="checkbox"]:hover:not(:disabled) {
+  border-color: var(--color-primary);
+}
+input[type="checkbox"]:is(:checked, :indeterminate) {
+  border-color: var(--color-primary);
+  background-color: var(--color-primary);
+}
+input[type="checkbox"]:checked {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m20 6-11 11-5-5'/%3E%3C/svg%3E");
+}
+input[type="checkbox"]:indeterminate {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3' stroke-linecap='round'%3E%3Cpath d='M5 12h14'/%3E%3C/svg%3E");
+}
+input[type="checkbox"]:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+input[type="checkbox"]:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+@media (forced-colors: active) {
+  input[type="checkbox"] {
+    appearance: auto;
+  }
+  input[type="checkbox"]:is(:checked, :indeterminate) {
+    background: none;
+  }
+  input[type="checkbox"]:focus-visible {
+    outline-color: Highlight;
+  }
+}
 .brand {
   display: flex;
   align-items: center;
@@ -1148,13 +1194,6 @@ button:disabled {
 .people-group-members label span {
   min-width: 0;
   overflow-wrap: anywhere;
-}
-.people-group-members input {
-  flex-shrink: 0;
-  width: 16px;
-  height: 16px;
-  margin: 0;
-  accent-color: var(--color-primary);
 }
 .people-group-empty {
   display: flex;
@@ -2405,9 +2444,10 @@ a.attachment-open {
   list-style: none;
   padding-left: 0;
 }
-.markdown .task-list-item input {
-  margin: 0 0.5em 0 0;
-  accent-color: var(--color-primary);
+.markdown .task-list-item input[type="checkbox"] {
+  --checkbox-size: 13px;
+  margin-inline-end: 0.5em;
+  opacity: 1;
 }
 .work-label {
   font-size: 13px;

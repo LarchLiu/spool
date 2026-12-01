@@ -62,7 +62,8 @@ public class NativeTaskWorkspaceTest {
       assertNull(ui.activePopover);
       assertNotNull(field(root, "Markdown checklist"));
       button(root, "Back").performClick();
-      description(root, "Add item").performClick();
+      layout(root, 360, 800);
+      tap(root, description(root, "Add item"));
       assertNotNull(field(root, "Title"));
       window.dismiss();
     }
@@ -86,22 +87,98 @@ public class NativeTaskWorkspaceTest {
   }
 
   private void swipe(View root, NativeKanbanPager pager, boolean forward) {
-    drag(root, pager, forward ? 0.85f : 0.15f, forward ? 0.15f : 0.85f, 0.05f, 0.05f);
+    drag(root, pager, forward ? 0.85f : 0.15f, forward ? 0.15f : 0.85f, 0.01f, 0.01f);
+  }
+
+  private void tap(View root, View target) {
+    gesture(root, target, 0.5f, 0.5f, 0.5f, 0.5f, 1);
   }
 
   private void drag(View root, View target, float fromX, float toX, float fromY, float toY) {
+    gesture(root, target, fromX, toX, fromY, toY, 10);
+  }
+
+  private void gesture(View root, View target, float fromX, float toX, float fromY, float toY, int steps) {
     int[] location = new int[2];
     target.getLocationInWindow(location);
     long start = android.os.SystemClock.uptimeMillis();
-    for (int i = 0; i <= 10; i++) {
-      int action = i == 0 ? MotionEvent.ACTION_DOWN : i == 10 ? MotionEvent.ACTION_UP : MotionEvent.ACTION_MOVE;
+    for (int i = 0; i <= steps; i++) {
+      int action = i == 0 ? MotionEvent.ACTION_DOWN : i == steps ? MotionEvent.ACTION_UP : MotionEvent.ACTION_MOVE;
       MotionEvent event = MotionEvent.obtain(start, start + i * 32, action,
-          location[0] + target.getWidth() * (fromX + (toX - fromX) * i / 10),
-          location[1] + target.getHeight() * (fromY + (toY - fromY) * i / 10), 0);
+          location[0] + target.getWidth() * (fromX + (toX - fromX) * i / steps),
+          location[1] + target.getHeight() * (fromY + (toY - fromY) * i / steps), 0);
       root.dispatchTouchEvent(event);
       event.recycle();
     }
     Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(800));
+  }
+
+  private record Finger(int id, float x, float y) {}
+
+  private void dispatchFingers(View view, long down, int elapsed, int action, Finger... fingers) {
+    MotionEvent.PointerProperties[] properties = new MotionEvent.PointerProperties[fingers.length];
+    MotionEvent.PointerCoords[] coords = new MotionEvent.PointerCoords[fingers.length];
+    for (int i = 0; i < fingers.length; i++) {
+      properties[i] = new MotionEvent.PointerProperties();
+      properties[i].id = fingers[i].id();
+      properties[i].toolType = MotionEvent.TOOL_TYPE_FINGER;
+      coords[i] = new MotionEvent.PointerCoords();
+      coords[i].x = fingers[i].x();
+      coords[i].y = fingers[i].y();
+      coords[i].pressure = coords[i].size = 1;
+    }
+    MotionEvent event = MotionEvent.obtain(down, down + elapsed, action, fingers.length, properties,
+        coords, 0, 0, 1, 1, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0);
+    try { view.dispatchTouchEvent(event); } finally { event.recycle(); }
+  }
+
+  @Test
+  public void planningClassifiesColumnDragsFromTheReplacementFingerOrigin() {
+    RuntimeEnvironment.setQualifiers("w360dp-h800dp-mdpi");
+    try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+      NativeUi ui = new NativeUi(controller.get(), false, "en");
+      List<Integer> columnActions = new ArrayList<>();
+      NativeKanbanPager pager = new NativeKanbanPager(ui, List.of("draft", "ready"), "draft", group -> {
+        View column = new View(ui.context);
+        column.setOnTouchListener((view, event) -> {
+          columnActions.add(event.getActionMasked());
+          return true;
+        });
+        return column;
+      }, group -> {});
+      controller.get().setContentView(pager);
+      layout(pager, 360, 800);
+      int secondPointer = 1 << MotionEvent.ACTION_POINTER_INDEX_SHIFT;
+      Finger first = new Finger(7, 80, 250);
+      Finger right = new Finger(11, 240, 250);
+      long down = android.os.SystemClock.uptimeMillis();
+      dispatchFingers(pager, down, 0, MotionEvent.ACTION_DOWN, first);
+      dispatchFingers(pager, down, 20, MotionEvent.ACTION_POINTER_DOWN | secondPointer, first, right);
+      dispatchFingers(pager, down, 40, MotionEvent.ACTION_POINTER_UP, first, right);
+      dispatchFingers(pager, down, 60, MotionEvent.ACTION_MOVE, right);
+      Finger up = new Finger(11, 240, 190);
+      dispatchFingers(pager, down, 80, MotionEvent.ACTION_MOVE, up);
+      dispatchFingers(pager, down, 100, MotionEvent.ACTION_UP, up);
+      assertFalse("The distance between fingers must not cancel a vertical drag", columnActions.contains(MotionEvent.ACTION_CANCEL));
+      assertTrue(columnActions.contains(MotionEvent.ACTION_MOVE));
+      assertEquals(MotionEvent.ACTION_UP, (int) columnActions.get(columnActions.size() - 1));
+
+      columnActions.clear();
+      down += 120;
+      Finger below = new Finger(11, 80, 430);
+      dispatchFingers(pager, down, 0, MotionEvent.ACTION_DOWN, first);
+      dispatchFingers(pager, down, 20, MotionEvent.ACTION_POINTER_DOWN | secondPointer, first, below);
+      // The active finger stays the same even when its index changes.
+      dispatchFingers(pager, down, 40, MotionEvent.ACTION_MOVE, below, first);
+      dispatchFingers(pager, down, 60, MotionEvent.ACTION_POINTER_UP | secondPointer, below, first);
+      Finger across = new Finger(11, 140, 430);
+      dispatchFingers(pager, down, 80, MotionEvent.ACTION_MOVE, across);
+      dispatchFingers(pager, down, 100, MotionEvent.ACTION_UP, across);
+      assertEquals("Horizontal motion of the replacement finger cancels the column touch",
+          MotionEvent.ACTION_CANCEL, (int) columnActions.get(columnActions.size() - 1));
+      assertEquals(0, ((androidx.recyclerview.widget.LinearLayoutManager) pager.getLayoutManager())
+          .findFirstCompletelyVisibleItemPosition());
+    }
   }
 
   @Test
@@ -142,6 +219,14 @@ public class NativeTaskWorkspaceTest {
       assertTrue("vertical card swipes must not switch columns", cards.getScrollY() > 0);
       assertEquals(1, manager.findFirstCompletelyVisibleItemPosition());
       assertEquals(headingTop, column.getChildAt(0).getTop());
+      drag(root, cards, 0.85f, 0.15f, 0.6f, 0.6f);
+      assertEquals("gestures starting inside the column do not page", 1, manager.findFirstCompletelyVisibleItemPosition());
+      assertTrue("the pager's side gutter belongs to the board, not the column", column.getLeft() > 0);
+      assertSame("a rejected horizontal drag must not open a card", pager, pager(root));
+      float sideGutter = 0.75f * column.getLeft() / pager.getWidth();
+      drag(root, pager, sideGutter, sideGutter + 0.7f, 0.6f, 0.6f);
+      assertEquals("horizontal swipes starting beside a column also page", 0, manager.findFirstCompletelyVisibleItemPosition());
+      swipe(root, pager, true);
       java.io.File image = new java.io.File(System.getProperty("spool.ui.artifacts"), "kanban-ready-360.png");
       image.getParentFile().mkdirs();
       android.graphics.Bitmap bitmap = android.graphics.Bitmap.createBitmap(360, 800, android.graphics.Bitmap.Config.ARGB_8888);
@@ -207,9 +292,13 @@ public class NativeTaskWorkspaceTest {
         View add = description(page, "Add item");
         if (index < 2) {
           assertNotNull("Draft/Ready must offer column creation", add);
-          add.performClick();
+          assertTrue(add.isEnabled());
+          tap(root, add);
+          layout(root, 360, 800);
           NativeSelect status = (NativeSelect) description(root, "Status");
+          assertNotNull(status);
           assertEquals(state, status.value());
+          status.requestRectangleOnScreen(new android.graphics.Rect(0, 0, status.getWidth(), status.getHeight()), true);
           status.open(false);
           assertNotNull(text(ui.activePopover.content, "Draft"));
           assertNotNull(text(ui.activePopover.content, "Ready"));
@@ -293,6 +382,29 @@ public class NativeTaskWorkspaceTest {
     }
   }
 
+  @Test
+  public void planningReadOnlyExplainsWhyAddCannotBeTapped() throws Exception {
+    RuntimeEnvironment.setQualifiers("w360dp-h800dp-mdpi");
+    try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+      NativeUi ui = new NativeUi(controller.get(), false, "en");
+      JSONObject board = new JSONObject().put("can_edit", false)
+          .put("items", new JSONArray()).put("collections", new JSONArray()).put("views", new JSONArray());
+      NativeTaskWorkspace window = new NativeTaskWorkspace(ui, "project-one", "viewer", "Example",
+          "kanban", (path, done) -> done.done(board, null),
+          (path, input, done) -> fail("viewers must not be able to add an item"));
+      window.show();
+      View root = window.getWindow().getDecorView();
+      layout(root, 360, 800);
+      assertNotNull(text(root, "Read-only"));
+      View add = description(root, "Add item");
+      assertNotNull(add);
+      assertFalse(add.isEnabled());
+      tap(root, add);
+      assertNull(field(root, "Title"));
+      window.dismiss();
+    }
+  }
+
   private EditText field(View root, String hint) {
     if (root instanceof EditText && hint.equals(String.valueOf(((EditText) root).getHint())))
       return (EditText) root;
@@ -305,7 +417,8 @@ public class NativeTaskWorkspaceTest {
   }
 
   private Button button(View root, String label) {
-    if (root instanceof Button && ((Button) root).getText().toString().equals(label))
+    if (root instanceof Button && !(root instanceof android.widget.CompoundButton)
+        && ((Button) root).getText().toString().equals(label))
       return (Button) root;
     if (root instanceof ViewGroup)
       for (int i = 0; i < ((ViewGroup) root).getChildCount(); i++) {
@@ -483,7 +596,12 @@ public class NativeTaskWorkspaceTest {
       List<String> reads = new ArrayList<>();
       List<NativeFileBrowser.Completion> replies = new ArrayList<>();
       NativeTaskWorkspace window = new NativeTaskWorkspace(ui, "project-one", "owner", "Example",
-          "tasks", (path, done) -> { reads.add(path); replies.add(done); }, (path, input, done) -> {});
+          "tasks", (path, done) -> {
+            if (path.startsWith("/api/projects/project-one/tasks?")) {
+              reads.add(path);
+              replies.add(done);
+            } else done.done(new JSONObject(), null);
+          }, (path, input, done) -> {});
       window.show();
       View root = window.getWindow().getDecorView();
       String initial = reads.get(0);
@@ -730,6 +848,57 @@ public class NativeTaskWorkspaceTest {
       assertNull(button(root, "Save task settings"));
       assertTrue(writes.isEmpty());
     } finally {
+      window.dismiss();
+    }
+  }
+
+  @Test
+  public void newTaskChecksProjectSetupBeforeLoadingAssistants() throws Exception {
+    try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+      NativeUi ui = new NativeUi(controller.get(), false, "en");
+      List<String> preflight = new ArrayList<>();
+      List<NativeFileBrowser.Completion> configReplies = new ArrayList<>();
+      String setup = "Ask a server administrator to configure task settings for this project first.";
+      NativeTaskWorkspace window = new NativeTaskWorkspace(ui, "project-one", "owner", "Example",
+          "tasks", (path, done) -> {
+            if (path.endsWith("/task-config")) {
+              preflight.add(path);
+              configReplies.add(done);
+            } else if (path.endsWith("/bots")) {
+              preflight.add(path);
+              done.done(new JSONObject(), null);
+            } else if (path.contains("/bots/resolve?")) {
+              preflight.add(path);
+              done.done(null, new IllegalStateException("Task execution is unavailable"));
+            } else done.done(new JSONObject(), null);
+          }, (path, input, done) -> fail("preflight must not create a task"));
+      window.show();
+      View root = window.getWindow().getDecorView();
+      button(root, "New task").performClick();
+      configReplies.get(0).done(null, new IllegalStateException(setup));
+      assertNotNull(text(root, setup));
+      assertNull(button(root, "Create and execute"));
+      assertEquals(List.of("/api/projects/project-one/task-config"), preflight);
+
+      description(root, "Back").performClick();
+      button(root, "New task").performClick();
+      window.onBackPressed();
+      configReplies.get(1).done(new JSONObject().put("version", 1), null);
+      assertNull(field(root, "Title"));
+      assertEquals(2, preflight.size());
+
+      button(root, "New task").performClick();
+      configReplies.get(2).done(new JSONObject().put("version", 1), null);
+      assertNull(text(root, setup));
+      assertNotNull(field(root, "Title"));
+      assertEquals("/api/projects/project-one/bots", preflight.get(3));
+      button(root, "Create and execute").performClick();
+      android.net.Uri resolution = android.net.Uri.parse(preflight.get(4));
+      assertEquals("merge_branch", resolution.getQueryParameter("delivery"));
+      assertEquals("manual", resolution.getQueryParameter("completion"));
+      assertEquals("human", resolution.getQueryParameter("review_policy"));
+      assertEquals("false", resolution.getQueryParameter("auto_merge"));
+      assertNotNull(text(root, "Task execution is unavailable"));
       window.dismiss();
     }
   }

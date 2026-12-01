@@ -1476,17 +1476,15 @@ export function TaskForm({
     [authorized, setAuthorized] = useState(false),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
+  const projectPath = `/projects/${encodeURIComponent(selectedProject)}`;
+  const config = useTaskData<TaskConfig>(
+    `${projectPath}/task-config`,
+    account,
+    !!selectedProject,
+  );
+  const configured = !!config.data && !config.error;
   // The project endpoint authorizes each Bot and returns only its eligible roles.
-  const library = useTaskData<Bot[]>(
-      `/projects/${selectedProject}/bots`,
-      account,
-      !!selectedProject,
-    ),
-    config = useTaskData<TaskConfig>(
-      `/projects/${selectedProject}/task-config`,
-      account,
-      !!selectedProject,
-    );
+  const library = useTaskData<Bot[]>(`${projectPath}/bots`, account, configured);
   const [requestID] = useState(() => crypto.randomUUID());
   const resolution = useTaskData<{
     config_version: number;
@@ -1494,24 +1492,40 @@ export function TaskForm({
     target: string;
     effective_permissions: Record<string, string>;
   }>(
-    `/projects/${selectedProject}/bots/resolve?` +
-      new URLSearchParams({ delivery, review_policy: policy, ...bots }),
+    `${projectPath}/bots/resolve?` +
+      new URLSearchParams({
+        delivery,
+        completion,
+        review_policy: policy,
+        auto_merge: String(authorized),
+        ...bots,
+      }),
     account,
-    !!selectedProject,
+    configured,
   );
+  const preflightError = config.error || resolution.error || library.error;
+  const resolved = resolution.data;
+  const canSubmit =
+    configured &&
+    !!resolved &&
+    !preflightError &&
+    config.data?.version === resolved.config_version &&
+    !!title.trim() &&
+    !(policy === "agent" && delivery === "merge_branch" && !authorized);
   const submit = async (execute: boolean) => {
+    if (!canSubmit || busy || (execute && !navigator.onLine)) return;
     setBusy(true);
     setError("");
     try {
       const stage_bots = Object.fromEntries(
-        Object.entries(resolution.data?.stage_bots || {}).map(([role, bot]) => [
+        Object.entries(resolved.stage_bots).map(([role, bot]) => [
           role,
           { id: bot.id, version: bot.version },
         ]),
       );
-      const task = await api<Task>(`/projects/${selectedProject}/tasks`, {
+      const task = await api<Task>(`${projectPath}/tasks`, {
         request_id: requestID,
-        config_version: resolution.data?.config_version,
+        config_version: resolved.config_version,
         title,
         description,
         acceptance,
@@ -1562,6 +1576,8 @@ export function TaskForm({
             onChange={(e) => {
               setProject(e);
               setBots({});
+              setAuthorized(false);
+              setError("");
             }}
           >
             {projects.map((p) => (
@@ -1690,10 +1706,9 @@ export function TaskForm({
               </span>
             </div>
           ))}
-        {resolution.error && <p role="alert">{resolution.error}</p>}
-        {(error || config.error) && (
+        {(preflightError || error) && (
           <p role="alert" className="tf-error">
-            {error || config.error}
+            {preflightError || error}
           </p>
         )}
         <div className="tf-toolbar">
@@ -1702,16 +1717,14 @@ export function TaskForm({
           </button>
           <button
             type="button"
-            disabled={busy || !title.trim() || !config.data || !resolution.data}
+            disabled={busy || !canSubmit}
             onClick={() => void submit(false)}
           >
             {t("Create")}
           </button>
           <button
             className="tf-primary"
-            disabled={
-              busy || !navigator.onLine || !config.data || !resolution.data
-            }
+            disabled={busy || !navigator.onLine || !canSubmit}
           >
             {t("Create and execute")}
           </button>

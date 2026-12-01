@@ -14,6 +14,7 @@ import android.widget.Button;
 import android.widget.TextView;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.util.List;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.Test;
@@ -102,11 +103,9 @@ public class MainActivityApprovalTest {
                 screenshot(root, dark ? "dark" : "light");
                 assertTrue(deny.performClick());
                 assertFalse(deny.isEnabled()); assertFalse(allow.isEnabled());
-                h.io.run();
-                JSONObject body = new JSONObject(MainActivityGoalTest.ShadowClient.calls.get(0).get(2));
+                JSONObject body = submitApproval(h);
                 assertEquals("approval-one", body.getString("id")); assertEquals("turn-one", body.getString("turn_id"));
                 assertFalse(body.getBoolean("allow"));
-                assertEquals("/api/chats/chat-one/approvals", MainActivityGoalTest.ShadowClient.calls.get(0).get(1));
             }
         }
     }
@@ -118,11 +117,64 @@ public class MainActivityApprovalTest {
                     .put(new JSONObject().put("name", "count").put("label", "Count").put("type", "integer").put("required", true).put("default", 2)));
             show(h, approval, false);
             assertTrue(text(h.get("root"), "仅允许一次").performClick());
-            h.io.run();
-            JSONObject body = new JSONObject(MainActivityGoalTest.ShadowClient.calls.get(0).get(2));
+            JSONObject body = submitApproval(h);
             assertTrue(body.getBoolean("allow"));
             assertFalse(body.getJSONObject("content").getBoolean("confirm"));
             assertEquals(2, body.getJSONObject("content").getInt("count"));
+        }
+    }
+
+    private JSONObject submitApproval(MainActivityGoalTest.Harness h) throws Exception {
+        // The Activity may also queue unrelated background requests while rendering.
+        for (int remaining = 8; remaining > 0 && !h.io.jobs.isEmpty(); remaining--) {
+            h.io.jobs.remove(0).run();
+            for (List<String> call : MainActivityGoalTest.ShadowClient.calls) {
+                if (call.get(1).equals("/api/chats/chat-one/approvals")) {
+                    Shadows.shadowOf(Looper.getMainLooper()).idle();
+                    return new JSONObject(call.get(2));
+                }
+            }
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+        }
+        throw new AssertionError("Approval request was not sent");
+    }
+
+    @Test public void approvalCheckboxesKeepNativeTouchKeyboardAndAccessibility() throws Exception {
+        for (boolean dark : new boolean[] {false, true}) {
+            try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+                JSONObject approval = request().put("fields", new JSONArray()
+                        .put(new JSONObject().put("name", "confirm").put("label", "Confirm selection").put("type", "boolean"))
+                        .put(new JSONObject().put("name", "features").put("label", "Features").put("type", "array")
+                                .put("options", new JSONArray().put(new JSONObject().put("value", "one").put("label", "Feature one")))
+                                .put("default", new JSONArray().put("one"))));
+                show(h, approval, dark);
+                View root = h.get("root"); NativeUi ui = h.get("ui");
+                NativeCheckbox confirm = (NativeCheckbox) description(root, "Confirm selection");
+                NativeCheckbox option = (NativeCheckbox) text(root, "Feature one");
+                assertNotNull(confirm); assertNotNull(option);
+                assertTrue(confirm.getHeight() >= ui.dp(48)); assertTrue(option.getHeight() >= ui.dp(48));
+                android.view.accessibility.AccessibilityNodeInfo info = confirm.createAccessibilityNodeInfo();
+                assertEquals("android.widget.CheckBox", info.getClassName());
+                assertTrue(info.isCheckable()); assertFalse(info.isChecked()); assertTrue(info.isEnabled());
+                assertEquals("Confirm selection", info.getContentDescription()); info.recycle();
+
+                long now = SystemClock.uptimeMillis();
+                for (int action : new int[] {MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP}) {
+                    MotionEvent event = MotionEvent.obtain(now, now + action * 16, action, confirm.getWidth() - 2, confirm.getHeight() - 2, 0);
+                    try { assertTrue(confirm.dispatchTouchEvent(event)); } finally { event.recycle(); }
+                }
+                Shadows.shadowOf(Looper.getMainLooper()).idle(); assertTrue(confirm.isChecked());
+                assertTrue(option.isChecked());
+                for (int action : new int[] {android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.ACTION_UP}) {
+                    assertTrue(option.dispatchKeyEvent(new android.view.KeyEvent(action, android.view.KeyEvent.KEYCODE_SPACE)));
+                }
+                assertFalse(option.isChecked());
+                assertTrue(text(root, "仅允许一次").performClick());
+                info = confirm.createAccessibilityNodeInfo();
+                assertTrue(info.isChecked()); assertFalse(info.isEnabled()); info.recycle();
+                JSONObject content = submitApproval(h).getJSONObject("content");
+                assertTrue(content.getBoolean("confirm")); assertEquals(0, content.getJSONArray("features").length());
+            }
         }
     }
 
@@ -141,8 +193,8 @@ public class MainActivityApprovalTest {
                     Shadows.shadowOf(Looper.getMainLooper()).idle(); NativeMarkwonHistoryTest.layout(root);
                 }
                 assertSame("Native renaming keeps the prompt mounted", originalInput, text(root, "请用计算器检查一下结果。"));
-                assertTrue(text(root, "仅允许一次").performClick()); h.io.run();
-                JSONObject body = new JSONObject(MainActivityGoalTest.ShadowClient.calls.get(0).get(2));
+                assertTrue(text(root, "仅允许一次").performClick());
+                JSONObject body = submitApproval(h);
                 assertEquals("approval-one", body.getString("id")); assertEquals("history-one", body.getString("turn_id"));
             }
         }
@@ -174,8 +226,8 @@ public class MainActivityApprovalTest {
                 root.measure(View.MeasureSpec.makeMeasureSpec(360, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.EXACTLY));
                 root.layout(0, 0, 360, 800); root.getViewTreeObserver().dispatchOnPreDraw();
                 screenshot(root, dark ? "split-dark" : "split-light");
-                assertTrue(confirm.performClick()); h.io.run();
-                JSONObject body = new JSONObject(MainActivityGoalTest.ShadowClient.calls.get(0).get(2));
+                assertTrue(confirm.performClick());
+                JSONObject body = submitApproval(h);
                 assertEquals("session", body.getString("decision")); assertTrue(body.getBoolean("allow"));
             }
         }
@@ -224,8 +276,8 @@ public class MainActivityApprovalTest {
                 assertFalse(popup.isShowing());
                 assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty());
                 assertNotNull(text(root, "拒绝"));
-                assertTrue(text(root, "取消请求").performClick()); h.io.run();
-                JSONObject body = new JSONObject(MainActivityGoalTest.ShadowClient.calls.get(0).get(2));
+                assertTrue(text(root, "取消请求").performClick());
+                JSONObject body = submitApproval(h);
                 assertEquals("cancel", body.getString("decision")); assertFalse(body.getBoolean("allow"));
             }
         }
@@ -241,8 +293,8 @@ public class MainActivityApprovalTest {
             show(h, approval, false);
             View root = h.get("root");
             assertNull(description(root, "选择审批选项"));
-            assertTrue(text(root, "提交回答").performClick()); h.io.run();
-            JSONObject body = new JSONObject(MainActivityGoalTest.ShadowClient.calls.get(0).get(2));
+            assertTrue(text(root, "提交回答").performClick());
+            JSONObject body = submitApproval(h);
             assertEquals("secret", body.getJSONObject("content").getString("token"));
             assertEquals("A", body.getJSONObject("content").getJSONArray("features").getString(0));
         }

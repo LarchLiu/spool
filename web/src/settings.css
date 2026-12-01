@@ -1120,12 +1120,6 @@
   gap: 7px;
   font-size: 12px;
 }
-.settings-check-list input {
-  width: 13px;
-  min-height: 13px;
-  margin: 0;
-  accent-color: var(--color-primary);
-}
 .settings-check-list small {
   color: var(--muted);
   font-size: 10px;
@@ -1335,10 +1329,6 @@
 .settings-release-markdown {
   font-size: 12px;
   line-height: 1.8;
-}
-.settings-release-markdown input[type="checkbox"] {
-  min-height: 0;
-  padding: 0;
 }
 .settings-spinning {
   animation: settings-spin 1.3s linear infinite;

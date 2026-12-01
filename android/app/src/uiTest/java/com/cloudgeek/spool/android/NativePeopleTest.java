@@ -4,7 +4,10 @@ import static org.junit.Assert.*;
 import android.app.Activity;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.view.View;
+import android.widget.CheckBox;
+import android.widget.LinearLayout;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -129,10 +132,6 @@ public class NativePeopleTest {
                     NativeGroupPicker picker = new NativeGroupPicker(ui, null, (name, members, completion) -> {}, group -> {});
                     JSONArray available = new JSONArray().put(profiles.getJSONObject(1)).put(profiles.getJSONObject(2)); picker.selected.add("bob"); picker.selected.add("carol"); picker.bind(available, null); picker.show(); idle();
                     picker.heading.requestFocus(); idle();
-                    View checkbox = ((android.widget.LinearLayout) picker.memberRows.getChildAt(0)).getChildAt(0);
-                    Bitmap glyph = Bitmap.createBitmap(20, 20, Bitmap.Config.ARGB_8888); checkbox.draw(new Canvas(glyph)); boolean ink = false;
-                    for (int y = 0; y < 20; y++) for (int x = 0; x < 20; x++) ink |= glyph.getPixel(x, y) == (dark ? 0xff3b3b3b : 0xffffffff);
-                    glyph.recycle(); assertTrue("The browser checkbox uses theme-dependent contrasting check ink", ink);
                     View pickerRoot = picker.modal.surface; snapshot(pickerRoot, "group-picker-" + suffix);
                     JSONArray members = new JSONArray(); for (int i = 0; i < picker.memberRows.getChildCount(); i++) members.put(box(picker.memberRows.getChildAt(i), pickerRoot));
                     JSONObject actionBox = box(picker.actions, pickerRoot); actionBox.put("y", actionBox.getInt("y") - 1).put("height", actionBox.getInt("height") + 1);
@@ -142,6 +141,45 @@ public class NativePeopleTest {
                 ui.avatars.clear();
             }
         }} } finally { TimeZone.setDefault(previous); }
+    }
+
+    private void assertMemberCheckbox(LinearLayout row, boolean checked, int fillColor) {
+        CheckBox checkbox = (CheckBox) row.getChildAt(0);
+        assertEquals(checked, checkbox.isChecked());
+        Bitmap bitmap = Bitmap.createBitmap(checkbox.getWidth(), checkbox.getHeight(), Bitmap.Config.ARGB_8888);
+        try {
+            checkbox.draw(new Canvas(bitmap));
+            boolean fill = false, white = false;
+            for (int y = 0; y < bitmap.getHeight(); y++) for (int x = 0; x < bitmap.getWidth(); x++) {
+                int pixel = bitmap.getPixel(x, y);
+                fill |= pixel == fillColor;
+                white |= pixel == Color.WHITE;
+            }
+            assertTrue("Member checkbox paints its state background", fill);
+            assertEquals("Only selected members paint white check ink", checked, white);
+        } finally { bitmap.recycle(); }
+    }
+
+    @Test public void groupPickerPaintsWhiteCheckOnlyForSelectedMembersInBothThemes() throws Exception {
+        // xhdpi gives the thin check stroke fully covered pixels, independent of antialiasing.
+        RuntimeEnvironment.setQualifiers("w360dp-h800dp-xhdpi");
+        JSONArray available = new JSONArray().put(new JSONObject().put("id", "bob").put("nickname", "Bob"));
+        for (boolean dark : new boolean[] {false, true}) {
+            try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
+                NativeUi ui = new NativeUi(controller.get(), dark);
+                NativeGroupPicker picker = new NativeGroupPicker(ui, null, (name, members, completion) -> {}, group -> {});
+                try {
+                    picker.bind(available, null); picker.show(); idle();
+                    picker.heading.requestFocus();
+                    layout(picker.modal, ui.dp(360), ui.dp(800));
+                    LinearLayout row = (LinearLayout) picker.memberRows.getChildAt(0);
+                    assertMemberCheckbox(row, false, ui.input);
+                    assertTrue(row.performClick());
+                    layout(picker.modal, ui.dp(360), ui.dp(800));
+                    assertMemberCheckbox((LinearLayout) picker.memberRows.getChildAt(0), true, ui.primary);
+                } finally { picker.dismiss(); }
+            }
+        }
     }
 
     @Test public void groupPickerPrunesDepartedMembersAndIgnoresClosedAsyncResults() throws Exception {

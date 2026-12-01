@@ -2,7 +2,6 @@ package com.cloudgeek.spool.android;
 
 import android.text.InputType;
 import android.view.View;
-import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import org.json.JSONArray;
@@ -83,21 +82,21 @@ final class NativeApprovalForm extends LinearLayout {
             if (!field.optString("description").isEmpty()) addView(ui.text(ui.t(field.optString("description")), 11, ui.muted));
             JSONArray options = field.optJSONArray("options");
             if (type.equals("boolean")) {
-                CheckBox input = new CheckBox(ui.context);
+                NativeCheckbox input = checkbox(ui);
                 input.setChecked(field.optBoolean("default"));
-                input.setContentDescription(label);
+                input.setContentDescription(ui.t(label));
                 controls.add(input); addView(input);
                 values.put(name, input::isChecked);
             } else if (type.equals("array")) {
                 if (options == null) options = new JSONArray();
-                List<CheckBox> inputs = new ArrayList<>();
+                List<NativeCheckbox> inputs = new ArrayList<>();
                 JSONArray defaults = field.optJSONArray("default");
                 for (int j = 0; j < options.length(); j++) {
                     JSONObject option = options.optJSONObject(j);
                     if (option == null) continue;
                     String value = option.optString("value");
-                    CheckBox input = new CheckBox(ui.context);
-                    input.setTag(value); input.setText(ui.t(option.optString("label", value))); input.setTextColor(ui.text);
+                    NativeCheckbox input = checkbox(ui);
+                    input.setTag(value); input.setText(ui.t(option.optString("label", value)));
                     if (defaults != null) for (int k = 0; k < defaults.length(); k++) if (value.equals(defaults.optString(k))) input.setChecked(true);
                     inputs.add(input); controls.add(input); addView(input);
                     if (!option.optString("description").isEmpty()) addView(ui.text(option.optString("description"), 11, ui.muted));
@@ -106,7 +105,7 @@ final class NativeApprovalForm extends LinearLayout {
                 if (other != null) { controls.add(other); addView(other); }
                 values.put(name, () -> {
                     JSONArray result = new JSONArray();
-                    for (CheckBox input : inputs) if (input.isChecked()) result.put(input.getTag());
+                    for (NativeCheckbox input : inputs) if (input.isChecked()) result.put(input.getTag());
                     if (other != null && other.length() > 0) result.put(other.getText().toString());
                     return result;
                 });
@@ -148,6 +147,12 @@ final class NativeApprovalForm extends LinearLayout {
             }
             addView(ui.space(10));
         }
+    }
+
+    private static NativeCheckbox checkbox(NativeUi ui) {
+        NativeCheckbox input = new NativeCheckbox(ui);
+        input.setMinHeight(ui.dp(48));
+        return input;
     }
 
     JSONObject content() {
