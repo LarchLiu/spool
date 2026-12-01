@@ -12,6 +12,7 @@ import {
   avatarDataURI,
   avatarName,
   avatarStyles,
+  botAvatarStyles,
   defaultAvatar,
 } from "../.test-build/avatar.js";
 import { AvatarStack, UserAvatar } from "../.test-build/user-avatar.js";
@@ -119,14 +120,27 @@ test("avatar cache keys use resolved style and seed and respect configuration ch
   assert.equal(avatarDataURI(person), automatic);
 });
 
-test("local JS images remain byte-identical to all 24 Go and Android golden vectors", () => {
+test("local JS images remain byte-identical to all Go and Android golden vectors", () => {
   const cases = JSON.parse(readFileSync(new URL("../../internal/avatar/testdata/web-fixtures.json", import.meta.url), "utf8"));
-  assert.equal(cases.length, 24);
+  assert.equal(cases.length, 36);
   for (const item of cases) {
-    const svg = imageSVG({ ...user, avatar: { style: item.name, seed: item.seed } });
+    const svg = imageSVG({ ...user, assistant: botAvatarStyles.some(([style]) => style === item.name), avatar: { style: item.name, seed: item.seed } });
     assert.equal(svg, item.svg);
     assert.equal(createHash("sha256").update(svg).digest("hex"), item.sha256);
   }
+});
+
+test("assistants have four robot styles and retain picked seeds across renames", () => {
+  assert.deepEqual(botAvatarStyles.map(([style]) => style), ["bottts", "bottts-neutral", "pixelbot", "voxel-bot"]);
+  const images = botAvatarStyles.map(([style]) => {
+    const assistant = { ...user, assistant: true, avatar: {style, seed: "helper:42"} };
+    assert.equal(avatarDataURI(assistant), avatarDataURI({...assistant, nickname: "Renamed"}));
+    assert.deepEqual(avatarConfig({...assistant, assistant: false}), {style: "clay", seed: style === "bottts-neutral" ? "helper:42" : ""});
+    assert.ok(avatarAttribution(style).license.url);
+    return avatarDataURI(assistant);
+  });
+  assert.equal(new Set(images).size, 4);
+  assert.deepEqual(avatarConfig({...user, assistant: true}), {style: "bottts", seed: ""});
 });
 
 test("local generation is reused and its LRU retains at most 256 image entries", () => {
@@ -161,12 +175,16 @@ test("the local URI cache also evicts by its eight-MiB content budget", () => {
   } finally { Avatar.prototype.toDataUri = original; }
 });
 
-test("Spool Bot reuses its static logo without requesting an avatar", () => {
+test("Spool Bot uses the robot preset in the shared avatar component", () => {
+  const person = { id: "spool-bot", nickname: "Spool Bot", bot: true };
+  assert.deepEqual(avatarConfig(person), { style: "bottts", seed: "" });
+  assert.deepEqual(avatarConfig({ id: person.id, nickname: person.nickname }), avatarConfig(person));
+  assert.equal(avatarDataURI(person), avatarDataURI({ ...person, bot: false, assistant: true }));
   for (const size of [16, 28]) {
     const html = renderToStaticMarkup(
-      createElement(UserAvatar, { person: { ...user, bot: true }, size }),
+      createElement(UserAvatar, { person, size }),
     );
-    assert.match(html, /src="\/logo\.png"/);
+    assert.ok(html.includes(avatarDataURI(person).replaceAll("&", "&amp;")));
   }
 });
 

@@ -19,8 +19,8 @@ func TestLocalAvatarMatchesWebWithoutClientOrSession(t *testing.T) {
 	if err := json.Unmarshal(data, &cases); err != nil {
 		t.Fatal(err)
 	}
-	if len(cases) != 24 {
-		t.Fatal("expected all eight styles with three shared Web seeds")
+	if len(cases) != 36 {
+		t.Fatal("expected eight user and four assistant styles with three shared Web seeds")
 	}
 	for _, test := range cases {
 		t.Run(test.Name+"/"+test.Seed, func(t *testing.T) {

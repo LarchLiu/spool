@@ -24,6 +24,8 @@ var definitions = map[string]*string{
 	"croodles": &styles.Croodles, "lorelei": &styles.Lorelei,
 	"notionists": &styles.Notionists, "toon-head": &styles.ToonHead,
 	"voxel-art": &styles.VoxelArt, "thumbs": &styles.Thumbs,
+	"bottts": &styles.Bottts, "bottts-neutral": &styles.BotttsNeutral,
+	"pixelbot": &styles.Pixelbot, "voxel-bot": &styles.VoxelBot,
 }
 
 type key struct{ style, seed string }

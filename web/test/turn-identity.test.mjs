@@ -103,11 +103,10 @@ test("each steering input uses its own sender for local and external turn starte
   }
 });
 
-test("Spool Bot renders the logo, while human operators use their selected avatars", () => {
-  const logo = render(TurnOperatorAvatar, { person: bot });
-  assert.match(logo, /aria-label="Spool Bot"/);
-  assert.match(logo, /src="\/logo.png"/);
-  assert.doesNotMatch(logo, /data:image\/svg/);
+test("Spool Bot and human operators render their configured local avatars", () => {
+  const robot = render(TurnOperatorAvatar, { person: bot });
+  assert.match(robot, /aria-label="Spool Bot"/);
+  assert.ok(robot.includes(`src="${avatarDataURI(bot).replaceAll("&", "&amp;")}"`));
   const human = render(TurnOperatorAvatar, { person: bob });
   assert.match(human, /aria-label="Bob"/);
   assert.ok(
@@ -125,7 +124,7 @@ test("chat-list operator stacks are independent of presence or authorized collab
   assert.match(html, /aria-expanded="false"/);
   assert.doesNotMatch(html, /title=|chat-operator-popover/);
   assert.equal((html.match(/<img /g) || []).length, 3);
-  assert.match(html, /src="\/logo.png"/);
+  assert.ok(html.includes(`src="${avatarDataURI(bot).replaceAll("&", "&amp;")}"`));
   assert.doesNotMatch(html, /not-an-operator/);
   const many = render(ChatOperatorAvatars, {
     chat: {
@@ -155,7 +154,7 @@ test("the member popover lists every operator with their avatar and escaped full
   const html = render(ChatOperatorList, { people });
   assert.equal((html.match(/<li>/g) || []).length, 4);
   assert.equal((html.match(/<img /g) || []).length, 4);
-  assert.match(html, /src="\/logo.png"/);
+  assert.ok(html.includes(`src="${avatarDataURI(bot).replaceAll("&", "&amp;")}"`));
   assert.match(html, /<span>Alice<\/span>/);
   assert.match(html, /<span>Bob<\/span>/);
   assert.match(html, /<span>Spool Bot<\/span>/);

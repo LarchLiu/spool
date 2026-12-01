@@ -1,5 +1,4 @@
 import { userName } from "./user-name";
-import { appURL } from "./app-path";
 import { useMemo } from "react";
 import { avatarDataURI, type AvatarIdentity } from "./avatar.js";
 
@@ -11,10 +10,11 @@ export function UserAvatar({
   size?: number;
 }) {
   const src = useMemo(
-    () => (person.bot ? appURL("/logo.png") : avatarDataURI(person)),
+    () => avatarDataURI(person),
     [
       person.id,
       person.bot,
+      person.assistant,
       person.nickname,
       person.username,
       person.avatar?.style,

@@ -7,6 +7,10 @@ import notionists from "@dicebear/styles/notionists.json" with { type: "json" };
 import toonHead from "@dicebear/styles/toon-head.json" with { type: "json" };
 import voxelArt from "@dicebear/styles/voxel-art.json" with { type: "json" };
 import thumbs from "@dicebear/styles/thumbs.json" with { type: "json" };
+import bottts from "@dicebear/styles/bottts.json" with { type: "json" };
+import botttsNeutral from "@dicebear/styles/bottts-neutral.json" with { type: "json" };
+import pixelbot from "@dicebear/styles/pixelbot.json" with { type: "json" };
+import voxelBot from "@dicebear/styles/voxel-bot.json" with { type: "json" };
 import { avatarMetadata } from "./avatar-meta.js";
 import type { NamedPerson } from "./user-name";
 
@@ -20,10 +24,18 @@ export const avatarStyles = [
   ["voxel-art", "Voxel Art"],
   ["thumbs", "Thumbs"],
 ] as const;
-export type AvatarStyle = (typeof avatarStyles)[number][0];
+export const botAvatarStyles = [
+  ["bottts", "Bottts"],
+  ["bottts-neutral", "Bottts Neutral"],
+  ["pixelbot", "Pixelbot"],
+  ["voxel-bot", "Voxel Bot"],
+] as const;
+export type AvatarStyle =
+  (typeof avatarStyles)[number][0] | (typeof botAvatarStyles)[number][0];
 export type AvatarConfig = { style: AvatarStyle; seed: string };
 export type AvatarIdentity = NamedPerson & {
   bot?: boolean;
+  assistant?: boolean;
   avatar?: AvatarConfig;
 };
 export const defaultAvatar: AvatarConfig = {
@@ -40,6 +52,10 @@ const definitions = {
   "toon-head": toonHead,
   "voxel-art": voxelArt,
   thumbs,
+  bottts,
+  "bottts-neutral": botttsNeutral,
+  pixelbot,
+  "voxel-bot": voxelBot,
 };
 const styles: Partial<Record<AvatarStyle, Style>> = {};
 const avatarCache = new Map<string, string>();
@@ -55,10 +71,19 @@ export function avatarName(person: AvatarIdentity): string {
   return person.nickname.trim() || person.username?.trim() || person.id;
 }
 
+export function usesBotAvatar(person: AvatarIdentity): boolean {
+  return !!(person.assistant || person.bot || person.id === "spool-bot");
+}
+
 export function avatarConfig(person: AvatarIdentity): AvatarConfig {
   const config = person.avatar;
-  if (config && avatarStyles.some(([style]) => style === config.style))
+  const assistant = usesBotAvatar(person);
+  const choices: readonly (readonly [AvatarStyle, string])[] = assistant
+    ? botAvatarStyles
+    : avatarStyles;
+  if (config && choices.some(([style]) => style === config.style))
     return config;
+  if (assistant) return { style: "bottts", seed: "" };
   // Also handle an older server response until its database has been upgraded.
   if (config && ["bottts-neutral", "shapes", "initials"].includes(config.style))
     return { style: defaultAvatar.style, seed: config.seed };

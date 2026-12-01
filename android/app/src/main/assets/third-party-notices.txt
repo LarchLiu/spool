@@ -78,6 +78,10 @@ notionists: Remix of „Notionists” (https://heyzoish.gumroad.com/l/notionists
 toon-head: Remix of „ToonHead” (https://www.figma.com/community/file/1589627891082866389) by „Johan Melin”, licensed under „CC BY 4.0” (https://creativecommons.org/licenses/by/4.0/)
 voxel-art: „Voxel Art” (https://www.dicebear.com) by „DiceBear”, licensed under „CC0 1.0” (https://creativecommons.org/publicdomain/zero/1.0/)
 thumbs: „Thumbs” (https://www.dicebear.com) by „DiceBear”, licensed under „CC0 1.0” (https://creativecommons.org/publicdomain/zero/1.0/)
+bottts: Remix of „Bottts” (https://bottts.com/) by „Pablo Stanley”, licensed under „Free for personal and commercial use” (https://bottts.com/)
+bottts-neutral: Remix of „Bottts” (https://bottts.com/) by „Pablo Stanley”, licensed under „Free for personal and commercial use” (https://bottts.com/)
+pixelbot: „Pixelbot” (https://www.dicebear.com) by „DiceBear”, licensed under „CC0 1.0” (https://creativecommons.org/publicdomain/zero/1.0/)
+voxel-bot: „Voxel Bot” (https://www.dicebear.com) by „DiceBear”, licensed under „CC0 1.0” (https://creativecommons.org/publicdomain/zero/1.0/)
 
 CommonMark Java: BSD 2-Clause, https://github.com/commonmark/commonmark-java
 

@@ -119,5 +119,65 @@ export const avatarMetadata = {
       "name": "Thumbs",
       "url": "https://www.dicebear.com"
     }
+  },
+  "bottts": {
+    "license": {
+      "name": "Free for personal and commercial use",
+      "url": "https://bottts.com/",
+      "text": "Remix of „Bottts” (https://bottts.com/) by „Pablo Stanley”, licensed under „Free for personal and commercial use” (https://bottts.com/)"
+    },
+    "creator": {
+      "name": "Pablo Stanley",
+      "url": "https://twitter.com/pablostanley"
+    },
+    "source": {
+      "name": "Bottts",
+      "url": "https://bottts.com/"
+    }
+  },
+  "bottts-neutral": {
+    "license": {
+      "name": "Free for personal and commercial use",
+      "url": "https://bottts.com/",
+      "text": "Remix of „Bottts” (https://bottts.com/) by „Pablo Stanley”, licensed under „Free for personal and commercial use” (https://bottts.com/)"
+    },
+    "creator": {
+      "name": "Pablo Stanley",
+      "url": "https://twitter.com/pablostanley"
+    },
+    "source": {
+      "name": "Bottts",
+      "url": "https://bottts.com/"
+    }
+  },
+  "pixelbot": {
+    "license": {
+      "name": "CC0 1.0",
+      "url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "text": "„Pixelbot” (https://www.dicebear.com) by „DiceBear”, licensed under „CC0 1.0” (https://creativecommons.org/publicdomain/zero/1.0/)"
+    },
+    "creator": {
+      "name": "DiceBear",
+      "url": "https://www.dicebear.com"
+    },
+    "source": {
+      "name": "Pixelbot",
+      "url": "https://www.dicebear.com"
+    }
+  },
+  "voxel-bot": {
+    "license": {
+      "name": "CC0 1.0",
+      "url": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "text": "„Voxel Bot” (https://www.dicebear.com) by „DiceBear”, licensed under „CC0 1.0” (https://creativecommons.org/publicdomain/zero/1.0/)"
+    },
+    "creator": {
+      "name": "DiceBear",
+      "url": "https://www.dicebear.com"
+    },
+    "source": {
+      "name": "Voxel Bot",
+      "url": "https://www.dicebear.com"
+    }
   }
 } as const;

@@ -1616,5 +1616,9 @@
   "Stop": "停止",
   "Enter a question of up to 16000 UTF-16 code units.": "请输入问题，长度不超过 16000 个 UTF-16 代码单元。",
   "Create a Wiki before asking questions.": "请先创建 Wiki 再提问。",
-  "Wiki document is unavailable": "Wiki 文档不可用"
+  "Wiki document is unavailable": "Wiki 文档不可用",
+  "Bottts": "Bottts",
+  "Bottts Neutral": "Bottts Neutral",
+  "Pixelbot": "Pixelbot",
+  "Voxel Bot": "Voxel Bot"
 }

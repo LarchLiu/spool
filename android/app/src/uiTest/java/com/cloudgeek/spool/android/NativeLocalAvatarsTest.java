@@ -60,6 +60,7 @@ public class NativeLocalAvatarsTest {
             JSONArray cases = fixtures();
             for (int i = 0; i < cases.length(); i++) {
                 JSONObject item = cases.getJSONObject(i), person = new JSONObject().put("id", "offline")
+                        .put("assistant", NativeAvatarCatalog.index(item.getString("name")) >= 8)
                         .put("avatar", NativeAvatars.options(item.getString("name"), item.getString("seed")));
                 ImageView image = ui.avatar(person, 28);
                 Shadows.shadowOf(Looper.getMainLooper()).idle();
@@ -67,9 +68,11 @@ public class NativeLocalAvatarsTest {
                 assertNotEquals(0, ((BitmapDrawable) image.getDrawable()).getBitmap().getPixel(48, 48) >>> 24);
                 assertSame(image.getDrawable().getClass(), ui.avatar(person, 16).getDrawable().getClass());
             }
-            assertEquals(24, LocalGenerator.calls.size());
+            assertEquals(36, LocalGenerator.calls.size());
             int beforeBot = LocalGenerator.calls.size();
-            assertNotNull(ui.avatar(new JSONObject("{id:'spool-bot',bot:true}"), 28).getDrawable());
+            ImageView bot = ui.avatar(new JSONObject("{id:'spool-bot',nickname:'Mobile user',bot:true}"), 28);
+            assertNotNull(bot.getDrawable());
+            assertTrue(bot.getTag().toString().startsWith("[\"bottts\",\"Mobile user\","));
             assertEquals(beforeBot, LocalGenerator.calls.size());
             ui.avatars.clear();
         }

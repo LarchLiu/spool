@@ -52,10 +52,11 @@ public class NativeAvatarsTest {
             ImageView image=ui.avatar(first,28);ui.avatars.bind(image,ui,new JSONObject(first.toString()),28);assertEquals(1,jobs.size());
             JSONObject second=NativeAvatars.withAvatar(first,"pixel-art","two");ui.avatars.bind(image,ui,second,28);assertEquals(2,jobs.size());
             jobs.remove(0).run();Shadows.shadowOf(Looper.getMainLooper()).idle();assertNull("Old local decode must not bind to a new seed",image.getDrawable());
-            ui.avatars.bind(image,ui,new JSONObject().put("id","spool-bot"),28);android.graphics.drawable.Drawable logo=image.getDrawable();
-            jobs.remove(0).run();Shadows.shadowOf(Looper.getMainLooper()).idle();assertSame(logo,image.getDrawable());assertEquals("spool-bot",image.getTag());
+            ui.avatars.bind(image,ui,new JSONObject().put("id","spool-bot"),28);assertEquals("bottts",NativeAvatars.config(new JSONObject().put("id","spool-bot")).getString("style"));
+            jobs.remove(0).run();Shadows.shadowOf(Looper.getMainLooper()).idle();assertNull("Previous human avatar must not replace the robot",image.getDrawable());
+            jobs.remove(0).run();Shadows.shadowOf(Looper.getMainLooper()).idle();assertNotNull(image.getDrawable());assertTrue(image.getTag().toString().contains("bottts"));
             ui.avatars.bind(image,ui,first,28);assertNotNull(image.getDrawable());assertTrue(jobs.isEmpty());android.graphics.drawable.Drawable cached=image.getDrawable();
-            first.put("nickname","Renamed");ui.avatars.bind(image,ui,first,28);assertSame(cached,image.getDrawable());assertEquals(2,generated.get());ui.avatars.clear();
+            first.put("nickname","Renamed");ui.avatars.bind(image,ui,first,28);assertSame(cached,image.getDrawable());assertEquals(3,generated.get());ui.avatars.clear();
         }
     }
 
@@ -78,7 +79,7 @@ public class NativeAvatarsTest {
 
     @Test public void allGoParityVectorsRenderAsNativeImages() throws Exception {
         JSONArray fixtures = fixtures();
-        Bitmap sheet = Bitmap.createBitmap(96 * 3, 96 * 8, Bitmap.Config.ARGB_8888);
+        Bitmap sheet = Bitmap.createBitmap(96 * 3, 96 * ((fixtures.length() + 2) / 3), Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(sheet);
         for (int i = 0; i < fixtures.length(); i++) {
             JSONObject fixture = fixtures.getJSONObject(i);
@@ -227,6 +228,28 @@ public class NativeAvatarsTest {
             assertFalse(seed.contains("\n"));
         }
         assertEquals("spool:1", NativeAvatars.choices("\n", 0).get(0));
+    }
+
+    @Test public void assistantPickerOffersOnlyFourRobotPresetsAndSavesSharedOptions() throws Exception {
+        try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
+            NativeUi ui = new NativeUi(controller.get(), false);
+            JSONObject person = new JSONObject("{id:'helper',nickname:'Release helper',assistant:true}");
+            AtomicReference<JSONObject> saved = new AtomicReference<>();
+            NativeAvatarPicker picker = new NativeAvatarPicker(ui, person, (config, done) -> { saved.set(config); done.accept(null); }, ignored -> {});
+            picker.show();
+            View root = picker.getWindow().getDecorView();
+            assertNull(label(root, "Clay"));
+            assertNull(label(root, "Pixel Art"));
+            for (String preset : new String[]{"Bottts", "Bottts Neutral", "Pixelbot", "Voxel Bot"}) {
+                assertTrue(label(root, preset).performClick());
+                assertTrue(label(root, preset).isSelected());
+            }
+            label(root, "Avatar 2").performClick();
+            label(root, "Save avatar").performClick();
+            assertEquals("voxel-bot", saved.get().getString("style"));
+            assertEquals("Release helper:2", saved.get().getString("seed"));
+            assertFalse(picker.isShowing());
+        }
     }
 
     @Test public void profilePushWinsOverOldSavesWithoutRestoringRevokedDirectoryMembers() throws Exception {

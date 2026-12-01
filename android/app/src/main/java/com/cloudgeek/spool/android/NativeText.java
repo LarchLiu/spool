@@ -70,6 +70,8 @@ final class NativeText {
             case "Back to start": value = "回到开头"; break;
             case "Background": value = "后台"; break;
             case "Binary file": value = "二进制文件"; break;
+            case "Bottts": value = "Bottts"; break;
+            case "Bottts Neutral": value = "Bottts Neutral"; break;
             case "Business domains": value = "业务域"; break;
             case "Business flows": value = "业务流程"; break;
             case "Bypass permissions": value = "跳过权限检查"; break;
@@ -422,6 +424,7 @@ final class NativeText {
             case "Pin chat": value = "置顶聊天"; break;
             case "Pinned": value = "置顶"; break;
             case "Pixel Art": value = "Pixel Art"; break;
+            case "Pixelbot": value = "Pixelbot"; break;
             case "Plain text": value = "纯文本"; break;
             case "Plan": value = "规划模式"; break;
             case "Plan before making changes.": value = "先规划，限制直接执行修改。"; break;
@@ -679,6 +682,7 @@ final class NativeText {
             case "Viewed {count} images": value = "已查看 {count} 张图片"; break;
             case "Viewing a saved version": value = "正在阅读历史版本"; break;
             case "Voxel Art": value = "Voxel Art"; break;
+            case "Voxel Bot": value = "Voxel Bot"; break;
             case "Wait for the running response before using agent commands": value = "请等待当前回复结束后再使用 Agent 命令"; break;
             case "Waiting for MCP authorization": value = "等待 MCP 授权"; break;
             case "Waiting for project access": value = "等待项目授权"; break;
@@ -804,6 +808,8 @@ final class NativeText {
             case "Back to start": value = "先頭に戻る"; break;
             case "Background": value = "バックグラウンド"; break;
             case "Binary file": value = "バイナリファイル"; break;
+            case "Bottts": value = "Bottts"; break;
+            case "Bottts Neutral": value = "Bottts Neutral"; break;
             case "Business domains": value = "業務ドメイン"; break;
             case "Business flows": value = "業務フロー"; break;
             case "Bypass permissions": value = "権限チェックをスキップ"; break;
@@ -1156,6 +1162,7 @@ final class NativeText {
             case "Pin chat": value = "チャットをピン留め"; break;
             case "Pinned": value = "ピン留め"; break;
             case "Pixel Art": value = "Pixel Art"; break;
+            case "Pixelbot": value = "Pixelbot"; break;
             case "Plain text": value = "プレーンテキスト"; break;
             case "Plan": value = "プランモード"; break;
             case "Plan before making changes.": value = "変更を行う前に計画します。"; break;
@@ -1413,6 +1420,7 @@ final class NativeText {
             case "Viewed {count} images": value = "{count}枚の画像を表示"; break;
             case "Viewing a saved version": value = "保存済みバージョンを表示中"; break;
             case "Voxel Art": value = "Voxel Art"; break;
+            case "Voxel Bot": value = "Voxel Bot"; break;
             case "Wait for the running response before using agent commands": value = "現在の応答が完了してからエージェントコマンドを使用してください"; break;
             case "Waiting for MCP authorization": value = "MCP の承認を待機中"; break;
             case "Waiting for project access": value = "プロジェクトへのアクセスを待機中"; break;

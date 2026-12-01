@@ -62,6 +62,7 @@ final class NativeAvatarPicker extends NativeDialog {
         view.setEnabled(!saving);
         view.setAlpha(saving ? .5f : 1);
         view.setFocusable(true);
+        view.setDefaultFocusHighlightEnabled(false);
         view.setContentDescription(label);
         if (android.os.Build.VERSION.SDK_INT >= 30)
             view.setStateDescription(selected ? ui.label("Selected", "已选择") : ui.label("Not selected", "未选择"));
@@ -94,12 +95,13 @@ final class NativeAvatarPicker extends NativeDialog {
         ui.typography(legend, 12, ui.text, 500);
         body.addView(legend);
         space(10);
-        for (int r = 0; r < 2; r++) {
+        boolean assistant = NativeAvatars.usesBotAvatar(person);
+        for (int r = 0; r < (assistant ? 1 : 2); r++) {
             LinearLayout row = ui.row();
             row.setGravity(Gravity.TOP);
             row.setBaselineAligned(false);
             for (int c = 0; c < 4; c++) {
-                int index = r * 4 + c;
+                int index = (assistant ? 8 : 0) + r * 4 + c;
                 String value = NativeAvatarCatalog.STYLES[index];
                 String label = NativeAvatarCatalog.LABELS[index];
                 LinearLayout option = ui.padded(4, 0);

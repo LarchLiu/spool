@@ -62,13 +62,20 @@ final class NativeAvatars {
         return seed.isEmpty() ? baseName(person) : seed;
     }
 
+    static boolean usesBotAvatar(JSONObject person) {
+        return person.optBoolean("assistant") || person.optBoolean("bot") || person.optString("id").equals("spool-bot");
+    }
+
     static JSONObject config(JSONObject person) {
         JSONObject config = person.optJSONObject("avatar");
-        String style = config == null ? "clay" : config.optString("style", "clay");
+        boolean assistant = usesBotAvatar(person);
+        String fallback = assistant ? "bottts" : "clay";
+        String style = config == null ? fallback : config.optString("style", fallback);
         String seed = config == null ? "" : config.optString("seed");
-        if (NativeAvatarCatalog.index(style) < 0) {
+        int index = NativeAvatarCatalog.index(style);
+        if (index < 0 || assistant != (index >= 8)) {
             if (!style.matches("bottts-neutral|shapes|initials")) seed = "";
-            style = "clay";
+            style = fallback;
         }
         return options(style, seed);
     }
@@ -100,12 +107,6 @@ final class NativeAvatars {
     }
 
     void bind(ImageView image, NativeUi ui, JSONObject person, int size) {
-        if (person.optBoolean("bot") || person.optString("id").equals("spool-bot")) {
-            if ("spool-bot".equals(image.getTag()) && image.getDrawable() != null) return;
-            image.setTag("spool-bot");
-            image.setImageResource(R.drawable.spool_logo);
-            return;
-        }
         String style = config(person).optString("style"), seed = seed(person);
         int edge = Math.min(512, Math.max(96, ui.dp(size)));
         String key = new org.json.JSONArray().put(style).put(seed).put(edge).toString();

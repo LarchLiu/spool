@@ -1616,5 +1616,9 @@
   "Stop": "停止",
   "Enter a question of up to 16000 UTF-16 code units.": "UTF-16 コード単位で 16000 以内の質問を入力してください。",
   "Create a Wiki before asking questions.": "質問する前に Wiki を作成してください。",
-  "Wiki document is unavailable": "Wiki ドキュメントを利用できません"
+  "Wiki document is unavailable": "Wiki ドキュメントを利用できません",
+  "Bottts": "Bottts",
+  "Bottts Neutral": "Bottts Neutral",
+  "Pixelbot": "Pixelbot",
+  "Voxel Bot": "Voxel Bot"
 }

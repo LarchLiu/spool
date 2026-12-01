@@ -2,33 +2,16 @@ package workspace
 
 import (
 	"fmt"
-	"strings"
-	"unicode"
-	"unicode/utf8"
+	"spool/internal/avatar"
 
 	chatmodel "spool/internal/model"
 )
 
 // An empty seed follows the display name; a selected seed survives renames.
 // Store only DiceBear options, never user-supplied SVG or external image URLs.
-type Avatar struct {
-	Style string `json:"style"`
-	Seed  string `json:"seed"`
-}
+type Avatar = avatar.Config
 
 func DefaultAvatar() Avatar { return Avatar{Style: "clay"} }
-
-func (v Avatar) Validate() error {
-	switch v.Style {
-	case "clay", "pixel-art", "croodles", "lorelei", "notionists", "toon-head", "voxel-art", "thumbs":
-	default:
-		return fmt.Errorf("Invalid avatar style")
-	}
-	if len(v.Seed) > 128 || !utf8.ValidString(v.Seed) || strings.IndexFunc(v.Seed, unicode.IsControl) >= 0 || (v.Seed != "" && strings.TrimSpace(v.Seed) == "") {
-		return fmt.Errorf("Invalid avatar seed")
-	}
-	return nil
-}
 
 func (s *Store) SaveAvatar(user string, v Avatar) error {
 	if !chatmodel.ValidID(user) {

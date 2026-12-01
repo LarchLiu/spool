@@ -144,7 +144,7 @@ const poll = setInterval(async () => {
     width:innerWidth, overflow:document.documentElement.scrollWidth > innerWidth,
     avatars:avatars.map(el=>el.getAttribute('aria-label')),
     messageAvatarSizesUnchanged:avatars.every(el=>el.querySelector('img').getBoundingClientRect().width===28),
-    logo:!!document.querySelector('.turn-operator-avatar img[src="/logo.png"]'),
+    botAvatar:!!document.querySelector('.turn-operator-avatar[aria-label="Spool Bot"] img[src^="data:image/svg+xml"]'),
     stacks:document.querySelectorAll('.chat-operators').length,
     navIcons:[...document.querySelectorAll('.nav-chat')].map(el=>({
       title:el.querySelector('.nav-chat-title')?.textContent,
@@ -188,7 +188,7 @@ const poll = setInterval(async () => {
       names:[...popup.querySelectorAll('li > span')].map(el=>el.textContent),
       avatars:popup.querySelectorAll('li img').length,
       avatarSizesUnchanged:[...popup.querySelectorAll('li img')].every(img=>img.getBoundingClientRect().width===28),
-      botLogo:!!popup.querySelector('img[src="/logo.png"]'),
+      botAvatar:!![...popup.querySelectorAll('li')].find(li=>li.querySelector('span')?.textContent === 'Spool Bot')?.querySelector('img[src^="data:image/svg+xml"]'),
       inViewport:rect.left >= 0 && rect.top >= 0 && rect.right <= innerWidth && rect.bottom <= innerHeight,
       aboveTrigger:rect.bottom <= trigger.getBoundingClientRect().top,
       outsideScroller:!document.querySelector('.sidebar-scroll').contains(popup),
@@ -227,12 +227,15 @@ const poll = setInterval(async () => {
     report.members.noNestedButtons = !document.querySelector('button button');
     report.members.chatUnchanged = [...document.querySelectorAll('.nav-chat-open[aria-current="page"]')].every(el=>el.querySelector('.nav-chat-title').textContent === 'Issue #42 · Shared task');
     const topTrigger = document.querySelector('.project-chats .chat-operators');
+    const originalStyle = topTrigger.style.cssText;
+    topTrigger.style.cssText += ';position:fixed;top:8px;left:24px';
     topTrigger.click();
     await pause(30);
     const topPopup = document.getElementById(topTrigger.getAttribute('aria-controls'));
     report.members.topEdgeFallback = topPopup.getBoundingClientRect().top >= topTrigger.getBoundingClientRect().bottom;
     document.body.dispatchEvent(new PointerEvent('pointerdown', {bubbles:true}));
     await pause(30);
+    topTrigger.style.cssText = originalStyle;
     trigger.click();
     await pause(50);
   } catch (error) {
@@ -397,7 +400,7 @@ try {
     assert.deepEqual(report.avatars, ["Spool Bot", "Bob"]);
     assert.ok(report.messageAvatarSizesUnchanged);
     assert.ok(
-      report.logo &&
+      report.botAvatar &&
         report.stacks >= 2 &&
         report.rowsFit &&
         report.avatarOnRight &&

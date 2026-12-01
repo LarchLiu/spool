@@ -7,11 +7,13 @@ import {
   avatarConfig,
   avatarName,
   avatarStyles,
+  botAvatarStyles,
+  usesBotAvatar,
   type AvatarConfig,
 } from "./avatar";
 import { UserAvatar } from "./user-avatar";
 import type { Translator } from "./i18n";
-import type { User } from "./types";
+import type { AvatarIdentity } from "./avatar";
 
 export function AvatarDialog({
   user,
@@ -19,7 +21,7 @@ export function AvatarDialog({
   onSave,
   onClose,
 }: {
-  user: User;
+  user: AvatarIdentity;
   t: Translator;
   onSave: (avatar: AvatarConfig) => Promise<void>;
   onClose: () => void;
@@ -100,20 +102,22 @@ export function AvatarDialog({
         <fieldset disabled={saving}>
           <legend>{t("Avatar style")}</legend>
           <div className="avatar-styles">
-            {avatarStyles.map(([style, label]) => (
-              <button
-                key={style}
-                type="button"
-                aria-pressed={draft.style === style}
-                onClick={() => setDraft({ ...draft, style })}
-              >
-                <UserAvatar
-                  person={{ ...user, avatar: { style, seed: "" } }}
-                  size={38}
-                />
-                <span>{t(label)}</span>
-              </button>
-            ))}
+            {(usesBotAvatar(user) ? botAvatarStyles : avatarStyles).map(
+              ([style, label]) => (
+                <button
+                  key={style}
+                  type="button"
+                  aria-pressed={draft.style === style}
+                  onClick={() => setDraft({ ...draft, style })}
+                >
+                  <UserAvatar
+                    person={{ ...user, avatar: { style, seed: "" } }}
+                    size={38}
+                  />
+                  <span>{t(label)}</span>
+                </button>
+              ),
+            )}
           </div>
           <button
             type="button"
