@@ -63,6 +63,8 @@ final class NativeTaskWorkspace extends Dialog {
       visibleColumns =
           new JSONArray(List.of("title", "status", "priority", "assignee", "labels", "task"));
   private JSONArray tasks = new JSONArray();
+  private JSONArray profiles = new JSONArray();
+  private NativeSelect assigneeInput;
   Consumer<String> openSession = id -> {};
   NativeWikiQuestions.Pick attachmentPicker;
   java.util.function.BiConsumer<NativeFileData, String> exportFile = (data, name) -> {};
@@ -155,6 +157,18 @@ final class NativeTaskWorkspace extends Dialog {
               android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCallback);
     }
     getWindow().setLayout(-1, -1);
+    if (screen.equals("kanban")) read.read("/api/profiles", (value, error) -> {
+      if (closed || error != null || value == null) return;
+      JSONArray people = value.optJSONArray("people");
+      if (people == null) return;
+      profiles = people;
+      if (editing) {
+        if (assigneeInput != null && assigneeInput.isAttachedToWindow()) {
+          List<String> ids = assigneeIDs(assigneeInput.value());
+          assigneeInput.options(ids.toArray(new String[0]), assigneeNames(ids).toArray(new String[0]));
+        }
+      } else if (board != null) render();
+    });
     load();
   }
 
@@ -1810,9 +1824,9 @@ final class NativeTaskWorkspace extends Dialog {
         LinearLayout column = ui.padded(10, 10);
         column.setBackground(ui.shape(ui.sidebar, 8, ui.line));
         LinearLayout header = ui.row();
-        String label = groupBy.equals("status") ? planningStatus(state)
-            : state.isEmpty() ? "Unassigned" : state;
-        TextView heading = ui.bold(ui.t(label), 12);
+        String label = groupBy.equals("status") ? ui.t(planningStatus(state))
+            : groupBy.equals("assignee") ? assigneeName(state) : state;
+        TextView heading = ui.bold(label, 12);
         heading.setTextColor(ui.muted);
         header.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
         header.addView(ui.text(String.valueOf(grouped.get(state).size()), 11, ui.muted));
@@ -1852,7 +1866,7 @@ final class NativeTaskWorkspace extends Dialog {
     card.addView(ui.bold(item.optString("title"), 13));
     String owner = item.optString("assignee");
     TextView metadata = ui.text(item.optString("priority") + " · "
-        + (owner.equals(account) ? ui.t("Assigned to me") : owner.isEmpty() ? ui.t("Unassigned") : owner), 11, ui.muted);
+        + (owner.equals(account) ? ui.t("Assigned to me") : assigneeName(owner)), 11, ui.muted);
     metadata.setPadding(0, ui.dp(10), 0, 0);
     card.addView(metadata);
     String labels = join(item.optJSONArray("labels"));
@@ -1978,6 +1992,37 @@ final class NativeTaskWorkspace extends Dialog {
     return false;
   }
 
+  private String assigneeName(String id) {
+    if (id.isEmpty()) return ui.t("Unassigned");
+    for (int i = 0; i < profiles.length(); i++) {
+      JSONObject person = profiles.optJSONObject(i);
+      if (person != null && person.optString("id").equals(id)) return NativeAvatars.name(person);
+    }
+    return id.equals(account) ? ui.t("Assigned to me") : id;
+  }
+
+  private List<String> assigneeIDs(String selected) {
+    Set<String> ids = new LinkedHashSet<>(List.of("", account));
+    for (int i = 0; i < profiles.length(); i++) {
+      JSONObject person = profiles.optJSONObject(i);
+      if (person != null) ids.add(person.optString("id"));
+    }
+    JSONArray items = board == null ? null : board.optJSONArray("items");
+    if (items != null)
+      for (int i = 0; i < items.length(); i++) {
+        JSONObject item = items.optJSONObject(i);
+        if (item != null) ids.add(item.optString("assignee"));
+      }
+    ids.add(selected);
+    return new ArrayList<>(ids);
+  }
+
+  private List<String> assigneeNames(List<String> ids) {
+    List<String> names = new ArrayList<>();
+    for (String id : ids) names.add(assigneeName(id));
+    return names;
+  }
+
   private String itemSummary(JSONObject item) {
     if (!boardView.equals("table"))
       return item.optString("title") + " · " + item.optString("priority");
@@ -1988,7 +2033,7 @@ final class NativeTaskWorkspace extends Dialog {
           key.equals("task")
               ? item.optString("task_id")
               : key.equals("status") ? ui.t(planningStatus(item.optString("status")))
-              : key.equals("assignee") && item.optString(key).equals(account) ? ui.t("Assigned to me")
+              : key.equals("assignee") ? (item.optString(key).equals(account) ? ui.t("Assigned to me") : assigneeName(item.optString(key)))
               : key.equals("labels") ? join(item.optJSONArray("labels")) : item.optString(key));
     }
     return String.join(" · ", values);
@@ -2200,8 +2245,10 @@ final class NativeTaskWorkspace extends Dialog {
     EditText title = field("Title", item.optString("title"), false),
         description = field("Description", item.optString("description"), true),
         acceptance = field("Acceptance criteria", item.optString("acceptance"), true),
-        assignee = field("Assignee", item.optString("assignee"), false),
         labels = field("Labels", join(item.optJSONArray("labels")), false);
+    List<String> assigneeIDs = assigneeIDs(item.optString("assignee"));
+    NativeSelect assignee = choices("Assignee", assigneeNames(assigneeIDs), assigneeIDs, item.optString("assignee"));
+    assigneeInput = assignee;
     List<String> states = new ArrayList<>(List.of("draft", "ready"));
     if (!item.optString("id").isEmpty()) states.add("done");
     if (!item.optString("task_id").isEmpty() && !states.contains(item.optString("status"))) states.add(item.optString("status"));
@@ -2244,7 +2291,7 @@ final class NativeTaskWorkspace extends Dialog {
               next.put("title", title.getText().toString());
               next.put("description", description.getText().toString());
               next.put("acceptance", acceptance.getText().toString());
-              next.put("assignee", assignee.getText().toString());
+              next.put("assignee", choice(assignee));
               next.put(
                   "labels",
                   new JSONArray(Arrays.asList(labels.getText().toString().split(",\\s*"))));

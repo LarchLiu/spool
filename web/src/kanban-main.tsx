@@ -119,36 +119,32 @@ function Page() {
     };
   }, [data?.account]);
   return data ? (
-    <>
-      {taskLink && (
-        <p className="tf-toolbar">
-          <a href={taskLink} target={"spool-workspace-" + data.account}>
-            {t("Open workspace")}
-          </a>
-        </p>
-      )}
-      <KanbanBoard
-        key={source.request}
-        initialItem={source.id}
-        account={data.account}
-        project={data.project}
-        t={t}
-        openTask={(task) => {
-          const params = new URLSearchParams({
-            view: "tasks",
-            project: task.project_id,
-          });
-          if (task.id) params.set("task", task.id);
-          const href = appURL("/") + "?" + params;
-          const opened = window.open(href, "spool-workspace-" + data.account);
-          if (opened) {
-            opened.opener = null;
-            opened.focus();
-            setTaskLink("");
-          } else setTaskLink(href);
-        }}
-      />
-    </>
+    <KanbanBoard
+      key={source.request}
+      initialItem={source.id}
+      account={data.account}
+      project={data.project}
+      t={t}
+      workspaceLink={taskLink}
+      openTask={(task) => {
+        const params = new URLSearchParams({
+          view: "tasks",
+          project: task.project_id,
+        });
+        if (task.id) params.set("task", task.id);
+        const href = appURL("/") + "?" + params;
+        const opened = window.open(href, "spool-workspace-" + data.account);
+        // The desktop host opens the task in the main window and cancels the
+        // popup, so a null result there does not mean popups were blocked.
+        if (isDesktopChat()) {
+          setTaskLink("");
+        } else if (opened) {
+          opened.opener = null;
+          opened.focus();
+          setTaskLink("");
+        } else setTaskLink(href);
+      }}
+    />
   ) : (
     <main className="loading">
       {error || t("Loading…")}{" "}

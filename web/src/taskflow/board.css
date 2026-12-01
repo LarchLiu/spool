@@ -98,6 +98,16 @@
   flex: 1;
   min-height: 0;
 }
+.tf-board-workspace-link {
+  flex: none;
+  margin: 0;
+  padding: 8px 22px;
+  border-bottom: 1px solid var(--line);
+  background: var(--sidebar);
+}
+.tf-board-workspace-link a {
+  color: var(--color-primary);
+}
 .tf-collections {
   display: flex;
   flex-direction: column;

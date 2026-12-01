@@ -43,6 +43,92 @@ async function swipeColumn(page, forward, index) {
     await cdp.detach();
   }
 }
+async function expectTaskNavigation(page, width) {
+  const address = page.url();
+  const projectTasks = page.getByRole("button", {
+    name: "Project tasks",
+    exact: true,
+  });
+  const workspaceLink = page.getByRole("link", {
+    name: "Open workspace",
+    exact: true,
+  });
+  await page.evaluate(() => {
+    window.taskNavigation = [];
+    window.originalOpen = window.open;
+    window.open = (href, target) => {
+      window.taskNavigation.push({ href, target });
+      return null;
+    };
+  });
+  try {
+    // A real browser popup block retains a manual link inside the board.
+    await projectTasks.click();
+    await workspaceLink.waitFor();
+    assert.equal(new URL(await workspaceLink.getAttribute("href"), address).search, "?view=tasks&project=project");
+    assert.equal(await workspaceLink.getAttribute("target"), "spool-workspace-owner");
+    assert.equal(await workspaceLink.evaluate((element) => {
+      const board = element.closest(".tf-board");
+      const toolbar = board.querySelector(".tf-board-toolbar");
+      const layout = board.querySelector(".tf-board-layout");
+      const link = element.getBoundingClientRect();
+      return board.getBoundingClientRect().top === 0 &&
+        toolbar.getBoundingClientRect().bottom <= link.top &&
+        link.bottom <= layout.getBoundingClientRect().top &&
+        board.getBoundingClientRect().bottom === innerHeight &&
+        document.documentElement.scrollHeight === innerHeight;
+    }), true);
+
+    // A successful browser popup is detached, focused, and clears the link.
+    await page.evaluate(() => {
+      window.open = (href, target) => {
+        const opened = {
+          href, target, opener: window,
+          focus() { window.taskNavigation.push({ href, target, detached: this.opener === null }); },
+        };
+        return opened;
+      };
+    });
+    await projectTasks.click();
+    await workspaceLink.waitFor({ state: "hidden" });
+    assert.equal(await page.evaluate(() => window.taskNavigation.at(-1).detached), true);
+
+    // Native routing also returns null, after delivering to the main window.
+    await page.evaluate(() => {
+      window.spoolDesktop = true;
+      document.documentElement.dataset.desktopPlatform = "darwin";
+      window.open = (href, target) => {
+        window.taskNavigation.push({ href, target });
+        return null;
+      };
+    });
+    await projectTasks.click();
+    assert.equal(await workspaceLink.count(), 0);
+    assert.equal(await page.locator(".tf-board-toolbar").evaluate((element) => element.getBoundingClientRect().top), 0);
+    await page.locator(".tf-card-open").filter({ hasText: "Review the task output" }).click();
+    const detail = page.locator(".tf-item-detail");
+    await detail.getByRole("button", { name: "View task", exact: true }).click();
+    assert.equal(await workspaceLink.count(), 0);
+    const navigation = await page.evaluate(() => window.taskNavigation.slice(-2));
+    assert.deepEqual(navigation.map(({ href, target }) => ({
+      search: new URL(href, address).search, target,
+    })), [
+      { search: "?view=tasks&project=project", target: "spool-workspace-owner" },
+      { search: "?view=tasks&project=project&task=task-one", target: "spool-workspace-owner" },
+    ]);
+    await detail.getByRole("button", { name: "Close", exact: true }).click();
+    await page.screenshot({ animations: "disabled", path: path.join(output, `kanban-navigation-desktop-${width}.png`) });
+    assert.equal(page.url(), address);
+  } finally {
+    await page.evaluate(() => {
+      window.open = window.originalOpen;
+      delete window.originalOpen;
+      delete window.taskNavigation;
+      delete window.spoolDesktop;
+      delete document.documentElement.dataset.desktopPlatform;
+    });
+  }
+}
 const { chromium } = createRequire(
   path.join(
     process.env.SPOOL_NODE_MODULES || path.join(root, "web/node_modules"),
@@ -779,6 +865,7 @@ try {
     await page.evaluate(() => document.documentElement.dataset.theme = "dark");
     await page.screenshot({ animations: "disabled", path: path.join(output, `kanban-board-dark-${width}.png`) });
     await page.evaluate(() => document.documentElement.dataset.theme = "light");
+    await expectTaskNavigation(page, width);
     await page.getByRole("button", { name: "More", exact: true }).click();
     await page.getByRole("menuitem", { name: "Export Markdown", exact: true }).waitFor();
     await page.keyboard.press("Escape");
@@ -1021,7 +1108,7 @@ try {
   );
   passed = true;
   console.log(
-    "Taskflow browser passed: fixed review, Markdown, rejection loop action, navigation, board/table, full-column swiping and horizontal scrolling, saved view, item creation, Bot configuration, standalone Task resolution, desktop/mobile.",
+    "Taskflow browser passed: fixed review, Markdown, rejection loop action, navigation, native task routing and browser popup fallback, board/table, full-column swiping and horizontal scrolling, saved view, item creation, Bot configuration, standalone Task resolution, desktop/mobile.",
   );
 } finally {
   if (passed)

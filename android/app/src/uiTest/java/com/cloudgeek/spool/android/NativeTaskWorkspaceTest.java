@@ -229,6 +229,70 @@ public class NativeTaskWorkspaceTest {
     }
   }
 
+  @Test
+  public void planningAssigneesDisplayNamesAndSaveUserIDsAfterProfilesArrive() throws Exception {
+    try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+      NativeUi ui = new NativeUi(controller.get(), false, "en");
+      JSONObject assigned = new JSONObject().put("id", "assigned-item").put("title", "Assigned card")
+          .put("status", "draft").put("priority", "P1").put("assignee", "100000002");
+      JSONObject board = new JSONObject().put("can_edit", true)
+          .put("items", new JSONArray().put(assigned)).put("collections", new JSONArray()).put("views", new JSONArray());
+      java.util.concurrent.atomic.AtomicReference<NativeFileBrowser.Completion> profileReply = new java.util.concurrent.atomic.AtomicReference<>();
+      List<JSONObject> writes = new ArrayList<>();
+      NativeTaskWorkspace window = new NativeTaskWorkspace(ui, "project-one", "100000001", "Example",
+          "kanban", (path, done) -> {
+            if (path.equals("/api/profiles")) profileReply.set(done);
+            else done.done(board, null);
+          }, (path, input, done) -> {
+            writes.add(input);
+            try {
+              JSONObject saved = new JSONObject(input.toString()).put("id", "new-item-" + writes.size());
+              board.getJSONArray("items").put(saved);
+              done.done(saved, null);
+            } catch (JSONException error) {
+              done.done(null, error);
+            }
+          });
+      window.show();
+      View root = window.getWindow().getDecorView();
+      layout(root, 500, 800);
+      description(root, "Add item").performClick();
+      EditText title = field(root, "Title");
+      title.setText("Keep this draft");
+      NativeSelect assignee = (NativeSelect) description(root, "Assignee");
+      assertEquals("100000001", assignee.value());
+      assertNotNull(text(assignee, "Assigned to me"));
+      JSONArray people = new JSONArray()
+          .put(new JSONObject().put("id", "100000001").put("nickname", "Owner"))
+          .put(new JSONObject().put("id", "100000002").put("nickname", "Reviewer")
+              .put("source_server_id", "office").put("source_server_name", "Office"));
+      profileReply.get().done(new JSONObject().put("people", people), null);
+      assertSame("loading profiles must preserve the form", title, field(root, "Title"));
+      assertEquals("Keep this draft", title.getText().toString());
+      assertNotNull(text(assignee, "Owner"));
+      assignee.open(false);
+      assertNotNull(text(ui.activePopover.content, "Unassigned"));
+      assertNotNull(text(ui.activePopover.content, "Reviewer · Office"));
+      ((View) text(ui.activePopover.content, "Reviewer · Office").getParent()).performClick();
+      assertEquals("100000002", assignee.value());
+      assertNotNull(text(assignee, "Reviewer · Office"));
+      button(root, "Save").performClick();
+      assertEquals("100000002", writes.get(0).getString("assignee"));
+      layout(root, 500, 800);
+      assertNotNull(text(root, "P1 · Reviewer · Office"));
+      button(root, "Table").performClick();
+      assertNotNull(button(root, "Assigned card · Draft · P1 · Reviewer · Office ·  · "));
+      description(root, "Add item").performClick();
+      assignee = (NativeSelect) description(root, "Assignee");
+      assignee.open(false);
+      ((View) text(ui.activePopover.content, "Unassigned").getParent()).performClick();
+      field(root, "Title").setText("Unassigned card");
+      button(root, "Save").performClick();
+      assertEquals("", writes.get(1).getString("assignee"));
+      window.dismiss();
+    }
+  }
+
   private EditText field(View root, String hint) {
     if (root instanceof EditText && hint.equals(String.valueOf(((EditText) root).getHint())))
       return (EditText) root;

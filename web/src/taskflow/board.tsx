@@ -22,6 +22,8 @@ import {
 } from "lucide-react";
 import { ActionMenu } from "../action-menu";
 import { api } from "../api";
+import { userName } from "../user-name";
+import type { ProfileSnapshot } from "../user-profiles";
 import type { Project } from "../types";
 import type { Translator } from "../i18n";
 import { boardPath } from "./client";
@@ -36,12 +38,14 @@ export function KanbanBoard({
   t,
   openTask,
   initialItem,
+  workspaceLink,
 }: {
   account: string;
   project: Project;
   t: Translator;
   openTask: (task: Task) => void;
   initialItem?: string;
+  workspaceLink?: string;
 }) {
   const [collection, setCollection] = useState(""),
     [view, setView] = useState("kanban"),
@@ -146,6 +150,25 @@ export function KanbanBoard({
       }),
     account,
   );
+  const profiles = useTaskData<ProfileSnapshot>("/profiles", account);
+  const assigneeName = (id: string) => {
+    if (!id) return t("Unassigned");
+    const person = profiles.data?.people.find((person) => person.id === id);
+    return person
+      ? userName(person)
+      : id === account
+        ? t("Assigned to me")
+        : id;
+  };
+  const assignees = [
+    ...new Set([
+      "",
+      account,
+      ...(profiles.data?.people.map((person) => person.id) || []),
+      ...(board.data?.items.map((item) => item.assignee) || []),
+      draft?.assignee || "",
+    ]),
+  ];
   const download = (contents: string, name: string, type: string) => {
     const href = URL.createObjectURL(new Blob([contents], { type })),
       link = document.createElement("a");
@@ -240,7 +263,10 @@ export function KanbanBoard({
           ),
         ]
           .sort()
-          .map((value) => ({ id: value, label: value || t("Unassigned") }));
+          .map((value) => ({
+            id: value,
+            label: group === "assignee" ? assigneeName(value) : value,
+          }));
   const groupValue = (item: Item) =>
     group === "priority"
       ? item.priority
@@ -327,7 +353,7 @@ export function KanbanBoard({
           <span>
             {item.assignee === account
               ? t("Assigned to me")
-              : item.assignee || t("Unassigned")}
+              : assigneeName(item.assignee)}
           </span>
         </span>
         {!!item.labels.length && (
@@ -422,6 +448,13 @@ export function KanbanBoard({
           </button>
         </div>
       </header>
+      {workspaceLink && (
+        <p className="tf-board-workspace-link" role="status">
+          <a href={workspaceLink} target={"spool-workspace-" + account}>
+            {t("Open workspace")}
+          </a>
+        </p>
+      )}
       <div className="tf-board-layout">
         {compact && navigationOpen && (
           <button
@@ -924,9 +957,12 @@ export function KanbanBoard({
                             item.task_id?.slice(0, 8)
                           ) : column === "labels" ? (
                             item.labels.join(" · ")
-                          ) : column === "assignee" &&
+                          ) : column === "assignee" ? (
                             item.assignee === account ? (
-                            t("Assigned to me")
+                              t("Assigned to me")
+                            ) : (
+                              assigneeName(item.assignee)
+                            )
                           ) : (
                             String(
                               item[
@@ -1031,12 +1067,17 @@ export function KanbanBoard({
                 </label>
                 <label>
                   {t("Assignee")}
-                  <input
+                  <TaskSelect
+                    aria-label={t("Assignee")}
                     value={draft.assignee}
-                    onChange={(e) =>
-                      setDraft({ ...draft, assignee: e.target.value })
-                    }
-                  />
+                    onChange={(assignee) => setDraft({ ...draft, assignee })}
+                  >
+                    {assignees.map((id) => (
+                      <option key={id} value={id}>
+                        {assigneeName(id)}
+                      </option>
+                    ))}
+                  </TaskSelect>
                 </label>
                 <label>
                   {t("Labels")}
