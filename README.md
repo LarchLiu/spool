@@ -49,6 +49,7 @@ Build output is written to `build/`.
 
 - [Deployment, Web/PWA, Tailscale, and remote desktop](docs/deployment.md)
 - [Server CLI](docs/server-cli.md)
+- [Kanban, task review loops, and Bots (Chinese)](docs/taskflow-guide.zh-CN.md)
 - [ADB bridge](docs/adb-bridge.md)
 - [Android development](android/README.md)
 - [Desktop server connections](docs/desktop-servers.md)

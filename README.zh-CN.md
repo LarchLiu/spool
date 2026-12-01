@@ -48,6 +48,7 @@ make test     # 运行工具、前端、Go 测试及 vet
 
 - [部署、Web/PWA、Tailscale 与远程桌面](docs/deployment.zh-CN.md)
 - [Server CLI](docs/server-cli.md)
+- [看板、任务审核循环与智能助手](docs/taskflow-guide.zh-CN.md)
 - [ADB 桥接](docs/adb-bridge.md)
 - [Android 开发](android/README.md)
 - [Desktop 多服务器连接](docs/desktop-servers.zh-CN.md)
