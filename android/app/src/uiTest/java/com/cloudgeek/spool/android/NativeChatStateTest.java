@@ -52,6 +52,31 @@ public class NativeChatStateTest {
         }
     }
 
+    private static JSONObject chatWithTranscript(String source, String historyTurn, String text) throws Exception {
+        JSONObject history = new JSONObject().put("id", historyTurn).put("status", "completed")
+                .put("part_start", 0).put("input_end", 1).put("part_end", 1);
+        JSONObject live = new JSONObject().put("id", "live").put("status", "running")
+                .put("part_start", 1).put("input_end", 2).put("part_end", 2);
+        JSONArray parts = new JSONArray().put(new JSONObject().put("text", text))
+                .put(new JSONObject().put("text", "Live prompt"));
+        return new JSONObject().put("id", "chat").put("updated_at", 10).put("status", "running")
+                .put("turns", new JSONArray().put(history).put(live))
+                .put("transcript", new JSONObject().put("source_id", source).put("parts", parts))
+                .put("history", new JSONObject().put("before", source + "-page").put("has_more", true));
+    }
+
+    @Test public void newNativeSourceReplacesPagedFallbackAndRejectsStalePages() throws Exception {
+        JSONObject fallback = chatWithTranscript("fallback", "fallback-turn", "Old content");
+        JSONObject worktree = chatWithTranscript("worktree", "worktree-turn", "Worktree content");
+        JSONObject event = NativeChatState.copy(worktree).put("turn", worktree.getJSONArray("turns").getJSONObject(1));
+        JSONObject merged = NativeChatState.event(fallback, "turn", event);
+        assertEquals(2, merged.getJSONArray("turns").length());
+        assertEquals("worktree-turn", merged.getJSONArray("turns").getJSONObject(0).getString("id"));
+        assertEquals("Worktree content", merged.getJSONObject("transcript").getJSONArray("parts").getJSONObject(0).getString("text"));
+        assertEquals("worktree-page", merged.getJSONObject("history").getString("before"));
+        assertSame(merged, NativeChatState.prepend(merged, fallback));
+    }
+
     @Test public void equivalentSnapshotsIgnoreObjectOrderButRetainExactArrayAndValueSemantics() throws Exception {
         JSONObject a = new JSONObject("{\"id\":\"one\",\"nested\":{\"a\":null,\"b\":[1,true,\"x\"]}}");
         JSONObject b = new JSONObject("{\"nested\":{\"b\":[1.0,true,\"x\"],\"a\":null},\"id\":\"one\"}");

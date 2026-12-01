@@ -97,6 +97,8 @@ func TestRemoteAgentDisplayCallsRecoverLocalHistoryWithoutImportingCapabilities(
 		t.Fatal(err)
 	}
 	path := filepath.Join(t.TempDir(), "native.jsonl")
+	const native = "published-codex-session"
+	appendTitleRecord(t, path, map[string]any{"type": "session_meta", "payload": map[string]any{"id": native, "cwd": project.Path}})
 	appendTitleRecord(t, path, map[string]any{"type": "response_item", "payload": map[string]any{"type": "message", "role": "user", "content": []any{map[string]string{"type": "input_text", "text": "Inspect project"}}}})
 	for _, part := range historyRemoteParts(t) {
 		item := map[string]any{"type": "function_call_output", "call_id": part.ID, "output": part.Text}
@@ -105,7 +107,7 @@ func TestRemoteAgentDisplayCallsRecoverLocalHistoryWithoutImportingCapabilities(
 		}
 		appendTitleRecord(t, path, map[string]any{"type": "response_item", "payload": item})
 	}
-	if _, err := s.db.Exec(`UPDATE sessions SET native_session_path=? WHERE id=?`, path, chat.ID); err != nil {
+	if _, err := s.db.Exec(`UPDATE sessions SET native_session_id=?,native_session_path=? WHERE id=?`, native, path, chat.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.db.Exec(`INSERT INTO local_sessions VALUES(?,1,?)`, chat.ID, project.Path); err != nil {

@@ -127,6 +127,24 @@ function chat(turns, updated_at = 10, transcript = { parts: [] }) {
   };
 }
 
+test("a new native source replaces a paged fallback and rejects its in-flight pages", () => {
+  const stale = { ...running, id: "fallback-turn", status: "completed", part_end: 1 };
+  const real = { ...stale, id: "worktree-turn" };
+  const active = { ...running, part_start: 1, input_end: 2 };
+  const previous = {
+    ...chat([stale, active], 10, { source_id: "fallback", parts: [answerPart, userPart] }),
+    history: { before: "old-page", has_more: true },
+  };
+  const next = {
+    ...chat([real, active], 10, { source_id: "worktree", parts: [{ ...answerPart, text: "Worktree history" }, userPart] }),
+    history: { before: "worktree-page", has_more: true },
+  };
+  assert.deepEqual(reconcile(previous, next), next);
+  assert.deepEqual(prependHistory(next, previous), next);
+  const optimistic = optimisticChat(previous, previous.project_id, active, [userPart]);
+  assert.equal(optimistic.transcript.source_id, "fallback");
+});
+
 test("late final phase metadata survives reconciliation with a longer streamed message", () => {
   const part = {
     ...answerPart,

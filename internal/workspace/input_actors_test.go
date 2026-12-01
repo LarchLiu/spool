@@ -22,7 +22,7 @@ func TestInputActorsMatchConsumedOrderAndStayInTheirSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	nativeSession := chatmodel.NewID()
-	if err := store.setTurnNativeSession(chat.ID, turn.ID, nativeSession); err != nil {
+	if err := store.setTurnNativeSession(chat.ID, turn.ID, nativeSession, ""); err != nil {
 		t.Fatal(err)
 	}
 	turn.NativeTurnID = "native-parent"
@@ -176,7 +176,7 @@ func TestCodexHistoryAttributesGroupedSteeringInputs(t *testing.T) {
 			}
 			turn.NativeTurnID = "root"
 			chat.NativeSessionID = "native-session"
-			if err := store.setTurnNativeSession(chat.ID, turn.ID, chat.NativeSessionID); err != nil {
+			if err := store.setTurnNativeSession(chat.ID, turn.ID, chat.NativeSessionID, ""); err != nil {
 				t.Fatal(err)
 			}
 			if err := store.SaveRunningTurn(chat.ID, turn); err != nil {

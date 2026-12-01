@@ -5,27 +5,18 @@ import (
 	"slices"
 	"strings"
 
-	"spool/internal/agent"
 	chatmodel "spool/internal/model"
 )
 
 func (s *Store) remoteAgentHistory(chat chatmodel.Session) ([]remoteAgentCall, error) {
-	path := chat.NativeSessionPath
-	if path == "" {
-		directory := ""
-		if project, err := s.Project(chat.ProjectID); err == nil {
-			directory = project.Path
-		}
-		var err error
-		path, err = agent.FindSessionTranscript(chat.Backend, chat.NativeSessionID, directory)
-		if err != nil {
-			return nil, err
-		}
+	path, err := s.nativeTranscriptPath(chat)
+	if err != nil {
+		return nil, err
 	}
 	var calls []remoteAgentCall
 	// Read the complete cached rollout, independent of the currently loaded
 	// history page. The native UI history can also omit lazy tool bodies.
-	err := s.historyCache.read(chat.Backend, path, func(file *nativeHistory) error {
+	err = s.historyCache.read(chat.Backend, path, func(file *nativeHistory) error {
 		transcripts, err := s.historyCache.transcripts(file)
 		if err != nil {
 			return err

@@ -33,7 +33,11 @@ func (a *App) toolImageResponse(w http.ResponseWriter, r *http.Request, chat cha
 			}
 			images := part.Images
 			paths := viewedImagePaths(part.Name, part.Text)
-			if len(images) == 0 && part.Kind == "tool_use" && index < len(paths) && (liveView || turn.NativeHistory && chat.NativeSessionPath != "") {
+			if len(images) == 0 && part.Kind == "tool_use" && index < len(paths) && (liveView || turn.NativeHistory) {
+				if !liveView && chat.NativeSessionPath == "" {
+					apiError(w, 503, "Native session history is unavailable")
+					return
+				}
 				if chat.NativeSessionPath != "" {
 					var readErr error
 					images, readErr = agent.ReadCodexToolImages(r.Context(), chat.NativeSessionPath, nativePartTurnID(turn, part), part.ID)

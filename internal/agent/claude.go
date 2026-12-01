@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -461,7 +462,11 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 					return result, fmt.Errorf("Claude returned a different session ID"), false
 				}
 				p.sessionID, result.SessionID = id, id
-				if err := emit(AgentEvent{Type: "session", SessionID: id}); err != nil {
+				directory := stringValue(value["cwd"])
+				if !filepath.IsAbs(directory) || strings.ContainsAny(directory, "\x00\r\n") {
+					directory = ""
+				}
+				if err := emit(AgentEvent{Type: "session", SessionID: id, WorkingDirectory: directory}); err != nil {
 					return result, err, false
 				}
 			}

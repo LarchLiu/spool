@@ -66,6 +66,9 @@ type AgentEvent struct {
 	ReasoningEffort string          `json:"reasoning_effort,omitempty"`
 	Part            *chatmodel.Part `json:"part,omitempty"`
 	RetractedIDs    []string        `json:"retracted_ids,omitempty"`
+	// WorkingDirectory is an internal locator hint on session events, not a
+	// change to the directory or permissions used to launch the agent.
+	WorkingDirectory string `json:"-"`
 }
 
 type AgentResult struct {

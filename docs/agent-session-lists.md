@@ -97,10 +97,11 @@ native I/O and participate in shutdown cancellation.
 
 The chat-title menu asks for confirmation before posting to
 `/api/chats/:id/delete`. Codex calls `thread/delete`, which permanently removes
-the thread and its spawned descendants. Claude follows Agent SDK 0.3.326's local
-`deleteSession(sessionId)` contract: remove the first nonempty matching
-transcript and its session/subagent directory. Claude Code versions are not
-checked. A chat without a native session only has its Spool records removed.
+the thread and its spawned descendants. For Claude, Spool resolves and verifies
+the selected transcript, then removes that copy and its session/subagent data.
+If the selected file cannot be verified, Spool does not delete a different copy
+with the same ID. A chat without a native session only has its Spool records
+removed.
 
 After native deletion, Spool reloads the provider catalogue, removes the chat's
 local metadata and cached history, and returns the resulting navigation. The

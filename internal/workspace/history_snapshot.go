@@ -18,6 +18,16 @@ func nativeIdentity(sessionID string, turn agent.NativeTurn) string {
 	return fmt.Sprintf("record-%x", sum[:16])
 }
 
+func nativeTranscriptSource(chat chatmodel.Session) chatmodel.Transcript {
+	out := chatmodel.Transcript{Parts: []chatmodel.Part{}, Source: string(chat.Backend) + "-native"}
+	if chat.NativeSessionPath != "" || chat.LocalSession {
+		// Scope the identifier to this chat; never send a filesystem path.
+		sum := sha256.Sum256([]byte(chat.ID + "\x00" + string(chat.Backend) + "\x00" + chat.NativeSessionID + "\x00" + chat.NativeSessionPath))
+		out.SourceID = fmt.Sprintf("%x", sum[:16])
+	}
+	return out
+}
+
 func historyTurnID(chatID, identity string) string {
 	sum := sha256.Sum256([]byte(chatID + ":" + identity))
 	return fmt.Sprintf("history-%x", sum[:16])
@@ -27,6 +37,9 @@ func (s *Store) hydrateSession(chat chatmodel.Session) chatmodel.Session {
 	snapshot, err := s.readHistory(chat)
 	if err != nil {
 		snapshot.History = &chatmodel.HistoryState{Error: "Native session history is unavailable"}
+		if snapshot.LocalSession && snapshot.NativeSessionPath == "" {
+			snapshot.Transcript = nativeTranscriptSource(snapshot)
+		}
 	}
 	return snapshot
 }
@@ -38,28 +51,20 @@ func (s *Store) readHistory(chat chatmodel.Session) (chatmodel.Session, error) {
 	if chat.NativeSessionID == "" && chat.NativeSessionPath == "" {
 		return chat, nil
 	}
-	path := chat.NativeSessionPath
-	if path == "" {
-		directory := ""
-		if project, err := s.Project(chat.ProjectID); err == nil {
-			directory = project.Path
-		}
-		var err error
-		path, err = agent.FindSessionTranscript(chat.Backend, chat.NativeSessionID, directory)
-		if err != nil {
-			return chat, err
-		}
-	}
+	path, err := s.nativeTranscriptPath(chat)
 	chat.NativeSessionPath = path
+	if err != nil {
+		return chat, err
+	}
 	// Codex pages its own history; the rollout parser below serves threads
 	// and installations that cannot.
-	if chat.Backend == chatmodel.BackendCodex && chat.NativeSessionID != "" {
+	if chat.Backend == chatmodel.BackendCodex && chat.NativeSessionID != "" && !chat.LocalSession {
 		if native, ok := s.readCodexHistory(chat, path); ok {
 			return native, nil
 		}
 	}
 	snapshot := chat
-	err := s.historyCache.read(chat.Backend, path, func(file *nativeHistory) error {
+	err = s.historyCache.read(chat.Backend, path, func(file *nativeHistory) error {
 		var err error
 		snapshot, err = s.readHistorySnapshot(chat, file)
 		return err
@@ -79,7 +84,7 @@ func (s *Store) readHistory(chat chatmodel.Session) (chatmodel.Session, error) {
 
 func (s *Store) readHistorySnapshot(chat chatmodel.Session, file *nativeHistory) (chatmodel.Session, error) {
 	chat.Turns = []chatmodel.Turn{}
-	chat.Transcript = chatmodel.Transcript{Parts: []chatmodel.Part{}, Source: string(chat.Backend) + "-native"}
+	chat.Transcript = nativeTranscriptSource(chat)
 	chat.History = nil
 	transcripts, err := s.historyCache.transcripts(file)
 	if err != nil {
@@ -147,9 +152,10 @@ func (s *Store) withRuntimeTurn(chat chatmodel.Session) chatmodel.Session {
 		return chat
 	}
 	matched := -1
+	offset := transcriptTurnOffset(current, chat.NativeSessionPath)
 	for i := len(chat.Turns) - 1; i >= 0; i-- {
 		native := chat.Turns[i]
-		if (current.NativeTurnID != "" && (current.NativeTurnID == native.NativeTurnID || slices.Contains(native.NativeTurnIDs, current.NativeTurnID))) || (current.NativeTurnID == "" && native.SourceOffset >= current.SourceOffset) {
+		if (current.NativeTurnID != "" && (current.NativeTurnID == native.NativeTurnID || slices.Contains(native.NativeTurnIDs, current.NativeTurnID))) || (current.NativeTurnID == "" && offset >= 0 && native.SourceOffset >= offset) {
 			matched = i
 			break
 		}

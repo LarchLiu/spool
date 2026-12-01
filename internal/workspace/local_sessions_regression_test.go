@@ -262,7 +262,7 @@ func TestLocalSharingTailAITitleDoesNotOverwriteHydratedTitle(t *testing.T) {
 	if err := os.WriteFile(path, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	appendTitleRecord(t, path, map[string]any{"type": "user", "uuid": "first-user", "cwd": p.Path, "message": map[string]any{"role": "user", "content": "Original prompt"}})
+	appendTitleRecord(t, path, map[string]any{"type": "user", "uuid": "first-user", "sessionId": strings.TrimSuffix(filepath.Base(path), ".jsonl"), "cwd": p.Path, "message": map[string]any{"role": "user", "content": "Original prompt"}})
 	padding := map[string]any{"type": "progress", "data": strings.Repeat("x", 16000)}
 	for range 8 {
 		appendTitleRecord(t, path, padding)

@@ -42,6 +42,14 @@ func (a *App) deleteChatResponse(w http.ResponseWriter, r *http.Request, user st
 	defer a.turns.Done()
 	defer a.releaseTurn(chat.ID, control)
 	if chat.NativeSessionID != "" {
+		if chat.Backend == chatmodel.BackendClaude {
+			path, err := a.store.nativeTranscriptPath(chat)
+			if err != nil {
+				apiError(w, 502, "Could not delete chat")
+				return
+			}
+			chat.NativeSessionPath = path
+		}
 		if err := deleter.DeleteSession(ctx, agent.AgentRequest{
 			ChatID: chat.ID, Backend: chat.Backend,
 			NativeSessionID: chat.NativeSessionID, NativeSessionPath: chat.NativeSessionPath,

@@ -150,6 +150,7 @@ type Transcript struct {
 	Parts    []Part `json:"parts"`
 	Cut      bool   `json:"cut,omitempty"`
 	Source   string `json:"source,omitempty"`
+	SourceID string `json:"source_id,omitempty"` // opaque identity of the native history source
 	Captured int    `json:"captured,omitempty"`
 }
 

@@ -4,6 +4,31 @@ How Spool reads a chat's history and turns provider tool calls into the
 activity rows of the Web and Android clients. Session discovery is described
 in [agent-session-lists.md](agent-session-lists.md).
 
+## Transcript location and working directories
+
+Claude's `system/init.cwd` is saved as a hint without searching the filesystem
+on the provider's event loop. History readers check native filenames first.
+For Claude, a newer record in the configured workspace or a linked worktree
+can supersede a stale copy in the launch directory. Codex's native filenames
+supersede renamed fallbacks. Legacy lookup samples a bounded head and tail;
+it can read past the normal sample boundary to finish a large JSONL record.
+
+Spool caches the selected path without changing conversation activity. A cache
+write failure does not hide readable history, and changing the native session
+ID clears the previous path and hint. Running chat snapshots and streams can
+adopt a new path without duplicating the live turn. An opaque transcript source
+ID lets clients discard pages from the old file without exposing its path.
+Turn attribution uses byte offsets only in their original file; after a move,
+it needs a provider turn ID
+or a newly recorded user turn. Shared local history also requires the file's
+recorded directory to still match the published project; another project's
+copy is never substituted solely because it has the same session ID.
+
+File viewing follows the latest `cwd` in the native session, collected while
+indexing its history. An initialization hint or a recorded directory does not
+change the configured execution directory or grant file access; file requests
+still apply the project's existing workspace and permission checks.
+
 ## Tool items
 
 `internal/agent/codex_items.go` converts one native Codex tool item into a call

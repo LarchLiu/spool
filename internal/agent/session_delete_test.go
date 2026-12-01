@@ -95,6 +95,96 @@ func TestClaudeDeleteRemovesNativeHistoryAndSubagents(t *testing.T) {
 	}
 }
 
+func TestClaudeDeleteUsesSelectedTranscript(t *testing.T) {
+	for _, filename := range []string{"native", "renamed"} {
+		t.Run(filename, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("CLAUDE_CONFIG_DIR", home)
+			const id = "ba929e66-09f8-4504-a800-ce5cbd6a9904"
+			const body = `{"type":"user","sessionId":"` + id + `"}`
+			root := filepath.Join(home, "projects")
+			other := filepath.Join(root, "a-copy", id+".jsonl")
+			name := id + ".jsonl"
+			if filename == "renamed" {
+				name = "renamed.jsonl"
+			}
+			selected := filepath.Join(root, "z-selected", name)
+			for _, path := range []string{other, selected} {
+				writeLocatorFile(t, path, body)
+				writeLocatorFile(t, filepath.Join(filepath.Dir(path), id, "subagents", "agent.jsonl"), "subagent history")
+			}
+			request := AgentRequest{Backend: chatmodel.BackendClaude, NativeSessionID: id, NativeSessionPath: selected}
+			runner := &CLIRunner{}
+			if err := runner.DeleteSession(t.Context(), request); err != nil {
+				t.Fatal(err)
+			}
+			for _, path := range []string{selected, filepath.Join(filepath.Dir(selected), id)} {
+				if _, err := os.Stat(path); !os.IsNotExist(err) {
+					t.Fatalf("selected copy still exists: %q, %v", path, err)
+				}
+			}
+			if err := runner.DeleteSession(t.Context(), request); !os.IsNotExist(err) {
+				t.Fatalf("missing selected copy should not fall back: %v", err)
+			}
+			for _, path := range []string{other, filepath.Join(filepath.Dir(other), id, "subagents", "agent.jsonl")} {
+				if _, err := os.Stat(path); err != nil {
+					t.Fatalf("another copy was affected: %q, %v", path, err)
+				}
+			}
+		})
+	}
+}
+
+func TestClaudeDeleteRenamedCopyKeepsNativeSidecars(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", home)
+	const id = "ba929e66-09f8-4504-a800-ce5cbd6a9904"
+	const body = `{"type":"user","sessionId":"` + id + `"}`
+	base := filepath.Join(home, "projects", "project")
+	selected, native := filepath.Join(base, "renamed.jsonl"), filepath.Join(base, id+".jsonl")
+	sidecar := filepath.Join(base, id, "subagents", "agent.jsonl")
+	writeLocatorFile(t, selected, body)
+	writeLocatorFile(t, native, body)
+	writeLocatorFile(t, sidecar, "subagent history")
+	request := AgentRequest{Backend: chatmodel.BackendClaude, NativeSessionID: id, NativeSessionPath: selected}
+	if err := (&CLIRunner{}).DeleteSession(t.Context(), request); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(selected); !os.IsNotExist(err) {
+		t.Fatalf("selected copy still exists: %v", err)
+	}
+	for _, path := range []string{native, sidecar} {
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("native copy was affected: %q, %v", path, err)
+		}
+	}
+}
+
+func TestClaudeDeleteRejectsUnverifiedSelection(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", home)
+	const id = "ba929e66-09f8-4504-a800-ce5cbd6a9904"
+	const body = `{"type":"user","sessionId":"` + id + `"}`
+	root := filepath.Join(home, "projects")
+	other := filepath.Join(root, "a-copy", id+".jsonl")
+	writeLocatorFile(t, other, body)
+	wrongSession := filepath.Join(root, "project", id+".jsonl")
+	writeLocatorFile(t, wrongSession, `{"type":"user","sessionId":"other-session"}`)
+	outside := filepath.Join(t.TempDir(), id+".jsonl")
+	writeLocatorFile(t, outside, body)
+	for _, selected := range []string{outside, wrongSession} {
+		request := AgentRequest{Backend: chatmodel.BackendClaude, NativeSessionID: id, NativeSessionPath: selected}
+		if err := (&CLIRunner{}).DeleteSession(t.Context(), request); err == nil {
+			t.Fatalf("deleted unverified selection %q", selected)
+		}
+	}
+	for _, path := range []string{other, wrongSession, outside} {
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("transcript was affected: %q, %v", path, err)
+		}
+	}
+}
+
 func TestClaudeDeleteSDKParity(t *testing.T) {
 	sdk := os.Getenv("SPOOL_CLAUDE_SDK_MJS")
 	if sdk == "" {
@@ -110,7 +200,7 @@ func TestClaudeDeleteSDKParity(t *testing.T) {
 				t.Fatal(err)
 			}
 			if action == "go" {
-				if err := deleteClaudeSession(t.Context(), id); err != nil {
+				if err := deleteClaudeSession(t.Context(), id, ""); err != nil {
 					t.Fatal(err)
 				}
 			} else if body, err := exec.Command("bun", "../../tools/claude-session-delete-oracle.mjs", sdk, id).CombinedOutput(); err != nil {

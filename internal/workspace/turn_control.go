@@ -75,6 +75,7 @@ func (a *App) stopTurn(chat chatmodel.Session, turnID string, user string) (chat
 	// as for a normally completed turn.
 	a.liveMu.Lock()
 	if live, ok := a.live[chat.ID]; ok && live.ID == turnID {
+		live = a.refreshLiveBaseLocked(latest, live)
 		finishLiveTasks(&live, "stopped")
 		live.Status = chatmodel.StatusStopped
 		live.Compacting = false
@@ -106,6 +107,7 @@ func (a *App) stopTurn(chat chatmodel.Session, turnID string, user string) (chat
 		a.completed[chat.ID] = completedTurn{turn: live, spans: 1 + steered}
 		delete(a.live, chat.ID)
 		delete(a.liveBase, chat.ID)
+		delete(a.liveBasePath, chat.ID)
 		delete(a.liveHistory, chat.ID)
 		delete(a.liveTurns, chat.ID)
 	}

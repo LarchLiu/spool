@@ -250,6 +250,7 @@ export type Transcript = {
   parts: TranscriptPart[];
   cut?: boolean;
   source?: string;
+  source_id?: string;
   captured?: number;
 };
 export type Turn = {

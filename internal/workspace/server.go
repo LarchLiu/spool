@@ -57,6 +57,7 @@ type App struct {
 	// current turn. SQLite intentionally omits transcript bodies, so a running
 	// resumed chat needs this base while its provider is streaming new parts.
 	liveBase     map[string]chatmodel.Transcript
+	liveBasePath map[string]string
 	liveTurns    map[string][]chatmodel.Turn
 	liveHistory  map[string]*chatmodel.HistoryState
 	completed    map[string]completedTurn
@@ -559,6 +560,7 @@ func (a *App) snapshot(chat chatmodel.Session) chatmodel.Session {
 	a.liveMu.Lock()
 	defer a.liveMu.Unlock()
 	if t, ok := a.live[chat.ID]; ok && chat.Status == chatmodel.StatusRunning {
+		t = a.refreshLiveBaseLocked(chat, t)
 		t = a.withSteeringLocked(chat.ID, t)
 		base := a.liveBase[chat.ID]
 		chat.Transcript = runningTranscript(base, t)
@@ -581,6 +583,34 @@ func (a *App) snapshot(chat chatmodel.Session) chatmodel.Session {
 	chat.NativeSessionID = ""
 	chat.Queued = a.queuedMessages(chat.ID)
 	return chat
+}
+
+// refreshLiveBaseLocked adopts changed native history without duplicating the
+// running request's input/output, which already comes from the live overlay.
+func (a *App) refreshLiveBaseLocked(chat chatmodel.Session, live chatmodel.Turn) chatmodel.Turn {
+	if chat.NativeSessionPath == "" || chat.NativeSessionPath == a.liveBasePath[chat.ID] || chat.History != nil && chat.History.Error != "" {
+		return live
+	}
+	end := len(chat.Turns)
+	for i, turn := range chat.Turns {
+		if turn.ID == live.ID || turn.StartedAt >= live.StartedAt && live.StartedAt > 0 {
+			end = i
+			break
+		}
+	}
+	base := chat.Transcript
+	if end < len(chat.Turns) {
+		base.Parts = base.Parts[:chat.Turns[end].PartStart]
+	}
+	inputs := max(0, live.InputEnd-live.PartStart)
+	live.PartStart = len(base.Parts)
+	live.InputEnd = live.PartStart + inputs
+	live.PartEnd = live.PartStart + len(live.Parts)
+	a.liveBasePath[chat.ID] = chat.NativeSessionPath
+	a.liveBase[chat.ID], a.liveHistory[chat.ID] = base, chat.History
+	a.liveTurns[chat.ID] = append([]chatmodel.Turn(nil), chat.Turns[:end]...)
+	a.live[chat.ID] = live
+	return live
 }
 
 // mergeCompletedTurn bridges the short interval between a provider finishing
@@ -1097,6 +1127,10 @@ func (a *App) seedLiveTurn(chat chatmodel.Session, turn chatmodel.Turn) chatmode
 	a.liveMu.Lock()
 	delete(a.completed, chat.ID)
 	a.liveBase[chat.ID] = base
+	if a.liveBasePath == nil {
+		a.liveBasePath = map[string]string{}
+	}
+	a.liveBasePath[chat.ID] = chat.NativeSessionPath
 	if a.liveHistory == nil {
 		a.liveHistory = map[string]*chatmodel.HistoryState{}
 	}
@@ -1198,6 +1232,7 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 			pushStatus = terminal.Status
 			delete(a.live, id)
 			delete(a.liveBase, id)
+			delete(a.liveBasePath, id)
 			delete(a.liveHistory, id)
 			delete(a.liveTurns, id)
 			finishedID := terminal.ID
@@ -1306,7 +1341,7 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 			return err
 		}
 		if event.Type == "session" {
-			if err := a.store.setTurnNativeSession(id, turn.ID, event.SessionID); err != nil {
+			if err := a.store.setTurnNativeSession(id, turn.ID, event.SessionID, event.WorkingDirectory); err != nil {
 				return err
 			}
 		}
@@ -1482,14 +1517,14 @@ func writeSSE(w http.ResponseWriter, event string, v any) error {
 	return controller.Flush()
 }
 
-func chatStreamSignature(turn chatmodel.Turn, status chatmodel.SessionStatus, parts []chatmodel.Part, updated int64, queued ...chatmodel.QueuedMessage) [sha256.Size]byte {
+func chatStreamSignature(turn chatmodel.Turn, status chatmodel.SessionStatus, transcript chatmodel.Transcript, updated int64, queued ...chatmodel.QueuedMessage) [sha256.Size]byte {
 	data, _ := json.Marshal(struct {
-		Turn      chatmodel.Turn
-		Status    chatmodel.SessionStatus
-		Parts     []chatmodel.Part
-		UpdatedAt int64
-		Queued    []chatmodel.QueuedMessage `json:",omitempty"`
-	}{turn, status, parts, updated, queued})
+		Turn       chatmodel.Turn
+		Status     chatmodel.SessionStatus
+		Transcript chatmodel.Transcript
+		UpdatedAt  int64
+		Queued     []chatmodel.QueuedMessage `json:",omitempty"`
+	}{turn, status, transcript, updated, queued})
 	return sha256.Sum256(data)
 }
 
@@ -1533,9 +1568,11 @@ func (a *App) chatStream(w http.ResponseWriter, r *http.Request, user, id string
 	var cached chatmodel.Turn
 	if len(chat.Turns) > 0 {
 		cached = chat.Turns[len(chat.Turns)-1]
-		previous = chatStreamSignature(initial.Turns[len(initial.Turns)-1], initial.Status, initial.Transcript.Parts, initial.UpdatedAt, initial.Queued...)
+		previous = chatStreamSignature(initial.Turns[len(initial.Turns)-1], initial.Status, initial.Transcript, initial.UpdatedAt, initial.Queued...)
 	}
 	cachedUpdated := chat.UpdatedAt
+	cachedPath := chat.NativeSessionPath
+	var nextTranscriptProbe time.Time
 	cachedTitle := chat.Title
 	cachedControl := chat.CanControl != nil && *chat.CanControl
 	previousMetadata, _ := json.Marshal(sessionMetadata(chat))
@@ -1557,27 +1594,36 @@ func (a *App) chatStream(w http.ResponseWriter, r *http.Request, user, id string
 			ticker.Stop()
 			ticker, frames = nil, nil
 		}
-		a.liveMu.Lock()
-		current, live := a.live[id]
-		if live {
-			// Events rewrite and grow the turn's parts in place under liveMu; a
-			// frame is encoded outside it, from the parts as they are now.
-			current.Parts = ownedParts(current.Parts)
-			current = a.withSteeringLocked(id, current)
-			if hydrated, exists := a.liveBase[id]; exists {
-				baseTranscript = hydrated
+		// A provider can announce its cwd before writing a file. Retry the
+		// filename-only lookup periodically even when this SSE is the only
+		// viewer; never parse full native history on every frame.
+		if meta.Status == chatmodel.StatusRunning && meta.Backend == chatmodel.BackendClaude && meta.NativeSessionID != "" && !time.Now().Before(nextTranscriptProbe) {
+			nextTranscriptProbe = time.Now().Add(time.Second)
+			if path, err := a.store.refreshTranscriptPath(meta, false); err == nil {
+				meta.NativeSessionPath = path
 			}
 		}
-		a.liveMu.Unlock()
 		revisionChanged := cachedUpdated != meta.UpdatedAt
-		if revisionChanged || cachedTitle != meta.Title || cachedControl != allowed {
+		pathChanged := cachedPath != meta.NativeSessionPath
+		// Shared histories can become unavailable without a metadata update.
+		// Recheck at the heartbeat so a connected client also drops that view.
+		if revisionChanged || pathChanged || meta.LocalSession || cachedTitle != meta.Title || cachedControl != allowed {
 			latest, ok := a.store.Get(id)
 			if !ok {
 				return
 			}
 			latest = a.snapshot(latest)
 			latest.CanControl = &allowed
+			sourceChanged := transcriptSnapshot.SourceID != latest.Transcript.SourceID
 			meta = latest
+			if sourceChanged && len(latest.Turns) == 0 {
+				// A turn frame cannot represent an empty transcript revision.
+				if err := writeSSE(w, "snapshot", transportWindow(r, latest)); err != nil {
+					return
+				}
+				previous = [sha256.Size]byte{}
+			}
+			pathChanged = pathChanged || sourceChanged
 			streamTurns = latest.Turns
 			streamHistory = latest.History
 			metadata := sessionMetadata(latest)
@@ -1589,19 +1635,30 @@ func (a *App) chatStream(w http.ResponseWriter, r *http.Request, user, id string
 				}
 				previousMetadata = encoded
 			}
-			if !live || meta.Status != chatmodel.StatusRunning {
-				transcriptSnapshot = latest.Transcript
-				baseTranscript = latest.Transcript
-				if len(latest.Turns) > 0 {
-					cached = latest.Turns[len(latest.Turns)-1]
-				} else {
-					cached = chatmodel.Turn{}
-				}
+			transcriptSnapshot = latest.Transcript
+			baseTranscript = latest.Transcript
+			if len(latest.Turns) > 0 {
+				cached = latest.Turns[len(latest.Turns)-1]
+			} else {
+				cached = chatmodel.Turn{}
 			}
 			cachedUpdated = meta.UpdatedAt
+			cachedPath = meta.NativeSessionPath
 			cachedTitle = meta.Title
 			cachedControl = allowed
 		}
+		a.liveMu.Lock()
+		current, live := a.live[id]
+		if live {
+			// Read the overlay and its matching base together. A GET may have
+			// rebased the live turn since the previous streaming frame.
+			current.Parts = ownedParts(current.Parts)
+			current = a.withSteeringLocked(id, current)
+			baseTranscript = a.liveBase[id]
+			streamHistory = a.liveHistory[id]
+			streamTurns = append(append([]chatmodel.Turn(nil), a.liveTurns[id]...), current)
+		}
+		a.liveMu.Unlock()
 		if !live || meta.Status != chatmodel.StatusRunning {
 			current = cached
 		} else {
@@ -1609,7 +1666,7 @@ func (a *App) chatStream(w http.ResponseWriter, r *http.Request, user, id string
 		}
 		// Idle history already went out in the snapshot. Only live or revised
 		// state needs a window/signature; do not serialize it every 100 ms.
-		if current.ID != "" && (revisionChanged || (live && meta.Status == chatmodel.StatusRunning)) {
+		if current.ID != "" && (revisionChanged || pathChanged || (live && meta.Status == chatmodel.StatusRunning)) {
 			status := meta.Status
 			if live && meta.Status == chatmodel.StatusRunning {
 				status = current.Status
@@ -1627,7 +1684,7 @@ func (a *App) chatStream(w http.ResponseWriter, r *http.Request, user, id string
 			if queued == nil {
 				queued = []chatmodel.QueuedMessage{}
 			}
-			signature := chatStreamSignature(current, status, window.Transcript.Parts, meta.UpdatedAt, queued...)
+			signature := chatStreamSignature(current, status, window.Transcript, meta.UpdatedAt, queued...)
 			if signature != previous {
 				value := struct {
 					Turn       chatmodel.Turn          `json:"turn"`

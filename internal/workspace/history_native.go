@@ -391,7 +391,7 @@ func (s *Store) codexHistorySession(chat chatmodel.Session, turns []agent.CodexH
 		metadata, _ = s.historyCache.codexTurnMetadata(chat.NativeSessionPath, turns)
 	}
 	chat.Turns = make([]chatmodel.Turn, 0, len(turns))
-	chat.Transcript = chatmodel.Transcript{Parts: []chatmodel.Part{}, Source: string(chat.Backend) + "-native"}
+	chat.Transcript = nativeTranscriptSource(chat)
 	for _, group := range codexResponseGroups(turns) {
 		// Internal turns carry process items; the root carries the final reply
 		// and authoritative completion. Both describe one user-visible response.
@@ -521,7 +521,9 @@ func (s *Store) codexHistoryPageWithLimit(ctx context.Context, chat chatmodel.Se
 			return chat, errHistoryCursor
 		}
 	}
-	if chat.Backend != chatmodel.BackendCodex {
+	if chat.Backend != chatmodel.BackendCodex || chat.LocalSession {
+		// Shared local history must use the authorized file, not a provider
+		// lookup by ID that could select a different copy.
 		return chat, errHistoryCursor
 	}
 	if _, enabled := s.codexBinary(); !enabled {
@@ -579,7 +581,7 @@ func (s *Store) codexToolSnapshot(ctx context.Context, chat chatmodel.Session, r
 	data, err := base64.RawURLEncoding.DecodeString(encoded)
 	var locator codexToolLocator
 	if err != nil || json.Unmarshal(data, &locator) != nil || locator.Chat != chat.ID || locator.Turn == "" || locator.Item == "" ||
-		(locator.Kind != "tool_use" && locator.Kind != "tool_result" && locator.Kind != "thinking") || chat.Backend != chatmodel.BackendCodex {
+		(locator.Kind != "tool_use" && locator.Kind != "tool_result" && locator.Kind != "thinking") || chat.Backend != chatmodel.BackendCodex || chat.LocalSession {
 		return chat, errHistoryCursor
 	}
 	if _, enabled := s.codexBinary(); !enabled {

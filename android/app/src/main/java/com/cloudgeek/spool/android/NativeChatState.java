@@ -190,7 +190,7 @@ final class NativeChatState {
         put(next, "backend", pending.optString("backend", chat == null ? "codex" : chat.optString("backend", "codex")));
         put(next, "model", pending.optString("requested_model")); put(next, "reasoning_effort", pending.optString("reasoning_effort"));
         put(next, "permission_mode", pending.optString("permission_mode")); put(next, "status", "running");
-        put(next, "transcript", put(new JSONObject(), "parts", parts)); put(next, "turns", turns);
+        put(next, "transcript", put(put(new JSONObject(), "source_id", transcriptSourceID(next)), "parts", parts)); put(next, "turns", turns);
         return next;
     }
 
@@ -215,6 +215,7 @@ final class NativeChatState {
     private static Merge reconcileTracked(JSONObject previous, JSONObject next, boolean tailWindow) {
         if (previous == null || !previous.optString("id").equals(next.optString("id"))) return Merge.all(next);
         if (previous.optDouble("updated_at") > next.optDouble("updated_at")) return Merge.same(previous);
+        if (transcriptSourceChanged(previous, next)) return Merge.all(next);
         // With no turn ranges, the transcript cannot be rebased; render it as a single row.
         if (tailWindow && array(previous, "turns").length() == 0 && array(next, "turns").length() == 0)
             return equivalent(previous, next) ? Merge.same(previous) : Merge.all(next);
@@ -224,8 +225,18 @@ final class NativeChatState {
     static JSONObject prepend(JSONObject previous, JSONObject page) { return prependTracked(previous, page).chat; }
 
     static Merge prependTracked(JSONObject previous, JSONObject page) {
-        if (previous == null || !previous.optString("id").equals(page.optString("id"))) return Merge.same(previous);
+        if (previous == null || !previous.optString("id").equals(page.optString("id")) || transcriptSourceChanged(previous, page)) return Merge.same(previous);
         return mergeTurnsTracked(previous, page, true, false);
+    }
+
+    private static Object transcriptSourceID(JSONObject chat) {
+        JSONObject transcript = chat.optJSONObject("transcript");
+        return transcript == null ? null : transcript.opt("source_id");
+    }
+
+    private static boolean transcriptSourceChanged(JSONObject previous, JSONObject next) {
+        Object from = transcriptSourceID(previous), to = transcriptSourceID(next);
+        return from instanceof String && to instanceof String && !from.equals(to);
     }
 
     /** A merged chat plus the turns whose data changed, so a render can rebind only those rows. */
@@ -387,7 +398,10 @@ final class NativeChatState {
         }
         put(result, "turns", turns);
         JSONObject base = older ? previous.optJSONObject("transcript") : transcript;
-        put(result, "transcript", put(base == null ? new JSONObject() : shallow(base), "parts", parts));
+        JSONObject mergedTranscript = put(base == null ? new JSONObject() : shallow(base), "parts", parts);
+        Object sourceID = transcriptSourceID(next);
+        put(mergedTranscript, "source_id", sourceID instanceof String ? sourceID : transcriptSourceID(previous));
+        put(result, "transcript", mergedTranscript);
         if (turns.length() > 0) put(result, "status", part(turns, turns.length() - 1).optString("status"));
         List<String> oldOrder = new ArrayList<>();
         for (int i = 0; i < oldTurns.length(); i++) { String id = part(oldTurns, i).optString("id"); oldOrder.add(renamed.containsKey(id) ? renamed.get(id) : id); }

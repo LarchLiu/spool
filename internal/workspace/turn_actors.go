@@ -17,6 +17,7 @@ func migrateTurnActorSchema(db *sql.DB) error {
 	defer tx.Rollback()
 	for _, column := range []struct{ table, name, definition string }{
 		{"turn_actors", "actor_kind", "TEXT NOT NULL DEFAULT 'user'"},
+		{"turn_actors", "source_path", "TEXT NOT NULL DEFAULT ''"},
 		{"turn_actions", "summary", "TEXT NOT NULL DEFAULT ''"},
 	} {
 		rows, err := tx.Query(`PRAGMA table_info(` + column.table + `)`)
@@ -54,18 +55,18 @@ func migrateTurnActorSchema(db *sql.DB) error {
 // Actor metadata is kept separately from provider-owned transcript bodies.
 // The offset bridges a crash before the provider announces its native turn ID.
 func (s *Store) attributeTurns(chat *chatmodel.Session) error {
-	rows, err := s.db.Query(`SELECT turn_id,CASE WHEN actor_kind='bot' THEN 'spool-bot' ELSE COALESCE(user_id,'') END,native_session_id,native_turn_id,source_offset FROM turn_actors WHERE session_id=? ORDER BY started_at,turn_id`, chat.ID)
+	rows, err := s.db.Query(`SELECT turn_id,CASE WHEN actor_kind='bot' THEN 'spool-bot' ELSE COALESCE(user_id,'') END,native_session_id,native_turn_id,source_offset,source_path FROM turn_actors WHERE session_id=? ORDER BY started_at,turn_id`, chat.ID)
 	if err != nil {
 		return err
 	}
 	type actor struct {
-		id, user, session, native string
-		offset                    int64
+		id, user, session, native, path string
+		offset                          int64
 	}
 	var actors []actor
 	for rows.Next() {
 		var v actor
-		if err = rows.Scan(&v.id, &v.user, &v.session, &v.native, &v.offset); err != nil {
+		if err = rows.Scan(&v.id, &v.user, &v.session, &v.native, &v.offset, &v.path); err != nil {
 			break
 		}
 		actors = append(actors, v)
@@ -88,7 +89,7 @@ func (s *Store) attributeTurns(chat *chatmodel.Session) error {
 	// every later turn, or a failed request to a different provider session.
 	resolved := map[string]string{}
 	for _, v := range actors {
-		if v.native != "" || v.offset < 0 || (v.session != "" && v.session != chat.NativeSessionID) {
+		if v.native != "" || v.offset < 0 || (v.path != "" && v.path != chat.NativeSessionPath) || (v.session != "" && v.session != chat.NativeSessionID) {
 			continue
 		}
 		identity := ""

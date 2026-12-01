@@ -60,10 +60,7 @@ func (s *Store) createFork(ctx context.Context, id string, backend chatmodel.Bac
 	if err != nil {
 		return source, err
 	}
-	path := source.NativeSessionPath
-	if path == "" {
-		path, err = agent.FindSessionTranscript(source.Backend, source.NativeSessionID, directory)
-	}
+	path, err := s.nativeTranscriptPath(source)
 	if err != nil {
 		return source, errSessionConversion
 	}

@@ -82,6 +82,7 @@ export function optimisticChat(
     permission_mode: nextTurn.permission_mode,
     status: "running",
     transcript: {
+      ...(chat?.transcript.source_id && { source_id: chat.transcript.source_id }),
       parts: [...(chat?.transcript.parts || []), ...inputParts],
     },
     turns: [...(chat?.turns || []), nextTurn],
@@ -167,7 +168,14 @@ function mergeTurn(previous: Turn | undefined, next: Turn): Turn {
 export function reconcile(previous: Chat | null, next: Chat): Chat {
   if (previous?.id !== next.id) return next;
   if (previous.updated_at > next.updated_at) return previous;
+  if (transcriptSourceChanged(previous, next)) return next;
   return reconcileTurns(previous, next);
+}
+
+function transcriptSourceChanged(previous: Chat, next: Chat): boolean {
+  const from = previous.transcript.source_id;
+  const to = next.transcript.source_id;
+  return !!from && !!to && from !== to;
 }
 
 // Live and native normalization can yield different part layouts for the same
@@ -297,6 +305,7 @@ function reconcileTurns(previous: Chat, next: Chat, older = false): Chat {
       part_end: parts.length,
     };
   });
+  const sourceID = next.transcript.source_id || previous.transcript.source_id;
   return {
     ...(older ? previous : next),
     history:
@@ -304,12 +313,17 @@ function reconcileTurns(previous: Chat, next: Chat, older = false): Chat {
         ? next.history
         : { ...previous.history, error: next.history?.error },
     turns,
-    transcript: { ...(older ? previous : next).transcript, parts },
+    transcript: {
+      ...(older ? previous : next).transcript,
+      ...(sourceID && { source_id: sourceID }),
+      parts,
+    },
     status: turns.at(-1)?.status || (older ? previous : next).status,
   };
 }
 
 export function prependHistory(previous: Chat, page: Chat): Chat {
-  if (previous.id !== page.id) return previous;
+  if (previous.id !== page.id || transcriptSourceChanged(previous, page))
+    return previous;
   return reconcileTurns(previous, page, true);
 }

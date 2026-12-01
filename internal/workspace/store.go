@@ -77,6 +77,11 @@ CREATE TABLE IF NOT EXISTS project_permission_preferences(project_id TEXT NOT NU
 CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY,user_id TEXT REFERENCES users(id),project_id TEXT REFERENCES projects(id),title TEXT NOT NULL,backend TEXT NOT NULL,native_session_id TEXT NOT NULL DEFAULT '',native_session_path TEXT NOT NULL DEFAULT '',model TEXT NOT NULL DEFAULT '',reasoning_effort TEXT NOT NULL DEFAULT '',permission_mode TEXT NOT NULL DEFAULT '',status TEXT NOT NULL,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS sessions_owner ON sessions(user_id,project_id,updated_at DESC);
 CREATE INDEX IF NOT EXISTS sessions_native ON sessions(backend,native_session_id);
+CREATE TABLE IF NOT EXISTS session_transcript_hints(session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,backend TEXT NOT NULL,native_session_id TEXT NOT NULL,directory TEXT NOT NULL);
+CREATE TRIGGER IF NOT EXISTS invalidate_session_transcript_hint AFTER UPDATE OF backend,native_session_id ON sessions
+WHEN OLD.backend<>NEW.backend OR OLD.native_session_id<>NEW.native_session_id BEGIN
+  DELETE FROM session_transcript_hints WHERE session_id=NEW.id;
+END;
 CREATE TABLE IF NOT EXISTS project_plugin_chats(session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,plugin_id TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS local_sessions(session_id TEXT PRIMARY KEY REFERENCES sessions(id),visible INTEGER NOT NULL DEFAULT 1,directory TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS local_session_files(session_id TEXT PRIMARY KEY REFERENCES local_sessions(session_id),generation TEXT NOT NULL);
@@ -251,7 +256,7 @@ func (s *Store) Get(id string) (chatmodel.Session, bool) {
 	} else if v.Title != stored.Title {
 		// A native title is metadata, not new conversation activity. Preserve
 		// ordering and never overwrite a concurrently switched native session.
-		result, err := s.db.Exec(`UPDATE sessions SET title=? WHERE id=? AND title=? AND backend=? AND native_session_id=? AND native_session_path=?`, v.Title, id, stored.Title, stored.Backend, stored.NativeSessionID, stored.NativeSessionPath)
+		result, err := s.db.Exec(`UPDATE sessions SET title=? WHERE id=? AND title=? AND backend=? AND native_session_id=? AND native_session_path=?`, v.Title, id, stored.Title, stored.Backend, stored.NativeSessionID, v.NativeSessionPath)
 		if err != nil {
 			v.Title = stored.Title
 		} else if n, _ := result.RowsAffected(); n == 0 {
@@ -422,12 +427,11 @@ func (s *Store) beginTurnBy(id, prompt string, backend chatmodel.Backend, permis
 	// Where this request's records begin in the rollout, saved with its actor.
 	// It is unknown (-1) for a session resumed before its rollout was located;
 	// a new session's rollout holds nothing earlier.
-	sourceOffset := int64(-1)
+	t.SourceOffset = -1
 	if info, e := os.Stat(v.NativeSessionPath); e == nil {
-		t.SourceOffset = info.Size()
-		sourceOffset = info.Size()
+		t.SourcePath, t.SourceOffset = v.NativeSessionPath, info.Size()
 	} else if v.NativeSessionID == "" {
-		sourceOffset = 0
+		t.SourceOffset = 0
 	}
 	t.PermissionMode = permission
 	for _, file := range files {
@@ -469,7 +473,7 @@ func (s *Store) beginTurnBy(id, prompt string, backend chatmodel.Backend, permis
 	if t.UserID == chatmodel.SpoolBotID {
 		actorUser, actorKind = "", "bot"
 	}
-	if _, err = tx.Exec(`INSERT INTO turn_actors(session_id,turn_id,user_id,actor_kind,native_session_id,source_offset,started_at) VALUES(?,?,NULLIF(?,''),?,?,?,?)`, id, t.ID, actorUser, actorKind, v.NativeSessionID, sourceOffset, t.StartedAt); err != nil {
+	if _, err = tx.Exec(`INSERT INTO turn_actors(session_id,turn_id,user_id,actor_kind,native_session_id,source_offset,source_path,started_at) VALUES(?,?,NULLIF(?,''),?,?,?,?,?)`, id, t.ID, actorUser, actorKind, v.NativeSessionID, t.SourceOffset, t.SourcePath, t.StartedAt); err != nil {
 		return chatmodel.Turn{}, err
 	}
 	if err = tx.Commit(); err != nil {
@@ -497,7 +501,7 @@ func (s *Store) setNativeSession(id, native, path string, withPath bool) error {
 	if withPath {
 		_, err = tx.Exec(`UPDATE sessions SET native_session_id=?,native_session_path=? WHERE id=?`, native, path, id)
 	} else {
-		_, err = tx.Exec(`UPDATE sessions SET native_session_id=? WHERE id=?`, native, id)
+		_, err = tx.Exec(`UPDATE sessions SET native_session_path=CASE WHEN native_session_id=? THEN native_session_path ELSE '' END,native_session_id=? WHERE id=?`, native, native, id)
 	}
 	if err == nil {
 		err = registerSpoolNative(tx, id)
@@ -508,7 +512,7 @@ func (s *Store) setNativeSession(id, native, path string, withPath bool) error {
 	return s.notify(tx.Commit(), changeNavigation)
 }
 
-func (s *Store) setTurnNativeSession(id, turnID, native string) error {
+func (s *Store) setTurnNativeSession(id, turnID, native, directory string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	chat, ok := s.getSession(id)
@@ -524,11 +528,18 @@ func (s *Store) setTurnNativeSession(id, turnID, native string) error {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err = tx.Exec(`UPDATE sessions SET native_session_id=? WHERE id=?`, native, id); err != nil {
+	if _, err = tx.Exec(`UPDATE sessions SET native_session_path=CASE WHEN native_session_id=? THEN native_session_path ELSE '' END,native_session_id=? WHERE id=?`, native, native, id); err != nil {
 		return err
 	}
 	if _, err = tx.Exec(`UPDATE turn_actors SET native_session_id=? WHERE session_id=? AND turn_id=?`, native, id, turnID); err != nil {
 		return err
+	}
+	// The provider event only records a hint; no filesystem traversal or
+	// indexing waits on the provider's event loop.
+	if chat.Backend == chatmodel.BackendClaude && filepath.IsAbs(directory) && !strings.ContainsAny(directory, "\x00\r\n") {
+		if _, err := tx.Exec(`INSERT INTO session_transcript_hints(session_id,backend,native_session_id,directory) VALUES(?,?,?,?) ON CONFLICT(session_id) DO UPDATE SET backend=excluded.backend,native_session_id=excluded.native_session_id,directory=excluded.directory`, id, chat.Backend, native, directory); err != nil {
+			return err
+		}
 	}
 	if err = registerSpoolNative(tx, id); err != nil {
 		return err
@@ -578,68 +589,66 @@ func (s *Store) finishTurn(id, turnID string, result agent.AgentResult, runErr e
 	if runErr != nil {
 		t.Error = chatmodel.Clip(runErr.Error(), 8192)
 	}
+	lookup := v
 	if chatmodel.ValidID(result.SessionID) {
-		v.NativeSessionID = result.SessionID
+		lookup.NativeSessionID = result.SessionID
 	}
-	nativePath := v.NativeSessionPath
-	if v.NativeSessionID != "" {
-		directory := ""
-		if project, e := s.Project(v.ProjectID); e == nil {
-			directory = project.Path
+	// Resolve and index outside the SQLite transaction. Commit the locator
+	// and its associated turn binding together, retrying if a reader won the
+	// race to update the locator (or its hint) while we were indexing.
+	var tx *sql.Tx
+	var err error
+	announced := t.NativeTurnID
+	for attempt := 0; ; attempt++ {
+		loc, locatorErr := s.transcriptLocator(v)
+		if locatorErr != nil {
+			return locatorErr
 		}
-		if path, e := agent.FindSessionTranscript(v.Backend, v.NativeSessionID, directory); e == nil {
-			nativePath = path
+		candidate := loc
+		if lookup.NativeSessionID != v.NativeSessionID {
+			candidate = transcriptLocator{}
 		}
-	}
-	if nativePath != "" && v.Backend == chatmodel.BackendCodex && t.SourceOffset >= 0 {
-		// History is read back from the rollout, so the turn is known by the
-		// identity recorded there: the announced ID when the rollout names it,
-		// otherwise the turn begun after this request. Reading stops at that
-		// record, without indexing history.
-		identity, _ := agent.CodexTurnIdentity(nativePath, t.SourceOffset, t.NativeTurnID)
-		var requested int64
-		located := s.db.QueryRow(`SELECT source_offset FROM turn_actors WHERE session_id=? AND turn_id=?`, id, turnID).Scan(&requested) != nil || requested >= 0
-		if identity == "" {
-			// Legacy Codex turns have no explicit identity, whatever ID was
-			// announced for them. Index only records written after this
-			// request, and require an actual new user turn.
-			if index, e := agent.IndexSessionTurns(v.Backend, nativePath, t.SourceOffset); e == nil && len(index) > 0 {
-				if last := index[len(index)-1]; last.HasUserInput() {
-					t.NativeTurnID = nativeIdentity(v.NativeSessionID, last)
-				}
-			}
-		} else if located {
-			// A session resumed before its rollout was located has no request
-			// offset. The first turn found would be the session's first, not
-			// this request: what was announced, if anything, stays.
-			t.NativeTurnID = identity
-		}
-	}
-	if nativePath != "" && v.Backend != chatmodel.BackendCodex {
-		if index, e := s.indexHistory(v.Backend, nativePath); e == nil && len(index) > 0 {
-			// A steering message the provider recorded as a turn of its own
-			// follows the turn this request began, which is then not the last.
-			chosen := len(index) - 1
-			for i := max(0, chosen-result.Steered); i < len(index)-1; i++ {
-				if index[i].Start >= t.SourceOffset && index[i].StartedAt >= t.StartedAt {
-					chosen = i
-					break
-				}
-			}
-			if began := index[chosen]; began.Start >= t.SourceOffset {
-				t.NativeTurnID = nativeIdentity(v.NativeSessionID, began)
+		t.NativeTurnID = announced
+		path, offset := candidate.path, int64(-1)
+		if attempt < 3 {
+			if found, err := s.resolveTranscript(lookup, candidate, true); err == nil {
+				path = found
+				offset = transcriptTurnOffset(t, path)
+				t.NativeTurnID = s.finishedNativeTurn(lookup, t, path, offset, result.Steered)
 			}
 		}
-	}
-	tx, err := s.db.Begin()
-	if err != nil {
-		return err
+		tx, err = s.db.Begin()
+		if err != nil {
+			return err
+		}
+		statement := `UPDATE sessions SET native_session_id=?,native_session_path=?,status=?,updated_at=?,permission_mode=? WHERE id=? AND backend=? AND native_session_id=? AND native_session_path=? AND ` + transcriptHintSQL + `=?`
+		args := []any{lookup.NativeSessionID, path, status, t.FinishedAt, v.PermissionMode, id, v.Backend, v.NativeSessionID, loc.path, loc.hint}
+		if attempt >= 3 {
+			// Under sustained contention, keep the current locator and do not
+			// bind to an inferred identity from an out-of-date observation.
+			statement = `UPDATE sessions SET native_session_path=CASE WHEN native_session_id=? THEN native_session_path ELSE '' END,native_session_id=?,status=?,updated_at=?,permission_mode=? WHERE id=? AND backend=? AND native_session_id=?`
+			args = []any{lookup.NativeSessionID, lookup.NativeSessionID, status, t.FinishedAt, v.PermissionMode, id, v.Backend, v.NativeSessionID}
+		}
+		res, err := tx.Exec(statement, args...)
+		if err != nil {
+			tx.Rollback()
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 1 {
+			// Preserve the original creation marker (offset 0 without a
+			// path), but never save an offset against a different transcript.
+			if t.SourcePath != "" {
+				t.SourceOffset = offset
+			}
+			break
+		}
+		tx.Rollback()
+		if attempt >= 3 {
+			return errTurnChanged
+		}
 	}
 	defer tx.Rollback()
-	if _, err = tx.Exec(`UPDATE sessions SET native_session_id=?,native_session_path=?,status=?,updated_at=?,permission_mode=? WHERE id=?`, v.NativeSessionID, nativePath, status, t.FinishedAt, v.PermissionMode, id); err != nil {
-		return err
-	}
-	if _, err = tx.Exec(`UPDATE turn_actors SET native_session_id=?,native_turn_id=? WHERE session_id=? AND turn_id=?`, v.NativeSessionID, t.NativeTurnID, id, turnID); err != nil {
+	if _, err = tx.Exec(`UPDATE turn_actors SET native_session_id=?,native_turn_id=?,source_offset=? WHERE session_id=? AND turn_id=?`, lookup.NativeSessionID, t.NativeTurnID, t.SourceOffset, id, turnID); err != nil {
 		return err
 	}
 	if err = registerSpoolNative(tx, id); err != nil {
@@ -658,6 +667,59 @@ func (s *Store) finishTurn(id, turnID string, result agent.AgentResult, runErr e
 	s.setRuntimeTurn(id, t)
 	s.changes.publish(changeNavigation)
 	return nil
+}
+
+func transcriptTurnOffset(t chatmodel.Turn, path string) int64 {
+	if t.SourcePath == "" {
+		return t.SourceOffset // 0 for a new transcript, -1 for an unknown resume
+	}
+	if path == t.SourcePath {
+		if info, err := os.Stat(path); err == nil && info.Size() >= t.SourceOffset {
+			return t.SourceOffset
+		}
+	}
+	return -1
+}
+
+func (s *Store) finishedNativeTurn(chat chatmodel.Session, t chatmodel.Turn, path string, offset int64, steered int) string {
+	if chat.Backend == chatmodel.BackendCodex && offset >= 0 {
+		// Codex announces its identity; checking it or finding the first new
+		// turn normally only needs a seek, not a full history index.
+		if identity, _ := agent.CodexTurnIdentity(path, offset, t.NativeTurnID); identity != "" {
+			return identity
+		}
+		if index, err := agent.IndexSessionTurns(chat.Backend, path, offset); err == nil && len(index) > 0 {
+			if last := index[len(index)-1]; last.HasUserInput() {
+				return nativeIdentity(chat.NativeSessionID, last)
+			}
+		}
+		return t.NativeTurnID
+	}
+	if t.NativeTurnID != "" {
+		return t.NativeTurnID
+	}
+	index, err := s.indexHistory(chat.Backend, path)
+	if err != nil {
+		return ""
+	}
+	if offset < 0 {
+		// Offsets are meaningful only in the file they came from. A moved or
+		// rewritten transcript must independently show a new user turn.
+		for _, began := range index {
+			if began.HasUserInput() && began.StartedAt >= t.StartedAt {
+				return nativeIdentity(chat.NativeSessionID, began)
+			}
+		}
+		return ""
+	}
+	// A steered message can open its own native turn after the main request.
+	for i := max(0, len(index)-1-steered); i < len(index); i++ {
+		began := index[i]
+		if began.HasUserInput() && began.Start >= offset && (i == len(index)-1 || began.StartedAt >= t.StartedAt) {
+			return nativeIdentity(chat.NativeSessionID, began)
+		}
+	}
+	return ""
 }
 
 // Lifecycle/transcript state is process-local; only actor metadata is durable.
@@ -809,8 +871,9 @@ func appendTurnText(turn *chatmodel.Turn, part chatmodel.Part) {
 func runningTranscript(previous chatmodel.Transcript, turn chatmodel.Turn) chatmodel.Transcript {
 	start := max(0, min(turn.PartStart, len(previous.Parts)))
 	transcript := chatmodel.Transcript{
-		Parts: append([]chatmodel.Part(nil), previous.Parts[:start]...),
-		Cut:   previous.Cut,
+		Parts:    append([]chatmodel.Part(nil), previous.Parts[:start]...),
+		Cut:      previous.Cut,
+		SourceID: previous.SourceID,
 	}
 	transcript.Parts = append(transcript.Parts, turn.Parts...)
 	return transcript
