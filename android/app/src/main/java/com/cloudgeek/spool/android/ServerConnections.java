@@ -4,7 +4,7 @@ import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.Map;
 
-/** Used only on the serial connection worker. Device leases outlive their independent login views. */
+/** Device leases outlive login views; independent device lanes can acquire/release concurrently. */
 final class ServerConnections<T> {
     interface Factory<T> {
         T device() throws Exception;
@@ -20,7 +20,7 @@ final class ServerConnections<T> {
     private final Map<String, Device<T>> devices = new HashMap<>();
     private final Map<T, String> sessions = new IdentityHashMap<>();
 
-    T open(String key, Factory<T> factory) throws Exception {
+    synchronized T open(String key, Factory<T> factory) throws Exception {
         Device<T> device = devices.get(key);
         if (device == null) {
             device = new Device<>(factory.device(), factory);
@@ -36,7 +36,7 @@ final class ServerConnections<T> {
         }
     }
 
-    void close(T session) {
+    synchronized void close(T session) {
         String key = sessions.remove(session);
         if (key == null) return;
         Device<T> device = devices.get(key);

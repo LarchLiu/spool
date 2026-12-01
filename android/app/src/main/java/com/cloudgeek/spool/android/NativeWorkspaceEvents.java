@@ -78,6 +78,8 @@ final class NativeWorkspaceEvents<C> {
 
     boolean ready() { return scope != null && scope.ready; }
 
+    boolean fresh() { return ready() && scheduler.now() - scope.lastMessage < 45000; }
+
     void send(Control<C> control) {
         Scope<C> current = scope;
         if (current != null && current.ready) send(current, control);
@@ -197,7 +199,7 @@ final class NativeWorkspaceEvents<C> {
 
     private void lost(Scope<C> current, Attempt<C> attempt) {
         if (scope != current || current.attempt != attempt) return;
-        boolean returning = current.visible && attempt.probe != null;
+        boolean returning = attempt.probe != null;
         clearTimers(current); disconnect(current);
         if (scope != current) return;
         current.listener.failed();

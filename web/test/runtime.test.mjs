@@ -23,6 +23,8 @@ import {
   notifyDesktopSessionChanged,
   notifyDesktopViewChanged,
   reportDesktopRenderFailure,
+  notifyDesktopServerHeartbeat,
+  subscribeDesktopServerRecovery,
 } from "../.test-build/runtime.js";
 import { resolveLanguage, resolveTheme } from "../.test-build/preferences.js";
 import { DesktopSettingsLink, ChatSettingsControl } from "../.test-build/components/web/src/desktop-settings.js";
@@ -40,6 +42,32 @@ test("render diagnostics are native-only bounded hints without exception message
   assert.equal(url.searchParams.get("components").length, 2048);
   reportDesktopRenderFailure("arbitrary message with spaces", "at Markdown", false, { spoolDesktop: true, location });
   assert.equal(new URL(calls[1], "https://loopback.test").searchParams.get("name"), "Error");
+});
+
+test("native connection recovery crosses the preload bridge without changing the selected server", async () => {
+  const source = await readFile(new URL("../../cmd/desktop/window_chrome.go", import.meta.url), "utf8");
+  const script = source.match(/const desktopWindowPreload = `([\s\S]*?)`/)[1];
+  const callbacks = new Map(), listeners = new Map(), navigations = [];
+  const surface = {
+    spoolDesktop: true,
+    mygo: { on: (name, receive) => callbacks.set(name, receive) },
+    location: { assign: value => navigations.push(value) },
+    addEventListener: (name, receive) => listeners.set(name, receive),
+    removeEventListener: name => listeners.delete(name),
+    dispatchEvent: event => listeners.get(event.type)?.(event),
+  };
+  // The preload also initializes appearance, chrome and notification callbacks.
+  vm.runInNewContext(script, { window: surface, Event, CustomEvent, document: {
+    addEventListener() {}, documentElement: { style: { setProperty() {} } },
+  } });
+  let recovered = 0;
+  const off = subscribeDesktopServerRecovery(() => recovered++, surface);
+  callbacks.get("spool:server-recover")(true);
+  assert.equal(recovered, 1);
+  notifyDesktopServerHeartbeat(surface);
+  assert.deepEqual(navigations, ["/__desktop/server-heartbeat"]);
+  off(); callbacks.get("spool:server-recover")(true);
+  assert.equal(recovered, 1);
 });
 
 test("desktop presentation requires the explicit preload flag, not a query or generic MyGo runtime", () => {

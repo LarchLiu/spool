@@ -3,6 +3,9 @@ package com.cloudgeek.spool.android;
 import static org.junit.Assert.*;
 import java.util.*;
 import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import org.junit.Test;
 
 public class ConnectionRouterTest {
@@ -11,7 +14,7 @@ public class ConnectionRouterTest {
         public void execute(Runnable task) { jobs.add(task); }
         void drain() { while (!jobs.isEmpty()) jobs.remove(0).run(); }
     }
-    static final class Backend implements ConnectionRouter.Backend<String> {
+    static class Backend implements ConnectionRouter.Backend<String> {
         final List<String> calls = new ArrayList<>();
         final Map<String, String> accounts = new HashMap<>(), problems = new HashMap<>();
         final Set<String> live = new HashSet<>();
@@ -142,5 +145,93 @@ public class ConnectionRouterTest {
         assertTrue(other.calls.stream().noneMatch(value -> value.startsWith("close ")));
         second.stop(); worker.drain();
         assertEquals(1, other.calls.stream().filter(value -> value.startsWith("close ")).count());
+    }
+
+    @Test public void slowServerChecksDoNotBlockOtherServersAndTheirOwnCloseRemainsOrdered() throws Exception {
+        var pool = Executors.newFixedThreadPool(2);
+        CountDownLatch checking = new CountDownLatch(1), release = new CountDownLatch(1), fastReady = new CountDownLatch(1);
+        List<String> slowCalls = Collections.synchronizedList(new ArrayList<>());
+        Backend slow = new Backend() {
+            @Override public ConnectionRecovery.Snapshot health(String client) {
+                slowCalls.add("checking"); checking.countDown();
+                try { assertTrue(release.await(5, TimeUnit.SECONDS)); }
+                catch (InterruptedException error) { throw new AssertionError(error); }
+                slowCalls.add("checked"); return super.health(client);
+            }
+            @Override public void close(String client) { slowCalls.add("closed"); super.close(client); }
+        };
+        slow.accounts.put(PUBLIC, "alice");
+        Backend fast = new Backend(); fast.accounts.put(PUBLIC, "bob");
+        var first = new ConnectionRouter<>(pool, Runnable::run, slow);
+        var second = new ConnectionRouter<>(pool, Runnable::run, fast);
+        try {
+            first.select(plan.candidates(ConnectionMode.DIRECT), "alice", false, true, new Listener());
+            assertTrue(checking.await(5, TimeUnit.SECONDS));
+            first.stop();
+            second.select(plan.candidates(ConnectionMode.DIRECT), "bob", false, true, new Listener() {
+                @Override public void selected(ConnectionRouter.Candidate<String> result) { fastReady.countDown(); }
+            });
+            assertTrue("A different server must finish while the first is still blocked", fastReady.await(5, TimeUnit.SECONDS));
+            assertEquals(List.of("checking"), slowCalls);
+        } finally {
+            second.stop(); release.countDown(); pool.shutdown();
+            assertTrue(pool.awaitTermination(5, TimeUnit.SECONDS));
+        }
+        assertEquals(List.of("checking", "checked", "closed"), slowCalls);
+        assertTrue(slow.live.isEmpty()); assertTrue(fast.live.isEmpty());
+    }
+
+    @Test public void sharedDeviceClosePrecedesAReplacementQueuedDuringAnotherRoutersCheck() {
+        Executor shared = ConnectionRouter.serialWorker(worker);
+        Backend trustedBackend = new Backend(); trustedBackend.accounts.put(PUBLIC, "alice");
+        Runnable[] duringCheck = new Runnable[1];
+        Backend ownerBackend = new Backend() {
+            @Override public String open(ConnectionPlan.Endpoint endpoint) {
+                if (endpoint.origin.equals(TAIL)) assertTrue("The trusted login must release the old device first", trustedBackend.live.isEmpty());
+                return super.open(endpoint);
+            }
+            @Override public ConnectionRecovery.Snapshot health(String client) {
+                Runnable queued = duringCheck[0]; duringCheck[0] = null;
+                if (queued != null) queued.run();
+                return super.health(client);
+            }
+        };
+        ownerBackend.accounts.put(PUBLIC, "alice"); ownerBackend.accounts.put(TAIL, "alice");
+        var owner = new ConnectionRouter<>(shared, ui::execute, ownerBackend);
+        var trusted = new ConnectionRouter<>(shared, ui::execute, trustedBackend);
+        owner.select(plan.candidates(ConnectionMode.DIRECT), "alice", false, true, new Listener());
+        trusted.select(plan.candidates(ConnectionMode.DIRECT), "alice", false, true, new Listener());
+        worker.drain(); ui.drain();
+        Listener replacement = new Listener();
+        // The UI can queue these while the owner's health call still owns the
+        // lane. A nested per-router drain would execute its replacement early.
+        duringCheck[0] = () -> {
+            trusted.stop();
+            owner.select(plan.candidates(ConnectionMode.TAILSCALE), "alice", false, true, replacement);
+        };
+        owner.select(plan.candidates(ConnectionMode.DIRECT), "alice", false, true, new Listener());
+        worker.drain(); ui.drain();
+        assertNotNull(replacement.result); assertEquals(TAIL, replacement.result.client);
+        assertEquals(Set.of(TAIL), ownerBackend.live); assertTrue(trustedBackend.live.isEmpty());
+        owner.stop(); worker.drain(); assertTrue(ownerBackend.live.isEmpty());
+    }
+
+    @Test public void queuedCloseSurvivesAnUnexpectedNetworkCallbackFailure() {
+        Backend backend = new Backend() {
+            @Override public void networkChanged(String client) { throw new IllegalStateException("network callback failed"); }
+        };
+        backend.accounts.put(PUBLIC, "alice");
+        var router = new ConnectionRouter<>(worker, ui::execute, backend);
+        router.select(plan.candidates(ConnectionMode.DIRECT), "alice", false, true, new Listener());
+        worker.drain(); ui.drain();
+        router.networkChanged();
+        var closed = router.stop();
+        assertThrows(IllegalStateException.class, worker::drain);
+        assertTrue(closed.isDone()); assertFalse(closed.isCompletedExceptionally());
+        assertTrue(backend.live.isEmpty());
+        router.select(plan.candidates(ConnectionMode.DIRECT), "alice", false, true, new Listener());
+        worker.drain(); ui.drain();
+        assertEquals(Set.of(PUBLIC), backend.live);
+        router.stop(); worker.drain();
     }
 }

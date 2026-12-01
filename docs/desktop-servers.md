@@ -21,6 +21,12 @@ WebSocket error or close reports an interruption immediately; 45 seconds without
 messages also counts as an interruption. Reconnection continues without an
 attempt limit, with exponential backoff from 0.5 to 30 seconds plus up to 20%
 jitter. Status does not wait for a fixed number of failed retries.
+The native supervisor also watches signed-in background pages: live socket
+messages report activity at most once every 15 seconds. If no activity reaches
+Desktop for 60 seconds, it requests recovery without selecting or reloading the
+page, preserving the workspace and unsent draft. Recovery requests repeat at
+15-second intervals until socket activity resumes. Automatic route selection
+also continues probing configured alternatives while an error persists.
 Use the mouse wheel or horizontal trackpad scrolling to view tabs that exceed
 the sidebar width. Clicking a tab brings it fully into view. **+** scrolls with
 the list after the last tab. Selecting the last available tab also reveals **+**

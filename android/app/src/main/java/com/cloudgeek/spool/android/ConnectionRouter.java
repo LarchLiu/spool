@@ -1,6 +1,8 @@
 package com.cloudgeek.spool.android;
 
+import java.util.ArrayDeque;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.function.Consumer;
 
@@ -45,7 +47,49 @@ final class ConnectionRouter<T> {
     private volatile long generation;
 
     ConnectionRouter(Executor worker, Consumer<Runnable> dispatch, Backend<T> backend) {
-        this.worker = worker; this.dispatch = dispatch; this.backend = backend;
+        this.worker = serialWorker(worker); this.dispatch = dispatch; this.backend = backend;
+    }
+
+    // Related routers must enqueue each operation directly on their shared
+    // lane. Nesting per-router drains could run a later replacement before
+    // another router's already queued close releases the last device lease.
+    static Executor serialWorker(Executor pool) {
+        return pool instanceof SerialWorker ? pool : new SerialWorker(pool);
+    }
+
+    // Each independent device owns an ordered lane on a bounded shared pool.
+    // Its ordinary and trusted logins share close/replacement ordering.
+    private static final class SerialWorker implements Executor {
+        private final Executor pool;
+        private final ArrayDeque<Runnable> pending = new ArrayDeque<>();
+        private boolean running;
+        SerialWorker(Executor pool) { this.pool = pool; }
+        public synchronized void execute(Runnable task) {
+            pending.add(task);
+            if (!running) {
+                running = true;
+                try { pool.execute(this::drain); }
+                catch (RuntimeException error) { running = false; pending.remove(task); throw error; }
+            }
+        }
+        private void drain() {
+            // Already accepted work (especially stop/close) must finish even
+            // after Activity teardown shuts down the shared pool.
+            RuntimeException failure = null;
+            while (true) {
+                Runnable task;
+                synchronized (this) {
+                    task = pending.poll();
+                    if (task == null) { running = false; break; }
+                }
+                try { task.run(); }
+                catch (RuntimeException error) {
+                    if (failure == null) failure = error;
+                    else failure.addSuppressed(error);
+                }
+            }
+            if (failure != null) throw failure;
+        }
     }
 
     void select(List<ConnectionPlan.Endpoint> endpoints, String userID, boolean allowLogin, boolean allowUnhealthy, Listener<T> listener) {
@@ -127,8 +171,15 @@ final class ConnectionRouter<T> {
             } catch (Exception error) { publish(token, () -> failed.accept(error)); }
         });
     }
-    void stop() {
+    CompletableFuture<Void> stop() {
         cancel();
-        worker.execute(() -> { if (current != null) { backend.close(current.client); current = null; } });
+        CompletableFuture<Void> closed = new CompletableFuture<>();
+        worker.execute(() -> {
+            try {
+                if (current != null) { backend.close(current.client); current = null; }
+                closed.complete(null);
+            } catch (Exception error) { closed.completeExceptionally(error); }
+        });
+        return closed;
     }
 }

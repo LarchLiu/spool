@@ -52,6 +52,7 @@ function fixture(t, view) {
   const sockets = [];
   const received = [];
   const auth = [];
+  const activity = [];
   let visible = true;
   let failOpen = false;
   const stream = subscribeWorkspaceEvents(
@@ -99,6 +100,7 @@ function fixture(t, view) {
         auth.push(signal);
       },
       view,
+      activity: () => activity.push(Date.now()),
     },
   );
   t.after(() => stream.close());
@@ -107,6 +109,7 @@ function fixture(t, view) {
     sockets,
     received,
     auth,
+    activity,
     visible: (value) => {
       visible = value;
     },
@@ -301,6 +304,34 @@ test("silent half-open socket times out and resume reconnects immediately", (t) 
     type: "refresh",
     visible: true,
   });
+});
+
+test("native supervision receives bounded receipts only from an initialized live socket", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const f = fixture(t);
+  const first = f.sockets[0]; first.opened();
+  first.emit("navigation", {}); assert.equal(f.activity.length, 0);
+  first.emit("ready", true); assert.equal(f.activity.length, 1);
+  for (let i = 0; i < 20; i++) first.emit("presence", []);
+  assert.equal(f.activity.length, 1);
+  f.visible(false);
+  t.mock.timers.tick(15000); first.emit("ping", true);
+  assert.equal(f.activity.length, 2, "parked servers continue reporting actual network progress");
+  first.onerror();
+  t.mock.timers.tick(610); first.emit("ping", true);
+  assert.equal(f.activity.length, 2, "retired sockets cannot report healthy activity");
+  f.sockets[1].opened(); f.sockets[1].emit("ready", true);
+  assert.equal(f.activity.length, 3);
+});
+
+test("repeated native recovery and focus callbacks preserve an in-progress handshake", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const f = fixture(t);
+  for (let i = 0; i < 3; i++) { f.stream.resume(); t.mock.timers.tick(1000); }
+  assert.equal(f.sockets.length, 1);
+  assert.equal(f.sockets[0].closed, undefined);
+  f.sockets[0].opened(); f.sockets[0].emit("ready", true);
+  assert.deepEqual(f.received.at(-1), ["connected", true]);
 });
 
 test("revoked session stops reconnecting and expires authentication", (t) => {

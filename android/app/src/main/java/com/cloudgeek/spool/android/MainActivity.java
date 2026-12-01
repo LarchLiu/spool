@@ -70,11 +70,11 @@ public final class MainActivity extends Activity {
     private final ExecutorService io = Executors.newFixedThreadPool(3);
     private final ExecutorService workspaceWorker = Executors.newFixedThreadPool(3);
     private final ExecutorService workspaceSocketWorker = Executors.newFixedThreadPool(2);
-    private final ExecutorService workspaceProbeWorker = Executors.newSingleThreadExecutor();
+    private final ExecutorService workspaceProbeWorker = Executors.newFixedThreadPool(3);
     private final ExecutorService streamCloser = Executors.newSingleThreadExecutor();
     private final ExecutorService payloadWorker = Executors.newSingleThreadExecutor();
     private java.util.concurrent.Executor workspaceDecode = payloadWorker;
-    private final ExecutorService connectionWorker = Executors.newSingleThreadExecutor();
+    private final ExecutorService connectionWorker = Executors.newFixedThreadPool(3);
     private final ExecutorService httpsWorker = Executors.newSingleThreadExecutor();
     private final ExecutorService diagnostics = Executors.newSingleThreadExecutor();
     private final ExecutorService imageWorker = Executors.newFixedThreadPool(2);
@@ -262,6 +262,9 @@ public final class MainActivity extends Activity {
         }
     }
     private final Map<String, ServerRuntime> serverRuntimes = new HashMap<>();
+    // Keep lanes for this Activity's lifetime so retired routers finish before
+    // a new runtime can reopen the same shared device directory.
+    private final Map<String, java.util.concurrent.Executor> connectionLanes = new HashMap<>();
     private final ServerConnections<Client> serverConnections = new ServerConnections<>();
     /** 当前已验证会话的互信目标。不保存到服务器配置。 */
     private JSONArray federationTargets;
@@ -1168,7 +1171,9 @@ public final class MainActivity extends Activity {
 
     private ConnectionRouter<Client> routes(ServerProfiles.Server owner) {
         ServerRuntime runtime = serverRuntimes.computeIfAbsent(owner.id, key -> new ServerRuntime());
-        if (runtime.router == null) runtime.router = new ConnectionRouter<>(connectionWorker, task -> main.post(task), new ConnectionRouter.Backend<Client>() {
+        if (runtime.router == null) runtime.router = new ConnectionRouter<>(
+                connectionLanes.computeIfAbsent(owner.connectionID(), key -> ConnectionRouter.serialWorker(connectionWorker)),
+                task -> main.post(task), new ConnectionRouter.Backend<Client>() {
             public Client open(ConnectionPlan.Endpoint endpoint) throws Exception {
                 String directory = owner.directory(getNoBackupFilesDir(), endpoint.mode);
                 return serverConnections.open(directory + "\0" + endpoint.origin, new ServerConnections.Factory<Client>() {
@@ -2051,13 +2056,14 @@ public final class MainActivity extends Activity {
         if (newServer == removed) newServer = null;
         closeSettings();
         List<ServerProfiles.Server> dependents = new ArrayList<>();
+        List<java.util.concurrent.CompletableFuture<Void>> closing = new ArrayList<>();
         for (ServerProfiles.Server server : serverProfiles.entries) {
             if (server == removed || !server.trusted()) continue;
             if (!server.federationSource.equals(removed.id) && !server.connectionID().equals(removed.id)) continue;
             dependents.add(server);
             removeAdbSession(server);
             ServerRuntime runtime = serverRuntimes.remove(server.id);
-            if (runtime != null) { stopServerFeed(runtime); if (runtime.router != null) runtime.router.stop(); }
+            if (runtime != null) { stopServerFeed(runtime); if (runtime.router != null) closing.add(runtime.router.stop()); }
             serverWorkspaces.remove(server.id);
         }
         serverProfiles.entries.removeAll(dependents);
@@ -2065,7 +2071,7 @@ public final class MainActivity extends Activity {
         ServerRuntime previous = serverRuntimes.remove(removed.id);
         stopServerFeed(previous);
         ConnectionRouter<Client> previousRouter = previous == null ? connectionRouter : previous.router;
-        if (previousRouter != null) previousRouter.stop();
+        if (previousRouter != null) closing.add(previousRouter.stop());
         Client previousClient = client;
         stopStreams(); clearWorkspace(); serverWorkspaces.remove(removed.id);
         removeAdbSession(removed);
@@ -2083,8 +2089,10 @@ public final class MainActivity extends Activity {
         if (runtime != null) { connectionRouter = runtime.router; routeStates.putAll(runtime.states); }
         restoreServerWorkspace();
         saveServers();
-        // The serial connection worker closes the removed node before erasing only its state.
-        connectionWorker.execute(() -> {
+        // Wait for every removed server lane to close before deleting its state.
+        // Register off the UI thread; the last closing worker owns the cleanup.
+        connectionWorker.execute(() -> java.util.concurrent.CompletableFuture.allOf(
+                closing.toArray(new java.util.concurrent.CompletableFuture<?>[0])).thenRun(() -> {
             if (previousRouter == null && previousClient != null) try { previousClient.close(); } catch (Exception ignored) {}
             List<String> directories = new ArrayList<>();
             if (removed.connectionID().equals(removed.id))
@@ -2104,7 +2112,7 @@ public final class MainActivity extends Activity {
                     }
                 });
             } catch (IOException ignored) { /* A removed profile can never reuse this node or session. */ }
-        });
+        }));
         render();
         if (next == null || !next.enabled) return;
         if (runtime != null && runtime.candidate != null) adoptConnection(runtime.candidate);
@@ -2582,11 +2590,32 @@ public final class MainActivity extends Activity {
     }
 
     private void refreshServerConnections(boolean force) {
+        refreshServerConnections(force, false);
+    }
+
+    private void refreshServerConnections(boolean force, boolean returning) {
         if (!foreground || destroyed) return;
         if (relayDiscovery != null && serverProfiles.entries.stream().anyMatch(s -> s.enabled && !s.plan.relay.isEmpty())) relayDiscovery.refresh();
-        for (ServerProfiles.Server server : serverProfiles.entries)
-            if (server.enabled && !server.id.equals(serverProfiles.selected)) probeServer(server, force);
+        for (ServerProfiles.Server server : serverProfiles.entries) {
+            if (!server.enabled || server.id.equals(serverProfiles.selected)) continue;
+            ServerRuntime runtime = serverRuntimes.get(server.id);
+            if (returning && runtime != null && runtime.feed != null && runtime.feed.events != null && runtime.feed.events.fresh()) continue;
+            probeServer(server, force);
+        }
         main.removeCallbacks(serverRefresh); main.postDelayed(serverRefresh, 15000);
+    }
+
+    private void resumeServerFeeds() {
+        for (ServerProfiles.Server server : serverProfiles.entries) {
+            if (!server.enabled || server.id.equals(serverProfiles.selected)) continue;
+            ServerRuntime runtime = serverRuntimes.get(server.id);
+            ServerFeed feed = runtime == null ? null : runtime.feed;
+            if (feed == null || feed.events == null || !serverFeedCurrent(server, runtime, feed)) continue;
+            // A retained socket can prove its own recovery without queuing a
+            // health + /me round trip ahead of every other server's socket.
+            feed.events.resume(true);
+            syncServerFeed(server);
+        }
     }
 
     private void stopServerFeed(ServerRuntime runtime) {
@@ -2610,7 +2639,7 @@ public final class MainActivity extends Activity {
     }
 
     private boolean serverFeedCurrent(ServerProfiles.Server server, ServerRuntime runtime, ServerFeed feed) {
-        return !destroyed && foreground && server.enabled && !server.id.equals(serverProfiles.selected)
+        return !destroyed && server.enabled && !server.id.equals(serverProfiles.selected)
                 && serverRuntimes.get(server.id) == runtime && runtime.feed == feed
                 && runtime.candidate != null && runtime.candidate.client == feed.client
                 && serverWorkspaces.get(server.id) == feed.cache;
@@ -2620,9 +2649,10 @@ public final class MainActivity extends Activity {
     private void syncServerFeed(ServerProfiles.Server server) {
         ServerRuntime runtime = serverRuntimes.get(server.id);
         ConnectionRouter.Candidate<Client> candidate = runtime == null ? null : runtime.candidate;
-        if (!foreground || destroyed || !server.enabled || server.id.equals(serverProfiles.selected) || candidate == null) {
+        if (destroyed || !server.enabled || server.id.equals(serverProfiles.selected) || candidate == null) {
             stopServerFeed(runtime); return;
         }
+        if (!foreground) return;
         if (candidate.session == null || !candidate.health.healthy()) {
             if (definitiveConnectionFailure(server.plan, runtime, candidate.endpoint, candidate.health)) {
                 stopServerFeed(runtime);
@@ -2678,10 +2708,10 @@ public final class MainActivity extends Activity {
             public void connection(EventStream stream) { feed.stream = stream; }
             public void connected(boolean value) {
                 if (!serverFeedCurrent(server, runtime, feed)) return;
-                feed.data.ready(value);
+                if (feed.data != null) feed.data.ready(value);
                 if (value) runtime.socketFailed = false;
                 if (!value) feed.desktopAvailable = false;
-                updateConnectionSettings(); renderNavigation();
+                if (foreground) { updateConnectionSettings(); renderNavigation(); }
             }
             public void expired() { if (serverFeedCurrent(server, runtime, feed)) forgetAccount(server); }
             public void authFailed(Exception error) {
@@ -2691,7 +2721,7 @@ public final class MainActivity extends Activity {
             public void failed() {
                 if (!serverFeedCurrent(server, runtime, feed)) return;
                 runtime.socketFailed = true;
-                updateConnectionSettings(); renderNavigation();
+                if (foreground) { updateConnectionSettings(); renderNavigation(); }
                 probeServer(server, true);
             }
             public void event(String kind, String raw) {
@@ -2746,7 +2776,10 @@ public final class MainActivity extends Activity {
         ServerFeed feed = runtime == null ? null : runtime.feed;
         if (feed == null || !serverFeedCurrent(server, runtime, feed) || feed.client != sourceClient || feed.events != source
                 || feed.stream != stream || !feed.userID.equals(account) || !feed.csrf.equals(auth)) return;
-        if (kind.equals("navigation") && value instanceof JSONObject) feed.data.navigation((JSONObject) value);
+        if (kind.equals("navigation") && value instanceof JSONObject) {
+            if (feed.data != null) feed.data.navigation((JSONObject) value);
+            else acceptServerNavigation(feed.cache, (JSONObject) value);
+        }
         else if (kind.equals("agents") && value instanceof JSONArray) feed.cache.agents = (JSONArray) value;
         else if (kind.equals("profiles") && value instanceof JSONObject) acceptServerProfiles(server, feed.cache, (JSONObject) value);
         else if (kind.equals("desktop") && value instanceof JSONObject) feed.desktopAvailable = ((JSONObject) value).optBoolean("available");
@@ -6396,7 +6429,8 @@ public final class MainActivity extends Activity {
         // Network callbacks remain registered in the background. Returning alone
         // must not retire healthy Relay connections, including the ADB tunnel.
         main.post(connectionRetry);
-        refreshServerConnections(true);
+        resumeServerFeeds();
+        refreshServerConnections(false, true);
         if (user != null && !routeLoginRequired) {
             resumeWorkspace(true);
             if (workspaceData != null) bindWorkspaceData(false);
@@ -6431,9 +6465,14 @@ public final class MainActivity extends Activity {
                 runtime.federationSignIn = null;
                 if (entry.getKey().equals(serverProfiles.selected)) sessionCheckBusy = false;
             }
-            stopServerFeed(runtime);
+            // Pause REST polling, retaining all servers' workspace sockets and
+            // their retry/watchdog state just like the selected server.
+            if (runtime.feed != null) {
+                if (runtime.feed.data != null) { runtime.feed.data.stop(); runtime.feed.data = null; }
+                if (runtime.feed.events != null) runtime.feed.events.visibility(false);
+            }
             if (sharingAdb(entry.getKey())) continue;
-            if (runtime.selecting) runtime.candidate = null;
+            if (runtime.selecting && runtime.feed == null) runtime.candidate = null;
             runtime.router.cancel(); runtime.selecting = false;
         }
         main.removeCallbacks(serverRefresh);

@@ -33,6 +33,9 @@ window.mygo?.on("spool:servers", servers => {
 window.mygo?.on("spool:server-selected", () => {
   window.dispatchEvent(new Event("spool:server-selected"));
 });
+window.mygo?.on("spool:server-recover", () => {
+  window.dispatchEvent(new Event("spool:server-recover"));
+});
 window.mygo?.on("spool:server-ready-ack", state => {
   window.dispatchEvent(new CustomEvent("spool:server-ready-ack", {detail: state}));
 });

@@ -56,6 +56,7 @@ export function subscribeWorkspaceEvents(
     checkAuth: (signal: AbortSignal) => Promise<unknown>;
     view?: () => { focused: boolean; chat: string };
     explicitRead?: boolean;
+    activity?: () => void;
   },
 ) {
   const controller = new AbortController();
@@ -65,6 +66,8 @@ export function subscribeWorkspaceEvents(
   let attempts = 0;
   let ready = false;
   let lastMessage = 0;
+  let startedAt = 0;
+  let lastReceipt: number | undefined;
   let checkingAuth = false;
   let sequence = 0;
   // Recent reads are idempotent. Keep them across connection attempts both to
@@ -148,6 +151,8 @@ export function subscribeWorkspaceEvents(
       return;
     }
     socket = current;
+    startedAt = Date.now();
+    lastReceipt = undefined;
     armWatchdog(current);
     current.onopen = () => {
       if (socket !== current || controller.signal.aborted) return;
@@ -259,6 +264,11 @@ export function subscribeWorkspaceEvents(
           if (socket === current) handlers.connected(true);
           break;
       }
+      if (socket === current && ready &&
+          (lastReceipt === undefined || Date.now() - lastReceipt >= 15000)) {
+        lastReceipt = Date.now();
+        transport.activity?.();
+      }
     };
     current.onerror = () => lost(current);
     current.onclose = (event) => {
@@ -348,6 +358,9 @@ export function subscribeWorkspaceEvents(
       if (controller.signal.aborted) return;
       if (ready && Date.now() - lastMessage < 45000) send("refresh");
       else {
+        // Native supervision, focus and visibility callbacks can overlap. Keep
+        // the existing handshake until its own watchdog expires.
+        if (!ready && socket && Date.now() - startedAt < 45000) return;
         const current = socket;
         socket = undefined;
         current?.close();

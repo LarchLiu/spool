@@ -51,6 +51,8 @@ import {
   desktopServers,
   subscribeDesktopServers,
   subscribeDesktopServerSelection,
+  subscribeDesktopServerRecovery,
+  notifyDesktopServerHeartbeat,
   connectDesktopServer,
   requestDesktopFederationLogin,
 } from "./runtime";
@@ -1351,9 +1353,11 @@ function App() {
           chat: activeID.current,
         }),
         checkAuth: (signal) => api("/me", undefined, signal),
+        activity: desktop ? notifyDesktopServerHeartbeat : undefined,
       },
     );
     messageStream.current = stream;
+    const offRecovery = subscribeDesktopServerRecovery(() => stream.resume());
     const offSessionForeground = isRemoteDesktopChat()
       ? subscribeDesktopSessionForeground(stream.view)
       : undefined;
@@ -1381,6 +1385,7 @@ function App() {
       cancelled = true;
       controller.abort();
       offSelection?.();
+      offRecovery();
       offSessionForeground?.();
       stream.close();
       if (messageStream.current === stream) messageStream.current = null;

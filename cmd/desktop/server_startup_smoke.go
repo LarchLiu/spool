@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
@@ -12,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -30,8 +32,11 @@ type desktopServerStartupProbe struct {
 	requests     [4]atomic.Int32
 	online       atomic.Bool
 	socketOnline atomic.Bool
+	sockets      sync.Map
+	socketTries  atomic.Int32
 	token        string
 	seedError    error
+	recoveryOnly bool
 	remoteStore  *workspace.Store
 	remoteApp    *workspace.App
 	csrf         string
@@ -129,11 +134,14 @@ func prepareDesktopServerStartupProbe(p *panel) (_ *desktopServerStartupProbe, e
 				r.Out.Header.Set("Origin", target.Scheme+"://"+target.Host)
 			}
 		}}
-		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upstream := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			probe.requests[index].Add(1)
-			if index == 0 && r.URL.Path == "/api/events" && !probe.socketOnline.Load() {
-				http.Error(w, "startup fixture socket unavailable", http.StatusServiceUnavailable)
-				return
+			if index == 0 && r.URL.Path == "/api/events" {
+				probe.socketTries.Add(1)
+				if !probe.socketOnline.Load() {
+					http.Error(w, "startup fixture socket unavailable", http.StatusServiceUnavailable)
+					return
+				}
 			}
 			if index == 2 && !probe.online.Load() {
 				http.Error(w, "startup fixture offline", http.StatusServiceUnavailable)
@@ -141,6 +149,14 @@ func prepareDesktopServerStartupProbe(p *panel) (_ *desktopServerStartupProbe, e
 			}
 			proxy.ServeHTTP(w, r)
 		}))
+		if index == 0 {
+			upstream.Config.ConnState = func(conn net.Conn, state http.ConnState) {
+				if state == http.StateHijacked {
+					probe.sockets.Store(conn, true)
+				}
+			}
+		}
+		upstream.Start()
 		probe.upstreams = append(probe.upstreams, upstream)
 		profiles, err = profiles.save(desktopServer{Name: name, Direct: upstream.URL, Enabled: index != 3})
 		if err != nil {
@@ -153,6 +169,7 @@ func prepareDesktopServerStartupProbe(p *panel) (_ *desktopServerStartupProbe, e
 }
 
 func (probe *desktopServerStartupProbe) close() {
+	probe.dropSockets()
 	if probe.remoteApp != nil {
 		_ = probe.remoteApp.Close()
 	}
@@ -163,6 +180,14 @@ func (probe *desktopServerStartupProbe) close() {
 	if probe.remoteStore != nil {
 		_ = probe.remoteStore.Close()
 	}
+}
+
+func (probe *desktopServerStartupProbe) dropSockets() {
+	probe.sockets.Range(func(key, _ any) bool {
+		probe.sockets.Delete(key)
+		_ = key.(net.Conn).Close()
+		return true
+	})
 }
 
 func (probe *desktopServerStartupProbe) restoreSession(p *panel) {
@@ -249,6 +274,18 @@ func (probe *desktopServerStartupProbe) run(p *panel, report string, result chan
 			err = ctx.Err()
 		}
 	}
+	if probe.recoveryOnly {
+		if err == nil {
+			err = probe.verifyBackgroundRecovery(ctx, p)
+		}
+		if err == nil {
+			body, _ := json.Marshal(map[string]any{"scope": "server-recovery", "native": true, "background_socket_native_recovery": true, "retry_timers_throttled": true, "selection_preserved": true, "session_preserved": true, "page_state_preserved": true, "disabled_requests": probe.requests[3].Load()})
+			err = os.WriteFile(report, body, 0600)
+		}
+		result <- err
+		mygo.App.Quit()
+		return
+	}
 	if err == nil {
 		for _, inBackground := range []bool{true, false} {
 			if err = probe.verifyCompletion(ctx, p, inBackground); err != nil {
@@ -276,6 +313,65 @@ func (probe *desktopServerStartupProbe) run(p *panel, report string, result chan
 	}
 	result <- err
 	mygo.App.Quit()
+}
+
+func (probe *desktopServerStartupProbe) verifyBackgroundRecovery(parent context.Context, p *panel) error {
+	ctx, cancel := context.WithTimeout(parent, 8*time.Second)
+	defer cancel()
+	id := probe.profiles[0].ID
+	var chat *desktopServerChat
+	if err := p.rendererSmokeUI(ctx, func() error {
+		chat = p.serverChats[id]
+		if chat.view == p.chatPresentedView || p.selectedDesktopServer() != localDesktopServer {
+			return fmt.Errorf("recovery fixture was not in a background server tab")
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	page := chat.view.Page()
+	// Simulate a parked page whose retry timers are throttled. After this one
+	// setup evaluation, observe only native state until recovery has completed.
+	if _, err := page.EvalContext(ctx, `
+		window.probeRecoveryMarker = 'retained';
+		window.probeOriginalTimeout = window.setTimeout;
+		window.setTimeout = (callback, delay, ...args) => window.probeOriginalTimeout(callback,
+			delay >= 500 && delay <= 36000 ? 60000 : delay, ...args);
+	`); err != nil {
+		return err
+	}
+	defer page.EvalContext(parent, `window.setTimeout = window.probeOriginalTimeout; delete window.probeOriginalTimeout;`)
+	tries := probe.socketTries.Load()
+	probe.dropSockets()
+	if err := p.waitDesktopServerUI(ctx, func() bool { return chat.status == "error" }); err != nil {
+		return fmt.Errorf("background socket did not report its interruption: %w", err)
+	}
+	if err := p.rendererSmokeUI(ctx, func() error {
+		chat.lastHeartbeat = time.Now().Add(-desktopWorkspaceStaleAfter)
+		chat.lastRecovery = time.Time{}
+		p.checkDesktopServerHealth()
+		return nil
+	}); err != nil {
+		return err
+	}
+	if err := p.waitDesktopServerUI(ctx, func() bool {
+		return chat.status == "connected" && probe.socketTries.Load() > tries && time.Since(chat.lastHeartbeat) < time.Second
+	}); err != nil {
+		return fmt.Errorf("native supervision did not recover the unselected socket with throttled timers: %w", err)
+	}
+	if err := p.rendererSmokeUI(ctx, func() error {
+		if p.serverChats[id] != chat || chat.view == p.chatPresentedView || p.selectedDesktopServer() != localDesktopServer || chat.failed || !chat.authenticated {
+			return fmt.Errorf("background recovery changed the page, session or selected workspace")
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	marker, err := page.EvalContext(ctx, `window.probeRecoveryMarker === 'retained'`)
+	if err != nil || marker != true {
+		return fmt.Errorf("background recovery discarded the page's in-memory state: %v %v", marker, err)
+	}
+	return nil
 }
 
 const startupBackgroundBadge = `!![...document.querySelectorAll('.nav-chat')].find(row => row.querySelector('.nav-chat-title')?.textContent === 'Background completion' && row.querySelector('.session-notification-icon[data-status="completed"]'))`

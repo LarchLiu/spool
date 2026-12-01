@@ -458,6 +458,43 @@ public class MainActivityServerTabsTest {
         }
     }
 
+    @Test public void changingASharedTailscaleAddressClosesEveryOldLeaseBeforeOpeningTheNewNode() throws Exception {
+        String id = "b".repeat(52), address = "https://office.example.ts.net";
+        JSONArray allowed = target(id, "Office", address);
+        allowed.getJSONObject(0).put("client_mode", "tailscale");
+        ConnectionPlan plan = new ConnectionPlan("", address, ConnectionMode.TAILSCALE);
+        try (Fixture f = new Fixture(true, allowed, plan)) {
+            clientShadow(f.homeClient).responses = call -> reply(200, call.get(1).equals("/api/me")
+                    ? "{user:{id:'alice'},csrf:'shared-csrf'}" : allowed);
+            clientShadow(f.homeClient).federationPreparation = (destination, target, account, language) ->
+                    Shadow.newInstanceOf(spoolnet.FederationSession.class);
+            f.tabs().button(NativeFederation.tabKey(f.home, id)).performClick(); f.drainConnections(); f.drain();
+            Client trusted = f.h.get("client"), device = clientShadow(f.officeClient).device;
+            assertSame(device, clientShadow(trusted).device);
+            assertEquals(f.office.id, f.servers.active().connectionID());
+            f.select(f.office.id); f.drain();
+
+            String replacement = "https://new-office.example.ts.net";
+            ReflectionHelpers.callInstanceMethod(f.h.activity, "applyConnectionPlan",
+                    ReflectionHelpers.ClassParameter.from(ConnectionPlan.class, new ConnectionPlan("", replacement, ConnectionMode.TAILSCALE)),
+                    ReflectionHelpers.ClassParameter.from(ConnectionMode.class, ConnectionMode.TAILSCALE));
+            // Let the owner's replacement run first if separate server lanes
+            // were queued. Shared-device work must preserve the close barrier.
+            java.util.Collections.reverse(f.connections.jobs);
+            f.connections.jobs.remove(0).run(); idle();
+            assertEquals("The old node must close before its replacement is selected", 1, clientShadow(device).closes);
+            assertEquals(1, clientShadow(trusted).closes);
+            assertEquals(1, clientShadow(f.officeClient).closes);
+            Client next = f.h.get("client");
+            assertNotNull(next); assertNotSame(device, clientShadow(next).device);
+            assertEquals(replacement, clientShadow(next).tailscaleOrigin);
+            assertEquals(f.office.id, f.servers.selected);
+            assertEquals("An unrelated server keeps its own device", 0, clientShadow(clientShadow(f.homeClient).device).closes);
+            assertFalse(f.socket(f.homeClient).closed);
+            f.drainConnections(); f.drain();
+        }
+    }
+
     @Test public void revokingTheClickedAliasDoesNotUseTheOtherSourceOrActivateTheExchange() throws Exception {
         checkGroupedSignIn("revoked");
     }
@@ -1022,7 +1059,7 @@ public class MainActivityServerTabsTest {
         }
     }
 
-    @Test public void disabledTabsAndBackgroundedAppsStopOnlyTheirOwnedSubscriptions() throws Exception {
+    @Test public void disabledTabsCloseTheirSocketsButBriefBackgroundReturnsRetainEveryEnabledServer() throws Exception {
         try (Fixture f = new Fixture(true)) {
             f.push(f.officeClient, "navigation", navigation("Office"));
             EventListener old = f.listener(f.officeClient);
@@ -1037,13 +1074,55 @@ public class MainActivityServerTabsTest {
             Client replacement = ((ConnectionRouter.Candidate<Client>) ReflectionHelpers.getField(runtime, "candidate")).client;
             f.push(replacement, "navigation", navigation("Office resumed"));
             MainActivityWorkspaceEventsTest.ShadowStream resumed = f.socket(replacement);
+            f.push(replacement, "ready", "true");
+            int subscriptions = MainActivityGoalTest.ShadowClient.workspaceSubscriptions.size();
             f.h.controller.pause().stop();
-            assertTrue(resumed.closed); assertEquals("Office resumed project", f.cachedProject(f.office.id).getString("name"));
-            f.listener(replacement).onEvent("navigation", navigation("Stopped app")); idle();
-            assertEquals("Office resumed project", f.cachedProject(f.office.id).getString("name"));
-            f.h.controller.start().resume(); idle(); f.drainConnections(); f.drain();
-            assertFalse(f.socket(replacement).closed); assertNotSame(resumed, f.socket(replacement));
+            f.drain();
+            assertFalse(resumed.closed); assertEquals("connected", f.status(f.office.id));
+            f.push(replacement, "navigation", navigation("While app hidden")); f.drain();
+            assertEquals("While app hidden project", f.cachedProject(f.office.id).getString("name"));
+            assertFalse(resumed.sent.get(resumed.sent.size() - 1).getBoolean("visible"));
+            f.h.controller.start().resume(); idle();
+            assertEquals("A retained healthy server bypasses queued health/auth reads", 0, f.connections.jobs.size());
+            f.drain();
+            assertFalse(resumed.closed); assertSame(resumed, f.socket(replacement));
+            assertEquals(subscriptions, MainActivityGoalTest.ShadowClient.workspaceSubscriptions.size());
+            assertEquals("Retained office connection", "connected", f.status(f.office.id));
+            assertFalse(f.socket(f.homeClient).closed);
             assertSame(f.homeClient, f.h.get("client"));
+        }
+    }
+
+    @Test public void returningRecoversAnUnresponsiveInactiveSocketWithoutSelectingItsTab() throws Exception {
+        try (Fixture f = new Fixture(true)) {
+            MainActivityWorkspaceEventsTest.ShadowStream old = f.socket(f.officeClient);
+            old.failProbe = true;
+            f.h.controller.pause().stop(); f.drain();
+            assertFalse(old.closed);
+            f.h.controller.start().resume(); idle(); f.drain();
+            assertTrue(old.closed);
+            assertNotSame(old, f.socket(f.officeClient));
+            f.push(f.officeClient, "ready", "true");
+            assertEquals("connected", f.status(f.office.id));
+            assertEquals(f.home, f.servers.selected);
+            assertFalse(f.socket(f.homeClient).closed);
+        }
+    }
+
+    @Test public void inactiveHeartbeatsAndExpiryRemainScopedWhileTheAppIsHidden() throws Exception {
+        try (Fixture f = new Fixture(true)) {
+            MainActivityWorkspaceEventsTest.ShadowStream socket = f.socket(f.officeClient);
+            f.h.controller.pause().stop(); f.drain();
+            for (int i = 0; i < 4; i++) {
+                Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(15));
+                f.push(f.officeClient, "ping", "true");
+                f.push(f.homeClient, "ping", "true");
+            }
+            assertFalse(socket.closed); assertEquals("connected", f.status(f.office.id));
+            f.push(f.officeClient, "auth_expired", "{}");
+            assertTrue(socket.closed); assertFalse(f.socket(f.homeClient).closed);
+            assertEquals("login", f.status(f.office.id));
+            assertEquals(f.home, f.servers.selected);
         }
     }
 

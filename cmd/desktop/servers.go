@@ -21,6 +21,7 @@ const desktopServerStatePath = "/__desktop/server-state"
 const desktopServerNamePath = "/__desktop/server-name"
 const desktopServerConnectPath = "/__desktop/server-connect"
 const desktopServerReadyPath = "/__desktop/server-ready"
+const desktopServerHeartbeatPath = "/__desktop/server-heartbeat"
 const desktopSidebarWidthPath = "/__desktop/sidebar-width"
 
 type desktopServerChat struct {
@@ -44,6 +45,8 @@ type desktopServerChat struct {
 	healthFailed           bool
 	healthChecking         bool
 	lastHealthCheck        time.Time
+	lastHeartbeat          time.Time
+	lastRecovery           time.Time
 	rendererRecovery       desktopRendererRecovery
 	authenticated          bool
 	// Public federation identity, when the server reports one.
@@ -115,6 +118,7 @@ var desktopServersChanged = mygo.NewEvent[desktopServerTabs]("spool:servers")
 var desktopServerSelected = mygo.NewEvent[bool]("spool:server-selected")
 var desktopServerReadyAck = mygo.NewEvent[desktopServerPaint]("spool:server-ready-ack")
 var desktopServerStateAck = mygo.NewEvent[desktopServerConnection]("spool:server-state-ack")
+var desktopServerRecover = mygo.NewEvent[bool]("spool:server-recover")
 
 func (p *panel) prepareDesktopServers() error {
 	// OpenStore resolves relative paths and symlinks. Native transports require
@@ -545,8 +549,10 @@ func (p *panel) recordDesktopServerConnection(id string, connection desktopServe
 		state.authenticated = connection.Authenticated
 		state.statusRevision++
 		if connection.Authenticated {
+			state.lastHeartbeat = time.Now()
 			p.refreshDesktopFederationTargets(id, state)
 		} else {
+			state.lastHeartbeat, state.lastRecovery = time.Time{}, time.Time{}
 			closeDesktopRemoteDesktop(state)
 			closeDesktopProjectPlugins(state)
 			state.federationRevision++

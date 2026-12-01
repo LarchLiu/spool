@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -164,6 +165,15 @@ func (p *panel) loadDesktopServerChat(id, address string) error {
 		// Register guards before the first navigation. Never trust additional
 		// origins or load external content into a privileged desktop window.
 		page.OnWillNavigate(func(e *mygo.NavigateEvent) {
+			if chatReservedNavigation(state.address, e.URL, desktopServerHeartbeatPath) {
+				e.PreventDefault()
+				p.window.Update(func() {
+					if !p.quitting && p.serverChats[id] == state {
+						p.recordDesktopServerHeartbeat(id, time.Now())
+					}
+				})
+				return
+			}
 			if failure, ok := desktopRenderErrorNavigation(state.address, e.URL); ok {
 				e.PreventDefault()
 				logDesktopRenderFailure("chat:"+id, failure)

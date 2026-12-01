@@ -5,18 +5,64 @@ import (
 	"time"
 )
 
-// Signed-in pages have a WebSocket heartbeat. Signed-out pages need a native
-// availability check so a cached or suspended login page cannot stay blue after
-// its server goes offline. Initial failures are probed too so startup can recover
-// without selecting the server. Authenticated sockets own their reconnection.
+const desktopWorkspaceStaleAfter = 60 * time.Second
+const desktopWorkspaceRecoveryInterval = 15 * time.Second
+
+// Native scheduling supervises every authenticated page, including parked views
+// whose JavaScript retry timers may be throttled. It never reloads a workspace
+// or treats an unauthenticated HTTP probe as proof of a healthy signed-in socket.
+func (p *panel) superviseDesktopWorkspace(server desktopServer, chat *desktopServerChat, now time.Time) {
+	if chat.status == "error" && now.Sub(chat.lastRetry) >= desktopWorkspaceRecoveryInterval {
+		p.retryDesktopServer(server.ID)
+	}
+	if !chat.workspaceRecoveryDue(now) {
+		return
+	}
+	chat.lastRecovery = now
+	if chat.status == "connected" {
+		p.updateDesktopServerState(server.ID, "connecting")
+	}
+	if chat.view != nil {
+		_ = desktopServerRecover.EmitPage(chat.view.Page(), true)
+	}
+}
+
+func (chat *desktopServerChat) workspaceRecoveryDue(now time.Time) bool {
+	return chat.authenticated && !chat.failed && !chat.renderFailed &&
+		!chat.lastHeartbeat.IsZero() && now.Sub(chat.lastHeartbeat) >= desktopWorkspaceStaleAfter &&
+		(chat.lastRecovery.IsZero() || now.Sub(chat.lastRecovery) >= desktopWorkspaceRecoveryInterval)
+}
+
+func (p *panel) recordDesktopServerHeartbeat(id string, now time.Time) {
+	chat := p.serverChats[id]
+	if chat == nil || !chat.authenticated || chat.failed || chat.renderFailed {
+		return
+	}
+	chat.lastHeartbeat = now
+	// Only a page with an initialized socket emits these receipts. A late HTTP
+	// availability probe cannot restore green or change the selected workspace.
+	if chat.pageStatus == "connected" {
+		p.updateDesktopServerState(id, "connected")
+	}
+}
+
+// Signed-out pages and initial load failures retain native availability probes.
 func (p *panel) checkDesktopServerHealth() {
 	if p.quitting || p.serverNetworks == nil {
 		return
 	}
-	p.checkDesktopFederationHealth(time.Now())
+	now := time.Now()
+	p.checkDesktopFederationHealth(now)
 	for id, chat := range p.serverChats {
 		server, ok := p.servers.find(id)
-		if !ok || !server.Enabled || chat.rendererRecovery.blocked(time.Now()) || chat.authenticated && !chat.failed || chat.pageStatus != "login" && chat.pageStatus != "error" || chat.healthChecking || time.Since(chat.lastHealthCheck) < 15*time.Second {
+		if !ok || !server.Enabled || chat.rendererRecovery.blocked(now) {
+			continue
+		}
+		if chat.authenticated && !chat.failed {
+			p.superviseDesktopWorkspace(server, chat, now)
+			continue
+		}
+		if chat.pageStatus != "login" && chat.pageStatus != "error" || chat.healthChecking || now.Sub(chat.lastHealthCheck) < 15*time.Second {
 			continue
 		}
 		chat.lastHealthCheck = time.Now()

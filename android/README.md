@@ -137,11 +137,17 @@ tries the next configured entry without keeping two routes alive.
 Tabs below the sidebar logo row share a rounded background track with small
 rounded active segments. Trusted destinations use shorter outlined capsules in
 every selection state, matching desktop. They select the workspace to display
-without closing other servers. Each connected, signed-in server keeps a workspace WebSocket while
-the app is in the foreground, including inactive tabs. Navigation, agent and profile
+without closing other servers. Each connected, signed-in server retains its workspace WebSocket
+across foreground/background transitions, including inactive tabs. Navigation, agent and profile
 pushes update only that server's memory cache; inactive tabs also use a batched
-REST fallback while their stream is unavailable. Their subscriptions pause when
-the app leaves the foreground and resume with fresh snapshots when it returns.
+REST fallback while their stream is unavailable. REST polling pauses in the background;
+socket heartbeats, watchdogs, reconnection and account-expiry handling remain active
+while Android permits execution. Returning probes retained sockets directly and
+reconnects failed probes without selecting their tabs. Recent live sockets avoid
+redundant health/session checks on return. Other server checks run on a bounded
+three-worker pool, with ordered work for each shared device. Ordinary and trusted
+logins on that device release their old leases before a replacement node opens;
+independent devices can recover concurrently.
 Only the displayed server owns chat SSE and the desktop viewer. The optional
 [ADB bridge](../docs/adb-bridge.md#share-the-phone-running-the-spool-app-wireless-debugging)
 uses a foreground service with an ongoing notification only while you explicitly
@@ -1111,17 +1117,19 @@ an auth check, clears presence/header/menu/panel state and rejects pending
 people/group requests without replaying them or discarding the draft. A healthy
 focus/network resume sends `refresh` without extra workspace GETs; a disconnected
 resume bypasses backoff and coalesces navigation/agents/profiles reads without
-moving their independent15s fallback deadline. Backgrounding stops native
-streams rather than retaining Web's hidden-page socket.
+moving their independent15s fallback deadline. Backgrounding retains every
+enabled server's workspace socket and pauses chat SSE and REST polling. Each
+retained socket reports hidden visibility and continues its heartbeat/retry
+policy while Android permits execution.
 
 The Go binding now returns a cancelable workspace handle before dialing, so
-backgrounding/rebinding can cancel a blocked TLS/WebSocket handshake. Concurrent
+stopping/rebinding can cancel a blocked TLS/WebSocket handshake. Concurrent
 close/attach/send is synchronized; canceled streams do not report spurious
 failure. Policy close1008 expires authentication instead of retrying forever;
 ordinary close and failed handshakes retain failure status. Native hello/pong,
 HTTPS origin/cookies/CSRF, interface publishing and API transport remain intact.
 Queued opens/sends and posted old frames/auth/send failures are fenced across
-locale/session/connection/background changes. Already issued REST auth/data
+locale/session/connection changes. Already issued REST auth/data
 requests may finish before their revoked results are discarded.
 
 `workspace-events-reference.mjs` executes actual `workspace-stream.ts` and the
@@ -2420,9 +2428,11 @@ has been quiet for 60 seconds. Local writes and cached node status do not count;
 responses belong to the exact client/server and network changes invalidate them.
 Inactive server tabs also skip routine health/session probes while their traffic
 is recent. Failures use 2/4/8/16/30-second backoff; API/stream failures can advance
-a healthy timer, and network changes or returning to the foreground force a
-check even with recent traffic. There is only one
-health/recovery operation in flight. Backgrounding, disconnecting and selecting
+a healthy timer. Network changes force a check even with recent traffic;
+returning probes retained workspace sockets directly, skipping redundant
+inactive-server health reads when those sockets are fresh. Each server has at
+most one health/recovery operation in flight, with up to three servers checked
+concurrently. Backgrounding, disconnecting and selecting
 another server revoke stale results and queued recovery work. With no usable
 network, checks/resets wait for the network to return. Public HTTPS uses Android's
 active system network, including a system VPN; Tailscale requires an underlying

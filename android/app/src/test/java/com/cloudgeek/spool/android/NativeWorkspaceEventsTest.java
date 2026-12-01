@@ -213,6 +213,17 @@ public class NativeWorkspaceEventsTest {
         h.stream.stop();
     }
 
+    @Test public void returningAlsoRecoversInactiveServersWithoutWaitingForHiddenBackoff() {
+        Harness h = new Harness(); h.bind("inactive"); h.event("ready", "true");
+        h.stream.visibility(false); h.flush();
+        h.source.failProbe = true; Connection old = h.source.current();
+        h.stream.resume(true); h.flush();
+        assertTrue(old.closed); assertEquals(2, h.source.connections.size());
+        h.event("ready", "true"); assertTrue(h.stream.fresh());
+        h.clock.now += 45000; assertFalse(h.stream.fresh());
+        h.stream.stop();
+    }
+
     @Test public void returningResetsAccumulatedBackgroundBackoff() {
         Harness h = new Harness(); h.bind("session"); h.event("ready", "true");
         for (int i = 0; i < 6; i++) {

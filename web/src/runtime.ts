@@ -236,6 +236,17 @@ export function notifyDesktopServerState(
   );
 }
 
+export function notifyDesktopServerHeartbeat(surface: unknown = globalThis): void {
+  desktopNavigationHint("/__desktop/server-heartbeat", surface);
+}
+
+export function subscribeDesktopServerRecovery(
+  listener: () => void,
+  surface: unknown = globalThis,
+): () => void {
+  return subscribeDesktopEvent("spool:server-recover", listener, surface);
+}
+
 export function reportDesktopServerState(
   state: DesktopServerStatus,
   surface: unknown = globalThis,

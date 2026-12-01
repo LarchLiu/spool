@@ -145,11 +145,11 @@ func runDesktop() (runErr error) {
 	development := mygo.IsDev()
 	root := flag.String("data-dir", workspace.DefaultDataDir(development), "Data directory (database in db/spool.sqlite)")
 	smoke := flag.String("release-smoke", "", "Probe the packaged desktop using fresh temporary data; write a JSON report")
-	smokeProbe := flag.String("smoke-probe", "", "Run only the notifications, servers, server-startup, settings-startup, renderer, attachments or web-panel native probe (requires --release-smoke)")
+	smokeProbe := flag.String("smoke-probe", "", "Run only the notifications, servers, server-startup, server-recovery, settings-startup, renderer, attachments or web-panel native probe (requires --release-smoke)")
 	smokeHistoryPath := flag.String("smoke-release-history", "", "ReleaseHistory JSON fixture for --release-smoke screenshots only")
 	flag.Parse()
-	if *smokeProbe != "" && (*smoke == "" || (*smokeProbe != "notifications" && *smokeProbe != "servers" && *smokeProbe != "server-startup" && *smokeProbe != "settings-startup" && *smokeProbe != "renderer" && *smokeProbe != "attachments" && *smokeProbe != "web-panel")) {
-		return fmt.Errorf("--smoke-probe only accepts notifications, servers, server-startup, settings-startup, renderer, attachments or web-panel and requires --release-smoke")
+	if *smokeProbe != "" && (*smoke == "" || (*smokeProbe != "notifications" && *smokeProbe != "servers" && *smokeProbe != "server-startup" && *smokeProbe != "server-recovery" && *smokeProbe != "settings-startup" && *smokeProbe != "renderer" && *smokeProbe != "attachments" && *smokeProbe != "web-panel")) {
+		return fmt.Errorf("--smoke-probe only accepts notifications, servers, server-startup, server-recovery, settings-startup, renderer, attachments or web-panel and requires --release-smoke")
 	}
 	var smokeHistory *appupdate.ReleaseHistory
 	if *smokeHistoryPath != "" {
@@ -224,7 +224,7 @@ func runDesktop() (runErr error) {
 	}
 	defer service.Close()
 	devURL := os.Getenv("MYGO_DEV_URL")
-	if *smoke != "" && *smokeProbe != "server-startup" && *smokeProbe != "web-panel" {
+	if *smoke != "" && *smokeProbe != "server-startup" && *smokeProbe != "server-recovery" && *smokeProbe != "web-panel" {
 		devURL = ""
 	}
 	devFrontend, err := startDesktopDevFrontend(development, devURL, service.LocalWebURL)
@@ -234,11 +234,12 @@ func runDesktop() (runErr error) {
 	defer devFrontend.close()
 	p := &panel{service: service, devFrontend: devFrontend, sessionsEphemeral: *smoke != "", tab: "Service", project: workspace.Project{AllowExternalFiles: true}, members: map[string]bool{}, agentPaths: map[chatmodel.Backend]string{}, agentEnabled: map[chatmodel.Backend]bool{}}
 	var startupProbe *desktopServerStartupProbe
-	if *smokeProbe == "server-startup" {
+	if *smokeProbe == "server-startup" || *smokeProbe == "server-recovery" {
 		startupProbe, err = prepareDesktopServerStartupProbe(p)
 		if err != nil {
 			return err
 		}
+		startupProbe.recoveryOnly = *smokeProbe == "server-recovery"
 		defer startupProbe.close()
 	}
 	if err = p.prepareDesktopServers(); err != nil {

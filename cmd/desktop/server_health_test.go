@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 )
 
 func TestDesktopServerSignedOutHealthTracksFailureAndRecovery(t *testing.T) {
@@ -37,6 +38,78 @@ func TestDesktopServerSignedOutHealthTracksFailureAndRecovery(t *testing.T) {
 	p.recordDesktopServerState(server.ID, "connected")
 	if chat.healthFailed || p.desktopServerTabs().Entries[0].Status != "connected" {
 		t.Fatal("authenticated connection did not replace signed-out health")
+	}
+}
+
+func TestDesktopWorkspaceSupervisionRecoversWithoutSelectingOrReloading(t *testing.T) {
+	now := time.Now()
+	server := desktopServer{ID: "remote-1234", Enabled: true}
+	chat := &desktopServerChat{authenticated: true, status: "error", pageStatus: "error", loaded: true, lastHeartbeat: now.Add(-time.Minute)}
+	p := &panel{servers: desktopServers{Selected: localDesktopServer, Entries: []desktopServer{server}}, serverChats: map[string]*desktopServerChat{server.ID: chat}}
+	if !chat.workspaceRecoveryDue(now) {
+		t.Fatal("a stalled background workspace was not supervised")
+	}
+	p.superviseDesktopWorkspace(server, chat, now)
+	if chat.lastRecovery != now || chat.failed || !chat.loaded || !chat.authenticated || p.selectedDesktopServer() != localDesktopServer {
+		t.Fatal("native recovery replaced a page, session or selection", chat)
+	}
+	if chat.workspaceRecoveryDue(now.Add(14*time.Second)) || !chat.workspaceRecoveryDue(now.Add(15*time.Second)) {
+		t.Fatal("native retry is not rate limited or stops while the error is unchanged")
+	}
+	p.recordDesktopServerHeartbeat(server.ID, now.Add(16*time.Second))
+	if chat.workspaceRecoveryDue(now.Add(60*time.Second)) || chat.status != "error" {
+		t.Fatal("a receipt skipped the socket's own connection-state transition")
+	}
+}
+
+func TestDesktopWorkspaceSupervisionSkipsHealthyDisabledAndRetiredPages(t *testing.T) {
+	now := time.Now()
+	networks := newDesktopServerNetworks(t.TempDir())
+	t.Cleanup(networks.close)
+	for _, change := range []string{"healthy", "disabled", "signed out", "failed", "render failed", "deleted"} {
+		t.Run(change, func(t *testing.T) {
+			server := desktopServer{ID: "remote-1234", Enabled: true}
+			chat := &desktopServerChat{authenticated: true, status: "connected", pageStatus: "connected", lastHeartbeat: now.Add(-time.Minute)}
+			p := &panel{servers: desktopServers{Entries: []desktopServer{server}}, serverChats: map[string]*desktopServerChat{server.ID: chat}, serverNetworks: networks}
+			switch change {
+			case "healthy":
+				chat.lastHeartbeat = now
+			case "disabled":
+				p.servers.Entries[0].Enabled = false
+			case "signed out":
+				chat.authenticated = false
+			case "failed":
+				chat.failed = true
+			case "render failed":
+				chat.renderFailed = true
+			case "deleted":
+				delete(p.serverChats, server.ID)
+			}
+			if change != "disabled" && change != "deleted" && chat.workspaceRecoveryDue(now) {
+				t.Fatal("a healthy/retired page triggered recovery")
+			}
+			p.checkDesktopServerHealth()
+			if !chat.lastRecovery.IsZero() {
+				t.Fatal("a retired page was recovered")
+			}
+		})
+	}
+}
+
+func TestDesktopWorkspaceSupervisionTracksStaleConnectedPagesAndFreshReceipts(t *testing.T) {
+	networks := newDesktopServerNetworks(t.TempDir())
+	t.Cleanup(networks.close)
+	server := desktopServer{ID: "remote-1234", Enabled: true}
+	chat := &desktopServerChat{authenticated: true, status: "connected", pageStatus: "connected", lastHeartbeat: time.Now().Add(-time.Minute)}
+	p := &panel{servers: desktopServers{Entries: []desktopServer{server}}, serverChats: map[string]*desktopServerChat{server.ID: chat}, serverNetworks: networks}
+	p.checkDesktopServerHealth()
+	if chat.lastRecovery.IsZero() || chat.status != "connecting" || chat.pageStatus != "connected" || chat.healthChecking {
+		t.Fatal("a stale socket remained green or triggered an HTTP availability check", chat)
+	}
+	now := time.Now()
+	p.recordDesktopServerHeartbeat(server.ID, now)
+	if chat.status != "connected" || chat.lastHeartbeat != now {
+		t.Fatal("fresh socket activity did not restore the native connection state", chat)
 	}
 }
 
