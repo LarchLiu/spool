@@ -228,6 +228,8 @@ export function SettingsApp() {
           if (command.kind.startsWith("save-")) setSaved(true);
           return shared;
         } catch (e) {
+          // The task settings editor owns conflict recovery and its feedback.
+          if (command.kind === "save-task-config") throw e;
           const message = String(e instanceof Error ? e.message : e);
           if (command.kind === "save-settings") setSaveError(message);
           else setError(message);

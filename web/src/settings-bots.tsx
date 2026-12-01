@@ -8,6 +8,7 @@ import { MarkdownMessage } from "./markdown-message";
 import { permissionLabel } from "./permission-picker";
 import { settingsCall } from "./settings-client";
 import { SettingsBack, SettingsList } from "./settings-list";
+import { usePendingSettingsSave } from "./settings-pending";
 import {
   Card,
   Row,
@@ -31,30 +32,57 @@ const rights = {
   inspect_config: "View configuration",
 } as const;
 
+function comparableDraft({
+  system_prompt = "",
+  timeout_seconds = 0,
+  roles,
+  projects,
+  grants,
+  ...bot
+}: Bot) {
+  return JSON.stringify({
+    ...bot,
+    system_prompt,
+    timeout_seconds,
+    roles: [...roles].sort(),
+    projects: [...projects].sort(),
+    grants: grants ?? [],
+  });
+}
+
 export function AssistantsPage({ data, run, t }: PageProps) {
   const [draft, setDraft] = useState<Bot | null>(null);
+  const [original, setOriginal] = useState<Bot | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [saved, setSaved] = useState(false);
   const [avatarOpen, setAvatarOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [versions, setVersions] = useState<Bot[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [deleteConfirm, setDeleteConfirm] = useState(false);
   const upload = useRef<HTMLInputElement>(null);
+  const form = useRef<HTMLFormElement>(null);
   const bots = data.bots || [];
+  const dirty =
+    !!draft &&
+    (!draft.id ||
+      !original ||
+      comparableDraft(draft) !== comparableDraft(original));
   const agent = data.agents.find((a) => a.backend === draft?.backend);
   const model = agent?.catalog.models.find(
     (m) => m.model === (draft?.model || agent.catalog.defaultModel),
   );
   const update = (patch: Partial<Bot>) => {
     setDraft((old) => old && { ...old, ...patch });
-    setSaved(false);
+  };
+  const resetDraft = (bot: Bot | null) => {
+    const value = bot ? structuredClone(bot) : null;
+    setDraft(value);
+    setOriginal(value);
   };
   const select = (bot: Bot | null) => {
-    setDraft(bot ? structuredClone(bot) : null);
+    resetDraft(bot);
     setError("");
-    setSaved(false);
     setHistoryOpen(false);
     setVersions([]);
     setDeleteConfirm(false);
@@ -99,28 +127,32 @@ export function AssistantsPage({ data, run, t }: PageProps) {
     };
   }, [historyOpen, draft?.id, draft?.version]);
   const save = async (bot: Bot, imported = false) => {
+    if (busy) return;
     setBusy(true);
     setError("");
-    setSaved(false);
     try {
       const next = await run({
         kind: imported ? "import-bot" : "save-bot",
         bot,
       });
       const result = next?.bots.find((b) => b.id === next.saved_id);
-      if (result) {
-        if (result.deleted || bot.deleted) select(null);
-        else {
-          setDraft(structuredClone(result));
-          setSaved(true);
-        }
-      } else if (next && bot.deleted) select(null);
+      if (next && (bot.deleted || result?.deleted)) select(null);
+      else if (result) resetDraft(result);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
     }
   };
+  usePendingSettingsSave({
+    id: "assistant",
+    section: "Assistants",
+    title: `${t("Assistants")} · ${draft?.name || t("New assistant")}`,
+    label: t("Save assistant"),
+    dirty,
+    save: () => form.current?.requestSubmit(),
+    cancel: () => select(bots.find((bot) => bot.id === draft?.id) || null),
+  });
   const exportBot = (full: boolean) => {
     const bot = bots.find((b) => b.id === draft?.id);
     if (!bot) return;
@@ -217,9 +249,19 @@ export function AssistantsPage({ data, run, t }: PageProps) {
         </>
       ) : (
         <form
+          ref={form}
           className="settings-bot-editor"
           onSubmit={(event) => {
             event.preventDefault();
+            if (!dirty || busy) return;
+            const grant = form.current?.querySelector<HTMLButtonElement>(
+              "[data-incomplete-grant] button",
+            );
+            if (grant) {
+              grant.focus();
+              setError(t("Select a person"));
+              return;
+            }
             void save(draft);
           }}
         >
@@ -454,7 +496,11 @@ export function AssistantsPage({ data, run, t }: PageProps) {
               {draft.grants?.map(
                 (grant, index) =>
                   !grant.project_id && (
-                    <div className="settings-bot-grant" key={index}>
+                    <div
+                      className="settings-bot-grant"
+                      data-incomplete-grant={!grant.user_id || undefined}
+                      key={index}
+                    >
                       <Row title={t("Member")}>
                         <CustomSelect
                           label={t("Member")}
@@ -637,22 +683,7 @@ export function AssistantsPage({ data, run, t }: PageProps) {
                 </div>
               </Card>
             )}
-            <div className="settings-actions settings-bot-save">
-              <span role="status">
-                {saved ? t("Saved") : busy ? t("Saving…") : ""}
-              </span>
-              <button type="button" onClick={() => select(null)}>
-                {t("Cancel")}
-              </button>
-              <button
-                className="settings-primary"
-                disabled={draft.grants?.some(
-                  (grant) => !grant.user_id && !grant.project_id,
-                )}
-              >
-                {t("Save")}
-              </button>
-            </div>
+            <button type="submit" hidden />
           </fieldset>
         </form>
       )}

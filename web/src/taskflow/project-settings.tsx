@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { TaskConfigFields } from "./config-form";
 import { useTaskConfigDraft } from "./config-draft";
-import { api } from "../api";
+import { TaskConfigConflicts } from "./config-conflicts";
+import { APIError, api } from "../api";
 import type { Translator } from "../i18n";
 import { taskAdminIDs, type TaskConfig, type Bot } from "./types";
 import { useTaskData } from "./workspace";
@@ -32,16 +33,24 @@ export function TaskProjectSettings({
   const draft = useTaskConfigDraft(config.data);
   const [error, setError] = useState(""),
     [saved, setSaved] = useState(false),
-    [busy, setBusy] = useState(false);
-  const repository = useTaskRepository(project, draft.value?.remote || "");
+    [busy, setBusy] = useState(false),
+    [viewedVersion, setViewedVersion] = useState<number>(),
+    [staleVersion, setStaleVersion] = useState<number>();
+  const viewingLatest =
+    viewedVersion === draft.latest?.version && draft.conflicts.length > 0;
+  const current = viewingLatest ? draft.latest : draft.value;
+  const repository = useTaskRepository(project, current?.remote || "");
   const value =
-    draft.value && repository.data
-      ? repositoryDefaults(draft.value, repository.data)
-      : draft.value;
-  const canEdit = !!config.data && taskAdminIDs(config.data).includes(account);
+    current && repository.data && !viewingLatest && !draft.rebased
+      ? repositoryDefaults(current, repository.data)
+      : current;
+  const canEdit =
+    !!draft.latest && taskAdminIDs(draft.latest).includes(account);
+  const mustRefresh =
+    staleVersion !== undefined && !!current && current.version <= staleVersion;
   const update = (patch: Partial<TaskConfig>) => {
     if (value) {
-      draft.edit({ ...value, ...patch });
+      draft.edit(patch, value);
       setSaved(false);
     }
   };
@@ -73,7 +82,8 @@ export function TaskProjectSettings({
         <form
           onSubmit={async (e) => {
             e.preventDefault();
-            if (!canEdit || busy) return;
+            if (!canEdit || busy || mustRefresh || draft.conflicts.length)
+              return;
             setBusy(true);
             setError("");
             setSaved(false);
@@ -87,13 +97,19 @@ export function TaskProjectSettings({
               setSaved(true);
               config.refresh();
             } catch (e) {
-              setError(e instanceof Error ? e.message : String(e));
+              if (e instanceof APIError && e.status === 409) {
+                setStaleVersion(value.version);
+                config.refresh();
+              } else setError(e instanceof Error ? e.message : String(e));
             } finally {
               setBusy(false);
             }
           }}
         >
-          <fieldset className="tf-config-body" disabled={!canEdit || busy}>
+          <fieldset
+            className="tf-config-body"
+            disabled={!canEdit || busy || viewingLatest}
+          >
             {members.error && (
               <p className="tf-error" role="alert">
                 {members.error}
@@ -115,27 +131,57 @@ export function TaskProjectSettings({
               }
             />
           </fieldset>
+          <TaskConfigConflicts
+            draft={draft}
+            viewingLatest={viewingLatest}
+            onViewLatest={(show) =>
+              setViewedVersion(show ? draft.latest?.version : undefined)
+            }
+            disabled={busy || mustRefresh}
+            canResolve={canEdit}
+            t={t}
+          />
           <div className="tf-config-footer">
             <div
               className="tf-config-feedback"
-              role={error ? "alert" : "status"}
+              role={error || mustRefresh ? "alert" : "status"}
             >
               {error ||
-                (!canEdit ? (
+                (mustRefresh ? (
+                  t("Task settings changed. Refresh before retrying.")
+                ) : !canEdit ? (
                   t("Read-only")
                 ) : saved ? (
                   <>
                     <Check size={15} aria-hidden="true" />
                     {t("Saved")}
                   </>
+                ) : !draft.conflicts.length && draft.rebased ? (
+                  t("Task settings refreshed. Your edits are still here.")
                 ) : null)}
             </div>
-            <button
-              className="tf-primary"
-              disabled={!canEdit || busy || !navigator.onLine}
-            >
-              {busy ? t("Saving…") : t("Save task settings")}
-            </button>
+            {mustRefresh ? (
+              <button
+                type="button"
+                className="tf-primary"
+                disabled={!navigator.onLine}
+                onClick={config.refresh}
+              >
+                {t("Refresh")}
+              </button>
+            ) : (
+              <button
+                className="tf-primary"
+                disabled={
+                  !canEdit ||
+                  busy ||
+                  !navigator.onLine ||
+                  !!draft.conflicts.length
+                }
+              >
+                {busy ? t("Saving…") : t("Save task settings")}
+              </button>
+            )}
           </div>
         </form>
       )}
