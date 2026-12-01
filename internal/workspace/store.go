@@ -16,6 +16,7 @@ import (
 
 	"spool/internal/agent"
 	chatmodel "spool/internal/model"
+	"spool/internal/taskflow"
 )
 
 var errSessionConversion = errors.New("Could not convert this chat to another agent. Its native history must be available; the original chat is unchanged.")
@@ -134,8 +135,11 @@ func OpenStore(root string) (*Store, error) {
 	if _, err = db.Exec(`PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;`); err != nil {
 		return fail(err)
 	}
-	if _, err = db.Exec(schema + federationSchema); err != nil {
+	if _, err = db.Exec(schema + federationSchema + taskflow.Schema); err != nil {
 		return fail(err)
+	}
+	if err = (&taskflow.Store{DB: db}).InitializeDefaultBots(); err != nil {
+		return fail(fmt.Errorf("initialize server assistants: %w", err))
 	}
 	if err = migrateHistorySchema(db); err != nil {
 		return fail(err)
@@ -208,11 +212,21 @@ func registerSpoolNative(tx *sql.Tx, id string) error {
 	return err
 }
 
-const sessionColumns = `id,COALESCE(user_id,''),COALESCE(project_id,''),title,backend,native_session_id,native_session_path,model,reasoning_effort,permission_mode,status,created_at,updated_at,EXISTS(SELECT 1 FROM local_sessions WHERE session_id=sessions.id),COALESCE((SELECT plugin_id FROM project_plugin_chats WHERE session_id=sessions.id),'')`
+const sessionColumns = `id,COALESCE(user_id,''),COALESCE(project_id,''),title,backend,native_session_id,native_session_path,model,reasoning_effort,permission_mode,status,created_at,updated_at,EXISTS(SELECT 1 FROM local_sessions WHERE session_id=sessions.id),COALESCE((SELECT plugin_id FROM project_plugin_chats WHERE session_id=sessions.id),''),COALESCE((SELECT task_id FROM project_task_runs WHERE session_id=sessions.id),''),COALESCE((SELECT kind FROM project_task_runs WHERE session_id=sessions.id),'')`
 
 func scanSession(row interface{ Scan(...any) error }) (chatmodel.Session, error) {
 	var s chatmodel.Session
-	err := row.Scan(&s.ID, &s.UserID, &s.ProjectID, &s.Title, &s.Backend, &s.NativeSessionID, &s.NativeSessionPath, &s.Model, &s.ReasoningEffort, &s.PermissionMode, &s.Status, &s.CreatedAt, &s.UpdatedAt, &s.LocalSession, &s.ProjectPlugin)
+	err := row.Scan(&s.ID, &s.UserID, &s.ProjectID, &s.Title, &s.Backend, &s.NativeSessionID, &s.NativeSessionPath, &s.Model, &s.ReasoningEffort, &s.PermissionMode, &s.Status, &s.CreatedAt, &s.UpdatedAt, &s.LocalSession, &s.ProjectPlugin, &s.TaskID, &s.SessionRole)
+	s.OriginKind = "user"
+	if s.LocalSession {
+		s.OriginKind = "local"
+	}
+	if s.ProjectPlugin != "" {
+		s.OriginKind = "project_plugin"
+	}
+	if s.TaskID != "" {
+		s.OriginKind = "project_task"
+	}
 	s.Turns = []chatmodel.Turn{}
 	s.Transcript.Parts = []chatmodel.Part{}
 	return s, err
@@ -309,6 +323,10 @@ func (s *Store) createSessionWithPlugin(user, project string, backend chatmodel.
 	}
 	v := chatmodel.Session{ID: chatmodel.NewID(), UserID: user, ProjectID: project, Title: "New chat", Backend: backend, CreatedAt: time.Now().UnixMilli(), UpdatedAt: time.Now().UnixMilli(), Status: chatmodel.StatusReady, Transcript: chatmodel.Transcript{Parts: []chatmodel.Part{}}, Turns: []chatmodel.Turn{}}
 	v.ProjectPlugin = plugin
+	v.OriginKind = "user"
+	if plugin != "" {
+		v.OriginKind = "project_plugin"
+	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return v, err

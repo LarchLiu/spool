@@ -23,6 +23,7 @@ import (
 	"spool/internal/i18n"
 	"spool/internal/issues"
 	chatmodel "spool/internal/model"
+	"spool/internal/taskflow"
 	"spool/internal/voxl"
 	"spool/relay"
 )
@@ -91,6 +92,9 @@ type App struct {
 	federationTailnet      atomic.Pointer[tailnetRuntime]
 	federationAgentLocks   keyedMutex
 	agentMCP               agentMCPRuntime
+	projectTasks           *taskflow.Engine
+	projectTaskStop        context.CancelFunc
+	projectTaskDone        chan struct{}
 }
 
 type completedTurn struct {
@@ -110,10 +114,13 @@ type chatMetadata struct {
 	ProjectPlugin   string                      `json:"project_plugin,omitempty"`
 	CollaboratorIDs []string                    `json:"collaborator_ids,omitempty"`
 	Artifacts       []chatmodel.Artifact        `json:"artifacts,omitempty"`
+	OriginKind      string                      `json:"origin_kind,omitempty"`
+	TaskID          string                      `json:"task_id,omitempty"`
+	SessionRole     string                      `json:"session_role,omitempty"`
 }
 
 func sessionMetadata(chat chatmodel.Session) chatMetadata {
-	return chatMetadata{chat.CanControl, chat.Participants, chat.ID, chat.Title, chat.UpdatedAt, chat.AutomationChat, chat.ProjectPlugin, chat.CollaboratorIDs, chat.Artifacts}
+	return chatMetadata{chat.CanControl, chat.Participants, chat.ID, chat.Title, chat.UpdatedAt, chat.AutomationChat, chat.ProjectPlugin, chat.CollaboratorIDs, chat.Artifacts, chat.OriginKind, chat.TaskID, chat.SessionRole}
 }
 
 func NewApp(store *Store, runner agent.AgentRunner, _, _ string) *App {
@@ -416,6 +423,8 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		apiJSON(w, 200, projects)
+	case path == "/api/tasks" || strings.HasPrefix(path, "/api/tasks/") || strings.HasPrefix(path, "/api/bots") || projectTaskRoute(path):
+		a.taskFlowRoute(w, r, id, path)
 	case strings.HasPrefix(path, "/api/project-plugins/"):
 		a.projectPluginRoute(w, r, id, path)
 	case strings.HasPrefix(path, "/api/projects/"):
@@ -693,6 +702,10 @@ func (a *App) chatRoute(w http.ResponseWriter, r *http.Request, id authIdentity,
 // Both the ordinary chat route and project-plugin routes dispatch an already
 // authorized chat here. Plugins must allowlist their supported actions first.
 func (a *App) chatAction(w http.ResponseWriter, r *http.Request, id authIdentity, chat chatmodel.Session, action string, started time.Time) {
+	if chat.OriginKind == "project_task" && r.Method != http.MethodGet && r.Method != http.MethodHead && action != "approvals" {
+		apiError(w, http.StatusConflict, "Use task controls to change or continue this task session")
+		return
+	}
 	if action == "" && r.Method == "GET" {
 		apiJSON(w, 200, transportWindow(r, a.snapshot(chat)))
 		return
@@ -1003,6 +1016,10 @@ func (a *App) startTurnWithInput(chat chatmodel.Session, input messageInput, opt
 	return a.startTurnWithCallback(chat, input, options, nil)
 }
 func (a *App) startTurnWithCallback(chat chatmodel.Session, input messageInput, options chatmodel.CodexOptions, finished func(error)) error {
+	return a.startTurnWithContext(context.Background(), chat, input, options, finished)
+}
+
+func (a *App) startTurnWithContext(parent context.Context, chat chatmodel.Session, input messageInput, options chatmodel.CodexOptions, finished func(error)) error {
 	if err := validateMCPSelection(input.MCPServers); err != nil {
 		return err
 	}
@@ -1027,6 +1044,9 @@ func (a *App) startTurnWithCallback(chat chatmodel.Session, input messageInput, 
 	if _, err = agent.WorkingDirectory(directory); err != nil {
 		return fmt.Errorf("project directory is unavailable")
 	}
+	if err := parent.Err(); err != nil {
+		return err
+	}
 	turn, err := a.store.beginTurnBy(chat.ID, input.Message, chat.Backend, input.PermissionMode, input.files, input.userID, options)
 	if err != nil {
 		return err
@@ -1040,7 +1060,7 @@ func (a *App) startTurnWithCallback(chat chatmodel.Session, input messageInput, 
 	if input.agentStarted != nil {
 		input.agentStarted(turn.ID)
 	}
-	ctx, control := a.registerTurn(context.Background(), chat.ID, turn.ID)
+	ctx, control := a.registerTurn(parent, chat.ID, turn.ID)
 	if input.agentIdentity != nil {
 		ctx = context.WithValue(ctx, agentIdentityKey{}, *input.agentIdentity)
 	}
@@ -1216,6 +1236,9 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 		}
 		return result, runErr
 	}
+	if err := ctx.Err(); err != nil {
+		return finish(agent.AgentResult{}, err)
+	}
 	binary, err := a.runner.Binary(chat.Backend)
 	if err != nil {
 		return finish(agent.AgentResult{}, err)
@@ -1227,6 +1250,19 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 	request := agent.AgentRequest{ChatID: id, Backend: chat.Backend, Binary: binary, WorkingDirectory: directory, NativeSessionID: chat.NativeSessionID, Prompt: prompt, Model: turn.RequestedModel, ReasoningEffort: turn.ReasoningEffort}
 	request.NativeSessionPath = chat.NativeSessionPath
 	request.PermissionMode = turn.PermissionMode
+	isTask := chat.OriginKind == "project_task"
+	if isTask {
+		task, run, err := a.taskStore().SessionTask(id)
+		if err != nil {
+			return finish(agent.AgentResult{}, err)
+		}
+		if task.Run != run.ID || run.Turn != turn.ID || !a.store.CanCreateChat(task.Owner, task.Project) {
+			return finish(agent.AgentResult{}, taskflow.ErrPermission)
+		}
+		request.SystemPrompt = run.Bot.Prompt
+		request.StageReadOnly = run.Kind == "review" || task.ReadOnly
+		request.ReapAfterTurn = true
+	}
 	request.WritableDirectories = writableDirectories
 	request.Files, err = a.materializeAttachments(id, files)
 	if err != nil {
@@ -1241,16 +1277,29 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 		}
 	}
 	request.Approve = func(ctx context.Context, request chatmodel.ApprovalRequest) (chatmodel.ApprovalResponse, error) {
+		if isTask {
+			phase := "waiting_approval"
+			if request.Kind == "input" {
+				phase = "waiting_input"
+			}
+			if err := a.taskStore().ExecutionPhase(id, turn.ID, phase); err != nil {
+				return chatmodel.ApprovalResponse{}, err
+			}
+			defer a.taskStore().ExecutionPhase(id, turn.ID, "executing")
+		}
 		return a.requestApproval(ctx, id, turn.ID, request)
 	}
 	selectedMCP, _ := ctx.Value(agentMCPSelectionKey{}).(bool)
-	if identity, ok := ctx.Value(agentIdentityKey{}).(authIdentity); selectedMCP && ok && identity.User.SourceServerID == "" {
+	if identity, ok := ctx.Value(agentIdentityKey{}).(authIdentity); ok && (isTask || selectedMCP && identity.User.SourceServerID == "") {
 		mcp, release, err := a.agentMCPGrant(ctx, identity, id, turn.ID)
 		if err != nil {
 			return finish(agent.AgentResult{}, err)
 		}
 		defer release()
 		request.MCP = mcp
+	}
+	if err := ctx.Err(); err != nil {
+		return finish(agent.AgentResult{}, err)
 	}
 	result, runErr := a.runner.Run(ctx, request, func(event agent.AgentEvent) error {
 		if err := ctx.Err(); err != nil {
@@ -1369,6 +1418,10 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 }
 func (a *App) Close() error {
 	a.closeOnce.Do(func() { close(a.shutdown) })
+	if a.projectTaskStop != nil {
+		a.projectTaskStop()
+		<-a.projectTaskDone
+	}
 	if a.federationStop != nil {
 		a.federationStop()
 		<-a.federationDone

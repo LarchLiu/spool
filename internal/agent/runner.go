@@ -36,7 +36,12 @@ type AgentRequest struct {
 	// SummaryOnly uses a fresh, non-persistent session with no write grants.
 	SummaryOnly  bool
 	SystemPrompt string
-	MCP          *MCPServer
+	// StageReadOnly is an enforced provider policy for independent task review.
+	// Adapters that cannot implement it must reject the request before execution.
+	StageReadOnly bool
+	// ReapAfterTurn makes Run wait for provider cleanup even on success.
+	ReapAfterTurn bool
+	MCP           *MCPServer
 }
 
 // MCPServer is an application-owned local capability. Its token stays the same

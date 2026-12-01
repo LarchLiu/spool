@@ -30,6 +30,14 @@ func (a *App) projectPluginRoute(w http.ResponseWriter, r *http.Request, identit
 		return
 	}
 	project, err := a.store.Project(parts[0])
+	if err == nil && parts[1] == "kanban" {
+		if account := r.URL.Query().Get("account"); account != "" && account != user {
+			apiError(w, 403, "This window belongs to another account")
+			return
+		}
+		a.kanbanRoute(w, r, user, project.ID, parts[2:])
+		return
+	}
 	if err == nil {
 		for _, module := range projectPlugins {
 			if module.id == parts[1] {

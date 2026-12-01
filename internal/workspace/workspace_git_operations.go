@@ -303,23 +303,35 @@ func (a *App) beginWorkspaceGit(ctx context.Context, common string) (func(), err
 	}
 }
 
+const gitOperationOutputLimit = 64 * 1024
+
 // Drain command output even when the retained diagnostic limit is reached: a
 // successful write must not appear to fail merely because a hook is verbose.
-type gitOperationOutput struct{ body []byte }
-
-func (out *gitOperationOutput) Write(p []byte) (int, error) {
-	n := len(p)
-	remaining := 64*1024 - len(out.body)
-	if remaining > len(p) {
-		remaining = len(p)
-	}
-	if remaining > 0 {
-		out.body = append(out.body, p[:remaining]...)
-	}
-	return n, nil
+type gitOperationOutput struct {
+	body      []byte
+	truncated bool
 }
 
-var gitCredentialURL = regexp.MustCompile(`(https?://)[^\s/@]+(?::[^\s/@]*)?@`)
+func (out *gitOperationOutput) Write(p []byte) (int, error) {
+	n := min(len(p), gitOperationOutputLimit-len(out.body))
+	out.body = append(out.body, p[:n]...)
+	out.truncated = out.truncated || n < len(p)
+	return len(p), nil
+}
+
+var gitCredentialURL = regexp.MustCompile(`(?i)([a-z][a-z0-9+.-]*://)[^\s/]+@`)
+
+func (out *gitOperationOutput) diagnostic(err error) string {
+	text := string(out.body)
+	if out.truncated {
+		// A URL cut off before its @ may still contain part of a credential.
+		text = text[:strings.LastIndexByte(text, '\n')+1]
+	}
+	if text = strings.TrimSpace(text); text == "" {
+		text = err.Error()
+	}
+	return gitCredentialURL.ReplaceAllString(text, "${1}[redacted]@")
+}
 
 func runWorkspaceGitOperation(ctx context.Context, directory, message string, args ...string) error {
 	return runWorkspaceGitOperationWithIndex(ctx, directory, message, "", args...)
@@ -353,11 +365,7 @@ func runWorkspaceGitOperationWithIndex(ctx context.Context, directory, message, 
 		if ctx.Err() != nil {
 			return fmt.Errorf("Git operation timed out; refresh the Git panel to check its state")
 		}
-		text := strings.TrimSpace(gitCredentialURL.ReplaceAllString(string(out.body), "${1}[redacted]@"))
-		if text == "" {
-			text = err.Error()
-		}
-		return fmt.Errorf("%s", text)
+		return fmt.Errorf("%s", out.diagnostic(err))
 	}
 	return nil
 }

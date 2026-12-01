@@ -1,0 +1,445 @@
+package taskflow
+
+import (
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"regexp"
+)
+
+type Board struct {
+	Items       []Item       `json:"items"`
+	Collections []Collection `json:"collections"`
+	Views       []View       `json:"views"`
+	Tasks       []Task       `json:"tasks"`
+	CanEdit     bool         `json:"can_edit"`
+}
+
+type ExtractItems struct {
+	RequestID  string `json:"request_id"`
+	Markdown   string `json:"markdown"`
+	Collection string `json:"collection_id"`
+}
+
+func (s *Store) ExtractItems(user, project string, input ExtractItems) ([]Item, error) {
+	if !s.Allowed(user, project, "edit", "") {
+		return nil, ErrPermission
+	}
+	if !validText(input.RequestID, 128) || len(input.Markdown) > 65536 {
+		return nil, fmt.Errorf("Invalid extraction request")
+	}
+	key := project + ":" + user + ":" + input.RequestID
+	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(marshal(input))))
+	var saved struct {
+		Digest string
+		Items  []Item
+	}
+	if s.object("planning_request", key, &saved) == nil {
+		if saved.Digest != digest {
+			return nil, ErrConflict
+		}
+		return saved.Items, nil
+	}
+	if input.Collection != "" {
+		var c Collection
+		if s.object("collection", input.Collection, &c) != nil || c.Project != project || c.Deleted {
+			return nil, ErrNotFound
+		}
+	}
+	matches := regexp.MustCompile(`(?m)^\s*[-*+]\s+\[[ xX]\]\s+(.+?)\s*$`).FindAllStringSubmatch(input.Markdown, -1)
+	if len(matches) == 0 || len(matches) > 50 {
+		return nil, fmt.Errorf("Select 1–50 Markdown checklist entries")
+	}
+	all, err := listObjects[Item](s, "item", project)
+	if err != nil {
+		return nil, err
+	}
+	if len(all)+len(matches) > 5000 {
+		return nil, fmt.Errorf("Project item limit reached")
+	}
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	items := []Item{}
+	for _, match := range matches {
+		if !validText(match[1], 640) {
+			return nil, fmt.Errorf("Checklist title is too long")
+		}
+		refs := []string{}
+		if input.Collection != "" {
+			refs = append(refs, input.Collection)
+		}
+		item := Item{ID: id(), Project: project, Version: 1, ContentVersion: 1, Title: match[1], Status: "draft", Priority: "P2", Collections: refs, Labels: []string{}, Updated: now()}
+		if err = saveObject(tx, "item", item.ID, project, "", 1, item); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	saved.Digest, saved.Items = digest, items
+	if err = saveObject(tx, "planning_request", key, project, user, 1, saved); err != nil {
+		return nil, ErrConflict
+	}
+	err = tx.Commit()
+	if err == nil {
+		s.changed()
+	}
+	return items, err
+}
+
+func (s *Store) Board(user, project string) (Board, error) {
+	var b Board
+	if !s.Access.CanAccessProject(user, project) {
+		return b, ErrNotFound
+	}
+	items, err := listObjects[Item](s, "item", project)
+	if err != nil {
+		return b, err
+	}
+	b.Collections, err = listObjects[Collection](s, "collection", project)
+	if err != nil {
+		return b, err
+	}
+	b.Views, err = listObjects[View](s, "view", project)
+	if err != nil {
+		return b, err
+	}
+	views := []View{}
+	for _, v := range b.Views {
+		if v.Owner == user && !v.Deleted {
+			views = append(views, v)
+		}
+	}
+	b.Views = views
+	b.Tasks, err = s.Tasks(user, project)
+	if err != nil {
+		return b, err
+	}
+	byItem := map[string]Task{}
+	for i, t := range b.Tasks {
+		byItem[t.Item] = t
+		b.Tasks[i] = s.Redact(t, user)
+	}
+	b.Items = []Item{}
+	for _, item := range items {
+		if item.Deleted {
+			continue
+		}
+		if t, ok := byItem[item.ID]; ok {
+			item.Task = t.ID
+			item.Status = ItemStatus(t)
+			if t.SourceVersion != item.ContentVersion {
+				item.Status = "ready"
+			}
+		}
+		b.Items = append(b.Items, item)
+	}
+	collections := []Collection{}
+	for _, c := range b.Collections {
+		if !c.Deleted {
+			collections = append(collections, c)
+		}
+	}
+	b.Collections = collections
+	b.CanEdit = s.Allowed(user, project, "edit", "")
+	return b, nil
+}
+
+func ItemStatus(t Task) string {
+	if t.Status == "done" {
+		return "done"
+	}
+	if t.Status == "canceled" {
+		return "canceled"
+	}
+	if t.Status == "review" || t.Kind == "review" {
+		return "review"
+	}
+	if t.Kind == "merge" || t.Status == "running" || t.Status == "queued" {
+		return "running"
+	}
+	return "ready"
+}
+
+func (s *Store) SaveItem(user, project string, item Item) (Item, error) {
+	if !s.Allowed(user, project, "edit", "") {
+		return item, ErrPermission
+	}
+	if !validText(item.Title, 640) || len(item.Description)+len(item.Acceptance) > 65536 || len(item.Labels) > 30 || len(item.Collections) > 50 {
+		return item, fmt.Errorf("Invalid item or size limit exceeded")
+	}
+	if item.Priority != "" && item.Priority != "P1" && item.Priority != "P2" && item.Priority != "P3" {
+		return item, fmt.Errorf("Invalid priority")
+	}
+	for _, key := range item.Collections {
+		var c Collection
+		if err := s.object("collection", key, &c); err != nil || c.Project != project || c.Deleted {
+			return item, ErrNotFound
+		}
+	}
+	item.Project = project
+	item.Task = ""
+	if item.ID == "" {
+		if item.Status != "" && item.Status != "draft" && item.Status != "ready" {
+			return item, fmt.Errorf("New items must start as draft or ready")
+		}
+		items, err := listObjects[Item](s, "item", project)
+		if err != nil {
+			return item, err
+		}
+		if len(items) >= 5000 {
+			return item, fmt.Errorf("Project item limit reached")
+		}
+		item.ID = id()
+		item.Version = 0
+		item.ContentVersion = 1
+	} else {
+		var old Item
+		if err := s.object("item", item.ID, &old); err != nil || old.Project != project {
+			return item, ErrNotFound
+		}
+		if old.Version != item.Version {
+			return item, ErrConflict
+		}
+		item.ContentVersion = old.ContentVersion
+		if old.Title != item.Title || old.Description != item.Description || old.Acceptance != item.Acceptance {
+			item.ContentVersion++
+		}
+		var taskID string
+		if s.DB.QueryRow(`SELECT task_id FROM project_task_sources WHERE project_id=? AND item_id=?`, project, item.ID).Scan(&taskID) == nil {
+			item.Status = old.Status
+		}
+	}
+	if item.Status == "" {
+		item.Status = "draft"
+	}
+	if item.Status != "draft" && item.Status != "ready" && item.Status != "done" {
+		return item, fmt.Errorf("Use task actions to change execution status")
+	}
+	item.Version++
+	item.Updated = now()
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return item, err
+	}
+	defer tx.Rollback()
+	err = saveObject(tx, "item", item.ID, project, "", item.Version, item)
+	if err == nil {
+		err = tx.Commit()
+	}
+	if err == nil {
+		s.changed()
+	}
+	return item, err
+}
+
+func (s *Store) SaveCollection(user, project string, c Collection) (Collection, error) {
+	if !s.Allowed(user, project, "edit", "") {
+		return c, ErrPermission
+	}
+	if !validText(c.Name, 320) || len(c.Description) > 65536 {
+		return c, fmt.Errorf("Invalid collection")
+	}
+	if len(c.Order) > 5000 {
+		return c, fmt.Errorf("Collection order limit exceeded")
+	}
+	if c.ID == "" {
+		all, err := listObjects[Collection](s, "collection", project)
+		if err != nil {
+			return c, err
+		}
+		if len(all) >= 50 {
+			return c, fmt.Errorf("Collection limit reached")
+		}
+		c.ID = id()
+		c.Version = 0
+	} else {
+		var old Collection
+		if err := s.object("collection", c.ID, &old); err != nil || old.Project != project {
+			return c, ErrNotFound
+		}
+	}
+	c.Project = project
+	c.Version++
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return c, err
+	}
+	defer tx.Rollback()
+	err = saveObject(tx, "collection", c.ID, project, "", c.Version, c)
+	if err == nil && c.Deleted {
+		rows, e := tx.Query(`SELECT body FROM taskflow_objects WHERE kind='item' AND project_id=?`, project)
+		if e != nil {
+			return c, e
+		}
+		items := []Item{}
+		for rows.Next() {
+			var body string
+			var item Item
+			if e = rows.Scan(&body); e != nil {
+				break
+			}
+			if e = json.Unmarshal([]byte(body), &item); e != nil {
+				break
+			}
+			if contains(item.Collections, c.ID) {
+				items = append(items, item)
+			}
+		}
+		if e == nil {
+			e = rows.Err()
+		}
+		rows.Close()
+		if e != nil {
+			return c, e
+		}
+		for _, item := range items {
+			refs := []string{}
+			for _, ref := range item.Collections {
+				if ref != c.ID {
+					refs = append(refs, ref)
+				}
+			}
+			item.Collections = refs
+			item.Version++
+			if err = saveObject(tx, "item", item.ID, project, "", item.Version, item); err != nil {
+				return c, err
+			}
+		}
+	}
+	if err == nil {
+		err = tx.Commit()
+	}
+	if err == nil {
+		s.changed()
+	}
+	return c, err
+}
+
+func (s *Store) SaveView(user, project string, v View) (View, error) {
+	if !s.Access.CanAccessProject(user, project) {
+		return v, ErrNotFound
+	}
+	if err := validateView(v); err != nil {
+		return v, err
+	}
+	for _, key := range v.Collections {
+		var c Collection
+		if err := s.object("collection", key, &c); err != nil || c.Project != project || c.Deleted {
+			return v, ErrNotFound
+		}
+	}
+	if v.ID == "" {
+		all, err := listObjects[View](s, "view", project)
+		if err != nil {
+			return v, err
+		}
+		count := 0
+		for _, x := range all {
+			if x.Owner == user {
+				count++
+			}
+		}
+		if count >= 100 {
+			return v, fmt.Errorf("Saved view limit reached")
+		}
+		v.ID = id()
+		v.Version = 0
+	} else {
+		var old View
+		if err := s.object("view", v.ID, &old); err != nil || old.Owner != user || old.Project != project {
+			return v, ErrNotFound
+		}
+	}
+	v.Owner = user
+	v.Project = project
+	v.Version++
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return v, err
+	}
+	defer tx.Rollback()
+	err = saveObject(tx, "view", v.ID, project, user, v.Version, v)
+	if err == nil {
+		err = tx.Commit()
+	}
+	if err == nil {
+		s.changed()
+	}
+	return v, err
+}
+
+func validateView(v View) error {
+	if (v.Type != "kanban" && v.Type != "table") || v.SchemaVersion != 1 || !validText(v.Name, 320) || !contains([]string{"", "status", "priority", "assignee"}, v.Group) || !contains([]string{"", "manual", "title", "priority", "updated_at", "status"}, v.Sort) || len(v.Columns) > 6 || len(v.Order) > 5000 || len(v.Collections) > 50 || len(v.Search) > 640 {
+		return fmt.Errorf("unsupported_view_config")
+	}
+	for _, column := range v.Columns {
+		if !contains([]string{"title", "status", "priority", "assignee", "labels", "task"}, column) {
+			return fmt.Errorf("unsupported_view_config")
+		}
+	}
+	return nil
+}
+
+func (s *Store) CopyCollection(user, project, key string, version int) (Collection, error) {
+	if !s.Allowed(user, project, "edit", "") {
+		return Collection{}, ErrPermission
+	}
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return Collection{}, err
+	}
+	defer tx.Rollback()
+	collections, err := queryObjects[Collection](tx, "collection", project)
+	if err != nil {
+		return Collection{}, err
+	}
+	var source Collection
+	count := 0
+	for _, c := range collections {
+		if c.Deleted {
+			continue
+		}
+		count++
+		if c.ID == key {
+			source = c
+		}
+	}
+	if count >= 50 {
+		return Collection{}, fmt.Errorf("Collection limit reached")
+	}
+	if source.ID == "" {
+		return source, ErrNotFound
+	}
+	if source.Version != version {
+		return source, ErrConflict
+	}
+	// Board overlays task status and linkage; only stored planning data is writable.
+	items, err := queryObjects[Item](tx, "item", project)
+	if err != nil {
+		return source, err
+	}
+	copy := source
+	copy.ID = id()
+	copy.Name += " (copy)"
+	copy.Version = 1
+	if err = saveObject(tx, "collection", copy.ID, project, "", 1, copy); err != nil {
+		return copy, err
+	}
+	for _, item := range items {
+		if item.Deleted || !contains(item.Collections, key) {
+			continue
+		}
+		item.Collections = append(item.Collections, copy.ID)
+		item.Version++
+		if err = saveObject(tx, "item", item.ID, project, "", item.Version, item); err != nil {
+			return copy, err
+		}
+	}
+	err = tx.Commit()
+	if err == nil {
+		s.changed()
+	}
+	return copy, err
+}

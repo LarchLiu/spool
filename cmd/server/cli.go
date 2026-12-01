@@ -226,6 +226,7 @@ func newCLI(out io.Writer) *command {
 	addVoxl(c, out)
 	addUsers(c, out)
 	addProjects(c, out)
+	addTaskConfiguration(c, out)
 	addAgents(c, out)
 	addIssues(c, out)
 	addGitHub(c, out)

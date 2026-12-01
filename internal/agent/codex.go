@@ -165,7 +165,7 @@ func (p *agentProcess) runCodex(ctx context.Context, request AgentRequest, emit 
 	p.approve = request.Approve
 	defer func() { p.approve = nil }()
 	permissions := codexPermissionMode(request.PermissionMode)
-	if request.SummaryOnly {
+	if request.SummaryOnly || request.StageReadOnly {
 		permissions.policy, permissions.sandbox = "never", "read-only"
 	}
 	result := AgentResult{SessionID: p.sessionID, Model: p.model, ReasoningEffort: p.effort}
@@ -176,6 +176,9 @@ func (p *agentProcess) runCodex(ctx context.Context, request AgentRequest, emit 
 		params := map[string]any{
 			"cwd": request.WorkingDirectory, "approvalPolicy": permissions.policy, "approvalsReviewer": permissions.reviewer,
 			"sandbox": permissions.sandbox,
+		}
+		if request.SystemPrompt != "" && !request.SummaryOnly {
+			params["developerInstructions"] = request.SystemPrompt
 		}
 		if request.SummaryOnly {
 			config, err := p.codexRPC(ctx, "config/read", map[string]any{"includeLayers": false, "cwd": request.WorkingDirectory})
@@ -224,6 +227,9 @@ func (p *agentProcess) runCodex(ctx context.Context, request AgentRequest, emit 
 		}
 		if err := permissions.validateApplied(response); err != nil {
 			return result, err, false
+		}
+		if request.StageReadOnly && (stringValue(response["approvalPolicy"]) != "never" || nestedString(response, "sandbox", "type") != "readOnly") {
+			return result, fmt.Errorf("Provider did not acknowledge read-only stage restrictions; no message was sent"), false
 		}
 		id := nestedString(response, "thread", "id")
 		if !chatmodel.ValidID(id) || (request.NativeSessionID != "" && id != request.NativeSessionID) {
@@ -340,7 +346,7 @@ func (p *agentProcess) runCodex(ctx context.Context, request AgentRequest, emit 
 		"sandboxPolicy": permissions.sandboxPolicy(request),
 		"input":         input,
 	}
-	if request.SummaryOnly {
+	if request.SummaryOnly || request.StageReadOnly {
 		params["approvalPolicy"] = "never"
 		params["sandboxPolicy"] = map[string]any{"type": "readOnly"}
 	}
@@ -441,6 +447,12 @@ func (p *agentProcess) runCodex(ctx context.Context, request AgentRequest, emit 
 		method := stringValue(value["method"])
 		params, _ := value["params"].(map[string]any)
 		if value["id"] != nil && method != "" {
+			if request.StageReadOnly {
+				if err := p.denyCodexRequest(value); err != nil {
+					return result, err, false
+				}
+				continue
+			}
 			thread, turn, err := tasks.requester(method, params, emit)
 			if err != nil {
 				return result, err, false

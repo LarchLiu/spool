@@ -152,6 +152,33 @@ func TestRunningSilentTaskHasNoIdleOrTurnDeadline(t *testing.T) {
 	}
 }
 
+func TestOneShotTurnReapsProviderBeforeReturning(t *testing.T) {
+	for _, backend := range []chatmodel.Backend{chatmodel.BackendCodex, chatmodel.BackendClaude} {
+		t.Run(string(backend), func(t *testing.T) {
+			request := newAgentFixture(t, backend)
+			request.ReapAfterTurn = true
+			runner := newTestRunner(t)
+			ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+			defer cancel()
+			var process *agentProcess
+			result, err := runner.Run(ctx, request, func(AgentEvent) error {
+				if process == nil {
+					process = currentProcess(t, runner, request.ChatID)
+				}
+				return nil
+			})
+			if err != nil || process == nil || result.Text == "" {
+				t.Fatalf("one-shot turn failed: %+v, %v", result, err)
+			}
+			select {
+			case <-process.done:
+			default:
+				t.Fatal("successful turn returned before its provider exited")
+			}
+		})
+	}
+}
+
 func TestNewUserInputStopsIdleTimerUntilNextReply(t *testing.T) {
 	for _, backend := range []chatmodel.Backend{chatmodel.BackendCodex, chatmodel.BackendClaude} {
 		t.Run(string(backend), func(t *testing.T) {

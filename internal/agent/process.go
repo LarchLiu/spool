@@ -50,6 +50,8 @@ type chatProcess struct {
 	writableDirectories []string
 	proxyEnvironment    []string
 	summaryOnly         bool
+	stageReadOnly       bool
+	systemPrompt        string
 	mcp                 MCPServer
 	replacedMCPProcess  <-chan struct{}
 	ctx                 context.Context
@@ -143,7 +145,7 @@ func (r *CLIRunner) reserve(request AgentRequest) (*chatProcess, error) {
 			default:
 			}
 		}
-		if chat != nil && (dead || chat.ctx.Err() != nil || chat.backend != request.Backend || chat.binary != request.Binary || chat.directory != request.WorkingDirectory || chat.summaryOnly != request.SummaryOnly || chat.mcp != requestMCP(request) || !slices.Equal(chat.writableDirectories, request.WritableDirectories) || !slices.Equal(chat.proxyEnvironment, proxyEnvironment)) {
+		if chat != nil && (dead || chat.ctx.Err() != nil || chat.backend != request.Backend || chat.binary != request.Binary || chat.directory != request.WorkingDirectory || chat.summaryOnly != request.SummaryOnly || chat.stageReadOnly != request.StageReadOnly || chat.systemPrompt != request.SystemPrompt || chat.mcp != requestMCP(request) || !slices.Equal(chat.writableDirectories, request.WritableDirectories) || !slices.Equal(chat.proxyEnvironment, proxyEnvironment)) {
 			if chat.mcp != requestMCP(request) && chat.process != nil {
 				replacedMCPProcess = chat.process.done
 			}
@@ -155,6 +157,7 @@ func (r *CLIRunner) reserve(request AgentRequest) (*chatProcess, error) {
 		ctx, cancel := context.WithCancel(context.Background())
 		chat = &chatProcess{backend: request.Backend, binary: request.Binary, directory: request.WorkingDirectory, writableDirectories: slices.Clone(request.WritableDirectories), proxyEnvironment: proxyEnvironment, ctx: ctx, cancel: cancel}
 		chat.summaryOnly = request.SummaryOnly
+		chat.stageReadOnly, chat.systemPrompt = request.StageReadOnly, request.SystemPrompt
 		chat.mcp = requestMCP(request)
 		chat.replacedMCPProcess = replacedMCPProcess
 		r.chats[request.ChatID] = chat
@@ -283,7 +286,11 @@ func (r *CLIRunner) Run(ctx context.Context, request AgentRequest, emit func(Age
 		return AgentResult{}, err
 	}
 	reusable := false
-	defer func() { r.release(request.ChatID, chat, reusable) }()
+	defer func() { r.release(request.ChatID, chat, reusable && !request.ReapAfterTurn) }()
+	// Register cancellation before starting the provider, not after it has
+	// started. Detach successful reusable processes before releasing them.
+	stop := context.AfterFunc(ctx, chat.cancel)
+	defer stop()
 	if chat.replacedMCPProcess != nil {
 		// A new turn changes the capability. Let the old CLI release its native
 		// session writer and remove private configuration before resuming it.
@@ -295,13 +302,15 @@ func (r *CLIRunner) Run(ctx context.Context, request AgentRequest, emit func(Age
 			return AgentResult{}, context.Canceled
 		}
 	}
+	if ctx.Err() != nil {
+		return AgentResult{}, contextError(ctx)
+	}
 	if err := r.startReservedProcess(chat, request); err != nil {
+		if ctx.Err() != nil {
+			return AgentResult{}, contextError(ctx)
+		}
 		return AgentResult{}, err
 	}
-	// Request cancellation still stops a turn; it must not tie an idle process
-	// to the HTTP request after that request has completed successfully.
-	stop := context.AfterFunc(ctx, chat.cancel)
-	defer stop()
 	var result AgentResult
 	if request.Backend == chatmodel.BackendClaude {
 		result, err, reusable = chat.process.runClaude(ctx, request, emit)
@@ -401,6 +410,9 @@ type agentProcess struct {
 }
 
 func startAgentProcess(ctx context.Context, request AgentRequest) (*agentProcess, error) {
+	if request.StageReadOnly && request.Backend != chatmodel.BackendCodex {
+		return nil, fmt.Errorf("unsupported_bot_policy: this backend has no verified read-only review policy")
+	}
 	cleanupMCP := func() {}
 	if err := validateMCP(requestMCP(request)); err != nil {
 		return nil, err
@@ -418,6 +430,9 @@ func startAgentProcess(ctx context.Context, request AgentRequest) (*agentProcess
 		if request.SummaryOnly {
 			args = append(args, "--tools", "", "--strict-mcp-config", "--mcp-config", `{"mcpServers":{}}`, "--disable-slash-commands", "--no-session-persistence")
 			args = append(args, "--system-prompt", request.SystemPrompt)
+		}
+		if !request.SummaryOnly && request.SystemPrompt != "" {
+			args = append(args, "--append-system-prompt", request.SystemPrompt)
 		}
 		if request.MCP != nil && !request.SummaryOnly {
 			path, cleanup, err := claudeMCPConfig(*request.MCP)

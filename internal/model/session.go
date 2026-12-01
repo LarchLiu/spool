@@ -74,6 +74,9 @@ type ChatParticipant struct {
 }
 
 type Session struct {
+	OriginKind        string            `json:"origin_kind"`
+	TaskID            string            `json:"task_id,omitempty"`
+	SessionRole       string            `json:"session_role,omitempty"`
 	LocalSession      bool              `json:"local_session,omitempty"`
 	CanControl        *bool             `json:"can_control,omitempty"`
 	Participants      []ChatParticipant `json:"participants,omitempty"`
