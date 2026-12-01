@@ -784,7 +784,17 @@ func (s *desktopSettings) Execute(ctx context.Context, command settingsCommand) 
 	if err != nil {
 		return settingsSnapshot{}, err
 	}
-	_, err = settingsUI(ctx, p, func() (bool, error) { p.load(); p.applyPresentation(); return true, nil })
+	_, err = settingsUI(ctx, p, func() (bool, error) {
+		p.load()
+		p.applyPresentation()
+		switch command.Kind {
+		case "start-service", "restart-service":
+			p.refreshDesktopNotificationSession()
+		case "save-project":
+			p.refreshDesktopTaskProject(savedID)
+		}
+		return true, nil
+	})
 	if err != nil {
 		return settingsSnapshot{}, err
 	}

@@ -55,56 +55,16 @@ func (s *Store) Create(user, project string, input CreateTask) (Task, error) {
 	if err != sql.ErrNoRows {
 		return Task{}, err
 	}
-	c, err := s.Config(project)
-	if err != nil {
-		return Task{}, fmt.Errorf("Configure project task permissions and repository settings first")
-	}
-	if input.ConfigVersion > 0 && input.ConfigVersion != c.Version {
-		return Task{}, ErrConflict
-	}
-	if input.Delivery == "" {
-		input.Delivery = "merge_branch"
-	}
-	if input.Completion == "" {
-		input.Completion = "manual"
-	}
-	if input.ReviewPolicy == "" {
-		input.ReviewPolicy = c.ReviewPolicy
-	}
-	if !validText(input.Title, 640) || len(input.Description)+len(input.Acceptance) > 65536 || (input.Delivery != "merge_branch" && input.Delivery != "worktree_output") || (input.ReviewPolicy != "human" && input.ReviewPolicy != "agent") || (input.Completion != "auto" && input.Completion != "manual") {
+	if !validText(input.Title, 640) || len(input.Description)+len(input.Acceptance) > 65536 {
 		return Task{}, fmt.Errorf("Invalid task requirements")
 	}
-	if input.ReviewPolicy == "agent" && input.Delivery == "merge_branch" && (!input.AutoMerge || !s.Allowed(user, project, "review", "") || !s.Allowed(user, project, "merge", c.Target)) {
-		return Task{}, fmt.Errorf("Agent review requires explicit automatic merge authorization")
+	c, spec, err := s.prepareExecution(user, project, ExecutionOptions{ConfigVersion: input.ConfigVersion, Delivery: input.Delivery,
+		Completion: input.Completion, ReviewPolicy: input.ReviewPolicy, StageBots: input.StageBots, AutoMerge: &input.AutoMerge})
+	if err != nil {
+		return Task{}, err
 	}
-	spec := Spec{Version: 1, Title: input.Title, Description: input.Description, Acceptance: input.Acceptance, Delivery: input.Delivery, Completion: input.Completion, Remote: c.Remote, Upstream: c.Upstream, Target: c.Target, ReviewPolicy: input.ReviewPolicy, MaxReviewCycles: c.MaxReviewCycles, Checks: c.Checks, StageBots: map[string]Bot{}}
-	spec.RunTimeoutSeconds = c.RunTimeoutSeconds
-	for role, key := range map[string]string{"work": c.WorkBot, "review": c.ReviewBot, "merge": c.MergeBot} {
-		if role == "review" && (spec.ReviewPolicy != "agent" || spec.Delivery != "merge_branch") || role == "merge" && spec.Delivery != "merge_branch" {
-			continue
-		}
-		selection := input.StageBots[role]
-		if selection.ID != "" {
-			key = selection.ID
-		}
-		b, e := s.resolveBot(user, project, key, role, selection.Version)
-		if e != nil {
-			return Task{}, e
-		}
-		spec.StageBots[role] = b
-	}
-	if input.AutoMerge {
-		spec.AutoMergeBy = user
-	}
-	if input.Delivery == "worktree_output" && input.Completion == "auto" {
-		required := false
-		for _, check := range spec.Checks {
-			required = required || check.Required
-		}
-		if !required {
-			return Task{}, fmt.Errorf("Automatic completion requires a configured required check")
-		}
-	}
+	spec.Title, spec.Description, spec.Acceptance = input.Title, input.Description, input.Acceptance
+	input.Delivery, input.Completion, input.ReviewPolicy = spec.Delivery, spec.Completion, spec.ReviewPolicy
 	t := Task{ID: id(), Project: project, Owner: user, Version: 1, Status: "todo", Kind: "work", Spec: spec, Item: input.Item, SourceVersion: input.SourceVersion, Created: now(), Updated: now()}
 	tx, err := s.DB.Begin()
 	if err != nil {

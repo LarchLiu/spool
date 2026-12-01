@@ -78,7 +78,7 @@ func TestServerDefaultBotsAreSharedAndSurviveRestart(t *testing.T) {
 	}
 	store := &taskflow.Store{DB: s.db, Access: s}
 	for _, c := range []taskflow.ProjectConfig{first, second} {
-		resolution, err := store.ResolveBots(member.ID, c.Project, "worktree_output", "human", nil)
+		resolution, err := store.ResolveBots(member.ID, c.Project, taskflow.ExecutionOptions{Delivery: "worktree_output", ReviewPolicy: "human"})
 		if err != nil || resolution.Bots["work"].ID != work.ID || resolution.Bots["work"].Version != 2 {
 			t.Fatalf("project did not resolve shared edit: %+v %v", resolution, err)
 		}
@@ -133,6 +133,284 @@ func TestServerDefaultBotsAreSharedAndSurviveRestart(t *testing.T) {
 	}
 	if _, err := store.Create(member.ID, second.Project, taskflow.CreateTask{RequestID: model.NewID(), Title: "Disabled shared Bot", Delivery: "worktree_output"}); err == nil {
 		t.Fatal("disabled default was silently replaced or allowed to execute")
+	}
+}
+
+func TestProjectTasksPreflightAndPlanningBeforeConfiguration(t *testing.T) {
+	s := testStore(t)
+	owner := testUser(t, s, "planning-owner")
+	member := testUser(t, s, "planning-member")
+	reader := testUser(t, s, "planning-reader")
+	outsider := testUser(t, s, "planning-outsider")
+	project := testProject(t, s, owner, member, reader)
+	project.MemberOwnAccess[reader.ID] = "read-only"
+	if _, err := s.SaveProject(project); err != nil {
+		t.Fatal(err)
+	}
+	testAgent(t, s)
+	a := NewApp(s, &fakeRunner{}, "", "")
+	defer a.Close()
+	mc, mcs := loginRequest(t, a, member.Username)
+	rc, rcs := loginRequest(t, a, reader.Username)
+	xc, _ := loginRequest(t, a, outsider.Username)
+	base := "/api/projects/" + project.ID
+	resolve := base + "/bots/resolve?delivery=worktree_output&review_policy=human"
+	board := "/api/project-plugins/" + project.ID + "/kanban"
+	checkBoard := func(cookie *http.Cookie, canEdit bool) taskflow.Board {
+		t.Helper()
+		response := apiRequest(a, "GET", board, "", cookie, "")
+		var result taskflow.Board
+		if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &result) != nil || result.CanEdit != canEdit {
+			t.Fatalf("expected board can_edit=%t, got %d %s", canEdit, response.Code, response.Body.String())
+		}
+		return result
+	}
+	for _, path := range []string{base + "/task-config", resolve} {
+		response := apiRequest(a, "GET", path, "", mc, "")
+		if response.Code != 422 || !strings.Contains(response.Body.String(), "Ask a server administrator to configure task settings") {
+			t.Fatalf("expected setup instructions for %s, got %d %s", path, response.Code, response.Body.String())
+		}
+		if hidden := apiRequest(a, "GET", path, "", xc, ""); hidden.Code != 404 || strings.Contains(hidden.Body.String(), "administrator") {
+			t.Fatalf("preflight disclosed another project's configuration state: %d %s", hidden.Code, hidden.Body.String())
+		}
+	}
+	checkBoard(mc, true)
+	checkBoard(rc, false)
+	caps := apiRequest(a, "GET", base+"/capabilities", "", mc, "")
+	if caps.Code != 200 || !strings.Contains(caps.Body.String(), `"can_edit":true`) ||
+		!strings.Contains(caps.Body.String(), `"can_execute":false`) ||
+		!strings.Contains(caps.Body.String(), `"can_review":false`) ||
+		!strings.Contains(caps.Body.String(), `"can_merge":false`) {
+		t.Fatalf("planning bootstrap offered task authority: %d %s", caps.Code, caps.Body.String())
+	}
+	if denied := apiRequest(a, "POST", base+"/task-config", `{}`, mc, mcs); denied.Code != 403 {
+		t.Fatalf("planning bootstrap allowed remote task configuration: %d %s", denied.Code, denied.Body.String())
+	}
+	itemBody := `{"title":"Plan before task setup","status":"ready"}`
+	if response := apiRequest(a, "POST", board+"/items", itemBody, rc, rcs); response.Code != 403 {
+		t.Fatalf("read-only member added an item: %d %s", response.Code, response.Body.String())
+	}
+	response := apiRequest(a, "POST", board+"/items", itemBody, mc, mcs)
+	var item taskflow.Item
+	if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &item) != nil || item.ID == "" || item.Status != "ready" {
+		t.Fatalf("could not add an item before configuration: %d %s", response.Code, response.Body.String())
+	}
+	input := taskflow.CreateTask{RequestID: model.NewID(), Title: item.Title, Delivery: "worktree_output", Item: item.ID, SourceVersion: item.ContentVersion}
+	payload, _ := json.Marshal(input)
+	if response = apiRequest(a, "POST", base+"/tasks", string(payload), mc, mcs); response.Code != 422 || !strings.Contains(response.Body.String(), "Ask a server administrator to configure task settings") {
+		t.Fatalf("planning access allowed task creation before setup: %d %s", response.Code, response.Body.String())
+	}
+	config, err := s.ConfigureProjectTasks(taskflow.ProjectConfig{Project: project.ID, Owner: owner.ID, WorkBot: "missing-assistant"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result := checkBoard(mc, false); len(result.Items) != 1 || result.Items[0].ID != item.ID {
+		t.Fatalf("task setup lost planning item: %+v", result.Items)
+	}
+	if response = apiRequest(a, "POST", board+"/items", itemBody, mc, mcs); response.Code != 403 {
+		t.Fatalf("implicit planning access overrode explicit task config: %d %s", response.Code, response.Body.String())
+	}
+	if response = apiRequest(a, "GET", resolve, "", mc, ""); response.Code != 422 || !strings.Contains(response.Body.String(), "Choose an available assistant") {
+		t.Fatalf("missing default assistant gave no recovery instructions: %d %s", response.Code, response.Body.String())
+	}
+	bots, err := s.ManagedBots()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bot := range bots {
+		if len(bot.Roles) == 1 && bot.Roles[0] == "work" {
+			config.WorkBot = bot.ID
+		}
+	}
+	config.Grants = []taskflow.Grant{{User: member.ID, Edit: true}}
+	config, err = s.ConfigureProjectTasks(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response = apiRequest(a, "GET", resolve, "", mc, "")
+	var resolution taskflow.BotResolution
+	if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &resolution) != nil || resolution.ConfigVersion != config.Version || resolution.Bots["work"].ID != config.WorkBot {
+		t.Fatalf("configured project failed preflight: %d %s", response.Code, response.Body.String())
+	}
+	input.ConfigVersion = resolution.ConfigVersion
+	bot := resolution.Bots["work"]
+	input.StageBots = map[string]taskflow.BotSelection{"work": {ID: bot.ID, Version: bot.Version}}
+	for _, fromItem := range []bool{true, false} {
+		if !fromItem {
+			input.RequestID, input.Item, input.SourceVersion = model.NewID(), "", 0
+		}
+		payload, _ := json.Marshal(input)
+		response = apiRequest(a, "POST", base+"/tasks", string(payload), mc, mcs)
+		var task taskflow.Task
+		if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &task) != nil || task.ID == "" || task.Item != input.Item || task.Spec.StageBots["work"].Version != bot.Version {
+			t.Fatalf("failed to create task (fromItem=%t): %d %s", fromItem, response.Code, response.Body.String())
+		}
+	}
+}
+
+func TestProjectTaskExecutionReadiness(t *testing.T) {
+	s := testStore(t)
+	owner := testUser(t, s, "readiness-owner")
+	gitProject := testProject(t, s, owner)
+	report := testProject(t, s, owner)
+	sessionFileGit(t, gitProject.Path, "init", "--initial-branch=main")
+	sessionFileGit(t, gitProject.Path, "commit", "--allow-empty", "-m", "base")
+	// Readiness is local; the configured remote need not be reachable now.
+	sessionFileGit(t, gitProject.Path, "remote", "add", "origin", filepath.Join(t.TempDir(), "not-present"))
+	save := func(c taskflow.ProjectConfig) taskflow.ProjectConfig {
+		t.Helper()
+		c, err := s.ConfigureProjectTasks(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	gitConfig := save(taskflow.ProjectConfig{Project: gitProject.ID, Owner: owner.ID})
+	reportConfig := save(taskflow.ProjectConfig{Project: report.ID, Owner: owner.ID,
+		Checks: []taskflow.CheckCommand{{ID: "required", Args: []string{"not-executed"}, Required: true}}})
+	app := NewApp(s, &fakeRunner{}, "", "")
+	defer app.Close()
+	cookie, csrf := loginRequest(t, app, owner.Username)
+	assertCapability := func(project Project, want bool) {
+		t.Helper()
+		response := apiRequest(app, "GET", "/api/projects/"+project.ID+"/capabilities", "", cookie, "")
+		var capability struct {
+			Execute bool `json:"can_execute"`
+		}
+		if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &capability) != nil || capability.Execute != want {
+			t.Fatalf("want can_execute=%t: %d %s", want, response.Code, response.Body.String())
+		}
+	}
+	assertRejected := func(project Project, delivery, completion, review, message string) {
+		t.Helper()
+		base := "/api/projects/" + project.ID
+		query := "/bots/resolve?delivery=" + delivery + "&completion=" + completion + "&review_policy=" + review + "&auto_merge=false"
+		response := apiRequest(app, "GET", base+query, "", cookie, "")
+		if response.Code != 422 || !strings.Contains(response.Body.String(), message) {
+			t.Fatalf("preflight must reject with %q: %d %s", message, response.Code, response.Body.String())
+		}
+		for _, execute := range []bool{false, true} {
+			input := taskflow.CreateTask{RequestID: model.NewID(), Title: "Direct task", Delivery: delivery, Completion: completion, ReviewPolicy: review, Execute: execute}
+			payload, _ := json.Marshal(input)
+			response := apiRequest(app, "POST", base+"/tasks", string(payload), cookie, csrf)
+			if response.Code != 422 || !strings.Contains(response.Body.String(), message) {
+				t.Fatalf("direct task (execute=%t) must reject with %q: %d %s", execute, message, response.Code, response.Body.String())
+			}
+		}
+		var count int
+		if err := s.db.QueryRow(`SELECT (SELECT count(*) FROM project_tasks) + (SELECT count(*) FROM project_task_runs)`).Scan(&count); err != nil || count != 0 {
+			t.Fatalf("rejected preparations persisted tasks/runs: %d %v", count, err)
+		}
+	}
+
+	testAgent(t, s)
+	assertCapability(gitProject, false)
+	assertRejected(gitProject, "merge_branch", "manual", "human", "Configure remote, full upstream and target branch references")
+	gitConfig.Remote, gitConfig.Upstream, gitConfig.Target = "origin", "refs/heads/main", "refs/heads/missing"
+	gitConfig = save(gitConfig)
+	assertRejected(gitProject, "merge_branch", "manual", "human", "Local target branch is unavailable")
+	gitConfig.Target = "refs/heads/main"
+	gitConfig = save(gitConfig)
+	assertCapability(gitProject, true)
+	assertRejected(gitProject, "merge_branch", "manual", "agent", "Agent review requires explicit automatic merge authorization")
+	gitConfig.MergeBot = "missing-merge-bot"
+	gitConfig = save(gitConfig)
+	assertCapability(gitProject, true) // A manual report is still possible.
+	assertRejected(gitProject, "merge_branch", "manual", "human", "Choose an available assistant")
+
+	assertCapability(report, true)
+	assertRejected(report, "worktree_output", "auto", "human", "Non-Git reports require human confirmation")
+	claude, err := s.SaveManagedBot(taskflow.Bot{Name: "Without read-only support", Backend: model.BackendClaude, Roles: []string{"work"}, AllProjects: true}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	originalWork := reportConfig.WorkBot
+	reportConfig.WorkBot = claude.ID
+	reportConfig = save(reportConfig)
+	assertCapability(report, false)
+	assertRejected(report, "worktree_output", "manual", "human", "unsupported_bot_policy")
+	reportConfig.WorkBot = originalWork
+	reportConfig = save(reportConfig)
+	if err := s.saveAgent(AgentInfo{Backend: model.BackendCodex, Enabled: false, Installed: true}); err != nil {
+		t.Fatal(err)
+	}
+	assertCapability(report, false)
+	assertRejected(report, "worktree_output", "manual", "human", "Selected Bot backend is unavailable")
+
+	testAgent(t, s)
+	base := "/api/projects/" + report.ID
+	response := apiRequest(app, "GET", base+"/bots/resolve?delivery=worktree_output&review_policy=human&completion=manual", "", cookie, "")
+	var resolution taskflow.BotResolution
+	if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &resolution) != nil || resolution.ConfigVersion != reportConfig.Version || len(resolution.Bots) != 1 {
+		t.Fatalf("non-Git manual report preflight failed: %d %s", response.Code, response.Body.String())
+	}
+	bot := resolution.Bots["work"]
+	input := taskflow.CreateTask{RequestID: model.NewID(), Title: "Local report", Delivery: "worktree_output",
+		ConfigVersion: resolution.ConfigVersion, Execute: true, StageBots: map[string]taskflow.BotSelection{"work": {ID: bot.ID, Version: bot.Version}}}
+	payload, _ := json.Marshal(input)
+	response = apiRequest(app, "POST", base+"/tasks", string(payload), cookie, csrf)
+	var task taskflow.Task
+	if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &task) != nil || task.Status != "queued" || task.Run == "" {
+		t.Fatalf("prepared manual report did not queue: %d %s", response.Code, response.Body.String())
+	}
+}
+
+func TestProjectTaskInitialBacklogRespectsCollectionLimit(t *testing.T) {
+	s := testStore(t)
+	owner := testUser(t, s, "collection-owner")
+	flow := &taskflow.Store{DB: s.db, Access: s}
+	for _, initial := range []int{49, 50} {
+		t.Run(jsonNumber(initial), func(t *testing.T) {
+			project := testProject(t, s, owner)
+			var collections []taskflow.Collection
+			for range initial {
+				c, err := flow.SaveCollection(owner.ID, project.ID, taskflow.Collection{Name: "Planned collection"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				collections = append(collections, c)
+			}
+			if _, err := s.ConfigureProjectTasks(taskflow.ProjectConfig{Project: project.ID, Owner: owner.ID}); err != nil {
+				t.Fatalf("planning collection count %d blocked task configuration: %v", initial, err)
+			}
+			board, err := flow.Board(owner.ID, project.ID)
+			if err != nil || len(board.Collections) != 50 {
+				t.Fatalf("expected 50 collections, got %d: %v", len(board.Collections), err)
+			}
+			backlogs := 0
+			byID := map[string]taskflow.Collection{}
+			for _, c := range board.Collections {
+				byID[c.ID] = c
+				if c.Name == "Backlog" {
+					backlogs++
+				}
+			}
+			if backlogs != 50-initial {
+				t.Fatalf("expected %d initial Backlog collections, got %d", 50-initial, backlogs)
+			}
+			for _, c := range collections {
+				if saved := byID[c.ID]; saved.Name != c.Name || saved.Version != c.Version {
+					t.Fatalf("configuration changed an existing collection: %+v", c)
+				}
+			}
+			c := collections[0]
+			if _, err := flow.SaveCollection(owner.ID, project.ID, taskflow.Collection{Name: "Overflow"}); err == nil {
+				t.Fatal("save exceeded the collection limit")
+			}
+			if _, err := flow.CopyCollection(owner.ID, project.ID, c.ID, c.Version); err == nil {
+				t.Fatal("copy exceeded the collection limit")
+			}
+			if _, err := flow.Import(owner.ID, project.ID, taskflow.PlanningExport{Schema: 1, Collections: []taskflow.Collection{{ID: "source", Name: "Overflow"}}}); err == nil {
+				t.Fatal("import exceeded the collection limit")
+			}
+			c.Deleted = true
+			if _, err := flow.SaveCollection(owner.ID, project.ID, c); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := flow.SaveCollection(owner.ID, project.ID, taskflow.Collection{Name: "Replacement"}); err != nil {
+				t.Fatalf("deleted collection still consumes capacity: %v", err)
+			}
+		})
 	}
 }
 
@@ -215,14 +493,14 @@ func TestProjectTaskAdministrators(t *testing.T) {
 
 	flow := a.taskStore()
 	for _, admin := range []User{first, second} {
-		if !flow.Allowed(admin.ID, project.ID, "edit", "") || !flow.Allowed(admin.ID, project.ID, "review", "") || !flow.Allowed(admin.ID, project.ID, "merge", config.Target) {
+		if !flow.CanEditPlanning(admin.ID, project.ID) || !flow.Allowed(admin.ID, project.ID, "review", "") || !flow.Allowed(admin.ID, project.ID, "merge", config.Target) {
 			t.Fatalf("missing task privileges for %s", admin.Username)
 		}
 	}
 	if _, err = s.SaveUser(UserInput{ID: first.ID, Username: first.Username, Nickname: first.Nickname, Disabled: true}); err != nil {
 		t.Fatal(err)
 	}
-	if flow.Allowed(first.ID, project.ID, "review", "") || flow.Allowed(first.ID, project.ID, "edit", "") {
+	if flow.Allowed(first.ID, project.ID, "review", "") || flow.CanEditPlanning(first.ID, project.ID) {
 		t.Fatal("disabled administrator kept project privileges")
 	}
 	config.RunTimeoutSeconds = 0
@@ -244,10 +522,14 @@ func TestProjectTaskAdministrators(t *testing.T) {
 
 func TestProjectTasksHTTPPermissionsVersionsAndSessions(t *testing.T) {
 	s := testStore(t)
+	testAgent(t, s)
 	owner := testUser(t, s, "task-owner")
 	member := testUser(t, s, "task-member")
 	outsider := testUser(t, s, "task-outsider")
 	project := testProject(t, s, owner, member)
+	sessionFileGit(t, project.Path, "init", "--initial-branch=dev")
+	sessionFileGit(t, project.Path, "commit", "--allow-empty", "-m", "base")
+	sessionFileGit(t, project.Path, "remote", "add", "origin", filepath.Join(t.TempDir(), "remote"))
 	config, err := s.ConfigureProjectTasks(taskflow.ProjectConfig{Project: project.ID, Owner: owner.ID, Remote: "origin", Upstream: "refs/heads/dev", Target: "refs/heads/dev", Grants: []taskflow.Grant{{User: member.ID, Edit: true}}})
 	if err != nil {
 		t.Fatal(err)

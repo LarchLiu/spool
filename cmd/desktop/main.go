@@ -110,6 +110,9 @@ type panel struct {
 	notificationReader     desktopNotificationReader
 	notificationRevision   uint64
 	notificationRefresh    bool
+	taskProjectRefresh     map[string]struct{}
+	taskProjectContext     context.Context
+	taskProjectCancel      context.CancelFunc
 	pendingNotification    *notificationTarget
 	sessionNotifications   []sessionNotification
 	notificationShow       func(mygo.NotificationOptions) error
@@ -349,6 +352,7 @@ func runDesktop() (runErr error) {
 		if startupProbe != nil {
 			startupProbe.restoreSession(p)
 		}
+		p.refreshDesktopNotificationSession()
 		if p.tab == "Chat" {
 			p.openChat()
 		}

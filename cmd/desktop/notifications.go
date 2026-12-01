@@ -233,10 +233,57 @@ func (p *panel) refreshDesktopNotificationSession() {
 	// Invalidate a cookie lookup that predates login, logout, a page reload or a
 	// preference change. Clear old-account notifications without waiting for it.
 	p.notificationRevision++
+	p.cancelDesktopTaskProjects()
 	p.clearSystemNotifications()
 	p.notificationSession = [32]byte{}
 	p.notificationRefresh = true
 	p.processDesktopNotifications()
+}
+
+func (p *panel) refreshDesktopTaskProject(project string) {
+	if p.quitting || project == "" {
+		return
+	}
+	if p.taskProjectRefresh == nil {
+		p.taskProjectRefresh = make(map[string]struct{})
+	}
+	p.taskProjectRefresh[project] = struct{}{}
+	p.processDesktopNotifications()
+}
+
+func (p *panel) cancelDesktopTaskProjects() {
+	if p.taskProjectCancel != nil {
+		p.taskProjectCancel()
+		p.taskProjectCancel = nil
+		p.taskProjectContext = nil
+	}
+}
+
+func (p *panel) initializeDesktopTaskProjects(identity desktopNotificationSession, all bool, projects map[string]struct{}) {
+	if identity.account == "" || p.serverNetworks == nil || (!all && len(projects) == 0) {
+		return
+	}
+	if p.taskProjectContext == nil {
+		p.taskProjectContext, p.taskProjectCancel = context.WithCancel(p.serverNetworks.ctx)
+	}
+	ctx := p.taskProjectContext
+	p.serverNetworks.run(func(context.Context) {
+		initialize := func(project string) {
+			if err := p.service.InitializeDesktopTaskProjects(ctx, identity.token, project); err != nil && ctx.Err() == nil {
+				log.Printf("event=desktop_task_config_init_failed error=%q", err)
+			}
+		}
+		if all {
+			initialize("")
+			return
+		}
+		for project := range projects {
+			if ctx.Err() != nil {
+				return
+			}
+			initialize(project)
+		}
+	})
 }
 
 func (p *panel) processDesktopNotifications() {
@@ -246,6 +293,7 @@ func (p *panel) processDesktopNotifications() {
 	if p.notificationReader.pending {
 		return
 	}
+	refreshTaskProjects := p.notificationRefresh
 	p.notificationRefresh = false
 	p.setDesktopNotificationFocused(p.desktopNotificationFocused())
 	address, err := p.service.LocalWebURL()
@@ -263,14 +311,19 @@ func (p *panel) processDesktopNotifications() {
 				return
 			}
 			if revision == p.notificationRevision {
+				previousSession := p.notificationSession
 				p.applyDesktopNotificationSession(identity)
+				projects := p.taskProjectRefresh
+				p.taskProjectRefresh = nil
+				p.initializeDesktopTaskProjects(identity, refreshTaskProjects || previousSession != p.notificationSession, projects)
 			}
-			if p.notificationRefresh || len(p.notificationEvents.Events()) != 0 {
+			if p.notificationRefresh || len(p.taskProjectRefresh) != 0 || len(p.notificationEvents.Events()) != 0 {
 				p.processDesktopNotifications()
 			}
 		})
 		return
 	}
+	p.taskProjectRefresh = nil
 	p.applyDesktopNotificationSession(desktopNotificationSession{})
 	if len(p.notificationEvents.Events()) != 0 {
 		p.processDesktopNotifications()
@@ -287,6 +340,7 @@ func (p *panel) applyDesktopNotificationSession(identity desktopNotificationSess
 		session = sha256.Sum256([]byte(token))
 	}
 	if session != p.notificationSession {
+		p.cancelDesktopTaskProjects()
 		p.clearSystemNotifications()
 		p.notificationSession = session
 	}

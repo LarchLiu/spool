@@ -14,12 +14,70 @@ import (
 	"strings"
 	"time"
 
+	"spool/internal/agent"
 	chatmodel "spool/internal/model"
 	"spool/internal/taskflow"
 )
 
 func (a *App) taskStore() *taskflow.Store {
 	return &taskflow.Store{DB: a.store.db, Access: a.store, Changed: func() { a.store.changes.publish(changeNavigation) }}
+}
+
+func (a *App) validateTaskExecution(ctx context.Context, project string, spec taskflow.Spec, checkRefs bool) error {
+	p, err := a.store.Project(project)
+	if err != nil {
+		return err
+	}
+	directory, err := agent.WorkingDirectory(p.Path)
+	if err != nil || p.Path == "" {
+		return fmt.Errorf("project directory is unavailable")
+	}
+	root, _ := gitWorkspace(directory)
+	_, gitErr := readWorkspaceGit(ctx, directory, 4096, "rev-parse", "--git-common-dir")
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	readOnly := gitErr != nil
+	if readOnly {
+		if root != "" || spec.Delivery == "merge_branch" {
+			return fmt.Errorf("Task requires a Git repository with a configured remote")
+		}
+		if spec.Completion == "auto" {
+			return fmt.Errorf("Non-Git reports require human confirmation")
+		}
+	} else {
+		if err := spec.ValidateRepositoryConfig(); err != nil {
+			return err
+		}
+		// The broad capability hint avoids a separate probe for every ref.
+		// Preflight and creation verify the selected local repository settings
+		// without fetching or contacting the remote.
+		if checkRefs {
+			if _, err := readWorkspaceGit(ctx, directory, 4096, "remote", "get-url", "--", spec.Remote); err != nil {
+				return fmt.Errorf("Configured remote is unavailable")
+			}
+			if _, err := readWorkspaceGit(ctx, directory, 4096, "check-ref-format", spec.Upstream); err != nil {
+				return fmt.Errorf("Configure remote, full upstream and target branch references")
+			}
+			if _, err := readWorkspaceGit(ctx, directory, 4096, "show-ref", "--verify", "--quiet", "--", spec.Target); err != nil {
+				return fmt.Errorf("Local target branch is unavailable")
+			}
+		}
+	}
+	agents, err := a.store.Agents()
+	if err != nil {
+		return err
+	}
+	for _, role := range []string{"work", "review", "merge"} {
+		bot, ok := spec.StageBots[role]
+		if !ok {
+			continue
+		}
+		if err := validateTaskBackend(agents, bot, readOnly || role == "review"); err != nil {
+			return err
+		}
+	}
+	return ctx.Err()
 }
 
 func (s *Store) ConfigureProjectTasks(c taskflow.ProjectConfig) (taskflow.ProjectConfig, error) {
@@ -178,18 +236,20 @@ func (h projectTaskHost) Check(ctx context.Context, directory string, check task
 
 func (h projectTaskHost) Execute(ctx context.Context, t taskflow.Task, r taskflow.Run, bind func(string, string) error) error {
 	a := h.app
-	if !a.enabled(r.Bot.Backend) {
-		return fmt.Errorf("Selected Bot backend is unavailable")
+	if !a.store.CanCreateChat(t.Owner, t.Project) {
+		return taskflow.ErrPermission
 	}
-	if (r.Kind == "review" || t.ReadOnly) && r.Bot.Backend != chatmodel.BackendCodex {
-		return fmt.Errorf("unsupported_bot_policy: the selected reviewer backend cannot enforce read-only execution")
-	}
-	chat, err := a.createProjectTaskSession(t, r)
+	readOnly := r.Kind == "review" || t.ReadOnly
+	agents, err := a.store.Agents()
 	if err != nil {
 		return err
 	}
+	if err = validateTaskBackend(agents, r.Bot, readOnly); err != nil {
+		return err
+	}
 	options := chatmodel.CodexOptions{Model: r.Bot.Model, ReasoningEffort: r.Bot.Effort}
-	if err = a.validateSelection(ctx, chat, options); err != nil {
+	chat, err := a.createProjectTaskSession(t, r)
+	if err != nil {
 		return err
 	}
 	permissions, err := a.permissionCatalog(ctx, chat)
@@ -444,27 +504,31 @@ func (a *App) taskFlowRoute(w http.ResponseWriter, r *http.Request, identity aut
 			return
 		}
 	}
+	s.ValidateExecution = func(project string, spec taskflow.Spec) error {
+		return a.validateTaskExecution(r.Context(), project, spec, parts[1] != "capabilities")
+	}
 	if len(parts) == 3 && parts[1] == "bots" && parts[2] == "resolve" && r.Method == "GET" {
 		q := r.URL.Query()
-		selection := map[string]taskflow.BotSelection{}
+		options := taskflow.ExecutionOptions{Delivery: q.Get("delivery"), ReviewPolicy: q.Get("review_policy"), Completion: q.Get("completion"), StageBots: map[string]taskflow.BotSelection{}}
 		for _, role := range []string{"work", "review", "merge"} {
 			version, _ := strconv.Atoi(q.Get(role + "_version"))
-			selection[role] = taskflow.BotSelection{ID: q.Get(role), Version: version}
+			options.StageBots[role] = taskflow.BotSelection{ID: q.Get(role), Version: version}
 		}
-		value, err := s.ResolveBots(user, project, q.Get("delivery"), q.Get("review_policy"), selection)
-		if err == nil {
-			for _, bot := range value.Bots {
-				if err = a.validateTaskBot(r.Context(), bot); err != nil {
-					break
-				}
+		if q.Has("auto_merge") {
+			authorized, err := strconv.ParseBool(q.Get("auto_merge"))
+			if err != nil {
+				taskResponse(w, nil, fmt.Errorf("Invalid task requirements"))
+				return
 			}
+			options.AutoMerge = &authorized
 		}
+		value, err := s.ResolveBots(user, project, options)
 		taskResponse(w, value, err)
 		return
 	}
 	if parts[1] == "capabilities" && len(parts) == 2 && r.Method == "GET" {
 		config, _ := s.Config(project)
-		taskResponse(w, map[string]any{"can_execute": a.store.CanCreateChat(user, project), "can_edit": s.Allowed(user, project, "edit", ""), "can_review": s.Allowed(user, project, "review", ""), "can_merge": s.Allowed(user, project, "merge", config.Target), "target": config.Target, "view_types": []string{"kanban", "table"}, "view_schema_version": 1}, nil)
+		taskResponse(w, map[string]any{"can_execute": s.CanExecute(user, project), "can_edit": s.CanEditPlanning(user, project), "can_review": s.Allowed(user, project, "review", ""), "can_merge": s.Allowed(user, project, "merge", config.Target), "target": config.Target, "view_types": []string{"kanban", "table"}, "view_schema_version": 1}, nil)
 		return
 	}
 	if parts[1] == "task-config" && len(parts) == 2 {
@@ -641,8 +705,40 @@ func (a *App) taskFlowRoute(w http.ResponseWriter, r *http.Request, identity aut
 	apiError(w, 404, "Task resource is unavailable")
 }
 
-func (a *App) validateTaskBot(ctx context.Context, b taskflow.Bot) error {
-	return a.store.validateTaskBot(b)
+func validateTaskBackend(agents []AgentInfo, b taskflow.Bot, readOnly bool) error {
+	if readOnly && b.Backend != chatmodel.BackendCodex {
+		return fmt.Errorf("unsupported_bot_policy: select a backend with verified read-only execution support")
+	}
+	if err := chatmodel.ValidatePermissionMode(b.Backend, b.Permission); err != nil {
+		return err
+	}
+	for _, entry := range agents {
+		if entry.Backend != b.Backend || !entry.Enabled || !entry.Installed {
+			continue
+		}
+		options := chatmodel.CodexOptions{Model: b.Model, ReasoningEffort: b.Effort}
+		if b.Backend == chatmodel.BackendClaude {
+			if err := chatmodel.ValidateClaudeEffort(b.Effort); err != nil {
+				return err
+			}
+			if b.Effort != "" {
+				if options.Model == "" {
+					options.Model = entry.Catalog.DefaultModel
+					if options.Model == "" {
+						options.Model = "default"
+					}
+				}
+				if model, ok := entry.Catalog.Find(options.Model); !ok || len(model.Efforts) == 0 {
+					return fmt.Errorf("This model has no adjustable reasoning level.")
+				}
+			}
+		}
+		if (b.Model != "" || b.Effort != "") && len(entry.Catalog.Models) == 0 {
+			return fmt.Errorf("Refresh the backend model catalog before choosing a model")
+		}
+		return entry.Catalog.Validate(options)
+	}
+	return fmt.Errorf("Selected Bot backend is unavailable")
 }
 
 func (s *Store) validateTaskBot(b taskflow.Bot) error {

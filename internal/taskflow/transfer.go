@@ -19,17 +19,17 @@ func (s *Store) Export(user, project string) (PlanningExport, error) {
 	return out, err
 }
 func (s *Store) Import(user, project string, input PlanningExport) (PlanningExport, error) {
-	if !s.Allowed(user, project, "edit", "") {
+	if !s.CanEditPlanning(user, project) {
 		return PlanningExport{}, ErrPermission
 	}
-	if input.Schema != 1 || len(input.Items) > 5000 || len(input.Collections) > 50 || len(input.Views) > 100 {
+	if input.Schema != 1 || len(input.Items) > 5000 || len(input.Collections) > maxProjectCollections || len(input.Views) > 100 {
 		return PlanningExport{}, fmt.Errorf("Unsupported planning export or size limit exceeded")
 	}
 	board, err := s.Board(user, project)
 	if err != nil {
 		return PlanningExport{}, err
 	}
-	if len(board.Items)+len(input.Items) > 5000 || len(board.Collections)+len(input.Collections) > 50 || len(board.Views)+len(input.Views) > 100 {
+	if len(board.Items)+len(input.Items) > 5000 || len(board.Views)+len(input.Views) > 100 {
 		return PlanningExport{}, fmt.Errorf("Planning import exceeds project limits")
 	}
 	ids := map[string]string{}
@@ -39,6 +39,11 @@ func (s *Store) Import(user, project string, input PlanningExport) (PlanningExpo
 		return out, err
 	}
 	defer tx.Rollback()
+	if len(input.Collections) > 0 {
+		if err := checkCollectionCapacity(tx, project, len(input.Collections)); err != nil {
+			return out, err
+		}
+	}
 	for _, c := range input.Collections {
 		if c.ID == "" || ids[c.ID] != "" || !validText(c.Name, 320) || len(c.Description) > 65536 {
 			return out, fmt.Errorf("Invalid collection import")

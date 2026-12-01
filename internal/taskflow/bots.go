@@ -352,11 +352,14 @@ func (s *Store) saveBot(user string, b Bot, administrator bool) (Bot, error) {
 func (s *Store) resolveBot(user, project, key, role string, version int) (Bot, error) {
 	var b Bot
 	err := s.object("bot", key, &b)
+	if err == ErrNotFound {
+		return b, ErrBotUnavailable
+	}
 	if err != nil {
 		return b, err
 	}
 	if b.Deleted || b.Disabled || b.Archived || !contains(b.Roles, role) || !s.botRight(b, user, project, "use") || !s.projectBotAllowed(project, key, role) {
-		return b, fmt.Errorf("Bot is unavailable for this project or stage")
+		return b, ErrBotUnavailable
 	}
 	if role == "review" && b.Backend != model.BackendCodex {
 		return b, fmt.Errorf("unsupported_bot_policy: select a backend with verified read-only review support")
@@ -445,28 +448,24 @@ type BotResolution struct {
 	Effective     map[string]string `json:"effective_permissions"`
 }
 
-func (s *Store) ResolveBots(user, project, delivery, policy string, selections map[string]BotSelection) (BotResolution, error) {
-	out := BotResolution{Bots: map[string]Bot{}, Effective: map[string]string{}}
-	if !s.Access.CanCreateChat(user, project) {
-		return out, ErrPermission
-	}
-	c, err := s.Config(project)
+type ExecutionOptions struct {
+	ConfigVersion int
+	Delivery      string
+	Completion    string
+	ReviewPolicy  string
+	StageBots     map[string]BotSelection
+	// Nil permits legacy preflight callers to ask about a potential agent
+	// review. Creation always supplies the user's explicit choice.
+	AutoMerge *bool
+}
+
+func (s *Store) ResolveBots(user, project string, options ExecutionOptions) (BotResolution, error) {
+	c, spec, err := s.prepareExecution(user, project, options)
 	if err != nil {
-		return out, err
+		return BotResolution{}, err
 	}
-	out.ConfigVersion, out.Target = c.Version, c.Target
-	for role, key := range map[string]string{"work": c.WorkBot, "review": c.ReviewBot, "merge": c.MergeBot} {
-		if role == "review" && (policy != "agent" || delivery != "merge_branch") || role == "merge" && delivery != "merge_branch" {
-			continue
-		}
-		selected := selections[role]
-		if selected.ID != "" {
-			key = selected.ID
-		}
-		b, e := s.resolveBot(user, project, key, role, selected.Version)
-		if e != nil {
-			return out, e
-		}
+	out := BotResolution{ConfigVersion: c.Version, Target: spec.Target, Bots: spec.StageBots, Effective: map[string]string{}}
+	for role, b := range out.Bots {
 		if !s.CanInspectBot(user, b.ID) {
 			b.Prompt = ""
 		}
@@ -477,4 +476,80 @@ func (s *Store) ResolveBots(user, project, delivery, policy string, selections m
 		}
 	}
 	return out, nil
+}
+
+// CanExecute reports if the defaults can start at least one kind of task.
+// Explicit stage choices and policies are checked by the creation preflight.
+func (s *Store) CanExecute(user, project string) bool {
+	// A manual report uses only the development Bot. Git-backed reports
+	// share repository prerequisites with merge delivery, which needs more Bots.
+	_, _, err := s.prepareExecution(user, project, ExecutionOptions{Delivery: "worktree_output", ReviewPolicy: "human"})
+	return err == nil
+}
+
+func (s *Store) prepareExecution(user, project string, options ExecutionOptions) (ProjectConfig, Spec, error) {
+	if !s.Access.CanCreateChat(user, project) {
+		return ProjectConfig{}, Spec{}, ErrPermission
+	}
+	c, err := s.Config(project)
+	if err != nil {
+		return c, Spec{}, err
+	}
+	if options.ConfigVersion > 0 && options.ConfigVersion != c.Version {
+		return c, Spec{}, ErrConflict
+	}
+	if options.Delivery == "" {
+		options.Delivery = "merge_branch"
+	}
+	if options.Completion == "" {
+		options.Completion = "manual"
+	}
+	if options.ReviewPolicy == "" {
+		options.ReviewPolicy = c.ReviewPolicy
+	}
+	spec := Spec{Version: 1, Delivery: options.Delivery, Completion: options.Completion, Remote: c.Remote,
+		Upstream: c.Upstream, Target: c.Target, ReviewPolicy: options.ReviewPolicy, MaxReviewCycles: c.MaxReviewCycles,
+		Checks: c.Checks, RunTimeoutSeconds: c.RunTimeoutSeconds, StageBots: map[string]Bot{}}
+	if (spec.Delivery != "merge_branch" && spec.Delivery != "worktree_output") || (spec.ReviewPolicy != "human" && spec.ReviewPolicy != "agent") || (spec.Completion != "auto" && spec.Completion != "manual") {
+		return c, spec, fmt.Errorf("Invalid task requirements")
+	}
+	if spec.Delivery == "merge_branch" && spec.ReviewPolicy == "agent" &&
+		(options.AutoMerge != nil && !*options.AutoMerge || !c.allows(user, "review", "") || !c.allows(user, "merge", c.Target)) {
+		return c, spec, fmt.Errorf("Agent review requires explicit automatic merge authorization")
+	}
+	if options.AutoMerge != nil && *options.AutoMerge {
+		spec.AutoMergeBy = user
+	}
+	if spec.Delivery == "worktree_output" && spec.Completion == "auto" {
+		required := false
+		for _, check := range spec.Checks {
+			required = required || check.Required
+		}
+		if !required {
+			return c, spec, fmt.Errorf("Automatic completion requires a configured required check")
+		}
+	}
+	if spec.Delivery == "merge_branch" {
+		if err := spec.ValidateRepositoryConfig(); err != nil {
+			return c, spec, err
+		}
+	}
+	for _, stage := range []struct{ role, bot string }{{"work", c.WorkBot}, {"review", c.ReviewBot}, {"merge", c.MergeBot}} {
+		if stage.role == "review" && spec.ReviewPolicy != "agent" || stage.role != "work" && spec.Delivery != "merge_branch" {
+			continue
+		}
+		selection := options.StageBots[stage.role]
+		if selection.ID == "" {
+			selection.ID = stage.bot
+		}
+		b, err := s.resolveBot(user, project, selection.ID, stage.role, selection.Version)
+		if err != nil {
+			return c, spec, err
+		}
+		spec.StageBots[stage.role] = b
+	}
+	if s.ValidateExecution != nil {
+		err = s.ValidateExecution(project, spec)
+	}
+	return c, spec, err
 }

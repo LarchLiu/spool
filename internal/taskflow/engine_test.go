@@ -1006,10 +1006,10 @@ func TestProjectBotBindingsRestrictStagesWithoutChangingSharedBot(t *testing.T) 
 	if err != nil || len(bots) != 1 || len(bots[0].Roles) != 1 || bots[0].Roles[0] != "work" {
 		t.Fatalf("stage projection: %+v %v", bots, err)
 	}
-	if _, err = f.s.ResolveBots("member", "project", "merge_branch", "human", nil); err == nil {
+	if _, err = f.s.ResolveBots("member", "project", ExecutionOptions{Delivery: "merge_branch", ReviewPolicy: "human"}); err == nil {
 		t.Fatal("unbound merge stage accepted")
 	}
-	resolution, err := f.s.ResolveBots("member", "project", "worktree_output", "human", nil)
+	resolution, err := f.s.ResolveBots("member", "project", ExecutionOptions{Delivery: "worktree_output", ReviewPolicy: "human"})
 	if err != nil || resolution.Bots["work"].ID != b.ID {
 		t.Fatal("bound development unavailable", err)
 	}

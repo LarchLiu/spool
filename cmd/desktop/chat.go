@@ -275,8 +275,8 @@ func (p *panel) loadDesktopServerChat(id, address string) error {
 						// A background page can switch accounts while its Wiki window is open.
 						closeDesktopProjectPlugins(state)
 					}
-					if id == localDesktopServer && p.chatView == view {
-						if hasViewHint {
+					if id == localDesktopServer {
+						if hasViewHint && p.chatView == view {
 							p.notificationChat = viewHint.chat
 							p.setDesktopNotificationFocused(p.desktopNotificationFocused())
 						}

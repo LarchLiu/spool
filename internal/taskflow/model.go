@@ -12,9 +12,11 @@ import (
 )
 
 var (
-	ErrNotFound   = errors.New("Task resource is unavailable")
-	ErrConflict   = errors.New("The resource changed; refresh before retrying")
-	ErrPermission = errors.New("Permission is required for this action")
+	ErrNotFound       = errors.New("Task resource is unavailable")
+	ErrConflict       = errors.New("The resource changed; refresh before retrying")
+	ErrPermission     = errors.New("Permission is required for this action")
+	ErrNotConfigured  = errors.New("Ask a server administrator to configure task settings for this project first.")
+	ErrBotUnavailable = errors.New("Choose an available assistant for this project and stage.")
 )
 
 type Bot struct {

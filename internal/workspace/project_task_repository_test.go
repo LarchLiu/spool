@@ -48,6 +48,35 @@ func TestProjectTaskRepository(t *testing.T) {
 	}
 }
 
+func TestTaskRepositoryDefaultsWithoutTracking(t *testing.T) {
+	s := testStore(t)
+	owner := testUser(t, s, "git-defaults-owner")
+	p := testProject(t, s, owner)
+	remote := t.TempDir()
+	sessionFileGit(t, remote, "init", "-b", "integration")
+	sessionFileGit(t, remote, "commit", "--allow-empty", "-m", "initial")
+	sessionFileGit(t, p.Path, "clone", "--origin", "team", remote, ".")
+	sessionFileGit(t, p.Path, "switch", "-c", "local-target")
+	// 本地初始化不得通过列表查询猜测上游或依赖远程可用。
+	sessionFileGit(t, p.Path, "remote", "set-url", "team", remote+"/missing")
+	token, _, err := s.login(owner.Username, "test-password-2026")
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := &Service{Store: s}
+	if err := service.InitializeDesktopTaskProjects(t.Context(), token, p.ID); err != nil {
+		t.Fatal(err)
+	}
+	config, err := s.ProjectTaskConfig(p.ID)
+	if err != nil || config.Remote != "team" || config.Target != "refs/heads/local-target" || config.Upstream != "" {
+		t.Fatalf("local defaults: %+v, %v", config, err)
+	}
+	info, err := s.ProjectTaskRepository(t.Context(), p.ID, "")
+	if err != nil || info.Defaults.Remote != config.Remote || info.Defaults.Target != config.Target || info.Warning == "" {
+		t.Fatalf("settings did not use the same local defaults: %+v, %v", info, err)
+	}
+}
+
 func TestProjectTaskRepositoryAccessAndNonGit(t *testing.T) {
 	s := testStore(t)
 	owner := testUser(t, s, "git-choices-owner")

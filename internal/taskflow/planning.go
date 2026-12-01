@@ -2,10 +2,25 @@ package taskflow
 
 import (
 	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 )
+
+func (s *Store) CanEditPlanning(user, project string) bool {
+	if !s.Access.CanAccessProject(user, project) {
+		return false
+	}
+	config, err := s.Config(project)
+	// Bootstrap planning only; execution, review, and merge still require
+	// an explicit project task configuration.
+	if errors.Is(err, ErrNotConfigured) {
+		return s.Access.CanCreateChat(user, project)
+	}
+	return err == nil && config.allows(user, "edit", "")
+}
 
 type Board struct {
 	Items       []Item       `json:"items"`
@@ -22,7 +37,7 @@ type ExtractItems struct {
 }
 
 func (s *Store) ExtractItems(user, project string, input ExtractItems) ([]Item, error) {
-	if !s.Allowed(user, project, "edit", "") {
+	if !s.CanEditPlanning(user, project) {
 		return nil, ErrPermission
 	}
 	if !validText(input.RequestID, 128) || len(input.Markdown) > 65536 {
@@ -142,7 +157,7 @@ func (s *Store) Board(user, project string) (Board, error) {
 		}
 	}
 	b.Collections = collections
-	b.CanEdit = s.Allowed(user, project, "edit", "")
+	b.CanEdit = s.CanEditPlanning(user, project)
 	return b, nil
 }
 
@@ -163,7 +178,7 @@ func ItemStatus(t Task) string {
 }
 
 func (s *Store) SaveItem(user, project string, item Item) (Item, error) {
-	if !s.Allowed(user, project, "edit", "") {
+	if !s.CanEditPlanning(user, project) {
 		return item, ErrPermission
 	}
 	if !validText(item.Title, 640) || len(item.Description)+len(item.Acceptance) > 65536 || len(item.Labels) > 30 || len(item.Collections) > 50 {
@@ -234,8 +249,33 @@ func (s *Store) SaveItem(user, project string, item Item) (Item, error) {
 	return item, err
 }
 
+const maxProjectCollections = 50
+
+func countCollections(tx *sql.Tx, project string) (int, error) {
+	var count int
+	err := tx.QueryRow(`SELECT count(*) FROM taskflow_objects WHERE kind='collection' AND project_id=? AND COALESCE(json_extract(body,'$.deleted'),0)=0`, project).Scan(&count)
+	return count, err
+}
+
+func checkCollectionCapacity(tx *sql.Tx, project string, added int) error {
+	count, err := countCollections(tx, project)
+	if err == nil && count+added > maxProjectCollections {
+		return fmt.Errorf("Collection limit reached")
+	}
+	return err
+}
+
+func initializeBacklog(tx *sql.Tx, project string) error {
+	count, err := countCollections(tx, project)
+	if err != nil || count >= maxProjectCollections {
+		return err
+	}
+	collection := Collection{ID: id(), Project: project, Version: 1, Name: "Backlog"}
+	return saveObject(tx, "collection", collection.ID, project, "", 1, collection)
+}
+
 func (s *Store) SaveCollection(user, project string, c Collection) (Collection, error) {
-	if !s.Allowed(user, project, "edit", "") {
+	if !s.CanEditPlanning(user, project) {
 		return c, ErrPermission
 	}
 	if !validText(c.Name, 320) || len(c.Description) > 65536 {
@@ -244,29 +284,30 @@ func (s *Store) SaveCollection(user, project string, c Collection) (Collection, 
 	if len(c.Order) > 5000 {
 		return c, fmt.Errorf("Collection order limit exceeded")
 	}
-	if c.ID == "" {
-		all, err := listObjects[Collection](s, "collection", project)
-		if err != nil {
-			return c, err
-		}
-		if len(all) >= 50 {
-			return c, fmt.Errorf("Collection limit reached")
-		}
-		c.ID = id()
-		c.Version = 0
-	} else {
-		var old Collection
-		if err := s.object("collection", c.ID, &old); err != nil || old.Project != project {
-			return c, ErrNotFound
-		}
-	}
-	c.Project = project
-	c.Version++
 	tx, err := s.DB.Begin()
 	if err != nil {
 		return c, err
 	}
 	defer tx.Rollback()
+	newCollection := c.ID == ""
+	var old Collection
+	if newCollection {
+		c.ID = id()
+		c.Version = 0
+	} else {
+		var body string
+		err = tx.QueryRow(`SELECT body FROM taskflow_objects WHERE kind='collection' AND id=? AND project_id=?`, c.ID, project).Scan(&body)
+		if err = decode(body, &old, err); err != nil {
+			return c, err
+		}
+	}
+	if (newCollection || old.Deleted) && !c.Deleted {
+		if err = checkCollectionCapacity(tx, project, 1); err != nil {
+			return c, err
+		}
+	}
+	c.Project = project
+	c.Version++
 	err = saveObject(tx, "collection", c.ID, project, "", c.Version, c)
 	if err == nil && c.Deleted {
 		rows, e := tx.Query(`SELECT body FROM taskflow_objects WHERE kind='item' AND project_id=?`, project)
@@ -383,7 +424,7 @@ func validateView(v View) error {
 }
 
 func (s *Store) CopyCollection(user, project, key string, version int) (Collection, error) {
-	if !s.Allowed(user, project, "edit", "") {
+	if !s.CanEditPlanning(user, project) {
 		return Collection{}, ErrPermission
 	}
 	tx, err := s.DB.Begin()
@@ -391,25 +432,16 @@ func (s *Store) CopyCollection(user, project, key string, version int) (Collecti
 		return Collection{}, err
 	}
 	defer tx.Rollback()
-	collections, err := queryObjects[Collection](tx, "collection", project)
-	if err != nil {
+	if err := checkCollectionCapacity(tx, project, 1); err != nil {
 		return Collection{}, err
 	}
 	var source Collection
-	count := 0
-	for _, c := range collections {
-		if c.Deleted {
-			continue
-		}
-		count++
-		if c.ID == key {
-			source = c
-		}
+	var body string
+	err = tx.QueryRow(`SELECT body FROM taskflow_objects WHERE kind='collection' AND id=? AND project_id=?`, key, project).Scan(&body)
+	if err = decode(body, &source, err); err != nil {
+		return source, err
 	}
-	if count >= 50 {
-		return Collection{}, fmt.Errorf("Collection limit reached")
-	}
-	if source.ID == "" {
+	if source.Deleted {
 		return source, ErrNotFound
 	}
 	if source.Version != version {

@@ -43,13 +43,26 @@ type repositorySync struct {
 	At       int64  `json:"at"`
 }
 
+// ValidateRepositoryConfig checks the settings required for Git-backed delivery.
+func (s Spec) ValidateRepositoryConfig() error {
+	if s.Remote == "" || strings.HasPrefix(s.Remote, "-") || !validBranchRef(s.Upstream) || !validBranchRef(s.Target) {
+		return fmt.Errorf("Configure remote, full upstream and target branch references")
+	}
+	return nil
+}
+
+func validBranchRef(ref string) bool {
+	return strings.HasPrefix(ref, "refs/heads/") && len(ref) > len("refs/heads/") &&
+		!strings.ContainsAny(ref, " ~^:?*[\\\t\r\n") && !strings.Contains(ref, "..")
+}
+
 // Sync pins the exact fetched revision in a task-owned ref, avoiding FETCH_HEAD
 // races and leaving all user branches and working copies untouched.
 func (r Repository) Sync(ctx context.Context, t Task, run Run) (*repositorySync, error) {
-	if t.Spec.Remote == "" || strings.HasPrefix(t.Spec.Remote, "-") || !strings.HasPrefix(t.Spec.Upstream, "refs/heads/") || !strings.HasPrefix(t.Spec.Target, "refs/heads/") {
-		return nil, fmt.Errorf("Configure remote, full upstream and target branch references")
+	if err := t.Spec.ValidateRepositoryConfig(); err != nil {
+		return nil, err
 	}
-	if _, err := r.run(ctx, "remote", "get-url", t.Spec.Remote); err != nil {
+	if _, err := r.run(ctx, "remote", "get-url", "--", t.Spec.Remote); err != nil {
 		return nil, fmt.Errorf("Configured remote is unavailable")
 	}
 	if _, err := r.run(ctx, "check-ref-format", t.Spec.Upstream); err != nil {

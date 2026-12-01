@@ -1,6 +1,7 @@
 package taskflow
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -33,6 +34,8 @@ type Store struct {
 	DB      *sql.DB
 	Access  Access
 	Changed func()
+	// ValidateExecution checks host prerequisites before accepting a new task.
+	ValidateExecution func(project string, spec Spec) error
 }
 
 func (s *Store) changed() {
@@ -109,6 +112,9 @@ func queryObjects[T any](db interface {
 func (s *Store) Config(project string) (ProjectConfig, error) {
 	var c ProjectConfig
 	err := s.object("project_config", project, &c)
+	if errors.Is(err, ErrNotFound) {
+		err = ErrNotConfigured
+	}
 	return c, err
 }
 
@@ -228,9 +234,42 @@ func (s *Store) configure(c ProjectConfig, requireAllAdminsActive bool) (Project
 		return c, err
 	}
 	defer tx.Rollback()
+	return s.saveConfig(tx, c)
+}
+
+// InitializeConfig 保存本机自动配置。调用方在同一个事务中校验来源并读取当前成员授权，
+// 使项目路径、账号会话或成员权限的变化与首次写入有明确的先后顺序。
+func (s *Store) InitializeConfig(ctx context.Context, project, admin, remote, upstream, target string, grants func(*sql.Tx) ([]Grant, error)) error {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	members, err := grants(tx)
+	if err != nil {
+		return err
+	}
+	if len(members) > 1000 {
+		return fmt.Errorf("Project configuration exceeds its size budget")
+	}
+	c := ProjectConfig{
+		Project: project, AdminIDs: []string{admin}, Owner: admin, Grants: members,
+		Remote: remote, Upstream: upstream, Target: target, ReviewPolicy: "human", MaxReviewCycles: 3,
+	}
+	_, err = s.saveConfig(tx, c)
+	return err
+}
+
+func (s *Store) saveConfig(tx *sql.Tx, c ProjectConfig) (ProjectConfig, error) {
 	if c.Version == 0 {
-		collection := Collection{ID: id(), Project: c.Project, Version: 1, Name: "Backlog"}
-		if err = saveObject(tx, "collection", collection.ID, c.Project, "", 1, collection); err != nil {
+		var exists bool
+		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM taskflow_objects WHERE kind='project_config' AND id=?)`, c.Project).Scan(&exists); err != nil {
+			return c, err
+		}
+		if exists {
+			return c, ErrConflict
+		}
+		if err := initializeBacklog(tx, c.Project); err != nil {
 			return c, err
 		}
 		if c.WorkBot == "" {
@@ -244,7 +283,7 @@ func (s *Store) configure(c ProjectConfig, requireAllAdminsActive bool) (Project
 		}
 	}
 	c.Version++
-	err = saveObject(tx, "project_config", c.Project, c.Project, c.Owner, c.Version, c)
+	err := saveObject(tx, "project_config", c.Project, c.Project, c.Owner, c.Version, c)
 	if err == nil {
 		err = tx.Commit()
 	}
