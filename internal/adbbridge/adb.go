@@ -104,15 +104,24 @@ func (c CLI) run(ctx context.Context, timeout time.Duration, stdin string, args 
 }
 
 func (c CLI) Connect(ctx context.Context, serial string) (string, error) {
+	if err := c.prepareServer(ctx); err != nil {
+		return "", err
+	}
 	// adb itself waits up to ten seconds for the transport handshake.
 	return c.run(ctx, 25*time.Second, "", "connect", serial)
 }
 
 func (c CLI) Disconnect(ctx context.Context, serial string) {
+	if c.prepareServer(ctx) != nil {
+		return
+	}
 	_, _ = c.run(ctx, 10*time.Second, "", "disconnect", serial)
 }
 
 func (c CLI) WaitForDevice(ctx context.Context, serial string) error {
+	if err := c.prepareServer(ctx); err != nil {
+		return err
+	}
 	_, err := c.run(ctx, 0, "", "-s", serial, "wait-for-device")
 	return err
 }
@@ -120,5 +129,8 @@ func (c CLI) WaitForDevice(ctx context.Context, serial string) error {
 // Pair passes the code on standard input so it never appears in the host's
 // process list.
 func (c CLI) Pair(ctx context.Context, address, code string) (string, error) {
+	if err := c.prepareServer(ctx); err != nil {
+		return "", err
+	}
 	return c.run(ctx, 40*time.Second, code+"\n", "pair", address)
 }

@@ -6,6 +6,23 @@ appears on the host as `127.0.0.1:<port>`; use it with `adb -s 127.0.0.1:<port>`
 Spool tries to reuse the same serial for the same share while the server is
 running. Check the current serial after reconnecting or restarting the server.
 
+The host uses its shared ADB server. Quitting Spool disconnects its shared
+phones and leaves that server available to other Android tools. On macOS,
+Spool launches ADB with independent process attribution, so an ADB server it
+starts does not keep Spool in the Dock or trigger a background-running alert
+after quitting.
+
+An ADB server started by an older Spool version keeps its original attribution
+until it exits. To clear that existing association, finish any active Android
+debugging and run these commands in the macOS **Terminal app** (outside Spool
+and its agents). This restarts the shared ADB server and interrupts its current
+device connections:
+
+```sh
+adb kill-server
+adb start-server
+```
+
 ## Trust model
 
 - A shared phone is visible to **every process of the host's OS user**,
