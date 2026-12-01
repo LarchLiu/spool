@@ -22,7 +22,6 @@ func TestPersistentAgentCleansUpProcessGroup(t *testing.T) {
 			request := newAgentFixture(t, backend)
 			request.Prompt = "spawn-child"
 			runner := newTestRunner(t)
-			runner.IdleTimeout = 100 * time.Millisecond
 			runFixture(t, runner, request)
 			process := currentProcess(t, runner, request.ChatID)
 			data, err := os.ReadFile(filepath.Join(request.WorkingDirectory, "child-pid.txt"))
@@ -37,6 +36,7 @@ func TestPersistentAgentCleansUpProcessGroup(t *testing.T) {
 			if !processIsRunning(child) {
 				t.Fatal("child exited before idle cleanup")
 			}
+			runner.SetIdleTimeout(100 * time.Millisecond)
 			waitProcessExit(t, process)
 			for _, pid := range []int{process.cmd.Process.Pid, child} {
 				deadline := time.Now().Add(2 * time.Second)

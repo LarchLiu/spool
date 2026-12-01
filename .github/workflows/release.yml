@@ -24,7 +24,7 @@ env:
 jobs:
   prepare:
     name: Verify and prepare release
-    runs-on: macos-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     outputs:
       commit: ${{ steps.source.outputs.commit }}
@@ -48,10 +48,6 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version-file: .bun-version
-      - name: Prepare installer security test dependencies
-        run: |
-          brew list openssl@3 >/dev/null 2>&1 || brew install openssl@3
-          echo "$(brew --prefix openssl@3)/bin" >> "$GITHUB_PATH"
       - name: Test release tooling
         run: bun test tools/*.test.mjs
       - name: Resolve published changelog base
@@ -134,6 +130,11 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: release-resources
+      - name: Test macOS Go packages with race detection
+        if: matrix.target == 'darwin-arm64'
+        run: >-
+          sh tools/run.sh release-go-test-macos bun tools/go-test.mjs -race -v -timeout=10m
+          ./internal/adbbridge ./internal/appupdate ./internal/netproxy ./internal/screencapture ./internal/voxl/...
       - name: Install NSIS for Windows installers
         if: startsWith(matrix.target, 'windows-')
         run: sudo apt-get update && sudo apt-get install -y nsis
