@@ -103,6 +103,22 @@ func projectPluginPageBound(address, current string) bool {
 	return query.Encode() == entry.Query().Encode()
 }
 
+func projectPluginTaskNavigation(address, target string, request projectPluginRequest) (notificationTarget, bool) {
+	if request.ID != "kanban" || !chatNavigationAllowed(address, target) {
+		return notificationTarget{}, false
+	}
+	u, err := url.Parse(target)
+	entry, _ := url.Parse(address)
+	// LocalWebURL returns a bare origin; browsers serialize its root as "/".
+	if entry.Path == "" {
+		entry.Path = "/"
+	}
+	if err != nil || u.Path != entry.Path || u.Query().Get("view") != "tasks" || u.Query().Get("project") != request.Project || (u.Query().Get("task") != "" && !chatmodel.ValidID(u.Query().Get("task"))) {
+		return notificationTarget{}, false
+	}
+	return notificationTarget{URL: u.RequestURI(), User: request.Account}, true
+}
+
 func closeDesktopProjectPlugins(chat *desktopServerChat) {
 	// OnClosed removes the entry. Work on a copy because callbacks can run inline.
 	windows := make([]*mygo.Window, 0, len(chat.projectPlugins))
@@ -187,15 +203,11 @@ func (p *panel) openProjectPlugin(id string, chat *desktopServerChat, request pr
 		}
 	})
 	page.SetWindowOpenHandler(func(open mygo.WindowOpenRequest) *mygo.WindowOptions {
-		if request.ID == "kanban" && chatNavigationAllowed(chat.address, open.URL) {
-			u, e := url.Parse(open.URL)
-			entry, _ := url.Parse(chat.address)
-			if e == nil && u.Path == entry.Path && u.Query().Get("view") == "tasks" && u.Query().Get("project") == request.Project && (u.Query().Get("task") == "" || chatmodel.ValidID(u.Query().Get("task"))) && chat.view != nil && chat.authenticated {
-				_ = p.selectDesktopServer(id)
-				_ = desktopNotificationOpen.EmitPage(chat.view.Page(), notificationTarget{URL: u.RequestURI(), User: request.Account})
-				p.openChat()
-				return nil
-			}
+		if target, ok := projectPluginTaskNavigation(chat.address, open.URL, request); ok && chat.view != nil && chat.authenticated {
+			_ = p.selectDesktopServer(id)
+			_ = desktopNotificationOpen.EmitPage(chat.view.Page(), target)
+			p.openChat()
+			return nil
 		}
 		p.openChatLink(open.URL)
 		return nil

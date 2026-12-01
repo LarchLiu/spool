@@ -75,3 +75,59 @@ func TestProjectPluginPageBindingAllowsReaderDocumentNavigation(t *testing.T) {
 		}
 	}
 }
+
+func TestProjectPluginTaskNavigationReturnsToDesktopWorkspace(t *testing.T) {
+	request := projectPluginRequest{ID: "kanban", Project: "project-123", Account: "account-123"}
+	mount := "/web/" + strings.Repeat("a", 52) + "/"
+	for _, address := range []string{
+		"http://127.0.0.1:8787", // LocalWebURL has no trailing slash in packaged builds.
+		"http://127.0.0.1:8787/",
+		"http://[::1]:8787",
+		"https://relay.example" + mount,
+	} {
+		t.Run(address, func(t *testing.T) {
+			for _, task := range []string{"", "task-123"} {
+				target, err := url.Parse(address)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if target.Path == "" {
+					target.Path = "/"
+				}
+				query := url.Values{"view": {"tasks"}, "project": {request.Project}}
+				if task != "" {
+					query.Set("task", task)
+				}
+				target.RawQuery = query.Encode()
+				got, ok := projectPluginTaskNavigation(address, target.String(), request)
+				want := notificationTarget{URL: target.RequestURI(), User: request.Account}
+				if !ok || got != want {
+					t.Fatalf("task link fell through to the browser: got %+v, %v; want %+v", got, ok, want)
+				}
+			}
+		})
+	}
+}
+
+func TestProjectPluginTaskNavigationKeepsServerProjectAndPluginBinding(t *testing.T) {
+	request := projectPluginRequest{ID: "kanban", Project: "project-123", Account: "account-123"}
+	mount := "/web/" + strings.Repeat("a", 52) + "/"
+	address := "https://relay.example" + mount
+	for _, target := range []string{
+		"https://other.example" + mount + "?view=tasks&project=project-123",
+		"https://relay.example/?view=tasks&project=project-123",
+		"https://relay.example/web/" + strings.Repeat("b", 52) + "/?view=tasks&project=project-123",
+		address + "kanban.html?view=tasks&project=project-123",
+		address + "?view=tasks&project=other-project",
+		address + "?view=chats&project=project-123",
+		address + "?view=tasks&project=project-123&task=../private",
+	} {
+		if got, ok := projectPluginTaskNavigation(address, target, request); ok {
+			t.Errorf("unrelated link routed to the desktop task workspace: %s (%+v)", target, got)
+		}
+	}
+	request.ID = "wiki"
+	if _, ok := projectPluginTaskNavigation(address, address+"?view=tasks&project=project-123", request); ok {
+		t.Fatal("Wiki link routed through the Kanban task action")
+	}
+}
