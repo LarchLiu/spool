@@ -25,9 +25,11 @@
   cursor: pointer;
 }
 .tf-workspace
-  button:hover:not(:disabled):not(.segmented-tab):not(.avatar-dialog button),
-.tf-modal button:hover:not(:disabled):not(.segmented-tab),
-.tf-board button:hover:not(:disabled):not(.segmented-tab) {
+  button:hover:not(:disabled):where(
+    :not(.segmented-tab):not(.avatar-dialog button)
+  ),
+.tf-modal button:hover:not(:disabled):where(:not(.segmented-tab)),
+.tf-board button:hover:not(:disabled):where(:not(.segmented-tab)) {
   background: var(--hover);
 }
 .tf-workspace .tf-primary,
@@ -372,6 +374,12 @@
 }
 .tf-modal > .tf-toolbar {
   margin-bottom: 20px;
+}
+.tf-modal > .tf-toolbar:first-child {
+  margin-bottom: 16px;
+}
+.tf-modal > .tf-toolbar > h2 {
+  margin-block: 0;
 }
 .tf-modal h2 {
   font-size: 18px;

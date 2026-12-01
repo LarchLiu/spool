@@ -325,7 +325,8 @@ final class NativeUi extends WebPalette {
         view.setStateListAnimator(null);
         view.setDefaultFocusHighlightEnabled(false);
         view.setBackground(states(accent ? primary : soft, 9, 0,
-                accent ? primaryHover : controlActive, accent ? primary : soft));
+                accent ? primaryHover : controlActive, accent ? primary : soft,
+                accent ? primaryHover : controlHover));
         view.setOnClickListener(v -> click.run());
         return view;
     }

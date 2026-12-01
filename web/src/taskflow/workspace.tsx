@@ -276,6 +276,15 @@ function TaskWorkspaceContent(props: Props) {
     >
       <header className="tf-header">
         <div className="tf-title">
+          {props.onClose && (
+            <button
+              className="icon"
+              onClick={props.onClose}
+              aria-label={t("Back to chats")}
+            >
+              <ChevronLeft size={18} />
+            </button>
+          )}
           <ListTodo size={19} className="tf-task-mark" />
           <h1>{t(screen === "tasks" ? "Tasks" : "Assistants")}</h1>
           {screen === "tasks" && (
@@ -306,15 +315,6 @@ function TaskWorkspaceContent(props: Props) {
                 </button>
               )}
             </>
-          )}
-          {props.onClose && (
-            <button
-              className="icon"
-              onClick={props.onClose}
-              aria-label={t("Back to chats")}
-            >
-              <ChevronLeft size={18} />
-            </button>
           )}
           <button
             className="icon"

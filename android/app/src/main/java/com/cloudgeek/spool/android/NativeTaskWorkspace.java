@@ -16,6 +16,7 @@ final class NativeTaskWorkspace extends Dialog {
   private final NativeFileBrowser.Write write;
   private final String project, account, endpoint;
   private final LinearLayout shell, body, toolbar;
+  private final ImageView headerMark;
   private final ScrollView scroll;
   private int restoreScroll = -1, savedScroll;
   private final TextView notice;
@@ -111,7 +112,12 @@ final class NativeTaskWorkspace extends Dialog {
         });
     LinearLayout header = ui.row();
     header.setPadding(ui.dp(8), ui.dp(12), ui.dp(8), ui.dp(12));
-    header.addView(ui.icon("back", 18, ui.t("Back"), this::back));
+    header.addView(ui.icon("chevron_left", 18, ui.t("Back"), this::back));
+    headerMark = ui.decorativeIcon(screen.equals("kanban") ? "columns" : "list_todo", 19);
+    headerMark.setImageTintList(android.content.res.ColorStateList.valueOf(ui.primary));
+    LinearLayout.LayoutParams markParams = new LinearLayout.LayoutParams(ui.dp(19), ui.dp(19));
+    markParams.setMargins(ui.dp(8), 0, ui.dp(12), 0);
+    header.addView(headerMark, markParams);
     TextView title = ui.bold(name, 14);
     title.setSingleLine(true);
     title.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -247,7 +253,8 @@ final class NativeTaskWorkspace extends Dialog {
   private void back() {
     if (editing) {
       editing = false;
-      load();
+      notice.setText("");
+      render();
     } else if (!selected.isEmpty()) {
       selected = "";
       load();
@@ -261,6 +268,7 @@ final class NativeTaskWorkspace extends Dialog {
         (value, error) -> {
           if (closed || token != epoch) return;
           if (error != null) {
+            notice.setVisibility(View.VISIBLE);
             notice.setText(error.getMessage());
             return;
           }
@@ -461,6 +469,7 @@ final class NativeTaskWorkspace extends Dialog {
   private void save(String path, JSONObject value, Runnable done) {
     if (busy || closed) return;
     busy = true;
+    notice.setVisibility(View.VISIBLE);
     notice.setText(ui.t("Saving…"));
     int token = epoch;
     write.write(
@@ -598,6 +607,8 @@ final class NativeTaskWorkspace extends Dialog {
   private String choice(NativeSelect input) { return input.value(); }
 
   private void tabs() {
+    headerMark.setImageDrawable(NativeIcons.drawable(ui.context,
+        screen.equals("kanban") ? "columns" : "list_todo", ui.primary, ui.dp(19)));
     toolbar.removeAllViews();
     toolbar.setVisibility(View.VISIBLE);
     NativeTabs tabs = new NativeTabs(ui, ui.t("Tasks"), NativeTabs.Size.COMPACT);
@@ -614,6 +625,7 @@ final class NativeTaskWorkspace extends Dialog {
 
   private void render() {
     if (editing || closed) return;
+    notice.setVisibility(View.VISIBLE);
     schedulePoll();
     epoch++;
     body.removeAllViews();
@@ -638,8 +650,10 @@ final class NativeTaskWorkspace extends Dialog {
     LinearLayout actions = ui.row();
     TextView title = ui.bold(ui.t("Tasks"), 15);
     actions.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
-    actions.addView(ui.button(ui.t("New task"), true,
-        () -> { if (project.isEmpty()) chooseTaskProject(); else newTask(null); }));
+    Button create = ui.button(ui.t("New task"), true,
+        () -> { if (project.isEmpty()) chooseTaskProject(); else newTask(null); });
+    ui.setButtonIcon(create, "plus", 15, false);
+    actions.addView(create);
     if (!project.isEmpty())
       actions.addView(ui.icon("settings", 17, ui.t("Task settings"), this::projectSettings));
     body.addView(actions);
@@ -1532,14 +1546,12 @@ final class NativeTaskWorkspace extends Dialog {
 
   private void newTask(JSONObject source) {
     editing = true;
+    toolbar.setVisibility(View.GONE);
     body.removeAllViews();
+    scroll.scrollTo(0, 0);
+    notice.setText("");
+    notice.setVisibility(View.GONE);
     heading("New task");
-    button(
-        "Back",
-        () -> {
-          editing = false;
-          render();
-        });
     EditText title = field("Title", source == null ? "" : source.optString("title"), false),
         description =
             field("Description", source == null ? "" : source.optString("description"), true),
@@ -1661,6 +1673,7 @@ final class NativeTaskWorkspace extends Dialog {
                       JSONObject resolved = resolution.optJSONObject("stage_bots"),
                           effective = resolution.optJSONObject("effective_permissions");
                       if (resolved == null) {
+                        notice.setVisibility(View.VISIBLE);
                         notice.setText(ui.t("Unavailable"));
                         return;
                       }
