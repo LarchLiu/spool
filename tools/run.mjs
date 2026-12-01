@@ -1,11 +1,11 @@
 #!/usr/bin/env bun
-// Own a command's temporary files and process group until both are cleaned up.
-import { spawn } from "node:child_process";
-import { mkdirSync, rmSync } from "node:fs";
+// Own a command's temporary files and processes until both are cleaned up.
+import { spawn, spawnSync } from "node:child_process";
+import { mkdirSync } from "node:fs";
 import { constants } from "node:os";
 import { join } from "node:path";
 import { printStatus } from "./status.mjs";
-import { createScratch } from "./test-scratch.mjs";
+import { createScratch, removeScratch } from "./test-scratch.mjs";
 
 const [task, command, ...args] = process.argv.slice(2);
 if (!task || !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(task) || !command) {
@@ -14,8 +14,13 @@ if (!task || !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(task) || !command) {
 }
 const started = performance.now();
 const run = await createScratch(task);
+const windows = process.platform === "win32";
 let child, interrupted, killTimer;
 const signal = (name) => {
+  if (windows) {
+    spawnSync("taskkill.exe", ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true });
+    return;
+  }
   try {
     process.kill(-child.pid, name);
   } catch (error) {
@@ -23,6 +28,7 @@ const signal = (name) => {
   }
 };
 const alive = () => {
+  if (windows) return child.exitCode === null && child.signalCode === null;
   try {
     process.kill(-child.pid, 0);
     return true;
@@ -37,7 +43,7 @@ const alive = () => {
 for (const name of ["SIGINT", "SIGTERM"])
   process.on(name, () => {
     interrupted = name;
-    if (child?.pid) {
+    if (child?.pid && alive()) {
       signal(name);
       killTimer ??= setTimeout(() => {
         if (alive()) signal("SIGKILL");
@@ -54,10 +60,10 @@ try {
     GOTMPDIR: join(run, "go"),
   };
   for (const name of ["TMPDIR", "TMP", "TEMP"]) env[name] = join(run, "tmp");
-  child = spawn(command, args, { env, stdio: "inherit", detached: true });
+  child = spawn(command, args, { env, stdio: "inherit", detached: !windows, windowsHide: true });
   const completed = new Promise((resolve, reject) => {
     child.once("error", reject);
-    child.once("exit", (status, sig) =>
+    child.once("close", (status, sig) =>
       resolve(status ?? 128 + constants.signals[sig]),
     );
   });
@@ -80,7 +86,7 @@ try {
         "Owned process group did not stop; scratch retained at " + run,
       );
   }
-  rmSync(run, { recursive: true, force: true });
+  await removeScratch(run);
 }
 process.exitCode = interrupted ? 128 + constants.signals[interrupted] : code;
 printStatus(`[${task}] ${((performance.now() - started) / 1000).toFixed(2)}s (exit ${process.exitCode})`, process.exitCode === 0);

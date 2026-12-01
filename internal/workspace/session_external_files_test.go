@@ -256,6 +256,16 @@ func TestExternalSessionFilesRequireReferencesAndLiveProjectSwitch(t *testing.T)
 	}
 	root := t.TempDir()
 	external := writeSessionFile(t, root, "report with spaces.md", "external report")
+	encoded := writeSessionFile(t, root, "another report.md", "encoded external report")
+	percent := writeSessionFile(t, root, "another%20report.md", "unreferenced percent name")
+	encodedLink := (&url.URL{Path: filepath.ToSlash(encoded)}).EscapedPath()
+	punctuated := writeSessionFile(t, root, "summary.md,draft(final).md", "punctuated external report")
+	prefix := writeSessionFile(t, root, "summary.md", "unreferenced prefix")
+	barePath := filepath.ToSlash(punctuated)
+	if isWindowsDrivePath(barePath) {
+		barePath = "/" + barePath
+	}
+	bareLink := (&url.URL{Scheme: "file", Path: barePath}).String()
 	pdf := writeSessionFile(t, root, `报告 "sample".pdf`, "%PDF-1.4\n%%EOF")
 	pdfPath, _ := json.Marshal(pdf)
 	unreferenced := writeSessionFile(t, root, "unreferenced.md", "unreferenced secret")
@@ -271,7 +281,7 @@ func TestExternalSessionFilesRequireReferencesAndLiveProjectSwitch(t *testing.T)
 	native := filepath.Join(t.TempDir(), "native.jsonl")
 	appendTitleRecord(t, native, map[string]any{"type": "session_meta", "payload": map[string]any{"id": "external-files-native", "cwd": p.Path}})
 	appendTitleRecord(t, native, map[string]any{"type": "response_item", "payload": map[string]any{"type": "message", "role": "user", "content": []any{map[string]any{"type": "input_text", "text": userOnly}}}})
-	appendTitleRecord(t, native, map[string]any{"type": "response_item", "payload": map[string]any{"type": "message", "role": "assistant", "content": []any{map[string]any{"type": "output_text", "text": "[Report](<" + external + ":2>)\n:codex-file-citation{path=" + string(pdfPath) + " purpose=\"output\"}\n" + strings.Join([]string{missing, protected, private, alias, root}, "\n")}}}})
+	appendTitleRecord(t, native, map[string]any{"type": "response_item", "payload": map[string]any{"type": "message", "role": "assistant", "content": []any{map[string]any{"type": "output_text", "text": "[Report](<" + external + ":2>)\n[Encoded](" + encodedLink + ")\n:codex-file-citation{path=" + string(pdfPath) + " purpose=\"output\"}\n" + strings.Join([]string{bareLink, missing, protected, private, alias, root}, "\n")}}}})
 	if err := s.SetNativeSessionPath(chat.ID, "external-files-native", native); err != nil {
 		t.Fatal(err)
 	}
@@ -293,6 +303,14 @@ func TestExternalSessionFilesRequireReferencesAndLiveProjectSwitch(t *testing.T)
 	if w.Code != 200 || w.Body.String() != "external report" || !strings.HasPrefix(w.Header().Get("Content-Disposition"), "attachment;") {
 		t.Fatalf("external download: %d %s", w.Code, w.Body.String())
 	}
+	w = apiRequest(a, "GET", endpoint("file", encoded)+"&download=1", "", cookie, "")
+	if w.Code != 200 || w.Body.String() != "encoded external report" {
+		t.Fatalf("URL-encoded external download: %d %s", w.Code, w.Body.String())
+	}
+	w = apiRequest(a, "GET", endpoint("file", punctuated)+"&download=1", "", cookie, "")
+	if w.Code != 200 || w.Body.String() != "punctuated external report" {
+		t.Errorf("bare file URL download: %d %s", w.Code, w.Body.String())
+	}
 	w = apiRequest(a, "GET", endpoint("file", pdf)+"&preview=1", "", cookie, "")
 	if w.Code != 200 || w.Header().Get("Content-Type") != "application/pdf" || !strings.HasPrefix(w.Header().Get("Content-Disposition"), "inline;") {
 		t.Fatalf("external citation PDF: %d %s", w.Code, w.Body.String())
@@ -301,6 +319,8 @@ func TestExternalSessionFilesRequireReferencesAndLiveProjectSwitch(t *testing.T)
 		kind, path string
 		status     int
 	}{
+		{"file", percent, 403},
+		{"file", prefix, 403},
 		{"file", unreferenced, 403},
 		{"file", userOnly, 403},
 		{"file", missing, 404},
@@ -367,13 +387,95 @@ func TestExternalFileReferenceMatchingUsesWholePaths(t *testing.T) {
 	}
 }
 
+func TestExternalWindowsDriveFileReferences(t *testing.T) {
+	path := "c:/output/with spaces.md"
+	for _, text := range []string{
+		"[report](</" + path + ":12:3>)",
+		"[report](/c:/output/with%20spaces.md#L12)",
+		`[report](/c:\output\with%20spaces.md#L12)`,
+		`[report](/c:%5Coutput%5Cwith%20spaces.md#l12c3)`,
+		"[report](file:///c:/output/with%20spaces.md#L12)",
+	} {
+		if !textReferencesFile(text, path) {
+			t.Errorf("missed Windows file reference %q", text)
+		}
+	}
+	for _, text := range []string{"/" + path + ".secret", "/" + path + "/child", "prefix/" + path, "/" + path + ":12/child"} {
+		if textReferencesFile(text, path) {
+			t.Errorf("accepted partial Windows file reference %q", text)
+		}
+	}
+}
+
+func TestBareFileURLsKeepPathPunctuation(t *testing.T) {
+	for _, root := range []string{"/output/", "/C:/output/"} {
+		for _, name := range []string{"report,draft.md", "report(final).md", "report;draft.md", "report{draft}.md", "report[draft].md", "report's draft.md", "report'"} {
+			path := root + name
+			href := "file://" + strings.ReplaceAll(path, " ", "%20")
+			target, prefix := path, root+"report"
+			if isWindowsDrivePath(root[1:]) {
+				target, prefix = target[1:], prefix[1:]
+			}
+			for _, text := range []string{href, "See " + href + "#L2C3 for details", "<" + href + ">"} {
+				if !textReferencesFile(text, target) || textReferencesFile(text, prefix) {
+					t.Errorf("%q must only grant %q, not %q", text, target, prefix)
+				}
+			}
+		}
+	}
+}
+
+func TestExternalFileLinksDecodeOnlyTheirDestination(t *testing.T) {
+	for _, root := range []string{"/output/", "c:/output/"} {
+		spaceName, percentName := root+"report draft.md", root+"report%20draft.md"
+		href := (&url.URL{Path: spaceName}).EscapedPath()
+		if isWindowsDrivePath(root) {
+			href = "/" + href
+		}
+		for _, text := range []string{
+			"[report](" + href + "#L2)",
+			`[report](` + href + ` "` + percentName + `")`,
+			"[report][file]\n\n[file]: " + href,
+			"![report](" + href + ")",
+			"<file://" + href + ">",
+			"file://" + href,
+			`:codex-file-citation{path="` + href + `" purpose="output"}`,
+		} {
+			if !textReferencesFile(text, spaceName) || textReferencesFile(text, percentName) {
+				t.Errorf("%q must only grant %q", text, spaceName)
+			}
+		}
+		literalLink := "[report](" + strings.ReplaceAll(href, "%20", "%2520") + ")"
+		if !textReferencesFile(literalLink, percentName) || textReferencesFile(literalLink, spaceName) {
+			t.Errorf("%q must only grant %q", literalLink, percentName)
+		}
+		data, err := json.Marshal(map[string]string{"file_path": percentName})
+		if err != nil {
+			t.Fatal(err)
+		}
+		chat := chatmodel.Session{Transcript: chatmodel.Transcript{Parts: []chatmodel.Part{{Role: "tool", Text: string(data)}}}}
+		if !sessionReferencesFile(chat, percentName) || sessionReferencesFile(chat, spaceName) {
+			t.Errorf("literal tool path must only grant %q", percentName)
+		}
+	}
+	literal := "/output/[report](draft).md"
+	data, err := json.Marshal(map[string]string{"file_path": literal})
+	if err != nil {
+		t.Fatal(err)
+	}
+	chat := chatmodel.Session{Transcript: chatmodel.Transcript{Parts: []chatmodel.Part{{Role: "tool", Text: string(data)}}}}
+	if !sessionReferencesFile(chat, literal) {
+		t.Errorf("literal tool filename with Markdown punctuation was missed: %q", literal)
+	}
+}
+
 func TestCodexCitationReferencesEscapedFile(t *testing.T) {
 	path := "/output/报告 \"final\".pdf"
 	for _, text := range []string{
 		`:codex-file-citation{path="/output/\u62a5\u544a \"final\".pdf" purpose="output"}`,
 		`:codex-file-citation{purpose="output" path="/output/报告 \"final\".pdf"}`,
 	} {
-		if !codexCitationReferencesFile(text, path) {
+		if !textReferencesFile(text, path) {
 			t.Errorf("missed citation %q", text)
 		}
 	}
@@ -383,7 +485,7 @@ func TestCodexCitationReferencesEscapedFile(t *testing.T) {
 		`:codex-file-citation{path="/output/报告 \"final\".pdf"purpose="output"}`,
 		`:codex-file-citation{path="/output/报告 \"final\".pdf"`,
 	} {
-		if codexCitationReferencesFile(text, path) {
+		if textReferencesFile(text, path) {
 			t.Errorf("accepted malformed or partial citation %q", text)
 		}
 	}

@@ -4,108 +4,21 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
-	"unicode"
-	"unicode/utf8"
 
 	"spool/internal/i18n"
 	chatmodel "spool/internal/model"
 )
-
-var codexFileCitation = regexp.MustCompile(`:codex-file-citation\{((?:[^"{}\r\n]|"(?:[^"\\\r\n]|\\.)*")*)\}`)
-var codexCitationAttribute = regexp.MustCompile(`^[ \t]*([A-Za-z_][\w-]*)=("(?:[^"\\\r\n]|\\.)*")`)
-
-// Citation paths are JSON strings, so escaped quotes and Unicode must resolve
-// to the same individual file reference as ordinary Markdown links.
-func codexCitationReferencesFile(text, path string) bool {
-	for _, match := range codexFileCitation.FindAllStringSubmatch(text, -1) {
-		attributes := match[1]
-		values := map[string]string{}
-		valid := true
-		for strings.Trim(attributes, " \t") != "" {
-			attribute := codexCitationAttribute.FindStringSubmatch(attributes)
-			if attribute == nil {
-				valid = false
-				break
-			}
-			var value string
-			_, duplicate := values[attribute[1]]
-			if duplicate || json.Unmarshal([]byte(attribute[2]), &value) != nil {
-				valid = false
-				break
-			}
-			values[attribute[1]] = value
-			attributes = attributes[len(attribute[0]):]
-			if attributes != "" && attributes[0] != ' ' && attributes[0] != '\t' {
-				valid = false
-				break
-			}
-		}
-		if valid && values["path"] == path {
-			return true
-		}
-	}
-	return false
-}
-
-func fileReferenceBoundary(r rune) bool {
-	return unicode.IsSpace(r) || strings.ContainsRune("\"'`<>[](){},;", r)
-}
-
-// Match complete path references, including Markdown, shell output, JSON tool
-// arguments and line suffixes. A prefix such as /tmp/report must never grant
-// access to /tmp/report-secret or to children of a referenced directory.
-func textReferencesFile(text, path string) bool {
-	variants := []string{path, filepath.ToSlash(path), (&url.URL{Path: filepath.ToSlash(path)}).EscapedPath()}
-	for _, variant := range variants {
-		remaining := text
-		for variant != "" {
-			i := strings.Index(remaining, variant)
-			if i < 0 {
-				break
-			}
-			before, after := remaining[:i], remaining[i+len(variant):]
-			left := before == ""
-			if !left {
-				r, _ := utf8.DecodeLastRuneInString(before)
-				left = fileReferenceBoundary(r) || strings.HasSuffix(before, "file://") || strings.HasSuffix(before, "file://localhost")
-			}
-			if left {
-				// Native file links commonly append :line:column or #Lline.
-				suffix := after
-				if strings.HasPrefix(suffix, ":") || strings.HasPrefix(suffix, "#L") {
-					prefix := 1
-					if suffix[0] == '#' {
-						prefix = 2
-					}
-					if len(suffix) > prefix && suffix[prefix] >= '0' && suffix[prefix] <= '9' {
-						suffix = strings.TrimLeft(suffix[prefix:], "0123456789:C-L")
-					}
-				}
-				if suffix == "" {
-					return true
-				}
-				r, _ := utf8.DecodeRuneInString(suffix)
-				if fileReferenceBoundary(r) || suffix == "." || strings.HasPrefix(suffix, ". ") || strings.HasPrefix(suffix, ".\n") {
-					return true
-				}
-			}
-			remaining = after
-		}
-	}
-	return false
-}
 
 func sessionReferencesFile(chat chatmodel.Session, path string) bool {
 	var reference func(any) bool
 	reference = func(value any) bool {
 		switch value := value.(type) {
 		case string:
-			return textReferencesFile(value, path)
+			// Tool arguments can carry a literal filename containing Markdown syntax.
+			return filepath.ToSlash(fileReadPath(value)) == filepath.ToSlash(path) || textReferencesFile(value, path)
 		case []any:
 			for _, item := range value {
 				if reference(item) {
@@ -128,11 +41,14 @@ func sessionReferencesFile(chat chatmodel.Session, path string) bool {
 		if part.Role != "assistant" && part.Role != "tool" {
 			continue
 		}
-		if textReferencesFile(part.Text, path) || codexCitationReferencesFile(part.Text, path) {
-			return true
-		}
 		var structured any
-		if json.Unmarshal([]byte(part.Text), &structured) == nil && reference(structured) {
+		if json.Unmarshal([]byte(part.Text), &structured) != nil {
+			if textReferencesFile(part.Text, path) {
+				return true
+			}
+			continue
+		}
+		if reference(structured) {
 			return true
 		}
 	}
@@ -152,7 +68,7 @@ func sessionUserAttachment(chat chatmodel.Session, path string) bool {
 // An explicit user attachment grants that file independently of the project's
 // agent-output switch. Chat membership is checked before reaching this route.
 func (a *App) externalSessionFile(w http.ResponseWriter, r *http.Request, chat chatmodel.Session, directory string) bool {
-	path := r.URL.Query().Get("path")
+	path := fileReadPath(r.URL.Query().Get("path"))
 	if !filepath.IsAbs(path) || strings.ContainsAny(path, "\x00\r\n") {
 		return false
 	}

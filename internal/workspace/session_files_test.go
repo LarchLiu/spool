@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -43,6 +44,92 @@ func writeSessionFile(t *testing.T, directory, path, body string) string {
 		t.Fatal(err)
 	}
 	return path
+}
+
+func TestFileReadPathKeepsPOSIXDriveLikePaths(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX path semantics")
+	}
+	if got := fileReadPath("/c:/docs/a b.md"); got != "/c:/docs/a b.md" {
+		t.Fatalf("POSIX path changed to %q", got)
+	}
+}
+
+func TestFilePreviewsAcceptWindowsDriveLinks(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows filesystem required")
+	}
+	s := testStore(t)
+	owner := testUser(t, s, "owner")
+	project := testProject(t, s, owner)
+	if !isWindowsDrivePath(project.Path) {
+		t.Fatalf("test directory must be on a Windows drive, got %q", project.Path)
+	}
+	project.AllowExternalFiles = true
+	if _, err := s.SaveProject(project); err != nil {
+		t.Fatal(err)
+	}
+	chat, err := s.CreateChat(owner.ID, project.ID, chatmodel.BackendCodex)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	inProject := writeSessionFile(t, project.Path, "docs/a b.md", "project preview")
+	protected := writeSessionFile(t, project.Path, ".env.local", "protected")
+	outside := writeSessionFile(t, t.TempDir(), "unreferenced.md", "outside")
+	link := func(path string) string { return "/" + filepath.ToSlash(path) }
+	exports := t.TempDir()
+	report := writeSessionFile(t, exports, "report with spaces.md", "external report")
+	percent := writeSessionFile(t, exports, "report%20with%20spaces.md", "unreferenced percent name")
+	punctuated := writeSessionFile(t, exports, "summary.md,draft(final).md", "punctuated external report")
+	prefix := writeSessionFile(t, exports, "summary.md", "unreferenced prefix")
+	citation := writeSessionFile(t, exports, "citation.md", "external citation")
+	linkedProtected := writeSessionFile(t, exports, ".env.local", "external protected")
+	reportLink := (&url.URL{Path: link(report)}).EscapedPath()
+	bareLink := (&url.URL{Scheme: "file", Path: link(punctuated)}).String()
+	protectedLink := (&url.URL{Path: link(linkedProtected)}).EscapedPath()
+	citationPath, err := json.Marshal("/" + citation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	native := filepath.Join(t.TempDir(), "native.jsonl")
+	appendTitleRecord(t, native, map[string]any{"type": "session_meta", "payload": map[string]any{"id": "windows-files", "cwd": project.Path}})
+	appendTitleRecord(t, native, map[string]any{"type": "response_item", "payload": map[string]any{
+		"type": "message", "role": "assistant", "content": []any{map[string]any{"type": "output_text", "text": "[Report](" + reportLink + "#L2)\n\n[Protected](" + protectedLink + ")\n\n" + bareLink + "\n\n:codex-file-citation{path=" + string(citationPath) + " purpose=\"output\"}"}},
+	}})
+	if err := s.SetNativeSessionPath(chat.ID, "windows-files", native); err != nil {
+		t.Fatal(err)
+	}
+
+	a := NewApp(s, &fakeRunner{}, "", "")
+	t.Cleanup(func() { _ = a.Close() })
+	cookie, _ := loginRequest(t, a, owner.Username)
+	projectAPI := "/api/projects/" + project.ID + "/file"
+	chatAPI := "/api/chats/" + chat.ID + "/file"
+	for _, tc := range []struct {
+		name, endpoint, path, content string
+		status                        int
+	}{
+		{"project preview", projectAPI, link(inProject), "project preview", 200},
+		{"chat preview", chatAPI, link(inProject), "project preview", 200},
+		{"protected project file", projectAPI, link(protected), "", 403},
+		{"protected chat file", chatAPI, link(protected), "", 403},
+		{"outside project file", projectAPI, link(outside), "", 403},
+		{"unreferenced chat file", chatAPI, link(outside), "", 403},
+		{"external Markdown link", chatAPI, link(report), "external report", 200},
+		{"external literal percent name", chatAPI, link(percent), "", 403},
+		{"external bare file URL", chatAPI, link(punctuated), "punctuated external report", 200},
+		{"external bare file URL prefix", chatAPI, link(prefix), "", 403},
+		{"referenced protected external file", chatAPI, link(linkedProtected), "", 403},
+		{"external citation", chatAPI, link(citation), "external citation", 200},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := apiRequest(a, "GET", tc.endpoint+"?"+url.Values{"path": {tc.path}}.Encode(), "", cookie, "")
+			if w.Code != tc.status || tc.content != "" && !strings.Contains(w.Body.String(), tc.content) {
+				t.Fatalf("preview: %d %s", w.Code, w.Body.String())
+			}
+		})
+	}
 }
 
 func TestSessionFilesFollowWorktreeAndProtectBoundaries(t *testing.T) {

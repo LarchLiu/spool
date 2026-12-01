@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -40,6 +41,20 @@ func protectedProjectPath(path string) bool {
 		}
 	}
 	return false
+}
+
+func isWindowsDrivePath(path string) bool {
+	return len(path) >= 3 && (path[0] >= 'A' && path[0] <= 'Z' || path[0] >= 'a' && path[0] <= 'z') &&
+		path[1] == ':' && (path[2] == '/' || path[2] == '\\')
+}
+
+// Markdown can carry a Windows drive path in URL-path form (/C:/...).
+// Interpret it on the filesystem host, not on a potentially remote client.
+func fileReadPath(path string) string {
+	if runtime.GOOS == "windows" && strings.HasPrefix(path, "/") && isWindowsDrivePath(path[1:]) {
+		return path[1:]
+	}
+	return path
 }
 
 // os.Root confines every actual open, including symlink resolution, to the
@@ -136,7 +151,7 @@ func (a *App) projectFileRoute(w http.ResponseWriter, r *http.Request, user, rou
 }
 
 func (a *App) serveProjectFiles(w http.ResponseWriter, r *http.Request, directory, operation string, allowed func(string) bool) {
-	path, err := projectFilePath(directory, r.URL.Query().Get("path"))
+	path, err := projectFilePath(directory, fileReadPath(r.URL.Query().Get("path")))
 	if err != nil {
 		projectFileError(w, err)
 		return

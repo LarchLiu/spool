@@ -338,6 +338,16 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: runner.os == 'Windows'
+        with:
+          name: release-resources
+      - name: Test Windows file preview authorization
+        if: runner.os == 'Windows'
+        run: |
+          bun test tools/run.test.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          bun tools/run.mjs windows-file-preview go test -count=1 -v -run '^TestFilePreviewsAcceptWindowsDriveLinks$' ./internal/workspace
       - name: Run headless server without a display
         env:
           RELEASE_TAG: ${{ env.RELEASE_TAG }}

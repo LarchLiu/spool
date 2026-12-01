@@ -52,6 +52,21 @@ test("file links preserve native paths and parse Codex line/column suffixes", ()
   });
 });
 
+test("Windows drive links retain their line and reach the filesystem host as a file path", () => {
+  const target = localFileTarget("/c:/Users/example/My%20Project/source.ts#L12C3");
+  assert.deepEqual(target, {
+    path: "/c:/Users/example/My Project/source.ts",
+    line: 12,
+    column: 3,
+  });
+  const url = new URL(
+    projectFileURL("project", target.path, undefined, "chat"),
+    "https://spool.invalid",
+  );
+  assert.equal(url.pathname, "/api/chats/chat/file");
+  assert.equal(url.searchParams.get("path"), target.path);
+});
+
 test("session file URLs retain chat scope for previews, images and downloads", () => {
   assert.equal(fileAPIBase("project", "chat"), "/api/chats/chat");
   assert.equal(fileAPIBase("project"), "/api/projects/project");

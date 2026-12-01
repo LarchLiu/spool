@@ -21,6 +21,7 @@ import test from "node:test";
 import { requireRunTemp } from "./test-scratch.mjs";
 
 const runner = fileURLToPath(new URL("./run.sh", import.meta.url));
+const runnerScript = fileURLToPath(new URL("./run.mjs", import.meta.url));
 const bun = process.execPath;
 const android = fileURLToPath(
   new URL("../android/tools/run.sh", import.meta.url),
@@ -29,15 +30,15 @@ const posix = { skip: process.platform === "win32" };
 
 test(
   "run wrapper cleans successful and failed runs while preserving shared cache settings",
-  posix,
   () => {
     for (const status of [0, 23]) {
+      const launcher = process.platform === "win32" ? [bun, runnerScript] : ["sh", runner];
       const result = spawnSync(
-        "sh",
+        launcher[0],
         [
-          runner,
+          launcher[1],
           "lifecycle-test",
-          "bun",
+          bun,
           "-e",
           `
 import {writeFileSync} from 'node:fs';

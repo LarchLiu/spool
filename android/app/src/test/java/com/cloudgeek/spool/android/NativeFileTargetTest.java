@@ -16,6 +16,13 @@ public class NativeFileTargetTest {
         assertEquals(0, NativeFileTarget.parse("source.ts:1000001").line);
     }
 
+    @Test public void keepsWindowsUrlPathForTheFilesystemHost() {
+        NativeFileTarget target = NativeFileTarget.parse("/c:/Users/example/My%20Project/source.ts#L12C3");
+        assertEquals("/c:/Users/example/My Project/source.ts", target.path);
+        assertEquals(12, target.line);
+        assertEquals(3, target.column);
+    }
+
     @Test public void rejectsActiveRemoteAndEncodedTargets() {
         for (String unsafe : new String[] {"javascript:alert(1)", "javascript%3Aalert(1)",
                 "data:text/html,test", "%64ata:text/html,test", "vbscript:test", "//tracker.example/x",
