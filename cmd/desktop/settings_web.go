@@ -300,6 +300,13 @@ func (s *desktopSettings) BotVersions(ctx context.Context, id string) ([]taskflo
 	return s.panel.service.Store.ManagedBotVersions(id)
 }
 
+func (s *desktopSettings) TaskRepository(ctx context.Context, project, remote string) (workspace.TaskRepositoryInfo, error) {
+	if _, err := settingsUI(ctx, s.panel, func() (bool, error) { return true, nil }); err != nil {
+		return workspace.TaskRepositoryInfo{}, err
+	}
+	return s.panel.service.Store.ProjectTaskRepository(ctx, project, remote)
+}
+
 // FederationTrust 只管理本机服务，远端聊天页不能调用此绑定。
 func (s *desktopSettings) PreviewFederationTrust(ctx context.Context, transport, address string) (workspace.FederationTrustPreview, error) {
 	if _, err := settingsUI(ctx, s.panel, func() (bool, error) { return true, nil }); err != nil {

@@ -542,6 +542,199 @@ public class NativeTaskWorkspaceTest {
   }
 
   @Test
+  public void projectSettingsShowAndSaveZeroRunTimeout() throws Exception {
+    try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+      NativeUi ui = new NativeUi(controller.get(), false, "en");
+      String endpoint = "/api/projects/project-one/task-config";
+      JSONObject config = new JSONObject().put("owner_id", "owner");
+      List<JSONObject> writes = new ArrayList<>();
+      NativeTaskWorkspace window = new NativeTaskWorkspace(ui, "project-one", "owner", "Example",
+          "tasks", (path, done) -> done.done(path.equals(endpoint) ? config : new JSONObject(), null),
+          (path, input, done) -> {
+            assertEquals(endpoint, path);
+            writes.add(input);
+            done.done(input, null);
+          });
+      window.show();
+      View root = window.getWindow().getDecorView();
+      description(root, "Task settings").performClick();
+      EditText timeout = field(root, "Run time limit (seconds; 0 = unlimited)");
+      assertNotNull(timeout);
+      assertEquals("0", timeout.getText().toString());
+      config.put("run_timeout_seconds", 120);
+      button(root, "Back").performClick();
+      description(root, "Task settings").performClick();
+      timeout = field(root, "Run time limit (seconds; 0 = unlimited)");
+      assertEquals("120", timeout.getText().toString());
+      Button save = button(root, "Save task settings");
+      assertNotNull(text(root, "Repository branches"));
+      assertNotNull(text(root, "Review and execution"));
+      assertNotNull(text(root, "Validation checks"));
+      assertNotNull(text(root, "Task permissions"));
+      for (android.view.ViewParent parent = save.getParent(); parent != null; parent = parent.getParent())
+        assertFalse("save must remain outside the scrolling form", parent instanceof ScrollView);
+      timeout.setText("2147483648");
+      save.performClick();
+      assertTrue("overflow must not remove an existing timeout", writes.isEmpty());
+      timeout.setText("0");
+      save.performClick();
+      assertEquals(1, writes.size());
+      assertEquals(0, writes.get(0).getInt("run_timeout_seconds"));
+      window.dismiss();
+    }
+  }
+
+  @Test
+  public void projectAssistantRestrictionsRestoreStagesAndUseTheSameDefaultsWhenEnabled() throws Exception {
+    try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+      NativeUi ui = new NativeUi(controller.get(), false, "en");
+      String endpoint = "/api/projects/project-one/task-config";
+      JSONObject bot = new JSONObject().put("id", "assistant").put("name", "Developer")
+          .put("backend", "codex").put("roles", new JSONArray(List.of("work", "review")));
+      for (Object bindings : List.of(JSONObject.NULL, new JSONArray(), new JSONArray().put(
+          new JSONObject().put("bot_id", "assistant").put("roles", new JSONArray(List.of("work")))))) {
+        JSONObject config = new JSONObject().put("owner_id", "owner").put("bot_bindings", bindings);
+        List<JSONObject> writes = new ArrayList<>();
+        NativeTaskWorkspace window = new NativeTaskWorkspace(ui, "project-one", "owner", "Example",
+            "tasks", (path, done) -> {
+              try {
+                done.done(path.equals(endpoint) ? config : path.equals("/api/bots")
+                    ? new JSONObject().put("items", new JSONArray().put(bot)) : new JSONObject(), null);
+              } catch (Exception error) { done.done(null, error); }
+            }, (path, input, done) -> { writes.add(input); done.done(input, null); });
+        window.show();
+        try {
+          View root = window.getWindow().getDecorView();
+          description(root, "Task settings").performClick();
+          CheckBox restrict = (CheckBox) text(root, "Limit to selected assistants");
+          CheckBox work = (CheckBox) text(root, "Development Bot");
+          CheckBox review = (CheckBox) text(root, "Review Bot");
+          CheckBox merge = (CheckBox) text(root, "Merge Bot");
+          assertEquals(bindings != JSONObject.NULL, restrict.isChecked());
+          if (bindings instanceof JSONArray) {
+            assertEquals(((JSONArray) bindings).length() > 0, work.isChecked());
+            assertFalse(review.isChecked());
+          }
+          if (restrict.isChecked()) restrict.performClick();
+          restrict.performClick();
+          assertTrue(work.isChecked());
+          assertTrue(review.isChecked());
+          assertFalse(merge.isChecked());
+          assertFalse(merge.isEnabled());
+          review.performClick();
+          button(root, "Save task settings").performClick();
+          JSONArray saved = writes.get(0).getJSONArray("bot_bindings");
+          assertEquals(1, saved.length());
+          assertEquals("assistant", saved.getJSONObject(0).getString("bot_id"));
+          assertEquals("[\"work\"]", saved.getJSONObject(0).getJSONArray("roles").toString());
+        } finally { window.dismiss(); }
+      }
+    }
+  }
+
+  @Test
+  public void projectSettingsAllowEachListedAdminToSaveWithoutWritingAssignments() throws Exception {
+    try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+      NativeUi ui = new NativeUi(controller.get(), false, "en");
+      JSONObject config = new JSONObject().put("owner_id", "legacy-owner")
+          .put("admin_ids", new JSONArray(List.of("first-admin", "second-admin")))
+          .put("version", 7).put("remote", "origin");
+      for (String account : List.of("first-admin", "second-admin")) {
+        List<JSONObject> writes = new ArrayList<>();
+        NativeTaskWorkspace window = openTaskSettings(ui, account, config, writes);
+        try {
+          View root = window.getWindow().getDecorView();
+          assertNull(account, text(root, "Read-only"));
+          NativeSelect remote = (NativeSelect) description(root, "Remote");
+          assertEquals(account, "origin", remote.value());
+          layout(root, 500, 1000);
+          remote.open(false);
+          ((View) text(ui.activePopover.content, "mirror").getParent()).performClick();
+          button(root, "Save task settings").performClick();
+          assertEquals(account, 1, writes.size());
+          JSONObject saved = writes.get(0);
+          assertEquals("mirror", saved.getString("remote"));
+          assertEquals(7, saved.getInt("version"));
+          assertFalse(saved.has("admin_ids"));
+          assertFalse(saved.has("owner_id"));
+        } finally {
+          window.dismiss();
+        }
+      }
+    }
+  }
+
+  @Test
+  public void projectSettingsDoNotUseLegacyOwnerWhenAdminListIsPresent() throws Exception {
+    try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+      NativeUi ui = new NativeUi(controller.get(), false, "en");
+      for (JSONArray admins : List.of(new JSONArray().put("another-admin"), new JSONArray())) {
+        JSONObject config = new JSONObject().put("owner_id", "legacy-owner")
+            .put("admin_ids", admins);
+        assertReadOnlyTaskSettings(ui, "legacy-owner", config);
+      }
+    }
+  }
+
+  @Test
+  public void projectSettingsFallBackToLegacyOwnerForMissingOrNullAdminList() throws Exception {
+    try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+      NativeUi ui = new NativeUi(controller.get(), false, "en");
+      JSONObject config = new JSONObject().put("owner_id", "legacy-owner");
+      for (JSONObject value : List.of(config, new JSONObject(config.toString())
+          .put("admin_ids", JSONObject.NULL))) {
+        NativeTaskWorkspace window = openTaskSettings(ui, "legacy-owner", value, new ArrayList<>());
+        try {
+          View root = window.getWindow().getDecorView();
+          assertNull(text(root, "Read-only"));
+          assertNotNull(button(root, "Save task settings"));
+        } finally {
+          window.dismiss();
+        }
+        assertReadOnlyTaskSettings(ui, "another-user", value);
+      }
+    }
+  }
+
+  private NativeTaskWorkspace openTaskSettings(
+      NativeUi ui, String account, JSONObject config, List<JSONObject> writes) {
+    String endpoint = "/api/projects/project-one/task-config";
+    NativeTaskWorkspace window = new NativeTaskWorkspace(ui, "project-one", account, "Example",
+        "tasks", (path, done) -> {
+          try {
+            done.done(path.equals(endpoint) ? config : path.contains("/task-repository")
+                ? new JSONObject().put("repository", true).put("remotes", new JSONArray(List.of("origin", "mirror")))
+                    .put("branches", new JSONArray(List.of("refs/heads/main")))
+                    .put("remote_branches", new JSONArray(List.of("refs/heads/main")))
+                    .put("defaults", new JSONObject())
+                : new JSONObject(), null);
+          } catch (Exception error) { done.done(null, error); }
+        },
+        (path, input, done) -> {
+          assertEquals(endpoint, path);
+          writes.add(input);
+          done.done(input, null);
+        });
+    window.show();
+    description(window.getWindow().getDecorView(), "Task settings").performClick();
+    return window;
+  }
+
+  private void assertReadOnlyTaskSettings(NativeUi ui, String account, JSONObject config) {
+    List<JSONObject> writes = new ArrayList<>();
+    NativeTaskWorkspace window = openTaskSettings(ui, account, config, writes);
+    try {
+      View root = window.getWindow().getDecorView();
+      assertNotNull(text(root, "Read-only"));
+      assertNull(field(root, "Remote"));
+      assertNull(button(root, "Save task settings"));
+      assertTrue(writes.isEmpty());
+    } finally {
+      window.dismiss();
+    }
+  }
+
+  @Test
   public void staleReadCannotRestoreDismissedNativeWindow() throws Exception {
     try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
       List<NativeFileBrowser.Completion> pending = new ArrayList<>();

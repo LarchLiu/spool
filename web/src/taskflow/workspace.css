@@ -112,23 +112,8 @@
   margin: 0;
   accent-color: var(--color-primary);
 }
-.tf-select {
-  min-width: 0;
-}
 .tf-select:has(.custom-select-trigger[aria-label="Projects"]) {
   min-width: 150px;
-}
-.tf-select-validity {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  opacity: 0;
-  pointer-events: none;
-}
-.tf-workspace .tf-select-validity {
-  min-height: 0;
-  padding: 0;
-  border: 0;
 }
 .tf-filters input:not([type="checkbox"]) {
   flex: 1;

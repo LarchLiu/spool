@@ -15,7 +15,7 @@ final class NativeTaskWorkspace extends Dialog {
   private final NativeFileBrowser.Read read;
   private final NativeFileBrowser.Write write;
   private final String project, account, endpoint;
-  private final LinearLayout shell, body, toolbar;
+  private final LinearLayout shell, body, toolbar, settingsActions;
   private final ImageView headerMark;
   private final ScrollView scroll;
   private int restoreScroll = -1, savedScroll;
@@ -137,6 +137,10 @@ final class NativeTaskWorkspace extends Dialog {
     body = ui.padded(16, 16);
     scroll.addView(body);
     shell.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+    settingsActions = ui.padded(16, 12);
+    settingsActions.setBackgroundColor(ui.surface);
+    settingsActions.setVisibility(View.GONE);
+    shell.addView(settingsActions, new LinearLayout.LayoutParams(-1, -2));
     setContentView(shell);
     setCanceledOnTouchOutside(false);
     Window window = getWindow();
@@ -580,7 +584,11 @@ final class NativeTaskWorkspace extends Dialog {
   }
 
   private EditText field(String key, String value, boolean multiline) {
-    body.addView(ui.text(ui.t(key), 12, ui.muted));
+    return field(body, key, value, multiline);
+  }
+
+  private EditText field(LinearLayout parent, String key, String value, boolean multiline) {
+    parent.addView(ui.text(ui.t(key), 12, ui.muted));
     EditText input = ui.field(ui.t(key), false);
     input.setText(value);
     if (multiline) {
@@ -588,19 +596,23 @@ final class NativeTaskWorkspace extends Dialog {
       input.setMinLines(3);
       input.setGravity(Gravity.TOP);
     }
-    body.addView(input, new LinearLayout.LayoutParams(-1, -2));
-    body.addView(ui.space(10));
+    parent.addView(input, new LinearLayout.LayoutParams(-1, -2));
+    parent.addView(ui.space(10));
     return input;
   }
 
   private NativeSelect choices(String key, List<String> labels, List<String> values, String selected) {
-    body.addView(ui.text(ui.t(key), 12, ui.muted));
+    return choices(body, key, labels, values, selected);
+  }
+
+  private NativeSelect choices(LinearLayout parent, String key, List<String> labels, List<String> values, String selected) {
+    parent.addView(ui.text(ui.t(key), 12, ui.muted));
     String value = values.contains(selected) ? selected : values.isEmpty() ? "" : values.get(0);
     NativeSelect[] ref = new NativeSelect[1];
     NativeSelect input = new NativeSelect(ui, ui.t(key), value, values.toArray(new String[0]), labels.toArray(new String[0]), false, next -> ref[0].bind(next));
     ref[0] = input;
-    body.addView(input, new LinearLayout.LayoutParams(-1, -2));
-    body.addView(ui.space(10));
+    parent.addView(input, new LinearLayout.LayoutParams(-1, -2));
+    parent.addView(ui.space(10));
     return input;
   }
 
@@ -625,6 +637,8 @@ final class NativeTaskWorkspace extends Dialog {
 
   private void render() {
     if (editing || closed) return;
+    settingsActions.setVisibility(View.GONE);
+    settingsActions.removeAllViews();
     notice.setVisibility(View.VISIBLE);
     schedulePoll();
     epoch++;
@@ -1421,8 +1435,10 @@ final class NativeTaskWorkspace extends Dialog {
       EditText title = field("Title", spec.optString("title"), false),
           description = field("Description", spec.optString("description"), true),
           acceptance = field("Acceptance criteria", spec.optString("acceptance"), true);
-      EditText target = field("Target branch", spec.optString("target"), false),
-          cycles =
+      NativeSelect target = choices("Target branch", List.of(NativeTaskBranches.name(spec.optString("target"))), List.of(spec.optString("target")), spec.optString("target"));
+      request(taskEndpoint() + "/task-repository?remote=" + android.net.Uri.encode(spec.optString("remote")),
+          info -> NativeTaskRepository.options(ui, target, info.optJSONArray("branches"), false));
+      EditText cycles =
               field(
                   "Review cycle limit", String.valueOf(spec.optInt("max_review_cycles", 3)), false);
       cycles.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
@@ -1453,7 +1469,7 @@ final class NativeTaskWorkspace extends Dialog {
                       "acceptance",
                       acceptance.getText().toString(),
                       "target",
-                      target.getText().toString(),
+                      choice(target),
                       "max_review_cycles",
                       parseBudget(cycles),
                       "review_policy",
@@ -2484,41 +2500,77 @@ final class NativeTaskWorkspace extends Dialog {
         error -> notice.setText(error.getMessage()));
   }
 
+  private boolean canEditTaskSettings(JSONObject config) {
+    if (account.isEmpty()) return false;
+    if (config.isNull("admin_ids")) return account.equals(config.opt("owner_id"));
+    JSONArray admins = config.optJSONArray("admin_ids");
+    if (admins != null)
+      for (int i = 0; i < admins.length(); i++) if (account.equals(admins.opt(i))) return true;
+    return false;
+  }
+
+  private LinearLayout taskSettingsSection(String title, String description, String icon) {
+    LinearLayout section = ui.padded(16, 16);
+    section.setBackground(ui.shape(ui.surface, 10, ui.line));
+    LinearLayout heading = ui.row();
+    ImageView mark = ui.decorativeIcon(icon, 17);
+    mark.setImageTintList(android.content.res.ColorStateList.valueOf(ui.muted));
+    LinearLayout.LayoutParams iconBounds = new LinearLayout.LayoutParams(ui.dp(32), ui.dp(32));
+    iconBounds.gravity = Gravity.CENTER_VERTICAL;
+    iconBounds.rightMargin = ui.dp(14);
+    mark.setPadding(ui.dp(6), ui.dp(6), ui.dp(6), ui.dp(6));
+    mark.setBackground(ui.shape(ui.soft, 7, 0));
+    heading.addView(mark, iconBounds);
+    LinearLayout titles = ui.column();
+    titles.addView(ui.bold(ui.t(title), 13));
+    titles.addView(ui.space(4));
+    titles.addView(ui.text(ui.t(description), 12, ui.muted));
+    heading.addView(titles, new LinearLayout.LayoutParams(0, -2, 1));
+    section.addView(heading);
+    section.addView(ui.space(20));
+    LinearLayout.LayoutParams bounds = new LinearLayout.LayoutParams(-1, -2);
+    bounds.bottomMargin = ui.dp(16);
+    body.addView(section, bounds);
+    return section;
+  }
+
   private void projectSettings() {
     editing = true;
     body.removeAllViews();
-    heading("Task settings");
-    button(
-        "Back",
-        () -> {
-          editing = false;
-          render();
-        });
+    scroll.scrollTo(0, 0);
+    notice.setText("");
+    notice.setVisibility(View.GONE);
+    settingsActions.removeAllViews();
+    settingsActions.setVisibility(View.GONE);
+    toolbar.removeAllViews();
+    LinearLayout settingsHeader = ui.padded(16, 12);
+    LinearLayout title = ui.row();
+    title.addView(ui.bold(ui.t("Task settings"), 17), new LinearLayout.LayoutParams(0, -2, 1));
+    title.addView(ui.button(ui.t("Back"), false, this::back));
+    settingsHeader.addView(title);
+    settingsHeader.addView(ui.space(6));
+    settingsHeader.addView(ui.text(ui.t("Configure how tasks run in this project."), 12, ui.muted));
+    toolbar.addView(settingsHeader, new LinearLayout.LayoutParams(-1, -2));
     request(
         taskEndpoint() + "/task-config",
         config -> {
-          if (!account.equals(config.optString("owner_id"))) {
+          if (!canEditTaskSettings(config)) {
             text(ui.t("Read-only"));
             return;
           }
-          EditText remote = field("Remote", config.optString("remote"), false),
-              upstream = field("Upstream branch", config.optString("upstream"), false),
-              target = field("Target branch", config.optString("target"), false),
-              budget =
-                  field(
-                      "Review cycle limit",
-                      String.valueOf(config.optInt("max_review_cycles", 3)),
-                      false);
-          budget.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
-          EditText timeout =
-              field(
-                  "Run time limit (seconds)",
-                  String.valueOf(config.optInt("run_timeout_seconds", 3600)),
-                  false);
-          timeout.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
-          requestAll(
+          request(taskEndpoint() + "/task-members", directory -> requestAll(
               "/api/bots",
               result -> {
+                LinearLayout repository = taskSettingsSection("Repository branches",
+                    "Set the source and destination for task changes.", "git_branch");
+                int settingsEpoch = epoch;
+                NativeTaskRepository git = new NativeTaskRepository(ui, config, taskEndpoint(), (path, done) ->
+                    read.read(path, (value, error) -> {
+                      if (!closed && settingsEpoch == epoch) done.done(value, error);
+                    }));
+                repository.addView(git, new LinearLayout.LayoutParams(-1, -2));
+                LinearLayout assistants = taskSettingsSection("Assistants",
+                    "Choose a default assistant for each stage.", "bot");
                 List<String> ids = new ArrayList<>(List.of("")),
                     names = new ArrayList<>(List.of(ui.t("Default")));
                 JSONArray library = array(result);
@@ -2531,33 +2583,33 @@ final class NativeTaskWorkspace extends Dialog {
                 }
                 NativeSelect
                     work =
-                        choices("Development assistant", names, ids, config.optString("work_bot")),
+                        choices(assistants, "Development assistant", names, ids, config.optString("work_bot")),
                     review =
-                        choices("Review assistant", names, ids, config.optString("review_bot")),
-                    merge = choices("Merge assistant", names, ids, config.optString("merge_bot")),
-                    policy =
-                        choices(
-                            "Review policy",
-                            List.of(ui.t("Human"), ui.t("Assistant")),
-                            List.of("human", "agent"),
-                            config.optString("review_policy", "human"));
-                heading("Project assistants");
+                        choices(assistants, "Review assistant", names, ids, config.optString("review_bot")),
+                    merge = choices(assistants, "Merge assistant", names, ids, config.optString("merge_bot"));
+                LinearLayout bindingPanel = ui.padded(12, 12);
+                bindingPanel.setBackground(ui.shape(ui.input, 8, 0));
+                assistants.addView(bindingPanel, new LinearLayout.LayoutParams(-1, -2));
                 CheckBox restrictBots = new NativeCheckbox(ui);
                 restrictBots.setText(ui.t("Limit to selected assistants"));
                 restrictBots.setChecked(config.optJSONArray("bot_bindings") != null);
-                body.addView(restrictBots);
+                bindingPanel.addView(restrictBots);
+                TextView bindingHint = ui.text(ui.t("Use all authorized assistants"), 12, ui.muted);
+                bindingPanel.addView(bindingHint);
                 java.util.Map<String, CheckBox[]> bindingRoles = new LinkedHashMap<>();
                 JSONArray originalBindings = config.optJSONArray("bot_bindings");
                 LinearLayout bindingFields = ui.column();
-                body.addView(bindingFields);
+                bindingPanel.addView(bindingFields);
                 for (int i = 0; i < library.length(); i++) {
                   JSONObject bot = library.optJSONObject(i);
                   LinearLayout row = ui.column();
+                  row.setPadding(0, ui.dp(12), 0, ui.dp(8));
                   row.addView(
                       ui.text(
                           bot.optString("name") + " · " + bot.optString("backend"), 13, ui.text));
                   CheckBox[] stages = new CheckBox[3];
-                  JSONArray allowed = new JSONArray();
+                  JSONArray allowed = originalBindings == null && !bot.optBoolean("disabled") && !bot.optBoolean("archived")
+                      ? bot.optJSONArray("roles") : new JSONArray();
                   if (originalBindings != null)
                     for (int j = 0; j < originalBindings.length(); j++)
                       if (originalBindings
@@ -2578,87 +2630,56 @@ final class NativeTaskWorkspace extends Dialog {
                   bindingRoles.put(bot.optString("id"), stages);
                 }
                 bindingFields.setVisibility(restrictBots.isChecked() ? View.VISIBLE : View.GONE);
+                bindingHint.setVisibility(restrictBots.isChecked() ? View.GONE : View.VISIBLE);
                 restrictBots.setOnCheckedChangeListener(
-                    (button, checked) ->
-                        bindingFields.setVisibility(checked ? View.VISIBLE : View.GONE));
-                List<EditText[]> checks = new ArrayList<>();
-                List<CheckBox> required = new ArrayList<>();
-                JSONArray commands = config.optJSONArray("checks");
-                if (commands == null) commands = new JSONArray();
-                for (int i = 0; i < commands.length(); i++) {
-                  JSONObject c = commands.optJSONObject(i);
-                  checks.add(
-                      new EditText[] {
-                        field("Name", c.optString("id"), false),
-                        field(
-                            "Command arguments, one per line",
-                            joinLines(c.optJSONArray("args")),
-                            true)
-                      });
-                  CheckBox box = new NativeCheckbox(ui);
-                  box.setText(ui.t("Required"));
-                  box.setChecked(c.optBoolean("required"));
-                  body.addView(box);
-                  required.add(box);
-                }
-                button(
-                    "Add check",
-                    () -> {
-                      LinearLayout holder = ui.column();
-                      checks.add(
-                          new EditText[] {
-                            field("Name", "", false),
-                            field("Command arguments, one per line", "", true)
-                          });
-                      CheckBox box = new NativeCheckbox(ui);
-                      box.setText(ui.t("Required"));
-                      box.setChecked(true);
-                      body.addView(box);
-                      required.add(box);
+                    (button, checked) -> {
+                      if (checked) {
+                        for (int i = 0; i < library.length(); i++) {
+                          JSONObject bot = library.optJSONObject(i);
+                          boolean active = !bot.optBoolean("disabled") && !bot.optBoolean("archived");
+                          for (CheckBox stage : bindingRoles.get(bot.optString("id")))
+                            stage.setChecked(active && stage.isEnabled());
+                        }
+                      }
+                      bindingFields.setVisibility(checked ? View.VISIBLE : View.GONE);
+                      bindingHint.setVisibility(checked ? View.GONE : View.VISIBLE);
                     });
-                List<EditText[]> grants = new ArrayList<>();
-                List<CheckBox[]> rights = new ArrayList<>();
-                JSONArray original = config.optJSONArray("grants");
-                if (original != null)
-                  for (int i = 0; i < original.length(); i++) {
-                    JSONObject grant = original.optJSONObject(i);
-                    addGrant(grant, grants, rights);
-                  }
-                button("Add member permission", () -> addGrant(object(), grants, rights));
-                button(
-                    "Save task settings",
+                LinearLayout execution = taskSettingsSection("Review and execution",
+                    "Control review cycles and task run time.", "settings");
+                NativeSelect policy = choices(execution, "Review policy",
+                    List.of(ui.t("Human"), ui.t("Assistant")), List.of("human", "agent"),
+                    config.optString("review_policy", "human"));
+                EditText budget = field(execution, "Review cycle limit",
+                    String.valueOf(config.optInt("max_review_cycles", 3)), false);
+                budget.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+                EditText timeout = field(execution, "Run time limit (seconds; 0 = unlimited)",
+                    String.valueOf(config.optInt("run_timeout_seconds", 0)), false);
+                timeout.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+                LinearLayout validation = taskSettingsSection("Validation checks",
+                    "Run these commands to validate task output.", "circle_check");
+                NativeTaskChecks checks = new NativeTaskChecks(ui, config.optJSONArray("checks"));
+                validation.addView(checks, new LinearLayout.LayoutParams(-1, -2));
+                LinearLayout permissions = taskSettingsSection("Task permissions",
+                    "Choose who can edit planning, review code and merge branches.", "shield_check");
+                NativeTaskGrants grants = new NativeTaskGrants(
+                    ui, array(directory), config.optJSONArray("grants"), git.branches());
+                git.branchesChanged = grants::branches;
+                git.load();
+                permissions.addView(grants, new LinearLayout.LayoutParams(-1, -2));
+                Button saveSettings = ui.button(
+                    ui.t("Save task settings"), true,
                     () -> {
                       try {
                         JSONObject next = copy(config);
-                        JSONArray commandList = new JSONArray(), grantList = new JSONArray();
-                        for (int i = 0; i < checks.size(); i++)
-                          commandList.put(
-                              object(
-                                  "id",
-                                  checks.get(i)[0].getText().toString(),
-                                  "args",
-                                  new JSONArray(
-                                      Arrays.asList(
-                                          checks.get(i)[1].getText().toString().split("\n"))),
-                                  "required",
-                                  required.get(i).isChecked()));
-                        for (int i = 0; i < grants.size(); i++)
-                          grantList.put(
-                              object(
-                                  "user_id",
-                                  grants.get(i)[0].getText().toString(),
-                                  "branches",
-                                  new JSONArray(
-                                      Arrays.asList(
-                                          grants.get(i)[1].getText().toString().split("\n"))),
-                                  "edit",
-                                  rights.get(i)[0].isChecked(),
-                                  "review",
-                                  rights.get(i)[1].isChecked()));
-                        next.put("remote", remote.getText().toString());
-                        next.put("run_timeout_seconds", parseBudget(timeout));
-                        next.put("upstream", upstream.getText().toString());
-                        next.put("target", target.getText().toString());
+                        // Task administrator assignments are managed outside chat settings.
+                        next.remove("admin_ids");
+                        next.remove("owner_id");
+                        JSONArray commandList = checks.values(), grantList = grants.values();
+                        next.put("remote", git.remote.value());
+                        String limit = timeout.getText().toString().trim();
+                        next.put("run_timeout_seconds", limit.isEmpty() ? 0 : Integer.parseInt(limit));
+                        next.put("upstream", git.upstream.value());
+                        next.put("target", git.target.value());
                         next.put(
                             "max_review_cycles", Integer.parseInt(budget.getText().toString()));
                         next.put("review_policy", choice(policy));
@@ -2680,32 +2701,16 @@ final class NativeTaskWorkspace extends Dialog {
                             "bot_bindings", restrictBots.isChecked() ? bindings : JSONObject.NULL);
                         save(taskEndpoint() + "/task-config", next, this::load);
                       } catch (Exception error) {
+                        notice.setVisibility(View.VISIBLE);
                         notice.setText(error.getMessage());
                       }
                     });
-              });
+                settingsActions.addView(ui.divider());
+                settingsActions.addView(ui.space(12));
+                settingsActions.addView(saveSettings, new LinearLayout.LayoutParams(-1, -2));
+                settingsActions.setVisibility(View.VISIBLE);
+              }));
         });
   }
 
-  private void addGrant(JSONObject grant, List<EditText[]> grants, List<CheckBox[]> rights) {
-    grants.add(
-        new EditText[] {
-          field("Member ID", grant.optString("user_id"), false),
-          field("Allowed merge branches", joinLines(grant.optJSONArray("branches")), true)
-        });
-    CheckBox edit = new NativeCheckbox(ui), review = new NativeCheckbox(ui);
-    edit.setText(ui.t("Planning edit"));
-    edit.setChecked(grant.optBoolean("edit"));
-    review.setText(ui.t("Review"));
-    review.setChecked(grant.optBoolean("review"));
-    body.addView(edit);
-    body.addView(review);
-    rights.add(new CheckBox[] {edit, review});
-  }
-
-  private static String joinLines(JSONArray values) {
-    List<String> out = new ArrayList<>();
-    if (values != null) for (int i = 0; i < values.length(); i++) out.add(values.optString(i));
-    return String.join("\n", out);
-  }
 }

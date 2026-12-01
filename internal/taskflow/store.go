@@ -68,7 +68,7 @@ func saveObject(tx *sql.Tx, kind, id, project, owner string, version int, value 
 		_, err := tx.Exec(`INSERT INTO taskflow_objects VALUES(?,?,?,?,?,?)`, kind, id, project, owner, version, marshal(value))
 		return err
 	}
-	res, err := tx.Exec(`UPDATE taskflow_objects SET version=?,body=? WHERE kind=? AND id=? AND version=?`, version, marshal(value), kind, id, version-1)
+	res, err := tx.Exec(`UPDATE taskflow_objects SET owner_id=?,version=?,body=? WHERE kind=? AND id=? AND version=?`, owner, version, marshal(value), kind, id, version-1)
 	if err != nil {
 		return err
 	}
@@ -112,19 +112,49 @@ func (s *Store) Config(project string) (ProjectConfig, error) {
 	return c, err
 }
 
-// Configure is deliberately not an unprivileged browser endpoint. The desktop
-// administrator supplies explicit grants instead of deriving merge rights from
-// chat control or file upload permissions.
+// Configure 仅供本机管理入口使用，可以初始化或调整管理员名单。
 func (s *Store) Configure(c ProjectConfig) (ProjectConfig, error) {
-	if c.RunTimeoutSeconds == 0 {
-		c.RunTimeoutSeconds = 3600
-	}
-	if c.RunTimeoutSeconds < 1 || c.RunTimeoutSeconds > 86400 {
-		return c, fmt.Errorf("Run timeout must be between 1 and 86400 seconds")
-	}
-	if !s.Access.CanAccessProject(c.Owner, c.Project) {
+	return s.configure(c, true)
+}
+
+// ConfigureAs 允许项目任务管理员维护设置，但保留本机保存的管理员名单。
+func (s *Store) ConfigureAs(user string, c ProjectConfig) (ProjectConfig, error) {
+	old, err := s.Config(c.Project)
+	if err != nil || !old.IsAdmin(user) || !s.Access.CanAccessProject(user, c.Project) {
 		return c, ErrPermission
 	}
+	if c.Version != old.Version {
+		return c, ErrConflict
+	}
+	c.Owner, c.AdminIDs = old.Owner, old.AdminIDs
+	return s.configure(c, false)
+}
+
+func (s *Store) configure(c ProjectConfig, requireAllAdminsActive bool) (ProjectConfig, error) {
+	if c.RunTimeoutSeconds < 0 || c.RunTimeoutSeconds > 86400 {
+		return c, fmt.Errorf("Run timeout must be between 0 and 86400 seconds")
+	}
+	admins := c.administrators()
+	if len(admins) == 0 || len(admins) > 1000 {
+		return c, ErrPermission
+	}
+	seenAdmins := map[string]bool{}
+	var activeAdmins []string
+	for _, admin := range admins {
+		if admin == "" || seenAdmins[admin] {
+			return c, ErrPermission
+		}
+		seenAdmins[admin] = true
+		if s.Access.CanAccessProject(admin, c.Project) {
+			activeAdmins = append(activeAdmins, admin)
+		} else if requireAllAdminsActive {
+			return c, ErrPermission
+		}
+	}
+	if len(activeAdmins) == 0 {
+		return c, ErrPermission
+	}
+	c.AdminIDs, c.Owner = admins, activeAdmins[0]
 	if len(c.BotBindings) > 1000 {
 		return c, fmt.Errorf("Project Bot binding limit reached")
 	}
@@ -138,7 +168,15 @@ func (s *Store) Configure(c ProjectConfig) (ProjectConfig, error) {
 		if err := s.object("bot", binding.Bot, &b); err != nil {
 			return c, ErrNotFound
 		}
-		if !s.botRight(b, c.Owner, c.Project, "use") {
+		// 项目绑定限制候选范围，不授予助手使用权；实际执行仍校验发起人。
+		allowed := false
+		for _, admin := range activeAdmins {
+			if s.botRight(b, admin, c.Project, "use") {
+				allowed = true
+				break
+			}
+		}
+		if !allowed {
 			return c, ErrPermission
 		}
 		for _, role := range binding.Roles {
@@ -221,10 +259,11 @@ func (s *Store) Allowed(user, project, action, branch string) bool {
 		return false
 	}
 	c, err := s.Config(project)
-	if err != nil {
-		return false
-	}
-	if user == c.Owner {
+	return err == nil && c.allows(user, action, branch)
+}
+
+func (c ProjectConfig) allows(user, action, branch string) bool {
+	if c.IsAdmin(user) {
 		return true
 	}
 	for _, g := range c.Grants {

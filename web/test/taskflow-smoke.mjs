@@ -141,6 +141,14 @@ const cleanup = [],
   consoleErrors = [],
   writes = [];
 const project = { id: "project", name: "Spool project", can_create: true };
+const repository = {
+  repository: true,
+  remotes: ["origin", "backup"],
+  branches: ["refs/heads/dev", "refs/heads/release"],
+  remote: "origin",
+  remote_branches: ["refs/heads/dev", "refs/heads/release"],
+  defaults: { remote: "origin", upstream: "refs/heads/dev", target: "refs/heads/dev" },
+};
 const bot = {
   id: "developer",
   owner_id: "owner",
@@ -185,6 +193,7 @@ const config = {
   max_review_cycles: 3,
   checks: [],
   grants: [],
+  bot_bindings: null,
 };
 let task = {
   id: "task-one",
@@ -364,8 +373,18 @@ try {
           revision: 1,
           people: [{ id: "owner", nickname: "Owner" }],
         });
+      if (p === "/api/projects/project/task-members")
+        return json([
+          { id: "owner", nickname: "Owner", username: "owner" },
+          { id: "opaque-reviewer", nickname: "Reviewer", username: "alice" },
+          { id: "opaque-editor", nickname: "Reviewer", username: "bob" },
+        ]);
       if (p === "/api/navigation")
         return json({ projects: [project], chats: sessions });
+      if (p === "/api/projects/project/task-repository")
+        return json(url.searchParams.get("remote") === "backup"
+          ? { ...repository, remote: "backup", remote_branches: ["refs/heads/backup-release"], defaults: { ...repository.defaults, remote: "backup", upstream: "" } }
+          : repository);
       if (p === "/api/projects") return json([project]);
       if (p === "/api/agents")
         return json([
@@ -741,9 +760,132 @@ try {
       await row("D").waitFor({ state: "hidden" });
     }
     await page.screenshot({ animations: "disabled", path: path.join(output, `task-list-${width}.png`) });
-    await page.getByRole("button", { name: "Task settings", exact: true }).click();
+    // One viewport exercises the legacy owner; the other signs in as a secondary admin.
+    const openTaskSettings = page.getByRole("button", { name: "Task settings", exact: true });
+    if (width === 500) {
+      config.owner_id = "primary-admin";
+      config.admin_ids = ["primary-admin"];
+      await openTaskSettings.click();
+      const readOnly = page.getByRole("dialog", { name: "Task settings", exact: true });
+      await readOnly.getByText("Read-only", { exact: true }).waitFor();
+      assert.ok(await readOnly.getByRole("button", { name: "Save task settings", exact: true }).isDisabled());
+      await page.keyboard.press("Escape");
+      await readOnly.waitFor({ state: "hidden" });
+      config.admin_ids.push("owner");
+    }
+    await openTaskSettings.click();
     const taskSettings = page.getByRole("dialog", { name: "Task settings", exact: true });
-    await taskSettings.waitFor();
+    const timeoutLabel = "Run time limit (seconds; 0 = unlimited)";
+    const projectTimeout = taskSettings.getByRole("spinbutton", { name: timeoutLabel, exact: true });
+    await projectTimeout.waitFor();
+    const configSections = ["Repository branches", "Assistants", "Review and execution", "Validation checks", "Task permissions"];
+    assert.deepEqual(await taskSettings.locator(".tf-config-section h3").allTextContents(), configSections);
+    assert.equal(await projectTimeout.inputValue(), String(config.run_timeout_seconds ?? 0));
+    const permissionRows = taskSettings.getByRole("group", { name: "Task permissions", exact: true });
+    const addPermission = permissionRows.getByRole("button", { name: "Add member permission", exact: true });
+    await addPermission.and(taskSettings.locator(":enabled")).waitFor();
+    assert.equal(await taskSettings.getByRole("textbox", { name: "Member ID", exact: true }).count(), 0);
+    const projectAssistants = taskSettings.getByRole("group", { name: "Project assistants", exact: true });
+    const restrictAssistants = projectAssistants.getByRole("checkbox", { name: "Limit to selected assistants", exact: true });
+    assert.equal(await restrictAssistants.isChecked(), config.bot_bindings != null);
+    if (width === 1440) {
+      config.bot_bindings = [{ bot_id: bot.id, roles: ["work"] }];
+      config.version++;
+      await restrictAssistants.and(projectAssistants.locator(":checked")).waitFor();
+      const stages = projectAssistants.locator(".tf-binding-row").getByRole("checkbox");
+      assert.deepEqual(await stages.evaluateAll((inputs) => inputs.map((input) => input.checked)), [true, false, false]);
+      assert.equal(await taskSettings.getByRole("textbox", { name: "Remote", exact: true }).count(), 0);
+      await taskSettings.getByRole("button", { name: "Remote", exact: true }).click();
+      await page.getByRole("option", { name: "backup", exact: true }).click();
+      await taskSettings.getByRole("button", { name: "Upstream branch", exact: true }).click();
+      assert.equal(await page.getByRole("option", { name: "dev", exact: true }).count(), 0);
+      await page.getByRole("option", { name: "backup-release", exact: true }).click();
+      await taskSettings.getByRole("button", { name: "Remote", exact: true }).click();
+      await page.getByRole("option", { name: "origin", exact: true }).click();
+      await taskSettings.getByRole("button", { name: "Upstream branch", exact: true }).click();
+      await page.getByRole("option", { name: "dev", exact: true }).click();
+      await addPermission.click();
+      await permissionRows.getByRole("button", { name: "Member", exact: true }).click();
+      await page.getByRole("option", { name: "Reviewer (alice)", exact: true }).click();
+      await permissionRows.getByRole("switch", { name: "Planning edit", exact: true }).focus();
+      await page.keyboard.press("Space");
+      assert.equal(await permissionRows.getByRole("switch", { name: "Planning edit", exact: true }).getAttribute("aria-checked"), "true");
+      await page.keyboard.press("Space");
+      await permissionRows.getByRole("switch", { name: "Review", exact: true }).click();
+      await permissionRows.getByRole("button", { name: "Allowed merge branches", exact: true }).click();
+      await page.getByRole("option", { name: "dev", exact: true }).click();
+      await permissionRows.getByRole("button", { name: "Allowed merge branches", exact: true }).click();
+      await page.getByRole("option", { name: "release", exact: true }).click();
+      await permissionRows.getByRole("button", { name: "Remove · release", exact: true }).click();
+      await addPermission.click();
+      await permissionRows.getByRole("button", { name: "Member", exact: true }).last().click();
+      assert.ok(await page.getByRole("option", { name: "Reviewer (alice)", exact: true }).isDisabled());
+      await page.getByRole("option", { name: "Reviewer (bob)", exact: true }).click();
+      await permissionRows.getByRole("button", { name: "Remove", exact: true }).last().click();
+    } else {
+      assert.equal(await permissionRows.getByRole("button", { name: "Member", exact: true }).innerText(), "Reviewer (alice)");
+    }
+    const validation = taskSettings.getByRole("group", { name: "Validation checks", exact: true });
+    await validation.getByRole("button", { name: "Add check", exact: true }).click();
+    await validation.getByRole("textbox", { name: "Name", exact: true }).fill("Type check");
+    await validation.getByRole("textbox", { name: "Command arguments, one per line", exact: true }).fill("bun\nrun\ncheck");
+    for (const viewport of width === 500 ? [500, 360] : [1440]) {
+      await page.setViewportSize({ width: viewport, height: viewport === 360 ? 760 : 1000 });
+      await taskSettings.locator(".tf-config-body").evaluate((element) => { element.scrollTop = 0; });
+      const fixed = await taskSettings.evaluate((element) => ({
+        header: element.querySelector(".tf-config-header").getBoundingClientRect().top,
+        footer: element.querySelector(".tf-config-footer").getBoundingClientRect().top,
+      }));
+      await page.screenshot({ animations: "disabled", path: path.join(output, `task-settings-${viewport}.png`) });
+      await permissionRows.getByRole("button", { name: "Member", exact: true }).scrollIntoViewIfNeeded();
+      const layout = await taskSettings.evaluate((element) => {
+        const bounds = element.getBoundingClientRect();
+        const add = element.querySelector(".tf-config-section:last-child .tf-config-section-header > button").getBoundingClientRect();
+        const header = element.querySelector(".tf-config-header").getBoundingClientRect();
+        const footer = element.querySelector(".tf-config-footer").getBoundingClientRect();
+        return {
+          header: header.top,
+          footer: footer.top,
+          footerVisible: footer.bottom <= innerHeight && footer.top > header.bottom,
+          addHeight: add.height,
+          fits: bounds.left >= 0 && bounds.right <= innerWidth && element.scrollWidth <= element.clientWidth,
+          executionInputs: [...element.querySelectorAll(".tf-config-execution .custom-select-trigger, .tf-config-execution input")].map((input) => input.getBoundingClientRect().bottom),
+        };
+      });
+      assert.equal(layout.header, fixed.header, "settings header stays visible while scrolling");
+      assert.equal(layout.footer, fixed.footer, "save controls stay visible while scrolling");
+      assert.ok(layout.footerVisible && layout.fits);
+      assert.ok(layout.addHeight <= 40, "add permission must keep a normal button height");
+      if (viewport > 600) assert.equal(new Set(layout.executionInputs).size, 1, "execution settings share one row");
+      await page.screenshot({ animations: "disabled", path: path.join(output, `task-settings-permissions-${viewport}.png`) });
+      await page.evaluate(() => document.documentElement.dataset.theme = "dark");
+      await page.screenshot({ animations: "disabled", path: path.join(output, `task-settings-permissions-dark-${viewport}.png`) });
+      await page.evaluate(() => document.documentElement.dataset.theme = "light");
+    }
+    await page.setViewportSize({ width, height: 1000 });
+    await validation.getByRole("button", { name: "Remove", exact: true }).click();
+    for (const seconds of [120, 0]) {
+      await projectTimeout.fill(String(seconds));
+      const saved = page.waitForResponse((response) =>
+        response.request().method() === "POST" && new URL(response.url()).pathname === "/api/projects/project/task-config");
+      await taskSettings.getByRole("button", { name: "Save task settings", exact: true }).click();
+      const input = (await saved).request().postDataJSON();
+      assert.equal(input.run_timeout_seconds, seconds);
+      assert.equal(Object.hasOwn(input, "admin_ids"), false);
+      assert.equal(Object.hasOwn(input, "owner_id"), false);
+      assert.deepEqual(input.grants, [{
+        user_id: "opaque-reviewer", edit: false, review: true, branches: ["refs/heads/dev"],
+      }]);
+    }
+    if (width === 1440) {
+      config.bot_bindings = [];
+      config.version++;
+      await projectAssistants.locator(".tf-binding-row").waitFor({ state: "hidden" });
+      assert.ok(await restrictAssistants.isChecked(), "an empty explicit selection stays enabled");
+      config.bot_bindings = null;
+      config.version++;
+      await restrictAssistants.and(projectAssistants.locator(":not(:checked)")).waitFor();
+    }
     await page.keyboard.press("Escape");
     await taskSettings.waitFor({ state: "hidden" });
     await page.getByRole("button", { name: "New task", exact: true }).click();
@@ -923,19 +1065,26 @@ try {
     assert.equal(await page.getByRole("tab", { name: "Assistants", exact: true }).count(), 0);
     assert.equal(await page.getByRole("button", { name: "New assistant", exact: true }).count(), 0);
     await page.getByRole("button", { name: "Close settings", exact: true }).click();
-    await page.addInitScript(({bot, project}) => {
+    await page.addInitScript(({bot, project, repository}) => {
       const data = {
         section: "Assistants", message: "", version: "fixture",
         settings: {host:"127.0.0.1",port:8787,public_url:"",idle_minutes:15},
         status: {Running:true,Online:[]}, updates:{Enabled:false},
         preferences:{theme:"light",language:"en"}, update_preferences:{},
-        users:[{id:"owner",username:"owner",nickname:"Owner",disabled:false}],
+        users:[
+          {id:"owner",username:"owner",nickname:"Owner",disabled:false},
+          {id:"other",username:"other",nickname:"Other admin",disabled:false},
+          {id:"disabled",username:"disabled",nickname:"Disabled member",disabled:true},
+          {id:"outsider",username:"outsider",nickname:"Non-member",disabled:false},
+        ],
         bots:[{...bot,id:"builtin-developer",owner_id:"server",all_projects:true,projects:[],roles:["work"]},{...bot,id:"builtin-reviewer",name:"Reviewer",owner_id:"server",all_projects:true,projects:[],roles:["review"]},{...bot,id:"builtin-integrator",name:"Integrator",owner_id:"server",all_projects:true,projects:[],roles:["merge"]}],
-        projects:[{...project,members:["owner"],member_access:{},member_own_access:{},member_upload:{},archived:false,issues:{enabled:false,interval_minutes:60,labels:[],repository:"",user_id:"",assignee_ids:[],backend:"codex"}}],
+        projects:[{...project,path:"/fixture/spool",members:["owner","other","disabled"],member_access:{},member_own_access:{},member_upload:{},archived:false,task_config:{project_id:project.id,version:1,admin_ids:["owner"],owner_id:"owner",remote:"",upstream:"",target:"",checks:[],grants:[],bot_bindings:null},issues:{enabled:false,interval_minutes:60,labels:[],repository:"",user_id:"",assignee_ids:[],backend:"codex"}}],
         agents:[{backend:"codex",enabled:true,installed:true,catalog:{defaultModel:"fixture-model",models:[{model:"fixture-model",displayName:"Fixture model",supportedReasoningEfforts:[{reasoningEffort:"high"}]}]}}],
       };
       const history = new Map(data.bots.map(bot=>[bot.id,[structuredClone(bot)]]));
       window.botWrites=[];
+      window.taskConfigWrites=[];
+      window.patchTaskConfig=(patch)=>Object.assign(data.projects[0].task_config, patch, {version:data.projects[0].task_config.version+1});
       window.mygo = {
         callWith(method,args,{signal}={}) { signal?.throwIfAborted(); return this.call(method,...args); },
         on:()=>()=>{},
@@ -943,8 +1092,15 @@ try {
           if(method === "DesktopSettings.Snapshot") return structuredClone(data);
           if(method === "DesktopSettings.Action" && command.kind === "navigate") return true;
           if(method === "DesktopSettings.BotVersions") return structuredClone(history.get(command) || []);
+          if(method === "DesktopSettings.TaskRepository") return structuredClone({ ...repository, remote: "upstream-repo", remotes: ["upstream-repo"], defaults: { ...repository.defaults, remote: "upstream-repo" } });
           if(method !== "DesktopSettings.Execute") throw new Error(`Unexpected bridge method: ${method}`);
           if(command.kind === "save-appearance") { data.preferences=command.preferences; return structuredClone(data); }
+          if(command.kind === "save-task-config") {
+            const input=command.task_config;
+            window.taskConfigWrites.push(structuredClone(input));
+            data.projects[0].task_config={...input, version:input.version+1, owner_id:input.admin_ids[0]};
+            return structuredClone(data);
+          }
           if(!["save-bot","import-bot"].includes(command.kind)) throw new Error(`Unexpected command: ${command.kind}`);
           window.botWrites.push(structuredClone(command));
           const imported=command.kind === "import-bot";
@@ -957,7 +1113,7 @@ try {
           return structuredClone({...data,saved_id:saved.id});
         },
       };
-    }, {bot,project});
+    }, {bot,project,repository});
     await page.goto(new URL("/desktop.html", address).href);
     await page.getByRole("heading",{name:"Assistants",exact:true}).waitFor();
     assert.equal(await page.getByRole("dialog").count(),0);
@@ -1096,6 +1252,100 @@ try {
     assert.equal(await assistant.getByRole("switch",{name:"Disabled",exact:true}).getAttribute("aria-checked"),"true");
     assert.equal(await assistant.getByRole("switch",{name:"All projects",exact:true}).getAttribute("aria-checked"),"false");
     assert.equal(writes.some(w=>w.path==="/api/bots"),false);
+
+    const projectsTab = page.locator('nav button[data-section="Projects"]');
+    const openProject = () => page.getByRole("button", { name: /^Spool project/ }).click();
+    await projectsTab.click();
+    await openProject();
+    const projectMembers = page.locator(".settings-group").filter({
+      has: page.getByRole("heading", { name: "Users allowed to use this project", exact: true }),
+    });
+    await projectMembers.waitFor();
+    assert.deepEqual(await projectMembers.locator(".settings-row-label").allTextContents(), ["Owner", "Other admin", "Non-member"]);
+    await projectMembers.scrollIntoViewIfNeeded();
+    await page.screenshot({ animations: "disabled", path: path.join(output, `project-members-${width}.png`) });
+    const admins = page.getByRole("group", { name: "Task administrators" });
+    const localAdmin = admins.getByRole("checkbox", { name: /^Owner/ });
+    const otherAdmin = admins.getByRole("checkbox", { name: /^Other admin/ });
+    const saveConfig = page.getByRole("button", { name: "Save task settings" });
+    await localAdmin.and(admins.locator(":checked")).waitFor();
+    assert.deepEqual(await admins.locator("label").allTextContents(), ["Owner", "Other admin"]);
+    const settingsConfig = page.locator(".tf-settings-config");
+    assert.deepEqual(await settingsConfig.locator(".tf-config-section h3").allTextContents(), ["Task administrators", ...configSections]);
+    await page.getByRole("button", { name: "Remote", exact: true }).filter({ hasText: "upstream-repo" }).waitFor();
+    const generalAssistants = settingsConfig.getByRole("group", { name: "Project assistants", exact: true });
+    const generalRestriction = generalAssistants.getByRole("checkbox", { name: "Limit to selected assistants", exact: true });
+    assert.equal(await generalRestriction.isChecked(), false, "the desktop bridge preserves an unrestricted configuration");
+    if (width === 1440) {
+      await page.evaluate(() => window.patchTaskConfig({bot_bindings:[{bot_id:"builtin-developer",roles:["work"]}]}));
+      await generalRestriction.and(generalAssistants.locator(":checked")).waitFor();
+      assert.deepEqual(await generalAssistants.locator(".tf-binding-row").getByRole("checkbox").evaluateAll((inputs) => inputs.map((input) => input.checked)), [true, false, false]);
+      await generalRestriction.uncheck();
+    }
+    for (const [label, name] of [["Development assistant", "Developer"], ["Review assistant", "Reviewer"], ["Merge assistant", "Integrator"]]) {
+      await settingsConfig.getByRole("button", { name: label, exact: true }).click();
+      await page.getByRole("option", { name: new RegExp(`^${name} ·`) }).click();
+    }
+    await settingsConfig.getByRole("checkbox", { name: "Limit to selected assistants", exact: true }).check();
+    await settingsConfig.getByRole("button", { name: "Review policy", exact: true }).click();
+    await page.getByRole("option", { name: "Assistant", exact: true }).click();
+    await settingsConfig.getByRole("spinbutton", { name: "Review cycle limit", exact: true }).fill("5");
+    await settingsConfig.scrollIntoViewIfNeeded();
+    await page.screenshot({ animations: "disabled", path: path.join(output, `task-settings-general-${width}.png`) });
+    const settingsPermissions = settingsConfig.getByRole("group", { name: "Task permissions", exact: true });
+    await settingsPermissions.getByRole("button", { name: "Add member permission", exact: true }).click();
+    await settingsPermissions.getByRole("button", { name: "Member", exact: true }).click();
+    await page.getByRole("option", { name: "Other admin", exact: true }).click();
+    await settingsPermissions.getByRole("switch", { name: "Planning edit", exact: true }).click();
+    await settingsPermissions.getByRole("switch", { name: "Review", exact: true }).click();
+    await settingsPermissions.getByRole("button", { name: "Allowed merge branches", exact: true }).click();
+    await page.getByRole("option", { name: "release", exact: true }).click();
+    assert.equal(await admins.getByRole("checkbox").count(), 2);
+    assert.equal(await page.evaluate(() => window.taskConfigWrites.length), 0);
+    await localAdmin.uncheck();
+    assert.ok(await saveConfig.isDisabled());
+    await localAdmin.press("Space");
+    assert.ok(await localAdmin.isChecked());
+    await otherAdmin.check();
+    await admins.scrollIntoViewIfNeeded();
+    await page.screenshot({ animations: "disabled", path: path.join(output, `task-admins-${width}.png`) });
+    await saveConfig.click();
+    await page.waitForFunction(() => window.taskConfigWrites.length === 1);
+    assert.deepEqual(await page.evaluate(() => window.taskConfigWrites[0].admin_ids), ["owner", "other"]);
+    assert.equal(await page.evaluate(() => window.taskConfigWrites[0].remote), "upstream-repo");
+    assert.equal(await page.evaluate(() => window.taskConfigWrites[0].target), "refs/heads/dev");
+    assert.equal(await page.evaluate(() => window.taskConfigWrites[0].work_bot), "builtin-developer");
+    assert.equal(await page.evaluate(() => window.taskConfigWrites[0].review_bot), "builtin-reviewer");
+    assert.equal(await page.evaluate(() => window.taskConfigWrites[0].merge_bot), "builtin-integrator");
+    assert.equal(await page.evaluate(() => window.taskConfigWrites[0].review_policy), "agent");
+    assert.equal(await page.evaluate(() => window.taskConfigWrites[0].max_review_cycles), 5);
+    assert.ok(await page.evaluate(() => window.taskConfigWrites[0].bot_bindings.some((binding) => binding.bot_id === "builtin-reviewer" && binding.roles.includes("review"))));
+    assert.equal(await page.evaluate(() => window.taskConfigWrites[0].grants[0].edit && window.taskConfigWrites[0].grants[0].review), true);
+    assert.deepEqual(await page.evaluate(() => window.taskConfigWrites[0].grants[0].branches), ["refs/heads/release"]);
+    if (width === 1440) {
+      await page.evaluate(() => window.patchTaskConfig({bot_bindings:null}));
+      await generalRestriction.and(generalAssistants.locator(":not(:checked)")).waitFor();
+      await page.evaluate(() => window.patchTaskConfig({bot_bindings:[]}));
+      await generalRestriction.and(generalAssistants.locator(":checked")).waitFor();
+      assert.equal(await generalAssistants.locator(".tf-binding-row").count(), 0);
+      assert.equal(await page.evaluate(() => window.taskConfigWrites.length), 1, "refreshing selections must not save them");
+    }
+    await page.getByRole("button", { name: "Back to list", exact: true }).click();
+    await openProject();
+    assert.ok(await localAdmin.isChecked());
+    assert.ok(await otherAdmin.isChecked());
+    assert.match(await settingsConfig.getByRole("button", { name: "Development assistant", exact: true }).innerText(), /^Developer ·/);
+    assert.ok(await settingsConfig.getByRole("checkbox", { name: "Limit to selected assistants", exact: true }).isChecked());
+    assert.equal(await settingsPermissions.getByRole("switch", { name: "Review", exact: true }).getAttribute("aria-checked"), "true");
+    await page.getByRole("switch", { name: "Enable issue automation", exact: true }).click();
+    const taskAssignees = page.locator(".settings-row").filter({
+      has: page.getByText("Task assignees (all can control task chats)", { exact: true }),
+    });
+    await taskAssignees.waitFor();
+    assert.deepEqual(await taskAssignees.locator("label").allTextContents(), ["Owner", "Other admin"]);
+    await taskAssignees.getByRole("checkbox", { name: "Other admin", exact: true }).check();
+    await taskAssignees.scrollIntoViewIfNeeded();
+    await page.screenshot({ animations: "disabled", path: path.join(output, `task-assignees-${width}.png`) });
     await context.close();
   }
   assert.deepEqual(errors, []);

@@ -1,14 +1,13 @@
-import { TaskSelect } from "./select";
 import { useState } from "react";
-import {
-  BotBindingSettings,
-  CheckSettings,
-  GrantSettings,
-} from "./config-fields";
+import { TaskConfigFields } from "./config-form";
+import { useTaskConfigDraft } from "./config-draft";
 import { api } from "../api";
 import type { Translator } from "../i18n";
-import type { TaskConfig, Bot } from "./types";
+import { taskAdminIDs, type TaskConfig, type Bot } from "./types";
 import { useTaskData } from "./workspace";
+import type { NamedPerson } from "../user-name";
+import { Check, Settings2, X } from "lucide-react";
+import { repositoryDefaults, useTaskRepository } from "./repository-fields";
 
 export function TaskProjectSettings({
   project,
@@ -25,33 +24,67 @@ export function TaskProjectSettings({
       `/projects/${project}/task-config`,
       account,
     ),
-    library = useTaskData<Bot[]>("/bots", account);
-  const [draft, setDraft] = useState<TaskConfig | null>(null),
-    [error, setError] = useState(""),
+    library = useTaskData<Bot[]>("/bots", account),
+    members = useTaskData<NamedPerson[]>(
+      `/projects/${encodeURIComponent(project)}/task-members`,
+      account,
+    );
+  const draft = useTaskConfigDraft(config.data);
+  const [error, setError] = useState(""),
+    [saved, setSaved] = useState(false),
     [busy, setBusy] = useState(false);
-  const value = draft || config.data;
+  const repository = useTaskRepository(project, draft.value?.remote || "");
+  const value =
+    draft.value && repository.data
+      ? repositoryDefaults(draft.value, repository.data)
+      : draft.value;
+  const canEdit = !!config.data && taskAdminIDs(config.data).includes(account);
   const update = (patch: Partial<TaskConfig>) => {
-    if (value) setDraft({ ...value, ...patch });
+    if (value) {
+      draft.edit({ ...value, ...patch });
+      setSaved(false);
+    }
   };
   return (
     <section className="tf-detail tf-project-settings">
-      <div className="tf-toolbar">
-        <h2>{t("Task settings")}</h2>
-        <button onClick={onClose}>{t("Close")}</button>
+      <div className="tf-config-header">
+        <span className="tf-config-header-icon" aria-hidden="true">
+          <Settings2 size={20} />
+        </span>
+        <div>
+          <h2>{t("Task settings")}</h2>
+          <p>{t("Configure how tasks run in this project.")}</p>
+        </div>
+        <button
+          type="button"
+          className="tf-config-close"
+          aria-label={t("Close")}
+          onClick={onClose}
+        >
+          <X size={18} />
+        </button>
       </div>
-      {(error || config.error) && <p role="alert">{error || config.error}</p>}
+      {config.error && (
+        <p className="tf-error" role="alert">
+          {config.error}
+        </p>
+      )}
       {value && (
         <form
           onSubmit={async (e) => {
             e.preventDefault();
+            if (!canEdit || busy) return;
             setBusy(true);
             setError("");
+            setSaved(false);
             try {
+              const { admin_ids: _admins, owner_id: _owner, ...input } = value;
               const next = await api<TaskConfig>(
                 `/projects/${project}/task-config`,
-                { ...value, checks: value.checks },
+                input,
               );
-              setDraft(next);
+              draft.accept(next);
+              setSaved(true);
               config.refresh();
             } catch (e) {
               setError(e instanceof Error ? e.message : String(e));
@@ -60,114 +93,50 @@ export function TaskProjectSettings({
             }
           }}
         >
-          <fieldset disabled={value.owner_id !== account || busy}>
-            {(
-              [
-                ["Remote", "remote"],
-                ["Upstream branch", "upstream"],
-                ["Target branch", "target"],
-              ] as const
-            ).map(([label, key]) => (
-              <label key={key}>
-                {t(label)}
-                <input
-                  required
-                  value={value[key]}
-                  onChange={(e) => update({ [key]: e.target.value })}
-                />
-              </label>
-            ))}
-            {(
-              [
-                ["Development assistant", "work_bot", "work"],
-                ["Review assistant", "review_bot", "review"],
-                ["Merge assistant", "merge_bot", "merge"],
-              ] as const
-            ).map(([label, key, role]) => (
-              <label key={key}>
-                {t(label)}
-                <TaskSelect
-                  value={value[key]}
-                  onChange={(e) => update({ [key]: e })}
-                >
-                  <option value="">{t("Choose an assistant")}</option>
-                  {library.data
-                    ?.filter(
-                      (b) =>
-                        !b.disabled &&
-                        !b.archived &&
-                        b.roles.includes(role) &&
-                        (role !== "review" || b.backend === "codex"),
-                    )
-                    .map((b) => (
-                      <option key={b.id} value={b.id}>
-                        {b.name} · {b.backend} · {b.model} · v{b.version}
-                      </option>
-                    ))}
-                </TaskSelect>
-              </label>
-            ))}
-            {library.nextCursor && (
-              <button type="button" onClick={library.loadMore}>
-                {t("Show more")}
-              </button>
+          <fieldset className="tf-config-body" disabled={!canEdit || busy}>
+            {members.error && (
+              <p className="tf-error" role="alert">
+                {members.error}
+              </p>
             )}
-            <BotBindingSettings
-              value={value.bot_bindings}
+            <TaskConfigFields
+              value={value}
               library={library.data || []}
-              onChange={(bot_bindings) => update({ bot_bindings })}
+              members={members.data || []}
+              repository={repository}
+              onChange={update}
               t={t}
+              moreAssistants={
+                library.nextCursor && (
+                  <button type="button" onClick={library.loadMore}>
+                    {t("Show more")}
+                  </button>
+                )
+              }
             />
-            <label>
-              {t("Review policy")}
-              <TaskSelect
-                value={value.review_policy}
-                onChange={(e) => update({ review_policy: e })}
-              >
-                <option value="human">{t("Human")}</option>
-                <option value="agent">{t("Assistant")}</option>
-              </TaskSelect>
-            </label>
-            <label>
-              {t("Review cycle limit")}
-              <input
-                type="number"
-                min={1}
-                max={100}
-                required
-                value={value.max_review_cycles}
-                onChange={(e) =>
-                  update({ max_review_cycles: Number(e.target.value) })
-                }
-              />
-            </label>
-            <CheckSettings
-              value={value.checks || []}
-              onChange={(checks) => update({ checks })}
-              t={t}
-            />
-            <label>
-              {t("Run time limit (seconds)")}
-              <input
-                type="number"
-                min={1}
-                max={86400}
-                value={value.run_timeout_seconds || 3600}
-                onChange={(e) =>
-                  update({ run_timeout_seconds: Number(e.target.value) })
-                }
-              />
-            </label>
-            <GrantSettings
-              value={value.grants || []}
-              onChange={(grants) => update({ grants })}
-              t={t}
-            />
-            <button className="tf-primary" disabled={busy || !navigator.onLine}>
-              {t("Save task settings")}
-            </button>
           </fieldset>
-          {value.owner_id !== account && <p>{t("Read-only")}</p>}
+          <div className="tf-config-footer">
+            <div
+              className="tf-config-feedback"
+              role={error ? "alert" : "status"}
+            >
+              {error ||
+                (!canEdit ? (
+                  t("Read-only")
+                ) : saved ? (
+                  <>
+                    <Check size={15} aria-hidden="true" />
+                    {t("Saved")}
+                  </>
+                ) : null)}
+            </div>
+            <button
+              className="tf-primary"
+              disabled={!canEdit || busy || !navigator.onLine}
+            >
+              {busy ? t("Saving…") : t("Save task settings")}
+            </button>
+          </div>
         </form>
       )}
     </section>

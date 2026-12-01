@@ -1,5 +1,6 @@
 import { Children, isValidElement, useRef, type ReactNode } from "react";
 import { CustomSelect, type SelectOption } from "../custom-select";
+import "./select.css";
 
 // Keep declarative option groups while sharing the application's popup,
 // positioning, disabled fieldsets and keyboard navigation.
@@ -56,6 +57,7 @@ export function TaskSelect({
       {required && (
         <input
           className="tf-select-validity"
+          hidden
           tabIndex={-1}
           aria-hidden="true"
           value={value}

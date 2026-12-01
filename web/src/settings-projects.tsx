@@ -242,11 +242,7 @@ export function ProjectsPage({ data, run, t }: PageProps) {
         <Card title={t("People allowed to use this project")}>
           {people.length ? (
             people.map((person) => (
-              <Row
-                key={person.id}
-                title={userName(person)}
-                help={person.username}
-              >
+              <Row key={person.id} title={userName(person)}>
                 {draft.members.includes(person.id) && (
                   <div className="settings-member-permissions">
                     <div className="settings-member-permission">
@@ -570,7 +566,6 @@ export function ProjectsPage({ data, run, t }: PageProps) {
                           }}
                         />
                         {userName(person)}
-                        <small>{person.username}</small>
                       </label>
                     ))}
                 </div>

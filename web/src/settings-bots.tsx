@@ -71,6 +71,7 @@ export function AssistantsPage({ data, run, t }: PageProps) {
     model: "",
     reasoning_effort: "",
     permission_mode: "ask",
+    timeout_seconds: 0,
     roles: ["work"],
     all_projects: true,
     projects: [],
@@ -391,7 +392,7 @@ export function AssistantsPage({ data, run, t }: PageProps) {
                 />
               </Row>
               <TextField
-                title={t("Run time limit (seconds)")}
+                title={t("Run time limit (seconds; 0 = unlimited)")}
                 type="number"
                 min={0}
                 max={86400}

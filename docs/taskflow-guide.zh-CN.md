@@ -4,7 +4,9 @@ Spool 的任务交付链是：事项或独立任务 → 专属 worktree 开发 �
 
 ## 初始化项目
 
-先在宿主添加项目及成员，并配置可用的 Agent 后端。Desktop 的项目设置提供「任务设置」；首次初始化须由本地管理员指定任务负责人、远端、上游分支、目标分支及成员权限。已初始化后，负责人可以从三端的项目任务设置维护配置。
+先在宿主添加项目及成员，并配置可用的 Agent 后端。在 Desktop 的「Server 设置 → 项目 → 任务设置」中，本机 Server 管理员可指定一名或多名启用的项目成员为任务管理员。任务管理员可从 Desktop、Web/PWA 和 Android 维护检查、助手绑定及成员授权；只有本机 Server 管理员能修改管理员名单。
+
+任务设置、Server 项目设置及任务修订均通过 Git 读取可选分支。上游列表查询所选远程，本地目标分支和普通成员的允许合入分支使用本地分支；允许合入分支可以多选，空名单不授予普通成员合入权限。未填写的设置优先推荐当前分支及其跟踪信息；没有跟踪远程且仓库只有一个远程时，推荐该远程，无法确定的值保留为空。已有配置不被覆盖。刷新列表不会 fetch 或切换分支；远程不可达时提示并回退到本地已知的远程分支。已有但不再可用的分支会保留并标注，不会自动删除授权。
 
 无 Desktop 的宿主可在服务停止时使用本地命令：
 
@@ -12,19 +14,21 @@ Spool 的任务交付链是：事项或独立任务 → 专属 worktree 开发 �
 spool-server task-config --file task-config.json
 ```
 
-配置示例中的 ID 使用当前服务器已有的项目与用户 ID；分支必须填写完整引用。`checks.args` 是直接执行的参数数组，复杂命令可引用仓库已有的脚本。
+配置示例中的 ID 使用当前服务器已有的项目与用户 ID。用 `admin_ids` 指定管理员名单；旧配置未提供该字段时仍读取 `owner_id`。JSON 配置中的分支必须使用完整引用；界面选择时会自动保存完整引用。`checks.args` 是直接执行的参数数组，复杂命令可引用仓库已有的脚本。
+
+项目和智能助手的执行时间上限均默认为 `0`，表示不设时限。每次开发、审核或合并运行分别计时：两者都填正数时取较短值，只填一处时用该值。两处都为 `0` 时没有阶段时限；Git 操作和宿主检查仍有各自的超时。修改设置不会改写已有任务冻结的配置。
 
 ```json
 {
   "project_id": "existing-project-id",
-  "owner_id": "existing-user-id",
+  "admin_ids": ["existing-user-id", "second-admin-user-id"],
   "version": 0,
   "remote": "origin",
   "upstream": "refs/heads/main",
   "target": "refs/heads/dev",
   "review_policy": "human",
   "max_review_cycles": 3,
-  "run_timeout_seconds": 3600,
+  "run_timeout_seconds": 0,
   "checks": [
     { "id": "tests", "args": ["bun", "test"], "required": true }
   ],

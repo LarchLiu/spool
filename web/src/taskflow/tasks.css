@@ -328,17 +328,6 @@
   flex: none;
   margin-left: auto;
 }
-.tf-task-settings-modal .tf-project-settings {
-  overflow: visible;
-}
-.tf-task-settings-modal .tf-project-settings > .tf-toolbar {
-  padding: 0 0 16px;
-}
-.tf-task-settings-modal .tf-project-settings > .tf-toolbar h2 {
-  font-size: 15px;
-  font-weight: 600;
-  margin: 0 auto 0 0;
-}
 @container (max-width: 780px) {
   .tf-tasks .tf-split,
   .tf-tasks .tf-split.tf-has-detail {

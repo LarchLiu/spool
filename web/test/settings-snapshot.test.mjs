@@ -144,7 +144,7 @@ test("page dependencies distinguish presence, membership, settings and appearanc
       (next) => next.agents[0].catalog.models.push({ model: "new" }),
       ["Agents", "Projects", "Assistants"],
     ],
-    [(next) => next.bots[0].version++, ["Assistants"]],
+    [(next) => next.bots[0].version++, ["Projects", "Assistants"]],
   ];
   for (const [edit, changed] of cases) {
     const previous = snapshot();

@@ -121,7 +121,7 @@ func (s *Store) Create(user, project string, input CreateTask) (Task, error) {
 		if item.ContentVersion != input.SourceVersion || item.Deleted || item.Task != "" {
 			return t, ErrConflict
 		}
-		if !s.allowedInTransaction(user, c, "edit", "") {
+		if !c.allows(user, "edit", "") {
 			return t, ErrPermission
 		}
 	}
@@ -154,26 +154,6 @@ func (s *Store) Create(user, project string, input CreateTask) (Task, error) {
 		s.changed()
 	}
 	return t, err
-}
-
-func (s *Store) allowedInTransaction(user string, c ProjectConfig, action, branch string) bool {
-	if user == c.Owner {
-		return true
-	}
-	for _, g := range c.Grants {
-		if g.User == user {
-			if action == "edit" {
-				return g.Edit
-			}
-			if action == "review" {
-				return g.Review
-			}
-			if action == "merge" {
-				return contains(g.Branches, branch)
-			}
-		}
-	}
-	return false
 }
 
 func queueRun(tx *sql.Tx, t *Task, kind string) error {

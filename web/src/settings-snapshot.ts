@@ -80,6 +80,7 @@ export function settingsPageDataEqual(
     case "Projects":
       return (
         a.projects === b.projects &&
+        a.bots === b.bots &&
         a.users === b.users &&
         a.agents === b.agents &&
         a.description_prompts === b.description_prompts &&

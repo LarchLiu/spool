@@ -1,0 +1,8 @@
+.tf-select {
+  min-width: 0;
+}
+
+/* Keep required-field validation without exposing the stored selection value. */
+.tf-select > .tf-select-validity[hidden] {
+  display: none;
+}

@@ -44,7 +44,7 @@
 .desktop-settings-shell button.settings-destructive {
   color: var(--error-text);
 }
-.desktop-settings-shell :is(input, select) {
+.desktop-settings-shell :is(input:where(:not([type="checkbox"])), select) {
   min-width: 0;
   min-height: 32px;
   border: 1px solid var(--border-strong);
@@ -558,36 +558,6 @@
 }
 .settings-row-wide .settings-row-control > div {
   width: 100%;
-}
-.desktop-settings-shell .settings-toggle {
-  min-height: 20px;
-  width: 34px;
-  height: 20px;
-  padding: 2px;
-  border: none;
-  background: var(--track);
-  border-radius: 20px;
-  flex-shrink: 0;
-}
-.settings-toggle > span {
-  display: block;
-  width: 16px;
-  height: 16px;
-  background: #fff;
-  border-radius: 50%;
-  transform: translateX(-7px);
-  box-shadow: 0 1px 2px #0003;
-  transition: transform 140ms;
-}
-.desktop-settings-shell .settings-toggle[aria-checked="true"] {
-  background: var(--color-primary);
-}
-.desktop-settings-shell
-  .settings-toggle[aria-checked="true"]:hover:not(:disabled) {
-  background: var(--color-primary-hover);
-}
-.desktop-settings-shell .settings-toggle[aria-checked="true"] > span {
-  transform: translateX(7px);
 }
 .settings-actions {
   display: flex;

@@ -33,7 +33,7 @@ func TestServerDefaultBotsAreSharedAndSurviveRestart(t *testing.T) {
 	}
 	byRole := map[string]taskflow.Bot{}
 	for _, b := range bots {
-		if !b.AllProjects || b.Version != 1 || b.Owner != taskflow.BotAdministrator || len(b.Projects) != 0 || len(b.Roles) != 1 {
+		if !b.AllProjects || b.Version != 1 || b.Owner != taskflow.BotAdministrator || b.TimeoutSeconds != 0 || len(b.Projects) != 0 || len(b.Roles) != 1 {
 			t.Fatalf("invalid server default: %+v", b)
 		}
 		byRole[b.Roles[0]] = b
@@ -134,6 +134,112 @@ func TestServerDefaultBotsAreSharedAndSurviveRestart(t *testing.T) {
 	if _, err := store.Create(member.ID, second.Project, taskflow.CreateTask{RequestID: model.NewID(), Title: "Disabled shared Bot", Delivery: "worktree_output"}); err == nil {
 		t.Fatal("disabled default was silently replaced or allowed to execute")
 	}
+}
+
+func TestProjectTaskAdministrators(t *testing.T) {
+	s := testStore(t)
+	first := testUser(t, s, "first-admin")
+	second := testUser(t, s, "second-admin")
+	member := testUser(t, s, "ordinary-member")
+	outsider := testUser(t, s, "outside-project")
+	project := testProject(t, s, first, second, member)
+	a := NewApp(s, &fakeRunner{}, "", "")
+	defer a.Close()
+	firstCookie, firstCSRF := loginRequest(t, a, first.Username)
+	secondCookie, secondCSRF := loginRequest(t, a, second.Username)
+	memberCookie, memberCSRF := loginRequest(t, a, member.Username)
+	path := "/api/projects/" + project.ID
+
+	write := func(method, route string, input any, cookie *http.Cookie, csrf string, status int) taskflow.ProjectConfig {
+		t.Helper()
+		body, err := json.Marshal(input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response := apiRequest(a, method, path+route, string(body), cookie, csrf)
+		if response.Code != status {
+			t.Fatalf("%s %s = %d, want %d: %s", method, route, response.Code, status, response.Body.String())
+		}
+		var result taskflow.ProjectConfig
+		if status == http.StatusOK && json.Unmarshal(response.Body.Bytes(), &result) != nil {
+			t.Fatalf("invalid config: %s", response.Body.String())
+		}
+		return result
+	}
+
+	legacy := taskflow.ProjectConfig{Project: project.ID, Owner: first.ID, Target: "refs/heads/main"}
+	write("POST", "/task-config", legacy, firstCookie, firstCSRF, http.StatusForbidden)
+	for _, ids := range [][]string{{}, {first.ID, first.ID}, {first.ID, outsider.ID}} {
+		invalid := legacy
+		invalid.AdminIDs = ids
+		if _, err := s.ConfigureProjectTasks(invalid); !errors.Is(err, taskflow.ErrPermission) {
+			t.Fatalf("invalid admin list %v accepted: %v", ids, err)
+		}
+	}
+	config, err := s.ConfigureProjectTasks(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 模拟旧版本保存的配置对象，验证读取和首次更新时兼容单管理员字段。
+	if _, err = s.db.Exec(`UPDATE taskflow_objects SET body=json_remove(body,'$.admin_ids') WHERE kind='project_config' AND id=?`, project.ID); err != nil {
+		t.Fatal(err)
+	}
+	config.AdminIDs = nil
+	write("POST", "/task-config", config, secondCookie, secondCSRF, http.StatusForbidden)
+	config = write("POST", "/task-config", config, firstCookie, firstCSRF, http.StatusOK)
+	if len(config.AdminIDs) != 1 || config.AdminIDs[0] != first.ID {
+		t.Fatalf("legacy admin was not retained: %+v", config)
+	}
+	config.AdminIDs = []string{first.ID, second.ID}
+	config, err = s.ConfigureProjectTasks(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 两名管理员能维护设置，但普通成员的细分授权不包含配置维护权限。
+	config.Grants = []taskflow.Grant{{User: member.ID, Edit: true, Review: true, Branches: []string{config.Target}}}
+	config = write("POST", "/task-config", config, firstCookie, firstCSRF, http.StatusOK)
+	write("POST", "/task-config", config, memberCookie, memberCSRF, http.StatusForbidden)
+	write("PUT", "/bots", config, memberCookie, memberCSRF, http.StatusForbidden)
+	stale := config
+	config.Owner, config.AdminIDs = member.ID, []string{member.ID}
+	config.RunTimeoutSeconds = 45
+	config = write("POST", "/task-config", config, secondCookie, secondCSRF, http.StatusOK)
+	if config.Owner != first.ID || len(config.AdminIDs) != 2 || config.AdminIDs[1] != second.ID || config.RunTimeoutSeconds != 45 {
+		t.Fatalf("chat write did not preserve administrators or save settings: %+v", config)
+	}
+	write("POST", "/task-config", stale, firstCookie, firstCSRF, http.StatusConflict)
+	config = write("PUT", "/bots", map[string]any{"version": config.Version, "bot_bindings": nil}, firstCookie, firstCSRF, http.StatusOK)
+	bindings := []taskflow.BotBinding{{Bot: config.WorkBot, Roles: []string{"work"}}}
+	config = write("PUT", "/bots", map[string]any{"version": config.Version, "bot_bindings": bindings}, secondCookie, secondCSRF, http.StatusOK)
+
+	flow := a.taskStore()
+	for _, admin := range []User{first, second} {
+		if !flow.Allowed(admin.ID, project.ID, "edit", "") || !flow.Allowed(admin.ID, project.ID, "review", "") || !flow.Allowed(admin.ID, project.ID, "merge", config.Target) {
+			t.Fatalf("missing task privileges for %s", admin.Username)
+		}
+	}
+	if _, err = s.SaveUser(UserInput{ID: first.ID, Username: first.Username, Nickname: first.Nickname, Disabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	if flow.Allowed(first.ID, project.ID, "review", "") || flow.Allowed(first.ID, project.ID, "edit", "") {
+		t.Fatal("disabled administrator kept project privileges")
+	}
+	config.RunTimeoutSeconds = 0
+	config = write("POST", "/task-config", config, secondCookie, secondCSRF, http.StatusOK)
+	if len(config.AdminIDs) != 2 || config.RunTimeoutSeconds != 0 {
+		t.Fatalf("inactive admin prevented editing or changed assigned list: %+v", config)
+	}
+	if _, err = s.ConfigureProjectTasks(config); !errors.Is(err, taskflow.ErrPermission) {
+		t.Fatalf("local configuration accepted a disabled admin: %v", err)
+	}
+	config.AdminIDs = []string{member.ID}
+	config, err = s.ConfigureProjectTasks(config)
+	if err != nil || config.Owner != member.ID || config.IsAdmin(second.ID) {
+		t.Fatalf("local admin could not replace the list: %+v %v", config, err)
+	}
+	write("POST", "/task-config", config, secondCookie, secondCSRF, http.StatusForbidden)
+	write("POST", "/task-config", config, memberCookie, memberCSRF, http.StatusOK)
 }
 
 func TestProjectTasksHTTPPermissionsVersionsAndSessions(t *testing.T) {

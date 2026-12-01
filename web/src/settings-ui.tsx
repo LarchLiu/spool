@@ -10,6 +10,7 @@ import en from "../../locales/en.json";
 import type { MessageKey, Translator } from "./i18n";
 import { settingsCall, type SettingsSnapshot } from "./settings-client";
 import type { SettingsOperation } from "./settings-autosave";
+import "./settings-toggle.css";
 
 export type Run = (
   command: SettingsOperation,

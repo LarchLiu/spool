@@ -3,6 +3,7 @@
 package taskflow
 
 import (
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -55,14 +56,14 @@ type Grant struct {
 	Branches []string `json:"branches"`
 }
 
-// ProjectConfig is edited by the local administrator. Membership and execution
-// eligibility remain separate host checks, including for the configuration owner.
+// 本机 Server 管理员指定任务管理员；项目成员资格和执行权限仍分别校验。
 type ProjectConfig struct {
 	BotBindings       []BotBinding   `json:"bot_bindings"`
 	RunTimeoutSeconds int            `json:"run_timeout_seconds,omitempty"`
 	Project           string         `json:"project_id"`
 	Version           int            `json:"version"`
-	Owner             string         `json:"owner_id"`
+	AdminIDs          []string       `json:"admin_ids"` // 缺失或 null 时读取旧 owner_id。
+	Owner             string         `json:"owner_id"`  // 兼容单管理员配置和旧客户端。
 	Remote            string         `json:"remote"`
 	Upstream          string         `json:"upstream"`
 	Target            string         `json:"target"`
@@ -73,6 +74,25 @@ type ProjectConfig struct {
 	MaxReviewCycles   int            `json:"max_review_cycles"`
 	Checks            []CheckCommand `json:"checks"`
 	Grants            []Grant        `json:"grants"`
+}
+
+// MarshalJSON keeps the HTTP representation when Desktop IPC encodes with
+// encoding/json/v2. In particular, nil bindings permit all authorized bots,
+// while an empty list permits none; nil administrators use the legacy owner.
+func (c ProjectConfig) MarshalJSON() ([]byte, error) {
+	type config ProjectConfig
+	return json.Marshal(config(c))
+}
+
+func (c ProjectConfig) administrators() []string {
+	if c.AdminIDs == nil && c.Owner != "" {
+		return []string{c.Owner}
+	}
+	return c.AdminIDs
+}
+
+func (c ProjectConfig) IsAdmin(user string) bool {
+	return user != "" && contains(c.administrators(), user)
 }
 
 // A nil list permits all otherwise-authorized Bots for compatibility. An

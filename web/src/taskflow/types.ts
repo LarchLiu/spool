@@ -230,7 +230,8 @@ export type TaskConfig = {
   run_timeout_seconds?: number;
   project_id: string;
   version: number;
-  owner_id: string;
+  admin_ids?: string[] | null;
+  owner_id?: string;
   remote: string;
   upstream: string;
   target: string;
@@ -247,3 +248,7 @@ export type TaskConfig = {
     branches: string[];
   }[];
 };
+
+export function taskAdminIDs(config: TaskConfig): string[] {
+  return config.admin_ids ?? (config.owner_id ? [config.owner_id] : []);
+}

@@ -298,7 +298,7 @@ func (a *App) createProjectTaskSession(t taskflow.Task, r taskflow.Run) (chatmod
 
 func projectTaskRoute(path string) bool {
 	parts := strings.Split(strings.TrimPrefix(path, "/api/projects/"), "/")
-	return strings.HasPrefix(path, "/api/projects/") && len(parts) >= 2 && (parts[1] == "bots" || parts[1] == "tasks" || parts[1] == "task-sessions" || parts[1] == "task-config" || parts[1] == "capabilities")
+	return strings.HasPrefix(path, "/api/projects/") && len(parts) >= 2 && (parts[1] == "bots" || parts[1] == "tasks" || parts[1] == "task-sessions" || parts[1] == "task-config" || parts[1] == "task-members" || parts[1] == "task-repository" || parts[1] == "capabilities")
 }
 func taskResponse(w http.ResponseWriter, value any, err error) {
 	if err != nil {
@@ -405,6 +405,16 @@ func (a *App) taskFlowRoute(w http.ResponseWriter, r *http.Request, identity aut
 		return
 	}
 	project := parts[0]
+	if len(parts) == 2 && parts[1] == "task-repository" && r.Method == http.MethodGet {
+		info, err := a.store.ProjectTaskRepository(r.Context(), project, r.URL.Query().Get("remote"))
+		taskResponse(w, info, err)
+		return
+	}
+	if len(parts) == 2 && parts[1] == "task-members" && r.Method == http.MethodGet {
+		members, err := a.store.projectTaskMembers(project)
+		taskResponse(w, members, err)
+		return
+	}
 	if len(parts) == 2 && parts[1] == "bots" {
 		if r.Method == "GET" {
 			value, err := s.ProjectBots(user, project)
@@ -413,7 +423,7 @@ func (a *App) taskFlowRoute(w http.ResponseWriter, r *http.Request, identity aut
 		}
 		if r.Method == "PUT" {
 			c, err := s.Config(project)
-			if err != nil || c.Owner != user {
+			if err != nil || !c.IsAdmin(user) {
 				taskResponse(w, nil, taskflow.ErrPermission)
 				return
 			}
@@ -429,7 +439,7 @@ func (a *App) taskFlowRoute(w http.ResponseWriter, r *http.Request, identity aut
 				return
 			}
 			c.BotBindings = input.Bindings
-			value, err := s.Configure(c)
+			value, err := s.ConfigureAs(user, c)
 			taskResponse(w, value, err)
 			return
 		}
@@ -463,21 +473,13 @@ func (a *App) taskFlowRoute(w http.ResponseWriter, r *http.Request, identity aut
 			taskResponse(w, c, err)
 			return
 		}
-		// Project task authority is initialized through authenticated local
-		// administration. An existing owner may then maintain the same grants.
 		if r.Method == "POST" {
-			old, err := s.Config(project)
-			if err != nil || old.Owner != user {
-				taskResponse(w, nil, taskflow.ErrPermission)
-				return
-			}
 			var c taskflow.ProjectConfig
 			if !decodeJSON(w, r, &c) {
 				return
 			}
-			c.Owner = old.Owner
 			c.Project = project
-			value, err := s.Configure(c)
+			value, err := s.ConfigureAs(user, c)
 			taskResponse(w, value, err)
 			return
 		}

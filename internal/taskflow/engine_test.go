@@ -537,6 +537,74 @@ func TestReadOnlyNonGitReportRequiresHumanConfirmation(t *testing.T) {
 	}
 }
 
+func TestRunDeadlineUsesOnlyPositiveProjectAndBotLimits(t *testing.T) {
+	f := newFixture(t)
+	f.repo.Path = t.TempDir() // A read-only report does not need a Git worktree.
+	for _, tc := range []struct {
+		name               string
+		project, bot, want int
+	}{
+		{name: "unlimited by default"},
+		{name: "project limit only", project: 30, want: 30},
+		{name: "bot limit only", bot: 20, want: 20},
+		{name: "shorter project limit", project: 30, bot: 60, want: 30},
+		{name: "shorter bot limit", project: 30, bot: 20, want: 20},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			config, err := f.s.Config("project")
+			if err != nil {
+				t.Fatal(err)
+			}
+			config.RunTimeoutSeconds = tc.project
+			if _, err := f.s.Configure(config); err != nil {
+				t.Fatal(err)
+			}
+			bot, err := f.s.Bot("owner", config.WorkBot)
+			if err != nil {
+				t.Fatal(err)
+			}
+			bot.TimeoutSeconds = tc.bot
+			if _, err := f.s.SaveBot("owner", bot); err != nil {
+				t.Fatal(err)
+			}
+			task, err := f.s.Create("owner", "project", CreateTask{RequestID: id(), Title: "Check the run deadline", Delivery: "worktree_output", Execute: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if task.Spec.RunTimeoutSeconds != tc.project || task.Spec.StageBots["work"].TimeoutSeconds != tc.bot {
+				t.Fatalf("task did not freeze the configured limits: %+v", task.Spec)
+			}
+			host := deadlineHost{readOnlyHost: readOnlyHost{f: f}, check: func(ctx context.Context) {
+				deadline, hasDeadline := ctx.Deadline()
+				if tc.want == 0 {
+					if hasDeadline {
+						t.Errorf("an unlimited run inherited an unexpected deadline: %v", deadline)
+					}
+					return
+				}
+				want := time.Duration(tc.want) * time.Second
+				if left := time.Until(deadline); !hasDeadline || left <= want-5*time.Second || left > want {
+					t.Errorf("run deadline = %v from now (set=%v), want near %v", left, hasDeadline, want)
+				}
+			}}
+			NewEngine(f.s, host).run(context.Background(), task.ID)
+			if completed := readTask(t, f, task.ID); completed.Status != "review" {
+				t.Fatalf("expected the report to reach review, got %s: %s", completed.Status, completed.Error)
+			}
+		})
+	}
+}
+
+type deadlineHost struct {
+	readOnlyHost
+	check func(context.Context)
+}
+
+func (h deadlineHost) Execute(ctx context.Context, t Task, r Run, bind func(string, string) error) error {
+	h.check(ctx)
+	return h.readOnlyHost.Execute(ctx, t, r, bind)
+}
+
 type readOnlyHost struct{ f fixture }
 
 func (h readOnlyHost) Repository(Task) (Repository, error) { return h.f.repo, nil }

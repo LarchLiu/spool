@@ -111,6 +111,7 @@ final class NativeText {
             case "Blocked": return "已阻塞";
             case "Bottts": return "Bottts";
             case "Bottts Neutral": return "Bottts Neutral";
+            case "Branches are read from the project repository.": return "分支列表来自项目的实际 Git 仓库。";
             case "Business domains": return "业务域";
             case "Business flows": return "业务流程";
             case "Bypass permissions": return "跳过权限检查";
@@ -138,6 +139,7 @@ final class NativeText {
             case "Choose 1-31 other people. Groups support up to 32 members.": return "请选择 1 至 31 位其他成员，每个群最多 32 人。";
             case "Choose MCP tools for this chat": return "选择当前聊天使用的 MCP";
             case "Choose a Wiki action": return "请选择 Wiki 操作";
+            case "Choose a default assistant for each stage.": return "为开发、审核和合并分别指定默认助手。";
             case "Choose a model for this conversation": return "选择本会话使用的模型";
             case "Choose a project to browse its files.": return "选择项目以浏览本地文件。";
             case "Choose agent and model": return "选择 Agent 和模型";
@@ -145,6 +147,7 @@ final class NativeText {
             case "Choose conversation": return "选择聊天";
             case "Choose how to continue": return "选择继续方式";
             case "Choose where to continue the plan": return "选择继续计划的位置";
+            case "Choose who can edit planning, review code and merge branches.": return "按成员分配规划编辑、代码审查与分支合入权限。";
             case "Choose your avatar": return "选择你的头像";
             case "Clarification context": return "澄清上下文";
             case "Clay": return "Clay";
@@ -181,6 +184,7 @@ final class NativeText {
             case "Complete authorization on the linked page, then confirm here.": return "请在链接页面完成授权，然后在这里确认。";
             case "Completed": return "已完成";
             case "Completion": return "完成方式";
+            case "Configure how tasks run in this project.": return "配置当前项目的任务流程与成员权限。";
             case "Confirm and connect": return "确认并连接";
             case "Confirm authorization": return "确认已授权";
             case "Confirm complete": return "确认完成";
@@ -200,6 +204,7 @@ final class NativeText {
             case "Continue conversation": return "继续会话";
             case "Continue here": return "在当前会话继续";
             case "Continue in automatic mode": return "以自动模式继续";
+            case "Control review cycles and task run time.": return "设置审核方式、轮次与单次执行时限。";
             case "Conversation not found": return "未找到会话";
             case "Copied": return "已复制";
             case "Copy SHA": return "复制 SHA";
@@ -213,17 +218,17 @@ final class NativeText {
             case "Could not copy message": return "无法复制消息";
             case "Could not download or verify the update. Try again.": return "更新下载或验证失败，请重试。";
             case "Could not download {name}: {error}": return "下载 {name} 失败：{error}";
-            case "Could not load agent commands. Check project permissions and retry.": return "无法加载 Agent 命令，请检查项目权限后重试。";
-            case "Could not load this web page.": return "无法加载此网页。";
-            case "Could not open the system installer.": return "无法打开系统安装器。";
-            case "Could not save avatar": return "无法保存头像";
-            case "Could not sign in. Try again.": return "登录失败，请重试。";
             default: return null;
         }
     }
 
     private static String chinese1(String key) {
         switch (key) {
+            case "Could not load agent commands. Check project permissions and retry.": return "无法加载 Agent 命令，请检查项目权限后重试。";
+            case "Could not load this web page.": return "无法加载此网页。";
+            case "Could not open the system installer.": return "无法打开系统安装器。";
+            case "Could not save avatar": return "无法保存头像";
+            case "Could not sign in. Try again.": return "登录失败，请重试。";
             case "Create": return "创建";
             case "Create Wiki": return "创建 Wiki";
             case "Create a Wiki from the chat to explore business domains, flows and source evidence.": return "在项目聊天中创建 Wiki，浏览业务域、流程与源码依据。";
@@ -419,17 +424,17 @@ final class NativeText {
             case "Loading files…": return "正在加载文件…";
             case "Loading file…": return "正在加载文件…";
             case "Loading session directory…": return "正在加载会话目录…";
-            case "Loading tool details…": return "正在加载工具详情…";
-            case "Loading…": return "正在加载…";
-            case "Local agent workspace": return "本地 agent 工作空间";
-            case "Local documents": return "项目内文档";
-            case "Local session": return "本地会话";
             default: return null;
         }
     }
 
     private static String chinese2(String key) {
         switch (key) {
+            case "Loading tool details…": return "正在加载工具详情…";
+            case "Loading…": return "正在加载…";
+            case "Local agent workspace": return "本地 agent 工作空间";
+            case "Local documents": return "项目内文档";
+            case "Local session": return "本地会话";
             case "Loop": return "循环任务";
             case "Lorelei": return "Lorelei";
             case "Low": return "低";
@@ -439,7 +444,7 @@ final class NativeText {
             case "Markdown checklist": return "Markdown 待办列表";
             case "Max": return "最大";
             case "Medium": return "中";
-            case "Member ID": return "成员 ID";
+            case "Member": return "成员";
             case "Merge Bot": return "合并助手";
             case "Merge assistant": return "合并助手";
             case "Merge into branch": return "审核后合入分支";
@@ -470,9 +475,11 @@ final class NativeText {
             case "Next page": return "下一页";
             case "Next rows": return "下一组行";
             case "No Git remote configured": return "未配置 Git 远端";
+            case "No additional member permissions.": return "暂未添加额外的成员权限。";
             case "No assistants yet": return "暂无助手";
             case "No authorized projects": return "暂无授权项目";
             case "No authorized remote projects.": return "没有获授权的远端项目。";
+            case "No branches selected means no merge permission.": return "未选择分支时，不授予合入权限。";
             case "No changes.": return "没有变更。";
             case "No commits yet.": return "暂无提交。";
             case "No conversations yet.": return "还没有聊天记录。";
@@ -490,6 +497,7 @@ final class NativeText {
             case "No tasks yet": return "暂无任务";
             case "No textual changes.": return "没有文本变更。";
             case "No trusted servers available": return "没有可用的互信服务器";
+            case "No validation checks configured.": return "暂未配置验证检查，可按需添加。";
             case "None": return "无";
             case "Not applied": return "未采纳";
             case "Not installed": return "未安装";
@@ -557,7 +565,6 @@ final class NativeText {
             case "Private messages": return "私聊";
             case "Project": return "项目";
             case "Project Wiki": return "项目 Wiki";
-            case "Project assistants": return "项目可用智能助手";
             case "Project file actions": return "项目文件操作";
             case "Project file tree": return "项目文件树";
             case "Project files": return "项目文件";
@@ -584,6 +591,7 @@ final class NativeText {
             case "Read the documents and check source code when needed to answer": return "读取文档，必要时回查源码回答问题";
             case "Read {path}": return "读取 {path}";
             case "Read-only": return "只读";
+            case "Reading Git repository…": return "正在读取 Git 仓库…";
             case "Ready": return "待执行";
             case "Reason": return "原因";
             case "Reasoning level": return "推理级别";
@@ -591,6 +599,7 @@ final class NativeText {
             case "Recents": return "最近聊天";
             case "Reconnecting…": return "正在重连…";
             case "Refresh": return "刷新";
+            case "Refresh Git branches": return "刷新 Git 分支";
             case "Refresh Git information": return "刷新 Git 信息";
             case "Refresh diff preview": return "刷新差异预览";
             case "Refresh file preview": return "刷新文件预览";
@@ -607,6 +616,7 @@ final class NativeText {
             case "Remote connection": return "远程连接";
             case "Remote desktop": return "远程桌面";
             case "Remote history": return "远端历史";
+            case "Remove": return "移除";
             case "Remove remote agent MCP": return "移除跨服 Agent MCP";
             case "Remove remote target": return "移除远端目标";
             case "Remove {name}": return "移除 {name}";
@@ -615,10 +625,17 @@ final class NativeText {
             case "Rename chat": return "重命名对话";
             case "Rendering diagram…": return "正在渲染图表…";
             case "Reopen": return "重新打开";
+            case "Repository branches": return "仓库与分支";
             case "Request changes and continue": return "要求修改并继续";
             case "Request failed": return "请求失败";
             case "Request {number}": return "要求 {number}";
             case "Requested form schema": return "表单格式要求";
+            default: return null;
+        }
+    }
+
+    private static String chinese3(String key) {
+        switch (key) {
             case "Requested permissions": return "申请的权限";
             case "Require strict automatic review": return "要求严格自动审核";
             case "Required": return "必需";
@@ -630,17 +647,12 @@ final class NativeText {
             case "Resume conversation": return "恢复会话";
             case "Resume this conversation": return "恢复此会话";
             case "Resume with newer model": return "使用新模型恢复";
-            default: return null;
-        }
-    }
-
-    private static String chinese3(String key) {
-        switch (key) {
             case "Retry": return "重试";
             case "Retry loading earlier messages": return "重试加载更早的消息";
             case "Retry with fallback model": return "使用备用模型重试";
             case "Review": return "代码审查";
             case "Review Bot": return "审核助手";
+            case "Review and execution": return "审核与执行";
             case "Review assistant": return "审核助手";
             case "Review automatic mode settings": return "审核自动模式设置";
             case "Review conversation context": return "检查会话上下文";
@@ -662,7 +674,8 @@ final class NativeText {
             case "Rows {start}–{end}": return "第 {start}–{end} 行";
             case "Rules to remove": return "要移除的规则";
             case "Run locally. Pick up anytime.": return "本地执行，随时继续";
-            case "Run time limit (seconds)": return "执行时间上限（秒）";
+            case "Run these commands to validate task output.": return "通过命令检查任务产出是否符合要求。";
+            case "Run time limit (seconds; 0 = unlimited)": return "执行时间上限（秒，0 表示不限时）";
             case "Running": return "运行中";
             case "Save": return "保存";
             case "Save avatar": return "保存头像";
@@ -684,6 +697,9 @@ final class NativeText {
             case "Searched for {query} in {path}": return "在 {path} 中搜索 {query}";
             case "Searched the web": return "搜索网络";
             case "Searched web for {query}": return "搜索网络：{query}";
+            case "Select a branch": return "选择分支";
+            case "Select a person": return "选择成员";
+            case "Select a remote": return "选择远程仓库";
             case "Select online people": return "选择在线成员";
             case "Select this chat's current agent to run session commands": return "请选择此会话当前的 Agent 来执行会话命令";
             case "Select this chat's current agent to view or clear its goal": return "请切回此聊天当前的 Agent，再查看或清除目标";
@@ -701,6 +717,7 @@ final class NativeText {
             case "Session directory": return "会话目录";
             case "Session directory is unavailable": return "会话目录已不可用";
             case "Set a goal to keep pursuing": return "设置一个持续推进的目标";
+            case "Set the source and destination for task changes.": return "设置任务代码的来源与合入分支。";
             case "Settings": return "设置";
             case "Share this phone": return "共享这部手机";
             case "Share this phone with adb on the server over wireless debugging, so agents there can install and debug apps on it. While it is shared, the server and every agent and program on it can control the phone.": return "通过无线调试把这部手机共享给服务器上的 adb，让那里的 agent 可以在手机上安装和调试应用。共享期间，服务器及其上的所有 agent 和程序都能控制这部手机。";
@@ -753,6 +770,7 @@ final class NativeText {
             case "Tailscale HTTPS address": return "Tailscale HTTPS 地址";
             case "Take over review": return "接管审核";
             case "Target branch": return "目标分支";
+            case "Task permissions": return "任务权限";
             case "Task sessions; switch to human sessions": return "当前为任务会话，切换到人类会话";
             case "Task settings": return "任务设置";
             case "Tasks": return "任务";
@@ -782,6 +800,7 @@ final class NativeText {
             case "This phone is not paired with the server yet. In Developer options, open Wireless debugging and choose Pair device with pairing code, then enter the code here or in the notification.": return "这部手机尚未与服务器配对。请在开发者选项中打开“无线调试”，选择“使用配对码配对设备”，然后在这里或通知中输入配对码。";
             case "This phone is now shared from another connection.": return "这部手机现在由另一个连接共享。";
             case "This project does not grant access to the repository root": return "当前项目没有仓库根目录的访问权限";
+            case "This project is not a Git repository.": return "当前项目不是 Git 仓库。";
             case "This request contains an invalid form schema.": return "请求的表单格式无效。";
             case "This request contains an unsupported authorization link.": return "此请求包含不支持的授权链接。";
             case "This request contains invalid questions.": return "请求中的问题格式无效。";
@@ -817,6 +836,12 @@ final class NativeText {
             case "Unstage {path}": return "取消暂存 {path}";
             case "Unstaged": return "未暂存";
             case "Untracked": return "未跟踪";
+            default: return null;
+        }
+    }
+
+    private static String chinese4(String key) {
+        switch (key) {
             case "Unversioned Wiki · update it to start recording history.": return "Wiki 尚未版本化，更新后开始记录历史。";
             case "Update Wiki": return "更新 Wiki";
             case "Update v{version}": return "更新 v{version}";
@@ -828,6 +853,7 @@ final class NativeText {
             case "Uploading {name}…": return "正在上传 {name}…";
             case "Upstream branch": return "上游分支";
             case "Use / → Wiki → Create Wiki in the project chat.": return "在项目聊天中选择 / → Wiki → 创建 Wiki。";
+            case "Use all authorized assistants": return "使用所有已获授权的智能助手";
             case "Use automatic mode by default": return "默认使用自动模式";
             case "Use my name": return "根据名字自动生成";
             case "Use result as context": return "将结果用作上下文";
@@ -836,12 +862,7 @@ final class NativeText {
             case "Used tools": return "使用工具";
             case "Used {tool}": return "使用 {tool}";
             case "Username": return "用户名";
-            default: return null;
-        }
-    }
-
-    private static String chinese4(String key) {
-        switch (key) {
+            case "Validation checks": return "验证检查";
             case "Verifying update...": return "正在验证更新…";
             case "Version": return "版本";
             case "Version history": return "版本历史";
@@ -1020,6 +1041,7 @@ final class NativeText {
             case "Blocked": return "ブロック中";
             case "Bottts": return "Bottts";
             case "Bottts Neutral": return "Bottts Neutral";
+            case "Branches are read from the project repository.": return "プロジェクトの実際の Git リポジトリからブランチを取得します。";
             case "Business domains": return "業務ドメイン";
             case "Business flows": return "業務フロー";
             case "Bypass permissions": return "権限チェックをスキップ";
@@ -1047,6 +1069,7 @@ final class NativeText {
             case "Choose 1-31 other people. Groups support up to 32 members.": return "他のメンバーを 1〜31 人選択してください。グループは最大 32 人です。";
             case "Choose MCP tools for this chat": return "このチャットで使用する MCP を選択";
             case "Choose a Wiki action": return "Wiki の操作を選んでください";
+            case "Choose a default assistant for each stage.": return "各ステージの既定のアシスタントを選択します。";
             case "Choose a model for this conversation": return "この会話のモデルを選択";
             case "Choose a project to browse its files.": return "プロジェクトを選択してファイルを表示します。";
             case "Choose agent and model": return "エージェントとモデルを選択";
@@ -1054,6 +1077,7 @@ final class NativeText {
             case "Choose conversation": return "チャットを選択";
             case "Choose how to continue": return "続行方法を選択";
             case "Choose where to continue the plan": return "計画を続行する場所を選択";
+            case "Choose who can edit planning, review code and merge branches.": return "計画の編集、コードレビュー、ブランチのマージ権限を割り当てます。";
             case "Choose your avatar": return "アバターを選択";
             case "Clarification context": return "確認の文脈";
             case "Clay": return "Clay";
@@ -1090,6 +1114,7 @@ final class NativeText {
             case "Complete authorization on the linked page, then confirm here.": return "リンク先で認証を完了してから、ここで確認してください。";
             case "Completed": return "完了";
             case "Completion": return "完了条件";
+            case "Configure how tasks run in this project.": return "このプロジェクトのタスクの流れとメンバー権限を設定します。";
             case "Confirm and connect": return "Confirm and connect";
             case "Confirm authorization": return "認証を確認";
             case "Confirm complete": return "完了を確認";
@@ -1109,6 +1134,7 @@ final class NativeText {
             case "Continue conversation": return "会話を続行";
             case "Continue here": return "ここで続行";
             case "Continue in automatic mode": return "自動モードで続行";
+            case "Control review cycles and task run time.": return "レビューの繰り返し回数と実行時間を設定します。";
             case "Conversation not found": return "会話が見つかりません";
             case "Copied": return "コピーしました";
             case "Copy SHA": return "SHA をコピー";
@@ -1122,17 +1148,17 @@ final class NativeText {
             case "Could not copy message": return "メッセージをコピーできませんでした";
             case "Could not download or verify the update. Try again.": return "更新のダウンロードまたは検証に失敗しました。もう一度お試しください。";
             case "Could not download {name}: {error}": return "{name} をダウンロードできませんでした：{error}";
-            case "Could not load agent commands. Check project permissions and retry.": return "エージェントコマンドを読み込めませんでした。プロジェクトの権限を確認して再試行してください。";
-            case "Could not load this web page.": return "このページを読み込めませんでした。";
-            case "Could not open the system installer.": return "システムのインストーラーを開けませんでした。";
-            case "Could not save avatar": return "アバターを保存できませんでした";
-            case "Could not sign in. Try again.": return "ログインできませんでした。もう一度お試しください。";
             default: return null;
         }
     }
 
     private static String japanese1(String key) {
         switch (key) {
+            case "Could not load agent commands. Check project permissions and retry.": return "エージェントコマンドを読み込めませんでした。プロジェクトの権限を確認して再試行してください。";
+            case "Could not load this web page.": return "このページを読み込めませんでした。";
+            case "Could not open the system installer.": return "システムのインストーラーを開けませんでした。";
+            case "Could not save avatar": return "アバターを保存できませんでした";
+            case "Could not sign in. Try again.": return "ログインできませんでした。もう一度お試しください。";
             case "Create": return "作成";
             case "Create Wiki": return "Wiki を作成";
             case "Create a Wiki from the chat to explore business domains, flows and source evidence.": return "プロジェクトのチャットで Wiki を作成し、業務ドメイン、フロー、ソースの根拠を確認できます。";
@@ -1328,17 +1354,17 @@ final class NativeText {
             case "Loading files…": return "ファイル一覧を読み込み中…";
             case "Loading file…": return "ファイルを読み込み中…";
             case "Loading session directory…": return "セッションディレクトリを読み込み中…";
-            case "Loading tool details…": return "ツールの詳細を読み込み中…";
-            case "Loading…": return "読み込み中…";
-            case "Local agent workspace": return "ローカルエージェントのワークスペース";
-            case "Local documents": return "ローカルドキュメント";
-            case "Local session": return "ローカルセッション";
             default: return null;
         }
     }
 
     private static String japanese2(String key) {
         switch (key) {
+            case "Loading tool details…": return "ツールの詳細を読み込み中…";
+            case "Loading…": return "読み込み中…";
+            case "Local agent workspace": return "ローカルエージェントのワークスペース";
+            case "Local documents": return "ローカルドキュメント";
+            case "Local session": return "ローカルセッション";
             case "Loop": return "繰り返しタスク";
             case "Lorelei": return "Lorelei";
             case "Low": return "低";
@@ -1348,7 +1374,7 @@ final class NativeText {
             case "Markdown checklist": return "Markdown チェックリスト";
             case "Max": return "最大";
             case "Medium": return "中";
-            case "Member ID": return "メンバー ID";
+            case "Member": return "メンバー";
             case "Merge Bot": return "マージ Bot";
             case "Merge assistant": return "マージアシスタント";
             case "Merge into branch": return "ブランチへマージ";
@@ -1379,9 +1405,11 @@ final class NativeText {
             case "Next page": return "次のページ";
             case "Next rows": return "次の行";
             case "No Git remote configured": return "Git リモートが未設定です";
+            case "No additional member permissions.": return "追加のメンバー権限はありません。";
             case "No assistants yet": return "アシスタントはまだありません";
             case "No authorized projects": return "アクセスできるプロジェクトがありません";
             case "No authorized remote projects.": return "許可されたリモートプロジェクトがありません。";
+            case "No branches selected means no merge permission.": return "ブランチを選択しない場合、マージ権限は付与されません。";
             case "No changes.": return "変更はありません。";
             case "No commits yet.": return "コミットはまだありません。";
             case "No conversations yet.": return "チャットはまだありません。";
@@ -1399,6 +1427,7 @@ final class NativeText {
             case "No tasks yet": return "タスクはありません";
             case "No textual changes.": return "テキストの変更はありません。";
             case "No trusted servers available": return "利用可能な信頼済みサーバーがありません";
+            case "No validation checks configured.": return "検証チェックはまだ設定されていません。";
             case "None": return "なし";
             case "Not applied": return "未反映";
             case "Not installed": return "未インストール";
@@ -1466,7 +1495,6 @@ final class NativeText {
             case "Private messages": return "プライベートメッセージ";
             case "Project": return "プロジェクト";
             case "Project Wiki": return "プロジェクト Wiki";
-            case "Project assistants": return "プロジェクトのアシスタント";
             case "Project file actions": return "プロジェクトファイル操作";
             case "Project file tree": return "プロジェクトのファイルツリー";
             case "Project files": return "プロジェクトファイル";
@@ -1493,6 +1521,7 @@ final class NativeText {
             case "Read the documents and check source code when needed to answer": return "文書を読み、必要に応じてソースを確認して回答";
             case "Read {path}": return "{path} を読み取り";
             case "Read-only": return "読み取り専用";
+            case "Reading Git repository…": return "Git リポジトリを読み込み中…";
             case "Ready": return "実行待ち";
             case "Reason": return "理由";
             case "Reasoning level": return "推論レベル";
@@ -1500,6 +1529,7 @@ final class NativeText {
             case "Recents": return "最近のチャット";
             case "Reconnecting…": return "再接続中…";
             case "Refresh": return "更新";
+            case "Refresh Git branches": return "Git ブランチを更新";
             case "Refresh Git information": return "Git 情報を更新";
             case "Refresh diff preview": return "差分プレビューを更新";
             case "Refresh file preview": return "ファイルプレビューを更新";
@@ -1516,6 +1546,7 @@ final class NativeText {
             case "Remote connection": return "リモート接続";
             case "Remote desktop": return "リモートデスクトップ";
             case "Remote history": return "リモート履歴";
+            case "Remove": return "削除";
             case "Remove remote agent MCP": return "リモート Agent MCP を削除";
             case "Remove remote target": return "リモート送信先を解除";
             case "Remove {name}": return "{name}を削除";
@@ -1524,10 +1555,17 @@ final class NativeText {
             case "Rename chat": return "チャット名を変更";
             case "Rendering diagram…": return "図を描画しています…";
             case "Reopen": return "再開";
+            case "Repository branches": return "リポジトリとブランチ";
             case "Request changes and continue": return "変更を要求して続行";
             case "Request failed": return "リクエストに失敗しました";
             case "Request {number}": return "要望 {number}";
             case "Requested form schema": return "フォームのスキーマ";
+            default: return null;
+        }
+    }
+
+    private static String japanese3(String key) {
+        switch (key) {
             case "Requested permissions": return "要求された権限";
             case "Require strict automatic review": return "厳格な自動審査を要求";
             case "Required": return "必須";
@@ -1539,17 +1577,12 @@ final class NativeText {
             case "Resume conversation": return "会話を再開";
             case "Resume this conversation": return "この会話を再開";
             case "Resume with newer model": return "新しいモデルで再開";
-            default: return null;
-        }
-    }
-
-    private static String japanese3(String key) {
-        switch (key) {
             case "Retry": return "再試行";
             case "Retry loading earlier messages": return "以前のメッセージを再読み込み";
             case "Retry with fallback model": return "フォールバックモデルで再試行";
             case "Review": return "レビュー";
             case "Review Bot": return "レビュー Bot";
+            case "Review and execution": return "レビューと実行";
             case "Review assistant": return "レビューアシスタント";
             case "Review automatic mode settings": return "自動モードの設定を確認";
             case "Review conversation context": return "会話のコンテキストを確認";
@@ -1571,7 +1604,8 @@ final class NativeText {
             case "Rows {start}–{end}": return "{start}～{end} 行";
             case "Rules to remove": return "削除するルール";
             case "Run locally. Pick up anytime.": return "ローカルで実行、いつでも再開";
-            case "Run time limit (seconds)": return "実行時間の上限（秒）";
+            case "Run these commands to validate task output.": return "コマンドを実行してタスクの成果を検証します。";
+            case "Run time limit (seconds; 0 = unlimited)": return "実行時間の上限（秒、0 は無制限）";
             case "Running": return "実行中";
             case "Save": return "保存";
             case "Save avatar": return "アバターを保存";
@@ -1593,6 +1627,9 @@ final class NativeText {
             case "Searched for {query} in {path}": return "{path} で {query} を検索";
             case "Searched the web": return "Web を検索";
             case "Searched web for {query}": return "Web で {query} を検索";
+            case "Select a branch": return "ブランチを選択";
+            case "Select a person": return "ユーザーを選択";
+            case "Select a remote": return "リモートを選択";
             case "Select online people": return "オンラインのメンバーを選択";
             case "Select this chat's current agent to run session commands": return "会話コマンドを実行するには、この会話の現在のエージェントを選択してください";
             case "Select this chat's current agent to view or clear its goal": return "目標の表示・解除には、このチャットの現在のエージェントを選択してください";
@@ -1610,6 +1647,7 @@ final class NativeText {
             case "Session directory": return "セッションディレクトリ";
             case "Session directory is unavailable": return "セッションディレクトリを利用できません";
             case "Set a goal to keep pursuing": return "継続して取り組む目標を設定";
+            case "Set the source and destination for task changes.": return "タスクの変更元とマージ先を設定します。";
             case "Settings": return "設定";
             case "Share this phone": return "このスマートフォンを共有";
             case "Share this phone with adb on the server over wireless debugging, so agents there can install and debug apps on it. While it is shared, the server and every agent and program on it can control the phone.": return "ワイヤレスデバッグを使ってこのスマートフォンをサーバーの adb と共有し、サーバー上のエージェントがアプリをインストール・デバッグできるようにします。共有中は、サーバーとその上のすべてのエージェントやプログラムがこのスマートフォンを操作できます。";
@@ -1662,6 +1700,7 @@ final class NativeText {
             case "Tailscale HTTPS address": return "Tailscale HTTPSアドレス";
             case "Take over review": return "レビューを引き継ぐ";
             case "Target branch": return "対象ブランチ";
+            case "Task permissions": return "タスクの権限";
             case "Task sessions; switch to human sessions": return "タスクセッション。人間のセッションに切り替え";
             case "Task settings": return "タスク設定";
             case "Tasks": return "タスク";
@@ -1691,6 +1730,7 @@ final class NativeText {
             case "This phone is not paired with the server yet. In Developer options, open Wireless debugging and choose Pair device with pairing code, then enter the code here or in the notification.": return "このスマートフォンはまだサーバーとペア設定されていません。開発者向けオプションで「ワイヤレスデバッグ」を開き、「ペア設定コードによるデバイスのペア設定」を選んで、コードをここか通知に入力してください。";
             case "This phone is now shared from another connection.": return "このスマートフォンは現在、別の接続から共有されています。";
             case "This project does not grant access to the repository root": return "このプロジェクトにはリポジトリのルートへのアクセス権限がありません";
+            case "This project is not a Git repository.": return "このプロジェクトは Git リポジトリではありません。";
             case "This request contains an invalid form schema.": return "フォームのスキーマが無効です。";
             case "This request contains an unsupported authorization link.": return "このリクエストには未対応の認証リンクが含まれています。";
             case "This request contains invalid questions.": return "質問の形式が無効です。";
@@ -1726,6 +1766,12 @@ final class NativeText {
             case "Unstage {path}": return "{path} のステージを解除";
             case "Unstaged": return "未ステージ";
             case "Untracked": return "未追跡";
+            default: return null;
+        }
+    }
+
+    private static String japanese4(String key) {
+        switch (key) {
             case "Unversioned Wiki · update it to start recording history.": return "Wiki にバージョン履歴がありません。更新すると記録が始まります。";
             case "Update Wiki": return "Wiki を更新";
             case "Update v{version}": return "更新 v{version}";
@@ -1737,6 +1783,7 @@ final class NativeText {
             case "Uploading {name}…": return "{name} をアップロード中…";
             case "Upstream branch": return "上流ブランチ";
             case "Use / → Wiki → Create Wiki in the project chat.": return "プロジェクトのチャットで / → Wiki → Wiki を作成を選択してください。";
+            case "Use all authorized assistants": return "利用権限のあるすべてのアシスタントを使用";
             case "Use automatic mode by default": return "既定で自動モードを使用";
             case "Use my name": return "名前から自動生成";
             case "Use result as context": return "結果をコンテキストに使用";
@@ -1745,12 +1792,7 @@ final class NativeText {
             case "Used tools": return "ツールを使用";
             case "Used {tool}": return "{tool} を使用";
             case "Username": return "ユーザー名";
-            default: return null;
-        }
-    }
-
-    private static String japanese4(String key) {
-        switch (key) {
+            case "Validation checks": return "検証チェック";
             case "Verifying update...": return "更新を検証中…";
             case "Version": return "バージョン";
             case "Version history": return "バージョン履歴";

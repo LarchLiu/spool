@@ -1,9 +1,16 @@
-import { CheckSettings } from "./taskflow/config-fields";
+import { Users } from "lucide-react";
 import { useState } from "react";
-import { Card, Row, TextField, Toggle, type PageProps } from "./settings-ui";
+import { Card, type PageProps } from "./settings-ui";
 import type { ManagedProject } from "./settings-client";
-import type { TaskConfig } from "./taskflow/types";
+import { taskAdminIDs, type TaskConfig } from "./taskflow/types";
 import { userName } from "./user-name";
+import { ConfigSection } from "./taskflow/config-section";
+import { TaskConfigFields } from "./taskflow/config-form";
+import { useTaskConfigDraft } from "./taskflow/config-draft";
+import {
+  repositoryDefaults,
+  useTaskRepository,
+} from "./taskflow/repository-fields";
 
 export function ProjectTaskSettings({
   project,
@@ -11,159 +18,112 @@ export function ProjectTaskSettings({
   run,
   t,
 }: PageProps & { project: ManagedProject }) {
-  const [draft, setDraft] = useState<TaskConfig>(
-    project.task_config || {
+  const edit = useTaskConfigDraft(
+    project.task_config ?? {
       project_id: project.id,
       version: 0,
-      owner_id: "",
-      remote: "origin",
-      upstream: "refs/heads/main",
-      target: "refs/heads/main",
+      remote: "",
+      upstream: "",
+      target: "",
       work_bot: "",
       review_bot: "",
       merge_bot: "",
       review_policy: "human",
       max_review_cycles: 3,
+      run_timeout_seconds: 0,
       checks: [],
       grants: [],
     },
   );
+  const current = edit.value!;
+  const repository = useTaskRepository(project.id, current.remote, true);
+  const draft = repository.data
+    ? repositoryDefaults(current, repository.data)
+    : current;
+  const members = data.users.filter(
+    (u) => !u.disabled && project.members.includes(u.id),
+  );
+  const memberIDs = new Set(members.map((u) => u.id));
+  const adminIDs = taskAdminIDs(draft).filter((id) => memberIDs.has(id));
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const change = (patch: Partial<TaskConfig>) =>
-    setDraft((old) => ({ ...old, ...patch }));
+    edit.edit({ ...draft, ...patch });
   return (
     <Card title={t("Task settings")}>
-      <Row title={t("Task administrator")}>
-        <select
-          aria-label={t("Task administrator")}
-          value={draft.owner_id}
-          onChange={(e) => change({ owner_id: e.target.value })}
+      <div className="tf-settings-config">
+        <fieldset
+          className="tf-config-body"
+          disabled={busy || project.archived}
         >
-          <option value="">{t("Select a person")}</option>
-          {data.users
-            .filter((u) => !u.disabled && project.members.includes(u.id))
-            .map((u) => (
-              <option key={u.id} value={u.id}>
-                {userName(u)}
-              </option>
-            ))}
-        </select>
-      </Row>
-      <TextField
-        title={t("Remote")}
-        value={draft.remote}
-        onChange={(remote) => change({ remote })}
-      />
-      <TextField
-        title={t("Upstream branch")}
-        value={draft.upstream}
-        onChange={(upstream) => change({ upstream })}
-      />
-      <TextField
-        title={t("Target branch")}
-        value={draft.target}
-        onChange={(target) => change({ target })}
-      />
-      <TextField
-        title={t("Run time limit (seconds)")}
-        value={String(draft.run_timeout_seconds || 3600)}
-        onChange={(value) => change({ run_timeout_seconds: Number(value) })}
-      />
-      {data.users
-        .filter(
-          (u) =>
-            !u.disabled &&
-            project.members.includes(u.id) &&
-            u.id !== draft.owner_id,
-        )
-        .map((u) => {
-          const grant = draft.grants.find((g) => g.user_id === u.id) || {
-            user_id: u.id,
-            edit: false,
-            review: false,
-            branches: [],
-          };
-          const update = (v: Partial<typeof grant>) =>
-            change({
-              grants: [
-                ...draft.grants.filter((g) => g.user_id !== u.id),
-                { ...grant, ...v },
-              ],
-            });
-          return (
-            <Row key={u.id} title={userName(u)} wide>
-              <div>
-                <label>
-                  {t("Planning edit")}{" "}
-                  <Toggle
-                    label={`${userName(u)} · ${t("Planning edit")}`}
-                    value={grant.edit}
-                    onChange={(edit) => update({ edit })}
-                  />
-                </label>{" "}
-                <label>
-                  {t("Review")}{" "}
-                  <Toggle
-                    label={`${userName(u)} · ${t("Review")}`}
-                    value={grant.review}
-                    onChange={(review) => update({ review })}
-                  />
-                </label>
-                <label>
-                  {t("Allowed merge branches")}
+          <ConfigSection title={t("Task administrators")} icon={Users}>
+            <div className="settings-check-list">
+              {members.map((u) => (
+                <label key={u.id}>
                   <input
-                    aria-label={`${userName(u)} · ${t("Allowed merge branches")}`}
-                    value={grant.branches.join(", ")}
-                    placeholder="refs/heads/main"
+                    type="checkbox"
+                    checked={adminIDs.includes(u.id)}
                     onChange={(e) =>
-                      update({
-                        branches: e.target.value
-                          .split(",")
-                          .map((s) => s.trim())
-                          .filter(Boolean),
+                      change({
+                        admin_ids: e.target.checked
+                          ? [...adminIDs, u.id]
+                          : adminIDs.filter((id) => id !== u.id),
                       })
                     }
                   />
+                  {userName(u)}
                 </label>
-              </div>
-            </Row>
-          );
-        })}
-      <CheckSettings
-        value={draft.checks || []}
-        onChange={(checks) => change({ checks })}
-        t={t}
-      />
-      {error && (
-        <p role="alert" className="settings-error">
-          {error}
-        </p>
-      )}
-      <button
-        type="button"
-        disabled={busy || !draft.owner_id}
-        onClick={async () => {
-          setBusy(true);
-          setError("");
-          try {
-            const next = await run({
-              kind: "save-task-config",
-              task_config: draft,
-            });
-            const saved = next?.projects.find(
-              (p) => p.id === project.id,
-            )?.task_config;
-            if (saved) setDraft(saved);
-          } catch (e) {
-            setError(String(e));
-          } finally {
-            setBusy(false);
-          }
-        }}
-      >
-        {t("Save task settings")}
-      </button>
+              ))}
+            </div>
+          </ConfigSection>
+          <TaskConfigFields
+            value={draft}
+            library={data.bots}
+            members={members}
+            repository={repository}
+            onChange={change}
+            t={t}
+          />
+        </fieldset>
+        <div className="tf-config-footer">
+          <div className="tf-config-feedback" role={error ? "alert" : "status"}>
+            {error}
+          </div>
+          <button
+            type="button"
+            className="settings-primary"
+            disabled={busy || project.archived || !adminIDs.length}
+            onClick={async (event) => {
+              if (busy || project.archived || !adminIDs.length) return;
+              const controls = event.currentTarget
+                .closest(".tf-settings-config")!
+                .querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
+                  "input, textarea",
+                );
+              if ([...controls].some((control) => !control.reportValidity()))
+                return;
+              setBusy(true);
+              setError("");
+              try {
+                const next = await run({
+                  kind: "save-task-config",
+                  task_config: { ...draft, admin_ids: adminIDs },
+                });
+                const saved = next?.projects.find(
+                  (p) => p.id === project.id,
+                )?.task_config;
+                if (saved) edit.accept(saved);
+              } catch (e) {
+                setError(String(e));
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            {busy ? t("Saving…") : t("Save task settings")}
+          </button>
+        </div>
+      </div>
     </Card>
   );
 }

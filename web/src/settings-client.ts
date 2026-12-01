@@ -312,6 +312,7 @@ type SettingsMethod =
   | "Action"
   | "Snapshot"
   | "BotVersions"
+  | "TaskRepository"
   | "Execute"
   | "ChoosePath"
   | "ReleaseNotes"

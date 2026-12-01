@@ -214,15 +214,14 @@ func (e *Engine) run(ctx context.Context, key string) {
 	r, err := e.Store.run(t.Run)
 	if err == nil {
 		budget := t.Spec.RunTimeoutSeconds
-		if budget == 0 {
-			budget = 3600
+		if limit := r.Bot.TimeoutSeconds; limit > 0 && (budget == 0 || limit < budget) {
+			budget = limit
 		}
-		if r.Bot.TimeoutSeconds > 0 && r.Bot.TimeoutSeconds < budget {
-			budget = r.Bot.TimeoutSeconds
+		if budget > 0 {
+			bounded, cancel := context.WithTimeout(ctx, time.Duration(budget)*time.Second)
+			defer cancel()
+			ctx = bounded
 		}
-		bounded, cancel := context.WithTimeout(ctx, time.Duration(budget)*time.Second)
-		defer cancel()
-		ctx = bounded
 		err = e.execute(ctx, &t, &r)
 	}
 	if err != nil {

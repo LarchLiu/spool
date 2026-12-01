@@ -48,6 +48,7 @@ import "./tasks.css";
 import { TaskProjectSettings } from "./project-settings";
 import { appURL } from "../app-path";
 import { UserAvatar } from "../user-avatar";
+import { RepositorySelect, useTaskRepository } from "./repository-fields";
 import { SegmentedTabs } from "../segmented-tabs";
 import { isDesktopChat } from "../runtime";
 import type { TaskNavigation } from "./sidebar";
@@ -1232,6 +1233,7 @@ function TaskRevision({
     [policy, setPolicy] = useState(task.spec.review_policy),
     [cycles, setCycles] = useState(task.spec.max_review_cycles),
     [completion, setCompletion] = useState(task.spec.completion);
+  const repository = useTaskRepository(task.project_id, task.spec.remote, false, action === "revise");
   const library = useTaskData<Bot[]>(
       `/projects/${task.project_id}/bots`,
       account,
@@ -1331,10 +1333,13 @@ function TaskRevision({
               <>
                 <label>
                   {t("Target branch")}
-                  <input
-                    required
+                  <RepositorySelect
+                    label={t("Target branch")}
                     value={target}
-                    onChange={(e) => setTarget(e.target.value)}
+                    options={repository.data?.branches || []}
+                    onChange={setTarget}
+                    disabled={repository.loading}
+                    t={t}
                   />
                 </label>
                 <label>
