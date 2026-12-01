@@ -31,7 +31,7 @@ const icons = {
   more:'Ellipsis', grip_vertical:'GripVertical', list_end:'ListEnd', corner_down_right:'CornerDownRight', pencil:'Pencil', archive:'Archive', trash:'Trash2', pin:'Pin', pin_off:'PinOff',
   files_close:'PanelRightClose', file:'File', info:'Info', folder_git:'FolderGit2', git_branch:'GitBranch', git_commit:'GitCommitHorizontal', tag:'Tag',
   plus:'Plus', folder:'Folder', folder_open:'FolderOpen', files:'PanelRightOpen', file_list:'FolderTree',
-  project_folder:'Folder', project_folder_open:'FolderOpen',
+  project_folder:'Folder', project_folder_open:'FolderOpen', columns:'Columns3', list_todo:'ListTodo', list_tree:'ListTree',messages_square:'MessagesSquare',
   people:'Users', user_plus:'UserPlus', attach:'Paperclip', settings:'Settings2', file_text:'FileText',
   file_code:'FileCode2', chevron_down:'ChevronDown', chevron_up:'ChevronUp',
   chevron_left:'ChevronLeft', chevron_right:'ChevronRight', download:'Download', upload:'Upload', log_out:'LogOut', key_round:'KeyRound', scan_qr_code:'ScanQrCode',
@@ -206,8 +206,13 @@ for (const file of ['approval_protocol.go','codex_permissions.go','claude_approv
  }
 }
 for(const key of textKeys)if(!(key in english)||!(key in chinese)||!(key in japanese))throw new Error(`Missing shared UI translation: ${key}`);
-const translations=(locale,keys=[...textKeys])=>keys.sort().map(key=>`            case ${JSON.stringify(key)}: value = ${JSON.stringify(locale[key])}; break;`).join('\n');
-write('android/app/src/main/java/com/cloudgeek/spool/android/NativeText.java',`package com.cloudgeek.spool.android;\n\n/** Generated from the Web locale catalogs for native components. */\nfinal class NativeText {\n    static String translate(String key, String locale, Object... pairs) {\n        String value = key;\n        if (locale.equals("zh-CN")) switch (key) {\n${translations(chinese)}\n            default: break;\n        }\n        else if (locale.equals("ja")) switch (key) {\n${translations(japanese)}\n            default: break;\n        }\n        else switch (key) {\n${translations(english,[...textKeys].filter(key=>english[key]!==key))}\n            default: break;\n        }\n        for (int i = 0; i + 1 < pairs.length; i += 2) value = value.replace("{" + pairs[i] + "}", String.valueOf(pairs[i + 1]));\n        return value;\n    }\n}\n`);
+// Keep generated methods below the JVM 64 KiB bytecode limit as native UI grows.
+function localeMethods(name,catalog,keys=[...textKeys]) {
+ const sorted=keys.sort(),chunks=[];for(let index=0;index<sorted.length;index+=200)chunks.push(sorted.slice(index,index+200));
+ const lookup=`    private static String ${name}(String key) {\n        String value;\n${chunks.map((_,index)=>`        if ((value = ${name}${index}(key)) != null) return value;`).join("\n")}\n        return key;\n    }\n`;
+ return lookup+chunks.map((keys,index)=>`    private static String ${name}${index}(String key) {\n        switch (key) {\n${keys.map(key=>`            case ${JSON.stringify(key)}: return ${JSON.stringify(catalog[key])};`).join("\n")}\n            default: return null;\n        }\n    }\n`).join("\n");
+}
+write("android/app/src/main/java/com/cloudgeek/spool/android/NativeText.java",`package com.cloudgeek.spool.android;\n\n/** Generated from the Web locale catalogs for native components. */\nfinal class NativeText {\n    static String translate(String key, String locale, Object... pairs) {\n        String value = locale.equals("zh-CN") ? chinese(key) : locale.equals("ja") ? japanese(key) : english(key);\n        for (int i = 0; i + 1 < pairs.length; i += 2) value = value.replace("{" + pairs[i] + "}", String.valueOf(pairs[i + 1]));\n        return value;\n    }\n${localeMethods("chinese",chinese)}\n${localeMethods("japanese",japanese)}\n${localeMethods("english",english,[...textKeys].filter(key=>english[key]!==key))}}\n`);
 // Golden vectors verify the official Go renderer against the exact Web versions.
 const avatarNames=['clay','pixel-art','croodles','lorelei','notionists','toon-head','voxel-art','thumbs','bottts','bottts-neutral','pixelbot','voxel-bot'];
 const avatarDefinitions=Object.fromEntries(avatarNames.map(name=>[name,JSON.parse(fs.readFileSync(require.resolve(`@dicebear/styles/${name}.json`),'utf8'))]));

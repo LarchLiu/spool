@@ -21,6 +21,7 @@ final class NativeProjectRow extends LinearLayout {
     final TextView title;
     final ImageView folder;
     final FrameLayout create, wiki;
+    final LinearLayout actions;
     final LinearLayout status;
     private final NativeUi ui;
     private String projectID = "", statusSignature = "";
@@ -37,10 +38,11 @@ final class NativeProjectRow extends LinearLayout {
         title = ui.text("", 13, ui.text); ui.fixedLineHeight(title, 15f / 13); ui.preciseText(title); title.setSingleLine(true); title.setEllipsize(android.text.TextUtils.TruncateAt.END);
         LayoutParams name = new LayoutParams(0, -2, 1); name.setMarginStart(ui.dp(9)); toggle.addView(title, name); addView(toggle, new LayoutParams(0, ui.dp(25), 1));
         status = ui.row(); status.setTag("project-chat-status"); status.setVisibility(GONE); status.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS); addView(status, new LayoutParams(-2, ui.dp(16)));
+        actions=ui.row();addView(actions,new LayoutParams(-2,-2));
         wiki = new FrameLayout(ui.context); wiki.setFocusable(true); wiki.setBackground(ui.states(0, 99, 0, ui.controlHover, 0));
         wiki.addView(ui.decorativeIcon("book_open", 14), new FrameLayout.LayoutParams(ui.dp(14), ui.dp(14), Gravity.CENTER));
         wiki.setOnClickListener(view -> { if (openWiki != null) openWiki.run(); });
-        wiki.setVisibility(openWiki == null ? GONE : VISIBLE); addView(wiki, new LayoutParams(ui.dp(27), ui.dp(27)));
+        wiki.setVisibility(openWiki == null ? GONE : VISIBLE); actions.addView(wiki, new LayoutParams(ui.dp(27), ui.dp(27)));
         create = new FrameLayout(ui.context) { @Override public void setEnabled(boolean enabled) { super.setEnabled(enabled); setAlpha(enabled ? 1 : .45f); } }; create.setFocusable(true); create.setBackground(ui.states(0, 99, 0, ui.controlHover, 0)); create.setOnClickListener(view -> newChat.run());
         create.addView(ui.decorativeIcon("plus", 14), new FrameLayout.LayoutParams(ui.dp(14), ui.dp(14), Gravity.CENTER)); LayoutParams action = new LayoutParams(ui.dp(27), ui.dp(27)); action.setMarginEnd(ui.dp(4)); addView(create, action);
     }

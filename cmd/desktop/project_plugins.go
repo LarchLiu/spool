@@ -13,9 +13,9 @@ import (
 // page entry. The module never gets a reference to the main chat's state.
 const desktopProjectPluginPath = "/__desktop/project-plugin"
 
-type projectPluginRequest struct{ ID, Project, Account, Conversation string }
+type projectPluginRequest struct{ ID, Project, Account, Conversation, Item string }
 
-var desktopProjectPlugins = map[string]string{"wiki": "wiki.html"}
+var desktopProjectPlugins = map[string]string{"wiki": "wiki.html", "kanban": "kanban.html"}
 
 func projectPluginNavigation(address, target string) (projectPluginRequest, bool) {
 	var request projectPluginRequest
@@ -31,10 +31,24 @@ func projectPluginNavigation(address, target string) (projectPluginRequest, bool
 		return request, false
 	}
 	conversation := q.Get("conversation")
-	if !(len(q) == 3 || len(q) == 4 && len(q["conversation"]) == 1 && chatmodel.ValidID(conversation)) {
+	item := q.Get("item")
+	optional := 0
+	if conversation != "" {
+		if len(q["conversation"]) != 1 || !chatmodel.ValidID(conversation) {
+			return request, false
+		}
+		optional++
+	}
+	if item != "" {
+		if q.Get("plugin") != "kanban" || len(q["item"]) != 1 || !chatmodel.ValidID(item) {
+			return request, false
+		}
+		optional++
+	}
+	if len(q) != 3+optional {
 		return request, false
 	}
-	request = projectPluginRequest{q.Get("plugin"), q.Get("project"), q.Get("account"), conversation}
+	request = projectPluginRequest{ID: q.Get("plugin"), Project: q.Get("project"), Account: q.Get("account"), Conversation: conversation, Item: item}
 	_, ok := desktopProjectPlugins[request.ID]
 	return request, ok && chatmodel.ValidID(request.Project) && chatmodel.ValidID(request.Account)
 }
@@ -56,6 +70,12 @@ func projectPluginPageURL(address string, request projectPluginRequest) string {
 			return ""
 		}
 		q.Set("conversation", request.Conversation)
+	}
+	if request.Item != "" {
+		if request.ID != "kanban" || !chatmodel.ValidID(request.Item) {
+			return ""
+		}
+		q.Set("item", request.Item)
 	}
 	u.RawQuery = q.Encode()
 	return u.String()
@@ -101,6 +121,9 @@ func (p *panel) openProjectPlugin(id string, chat *desktopServerChat, request pr
 	}
 	key := request.ID + ":" + request.Account + ":" + request.Project
 	if window := chat.projectPlugins[key]; window != nil && !window.IsDestroyed() {
+		if request.Item != "" {
+			_ = desktopNotificationOpen.EmitPage(window.Page(), notificationTarget{URL: "/?" + url.Values{"item": {request.Item}, "project": {request.Project}}.Encode(), User: request.Account})
+		}
 		if request.Conversation != "" {
 			_ = desktopNotificationOpen.EmitPage(window.Page(), notificationTarget{
 				URL: "/?" + url.Values{"chat": {request.Conversation}}.Encode(), User: request.Account,
@@ -120,7 +143,11 @@ func (p *panel) openProjectPlugin(id string, chat *desktopServerChat, request pr
 	address += "&" + url.Values{"server": {p.remoteDesktopServerName(id)}}.Encode()
 	options := desktopPageOptions(desktopWindowPreload)
 	options.Session = chat.session
-	windowOptions := mygo.WindowOptions{Title: "Wiki · " + p.remoteDesktopServerName(id) + " · Spool", Width: 1280, Height: 850, MinWidth: 480, MinHeight: 400, BackgroundColor: "light-dark(#ffffff, #242423)", Page: options}
+	label := "Wiki"
+	if request.ID == "kanban" {
+		label = "Kanban"
+	}
+	windowOptions := mygo.WindowOptions{Title: label + " · " + p.remoteDesktopServerName(id) + " · Spool", Width: 1280, Height: 850, MinWidth: 480, MinHeight: 400, BackgroundColor: "light-dark(#ffffff, #242423)", Page: options}
 	configureWindowChrome(&windowOptions, runtime.GOOS)
 	window := mygo.NewWindow(windowOptions)
 	if chat.projectPlugins == nil {
@@ -159,7 +186,20 @@ func (p *panel) openProjectPlugin(id string, chat *desktopServerChat, request pr
 			event.PreventDefault()
 		}
 	})
-	page.SetWindowOpenHandler(func(request mygo.WindowOpenRequest) *mygo.WindowOptions { p.openChatLink(request.URL); return nil })
+	page.SetWindowOpenHandler(func(open mygo.WindowOpenRequest) *mygo.WindowOptions {
+		if request.ID == "kanban" && chatNavigationAllowed(chat.address, open.URL) {
+			u, e := url.Parse(open.URL)
+			entry, _ := url.Parse(chat.address)
+			if e == nil && u.Path == entry.Path && u.Query().Get("view") == "tasks" && u.Query().Get("project") == request.Project && (u.Query().Get("task") == "" || chatmodel.ValidID(u.Query().Get("task"))) && chat.view != nil && chat.authenticated {
+				_ = p.selectDesktopServer(id)
+				_ = desktopNotificationOpen.EmitPage(chat.view.Page(), notificationTarget{URL: u.RequestURI(), User: request.Account})
+				p.openChat()
+				return nil
+			}
+		}
+		p.openChatLink(open.URL)
+		return nil
+	})
 	if err := page.LoadURL(address); err != nil {
 		window.Close()
 		p.chatError(err)

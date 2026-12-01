@@ -29,6 +29,69 @@ final class NativeSidebar extends LinearLayout {
     private final Consumer<String> select, create;
     private BiConsumer<String,String> projectPlugins = (plugin, project) -> {};
     void projectPlugins(BiConsumer<String,String> action) { projectPlugins = action; }
+    private BiConsumer<String,String> taskNavigate=(project,task)->{};
+    void taskNavigate(BiConsumer<String,String> action){taskNavigate=action;}
+    private NativeFileBrowser.Read taskRead;
+    void taskRead(NativeFileBrowser.Read value) { taskRead=value; }
+    private final java.util.Set<String> taskModes, expandedTasks;
+    private final java.util.Map<String,JSONArray> taskLists=new java.util.HashMap<>();
+    private final java.util.Map<String,String> taskNext=new java.util.HashMap<>();
+    private final java.util.Map<String,Integer> taskPageCount=new java.util.HashMap<>();
+    private final java.util.Map<String,JSONArray> taskSessions=new java.util.HashMap<>();
+    private final java.util.Map<String,String> taskSessionNext=new java.util.HashMap<>();
+    private final java.util.Map<String,Integer> taskSessionPageCount=new java.util.HashMap<>();
+    private final java.util.Map<String,String> taskErrors=new java.util.HashMap<>();
+    private final java.util.Set<String> taskSessionLoading=new java.util.HashSet<>();
+    private JSONObject taskSummary;
+    private boolean summaryLoading;
+    private final java.util.Set<String> taskLoading=new java.util.HashSet<>();
+    private final Runnable refreshTasks=this::refreshTaskLists;
+    private void refreshTaskLists(){if(!active||!isAttachedToWindow()||!isShown())return;loadTaskSummary();for(String id:new java.util.HashSet<>(taskModes))loadTasks(id);postDelayed(refreshTasks,3000);}
+    private String taskIdentity="";
+    private void loadTaskSummary(){if(taskRead==null||cached||summaryLoading||user.optString("id").isEmpty())return;summaryLoading=true;String identity=taskIdentity;taskRead.read("/api/tasks/summary",(value,error)->{if(!active||!identity.equals(taskIdentity))return;summaryLoading=false;if(error!=null)return;JSONObject previous=taskSummary;taskSummary=value;if(previous==null||!previous.toString().equals(value.toString())){signature="";render();}});}
+    private void loadTasks(String project) {
+        if(taskRead==null||cached||!taskLoading.add(project))return;
+        String identity=serverID+":"+user.optString("id");
+        loadTaskPages(project,identity,"",0,new JSONArray());
+    }
+    private void loadTaskPages(String project,String identity,String after,int page,JSONArray items){taskRead.read("/api/projects/"+project+"/tasks"+(after.isEmpty()?"":"?after="+android.net.Uri.encode(after)),(value,error)->{if(!active||!identity.equals(serverID+":"+user.optString("id")))return;if(error!=null){taskLoading.remove(project);taskErrors.put(project,error.getMessage());signature="";render();return;}taskErrors.remove(project);JSONArray values=value.optJSONArray("items");if(values!=null)for(int i=0;i<values.length();i++)items.put(values.opt(i));String next=value.optString("next_cursor");if(!next.isEmpty()&&page+1<taskPageCount.getOrDefault(project,1)){loadTaskPages(project,identity,next,page+1,items);return;}taskLoading.remove(project);taskNext.put(project,next);JSONArray previous=taskLists.put(project,items);if(previous==null||!previous.toString().equals(items.toString())){signature="";render();}for(int i=0;i<items.length();i++){String id=items.optJSONObject(i).optString("id");if(expandedTasks.contains(id))loadTaskSessions(project,id,"");}});}
+    private void taskList(String project) {
+        if(taskErrors.containsKey(project))empty(taskErrors.get(project),true);
+        JSONArray values=taskLists.get(project);if(values==null){if(!taskErrors.containsKey(project)){empty("Loading…",true);post(()->loadTasks(project));}return;}
+        for(int i=0;i<values.length();i++){
+            JSONObject task=values.optJSONObject(i);if(task==null)continue;String id=task.optString("id");JSONObject spec=task.optJSONObject("spec");
+            LinearLayout row=ui.row();row.addView(ui.icon(expandedTasks.contains(id)?"chevron-down":"chevron-right",14,ui.t("Expand"),()->{if(!expandedTasks.add(id))expandedTasks.remove(id);else loadTaskSessions(project,id,"");state.saveTaskNavigation();signature="";render();}));Button toggle=ui.quietButton((spec==null?id:spec.optString("title"))+" · "+task.optString("status"),()->taskNavigate.accept(project,id));row.addView(toggle,new LayoutParams(0,-2,1));navigation.addView(row);
+            if(expandedTasks.contains(id)){JSONArray sessions=taskSessions.get(id);if(sessions==null){empty("Loading…",true);post(()->loadTaskSessions(project,id,""));}else for(int j=0;j<sessions.length();j++)chatRow(sessions.optJSONObject(j),true,"task:");String next=taskSessionNext.getOrDefault(id,"");if(!next.isEmpty())more("Show more",true,"task-sessions-more:"+id,()->loadTaskSessions(project,id,next));}
+        }
+        if(values.length()==0)empty("No tasks yet",true);
+        if(!taskNext.getOrDefault(project,"").isEmpty())more("Show more",true,"task-more:"+project,()->{taskPageCount.put(project,taskPageCount.getOrDefault(project,1)+1);loadTasks(project);});
+    }
+    private void loadTaskSessions(String project,String task,String after) {
+        if(taskRead==null||cached||!taskSessionLoading.add(task))return;
+        if(!after.isEmpty())taskSessionPageCount.put(task,taskSessionPageCount.getOrDefault(task,1)+1);
+        loadTaskSessionPages(project,task,taskIdentity,"",0,new JSONArray());
+    }
+    private void loadTaskSessionPages(String project,String task,String identity,String after,int page,JSONArray items) {
+        taskRead.read("/api/projects/"+project+"/tasks/"+task+"/sessions"+(after.isEmpty()?"":"?after="+android.net.Uri.encode(after)),(value,error)->{
+            if(!active||!identity.equals(taskIdentity))return;
+            if(error!=null){taskSessionLoading.remove(task);return;}
+            JSONArray values=value.optJSONArray("items");
+            if(values!=null)for(int i=0;i<values.length();i++)items.put(values.opt(i));
+            String next=value.optString("next_cursor");
+            if(!next.isEmpty()&&page+1<taskSessionPageCount.getOrDefault(task,1)){loadTaskSessionPages(project,task,identity,next,page+1,items);return;}
+            java.util.Map<String,JSONObject> sessions=new java.util.LinkedHashMap<>();
+            for(int i=0;i<items.length();i++){
+                JSONObject run=items.optJSONObject(i),bot=run.optJSONObject("bot");String session=run.optString("session_id");
+                if(session.isEmpty())continue;
+                JSONObject previous=sessions.get(session);int count=previous==null?1:previous.optInt("run_count")+1;
+                if(previous!=null&&previous.optLong("updated_at")>run.optLong("created_at")){try{previous.put("run_count",count);}catch(org.json.JSONException ignored){}continue;}
+                try{sessions.put(session,new JSONObject().put("id",session).put("project_id",project).put("origin_kind","project_task").put("task_id",task).put("session_role",run.optString("kind")).put("title",run.optString("kind")+" · "+(bot==null?"":bot.optString("name"))+" · "+count+" ×").put("backend",bot==null?"codex":bot.optString("backend")).put("status",run.optString("status")).put("run_count",count).put("updated_at",run.optLong("created_at")));}catch(org.json.JSONException ignored){}
+            }
+            JSONArray out=new JSONArray(sessions.values());
+            JSONArray previous=taskSessions.put(task,out);taskSessionNext.put(task,next);taskSessionLoading.remove(task);
+            if(previous==null||!previous.toString().equals(out.toString())){signature="";render();}
+        });
+    }
     private final Runnable avatar, settings, logout, login;
     private String serverLabel = "Spool", serverID = "";
     private String serverName = "Home";
@@ -81,6 +144,7 @@ final class NativeSidebar extends LinearLayout {
     }
     NativeSidebar(NativeUi ui, NativeSidebarState state, Function<String, JSONObject> person, Runnable close, Consumer<String> select, Consumer<String> create, Runnable avatar, Runnable settings, Runnable logout, Runnable login, Runnable appearance) {
         super(ui.context); this.ui = ui; this.state = state; this.person = person; this.select = select; this.create = create; this.avatar = avatar; this.settings = settings; this.logout = logout; this.login = login;
+        this.taskModes = state.taskModes; this.expandedTasks = state.expandedTasks;
         setOrientation(VERTICAL); setPadding(0, 0, ui.dp(1), 0); setBackgroundColor(ui.sidebar); setWillNotDraw(false);
         brand = ui.row(); brand.setPadding(ui.dp(18), 0, ui.dp(18), 0); brand.addView(ui.logo(32));
         TextView name = ui.text("Spool", 17, ui.text); ui.typography(name, 17, ui.text, 750); ui.fixedLineHeight(name, 20f / 17); name.setLetterSpacing(-.5f / 17);
@@ -188,6 +252,7 @@ final class NativeSidebar extends LinearLayout {
     }
     private void render() {
         if (!active) return;
+        String identity=serverID+":"+user.optString("id");if(!identity.equals(taskIdentity)){taskIdentity=identity;taskLists.clear();taskNext.clear();taskPageCount.clear();taskLoading.clear();taskSessions.clear();taskSessionNext.clear();taskSessionPageCount.clear();taskSessionLoading.clear();taskErrors.clear();taskSummary=null;summaryLoading=false;}
         StringBuilder next = new StringBuilder().append(serverID).append(serverLabel).append('\0').append(serverName).append(ServerProfiles.displayAccount(user)).append(project).append('\0').append(chat).append('\0').append(backend).append(posting).append(cached).append(state.projectLimit).append(state.recentLimit).append(state.expanded).append(state.chatLimits);
         next.append(state.pinned).append(state.collapsed);
         if (user.optString("id").isEmpty() && !cached) next.append(connectionAction);
@@ -213,6 +278,17 @@ final class NativeSidebar extends LinearLayout {
             empty(connectionAction.isEmpty() || connectionAction.equals("Sign in")
                     ? "Sign in to view this server’s workspace." : "Connect to view this server’s workspace.", false); footer(); return;
         }
+        String taskLabel=ui.t("Tasks");
+        if(taskSummary!=null){if(taskSummary.optInt("active")>0)taskLabel+=" · "+taskSummary.optInt("active")+" "+ui.t("Working");if(taskSummary.optInt("awaiting_me")>0)taskLabel+=" · "+taskSummary.optInt("awaiting_me")+" "+ui.t("Awaiting my action");}
+        Button taskButton = ui.quietButton(taskLabel, () -> projectPlugins.accept(NativeProjectPlugins.TASKS, ""));
+        ui.typography(taskButton, 13, ui.muted, 500);
+        ui.fixedLineHeight(taskButton, 22f / 13);
+        ui.setButtonIcon(taskButton, "list-todo", 14, false);
+        taskButton.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        taskButton.setPadding(ui.dp(8), 0, ui.dp(8), 0);
+        LayoutParams taskParams = new LayoutParams(-1, ui.dp(31)); taskParams.bottomMargin = ui.dp(9);
+        navigation.addView(taskButton, taskParams);
+        if(taskSummary==null)post(this::loadTaskSummary);
         if (heading("Pinned", "pinned")) {
             List<JSONObject> pinned = state.pinnedChats(chats);
             for (JSONObject value : pinned) chatRow(value, false, "pinned:");
@@ -224,7 +300,9 @@ final class NativeSidebar extends LinearLayout {
                 JSONObject value = projects.optJSONObject(i); String id = value.optString("id"); boolean open = state.expanded.contains(id);
                 NativeProjectRow row = new NativeProjectRow(ui, () -> { if (!active) return; state.toggle(id); render(); }, () -> { if (active && !cached) create.accept(id); }, () -> { if (active && !cached) projectPlugins.accept(NativeProjectPlugins.WIKI, id); }); row.bind(value, open, posting || cached); row.toggle.setTag("project:" + id); row.create.setTag("new:" + id); row.wiki.setTag("wiki:" + id); row.wiki.setEnabled(!cached); row.wiki.setAlpha(cached ? .45f : 1f);
                 row.status(chats, notifications);
-                navigation.addView(row, new LayoutParams(-1, ui.dp(31))); projectRows.add(row); if (open) list(id, true); navigation.addView(ui.space(5));
+                NativeUi.IconButton taskToggle=ui.icon(taskModes.contains(id)?"list-tree":"messages-square",14,ui.t(taskModes.contains(id)?"Task sessions; switch to human sessions":"Human sessions; switch to task sessions"),()->{if(!taskModes.add(id))taskModes.remove(id);else loadTasks(id);state.saveTaskNavigation();removeCallbacks(refreshTasks);postDelayed(refreshTasks,3000);signature="";render();});taskToggle.setSelected(taskModes.contains(id));row.actions.addView(taskToggle,0,new LayoutParams(ui.dp(27),ui.dp(27)));
+                row.actions.addView(ui.icon("columns",14,ui.t("Kanban"),()->projectPlugins.accept(NativeProjectPlugins.KANBAN,id)),new LayoutParams(ui.dp(27),ui.dp(27)));
+                navigation.addView(row, new LayoutParams(-1, ui.dp(31))); projectRows.add(row); if (open) {if(taskModes.contains(id))taskList(id);else list(id,true);} navigation.addView(ui.space(5));
             }
             if (projects.length() == 0) empty("No authorized projects", false);
             if (projects.length() > state.projectLimit) more("Show more", false, "more:projects", () -> { state.moreProjects(); render(); });
@@ -299,8 +377,8 @@ final class NativeSidebar extends LinearLayout {
         if (active) footer();
     }
     private void cancelScrollRestore() { if (restoreScroll != null) scroll.removeCallbacks(restoreScroll); restoreScroll = null; }
-    void deactivate() { active = false; epoch++; cancelScrollRestore(); removeCallbacks(refreshTimes); for (NativeChatLink row : chatRows) if (row.operators != null) row.operators.deactivate(); }
-    @Override protected void onAttachedToWindow() { super.onAttachedToWindow(); refreshTimes(); }
+    void deactivate() { active = false; epoch++; cancelScrollRestore(); removeCallbacks(refreshTimes);removeCallbacks(refreshTasks); for (NativeChatLink row : chatRows) if (row.operators != null) row.operators.deactivate(); }
+    @Override protected void onAttachedToWindow() { super.onAttachedToWindow(); refreshTimes(); removeCallbacks(refreshTasks);postDelayed(refreshTasks,3000); }
     @Override protected void onVisibilityChanged(View changed, int visibility) { super.onVisibilityChanged(changed, visibility); refreshTimes(); }
     @Override protected void onWindowVisibilityChanged(int visibility) { super.onWindowVisibilityChanged(visibility); refreshTimes(); }
     @Override public void onWindowFocusChanged(boolean focused) { super.onWindowFocusChanged(focused); if (focused) refreshTimes(); }

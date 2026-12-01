@@ -19,7 +19,7 @@ final class NativeNavigation {
         boolean found = false;
         for (int i = 0; i < projects.length(); i++) found |= projects.optJSONObject(i).optString("id").equals(project);
         Set<String> ids = new HashSet<>();
-        for (int i = 0; i < chats.length(); i++) if (NativeSidebarState.mainChat(chats.optJSONObject(i))) ids.add(chats.optJSONObject(i).optString("id"));
+        for (int i = 0; i < chats.length(); i++) if (chats.optJSONObject(i)!=null&&chats.optJSONObject(i).optString("project_plugin").isEmpty()) ids.add(chats.optJSONObject(i).optString("id"));
         if (!found || previousIDs == null && chat.isEmpty()) {
             java.util.List<JSONObject> recents = NativeSidebarState.sorted(chats, null);
             JSONObject recent = recents.isEmpty() ? null : recents.get(0);
@@ -38,9 +38,9 @@ final class NativeNavigation {
         }
         JSONArray result = new JSONArray();
         for (int i = 0; i < incoming.length(); i++) {
-            JSONObject next = incoming.optJSONObject(i); if (!NativeSidebarState.mainChat(next)) continue;
+            JSONObject next = incoming.optJSONObject(i); if (next==null||!next.optString("project_plugin").isEmpty()) continue;
             JSONObject before = old.get(next.optString("id"));
-            if (before != null && !NativeSidebarState.mainChat(before)) continue;
+            if (before != null && !before.optString("project_plugin").isEmpty()) continue;
             if (before != null && before.optDouble("updated_at") > next.optDouble("updated_at")) {
                 next = NativeChatState.copy(before);
                 if (incoming.optJSONObject(i).has("can_control")) NativeChatState.put(next, "can_control", incoming.optJSONObject(i).opt("can_control"));

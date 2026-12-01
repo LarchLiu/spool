@@ -1,0 +1,625 @@
+package com.cloudgeek.spool.android;
+
+import static org.junit.Assert.*;
+
+import android.app.Activity;
+import android.os.Looper;
+import android.view.*;
+import android.widget.*;
+import java.util.*;
+import org.json.*;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.*;
+import org.robolectric.annotation.Config;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 35)
+public class NativeTaskWorkspaceTest {
+  private View description(View root, String value) {
+    if (value.equals(String.valueOf(root.getContentDescription()))) return root;
+    if (root instanceof ViewGroup)
+      for (int i = 0; i < ((ViewGroup) root).getChildCount(); i++) {
+        View found = description(((ViewGroup) root).getChildAt(i), value);
+        if (found != null) return found;
+      }
+    return null;
+  }
+
+  @Test
+  public void planningKeepsItemsVisibleAndOpensNavigationAndSecondaryActions() throws Exception {
+    try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+      NativeUi ui = new NativeUi(controller.get(), false, "en");
+      JSONObject item = new JSONObject()
+          .put("id", "item-one").put("title", "Review the output")
+          .put("status", "review").put("priority", "P1").put("assignee", "owner")
+          .put("collections", new JSONArray()).put("labels", new JSONArray().put("delivery"));
+      JSONObject saved = new JSONObject().put("id", "view-one").put("name", "Delivery table")
+          .put("type", "table").put("collections", new JSONArray())
+          .put("columns", new JSONArray().put("title"));
+      JSONObject board = new JSONObject().put("can_edit", true)
+          .put("items", new JSONArray().put(item)).put("collections", new JSONArray())
+          .put("views", new JSONArray().put(saved));
+      NativeTaskWorkspace window = new NativeTaskWorkspace(ui, "project-one", "owner", "Example",
+          "kanban", (path, done) -> done.done(board, null), (path, input, done) -> {});
+      window.restoreNavigation(new JSONObject().put("kanban_group", "review"));
+      window.show();
+      Shadows.shadowOf(Looper.getMainLooper()).idle();
+      View root = window.getWindow().getDecorView();
+      layout(root, 360, 800);
+      assertNotNull(text(root, "Review the output"));
+      assertNull(text(root, "Export Markdown"));
+      button(root, "Table").performClick();
+      assertNotNull(text(root, "Review the output · Awaiting review · P1 · Assigned to me · delivery · "));
+      description(root, "Collections").performClick();
+      button(root, "Delivery table").performClick();
+      assertNotNull(button(root, "Review the output"));
+      description(root, "More").performClick();
+      assertNotNull(ui.activePopover);
+      assertNotNull(text(ui.activePopover.content, "Export Markdown"));
+      View action = text(ui.activePopover.content, "Extract as items");
+      ((View) action.getParent()).performClick();
+      assertNull(ui.activePopover);
+      assertNotNull(field(root, "Markdown checklist"));
+      button(root, "Back").performClick();
+      description(root, "Add item").performClick();
+      assertNotNull(field(root, "Title"));
+      window.dismiss();
+    }
+  }
+
+  private void layout(View root, int width, int height) {
+    root.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+        View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
+    root.layout(0, 0, width, height);
+    Shadows.shadowOf(Looper.getMainLooper()).idle();
+  }
+
+  private NativeKanbanPager pager(View root) {
+    if (root instanceof NativeKanbanPager) return (NativeKanbanPager) root;
+    if (root instanceof ViewGroup)
+      for (int i = 0; i < ((ViewGroup) root).getChildCount(); i++) {
+        NativeKanbanPager found = pager(((ViewGroup) root).getChildAt(i));
+        if (found != null) return found;
+      }
+    return null;
+  }
+
+  private void swipe(View root, NativeKanbanPager pager, boolean forward) {
+    drag(root, pager, forward ? 0.85f : 0.15f, forward ? 0.15f : 0.85f, 0.05f, 0.05f);
+  }
+
+  private void drag(View root, View target, float fromX, float toX, float fromY, float toY) {
+    int[] location = new int[2];
+    target.getLocationInWindow(location);
+    long start = android.os.SystemClock.uptimeMillis();
+    for (int i = 0; i <= 10; i++) {
+      int action = i == 0 ? MotionEvent.ACTION_DOWN : i == 10 ? MotionEvent.ACTION_UP : MotionEvent.ACTION_MOVE;
+      MotionEvent event = MotionEvent.obtain(start, start + i * 32, action,
+          location[0] + target.getWidth() * (fromX + (toX - fromX) * i / 10),
+          location[1] + target.getHeight() * (fromY + (toY - fromY) * i / 10), 0);
+      root.dispatchTouchEvent(event);
+      event.recycle();
+    }
+    Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(800));
+  }
+
+  @Test
+  @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+  public void planningPagesSwipeOneColumnAndRestoreSelection() throws Exception {
+    RuntimeEnvironment.setQualifiers("w360dp-h800dp-mdpi");
+    try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+      NativeUi ui = new NativeUi(controller.get(), false, "en");
+      JSONArray items = new JSONArray();
+      for (int i = 1; i <= 20; i++) items.put(new JSONObject().put("id", "ready-" + i)
+          .put("title", "Ready item " + i).put("status", "ready").put("priority", "P2")
+          .put("assignee", "owner").put("labels", new JSONArray()).put("collections", new JSONArray()));
+      JSONObject board = new JSONObject().put("can_edit", true)
+          .put("items", items).put("collections", new JSONArray()).put("views", new JSONArray());
+      NativeTaskWorkspace window = new NativeTaskWorkspace(ui, "project-one", "owner", "Example",
+          "kanban", (path, done) -> done.done(board, null), (path, input, done) -> {});
+      window.show();
+      View root = window.getWindow().getDecorView();
+      layout(root, 360, 800);
+      NativeKanbanPager pager = pager(root);
+      assertNotNull(pager);
+      assertTrue("columns must fill the remaining viewport", pager.getHeight() >= 240);
+      assertEquals(5, pager.getAdapter().getItemCount());
+      androidx.recyclerview.widget.LinearLayoutManager manager =
+          (androidx.recyclerview.widget.LinearLayoutManager) pager.getLayoutManager();
+      assertEquals(0, manager.findFirstCompletelyVisibleItemPosition());
+      assertEquals(0, manager.findLastCompletelyVisibleItemPosition());
+      assertEquals(pager.getWidth(), manager.findViewByPosition(0).getWidth());
+      swipe(root, pager, true);
+      assertEquals("swipe advances exactly one full column", 1, manager.findFirstCompletelyVisibleItemPosition());
+      assertEquals(1, manager.findLastCompletelyVisibleItemPosition());
+      assertEquals("ready", window.navigationState().optString("kanban_group"));
+      ViewGroup column = (ViewGroup) ((ViewGroup) manager.findViewByPosition(1)).getChildAt(0);
+      ScrollView cards = (ScrollView) column.getChildAt(1);
+      assertTrue("long columns scroll vertically", cards.canScrollVertically(1));
+      int headingTop = column.getChildAt(0).getTop();
+      drag(root, cards, 0.5f, 0.5f, 0.8f, 0.2f);
+      assertTrue("vertical card swipes must not switch columns", cards.getScrollY() > 0);
+      assertEquals(1, manager.findFirstCompletelyVisibleItemPosition());
+      assertEquals(headingTop, column.getChildAt(0).getTop());
+      java.io.File image = new java.io.File(System.getProperty("spool.ui.artifacts"), "kanban-ready-360.png");
+      image.getParentFile().mkdirs();
+      android.graphics.Bitmap bitmap = android.graphics.Bitmap.createBitmap(360, 800, android.graphics.Bitmap.Config.ARGB_8888);
+      root.draw(new android.graphics.Canvas(bitmap));
+      try (java.io.FileOutputStream output = new java.io.FileOutputStream(image)) {
+        assertTrue(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, output));
+      } finally {
+        bitmap.recycle();
+      }
+      swipe(root, pager, false);
+      assertEquals("swipe back returns to the previous column", 0, manager.findFirstCompletelyVisibleItemPosition());
+      swipe(root, pager, true);
+      JSONObject state = window.navigationState();
+      window.dismiss();
+      NativeTaskWorkspace restored = new NativeTaskWorkspace(ui, "project-one", "owner", "Example",
+          "kanban", (path, done) -> done.done(board, null), (path, input, done) -> {});
+      restored.restoreNavigation(state);
+      restored.show();
+      View restoredRoot = restored.getWindow().getDecorView();
+      layout(restoredRoot, 360, 800);
+      NativeKanbanPager restoredPager = pager(restoredRoot);
+      androidx.recyclerview.widget.LinearLayoutManager restoredManager =
+          (androidx.recyclerview.widget.LinearLayoutManager) restoredPager.getLayoutManager();
+      assertEquals(1, restoredManager.findFirstCompletelyVisibleItemPosition());
+      layout(restoredRoot, 500, 800);
+      assertEquals("resizing preserves a single full-width column", restoredPager.getWidth(), restoredManager.findViewByPosition(1).getWidth());
+      assertEquals(1, restoredManager.findFirstCompletelyVisibleItemPosition());
+      restored.dismiss();
+    }
+  }
+
+  private TextView text(View root, String value) {
+    if (root instanceof TextView && ((TextView) root).getText().toString().equals(value))
+      return (TextView) root;
+    if (root instanceof ViewGroup)
+      for (int i = 0; i < ((ViewGroup) root).getChildCount(); i++) {
+        TextView found = text(((ViewGroup) root).getChildAt(i), value);
+        if (found != null) return found;
+      }
+    return null;
+  }
+
+  @Test
+  public void planningOnlyDraftAndReadyColumnsCreateItemsWithTheirDefaults() throws Exception {
+    RuntimeEnvironment.setQualifiers("w360dp-h800dp-mdpi");
+    try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+      NativeUi ui = new NativeUi(controller.get(), false, "en");
+      List<String> states = List.of("draft", "ready", "running", "review", "done");
+      for (int index = 0; index < states.size(); index++) {
+        String state = states.get(index);
+        JSONObject collection = new JSONObject().put("id", "delivery").put("name", "Delivery");
+        JSONObject board = new JSONObject().put("can_edit", true)
+            .put("items", new JSONArray()).put("collections", new JSONArray().put(collection)).put("views", new JSONArray());
+        List<JSONObject> writes = new ArrayList<>();
+        NativeTaskWorkspace window = new NativeTaskWorkspace(ui, "project-one", "owner", "Example",
+            "kanban", (path, done) -> done.done(board, null), (path, input, done) -> writes.add(input));
+        window.restoreNavigation(new JSONObject().put("kanban_group", state).put("collection", "delivery"));
+        window.show();
+        View root = window.getWindow().getDecorView();
+        layout(root, 360, 800);
+        NativeKanbanPager pager = pager(root);
+        View page = pager.getLayoutManager().findViewByPosition(index);
+        View add = description(page, "Add item");
+        if (index < 2) {
+          assertNotNull("Draft/Ready must offer column creation", add);
+          add.performClick();
+          NativeSelect status = (NativeSelect) description(root, "Status");
+          assertEquals(state, status.value());
+          status.open(false);
+          assertNotNull(text(ui.activePopover.content, "Draft"));
+          assertNotNull(text(ui.activePopover.content, "Ready"));
+          assertNull(text(ui.activePopover.content, "Completed"));
+          assertNull(text(ui.activePopover.content, "Working"));
+          assertNull(text(ui.activePopover.content, "Awaiting review"));
+          ui.dismissMenus();
+          field(root, "Title").setText("Created from " + state);
+          button(root, "Save").performClick();
+          assertEquals(1, writes.size());
+          assertEquals(state, writes.get(0).optString("status"));
+          assertEquals("owner", writes.get(0).optString("assignee"));
+          assertEquals("delivery", writes.get(0).optJSONArray("collections").optString(0));
+        } else assertNull("execution/review/completion columns must not offer creation", add);
+        window.dismiss();
+      }
+    }
+  }
+
+  private EditText field(View root, String hint) {
+    if (root instanceof EditText && hint.equals(String.valueOf(((EditText) root).getHint())))
+      return (EditText) root;
+    if (root instanceof ViewGroup)
+      for (int i = 0; i < ((ViewGroup) root).getChildCount(); i++) {
+        EditText found = field(((ViewGroup) root).getChildAt(i), hint);
+        if (found != null) return found;
+      }
+    return null;
+  }
+
+  private Button button(View root, String label) {
+    if (root instanceof Button && ((Button) root).getText().toString().equals(label))
+      return (Button) root;
+    if (root instanceof ViewGroup)
+      for (int i = 0; i < ((ViewGroup) root).getChildCount(); i++) {
+        Button found = button(((ViewGroup) root).getChildAt(i), label);
+        if (found != null) return found;
+      }
+    return null;
+  }
+
+  private JSONObject task() throws Exception {
+    return new JSONObject()
+        .put("id", "task-one")
+        .put("project_id", "project-one")
+        .put("version", 7)
+        .put("status", "review")
+        .put(
+            "spec",
+            new JSONObject()
+                .put("title", "Fix cancellation")
+                .put("description", "Frozen requirement")
+                .put("acceptance", "No cross-task cancellation")
+                .put("stage_bots", new JSONObject()))
+        .put(
+            "review",
+            new JSONObject()
+                .put("id", "review-one")
+                .put("commit", "fixed-sha")
+                .put("checks", new JSONArray()))
+        .put("available_actions", new JSONArray().put("request_changes").put("approve_and_merge").put("revise").put("change_bot"));
+  }
+
+  @Test
+  public void nativeReviewRejectsWithFeedbackAndExactVersion() throws Exception {
+    try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+      NativeUi ui = new NativeUi(controller.get(), false, "en");
+      JSONObject task = task();
+      List<JSONObject> writes = new ArrayList<>();
+      NativeFileBrowser.Read read =
+          (path, done) -> {
+            try {
+              if (path.split("\\?")[0].endsWith("/tasks"))
+                done.done(new JSONObject().put("items", new JSONArray().put(task)), null);
+              else if (path.endsWith("/task-one")) done.done(task, null);
+              else if (path.endsWith("/diff"))
+                done.done(new JSONObject().put("diff", "+fixed"), null);
+              else done.done(new JSONObject().put("items", new JSONArray()), null);
+            } catch (Exception e) {
+              done.done(null, e);
+            }
+          };
+      NativeTaskWorkspace window =
+          new NativeTaskWorkspace(
+              ui,
+              "project-one",
+              "owner",
+              "Example",
+              "tasks",
+              read,
+              (path, body, done) -> {
+                writes.add(body);
+                done.done(task, null);
+              });
+      window.show();
+      Shadows.shadowOf(Looper.getMainLooper()).idle();
+      View root = window.getWindow().getDecorView();
+      assertNotNull(description(root, "Fix cancellation · Awaiting review"));
+      description(root, "Fix cancellation · Awaiting review").performClick();
+      assertNotNull(text(root, "Approve and merge"));
+      assertNull(button(root, "Revise requirements"));
+      description(root, "More").performClick();
+      assertNotNull(text(ui.activePopover.content, "Change Bot"));
+      ((View) text(ui.activePopover.content, "Revise requirements").getParent()).performClick();
+      assertNotNull(field(root, "Title"));
+      button(root, "Back").performClick();
+      text(root, "Request changes and continue").performClick();
+      field(root, "Review feedback").setText("Cover cancellation across tasks");
+      button(root, "Request changes and continue").performClick();
+      Shadows.shadowOf(Looper.getMainLooper()).idle();
+      assertEquals(1, writes.size());
+      assertEquals("request_changes", writes.get(0).getString("action"));
+      assertEquals(7, writes.get(0).getInt("version"));
+      assertEquals("review-one", writes.get(0).getString("review_id"));
+      assertEquals("fixed-sha", writes.get(0).getString("commit"));
+      assertFalse(writes.get(0).getBoolean("pause"));
+      window.dismiss();
+      assertFalse(window.isShowing());
+    }
+  }
+
+  @Test
+  public void runningTaskPollsForApprovalsAndAnswersWithoutLeavingExecution() throws Exception {
+    try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+      NativeUi ui = new NativeUi(controller.get(), false, "en");
+      JSONObject task = task().put("status", "running").put("run_id", "run-one");
+      JSONObject turn = new JSONObject().put("id", "turn-one").put("status", "running");
+      JSONObject chat = new JSONObject().put("id", "session-one").put("can_control", true)
+          .put("turns", new JSONArray().put(turn));
+      JSONObject execution = new JSONObject().put("session", chat);
+      List<String> paths = new ArrayList<>(), opened = new ArrayList<>();
+      List<JSONObject> inputs = new ArrayList<>();
+      List<NativeFileBrowser.Completion> writes = new ArrayList<>();
+      NativeTaskWorkspace window = new NativeTaskWorkspace(ui, "project-one", "owner", "Example",
+          "tasks", (path, done) -> {
+            if (path.endsWith("/task-one")) done.done(task, null);
+            else if (path.contains("/execution")) done.done(execution, null);
+            else done.done(new JSONObject(), null);
+          }, (path, input, done) -> { paths.add(path); inputs.add(input); writes.add(done); });
+      window.openSession = opened::add;
+      window.restoreNavigation(new JSONObject().put("selected", "task-one"));
+      window.show();
+      View root = window.getWindow().getDecorView();
+      assertNotNull(button(root, "Open session"));
+      assertNull(button(root, "Allow once"));
+
+      JSONObject approval = new JSONObject().put("id", "approval-one").put("title", "Review this command");
+      turn.put("pending_approval", approval);
+      refreshTasks();
+      assertNotNull(text(root, "Approval required"));
+      button(root, "Allow once").performClick();
+      assertFalse(button(root, "Allow once").isEnabled());
+      assertEquals(List.of("/api/chats/session-one/approvals"), paths);
+      assertEquals("approval-one", inputs.get(0).getString("id"));
+      assertEquals("turn-one", inputs.get(0).getString("turn_id"));
+      assertEquals("allow", inputs.get(0).getString("decision"));
+      assertTrue(inputs.get(0).getBoolean("allow"));
+      writes.get(0).done(new JSONObject(), null);
+      assertNotNull(text(root, "Decision sent"));
+      assertFalse("an acknowledged decision cannot be sent twice while the snapshot lags",
+          button(root, "Allow once").isEnabled());
+
+      JSONObject question = new JSONObject().put("id", "question-one").put("kind", "input")
+          .put("title", "Pick an output file")
+          .put("fields", new JSONArray().put(new JSONObject().put("name", "filename")
+              .put("label", "File name").put("type", "string").put("required", true)))
+          .put("decisions", new JSONArray().put(NativeApprovalActions.choice("submit", "Submit", "submit")));
+      turn.put("pending_approval", question);
+      refreshTasks();
+      assertNotNull(text(root, "Your input is needed"));
+      field(root, "File name").setText("notes.txt");
+      refreshTasks();
+      assertEquals("notes.txt", field(root, "File name").getText().toString());
+      button(root, "Submit").performClick();
+      assertEquals("question-one", inputs.get(1).getString("id"));
+      assertEquals("submit", inputs.get(1).getString("decision"));
+      assertEquals("notes.txt", inputs.get(1).getJSONObject("content").getString("filename"));
+      writes.get(1).done(null, new IllegalArgumentException("Try again"));
+      assertNotNull(text(root, "Try again"));
+      assertTrue(button(root, "Submit").isEnabled());
+      assertEquals("notes.txt", field(root, "File name").getText().toString());
+      button(root, "Submit").performClick();
+      turn.remove("pending_approval");
+      writes.get(2).done(new JSONObject(), null);
+      assertNull(button(root, "Submit"));
+      assertTrue(window.isShowing());
+
+      turn.put("pending_approval", approval);
+      chat.put("can_control", false);
+      refreshTasks();
+      assertNotNull(text(root, "Read-only"));
+      assertNull(button(root, "Allow once"));
+      assertNull(button(root, "Deny"));
+      turn.put("status", "completed");
+      refreshTasks();
+      assertNull(text(root, "Read-only"));
+      button(root, "Open session").performClick();
+      assertEquals(List.of("session-one"), opened);
+      assertFalse(window.isShowing());
+    }
+  }
+
+  @Test
+  public void taskPollingRebuildsLoadedPagesAndDropsObsoleteFilterResponses() throws Exception {
+    try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+      NativeUi ui = new NativeUi(controller.get(), false, "en");
+      List<String> reads = new ArrayList<>();
+      List<NativeFileBrowser.Completion> replies = new ArrayList<>();
+      NativeTaskWorkspace window = new NativeTaskWorkspace(ui, "project-one", "owner", "Example",
+          "tasks", (path, done) -> { reads.add(path); replies.add(done); }, (path, input, done) -> {});
+      window.show();
+      View root = window.getWindow().getDecorView();
+      String initial = reads.get(0);
+      replies.get(0).done(taskPage("Initial page 1", "gone cursor"), null);
+      button(root, "Show more").performClick();
+      assertEquals(initial, reads.get(1));
+      replies.get(1).done(taskPage("Initial page 1", "gone cursor"), null);
+      assertEquals(initial + "&after=gone%20cursor", reads.get(2));
+      replies.get(2).done(taskPage("Initial page 2", ""), null);
+      assertNotNull(text(root, "Initial page 2"));
+
+      refreshTasks();
+      assertEquals(initial, reads.get(3));
+      replies.get(3).done(taskPage("New page 1", "fresh cursor"), null);
+      assertEquals(initial + "&after=fresh%20cursor", reads.get(4));
+      JSONObject overlap = taskPage("New page 2", "tail cursor");
+      overlap.getJSONArray("items").put(taskPage("New page 1", "").getJSONArray("items")
+          .getJSONObject(0).put("spec", new JSONObject().put("title", "Repeated task")));
+      replies.get(4).done(overlap, null);
+      assertNull(text(root, "Initial page 2"));
+      assertNotNull(text(root, "New page 1"));
+      assertNotNull(text(root, "New page 2"));
+      assertNull(text(root, "Repeated task"));
+
+      refreshTasks();
+      replies.get(5).done(taskPage("Racing page 1", "racing cursor"), null);
+      assertEquals(initial + "&after=racing%20cursor", reads.get(6));
+      Button staleMore = button(root, "Show more");
+      EditText search = field(root, "Search tasks");
+      search.setText("filtered");
+      search.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+      assertTrue(reads.get(7).contains("search=filtered"));
+      staleMore.performClick();
+      replies.get(7).done(taskPage("Filtered page", "filtered cursor"), null);
+      replies.get(6).done(taskPage("Racing page 2", "unexpected cursor"), null);
+      assertEquals(8, reads.size());
+      assertNull(text(root, "Racing page 2"));
+      assertNotNull(text(root, "Filtered page"));
+      assertNotNull(button(root, "Show more"));
+      refreshTasks();
+      assertEquals(reads.get(7), reads.get(8));
+      replies.get(8).done(taskPage("Filtered page", "filtered cursor"), null);
+      assertEquals("new filters start at one page", 9, reads.size());
+      window.dismiss();
+    }
+  }
+
+  private static JSONObject taskPage(String title, String next) throws JSONException {
+    JSONObject row = new JSONObject().put("id", title).put("project_id", "project-one")
+        .put("spec", new JSONObject().put("title", title));
+    return new JSONObject().put("items", new JSONArray().put(row)).put("next_cursor", next);
+  }
+
+  private static void refreshTasks() {
+    Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(3));
+  }
+
+  @Test
+  public void staleReadCannotRestoreDismissedNativeWindow() throws Exception {
+    try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+      List<NativeFileBrowser.Completion> pending = new ArrayList<>();
+      NativeUi ui = new NativeUi(controller.get(), false, "en");
+      NativeTaskWorkspace window =
+          new NativeTaskWorkspace(
+              ui,
+              "project-one",
+              "owner",
+              "Example",
+              "tasks",
+              (path, done) -> pending.add(done),
+              (path, body, done) -> {});
+      window.show();
+      window.dismiss();
+      pending.get(0).done(new JSONObject().put("items", new JSONArray().put(task())), null);
+      assertFalse(window.isShowing());
+      assertNull(description(window.getWindow().getDecorView(), "Fix cancellation · Awaiting review"));
+    }
+  }
+
+  @Test
+  public void sidebarKeepsTaskSessionsOutOfHumanLists() throws Exception {
+    JSONObject taskSession =
+        new JSONObject()
+            .put("id", "session-one")
+            .put("project_id", "project-one")
+            .put("origin_kind", "project_task")
+            .put("task_id", "task-one");
+    JSONArray values = new JSONArray().put(taskSession);
+    assertTrue(NativeSidebarState.sorted(values, "project-one").isEmpty());
+    assertEquals(1, NativeNavigation.merge(new JSONArray(), values).length());
+  }
+
+  @Test
+  public void historicalReviewRetainsChecksAndLocatedFindings() throws Exception {
+    try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+      JSONObject task = task();
+      JSONObject historical =
+          new JSONObject()
+              .put("id", "old-review")
+              .put("commit", "old-sha")
+              .put("spec_version", 1)
+              .put("summary", "Old output")
+              .put(
+                  "checks",
+                  new JSONArray()
+                      .put(
+                          new JSONObject()
+                              .put("id", "required-test")
+                              .put("passed", false)
+                              .put("output", "Failure evidence")))
+              .put(
+                  "acceptance_results",
+                  new JSONArray()
+                      .put(
+                          new JSONObject()
+                              .put("criterion", "No cross-task cancellation")
+                              .put("status", "unmet")
+                              .put("detail", "Another task was stopped")));
+      JSONObject decision =
+          new JSONObject()
+              .put("review_id", "old-review")
+              .put("kind", "request_changes")
+              .put(
+                  "findings",
+                  new JSONArray()
+                      .put(
+                          new JSONObject()
+                              .put("severity", "major")
+                              .put("file", "task.go")
+                              .put("line", 42)
+                              .put("reason", "Cancellation affected another task")));
+      NativeFileBrowser.Read read =
+          (path, done) -> {
+            try {
+              if (path.split("\\?")[0].endsWith("/tasks"))
+                done.done(new JSONObject().put("items", new JSONArray().put(task)), null);
+              else if (path.endsWith("/task-one")) done.done(task, null);
+              else if (path.endsWith("/history"))
+                done.done(
+                    new JSONObject()
+                        .put("reviews", new JSONArray().put(historical))
+                        .put("decisions", new JSONArray().put(decision)),
+                    null);
+              else done.done(new JSONObject().put("items", new JSONArray()), null);
+            } catch (Exception error) {
+              done.done(null, error);
+            }
+          };
+      NativeTaskWorkspace window =
+          new NativeTaskWorkspace(
+              new NativeUi(controller.get(), false, "en"),
+              "project-one",
+              "owner",
+              "Example",
+              "tasks",
+              read,
+              (path, input, done) -> {});
+      window.show();
+      Shadows.shadowOf(Looper.getMainLooper()).idle();
+      View root = window.getWindow().getDecorView();
+      description(root, "Fix cancellation · Awaiting review").performClick();
+      button(root, "Review history").performClick();
+      assertNotNull(text(root, "× required-test\nFailure evidence"));
+      assertNotNull(text(root, "unmet · No cross-task cancellation"));
+      assertNotNull(text(root, "major · task.go:42"));
+      JSONObject navigation = window.navigationState();
+      window.dismiss();
+      NativeTaskWorkspace restored =
+          new NativeTaskWorkspace(
+              new NativeUi(controller.get(), false, "en"),
+              "project-one",
+              "owner",
+              "Example",
+              "tasks",
+              read,
+              (path, input, done) -> {});
+      restored.restoreNavigation(navigation);
+      restored.show();
+      Shadows.shadowOf(Looper.getMainLooper()).idle();
+      assertNotNull(button(restored.getWindow().getDecorView(), "Review history"));
+      restored.dismiss();
+    }
+  }
+
+  @Test
+  public void taskTreePreferencesBelongToServerAndAccount() {
+    try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+      NativeSidebarState state = new NativeSidebarState();
+      state.bindPreferences(controller.get(), "server-one", "alice");
+      state.taskModes.add("project");
+      state.expandedTasks.add("task-one");
+      state.saveTaskNavigation();
+      NativeSidebarState restored = new NativeSidebarState();
+      restored.bindPreferences(controller.get(), "server-one", "bob");
+      assertTrue(restored.taskModes.isEmpty());
+      restored.bindPreferences(controller.get(), "server-two", "alice");
+      assertTrue(restored.expandedTasks.isEmpty());
+      restored.bindPreferences(controller.get(), "server-one", "alice");
+      assertTrue(restored.taskModes.contains("project"));
+      assertTrue(restored.expandedTasks.contains("task-one"));
+    }
+  }
+}

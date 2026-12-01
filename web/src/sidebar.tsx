@@ -50,8 +50,14 @@ import { SessionNotificationIcon } from "./session-notification-icon";
 import { ProjectChatStatus } from "./project-chat-status";
 import type { SessionNotifications } from "./use-session-notifications";
 import type { Locale } from "./preferences";
+import { TaskNavigationButtons, TaskSessionToggle, TaskSessionTree, type TaskNavigation } from "./taskflow/sidebar";
+import { useTaskNavigationPreference } from "./taskflow/navigation-preferences";
 
 type Props = {
+  taskScope?:string;
+  taskPreferenceScope?:string;
+  taskScreen?: "tasks";
+  onTaskNavigate?: (target: TaskNavigation) => void;
   user: User | null;
   account?: User | null;
   federationTargets?: FederationTarget[];
@@ -101,6 +107,8 @@ export function Sidebar(props: Props) {
   const [recentLimit, setRecentLimit] = useState(INITIAL_CHAT_LIMIT);
   const [chatLimits, setChatLimits] = useState<Record<string, number>>({});
   const [now, setNow] = useState(Date.now);
+  const taskPreferenceScope = (props.user?.id || "") + ":" + (props.taskPreferenceScope || "");
+  const [taskModes, setTaskModes] = useTaskNavigationPreference<Record<string, boolean>>(taskPreferenceScope, "modes", {});
   useEffect(() => {
     if (!props.active) return;
     const refresh = () => setNow(Date.now());
@@ -117,6 +125,7 @@ export function Sidebar(props: Props) {
   const byProject = useMemo(() => {
     const groups = new Map<string, Chat[]>();
     for (const chat of chats) {
+      if (chat.origin_kind === "project_task") continue;
       const list = groups.get(chat.project_id) || [];
       list.push(chat);
       groups.set(chat.project_id, list);
@@ -125,10 +134,10 @@ export function Sidebar(props: Props) {
     return groups;
   }, [chats]);
   const pinned = useMemo(
-    () => pinnedSidebarChats(chats, props.pinned),
+    () => pinnedSidebarChats(chats.filter(chat => chat.origin_kind !== "project_task"), props.pinned),
     [chats, props.pinned],
   );
-  const recents = useMemo(() => sortedSidebarChats(chats), [chats]);
+  const recents = useMemo(() => sortedSidebarChats(chats.filter(chat => chat.origin_kind !== "project_task")), [chats]);
   useEffect(() => {
     if (!project) return;
     setExpanded((old) => new Set([...old, project]));
@@ -291,6 +300,7 @@ export function Sidebar(props: Props) {
       </div>
       <DesktopServerTabs t={t} account={props.user?.id} targets={props.federationTargets} />
       <nav className="sidebar-scroll" aria-label={t("Workspace")}>
+        {props.user && props.onTaskNavigate && <TaskNavigationButtons account={props.user.id+":"+(props.taskScope||"")} activeScreen={props.taskScreen} t={t} onNavigate={props.onTaskNavigate} />}
         {!props.user ? (
           <p className="nav-empty">
             {t(
@@ -364,6 +374,7 @@ export function Sidebar(props: Props) {
                         t={t}
                       />
                       <div className="project-actions">
+                        {props.onTaskNavigate && <TaskSessionToggle active={!!taskModes[p.id]} t={t} onClick={() => setTaskModes(old => ({ ...old, [p.id]: !old[p.id] }))} />}
                         <ProjectPluginActions
                           project={p.id}
                           name={p.name}
@@ -393,7 +404,7 @@ export function Sidebar(props: Props) {
                         id={"project-chats-" + p.id}
                         className="project-chats"
                       >
-                        <SidebarChatList
+                        {taskModes[p.id] && props.onTaskNavigate ? <TaskSessionTree account={(props.user?.id || "")+":"+(props.taskScope||"")} preferenceScope={taskPreferenceScope} project={p.id} chats={chats} t={t} onNavigate={props.onTaskNavigate} /> : <SidebarChatList
                           chats={list}
                           limit={limit}
                           nested
@@ -405,7 +416,7 @@ export function Sidebar(props: Props) {
                               [p.id]: nextLimit,
                             }))
                           }
-                        />
+                        />}
                       </div>
                     )}
                   </div>

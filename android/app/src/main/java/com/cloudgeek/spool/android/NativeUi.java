@@ -349,6 +349,7 @@ final class NativeUi extends WebPalette {
 
     EditText field(String hint, boolean password) {
         EditText view = new EditText(context);
+        view.setDefaultFocusHighlightEnabled(false);
         view.setSingleLine(true);
         view.setInputType(InputType.TYPE_CLASS_TEXT | (password
                 ? InputType.TYPE_TEXT_VARIATION_PASSWORD : InputType.TYPE_TEXT_FLAG_CAP_SENTENCES));

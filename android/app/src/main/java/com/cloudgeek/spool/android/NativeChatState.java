@@ -108,6 +108,7 @@ final class NativeChatState {
         nullable(result, next, "updated_at");
         put(result, "automation_chat", coalesce(next, "automation_chat", false));
         put(result, "project_plugin", coalesce(next, "project_plugin", previous.opt("project_plugin")));
+        for(String key:new String[]{"origin_kind","task_id","session_role"})put(result,key,coalesce(next,key,previous.opt(key)));
         for (String key : new String[] {"collaborator_ids", "artifacts"}) put(result, key, coalesce(next, key, new JSONArray()));
         return result;
     }

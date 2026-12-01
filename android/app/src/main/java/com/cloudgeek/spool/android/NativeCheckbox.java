@@ -13,6 +13,8 @@ import java.util.function.BooleanSupplier;
 final class NativeCheckbox extends CheckBox {
     NativeCheckbox(NativeUi ui) {
         super(ui.context);
+        setDefaultFocusHighlightEnabled(false);
+        ui.typography(this, 12, ui.text, 400);
         setBackground(null);
         setButtonTintList(null);
         setMinWidth(0); setMinimumWidth(0); setMinHeight(0); setMinimumHeight(0);

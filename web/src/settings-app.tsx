@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
+  Bot,
   Check,
   ChevronRight,
   FolderOpen,
@@ -46,6 +47,7 @@ import {
 import { SettingsChanges } from "./settings-changes";
 import { PendingSettingsProvider } from "./settings-pending";
 import { ProjectsPage } from "./settings-projects";
+import { AssistantsPage } from "./settings-bots";
 import { ServerTrustPage } from "./settings-federation";
 import { createSettingsCommandQueue } from "./settings-autosave";
 import { UpdateIndicator } from "./update-controls";
@@ -61,6 +63,7 @@ const pages = {
   People: PeoplePage,
   Projects: ProjectsPage,
   Agents: AgentsPage,
+  Assistants: AssistantsPage,
   Online: OnlinePage,
   Network: NetworkPage,
   Appearance: AppearancePage,
@@ -87,6 +90,7 @@ const icons = {
   People: Users,
   Projects: FolderOpen,
   Agents: Workflow,
+  Assistants: Bot,
   Online: Radio,
   Network,
   Appearance: SlidersHorizontal,
@@ -99,6 +103,7 @@ const descriptions: Record<SettingsSection, MessageKey> = {
     "Accounts are created here. Web clients cannot register or administer users.",
   Projects: "Local directories, project access and scheduled tasks.",
   Agents: "Your local coding tools, connected to Spool.",
+  Assistants: "Manage assistants for this server and share them with projects.",
   Online: "See who is connected to your workspace.",
   Network: "Manage Spool's built-in network connections.",
   Appearance: "Make this workspace feel like yours.",
@@ -264,7 +269,7 @@ export function SettingsApp() {
         <div className="settings-sidebar-content">
           <h1>{t("Settings")}</h1>
           <nav aria-label={t("Settings")}>
-            {[settingsSections.slice(0, 6), settingsSections.slice(6)].map(
+            {[settingsSections.slice(0, 7), settingsSections.slice(7)].map(
               (group, index) => (
                 <div className="settings-nav-group" key={index}>
                   <p>{t(index ? "Application" : "Workspace")}</p>

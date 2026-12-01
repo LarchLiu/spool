@@ -1,6 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { BookOpen, ExternalLink } from "lucide-react";
+import { BookOpen, Columns3, ExternalLink } from "lucide-react";
 import { appURL } from "./app-path";
 import { isDesktopChat } from "./runtime";
 import type { ProjectPluginDescriptor } from "./project-plugin";
@@ -9,8 +9,18 @@ import { wikiPlugin } from "./wiki/manifest";
 
 // The host owns discovery and containers. Modules supply a static descriptor,
 // never inject code or state into the chat application.
-export const projectPlugins: readonly ProjectPluginDescriptor[] = [wikiPlugin];
-const icons = { "book-open": BookOpen };
+export const projectPlugins: readonly ProjectPluginDescriptor[] = [
+  wikiPlugin,
+  {
+    id: "kanban",
+    label: "Kanban",
+    openLabel: "Open Kanban for {project}",
+    fallbackLabel: "Open Kanban",
+    page: "kanban.html",
+    icon: "columns",
+  },
+];
+const icons = { "book-open": BookOpen, columns: Columns3 };
 export function projectPluginURL(
   app: (typeof projectPlugins)[number],
   project: string,

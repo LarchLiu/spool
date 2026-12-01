@@ -7,6 +7,7 @@ export const settingsSections = [
   "People",
   "Projects",
   "Agents",
+  "Assistants",
   "Online",
   "Appearance",
   "Network",
@@ -60,6 +61,7 @@ export type Automation = {
   permission?: string;
 };
 export type ManagedProject = {
+  task_config?: import("./taskflow/types").TaskConfig;
   id: string;
   name: string;
   summary?: EntitySummary;
@@ -191,6 +193,7 @@ export type SettingsSnapshot = {
   users: Person[];
   projects: ManagedProject[];
   agents: ManagedAgent[];
+  bots: import("./taskflow/types").Bot[];
   updates: {
     Enabled: boolean;
     Checking: boolean;
@@ -241,6 +244,11 @@ export type SettingsCommand =
         | Pick<Person, "id" | "disabled" | "remote_desktop" | "adb_bridge">;
     }
   | { kind: "save-project"; project: ManagedProject }
+  | {
+      kind: "save-task-config";
+      task_config: import("./taskflow/types").TaskConfig;
+    }
+  | { kind: "save-bot" | "import-bot"; bot: import("./taskflow/types").Bot }
   | {
       kind: "save-descriptions";
       descriptions: DescriptionTarget & { items: DescriptionEdit[] };
@@ -303,6 +311,7 @@ export function hasSettingsBridge(surface: unknown = globalThis) {
 type SettingsMethod =
   | "Action"
   | "Snapshot"
+  | "BotVersions"
   | "Execute"
   | "ChoosePath"
   | "ReleaseNotes"

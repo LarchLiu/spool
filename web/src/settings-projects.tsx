@@ -1,4 +1,5 @@
 import { userName } from "./user-name";
+import { ProjectTaskSettings } from "./settings-task-config";
 import { useRef, useState } from "react";
 import {
   FolderCog,
@@ -238,6 +239,7 @@ export function ProjectsPage({ data, run, t }: PageProps) {
             },
           ]}
         />
+        {live && <ProjectTaskSettings key={live.id} project={live} data={data} run={run} t={t}/>}
         <Card title={t("People allowed to use this project")}>
           {people.length ? (
             people.map((person) => (

@@ -13,6 +13,19 @@
   --app-region: no-drag;
   -webkit-app-region: no-drag;
 }
+:is(.segmented-tabs, [role="tablist"], [role="tab"]),
+:is(.segmented-tabs, [role="tablist"]) :is(button, a, [tabindex]) {
+  -webkit-tap-highlight-color: transparent;
+}
+:is(.segmented-tabs, [role="tablist"], [role="tab"]):is(
+    :focus,
+    :focus-visible,
+    :focus-within
+  ),
+:is(.segmented-tabs, [role="tablist"]) :is(:focus, :focus-visible, :focus-within) {
+  outline: none !important;
+  box-shadow: none !important;
+}
 .segmented-tabs-viewport {
   min-width: 0;
   container-type: inline-size;

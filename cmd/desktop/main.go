@@ -548,7 +548,7 @@ func (p *panel) mainContent(c *ui.Context) {
 			}
 			ui.Text(c, "Spool").Bold().FontSize(16)
 			ui.Text(c, p.tr("Control Center")).FontSize(12)
-			for _, tab := range []string{"Chat", "Service", "Server trust", "People", "Projects", "Agents", "Online", "Appearance", "Network", "About"} {
+			for _, tab := range []string{"Chat", "Service", "Server trust", "People", "Projects", "Agents", "Assistants", "Online", "Appearance", "Network", "About"} {
 				c.Key("tab-" + tab)
 				button := ui.Button
 				if p.tab == tab {

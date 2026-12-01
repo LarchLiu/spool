@@ -10,9 +10,9 @@ import java.util.function.Consumer;
 /** Reusable CustomSelect trigger with the Web listbox dimensions, disabled state and focus return. */
 final class NativeSelect extends LinearLayout {
     private final NativeUi ui;
-    private final String[] values, labels;
-    private final String[] descriptions;
-    private final Consumer<String> change;
+    private String[] values, labels;
+    private String[] descriptions;
+    private Consumer<String> change;
     private final TextView selected;
     private String value;
     private NativePopover menu;
@@ -75,6 +75,17 @@ final class NativeSelect extends LinearLayout {
         for (int i = 0; i < values.length; i++) if (values[i].equals(value)) label = labels[i];
         selected.setText(label);
     }
+
+    String value() { return value; }
+
+    void options(String[] values, String[] labels) {
+        if (values.length != labels.length) throw new IllegalArgumentException("Mismatched options");
+        if (menu != null) menu.dismiss();
+        this.values = values.clone(); this.labels = labels.clone(); this.descriptions = new String[values.length];
+        bind(value);
+    }
+
+    void onChange(Consumer<String> change) { this.change = change; }
 
     void bindLabel(String value, String label) {
         for (int i = 0; i < values.length; i++) if (values[i].equals(value)) labels[i] = label;

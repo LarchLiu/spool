@@ -1,0 +1,65 @@
+package com.cloudgeek.spool.android;
+
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
+import androidx.recyclerview.widget.LinearLayoutManager;
+import androidx.recyclerview.widget.PagerSnapHelper;
+import androidx.recyclerview.widget.RecyclerView;
+import java.util.List;
+import java.util.function.Consumer;
+import java.util.function.Function;
+
+/** One full-width planning column per page, with native touch and accessibility scrolling. */
+final class NativeKanbanPager extends RecyclerView {
+  NativeKanbanPager(
+      NativeUi ui,
+      List<String> groups,
+      String selected,
+      Function<String, View> column,
+      Consumer<String> onSelect) {
+    super(ui.context);
+    setContentDescription(ui.t("Kanban"));
+    setDefaultFocusHighlightEnabled(false);
+    setItemAnimator(null);
+    setOverScrollMode(OVER_SCROLL_NEVER);
+    setNestedScrollingEnabled(false);
+    setMinimumHeight(ui.dp(240));
+    LinearLayoutManager layout = new LinearLayoutManager(ui.context, HORIZONTAL, false);
+    setLayoutManager(layout);
+    PagerSnapHelper snap = new PagerSnapHelper();
+    snap.attachToRecyclerView(this);
+    setAdapter(new Adapter<ViewHolder>() {
+      @Override
+      public ViewHolder onCreateViewHolder(ViewGroup parent, int type) {
+        FrameLayout page = new FrameLayout(ui.context);
+        page.setLayoutParams(new RecyclerView.LayoutParams(-1, -1));
+        return new ViewHolder(page) {};
+      }
+
+      @Override
+      public void onBindViewHolder(ViewHolder holder, int position) {
+        FrameLayout page = (FrameLayout) holder.itemView;
+        page.removeAllViews();
+        page.addView(column.apply(groups.get(position)), new FrameLayout.LayoutParams(-1, -1));
+      }
+
+      @Override
+      public int getItemCount() {
+        return groups.size();
+      }
+    });
+    int index = Math.max(0, groups.indexOf(selected));
+    layout.scrollToPositionWithOffset(index, 0);
+    if (!groups.isEmpty()) onSelect.accept(groups.get(index));
+    addOnScrollListener(new OnScrollListener() {
+      @Override
+      public void onScrollStateChanged(RecyclerView view, int state) {
+        if (state != SCROLL_STATE_IDLE) return;
+        View page = snap.findSnapView(layout);
+        int position = page == null ? NO_POSITION : layout.getPosition(page);
+        if (position >= 0 && position < groups.size()) onSelect.accept(groups.get(position));
+      }
+    });
+  }
+}

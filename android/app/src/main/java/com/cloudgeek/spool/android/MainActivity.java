@@ -205,6 +205,8 @@ public final class MainActivity extends Activity {
     private final Runnable adbPoll = this::refreshAdbAvailability;
     private NativeFileBrowser fileBrowser;
     private android.app.Dialog projectPluginWindow;
+    private final java.util.Map<String,JSONObject> taskNavigationStates=new java.util.HashMap<>();
+    private String taskNavigationKey="";
     private NativeChatAttachments wikiAttachments;
     private NativeProjectUpload projectUpload;
     private NativeFileModel fileState;
@@ -2772,7 +2774,7 @@ public final class MainActivity extends Activity {
             JSONObject metadata = at(incoming, i);
             if (!cache.chatID.equals(metadata.optString("id"))) continue;
             cache.chat = NativeChatState.copy(cache.chat);
-            for (String field : new String[] {"title", "participants", "can_control"}) NativeChatState.put(cache.chat, field, metadata.opt(field));
+            for (String field : new String[] {"title", "participants", "can_control", "origin_kind", "task_id", "session_role"}) NativeChatState.put(cache.chat, field, metadata.opt(field));
             break;
         }
         cache.sidebar.select(cache.projectID, cache.chatID, cache.projects, cache.chats);
@@ -3216,7 +3218,8 @@ public final class MainActivity extends Activity {
         composerView.commands.error(goalError, () -> { goalError = ""; updateComposer(); });
         updateFailedSends();
         boolean editing = delivering() && editingQueue;
-        boolean enabled = writable() && !editing && !remoteBusy;
+        boolean taskSession=chat!=null&&chat.optString("origin_kind").equals("project_task");
+        boolean enabled = writable() && !editing && !remoteBusy && !taskSession;
         boolean focused = composer.hasFocus();
         composer.setEnabled(enabled);
         composer.setFocusable(enabled);
@@ -3236,7 +3239,7 @@ public final class MainActivity extends Activity {
         boolean showStop = activeTurn != null && !hasDraft;
         send.setKind(showStop ? stopping ? "spinner" : "stop" : "send");
         send.setContentDescription(showStop ? ui.t(stopping ? "Stopping…" : "Stop response") : ui.t("Send message"));
-        send.setEnabled(writable() && (activeTurn != null ? hasDraft ? queueingDraft(activeTurn) && !delivering() : !stopping
+        send.setEnabled(writable() && !taskSession && (activeTurn != null ? hasDraft ? queueingDraft(activeTurn) && !delivering() : !stopping
                 : !editing && !busy && selectedAgentAvailable() && permissionReady() && hasDraft));
         if (remote) {
             send.setKind(remoteBusy ? "spinner" : "send"); send.setContentDescription(ui.t("Send message"));
@@ -3324,6 +3327,8 @@ public final class MainActivity extends Activity {
                 () -> { closeDrawer(); openAvatarPicker(); }, this::openSettings, this::logout, this::loginFromSidebar, this::openAppearance);
         next.chatOptions((value, anchor) -> openChatOptions(value, anchor, false));
         next.projectPlugins(this::openProjectPlugin);
+        next.taskRead(this::readProjectFile);
+        next.taskNavigate((project,task)->{openProjectPlugin(NativeProjectPlugins.TASKS,project);if(projectPluginWindow instanceof NativeTaskWorkspace)((NativeTaskWorkspace)projectPluginWindow).selectTask(task);});
         return next;
     }
 
@@ -5860,6 +5865,16 @@ public final class MainActivity extends Activity {
         String name = project;
         for (int i=0;i<projects.length();i++) if (projects.optJSONObject(i).optString("id").equals(project)) name = projects.optJSONObject(i).optString("name");
         projectPluginWindow = NativeProjectPlugins.open(plugin, ui, project, user.optString("id"), name, serverProfiles.active() == null ? "Spool" : serverProfiles.active().displayName(), this::readProjectFile, this::requestProjectFile, this::openExternalLink);
+        if (projectPluginWindow instanceof NativeTaskWorkspace) {
+            NativeTaskWorkspace taskWindow=(NativeTaskWorkspace)projectPluginWindow;
+            taskNavigationKey=new JSONArray().put(serverProfiles.selected).put(user.optString("id")).put(plugin).put(project).toString();
+            taskWindow.restoreNavigation(taskNavigationStates.get(taskNavigationKey));
+            taskWindow.openSession=this::openChat;
+            wikiAttachments=new NativeChatAttachments(this,io);
+            taskWindow.attachmentPicker=wikiAttachments::pick;
+            int taskAccountEpoch=authEpoch;
+            taskWindow.exportFile=(data,fileName)->{if(projectPluginWindow==taskWindow&&taskWindow.isShowing()&&taskAccountEpoch==authEpoch)chooseDownload(data,fileName,taskAccountEpoch);};
+        }
         if (projectPluginWindow instanceof NativeWikiReader) {
             wikiAttachments = new NativeChatAttachments(this, io);
             NativeWikiReader reader = (NativeWikiReader) projectPluginWindow;
@@ -5884,6 +5899,8 @@ public final class MainActivity extends Activity {
 
     private void closeProjectPlugin() {
         android.app.Dialog previous = projectPluginWindow; projectPluginWindow = null;
+        if(previous instanceof NativeTaskWorkspace&&!taskNavigationKey.isEmpty())taskNavigationStates.put(taskNavigationKey,((NativeTaskWorkspace)previous).navigationState());
+        taskNavigationKey="";
         if (wikiAttachments != null) { wikiAttachments.close(); wikiAttachments = null; }
         if (previous != null && previous.isShowing()) previous.dismiss();
     }
@@ -5899,7 +5916,8 @@ public final class MainActivity extends Activity {
         io.execute(() -> {
             try {
                 if (token != generation || session != authEpoch) return;
-                JSONObject value = (JSONObject) request(captured, path.substring(4), body, auth, loc);
+                Object response = request(captured, path.substring(4), body, auth, loc);
+                JSONObject value = response instanceof JSONArray ? new JSONObject().put("items", response) : (JSONObject)response;
                 post(token, () -> { if (session == authEpoch) completion.done(value, null); });
             } catch (Exception error) {
                 post(token, () -> {

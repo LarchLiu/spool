@@ -469,9 +469,6 @@
   color: var(--text);
   font-size: 12px;
 }
-.wiki-search:focus-within {
-  border-color: var(--color-primary-focus);
-}
 .wiki-search input:focus-visible {
   outline: 0;
 }

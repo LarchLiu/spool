@@ -367,9 +367,6 @@
   color: var(--text);
   font-weight: 600;
 }
-.desktop-settings-shell .settings-service-tabs > button:focus-visible {
-  outline-offset: -3px;
-}
 .settings-service-panel[hidden] {
   display: none;
 }

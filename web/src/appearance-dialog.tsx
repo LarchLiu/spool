@@ -109,7 +109,9 @@ export function AppearanceDialog({
       </div>
       {children}
       <p className="appearance-version">
-        <span>{t("Current version: {version}", { version: version || "..." })}</span>
+        <span>
+          {t("Current version: {version}", { version: version || "..." })}
+        </span>
         <a
           className="icon"
           href="https://github.com/LarchLiu/spool"

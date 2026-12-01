@@ -40,6 +40,12 @@ const descriptions: Record<string, MessageKey> = {
   bypassPermissions: "Skip permission checks. Only use in trusted projects.",
 };
 
+export function permissionLabel(backend: Backend, mode: string, t: Translator) {
+  return mode === "auto" && backend === "codex"
+    ? t("Approve for me")
+    : t(labels[mode] || "Permissions");
+}
+
 export type PermissionRequest = (params: URLSearchParams, body?: { mode: string }, signal?: AbortSignal) => Promise<PermissionCatalog | null>;
 const permissionRequest: PermissionRequest = (params, body, signal) => api(`/permissions?${params}`, body, signal);
 
@@ -232,10 +238,7 @@ export function PermissionPicker({
       document.removeEventListener("keydown", key);
     };
   }, [open]);
-  const label =
-    value.mode === "auto" && backend === "codex"
-      ? t("Approve for me")
-      : t(labels[value.mode] || "Permissions");
+  const label = permissionLabel(backend, value.mode, t);
   const Icon =
     value.mode === "ask" || value.mode === "manual"
       ? ShieldQuestion
@@ -296,9 +299,7 @@ export function PermissionPicker({
             >
               <span>
                 <strong>
-                  {item.id === "auto" && backend === "codex"
-                    ? t("Approve for me")
-                    : t(labels[item.id] || "Permissions")}
+                  {permissionLabel(backend, item.id, t)}
                 </strong>
                 <small>
                   {item.reason

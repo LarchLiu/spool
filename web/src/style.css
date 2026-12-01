@@ -147,8 +147,7 @@ button:disabled {
   outline: none;
 }
 :where(button, input, select, textarea, summary, a):focus-visible {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 3px;
+  outline: none;
 }
 .brand {
   display: flex;
@@ -4270,7 +4269,7 @@ option {
 .language-choice .custom-select-trigger {
   padding: 10px 11px;
 }
-.appearance-dialog > p {
+.appearance-dialog .appearance-version {
   margin: 22px 0 0;
   font-size: 11px;
   line-height: 1.8;
@@ -5252,9 +5251,6 @@ option {
   margin: 6px;
   padding: 3px;
 }
-.desktop-server-tabs :focus-visible {
-  outline: none;
-}
 .desktop-server-tabs .desktop-server-add {
   width: var(--tab-height);
   height: var(--tab-height);
@@ -5553,3 +5549,6 @@ option {
   border-radius: 8px;
   box-shadow: 0 3px 14px #0002;
 }
+
+/* Focus moves normally; controls use their existing hover/selection surfaces. */
+:is(:focus, :focus-visible, :focus-within) { outline: none !important; }

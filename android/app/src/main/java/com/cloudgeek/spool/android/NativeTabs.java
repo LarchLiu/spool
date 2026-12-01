@@ -46,10 +46,13 @@ class NativeTabs extends FrameLayout {
 
     NativeTabs(NativeUi ui, String label, Size size) {
         super(ui.context); this.ui = ui; this.size = size;
+        setDefaultFocusHighlightEnabled(false);
         indicator = ui.shape(ui.dark ? ui.sidebar : ui.elevated, 4, ui.dark ? ui.borderStrong : 0);
         track = new NativeSurface(ui, ui.soft, ui.line, 8, 0, 0, 0);
+        track.setDefaultFocusHighlightEnabled(false);
         addView(track, new FrameLayout.LayoutParams(-1, -2));
         scroll = new HorizontalScrollView(ui.context);
+        scroll.setDefaultFocusHighlightEnabled(false);
         scroll.setHorizontalScrollBarEnabled(false); scroll.setFillViewport(true);
         scroll.setOverScrollMode(OVER_SCROLL_NEVER); scroll.setContentDescription(label);
         scroll.setOnGenericMotionListener((view, event) -> {
@@ -71,6 +74,7 @@ class NativeTabs extends FrameLayout {
                 super.dispatchDraw(canvas);
             }
         };
+        tabs.setDefaultFocusHighlightEnabled(false);
         tabs.setOrientation(LinearLayout.HORIZONTAL); tabs.setGravity(Gravity.CENTER_VERTICAL);
         tabs.setPadding(ui.dp(4), ui.dp(4), ui.dp(4), ui.dp(4));
         scroll.addView(tabs, new HorizontalScrollView.LayoutParams(-2, -2));

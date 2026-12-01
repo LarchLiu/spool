@@ -331,7 +331,7 @@ export function CustomSelect({
               </li>
             ))}
           </ul>,
-          trigger.current.closest("dialog") || document.body,
+          trigger.current.closest("dialog, .tf-modal-backdrop") || document.body,
         )}
     </div>
   );
