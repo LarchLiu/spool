@@ -184,11 +184,14 @@ export function SettingsApp() {
     const visibility = subscribeSettingsVisibility((next) => {
       visible.current = next;
       if (next) void refresh();
-      else pollAbort.current?.abort();
+      // The first snapshot prepares the page behind chat before it is shown.
+      // Cancel later polling reads, but let this initial preload finish.
+      else if (snapshot.current) pollAbort.current?.abort();
     });
     const pageVisibility = () => {
-      if (document.hidden) pollAbort.current?.abort();
-      else if (visible.current) void refresh();
+      if (document.hidden) {
+        if (snapshot.current) pollAbort.current?.abort();
+      } else if (visible.current) void refresh();
     };
     document.addEventListener("visibilitychange", pageVisibility);
     const unsubscribe = subscribeSettingsSection((next) => {

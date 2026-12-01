@@ -251,6 +251,21 @@ func (p *panel) smokeSettingsStartupOnly(report string, result chan<- error) {
 	mygo.App.Quit()
 }
 
+const smokePreloadedSettingsViewportScript = `(expectedWidth, expectedHeight) => {
+	const sidebar = document.querySelector('.settings-sidebar');
+	const width = sidebar?.getBoundingClientRect().width;
+	const checks = {
+		// Native DIPs and CSS pixels can round differently at fractional DPI.
+		viewport: Math.abs(innerWidth - expectedWidth) <= 2 && Math.abs(innerHeight - expectedHeight) <= 2,
+		sidebar: width > 0,
+		data: !!document.querySelector('[data-page="Service"] input'),
+	};
+	return {
+		ready: Object.values(checks).every(Boolean), checks,
+		viewport: [innerWidth, innerHeight], expected: [expectedWidth, expectedHeight], sidebar: width,
+	};
+}`
+
 func (p *panel) probePreloadedSettingsViewport(ctx context.Context) error {
 	type viewport struct {
 		view          *mygo.WebView
@@ -272,16 +287,8 @@ func (p *panel) probePreloadedSettingsViewport(ctx context.Context) error {
 	}
 	probeContext, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	if err := waitChatChecks(probeContext, expected.view.Page(), fmt.Sprintf(`
-		const sidebar = document.querySelector('.settings-sidebar');
-		const width = sidebar?.getBoundingClientRect().width;
-		return {
-			ready: innerWidth === %d && innerHeight === %d && width > 0 &&
-				!!document.querySelector('[data-page="Service"] input'),
-			viewport: [innerWidth, innerHeight], sidebar: width,
-		};
-	`, expected.width, expected.height)); err != nil {
-		return err
+	if err := waitChatChecks(probeContext, expected.view.Page(), fmt.Sprintf("return (%s)(%d, %d);", smokePreloadedSettingsViewportScript, expected.width, expected.height)); err != nil {
+		return fmt.Errorf("preloaded settings: %w", err)
 	}
 	_, err := expected.view.Page().EvalContext(ctx, `
 		window.smokeSettingsFrames = [];

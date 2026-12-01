@@ -7,6 +7,63 @@ const smoke = await readFile(new URL("../cmd/desktop/smoke.go", import.meta.url)
 const helper = smoke.match(/const smokeSettingsReadyScript = `([^`]+)`/)?.[1];
 assert.ok(helper, "native smoke must expose its actual settings readiness predicate");
 
+test("preloaded settings accepts DPI rounding while requiring its full viewport and loaded data", () => {
+  const script = smoke.match(
+    /const smokePreloadedSettingsViewportScript = `([^`]+)`/,
+  )?.[1];
+  assert.ok(script);
+  const fixture = {
+    innerWidth: 1028,
+    innerHeight: 749,
+    sidebar: 210,
+    loaded: true,
+  };
+  const check = vm.runInNewContext(`(${script})`, {
+    get innerWidth() {
+      return fixture.innerWidth;
+    },
+    get innerHeight() {
+      return fixture.innerHeight;
+    },
+    document: {
+      querySelector(selector) {
+        if (selector === ".settings-sidebar")
+          return { getBoundingClientRect: () => ({ width: fixture.sidebar }) };
+        if (selector === '[data-page="Service"] input')
+          return fixture.loaded ? {} : null;
+        throw new Error(selector);
+      },
+    },
+  });
+  for (const [width, height] of [
+    [1028, 749],
+    [1028, 750],
+    [1027, 748],
+  ]) {
+    assert.equal(check(width, height).ready, true);
+  }
+  for (const [width, height] of [
+    [1028, 760],
+    [1280, 860],
+    [0, 0],
+  ]) {
+    const result = check(width, height);
+    assert.equal(result.ready, false);
+    assert.equal(result.checks.viewport, false);
+    assert.deepEqual(Array.from(result.expected), [width, height]);
+  }
+  fixture.loaded = false;
+  assert.equal(check(1028, 749).checks.data, false);
+  assert.equal(check(1028, 749).ready, false);
+  fixture.loaded = true;
+  fixture.sidebar = 0;
+  assert.equal(check(1028, 749).checks.sidebar, false);
+  assert.equal(check(1028, 749).ready, false);
+  fixture.sidebar = 210;
+  fixture.innerWidth = fixture.innerHeight = 0;
+  assert.equal(check(1028, 749).ready, false);
+});
+
 function fixture() {
   const outer = { disabled: false };
   const pages = new Map();
