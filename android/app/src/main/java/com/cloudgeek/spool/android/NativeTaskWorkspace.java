@@ -14,10 +14,17 @@ final class NativeTaskWorkspace extends Dialog {
   private final NativeUi ui;
   private final NativeFileBrowser.Read read;
   private final NativeFileBrowser.Write write;
-  private final String project, account, endpoint;
-  private final LinearLayout shell, body, toolbar, settingsActions;
+  private final String project, account, endpoint, projectName;
+  private final LinearLayout shell, body, toolbar, settingsActions, header, taskHeading, taskNavigation;
+  private final ScrollView taskNavigationScroll;
   private final ImageView headerMark;
-  private final ScrollView scroll;
+  private final ScrollView scroll, taskActionScroll;
+  private TaskActionPanel taskActionPanel;
+  private final Map<String, ReviewDraft> reviewDrafts = new HashMap<>();
+  private JSONArray taskProjects = new JSONArray();
+  private boolean taskProjectsLoading, taskProjectsLoaded;
+  private String navigationLoadingPath = "", navigationValue = "";
+  private int navigationGeneration;
   private int restoreScroll = -1, savedScroll;
   private final TextView notice;
   private final Handler handler = new Handler(Looper.getMainLooper());
@@ -59,7 +66,7 @@ final class NativeTaskWorkspace extends Dialog {
   private JSONObject savedView;
   private String groupBy = "status", sortBy = "manual";
   private String kanbanGroup = "draft";
-  private boolean sortDescending;
+  private boolean sortDescending, awaitingReview;
   private JSONArray itemOrder = new JSONArray(),
       visibleColumns =
           new JSONArray(List.of("title", "status", "priority", "assignee", "labels", "task"));
@@ -71,7 +78,9 @@ final class NativeTaskWorkspace extends Dialog {
   java.util.function.BiConsumer<NativeFileData, String> exportFile = (data, name) -> {};
   private final Runnable poll =
       () -> {
-        if (!closed && isShowing() && !editing) load();
+        if (!closed && isShowing() && !editing) {
+          if (busy) schedulePoll(); else load();
+        }
       };
 
   NativeTaskWorkspace(
@@ -86,6 +95,7 @@ final class NativeTaskWorkspace extends Dialog {
     this.ui = ui;
     this.project = project;
     this.account = account;
+    projectName = name;
     this.screen = screen;
     this.read = read;
     this.write = write;
@@ -110,7 +120,7 @@ final class NativeTaskWorkspace extends Dialog {
                 insets.getSystemWindowInsetBottom());
           return insets;
         });
-    LinearLayout header = ui.row();
+    header = ui.row();
     header.setPadding(ui.dp(8), ui.dp(12), ui.dp(8), ui.dp(12));
     header.addView(ui.icon("chevron_left", 18, ui.t("Back"), this::back));
     headerMark = ui.decorativeIcon(screen.equals("kanban") ? "columns" : "list_todo", 19);
@@ -132,12 +142,37 @@ final class NativeTaskWorkspace extends Dialog {
     notice.setPadding(ui.dp(16), ui.dp(8), ui.dp(16), ui.dp(8));
     notice.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
     shell.addView(notice);
+    LinearLayout content = ui.row();
+    content.setGravity(Gravity.TOP);
+    shell.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
+    taskNavigationScroll = new ScrollView(ui.context);
+    taskNavigationScroll.setBackgroundColor(ui.sidebar);
+    taskNavigationScroll.setVisibility(View.GONE);
+    taskNavigation = ui.padded(12, 16);
+    taskNavigationScroll.addView(taskNavigation);
+    content.addView(taskNavigationScroll, new LinearLayout.LayoutParams(ui.dp(270), -1));
+    LinearLayout reading = ui.column();
+    content.addView(reading, new LinearLayout.LayoutParams(0, -1, 1));
+    taskHeading = ui.column();
+    taskHeading.setVisibility(View.GONE);
+    reading.addView(taskHeading, new LinearLayout.LayoutParams(-1, -2));
     scroll = new ScrollView(ui.context);
     scroll.setFillViewport(true);
     body = ui.padded(16, 16);
     body.setClipToPadding(false);
     scroll.addView(body);
-    shell.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+    reading.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+    taskActionScroll = new ScrollView(ui.context) {
+      @Override protected void onMeasure(int width, int height) {
+        // Leave room for the reading page, including when the IME shrinks the window.
+        int available = MeasureSpec.getSize(height);
+        int maximum = Math.min(ui.dp(340), Math.round(available * .55f));
+        super.onMeasure(width, MeasureSpec.makeMeasureSpec(maximum, MeasureSpec.AT_MOST));
+      }
+    };
+    taskActionScroll.setVisibility(View.GONE);
+    taskActionScroll.setBackgroundColor(ui.surface);
+    reading.addView(taskActionScroll, new LinearLayout.LayoutParams(-1, -2));
     settingsActions = ui.padded(16, 12);
     settingsActions.setBackgroundColor(ui.surface);
     settingsActions.setVisibility(View.GONE);
@@ -211,6 +246,16 @@ final class NativeTaskWorkspace extends Dialog {
         boardView,
         "kanban_group",
         kanbanGroup,
+        "planning_search", query,
+        "planning_priority", priority,
+        "planning_assignee", assignee,
+        "awaiting_review", awaitingReview,
+        "saved_view", savedView,
+        "group_by", groupBy,
+        "sort_by", sortBy,
+        "descending", sortDescending,
+        "order", itemOrder,
+        "columns", visibleColumns,
         "scroll",
         isShowing() ? scroll.getScrollY() : savedScroll);
   }
@@ -227,6 +272,16 @@ final class NativeTaskWorkspace extends Dialog {
     collection = value.optString("collection");
     boardView = value.optString("view", "kanban");
     kanbanGroup = value.optString("kanban_group", "draft");
+    query = value.optString("planning_search");
+    priority = value.optString("planning_priority");
+    assignee = value.optString("planning_assignee");
+    awaitingReview = value.optBoolean("awaiting_review");
+    savedView = value.optJSONObject("saved_view");
+    groupBy = value.optString("group_by", "status");
+    sortBy = value.optString("sort_by", "manual");
+    sortDescending = value.optBoolean("descending");
+    if (value.optJSONArray("order") != null) itemOrder = value.optJSONArray("order");
+    if (value.optJSONArray("columns") != null) visibleColumns = value.optJSONArray("columns");
     restoreScroll = value.optInt("scroll");
   }
 
@@ -273,8 +328,7 @@ final class NativeTaskWorkspace extends Dialog {
         (value, error) -> {
           if (closed || token != epoch) return;
           if (error != null) {
-            notice.setVisibility(View.VISIBLE);
-            notice.setText(error.getMessage());
+            showError(error);
             return;
           }
           done.accept(value);
@@ -293,22 +347,32 @@ final class NativeTaskWorkspace extends Dialog {
                 : selected.isEmpty()
                     ? (project.isEmpty() ? "/api/tasks" : endpoint + "/tasks")
                     : taskEndpoint() + "/tasks/" + selected;
-    if (screen.equals("tasks") && selected.isEmpty())
-      path +=
-          (path.contains("?") ? "&" : "?")
-              + "search="
-              + android.net.Uri.encode(taskSearch)
-              + "&status="
-              + android.net.Uri.encode(taskStatus)
-              + "&project="
-              + android.net.Uri.encode(taskProject)
-              + "&assignee="
-              + android.net.Uri.encode(taskAssignee);
+    if (screen.equals("tasks") && selected.isEmpty()) return taskListPath();
+    if (screen.equals("kanban") && selected.isEmpty() && pendingSource.isEmpty())
+      path += (path.contains("?") ? "&" : "?")
+          + "collections=" + android.net.Uri.encode(collection)
+          + "&search=" + android.net.Uri.encode(query)
+          + "&priority=" + android.net.Uri.encode(priority)
+          + "&assignee=" + android.net.Uri.encode(assignee)
+          + "&awaiting_review=" + (awaitingReview ? "true" : "");
     return path;
+  }
+
+  private String taskListPath() {
+    return (project.isEmpty() ? "/api/tasks" : endpoint + "/tasks")
+        + "?search=" + android.net.Uri.encode(taskSearch)
+        + "&status=" + android.net.Uri.encode(taskStatus)
+        + "&project=" + android.net.Uri.encode(taskProject)
+        + "&assignee=" + android.net.Uri.encode(taskAssignee);
+  }
+
+  private boolean wideTasks() {
+    return screen.equals("tasks") && ui.context.getResources().getConfiguration().screenWidthDp > 780;
   }
 
   private void load() {
     if (closed || editing) return;
+    if (wideTasks() && !selected.isEmpty()) loadTaskNavigation();
     String path = loadPath();
     int depth = pageCounts.getOrDefault(path, 1);
     if (path.equals(loadingPath) && depth == loadingDepth) return;
@@ -317,7 +381,10 @@ final class NativeTaskWorkspace extends Dialog {
     handler.removeCallbacks(poll);
     loadingPath = path;
     loadingDepth = depth;
-    notice.setText(ui.t("Loading…"));
+    if (lastValue.isEmpty()) {
+      notice.setText(ui.t("Loading…"));
+      notice.setVisibility(View.VISIBLE);
+    }
     requestPages(path, ++loadGeneration, depth, "", null);
   }
 
@@ -335,7 +402,7 @@ final class NativeTaskWorkspace extends Dialog {
           }
           if (error != null) {
             loadingPath = "";
-            notice.setText(error.getMessage());
+            showError(error);
             schedulePoll();
             return;
           }
@@ -375,11 +442,22 @@ final class NativeTaskWorkspace extends Dialog {
   private void finishLoad(String path, int depth, String next, JSONObject value) {
     loadingPath = "";
     notice.setText("");
+    notice.setVisibility(View.GONE);
     if (selected.isEmpty()) {
       listPath = path;
       nextPage = next;
       displayedDepth = depth;
-      if (screen.equals("kanban")) board = value;
+      if (screen.equals("kanban")) {
+        board = value;
+        JSONArray views = board.optJSONArray("views");
+        if (savedView != null && views != null) for (int i = 0; i < views.length(); i++) {
+          JSONObject view = views.optJSONObject(i);
+          if (view != null && view.optString("id").equals(savedView.optString("id"))) {
+            savedView = view;
+            break;
+          }
+        }
+      }
       else tasks = array(value);
     } else {
       task = value;
@@ -435,17 +513,53 @@ final class NativeTaskWorkspace extends Dialog {
   }
 
   private void morePages() {
+    morePages(body);
+  }
+
+  private void morePages(LinearLayout parent) {
     String path = listPath;
-    if (!nextPage.isEmpty())
-      button(
-          "Show more",
-          () -> {
-            if (!path.equals(loadPath()) || !path.equals(listPath) || nextPage.isEmpty()) return;
+    if (!nextPage.isEmpty()) {
+      parent.addView(ui.button(ui.t("Show more"), false, () -> {
+            boolean navigation = wideTasks() && !selected.isEmpty();
+            if (!path.equals(navigation ? taskListPath() : loadPath()) || !path.equals(listPath) || nextPage.isEmpty()) return;
             int depth = pageCounts.getOrDefault(path, 1);
             if (path.equals(loadingPath) && depth > displayedDepth) return;
             pageCounts.put(path, displayedDepth + 1);
-            load();
-          });
+            if (navigation) loadTaskNavigation(); else load();
+          }), new LinearLayout.LayoutParams(-1, -2));
+    }
+  }
+
+  private void loadTaskNavigation() {
+    String path = taskListPath();
+    if (!navigationLoadingPath.isEmpty() && navigationLoadingPath.equals(path)) return;
+    navigationLoadingPath = path;
+    navigationPages(path, ++navigationGeneration, pageCounts.getOrDefault(path, 1), 1, "", null);
+  }
+
+  private void navigationPages(String path, int generation, int remaining, int depth, String cursor, JSONObject previous) {
+    read.read(path + (cursor.isEmpty() ? "" : "&after=" + android.net.Uri.encode(cursor)), (value, error) -> {
+      if (closed || generation != navigationGeneration) return;
+      if (error != null || editing || !wideTasks() || selected.isEmpty() || !path.equals(taskListPath())) {
+        navigationLoadingPath = ""; return;
+      }
+      JSONObject merged = copy(value);
+      try { if (previous != null) merged.put("items", append(array(previous), array(value))); }
+      catch (JSONException invalid) { throw new IllegalArgumentException(invalid); }
+      String next = value.isNull("next_cursor") ? "" : value.optString("next_cursor");
+      if (remaining > 1 && !next.isEmpty()) {
+        navigationPages(path, generation, remaining - 1, depth + 1, next, merged); return;
+      }
+      navigationLoadingPath = "";
+      listPath = path; nextPage = next; displayedDepth = depth;
+      tasks = array(merged);
+      String signature = path + merged;
+      if (!signature.equals(navigationValue)) {
+        navigationValue = signature;
+        // A synchronous transport must not rebuild an in-progress render.
+        handler.post(() -> { if (!closed && !editing && wideTasks()) render(); });
+      }
+    });
   }
 
   private static JSONArray array(JSONObject value) {
@@ -472,6 +586,10 @@ final class NativeTaskWorkspace extends Dialog {
   }
 
   private void save(String path, JSONObject value, Runnable done) {
+    save(path, value, result -> done.run());
+  }
+
+  private void save(String path, JSONObject value, Consumer<JSONObject> done) {
     if (busy || closed) return;
     busy = true;
     notice.setVisibility(View.VISIBLE);
@@ -484,11 +602,11 @@ final class NativeTaskWorkspace extends Dialog {
           busy = false;
           if (closed || token != epoch) return;
           if (error != null) {
-            notice.setText(error.getMessage());
+            showError(error);
             return;
           }
           editing = false;
-          done.run();
+          done.accept(result);
         });
   }
 
@@ -503,17 +621,40 @@ final class NativeTaskWorkspace extends Dialog {
         input.put("commit", review.optString("commit"));
       }
     } catch (JSONException e) {
-      notice.setText(e.getMessage());
+      showError(e);
       return;
     }
-    save(
-        "/api/projects/"
-            + value.optString("project_id")
-            + "/tasks/"
-            + value.optString("id")
-            + "/actions",
-        input,
-        this::load);
+    if (busy || closed) return;
+    String identity = taskIdentity(value);
+    int token = epoch;
+    boolean fromForm = editing;
+    ReviewDraft submittedDraft = reviewDrafts.get(identity);
+    String submittedFeedback = submittedDraft == null ? "" : submittedDraft.feedback;
+    busy = true;
+    if (taskActionPanel != null) taskActionPanel.updateEnabled();
+    notice.setVisibility(View.VISIBLE);
+    notice.setText(ui.t("Saving…"));
+    write.write("/api/projects/" + value.optString("project_id") + "/tasks/"
+        + value.optString("id") + "/actions", input, (result, error) -> {
+      busy = false;
+      if (closed) return;
+      if (taskActionPanel != null) taskActionPanel.updateEnabled();
+      if (error == null && submittedDraft != null && submittedDraft.feedback.equals(submittedFeedback)) {
+        submittedDraft.feedback = "";
+        submittedDraft.pause = false;
+      }
+      boolean sameTask = identity.equals(taskEndpoint() + "/tasks/" + selected);
+      if (!sameTask || (fromForm ? token != epoch : editing)) return;
+      if (error != null) {
+        showError(error);
+        schedulePoll();
+        return;
+      }
+      editing = false;
+      taskActionPanel = null;
+      lastValue = "";
+      load();
+    });
   }
 
   private void text(String value) {
@@ -535,7 +676,7 @@ final class NativeTaskWorkspace extends Dialog {
                     new android.content.Intent(
                         android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)));
               } catch (Exception error) {
-                notice.setText(error.getMessage());
+                showError(error);
               }
             }));
   }
@@ -573,6 +714,14 @@ final class NativeTaskWorkspace extends Dialog {
   }
 
   private void heading(String value) {
+    if (editing) {
+      taskNavigationScroll.setVisibility(View.GONE);
+      taskHeading.setVisibility(View.GONE);
+      taskActionScroll.setVisibility(View.GONE);
+      header.setVisibility(View.VISIBLE);
+      toolbar.setVisibility(View.GONE);
+      body.setPadding(ui.dp(16), ui.dp(16), ui.dp(16), ui.dp(16));
+    }
     body.addView(ui.bold(ui.t(value), 17));
     body.addView(ui.space(8));
   }
@@ -620,30 +769,86 @@ final class NativeTaskWorkspace extends Dialog {
   private String choice(NativeSelect input) { return input.value(); }
 
   private void tabs() {
+    boolean planning = screen.equals("kanban") && selected.isEmpty();
+    header.setVisibility(View.GONE);
     headerMark.setImageDrawable(NativeIcons.drawable(ui.context,
         screen.equals("kanban") ? "columns" : "list_todo", ui.primary, ui.dp(19)));
     toolbar.removeAllViews();
     toolbar.setVisibility(View.VISIBLE);
-    NativeTabs tabs = new NativeTabs(ui, ui.t("Tasks"), NativeTabs.Size.COMPACT);
-    for (String mode : new String[] {"tasks", "kanban"}) {
-      tabs.addTab(mode, ui.t(mode.equals("tasks") ? "Tasks" : "Kanban"), () -> {
-        screen = mode; selected = ""; editing = false; load();
-      });
+    toolbar.setPadding(0, 0, 0, 0);
+    if (planning) {
+      LinearLayout bar = ui.row();
+      bar.setPadding(ui.dp(8), 0, ui.dp(8), 0);
+      bar.addView(ui.icon("menu", 17, ui.t("Collections"), this::planningNavigation));
+      ImageView mark = ui.decorativeIcon("columns", 19);
+      mark.setImageTintList(android.content.res.ColorStateList.valueOf(ui.primary));
+      LinearLayout.LayoutParams markBounds = new LinearLayout.LayoutParams(ui.dp(19), ui.dp(19));
+      markBounds.setMargins(ui.dp(4), 0, ui.dp(6), 0);
+      bar.addView(mark, markBounds);
+      TextView title = ui.bold(ui.t("Kanban"), 14);
+      title.setSingleLine(true);
+      bar.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+      NativeTabs modes = new NativeTabs(ui, ui.t("View"), NativeTabs.Size.COMPACT);
+      boolean compact = ui.context.getResources().getConfiguration().screenWidthDp < 390;
+      for (String mode : List.of("kanban", "table")) {
+        Button option = modes.addTab(mode, ui.t(mode.equals("kanban") ? "Kanban" : "Table"), () -> {
+          boardView = mode; render();
+        });
+        ui.setButtonIcon(option, mode.equals("kanban") ? "columns" : "list", 14, false);
+        if (compact) {
+          option.setText("");
+          option.setMinimumWidth(ui.dp(28));
+          option.setCompoundDrawablePadding(0);
+          option.setPadding(ui.dp(7), 0, ui.dp(7), 0);
+        }
+      }
+      modes.select(boardView);
+      bar.addView(modes, new LinearLayout.LayoutParams(ui.dp(compact ? 78 : 148), -2));
+      bar.addView(ui.icon("list_todo", 15, ui.t("Project tasks"), () -> {
+        screen = "tasks"; selected = ""; load();
+      }));
+      bar.addView(ui.icon("refresh", 15, ui.t("Refresh"), this::load));
+      bar.addView(ui.icon("close", 16, ui.t("Close"), this::dismiss));
+      toolbar.addView(bar, new LinearLayout.LayoutParams(-1, ui.dp(56)));
+      return;
     }
-    tabs.select(screen);
-    LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
-    params.setMargins(ui.dp(16), 0, ui.dp(16), ui.dp(12));
-    toolbar.addView(tabs, params);
+    LinearLayout bar = ui.row();
+    bar.setPadding(ui.dp(8), 0, ui.dp(8), 0);
+    bar.addView(ui.icon("chevron_left", 18, ui.t("Back"), this::dismiss));
+    ImageView mark = ui.decorativeIcon("list_todo", 19);
+    mark.setImageTintList(android.content.res.ColorStateList.valueOf(ui.primary));
+    LinearLayout.LayoutParams markBounds = new LinearLayout.LayoutParams(ui.dp(19), ui.dp(19));
+    markBounds.setMargins(ui.dp(4), 0, ui.dp(8), 0);
+    bar.addView(mark, markBounds);
+    TextView title = ui.bold(ui.t("Tasks"), 14);
+    title.setSingleLine(true);
+    bar.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+    Button create = ui.button(ui.t("New task"), true,
+        () -> { if (project.isEmpty()) chooseTaskProject(); else newTask(null); });
+    ui.setButtonIcon(create, "plus", 15, false);
+    bar.addView(create);
+    if (!project.isEmpty()) {
+      bar.addView(ui.icon("settings", 16, ui.t("Task settings"), this::projectSettings));
+      bar.addView(ui.icon("columns", 16, ui.t("Kanban"), () -> {
+        screen = "kanban"; selected = ""; selectedProject = ""; load();
+      }));
+    }
+    bar.addView(ui.icon("refresh", 16, ui.t("Refresh"), this::load));
+    toolbar.addView(bar, new LinearLayout.LayoutParams(-1, ui.dp(56)));
   }
 
   private void render() {
     if (editing || closed) return;
     settingsActions.setVisibility(View.GONE);
     settingsActions.removeAllViews();
-    notice.setVisibility(View.VISIBLE);
+    taskHeading.setVisibility(View.GONE);
+    taskHeading.removeAllViews();
+    taskActionScroll.setVisibility(View.GONE);
     schedulePoll();
     epoch++;
     body.removeAllViews();
+    body.setPadding(ui.dp(16), ui.dp(screen.equals("kanban") && selected.isEmpty() ? 0 : 16), ui.dp(16), ui.dp(16));
+    notice.setVisibility(notice.getText().length() == 0 ? View.GONE : View.VISIBLE);
     if (selected.isEmpty() || !tab.equals("Execution")) executionPanel = null;
     if (restoreScroll >= 0) {
       int position = restoreScroll;
@@ -654,6 +859,11 @@ final class NativeTaskWorkspace extends Dialog {
           });
     }
     tabs();
+    taskNavigationScroll.setVisibility(wideTasks() ? View.VISIBLE : View.GONE);
+    if (wideTasks()) {
+      taskNavigation.removeAllViews();
+      taskList(taskNavigation);
+    }
     if (!selected.isEmpty()) {
       detail();
       return;
@@ -662,17 +872,33 @@ final class NativeTaskWorkspace extends Dialog {
       planning();
       return;
     }
-    LinearLayout actions = ui.row();
-    TextView title = ui.bold(ui.t("Tasks"), 15);
-    actions.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
-    Button create = ui.button(ui.t("New task"), true,
-        () -> { if (project.isEmpty()) chooseTaskProject(); else newTask(null); });
-    ui.setButtonIcon(create, "plus", 15, false);
-    actions.addView(create);
-    if (!project.isEmpty())
-      actions.addView(ui.icon("settings", 17, ui.t("Task settings"), this::projectSettings));
-    body.addView(actions);
-    body.addView(ui.space(16));
+    if (wideTasks()) {
+      heading("Select a task");
+      return;
+    }
+    taskList(body);
+  }
+
+  private void taskList(LinearLayout body) {
+    if (!project.isEmpty()) {
+      NativeSelect projectFilter = new NativeSelect(ui, ui.t("Projects"), project,
+          new String[] {project}, new String[] {projectName}, false, next -> {});
+      projectFilter.setEnabled(false);
+      body.addView(projectFilter, new LinearLayout.LayoutParams(-1, -2));
+    } else {
+      List<String> ids = new ArrayList<>(List.of("")), names = new ArrayList<>(List.of(ui.t("All projects")));
+      for (int i = 0; i < taskProjects.length(); i++) {
+        JSONObject value = taskProjects.optJSONObject(i);
+        ids.add(value.optString("id")); names.add(value.optString("name"));
+      }
+      NativeSelect projectFilter = new NativeSelect(ui, ui.t("Projects"), taskProject,
+          ids.toArray(new String[0]), names.toArray(new String[0]), false, next -> {
+            taskProject = next; lastValue = ""; load();
+          });
+      body.addView(projectFilter, new LinearLayout.LayoutParams(-1, -2));
+    }
+    loadTaskProjects();
+    body.addView(ui.space(10));
     EditText search = ui.field(ui.t("Search tasks"), false);
     search.setText(taskSearch);
     search.setSingleLine(true);
@@ -680,20 +906,60 @@ final class NativeTaskWorkspace extends Dialog {
     search.setOnEditorActionListener((view, action, event) -> {
       taskSearch = search.getText().toString(); lastValue = ""; load(); return true;
     });
-    LinearLayout filters = ui.row();
-    filters.addView(search, new LinearLayout.LayoutParams(0, -2, 1));
-    filters.addView(ui.icon("settings", 17, ui.t("Filters"), this::taskFilters));
-    body.addView(filters);
-    body.addView(ui.space(16));
+    ui.typography(search, 12, ui.text, 400);
+    ui.setButtonIcon(search, "search", 14, false);
+    body.addView(search, new LinearLayout.LayoutParams(-1, -2));
+    body.addView(ui.space(10));
+    NativeSelect statusFilter = new NativeSelect(ui, ui.t("Status"), taskStatus,
+        new String[] {"", "unfinished", "awaiting_me", "todo", "queued", "running", "review", "blocked", "failed", "done", "canceled"},
+        new String[] {ui.t("All statuses"), ui.t("Unfinished"), ui.t("Awaiting my action"), ui.t("Ready"), ui.t("Queued"), ui.t("Working"), ui.t("Awaiting review"), ui.t("Blocked"), ui.t("Failed"), ui.t("Completed"), ui.t("Canceled")},
+        false, next -> { taskSearch = search.getText().toString(); taskStatus = next; lastValue = ""; load(); });
+    body.addView(statusFilter, new LinearLayout.LayoutParams(-1, -2));
+    CheckBox mine = new NativeCheckbox(ui);
+    mine.setText(ui.t("Assigned to me"));
+    ui.typography(mine, 11, ui.muted, 400);
+    mine.setChecked(!taskAssignee.isEmpty());
+    mine.setOnCheckedChangeListener((view, checked) -> {
+      taskSearch = search.getText().toString(); taskAssignee = checked ? account : ""; lastValue = ""; load();
+    });
+    body.addView(mine);
+    body.addView(ui.space(12));
+    LinearLayout listHeading = ui.row();
+    listHeading.addView(ui.bold(ui.t("Tasks"), 11), new LinearLayout.LayoutParams(0, -2, 1));
+    listHeading.addView(ui.text(String.valueOf(tasks.length()), 10, ui.muted));
+    body.addView(listHeading);
+    body.addView(ui.space(10));
     for (int i = 0; i < tasks.length(); i++) {
       JSONObject value = tasks.optJSONObject(i);
       if (value == null) continue;
       JSONObject spec = value.optJSONObject("spec");
       if (spec == null) continue;
-      taskRow(value, spec);
+      taskRow(body, value, spec);
     }
-    if (tasks.length() == 0) text(ui.t("No tasks yet"));
-    morePages();
+    if (tasks.length() == 0) body.addView(ui.text(ui.t("No tasks yet"), 12, ui.muted));
+    morePages(body);
+  }
+
+  private void loadTaskProjects() {
+    if (!project.isEmpty() || taskProjectsLoaded || taskProjectsLoading) return;
+    taskProjectsLoading = true;
+    readTaskProjects("", new JSONArray());
+  }
+
+  private void readTaskProjects(String after, JSONArray collected) {
+    read.read("/api/projects" + (after.isEmpty() ? "" : "?after=" + android.net.Uri.encode(after)), (value, error) -> {
+      if (closed) return;
+      if (error != null || value == null) { taskProjectsLoading = false; return; }
+      JSONArray values = array(value);
+      for (int i = 0; i < values.length(); i++) collected.put(values.opt(i));
+      String next = value.optString("next_cursor");
+      if (!next.isEmpty() && collected.length() < 5001) { readTaskProjects(next, collected); return; }
+      taskProjectsLoading = false;
+      taskProjectsLoaded = true;
+      taskProjects = collected;
+      // Reads may finish synchronously, so render only after the current list is built.
+      handler.post(() -> { if (!closed && !editing && screen.equals("tasks")) render(); });
+    });
   }
 
   private TextView taskBadge(JSONObject value) {
@@ -713,9 +979,10 @@ final class NativeTaskWorkspace extends Dialog {
     return label;
   }
 
-  private void taskRow(JSONObject value, JSONObject spec) {
+  private void taskRow(LinearLayout parent, JSONObject value, JSONObject spec) {
     LinearLayout row = ui.padded(10, 12);
-    row.setBackground(ui.states(ui.sidebar, 6, 0, ui.hover, ui.sidebar));
+    row.setBackground(ui.states(selected.equals(value.optString("id")) ? ui.soft : 0, 6, 0, ui.hover, 0));
+    row.setSelected(selected.equals(value.optString("id")));
     TextView title = ui.bold(spec.optString("title"), 12);
     row.addView(title);
     LinearLayout metadata = ui.row();
@@ -728,8 +995,14 @@ final class NativeTaskWorkspace extends Dialog {
     row.addView(metadata);
     JSONObject bots = spec.optJSONObject("stage_bots");
     JSONObject bot = bots == null ? null : bots.optJSONObject(value.optString("execution_kind"));
-    if (bot != null) {
-      TextView name = ui.text(bot.optString("name"), 10, ui.muted);
+    String projectLabel = value.optString("project_name", project.isEmpty() ? "" : projectName);
+    for (int i = 0; i < taskProjects.length(); i++) {
+      JSONObject p = taskProjects.optJSONObject(i);
+      if (p.optString("id").equals(value.optString("project_id"))) projectLabel = p.optString("name");
+    }
+    String metadataLabel = projectLabel + (bot == null ? "" : (projectLabel.isEmpty() ? "" : " · ") + bot.optString("name"));
+    if (!metadataLabel.isEmpty()) {
+      TextView name = ui.text(metadataLabel, 10, ui.muted);
       name.setPadding(0, ui.dp(8), 0, 0);
       row.addView(name);
     }
@@ -743,7 +1016,7 @@ final class NativeTaskWorkspace extends Dialog {
     ui.buttonKeys(row);
     LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
     params.bottomMargin = ui.dp(4);
-    body.addView(row, params);
+    parent.addView(row, params);
   }
 
   private void chooseTaskProject() {
@@ -765,84 +1038,8 @@ final class NativeTaskWorkspace extends Dialog {
             if (!value.optBoolean("can_create", true)) continue;
             button(
                 value.optString("name"),
-                () -> {
-                  selectedProject = value.optString("id");
-                  newTask(null);
-                });
+                () -> newTask("/api/projects/" + android.net.Uri.encode(value.optString("id")), null));
           }
-        });
-  }
-
-  private void taskFilters() {
-    editing = true;
-    body.removeAllViews();
-    heading("Search tasks");
-    EditText search = field("Search tasks", taskSearch, false);
-    NativeSelect status =
-        choices(
-            "Status",
-            List.of(
-                ui.t("All statuses"),
-                ui.t("Unfinished"),
-                ui.t("Awaiting my action"),
-                ui.t("Completed"),
-                ui.t("Ready"),
-                ui.t("Queued"),
-                ui.t("Working"),
-                ui.t("Awaiting review"),
-                ui.t("Blocked"),
-                ui.t("Failed"),
-                ui.t("Canceled")),
-            List.of(
-                "",
-                "unfinished",
-                "awaiting_me",
-                "done",
-                "todo",
-                "queued",
-                "running",
-                "review",
-                "blocked",
-                "failed",
-                "canceled"),
-            taskStatus);
-    CheckBox mine = new NativeCheckbox(ui);
-    mine.setText(ui.t("Assigned to me"));
-    mine.setChecked(!taskAssignee.isEmpty());
-    body.addView(mine);
-    NativeSelect projectFilter = choices("Projects", List.of(ui.t("All projects")), List.of(""), "");
-    projectFilter.setVisibility(project.isEmpty() ? View.VISIBLE : View.GONE);
-    if (project.isEmpty())
-      requestAll(
-          "/api/projects",
-          result -> {
-            List<String> names = new ArrayList<>(List.of(ui.t("All projects"))),
-                ids = new ArrayList<>(List.of(""));
-            JSONArray values = array(result);
-            for (int i = 0; i < values.length(); i++) {
-              JSONObject value = values.optJSONObject(i);
-              names.add(value.optString("name"));
-              ids.add(value.optString("id"));
-            }
-            projectFilter.options(ids.toArray(new String[0]), names.toArray(new String[0]));
-            projectFilter.bind(taskProject);
-          });
-    button(
-        "Apply",
-        () -> {
-          taskSearch = search.getText().toString();
-          taskStatus = choice(status);
-          taskAssignee = mine.isChecked() ? account : "";
-          if (project.isEmpty()) taskProject = choice(projectFilter);
-          editing = false;
-          lastValue = "";
-          load();
-        });
-    button(
-        "Back",
-        () -> {
-          editing = false;
-          render();
         });
   }
 
@@ -863,13 +1060,43 @@ final class NativeTaskWorkspace extends Dialog {
     if (task == null || !task.optString("id").equals(selected)) return;
     JSONObject value = task, spec = value.optJSONObject("spec");
     if (spec == null) return;
-    TextView identifier = ui.text(value.optString("id"), 10, ui.muted);
-    body.addView(identifier);
+    taskHeading.setVisibility(View.VISIBLE);
+    LinearLayout titleBar = ui.row();
+    titleBar.setPadding(ui.dp(12), ui.dp(14), ui.dp(16), ui.dp(10));
+    titleBar.addView(ui.icon("chevron_left", 17, ui.t("Close"), this::back));
+    LinearLayout titles = ui.column();
+    String id = value.optString("id");
+    TextView identifier = ui.text(id.substring(0, Math.min(8, id.length())), 10, ui.muted);
+    identifier.setTextIsSelectable(true);
+    titles.addView(identifier);
     TextView title = ui.bold(spec.optString("title"), 15);
-    title.setPadding(0, ui.dp(6), 0, ui.dp(12));
-    body.addView(title);
-    body.addView(taskBadge(value));
-    body.addView(ui.space(16));
+    title.setMaxLines(2);
+    title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+    title.setPadding(0, ui.dp(4), ui.dp(8), 0);
+    titles.addView(title);
+    LinearLayout.LayoutParams titleBounds = new LinearLayout.LayoutParams(0, -2, 1);
+    titleBounds.setMarginStart(ui.dp(8));
+    titleBar.addView(titles, titleBounds);
+    titleBar.addView(taskBadge(value));
+    taskHeading.addView(titleBar);
+    NativeTabs detailTabs = new NativeTabs(ui, ui.t("Tasks"), NativeTabs.Size.COMPACT);
+    String[] names = {"Requirements", "Execution", "Result", "Action history"};
+    String[] icons = {"clipboard_list", "play", "file_text", "history"};
+    for (int i = 0; i < names.length; i++) {
+      String name = names[i];
+      Button option = detailTabs.addTab(name, ui.t(name), () -> {
+        tab = name; scroll.scrollTo(0, 0); render();
+      });
+      option.setMinimumWidth(0);
+      if (ui.context.getResources().getConfiguration().screenWidthDp > 440)
+        ui.setButtonIcon(option, icons[i], 14, false);
+    }
+    detailTabs.select(tab);
+    LinearLayout.LayoutParams tabBounds = new LinearLayout.LayoutParams(-1, -2);
+    tabBounds.setMargins(ui.dp(16), 0, ui.dp(16), ui.dp(12));
+    taskHeading.addView(detailTabs, tabBounds);
+    body.setPadding(ui.dp(22), ui.dp(24), ui.dp(22), ui.dp(32));
+    heading(tab);
     if (!value.optString("item_id").isEmpty())
       button(
           "Back to source item",
@@ -880,35 +1107,32 @@ final class NativeTaskWorkspace extends Dialog {
             load();
           });
     if (!value.optString("error").isEmpty()) text(value.optString("error"));
-    NativeTabs detailTabs = new NativeTabs(ui, ui.t("Tasks"), NativeTabs.Size.COMPACT);
-    for (String name : new String[] {"Requirements", "Execution", "Result", "Action history"})
-      detailTabs.addTab(name, ui.t(name), () -> { tab = name; render(); });
-    detailTabs.select(tab);
-    body.addView(detailTabs, new LinearLayout.LayoutParams(-1, -2));
-    body.addView(ui.space(16));
     if (tab.equals("Requirements")) {
       markdown(spec.optString("description"));
       heading("Acceptance criteria");
       markdown(spec.optString("acceptance"));
-      text(ui.t("Version") + " " + spec.optInt("version") + " · " + spec.optString("target"));
+      taskMetadata("Version", String.valueOf(spec.optInt("version")));
+      taskMetadata("Target branch", spec.optString("target"));
+      taskMetadata("Remote", spec.optString("remote") + " · " + spec.optString("upstream"));
+      taskMetadata("Review policy", ui.t(value.optBoolean("human_review") || spec.optString("review_policy").equals("human")
+          ? "Human review" : "Agent review") + " · " + value.optInt("review_cycles") + "/" + spec.optInt("max_review_cycles"));
       JSONObject stages = spec.optJSONObject("stage_bots");
       if (stages != null)
         for (Iterator<String> it = stages.keys(); it.hasNext(); ) {
           String stage = it.next();
           JSONObject b = stages.optJSONObject(stage);
-          body.addView(botAvatar(b), new LinearLayout.LayoutParams(ui.dp(36), ui.dp(36)));
-          text(
-              stage
-                  + " · "
-                  + b.optString("name")
-                  + " v"
-                  + b.optInt("version")
-                  + " · "
-                  + b.optString("backend")
-                  + " · "
-                  + b.optString("model")
-                  + " · "
-                  + b.optString("permission_mode"));
+          if (b == null) continue;
+          LinearLayout summary = ui.row();
+          summary.setPadding(0, ui.dp(12), 0, ui.dp(8));
+          summary.addView(botAvatar(b), new LinearLayout.LayoutParams(ui.dp(36), ui.dp(36)));
+          LinearLayout labels = ui.column();
+          String role = stage.equals("review") ? "Review assistant" : stage.equals("merge") ? "Merge assistant" : "Development assistant";
+          labels.addView(ui.bold(ui.t(role) + " · " + b.optString("name") + " v" + b.optInt("version"), 12));
+          labels.addView(ui.text(b.optString("backend") + " · " + b.optString("model", ui.t("Default")) + " · " + b.optString("permission_mode"), 11, ui.muted));
+          LinearLayout.LayoutParams labelBounds = new LinearLayout.LayoutParams(0, -2, 1);
+          labelBounds.setMarginStart(ui.dp(10));
+          summary.addView(labels, labelBounds);
+          body.addView(summary);
         }
     } else if (tab.equals("Execution")) {
       String path = loadPath();
@@ -969,20 +1193,27 @@ final class NativeTaskWorkspace extends Dialog {
     } else if (tab.equals("Action history")) {
       historyActions(0);
     } else {
-      markdown(value.optString("result", ui.t("No result yet")));
       JSONObject review = value.optJSONObject("review");
+      String result = review == null ? "" : review.optString("summary");
+      if (result.isEmpty()) result = value.optString("result");
+      markdown(result.isEmpty() ? ui.t("No result yet") : result);
       if (review != null) {
-        text(review.optString("commit"));
-        checks(review.optJSONArray("checks"));
+        text(spec.optString("target") + " · " + review.optString("commit") + " · v" + review.optInt("spec_version"));
         evidence(review);
+        heading("Checks");
+        checks(review.optJSONArray("checks"));
+        heading("Fixed diff");
         LinearLayout slot = ui.column();
         body.addView(slot);
         request(
             taskEndpoint() + "/tasks/" + selected + "/diff",
             diff -> {
-              TextView code = ui.text(diff.optString("diff"), 12, ui.text);
+              String patch = diff.optString("diff");
+              TextView code = ui.text(patch.isEmpty() ? ui.t("No changes") : patch, 12, ui.text);
               code.setTypeface(android.graphics.Typeface.MONOSPACE);
               code.setTextIsSelectable(true);
+              code.setPadding(ui.dp(12), ui.dp(12), ui.dp(12), ui.dp(12));
+              code.setBackground(ui.shape(ui.sidebar, 6, ui.line));
               slot.addView(code);
             });
       }
@@ -1000,28 +1231,144 @@ final class NativeTaskWorkspace extends Dialog {
       button("Review history", this::reviewHistory);
     }
     JSONArray available = value.optJSONArray("available_actions");
-    if (available == null) return;
-    body.addView(ui.divider());
-    body.addView(ui.space(16));
-    List<String> secondary = new ArrayList<>();
-    for (int i = 0; i < available.length(); i++) {
-      String action = available.optString(i);
-      if (secondaryTaskAction(action)) { secondary.add(action); continue; }
-      String label = actionLabel(action);
-      Button actionButton = ui.button(ui.t(label), action.equals("approve_and_merge") || action.equals("confirm"), () -> commandForm(value, action));
-      LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
-      params.bottomMargin = ui.dp(8);
-      body.addView(actionButton, params);
+    if (available == null || available.length() == 0) return;
+    String panelKey = taskIdentity(value) + available;
+    if (taskActionPanel == null || !taskActionPanel.key.equals(panelKey)) {
+      taskActionPanel = new TaskActionPanel(value, panelKey);
+      taskActionScroll.removeAllViews();
+      taskActionScroll.addView(taskActionPanel.view);
+      taskActionScroll.scrollTo(0, 0);
     }
-    if (!secondary.isEmpty()) {
-      NativeUi.IconButton more = ui.icon("more", 17, ui.t("More"), () -> {});
-      more.setOnClickListener(view -> {
-        NativePopover menu = NativePopover.actions(ui);
-        for (String action : secondary)
-          menu.actionOption(ui.t(actionLabel(action)), action.equals("cancel") ? "stop" : "settings", action.equals("cancel"), !busy, () -> commandForm(value, action));
-        menu.showActions(more);
-      });
-      body.addView(more);
+    taskActionPanel.value = value;
+    taskActionPanel.updateEnabled();
+    taskActionScroll.setVisibility(View.VISIBLE);
+  }
+
+  private void taskMetadata(String label, String value) {
+    LinearLayout row = ui.row();
+    row.setPadding(0, ui.dp(6), 0, ui.dp(6));
+    row.addView(ui.text(ui.t(label), 11, ui.muted), new LinearLayout.LayoutParams(ui.dp(100), -2));
+    TextView text = ui.text(value, 12, ui.text);
+    text.setTextIsSelectable(true);
+    row.addView(text, new LinearLayout.LayoutParams(0, -2, 1));
+    body.addView(row);
+  }
+
+  private String taskIdentity(JSONObject value) {
+    return "/api/projects/" + android.net.Uri.encode(value.optString("project_id")) + "/tasks/" + value.optString("id");
+  }
+
+  private static final class ReviewDraft {
+    String feedback = "";
+    boolean pause;
+  }
+
+  private final class TaskActionPanel {
+    final String key;
+    JSONObject value;
+    final LinearLayout view = ui.column();
+    final Map<String, Button> buttons = new LinkedHashMap<>();
+    final ReviewDraft draft;
+    EditText feedback;
+    CheckBox pause;
+    NativeUi.IconButton more;
+
+    TaskActionPanel(JSONObject task, String key) {
+      this.value = task;
+      this.key = key;
+      draft = reviewDrafts.computeIfAbsent(taskIdentity(task), ignored -> new ReviewDraft());
+      view.addView(ui.divider());
+      LinearLayout content = ui.padded(22, 14);
+      view.addView(content);
+      JSONArray available = task.optJSONArray("available_actions");
+      if (available.toString().contains("\"request_changes\"")) {
+        content.addView(ui.text(ui.t("Review feedback"), 11, ui.muted));
+        content.addView(ui.space(6));
+        feedback = ui.field(ui.t("Describe the changes needed"), false);
+        feedback.setContentDescription(ui.t("Review feedback"));
+        feedback.setSingleLine(false);
+        feedback.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        feedback.setMinLines(2);
+        feedback.setMaxLines(4);
+        feedback.setGravity(Gravity.TOP);
+        ui.typography(feedback, 12, ui.text, 400);
+        feedback.setText(draft.feedback);
+        feedback.addTextChangedListener(new android.text.TextWatcher() {
+          @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+          @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
+            draft.feedback = s.toString(); updateEnabled();
+          }
+          @Override public void afterTextChanged(android.text.Editable s) {}
+        });
+        content.addView(feedback, new LinearLayout.LayoutParams(-1, -2));
+        pause = new NativeCheckbox(ui);
+        pause.setText(ui.t("Pause after requesting changes"));
+        ui.typography(pause, 11, ui.muted, 400);
+        pause.setChecked(draft.pause);
+        pause.setOnCheckedChangeListener((button, checked) -> draft.pause = checked);
+        content.addView(pause);
+        content.addView(ui.space(6));
+      }
+      TaskButtons actions = new TaskButtons();
+      content.addView(actions, new LinearLayout.LayoutParams(-1, -2));
+      List<String> secondary = new ArrayList<>();
+      for (int i = 0; i < available.length(); i++) {
+        String action = available.optString(i);
+        if (secondaryTaskAction(action)) { secondary.add(action); continue; }
+        Button button = ui.button(ui.t(actionLabel(action)), action.equals("approve_and_merge") || action.equals("confirm"), () -> {
+          if (action.equals("request_changes")) {
+            if (!draft.feedback.trim().isEmpty()) action(value, action, object("feedback", draft.feedback, "pause", draft.pause));
+          } else commandForm(value, action);
+        });
+        buttons.put(action, button);
+        actions.addView(button, new ViewGroup.LayoutParams(-2, -2));
+      }
+      if (!secondary.isEmpty()) {
+        more = ui.icon("more", 17, ui.t("More"), () -> {});
+        more.setOnClickListener(anchor -> {
+          NativePopover menu = NativePopover.actions(ui);
+          for (String action : secondary)
+            menu.actionOption(ui.t(actionLabel(action)), action.equals("cancel") ? "stop" : "settings", action.equals("cancel"), !busy, () -> commandForm(value, action));
+          menu.showActions(more);
+        });
+        actions.addView(more, new ViewGroup.LayoutParams(ui.dp(32), ui.dp(32)));
+      }
+      updateEnabled();
+    }
+
+    void updateEnabled() {
+      for (Map.Entry<String, Button> entry : buttons.entrySet())
+        entry.getValue().setEnabled(!busy && (!entry.getKey().equals("request_changes") || !draft.feedback.trim().isEmpty()));
+      if (feedback != null) feedback.setEnabled(!busy);
+      if (pause != null) pause.setEnabled(!busy);
+      if (more != null) { more.setEnabled(!busy); more.setAlpha(busy ? .45f : 1); }
+    }
+  }
+
+  /** Primary actions wrap at the available width, just like the Web footer. */
+  private final class TaskButtons extends ViewGroup {
+    TaskButtons() { super(ui.context); }
+    @Override protected void onMeasure(int widthSpec, int heightSpec) {
+      int width = MeasureSpec.getSize(widthSpec), x = 0, y = 0, line = 0, gap = ui.dp(6);
+      for (int i = 0; i < getChildCount(); i++) {
+        View child = getChildAt(i);
+        measureChild(child, MeasureSpec.makeMeasureSpec(width, MeasureSpec.AT_MOST), heightSpec);
+        int w = child.getMeasuredWidth(), h = child.getMeasuredHeight();
+        if (x > 0 && x + w > width) { x = 0; y += line + gap; line = 0; }
+        x += w + gap; line = Math.max(line, h);
+      }
+      setMeasuredDimension(width, resolveSize(y + line, heightSpec));
+    }
+    @Override protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
+      int width = right - left, x = 0, y = 0, line = 0, gap = ui.dp(6);
+      boolean rtl = getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
+      for (int i = 0; i < getChildCount(); i++) {
+        View child = getChildAt(i);
+        int w = child.getMeasuredWidth(), h = child.getMeasuredHeight();
+        if (x > 0 && x + w > width) { x = 0; y += line + gap; line = 0; }
+        child.layout(rtl ? width - x - w : x, y, rtl ? width - x : x + w, y + h);
+        x += w + gap; line = Math.max(line, h);
+      }
     }
   }
 
@@ -1217,6 +1564,12 @@ final class NativeTaskWorkspace extends Dialog {
   private String errorMessage(Exception error) {
     String message = error.getMessage();
     return message == null || message.isEmpty() ? ui.t("Request failed") : message;
+  }
+
+  private void showError(Exception error) {
+    if (closed) return;
+    notice.setText(errorMessage(error));
+    notice.setVisibility(View.VISIBLE);
   }
 
   private void showDiff(String query) {
@@ -1518,20 +1871,7 @@ final class NativeTaskWorkspace extends Dialog {
           });
       return;
     }
-    EditText reason =
-        field(action.equals("request_changes") ? "Review feedback" : "Reason", "", true);
-    if (action.equals("request_changes")) {
-      CheckBox pause = new NativeCheckbox(ui);
-      pause.setText(ui.t("Pause after requesting changes"));
-      body.addView(pause);
-      button(
-          actionLabel(action),
-          () ->
-              action(
-                  value,
-                  action,
-                  object("feedback", reason.getText().toString(), "pause", pause.isChecked())));
-    } else
+    EditText reason = field("Reason", "", true);
       request(
           "/api/project-plugins/"
               + value.optString("project_id")
@@ -1562,6 +1902,10 @@ final class NativeTaskWorkspace extends Dialog {
   }
 
   private void newTask(JSONObject source) {
+    newTask(taskEndpoint(), source);
+  }
+
+  private void newTask(String path, JSONObject source) {
     editing = true;
     epoch++;
     toolbar.setVisibility(View.GONE);
@@ -1570,7 +1914,6 @@ final class NativeTaskWorkspace extends Dialog {
     notice.setVisibility(View.VISIBLE);
     notice.setText(ui.t("Loading…"));
     heading("New task");
-    String path = taskEndpoint();
     request(path + "/task-config", config -> {
       notice.setText("");
       notice.setVisibility(View.GONE);
@@ -1732,7 +2075,12 @@ final class NativeTaskWorkspace extends Dialog {
                                   input.put("config_version", resolution.optInt("config_version"));
                                 } catch (JSONException ignored) {
                                 }
-                                save(path + "/tasks", input, this::load);
+                                save(path + "/tasks", input, created -> {
+                                  selected = created.optString("id");
+                                  selectedProject = created.optString("project_id");
+                                  lastValue = "";
+                                  load();
+                                });
                               })
                           .show();
                     });
@@ -1773,8 +2121,9 @@ final class NativeTaskWorkspace extends Dialog {
   private void planning() {
     if (board == null) return;
     boolean edit = board.optBoolean("can_edit");
+    List<JSONObject> ordered = planningItems();
     LinearLayout actions = ui.row();
-    actions.addView(ui.icon("menu", 17, ui.t("Collections"), this::planningNavigation));
+    actions.setPadding(0, ui.dp(16), 0, ui.dp(12));
     String name = savedView == null ? ui.t("All items") : savedView.optString("name");
     JSONArray collections = board.optJSONArray("collections");
     if (savedView == null && collections != null)
@@ -1786,48 +2135,34 @@ final class NativeTaskWorkspace extends Dialog {
     context.setSingleLine(true);
     context.setEllipsize(android.text.TextUtils.TruncateAt.END);
     actions.addView(context, new LinearLayout.LayoutParams(0, -2, 1));
+    TextView count = ui.text(String.valueOf(ordered.size()), 11, ui.muted);
+    count.setPadding(ui.dp(8), 0, ui.dp(12), 0);
+    actions.addView(count);
     if (!edit) {
       TextView readOnly = ui.text(ui.t("Read-only"), 12, ui.muted);
       readOnly.setPadding(ui.dp(8), 0, ui.dp(8), 0);
       actions.addView(readOnly);
     }
-    NativeUi.IconButton add = ui.icon("plus", 17, ui.t("Add item"), () -> itemForm(newPlanningItem("status", "draft")));
+    Button add = ui.button(ui.t("Add item"), true, () -> itemForm(newPlanningItem("status", "draft")));
+    ui.setButtonIcon(add, "plus", 15, false);
+    add.setContentDescription(ui.t("Add item"));
     add.setEnabled(edit);
     actions.addView(add);
     NativeUi.IconButton more = ui.icon("more", 17, ui.t("More"), () -> {});
     more.setOnClickListener(view -> planningActions(more));
     actions.addView(more);
     body.addView(actions);
-    body.addView(ui.space(12));
-    NativeTabs modes = new NativeTabs(ui, ui.t("View"), NativeTabs.Size.COMPACT);
-    modes.addTab("kanban", ui.t("Kanban"), () -> { boardView = "kanban"; render(); });
-    modes.addTab("table", ui.t("Table"), () -> { boardView = "table"; render(); });
-    modes.select(boardView);
-    body.addView(modes, new LinearLayout.LayoutParams(-1, -2));
-    body.addView(ui.space(12));
-    EditText search = ui.field(ui.t("Search items"), false);
-    search.setText(query);
-    search.setSingleLine(true);
-    search.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
-    search.setOnEditorActionListener((v, action, event) -> {
-      query = search.getText().toString(); render(); return true;
-    });
-    body.addView(search, new LinearLayout.LayoutParams(-1, -2));
-    body.addView(ui.space(10));
-    button("Filters", this::planningFilters);
-    JSONArray items = board.optJSONArray("items");
-    List<JSONObject> ordered = new ArrayList<>();
-    if (items != null) for (int i = 0; i < items.length(); i++) ordered.add(items.optJSONObject(i));
-    ordered.sort(
-        (a, b) -> {
-          if (sortBy.equals("manual"))
-            return orderIndex(a.optString("id")) - orderIndex(b.optString("id"));
-          int result =
-              sortBy.equals("updated_at")
-                  ? Long.compare(a.optLong(sortBy), b.optLong(sortBy))
-                  : a.optString(sortBy).compareToIgnoreCase(b.optString(sortBy));
-          return sortDescending ? -result : result;
-        });
+    planningFilterBar();
+    if (collections != null)
+      for (int i = 0; i < collections.length(); i++) {
+        JSONObject value = collections.optJSONObject(i);
+        if (value.optString("id").equals(collection) && !value.optString("description").isEmpty()) {
+          ScrollView description = new ScrollView(ui.context);
+          description.addView(NativeMarkdown.view(ui, value.optString("description"), false, openExternal));
+          body.addView(description, new LinearLayout.LayoutParams(-1, ui.dp(100)));
+        }
+      }
+    morePages();
     List<String> groups = new ArrayList<>();
     if (groupBy.equals("status")) {
       groups.addAll(List.of("draft", "ready", "running", "review", "done"));
@@ -1837,18 +2172,10 @@ final class NativeTaskWorkspace extends Dialog {
     else
       for (JSONObject item : ordered)
         if (!groups.contains(item.optString(groupBy))) groups.add(item.optString(groupBy));
+    if (!groupBy.equals("status")) Collections.sort(groups);
     Map<String, List<JSONObject>> grouped = new LinkedHashMap<>();
     for (String state : groups) grouped.put(state, new ArrayList<>());
     for (JSONObject item : ordered) {
-      if (item.optBoolean("archived")
-          || !query.isEmpty()
-              && !(item.optString("title") + item.optString("description"))
-                  .toLowerCase()
-                  .contains(query.toLowerCase())
-          || !assignee.isEmpty() && !item.optString("assignee").equals(assignee)
-          || !priority.isEmpty() && !item.optString("priority").equals(priority)) continue;
-      if (!collection.isEmpty()
-          && !matchesCollection(item.optJSONArray("collections"), collection)) continue;
       List<JSONObject> group = grouped.get(item.optString(groupBy));
       if (group != null) group.add(item);
     }
@@ -1859,9 +2186,10 @@ final class NativeTaskWorkspace extends Dialog {
         LinearLayout header = ui.row();
         String label = groupBy.equals("status") ? ui.t(planningStatus(state))
             : groupBy.equals("assignee") ? assigneeName(state) : state;
-        TextView heading = ui.bold(label, 12);
-        heading.setTextColor(ui.muted);
-        header.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView heading = groupBy.equals("status") ? planningBadge(state) : ui.text(label, 12, ui.text);
+        FrameLayout headingCell = new FrameLayout(ui.context);
+        headingCell.addView(heading, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_VERTICAL));
+        header.addView(headingCell, new LinearLayout.LayoutParams(0, -2, 1));
         header.addView(ui.text(String.valueOf(grouped.get(state).size()), 11, ui.muted));
         if (!groupBy.equals("status") || state.equals("draft") || state.equals("ready")) {
           NativeUi.IconButton addItem = ui.icon("plus", 16, ui.t("Add item"), () -> itemForm(newPlanningItem(groupBy, state)));
@@ -1883,10 +2211,147 @@ final class NativeTaskWorkspace extends Dialog {
       pagerBounds.leftMargin = -body.getPaddingLeft();
       pagerBounds.rightMargin = -body.getPaddingRight();
       body.addView(pager, pagerBounds);
-    } else
-      for (List<JSONObject> group : grouped.values())
-        for (JSONObject item : group) button(itemSummary(item), () -> itemForm(item));
-    morePages();
+    } else planningTable(ordered);
+  }
+
+  private List<JSONObject> planningItems() {
+    List<JSONObject> items = new ArrayList<>();
+    JSONArray values = board.optJSONArray("items");
+    if (values != null) for (int i = 0; i < values.length(); i++) {
+      JSONObject item = values.optJSONObject(i);
+      if (item == null || item.optBoolean("archived")
+          || !(item.optString("title") + item.optString("description")).toLowerCase(Locale.ROOT).contains(query.toLowerCase(Locale.ROOT))
+          || !assignee.isEmpty() && !item.optString("assignee").equals(assignee)
+          || !priority.isEmpty() && !item.optString("priority").equals(priority)
+          || !collection.isEmpty() && !matchesCollection(item.optJSONArray("collections"), collection)) continue;
+      items.add(item);
+    }
+    items.sort((a, b) -> {
+      if (sortBy.equals("manual")) return Integer.compare(orderIndex(a.optString("id")), orderIndex(b.optString("id")));
+      int result = sortBy.equals("updated_at") ? Long.compare(a.optLong(sortBy), b.optLong(sortBy))
+          : a.optString(sortBy).compareToIgnoreCase(b.optString(sortBy));
+      return result == 0 ? a.optString("id").compareTo(b.optString("id")) : sortDescending ? -result : result;
+    });
+    return items;
+  }
+
+  private NativeSelect planningSelect(String label, String selected, List<String> values, List<String> names, Consumer<String> change) {
+    NativeSelect select = new NativeSelect(ui, ui.t(label), selected, values.toArray(new String[0]),
+        names.toArray(new String[0]), false, change);
+    select.setPadding(ui.dp(8), ui.dp(5), ui.dp(8), ui.dp(5));
+    select.setMinimumHeight(ui.dp(30));
+    return select;
+  }
+
+  private void planningFilterBar() {
+    LinearLayout filters = ui.row();
+    filters.addView(planningSelect("Group by", groupBy, List.of("status", "priority", "assignee"),
+        List.of(ui.t("Status"), ui.t("Priority"), ui.t("Assignee")), next -> { groupBy = next; render(); }),
+        new LinearLayout.LayoutParams(0, -2, 1));
+    filters.addView(new View(ui.context), new LinearLayout.LayoutParams(ui.dp(8), 1));
+    filters.addView(planningSelect("Sort by", sortBy, List.of("manual", "title", "priority", "updated_at", "status"),
+        List.of(ui.t("Manual order"), ui.t("Title"), ui.t("Priority"), ui.t("Updated"), ui.t("Status")), next -> { sortBy = next; render(); }),
+        new LinearLayout.LayoutParams(0, -2, 1));
+    filters.addView(ui.icon("settings", 16, ui.t("Filters"), this::planningFilters));
+    body.addView(filters);
+    body.addView(ui.space(8));
+    LinearLayout options = ui.row();
+    CheckBox descending = new NativeCheckbox(ui);
+    descending.setText(ui.t("Descending"));
+    descending.setChecked(sortDescending);
+    descending.setOnCheckedChangeListener((view, checked) -> { sortDescending = checked; render(); });
+    options.addView(descending, new LinearLayout.LayoutParams(0, -2, 1));
+    options.addView(planningSelect("Priority", priority, List.of("", "P1", "P2", "P3"),
+        List.of(ui.t("All priorities"), "P1", "P2", "P3"), next -> { priority = next; planningChanged(); }));
+    if (boardView.equals("table")) options.addView(ui.icon("columns", 16, ui.t("Visible columns"), this::planningFilters));
+    body.addView(options);
+    body.addView(ui.space(12));
+    body.addView(ui.divider());
+  }
+
+  private void planningChanged() {
+    editing = false;
+    lastValue = "";
+    render();
+    load();
+  }
+
+  private TextView planningBadge(String state) {
+    TextView badge = taskBadge(object("status", state));
+    badge.setText(ui.t(planningStatus(state)));
+    return badge;
+  }
+
+  private String planningColumn(String key) {
+    switch (key) {
+      case "title": return "Title";
+      case "status": return "Status";
+      case "priority": return "Priority";
+      case "assignee": return "Assignee";
+      case "labels": return "Labels";
+      default: return "Tasks";
+    }
+  }
+
+  private int planningColumnWidth(String key) { return ui.dp(key.equals("title") ? 220 : key.equals("assignee") || key.equals("labels") ? 160 : 120); }
+
+  private String planningValue(JSONObject item, String key) {
+    String value = item.optString(key);
+    switch (key) {
+      case "status": return ui.t(planningStatus(value));
+      case "assignee": return value.equals(account) ? ui.t("Assigned to me") : assigneeName(value);
+      case "labels": return join(item.optJSONArray("labels"), " · ");
+      case "task": return item.optString("task_id").substring(0, Math.min(8, item.optString("task_id").length()));
+      default: return value;
+    }
+  }
+
+  private void planningTable(List<JSONObject> items) {
+    HorizontalScrollView horizontal = new HorizontalScrollView(ui.context);
+    horizontal.setContentDescription(ui.t("Table"));
+    horizontal.setFillViewport(true);
+    LinearLayout table = ui.column();
+    LinearLayout headings = ui.row();
+    headings.setBackgroundColor(ui.surface);
+    for (int i = 0; i < visibleColumns.length(); i++) {
+      String key = visibleColumns.optString(i);
+      Button heading = ui.button(ui.t(planningColumn(key)), false, () -> {
+        sortBy = List.of("task", "labels", "assignee").contains(key) ? "title" : key;
+        sortDescending = !sortDescending; render();
+      });
+      heading.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+      heading.setBackgroundColor(ui.surface);
+      if (sortBy.equals(key)) {
+        ui.setButtonIcon(heading, sortDescending ? "arrow_down" : "arrow_up", 12, true);
+        androidx.core.view.ViewCompat.setStateDescription(heading,
+            ui.t(sortDescending ? "Descending" : "Sort by") + ": " + ui.t(planningColumn(key)));
+      }
+      headings.addView(heading, new LinearLayout.LayoutParams(planningColumnWidth(key), ui.dp(44)));
+    }
+    table.addView(headings);
+    table.addView(ui.divider());
+    ScrollView rows = new ScrollView(ui.context);
+    LinearLayout content = ui.column();
+    for (JSONObject item : items) {
+      LinearLayout row = ui.row();
+      row.setContentDescription(itemSummary(item));
+      row.setBackground(ui.states(ui.surface, 0, 0, ui.hover, ui.surface));
+      row.setOnClickListener(view -> itemForm(item));
+      ui.focusOnPress(row); ui.buttonKeys(row);
+      for (int i = 0; i < visibleColumns.length(); i++) {
+        String key = visibleColumns.optString(i);
+        FrameLayout cell = new FrameLayout(ui.context);
+        cell.setPadding(ui.dp(10), ui.dp(12), ui.dp(10), ui.dp(12));
+        TextView value = key.equals("status") ? planningBadge(item.optString("status")) : ui.text(planningValue(item, key), 12, ui.text);
+        cell.addView(value, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_VERTICAL));
+        row.addView(cell, new LinearLayout.LayoutParams(planningColumnWidth(key), -2));
+      }
+      content.addView(row); content.addView(ui.divider());
+    }
+    rows.addView(content);
+    table.addView(rows, new LinearLayout.LayoutParams(-1, 0, 1));
+    horizontal.addView(table, new HorizontalScrollView.LayoutParams(-2, -1));
+    body.addView(horizontal, new LinearLayout.LayoutParams(-1, 0, 1));
   }
 
   private JSONObject newPlanningItem(String group, String value) {
@@ -1898,19 +2363,43 @@ final class NativeTaskWorkspace extends Dialog {
   }
 
   private void planningCard(LinearLayout column, JSONObject item) {
-    LinearLayout card = ui.padded(14, 12);
+    LinearLayout card = ui.padded(13, 13);
     card.setBackground(ui.shape(ui.surface, 7, ui.line));
-    card.addView(ui.bold(item.optString("title"), 13));
+    TextView title = ui.text(item.optString("title"), 13, ui.text);
+    ui.typography(title, 13, ui.text, 500);
+    ui.lineHeight(title, 1.6f);
+    card.addView(title);
     String owner = item.optString("assignee");
-    TextView metadata = ui.text(item.optString("priority") + " · "
-        + (owner.equals(account) ? ui.t("Assigned to me") : assigneeName(owner)), 11, ui.muted);
+    LinearLayout metadata = ui.row();
     metadata.setPadding(0, ui.dp(10), 0, 0);
+    TextView priorityLabel = ui.text(item.optString("priority"), 10, ui.muted);
+    priorityLabel.setPadding(ui.dp(5), 0, ui.dp(5), 0);
+    priorityLabel.setBackground(ui.shape(ui.surface, 4, ui.line));
+    metadata.addView(priorityLabel);
+    TextView ownerLabel = ui.text(owner.equals(account) ? ui.t("Assigned to me") : assigneeName(owner), 11, ui.muted);
+    ownerLabel.setPadding(ui.dp(8), 0, 0, 0);
+    ownerLabel.setSingleLine(true);
+    ownerLabel.setEllipsize(android.text.TextUtils.TruncateAt.END);
+    metadata.addView(ownerLabel, new LinearLayout.LayoutParams(0, -2, 1));
     card.addView(metadata);
     String labels = join(item.optJSONArray("labels"));
     if (!labels.isEmpty()) {
       TextView tags = ui.text(labels, 10, ui.muted);
       tags.setPadding(0, ui.dp(8), 0, 0);
       card.addView(tags);
+    }
+    if (!item.optString("task_id").isEmpty()) {
+      TextView taskLink = ui.text(planningValue(item, "task"), 10, ui.muted);
+      ui.setButtonIcon(taskLink, "list_todo", 12, false);
+      taskLink.setPadding(0, ui.dp(10), 0, 0);
+      card.addView(taskLink);
+    }
+    if (board.optBoolean("can_edit")) {
+      LinearLayout order = ui.row();
+      order.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+      order.addView(ui.icon("arrow_up", 13, ui.t("Move up"), () -> moveItem(item, -1)));
+      order.addView(ui.icon("arrow_down", 13, ui.t("Move down"), () -> moveItem(item, 1)));
+      card.addView(order);
     }
     card.setContentDescription(itemSummary(item));
     card.setOnClickListener(view -> itemForm(item));
@@ -1937,14 +2426,22 @@ final class NativeTaskWorkspace extends Dialog {
     body.removeAllViews();
     heading("Collections");
     boolean edit = board.optBoolean("can_edit");
+    TextView projectLabel = ui.bold(projectName, 15);
+    body.addView(projectLabel);
+    body.addView(ui.space(12));
+    EditText search = field("Search items", query, false);
+    search.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+    Runnable applySearch = () -> { query = search.getText().toString(); planningChanged(); };
+    search.setOnEditorActionListener((view, action, event) -> { applySearch.run(); return true; });
+    button("Apply", applySearch);
     button("All items", () -> {
       collection = "";
       savedView = null;
       itemOrder = new JSONArray();
-      editing = false;
-      render();
+      planningChanged();
     });
     JSONArray saved = board.optJSONArray("views");
+    heading("Saved views");
     if (saved != null)
       for (int i = 0; i < saved.length(); i++) {
         JSONObject view = saved.optJSONObject(i);
@@ -1961,12 +2458,12 @@ final class NativeTaskWorkspace extends Dialog {
               sortDescending = view.optBoolean("descending");
               itemOrder =
                   view.optJSONArray("order") == null ? new JSONArray() : view.optJSONArray("order");
-              if (view.optJSONArray("columns") != null)
+              if (view.optJSONArray("columns") != null && view.optJSONArray("columns").length() > 0)
                 visibleColumns = view.optJSONArray("columns");
+              else visibleColumns = new JSONArray(List.of("title", "status", "priority", "assignee", "labels", "task"));
               JSONArray refs = view.optJSONArray("collections");
               collection = refs == null ? "" : joinCSV(refs);
-              editing = false;
-              render();
+              planningChanged();
             });
       }
     if (savedView != null) {
@@ -2014,13 +2511,19 @@ final class NativeTaskWorkspace extends Dialog {
       }
     scope.onChange(next -> {
       if (!next.equals(collection)) {
-        scope.bind(next); collection = next; savedView = null; itemOrder = new JSONArray(); editing = false; render();
+        scope.bind(next); collection = next; savedView = null; itemOrder = new JSONArray();
+        if (collections != null) for (int i = 0; i < collections.length(); i++) {
+          JSONObject value = collections.optJSONObject(i);
+          if (value.optString("id").equals(next) && value.optJSONArray("order") != null) itemOrder = value.optJSONArray("order");
+        }
+        planningChanged();
       }
     });
     button("Assigned to me", () -> {
       assignee = assignee.isEmpty() ? account : "";
-      editing = false; render();
+      planningChanged();
     });
+    button("Awaiting my review", () -> { awaitingReview = !awaitingReview; planningChanged(); });
     button("Back", () -> { editing = false; render(); });
   }
 
@@ -2148,10 +2651,10 @@ final class NativeTaskWorkspace extends Dialog {
     descending.setChecked(sortDescending);
     body.addView(descending);
     List<CheckBox> fields = new ArrayList<>();
-    heading("Visible columns");
-    for (String name : List.of("title", "status", "priority", "assignee", "labels", "task")) {
+    if (boardView.equals("table")) heading("Visible columns");
+    for (String name : boardView.equals("table") ? List.of("title", "status", "priority", "assignee", "labels", "task") : List.<String>of()) {
       CheckBox field = new NativeCheckbox(ui);
-      field.setText(name);
+      field.setText(ui.t(planningColumn(name)));
       field.setTag(name);
       field.setChecked(contains(visibleColumns, name));
       field.setEnabled(!name.equals("title"));
@@ -2165,10 +2668,11 @@ final class NativeTaskWorkspace extends Dialog {
           sortBy = choice(sort);
           priority = choice(filter);
           sortDescending = descending.isChecked();
-          visibleColumns = new JSONArray();
-          for (CheckBox field : fields) if (field.isChecked()) visibleColumns.put(field.getTag());
-          editing = false;
-          render();
+          if (boardView.equals("table")) {
+            visibleColumns = new JSONArray();
+            for (CheckBox field : fields) if (field.isChecked()) visibleColumns.put(field.getTag());
+          }
+          planningChanged();
         });
     button(
         "Back",
@@ -2363,11 +2867,9 @@ final class NativeTaskWorkspace extends Dialog {
   }
 
   private void moveItem(JSONObject item, int delta) {
-    JSONArray items = board.optJSONArray("items");
+    if (busy || board == null || !board.optBoolean("can_edit")) return;
     List<String> order = new ArrayList<>();
-    if (items != null)
-      for (int i = 0; i < items.length(); i++) order.add(items.optJSONObject(i).optString("id"));
-    order.sort((a, b) -> orderIndex(a) - orderIndex(b));
+    for (JSONObject value : planningItems()) order.add(value.optString("id"));
     int index = order.indexOf(item.optString("id")), next = index + delta;
     if (index < 0 || next < 0 || next >= order.size()) return;
     Collections.swap(order, index, next);
@@ -2397,19 +2899,28 @@ final class NativeTaskWorkspace extends Dialog {
               new JSONArray(),
               "group_by",
               groupBy,
+              "search", query,
+              "priority", priority,
+              "assignee", assignee,
+              "columns", visibleColumns,
               "sort_by",
               "manual");
     try {
       value.put("order", itemOrder);
+      if (kind.equals("views")) value.put("sort_by", "manual");
     } catch (JSONException ignored) {
     }
     save("/api/project-plugins/" + planningProject() + "/kanban/" + kind, value, this::load);
   }
 
   private static String join(JSONArray values) {
+    return join(values, ", ");
+  }
+
+  private static String join(JSONArray values, String separator) {
     List<String> out = new ArrayList<>();
     if (values != null) for (int i = 0; i < values.length(); i++) out.add(values.optString(i));
-    return String.join(", ", out);
+    return String.join(separator, out);
   }
 
   private static String joinCSV(JSONArray values) {
@@ -2483,7 +2994,7 @@ final class NativeTaskWorkspace extends Dialog {
                     contents.getBytes(java.nio.charset.StandardCharsets.UTF_8)),
                 markdown ? "spool-planning.md" : "spool-planning.json");
           } catch (Exception error) {
-            notice.setText(error.getMessage());
+            showError(error);
           }
         });
   }
@@ -2502,10 +3013,10 @@ final class NativeTaskWorkspace extends Dialog {
                 new JSONObject(new String(bytes, java.nio.charset.StandardCharsets.UTF_8));
             save("/api/project-plugins/" + planningProject() + "/kanban/import", value, this::load);
           } catch (Exception error) {
-            notice.setText(error.getMessage());
+            showError(error);
           }
         },
-        error -> notice.setText(error.getMessage()));
+        this::showError);
   }
 
   private boolean canEditTaskSettings(JSONObject config) {
@@ -2544,6 +3055,12 @@ final class NativeTaskWorkspace extends Dialog {
 
   private void projectSettings() {
     editing = true;
+    epoch++;
+    taskNavigationScroll.setVisibility(View.GONE);
+    taskHeading.setVisibility(View.GONE);
+    taskActionScroll.setVisibility(View.GONE);
+    header.setVisibility(View.VISIBLE);
+    toolbar.setVisibility(View.VISIBLE);
     body.removeAllViews();
     scroll.scrollTo(0, 0);
     notice.setText("");
@@ -2709,8 +3226,7 @@ final class NativeTaskWorkspace extends Dialog {
                             "bot_bindings", restrictBots.isChecked() ? bindings : JSONObject.NULL);
                         save(taskEndpoint() + "/task-config", next, this::load);
                       } catch (Exception error) {
-                        notice.setVisibility(View.VISIBLE);
-                        notice.setText(error.getMessage());
+                        showError(error);
                       }
                     });
                 settingsActions.addView(ui.divider());

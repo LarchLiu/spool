@@ -7,6 +7,7 @@ import android.os.Looper;
 import android.view.*;
 import android.widget.*;
 import java.util.*;
+import java.util.function.Consumer;
 import org.json.*;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -49,11 +50,14 @@ public class NativeTaskWorkspaceTest {
       layout(root, 360, 800);
       assertNotNull(text(root, "Review the output"));
       assertNull(text(root, "Export Markdown"));
-      button(root, "Table").performClick();
-      assertNotNull(text(root, "Review the output · Awaiting review · P1 · Assigned to me · delivery · "));
+      description(root, "Table").performClick();
+      assertNotNull(text(root, "Review the output"));
+      assertNotNull(text(root, "Awaiting review"));
+      assertNotNull(text(root, "Assigned to me"));
+      assertNotNull(button(root, "Title"));
       description(root, "Collections").performClick();
       button(root, "Delivery table").performClick();
-      assertNotNull(button(root, "Review the output"));
+      assertNotNull(description(root, "Review the output"));
       description(root, "More").performClick();
       assertNotNull(ui.activePopover);
       assertNotNull(text(ui.activePopover.content, "Export Markdown"));
@@ -66,6 +70,75 @@ public class NativeTaskWorkspaceTest {
       tap(root, description(root, "Add item"));
       assertNotNull(field(root, "Title"));
       window.dismiss();
+    }
+  }
+
+  private TextView notice(View root) {
+    if (root instanceof TextView && root.getAccessibilityLiveRegion() == View.ACCESSIBILITY_LIVE_REGION_POLITE)
+      return (TextView) root;
+    if (root instanceof ViewGroup)
+      for (int i = 0; i < ((ViewGroup) root).getChildCount(); i++) {
+        TextView found = notice(((ViewGroup) root).getChildAt(i));
+        if (found != null) return found;
+      }
+    return null;
+  }
+
+  @Test
+  public void planningImportFailuresShowTheHiddenNotice() throws Exception {
+    RuntimeEnvironment.setQualifiers("w360dp-h800dp-mdpi");
+    for (boolean unreadable : new boolean[] {true, false})
+      try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+        NativeUi ui = new NativeUi(controller.get(), false, "en");
+        JSONObject board = new JSONObject().put("can_edit", true).put("items", new JSONArray())
+            .put("collections", new JSONArray()).put("views", new JSONArray());
+        NativeTaskWorkspace window = new NativeTaskWorkspace(ui, "project-one", "owner", "Example", "kanban",
+            (path, done) -> done.done(board, null),
+            (path, input, done) -> fail("invalid files must not be imported"));
+        List<Consumer<Exception>> failures = new ArrayList<>();
+        List<Consumer<JSONArray>> files = new ArrayList<>();
+        window.attachmentPicker = (done, failed) -> { files.add(done); failures.add(failed); };
+        try {
+          window.show();
+          View root = window.getWindow().getDecorView();
+          layout(root, 360, 800);
+          TextView notice = notice(root);
+          assertNotNull(notice);
+          assertFalse("successful loads hide the empty notice", notice.isShown());
+          description(root, "More").performClick();
+          ((View) text(ui.activePopover.content, "Import planning").getParent()).performClick();
+          if (unreadable) failures.get(0).accept(new java.io.IOException("Could not read selected file"));
+          else files.get(0).accept(new JSONArray().put(new JSONObject().put("data",
+              android.util.Base64.encodeToString("not JSON".getBytes(java.nio.charset.StandardCharsets.UTF_8), android.util.Base64.NO_WRAP))));
+          layout(root, 360, 800);
+          assertTrue("file read and JSON errors must be visible", notice.isShown());
+          assertFalse(notice.getText().toString().isEmpty());
+          if (unreadable) assertEquals("Could not read selected file", notice.getText().toString());
+        } finally { window.dismiss(); }
+      }
+  }
+
+  @Test
+  public void planningExportFailureShowsTheHiddenNotice() throws Exception {
+    RuntimeEnvironment.setQualifiers("w360dp-h800dp-mdpi");
+    try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+      NativeUi ui = new NativeUi(controller.get(), false, "en");
+      JSONObject board = new JSONObject().put("can_edit", true).put("items", new JSONArray())
+          .put("collections", new JSONArray()).put("views", new JSONArray());
+      NativeTaskWorkspace window = new NativeTaskWorkspace(ui, "project-one", "owner", "Example", "kanban",
+          (path, done) -> done.done(board, null), (path, input, done) -> fail("export must not write"));
+      window.exportFile = (data, name) -> { throw new IllegalStateException("Could not save exported file"); };
+      try {
+        window.show();
+        View root = window.getWindow().getDecorView();
+        layout(root, 360, 800);
+        assertFalse(notice(root).isShown());
+        description(root, "More").performClick();
+        ((View) text(ui.activePopover.content, "Export").getParent()).performClick();
+        layout(root, 360, 800);
+        assertTrue(notice(root).isShown());
+        assertEquals("Could not save exported file", notice(root).getText().toString());
+      } finally { window.dismiss(); }
     }
   }
 
@@ -99,6 +172,8 @@ public class NativeTaskWorkspaceTest {
   }
 
   private void gesture(View root, View target, float fromX, float toX, float fromY, float toY, int steps) {
+    NativeKanbanPager board = pager(root);
+    int before = board == null ? 0 : board.computeHorizontalScrollOffset();
     int[] location = new int[2];
     target.getLocationInWindow(location);
     long start = android.os.SystemClock.uptimeMillis();
@@ -109,6 +184,11 @@ public class NativeTaskWorkspaceTest {
           location[1] + target.getHeight() * (fromY + (toY - fromY) * i / steps), 0);
       root.dispatchTouchEvent(event);
       event.recycle();
+      if (board != null && steps > 1 && i == steps / 2 && Math.abs(toX - fromX) > Math.abs(toY - fromY)) {
+        int movement = Math.abs(board.computeHorizontalScrollOffset() - before);
+        assertTrue("columns must move with the finger before touch-up", movement > 10);
+        assertTrue("a drag must not jump immediately to the next page", movement < board.getWidth());
+      }
     }
     Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(800));
   }
@@ -220,9 +300,12 @@ public class NativeTaskWorkspaceTest {
       assertEquals(1, manager.findFirstCompletelyVisibleItemPosition());
       assertEquals(headingTop, column.getChildAt(0).getTop());
       drag(root, cards, 0.85f, 0.15f, 0.6f, 0.6f);
-      assertEquals("gestures starting inside the column do not page", 1, manager.findFirstCompletelyVisibleItemPosition());
+      assertEquals("horizontal drags inside the column page", 2, manager.findFirstCompletelyVisibleItemPosition());
+      assertSame("paging from a card must not open its editor", pager, pager(root));
+      drag(root, pager, 0.15f, 0.85f, 0.6f, 0.6f);
+      assertEquals(1, manager.findFirstCompletelyVisibleItemPosition());
       assertTrue("the pager's side gutter belongs to the board, not the column", column.getLeft() > 0);
-      assertSame("a rejected horizontal drag must not open a card", pager, pager(root));
+      assertSame("a horizontal drag must not open a card", pager, pager(root));
       float sideGutter = 0.75f * column.getLeft() / pager.getWidth();
       drag(root, pager, sideGutter, sideGutter + 0.7f, 0.6f, 0.6f);
       assertEquals("horizontal swipes starting beside a column also page", 0, manager.findFirstCompletelyVisibleItemPosition());
@@ -368,9 +451,10 @@ public class NativeTaskWorkspaceTest {
       button(root, "Save").performClick();
       assertEquals("100000002", writes.get(0).getString("assignee"));
       layout(root, 500, 800);
-      assertNotNull(text(root, "P1 · Reviewer · Office"));
-      button(root, "Table").performClick();
-      assertNotNull(button(root, "Assigned card · Draft · P1 · Reviewer · Office ·  · "));
+      assertNotNull(text(root, "Reviewer · Office"));
+      description(root, "Table").performClick();
+      assertNotNull(text(root, "Assigned card"));
+      assertNotNull(text(root, "Reviewer · Office"));
       description(root, "Add item").performClick();
       assignee = (NativeSelect) description(root, "Assignee");
       assignee.open(false);
@@ -405,12 +489,142 @@ public class NativeTaskWorkspaceTest {
     }
   }
 
+  @Test
+  @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+  public void planningTableUsesVisibleColumnsAndGlobalSortAndRestoresFilters() throws Exception {
+    RuntimeEnvironment.setQualifiers("w360dp-h800dp-mdpi");
+    try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+      NativeUi ui = new NativeUi(controller.get(), false, "en");
+      JSONArray items = new JSONArray();
+      for (String title : List.of("Zulu item", "Alpha item", "Archived item"))
+        items.put(new JSONObject().put("id", title).put("title", title)
+            .put("status", title.startsWith("Zulu") ? "draft" : "ready")
+            .put("priority", "P1").put("assignee", "owner").put("task_id", "task-123456789")
+            .put("archived", title.startsWith("Archived"))
+            .put("labels", new JSONArray()).put("collections", new JSONArray().put("delivery")));
+      JSONObject view = new JSONObject().put("id", "view-one").put("name", "Delivery table")
+          .put("type", "table").put("search", "item").put("priority", "P1").put("assignee", "owner")
+          .put("sort_by", "title").put("group_by", "status")
+          .put("collections", new JSONArray().put("delivery"))
+          .put("columns", new JSONArray(List.of("title", "priority", "task")));
+      JSONObject board = new JSONObject().put("can_edit", true).put("items", items)
+          .put("views", new JSONArray().put(view)).put("collections", new JSONArray());
+      List<String> reads = new ArrayList<>();
+      NativeFileBrowser.Read read = (path, done) -> { reads.add(path); done.done(board, null); };
+      NativeTaskWorkspace window = new NativeTaskWorkspace(ui, "project-one", "owner", "Example", "kanban", read, (path, value, done) -> {});
+      window.show();
+      View root = window.getWindow().getDecorView();
+      layout(root, 360, 800);
+      description(root, "Collections").performClick();
+      button(root, "Delivery table").performClick();
+      layout(root, 360, 800);
+      android.net.Uri request = android.net.Uri.parse(reads.get(reads.size() - 1));
+      assertEquals("delivery", request.getQueryParameter("collections"));
+      assertEquals("item", request.getQueryParameter("search"));
+      assertEquals("P1", request.getQueryParameter("priority"));
+      assertEquals("owner", request.getQueryParameter("assignee"));
+      assertNull(text(root, "Archived item"));
+      assertNotNull(button(root, "Title"));
+      assertNotNull(button(root, "Tasks"));
+      assertNull(button(root, "Status"));
+      assertNotNull(text(root, "task-123"));
+      int[] alpha = new int[2], zulu = new int[2];
+      text(root, "Alpha item").getLocationInWindow(alpha);
+      text(root, "Zulu item").getLocationInWindow(zulu);
+      assertTrue("table sorting must span all status groups", alpha[1] < zulu[1]);
+      button(root, "Title").performClick();
+      layout(root, 360, 800);
+      text(root, "Alpha item").getLocationInWindow(alpha);
+      text(root, "Zulu item").getLocationInWindow(zulu);
+      assertTrue("the column header toggles descending order", zulu[1] < alpha[1]);
+      description(root, "Visible columns").performClick();
+      checkbox(root, "Priority").setChecked(false);
+      checkbox(root, "Status").setChecked(true);
+      button(root, "Apply").performClick();
+      layout(root, 360, 800);
+      assertNull(button(root, "Priority"));
+      assertNotNull(button(root, "Status"));
+      description(root, "Collections").performClick();
+      button(root, "Awaiting my review").performClick();
+      request = android.net.Uri.parse(reads.get(reads.size() - 1));
+      assertEquals("true", request.getQueryParameter("awaiting_review"));
+      JSONObject state = window.navigationState();
+      window.dismiss();
+      NativeTaskWorkspace restored = new NativeTaskWorkspace(ui, "project-one", "owner", "Example", "kanban", read, (path, value, done) -> {});
+      restored.restoreNavigation(state);
+      restored.show();
+      layout(restored.getWindow().getDecorView(), 360, 800);
+      assertNotNull(button(restored.getWindow().getDecorView(), "Status"));
+      request = android.net.Uri.parse(reads.get(reads.size() - 1));
+      assertEquals("true", request.getQueryParameter("awaiting_review"));
+      assertEquals("delivery", request.getQueryParameter("collections"));
+      assertEquals("P1", request.getQueryParameter("priority"));
+      assertEquals("item", request.getQueryParameter("search"));
+      restored.dismiss();
+    }
+  }
+
+  @Test
+  public void planningCardReordersTheFilteredViewAndUsesTheRefreshedVersion() throws Exception {
+    RuntimeEnvironment.setQualifiers("w360dp-h800dp-mdpi");
+    try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+      NativeUi ui = new NativeUi(controller.get(), false, "en");
+      JSONArray items = new JSONArray();
+      for (String id : List.of("zulu", "hidden", "alpha"))
+        items.put(new JSONObject().put("id", id).put("title", id).put("status", "draft")
+            .put("priority", id.equals("hidden") ? "P2" : "P1").put("labels", new JSONArray())
+            .put("collections", new JSONArray()));
+      JSONObject view = new JSONObject().put("id", "view-one").put("name", "Priority view")
+          .put("version", 4).put("type", "kanban").put("priority", "P1").put("sort_by", "title");
+      JSONObject board = new JSONObject().put("can_edit", true).put("items", items)
+          .put("views", new JSONArray().put(view)).put("collections", new JSONArray());
+      List<JSONObject> writes = new ArrayList<>();
+      NativeTaskWorkspace window = new NativeTaskWorkspace(ui, "project-one", "owner", "Example", "kanban",
+          (path, done) -> done.done(board, null), (path, value, done) -> {
+            writes.add(value);
+            try {
+              JSONObject saved = new JSONObject(value.toString()).put("version", value.getInt("version") + 1);
+              board.put("views", new JSONArray().put(saved));
+              done.done(saved, null);
+            } catch (JSONException error) { throw new AssertionError(error); }
+          });
+      window.show();
+      View root = window.getWindow().getDecorView();
+      layout(root, 360, 800);
+      description(root, "Collections").performClick();
+      button(root, "Priority view").performClick();
+      layout(root, 360, 800);
+      assertNull(text(root, "hidden"));
+      description(root, "Move down").performClick();
+      assertEquals(1, writes.size());
+      assertEquals("manual", writes.get(0).getString("sort_by"));
+      assertEquals("[\"zulu\",\"alpha\"]", writes.get(0).getJSONArray("order").toString());
+      assertEquals(4, writes.get(0).getInt("version"));
+      layout(root, 360, 800);
+      description(root, "Move down").performClick();
+      assertEquals(2, writes.size());
+      assertEquals(5, writes.get(1).getInt("version"));
+      assertEquals("[\"alpha\",\"zulu\"]", writes.get(1).getJSONArray("order").toString());
+      window.dismiss();
+    }
+  }
+
   private EditText field(View root, String hint) {
     if (root instanceof EditText && hint.equals(String.valueOf(((EditText) root).getHint())))
       return (EditText) root;
     if (root instanceof ViewGroup)
       for (int i = 0; i < ((ViewGroup) root).getChildCount(); i++) {
         EditText found = field(((ViewGroup) root).getChildAt(i), hint);
+        if (found != null) return found;
+      }
+    return null;
+  }
+
+  private CheckBox checkbox(View root, String label) {
+    if (root instanceof CheckBox && ((CheckBox) root).getText().toString().equals(label)) return (CheckBox) root;
+    if (root instanceof ViewGroup)
+      for (int i = 0; i < ((ViewGroup) root).getChildCount(); i++) {
+        CheckBox found = checkbox(((ViewGroup) root).getChildAt(i), label);
         if (found != null) return found;
       }
     return null;
@@ -486,6 +700,7 @@ public class NativeTaskWorkspaceTest {
       View root = window.getWindow().getDecorView();
       assertNotNull(description(root, "Fix cancellation · Awaiting review"));
       description(root, "Fix cancellation · Awaiting review").performClick();
+      layout(root, 360, 800);
       assertNotNull(text(root, "Approve and merge"));
       assertNull(button(root, "Revise requirements"));
       description(root, "More").performClick();
@@ -493,8 +708,9 @@ public class NativeTaskWorkspaceTest {
       ((View) text(ui.activePopover.content, "Revise requirements").getParent()).performClick();
       assertNotNull(field(root, "Title"));
       button(root, "Back").performClick();
-      text(root, "Request changes and continue").performClick();
-      field(root, "Review feedback").setText("Cover cancellation across tasks");
+      assertFalse(button(root, "Request changes and continue").isEnabled());
+      field(root, "Describe the changes needed").setText("Cover cancellation across tasks");
+      assertTrue(button(root, "Request changes and continue").isEnabled());
       button(root, "Request changes and continue").performClick();
       Shadows.shadowOf(Looper.getMainLooper()).idle();
       assertEquals(1, writes.size());
@@ -505,6 +721,124 @@ public class NativeTaskWorkspaceTest {
       assertFalse(writes.get(0).getBoolean("pause"));
       window.dismiss();
       assertFalse(window.isShowing());
+    }
+  }
+
+  private ScrollView enclosingScroll(View view) {
+    for (android.view.ViewParent parent = view.getParent(); parent != null; parent = parent.getParent())
+      if (parent instanceof ScrollView) return (ScrollView) parent;
+    return null;
+  }
+
+  private void screenshot(View root, String name) throws Exception {
+    java.io.File image = new java.io.File(System.getProperty("spool.ui.artifacts"), name + ".png");
+    image.getParentFile().mkdirs();
+    android.graphics.Bitmap bitmap = android.graphics.Bitmap.createBitmap(root.getWidth(), root.getHeight(), android.graphics.Bitmap.Config.ARGB_8888);
+    root.draw(new android.graphics.Canvas(bitmap));
+    try (java.io.FileOutputStream output = new java.io.FileOutputStream(image)) {
+      assertTrue(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, output));
+    } finally { bitmap.recycle(); }
+  }
+
+  @Test
+  @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+  public void taskLayoutKeepsTabsAndReviewFooterOutsideReadingScroll() throws Exception {
+    for (int width : new int[] {360, 500, 1024}) for (boolean dark : new boolean[] {false, true}) {
+      RuntimeEnvironment.setQualifiers("w" + width + "dp-h800dp-mdpi");
+      try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+        NativeUi ui = new NativeUi(controller.get(), dark, "zh-CN");
+        JSONObject task = task().put("result", "## 修复结果\n\n取消操作仅影响当前任务，其他任务继续运行。\n\n" + "执行记录与验证结果。\n\n".repeat(30));
+        task.getJSONObject("spec").put("title", "修复任务取消时的状态同步").put("target", "main");
+        JSONObject page = new JSONObject().put("items", new JSONArray().put(task));
+        JSONObject diff = new JSONObject().put("diff", "+ 取消操作仅影响当前任务");
+        NativeTaskWorkspace window = new NativeTaskWorkspace(ui, "project-one", "owner", "Spool", "tasks", (path, done) -> {
+          if (path.split("\\?")[0].endsWith("/tasks")) done.done(page, null);
+          else if (path.endsWith("/task-one")) done.done(task, null);
+          else if (path.endsWith("/diff")) done.done(diff, null);
+          else done.done(new JSONObject(), null);
+        }, (path, input, done) -> {});
+        window.show();
+        View root = window.getWindow().getDecorView();
+        layout(root, width, 800);
+        String tag = width + (dark ? "-dark" : "-light");
+        screenshot(root, "tasks-list-" + tag);
+        description(root, "修复任务取消时的状态同步 · " + ui.t("Awaiting review")).performClick();
+        layout(root, width, 800);
+        EditText feedback = field(root, ui.t("Describe the changes needed"));
+        Button approve = button(root, ui.t("Approve and merge"));
+        ScrollView footer = enclosingScroll(feedback);
+        TextView result = text(root, ui.t("Review history"));
+        ScrollView reading = enclosingScroll(result);
+        assertNotNull(reading);
+        assertNotSame("review actions must stay outside the reading scroll", reading, footer);
+        assertNull("tabs must stay outside both scroll areas", enclosingScroll(button(root, ui.t("Requirements"))));
+        assertTrue(reading.canScrollVertically(1));
+        int[] before = new int[2], after = new int[2];
+        approve.getLocationInWindow(before);
+        reading.scrollTo(0, 300);
+        approve.getLocationInWindow(after);
+        assertArrayEquals("reading content must not move the footer", before, after);
+        reading.scrollTo(0, 0);
+        screenshot(root, "tasks-review-" + tag);
+        if (width == 360) {
+          feedback.setText("请补充并发任务取消的回归验证。");
+          layout(root, width, 460); // Available window after the keyboard opens.
+          assertTrue("short windows retain a reading area", reading.getHeight() >= 80);
+          assertTrue("the footer is bounded in short windows", footer.getHeight() < 230);
+          footer.fullScroll(View.FOCUS_DOWN);
+          layout(root, width, 460);
+          android.graphics.Rect visible = new android.graphics.Rect();
+          assertTrue("primary actions remain reachable with the IME open", approve.getGlobalVisibleRect(visible));
+          screenshot(root, "tasks-keyboard-" + tag);
+        }
+        if (width == 1024) assertTrue("wide Android keeps task navigation beside detail",
+            description(root, "修复任务取消时的状态同步 · " + ui.t("Awaiting review")).isShown());
+        window.dismiss();
+      }
+    }
+  }
+
+  @Test
+  public void reviewDraftSurvivesTabsRefreshFailureAndPendingSubmission() throws Exception {
+    try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+      NativeUi ui = new NativeUi(controller.get(), false, "en");
+      JSONObject task = task();
+      JSONObject page = new JSONObject().put("items", new JSONArray().put(task));
+      List<JSONObject> writes = new ArrayList<>();
+      List<NativeFileBrowser.Completion> replies = new ArrayList<>();
+      NativeTaskWorkspace window = new NativeTaskWorkspace(ui, "project-one", "owner", "Example", "tasks", (path, done) -> {
+        if (path.endsWith("/task-one")) done.done(task, null);
+        else done.done(page, null);
+      }, (path, input, done) -> { writes.add(input); replies.add(done); });
+      window.selectTask("task-one");
+      window.show();
+      View root = window.getWindow().getDecorView();
+      EditText feedback = field(root, "Describe the changes needed");
+      feedback.setText("Cover cancellation across tasks");
+      checkbox(root, "Pause after requesting changes").setChecked(true);
+      button(root, "Requirements").performClick();
+      assertSame("tab changes preserve the native input and cursor", feedback, field(root, "Describe the changes needed"));
+      task.put("version", 8).put("phase", "updated");
+      refreshTasks();
+      assertSame("polling preserves the active feedback field", feedback, field(root, "Describe the changes needed"));
+      assertTrue(checkbox(root, "Pause after requesting changes").isChecked());
+      button(root, "Request changes and continue").performClick();
+      button(root, "Request changes and continue").performClick();
+      assertEquals("pending decisions can only be submitted once", 1, writes.size());
+      assertEquals(8, writes.get(0).getInt("version"));
+      assertTrue(writes.get(0).getBoolean("pause"));
+      assertFalse(feedback.isEnabled());
+      button(root, "Result").performClick();
+      replies.get(0).done(null, new Exception("Review could not be saved"));
+      assertNotNull(text(root, "Review could not be saved"));
+      assertEquals("Cover cancellation across tasks", feedback.getText().toString());
+      assertTrue(feedback.isEnabled());
+      button(root, "Request changes and continue").performClick();
+      assertEquals(2, writes.size());
+      replies.get(1).done(task, null);
+      assertEquals("", field(root, "Describe the changes needed").getText().toString());
+      assertFalse(button(root, "Request changes and continue").isEnabled());
+      window.dismiss();
     }
   }
 
@@ -900,6 +1234,112 @@ public class NativeTaskWorkspaceTest {
       assertEquals("false", resolution.getQueryParameter("auto_merge"));
       assertNotNull(text(root, "Task execution is unavailable"));
       window.dismiss();
+    }
+  }
+
+  @Test
+  public void creatingTaskFromDetailOpensTheCreatedTaskAfterSuccess() throws Exception {
+    for (int width : new int[] {360, 1024}) {
+      RuntimeEnvironment.setQualifiers("w" + width + "dp-h800dp-mdpi");
+      try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+        NativeUi ui = new NativeUi(controller.get(), false, "en");
+        JSONObject existing = task(), created = new JSONObject(task().toString()).put("id", "task-two");
+        created.getJSONObject("spec").put("title", "Newly created task");
+        JSONObject page = new JSONObject().put("items", new JSONArray().put(existing));
+        JSONObject resolution = new JSONObject().put("stage_bots", new JSONObject()).put("config_version", 1);
+        List<NativeFileBrowser.Completion> replies = new ArrayList<>();
+        List<String> writes = new ArrayList<>();
+        NativeTaskWorkspace window = new NativeTaskWorkspace(ui, "project-one", "owner", "Example", "tasks",
+            (path, done) -> {
+              if (path.endsWith("/task-one")) done.done(existing, null);
+              else if (path.endsWith("/task-two")) done.done(created, null);
+              else if (path.contains("/bots/resolve?")) done.done(resolution, null);
+              else done.done(page, null);
+            }, (path, input, done) -> { writes.add(path); replies.add(done); });
+        try {
+          window.selectTask("task-one");
+          window.show();
+          View root = window.getWindow().getDecorView();
+          layout(root, width, 800);
+          button(root, "New task").performClick();
+          EditText title = field(root, "Title");
+          title.setText("Newly created task");
+          for (int attempt = 0; attempt < 2; attempt++) {
+            button(root, "Create and execute").performClick();
+            android.app.AlertDialog preview = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+            assertNotNull(preview);
+            preview.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            if (attempt == 0) {
+              replies.get(0).done(null, new java.io.IOException("Could not create task"));
+              assertSame("a failed save preserves the form", title, field(root, "Title"));
+              assertEquals("Newly created task", title.getText().toString());
+              assertTrue(text(root, "Could not create task").isShown());
+            } else replies.get(1).done(created, null);
+          }
+          layout(root, width, 800);
+          assertEquals(List.of("/api/projects/project-one/tasks", "/api/projects/project-one/tasks"), writes);
+          assertNull("successful creation closes the form", field(root, "Title"));
+          assertEquals("task-two", window.navigationState().getString("selected"));
+          assertEquals("project-one", window.navigationState().getString("selected_project"));
+          assertTrue(text(root, "Newly created task").isShown());
+          assertNotNull(button(root, "Requirements"));
+        } finally { window.dismiss(); }
+      }
+    }
+  }
+
+  @Test
+  public void choosingAnotherProjectForANewTaskPreservesDetailUntilCreationSucceeds() throws Exception {
+    RuntimeEnvironment.setQualifiers("w360dp-h800dp-mdpi");
+    try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+      NativeUi ui = new NativeUi(controller.get(), false, "en");
+      JSONObject existing = task(), created = new JSONObject(task().toString())
+          .put("id", "task-two").put("project_id", "project-two");
+      created.getJSONObject("spec").put("title", "Task in another project");
+      JSONObject projects = new JSONObject().put("items", new JSONArray().put(new JSONObject()
+          .put("id", "project-two").put("name", "Other project")));
+      JSONObject resolution = new JSONObject().put("stage_bots", new JSONObject()).put("config_version", 1);
+      List<String> reads = new ArrayList<>(), writes = new ArrayList<>();
+      NativeTaskWorkspace window = new NativeTaskWorkspace(ui, "", "owner", "Tasks", "tasks", (path, done) -> {
+        reads.add(path);
+        if (path.equals("/api/projects")) done.done(projects, null);
+        else if (path.equals("/api/projects/project-one/tasks/task-one")) done.done(existing, null);
+        else if (path.equals("/api/projects/project-two/tasks/task-two")) done.done(created, null);
+        else if (path.startsWith("/api/projects/project-two/tasks/task-one")) fail("the old task must retain its project");
+        else if (path.contains("/bots/resolve?")) done.done(resolution, null);
+        else done.done(new JSONObject(), null);
+      }, (path, input, done) -> { writes.add(path); done.done(created, null); });
+      try {
+        window.restoreNavigation(new JSONObject().put("selected", "task-one").put("selected_project", "project-one"));
+        window.show();
+        View root = window.getWindow().getDecorView();
+        layout(root, 360, 800);
+        button(root, "New task").performClick();
+        button(root, "Other project").performClick();
+        assertEquals("project-one", window.navigationState().getString("selected_project"));
+        assertTrue(reads.contains("/api/projects/project-two/task-config"));
+        assertTrue(reads.contains("/api/projects/project-two/bots"));
+        window.onBackPressed();
+        layout(root, 360, 800);
+        assertNull(field(root, "Title"));
+        assertEquals("task-one", window.navigationState().getString("selected"));
+        assertEquals("project-one", window.navigationState().getString("selected_project"));
+        assertTrue(text(root, "Fix cancellation").isShown());
+        button(root, "New task").performClick();
+        button(root, "Other project").performClick();
+        field(root, "Title").setText("Task in another project");
+        button(root, "Create and execute").performClick();
+        android.app.AlertDialog preview = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+        assertNotNull(preview);
+        preview.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
+        layout(root, 360, 800);
+        assertEquals(List.of("/api/projects/project-two/tasks"), writes);
+        assertNull(field(root, "Title"));
+        assertEquals("task-two", window.navigationState().getString("selected"));
+        assertEquals("project-two", window.navigationState().getString("selected_project"));
+        assertTrue(text(root, "Task in another project").isShown());
+      } finally { window.dismiss(); }
     }
   }
 

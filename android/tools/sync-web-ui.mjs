@@ -32,7 +32,7 @@ const icons = {
   files_close:'PanelRightClose', file:'File', info:'Info', folder_git:'FolderGit2', git_branch:'GitBranch', git_commit:'GitCommitHorizontal', tag:'Tag',
   plus:'Plus', folder:'Folder', folder_open:'FolderOpen', files:'PanelRightOpen', file_list:'FolderTree',
   project_folder:'Folder', project_folder_open:'FolderOpen', columns:'Columns3', list_todo:'ListTodo', list_tree:'ListTree',messages_square:'MessagesSquare',
-  people:'Users', user_plus:'UserPlus', attach:'Paperclip', settings:'Settings2', file_text:'FileText',
+  people:'Users', user_plus:'UserPlus', attach:'Paperclip', settings:'Settings2', file_text:'FileText', clipboard_list:'ClipboardList', play:'Play',
   file_code:'FileCode2', chevron_down:'ChevronDown', chevron_up:'ChevronUp',
   chevron_left:'ChevronLeft', chevron_right:'ChevronRight', download:'Download', upload:'Upload', log_out:'LogOut', key_round:'KeyRound', scan_qr_code:'ScanQrCode',
   monitor:'Monitor', monitor_up:'MonitorUp', smartphone:'Smartphone', palette:'Palette', sun:'Sun', moon:'Moon', check:'Check', command:'Command',

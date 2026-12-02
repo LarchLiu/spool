@@ -42,6 +42,57 @@ public class NativeTabsTest {
         view.draw(new Canvas(image)); return image;
     }
 
+    @Test public void taskButtonsAndTabsCenterChineseAndEnglishLabels() throws Exception {
+        RuntimeEnvironment.setQualifiers("w360dp-h800dp-mdpi");
+        for (String locale : new String[]{"en", "zh-CN"})
+            try (ActivityController<Activity> activity = Robolectric.buildActivity(Activity.class).setup()) {
+                NativeUi ui = new NativeUi(activity.get(), false, locale);
+                ui.cjkFonts = NativeCjkFallbackTest.runtimeFonts();
+                android.widget.LinearLayout page = ui.padded(16, 16);
+                page.setBackgroundColor(ui.surface);
+                activity.get().setContentView(page);
+                android.widget.Button create = ui.button(ui.t("New task"), true, () -> {});
+                page.addView(create, new android.widget.LinearLayout.LayoutParams(-2, -2));
+                for (NativeTabs.Size size : NativeTabs.Size.values()) {
+                    NativeTabs tabs = new NativeTabs(ui, ui.t("Tasks"), size);
+                    for (String key : new String[]{"Requirements", "Execution", "Result", "Action history"})
+                        tabs.addTab(key, ui.t(key), () -> tabs.select(key));
+                    tabs.select("Result");
+                    page.addView(tabs, new android.widget.LinearLayout.LayoutParams(-1, -2));
+                }
+                page.measure(View.MeasureSpec.makeMeasureSpec(360, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(200, View.MeasureSpec.EXACTLY));
+                page.layout(0, 0, 360, 200);
+                Bitmap bitmap = image(page);
+                File output = new File(System.getProperty("spool.ui.artifacts"), "tabs/labels-" + locale + "-api" + android.os.Build.VERSION.SDK_INT + ".png");
+                assertTrue(output.getParentFile().isDirectory() || output.getParentFile().mkdirs());
+                try (java.io.OutputStream stream = Files.newOutputStream(output.toPath())) { bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream); }
+                finally { bitmap.recycle(); }
+                for (int i = 0; i < page.getChildCount(); i++) {
+                    View child = page.getChildAt(i);
+                    if (child instanceof NativeTabs) for (int j = 0; j < ((NativeTabs) child).tabs.getChildCount(); j++)
+                        assertLabelCentered((android.widget.Button) ((NativeTabs) child).tabs.getChildAt(j));
+                    else assertLabelCentered((android.widget.Button) child);
+                }
+            }
+    }
+
+    private static void assertLabelCentered(android.widget.Button button) {
+        Bitmap bitmap = image(button);
+        try {
+            int top = bitmap.getHeight(), bottom = -1, color = button.getCurrentTextColor();
+            for (int y = 0; y < bitmap.getHeight(); y++) for (int x = 0; x < bitmap.getWidth(); x++) {
+                int pixel = bitmap.getPixel(x, y);
+                if (Math.abs(android.graphics.Color.red(pixel) - android.graphics.Color.red(color)) > 25
+                        || Math.abs(android.graphics.Color.green(pixel) - android.graphics.Color.green(color)) > 25
+                        || Math.abs(android.graphics.Color.blue(pixel) - android.graphics.Color.blue(color)) > 25) continue;
+                top = Math.min(top, y); bottom = Math.max(bottom, y);
+            }
+            assertTrue("Label must paint: " + button.getText(), bottom >= top);
+            assertEquals("Painted label must be vertically centered: " + button.getText(),
+                    button.getHeight() / 2f, (top + bottom + 1) / 2f, 1f);
+        } finally { bitmap.recycle(); }
+    }
+
     // Sample above the label so the bounds describe the painted selection, including during motion.
     private static int[] markerBounds(NativeTabs tabs, NativeUi ui) {
         Bitmap image = image(tabs.tabs);

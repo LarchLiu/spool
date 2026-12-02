@@ -161,7 +161,14 @@ final class NativeUi extends WebPalette {
         view.setLetterSpacing(0);
         view.setFontFeatureSettings("kern");
         view.setTypeface(NativeTypefaces.weight(weight));
-        if (Build.VERSION.SDK_INT >= 28) view.setFallbackLineSpacing(view instanceof NativeTextView && ((NativeTextView) view).normalFallback);
+        if (Build.VERSION.SDK_INT >= 28) view.setFallbackLineSpacing(view instanceof ActionButton || view instanceof NativeTextView && ((NativeTextView) view).normalFallback);
+        if (view instanceof ActionButton) {
+            ActionButton button = (ActionButton) view;
+            button.fallback = cjkFonts == null ? NativeCjkFallback.system() : cjkFonts;
+            button.locale = locale;
+            button.fontWeight = weight;
+            if (Build.VERSION.SDK_INT < 28 && NativeCjkFallback.containsCjk(button.getText())) button.setText(button.getText());
+        }
         if (view instanceof NativeTextView) {
             NativeTextView text = (NativeTextView) view; text.fontWeight = weight;
             text.fallback = cjkFonts == null ? NativeCjkFallback.system() : cjkFonts;
@@ -304,7 +311,17 @@ final class NativeUi extends WebPalette {
     }
 
     static final class ActionButton extends Button {
+        NativeCjkFallback fallback;
+        String locale = "";
+        int fontWeight = 400;
         ActionButton(Context context) { super(context); }
+        @Override public void setText(CharSequence value, BufferType type) {
+            // Before API 28, explicit fallback runs supply the metrics needed to
+            // center CJK labels; newer TextView versions measure fallback fonts.
+            if (Build.VERSION.SDK_INT < 28 && fallback != null)
+                value = fallback.apply(value, locale, fontWeight);
+            super.setText(value, type);
+        }
         @Override public void setEnabled(boolean enabled) {
             super.setEnabled(enabled);
             setAlpha(enabled ? 1 : .45f);

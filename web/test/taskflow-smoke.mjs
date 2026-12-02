@@ -1093,7 +1093,9 @@ try {
       await swipe(page, { x: centerX, y: bounds.y + 340 }, { x: centerX, y: bounds.y + 100 });
       await waitForReadyScroll(before);
       await swipe(page, { x: bounds.x + bounds.width * 0.8, y: bounds.y + 100 }, { x: bounds.x + bounds.width * 0.2, y: bounds.y + 100 });
-      assert.equal(await scrollLeft(), left);
+      await expectColumn(page, 2);
+      assert.equal(await columnForm.isVisible(), false, "swiping a card must not open its editor");
+      await swipeColumn(page, false, 1);
       await swipeColumn(page, false, 0);
       await swipeColumn(page, true, 1);
       assert.ok(await readyScroll() > before);

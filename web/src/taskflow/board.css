@@ -364,14 +364,14 @@
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--sidebar);
-  touch-action: pan-y pinch-zoom;
+  touch-action: pan-x pan-y pinch-zoom;
 }
 .tf-column-items {
   flex: 1;
   min-height: 0;
   overflow: hidden auto;
-  overscroll-behavior: contain;
-  touch-action: pan-y pinch-zoom;
+  overscroll-behavior-y: contain;
+  touch-action: pan-x pan-y pinch-zoom;
   scrollbar-width: thin;
 }
 .tf-column h2 {
