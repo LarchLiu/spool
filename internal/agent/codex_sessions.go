@@ -16,14 +16,59 @@ import (
 type CodexSessionLister struct{ Binary string }
 
 func (l CodexSessionLister) ListSessions(ctx context.Context, options ListSessionsOptions) ([]LocalSession, error) {
-	return l.listSessions(ctx, options, false)
+	return l.listSessions(ctx, options, false, "")
 }
 
 func (l CodexSessionLister) ListArchivedSessions(ctx context.Context) ([]LocalSession, error) {
-	return l.listSessions(ctx, ListSessionsOptions{}, true)
+	return l.listSessions(ctx, ListSessionsOptions{}, true, "")
 }
 
-func (l CodexSessionLister) listSessions(ctx context.Context, options ListSessionsOptions, archived bool) ([]LocalSession, error) {
+// Codex reserves this stable section ID for its built-in Pinned section.
+const CodexPinnedSectionID = "01984de2-8f74-7c91-a3b2-5c5e937cf318"
+
+func (l CodexSessionLister) ListPinnedSessions(ctx context.Context) ([]LocalSession, error) {
+	return l.listSessions(ctx, ListSessionsOptions{}, false, CodexPinnedSectionID)
+}
+
+func (l CodexSessionLister) SetSessionPinned(ctx context.Context, id string, pinned bool) (bool, error) {
+	if !chatmodel.ValidID(id) {
+		return false, fmt.Errorf("invalid Codex thread ID")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	history := &CodexHistory{Binary: l.Binary}
+	defer history.Close()
+	metadata, err := history.call(ctx, "thread/read", map[string]any{"threadId": id, "includeTurns": false})
+	if err != nil {
+		return false, err
+	}
+	thread, ok := metadata["thread"].(map[string]any)
+	if !ok || stringValue(thread["id"]) != id {
+		return false, fmt.Errorf("Codex thread/read returned invalid data")
+	}
+	nativeSection, _ := thread["section"].(map[string]any)
+	if (stringValue(nativeSection["id"]) == CodexPinnedSectionID) == pinned {
+		return false, nil
+	}
+	params := map[string]any{"threadId": id, "sectionId": nil}
+	if pinned {
+		params["sectionId"] = CodexPinnedSectionID
+		first, err := listCodexSessions(ctx, history.call, ListSessionsOptions{Limit: 1}, false, CodexPinnedSectionID)
+		if err != nil {
+			return false, err
+		}
+		if len(first) != 0 {
+			if first[0].ID == id { // a different Codex client just pinned it
+				return false, nil
+			}
+			params["beforeThreadId"] = first[0].ID
+		}
+	}
+	_, err = history.call(ctx, "thread/section/move", params)
+	return err == nil, err
+}
+
+func (l CodexSessionLister) listSessions(ctx context.Context, options ListSessionsOptions, archived bool, section string) ([]LocalSession, error) {
 	binary := l.Binary
 	var err error
 	if binary == "" {
@@ -59,6 +104,10 @@ func (l CodexSessionLister) listSessions(ctx context.Context, options ListSessio
 	if err := process.initializeCodex(ctx); err != nil {
 		return nil, err
 	}
+	return listCodexSessions(ctx, process.codexRPC, options, archived, section)
+}
+
+func listCodexSessions(ctx context.Context, call func(context.Context, string, map[string]any) (map[string]any, error), options ListSessionsOptions, archived bool, section string) ([]LocalSession, error) {
 	var sessions []LocalSession
 	seen, cursors := map[string]bool{}, map[string]bool{}
 	cursor, skipped := "", 0
@@ -73,10 +122,18 @@ func (l CodexSessionLister) listSessions(ctx context.Context, options ListSessio
 		if cursor != "" {
 			params["cursor"] = cursor
 		}
+		if section != "" {
+			params["sectionId"] = section
+			params["sortKey"] = "section_position"
+			params["sortDirection"] = "asc"
+			if options.Limit == 1 {
+				params["limit"] = 1
+			}
+		}
 		if options.Directory != "" {
 			params["cwd"] = options.Directory
 		}
-		response, err := process.codexRPC(ctx, "thread/list", params)
+		response, err := call(ctx, "thread/list", params)
 		if err != nil {
 			return nil, err
 		}
@@ -89,6 +146,7 @@ func (l CodexSessionLister) listSessions(ctx context.Context, options ListSessio
 			CreatedAt, UpdatedAt         int64
 			Ephemeral                    bool
 			Source                       json.RawMessage
+			Section                      json.RawMessage
 			GitInfo                      struct{ Branch string }
 		}
 		if string(data) == "null" || json.Unmarshal(data, &threads) != nil {
@@ -97,6 +155,12 @@ func (l CodexSessionLister) listSessions(ctx context.Context, options ListSessio
 		for _, t := range threads {
 			if t.Ephemeral || !chatmodel.ValidID(t.ID) || seen[t.ID] || codexSubagentSource(t.Source) {
 				continue
+			}
+			var nativeSection struct{ ID string }
+			_ = json.Unmarshal(t.Section, &nativeSection)
+			pinned := nativeSection.ID == CodexPinnedSectionID
+			if section != "" && !pinned {
+				return nil, fmt.Errorf("Codex thread/list did not honor the pinned section filter")
 			}
 			seen[t.ID] = true
 			if skipped < max(0, options.Offset) {
@@ -108,12 +172,16 @@ func (l CodexSessionLister) listSessions(ctx context.Context, options ListSessio
 			if title == "" {
 				title = strings.Join(strings.Fields(t.Preview), " ")
 			}
+			if resolved, err := ResolveSessionTranscriptPath(chatmodel.BackendCodex, t.Path); t.Path != "" && err == nil {
+				t.Path = resolved
+			}
 			if title == "" {
 				title = chatmodel.BackendCodex.Label()
 			}
 			sessions = append(sessions, LocalSession{ID: t.ID, Path: t.Path, Directory: t.Cwd,
 				Archived: archived,
-				Title:    title, CustomTitle: t.Name, FirstPrompt: t.Preview, GitBranch: t.GitInfo.Branch,
+				Pinned:   pinned, PinsKnown: len(t.Section) > 0,
+				Title: title, CustomTitle: t.Name, FirstPrompt: t.Preview, GitBranch: t.GitInfo.Branch,
 				// Only a native name is confirmed when the chat is opened; a
 				// preview must not replace a title read from complete history.
 				Backend: chatmodel.BackendCodex, CreatedAt: t.CreatedAt * 1000, UpdatedAt: t.UpdatedAt * 1000, TitleAuthoritative: name != ""})

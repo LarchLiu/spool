@@ -2,10 +2,10 @@ package agent
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -75,9 +75,22 @@ func (m *nativeSessionMetadata) collect(backend chatmodel.Backend, record map[st
 // IndexSessionTo collects titles in the existing turn-indexing pass, without
 // scanning large transcripts a second time just for metadata.
 func IndexSessionTo(backend chatmodel.Backend, path string, offset, end int64) (NativeSessionIndex, error) {
-	var metadata nativeSessionMetadata
-	turns, err := indexSessionTurnsTo(backend, path, offset, end, &metadata)
-	return NativeSessionIndex{Turns: turns, Title: metadata.title.text, Directory: metadata.directory}, err
+	file, err := openResolvedTranscript(backend, path)
+	if err != nil {
+		return NativeSessionIndex{}, err
+	}
+	defer file.Close()
+	return file.index(context.Background(), offset, end)
+}
+
+func (t *SessionTranscript) index(ctx context.Context, offset, end int64) (NativeSessionIndex, error) {
+	var index NativeSessionIndex
+	err := t.withIndexInput(ctx, offset, end, func(reader io.Reader, carry bool) error {
+		var err error
+		index, err = indexTranscript(t.backend, reader, offset, carry)
+		return err
+	})
+	return index, err
 }
 
 // IndexSessionTurns scans metadata independently of transcript display limits.
@@ -88,25 +101,58 @@ func IndexSessionTurns(backend chatmodel.Backend, path string, offset int64) ([]
 
 // A nonzero end indexes a fixed file snapshot, even if the source keeps growing.
 func IndexSessionTurnsTo(backend chatmodel.Backend, path string, offset, end int64) ([]NativeTurn, error) {
-	return indexSessionTurnsTo(backend, path, offset, end, nil)
+	index, err := IndexSessionTo(backend, path, offset, end)
+	return index.Turns, err
 }
 
-func indexSessionTurnsTo(backend chatmodel.Backend, path string, offset, end int64, metadata *nativeSessionMetadata) ([]NativeTurn, error) {
-	if !backend.Valid() || offset < 0 || (end > 0 && end < offset) {
-		return nil, fmt.Errorf("invalid native history request")
+func (t *SessionTranscript) withIndexInput(ctx context.Context, offset, end int64, use func(io.Reader, bool) error) error {
+	if !t.backend.Valid() || offset < 0 || (end > 0 && end < offset) {
+		return fmt.Errorf("invalid native history request")
 	}
+	if !t.compressed {
+		file := transcriptContextReaderAt{ctx, t.file}
+		carry := t.backend == chatmodel.BackendCodex && offset > 0 && codexCarryAt(io.NewSectionReader(file, 0, offset))
+		return use(io.NewSectionReader(file, offset, max(0, infoEnd(end, t.info.Size())-offset)), carry)
+	}
+	return t.WithDecodedRecords(ctx, func(input io.Reader) error {
+		prefix := &io.LimitedReader{R: input, N: offset}
+		carry := offset > 0 && codexCarryAt(prefix)
+		if _, err := io.Copy(io.Discard, prefix); err != nil {
+			return err
+		}
+		if end > 0 {
+			input = io.LimitReader(input, end-offset)
+		}
+		return use(input, carry)
+	})
+}
+
+func infoEnd(end, size int64) int64 {
+	if end > 0 {
+		return min(end, size)
+	}
+	return size
+}
+
+// IndexSessionReader indexes an already-open snapshot of decoded records.
+func IndexSessionReader(backend chatmodel.Backend, reader io.Reader) (NativeSessionIndex, error) {
+	return indexTranscript(backend, reader, 0, false)
+}
+
+func indexTranscript(backend chatmodel.Backend, input io.Reader, offset int64, carry bool) (NativeSessionIndex, error) {
+	var metadata nativeSessionMetadata
+	var turns []NativeTurn
+	var err error
 	if backend == chatmodel.BackendClaude {
-		return indexClaudeTurns(path, offset, end, metadata)
+		turns, err = indexClaudeTurns(input, offset, &metadata)
+	} else {
+		turns, err = indexCodexTurns(input, offset, carry, &metadata)
 	}
-	file, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer file.Close()
-	carryNotes := offset > 0 && codexCarryAt(file, offset)
-	if _, err = file.Seek(offset, io.SeekStart); err != nil {
-		return nil, err
-	}
+	return NativeSessionIndex{Turns: turns, Title: metadata.title.text, Directory: metadata.directory}, err
+}
+
+func indexCodexTurns(input io.Reader, offset int64, carryNotes bool, metadata *nativeSessionMetadata) ([]NativeTurn, error) {
+	backend := chatmodel.BackendCodex
 	var turns []NativeTurn
 	position := offset
 	model, effort := "", ""
@@ -114,7 +160,7 @@ func indexSessionTurnsTo(backend chatmodel.Backend, path string, offset, end int
 	codexExplicit := false
 	nestedTurn := false
 	roots := map[string]string{}
-	reader := nativeReader(file, offset, end)
+	reader := bufio.NewReader(input)
 	for {
 		line, readErr := reader.ReadBytes('\n')
 		start := position
@@ -254,11 +300,31 @@ func ReadSessionTurn(backend chatmodel.Backend, path string, turn NativeTurn) (c
 	if !backend.Valid() || turn.Start < 0 || turn.End < turn.Start {
 		return chatmodel.Transcript{}, fmt.Errorf("invalid native turn boundary")
 	}
-	file, err := os.Open(path)
+	file, err := openResolvedTranscript(backend, path)
 	if err != nil {
 		return chatmodel.Transcript{}, err
 	}
 	defer file.Close()
+	if !file.compressed {
+		return ReadSessionTurnAt(backend, file.file, turn)
+	}
+	var transcript chatmodel.Transcript
+	err = file.WithDecodedRecords(context.Background(), func(input io.Reader) error {
+		if _, err := io.CopyN(io.Discard, input, turn.Start); err != nil {
+			return err
+		}
+		var err error
+		transcript, err = parseTranscriptReader(backend, io.LimitReader(input, turn.End-turn.Start), turn.Model, turn.CarryNotes)
+		return err
+	})
+	return transcript, err
+}
+
+// ReadSessionTurnAt reads turn ranges from the same snapshot used to index them.
+func ReadSessionTurnAt(backend chatmodel.Backend, file io.ReaderAt, turn NativeTurn) (chatmodel.Transcript, error) {
+	if !backend.Valid() || turn.Start < 0 || turn.End < turn.Start {
+		return chatmodel.Transcript{}, fmt.Errorf("invalid native turn boundary")
+	}
 	if len(turn.Ranges) > 0 {
 		readers := make([]io.Reader, 0, len(turn.Ranges))
 		for _, span := range turn.Ranges {
@@ -272,18 +338,10 @@ func ReadSessionTurn(backend chatmodel.Backend, path string, turn NativeTurn) (c
 	return parseTranscriptReader(backend, io.NewSectionReader(file, turn.Start, turn.End-turn.Start), turn.Model, turn.CarryNotes)
 }
 
-func indexClaudeTurns(path string, offset, end int64, metadata *nativeSessionMetadata) ([]NativeTurn, error) {
-	file, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer file.Close()
-	if _, err = file.Seek(offset, io.SeekStart); err != nil {
-		return nil, err
-	}
+func indexClaudeTurns(input io.Reader, offset int64, metadata *nativeSessionMetadata) ([]NativeTurn, error) {
 	var turns []NativeTurn
 	byPrompt, byUUID := map[string]int{}, map[string]int{}
-	reader := nativeReader(file, offset, end)
+	reader := bufio.NewReader(input)
 	position := offset
 	current := -1
 	for {
@@ -412,14 +470,6 @@ func nativeTimestamp(value any) int64 {
 		return 0
 	}
 	return stamp.UnixMilli()
-}
-
-func nativeReader(file *os.File, offset, end int64) *bufio.Reader {
-	var reader io.Reader = file
-	if end > 0 {
-		reader = io.LimitReader(file, end-offset)
-	}
-	return bufio.NewReader(reader)
 }
 
 func interruptedUserContent(content any) bool {

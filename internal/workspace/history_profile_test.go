@@ -40,15 +40,15 @@ func TestNativeHistoryProfile(t *testing.T) {
 	}
 	store := testStore(t)
 	var indexTime, readTime time.Duration
-	store.historyCache.index = func(backend chatmodel.Backend, path string, start, end int64) (agent.NativeSessionIndex, error) {
+	store.historyCache.index = func(backend chatmodel.Backend, path string, input io.Reader) (agent.NativeSessionIndex, error) {
 		began := time.Now()
-		value, err := agent.IndexSessionTo(backend, path, start, end)
+		value, err := agent.IndexSessionReader(backend, input)
 		indexTime += time.Since(began)
 		return value, err
 	}
-	store.historyCache.readTurn = func(backend chatmodel.Backend, path string, turn agent.NativeTurn) (chatmodel.Transcript, error) {
+	store.historyCache.readTurn = func(backend chatmodel.Backend, path string, input io.ReaderAt, turn agent.NativeTurn) (chatmodel.Transcript, error) {
 		began := time.Now()
-		value, err := agent.ReadSessionTurn(backend, path, turn)
+		value, err := agent.ReadSessionTurnAt(backend, input, turn)
 		readTime += time.Since(began)
 		return value, err
 	}

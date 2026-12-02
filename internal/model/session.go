@@ -33,6 +33,7 @@ type Turn struct {
 	NativeHistory   bool             `json:"-"`
 	SourceOffset    int64            `json:"-"`
 	SourcePath      string           `json:"-"`
+	SourceAnchor    string           `json:"-"`
 	UserID          string           `json:"user_id,omitempty"`
 	Actions         []TurnAction     `json:"actions,omitempty"`
 	ID              string           `json:"id"`

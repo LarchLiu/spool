@@ -108,7 +108,7 @@ func (s *Store) UserNavigation(user string) (Navigation, error) {
 	}
 	var sidebar SidebarPreferences
 	if err == nil {
-		sidebar, err = readSidebarPreferences(s.db, user)
+		sidebar, err = s.sidebarPreferences(user)
 	}
 	return Navigation{Projects: projects, Chats: chats, Sidebar: sidebar}, err
 }

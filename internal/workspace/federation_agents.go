@@ -572,7 +572,7 @@ func (a *App) federationAgentHistory(ctx context.Context, peer, subject, user st
 	if !a.remoteConversationAllowed(peer, subject, user, request.OriginChat, request.Conversation) {
 		return nil, errors.New("Remote conversation access denied")
 	}
-	chat, ok := a.store.Get(request.Conversation)
+	chat, ok := a.store.getContext(ctx, request.Conversation)
 	if !ok {
 		return nil, errors.New("Remote conversation unavailable")
 	}

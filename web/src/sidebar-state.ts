@@ -5,6 +5,8 @@ export const INITIAL_CHAT_LIMIT = 5;
 export type SidebarSection = "pinned" | "projects" | "recents";
 export type SidebarPreferences = {
   pinned: string[];
+  revision?: number;
+  legacy_pinned?: string[];
   collapsed: Record<SidebarSection, boolean>;
 };
 
@@ -17,16 +19,22 @@ export function parseSidebarPreferences(
   } catch {
     // Ignore malformed device storage.
   }
-  return {
-    pinned: Array.isArray(value?.pinned)
+  const pins = (ids: unknown): string[] =>
+    Array.isArray(ids)
       ? [
-          ...new Set<string>(
-            value.pinned.filter(
-              (id: unknown) => typeof id === "string" && id.length > 0,
+          ...new Set(
+            ids.filter(
+              (id): id is string => typeof id === "string" && id.length > 0,
             ),
           ),
         ]
-      : [],
+      : [];
+  return {
+    pinned: pins(value?.pinned),
+    ...(Number.isSafeInteger(value?.revision) && { revision: value.revision }),
+    ...(Array.isArray(value?.legacy_pinned) && {
+      legacy_pinned: pins(value.legacy_pinned),
+    }),
     collapsed: {
       pinned: value?.collapsed?.pinned === true,
       projects: value?.collapsed?.projects === true,

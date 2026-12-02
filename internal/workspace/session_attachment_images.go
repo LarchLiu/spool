@@ -26,7 +26,7 @@ func (a *App) archivedUserImageResponse(w http.ResponseWriter, r *http.Request, 
 	}
 	source := archivedUserImage(chat, path)
 	if source == "" && chat.NativeSessionPath != "" {
-		err := a.store.historyCache.read(chat.Backend, chat.NativeSessionPath, func(file *nativeHistory) error {
+		err := a.store.readNativeTranscript(r.Context(), chat, true, func(file *nativeHistory) error {
 			complete, err := a.store.readHistorySnapshot(chat, file)
 			if err == nil {
 				source = archivedUserImage(complete, path)
@@ -79,7 +79,7 @@ func (a *App) archivedUploadResponse(w http.ResponseWriter, r *http.Request, cha
 	snapshot := a.snapshot(chat)
 	path := uploadedImagePath(snapshot, id)
 	if path == "" && chat.NativeSessionPath != "" {
-		err := a.store.historyCache.read(chat.Backend, chat.NativeSessionPath, func(file *nativeHistory) error {
+		err := a.store.readNativeTranscript(r.Context(), chat, true, func(file *nativeHistory) error {
 			complete, err := a.store.readHistorySnapshot(chat, file)
 			if err == nil {
 				path = uploadedImagePath(complete, id)

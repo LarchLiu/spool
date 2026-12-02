@@ -84,7 +84,10 @@ func TestCodexNativeImageViewPreviewsSavedPixelsAfterFileRemovalAndWindowEvictio
 		t.Fatalf("native image view lost its lazy image URL: %+v", summary)
 	}
 	endpoint := summary.ImageURLs[0]
-	for range 2 {
+	for _, cold := range []bool{false, true} {
+		if cold {
+			compressNativeTranscript(t, native)
+		}
 		w = apiRequest(a, "GET", endpoint, "", cookie, "")
 		if w.Code != 200 || !bytes.Equal(w.Body.Bytes(), image) || w.Header().Get("Content-Type") != "image/png" {
 			t.Fatalf("saved image: %d %s", w.Code, w.Body.String())
@@ -139,7 +142,7 @@ func TestCodexNativeImageViewPreviewsSavedPixelsAfterFileRemovalAndWindowEvictio
 	// An evicted historical item can still be located by app-server, but a
 	// failed rollout read must not substitute current file contents for it.
 	fake.path = writeSessionFile(t, project.Path, "historical.png", string(image))
-	if err := os.Remove(native); err != nil {
+	if err := os.Remove(native + ".zst"); err != nil {
 		t.Fatal(err)
 	}
 	if w := apiRequest(a, "GET", endpoint, "", cookie, ""); w.Code != http.StatusServiceUnavailable {

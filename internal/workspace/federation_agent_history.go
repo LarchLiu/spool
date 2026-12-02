@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"context"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -9,14 +10,10 @@ import (
 )
 
 func (s *Store) remoteAgentHistory(chat chatmodel.Session) ([]remoteAgentCall, error) {
-	path, err := s.nativeTranscriptPath(chat)
-	if err != nil {
-		return nil, err
-	}
 	var calls []remoteAgentCall
 	// Read the complete cached rollout, independent of the currently loaded
 	// history page. The native UI history can also omit lazy tool bodies.
-	err = s.historyCache.read(chat.Backend, path, func(file *nativeHistory) error {
+	err := s.readNativeTranscript(context.Background(), chat, true, func(file *nativeHistory) error {
 		transcripts, err := s.historyCache.transcripts(file)
 		if err != nil {
 			return err

@@ -28,8 +28,22 @@ send a model request.
 Native names take precedence over previews; a preview title is provisional. Native timestamps in seconds are
 converted to milliseconds. Spool does not scan Codex rollout directories for
 listing. A separate `thread/list(archived=true)` catalogue supplies archive state
-for Spool-created chats; the normal list uses `archived=false`. The server's default JSONL metadata-repair behavior is retained, so
+for Spool-created chats; the normal list uses `archived=false`. A separate native
+Pinned-section listing includes pins outside the recent-session limit. Native
+section changes invalidate sidebar navigation; see [sidebar preferences](sidebar-preferences.md).
+The server's default JSONL metadata-repair behavior is retained, so
 histories missing from its state database can still be discovered.
+
+Codex may compress cold rollout files from `.jsonl` to `.jsonl.zst` while leaving
+the logical JSONL path in its index. Transcript resolution recognizes both and
+prefers the plain sibling when Codex materializes it on resume. Ownership checks,
+fallback history, per-turn metadata, conversion, file references and embedded
+images read decoded bytes. Shared histories validate and read the same opened
+file. Ownership checks, paged turn metadata, and image recovery stream without
+writing to disk. Full fallback history shares a cancellable decoded snapshot
+between indexing and turn reads (up to 256 MiB per snapshot, at most two at once),
+and removes it when the read finishes. Compression alone does not replace the
+client's history source or change archive state. Provider files remain unchanged.
 
 ## Claude
 

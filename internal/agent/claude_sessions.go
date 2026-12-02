@@ -367,16 +367,17 @@ func claudeSidecarTitle(path, sessionID string) string {
 // ClaudeSessionTitle applies current rename metadata to a title obtained from
 // complete history. Tail custom titles take precedence over the sidecar, which
 // supersedes older transcript titles. Sidecar changes do not invalidate history.
-func ClaudeSessionTitle(path, sessionID, transcriptTitle string) string {
-	sidecar := claudeSidecarTitle(path, sessionID)
+func (t *SessionTranscript) ClaudeSessionTitle(sessionID, transcriptTitle string) string {
+	sidecar := claudeSidecarTitle(t.Path(), sessionID)
 	if sidecar == "" {
 		return transcriptTitle
 	}
-	_, tail, _, err := claudeSamples(path)
+	size := min(t.info.Size(), claudeSessionSampleBytes)
+	tail, err := io.ReadAll(io.NewSectionReader(t.file, t.info.Size()-size, size))
 	if err != nil {
 		return transcriptTitle
 	}
-	if title := claudeLatestSessionString(claudeSampleRecords(tail), "custom-title", "customTitle"); title != "" {
+	if title := claudeLatestSessionString(claudeSampleRecords(string(tail)), "custom-title", "customTitle"); title != "" {
 		return title
 	}
 	return sidecar

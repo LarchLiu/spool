@@ -62,6 +62,24 @@ test("sidebar sync imports old local settings only into an uninitialized account
   assert.equal(localSections.requests.length, 0, "local sections do not initialize a server record");
 });
 
+test("native projection allows a legacy import without replaying cached native pins", async t => {
+  const { sync, requests } = fixture(t, snapshot(0, ["legacy", "native"]));
+  sync.accept({ ...snapshot(5, ["native", "new-native"]), legacy_import_pending: true });
+  assert.deepEqual(requests[0].change, { initial: { pinned: ["legacy", "native"] } });
+  assert.deepEqual(sync.snapshot().pinned, ["native", "new-native", "legacy"]);
+  requests[0].reject(new Error("temporary failure"));
+  await tick();
+  const restarted = fixture(t, sync.snapshot());
+  restarted.sync.accept({ ...snapshot(6, ["new-native"]), legacy_import_pending: true });
+  assert.deepEqual(restarted.requests[0].change, requests[0].change);
+  restarted.requests[0].resolve({ ...snapshot(7, ["new-native", "legacy"]), legacy_import_pending: false });
+  await tick();
+  assert.deepEqual(restarted.sync.snapshot().legacy_pinned, []);
+  const projectedOnly = fixture(t, snapshot(5, ["native"]));
+  projectedOnly.sync.accept({ ...snapshot(6), legacy_import_pending: true });
+  assert.equal(projectedOnly.requests.length, 0, "a previously observed native pin is not a legacy candidate");
+});
+
 test("failed operations roll back without discarding newer device changes or queued edits", async t => {
   const { sync, requests, errors } = fixture(t);
   sync.accept(snapshot(1));

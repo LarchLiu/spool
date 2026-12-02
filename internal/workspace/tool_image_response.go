@@ -5,7 +5,6 @@ import (
 	"net/url"
 	"strconv"
 
-	"spool/internal/agent"
 	chatmodel "spool/internal/model"
 )
 
@@ -39,8 +38,11 @@ func (a *App) toolImageResponse(w http.ResponseWriter, r *http.Request, chat cha
 					return
 				}
 				if chat.NativeSessionPath != "" {
-					var readErr error
-					images, readErr = agent.ReadCodexToolImages(r.Context(), chat.NativeSessionPath, nativePartTurnID(turn, part), part.ID)
+					file, readErr := a.store.openNativeTranscript(r.Context(), chat, true)
+					if readErr == nil {
+						images, readErr = file.ReadCodexToolImages(r.Context(), nativePartTurnID(turn, part), part.ID)
+						_ = file.Close()
+					}
 					if readErr != nil && !liveView {
 						apiError(w, 503, "Native session history is unavailable")
 						return

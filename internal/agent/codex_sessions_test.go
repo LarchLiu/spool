@@ -107,3 +107,57 @@ func TestCodexSessionListNativeSmoke(t *testing.T) {
 		t.Fatalf("native thread/list smoke: %+v %v", sessions, err)
 	}
 }
+
+func TestCodexNativePinsSmoke(t *testing.T) {
+	binary := os.Getenv("SPOOL_CODEX_LIST_SMOKE")
+	if binary == "" {
+		t.Skip("optional installed app-server smoke is not configured")
+	}
+	home, directory := t.TempDir(), t.TempDir()
+	t.Setenv("CODEX_HOME", home)
+	converted, err := writeCodexCarry(home, directory, "openai", []carryItem{{Kind: "user", Text: "Native pin smoke"}}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := CodexSessionLister{Binary: binary}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	// Discovery imports the synthetic fixture through Codex's normal repair.
+	if _, err := source.ListSessions(ctx, ListSessionsOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(converted.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if moved, err := source.SetSessionPinned(ctx, converted.ID, true); err != nil || !moved {
+		t.Fatalf("initial pin: moved=%v err=%v", moved, err)
+	}
+	second, err := writeCodexCarry(home, directory, "openai", []carryItem{{Kind: "user", Text: "Second pin smoke"}}, time.Now().Add(-time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := source.ListSessions(ctx, ListSessionsOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if moved, err := source.SetSessionPinned(ctx, second.ID, true); err != nil || !moved {
+		t.Fatalf("second pin: moved=%v err=%v", moved, err)
+	}
+	if moved, err := source.SetSessionPinned(ctx, converted.ID, true); err != nil || moved {
+		t.Fatalf("existing pin moved: moved=%v err=%v", moved, err)
+	}
+	pins, err := source.ListPinnedSessions(ctx)
+	if err != nil || len(pins) != 2 || pins[0].ID != second.ID || pins[1].ID != converted.ID || !pins[0].Pinned || !pins[0].PinsKnown {
+		t.Fatalf("native order not preserved: %+v %v", pins, err)
+	}
+	if moved, err := source.SetSessionPinned(ctx, converted.ID, false); err != nil || !moved {
+		t.Fatalf("unpin: moved=%v err=%v", moved, err)
+	}
+	pins, err = source.ListPinnedSessions(ctx)
+	if err != nil || len(pins) != 1 || pins[0].ID != second.ID {
+		t.Fatalf("native unpin not visible: %+v %v", pins, err)
+	}
+	if after, err := os.Stat(converted.Path); err != nil || after.Size() != before.Size() || !after.ModTime().Equal(before.ModTime()) {
+		t.Fatal("pinning changed transcript activity")
+	}
+}

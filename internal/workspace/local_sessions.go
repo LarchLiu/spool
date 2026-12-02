@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -217,6 +216,7 @@ func (s *Store) syncLocalSessionsContext(ctx context.Context, force bool) error 
 	if force {
 		s.localIndex.RetryNow()
 	}
+	epoch, stable := s.nativePinEpoch()
 	local, err := s.localIndex.Discover(ctx, sources)
 	if err != nil {
 		return err
@@ -225,13 +225,8 @@ func (s *Store) syncLocalSessionsContext(ctx context.Context, force bool) error 
 	for _, session := range s.localIndex.Snapshot() {
 		native[string(session.Backend)+":"+session.ID] = session
 	}
-	s.nativeMu.Lock()
-	changedNative := !maps.EqualFunc(s.nativeSessions, native, func(a, b agent.LocalSession) bool { return a.Archived == b.Archived })
-	s.nativeSessions = native
-	s.nativeMu.Unlock()
-	if changedNative {
-		s.changes.publish(changeNavigation)
-	}
+	pinned, complete := s.localIndex.PinnedSnapshot(chatmodel.BackendCodex)
+	s.acceptNativeCatalogue(native, pinned, complete, epoch, stable, local)
 	var failing []string
 	for _, backend := range s.localIndex.Failing() {
 		failing = append(failing, string(backend))
@@ -323,11 +318,13 @@ func (s *Store) syncLocalSessionsContext(ctx context.Context, force bool) error 
 			match = matchLocalSessionProject(directory, mappings)
 			matches[directory] = match
 		}
-		if match.ID == "" || match.Archived || !match.SharedChats || !match.SharedLocalChats || counts[match.ID] >= localSessionLimit {
+		if match.ID == "" || match.Archived || !match.SharedChats || !match.SharedLocalChats || !native.Pinned && counts[match.ID] >= localSessionLimit {
 			continue
 		}
 		known[key] = true
-		counts[match.ID]++
+		if !native.Pinned {
+			counts[match.ID]++
+		}
 		sum := sha256.Sum256([]byte(match.ID + ":" + key))
 		id := fmt.Sprintf("local-%x", sum[:16])
 		var generation string
@@ -411,6 +408,7 @@ func (a *App) startLocalSessionSync() {
 			case <-ticker.C:
 				// Do not expose provider paths in remote error responses/logs.
 				_ = a.store.syncLocalSessionsContext(ctx, false)
+				a.store.runNativePinMigrations(ctx)
 			}
 		}
 	}()

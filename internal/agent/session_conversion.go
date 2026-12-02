@@ -6,6 +6,7 @@ package agent
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -29,7 +30,16 @@ type ConvertedSession struct{ ID, Path string }
 // into another provider's session. Instructions and signed/encrypted reasoning
 // are intentionally excluded, as in Magpie. This never submits a model prompt.
 func ConvertSession(from, to chatmodel.Backend, path, directory, codexProvider string) (ConvertedSession, error) {
-	if !from.Valid() || !to.Valid() || from == to {
+	file, err := openResolvedTranscript(from, path)
+	if err != nil {
+		return ConvertedSession{}, err
+	}
+	defer file.Close()
+	return file.Convert(context.Background(), to, directory, codexProvider)
+}
+
+func (t *SessionTranscript) Convert(ctx context.Context, to chatmodel.Backend, directory, codexProvider string) (ConvertedSession, error) {
+	if !t.backend.Valid() || !to.Valid() || t.backend == to {
 		return ConvertedSession{}, errors.New("unsupported session conversion")
 	}
 	directory, err := WorkingDirectory(directory)
@@ -37,11 +47,15 @@ func ConvertSession(from, to chatmodel.Backend, path, directory, codexProvider s
 		return ConvertedSession{}, err
 	}
 	var items []carryItem
-	if from == chatmodel.BackendClaude {
-		items, err = claudeCarryItems(path)
-	} else {
-		items, err = codexCarryItems(path)
-	}
+	err = t.WithDecodedRecords(ctx, func(reader io.Reader) error {
+		var err error
+		if t.backend == chatmodel.BackendClaude {
+			items, err = readClaudeCarryItems(reader)
+		} else {
+			items, err = readCodexCarryItems(reader)
+		}
+		return err
+	})
 	if err != nil {
 		return ConvertedSession{}, err
 	}
@@ -199,13 +213,17 @@ type ccCarryBlock struct {
 // compaction's boundary has no parent, so what came before it is left to
 // the summary after it, as Claude Code does.
 func claudeCarryItems(path string) ([]carryItem, error) {
+	return carryItemsFromPath(chatmodel.BackendClaude, path, readClaudeCarryItems)
+}
+
+func readClaudeCarryItems(input io.Reader) ([]carryItem, error) {
 	type node struct {
 		parent string
 		line   []byte // a user's or the assistant's, else nil
 	}
 	nodes := map[string]node{}
 	leaf := ""
-	err := eachLine(path, func(b []byte) {
+	err := eachLine(input, func(b []byte) {
 		var l ccCarryLine
 		if json.Unmarshal(b, &l) != nil || l.UUID == "" {
 			return
@@ -348,10 +366,14 @@ type cxCarryPayload struct {
 // stands for what came before it: the history it kept, or the user's
 // words before it and its summary, as Codex rebuilds it.
 func codexCarryItems(path string) ([]carryItem, error) {
+	return carryItemsFromPath(chatmodel.BackendCodex, path, readCodexCarryItems)
+}
+
+func readCodexCarryItems(input io.Reader) ([]carryItem, error) {
 	var items []carryItem
 	origin := sessionOrigin{Backend: chatmodel.BackendCodex}
 	imported := false
-	err := eachLine(path, func(b []byte) {
+	err := eachLine(input, func(b []byte) {
 		var l struct {
 			Type      string          `json:"type"`
 			Timestamp string          `json:"timestamp"`
@@ -531,26 +553,26 @@ func shellLine(argv []string) string {
 	return strings.Join(q, " ")
 }
 
-// eachLine reads native JSONL without changing its source.
-func eachLine(path string, fn func([]byte)) error {
-	f, err := os.Open(path)
+func carryItemsFromPath(backend chatmodel.Backend, path string, read func(io.Reader) ([]carryItem, error)) ([]carryItem, error) {
+	file, err := openResolvedTranscript(backend, path)
 	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	var items []carryItem
+	err = file.WithDecodedRecords(context.Background(), func(input io.Reader) error {
+		var err error
+		items, err = read(input)
 		return err
-	}
-	defer f.Close()
-	r := bufio.NewReaderSize(f, 1<<16)
-	for {
-		b, err := r.ReadBytes('\n')
-		if len(b) > 0 {
-			fn(b)
-		}
-		if errors.Is(err, io.EOF) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-	}
+	})
+	return items, err
+}
+
+func eachLine(input io.Reader, fn func([]byte)) error {
+	return readJSONLines(input, func(line []byte) error {
+		fn(line)
+		return nil
+	})
 }
 
 // ---- writing

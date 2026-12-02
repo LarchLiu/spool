@@ -1,11 +1,11 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"strconv"
 	"strings"
 
@@ -29,20 +29,17 @@ func ParseSessionTranscriptFrom(backend chatmodel.Backend, path string, offset i
 	if !backend.Valid() {
 		return transcript, fmt.Errorf("unsupported session backend %q", backend)
 	}
-	file, err := os.Open(path)
+	file, err := openResolvedTranscript(backend, path)
 	if err != nil {
 		return transcript, err
 	}
 	defer file.Close()
-	if offset < 0 {
-		return transcript, errors.New("invalid native transcript offset")
-	}
-	if _, err := file.Seek(offset, 0); err != nil {
-		return transcript, err
-	}
-
-	carryNotes := backend == chatmodel.BackendCodex && offset > 0 && codexCarryAt(file, offset)
-	return parseTranscriptReader(backend, file, "", carryNotes)
+	err = file.withIndexInput(context.Background(), offset, 0, func(reader io.Reader, carry bool) error {
+		var err error
+		transcript, err = parseTranscriptReader(backend, reader, "", carry)
+		return err
+	})
+	return transcript, err
 }
 
 func parseTranscriptReader(backend chatmodel.Backend, reader io.Reader, model string, carryNotes bool) (chatmodel.Transcript, error) {

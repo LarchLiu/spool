@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"os"
@@ -32,38 +33,66 @@ func (s *Store) nativeTranscriptPath(chat chatmodel.Session) (string, error) {
 }
 
 func (s *Store) refreshTranscriptPath(chat chatmodel.Session, allowLegacySearch bool) (string, error) {
+	file, err := s.openNativeTranscript(context.Background(), chat, allowLegacySearch)
+	if err != nil {
+		return "", err
+	}
+	defer file.Close()
+	return file.Path(), nil
+}
+
+func (s *Store) openNativeTranscript(ctx context.Context, chat chatmodel.Session, allowLegacySearch bool) (*agent.SessionTranscript, error) {
 	for range 3 {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		loc, err := s.transcriptLocator(chat)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
-		path, err := s.resolveTranscript(chat, loc, allowLegacySearch)
-		if err != nil || path == loc.path || chat.NativeSessionID == "" {
-			return path, err
+		var file *agent.SessionTranscript
+		if chat.LocalSession {
+			file, err = s.openSharedTranscript(ctx, chat, loc)
+		} else if path, resolveErr := s.resolveTranscript(chat, loc, allowLegacySearch); resolveErr == nil {
+			file, err = agent.OpenSessionTranscript(chat.Backend, path)
+		} else {
+			err = resolveErr
 		}
-		result, err := s.db.Exec(`UPDATE sessions SET native_session_path=? WHERE id=? AND backend=? AND native_session_id=? AND native_session_path=? AND `+transcriptHintSQL+`=?`, path, chat.ID, chat.Backend, chat.NativeSessionID, loc.path, loc.hint)
+		if err != nil {
+			return nil, err
+		}
+		path := file.Path()
+		if path == loc.path || chat.NativeSessionID == "" {
+			return file, nil
+		}
+		result, err := s.db.ExecContext(ctx, `UPDATE sessions SET native_session_path=? WHERE id=? AND backend=? AND native_session_id=? AND native_session_path=? AND `+transcriptHintSQL+`=?`, path, chat.ID, chat.Backend, chat.NativeSessionID, loc.path, loc.hint)
 		if err != nil {
 			// The transcript is already usable. A later read can repair the cache.
-			return path, nil
+			return file, nil
 		}
 		if n, _ := result.RowsAffected(); n == 1 {
-			return path, nil
+			return file, nil
 		}
 		if next, err := s.transcriptLocator(chat); err != nil || next == loc {
-			// The caller can still read its snapshot of a switched session.
-			if chat.LocalSession {
-				return "", os.ErrNotExist
+			// The caller can still read its private snapshot of a switched session.
+			if !chat.LocalSession {
+				return file, nil
 			}
-			return path, nil
+			_ = file.Close()
+			return nil, os.ErrNotExist
 		}
+		_ = file.Close()
 	}
-	return "", errHistoryChanged
+	return nil, errHistoryChanged
 }
 
 func (s *Store) resolveTranscript(chat chatmodel.Session, loc transcriptLocator, allowLegacySearch bool) (string, error) {
 	var saved os.FileInfo
 	if loc.path != "" {
 		var err error
+		if resolved, resolveErr := agent.ResolveSessionTranscriptPath(chat.Backend, loc.path); resolveErr == nil {
+			loc.path = resolved
+		}
 		saved, err = os.Stat(loc.path)
 		if err != nil || !saved.Mode().IsRegular() {
 			s.historyCache.forget(chat.Backend, loc.path)
@@ -74,40 +103,6 @@ func (s *Store) resolveTranscript(chat chatmodel.Session, loc transcriptLocator,
 		if saved != nil && !chat.LocalSession {
 			return loc.path, nil
 		}
-		return "", os.ErrNotExist
-	}
-
-	if chat.LocalSession {
-		// Discovery's visibility flag only authorizes the published project.
-		// Before serving any current or replacement file, require its own cwd
-		// evidence to map back to that project under the same sharing rules.
-		projects, err := s.Projects()
-		if err != nil {
-			return "", err
-		}
-		mappings := localSessionProjects(projects)
-		allowed := func(path string) bool {
-			cwd, err := agent.InspectSessionTranscript(chat.Backend, chat.NativeSessionID, path)
-			if err != nil || cwd == "" {
-				return false
-			}
-			p := matchLocalSessionProject(canonicalDirectory(cwd), mappings)
-			return p.ID == chat.ProjectID && !p.Archived && p.SharedChats && p.SharedLocalChats
-		}
-		if saved != nil && allowed(loc.path) {
-			return loc.path, nil
-		}
-		paths, err := agent.ListStandardSessionTranscripts(chat.Backend, chat.NativeSessionID)
-		if err != nil {
-			return "", err
-		}
-		for _, path := range paths {
-			if path != loc.path && allowed(path) {
-				return path, nil
-			}
-		}
-		// Let discovery republish renamed records. A global legacy match is
-		// not proof of project ownership.
 		return "", os.ErrNotExist
 	}
 
@@ -139,6 +134,75 @@ func (s *Store) resolveTranscript(chat chatmodel.Session, loc transcriptLocator,
 		return "", os.ErrNotExist
 	}
 	return agent.FindSessionTranscript(chat.Backend, chat.NativeSessionID, directory)
+}
+
+func (s *Store) openSharedTranscript(ctx context.Context, chat chatmodel.Session, loc transcriptLocator) (*agent.SessionTranscript, error) {
+	if chat.NativeSessionID == "" {
+		return nil, os.ErrNotExist
+	}
+	projects, err := s.Projects()
+	if err != nil {
+		return nil, err
+	}
+	mappings := localSessionProjects(projects)
+	open := func(path string) *agent.SessionTranscript {
+		file, err := agent.OpenSessionTranscript(chat.Backend, path)
+		if err != nil {
+			if os.IsNotExist(err) {
+				s.historyCache.forget(chat.Backend, path)
+			}
+			return nil
+		}
+		// The exact opened file must identify the thread and published project.
+		cwd, err := file.Inspect(ctx, chat.NativeSessionID)
+		if err == nil && cwd != "" {
+			p := matchLocalSessionProject(canonicalDirectory(cwd), mappings)
+			if p.ID == chat.ProjectID && !p.Archived && p.SharedChats && p.SharedLocalChats {
+				return file
+			}
+		}
+		_ = file.Close()
+		return nil
+	}
+	preferred, err := agent.ResolveSessionTranscriptPath(chat.Backend, loc.path)
+	if err == nil {
+		if file := open(preferred); file != nil {
+			return file, nil
+		}
+	} else if os.IsNotExist(err) {
+		s.historyCache.forget(chat.Backend, loc.path)
+	}
+	// Independently validate the alternate representation, even if discovery
+	// originally published a nonstandard filename.
+	if loc.path != "" && chat.Backend == chatmodel.BackendCodex {
+		plain := agent.LogicalSessionTranscriptPath(chat.Backend, loc.path)
+		for _, path := range []string{plain, plain + ".zst"} {
+			if path != preferred {
+				if file := open(path); file != nil {
+					return file, nil
+				}
+			}
+		}
+	}
+	paths, err := agent.ListStandardSessionTranscripts(chat.Backend, chat.NativeSessionID)
+	if err != nil {
+		return nil, err
+	}
+	for _, path := range paths {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if path != preferred && path != loc.path {
+			if file := open(path); file != nil {
+				return file, nil
+			}
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	// A global legacy match is not proof that discovery published this file.
+	return nil, os.ErrNotExist
 }
 
 // A provider can report its launch directory even after moving to a linked

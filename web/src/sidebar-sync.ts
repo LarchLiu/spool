@@ -1,12 +1,25 @@
 import { type SidebarPreferences, type SidebarSection } from "./sidebar-state";
 
-export type SidebarSnapshot = { pinned: string[]; revision: number };
+export type SidebarSnapshot = {
+  pinned: string[];
+  revision: number;
+  legacy_import_pending?: boolean;
+};
+
+function canImport(value: SidebarSnapshot): boolean {
+  return value.legacy_import_pending ?? value.revision === 0;
+}
 export type SidebarChange =
   { chat_id: string; pinned: boolean } | { initial: { pinned: string[] } };
 
 function apply(value: SidebarSnapshot, change: SidebarChange): SidebarSnapshot {
   if ("initial" in change)
-    return value.revision === 0 ? { ...change.initial, revision: 0 } : value;
+    return canImport(value)
+      ? {
+          ...value,
+          pinned: [...new Set([...value.pinned, ...change.initial.pinned])],
+        }
+      : value;
   if (change.pinned && value.pinned.includes(change.chat_id)) return value;
   return {
     ...value,
@@ -27,8 +40,11 @@ export function createSidebarSync(
   failed: (error: unknown) => void,
 ) {
   let base: SidebarSnapshot = { pinned: initial.pinned, revision: -1 };
+  let legacy =
+    initial.legacy_pinned ??
+    ((initial.revision ?? 0) <= 0 ? initial.pinned : []);
   let collapsed = initial.collapsed;
-  let value = { ...base, collapsed };
+  let value = { ...base, collapsed, legacy_pinned: legacy };
   let ready = false,
     active = false,
     busy = false,
@@ -37,7 +53,12 @@ export function createSidebarSync(
   const pending: SidebarChange[] = [];
   const listeners = new Set<() => void>();
   function emit() {
-    value = { ...pending.reduce(apply, base), collapsed };
+    if (ready && !canImport(base)) legacy = [];
+    value = {
+      ...pending.reduce(apply, base),
+      collapsed,
+      legacy_pinned: legacy,
+    };
     for (const listener of listeners) listener();
   }
   function accept(snapshot: SidebarSnapshot | undefined) {
@@ -49,8 +70,8 @@ export function createSidebarSync(
       return;
     if (!ready) {
       ready = true;
-      if (snapshot.revision === 0 && initial.pinned.length)
-        pending.unshift({ initial: { pinned: initial.pinned } });
+      if (canImport(snapshot) && legacy.length)
+        pending.unshift({ initial: { pinned: legacy.slice(0, 1000) } });
     }
     if (snapshot.revision >= base.revision) base = snapshot;
     emit();

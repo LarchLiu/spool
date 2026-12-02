@@ -60,10 +60,11 @@ func (s *Store) createFork(ctx context.Context, id string, backend chatmodel.Bac
 	if err != nil {
 		return source, err
 	}
-	path, err := s.nativeTranscriptPath(source)
+	transcript, err := s.openNativeTranscript(ctx, source, true)
 	if err != nil {
 		return source, errSessionConversion
 	}
+	defer transcript.Close()
 	provider := ""
 	if backend == chatmodel.BackendCodex {
 		all, err := s.Agents()
@@ -81,7 +82,7 @@ func (s *Store) createFork(ctx context.Context, id string, backend chatmodel.Bac
 	if err := ctx.Err(); err != nil {
 		return source, err
 	}
-	converted, err := agent.ConvertSession(source.Backend, backend, path, directory, provider)
+	converted, err := transcript.Convert(ctx, backend, directory, provider)
 	if err != nil {
 		return source, errSessionConversion
 	}

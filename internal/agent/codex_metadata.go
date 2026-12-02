@@ -3,6 +3,7 @@ package agent
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"os"
@@ -34,6 +35,7 @@ type CodexTurnContext struct {
 type CodexMetadata struct {
 	mu                     sync.Mutex
 	info                   os.FileInfo
+	size                   int64 // decoded size; source identity may be compressed
 	end                    int64 // where an append is read from
 	tail                   bool  // end is not yet known to follow a complete line
 	floor                  int64
@@ -46,47 +48,134 @@ type CodexMetadata struct {
 }
 
 func (c *CodexMetadata) Read(path string, turns []CodexHistoryTurn) (map[string]CodexTurnContext, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	file, err := os.Open(path)
+	file, err := openResolvedTranscript(chatmodel.BackendCodex, path)
 	if err != nil {
 		return nil, err
 	}
 	defer file.Close()
+	return c.ReadTranscript(context.Background(), file, turns)
+}
+
+func (c *CodexMetadata) ReadTranscript(ctx context.Context, file *SessionTranscript, turns []CodexHistoryTurn) (map[string]CodexTurnContext, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	info := file.Info()
+	if file.compressed && c.info != nil && sameCodexMetadataFile(c.info, info) && c.covered(turns) {
+		return c.result(turns), nil
+	}
+	if file.compressed {
+		return c.readCompressed(ctx, file, turns)
+	}
 	var result map[string]CodexTurnContext
-	for range 3 {
-		info, err := file.Stat()
+	err := file.WithRandomAccess(ctx, func(input io.ReaderAt, size int64) error {
+		var err error
+		result, err = c.readSize(input, info, size, turns)
+		return err
+	})
+	if err != nil {
+		c.info = nil
+		return nil, err
+	}
+	current, err := os.Stat(file.Path())
+	if err != nil || !os.SameFile(info, current) || !sameCodexMetadataFile(info, current) && current.Size() <= info.Size() {
+		c.info = nil
 		if err != nil {
 			return nil, err
 		}
-		result, err = c.read(file, info, turns)
-		current, statErr := os.Stat(path)
+		return nil, io.ErrUnexpectedEOF
+	}
+	// An active plain rollout can grow. The next request checks whether it
+	// was an append and reads only what was added.
+	return result, nil
+}
+
+// The reverse search is efficient for an active JSONL, but zstd must be decoded
+// forwards. Keep only contexts for the requested turns (and their roots).
+func (c *CodexMetadata) readCompressed(ctx context.Context, file *SessionTranscript, turns []CodexHistoryTurn) (map[string]CodexTurnContext, error) {
+	if len(turns) == 0 {
+		return nil, nil
+	}
+	if c.info == nil || !sameCodexMetadataFile(c.info, file.Info()) || len(c.turns) > codexMetadataTurns {
+		c.info, c.turns = nil, make(map[string]CodexTurnContext)
+		c.size, c.floor, c.oldestAt, c.search = 0, 1, 0, nil
+	}
+	wanted := make(map[string]bool, len(turns))
+	missing := make([]CodexHistoryTurn, 0, len(turns))
+	for _, turn := range turns {
+		if _, found := c.turns[turn.ID]; !found {
+			missing = append(missing, turn)
+		}
+		wanted[turn.ID] = true
+		if turn.RootID != "" {
+			wanted[turn.RootID] = true
+		}
+	}
+	scan := &CodexMetadata{turns: make(map[string]CodexTurnContext)}
+	err := file.WithDecodedRecords(ctx, func(input io.Reader) error {
+		return visitDecodedRecords(input, 64<<10, func(line []byte, offset int64, complete bool) bool {
+			if !complete || !codexMetadataCandidate(line) {
+				return false
+			}
+			var record codexContextRecord
+			if json.Unmarshal(line, &record) != nil {
+				return false
+			}
+			id := record.Payload.TurnID
+			scan.collect(record, offset, true)
+			if !wanted[id] {
+				delete(scan.turns, id)
+			}
+			if !wanted[scan.activeRoot] {
+				delete(scan.turns, scan.activeRoot)
+			}
+			// Finish the last requested logical turn so its final settings win.
+			if record.Type != "event_msg" || record.Payload.Type != "task_complete" || scan.activeTurn != "" {
+				return false
+			}
+			for _, turn := range missing {
+				if _, found := scan.turns[turn.ID]; !found {
+					return false
+				}
+			}
+			return true
+		})
+	})
+	current, statErr := os.Stat(file.Path())
+	if err != nil || statErr != nil || !sameCodexMetadataFile(file.Info(), current) {
+		c.info = nil
+		if err != nil {
+			return nil, err
+		}
 		if statErr != nil {
-			c.info = nil
 			return nil, statErr
 		}
-		if err != nil || sameCodexMetadataFile(info, current) {
-			return result, err
-		}
-		if !os.SameFile(info, current) {
-			c.info = nil
-			return nil, io.ErrUnexpectedEOF
-		}
-		if current.Size() <= info.Size() {
-			// Rewritten in place: nothing read from it can be trusted.
-			c.info, result = nil, nil
-		}
-		// Otherwise the rollout grew meanwhile, as an active one always does.
-		// What was read is complete up to the size it had and is kept; the next
-		// pass reads only what was added, after checking that it was an append.
+		return nil, io.ErrUnexpectedEOF
 	}
-	// A rollout written faster than it is read still has what was found.
-	return result, nil
+	for _, turn := range missing {
+		if metadata, found := scan.turns[turn.ID]; found {
+			c.turns[turn.ID] = metadata
+		} else {
+			// A complete forward scan also confirms missing IDs in this generation.
+			c.turns[turn.ID] = CodexTurnContext{Offset: -1}
+		}
+	}
+	for id, metadata := range scan.turns {
+		c.turns[id] = metadata
+	}
+	c.info = file.Info()
+	return c.result(turns), nil
 }
 
 // The caller holds c.mu. ReaderAt keeps the scanned byte ranges observable in
 // tests, including reads across an appended or partially written JSONL record.
 func (c *CodexMetadata) read(file io.ReaderAt, info os.FileInfo, requested []CodexHistoryTurn) (map[string]CodexTurnContext, error) {
+	return c.readSize(file, info, info.Size(), requested)
+}
+
+func (c *CodexMetadata) readSize(file io.ReaderAt, info os.FileInfo, size int64, requested []CodexHistoryTurn) (map[string]CodexTurnContext, error) {
 	if len(c.turns) > codexMetadataTurns {
 		// After browsing many pages, begin a fresh bounded search instead of
 		// retaining every visited turn for the lifetime of the process.
@@ -94,30 +183,30 @@ func (c *CodexMetadata) read(file io.ReaderAt, info os.FileInfo, requested []Cod
 	}
 	unchanged := c.info != nil && sameCodexMetadataFile(c.info, info)
 	if !unchanged {
-		appendOnly := c.info != nil && os.SameFile(c.info, info) && info.Size() > c.info.Size()
+		appendOnly := c.info != nil && os.SameFile(c.info, info) && size > c.size
 		if appendOnly && len(c.guard) > 0 {
 			guard := make([]byte, len(c.guard))
-			_, err := file.ReadAt(guard, c.info.Size()-int64(len(guard)))
+			_, err := file.ReadAt(guard, c.size-int64(len(guard)))
 			appendOnly = err == nil && bytes.Equal(guard, c.guard)
 		}
 		if appendOnly {
 			// Include a previous incomplete line, but never replay completed data.
-			end, err := c.append(file, c.end, info.Size())
+			end, err := c.append(file, c.end, size)
 			if err != nil {
 				return nil, err
 			}
 			c.end, c.tail = end, false
 		} else {
 			c.turns = make(map[string]CodexTurnContext)
-			c.end, c.floor, c.oldestAt = info.Size(), info.Size(), 0
+			c.end, c.floor, c.oldestAt = size, size, 0
 			c.search, c.tail = nil, true
 			c.activeTurn, c.activeRoot, c.activeKnown = "", "", false
 		}
-		c.guard = make([]byte, min(info.Size(), 128))
-		if _, err := file.ReadAt(c.guard, info.Size()-int64(len(c.guard))); err != nil {
+		c.guard = make([]byte, min(size, 128))
+		if _, err := file.ReadAt(c.guard, size-int64(len(c.guard))); err != nil {
 			return nil, err
 		}
-		c.info = info
+		c.info, c.size = info, size
 	}
 	if len(requested) > 0 && !c.covered(requested) && c.floor > 0 {
 		start, end, err := c.backward(file, c.floor, requested)
@@ -135,13 +224,17 @@ func (c *CodexMetadata) read(file io.ReaderAt, info os.FileInfo, requested []Cod
 		}
 		c.floor = start
 	}
+	return c.result(requested), nil
+}
+
+func (c *CodexMetadata) result(requested []CodexHistoryTurn) map[string]CodexTurnContext {
 	result := make(map[string]CodexTurnContext, len(requested))
 	for _, turn := range requested {
-		if metadata, ok := c.turns[turn.ID]; ok {
+		if metadata, ok := c.turns[turn.ID]; ok && metadata.Offset >= 0 {
 			result[turn.ID] = metadata
 		}
 	}
-	return result, nil
+	return result
 }
 
 func sameCodexMetadataFile(a, b os.FileInfo) bool {
@@ -403,23 +496,47 @@ func CodexTurnIdentity(path string, offset int64, announced string) (string, err
 // codexTurnsAfter visits the IDs of the turns begun after an offset, oldest
 // first, until visit returns true. Only boundary records are decoded.
 func codexTurnsAfter(path string, offset int64, visit func(id string) bool) error {
-	file, err := os.Open(path)
+	file, err := openResolvedTranscript(chatmodel.BackendCodex, path)
 	if err != nil {
 		return err
 	}
 	defer file.Close()
-	info, err := file.Stat()
-	if err != nil {
-		return err
-	}
-	if offset < 0 || offset > info.Size() {
+	return file.turnsAfter(context.Background(), offset, visit)
+}
+
+func (t *SessionTranscript) CodexTurnAfter(ctx context.Context, offset int64) (string, error) {
+	first := ""
+	err := t.turnsAfter(ctx, offset, func(id string) bool {
+		first = id
+		return true
+	})
+	return first, err
+}
+
+func (t *SessionTranscript) turnsAfter(ctx context.Context, offset int64, visit func(string) bool) error {
+	if offset < 0 {
 		return nil
 	}
-	_, err = codexMetadataForward(file, offset, info.Size(), func(record codexContextRecord, _ int64) bool {
-		if record.Payload.TurnID == "" || record.Type != "turn_context" && (record.Type != "event_msg" || record.Payload.Type != "task_started") {
-			return false
+	boundary := func(record codexContextRecord, _ int64) bool {
+		return record.Payload.TurnID != "" && (record.Type == "turn_context" || record.Type == "event_msg" && record.Payload.Type == "task_started") && visit(record.Payload.TurnID)
+	}
+	if !t.compressed {
+		if offset >= t.info.Size() {
+			return nil
 		}
-		return visit(record.Payload.TurnID)
+		_, err := codexMetadataForward(transcriptContextReaderAt{ctx, t.file}, offset, t.info.Size(), boundary)
+		return err
+	}
+	return t.WithDecodedRecords(ctx, func(input io.Reader) error {
+		if _, err := io.CopyN(io.Discard, input, offset); err != nil {
+			if err == io.EOF {
+				return nil
+			}
+			return err
+		}
+		return visitDecodedRecords(input, 64<<10, func(line []byte, at int64, complete bool) bool {
+			var record codexContextRecord
+			return complete && codexMetadataCandidate(line) && json.Unmarshal(line, &record) == nil && boundary(record, offset+at)
+		})
 	})
-	return err
 }

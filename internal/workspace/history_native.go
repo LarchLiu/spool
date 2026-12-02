@@ -124,7 +124,7 @@ func summarizeTurns(turns []agent.CodexHistoryTurn) {
 }
 
 // window returns nil when native history cannot serve this thread right now.
-func (c *codexWindows) window(binary, threadID string, info os.FileInfo) *codexWindow {
+func (c *codexWindows) window(ctx context.Context, binary, threadID string, info os.FileInfo) *codexWindow {
 	window, reader := c.cached(binary, threadID, info)
 	if reader == nil {
 		return window
@@ -137,7 +137,13 @@ func (c *codexWindows) window(binary, threadID string, info os.FileInfo) *codexW
 	if window, reader = c.cached(binary, threadID, info); reader == nil {
 		return window
 	}
-	next, err := readCodexWindow(reader, threadID, info)
+	if ctx.Err() != nil {
+		return nil
+	}
+	next, err := readCodexWindowContext(ctx, reader, threadID, info)
+	if ctx.Err() != nil {
+		return nil
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.reader != reader {
@@ -224,8 +230,12 @@ func (c *codexWindows) unsettled(window *codexWindow, now time.Time) bool {
 
 // readCodexWindow reads a thread's newest turns. The caller holds no cache lock.
 func readCodexWindow(reader codexHistoryReader, threadID string, info os.FileInfo) (*codexWindow, error) {
+	return readCodexWindowContext(context.Background(), reader, threadID, info)
+}
+
+func readCodexWindowContext(ctx context.Context, reader codexHistoryReader, threadID string, info os.FileInfo) (*codexWindow, error) {
 	next := &codexWindow{info: info, readAt: time.Now()}
-	ctx, cancel := context.WithTimeout(context.Background(), codexHistoryDeadline)
+	ctx, cancel := context.WithTimeout(ctx, codexHistoryDeadline)
 	defer cancel()
 	thread, err := reader.Thread(ctx, threadID)
 	if err != nil {
@@ -345,23 +355,19 @@ func (s *Store) codexBinary() (string, bool) {
 
 // readCodexHistory fills a chat from native paginated history. It reports
 // false when the thread must be read from its rollout instead.
-func (s *Store) readCodexHistory(chat chatmodel.Session, path string) (chatmodel.Session, bool) {
-	info, err := os.Stat(path)
-	if err != nil {
-		return chat, false
-	}
+func (s *Store) readCodexHistory(ctx context.Context, chat chatmodel.Session, info os.FileInfo, source *agent.SessionTranscript) (chatmodel.Session, bool) {
 	binary, enabled := s.codexBinary()
 	if !enabled {
 		return chat, false
 	}
-	window := s.codexHistory.window(binary, chat.NativeSessionID, info)
+	window := s.codexHistory.window(ctx, binary, chat.NativeSessionID, info)
 	if window == nil {
 		return chat, false
 	}
-	chat = s.codexHistorySession(chat, window.turns, window.before, true)
+	chat = s.codexHistorySessionContext(ctx, chat, window.turns, window.before, true, source)
 	if window.thread.Name != "" {
 		chat.Title = window.thread.Name
-	} else if title := s.historyCache.titles.Title(path, chat.NativeSessionID); title != "" {
+	} else if title := s.historyCache.titles.Title(chat.NativeSessionPath, chat.NativeSessionID); title != "" {
 		chat.Title = title
 	}
 	return chat, true
@@ -383,12 +389,22 @@ func nativeHistoryCursor(chatID, cursor string) string {
 // shows neither model nor effort, so it passes withMetadata false and skips the
 // rollout search for them.
 func (s *Store) codexHistorySession(chat chatmodel.Session, turns []agent.CodexHistoryTurn, before string, withMetadata bool) chatmodel.Session {
+	return s.codexHistorySessionContext(context.Background(), chat, turns, before, withMetadata, nil)
+}
+
+func (s *Store) codexHistorySessionContext(ctx context.Context, chat chatmodel.Session, turns []agent.CodexHistoryTurn, before string, withMetadata bool, source *agent.SessionTranscript) chatmodel.Session {
 	// Native pages omit per-turn model/effort. Search only as far back as this
 	// page needs, and scan new records on append. Metadata failures must not
 	// hide readable native items or apply today's settings to historical turns.
 	var metadata map[string]agent.CodexTurnContext
 	if withMetadata {
-		metadata, _ = s.historyCache.codexTurnMetadata(chat.NativeSessionPath, turns)
+		if source != nil {
+			metadata, _ = s.historyCache.codexTurnMetadata(ctx, source, turns)
+		} else if resolved, err := s.openNativeTranscript(ctx, chat, true); err == nil {
+			defer resolved.Close()
+			chat.NativeSessionPath = resolved.Path()
+			metadata, _ = s.historyCache.codexTurnMetadata(ctx, resolved, turns)
+		}
 	}
 	chat.Turns = make([]chatmodel.Turn, 0, len(turns))
 	chat.Transcript = nativeTranscriptSource(chat)
@@ -553,8 +569,8 @@ func (s *Store) codexHistoryPageWithLimit(ctx context.Context, chat chatmodel.Se
 	if err := completeCodexResponse(ctx, reader, chat.NativeSessionID, &turns, &cursor); err != nil {
 		return chat, err
 	}
-	chat = s.codexHistorySession(chat, turns, cursor, true)
-	if err := s.attributeTurns(&chat); err != nil {
+	chat = s.codexHistorySessionContext(ctx, chat, turns, cursor, true, nil)
+	if err := s.attributeTurnsContext(ctx, &chat); err != nil {
 		return chat, err
 	}
 	chat.NativeSessionID = ""

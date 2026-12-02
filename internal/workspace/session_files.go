@@ -31,9 +31,13 @@ type sessionWorkspaceView struct {
 // File viewing follows the latest directory recorded in the native session,
 // without changing the directory used to start/resume an agent or its permissions.
 func (s *Store) sessionFileDirectory(chat chatmodel.Session) (string, error) {
+	return s.sessionFileDirectoryContext(context.Background(), chat)
+}
+
+func (s *Store) sessionFileDirectoryContext(ctx context.Context, chat chatmodel.Session) (string, error) {
 	if chat.NativeSessionPath != "" {
 		var directory string
-		err := s.historyCache.read(chat.Backend, chat.NativeSessionPath, func(file *nativeHistory) error {
+		err := s.readNativeTranscript(ctx, chat, false, func(file *nativeHistory) error {
 			directory = file.directory
 			return nil
 		})
@@ -156,7 +160,7 @@ func workspaceGitState(directory string) (kind, branch, commit string) {
 }
 
 func (a *App) sessionFilesResponse(w http.ResponseWriter, r *http.Request, chat chatmodel.Session, kind string) {
-	directory, err := a.store.sessionFileDirectory(chat)
+	directory, err := a.store.sessionFileDirectoryContext(r.Context(), chat)
 	if err != nil || !filepath.IsAbs(directory) {
 		apiError(w, 404, "Session directory is unavailable")
 		return
@@ -245,7 +249,7 @@ func (a *App) sessionFilesResponse(w http.ResponseWriter, r *http.Request, chat 
 	if kind == "workspace" {
 		view := sessionWorkspaceView{sessionWorkspace: workspace, Workspaces: options}
 		if chat.NativeSessionPath != "" {
-			_ = a.store.historyCache.read(chat.Backend, chat.NativeSessionPath, func(file *nativeHistory) error {
+			_ = a.store.readNativeTranscript(r.Context(), chat, false, func(file *nativeHistory) error {
 				if len(file.index) > 0 {
 					view.TurnID = nativeIdentity(chat.NativeSessionID, file.index[len(file.index)-1])
 				}

@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"context"
 	"database/sql"
 	"strings"
 	"time"
@@ -18,6 +19,7 @@ func migrateTurnActorSchema(db *sql.DB) error {
 	for _, column := range []struct{ table, name, definition string }{
 		{"turn_actors", "actor_kind", "TEXT NOT NULL DEFAULT 'user'"},
 		{"turn_actors", "source_path", "TEXT NOT NULL DEFAULT ''"},
+		{"turn_actors", "source_anchor", "TEXT NOT NULL DEFAULT ''"},
 		{"turn_actions", "summary", "TEXT NOT NULL DEFAULT ''"},
 	} {
 		rows, err := tx.Query(`PRAGMA table_info(` + column.table + `)`)
@@ -55,18 +57,22 @@ func migrateTurnActorSchema(db *sql.DB) error {
 // Actor metadata is kept separately from provider-owned transcript bodies.
 // The offset bridges a crash before the provider announces its native turn ID.
 func (s *Store) attributeTurns(chat *chatmodel.Session) error {
-	rows, err := s.db.Query(`SELECT turn_id,CASE WHEN actor_kind='bot' THEN 'spool-bot' ELSE COALESCE(user_id,'') END,native_session_id,native_turn_id,source_offset,source_path FROM turn_actors WHERE session_id=? ORDER BY started_at,turn_id`, chat.ID)
+	return s.attributeTurnsContext(context.Background(), chat)
+}
+
+func (s *Store) attributeTurnsContext(ctx context.Context, chat *chatmodel.Session) error {
+	rows, err := s.db.Query(`SELECT turn_id,CASE WHEN actor_kind='bot' THEN 'spool-bot' ELSE COALESCE(user_id,'') END,native_session_id,native_turn_id,source_offset,source_path,source_anchor FROM turn_actors WHERE session_id=? ORDER BY started_at,turn_id`, chat.ID)
 	if err != nil {
 		return err
 	}
 	type actor struct {
-		id, user, session, native, path string
-		offset                          int64
+		id, user, session, native, path, anchor string
+		offset                                  int64
 	}
 	var actors []actor
 	for rows.Next() {
 		var v actor
-		if err = rows.Scan(&v.id, &v.user, &v.session, &v.native, &v.offset, &v.path); err != nil {
+		if err = rows.Scan(&v.id, &v.user, &v.session, &v.native, &v.offset, &v.path, &v.anchor); err != nil {
 			break
 		}
 		actors = append(actors, v)
@@ -88,9 +94,27 @@ func (s *Store) attributeTurns(chat *chatmodel.Session) error {
 	// Prefer an exact provider identity. Never apply an unresolved offset to
 	// every later turn, or a failed request to a different provider session.
 	resolved := map[string]string{}
+	var source *agent.SessionTranscript
+	defer func() {
+		if source != nil {
+			_ = source.Close()
+		}
+	}()
 	for _, v := range actors {
-		if v.native != "" || v.offset < 0 || (v.path != "" && v.path != chat.NativeSessionPath) || (v.session != "" && v.session != chat.NativeSessionID) {
+		if v.native != "" || v.offset < 0 || (v.session != "" && v.session != chat.NativeSessionID) {
 			continue
+		}
+		if v.path != "" || chat.History != nil && chat.History.Native {
+			if source == nil {
+				if chat.LocalSession {
+					source, _ = s.openNativeTranscript(ctx, *chat, true)
+				} else {
+					source, _ = agent.OpenSessionTranscript(chat.Backend, chat.NativeSessionPath)
+				}
+			}
+			if source == nil || source.Path() != chat.NativeSessionPath || !matchesTranscriptOffset(ctx, chat.Backend, source, v.path, v.offset, v.anchor, chat.NativeSessionID) {
+				continue
+			}
 		}
 		identity := ""
 		if chat.History != nil && chat.History.Native {
@@ -98,7 +122,7 @@ func (s *Store) attributeTurns(chat *chatmodel.Session) error {
 			// boundary after it, even when that turn is outside the native page.
 			// A rollout that cannot be read right now leaves this one request
 			// unattributed; it does not hide the history that was read.
-			identity, _ = agent.CodexTurnAfter(chat.NativeSessionPath, v.offset)
+			identity, _ = source.CodexTurnAfter(ctx, v.offset)
 			resolved[v.id] = identity
 		} else {
 			for _, turn := range chat.Turns {
@@ -106,6 +130,9 @@ func (s *Store) attributeTurns(chat *chatmodel.Session) error {
 					identity = turn.NativeTurnID
 					break
 				}
+			}
+			if chat.Backend == chatmodel.BackendCodex {
+				resolved[v.id] = identity
 			}
 		}
 		if identity != "" {

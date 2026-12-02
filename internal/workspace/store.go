@@ -29,8 +29,17 @@ type Store struct {
 	historyCache  nativeHistoryCache
 	codexHistory  codexWindows
 	settingsMu    sync.Mutex
-	mu            sync.Mutex
-	agentMu       sync.Mutex
+	// pinMu guards short pin state/SQLite changes, never provider I/O.
+	pinMu       sync.Mutex
+	pinGates    map[string]*nativePinGate
+	pinEpoch    uint64
+	pinWriting  int
+	pinComplete bool
+	pinOrder    []string
+	pinEdits    map[string]bool
+	pinSettled  map[string]bool
+	mu          sync.Mutex
+	agentMu     sync.Mutex
 	// localScanMu serializes provider discovery and owns localIndex,
 	// localClaude and localFailing. localMu guards localScanAt and the
 	// projection of discovered sessions; it is never held during discovery.
@@ -238,12 +247,16 @@ func scanSession(row interface{ Scan(...any) error }) (chatmodel.Session, error)
 	return s, err
 }
 func (s *Store) Get(id string) (chatmodel.Session, bool) {
+	return s.getContext(context.Background(), id)
+}
+
+func (s *Store) getContext(ctx context.Context, id string) (chatmodel.Session, bool) {
 	v, ok := s.getSession(id)
 	if !ok {
 		return v, false
 	}
 	stored := v
-	v = s.hydrateSession(v)
+	v = s.hydrateSession(ctx, v)
 	if stored.LocalSession {
 		// Discovery stores the same form, so the two never rewrite each other.
 		if v.Title = localSessionTitle(v.Title); v.Title == "" {
@@ -267,8 +280,8 @@ func (s *Store) Get(id string) (chatmodel.Session, bool) {
 			s.changes.publish(changeNavigation)
 		}
 	}
-	v = s.withRuntimeTurn(v)
-	if err := s.attributeTurns(&v); err != nil {
+	v = s.withRuntimeTurnContext(ctx, v)
+	if err := s.attributeTurnsContext(ctx, &v); err != nil {
 		v.History = &chatmodel.HistoryState{Error: "Turn attribution is unavailable"}
 	}
 	return v, true
@@ -356,31 +369,50 @@ func (s *Store) beginTurnWithInput(id, prompt string, backend chatmodel.Backend,
 }
 
 func (s *Store) beginTurnBy(id, prompt string, backend chatmodel.Backend, permission string, files []uploadedAttachment, user string, options ...chatmodel.CodexOptions) (chatmodel.Turn, error) {
+	return s.beginTurnContext(context.Background(), id, prompt, backend, permission, files, user, options...)
+}
+
+func (s *Store) beginTurnContext(ctx context.Context, id, prompt string, backend chatmodel.Backend, permission string, files []uploadedAttachment, user string, options ...chatmodel.CodexOptions) (chatmodel.Turn, error) {
 	// Reading native history can wait for the provider. Do it before taking the
 	// store lock, which every other write and every new turn waits for.
-	history, ok := s.Get(id)
-	if !ok {
-		return chatmodel.Turn{}, os.ErrNotExist
+	var v chatmodel.Session
+	var offset int64
+	var sourcePath, anchor string
+	for attempt := 0; ; attempt++ {
+		history, ok := s.getContext(ctx, id)
+		if !ok {
+			return chatmodel.Turn{}, os.ErrNotExist
+		}
+		// 冷会话的解压和边界定位可能耗时，在持有写锁之前完成。
+		offset, sourcePath, anchor = s.captureTranscriptBoundary(ctx, history)
+		if err := ctx.Err(); err != nil {
+			return chatmodel.Turn{}, err
+		}
+		s.mu.Lock()
+		v, ok = s.getSession(id)
+		if !ok {
+			s.mu.Unlock()
+			return chatmodel.Turn{}, os.ErrNotExist
+		}
+		if s.nativeSessionArchived(v.Backend, v.NativeSessionID) || v.Status == chatmodel.StatusRunning {
+			s.mu.Unlock()
+			if v.Status == chatmodel.StatusRunning {
+				return chatmodel.Turn{}, fmt.Errorf("this chat already has a running turn")
+			}
+			return chatmodel.Turn{}, fmt.Errorf("This chat is archived")
+		}
+		if v.UpdatedAt == history.UpdatedAt && v.Backend == history.Backend && v.NativeSessionID == history.NativeSessionID && (v.NativeSessionPath == "" || history.NativeSessionPath == "" || v.NativeSessionPath == history.NativeSessionPath) {
+			v.Turns, v.Transcript, v.History, v.NativeSessionPath = history.Turns, history.Transcript, history.History, history.NativeSessionPath
+			break
+		}
+		s.mu.Unlock()
+		if attempt >= 2 {
+			return chatmodel.Turn{}, errTurnChanged
+		}
 	}
-	s.mu.Lock()
 	defer s.mu.Unlock()
-	v, ok := s.getSession(id)
-	if !ok {
-		return chatmodel.Turn{}, os.ErrNotExist
-	}
-	if s.nativeSessionArchived(v.Backend, v.NativeSessionID) {
-		return chatmodel.Turn{}, fmt.Errorf("This chat is archived")
-	}
-	if v.UpdatedAt == history.UpdatedAt && v.Backend == history.Backend && v.NativeSessionID == history.NativeSessionID && (v.NativeSessionPath == "" || v.NativeSessionPath == history.NativeSessionPath) {
-		// The state decided on below is the one read under the lock; only the
-		// native history comes from the earlier read of the same revision.
-		v.Turns, v.Transcript, v.History, v.NativeSessionPath = history.Turns, history.Transcript, history.History, history.NativeSessionPath
-	} else if v, ok = s.Get(id); !ok {
-		// The chat changed between the two reads, which is rare.
-		return chatmodel.Turn{}, os.ErrNotExist
-	}
-	if v.Status == chatmodel.StatusRunning {
-		return chatmodel.Turn{}, fmt.Errorf("this chat already has a running turn")
+	if err := ctx.Err(); err != nil {
+		return chatmodel.Turn{}, err
 	}
 	if backend == "" {
 		backend = v.Backend
@@ -428,8 +460,8 @@ func (s *Store) beginTurnBy(id, prompt string, backend chatmodel.Backend, permis
 	// It is unknown (-1) for a session resumed before its rollout was located;
 	// a new session's rollout holds nothing earlier.
 	t.SourceOffset = -1
-	if info, e := os.Stat(v.NativeSessionPath); e == nil {
-		t.SourcePath, t.SourceOffset = v.NativeSessionPath, info.Size()
+	if offset >= 0 {
+		t.SourcePath, t.SourceOffset, t.SourceAnchor = sourcePath, offset, anchor
 	} else if v.NativeSessionID == "" {
 		t.SourceOffset = 0
 	}
@@ -473,7 +505,7 @@ func (s *Store) beginTurnBy(id, prompt string, backend chatmodel.Backend, permis
 	if t.UserID == chatmodel.SpoolBotID {
 		actorUser, actorKind = "", "bot"
 	}
-	if _, err = tx.Exec(`INSERT INTO turn_actors(session_id,turn_id,user_id,actor_kind,native_session_id,source_offset,source_path,started_at) VALUES(?,?,NULLIF(?,''),?,?,?,?,?)`, id, t.ID, actorUser, actorKind, v.NativeSessionID, t.SourceOffset, t.SourcePath, t.StartedAt); err != nil {
+	if _, err = tx.Exec(`INSERT INTO turn_actors(session_id,turn_id,user_id,actor_kind,native_session_id,source_offset,source_path,source_anchor,started_at) VALUES(?,?,NULLIF(?,''),?,?,?,?,?,?)`, id, t.ID, actorUser, actorKind, v.NativeSessionID, t.SourceOffset, t.SourcePath, t.SourceAnchor, t.StartedAt); err != nil {
 		return chatmodel.Turn{}, err
 	}
 	if err = tx.Commit(); err != nil {
@@ -613,7 +645,7 @@ func (s *Store) finishTurn(id, turnID string, result agent.AgentResult, runErr e
 		if attempt < 3 {
 			if found, err := s.resolveTranscript(lookup, candidate, true); err == nil {
 				path = found
-				offset = transcriptTurnOffset(t, path)
+				offset = transcriptTurnOffset(context.Background(), t, lookup.Backend, path, lookup.NativeSessionID)
 				t.NativeTurnID = s.finishedNativeTurn(lookup, t, path, offset, result.Steered)
 			}
 		}
@@ -669,14 +701,60 @@ func (s *Store) finishTurn(id, turnID string, result agent.AgentResult, runErr e
 	return nil
 }
 
-func transcriptTurnOffset(t chatmodel.Turn, path string) int64 {
-	if t.SourcePath == "" {
-		return t.SourceOffset // 0 for a new transcript, -1 for an unknown resume
+func (s *Store) captureTranscriptBoundary(ctx context.Context, chat chatmodel.Session) (int64, string, string) {
+	if chat.NativeSessionPath == "" {
+		return -1, "", ""
 	}
-	if path == t.SourcePath {
-		if info, err := os.Stat(path); err == nil && info.Size() >= t.SourceOffset {
-			return t.SourceOffset
+	file, err := s.openNativeTranscript(ctx, chat, true)
+	if err != nil {
+		return -1, "", ""
+	}
+	defer file.Close()
+	offset, anchor, err := file.Boundary(ctx)
+	if err != nil {
+		return -1, "", ""
+	}
+	if info, err := os.Stat(file.Path()); err != nil || !sameHistoryFile(file.Info(), info) {
+		return -1, "", ""
+	}
+	return offset, file.Path(), anchor
+}
+
+func matchesTranscriptOffset(ctx context.Context, backend chatmodel.Backend, file *agent.SessionTranscript, path string, offset int64, anchor, nativeID string) bool {
+	if path == "" {
+		return true // A new rollout starts at byte zero.
+	}
+	if agent.LogicalSessionTranscriptPath(backend, path) != agent.LogicalSessionTranscriptPath(backend, file.Path()) {
+		return false
+	}
+	if anchor == "" {
+		// Older Spool versions saved decoded offsets only in plain rollouts.
+		if !agent.CompressedSessionTranscript(backend, file.Path()) {
+			return file.Path() == path && offset <= file.Info().Size()
 		}
+		// For an old plain offset to survive compression, require the cold
+		// file's own identity and a reachable decoded boundary.
+		if _, err := file.Inspect(ctx, nativeID); err != nil {
+			return false
+		}
+		_, err := file.BoundaryAnchor(ctx, offset)
+		return err == nil
+	}
+	got, err := file.BoundaryAnchor(ctx, offset)
+	return err == nil && got == anchor
+}
+
+func transcriptTurnOffset(ctx context.Context, t chatmodel.Turn, backend chatmodel.Backend, path, nativeID string) int64 {
+	if t.SourcePath == "" || t.SourceOffset < 0 {
+		return t.SourceOffset
+	}
+	file, err := agent.OpenSessionTranscript(backend, path)
+	if err != nil {
+		return -1
+	}
+	defer file.Close()
+	if matchesTranscriptOffset(ctx, backend, file, t.SourcePath, t.SourceOffset, t.SourceAnchor, nativeID) {
+		return t.SourceOffset
 	}
 	return -1
 }
@@ -698,7 +776,16 @@ func (s *Store) finishedNativeTurn(chat chatmodel.Session, t chatmodel.Turn, pat
 	if t.NativeTurnID != "" {
 		return t.NativeTurnID
 	}
-	index, err := s.indexHistory(chat.Backend, path)
+	var index []agent.NativeTurn
+	source, err := agent.OpenSessionTranscript(chat.Backend, path)
+	if err != nil {
+		return ""
+	}
+	defer source.Close()
+	err = s.historyCache.read(context.Background(), chat.Backend, source, false, func(file *nativeHistory) error {
+		index = file.index
+		return nil
+	})
 	if err != nil {
 		return ""
 	}

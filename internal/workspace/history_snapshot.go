@@ -1,8 +1,11 @@
 package workspace
 
 import (
+	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strconv"
 
@@ -22,7 +25,7 @@ func nativeTranscriptSource(chat chatmodel.Session) chatmodel.Transcript {
 	out := chatmodel.Transcript{Parts: []chatmodel.Part{}, Source: string(chat.Backend) + "-native"}
 	if chat.NativeSessionPath != "" || chat.LocalSession {
 		// Scope the identifier to this chat; never send a filesystem path.
-		sum := sha256.Sum256([]byte(chat.ID + "\x00" + string(chat.Backend) + "\x00" + chat.NativeSessionID + "\x00" + chat.NativeSessionPath))
+		sum := sha256.Sum256([]byte(chat.ID + "\x00" + string(chat.Backend) + "\x00" + chat.NativeSessionID + "\x00" + agent.LogicalSessionTranscriptPath(chat.Backend, chat.NativeSessionPath)))
 		out.SourceID = fmt.Sprintf("%x", sum[:16])
 	}
 	return out
@@ -33,8 +36,8 @@ func historyTurnID(chatID, identity string) string {
 	return fmt.Sprintf("history-%x", sum[:16])
 }
 
-func (s *Store) hydrateSession(chat chatmodel.Session) chatmodel.Session {
-	snapshot, err := s.readHistory(chat)
+func (s *Store) hydrateSession(ctx context.Context, chat chatmodel.Session) chatmodel.Session {
+	snapshot, err := s.readHistoryContext(ctx, chat)
 	if err != nil {
 		snapshot.History = &chatmodel.HistoryState{Error: "Native session history is unavailable"}
 		if snapshot.LocalSession && snapshot.NativeSessionPath == "" {
@@ -45,41 +48,67 @@ func (s *Store) hydrateSession(chat chatmodel.Session) chatmodel.Session {
 }
 
 func (s *Store) readHistory(chat chatmodel.Session) (chatmodel.Session, error) {
+	return s.readHistoryContext(context.Background(), chat)
+}
+
+func (s *Store) readHistoryContext(ctx context.Context, chat chatmodel.Session) (chatmodel.Session, error) {
 	chat.Turns = []chatmodel.Turn{}
 	chat.Transcript = chatmodel.Transcript{Parts: []chatmodel.Part{}, Source: string(chat.Backend) + "-native"}
 	chat.History = nil
 	if chat.NativeSessionID == "" && chat.NativeSessionPath == "" {
 		return chat, nil
 	}
-	path, err := s.nativeTranscriptPath(chat)
-	chat.NativeSessionPath = path
-	if err != nil {
-		return chat, err
-	}
-	// Codex pages its own history; the rollout parser below serves threads
-	// and installations that cannot.
-	if chat.Backend == chatmodel.BackendCodex && chat.NativeSessionID != "" && !chat.LocalSession {
-		if native, ok := s.readCodexHistory(chat, path); ok {
-			return native, nil
+	nativePaging := chat.Backend == chatmodel.BackendCodex && chat.NativeSessionID != "" && !chat.LocalSession
+	for range 3 {
+		source, err := s.openNativeTranscript(ctx, chat, true)
+		if err != nil {
+			// A permission failure reading the rollout does not make its native
+			// API inaccessible. The API is not used for published local copies.
+			if nativePaging && errors.Is(err, os.ErrPermission) {
+				if path, err := agent.ResolveSessionTranscriptPath(chat.Backend, chat.NativeSessionPath); err == nil {
+					if info, err := os.Stat(path); err == nil {
+						chat.NativeSessionPath = path
+						if native, ok := s.readCodexHistory(ctx, chat, info, nil); ok {
+							return native, nil
+						}
+					}
+				}
+			}
+			chat.NativeSessionPath = ""
+			return chat, err
 		}
-	}
-	snapshot := chat
-	err = s.historyCache.read(chat.Backend, path, func(file *nativeHistory) error {
-		var err error
-		snapshot, err = s.readHistorySnapshot(chat, file)
-		return err
-	})
-	if err != nil {
-		return chat, err
-	}
-	if chat.Backend == chatmodel.BackendCodex {
-		if title := s.historyCache.titles.Title(path, chat.NativeSessionID); title != "" {
-			snapshot.Title = title
+		chat.NativeSessionPath = source.Path()
+		if nativePaging {
+			if native, ok := s.readCodexHistory(ctx, chat, source.Info(), source); ok {
+				_ = source.Close()
+				return native, nil
+			}
 		}
-	} else if chat.Backend == chatmodel.BackendClaude {
-		snapshot.Title = agent.ClaudeSessionTitle(path, chat.NativeSessionID, snapshot.Title)
+		snapshot := chat
+		err = s.historyCache.read(ctx, chat.Backend, source, true, func(file *nativeHistory) error {
+			var err error
+			snapshot, err = s.readHistorySnapshot(chat, file)
+			if err == nil && chat.Backend == chatmodel.BackendClaude {
+				snapshot.Title = source.ClaudeSessionTitle(chat.NativeSessionID, snapshot.Title)
+			}
+			return err
+		})
+		_ = source.Close()
+		if errors.Is(err, errHistoryChanged) {
+			continue
+		}
+		if err != nil {
+			return chat, err
+		}
+		if chat.Backend == chatmodel.BackendCodex {
+			if title := s.historyCache.titles.Title(source.Path(), chat.NativeSessionID); title != "" {
+				snapshot.Title = title
+			}
+		}
+		return snapshot, nil
 	}
-	return snapshot, nil
+	chat.NativeSessionPath = ""
+	return chat, errHistoryChanged
 }
 
 func (s *Store) readHistorySnapshot(chat chatmodel.Session, file *nativeHistory) (chatmodel.Session, error) {
@@ -147,12 +176,19 @@ func (s *Store) readHistorySnapshot(chat chatmodel.Session, file *nativeHistory)
 }
 
 func (s *Store) withRuntimeTurn(chat chatmodel.Session) chatmodel.Session {
+	return s.withRuntimeTurnContext(context.Background(), chat)
+}
+
+func (s *Store) withRuntimeTurnContext(ctx context.Context, chat chatmodel.Session) chatmodel.Session {
 	current, ok := s.runtimeTurn(chat.ID)
 	if !ok {
 		return chat
 	}
 	matched := -1
-	offset := transcriptTurnOffset(current, chat.NativeSessionPath)
+	offset := int64(-1)
+	if current.NativeTurnID == "" && len(chat.Turns) != 0 && !readNatively(chat) {
+		offset = transcriptTurnOffset(ctx, current, chat.Backend, chat.NativeSessionPath, chat.NativeSessionID)
+	}
 	for i := len(chat.Turns) - 1; i >= 0; i-- {
 		native := chat.Turns[i]
 		if (current.NativeTurnID != "" && (current.NativeTurnID == native.NativeTurnID || slices.Contains(native.NativeTurnIDs, current.NativeTurnID))) || (current.NativeTurnID == "" && offset >= 0 && native.SourceOffset >= offset) {

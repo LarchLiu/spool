@@ -391,7 +391,11 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 			apiError(w, 400, err.Error())
 			return
 		}
-		preferences, err := a.store.ChangeSidebarPreferences(id.User.ID, change)
+		preferences, err := a.store.changeSidebarPreferencesContext(r.Context(), id.User.ID, change)
+		if errors.Is(err, errNativePinProjection) {
+			apiError(w, 500, errNativePinProjection.Error())
+			return
+		}
 		if errors.Is(err, errSidebarChatAccess) {
 			apiError(w, 403, "chat access denied")
 			return
@@ -524,10 +528,14 @@ func (a *App) enabled(backend chatmodel.Backend) bool {
 	return false
 }
 func (a *App) accessibleChat(user, id string) (chatmodel.Session, bool) {
+	return a.accessibleChatContext(context.Background(), user, id)
+}
+
+func (a *App) accessibleChatContext(ctx context.Context, user, id string) (chatmodel.Session, bool) {
 	if !a.store.CanAccessChat(user, id) {
 		return chatmodel.Session{}, false
 	}
-	chat, ok := a.store.Get(id)
+	chat, ok := a.store.getContext(ctx, id)
 	allowed := a.store.CanControlChat(user, id)
 	chat.CanControl = &allowed
 	return chat, ok
@@ -721,7 +729,7 @@ func (a *App) chatRoute(w http.ResponseWriter, r *http.Request, id authIdentity,
 		apiError(w, 404, "聊天不存在")
 		return
 	}
-	chat, ok := a.accessibleChat(id.User.ID, chatID)
+	chat, ok := a.accessibleChatContext(r.Context(), id.User.ID, chatID)
 	if !ok {
 		apiError(w, 404, "聊天不存在")
 		return
@@ -1077,7 +1085,7 @@ func (a *App) startTurnWithContext(parent context.Context, chat chatmodel.Sessio
 	if err := parent.Err(); err != nil {
 		return err
 	}
-	turn, err := a.store.beginTurnBy(chat.ID, input.Message, chat.Backend, input.PermissionMode, input.files, input.userID, options)
+	turn, err := a.store.beginTurnContext(parent, chat.ID, input.Message, chat.Backend, input.PermissionMode, input.files, input.userID, options)
 	if err != nil {
 		return err
 	}
@@ -1533,7 +1541,7 @@ func (a *App) chatStream(w http.ResponseWriter, r *http.Request, user, id string
 	// cannot leave an idle stream asleep after its initial state is sent.
 	sub := a.store.changes.subscribe()
 	defer sub.close()
-	chat, ok := a.accessibleChat(user, id)
+	chat, ok := a.accessibleChatContext(r.Context(), user, id)
 	if !ok {
 		apiError(w, 404, "聊天不存在")
 		return
@@ -1608,7 +1616,7 @@ func (a *App) chatStream(w http.ResponseWriter, r *http.Request, user, id string
 		// Shared histories can become unavailable without a metadata update.
 		// Recheck at the heartbeat so a connected client also drops that view.
 		if revisionChanged || pathChanged || meta.LocalSession || cachedTitle != meta.Title || cachedControl != allowed {
-			latest, ok := a.store.Get(id)
+			latest, ok := a.store.getContext(r.Context(), id)
 			if !ok {
 				return
 			}

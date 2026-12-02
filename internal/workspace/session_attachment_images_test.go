@@ -38,7 +38,7 @@ func (f *attachmentCodexHistory) Turns(context.Context, string, string, int) (ag
 }
 
 func TestHistoricalUserImagesSurviveTemporaryFileRemoval(t *testing.T) {
-	for _, mode := range []string{"codex-rollout", "codex-paged", "claude"} {
+	for _, mode := range []string{"codex-rollout", "codex-paged", "codex-rollout-zst", "codex-paged-zst", "claude"} {
 		t.Run(mode, func(t *testing.T) {
 			s := testStore(t)
 			owner, member := testUser(t, s, "owner"), testUser(t, s, "member")
@@ -85,8 +85,11 @@ func TestHistoricalUserImagesSurviveTemporaryFileRemoval(t *testing.T) {
 			if err := s.SetNativeSessionPath(chat.ID, "native-image-attachment", native); err != nil {
 				t.Fatal(err)
 			}
+			if strings.HasSuffix(mode, "-zst") {
+				compressNativeTranscript(t, native)
+			}
 			fake := &attachmentCodexHistory{path: removed}
-			if mode == "codex-paged" {
+			if strings.HasPrefix(mode, "codex-paged") {
 				s.codexHistory.reader = fake
 				page, ok := s.Get(chat.ID)
 				if !ok || page.History == nil || !page.History.Native || len(page.Transcript.Parts) != 1 || page.Transcript.Parts[0].ImageURL != "" || page.Transcript.Parts[0].FilePath != removed {

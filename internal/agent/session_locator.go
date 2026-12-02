@@ -3,6 +3,7 @@ package agent
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"encoding/json/jsontext"
 	"errors"
@@ -25,6 +26,9 @@ func FindSessionTranscript(backend chatmodel.Backend, nativeID, workingDirectory
 	}
 	if info, err := os.Stat(nativeID); err == nil && info.Mode().IsRegular() {
 		return nativeID, nil
+	}
+	if path, err := ResolveSessionTranscriptPath(backend, nativeID); err == nil && filepath.IsAbs(nativeID) {
+		return path, nil
 	}
 	if !nativeSessionName(nativeID) {
 		return "", os.ErrNotExist
@@ -188,7 +192,7 @@ func walkSessionTranscripts(root string, backend chatmodel.Backend, match func(s
 		if backend == chatmodel.BackendClaude && entry.IsDir() && entry.Name() == "subagents" {
 			return filepath.SkipDir
 		}
-		if !entry.Type().IsRegular() || !strings.HasSuffix(entry.Name(), ".jsonl") {
+		if !entry.Type().IsRegular() || !(strings.HasSuffix(entry.Name(), ".jsonl") || backend == chatmodel.BackendCodex && strings.HasSuffix(entry.Name(), ".jsonl.zst")) {
 			return nil
 		}
 		if forPath != root {
@@ -289,6 +293,9 @@ func IsStandardSessionTranscript(backend chatmodel.Backend, nativeID, path strin
 		return false
 	}
 	name := filepath.Base(path)
+	if backend == chatmodel.BackendCodex {
+		name = strings.TrimSuffix(name, ".zst")
+	}
 	return name == nativeID+".jsonl" || backend == chatmodel.BackendCodex && strings.HasPrefix(name, "rollout-") && strings.HasSuffix(name, "-"+nativeID+".jsonl")
 }
 
@@ -303,26 +310,34 @@ func inspectSessionTranscript(backend chatmodel.Backend, nativeID, path string, 
 	if !backend.Valid() || !nativeSessionName(nativeID) {
 		return "", errNativeSessionAddress
 	}
-	info, err := os.Lstat(path)
-	if err != nil {
-		return "", err
-	}
-	if !info.Mode().IsRegular() {
-		return "", os.ErrNotExist
-	}
-	file, err := os.Open(path)
+	file, err := OpenSessionTranscript(backend, path)
 	if err != nil {
 		return "", err
 	}
 	defer file.Close()
-	opened, err := file.Stat()
-	if err != nil {
-		return "", err
+	return file.inspect(context.Background(), nativeID, identityOnly)
+}
+
+func (t *SessionTranscript) Inspect(ctx context.Context, nativeID string) (string, error) {
+	return t.inspect(ctx, nativeID, false)
+}
+
+func (t *SessionTranscript) inspect(ctx context.Context, nativeID string, identityOnly bool) (string, error) {
+	if !t.backend.Valid() || !nativeSessionName(nativeID) {
+		return "", errNativeSessionAddress
 	}
-	if !os.SameFile(info, opened) || !opened.Mode().IsRegular() {
-		return "", os.ErrNotExist
+	if !t.compressed {
+		return inspectTranscriptFile(t.backend, nativeID, transcriptContextReaderAt{ctx, t.file}, t.info.Size(), identityOnly, nil)
 	}
-	return inspectTranscriptFile(backend, nativeID, file, opened.Size(), identityOnly)
+	var cwd string
+	err := t.WithDecodedRecords(ctx, func(input io.Reader) error {
+		// Codex puts its session identity in the header. Do not inflate the
+		// rest of a cold rollout just to establish which project owns it.
+		var err error
+		cwd, err = inspectTranscriptFile(t.backend, nativeID, nil, 0, identityOnly, input)
+		return err
+	})
+	return cwd, err
 }
 
 const (
@@ -360,7 +375,7 @@ func firstNonempty(values ...string) string {
 	return ""
 }
 
-func inspectTranscriptFile(backend chatmodel.Backend, nativeID string, file io.ReaderAt, size int64, identityOnly bool) (string, error) {
+func inspectTranscriptFile(backend chatmodel.Backend, nativeID string, file io.ReaderAt, size int64, identityOnly bool, stream io.Reader) (string, error) {
 	matched, wrong := false, false
 	cwd := ""
 	visit := func(line []byte, truncated bool) bool {
@@ -425,12 +440,23 @@ func inspectTranscriptFile(backend chatmodel.Backend, nativeID string, file io.R
 		return matched && (identityOnly || backend == chatmodel.BackendCodex)
 	}
 
+	if stream != nil {
+		limited := &io.LimitedReader{R: stream, N: transcriptMaxHeadBytes}
+		if _, _, err := sampleTranscriptRecords(limited, 0, transcriptSampleBytes, func() bool { return limited.N > 0 }, visit); err != nil {
+			return "", err
+		}
+		if wrong || !matched {
+			return "", os.ErrNotExist
+		}
+		return cwd, nil
+	}
+
 	// Typically read only a short prefix. Permit a single longer line crossing
 	// that boundary: Claude writes cwd and sessionId after the message, which
 	// can contain an embedded image. The bounded suffix below independently
 	// recovers complete records following a larger-than-budget first line.
 	high := min(size, transcriptMaxHeadBytes)
-	consumed, stop, err := sampleTranscriptRecords(file, 0, high, transcriptSampleBytes, high == size, visit)
+	consumed, stop, err := sampleTranscriptRecords(io.NewSectionReader(file, 0, high), 0, transcriptSampleBytes, func() bool { return high == size }, visit)
 	if err != nil {
 		return "", err
 	}
@@ -451,7 +477,7 @@ func inspectTranscriptFile(backend chatmodel.Backend, nativeID string, file io.R
 			}
 			start += int64(len(partial))
 		}
-		if _, _, err := sampleTranscriptRecords(file, start, size, size, true, visit); err != nil {
+		if _, _, err := sampleTranscriptRecords(io.NewSectionReader(file, start, size-start), start, size, func() bool { return true }, visit); err != nil {
 			return "", err
 		}
 	}
@@ -461,15 +487,15 @@ func inspectTranscriptFile(backend chatmodel.Backend, nativeID string, file io.R
 	return cwd, nil
 }
 
-func sampleTranscriptRecords(file io.ReaderAt, start, end, lineStartLimit int64, endsAtEOF bool, visit func([]byte, bool) bool) (int64, bool, error) {
-	reader := bufio.NewReader(io.NewSectionReader(file, start, end-start))
+func sampleTranscriptRecords(input io.Reader, start, lineStartLimit int64, endsAtEOF func() bool, visit func([]byte, bool) bool) (int64, bool, error) {
+	reader := bufio.NewReader(input)
 	for start < lineStartLimit {
 		line, err := reader.ReadBytes('\n')
 		start += int64(len(line))
 		if err != nil && err != io.EOF {
 			return start, false, err
 		}
-		if len(line) > 0 && visit(line, err == io.EOF && !endsAtEOF) {
+		if len(line) > 0 && visit(line, err == io.EOF && !endsAtEOF()) {
 			return start, true, nil
 		}
 		if err == io.EOF {

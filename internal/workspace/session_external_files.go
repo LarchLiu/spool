@@ -90,7 +90,7 @@ func (a *App) externalSessionFile(w http.ResponseWriter, r *http.Request, chat c
 	// use native paging.
 	if chat.NativeSessionPath != "" && !referenced {
 		var complete chatmodel.Session
-		err := a.store.historyCache.read(chat.Backend, chat.NativeSessionPath, func(file *nativeHistory) error {
+		err := a.store.readNativeTranscript(r.Context(), chat, true, func(file *nativeHistory) error {
 			var err error
 			complete, err = a.store.readHistorySnapshot(chat, file)
 			return err

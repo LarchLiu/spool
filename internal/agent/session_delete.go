@@ -144,7 +144,7 @@ func removeClaudeTranscript(ctx context.Context, root *os.Root, id, project, nam
 			err = os.ErrNotExist
 		}
 		if err == nil {
-			_, err = inspectTranscriptFile(chatmodel.BackendClaude, id, file, opened.Size(), true)
+			_, err = inspectTranscriptFile(chatmodel.BackendClaude, id, file, opened.Size(), true, nil)
 		}
 		file.Close()
 		if err != nil {

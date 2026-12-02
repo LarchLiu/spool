@@ -66,6 +66,23 @@ public class NativeSidebarPreferencesTest {
         assertEquals(1, requests.size()); assertEquals("server", other.snapshot().getJSONArray("pinned").getString(0));
     }
 
+    @Test public void nativeProjectionMergesLegacyPinsAndDoesNotReplayObservedNativePins() throws Exception {
+        NativeSidebarPreferences sync = sync(snapshot(0, "legacy", "native"));
+        sync.accept(snapshot(5, "native", "new-native").put("legacy_import_pending", true));
+        assertEquals("[\"legacy\",\"native\"]", requests.get(0).change.getJSONObject("initial").getJSONArray("pinned").toString());
+        assertEquals("[\"native\",\"new-native\",\"legacy\"]", sync.snapshot().getJSONArray("pinned").toString());
+        requests.get(0).failed.accept(new IOException("temporary failure"));
+        NativeSidebarPreferences restarted = sync(sync.snapshot());
+        restarted.accept(snapshot(6, "new-native").put("legacy_import_pending", true));
+        assertEquals(requests.get(0).change.toString(), requests.get(1).change.toString());
+        requests.get(1).done.accept(snapshot(7, "new-native", "legacy").put("legacy_import_pending", false));
+        assertEquals(0, restarted.snapshot().getJSONArray("legacy_pinned").length());
+        NativeSidebarPreferences observed = sync(snapshot(5, "native"));
+        observed.accept(snapshot(6).put("legacy_import_pending", true));
+        assertEquals(2, requests.size());
+        assertEquals(0, observed.snapshot().getJSONArray("pinned").length());
+    }
+
     @Test public void failedWriteRollsBackOnlyItsOperationAndSharedWorkspaceKeepsPendingWrites() throws Exception {
         NativeSidebarPreferences sync = sync(snapshot(0)); sync.accept(snapshot(1));
         sync.togglePin("rejected"); sync.toggleSection("projects"); sync.togglePin("next");

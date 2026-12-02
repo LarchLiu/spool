@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"encoding/json"
 	"io"
-	"os"
 	"strings"
 
 	chatmodel "spool/internal/model"
@@ -112,9 +111,9 @@ func codexCarryNotes(record map[string]any, imported bool) bool {
 }
 
 // Offset readers may start inside imported notes or after the first resumed
-// turn. Inspect that prefix without changing the caller's file position.
-func codexCarryAt(file *os.File, offset int64) bool {
-	reader := bufio.NewReader(io.NewSectionReader(file, 0, offset))
+// turn. Inspect only the prefix preceding the requested offset.
+func codexCarryAt(prefix io.Reader) bool {
+	reader := bufio.NewReader(prefix)
 	line, err := reader.ReadBytes('\n')
 	var record map[string]any
 	if json.Unmarshal(line, &record) != nil || !codexCarryMeta(record) {

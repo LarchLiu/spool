@@ -22,6 +22,7 @@ type LocalSession struct {
 	CreatedAt, UpdatedAt       int64
 	TitleAuthoritative         bool
 	Archived                   bool
+	Pinned, PinsKnown          bool
 }
 
 type ListSessionsOptions struct {
@@ -45,6 +46,15 @@ type SessionLister interface {
 // in ListSessions. Both feed the same provider-owned catalogue.
 type ArchivedSessionLister interface {
 	ListArchivedSessions(context.Context) ([]LocalSession, error)
+}
+
+// NativeSessionPinner uses provider-owned metadata without resuming a chat.
+type NativeSessionPinner interface {
+	// SetSessionPinned returns whether it moved the thread. A newly pinned
+	// thread goes first, while an idempotent request preserves its position.
+	SetSessionPinned(context.Context, string, bool) (bool, error)
+	// ListPinnedSessions returns the complete, ordered native pinned section.
+	ListPinnedSessions(context.Context) ([]LocalSession, error)
 }
 
 type SessionListerFunc func(context.Context, ListSessionsOptions) ([]LocalSession, error)
@@ -71,6 +81,40 @@ const (
 type localSessionProvider struct {
 	sessions          []LocalSession
 	failedAt, retryAt time.Time
+	pins              []LocalSession
+	pinsKnown         bool
+	pinFailedAt       time.Time
+	pinRetryAt        time.Time
+}
+
+func (p *localSessionProvider) catalogue() []LocalSession {
+	if !p.pinsKnown && len(p.pins) == 0 {
+		// A recent listing is not evidence that the entire pinned section was
+		// read. Do not turn tentative or expired observations into native pins.
+		rows := append([]LocalSession(nil), p.sessions...)
+		for i := range rows {
+			rows[i].Pinned, rows[i].PinsKnown = false, false
+		}
+		return rows
+	}
+	byID := make(map[string]LocalSession, len(p.pins))
+	for _, pin := range p.pins {
+		byID[pin.ID] = pin
+	}
+	rows := make([]LocalSession, 0, len(p.sessions)+len(p.pins))
+	for _, session := range p.sessions {
+		_, pinned := byID[session.ID]
+		delete(byID, session.ID)
+		session.Pinned, session.PinsKnown = pinned && !session.Archived, p.pinsKnown
+		rows = append(rows, session)
+	}
+	for _, pin := range p.pins {
+		if _, ok := byID[pin.ID]; ok {
+			pin.Pinned, pin.PinsKnown = true, p.pinsKnown
+			rows = append(rows, pin)
+		}
+	}
+	return rows
 }
 
 // LocalSessionIndex only tracks generations of metadata returned by providers.
@@ -125,22 +169,44 @@ func (index *LocalSessionIndex) Discover(ctx context.Context, sources map[chatmo
 				return nil, ctx.Err()
 			}
 			if err == nil {
-				*provider = localSessionProvider{sessions: sessions}
-				continue
+				provider.sessions = sessions
+				provider.failedAt, provider.retryAt = time.Time{}, time.Time{}
+			} else {
+				if provider.failedAt.IsZero() {
+					provider.failedAt = now
+				}
+				provider.retryAt = now.Add(localSessionRetryInterval)
 			}
-			if provider.failedAt.IsZero() {
-				provider.failedAt = now
-			}
-			provider.retryAt = now.Add(localSessionRetryInterval)
 		}
 		if !provider.failedAt.IsZero() && now.Sub(provider.failedAt) >= localSessionStaleAfter {
 			provider.sessions = nil
+		}
+		provider.pinsKnown = false
+		if pins, ok := source.(NativeSessionPinner); !ok {
+			provider.pins = nil
+		} else if !now.Before(provider.pinRetryAt) {
+			pinned, err := pins.ListPinnedSessions(ctx)
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			if err == nil {
+				provider.pins, provider.pinsKnown = pinned, true
+				provider.pinFailedAt, provider.pinRetryAt = time.Time{}, time.Time{}
+			} else {
+				if provider.pinFailedAt.IsZero() {
+					provider.pinFailedAt = now
+				}
+				provider.pinRetryAt = now.Add(localSessionRetryInterval)
+			}
+		}
+		if !provider.pinFailedAt.IsZero() && now.Sub(provider.pinFailedAt) >= localSessionStaleAfter {
+			provider.pins = nil
 		}
 	}
 	files := make(map[string]localSessionFile)
 	var sessions []LocalSession
 	for backend, provider := range index.providers {
-		for _, v := range provider.sessions {
+		for _, v := range provider.catalogue() {
 			if v.Archived || !chatmodel.ValidID(v.ID) || !filepath.IsAbs(v.Directory) || (v.Path != "" && !filepath.IsAbs(v.Path)) {
 				continue
 			}
@@ -182,7 +248,7 @@ func (index *LocalSessionIndex) Discover(ctx context.Context, sources map[chatmo
 func (index *LocalSessionIndex) Snapshot() []LocalSession {
 	var sessions []LocalSession
 	for backend, provider := range index.providers {
-		for _, session := range provider.sessions {
+		for _, session := range provider.catalogue() {
 			session.Backend = backend
 			sessions = append(sessions, session)
 		}
@@ -190,9 +256,19 @@ func (index *LocalSessionIndex) Snapshot() []LocalSession {
 	return sessions
 }
 
+// PinnedSnapshot distinguishes a newly read empty section from a failed
+// listing, even when discovery retained older pin metadata for local chats.
+func (index *LocalSessionIndex) PinnedSnapshot(backend chatmodel.Backend) ([]LocalSession, bool) {
+	provider := index.providers[backend]
+	if provider == nil || !provider.pinsKnown {
+		return nil, false
+	}
+	return provider.pins, true
+}
+
 func (index *LocalSessionIndex) RetryNow() {
 	for _, provider := range index.providers {
-		provider.retryAt = time.Time{}
+		provider.retryAt, provider.pinRetryAt = time.Time{}, time.Time{}
 	}
 }
 
@@ -201,13 +277,16 @@ func (index *LocalSessionIndex) RetryNow() {
 func (index *LocalSessionIndex) Forget(backend chatmodel.Backend, id string) {
 	delete(index.files, string(backend)+":"+id)
 	if provider := index.providers[backend]; provider != nil {
-		kept := make([]LocalSession, 0, len(provider.sessions))
-		for _, session := range provider.sessions {
-			if session.ID != id {
-				kept = append(kept, session)
+		keep := func(rows []LocalSession) []LocalSession {
+			kept := make([]LocalSession, 0, len(rows))
+			for _, session := range rows {
+				if session.ID != id {
+					kept = append(kept, session)
+				}
 			}
+			return kept
 		}
-		provider.sessions = kept
+		provider.sessions, provider.pins = keep(provider.sessions), keep(provider.pins)
 	}
 }
 

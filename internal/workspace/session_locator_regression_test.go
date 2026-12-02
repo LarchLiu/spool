@@ -3,6 +3,7 @@ package workspace
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -135,7 +136,7 @@ func TestClaudeFinishTurnRechecksPathBeforeBindingActor(t *testing.T) {
 	var want string
 	// Simulate a second reader finding the worktree while the finisher is
 	// indexing the root copy, before its write transaction starts.
-	store.historyCache.index = func(backend chatmodel.Backend, path string, offset, end int64) (agent.NativeSessionIndex, error) {
+	store.historyCache.index = func(backend chatmodel.Backend, path string, input io.Reader) (agent.NativeSessionIndex, error) {
 		if path == root && want == "" {
 			want = claudeTranscriptFixture(t, worktree, native, "worktree-turn", "moving prompt", turn.StartedAt)
 			now := time.Now()
@@ -146,7 +147,7 @@ func TestClaudeFinishTurnRechecksPathBeforeBindingActor(t *testing.T) {
 				t.Fatalf("concurrent locator selected %q, %v; want %s", path, err, want)
 			}
 		}
-		return agent.IndexSessionTo(backend, path, offset, end)
+		return agent.IndexSessionReader(backend, input)
 	}
 	if err := store.FinishTurn(chat.ID, turn.ID, agent.AgentResult{}, nil, chatmodel.StatusCompleted); err != nil {
 		t.Fatal(err)

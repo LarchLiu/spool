@@ -69,7 +69,7 @@ func (a *App) wikiConversationRoute(w http.ResponseWriter, r *http.Request, iden
 		apiError(w, 404, "聊天不存在")
 		return
 	}
-	chat, ok := a.accessibleChat(user, parts[1])
+	chat, ok := a.accessibleChatContext(r.Context(), user, parts[1])
 	// A reader may continue only its user's own conversation in this project,
 	// even when another project/member's chat is otherwise shared with them.
 	if !ok || chat.ProjectID != project.ID || chat.UserID != user || chat.ProjectPlugin != "wiki" {

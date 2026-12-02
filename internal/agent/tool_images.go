@@ -1,44 +1,38 @@
 package agent
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"io"
-	"os"
+
+	chatmodel "spool/internal/model"
 )
 
 // ReadCodexToolImages recovers pixels omitted by app-server's imageView item.
-// Only the requested call's output is decoded; other tool bodies stay on disk.
+// Only the requested call's output is decoded; other bodies are not unmarshalled.
 func ReadCodexToolImages(ctx context.Context, path, turnID, callID string) ([]string, error) {
-	file, err := os.Open(path)
+	file, err := openResolvedTranscript(chatmodel.BackendCodex, path)
 	if err != nil {
 		return nil, err
 	}
 	defer file.Close()
-	info, err := file.Stat()
-	if err != nil {
-		return nil, err
-	}
+	return file.ReadCodexToolImages(ctx, turnID, callID)
+}
+
+func (t *SessionTranscript) ReadCodexToolImages(ctx context.Context, turnID, callID string) ([]string, error) {
 	needle, _ := json.Marshal(callID)
-	reader := bufio.NewReaderSize(io.NewSectionReader(file, 0, info.Size()), 64*1024)
-	var edge []byte
-	var start, position int64
-	currentTurn, candidate := "", false
-	for {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		fragment, readErr := reader.ReadSlice('\n')
-		bridge := append(append([]byte{}, edge...), fragment[:min(len(fragment), max(len(needle), 16))]...)
-		candidate = candidate || bytes.Contains(fragment, needle) || bytes.Contains(bridge, needle) || codexMetadataCandidate(fragment) || codexMetadataCandidate(bridge)
-		edge = append(edge[:0], fragment[max(0, len(fragment)-max(len(needle), 16)):]...)
-		position += int64(len(fragment))
-		if readErr == bufio.ErrBufferFull {
-			continue
-		}
-		if candidate {
+	currentTurn := ""
+	var images []string
+	var outputErr error
+	// A single image is bounded by the same 16 MiB decoded budget as the
+	// image endpoint. Leave room for its base64 and record metadata.
+	const maxRecordBytes = 32 << 20
+	err := t.WithDecodedRecords(ctx, func(input io.Reader) error {
+		return visitDecodedRecords(input, maxRecordBytes, func(line []byte, _ int64, _ bool) bool {
+			if !(currentTurn == turnID && bytes.Contains(line, needle)) && !codexMetadataCandidate(line) {
+				return false
+			}
 			var record struct {
 				Type    string `json:"type"`
 				Payload struct {
@@ -48,29 +42,26 @@ func ReadCodexToolImages(ctx context.Context, path, turnID, callID string) ([]st
 					Output json.RawMessage `json:"output"`
 				} `json:"payload"`
 			}
-			// A single image is bounded by the same 16 MiB decoded budget as
-			// the image endpoint. Leave room for its base64 and record metadata.
-			const maxRecordBytes = 32 * 1024 * 1024
-			if position-start <= maxRecordBytes && json.NewDecoder(io.NewSectionReader(file, start, position-start)).Decode(&record) == nil {
-				payload := record.Payload
-				if payload.TurnID != "" && (record.Type == "turn_context" || record.Type == "event_msg" && payload.Type == "task_started") {
-					currentTurn = payload.TurnID
-				}
-				if currentTurn == turnID && record.Type == "response_item" && payload.CallID == callID && (payload.Type == "function_call_output" || payload.Type == "custom_tool_call_output") {
-					var output any
-					if err := json.Unmarshal(payload.Output, &output); err != nil {
-						return nil, err
-					}
-					return codexToolImages(output), nil
-				}
+			if json.Unmarshal(line, &record) != nil {
+				return false
 			}
-		}
-		if readErr != nil {
-			if readErr == io.EOF {
-				return nil, nil
+			payload := record.Payload
+			if payload.TurnID != "" && (record.Type == "turn_context" || record.Type == "event_msg" && payload.Type == "task_started") {
+				currentTurn = payload.TurnID
 			}
-			return nil, readErr
-		}
-		start, candidate, edge = position, false, edge[:0]
+			if currentTurn != turnID || record.Type != "response_item" || payload.CallID != callID || payload.Type != "function_call_output" && payload.Type != "custom_tool_call_output" {
+				return false
+			}
+			var output any
+			outputErr = json.Unmarshal(payload.Output, &output)
+			if outputErr == nil {
+				images = codexToolImages(output)
+			}
+			return true
+		})
+	})
+	if err != nil {
+		return nil, err
 	}
+	return images, outputErr
 }

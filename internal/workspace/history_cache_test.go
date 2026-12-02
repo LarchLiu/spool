@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,13 +20,13 @@ import (
 
 func countNativeHistoryReads(store *Store) (*atomic.Int64, *atomic.Int64) {
 	indexes, reads := &atomic.Int64{}, &atomic.Int64{}
-	store.historyCache.index = func(backend chatmodel.Backend, path string, start, end int64) (agent.NativeSessionIndex, error) {
+	store.historyCache.index = func(backend chatmodel.Backend, path string, input io.Reader) (agent.NativeSessionIndex, error) {
 		indexes.Add(1)
-		return agent.IndexSessionTo(backend, path, start, end)
+		return agent.IndexSessionReader(backend, input)
 	}
-	store.historyCache.readTurn = func(backend chatmodel.Backend, path string, turn agent.NativeTurn) (chatmodel.Transcript, error) {
+	store.historyCache.readTurn = func(backend chatmodel.Backend, path string, input io.ReaderAt, turn agent.NativeTurn) (chatmodel.Transcript, error) {
 		reads.Add(1)
-		return agent.ReadSessionTurn(backend, path, turn)
+		return agent.ReadSessionTurnAt(backend, input, turn)
 	}
 	return indexes, reads
 }
@@ -147,8 +148,8 @@ func TestNativeHistoryCacheDoesNotPublishStaleInflightConversion(t *testing.T) {
 	unblock := func() { once.Do(func() { close(release) }) }
 	defer unblock()
 	var reads atomic.Int64
-	store.historyCache.readTurn = func(backend chatmodel.Backend, path string, turn agent.NativeTurn) (chatmodel.Transcript, error) {
-		transcript, err := agent.ReadSessionTurn(backend, path, turn)
+	store.historyCache.readTurn = func(backend chatmodel.Backend, path string, input io.ReaderAt, turn agent.NativeTurn) (chatmodel.Transcript, error) {
+		transcript, err := agent.ReadSessionTurnAt(backend, input, turn)
 		if reads.Add(1) == 1 {
 			close(started)
 			<-release
@@ -237,7 +238,7 @@ func TestNativeHistoryCacheBoundsMemoryAndEvictsLeastRecent(t *testing.T) {
 	// A complete turn can exceed the target, but must still be cached intact.
 	store.historyCache.setMaxBytes(1024)
 	var oversizedReads int
-	store.historyCache.readTurn = func(chatmodel.Backend, string, agent.NativeTurn) (chatmodel.Transcript, error) {
+	store.historyCache.readTurn = func(chatmodel.Backend, string, io.ReaderAt, agent.NativeTurn) (chatmodel.Transcript, error) {
 		oversizedReads++
 		return chatmodel.Transcript{Parts: []chatmodel.Part{{Role: "assistant", Kind: "text", Text: strings.Repeat("x", 2000)}}}, nil
 	}
@@ -260,12 +261,12 @@ func TestNativeHistoryCacheUnrelatedFilesDoNotBlock(t *testing.T) {
 	appendNativeTurns(t, blockedPath, 0, 1, 0)
 	appendNativeTurns(t, otherPath, 0, 1, 0)
 	started, release := make(chan struct{}), make(chan struct{})
-	store.historyCache.readTurn = func(backend chatmodel.Backend, path string, turn agent.NativeTurn) (chatmodel.Transcript, error) {
+	store.historyCache.readTurn = func(backend chatmodel.Backend, path string, input io.ReaderAt, turn agent.NativeTurn) (chatmodel.Transcript, error) {
 		if path == blockedPath {
 			close(started)
 			<-release
 		}
-		return agent.ReadSessionTurn(backend, path, turn)
+		return agent.ReadSessionTurnAt(backend, input, turn)
 	}
 	load := func(path string) <-chan error {
 		done := make(chan error, 1)
@@ -372,11 +373,11 @@ func TestNativeHistoryCacheDoesNotPublishPartialDecode(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "native.jsonl")
 	appendNativeTurns(t, path, 0, 3, 0)
 	decodeErr := errors.New("failed to decode turn")
-	store.historyCache.readTurn = func(backend chatmodel.Backend, path string, turn agent.NativeTurn) (chatmodel.Transcript, error) {
+	store.historyCache.readTurn = func(backend chatmodel.Backend, path string, input io.ReaderAt, turn agent.NativeTurn) (chatmodel.Transcript, error) {
 		if turn.ID == "native-turn-001" {
 			return chatmodel.Transcript{}, decodeErr
 		}
-		return agent.ReadSessionTurn(backend, path, turn)
+		return agent.ReadSessionTurnAt(backend, input, turn)
 	}
 	chat := chatmodel.Session{ID: "partial", Backend: chatmodel.BackendCodex, NativeSessionPath: path}
 	snapshot, err := store.readHistory(chat)
@@ -395,8 +396,8 @@ func TestNativeHistoryCacheChangingSourceDoesNotReturnPartialHistory(t *testing.
 	path := filepath.Join(t.TempDir(), "native.jsonl")
 	appendNativeTurns(t, path, 0, 1, 0)
 	var reads int
-	store.historyCache.readTurn = func(backend chatmodel.Backend, path string, turn agent.NativeTurn) (chatmodel.Transcript, error) {
-		transcript, err := agent.ReadSessionTurn(backend, path, turn)
+	store.historyCache.readTurn = func(backend chatmodel.Backend, path string, input io.ReaderAt, turn agent.NativeTurn) (chatmodel.Transcript, error) {
+		transcript, err := agent.ReadSessionTurnAt(backend, input, turn)
 		reads++
 		stamp := time.Unix(1700000000+int64(reads), 0)
 		if err := os.Chtimes(path, stamp, stamp); err != nil {

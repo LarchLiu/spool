@@ -11,7 +11,7 @@ import org.json.JSONObject;
 final class NativeSidebarPreferences {
     interface Writer { void send(JSONObject change, Consumer<JSONObject> done, Consumer<Exception> failed); }
     private JSONObject base, value;
-    private final JSONObject initial;
+    private JSONArray legacyPins;
     private final ArrayDeque<JSONObject> pending = new ArrayDeque<>();
     private final Set<String> collapsed = new LinkedHashSet<>();
     private boolean ready, busy;
@@ -21,7 +21,9 @@ final class NativeSidebarPreferences {
     private final Consumer<JSONObject> cache;
 
     NativeSidebarPreferences(JSONObject stored, Consumer<JSONObject> cache) {
-        initial = normalize(stored, 0); base = normalize(stored, -1); this.cache = cache;
+        base = normalize(stored, -1); this.cache = cache;
+        legacyPins = stored.optJSONArray("legacy_pinned");
+        if (legacyPins == null) legacyPins = stored.optLong("revision", 0) <= 0 ? base.optJSONArray("pinned") : new JSONArray();
         JSONObject groups = stored.optJSONObject("collapsed");
         for (String section : new String[] {"pinned", "projects", "recents"})
             if (groups != null && Boolean.TRUE.equals(groups.opt(section))) collapsed.add(section);
@@ -39,7 +41,15 @@ final class NativeSidebarPreferences {
         if (pins != null) for (int i = 0; i < pins.length(); i++) {
             Object id = pins.opt(i); if (id instanceof String && !((String) id).isEmpty()) ids.add((String) id);
         }
-        return object("pinned", new JSONArray(ids), "revision", revision);
+        JSONObject result = object("pinned", new JSONArray(ids), "revision", revision);
+        if (value.has("legacy_import_pending")) {
+            try { result.put("legacy_import_pending", value.optBoolean("legacy_import_pending")); }
+            catch (org.json.JSONException error) { throw new IllegalStateException(error); }
+        }
+        return result;
+    }
+    private static boolean canImport(JSONObject value) {
+        return value.optBoolean("legacy_import_pending", value.optLong("revision") == 0);
     }
     JSONObject snapshot() { return value; }
     void configure(Writer writer, Runnable changed, Consumer<Exception> failed) {
@@ -49,8 +59,11 @@ final class NativeSidebarPreferences {
         if (snapshot == null || snapshot.optLong("revision", -1) < 0) return;
         if (!ready) {
             ready = true;
-            if (snapshot.optLong("revision") == 0 && initial.optJSONArray("pinned").length() > 0)
-                pending.addFirst(object("initial", initial));
+            if (canImport(snapshot) && legacyPins.length() > 0) {
+                JSONArray limited = new JSONArray();
+                for (int i = 0; i < Math.min(legacyPins.length(), 1000); i++) limited.put(legacyPins.opt(i));
+                pending.addFirst(object("initial", object("pinned", limited)));
+            }
         }
         if (snapshot.optLong("revision") >= base.optLong("revision")) base = normalize(snapshot, snapshot.optLong("revision"));
         emit(); pump();
@@ -70,12 +83,20 @@ final class NativeSidebarPreferences {
         JSONObject groups = new JSONObject();
         try {
             for (String section : new String[] {"pinned", "projects", "recents"}) groups.put(section, collapsed.contains(section));
+            if (ready && !canImport(base)) legacyPins = new JSONArray();
             value.put("collapsed", groups);
+            value.put("legacy_pinned", legacyPins);
         } catch (org.json.JSONException error) { throw new IllegalStateException(error); }
         cache.accept(value); changed.run();
     }
     private static JSONObject apply(JSONObject old, JSONObject operation) {
-        if (operation.has("initial")) return old.optLong("revision") == 0 ? normalize(operation.optJSONObject("initial"), 0) : old;
+        if (operation.has("initial")) {
+            if (!canImport(old)) return old;
+            JSONArray ids = new JSONArray(), existing = old.optJSONArray("pinned"), initial = operation.optJSONObject("initial").optJSONArray("pinned");
+            for (JSONArray pins : new JSONArray[]{existing, initial})
+                for (int i = 0; i < pins.length(); i++) ids.put(pins.opt(i));
+            return normalize(object("pinned", ids, "legacy_import_pending", true), old.optLong("revision"));
+        }
         JSONObject next = normalize(old, old.optLong("revision"));
         try {
             String chat = operation.optString("chat_id"); boolean pin = operation.optBoolean("pinned");
