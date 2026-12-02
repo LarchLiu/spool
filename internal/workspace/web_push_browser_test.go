@@ -137,6 +137,8 @@ PushManager.prototype.subscribe = async function(options) {
   return window.pushSmokeSubscription;
 };`, body)
 	if _, err := driver.run(ctx, []browserCommand{
+		// Chromium on Linux only runs new-document scripts after Page is enabled.
+		{Method: "Page.enable"},
 		{Method: "Browser.grantPermissions", Params: map[string]any{"origin": server.URL, "permissions": []string{"notifications"}}},
 		{Method: "Page.addScriptToEvaluateOnNewDocument", Params: map[string]any{"source": setup}},
 		{Method: "Page.navigate", Params: map[string]any{"url": server.URL + "/smoke/login"}},

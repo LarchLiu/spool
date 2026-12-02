@@ -1,11 +1,20 @@
 async function runPushBrowserSmoke(otherChat, width, owner, peer, group) {
+  if (!("pushSmokeSubscription" in window))
+    throw new Error("PushManager fixture did not initialize");
   const wait = async (check, label) => {
     const until = Date.now() + 7000;
     while (Date.now() < until) {
       if (check()) return;
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
-    throw new Error("Timed out: " + label);
+    const registration = await navigator.serviceWorker.getRegistration("/");
+    throw new Error("Timed out: " + label + " " + JSON.stringify({
+      permission: Notification.permission,
+      settings: document.querySelector(".notification-settings")?.innerText,
+      installing: registration?.installing?.state,
+      waiting: registration?.waiting?.state,
+      active: registration?.active?.state,
+    }));
   };
   const button = (label) =>
     [...document.querySelectorAll(".notification-actions button")].find(
