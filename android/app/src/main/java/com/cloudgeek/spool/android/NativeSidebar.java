@@ -300,8 +300,13 @@ final class NativeSidebar extends LinearLayout {
                 JSONObject value = projects.optJSONObject(i); String id = value.optString("id"); boolean open = state.expanded.contains(id);
                 NativeProjectRow row = new NativeProjectRow(ui, () -> { if (!active) return; state.toggle(id); render(); }, () -> { if (active && !cached) create.accept(id); }, () -> { if (active && !cached) projectPlugins.accept(NativeProjectPlugins.WIKI, id); }); row.bind(value, open, posting || cached); row.toggle.setTag("project:" + id); row.create.setTag("new:" + id); row.wiki.setTag("wiki:" + id); row.wiki.setEnabled(!cached); row.wiki.setAlpha(cached ? .45f : 1f);
                 row.status(chats, notifications);
-                NativeUi.IconButton taskToggle=ui.icon(taskModes.contains(id)?"list-tree":"messages-square",14,ui.t(taskModes.contains(id)?"Task sessions; switch to human sessions":"Human sessions; switch to task sessions"),()->{if(!taskModes.add(id))taskModes.remove(id);else loadTasks(id);state.saveTaskNavigation();removeCallbacks(refreshTasks);postDelayed(refreshTasks,3000);signature="";render();});taskToggle.setSelected(taskModes.contains(id));row.actions.addView(taskToggle,0,new LayoutParams(ui.dp(27),ui.dp(27)));
-                row.actions.addView(ui.icon("columns",14,ui.t("Kanban"),()->projectPlugins.accept(NativeProjectPlugins.KANBAN,id)),new LayoutParams(ui.dp(27),ui.dp(27)));
+                NativeUi.IconButton taskToggle=ui.icon(taskModes.contains(id)?"list-tree":"messages-square",20,ui.t(taskModes.contains(id)?"Task sessions; switch to human sessions":"Human sessions; switch to task sessions"),()->{if(!taskModes.add(id))taskModes.remove(id);else loadTasks(id);state.saveTaskNavigation();removeCallbacks(refreshTasks);postDelayed(refreshTasks,3000);signature="";render();});
+                NativeUi.IconButton kanban=ui.icon("columns",20,ui.t("Kanban"),()->projectPlugins.accept(NativeProjectPlugins.KANBAN,id));
+                // IconButton's default padding assumes 32dp; these compact actions are 27dp.
+                for (NativeUi.IconButton action : new NativeUi.IconButton[] {taskToggle, kanban})
+                    action.setPadding(ui.dp(3.5f), ui.dp(3.5f), ui.dp(3.5f), ui.dp(3.5f));
+                taskToggle.setSelected(taskModes.contains(id));row.actions.addView(taskToggle,0,new LayoutParams(ui.dp(27),ui.dp(27)));
+                row.actions.addView(kanban,new LayoutParams(ui.dp(27),ui.dp(27)));
                 navigation.addView(row, new LayoutParams(-1, ui.dp(31))); projectRows.add(row); if (open) {if(taskModes.contains(id))taskList(id);else list(id,true);} navigation.addView(ui.space(5));
             }
             if (projects.length() == 0) empty("No authorized projects", false);
