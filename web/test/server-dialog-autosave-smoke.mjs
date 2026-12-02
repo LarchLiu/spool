@@ -45,7 +45,9 @@ try {
     let availableHeight = 860;
     let dialogWidth = 560;
     await page.exposeFunction("fixtureResizeDialog", async (height) => {
-      await page.setViewportSize({ width: dialogWidth, height: Math.min(height, 660, availableHeight - 40) });
+      const next = { width: dialogWidth, height: Math.min(height, 660, availableHeight - 40) };
+      const current = page.viewportSize();
+      if (current.width !== next.width || current.height !== next.height) await page.setViewportSize(next);
     });
     try {
       await page.addInitScript(() => {
@@ -216,9 +218,28 @@ try {
       assert.equal(await modes.getByRole("tab", { name: /Spool Relay/ }).getAttribute("aria-selected"), "true");
       assert.equal(await page.locator('[data-server-field="relay"]').isEnabled(), false);
       assert.equal(await page.getByRole("button", { name: "Scan pairing QR code", exact: true }).count(), 0);
-      await name.fill("Renamed trusted Relay"); await name.press("Enter");
-      await page.waitForFunction(() => window.fixtureServer.server.name === "Renamed trusted Relay");
+      await name.fill("Renamed Relay"); await name.press("Enter");
+      await page.waitForFunction(() => window.fixtureServer.server.name === "Renamed Relay");
       assert.equal(await page.evaluate(() => window.fixtureServer.server.federation_relay), true);
+      await page.waitForFunction(() => innerHeight === Math.ceil(document.querySelector(".server-dialog-content").getBoundingClientRect().height));
+      const information = page.getByRole("button", { name: "Information: Spool Relay", exact: true });
+      await information.click();
+      const details = page.getByRole("dialog", { name: "Information: Spool Relay", exact: true });
+      await details.waitFor();
+      assert.equal(await details.getByText(/Connection path:/).count(), 0, "disconnected servers do not display an old path");
+      await page.evaluate(() => { Object.assign(window.fixtureServer, { active: true, status: "connected", relay_path: "lan" }); });
+      await details.getByRole("status").filter({ hasText: "Connection path: LAN direct" }).waitFor();
+      await page.screenshot({ path: path.join(output, `${engine}-relay-lan.png`) });
+      await page.evaluate(() => { window.fixtureServer.relay_path = "relay"; });
+      await details.getByRole("status").filter({ hasText: "Connection path: Public relay" }).waitFor();
+      await page.screenshot({ path: path.join(output, `${engine}-relay-public.png`) });
+      await page.evaluate(() => { delete window.fixtureServer.relay_path; window.fixtureServer.status = "connecting"; });
+      await details.getByRole("status").filter({ hasText: "Connection path: Detecting…" }).waitFor();
+      assert.equal(await details.getByText(/LAN direct|Public relay/).count(), 0, "an unconfirmed connection does not guess the path");
+      await page.evaluate(() => { Object.assign(window.fixtureServer, { active: false, status: "disconnected" }); });
+      await details.getByRole("status").filter({ hasText: "Disconnected" }).waitFor();
+      assert.equal(await details.getByText(/Connection path:/).count(), 0);
+      await information.click();
       await page.evaluate(() => { window.fixtureHoldSnapshot = true; });
       await page.waitForFunction(() => window.fixturePendingSnapshot);
       await page.evaluate(() => window.dispatchEvent(new CustomEvent("spool:server-dialog-visible", { detail: false })));
@@ -232,8 +253,24 @@ try {
       });
       await page.getByRole("heading", { name: "Reopened after canceled read · Settings", exact: true }).waitFor();
       assert.equal(await page.getByRole("alert").count(), 0, "canceling a hidden read does not show an error or overwrite the reopened server");
+      await page.evaluate(() => {
+        Object.defineProperty(navigator, "languages", { configurable: true, value: ["zh-CN"] });
+        window.dispatchEvent(new Event("languagechange"));
+        window.fixtureServer.server.name = "中继连接测试";
+        Object.assign(window.fixtureServer, { active: true, status: "connected", relay_path: "lan" });
+        window.dispatchEvent(new CustomEvent("spool:server-dialog", { detail: structuredClone(window.fixtureServer) }));
+      });
+      await page.getByRole("heading", { name: "中继连接测试 · 设置", exact: true }).waitFor();
+      await page.waitForFunction(() => innerHeight === Math.ceil(document.querySelector(".server-dialog-content").getBoundingClientRect().height));
+      await page.getByRole("button", { name: "信息: Spool 中继", exact: true }).click();
+      const chineseDetails = page.getByRole("dialog", { name: "信息: Spool 中继", exact: true });
+      await chineseDetails.getByRole("status").filter({ hasText: "连接方式: 局域网直连" }).waitFor();
+      await page.screenshot({ path: path.join(output, `${engine}-relay-lan-zh.png`) });
+      await page.evaluate(() => { window.fixtureServer.relay_path = "relay"; });
+      await chineseDetails.getByRole("status").filter({ hasText: "连接方式: 公网中继" }).waitFor();
+      await page.screenshot({ path: path.join(output, `${engine}-relay-public-zh.png`) });
       assert.deepEqual(errors, []);
-      console.log(`${engine}: production remote server autosave, retry, request cancellation, isolation, Android layout and sizing checks passed`);
+      console.log(`${engine}: production remote server autosave, live Relay paths, retry, request cancellation, isolation, Android layout and sizing checks passed`);
     } catch (error) {
       console.error(engine, await page.evaluate(() => ({ server: window.fixtureServer, calls: window.fixtureCalls.slice(-5) })));
       await page.screenshot({ path: path.join(output, `${engine}-failure.png`) });

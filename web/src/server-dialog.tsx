@@ -612,6 +612,19 @@ export function ServerDialog() {
                                         statuses[snapshot.status] ||
                                           "Disconnected",
                                       )}
+                                      {mode === "relay" && snapshot.active && (
+                                        <>
+                                          <br />
+                                          {t("Connection path")}:{" "}
+                                          {t(
+                                            snapshot.relay_path === "lan"
+                                              ? "LAN direct"
+                                              : snapshot.relay_path === "relay"
+                                                ? "Public relay"
+                                                : "Detecting…",
+                                          )}
+                                        </>
+                                      )}
                                     </p>
                                   )}
                                 <p>{t(descriptions[mode])}</p>

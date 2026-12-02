@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"path/filepath"
@@ -98,6 +99,28 @@ func (n *desktopServerNetworks) client(server desktopServer) (*spoolnet.Client, 
 	}
 	n.clients[key] = client
 	return client, nil
+}
+
+// Read the existing Relay dialer's verified path without starting a connection
+// or probing the network from the UI thread. Relay ConnectionInfo is local-only.
+func (n *desktopServerNetworks) relayPath(server desktopServer) string {
+	if n == nil || server.Mode != "relay" {
+		return ""
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	client := n.clients[desktopNetworkKey(server)]
+	if n.closed || client == nil {
+		return ""
+	}
+	value, err := client.ConnectionInfo()
+	var info struct {
+		Path string `json:"path"`
+	}
+	if err != nil || json.Unmarshal([]byte(value), &info) != nil || info.Path != "lan" && info.Path != "relay" {
+		return ""
+	}
+	return info.Path
 }
 
 func (n *desktopServerNetworks) retain(profiles desktopServers, revision uint64) {

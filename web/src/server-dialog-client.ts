@@ -17,6 +17,7 @@ export type ServerDialogSnapshot = {
   status: string;
   selected: boolean;
   active: boolean;
+  relay_path?: "lan" | "relay";
 };
 
 export function serverDialogInitialSnapshot():

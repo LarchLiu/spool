@@ -20,10 +20,11 @@ var serverDialogVisibility = mygo.NewEvent[bool]("spool:server-dialog-visible")
 type desktopServerSettings struct{ panel *panel }
 
 type desktopServerSnapshot struct {
-	Server   desktopServer `json:"server"`
-	Status   string        `json:"status"`
-	Selected bool          `json:"selected"`
-	Active   bool          `json:"active"`
+	Server    desktopServer `json:"server"`
+	Status    string        `json:"status"`
+	Selected  bool          `json:"selected"`
+	Active    bool          `json:"active"`
+	RelayPath string        `json:"relay_path,omitempty"`
 }
 
 func (p *panel) serverDialogURL() string {
@@ -254,7 +255,11 @@ func (p *panel) serverDialogSnapshot() desktopServerSnapshot {
 		status = chat.status
 		active = !chat.failed && (status == "connecting" || status == "connected" || status == "login")
 	}
-	return desktopServerSnapshot{Server: server, Status: status, Selected: p.selectedDesktopServer() == server.ID, Active: active}
+	snapshot := desktopServerSnapshot{Server: server, Status: status, Selected: p.selectedDesktopServer() == server.ID, Active: active}
+	if active && (status == "connected" || status == "login") {
+		snapshot.RelayPath = p.serverNetworks.relayPath(server)
+	}
+	return snapshot
 }
 
 func (s *desktopServerSettings) Snapshot(ctx context.Context) (desktopServerSnapshot, error) {
