@@ -58,7 +58,7 @@ export function ProjectTaskSettings({
   const mustRefresh =
     staleVersion !== undefined && current.version <= staleVersion;
   const members = data.users.filter(
-    (u) => !u.disabled && project.members.includes(u.id),
+    (u) => !u.disabled && (project.members ?? []).includes(u.id),
   );
   const memberIDs = new Set(members.map((u) => u.id));
   const adminIDs = taskAdminIDs(draft).filter((id) => memberIDs.has(id));

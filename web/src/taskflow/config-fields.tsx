@@ -362,7 +362,7 @@ export function GrantSettings({
               </div>
               <BranchPicker
                 label={t("Allowed merge branches")}
-                value={grant.branches}
+                value={grant.branches ?? []}
                 branches={branches}
                 onChange={(branches) => update({ branches })}
                 t={t}

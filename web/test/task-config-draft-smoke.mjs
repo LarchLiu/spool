@@ -62,6 +62,37 @@ try {
         backend: "codex",
       },
     };
+    const emptyProject = {
+      ...project,
+      id: "empty-project",
+      name: "Project without members",
+      members: null,
+    };
+    const revokedProject = {
+      ...project,
+      id: "revoked-project",
+      name: "Project after trust revocation",
+      members: ["owner"],
+      task_config: {
+        project_id: "revoked-project",
+        version: 1,
+        owner_id: "owner",
+        admin_ids: ["owner", "revoked"],
+        remote: "origin",
+        upstream: "refs/heads/main",
+        target: "refs/heads/main",
+        work_bot: "",
+        review_bot: "",
+        merge_bot: "",
+        review_policy: "human",
+        max_review_cycles: 3,
+        checks: null,
+        grants: [
+          { user_id: "owner", edit: true, review: false, branches: null },
+          { user_id: "revoked", edit: true, review: false, branches: null },
+        ],
+      },
+    };
     const snapshot = {
       section: "Projects",
       github_path: "",
@@ -86,11 +117,19 @@ try {
           nickname: "Reviewer",
           disabled: false,
         },
+        {
+          id: "revoked",
+          username: "revoked",
+          nickname: "Revoked user",
+          disabled: true,
+        },
       ],
-      projects: [project],
+      projects: [project, emptyProject, revokedProject],
     };
     window.fixture = {
       writes: [],
+      projectWrites: [],
+      revokedWrites: [],
       initializeOnSave: false,
       rejectNextSnapshot: false,
       previousSnapshot: null,
@@ -138,9 +177,28 @@ try {
           };
         if (
           method === "DesktopSettings.Execute" &&
+          command.kind === "save-project"
+        ) {
+          const input = structuredClone(command.project);
+          if (input.id !== emptyProject.id)
+            throw new Error(`Unexpected project save: ${input.id}`);
+          window.fixture.projectWrites.push(input);
+          Object.assign(emptyProject, input);
+          return { ...structuredClone(snapshot), saved_id: emptyProject.id };
+        }
+        if (
+          method === "DesktopSettings.Execute" &&
           command.kind === "save-task-config"
         ) {
           const input = structuredClone(command.task_config);
+          if (input.project_id === revokedProject.id) {
+            window.fixture.revokedWrites.push(input);
+            revokedProject.task_config = {
+              ...input,
+              version: input.version + 1,
+            };
+            return structuredClone(snapshot);
+          }
           window.fixture.writes.push(input);
           if (window.fixture.initializeOnSave) {
             window.fixture.initializeOnSave = false;
@@ -183,6 +241,88 @@ try {
   await page.goto(
     `http://127.0.0.1:${server.httpServer.address().port}/desktop.html`,
   );
+  await page.getByRole("button", { name: /Project without members/ }).click();
+  const emptyAdmins = page.getByRole("group", { name: "Task administrators" });
+  await emptyAdmins.waitFor();
+  assert.equal(await emptyAdmins.getByRole("checkbox").count(), 0);
+  assert.equal(
+    await page.getByRole("button", { name: "Save task settings" }).isDisabled(),
+    true,
+  );
+  await page
+    .getByRole("switch", {
+      name: /allowed to use this project · Owner$/,
+    })
+    .click();
+  await page.getByRole("button", { name: "Save project", exact: true }).click();
+  await emptyAdmins
+    .getByRole("checkbox", { name: "Owner", exact: true })
+    .waitFor();
+  assert.deepEqual(
+    await page.evaluate(() =>
+      window.fixture.projectWrites.map((p) => p.members),
+    ),
+    [["owner"]],
+    "an empty-member project can be opened and explicitly reauthorized",
+  );
+  await page.getByRole("button", { name: "Back to list", exact: true }).click();
+  await page
+    .getByRole("button", { name: /Project after trust revocation/ })
+    .click();
+  assert.equal(
+    await page
+      .getByRole("switch", {
+        name: /allowed to use this project · Owner$/,
+      })
+      .getAttribute("aria-checked"),
+    "true",
+    "revoking one member leaves the other project member authorized",
+  );
+  const remainingAdmin = page.getByRole("group", {
+    name: "Task administrators",
+  });
+  assert.equal(await remainingAdmin.getByRole("checkbox").count(), 1);
+  assert.equal(
+    await remainingAdmin
+      .getByRole("checkbox", { name: "Owner", exact: true })
+      .isChecked(),
+    true,
+  );
+  const grants = page.getByRole("group", {
+    name: "Task permissions",
+    exact: true,
+  });
+  const memberGrants = grants.locator(".tf-grant-card");
+  await memberGrants
+    .last()
+    .getByRole("button", { name: "Member", exact: true })
+    .getByText("Unavailable")
+    .waitFor();
+  await memberGrants
+    .last()
+    .getByRole("button", { name: "Remove", exact: true })
+    .click();
+  const mergeBranches = memberGrants
+    .first()
+    .getByRole("button", { name: "Allowed merge branches", exact: true });
+  await mergeBranches.click();
+  await page.getByRole("option", { name: "main", exact: true }).click();
+  await memberGrants
+    .first()
+    .getByRole("button", { name: "Remove · main", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Save task settings", exact: true })
+    .click();
+  await page.waitForFunction(() => window.fixture.revokedWrites.length === 1);
+  const revokedSave = await page.evaluate(
+    () => window.fixture.revokedWrites[0],
+  );
+  assert.deepEqual(revokedSave.admin_ids, ["owner"]);
+  assert.deepEqual(revokedSave.grants, [
+    { user_id: "owner", edit: true, review: false, branches: [] },
+  ]);
+  await page.getByRole("button", { name: "Back to list", exact: true }).click();
   await page.getByRole("button", { name: /Fixture project/ }).click();
   const settings = page
     .locator("section")
@@ -312,7 +452,7 @@ try {
   assert.equal((await writes())[3].run_timeout_seconds, 120);
   assert.deepEqual(errors, []);
   console.log(
-    "Desktop task configuration drafts: initialization and concurrent saves passed",
+    "Desktop project settings: empty-member authorization, null grant branches after revocation, task initialization and concurrent saves passed",
   );
 } catch (error) {
   const page = context?.pages()[0];

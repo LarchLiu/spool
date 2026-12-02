@@ -245,7 +245,7 @@ export type TaskConfig = {
     user_id: string;
     edit: boolean;
     review: boolean;
-    branches: string[];
+    branches: string[] | null;
   }[];
 };
 
