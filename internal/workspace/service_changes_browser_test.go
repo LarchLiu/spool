@@ -146,7 +146,7 @@ func testSettingsChangesBrowser(t *testing.T, name, setup string) {
 			if err := command.Start(); err != nil {
 				t.Fatal(err)
 			}
-			defer func() { command.Process.Kill(); command.Wait() }()
+			defer driver.stop(command)
 			select {
 			case report := <-reports:
 				if report["ok"] != true {

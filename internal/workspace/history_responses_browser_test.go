@@ -127,7 +127,7 @@ func testReviewHistoryBrowser(t *testing.T, backend chatmodel.Backend, probe str
 			if err := command.Start(); err != nil {
 				t.Fatal(err)
 			}
-			defer func() { command.Process.Kill(); command.Wait() }()
+			defer driver.stop(command)
 			select {
 			case report := <-reports:
 				data, _ := json.MarshalIndent(report, "", "  ")

@@ -202,7 +202,7 @@ func TestSlashCommandsBrowser(t *testing.T) {
 			if err := command.Start(); err != nil {
 				t.Fatal(err)
 			}
-			defer func() { command.Process.Kill(); command.Wait() }()
+			defer driver.stop(command)
 			select {
 			case report := <-reports:
 				data, _ := json.MarshalIndent(report, "", "  ")

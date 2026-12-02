@@ -126,5 +126,5 @@
   await waitFor(() => !document.querySelector('.settings-restart-bar') && idle(), "all pending actions cleared");
   await fetch('/report', { method: 'POST', body: JSON.stringify({ ok: true, width: innerWidth }) });
 })().catch(async error => {
-  await fetch('/report', { method: 'POST', body: JSON.stringify({ error: String(error) }) });
+  await fetch('/report', { method: 'POST', body: JSON.stringify({ error: error.stack || String(error) }) });
 });

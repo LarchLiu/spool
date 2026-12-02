@@ -37,7 +37,10 @@ try {
         const hints = new Set([
           "/__desktop/server-state",
           "/__desktop/server-ready",
+          "/__desktop/server-heartbeat",
           "/__desktop/server-name",
+          "/__desktop/federation-targets",
+          "/__desktop/session-changed",
           "/__desktop/view",
         ]);
         await page.route(url => url.origin === origin && hints.has(url.pathname), route => {

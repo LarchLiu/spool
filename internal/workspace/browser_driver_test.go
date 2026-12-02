@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/coder/websocket"
 )
@@ -31,6 +33,23 @@ func (driver *browserDriver) close() {
 	defer driver.mu.Unlock()
 	if driver.connection != nil {
 		driver.connection.CloseNow()
+	}
+}
+
+// Let Chrome stop its renderer and profile writers before TempDir removes the
+// profile. Killing only the browser process can leave those children running.
+func (driver *browserDriver) stop(command *exec.Cmd) {
+	done := make(chan struct{})
+	go func() { _ = command.Wait(); close(done) }()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	_, _ = driver.run(ctx, []browserCommand{{Method: "Browser.close"}})
+	cancel()
+	driver.close()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		_ = command.Process.Kill()
+		<-done
 	}
 }
 

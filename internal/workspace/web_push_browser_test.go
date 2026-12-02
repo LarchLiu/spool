@@ -273,6 +273,7 @@ window.navigation.addEventListener("navigate", (event) => {
       break;
     }
     case "/__desktop/server-name":
+    case "/__desktop/server-heartbeat":
     case "/__desktop/federation-targets":
       event.preventDefault();
       break;

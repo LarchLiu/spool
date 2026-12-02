@@ -118,7 +118,8 @@ func TestChildApprovalIgnoresUnrelatedTurnCompletion(t *testing.T) {
 }
 
 func TestApprovalWaitOutlastsOtherThreadsStreaming(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	// This checks event retention, not throughput on a shared race-test runner.
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	p := &agentProcess{ctx: ctx, messages: make(chan map[string]any)}
 	const tokens = 3 * maxApprovalBacklog
@@ -138,7 +139,10 @@ func TestApprovalWaitOutlastsOtherThreadsStreaming(t *testing.T) {
 				return
 			}
 		}
-		p.messages <- map[string]any{"method": "turn/completed", "params": map[string]any{"threadId": "child"}}
+		select {
+		case p.messages <- map[string]any{"method": "turn/completed", "params": map[string]any{"threadId": "child"}}:
+		case <-ctx.Done():
+		}
 	}()
 	_, err := p.awaitApproval(ctx, func(ctx context.Context, _ chatmodel.ApprovalRequest) (chatmodel.ApprovalResponse, error) {
 		<-ctx.Done()
