@@ -52,6 +52,8 @@ public class MainActivityNavigationTest {
     private void select(MainActivityGoalTest.Harness h, String id) {
         int pending = h.io.jobs.size();
         h.call("openSidebar"); NativeSidebar sidebar = h.get("sidebar");
+        // Task badges load independently; keep this queue scoped to chat navigation.
+        sidebar.taskRead(null);
         // Android 11+ refreshes the ADB availability indicator when the sidebar opens.
         // Complete that unrelated read before exercising the chat-navigation queue below.
         if (android.os.Build.VERSION.SDK_INT >= 30 && h.io.jobs.size() > pending) run(h, pending);
@@ -100,6 +102,13 @@ public class MainActivityNavigationTest {
     private void newChat(MainActivityGoalTest.Harness h) {
         org.robolectric.util.ReflectionHelpers.callInstanceMethod(h.activity, "newChat",
                 org.robolectric.util.ReflectionHelpers.ClassParameter.from(String.class, "project-one"));
+    }
+    private android.view.inputmethod.InputMethodManager keyboard(MainActivityGoalTest.Harness h) {
+        return (android.view.inputmethod.InputMethodManager) h.activity.getSystemService(android.content.Context.INPUT_METHOD_SERVICE);
+    }
+    private void assertComposerUnfocused(MainActivityGoalTest.Harness h) {
+        assertFalse("Navigation must leave the composer unfocused", h.composer().input.hasFocus());
+        assertFalse("Navigation must not open the keyboard", Shadows.shadowOf(keyboard(h)).isSoftInputVisible());
     }
     private void prepareAttachment(MainActivityGoalTest.Harness h) {
         android.net.Uri uri = android.net.Uri.parse("content://draft-fixture/note.txt");
@@ -151,21 +160,25 @@ public class MainActivityNavigationTest {
     @Test public void actualChatSelectionRestoresIndependentTextAndAttachmentDrafts() throws Exception {
         try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
             initialize(h, false); h.composer().input.setText("  Old unsent draft\n"); attach(h);
+            assertTrue(h.composer().input.requestFocus());
+            keyboard(h).showSoftInput(h.composer().input, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
             select(h, "chat-two");
-            assertFalse(h.composer().input.isEnabled()); assertFalse(h.composer().input.hasFocus());
+            assertFalse(h.composer().input.isEnabled()); assertComposerUnfocused(h);
             assertFalse(h.composer().input.requestFocus());
             run(h, 0);
-            assertTrue(h.composer().input.hasFocus());
+            assertComposerUnfocused(h);
             assertEquals("", h.composer().input.getText().toString()); assertEquals(0, h.composer().attachments.getChildCount());
+            assertTrue("The user can still focus the editor to type", h.composer().input.requestFocus());
             assertTrue(h.composer().input.onCreateInputConnection(new EditorInfo()).commitText("Ready to type", 1));
             assertEquals("Ready to type", h.composer().input.getText().toString());
             while (!h.io.jobs.isEmpty()) run(h, 0);
             h.composer().input.setText("Another unsent draft"); attach(h);
             select(h, "chat-one"); run(h, 0);
-            assertTrue(h.composer().input.hasFocus());
+            assertComposerUnfocused(h);
             assertEquals("  Old unsent draft\n", h.composer().input.getText().toString()); assertEquals(1, h.composer().attachments.getChildCount());
             while (!h.io.jobs.isEmpty()) run(h, 0);
             select(h, "chat-two"); run(h, 0);
+            assertComposerUnfocused(h);
             assertEquals("Another unsent draft", h.composer().input.getText().toString()); assertEquals(1, h.composer().attachments.getChildCount());
             while (!h.io.jobs.isEmpty()) run(h, 0);
             h.composer().input.setText(""); this.<java.util.List<?>>field(draft(h), "files").clear(); h.call("renderFiles");
@@ -180,14 +193,14 @@ public class MainActivityNavigationTest {
             initialize(h, false); h.composer().input.setText("Unsent new conversation"); attach(h);
             newChat(h);
             Shadows.shadowOf(Looper.getMainLooper()).idle();
-            assertTrue(h.composer().input.hasFocus());
+            assertComposerUnfocused(h);
             assertEquals("", h.<String>get("chatID")); assertNull(h.get("chat"));
             assertEquals("Unsent new conversation", h.composer().input.getText().toString()); assertEquals(1, h.composer().attachments.getChildCount());
             while (!h.io.jobs.isEmpty()) run(h, 0);
             select(h, "chat-two"); run(h, 0); while (!h.io.jobs.isEmpty()) run(h, 0);
             h.composer().input.setText("Existing chat draft"); newChat(h);
             Shadows.shadowOf(Looper.getMainLooper()).idle();
-            assertTrue(h.composer().input.hasFocus());
+            assertComposerUnfocused(h);
             assertEquals("Unsent new conversation", h.composer().input.getText().toString()); assertEquals(1, h.composer().attachments.getChildCount());
             while (!h.io.jobs.isEmpty()) run(h, 0);
             h.<JSONArray>get("projects").put(new JSONObject().put("id", "project-two").put("name", "Other project").put("can_create", true));
@@ -208,7 +221,7 @@ public class MainActivityNavigationTest {
     @Test public void readOnlyProjectsAndChatsNeverFocusTheComposerOrOpenTheKeyboard() throws Exception {
         try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
             initialize(h, false); newChat(h); Shadows.shadowOf(Looper.getMainLooper()).idle();
-            assertTrue(h.composer().input.hasFocus());
+            assertComposerUnfocused(h);
             while (!h.io.jobs.isEmpty()) run(h, 0);
             select(h, "chat-two");
             MainActivityGoalTest.ShadowClient.responder = call -> {
@@ -228,7 +241,7 @@ public class MainActivityNavigationTest {
         }
     }
 
-    @Test public void revokingWriteAccessCancelsQueuedFocusAndRemovesExistingEditorFocus() throws Exception {
+    @Test public void restoringWriteAccessLeavesTheComposerUnfocusedAndRevokingItRemovesManualFocus() throws Exception {
         try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(false)) {
             initialize(h, false); newChat(h);
             h.<JSONArray>get("projects").getJSONObject(0).put("can_create", false); h.call("updateComposer");
@@ -236,9 +249,10 @@ public class MainActivityNavigationTest {
             assertFalse(h.composer().input.hasFocus()); assertFalse(h.composer().input.requestFocus());
             h.<JSONArray>get("projects").getJSONObject(0).put("can_create", true); newChat(h);
             Shadows.shadowOf(Looper.getMainLooper()).idle();
-            assertTrue(h.composer().input.hasFocus());
-            android.view.inputmethod.InputMethodManager keyboard = (android.view.inputmethod.InputMethodManager)
-                    h.activity.getSystemService(android.content.Context.INPUT_METHOD_SERVICE);
+            assertComposerUnfocused(h);
+            assertTrue(h.composer().input.requestFocus());
+            android.view.inputmethod.InputMethodManager keyboard = keyboard(h);
+            keyboard.showSoftInput(h.composer().input, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
             assertTrue(Shadows.shadowOf(keyboard).isSoftInputVisible());
             h.<JSONArray>get("projects").getJSONObject(0).put("can_create", false); h.call("updateComposer");
             assertFalse(h.composer().input.hasFocus()); assertFalse(h.composer().input.requestFocus());
@@ -251,6 +265,8 @@ public class MainActivityNavigationTest {
             initialize(h, false); h.composer().input.setText("  Keep this draft\n"); attach(h);
             NativeUi.Composer composer = h.composer(); Object document = composer.input.getText(), selectedDraft = draft(h);
             select(h, "chat-one");
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertComposerUnfocused(h);
             assertSame(composer, h.composer()); assertSame(document, h.composer().input.getText());
             assertSame(selectedDraft, draft(h)); assertEquals(1, h.composer().attachments.getChildCount());
             h.call("openSettings"); h.call("closeSettings");

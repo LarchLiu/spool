@@ -463,6 +463,7 @@ function App() {
   const [narrowLayout, setNarrowLayout] = useState(
     () => matchMedia("(max-width: 900px)").matches,
   );
+  const autoFocusComposer = !narrowLayout || isDesktopChat();
   const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth);
   const [historyScrollbarWidth, setHistoryScrollbarWidth] = useState(0);
   const [preferredPanel, setPreferredPanel] = useState<PanelSide>("left");
@@ -1566,13 +1567,14 @@ function App() {
     chat?.origin_kind !== "project_task" &&
     (chat ? canControlChat(chat, user.id) : canCreate);
   useEffect(() => {
-    if (!composerWritable) return;
+    // Phone navigation must not open the IME when the conversation becomes ready.
+    if (!composerWritable || !autoFocusComposer) return;
     // Existing chats become writable only after their snapshot has loaded.
     const frame = requestAnimationFrame(() =>
       document.getElementById("chat-message")?.focus({ preventScroll: true }),
     );
     return () => cancelAnimationFrame(frame);
-  }, [project, chatID, draftVersion, user?.id, composerWritable]);
+  }, [project, chatID, draftVersion, user?.id, composerWritable, autoFocusComposer]);
   const remote = useRemoteAgents({
     account: user?.id || "",
     originChat: chatID,
@@ -1765,6 +1767,7 @@ function App() {
       submission.current
     )
       return;
+    if (!autoFocusComposer) document.getElementById("chat-message")?.blur();
     // A new chat is a local draft. Persist it only when its first message is sent.
     activeID.current = "";
     adoptedChatID.current = "";
@@ -2508,6 +2511,7 @@ function App() {
   }
   function openChat(chat: Chat) {
     leaveTasks();
+    if (!autoFocusComposer) document.getElementById("chat-message")?.blur();
     setTaskTurnTarget(null);
     const notificationID = sessionNotifications.eventID(chat.id);
     sessionNotifications.dismiss(chat.id);

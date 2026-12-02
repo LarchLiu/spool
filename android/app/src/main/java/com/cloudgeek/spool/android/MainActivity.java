@@ -153,7 +153,6 @@ public final class MainActivity extends Activity {
     private NativeAttachmentCards fileBar;
     private NestedScrollView history;
     private EditText composer, serverInput, username, password;
-    private boolean composerFocusPending;
     private NativeUi.IconButton send;
     private NativeUi.ChoiceButton modelButton, permissionButton;
     private NativeUi.Composer composerView;
@@ -695,7 +694,6 @@ public final class MainActivity extends Activity {
 
     private void detachComposer() {
         if (remoteAgents != null) remoteAgents.reset();
-        composerFocusPending = false;
         if (composer != null) {
             composer.setFocusable(false);
             ((android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE))
@@ -3260,7 +3258,6 @@ public final class MainActivity extends Activity {
         if (!enabled && focused)
             ((android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE))
                     .hideSoftInputFromWindow(composer.getWindowToken(), 0);
-        focusComposerIfRequested();
         String hint = composerHint();
         if (!TextUtils.equals(composer.getHint(), hint)) composer.setHint(hint);
         composerView.add.setEnabled(canAddAttachments());
@@ -3300,23 +3297,6 @@ public final class MainActivity extends Activity {
             modelButton.bind(remoteModel.model.isEmpty() ? ui.t("CLI default") : remoteModel.model,
                     remoteModel.backend.equals("claude") ? "claude" : "codex", ui.t("Choose agent and model"));
         }
-    }
-
-    private void focusComposerIfRequested() {
-        if (!composerFocusPending || composer == null || !composer.isEnabled() || drawer != null
-                || settingsOpen || routeLoginRequired || !foreground || destroyed) return;
-        composerFocusPending = false;
-        EditText target = composer;
-        int selected = selectionEpoch, session = authEpoch;
-        // Wait for the new page to attach; late snapshots must not focus an abandoned editor.
-        main.post(() -> {
-            if (composer != target || selected != selectionEpoch || session != authEpoch || !writable()
-                    || !target.isEnabled() || !target.isAttachedToWindow() || drawer != null
-                    || settingsOpen || routeLoginRequired || !foreground || destroyed) return;
-            if (target.requestFocus())
-                ((android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE))
-                        .showSoftInput(target, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
-        });
     }
 
     /** Save a parent record for direct delegation without starting a local Agent. */
@@ -3415,7 +3395,6 @@ public final class MainActivity extends Activity {
             readSessionNotification();
             render();
         }
-        if (showPage) focusComposerIfRequested();
     }
 
     private Map<String, String> serverConnectionStates() {
@@ -3634,7 +3613,6 @@ public final class MainActivity extends Activity {
         leaveComposer();
         ++draftVersion;
         ++selectionEpoch;
-        composerFocusPending = true;
         stopChat();
         closeDrawer(false); sidebarPageDeferred = false;
         chatID = "";
@@ -3776,9 +3754,8 @@ public final class MainActivity extends Activity {
         dismissSessionNotification(id);
         boolean deferred = sidebarPageDeferred;
         closeDrawer(false); sidebarPageDeferred = false;
-        composerFocusPending = true;
         if (deferred && id.equals(chatID)) { render(); startChat(); return; }
-        if (id.equals(chatID)) { focusComposerIfRequested(); return; }
+        if (id.equals(chatID)) return;
         selectChat(id);
     }
 
@@ -3789,7 +3766,6 @@ public final class MainActivity extends Activity {
         goalNotice = goalError = "";
         leaveComposer();
         ++selectionEpoch;
-        composerFocusPending = true;
         stopChat();
         chatID = id;
         for (int i = 0; i < chats.length(); i++)
