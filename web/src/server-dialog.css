@@ -1,4 +1,5 @@
-.server-dialog-shell {
+/* Shared settings CSS can follow this entry's CSS in production builds. */
+.desktop-settings-shell.server-dialog-shell {
   display: block;
   height: 100dvh;
   background: var(--elevated);
@@ -85,7 +86,7 @@
 .server-dialog-connections > .settings-row {
   margin-bottom: 12px;
 }
-.server-dialog-connections .segmented-tab {
+.server-dialog-shell .server-connection-tabs .segmented-tab {
   flex-basis: auto;
 }
 .server-connection-field {

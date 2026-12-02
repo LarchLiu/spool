@@ -1,13 +1,14 @@
-// Production remote server editor with a synthetic native persistence boundary.
+// Build all production entries so shared CSS has the same order as Desktop.
+// Exercise the remote server editor with a synthetic native persistence boundary.
 // Run through tools/run.sh; SPOOL_NODE_MODULES may point to shared Playwright.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdir } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import react from "@vitejs/plugin-react";
+import { preview } from "vite";
 import { requireRunTemp } from "../../tools/test-scratch.mjs";
-import { createTestViteServer } from "./vite-fixture.mjs";
 
 requireRunTemp();
 const root = fileURLToPath(new URL("../..", import.meta.url));
@@ -16,14 +17,20 @@ const { chromium, webkit } = createRequire(path.join(
 ))("playwright");
 const output = path.join(root, "build/artifacts/server-dialog-autosave");
 await mkdir(output, { recursive: true });
-const cleanup = [];
-const server = await createTestViteServer({ after: (close) => cleanup.push(close) }, {
-  root: path.join(root, "web"), plugins: [react()], logLevel: "error", configFile: false,
-  optimizeDeps: { entries: ["servers.html"] },
-  server: { host: "127.0.0.1", port: 0, hmr: false, watch: null },
+const config = {
+  root: path.join(root, "web"),
+  configFile: path.join(root, "web/vite.config.ts"),
+  logLevel: "error",
+};
+execFileSync(process.execPath, ["run", "--bun", "build", "--logLevel", "error"], {
+  cwd: config.root,
+  stdio: "inherit",
+});
+const server = await preview({
+  ...config,
+  preview: { host: "127.0.0.1", port: 0, strictPort: false, open: false },
 });
 try {
-  await server.listen();
   const origin = `http://127.0.0.1:${server.httpServer.address().port}`;
   for (const [engine, browserType, options] of [
     ["chromium", chromium, { channel: "chrome" }],
@@ -92,6 +99,10 @@ try {
       const name = page.getByRole("textbox", { name: "Display name (optional)", exact: true });
       await name.waitFor();
       await page.waitForFunction(() => window.fixtureCalls.some(([method]) => method === "DesktopServers.Ready"));
+      await page.waitForFunction(() => innerHeight === Math.ceil(document.querySelector(".server-dialog-content").getBoundingClientRect().height));
+      const formBounds = await page.locator("form").boundingBox();
+      assert.equal(Math.round(formBounds.width), page.viewportSize().width - 50, "the form fills the modal between its side padding in the production build");
+      assert.ok(page.viewportSize().height < 600, "the production dialog fits its content without reserving empty space");
       assert.equal(await page.getByRole("button", { name: "Save settings", exact: true }).count(), 0);
       assert.equal(await page.getByRole("region", { name: "Pending changes", exact: true }).count(), 0);
       assert.equal(await page.evaluate(() => window.fixtureCalls.filter(([method]) => method === "DesktopServers.Save").length), 0);
@@ -177,6 +188,8 @@ try {
         const enabled = page.getByRole("switch", { name: "Connect to this server", exact: true });
         const enabledRow = await enabled.locator("xpath=ancestor::div[contains(concat(' ', normalize-space(@class), ' '), ' settings-row ')][1]").boundingBox();
         assert.ok(title.x + title.width <= close.x, "the title and close action never overlap");
+        assert.equal(Math.round(close.x + close.width), width - 25, "Close stays at the right edge of the dialog content");
+        assert.equal(Math.round(connection.width), width - 50, "connection settings fill the dialog between its side padding");
         assert.ok(title.y + title.height < enabledRow.y, "server settings follow the heading");
         assert.equal(Math.round(enabledRow.x), Math.round(connection.x), "identity and connection settings share one left edge");
         assert.equal(Math.round(remove.x), Math.round(connection.x), "Delete server aligns with the connection fields");
@@ -220,7 +233,7 @@ try {
       await page.getByRole("heading", { name: "Reopened after canceled read · Settings", exact: true }).waitFor();
       assert.equal(await page.getByRole("alert").count(), 0, "canceling a hidden read does not show an error or overwrite the reopened server");
       assert.deepEqual(errors, []);
-      console.log(`${engine}: remote server autosave, retry, request cancellation, isolation, Android layout and sizing checks passed`);
+      console.log(`${engine}: production remote server autosave, retry, request cancellation, isolation, Android layout and sizing checks passed`);
     } catch (error) {
       console.error(engine, await page.evaluate(() => ({ server: window.fixtureServer, calls: window.fixtureCalls.slice(-5) })));
       await page.screenshot({ path: path.join(output, `${engine}-failure.png`) });
@@ -231,5 +244,5 @@ try {
     }
   }
 } finally {
-  for (const close of cleanup.reverse()) await close();
+  await server.close();
 }
