@@ -53,7 +53,7 @@ function Fixture() {
   const [width, resize] = useState(298);
   const [, rerender] = useState(0);
   window.fixtureSelect = select;
-  window.fixtureConfigure = ({ disabledLast = false, longLast = false, trusted = false } = {}) => setOptions(initialOptions.map((option, i) => ({ ...option, disabled: disabledLast && i === 7, className: trusted && i === 1 ? 'desktop-federation-target' : undefined, label: longLast && i === 7 ? 'A very long server name that must stay inside the viewport' : option.label })));
+  window.fixtureConfigure = ({ disabledLast = false, longLast = false, longFirst = false, trusted = false } = {}) => setOptions(initialOptions.map((option, i) => ({ ...option, disabled: disabledLast && i === 7, className: trusted && i === 1 ? 'desktop-federation-target' : undefined, label: (longLast && i === 7) || (longFirst && i === 0) ? 'A very long server name that must stay inside the viewport' : option.label })));
   window.fixtureResize = resize;
   window.fixtureRerender = () => rerender(n => n + 1);
   return createElement('main', { style: { width, margin: 24 } },
@@ -222,6 +222,32 @@ try {
       await tabs.locator('[aria-current="page"]').waitFor();
     }
 
+    // A server name/status refresh may move a pressed tab before mouseup.
+    // The stationary mouse must still activate the tab that received the press.
+    const refreshingTab = await tabs.locator("#server-1").boundingBox();
+    await page.mouse.move(
+      refreshingTab.x + refreshingTab.width / 2,
+      refreshingTab.y + refreshingTab.height / 2,
+    );
+    await page.mouse.down();
+    await page.evaluate(() => window.fixtureConfigure({ longFirst: true }));
+    await page.waitForFunction(
+      () => document.querySelector("#server-0").offsetWidth > 150,
+    );
+    await page.mouse.up();
+    assert.equal(
+      await page.locator("output").textContent(),
+      "server-1",
+      `${engine}: a layout refresh during a press must preserve the intended tab`,
+    );
+    assert.deepEqual(
+      await page.evaluate(() => window.fixtureSelections),
+      ["server-1"],
+      `${engine}: a refreshed press activates exactly once`,
+    );
+    await page.goto(origin + "/server-tabs-fixture");
+    await tabs.locator('[aria-current="page"]').waitFor();
+
     // A partially clipped tab must keep the same position between press and
     // release. Native focus scrolling can otherwise move a different label
     // under the pointer before the click is delivered.
@@ -312,6 +338,25 @@ try {
     assert.ok(
       await scroll.evaluate((scroller) => scroller.scrollLeft < 1),
       `${engine}: mouse dragging does not scroll tabs`,
+    );
+    // Returning to the original point must not turn a drag into a click.
+    const startX = bounds.x + 12;
+    const startY = bounds.y + bounds.height / 2;
+    await page.mouse.move(startX, startY);
+    await page.mouse.down();
+    await page.mouse.move(startX + 80, startY, { steps: 5 });
+    await page.mouse.move(startX, startY, { steps: 5 });
+    await page.mouse.up();
+    assert.equal(
+      await page.evaluate(() => window.fixtureSelections.length),
+      before,
+      `${engine}: dragging out and back does not activate a tab`,
+    );
+    await page.mouse.click(startX, startY);
+    assert.equal(
+      await page.evaluate(() => window.fixtureSelections.length),
+      before + 1,
+      `${engine}: the first click after dragging works without scrolling`,
     );
     await page.mouse.wheel(0, 1000);
     await page.waitForFunction(() => {
@@ -1000,9 +1045,25 @@ try {
         presentation.running,
       `${engine}: a cached Mac mini starts its slider when native presents it: ${JSON.stringify(presentation)}`,
     );
+    const touchPage = await browser.newPage({
+      hasTouch: true,
+      viewport: { width: 800, height: 400 },
+    });
+    await touchPage.goto(origin + "/server-tabs-fixture");
+    const touchTab = await touchPage.locator("#server-1").boundingBox();
+    await touchPage.touchscreen.tap(
+      touchTab.x + touchTab.width / 2,
+      touchTab.y + touchTab.height / 2,
+    );
+    assert.equal(
+      await touchPage.locator("output").textContent(),
+      "server-1",
+      `${engine}: touch taps still select tabs`,
+    );
+    await touchPage.close();
     assert.deepEqual(errors, []);
     console.log(
-      `${engine}: clipped-tab clicks, wheel scrolling, no dragging, final-tab + reveal, keyboard selection, slider animation, and narrow layouts passed`,
+      `${engine}: layout refresh during press, first click after dragging, touch taps, clipped-tab clicks, wheel scrolling, final-tab + reveal, keyboard selection, slider animation, and narrow layouts passed`,
     );
     await browser.close();
     browser = undefined;

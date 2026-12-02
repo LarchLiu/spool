@@ -24,7 +24,7 @@ func (p *panel) smokeServersOnly(report string, result chan<- error) {
 	defer cancel()
 	err := p.probeDesktopServers(ctx, report)
 	if err == nil {
-		body, _ := json.Marshal(map[string]any{"scope": "servers", "target": runtime.GOOS + "-" + runtime.GOARCH, "native": true, "server_tabs": true, "inline_modal": true, "isolated_bridge": true, "preserved_page": true, "ready_before_reveal": true, "reused_editor": true, "disconnected_sidebar": true, "explicit_sign_in": true, "shared_sidebar_width": true, "paint_before_switch": true, "disconnect_reconnect": true, "responsive_startup": true, "background_status": true, "tray_dialog_restore": true})
+		body, _ := json.Marshal(map[string]any{"scope": "servers", "target": runtime.GOOS + "-" + runtime.GOARCH, "native": true, "server_tabs": true, "native_tab_clicks": runtime.GOOS == "darwin", "conflicting_tab_navigation": runtime.GOOS == "darwin", "inline_modal": true, "isolated_bridge": true, "preserved_page": true, "ready_before_reveal": true, "reused_editor": true, "disconnected_sidebar": true, "explicit_sign_in": true, "shared_sidebar_width": true, "paint_before_switch": true, "disconnect_reconnect": true, "responsive_startup": true, "background_status": true, "tray_dialog_restore": true})
 		err = os.WriteFile(report, body, 0600)
 	}
 	result <- err
@@ -265,6 +265,12 @@ func (p *panel) probeDesktopServers(ctx context.Context, report string) (probeEr
 	if err := p.waitDesktopServerUI(ctx, func() bool { return !p.serverDialogRequested }); err != nil {
 		return err
 	}
+	if runtime.GOOS == "darwin" {
+		stage = "native server tab clicks without scrolling"
+		if err := p.probeServerTabMouse(ctx, local, remote); err != nil {
+			return err
+		}
+	}
 	// Hold the cached target's paint notifications to observe the outgoing page.
 	stage = "staging cached server"
 	if _, err := local.Page().EvalContext(ctx, `
@@ -366,6 +372,58 @@ func (p *panel) probeDesktopServers(ctx context.Context, report string) (probeEr
 	}
 	stage = "independent remote desktop windows"
 	return p.probeRemoteDesktopWindows(ctx)
+}
+
+func (p *panel) probeServerTabMouse(ctx context.Context, local, remote *mygo.WebView) error {
+	if err := p.rendererSmokeUI(ctx, func() error { p.showMainWindow(); return nil }); err != nil {
+		return err
+	}
+	for _, view := range []*mygo.WebView{local, remote} {
+		if _, err := view.Page().EvalContext(ctx, `
+window.spoolSmokeTabPointer = [];
+for (const type of ['pointerdown','pointerup','pointercancel','click']) {
+ window.addEventListener(type, event => {
+  window.spoolSmokeTabPointer.push({type, target:event.target.tagName, text:event.target.textContent?.trim().slice(0,80), trusted:event.isTrusted, detail:event.detail, pointerType:event.pointerType, buttons:event.buttons, x:event.clientX, y:event.clientY});
+ },true);
+}
+// A background status notification in the same turn can replace a selection
+// navigation before WKWebView passes it to native. Retrying must recover it.
+window.addEventListener('click', event => {
+ if(event.target.closest?.('.desktop-server-track button')) location.assign('/__desktop/server-heartbeat');
+});
+`); err != nil {
+			return err
+		}
+	}
+	for i := 0; i < 8; i++ {
+		target, index := local, 1
+		if i%2 != 0 {
+			target, index = remote, 2
+		}
+		clickCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		err := p.sendSmokeClick(clickCtx, fmt.Sprintf(".desktop-server-track button:nth-of-type(%d)", index))
+		cancel()
+		if err != nil {
+			var state string
+			_ = p.rendererSmokeUI(ctx, func() error {
+				state = fmt.Sprintf("focused=%v visible=%v minimized=%v dialog=%v presented=%v", p.window.IsFocused(), p.window.IsVisible(), p.window.IsMinimized(), p.serverDialogOpen, p.chatPresentedView == p.chatView)
+				return nil
+			})
+			return fmt.Errorf("native tab click %d: %w (%s)", i+1, err, state)
+		}
+		clickCtx, cancel = context.WithTimeout(ctx, 2*time.Second)
+		err = p.waitDesktopServerUI(clickCtx, func() bool { return p.chatView == target && p.chatPresentedView == target })
+		cancel()
+		if err != nil {
+			var states []any
+			for _, view := range []*mygo.WebView{local, remote} {
+				state, _ := view.Page().EvalContext(ctx, `return JSON.stringify({events:window.spoolSmokeTabPointer,selected:window.spoolServers.selected,transition:window.spoolServers.transition,focus:document.hasFocus()});`)
+				states = append(states, state)
+			}
+			return fmt.Errorf("native tab click %d did not switch pages without scrolling: %w (%v)", i+1, err, states)
+		}
+	}
+	return nil
 }
 
 func (p *panel) probeBackgroundDesktopServerState(ctx context.Context, foreground, background *mygo.WebView) error {

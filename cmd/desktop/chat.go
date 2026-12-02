@@ -251,6 +251,7 @@ func (p *panel) loadDesktopServerChat(id, address string) error {
 				e.PreventDefault()
 				if ok {
 					p.window.Update(func() {
+						acknowledgeDesktopServerNavigation(view.Page(), e.URL)
 						if p.chatView == view && p.serverChats[id] == state {
 							p.selectDesktopFederationTab(id, state, request)
 						}
@@ -259,9 +260,12 @@ func (p *panel) loadDesktopServerChat(id, address string) error {
 				return
 			}
 			// Keep the outgoing tab bar usable while its replacement renders.
-			if selection, ok := desktopServerNavigation(state.address, e.URL); ok && (p.chatView == view || p.chatPresentedView == view) {
+			if selection, ok := desktopServerNavigation(state.address, e.URL); ok {
 				e.PreventDefault()
 				p.window.Update(func() {
+					// Even a late retry from a retired page needs an acknowledgement;
+					// it must stop without changing the foreground selection.
+					acknowledgeDesktopServerNavigation(view.Page(), e.URL)
 					if p.quitting || p.serverChats[id] != state || (p.chatView != view && p.chatPresentedView != view) {
 						return
 					}

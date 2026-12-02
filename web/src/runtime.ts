@@ -106,7 +106,7 @@ export function requestDesktopFederationLogin(
     return;
   if (!Number.isFinite(scrollLeft) || scrollLeft < 0 || scrollLeft > 1e7)
     return;
-  desktopNavigationHint(
+  desktopServerNavigationHint(
     "/__desktop/federation-login?" +
       new URLSearchParams({ source, target, scroll_left: String(scrollLeft) }),
     surface,
@@ -209,7 +209,7 @@ export function selectDesktopServer(
   if (!/^[a-zA-Z0-9_-]{1,128}$/.test(id)) return;
   if (!Number.isFinite(scrollLeft) || scrollLeft < 0 || scrollLeft > 1e7)
     return;
-  desktopNavigationHint(
+  desktopServerNavigationHint(
     desktopServersPath +
       "?" +
       new URLSearchParams({ id, scroll_left: String(scrollLeft) }),
@@ -390,6 +390,50 @@ export async function notifyDesktopViewChanged(
   const params = new URLSearchParams({ chat });
   if (sessionChanged) params.set("session", "changed");
   desktopNavigationHint("/__desktop/view?" + params, surface);
+}
+
+const pendingDesktopServerNavigation = new WeakMap<object, () => void>();
+
+function desktopServerNavigationHint(path: string, surface: unknown): void {
+  if (
+    !isDesktopChat(surface) ||
+    !("spoolServerNavigationAck" in surface) ||
+    surface.spoolServerNavigationAck !== true
+  ) {
+    desktopNavigationHint(path, surface);
+    return;
+  }
+  pendingDesktopServerNavigation.get(surface)?.();
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  let stopped = false;
+  let attempts = 0;
+  const stop = () => {
+    stopped = true;
+    clearTimeout(retry);
+    unsubscribe();
+    offPageHide();
+    if (pendingDesktopServerNavigation.get(surface) === stop)
+      pendingDesktopServerNavigation.delete(surface);
+  };
+  const unsubscribe = subscribeDesktopEvent(
+    "spool:server-navigation-ack",
+    (event) => {
+      if ((event as CustomEvent).detail === path) stop();
+    },
+    surface,
+  );
+  const offPageHide = subscribeDesktopEvent("pagehide", stop, surface);
+  const notify = () => {
+    if (stopped) return;
+    // WebKit can replace this navigation with a concurrent health/readiness
+    // hint before native receives it. Only the latest user action may retry.
+    desktopNavigationHint(path, surface);
+    if (stopped) return;
+    if (++attempts < 20) retry = setTimeout(notify, 100);
+    else stop();
+  };
+  pendingDesktopServerNavigation.set(surface, stop);
+  notify();
 }
 
 function desktopNavigationHint(path: string, surface: unknown): void {

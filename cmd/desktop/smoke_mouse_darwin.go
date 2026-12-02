@@ -25,6 +25,10 @@ func (p *panel) clickSmokeElement(ctx context.Context, selector string) error {
 	if err := waitChatScript(ctx, p.chatView.Page(), `return document.hasFocus();`); err != nil {
 		return err
 	}
+	return p.sendSmokeClick(ctx, selector)
+}
+
+func (p *panel) sendSmokeClick(ctx context.Context, selector string) error {
 	value, err := p.chatView.Page().EvalContext(ctx, fmt.Sprintf(`
 await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
 const element=document.querySelector(%q);

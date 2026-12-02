@@ -57,6 +57,12 @@ export function SegmentedTabs<T extends string>({
   const position = useRef<IndicatorPosition | null>(null);
   const lastValue = useRef<T | undefined>(undefined);
   const lastTransition = useRef<number | undefined>(undefined);
+  const mousePress = useRef<{
+    pointerId: number;
+    x: number;
+    y: number;
+    moved: boolean;
+  } | null>(null);
   const Container = navigation ? "nav" : "div";
   const lastOption = options
     .filter((option) => !option.disabled && !option.action)
@@ -252,6 +258,32 @@ export function SegmentedTabs<T extends string>({
               aria-label={option.accessibleLabel}
               tabIndex={option.action || option.value === value ? 0 : -1}
               disabled={option.disabled}
+              onPointerDown={(event) => {
+                mousePress.current = null;
+                if (event.pointerType !== "mouse" || event.button !== 0) return;
+                mousePress.current = {
+                  pointerId: event.pointerId,
+                  x: event.clientX,
+                  y: event.clientY,
+                  moved: false,
+                };
+                // Names/status can refresh between press and release. Keep
+                // the click on the pressed tab even if its layout moves.
+                event.currentTarget.setPointerCapture(event.pointerId);
+              }}
+              onPointerMove={(event) => {
+                const press = mousePress.current;
+                if (
+                  press?.pointerId === event.pointerId &&
+                  (event.buttons & 1) !== 0 &&
+                  Math.hypot(event.clientX - press.x, event.clientY - press.y) >
+                    5
+                )
+                  press.moved = true;
+              }}
+              onPointerCancel={() => {
+                mousePress.current = null;
+              }}
               onMouseDown={(event) => {
                 if (event.button !== 0) return;
                 // Native focus scrolling must not move a clipped tab between
@@ -259,7 +291,10 @@ export function SegmentedTabs<T extends string>({
                 event.preventDefault();
                 event.currentTarget.focus({ preventScroll: true });
               }}
-              onClick={() => {
+              onClick={(event) => {
+                const press = mousePress.current;
+                mousePress.current = null;
+                if (event.detail > 0 && press?.moved) return;
                 const scrollLeft = viewport.current?.scrollLeft || 0;
                 if (option.action) option.action();
                 else {

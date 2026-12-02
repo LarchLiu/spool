@@ -329,6 +329,60 @@ test("desktop sidebar width uses one validated native preference", () => {
     assert.equal(desktopSidebarWidth({ sidebar_width: width }), 298);
 });
 
+test("ordinary and trusted server clicks retry until native acknowledges the matching action", async (t) => {
+  for (const choose of [
+    (surface) => selectDesktopServer("remote-1234", surface, 18),
+    (surface) => requestDesktopFederationLogin("home", "a".repeat(52), surface, 24),
+  ]) {
+    const surface = new EventTarget();
+    surface.spoolDesktop = true;
+    surface.spoolServerNavigationAck = true;
+    t.after(() => surface.dispatchEvent(new Event("pagehide")));
+    const calls = [];
+    surface.location = {
+      assign(path) {
+        calls.push(path);
+        surface.dispatchEvent(new CustomEvent("spool:server-navigation-ack", {
+          detail: calls.length === 1 ? "/__desktop/servers?id=older" : path,
+        }));
+      },
+    };
+    choose(surface);
+    assert.equal(calls.length, 1);
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    assert.equal(calls.length, 2, "retry stops on the matching native receipt");
+    assert.equal(calls[0], calls[1], "retry preserves the server and scroll position");
+  }
+});
+
+test("a new server click supersedes the previous retry and leaving the page stops delivery", async (t) => {
+  const surface = new EventTarget();
+  surface.spoolDesktop = true;
+  surface.spoolServerNavigationAck = true;
+  t.after(() => surface.dispatchEvent(new Event("pagehide")));
+  const calls = [];
+  surface.location = {
+    assign(path) {
+      calls.push(path);
+      if (calls.length === 3)
+        surface.dispatchEvent(new CustomEvent("spool:server-navigation-ack", { detail: path }));
+    },
+  };
+  selectDesktopServer("first", surface);
+  selectDesktopServer("latest", surface);
+  surface.dispatchEvent(new CustomEvent("spool:server-navigation-ack", { detail: calls[0] }));
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  assert.deepEqual(calls, [
+    "/__desktop/servers?id=first&scroll_left=0",
+    "/__desktop/servers?id=latest&scroll_left=0",
+    "/__desktop/servers?id=latest&scroll_left=0",
+  ]);
+  selectDesktopServer("retired", surface);
+  surface.dispatchEvent(new Event("pagehide"));
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  assert.equal(calls.length, 4, "a retired page cannot retry an old selection");
+});
+
 test("connection health retries without animation frames until native acknowledges the current state", async (t) => {
   const surface = new EventTarget();
   surface.spoolDesktop = true;

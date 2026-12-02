@@ -22,6 +22,7 @@ func desktopPageOptions(preload string) mygo.PageOptions {
 }
 
 const desktopWindowPreload = `Object.defineProperty(window, "spoolDesktop", {value: true});
+Object.defineProperty(window, "spoolServerNavigationAck", {value: true});
 Object.defineProperty(window, "spoolNativeWebPanel", {value: true});
 window.mygo?.on("spool:web-panel", state => {
   window.dispatchEvent(new CustomEvent("spool:web-panel", {detail: state}));
@@ -32,6 +33,9 @@ window.mygo?.on("spool:servers", servers => {
 });
 window.mygo?.on("spool:server-selected", () => {
   window.dispatchEvent(new Event("spool:server-selected"));
+});
+window.mygo?.on("spool:server-navigation-ack", path => {
+  window.dispatchEvent(new CustomEvent("spool:server-navigation-ack", {detail: path}));
 });
 window.mygo?.on("spool:server-recover", () => {
   window.dispatchEvent(new Event("spool:server-recover"));

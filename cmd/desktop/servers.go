@@ -116,9 +116,16 @@ type desktopServerPaint struct {
 
 var desktopServersChanged = mygo.NewEvent[desktopServerTabs]("spool:servers")
 var desktopServerSelected = mygo.NewEvent[bool]("spool:server-selected")
+var desktopServerNavigationAck = mygo.NewEvent[string]("spool:server-navigation-ack")
 var desktopServerReadyAck = mygo.NewEvent[desktopServerPaint]("spool:server-ready-ack")
 var desktopServerStateAck = mygo.NewEvent[desktopServerConnection]("spool:server-state-ack")
 var desktopServerRecover = mygo.NewEvent[bool]("spool:server-recover")
+
+func acknowledgeDesktopServerNavigation(page *mygo.Page, address string) {
+	if target, err := url.Parse(address); err == nil {
+		_ = desktopServerNavigationAck.EmitPage(page, target.RequestURI())
+	}
+}
 
 func (p *panel) prepareDesktopServers() error {
 	// OpenStore resolves relative paths and symlinks. Native transports require
