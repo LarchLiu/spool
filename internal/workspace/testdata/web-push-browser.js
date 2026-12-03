@@ -27,8 +27,8 @@ async function runPushBrowserSmoke(otherChat, width, owner, peer, group) {
   if (width > 900) {
     await wait(
       () =>
-        document.querySelector(".chat-heading strong").textContent ===
-        "Notification target",
+        document.querySelector(".chat-heading strong")?.textContent ===
+          "Notification target" && !location.search,
       "notification deep link",
     );
     if (location.search)

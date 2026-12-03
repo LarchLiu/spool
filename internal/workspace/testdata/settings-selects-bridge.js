@@ -9,7 +9,7 @@ const snapshot = {
   settings: { web_enabled: true, host: "127.0.0.1", port: 8787, public_url: "https://chat.example.com", idle_minutes: 10, history_cache_mib: 256, auto_start: false, tsnet_enabled: false, tsnet_hostname: "spool-server", tsnet_port: 443, proxy_enabled: true, use_system_proxy: false, proxy_url: "", no_proxy: "" },
   preferences: { theme: "system", language: "system" },
   update_preferences: { automatic_checks: false, automatic_installs: false, check_interval_minutes: 60 },
-  status: { Running: true, RestartRequired: false, PendingChanges: [], Address: "127.0.0.1:8787", Error: "", Online: [], TSNet: { State: "Disabled", AuthURL: "", URL: "", Error: "" }, TSNetAuthKeySet: false, Voxl: { installed: true, installing: false, running: false, directory: "/fixture/voxl" } },
+  status: { Running: true, RestartRequired: false, PendingChanges: [], Address: "127.0.0.1:8787", Error: "", Online: [], TSNet: { State: "Disabled", AuthURL: "", URL: "", Error: "" }, TSNetAuthKeySet: false, Voxl: { installed: true, installing: false, running: false, directory: "/fixture/voxl" }, ASR: { installed: false, installing: false, directory: "/fixture/asr" } },
   updates: { Enabled: false, Checking: false, Installing: false, Installed: false, Version: "", Notes: "", Error: "", ErrorPhase: "", LastCheck: "", Downloaded: 0, Total: 0 },
   users: [],
   bots: [],

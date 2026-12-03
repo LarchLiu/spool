@@ -20,7 +20,24 @@ try {
       executablePath: process.env.CHROME_BIN, headless: true, viewport: { width, height: 900 }, serviceWorkers: "block",
     });
     try {
-      if (surface === "desktop") await context.addInitScript(() => { window.spoolDesktop = true; window.mygo = { platform: "darwin" }; });
+      if (surface === "desktop") await context.addInitScript(() => {
+        window.spoolDesktop = true;
+        window.mygo = { platform: "darwin" };
+        window.navigation?.addEventListener("navigate", event => {
+          const { origin, pathname, searchParams } = new URL(event.destination.url);
+          if (origin !== location.origin || !pathname.startsWith("/__desktop/")) return;
+          event.preventDefault();
+          if (pathname === "/__desktop/server-state" || pathname === "/__desktop/server-ready") {
+            const detail = {
+              state: searchParams.get("state"),
+              authenticated: searchParams.get("authenticated") === "true",
+            };
+            if (pathname === "/__desktop/server-ready") detail.selection = searchParams.get("selection");
+            const name = pathname === "/__desktop/server-ready" ? "spool:server-ready-ack" : "spool:server-state-ack";
+            setTimeout(() => window.dispatchEvent(new CustomEvent(name, { detail })), 0);
+          }
+        });
+      });
       assert.equal((await context.request.post(origin + "/api/login", { headers: { Origin: origin }, data: { username: "owner", password: "test-password-2026" } })).status(), 200);
       const page = await context.newPage();
       // The native window consumes all presentation notifications. A browser
