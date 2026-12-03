@@ -8,8 +8,8 @@ import (
 )
 
 const (
-	// A child of a finished turn that reports nothing for this long is given
-	// up on. Tool calls and summaries report well within it.
+	// Without a live background snapshot, a child of a finished turn that
+	// reports nothing for this long has an unknown outcome.
 	claudeTaskSilence = 15 * time.Minute
 	// How long the turn answering a task notification has to show itself.
 	claudeFollowupGrace = 15 * time.Second
@@ -18,9 +18,12 @@ const (
 // Tool calls and task lifecycle notifications alias the same live task. No
 // command names are involved, and nested transcripts never become chat text.
 type claudeTasks struct {
-	tasks map[string]*liveTask
-	tools map[string]*liveTask
-	order []*liveTask
+	tasks      map[string]*liveTask
+	tools      map[string]*liveTask
+	order      []*liveTask
+	background claudeBackground
+	runs       map[string]string  // task_id → 最新的 run_id
+	patched    map[*liveTask]bool // 补丁已结算，但仍可接收该轮的通知报告
 	// When any task last reported; see abandon.
 	heard time.Time
 }
@@ -37,18 +40,24 @@ func (tasks *claudeTasks) create(id, title string) *liveTask {
 }
 
 func (tasks *claudeTasks) running() bool {
+	if len(tasks.background.live) > 0 {
+		return true
+	}
 	for _, task := range tasks.order {
-		if task.running() {
+		if task.running() && (!tasks.background.snapshot || !task.progress.Background) {
 			return true
 		}
 	}
 	return false
 }
 
-// Claude Code offers no way to read a child's state, so a lifecycle that
-// stopped reporting cannot hold its request open for ever. Nothing said the
-// work went wrong: its outcome is unknown, not failed.
+// Without an authoritative live snapshot, a lifecycle that stopped reporting
+// cannot hold its request open forever. Nothing said the work went wrong:
+// its outcome is unknown, not failed.
 func (tasks *claudeTasks) abandon(emit func(AgentEvent) error) error {
+	if !tasks.background.snapshot {
+		clear(tasks.background.live)
+	}
 	for _, task := range tasks.order {
 		if task.running() {
 			task.status, task.progress.Summary = "unknown", "Subagent stopped reporting its progress."
@@ -60,32 +69,98 @@ func (tasks *claudeTasks) abandon(emit func(AgentEvent) error) error {
 	return nil
 }
 
+// bindRun 保留卡片标识和更新版本，但新运行不继承旧运行的终态或步骤。
+func (tasks *claudeTasks) bindRun(task *liveTask, id, runID string) {
+	if runID == "" {
+		return
+	}
+	if previous := tasks.runs[id]; previous != "" && runID > previous {
+		fresh := newLiveTask(task.part.ID, task.part.Name)
+		fresh.description, fresh.last, fresh.revision = task.description, task.last, task.revision
+		fresh.progress.ID, fresh.progress.ParentID = id, task.progress.ParentID
+		fresh.progress.AgentType, fresh.progress.Background = task.progress.AgentType, task.progress.Background
+		*task = *fresh
+		delete(tasks.patched, task)
+	}
+	if tasks.runs == nil {
+		tasks.runs = map[string]string{}
+	}
+	tasks.runs[id] = runID
+}
+
+func claudeTaskStatus(task *liveTask, status string) bool {
+	switch status {
+	case "completed":
+		task.status = chatmodel.ToolCompleted
+	case "failed":
+		task.status = chatmodel.ToolFailed
+	case "killed", "stopped":
+		task.status, task.progress.Summary = "stopped", "Task stopped."
+	default:
+		return false
+	}
+	return true
+}
+
 func (tasks *claudeTasks) system(value map[string]any, emit func(AgentEvent) error) (bool, error) {
-	subtype, id := stringValue(value["subtype"]), stringValue(value["task_id"])
-	if id == "" || (subtype != "task_started" && subtype != "task_progress" && subtype != "task_notification") {
+	subtype, id, runID := stringValue(value["subtype"]), stringValue(value["task_id"]), stringValue(value["run_id"])
+	tasks.background.system(value)
+	if tasks.background.heard.After(tasks.heard) {
+		tasks.heard = tasks.background.heard
+	}
+	if subtype == "background_tasks_changed" {
+		tasks.heard = time.Now()
+		for id, runID := range tasks.background.live {
+			if task := tasks.tasks[id]; task != nil && (runID == "" || runID >= tasks.runs[id]) {
+				tasks.bindRun(task, id, runID)
+				task.progress.Background = true
+				if err := emitTask(task, emit); err != nil {
+					return true, err
+				}
+			}
+		}
+		return true, nil
+	}
+	if id == "" || (subtype != "task_started" && subtype != "task_progress" && subtype != "task_notification" && subtype != "task_updated") {
 		return false, nil
+	}
+	if runID != "" && runID < tasks.runs[id] {
+		return true, nil
 	}
 	task := tasks.tasks[id]
 	if task == nil {
 		task = tasks.tools[stringValue(value["tool_use_id"])]
 	}
 	if task == nil {
-		// Only its start says what a task is. Background shell commands report
-		// the same lifecycle, and so does an agent an earlier request gave up
-		// waiting for: neither is a subagent of this one.
+		// 非子代理后台任务只参与进程生命周期，不生成卡片。
 		kind := stringValue(value["task_type"])
-		if subtype != "task_started" || kind != "" && kind != "local_agent" && kind != "agent" {
+		if subtype != "task_started" || kind != "" && kind != "local_agent" && kind != "agent" || !claudeBlocksLocally(value) {
 			return true, nil
 		}
 		task = tasks.create(id, stringValue(value["description"]))
 	}
+	tasks.bindRun(task, id, runID)
 	tasks.heard = time.Now()
 	tasks.tasks[id] = task
 	if tool := stringValue(value["tool_use_id"]); tool != "" {
 		tasks.tools[tool] = task
 	}
 	task.progress.ID = id
-	if !task.running() {
+	if subtype == "task_updated" {
+		patch, _ := value["patch"].(map[string]any)
+		if background, ok := patch["is_backgrounded"].(bool); ok {
+			_, listed := tasks.background.live[id]
+			task.progress.Background = listed || background
+		}
+		if task.running() && claudeTaskStatus(task, stringValue(patch["status"])) {
+			if tasks.patched == nil {
+				tasks.patched = map[*liveTask]bool{}
+			}
+			tasks.patched[task] = true
+		}
+		return true, emitTask(task, emit)
+	}
+	if !task.running() && !(subtype == "task_notification" && tasks.patched[task]) {
 		return true, nil
 	}
 	if title := strings.TrimSpace(stringValue(value["description"])); title != "" {
@@ -97,17 +172,14 @@ func (tasks *claudeTasks) system(value map[string]any, emit func(AgentEvent) err
 	if background, ok := value["is_backgrounded"].(bool); ok {
 		task.progress.Background = background
 	}
+	if _, listed := tasks.background.live[id]; listed {
+		task.progress.Background = true
+	}
 	if subtype == "task_notification" {
-		switch value["status"] {
-		case "completed":
-			task.status = chatmodel.ToolCompleted
-		case "failed":
-			task.status = chatmodel.ToolFailed
-		case "stopped":
-			task.status, task.progress.Summary = "stopped", "Task stopped."
-		default:
+		if !claudeTaskStatus(task, stringValue(value["status"])) {
 			return true, nil
 		}
+		delete(tasks.patched, task)
 	}
 	// Claude Code may report a child only through these events, without
 	// forwarding what it did. Its steps are then what the events tell: each

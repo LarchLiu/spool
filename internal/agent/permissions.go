@@ -208,6 +208,11 @@ func foldQueuedDelta(previous, value map[string]any) bool {
 	if value["type"] != "stream_event" || previous["type"] != "stream_event" || value["parent_tool_use_id"] != previous["parent_tool_use_id"] {
 		return false
 	}
+	// 插话被吸收时，首个带 UUID 的流事件可能本身就是 delta。
+	// 不能把它并入前一条事件，否则会丢掉归属边界。
+	if len(claudeInputIDs(value)) > 0 || stringValue(value["resume_reason"]) != "" {
+		return false
+	}
 	before, _ := previous["event"].(map[string]any)
 	after, _ := value["event"].(map[string]any)
 	if after["type"] != "content_block_delta" || before["type"] != "content_block_delta" || after["index"] != before["index"] {

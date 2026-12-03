@@ -68,3 +68,31 @@ func fixtureLiveTasks(codex bool, prompt, thread, turn string, send func(any), p
 	send(map[string]any{"type": "assistant", "message": map[string]any{"id": "followup", "content": []any{map[string]any{"type": "text", "text": " Children finished"}}, "stop_reason": "end_turn"}})
 	send(map[string]any{"type": "result", "subtype": "success", "session_id": thread, "result": " Children finished"})
 }
+
+// Shells and monitors use native task lifecycles too, but have no Agent call
+// or subagent card. A result can finish the main reply while they are live.
+func fixtureBackgroundTasks(prompt, thread string, send func(any)) {
+	id := "background-one"
+	kind := "local_bash"
+	for _, candidate := range []string{"local_agent", "monitor_mcp", "monitor_ws", "mcp_task", "local_workflow"} {
+		if strings.Contains(prompt, candidate) {
+			kind = candidate
+		}
+	}
+	if !strings.Contains(prompt, "edges-only") {
+		send(map[string]any{"type": "system", "subtype": "background_tasks_changed", "tasks": []any{map[string]any{"task_id": id, "task_type": kind, "description": "Watch release"}}})
+	}
+	send(map[string]any{"type": "system", "subtype": "task_started", "task_id": id, "task_type": kind, "is_backgrounded": true, "description": "Watch release"})
+	send(map[string]any{"type": "assistant", "message": map[string]any{"id": "reply", "content": []any{map[string]any{"type": "text", "text": "Watching release"}}}})
+	send(map[string]any{"type": "result", "subtype": "success", "session_id": thread, "result": "Watching release"})
+	if strings.Contains(prompt, "block") {
+		time.Sleep(time.Hour)
+	}
+	time.Sleep(150 * time.Millisecond)
+	send(map[string]any{"type": "system", "subtype": "task_notification", "task_id": id, "status": "completed", "summary": "Release passed"})
+	if !strings.Contains(prompt, "edges-only") {
+		send(map[string]any{"type": "system", "subtype": "background_tasks_changed", "tasks": []any{}})
+	}
+	send(map[string]any{"type": "assistant", "message": map[string]any{"id": "followup", "content": []any{map[string]any{"type": "text", "text": " Release passed"}}}})
+	send(map[string]any{"type": "result", "subtype": "success", "session_id": thread, "result": " Release passed"})
+}

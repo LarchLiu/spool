@@ -31,6 +31,12 @@ func (p *agentProcess) claudeControl(ctx context.Context, request map[string]any
 			}
 		}
 		if value["type"] != "control_response" || nestedString(value, "response", "request_id") != id {
+			if value["type"] == "system" {
+				switch value["subtype"] {
+				case "background_tasks_changed", "task_started", "task_progress", "task_updated", "task_notification":
+					p.queued = append(p.queued, value)
+				}
+			}
 			continue
 		}
 		if nestedString(value, "response", "subtype") != "success" {
@@ -111,6 +117,7 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 	p.approve = request.Approve
 	defer func() { p.approve = nil }()
 	result := AgentResult{SessionID: p.sessionID, Model: p.model}
+	resuming := !p.initialized && request.NativeSessionID != ""
 	if !p.initialized {
 		response, err := p.claudeControl(ctx, claudeInitializeRequest())
 		if err != nil {
@@ -206,15 +213,15 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 	if err != nil {
 		return result, err, false
 	}
-	if err := p.write(map[string]any{"type": "user", "session_id": p.sessionID,
+	inputID := newUUID()
+	if err := p.write(map[string]any{"type": "user", "session_id": p.sessionID, "uuid": inputID,
 		"message": map[string]any{"role": "user", "content": content}, "parent_tool_use_id": nil}); err != nil {
 		return result, err, false
 	}
 	result.SessionID = p.sessionID
 	p.beginSteering("")
 	defer p.endSteering()
-	// Set once a result leaves a steering message for a turn of its own.
-	followup := false
+	turns := claudeTurns{mainID: inputID, resumePreamble: resuming, steering: map[string]bool{}}
 	if result.Model != "" {
 		if err := emit(AgentEvent{Type: "model", Model: result.Model, ReasoningEffort: p.effort}); err != nil {
 			return result, err, false
@@ -224,6 +231,7 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 	messageOrder := []string{}
 	wireMessages, retiredWireMessages := map[string]string{}, map[string]bool{}
 	messagePhases := make(map[string]string)
+	turnTextMessages := []string{}
 	currentMessage, lastTextMessage := "", ""
 	messageStarted := false
 	messageNumber := 0
@@ -237,6 +245,9 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 		}
 		if _, exists := messageTexts[id]; !exists {
 			messageOrder = append(messageOrder, id)
+		}
+		if id != lastTextMessage {
+			turnTextMessages = append(turnTextMessages, id)
 		}
 		messageTexts[id] += text
 		lastTextMessage = id
@@ -285,9 +296,12 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 		}
 		result.Text, lastTextMessage = "", ""
 		for _, id := range messageOrder {
-			if text, exists := messageTexts[id]; exists {
-				result.Text += text
+			result.Text += messageTexts[id]
+		}
+		for i := len(turnTextMessages) - 1; i >= 0; i-- {
+			if id := turnTextMessages[i]; messageTexts[id] != "" {
 				lastTextMessage = id
+				break
 			}
 		}
 		return emit(AgentEvent{Type: "retract", RetractedIDs: ids})
@@ -300,17 +314,41 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 		}
 		return emit(event)
 	}
-	completed := false
-	// Claude Code answers a task notification that reaches an idle session with
-	// one more turn. Its output belongs to this request, so the request stays
-	// open until that turn has had time to show itself.
+	var turnErr error
+	startSteer := func(id string) error {
+		turns.steering[id] = true
+		turns.reply, turns.replyID = claudeUserReply, ""
+		result.Steered++
+		return emit(AgentEvent{Type: "steered", SteerID: id})
+	}
+	acknowledgeSteering := func(ids []string) error {
+		for _, id := range ids {
+			if p.takeClaudeSteer(id) != "" {
+				if err := startSteer(id); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	// 任务通知可能先于主结果到达；宽限期从当前原生轮次结束后算起。
+	followupPending := false
 	var followupBy time.Time
 	silence, grace := claudeTaskSilence, claudeFollowupGrace
 	if p.taskWait > 0 {
 		silence, grace = p.taskWait, p.taskWait
 	}
 	for {
-		if completed && !tasks.running() && !time.Now().Before(followupBy) {
+		waiting := turns.waiting()
+		if !waiting && len(p.queued) == 0 && !tasks.running() && !time.Now().Before(followupBy) && p.closeClaudeSteering() {
+			// A snapshot can retire a task whose terminal edge was lost. Keep
+			// its displayed outcome unknown instead of leaving it running.
+			if err := tasks.abandon(taskEmit); err != nil {
+				return result, err, false
+			}
+			if turnErr != nil {
+				return result, turnErr, true
+			}
 			if strings.TrimSpace(result.Text) == "" && slash == nil {
 				return result, fmt.Errorf("Claude Code finished without an assistant message"), true
 			}
@@ -342,22 +380,35 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 		var err error
 		if len(p.queued) > 0 {
 			value, p.queued = p.queued[0], p.queued[1:]
-		} else if !completed {
+		} else if waiting || tasks.background.authoritativeLive() {
+			// A native background task can be quiet for its entire run (for
+			// example a Monitor waiting for a release). Only its lifecycle or
+			// cancellation ends this wait, never the subagent silence timeout.
 			value, err = p.read(ctx)
 		} else {
-			// Only tasks or an expected turn keep a finished request reading.
 			deadline := followupBy
-			if tasks.running() {
+			taskDeadline := tasks.running()
+			if taskDeadline {
 				deadline = tasks.heard.Add(silence)
 			}
-			readCtx, cancel := context.WithDeadline(ctx, deadline)
-			value, err = p.read(readCtx)
-			cancel()
-			if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil && p.ctx.Err() == nil {
-				if err := tasks.abandon(taskEmit); err != nil {
-					return result, err, false
+			if deadline.IsZero() || !taskDeadline && !time.Now().Before(deadline) {
+				// 没有宽限期或任务，但可能还有 CLI 尚未确认的插话。
+				followupBy = time.Time{}
+				value, err = p.read(ctx)
+			} else {
+				readCtx, cancel := context.WithDeadline(ctx, deadline)
+				value, err = p.read(readCtx)
+				cancel()
+				if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil && p.ctx.Err() == nil {
+					if taskDeadline {
+						if err := tasks.abandon(taskEmit); err != nil {
+							return result, err, false
+						}
+					} else {
+						followupBy = time.Time{}
+					}
+					continue
 				}
-				continue
 			}
 		}
 		if err != nil {
@@ -366,12 +417,20 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 		// Lifecycle events may carry a parent tool ID too. Track them before
 		// excluding nested transcript content from the main reply.
 		if value["type"] == "system" {
+			hadBackground := len(tasks.background.live) > 0
 			if handled, taskErr := tasks.system(value, taskEmit); handled || taskErr != nil {
 				if taskErr != nil {
 					return result, taskErr, false
 				}
-				if completed && value["subtype"] == "task_notification" {
-					followupBy = time.Now().Add(grace)
+				subtype := stringValue(value["subtype"])
+				notification := subtype == "task_notification" && value["ambient"] != true && value["skip_transcript"] != true
+				terminalPatch := subtype == "task_updated" && claudeTaskTerminal(nestedString(value, "patch", "status"))
+				if notification || terminalPatch || hadBackground && len(tasks.background.live) == 0 {
+					if waiting {
+						followupPending = true
+					} else {
+						followupBy = time.Now().Add(grace)
+					}
 				}
 				continue
 			}
@@ -382,7 +441,26 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 			}
 			continue
 		}
-		if part, command := claudeCommandOutput(value); command {
+		kind := stringValue(value["type"])
+		if kind == "assistant" && (value["historical"] == true || retiredWireMessages[stringValue(value["uuid"])] || claudeCompactionRecord(value)) {
+			continue
+		}
+		part, command := claudeCommandOutput(value)
+		if command || kind == "assistant" || kind == "stream_event" && nestedString(value, "event", "type") != "ping" {
+			ids := claudeInputIDs(value)
+			if err := acknowledgeSteering(ids); err != nil {
+				return result, err, false
+			}
+			previous := turns.reply
+			if !turns.observeOutput(value, ids, followupPending || !followupBy.IsZero() || len(tasks.background.live) > 0) {
+				continue
+			}
+			if previous != turns.reply && turns.reply == claudeAutomaticReply {
+				followupBy = time.Time{}
+				followupPending = false
+			}
+		}
+		if command {
 			if part.Text == "" || retiredWireMessages[stringValue(value["uuid"])] {
 				continue
 			}
@@ -407,47 +485,47 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 			}
 			continue
 		}
-		if completed {
-			switch kind := stringValue(value["type"]); {
-			case kind == "assistant" || kind == "stream_event" && nestedString(value, "event", "type") == "message_start":
-				// The model is answering again; its result ends the request.
-				completed, followupBy = false, time.Time{}
-			case !followupBy.IsZero() && (kind == "system" || kind == "command_lifecycle"):
-				// The expected turn is being set up, or retried.
-				followupBy = time.Now().Add(grace)
-			}
-		}
-		switch stringValue(value["type"]) {
+		switch kind {
 		case "command_lifecycle":
-			id, started, remaining := p.claudeSteerLifecycle(value)
-			if started {
-				// The next model request carries the message: within this turn,
-				// or opening the one a result left it over for.
-				followup = false
-				completed = false
-				result.Steered++
-				if err := emit(AgentEvent{Type: "steered", SteerID: id}); err != nil {
-					return result, err, false
+			commandID, state := stringValue(value["command_uuid"]), stringValue(value["state"])
+			if commandID == inputID {
+				if !turns.mainDone {
+					switch state {
+					case "queued":
+						turns.mainQueued = true
+					case "started", "completed":
+						turns.startMain()
+					case "cancelled", "discarded", "refused":
+						if !turns.mainStarted || turns.mainQueued {
+							return result, fmt.Errorf("Claude Code did not process the message: %s", state), false
+						}
+						// CLI 会在发出带错误详情的 result 前取消已开始的命令。
+					}
 				}
 				continue
 			}
-			if id != "" {
-				// Cancelled, discarded or refused before any turn took it.
+			id, started := p.claudeSteerLifecycle(value)
+			if started {
+				if err := startSteer(id); err != nil {
+					return result, err, false
+				}
+			} else if id != "" {
 				if err := emit(AgentEvent{Type: "unsteered", SteerID: id}); err != nil {
 					return result, err, false
 				}
-			}
-			if followup && remaining == 0 && p.claudeTurnSettled() {
-				// The main turn has ended even if its children are still running.
-				// Let the common completion path wait for their terminal events.
-				completed, tasks.heard = true, time.Now()
+			} else if commandID != "" && state == "started" && stringValue(value["wakeup_source"]) != "" && !turns.known(commandID) {
+				turns.reply, turns.replyID = claudeAutomaticReply, commandID
+				followupBy = time.Time{}
 			}
 		case "control_request":
 			if err := p.handleClaudeApproval(ctx, value, settleDialog); err != nil {
 				return result, err, false
 			}
 		case "system":
-
+			if value["subtype"] == "session_state_changed" && value["state"] == "idle" && !waiting && !tasks.running() {
+				followupBy = time.Time{}
+				continue
+			}
 			if value["subtype"] == "status" || value["subtype"] == "compact_boundary" {
 				if err := emit(AgentEvent{Type: "compaction", Compacting: value["subtype"] == "status" && value["status"] == "compacting"}); err != nil {
 					return result, err, false
@@ -515,12 +593,6 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 				}
 			}
 		case "assistant":
-			if retiredWireMessages[stringValue(value["uuid"])] {
-				continue
-			}
-			if claudeCompactionRecord(value) {
-				continue
-			}
 			message, _ := value["message"].(map[string]any)
 			id := stringValue(message["id"])
 			if id == "" || (!messageStarted && currentMessage != "") {
@@ -646,6 +718,14 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 				}
 			}
 		case "result":
+			ids := claudeInputIDs(value)
+			if err := acknowledgeSteering(ids); err != nil {
+				return result, err, false
+			}
+			if !turns.admitsResult(value, ids, slash != nil) {
+				turns.discardResult(ids)
+				continue
+			}
 			if err := emit(AgentEvent{Type: "compaction"}); err != nil {
 				return result, err, false
 			}
@@ -692,17 +772,23 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 				if strings.TrimSpace(message) == "" {
 					message = "turn failed without an error message"
 				}
-				// A steering message this turn never took would start a turn nobody reads.
-				return result, fmt.Errorf("Claude Code turn failed: %s", chatmodel.Clip(message, maxStderrBytes)), p.claudeTurnSettled()
+				// 先记下失败，继续读取后台任务与已经提交的插话。
+				if turnErr == nil {
+					turnErr = fmt.Errorf("Claude Code turn failed: %s", chatmodel.Clip(message, maxStderrBytes))
+				}
 			}
-			if !p.claudeTurnSettled() {
-				followup = true
-				currentMessage, messageStarted, streamedThinking = "", false, ""
-				continue
+			turns.settle(ids)
+			currentMessage, lastTextMessage, messageStarted, streamedThinking = "", "", false, ""
+			turnTextMessages = turnTextMessages[:0]
+			if followupPending {
+				followupPending = false
+				followupBy = time.Now().Add(grace)
+			} else {
+				followupBy = time.Time{}
 			}
 			// Children are given their silence from here, not from an event
 			// that may be as old as the turn.
-			completed, tasks.heard = true, time.Now()
+			tasks.heard = time.Now()
 		}
 	}
 }

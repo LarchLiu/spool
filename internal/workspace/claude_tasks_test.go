@@ -167,6 +167,43 @@ func TestGenericLiveTasksSurviveSnapshotAndRemainIndependent(t *testing.T) {
 	}
 }
 
+func TestClaudeMonitorKeepsSessionRunningUntilFollowup(t *testing.T) {
+	localSessionHomes(t)
+	fixture := newAgentFixture(t, chatmodel.BackendClaude)
+	runner := newTestRunner(t)
+	runner.ConfigureBinaries(map[chatmodel.Backend]string{chatmodel.BackendClaude: fixture.Binary})
+	s := testStore(t)
+	chat, err := s.createSession("", "", chatmodel.BackendClaude)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := NewApp(s, runner, "", "")
+	t.Cleanup(func() { _ = a.Close() })
+	seenFollowup := false
+	result, err := a.runTurn(t.Context(), chat.ID, "background-live", func(event agent.AgentEvent) error {
+		if event.Type != "delta" || event.Text != " Release passed" {
+			return nil
+		}
+		current, ok := s.Get(chat.ID)
+		if !ok {
+			t.Fatal("session missing")
+		}
+		snapshot := a.snapshot(current)
+		if len(snapshot.Turns) != 1 || snapshot.Turns[0].Status != chatmodel.StatusRunning || snapshot.Turns[0].Reply != "Watching release Release passed" {
+			t.Fatalf("monitor followup detached from running session: %+v", snapshot.Turns)
+		}
+		seenFollowup = true
+		return nil
+	})
+	if err != nil || !seenFollowup || result.Text != "Watching release Release passed" {
+		t.Fatalf("monitor ended before its followup: %+v followup=%v err=%v", result, seenFollowup, err)
+	}
+	result, err = a.runTurn(t.Context(), chat.ID, "next message", nil)
+	if err != nil || result.Text != "Hello world" {
+		t.Fatalf("session could not continue after monitor: %+v %v", result, err)
+	}
+}
+
 func TestCancelledLiveTasksDoNotKeepRunningInTerminalSnapshot(t *testing.T) {
 	for _, backend := range []chatmodel.Backend{"claude", "codex"} {
 		t.Run(string(backend), func(t *testing.T) {

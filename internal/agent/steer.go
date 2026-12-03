@@ -294,28 +294,32 @@ func (p *agentProcess) steerClaude(steerID string, request AgentRequest) error {
 	return nil
 }
 
-// claudeSteerLifecycle settles a steering message and names it. Claude Code
-// reports "started" when the message drains into a turn. Any other state past
-// "queued" for a message still waiting is its end: no turn will take it.
-func (p *agentProcess) claudeSteerLifecycle(value map[string]any) (id string, started bool, remaining int) {
+// claudeSteerLifecycle 根据 CLI 确认移除等待中的插话。
+func (p *agentProcess) claudeSteerLifecycle(value map[string]any) (id string, started bool) {
 	command, state := stringValue(value["command_uuid"]), stringValue(value["state"])
-	p.steerMu.Lock()
-	defer p.steerMu.Unlock()
-	if state != "queued" {
-		for i, pending := range p.steerPending {
-			if pending.id == command {
-				p.steerPending = append(p.steerPending[:i], p.steerPending[i+1:]...)
-				id, started = command, state == "started"
-				break
-			}
-		}
+	switch state {
+	case "started", "completed", "cancelled", "discarded", "refused", "rejected":
+		id := p.takeClaudeSteer(command)
+		return id, id != "" && (state == "started" || state == "completed")
+	default:
+		return "", false
 	}
-	return id, started, len(p.steerPending)
 }
 
-// claudeTurnSettled reports whether a result ends the work: Claude Code runs
-// one more turn for a steering message the finished turn did not take in.
-func (p *agentProcess) claudeTurnSettled() bool {
+func (p *agentProcess) takeClaudeSteer(command string) string {
+	p.steerMu.Lock()
+	defer p.steerMu.Unlock()
+	for i, pending := range p.steerPending {
+		if pending.id == command {
+			p.steerPending = append(p.steerPending[:i], p.steerPending[i+1:]...)
+			return command
+		}
+	}
+	return ""
+}
+
+// closeClaudeSteering 仅在没有未确认插话时原子关闭输入窗口。
+func (p *agentProcess) closeClaudeSteering() bool {
 	p.steerMu.Lock()
 	defer p.steerMu.Unlock()
 	if len(p.steerPending) > 0 {

@@ -71,6 +71,30 @@ or `kind: "message"` with the `text` the child said. A shell call that names no
 target keeps its command in `text`. `duration_ms` is the provider's figure when
 it gave one, and otherwise the time from `started_at` to the child's end.
 
+## Claude background work
+
+Claude Code's `result` ends one model turn, while its CLI process can still own
+background shell commands, monitors, subagents, MCP tasks, or workflows. Spool
+keeps reading while that work is live and includes notification-triggered
+follow-up replies in the same running request. User messages can still be
+delivered while it waits for background work. The configured idle release
+timer starts after the request finishes. Stop, service shutdown, or a provider
+process exit still stops local work; background tasks are not durable jobs.
+
+For CLIs that emit `background_tasks_changed`, each payload replaces the live
+task set. A live local task keeps the request open even without progress output;
+off-host work and ambient WebSocket monitors do not. A native idle signal can
+end the wait for a follow-up once all local work has settled. Older CLIs use
+lifecycle events and a silence limit when a task stops reporting; an unresolved
+subagent ends as `unknown`. Shells and monitors do not appear as subagent cards.
+
+Each submitted user message has a UUID. Spool uses lifecycle acknowledgements
+and UUIDs on output and results to tell earlier, automatic, and user turns
+apart. The original message and any steering messages must each settle. Task
+notifications can trigger a follow-up even if they arrive before the original
+result. These rules run on the shared server and apply to Desktop, Web/PWA,
+and Android.
+
 ## Codex history
 
 A Codex chat is read through app-server the way Codex's own clients view a

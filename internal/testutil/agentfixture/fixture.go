@@ -441,6 +441,25 @@ func Run(t *testing.T) {
 			fixtureLiveTasks(codex, prompt, thread, turnID, send, childPolls)
 			continue
 		}
+		if !codex && strings.HasPrefix(prompt, "background-live") {
+			fixtureBackgroundTasks(prompt, thread, send)
+			continue
+		}
+		if !codex && strings.HasPrefix(prompt, "resume-background") {
+			// An orphaned task's synthetic resume turn ends before the newly
+			// queued user message starts, exactly as in Claude Code 2.1.333.
+			send(map[string]any{"type": "result", "subtype": "success", "num_turns": 0, "result": ""})
+			send(map[string]any{"type": "command_lifecycle", "command_uuid": value["uuid"], "state": "queued"})
+			send(map[string]any{"type": "result", "subtype": "success", "user_message_uuid": "older-input", "result": ""})
+			send(map[string]any{"type": "command_lifecycle", "command_uuid": value["uuid"], "state": "started"})
+			reply := "Conversation resumed"
+			if strings.Contains(prompt, "empty-reply") {
+				reply = ""
+			}
+			send(map[string]any{"type": "assistant", "message": map[string]any{"id": "resumed-reply", "content": []any{map[string]any{"type": "text", "text": reply}}}})
+			send(map[string]any{"type": "result", "subtype": "success", "user_message_uuid": value["uuid"], "result": reply})
+			continue
+		}
 		if !codex {
 			if forkedReview {
 				// Native /code-review runs a foreground fork before system init,
