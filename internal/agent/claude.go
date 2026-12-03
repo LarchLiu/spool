@@ -12,6 +12,10 @@ import (
 )
 
 func (p *agentProcess) claudeControl(ctx context.Context, request map[string]any) (map[string]any, error) {
+	return p.claudeControlWithProgress(ctx, request, nil)
+}
+
+func (p *agentProcess) claudeControlWithProgress(ctx context.Context, request map[string]any, consume func(map[string]any) (bool, error)) (map[string]any, error) {
 	// Only configuration acknowledgements have a deadline, never agent work.
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -31,7 +35,18 @@ func (p *agentProcess) claudeControl(ctx context.Context, request map[string]any
 			}
 		}
 		if value["type"] != "control_response" || nestedString(value, "response", "request_id") != id {
-			if value["type"] == "system" {
+			if consume != nil {
+				if handled, err := consume(value); handled || err != nil {
+					if err != nil {
+						return nil, err
+					}
+					continue
+				}
+			}
+			switch value["type"] {
+			case claudeTaskStepEvent:
+				p.queued = append(p.queued, value)
+			case "system":
 				switch value["subtype"] {
 				case "background_tasks_changed", "task_started", "task_progress", "task_updated", "task_notification":
 					p.queued = append(p.queued, value)
@@ -65,18 +80,19 @@ func (p *agentProcess) denyClaudeRequest(value map[string]any) error {
 	}})
 }
 
-func (p *agentProcess) handleClaudeApproval(ctx context.Context, value map[string]any, onSettled ...func(map[string]any) error) error {
+func (p *agentProcess) handleClaudeApproval(ctx context.Context, value map[string]any, consume func(map[string]any) (bool, error), settleDialog, denyTool func(map[string]any) error) error {
 	body, _ := value["request"].(map[string]any)
 	protocol, ok := claudeApproval(body)
 	if !ok {
 		return p.denyClaudeRequest(value)
 	}
 	request := protocol.request
-	settle := func() error {
-		for _, notify := range onSettled {
-			if err := notify(body); err != nil {
-				return err
-			}
+	settle := func(denied bool) error {
+		if body["subtype"] == "can_use_tool" && denied && denyTool != nil {
+			return denyTool(value)
+		}
+		if settleDialog != nil {
+			return settleDialog(body)
 		}
 		return nil
 	}
@@ -90,12 +106,17 @@ func (p *agentProcess) handleClaudeApproval(ctx context.Context, value map[strin
 		if agentID == "" && parentID == "" {
 			return event["type"] == "result" && stringValue(event["parent_tool_use_id"]) == ""
 		}
-		return event["type"] == "system" && event["subtype"] == "task_notification" &&
-			(agentID != "" && event["task_id"] == agentID || parentID != "" && event["tool_use_id"] == parentID)
-	})
+		if event["type"] != "system" || !(agentID != "" && event["task_id"] == agentID || parentID != "" && event["tool_use_id"] == parentID) {
+			return false
+		}
+		if runID := stringValue(body["run_id"]); runID != "" && stringValue(event["run_id"]) != "" && event["run_id"] != runID {
+			return false
+		}
+		return event["subtype"] == "task_notification" || event["subtype"] == "task_updated" && claudeTaskTerminal(nestedString(event, "patch", "status"))
+	}, consume)
 	if errors.Is(err, errApprovalResolved) {
-		if withdrawn {
-			return settle()
+		if withdrawn || body["subtype"] == "can_use_tool" {
+			return settle(true)
 		}
 		return nil
 	}
@@ -109,7 +130,7 @@ func (p *agentProcess) handleClaudeApproval(ctx context.Context, value map[strin
 	if err := p.write(map[string]any{"type": "control_response", "response": map[string]any{"subtype": "success", "request_id": value["request_id"], "response": protocol.result(decision)}}); err != nil {
 		return err
 	}
-	return settle()
+	return settle(!decision.Allow)
 }
 
 func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit func(AgentEvent) error) (AgentResult, error, bool) {
@@ -338,6 +359,40 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 	if p.taskWait > 0 {
 		silence, grace = p.taskWait, p.taskWait
 	}
+	consumeTask := func(value map[string]any) (bool, error) {
+		if value["type"] == claudeTaskStepEvent {
+			event, ok := value["event"].(claudeStepEvent)
+			if !ok {
+				return true, nil
+			}
+			return true, tasks.stepEvent(event, taskEmit)
+		}
+		// 生命周期消息也可能有父工具 ID，先于子消息处理。
+		if value["type"] == "system" {
+			hadBackground := len(tasks.background.live) > 0
+			if handled, err := tasks.system(value, taskEmit); handled || err != nil {
+				if err != nil {
+					return true, err
+				}
+				subtype := stringValue(value["subtype"])
+				notification := subtype == "task_notification" && value["ambient"] != true && value["skip_transcript"] != true
+				terminalPatch := subtype == "task_updated" && claudeTaskTerminal(nestedString(value, "patch", "status"))
+				if notification || terminalPatch || hadBackground && len(tasks.background.live) == 0 {
+					if turns.waiting() {
+						followupPending = true
+					} else {
+						followupBy = time.Now().Add(grace)
+					}
+				}
+				return true, nil
+			}
+		}
+		if parent := stringValue(value["parent_tool_use_id"]); parent != "" && value["type"] != "control_request" && value["type"] != "control_cancel_request" {
+			return true, tasks.nested(value, parent, taskEmit)
+		}
+		return false, nil
+	}
+	denyTool := func(value map[string]any) error { return tasks.toolDenied(value, taskEmit) }
 	for {
 		waiting := turns.waiting()
 		if !waiting && len(p.queued) == 0 && !tasks.running() && !time.Now().Before(followupBy) && p.closeClaudeSteering() {
@@ -354,8 +409,8 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 			}
 			if slash != nil {
 				// Local commands may change native settings without a model event.
-				// Read them back so the next Spool request does not undo the command.
-				settings, err := p.claudeControl(ctx, map[string]any{"subtype": "get_settings"})
+				// 设置响应之前仍可能收到该命令缓冲的任务步骤。
+				settings, err := p.claudeControlWithProgress(ctx, map[string]any{"subtype": "get_settings"}, consumeTask)
 				if err != nil {
 					return result, fmt.Errorf("confirm Claude command settings: %w", err), false
 				}
@@ -414,29 +469,8 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 		if err != nil {
 			return result, err, false
 		}
-		// Lifecycle events may carry a parent tool ID too. Track them before
-		// excluding nested transcript content from the main reply.
-		if value["type"] == "system" {
-			hadBackground := len(tasks.background.live) > 0
-			if handled, taskErr := tasks.system(value, taskEmit); handled || taskErr != nil {
-				if taskErr != nil {
-					return result, taskErr, false
-				}
-				subtype := stringValue(value["subtype"])
-				notification := subtype == "task_notification" && value["ambient"] != true && value["skip_transcript"] != true
-				terminalPatch := subtype == "task_updated" && claudeTaskTerminal(nestedString(value, "patch", "status"))
-				if notification || terminalPatch || hadBackground && len(tasks.background.live) == 0 {
-					if waiting {
-						followupPending = true
-					} else {
-						followupBy = time.Now().Add(grace)
-					}
-				}
-				continue
-			}
-		}
-		if parent := stringValue(value["parent_tool_use_id"]); parent != "" && value["type"] != "control_request" {
-			if err := tasks.nested(value, parent, taskEmit); err != nil {
+		if handled, err := consumeTask(value); handled || err != nil {
+			if err != nil {
 				return result, err, false
 			}
 			continue
@@ -518,7 +552,7 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 				followupBy = time.Time{}
 			}
 		case "control_request":
-			if err := p.handleClaudeApproval(ctx, value, settleDialog); err != nil {
+			if err := p.handleClaudeApproval(ctx, value, consumeTask, settleDialog, denyTool); err != nil {
 				return result, err, false
 			}
 		case "system":

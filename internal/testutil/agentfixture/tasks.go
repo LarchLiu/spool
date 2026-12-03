@@ -1,9 +1,83 @@
 package agentfixture
 
 import (
+	"encoding/json"
 	"strings"
 	"time"
 )
+
+func fixtureForkedReview(prompt, thread, turnID, model string, forward bool, hooks map[string]any, scan func() bool, line func() []byte, send func(any)) {
+	const read = "review-read"
+	const title = "/code-review"
+	input := map[string]any{"file_path": "/repo/internal/parser/grammar.go"}
+	send(map[string]any{"type": "system", "subtype": "task_started", "task_id": turnID, "description": title, "task_type": "local_agent", "spawn_depth": 1, "is_backgrounded": false, "ambient": true, "skip_transcript": true, "prompt": "PRIVATE REVIEW PROMPT"})
+	// Claude Code 2.1.333 只实时发送前台 fork 的工具钩子，结束后才转发消息。
+	if !strings.Contains(prompt, "without-hooks") {
+		for _, hook := range []string{"PreToolUse", "PostToolUse"} {
+			fixtureToolHook(hooks, hook, turnID, read, input, scan, line, send)
+		}
+	}
+	if strings.Contains(prompt, "wait-progress") {
+		time.Sleep(1500 * time.Millisecond)
+	}
+	send(map[string]any{"type": "system", "subtype": "task_notification", "task_id": turnID, "status": "completed", "summary": title, "ambient": true, "skip_transcript": true, "usage": map[string]any{"tool_uses": 1, "total_tokens": 1600, "duration_ms": 2000}})
+	send(map[string]any{"type": "system", "subtype": "init", "session_id": thread, "model": model})
+	report := func() {
+		send(map[string]any{"type": "assistant", "parent_tool_use_id": nil, "local_command_source": "<local-command-stdout>Hello world</local-command-stdout>", "message": map[string]any{"model": "<synthetic>", "content": []any{map[string]any{"type": "text", "text": "Hello world"}}}})
+		send(map[string]any{"type": "result", "subtype": "success", "session_id": thread, "result": "Hello world", "local_command": "code-review"})
+	}
+	late := strings.Contains(prompt, "without-hooks")
+	if late {
+		report()
+	}
+	if forward {
+		nested := func(kind string, block map[string]any) {
+			send(map[string]any{"type": kind, "agent_id": turnID, "parent_tool_use_id": "forked-command-code-review", "message": map[string]any{"content": []any{block}}})
+		}
+		nested("user", map[string]any{"type": "text", "text": "PRIVATE REVIEW PROMPT"})
+		if late {
+			nested("assistant", map[string]any{"type": "text", "text": "Checking grammar"})
+		}
+		nested("assistant", map[string]any{"type": "tool_use", "id": read, "name": "Read", "input": input})
+		nested("user", map[string]any{"type": "tool_result", "tool_use_id": read, "content": "PRIVATE FILE CONTENT"})
+	}
+	if !late {
+		report()
+	}
+}
+
+func fixtureToolHook(hooks map[string]any, hook, agentID, toolID string, input map[string]any, scan func() bool, line func() []byte, send func(any)) {
+	matchers, _ := hooks[hook].([]any)
+	if len(matchers) == 0 {
+		panic("fixture: expected a registered " + hook + " hook")
+	}
+	for _, matcher := range matchers {
+		item, _ := matcher.(map[string]any)
+		ids, _ := item["hookCallbackIds"].([]any)
+		if len(ids) == 0 {
+			panic("fixture: expected a hook callback ID")
+		}
+		for _, callback := range ids {
+			payload := map[string]any{"hook_event_name": hook, "agent_id": agentID, "tool_use_id": toolID, "tool_name": "Read", "tool_input": input}
+			if hook == "PostToolUse" {
+				payload["tool_response"] = "PRIVATE FILE CONTENT"
+			}
+			requestID := "hook-" + hook
+			send(map[string]any{"type": "control_request", "request_id": requestID, "request": map[string]any{
+				"subtype": "hook_callback", "callback_id": callback, "tool_use_id": nil, "input": payload,
+			}})
+			var response map[string]any
+			if !scan() || json.Unmarshal(line(), &response) != nil || response["type"] != "control_response" ||
+				NestedString(response, "response", "request_id") != requestID || NestedString(response, "response", "subtype") != "success" {
+				panic("fixture: expected a hook acknowledgement")
+			}
+			body, ok := response["response"].(map[string]any)["response"].(map[string]any)
+			if !ok || len(body) != 0 {
+				panic("fixture: hook acknowledgement must not change tool behavior")
+			}
+		}
+	}
+}
 
 // A normal prompt, not a slash command, starts two children. The main reply
 // finishes first so the host must keep consuming their lifecycle events.

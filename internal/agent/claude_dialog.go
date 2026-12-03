@@ -44,7 +44,7 @@ func claudeInitializeRequest() map[string]any {
 	sort.Strings(kinds)
 	// Forward child messages so their task cards can show what they are doing.
 	// Claude otherwise omits this content from the stream-json transport.
-	return map[string]any{"subtype": "initialize", "hooks": nil, "supportedDialogKinds": kinds, "forwardSubagentText": true}
+	return map[string]any{"subtype": "initialize", "hooks": claudeTaskHooks(), "supportedDialogKinds": kinds, "forwardSubagentText": true}
 }
 
 func claudeDialog(body map[string]any) (approvalProtocol, bool) {

@@ -136,17 +136,18 @@
     await type("/code-review wait-progress");
     await wait(() => document.querySelector(".send:not(:disabled)"), "Claude review ready");
     key("Enter");
-    await wait(() => [...document.querySelectorAll(".tool-activity-item-summary")].some(row => row.textContent.includes("/code-review") && row.textContent.includes("Running")), "foreground review running progress");
-    [...document.querySelectorAll(".tool-activity-item-summary")].find(row => row.textContent.includes("/code-review") && row.textContent.includes("Running")).click();
-    await wait(() => [...document.querySelectorAll(".tool-task-detail")].some(detail => {
-      const steps = detail.querySelector(".tool-task-steps")?.textContent || "";
-      return steps.includes("Inspecting parser changes") && steps.includes("grammar.go") && detail.textContent.includes("4 tool uses");
-    }), "native review messages and tool steps");
+    const reviewTurn = () => [...document.querySelectorAll(".turn")].find(turn => turn.textContent.includes("/code-review wait-progress"));
+    const runningReview = () => [...reviewTurn()?.querySelectorAll(".tool-task-running") || []]
+      .find(card => card.querySelector(".tool-activity-item-summary")?.title === "/code-review");
+    await wait(() => runningReview(), "foreground review running progress");
+    runningReview().querySelector(".tool-activity-item-summary").click();
+    await wait(() => runningReview()?.querySelector(".tool-task-steps")?.textContent.includes("grammar.go") &&
+      !reviewTurn()?.textContent.includes("Hello world"), "native review tool step while the task is running");
     report.claudeReviewProgress = true;
     if (!(await fetch("/smoke/capture?agent=claude-review-progress")).ok) throw Error("review progress screenshot failed");
     await wait(() => document.querySelector(".picker-summary:not(:disabled)"), "Claude review finished");
-    const reviewTurn = [...document.querySelectorAll(".turn")].find(turn => turn.textContent.includes("/code-review wait-progress"));
-    report.claudeReviewReport = reviewTurn?.textContent.includes("Hello world") && !reviewTurn.textContent.includes("PRIVATE") && (reviewTurn.textContent.match(/Hello world/g) || []).length === 1;
+    const completedReview = reviewTurn();
+    report.claudeReviewReport = completedReview?.textContent.includes("Hello world") && !completedReview.textContent.includes("PRIVATE") && (completedReview.textContent.match(/Hello world/g) || []).length === 1;
     await checkSubagents("claude");
     document.querySelector('[aria-label="Open sidebar"]')?.click();
     await wait(() => document.querySelector(".project-new"), "Codex new chat button");

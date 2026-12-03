@@ -120,6 +120,7 @@ func Run(t *testing.T) {
 	claudeEffort := "high"
 	claudeMode := "acceptEdits"
 	forwardSubagentText := false
+	var claudeHooks map[string]any
 	turn := 0
 	var goal any
 	var chatter sync.Once
@@ -385,6 +386,7 @@ func Run(t *testing.T) {
 			if NestedString(value, "request", "subtype") == "initialize" {
 				initialization, _ := value["request"].(map[string]any)
 				forwardSubagentText = initialization["forwardSubagentText"] == true
+				claudeHooks, _ = initialization["hooks"].(map[string]any)
 				body["commands"] = []any{
 					map[string]any{"name": "code-review", "description": "Review code changes", "argumentHint": "[target]", "aliases": []any{"review"}, "builtin": true},
 					map[string]any{"name": "loop", "description": "Run a prompt on a recurring interval", "argumentHint": "[interval] [prompt]", "builtin": true},
@@ -462,30 +464,7 @@ func Run(t *testing.T) {
 		}
 		if !codex {
 			if forkedReview {
-				// Native /code-review runs a foreground fork before system init,
-				// then returns its report as a synthetic top-level assistant.
-				send(map[string]any{"type": "system", "subtype": "task_started", "task_id": turnID, "description": "/code-review", "task_type": "local_agent", "spawn_depth": 1, "is_backgrounded": false, "ambient": true, "skip_transcript": true, "prompt": "PRIVATE REVIEW PROMPT"})
-				send(map[string]any{"type": "system", "subtype": "task_progress", "task_id": turnID, "description": "/code-review", "summary": "Checking changed files", "last_tool_name": "Read", "usage": map[string]any{"tool_uses": 3, "total_tokens": 1200, "duration_ms": 1500}})
-				send(map[string]any{"type": "assistant", "parent_tool_use_id": "nested-agent", "message": map[string]any{"content": []any{map[string]any{"type": "text", "text": "PRIVATE NESTED OUTPUT"}}}})
-				if forwardSubagentText {
-					// A foreground fork's lifecycle has no tool_use_id. Its wire
-					// messages identify the task through agent_id instead.
-					nested := func(kind string, block map[string]any) {
-						send(map[string]any{"type": kind, "agent_id": turnID, "parent_tool_use_id": "forked-command-code-review", "message": map[string]any{"content": []any{block}}})
-					}
-					nested("user", map[string]any{"type": "text", "text": "PRIVATE REVIEW PROMPT"})
-					nested("assistant", map[string]any{"type": "text", "text": "Inspecting parser changes"})
-					nested("assistant", map[string]any{"type": "tool_use", "id": "review-read", "name": "Read", "input": map[string]any{"file_path": "/repo/internal/parser/grammar.go"}})
-					nested("user", map[string]any{"type": "tool_result", "tool_use_id": "review-read", "content": "PRIVATE FILE CONTENT"})
-				}
-				if strings.Contains(prompt, "wait-progress") {
-					time.Sleep(1500 * time.Millisecond)
-				}
-				send(map[string]any{"type": "system", "subtype": "task_notification", "task_id": turnID, "status": "completed", "summary": "/code-review", "ambient": true, "skip_transcript": true, "usage": map[string]any{"tool_uses": 4, "total_tokens": 1600, "duration_ms": 2000}})
-				send(map[string]any{"type": "system", "subtype": "init", "session_id": thread, "model": claudeModel})
-				send(map[string]any{"type": "user", "parent_tool_use_id": "forked-command-code-review", "message": map[string]any{"role": "user", "content": "PRIVATE REVIEW PROMPT"}})
-				send(map[string]any{"type": "assistant", "parent_tool_use_id": nil, "local_command_source": "code-review", "message": map[string]any{"model": "<synthetic>", "content": []any{map[string]any{"type": "text", "text": "Hello world"}}}})
-				send(map[string]any{"type": "result", "subtype": "success", "session_id": thread, "result": "Hello world", "local_command": "code-review"})
+				fixtureForkedReview(prompt, thread, turnID, claudeModel, forwardSubagentText, claudeHooks, scanner.Scan, scanner.Bytes, send)
 				continue
 			}
 			if slash := chatmodel.ParseSlashCommand(prompt); slash != nil && (slash.Name == "context" || slash.Name == "compact" || slash.Name == "model") {
@@ -773,6 +752,15 @@ func Run(t *testing.T) {
 				subtype = "error_during_execution"
 			}
 			send(map[string]any{"type": "result", "subtype": subtype, "session_id": thread, "result": text, "errors": []string{"fixture failure"}})
+			if strings.Contains(prompt, "idle-tool-hook") {
+				for i := 0; i < 300; i++ {
+					send(map[string]any{"type": "system", "subtype": "heartbeat"})
+				}
+				fixtureToolHook(claudeHooks, "PreToolUse", "", "idle-read", map[string]any{"file_path": "idle.go"}, scanner.Scan, scanner.Bytes, send)
+				if err := os.WriteFile("fixture-idle-hook-ack", nil, 0o600); err != nil {
+					panic(err)
+				}
+			}
 			if lateSteer != "" {
 				// Claude Code answers a message the turn never took in a turn of its own.
 				send(map[string]any{"type": "command_lifecycle", "command_uuid": lateSteer, "state": "started"})

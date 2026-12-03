@@ -174,7 +174,7 @@ func TestClaudeChildApprovalWaitsForItsTaskCompletion(t *testing.T) {
 		<-ctx.Done()
 		return chatmodel.ApprovalResponse{}, ctx.Err()
 	}
-	err := p.handleClaudeApproval(ctx, map[string]any{"type": "control_request", "request_id": "approval", "request": map[string]any{"subtype": "can_use_tool", "tool_name": "Bash", "tool_use_id": "child-command", "agent_id": "child", "input": map[string]any{"command": "echo child"}}})
+	err := p.handleClaudeApproval(ctx, map[string]any{"type": "control_request", "request_id": "approval", "request": map[string]any{"subtype": "can_use_tool", "tool_name": "Bash", "tool_use_id": "child-command", "agent_id": "child", "input": map[string]any{"command": "echo child"}}}, nil, nil, nil)
 	if err != nil || len(p.queued) != 2 || writer.Len() != 0 {
 		t.Fatal("parent result dismissed child approval", len(p.queued), writer.String(), err)
 	}

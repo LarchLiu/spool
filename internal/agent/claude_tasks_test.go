@@ -71,24 +71,23 @@ func TestClaudeForkedReviewProgressPrecedesAndDoesNotReplaceReport(t *testing.T)
 			}
 			tasks = append(tasks, *event.Part)
 		}
-		if result.Text != "Hello world" || !seenReport || len(tasks) != 6 {
+		if result.Text != "Hello world" || !seenReport || len(tasks) != 4 {
 			t.Fatalf("missing progress or duplicated report: result=%#v tasks=%#v", result, tasks)
 		}
-		if tasks[0].Name != "/code-review" || tasks[0].Native.Status != chatmodel.ToolRunning || tasks[0].Text != "/code-review" ||
-			!strings.Contains(tasks[1].Text, "Checking changed files\nTool: Read\nTool uses: 3") || tasks[1].Native.DurationMs != 1500 ||
-			tasks[5].Native.Status != chatmodel.ToolCompleted || tasks[5].Native.DurationMs != 2000 || tasks[0].ID != tasks[5].ID {
+		first, last := tasks[0], tasks[3]
+		if first.Name != "/code-review" || first.Native.Status != chatmodel.ToolRunning || len(first.Native.Task.Steps) != 0 ||
+			last.Native.Status != chatmodel.ToolCompleted || last.Native.DurationMs != 2000 || first.ID != last.ID {
 			t.Fatalf("incorrect task timeline: %#v", tasks)
 		}
-		if tasks[2].Native.Task.Summary != "Inspecting parser changes" || len(tasks[3].Native.Task.Steps) != 4 {
-			t.Fatalf("fork messages were not linked to task progress: %+v", tasks[3].Native.Task)
-		}
-		read := tasks[3].Native.Task.Steps[3]
-		if read.ID != "review-read" || read.Input != `{"file_path":"/repo/internal/parser/grammar.go"}` || read.Status != chatmodel.ToolRunning || tasks[4].Native.Task.Steps[3].Status != chatmodel.ToolCompleted {
-			t.Fatalf("fork tool step lost its input or outcome: %+v", read)
-		}
-		for _, part := range tasks {
-			if strings.Contains(part.Text, "PRIVATE") {
-				t.Fatal("nested prompt or transcript leaked", part)
+		for i, part := range tasks[1:] {
+			status := []string{chatmodel.ToolRunning, chatmodel.ToolCompleted, chatmodel.ToolCompleted}[i]
+			progress := part.Native.Task
+			if progress.ToolUses != 1 || len(progress.Steps) != 1 || progress.Summary != "" || progress.Prompt != "" {
+				t.Fatalf("duplicate steps or leaked child content: %+v", progress)
+			}
+			step := progress.Steps[0]
+			if step.Name != "Read" || step.Status != status || step.Input != `{"file_path":"/repo/internal/parser/grammar.go"}` {
+				t.Fatalf("fork tool step lost its input or outcome: %+v", step)
 			}
 		}
 		if len(result.Activities) != 1 {
@@ -97,6 +96,32 @@ func TestClaudeForkedReviewProgressPrecedesAndDoesNotReplaceReport(t *testing.T)
 	}
 	if fixtureCount(t, request, "spawn") != 1 {
 		t.Fatal("review did not reuse the native session")
+	}
+}
+
+func TestClaudeForkedReviewReplaysBufferedStepsWithoutHooks(t *testing.T) {
+	request := newAgentFixture(t, chatmodel.BackendClaude)
+	request.Prompt = "/code-review without-hooks"
+	result, events := runFixture(t, newTestRunner(t), request)
+	var running, terminal *chatmodel.Part
+	for _, event := range events {
+		if event.Part == nil || event.Part.Native == nil || event.Part.Native.Task == nil {
+			continue
+		}
+		if event.Part.Native.Status == chatmodel.ToolRunning {
+			running = event.Part
+		} else {
+			terminal = event.Part
+		}
+	}
+	if result.Text != "Hello world" || len(result.Activities) != 1 || running == nil || terminal == nil || terminal.ID != running.ID || len(running.Native.Task.Steps) != 0 {
+		t.Fatalf("unexpected fork activity timeline: result=%+v events=%+v", result, events)
+	}
+	card := terminal.Native
+	steps := card.Task.Steps
+	if card.Status != chatmodel.ToolCompleted || card.Task.Summary != "" || card.Task.ToolUses != 1 || len(steps) != 2 ||
+		steps[0].Text != "Checking grammar" || steps[1].Name != "Read" || steps[1].Status != chatmodel.ToolCompleted {
+		t.Fatalf("buffered messages did not enrich the finished card: %+v", card.Task)
 	}
 }
 
@@ -300,7 +325,7 @@ func TestClaudeChildStepsAreABoundedWindowOnItsWork(t *testing.T) {
 	steps := latest().Steps
 	// A file's body is not something a step's label is read from.
 	if len(steps) != 3 || steps[0].Kind != chatmodel.TaskStepMessage || steps[0].Text != "Reading the grammar" ||
-		steps[1].Name != "Read" || steps[1].Status != chatmodel.ToolCompleted || steps[1].Input != `{"file_path":"/repo/grammar.go","limit":20}` ||
+		steps[1].Name != "Read" || steps[1].Status != chatmodel.ToolCompleted || steps[1].Input != `{"file_path":"/repo/grammar.go"}` ||
 		steps[2].Name != "Write" || steps[2].Status != chatmodel.ToolFailed || steps[2].Input != `{"file_path":"/repo/out.go"}` {
 		t.Fatalf("child steps not told: %+v", steps)
 	}

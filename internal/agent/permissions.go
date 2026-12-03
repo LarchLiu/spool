@@ -233,7 +233,19 @@ func foldQueuedDelta(previous, value map[string]any) bool {
 // exit cannot leave an unanswerable prompt or block the CLI's pipe. finished
 // reports the event that ends the work the request belongs to: a thread's own
 // approval must outlast the completion of any other thread.
-func (p *agentProcess) awaitApproval(ctx context.Context, handler chatmodel.ApprovalHandler, request chatmodel.ApprovalRequest, cancelled, finished func(map[string]any) bool) (chatmodel.ApprovalResponse, error) {
+func (p *agentProcess) awaitApproval(ctx context.Context, handler chatmodel.ApprovalHandler, request chatmodel.ApprovalRequest, cancelled, finished func(map[string]any) bool, consume ...func(map[string]any) (bool, error)) (chatmodel.ApprovalResponse, error) {
+	var handle func(map[string]any) (bool, error)
+	if len(consume) > 0 {
+		handle = consume[0]
+	}
+	if handle != nil {
+		// 上一个审批等待期间，已经收到这次审批的撤销或所属任务的终态。
+		for _, value := range p.queued {
+			if cancelled(value) || finished(value) {
+				return chatmodel.ApprovalResponse{}, errApprovalResolved
+			}
+		}
+	}
 	if handler == nil {
 		return chatmodel.ApprovalResponse{}, nil
 	}
@@ -262,6 +274,18 @@ func (p *agentProcess) awaitApproval(ctx context.Context, handler chatmodel.Appr
 			}
 			if cancelled(value) {
 				return chatmodel.ApprovalResponse{}, errApprovalResolved
+			}
+			if handle != nil {
+				handled, err := handle(value)
+				if err != nil {
+					return chatmodel.ApprovalResponse{}, err
+				}
+				if handled {
+					if finished(value) {
+						return chatmodel.ApprovalResponse{}, errApprovalResolved
+					}
+					continue
+				}
 			}
 			if last := len(p.queued) - 1; last >= 0 && foldQueuedDelta(p.queued[last], value) {
 				continue

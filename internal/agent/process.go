@@ -463,7 +463,12 @@ func startAgentProcess(ctx context.Context, request AgentRequest) (*agentProcess
 		return nil, err
 	}
 	reader, writer := io.Pipe()
-	process := &agentProcess{cmd: cmd, stdin: stdin, messages: make(chan map[string]any, 256), done: make(chan struct{}), ctx: ctx}
+	claude := request.Backend == chatmodel.BackendClaude
+	capacity := 256
+	if claude {
+		capacity = maxApprovalBacklog
+	}
+	process := &agentProcess{cmd: cmd, stdin: stdin, messages: make(chan map[string]any, capacity), done: make(chan struct{}), ctx: ctx}
 	process.stderr.buffer.limit = maxStderrBytes
 	cmd.Stdout = writer
 	cmd.Stderr = &process.stderr
@@ -483,12 +488,29 @@ func startAgentProcess(ctx context.Context, request AgentRequest) (*agentProcess
 			if err := json.Unmarshal(line, &message); err != nil {
 				return nil
 			}
+			if claude {
+				// 钩子确认属于进程，而不是某个用户轮次。CLI 空闲时也可以自动唤醒。
+				var err error
+				message, err = process.receiveClaudeTaskHook(message)
+				if message == nil || err != nil {
+					return err
+				}
+				select {
+				case process.messages <- message:
+					return nil
+				case <-ctx.Done():
+					return ctx.Err()
+				default:
+					// 无消费方时不能堵在旧消息上，导致后续钩子等待超时。
+					return fmt.Errorf("too many unread Claude CLI events")
+				}
+			}
 			select {
 			case process.messages <- message:
+				return nil
 			case <-ctx.Done():
 				return ctx.Err()
 			}
-			return nil
 		})
 		if err != nil {
 			// A failed read cannot leave a process stuck on stdout.
@@ -536,14 +558,14 @@ func (p *agentProcess) read(ctx context.Context) (map[string]any, error) {
 	case <-p.ctx.Done():
 		return nil, contextError(p.ctx)
 	case value, ok := <-p.messages:
-		if ok {
-			return value, nil
+		if !ok {
+			<-p.done
+			if p.waitErr != nil {
+				return nil, processError("Agent CLI", p.waitErr, p.stderr.String())
+			}
+			return nil, fmt.Errorf("agent CLI exited before completing its turn")
 		}
-		<-p.done
-		if p.waitErr != nil {
-			return nil, processError("Agent CLI", p.waitErr, p.stderr.String())
-		}
-		return nil, fmt.Errorf("agent CLI exited before completing its turn")
+		return value, nil
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"spool/internal/agent"
 	chatmodel "spool/internal/model"
@@ -47,8 +48,13 @@ func TestClaudeForkedReviewUpdatesLiveTaskBeforeFinalReply(t *testing.T) {
 	var statuses []string
 	seenSteps := false
 	seenReport := false
-	result, err := a.runTurn(context.Background(), chat.ID, "/code-review", func(event agent.AgentEvent) error {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	result, err := a.runTurn(ctx, chat.ID, "/code-review", func(event agent.AgentEvent) error {
 		if event.Type == "delta" {
+			if !seenSteps {
+				t.Error("review report arrived without live tool progress")
+			}
 			current, ok := s.Get(chat.ID)
 			if !ok {
 				t.Fatal("chat missing")
@@ -80,7 +86,7 @@ func TestClaudeForkedReviewUpdatesLiveTaskBeforeFinalReply(t *testing.T) {
 		task := tasks[0]
 		statuses = append(statuses, task.Tool.Status)
 		for _, step := range task.Tool.Task.Steps {
-			if step.Kind == "read" && step.Path == "…/internal/parser/grammar.go" && step.Status == "completed" {
+			if task.Tool.Status == "running" && step.Kind == "read" && step.Path == "…/internal/parser/grammar.go" && step.Status == "completed" {
 				seenSteps = true
 			}
 		}
@@ -95,7 +101,7 @@ func TestClaudeForkedReviewUpdatesLiveTaskBeforeFinalReply(t *testing.T) {
 		}
 		return nil
 	})
-	if err != nil || result.Text != "Hello world" || !seenSteps || !seenReport || strings.Join(statuses, ",") != "running,running,running,running,running,completed" {
+	if err != nil || result.Text != "Hello world" || !seenSteps || !seenReport || strings.Join(statuses, ",") != "running,running,running,completed" {
 		t.Fatalf("review lost its progress/report: result=%#v statuses=%v error=%v", result, statuses, err)
 	}
 }

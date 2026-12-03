@@ -28,12 +28,17 @@ type liveTask struct {
 	status      string
 	duration    int64
 	// The duration is this host's own measure: the provider gave none.
-	measured  bool
-	steps     []chatmodel.TaskStep
-	stepIDs   map[string]bool
-	last      chatmodel.Part
-	seenTools map[string]bool
-	revision  uint64
+	measured         bool
+	steps            []chatmodel.TaskStep
+	stepIDs          map[string]bool
+	last             chatmodel.Part
+	seenTools        map[string]bool
+	revision         uint64
+	claudeNativeUses int
+	claudeNewUses    int
+	claudeStarts     map[string]bool
+	claudeResults    map[string]string
+	retiredTools     map[string]bool
 }
 
 func newLiveTask(id, name string) *liveTask {
@@ -107,25 +112,10 @@ func (task *liveTask) step(step chatmodel.TaskStep) {
 				break
 			}
 		}
-	} else if last := len(task.steps) - 1; last >= 0 && step.ID != "" {
-		// A call first told by its tool's name alone is now told in full.
-		if previous := task.steps[last]; previous.ID == "" && previous.Kind != chatmodel.TaskStepMessage && previous.Name == step.Name {
-			task.steps[last] = step
-			return
-		}
 	}
 	task.steps = append(task.steps, step)
 	if extra := len(task.steps) - taskStepLimit; extra > 0 {
 		task.steps = task.steps[extra:]
-	}
-}
-
-// settle records how a call among the latest steps ended.
-func (task *liveTask) settle(id, status string) {
-	for i := range task.steps {
-		if id != "" && task.steps[i].ID == id {
-			task.steps[i].Status = status
-		}
 	}
 }
 

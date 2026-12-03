@@ -145,7 +145,7 @@ func TestClaudeOnlyDeclaresDialogsItCanComplete(t *testing.T) {
 	protocolResult(t, protocol, chatmodel.ApprovalResponse{Decision: "retry_fallback"}, `{"behavior":"completed","result":"retry_fallback"}`)
 	writer := &approvalWriter{}
 	p := &agentProcess{ctx: context.Background(), stdin: writer}
-	if err := p.handleClaudeApproval(context.Background(), elicitationParams(t, `{"request_id":"other","request":{"subtype":"request_user_dialog","dialog_kind":"unknown-native-dialog"}}`)); err != nil || writer.Len() != 0 {
+	if err := p.handleClaudeApproval(context.Background(), elicitationParams(t, `{"request_id":"other","request":{"subtype":"request_user_dialog","dialog_kind":"unknown-native-dialog"}}`), nil, nil, nil); err != nil || writer.Len() != 0 {
 		t.Fatal("unknown dialog falsely dismissed", writer.String(), err)
 	}
 }
