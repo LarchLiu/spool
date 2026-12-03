@@ -1,0 +1,119 @@
+name: Android
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/android.yml'
+      - 'android/**'
+      - '.bun-version'
+      - 'web/bun.lock'
+      - 'web/src/mermaid-document.ts'
+      - 'web/src/mermaid-frame.js'
+      - 'tools/run.sh'
+      - 'tools/run.mjs'
+      - 'tools/test-scratch.mjs'
+      - 'tools/archive.mjs'
+      - 'tools/tar.mjs'
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        description: Verified source commit to build
+        required: true
+        type: string
+      release-tag:
+        description: Release version override (blank uses mygo.json)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Android ARM64 APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      RELEASE_TAG: ${{ inputs.release-tag || '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version-file: .bun-version
+      - name: Install Web dependencies for offline Mermaid assets
+        run: sh tools/run.sh android-web-deps bun run --bun --cwd web bun install --frozen-lockfile
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      # Tags can restore default-branch caches, but not another tag's cache.
+      # The push trigger above populates this cache on main for future releases.
+      - name: Restore Gradle dependencies and distribution
+        id: gradle-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ env.GRADLE_USER_HOME || '~/.gradle' }}/caches/modules-2
+            ${{ env.GRADLE_USER_HOME || '~/.gradle' }}/wrapper/dists
+          key: spool-android-gradle-v1-${{ runner.os }}-${{ runner.arch }}-jdk21-${{ hashFiles('android/**/*.gradle', 'android/**/*.gradle.kts', 'android/gradle.properties', 'android/gradle/wrapper/gradle-wrapper.properties', 'android/**/gradle.lockfile', 'android/gradle/*.toml', 'android/gradle/verification-metadata.xml') }}
+          restore-keys: |
+            spool-android-gradle-v1-${{ runner.os }}-${{ runner.arch }}-jdk21-${{ hashFiles('android/**/*.gradle', 'android/**/*.gradle.kts', 'android/gradle.properties', 'android/gradle/wrapper/gradle-wrapper.properties', 'android/**/gradle.lockfile', 'android/gradle/*.toml', 'android/gradle/verification-metadata.xml') }}-
+            spool-android-gradle-v1-${{ runner.os }}-${{ runner.arch }}-jdk21-
+      - name: Install pinned Android SDK components
+        shell: bash
+        run: |
+          set -euo pipefail
+          sh android/tools/run.sh "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            'platforms;android-36.1' 'build-tools;36.1.0' 'ndk;29.0.14206865'
+          # Hosted runners also export an older default NDK; override it explicitly.
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/29.0.14206865" >> "$GITHUB_ENV"
+      - name: Build optimized APK without signing secrets
+        id: apk-build
+        run: sh android/tools/build.sh :app:assembleRelease :app:lintRelease
+      - name: Save complete Gradle dependency cache
+        if: steps.gradle-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ env.GRADLE_USER_HOME || '~/.gradle' }}/caches/modules-2
+            ${{ env.GRADLE_USER_HOME || '~/.gradle' }}/wrapper/dists
+          key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
+      # Cache entries are immutable. Keep failed downloads under a separate key
+      # so a retry can reuse them and still save a complete cache after success.
+      - name: Save downloaded Gradle dependencies after build failure
+        if: failure() && steps.apk-build.outcome == 'failure' && steps.gradle-cache.outputs.cache-hit != 'true' && steps.gradle-cache.outputs.cache-primary-key != ''
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ env.GRADLE_USER_HOME || '~/.gradle' }}/caches/modules-2
+            ${{ env.GRADLE_USER_HOME || '~/.gradle' }}/wrapper/dists
+          key: ${{ steps.gradle-cache.outputs.cache-primary-key }}-partial-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Verify APK contents and release version
+        shell: bash
+        run: |
+          sh android/tools/run.sh bash <<'BASH'
+          set -euo pipefail
+          apk=build/android/gradle/app/outputs/apk/release/app-release-unsigned.apk
+          bun android/tools/check-syntax-package.mjs --apk "$apk" --abis arm64-v8a
+          "$ANDROID_HOME/build-tools/36.1.0/aapt" dump badging "$apk" > "$TMPDIR/apk-badging.txt"
+          grep -F "package: name='com.cloudgeek.spool.android'" "$TMPDIR/apk-badging.txt"
+          version="${RELEASE_TAG#v}"
+          if [[ -z "$version" ]]; then
+            version="$(bun -e 'console.log((await Bun.file("mygo.json").json()).version)')"
+          fi
+          grep -F "versionName='$version'" "$TMPDIR/apk-badging.txt"
+          BASH
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: android-unsigned
+          path: build/android/gradle/app/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
+          retention-days: 7

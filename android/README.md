@@ -2190,6 +2190,23 @@ installers. Publication waits for the Android build, then aligns, signs and
 verifies the APK before uploading `spool-<version>-android-arm64.apk` with the
 other Release attachments and including it in `SHA256SUMS`.
 
+The shared [Android workflow](../.github/workflows/android.yml) also builds and
+lints changes to Android sources or build inputs on `main`, and can be run
+manually. Those default-branch runs populate the Gradle dependency and wrapper
+distribution cache that release tags can restore; GitHub does not let one tag
+restore another tag's cache. Cache keys follow the OS, architecture, JDK and
+Gradle dependency configuration, with older entries reused for unchanged
+dependencies. Failed builds save their downloaded dependencies under separate
+partial keys so retries can resume filling the cache. Only the standard Gradle
+user cache (or `GRADLE_USER_HOME`) is persisted; project state, APKs, keystores
+and disposable run directories are excluded.
+
+To populate the default-branch cache manually, run **Android** on `main`.
+The first run still needs Maven access for missing dependencies. Retrying a
+historical Release run uses its historical workflow; to use the current
+workflow for an unfinished tag, dispatch **Release** from `main` and enter
+the existing tag.
+
 Configure these repository Actions secrets before running a release:
 
 | Secret | Value |

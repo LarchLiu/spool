@@ -296,15 +296,16 @@ esac
 
 test("workflow pins actions, keeps private keys out of builds and uploads assets once", async () => {
   const workflow = await readFile(new URL("../.github/workflows/release.yml", import.meta.url), "utf8");
-  for (const use of workflow.matchAll(/uses: (\S+)/g)) assert.match(use[1], /^(?:actions\/(?:[\w-]+|cache\/(?:restore|save))|oven-sh\/setup-bun|docker\/(?:setup-buildx|login|build-push)-action)@[a-f0-9]{40}$/);
+  const android = await readFile(new URL("../.github/workflows/android.yml", import.meta.url), "utf8");
+  for (const use of `${workflow}\n${android}`.matchAll(/uses: (\S+)/g)) assert.match(use[1], /^(?:\.\/\.github\/workflows\/android\.yml|(?:actions\/(?:[\w-]+|cache\/(?:restore|save))|oven-sh\/setup-bun|docker\/(?:setup-buildx|login|build-push)-action)@[a-f0-9]{40})$/);
   const [beforePublish, publish] = workflow.split("\n  publish:\n");
-  assert.doesNotMatch(beforePublish, /secrets\.MYGO_UPDATER_PRIVATE_KEY/);
+  assert.doesNotMatch(`${beforePublish}\n${android}`, /secrets\.MYGO_UPDATER_PRIVATE_KEY/);
   assert.equal((publish.match(/secrets\.MYGO_UPDATER_PRIVATE_KEY/g) ?? []).length, 1);
   assert.match(beforePublish, /bun tools\/go-test\.mjs -race -v -timeout=10m/);
   assert.equal((publish.match(/gh release upload/g) ?? []).length, 1);
   assert.match(publish, /needs: \[prepare, build, android, smoke, relay\]/);
   for (const name of ["ANDROID_KEYSTORE_BASE64", "ANDROID_KEYSTORE_PASSWORD", "ANDROID_KEY_ALIAS", "ANDROID_KEY_PASSWORD"]) {
-    assert.doesNotMatch(beforePublish, new RegExp(`secrets\\.${name}`));
+    assert.doesNotMatch(`${beforePublish}\n${android}`, new RegExp(`secrets\\.${name}`));
     assert.equal((publish.match(new RegExp(`secrets\\.${name}`, "g")) ?? []).length, 1);
   }
   const verifyAPK = publish.indexOf('"$tools/apksigner" verify');
