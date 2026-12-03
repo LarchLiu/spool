@@ -1,6 +1,6 @@
 import { CircleAlert, LoaderCircle } from "lucide-react";
 import type { Translator } from "./i18n";
-import type { Chat } from "./types";
+import type { Chat, VoiceMessage } from "./types";
 import type { DraftAttachment } from "./attachment-selection";
 
 export type LocalDelivery = {
@@ -12,6 +12,7 @@ export type LocalDelivery = {
   delivery: "queue" | "steer";
   message: string;
   files: DraftAttachment[];
+  voice?: VoiceMessage;
   createdAt: number;
   status: "sending" | "failed";
   retired?: boolean;

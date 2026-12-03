@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"spool/internal/asr"
 	chatmodel "spool/internal/model"
 )
 
@@ -32,6 +33,9 @@ func TestWikiConversationUsesHostSessionsAndValidatesContext(t *testing.T) {
 	runner := &fakeRunner{text: "## Answer\n\n**Ready** [Overview](index.md)"}
 	a := NewApp(s, runner, "", "")
 	t.Cleanup(func() { _ = a.Close() })
+	a.asr = asr.New(filepath.Join(s.Root(), "asr"), nil)
+	a.asr.SetTranscriber(&stubTranscriber{res: asr.Result{Text: "/goal is part of the question"}})
+	a.asr.SetEnabled(true)
 	cookie, csrf := loginRequest(t, a, u.Username)
 	base := "/api/project-plugins/" + p.ID + "/wiki/"
 	get := apiRequest(a, http.MethodGet, base+"agents?account="+u.ID, "", cookie, csrf)
@@ -90,6 +94,13 @@ func TestWikiConversationUsesHostSessionsAndValidatesContext(t *testing.T) {
 	if _, err := file.Write([]byte("Read the attached design")); err != nil {
 		t.Fatal(err)
 	}
+	clip, err := writer.CreateFormFile("voice", "voice.wav")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := clip.Write(sampleVoiceWAV(1)); err != nil {
+		t.Fatal(err)
+	}
 	if err := writer.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -116,6 +127,9 @@ func TestWikiConversationUsesHostSessionsAndValidatesContext(t *testing.T) {
 	}
 	requests := append([]string(nil), runner.requests[0].Prompt, runner.requests[1].Prompt)
 	runner.mu.Unlock()
+	if !strings.HasSuffix(requests[1], "\n/goal is part of the question") {
+		t.Fatal("the voice transcript did not remain part of the fixed Wiki question")
+	}
 	for _, prompt := range requests {
 		if !strings.HasPrefix(prompt, "/wiki ask ") || !strings.Contains(prompt, `"document":"index.md"`) || !strings.Contains(prompt, "Do not modify source") {
 			t.Fatalf("missing scoped ask context: %s", prompt)

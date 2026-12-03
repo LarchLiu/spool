@@ -64,6 +64,8 @@ export async function api<T>(
     if (response.ok) throw new APIError(message, response.status);
     return { error: message };
   });
+  // A cancelled request from a previous session must not expire the current one.
+  signal?.throwIfAborted();
   if (!response.ok) {
     if (response.status === 401 && path !== "/login")
       window.dispatchEvent(new Event("auth-expired"));

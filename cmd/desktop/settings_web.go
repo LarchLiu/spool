@@ -15,6 +15,7 @@ import (
 
 	"spool"
 	"spool/internal/appupdate"
+	"spool/internal/asr"
 	"spool/internal/issues"
 	chatmodel "spool/internal/model"
 	"spool/internal/tailnet"
@@ -676,6 +677,12 @@ func (s *desktopSettings) Execute(ctx context.Context, command settingsCommand) 
 		err = p.service.BeginVoxlInstall(command.Path)
 	case "set-remote-desktop":
 		err = p.service.SetRemoteDesktopEnabled(command.Enabled)
+	case "install-asr":
+		err = p.service.BeginASRInstall(asr.InstallOptions{})
+	case "uninstall-asr":
+		err = p.service.UninstallASR(ctx)
+	case "set-asr":
+		err = p.service.SetASREnabled(command.Enabled)
 	case "disconnect-remote-desktop":
 		err = p.service.DisconnectRemoteDesktopUser(command.Target)
 	case "set-adb-bridge":

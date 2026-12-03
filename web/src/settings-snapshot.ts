@@ -57,6 +57,7 @@ export function settingsPageDataEqual(
         a.status.WebDetecting === b.status.WebDetecting &&
         a.status.WebProxyCheck === b.status.WebProxyCheck &&
         a.status.Voxl === b.status.Voxl &&
+        a.status.ASR === b.status.ASR &&
         a.status.ADB === b.status.ADB &&
         // Shared devices are listed with their owner's name.
         a.users === b.users &&
@@ -144,6 +145,9 @@ export function settingsCommandScope(
     case "detect-web-proxy":
     case "install-voxl":
     case "set-remote-desktop":
+    case "install-asr":
+    case "uninstall-asr":
+    case "set-asr":
     case "set-adb-bridge":
       return "Service";
     case "save-person":

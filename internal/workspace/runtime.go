@@ -13,6 +13,7 @@ import (
 
 	"spool/internal/adbbridge"
 	"spool/internal/agent"
+	"spool/internal/asr"
 	chatmodel "spool/internal/model"
 	"spool/internal/netproxy"
 	"spool/internal/tailnet"
@@ -54,6 +55,9 @@ type Service struct {
 	networkProxy        netproxy.Options
 	networkProxyReady   bool
 	desktop             *voxl.Manager
+	asr                 *asr.Manager
+	voiceStorageErr     error
+	voiceReclaimPending bool
 	adb                 *adbbridge.Manager
 	relay               *relayRuntime
 	relayRegistering    bool
@@ -74,6 +78,7 @@ type ServiceStatus struct {
 	TSNetOutboundReady       bool
 	TSNetAuthKeySet          bool
 	Voxl                     voxl.Status
+	ASR                      asr.Status
 	RemoteDesktopConnections map[string]int
 	ADB                      ADBBridgeStatus
 	Relay                    RelayStatus
@@ -112,17 +117,22 @@ func openService(root string, mode serviceMode) (*Service, error) {
 	if err != nil {
 		return fail(err)
 	}
-	n, _ := res.RowsAffected()
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fail(err)
+	}
 	if n != 1 {
 		return fail(fmt.Errorf("this database is already managed by another running instance; after a crash wait up to 30 seconds"))
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Service{Store: store, Registry: NewRegistry(store), ctx: ctx, cancel: cancel, lease: lease}
 	s.desktop = voxl.New(filepath.Join(store.Root(), "voxl"), func() { store.changes.publish(changeRemoteDesktop) })
+	s.asr = asr.New(filepath.Join(store.Root(), "asr"), func() { store.changes.publish(changeASR) })
 	// Outlives service restarts so a returning device keeps its adb serial.
 	s.adb = adbbridge.New()
 	settings, err := store.Settings()
 	if err == nil {
+		s.asr.SetEnabled(settings.ASREnabled)
 		_, err = s.loadRelayRegistrationsLocked()
 	}
 	if err == nil {
@@ -133,6 +143,10 @@ func openService(root string, mode serviceMode) (*Service, error) {
 		return nil, err
 	}
 	if err = store.SetInterrupted(); err != nil {
+		s.Close()
+		return nil, err
+	}
+	if err = s.reclaimVoiceLocked(); err != nil {
 		s.Close()
 		return nil, err
 	}
@@ -179,11 +193,16 @@ func (s *Service) applyRuntimeSettingsLocked(settings Settings) {
 	if s.activeSettings.IdleMinutes != settings.IdleMinutes {
 		s.runner.SetIdleTimeout(time.Duration(settings.IdleMinutes) * time.Minute)
 	}
-	s.activeSettings.IdleMinutes, s.activeSettings.ADBBridgeEnabled = settings.IdleMinutes, settings.ADBBridgeEnabled
+	s.activeSettings.IdleMinutes, s.activeSettings.ADBBridgeEnabled, s.activeSettings.ASREnabled = settings.IdleMinutes, settings.ADBBridgeEnabled, settings.ASREnabled
 	s.app.configMu.Lock()
 	s.app.settings.IdleMinutes = settings.IdleMinutes
+	s.app.settings.ASREnabled = settings.ASREnabled
 	s.app.configMu.Unlock()
 	s.app.setADBBridgeEnabled(settings.ADBBridgeEnabled)
+	if s.asr != nil {
+		s.asr.SetEnabled(settings.ASREnabled)
+		s.Store.changes.publish(changeASR)
+	}
 }
 
 func (s *Service) Start() error {
@@ -214,6 +233,11 @@ func (s *Service) startWithSettingsLocked(settings Settings) error {
 	if err := settings.validateLocal(); err != nil {
 		return err
 	}
+	if s.voiceReclaimPending || s.voiceStorageErr != nil {
+		if err := s.reclaimVoiceLocked(); err != nil {
+			return err
+		}
+	}
 	s.applyNetworkSettingsLocked(settings)
 	// The desktop keeps a stable private entry when other listeners restart.
 	localListener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -233,6 +257,11 @@ func (s *Service) startWithSettingsLocked(settings Settings) error {
 	app.settings = settings
 	app.configureRelayWeb(settings)
 	app.desktop = s.desktop
+	app.asr = s.asr
+	app.voiceStorageUnavailable = s.voiceStorageErr != nil
+	if s.asr != nil {
+		s.asr.SetEnabled(settings.ASREnabled)
+	}
 	app.adb = s.adb
 	app.startLocalSessionSync()
 	app.startIssueScheduler(s.lease)
@@ -355,8 +384,22 @@ func (s *Service) stopLocked() error {
 	s.runner = nil
 	s.localAddress = ""
 	_ = server.Close()
-	return app.Close()
+	return errors.Join(app.Close(), s.reclaimVoiceLocked())
 }
+
+func (s *Service) reclaimVoiceLocked() error {
+	filesErr, dbErr := s.Store.reclaimQueuedVoice(s.lease)
+	s.voiceReclaimPending = dbErr != nil
+	if filesErr != nil && (s.voiceStorageErr == nil || filesErr.Error() != s.voiceStorageErr.Error()) {
+		log.Printf("event=voice_storage_cleanup_failed error=%q", filesErr)
+	}
+	s.voiceStorageErr = filesErr
+	if dbErr != nil {
+		return fmt.Errorf("reclaim queued voice: %w", dbErr)
+	}
+	return nil
+}
+
 func (s *Service) Status() ServiceStatus {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -393,6 +436,7 @@ func (s *Service) Status() ServiceStatus {
 	if s.desktop != nil {
 		desktopStatus = s.desktop.Status()
 	}
+	asrStatus := s.asrStatusLocked()
 	relayStatus := RelayStatus{State: "disabled"}
 	if settings.RelayEnabled {
 		relayStatus.State = "stopped"
@@ -415,7 +459,7 @@ func (s *Service) Status() ServiceStatus {
 		webDetecting = webDetecting || s.app.webProxyProbe != nil
 		s.app.webProxyMu.Unlock()
 	}
-	return ServiceStatus{Running: s.server != nil, RestartRequired: len(pending) > 0, PendingChanges: pending, WebError: s.webError, WebDetecting: webDetecting, WebProxyCheck: s.webProxyCheck, Address: address, Error: message, Online: online, TSNet: tailnetStatus, TSNetOutboundReady: tailnetOutboundReady, TSNetAuthKeySet: s.tailnetAuthKey != "", Voxl: desktopStatus, RemoteDesktopConnections: connections, ADB: s.adbBridgeStatusLocked(), Relay: relayStatus}
+	return ServiceStatus{Running: s.server != nil, RestartRequired: len(pending) > 0, PendingChanges: pending, WebError: s.webError, WebDetecting: webDetecting, WebProxyCheck: s.webProxyCheck, Address: address, Error: message, Online: online, TSNet: tailnetStatus, TSNetOutboundReady: tailnetOutboundReady, TSNetAuthKeySet: s.tailnetAuthKey != "", Voxl: desktopStatus, ASR: asrStatus, RemoteDesktopConnections: connections, ADB: s.adbBridgeStatusLocked(), Relay: relayStatus}
 }
 func (s *Service) WebURL() string {
 	s.mu.Lock()

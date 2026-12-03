@@ -4,7 +4,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"net"
+	"net/netip"
 	"net/url"
+	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -90,11 +94,15 @@ func (p *panel) openChat() {
 }
 
 func chatWebViewOptions() mygo.WebViewOptions {
+	preload := desktopWindowPreload + "\n" + desktopRemoteDesktopPreload
+	if runtime.GOOS == "linux" {
+		preload += "\nwindow.spoolDesktopVoiceUnavailable = true;"
+	}
 	return mygo.WebViewOptions{
 		BackgroundColor: "light-dark(#ffffff, #242423)",
-		// This is only a presentation hint. It grants no native methods or API
+		// These are only presentation hints. They grant no native methods or API
 		// privileges; login, project authorization and CSRF remain unchanged.
-		Page: desktopPageOptions(desktopWindowPreload + "\n" + desktopRemoteDesktopPreload),
+		Page: desktopPageOptions(preload),
 	}
 }
 
@@ -162,6 +170,13 @@ func (p *panel) loadDesktopServerChat(id, address string) error {
 		}
 		page := view.Page()
 		observeDesktopDownloads(page)
+		// Keep microphone grants separate from MyGo's native bridge trust. Read
+		// the chat and committed document at request time: cached views can be
+		// reused after an address change, and not all navigations are vetoable.
+		page.SetPermissionHandler(func(request mygo.PermissionRequest) bool {
+			return !p.quitting && p.serverChats[id] == state &&
+				chatMicrophoneAllowed(runtime.GOOS, state.address, state.committedAddress, request)
+		})
 		// Register guards before the first navigation. Never trust additional
 		// origins or load external content into a privileged desktop window.
 		page.OnWillNavigate(func(e *mygo.NavigateEvent) {
@@ -393,8 +408,9 @@ func (p *panel) loadDesktopServerChat(id, address string) error {
 			p.openChatLink(req.URL)
 			return nil
 		})
-		page.OnDidNavigate(func(string) {
+		page.OnDidNavigate(func(address string) {
 			if p.serverChats[id] == state {
+				state.committedAddress = address
 				closeDesktopWebPanel(state)
 				state.renderFailed = false
 				state.notificationForeground = false
@@ -450,6 +466,7 @@ func (p *panel) loadDesktopServerChat(id, address string) error {
 			closeDesktopWebPanel(state)
 		}
 		state.address, state.loaded, state.failed = address, false, false
+		state.committedAddress = ""
 		state.authenticated = false
 		state.federationTargets = nil
 		state.federationFingerprint = ""
@@ -585,6 +602,56 @@ func (p *panel) openBrowser() {
 			p.chatError(err)
 		}
 	}()
+}
+
+func chatMicrophoneAllowed(platform, address, committedAddress string, request mygo.PermissionRequest) bool {
+	// MyGo's WebKitGTK callback reports the top-level URL, not the requesting
+	// frame's origin. MediaStream is also not enabled on its production views.
+	if platform != "darwin" && platform != "windows" {
+		return false
+	}
+	if len(request.Permissions) != 1 || request.Permissions[0] != mygo.PermissionMicrophone {
+		return false
+	}
+	origin := chatPermissionOrigin(address)
+	return origin != "" && origin == chatPermissionOrigin(committedAddress) && origin == chatPermissionOrigin(request.Origin)
+}
+
+// Compare browser origins (scheme, host and effective port) for microphone
+// permissions only. Keep the existing navigation and bridge checks unchanged.
+func chatPermissionOrigin(address string) string {
+	u, err := url.Parse(address)
+	if err != nil || u.User != nil || u.Opaque != "" || u.Hostname() == "" {
+		return ""
+	}
+	port := 0
+	switch u.Scheme {
+	case "http":
+		port = 80
+	case "https":
+		port = 443
+	default:
+		return ""
+	}
+	if value := u.Port(); value != "" {
+		port, err = strconv.Atoi(value)
+		if err != nil || port < 1 || port > 65535 {
+			return ""
+		}
+	} else if strings.HasSuffix(u.Host, ":") {
+		return ""
+	}
+	host := strings.ToLower(u.Hostname())
+	if strings.HasPrefix(u.Host, "[") {
+		addr, err := netip.ParseAddr(host)
+		if err != nil || !addr.Is6() || addr.Zone() != "" {
+			return ""
+		}
+		host = addr.String()
+	} else if strings.ContainsAny(host, ":%[]") {
+		return ""
+	}
+	return u.Scheme + "://" + net.JoinHostPort(host, strconv.Itoa(port))
 }
 
 func chatNavigationAllowed(address, target string) bool {

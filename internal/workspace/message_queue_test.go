@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"spool/internal/agent"
+	"spool/internal/asr"
 	chatmodel "spool/internal/model"
 )
 
@@ -91,10 +92,115 @@ func TestQueuedMessageEditRestoresOriginalInput(t *testing.T) {
 	for _, action := range []string{"draft", "edit", "move"} {
 		f.post(t, "queue", map[string]string{"id": "edit", "action": action}, 409)
 	}
-	f.post(t, "queue", map[string]string{"action": "edit"}, 409)
+	for _, action := range []string{"draft", "edit", "edit_voice", "move", "delete", "steer"} {
+		f.post(t, "queue", map[string]string{"action": action}, 409)
+		if got := queuedTexts(f.snapshot()); !slices.Equal(got, []string{"later"}) {
+			t.Fatalf("%s without a message ID changed the queue: %q", action, got)
+		}
+	}
 	// A turn can claim the entry while a client is preparing the editor.
 	f.app.takeQueued(f.chat.ID, "keep")
 	f.post(t, "queue", map[string]string{"id": "keep", "action": "edit"}, 409)
+}
+
+type queueTranscriberFunc func() (asr.Result, error)
+
+func (r queueTranscriberFunc) Transcribe(context.Context, string, int) (asr.Result, error) {
+	return r()
+}
+
+func TestVoiceUploadRechecksSessionAfterTranscription(t *testing.T) {
+	f := newQueueFixture(t, chatmodel.BackendCodex)
+	f.app.asr = asr.New(filepath.Join(f.store.Root(), "asr"), nil)
+	f.app.asr.SetTranscriber(queueTranscriberFunc(func() (asr.Result, error) {
+		// Revoke the already authenticated request while its inference is running.
+		if err := f.store.logout(tokenHash(f.cookie.Value)); err != nil {
+			t.Fatal(err)
+		}
+		return asr.Result{Text: "do not submit after sign-out"}, nil
+	}))
+	f.app.asr.SetEnabled(true)
+	w := postMultipartMessage(t, f.app, f.chat.ID, f.cookie, f.csrf, nil, sampleVoiceWAV(0.5), nil)
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("voice upload after sign-out: %d %s", w.Code, w.Body.String())
+	}
+	var records int
+	if err := f.store.db.QueryRow(`SELECT count(*) FROM voice_messages WHERE session_id=?`, f.chat.ID).Scan(&records); err != nil || records != 0 || f.app.turnRunning(f.chat.ID) {
+		t.Fatalf("revoked upload created recording or turn: %d recordings, %v", records, err)
+	}
+}
+
+func TestQueuedVoiceEditPreservesRecordingAndOrder(t *testing.T) {
+	f := newQueueFixture(t, chatmodel.BackendCodex)
+	transcriber := &stubTranscriber{res: asr.Result{Text: "original transcript"}}
+	f.app.asr = asr.New(filepath.Join(f.store.Root(), "asr"), nil)
+	f.app.asr.SetTranscriber(transcriber)
+	f.app.asr.SetEnabled(true)
+	f.run(t, "steer-wait")
+	f.post(t, "messages", map[string]string{"message": "first", "delivery": "queue"}, 202)
+	wav := sampleVoiceWAV(0.5)
+	file := []byte("keep this attachment")
+	upload := postMultipartMessage(t, f.app, f.chat.ID, f.cookie, f.csrf,
+		map[string]string{"message": "context", "delivery": "queue", "client_message_id": "queued-voice"},
+		wav, map[string][]byte{"note.txt": file})
+	if upload.Code != 202 {
+		t.Fatalf("queue upload: %d %s", upload.Code, upload.Body.String())
+	}
+	before := f.post(t, "messages", map[string]string{"message": "last", "delivery": "queue"}, 202)
+	if got := queuedTexts(before); !slices.Equal(got, []string{"first", "context\noriginal transcript", "last"}) {
+		t.Fatalf("queued texts: %q", got)
+	}
+	original := before.Queued[1]
+	if original.Voice == nil {
+		t.Fatal("missing queued recording")
+	}
+	checkRecording := func() {
+		t.Helper()
+		request := localRequest(http.MethodGet, original.Voice.URL, nil)
+		request.AddCookie(f.cookie)
+		result := httptest.NewRecorder()
+		f.app.ServeHTTP(result, request)
+		if result.Code != http.StatusOK || !bytes.Equal(result.Body.Bytes(), wav) {
+			t.Fatalf("original recording not preserved: status %d, %d audio bytes", result.Code, result.Body.Len())
+		}
+	}
+	f.post(t, "queue", map[string]string{"id": original.ID, "action": "edit"}, 409)
+	for _, message := range []string{"", "  ", "/goal new objective", strings.Repeat("x", chatmodel.MaxMessageBytes+1)} {
+		f.post(t, "queue", map[string]string{"id": original.ID, "action": "edit_voice", "message": message}, 400)
+	}
+	f.post(t, "queue", map[string]string{"id": original.ID, "action": "edit_voice"}, 400)
+	f.post(t, "queue", map[string]string{"id": before.Queued[0].ID, "action": "edit_voice", "message": "wrong kind"}, 409)
+	if got := queuedTexts(f.snapshot()); !slices.Equal(got, queuedTexts(before)) {
+		t.Fatalf("failed edit changed the queue: %q", got)
+	}
+	checkRecording()
+
+	const corrected = "context\ncorrected transcript"
+	after := f.post(t, "queue", map[string]string{"id": original.ID, "action": "edit_voice", "message": corrected}, 200)
+	if got := queuedTexts(after); !slices.Equal(got, []string{"first", corrected, "last"}) {
+		t.Fatalf("edited queue: %q", got)
+	}
+	updated := after.Queued[1]
+	if updated.ID != original.ID || updated.ClientMessageID != original.ClientMessageID || updated.CreatedAt != original.CreatedAt ||
+		!slices.Equal(updated.Attachments, []string{"note.txt"}) || updated.Voice == nil || updated.Voice.ID != original.Voice.ID || updated.Voice.URL != original.Voice.URL {
+		t.Fatalf("edit replaced the queued input: before %+v, after %+v", original, updated)
+	}
+	w := apiRequest(f.app, http.MethodPost, "/api/chats/"+f.chat.ID+"/queue", `{"id":"`+original.ID+`","action":"draft"}`, f.cookie, f.csrf)
+	var draft queuedDraft
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &draft) != nil || len(draft.Files) != 1 || !bytes.Equal(draft.Files[0].Data, file) {
+		t.Fatalf("ordinary attachment was not preserved: %d %s", w.Code, w.Body.String())
+	}
+	checkRecording()
+	f.post(t, "queue", map[string]string{"id": original.ID, "action": "steer"}, 200)
+	live := waitLiveTurn(t, f.app, f.chat.ID, func(turn chatmodel.Turn) bool {
+		return slices.ContainsFunc(turn.Parts, func(part chatmodel.Part) bool { return part.Text == corrected && part.Voice != nil })
+	})
+	if got := live.Parts; !slices.ContainsFunc(got, func(part chatmodel.Part) bool {
+		return part.Text == corrected && part.Voice != nil && part.Voice.ID == original.Voice.ID
+	}) {
+		t.Fatal("steering did not send the edited text with the original recording")
+	}
+	checkRecording()
 }
 
 // A written steer is owned by the server even after its HTTP wait expires.

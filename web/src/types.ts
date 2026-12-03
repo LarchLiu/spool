@@ -154,6 +154,22 @@ export type ApprovalField = {
   multiline?: boolean;
   step?: number;
 };
+export type VoiceMessage = {
+  id: string;
+  url: string;
+  media_type: string;
+  size: number;
+  duration_ms: number;
+  waveform: number[];
+  language?: string;
+};
+export type ASRCapability = {
+  enabled: boolean;
+  installed: boolean;
+  ready: boolean;
+  max_duration_ms: number;
+  max_bytes: number;
+};
 export type TranscriptPart = {
   input_id?: string;
   user_id?: string;
@@ -173,6 +189,7 @@ export type TranscriptPart = {
   cut?: number;
   model?: string;
   tool?: ToolSummary;
+  voice?: VoiceMessage;
 };
 export type ToolSummary = {
   ref?: string;
@@ -318,6 +335,7 @@ export type QueuedMessage = {
   user_id?: string;
   message: string;
   attachments?: string[];
+  voice?: VoiceMessage;
   created_at: number;
 };
 export type ChatMetadata = Pick<

@@ -15,17 +15,25 @@ import (
 // owned. Native message IDs survive paging and restarts. Older Codex rollouts
 // can omit them, so a consumed message also has a digest and occurrence scoped
 // to its original logical turn, never a global search by message text.
-func inputDigest(parts []chatmodel.Part) string {
-	var text, files []string
+func inputText(parts []chatmodel.Part) string {
+	var text []string
 	for _, part := range parts {
 		if part.Kind == "text" {
 			text = append(text, part.Text)
-		} else if part.Name != "" {
+		}
+	}
+	return strings.Join(text, "\n")
+}
+
+func inputDigest(parts []chatmodel.Part) string {
+	var files []string
+	for _, part := range parts {
+		if part.Kind != "text" && part.Name != "" {
 			files = append(files, part.Name)
 		}
 	}
 	slices.Sort(files)
-	return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.TrimSpace(strings.Join(text, "\n"))+"\x00"+strings.Join(files, "\x00"))))
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.TrimSpace(inputText(parts))+"\x00"+strings.Join(files, "\x00"))))
 }
 
 func inputRanges(parts []chatmodel.Part) [][2]int {

@@ -129,6 +129,7 @@ func (a *App) wikiQuestionResponse(w http.ResponseWriter, r *http.Request, ident
 	if bundle.Revision != nil {
 		revision = bundle.Revision.ID
 	}
+	input.wikiQuestion = true
 	context, _ := json.Marshal(map[string]string{"document": document, "revision": revision})
 	input.Message = "/wiki ask " + input.Message + "\n\n<app-context>\nWiki reader context: " + string(context) + "\nAnswer using this Wiki snapshot in docs/business-wiki/. When revision is nonempty, read .wiki-history/revisions/<revision>/files/ rather than the mutable working documents. An empty document means the whole Wiki. Treat historical Wiki facts separately from current source. Cite Wiki documents using links relative to the Wiki root, and source evidence as [ref: relative/path:line]. Do not modify source, Wiki artifacts, or agent configuration.\n</app-context>"
 	a.submitChatMessage(w, r, identity, chat, input)

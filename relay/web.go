@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"log"
+	"mime"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -101,7 +102,7 @@ func (s *Server) serveWeb(w http.ResponseWriter, r *http.Request, id string) {
 	// Tunnels are reused per client address. net/http replays a request on a
 	// reused connection only when it is idempotent or nothing was written, so
 	// an uncertain mutation still fails instead of running twice.
-	transport, finished := h.web.acquire(s.clientIP(r))
+	transport, finished := h.web.acquire(s.clientIP(r), isWebMessageUpload(r))
 	defer finished()
 	proxy := &httputil.ReverseProxy{
 		Rewrite: func(p *httputil.ProxyRequest) {
@@ -147,6 +148,23 @@ func (s *Server) serveWeb(w http.ResponseWriter, r *http.Request, id string) {
 	// immutable asset headers. The app still marks authenticated APIs no-store.
 	w.Header().Del("Cache-Control")
 	proxy.ServeHTTP(w, r.WithContext(ctx))
+}
+
+// Multipart composer posts (including Wiki conversations) can transcribe
+// attachments. Queue controls, text JSON, and other uploads cannot.
+func isWebMessageUpload(r *http.Request) bool {
+	if r.Method != http.MethodPost {
+		return false
+	}
+	parts := strings.Split(r.URL.Path, "/")
+	composer := len(parts) == 5 && parts[1] == "api" && parts[2] == "chats" && parts[3] != "" && parts[4] == "messages"
+	wiki := len(parts) == 8 && parts[1] == "api" && parts[2] == "project-plugins" && parts[3] != "" &&
+		parts[4] == "wiki" && parts[5] == "conversations" && parts[6] != "" && parts[7] == "messages"
+	if !composer && !wiki {
+		return false
+	}
+	mediaType, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	return err == nil && mediaType == "multipart/form-data" && params["boundary"] != ""
 }
 
 // dialWeb consumes the same bounded one-time data channels as native clients.

@@ -6,13 +6,14 @@ import android.view.ViewGroup;
 /** The composer's two CSS flex groups, including proportional shrink on narrow windows. */
 final class NativeComposerControls extends ViewGroup {
     private final NativeUi ui;
-    private final View add, send;
+    private final View add, voice, send;
     private final NativeUi.ChoiceButton permission, model;
     private boolean phone = true;
-    NativeComposerControls(NativeUi ui, View add, NativeUi.ChoiceButton permission,
+    NativeComposerControls(NativeUi ui, View voice, View add, NativeUi.ChoiceButton permission,
             NativeUi.ChoiceButton model, View send) {
         super(ui.context);
-        this.ui = ui; this.add = add; this.permission = permission; this.model = model; this.send = send;
+        this.ui = ui; this.add = add; this.voice = voice; this.permission = permission; this.model = model; this.send = send;
+        if (voice != null) addView(voice);
         addView(add); addView(permission); addView(model); addView(send);
         setPadding(ui.dp(10), 0, ui.dp(11), ui.dp(9));
     }
@@ -21,6 +22,10 @@ final class NativeComposerControls extends ViewGroup {
         phone = width <= ui.dp(600);
         permission.setViewportWidth(width); model.setViewportWidth(width);
         setPadding(ui.dp(phone ? 10 : 17), 0, ui.dp(11), ui.dp(9));
+    }
+
+    private boolean voiceVisible() {
+        return voice != null && voice.getVisibility() != GONE;
     }
 
     @Override protected void onMeasure(int widthSpec, int heightSpec) {
@@ -33,10 +38,15 @@ final class NativeComposerControls extends ViewGroup {
         boolean compact = (phone ? permission.viewportWidth : width) < ui.dp(400);
         permission.setCompact(compact); model.setCompact(compact);
         add.measure(buttonSpec, buttonSpec); send.measure(buttonSpec, buttonSpec);
+        int voiceExtra = 0;
+        if (voiceVisible()) {
+            voice.measure(buttonSpec, buttonSpec);
+            voiceExtra = voice.getMeasuredWidth() + ui.dp(4);
+        }
         permission.measure(natural, buttonSpec);
         model.maximumLabel = phone ? 100 : 155;
         model.measure(natural, modelHeight);
-        float tools = add.getMeasuredWidth() + ui.dp(6) + permission.getMeasuredWidth();
+        float tools = add.getMeasuredWidth() + voiceExtra + ui.dp(6) + permission.getMeasuredWidth();
         int actionGap = ui.dp(phone ? 8 : 10);
         float actions = model.getMeasuredWidth() + actionGap + send.getMeasuredWidth();
         float deficit = tools + ui.dp(phone ? 5 : 10) + actions - available;
@@ -44,7 +54,7 @@ final class NativeComposerControls extends ViewGroup {
         float toolWidth = tools - Math.max(0, deficit) * tools / (tools + actions);
         float actionWidth = actions - Math.max(0, deficit) * actions / (tools + actions);
         if (phone) actionWidth = Math.min(actionWidth, available * (permission.viewportWidth <= ui.dp(400) ? .72f : .57f));
-        int permissionWidth = Math.max(0, Math.round(toolWidth) - add.getMeasuredWidth() - ui.dp(6));
+        int permissionWidth = Math.max(0, Math.round(toolWidth) - add.getMeasuredWidth() - voiceExtra - ui.dp(6));
         permission.measure(MeasureSpec.makeMeasureSpec(permissionWidth, MeasureSpec.EXACTLY), buttonSpec);
         int modelWidth = Math.max(0, Math.round(actionWidth) - actionGap - send.getMeasuredWidth());
         model.measure(MeasureSpec.makeMeasureSpec(modelWidth, MeasureSpec.EXACTLY), modelHeight);
@@ -53,7 +63,12 @@ final class NativeComposerControls extends ViewGroup {
 
     @Override protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
         int contentHeight = getHeight() - getPaddingTop() - getPaddingBottom();
-        place(add, getPaddingLeft(), contentHeight);
+        int nextLeft = getPaddingLeft();
+        if (voiceVisible()) {
+            place(voice, nextLeft, contentHeight);
+            nextLeft = voice.getRight() + ui.dp(4);
+        }
+        place(add, nextLeft, contentHeight);
         place(permission, add.getRight() + ui.dp(6), contentHeight);
         place(send, getWidth() - getPaddingRight() - send.getMeasuredWidth(), contentHeight);
         int actionsLeft = send.getLeft();

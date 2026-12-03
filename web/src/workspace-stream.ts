@@ -1,4 +1,4 @@
-import type { Agent, Chat, Online, Project } from "./types";
+import type { ASRCapability, Agent, Chat, Online, Project } from "./types";
 import type { ProfileSnapshot } from "./user-profiles";
 import {
   DirectMessageError,
@@ -42,6 +42,7 @@ export function subscribeWorkspaceEvents(
     presence: (value: Online[]) => void;
     profiles: (value: ProfileSnapshot) => void;
     server?: (value: { server_name: string }) => void;
+    asr?: (value: ASRCapability) => void;
     federationTargets?: (value: FederationTarget[]) => void;
     connected: (value: boolean) => void;
     expired: () => void;
@@ -186,6 +187,9 @@ export function subscribeWorkspaceEvents(
       switch (message.type) {
         case "server":
           handlers.server?.(message.data as { server_name: string });
+          break;
+        case "asr":
+          handlers.asr?.(message.data as ASRCapability);
           break;
         case "federation_targets": {
           if (!handlers.federationTargets) break;

@@ -16,7 +16,11 @@ import (
 
 const maxQueuedMessages = 20
 
-var errInvalidMessage = errors.New("message must be nonempty and at most 128 KB")
+var (
+	errInvalidMessage = errors.New("message must be nonempty and at most 128 KB")
+	errQueueMissing   = errors.New("This message is no longer queued")
+	errQueueEditVoice = errors.New("Edit the queued voice transcript in place")
+)
 
 // validateMessage is what any turn requires of its input. A message is held
 // to it before it is queued or steered: one that can never start a turn would
@@ -36,6 +40,10 @@ type queuedMessage struct {
 	input     messageInput
 	options   chatmodel.CodexOptions
 	createdAt int64
+}
+
+func (m *queuedMessage) hasVoice() bool {
+	return m.input.voice != nil && m.input.voice.Saved != nil
 }
 
 // A message handed to the provider for the running turn. Until the model
@@ -72,6 +80,9 @@ func (a *App) queuedMessages(chatID string) []chatmodel.QueuedMessage {
 		for _, file := range entry.input.files {
 			message.Attachments = append(message.Attachments, file.Name)
 		}
+		if entry.hasVoice() {
+			message.Voice = entry.input.voice.Saved.Clone()
+		}
 		messages = append(messages, message)
 	}
 	return messages
@@ -90,6 +101,9 @@ func (a *App) queueChanged(chatID string) {
 func (a *App) queueWhileRunning(chat chatmodel.Session, input messageInput, options chatmodel.CodexOptions, front bool) (bool, error) {
 	a.turnMu.Lock()
 	defer a.turnMu.Unlock()
+	if a.closing {
+		return true, fmt.Errorf("agent service is stopping")
+	}
 	if a.nativeCommandRunning(chat.ID) {
 		return true, fmt.Errorf("a native session command is running")
 	}
@@ -107,6 +121,9 @@ func (a *App) queueWhileRunning(chat chatmodel.Session, input messageInput, opti
 	if a.queues == nil {
 		a.queues = make(map[string][]*queuedMessage)
 	}
+	if err := saveVoiceReceipt(a.store.db, input, chat.ID, ""); err != nil {
+		return true, err
+	}
 	entry := &queuedMessage{id: chatmodel.NewID(), input: input, options: options, createdAt: time.Now().UnixMilli()}
 	if front {
 		a.queues[chat.ID] = append([]*queuedMessage{entry}, a.queues[chat.ID]...)
@@ -120,17 +137,57 @@ func (a *App) queueWhileRunning(chat chatmodel.Session, input messageInput, opti
 func (a *App) takeQueued(chatID, id string) *queuedMessage {
 	a.queueMu.Lock()
 	defer a.queueMu.Unlock()
-	queue := a.queues[chatID]
-	for i, entry := range queue {
+	for i, entry := range a.queues[chatID] {
 		if id == "" || entry.id == id {
-			a.queues[chatID] = append(append([]*queuedMessage(nil), queue[:i]...), queue[i+1:]...)
-			if len(a.queues[chatID]) == 0 {
-				delete(a.queues, chatID)
-			}
+			a.removeQueuedLocked(chatID, i)
 			return entry
 		}
 	}
 	return nil
+}
+
+func (a *App) removeQueuedLocked(chatID string, index int) {
+	queue := slices.Delete(a.queues[chatID], index, index+1)
+	if len(queue) == 0 {
+		delete(a.queues, chatID)
+	} else {
+		a.queues[chatID] = queue
+	}
+}
+
+// editQueued either moves a text message into the client's composer or updates
+// a voice transcript in place, leaving the recording, files and order intact.
+func (a *App) editQueued(chatID, id string, transcript *string, voice bool) error {
+	if id == "" {
+		return errQueueMissing
+	}
+	a.queueMu.Lock()
+	defer a.queueMu.Unlock()
+	for i, entry := range a.queues[chatID] {
+		if entry.id != id {
+			continue
+		}
+		if !voice {
+			if entry.hasVoice() {
+				return errQueueEditVoice
+			}
+			a.store.deleteVoiceReceipt(entry.input.voiceReceipt, chatID)
+			a.removeQueuedLocked(chatID, i)
+			return nil
+		}
+		if !entry.hasVoice() {
+			return errQueueMissing
+		}
+		if transcript == nil || validateMessage(*transcript, 0) != nil {
+			return errInvalidMessage
+		}
+		if err := validateVoicePrompt(*transcript); err != nil {
+			return err
+		}
+		entry.input.Message = *transcript
+		return nil
+	}
+	return errQueueMissing
 }
 
 // moveQueued changes only the selected entry's position. A concurrent enqueue
@@ -223,6 +280,18 @@ func (a *App) startQueued(chatID, id string) error {
 // steering input. The provider accepting it is not yet the model seeing it:
 // the message waits after the turn's output until the provider says which.
 func (a *App) steerTurn(ctx context.Context, chat chatmodel.Session, entry *queuedMessage) error {
+	if entry.hasVoice() || entry.input.voiceReceipt != nil {
+		// A request can still be settling or unbinding an accepted steer after
+		// its turn exits. Keep shutdown from reclaiming the recording or receipt.
+		a.turnMu.Lock()
+		if a.closing {
+			a.turnMu.Unlock()
+			return agent.ErrNoActiveTurn
+		}
+		a.turns.Add(1)
+		a.turnMu.Unlock()
+		defer a.turns.Done()
+	}
 	steerer, ok := a.runner.(interface {
 		Steer(context.Context, agent.SteerRequest) error
 	})
@@ -266,6 +335,18 @@ func (a *App) steerTurn(ctx context.Context, chat chatmodel.Session, entry *queu
 		a.liveMu.Unlock()
 		return err
 	}
+	if entry.hasVoice() {
+		if err := a.store.bindVoiceSteer(chat.ID, current.ID, steer.id, entry.input.voice.Saved.ID, steer.parts); err != nil {
+			a.discardSteeringActor(chat.ID, steer.id)
+			a.liveMu.Unlock()
+			return err
+		}
+	}
+	if err := saveVoiceReceipt(a.store.db, entry.input, chat.ID, ""); err != nil {
+		a.discardSteeringActor(chat.ID, steer.id)
+		a.liveMu.Unlock()
+		return err
+	}
 	// Registered first: the turn may report the message taken before the
 	// provider's answer to this request is read.
 	state.pending = append(state.pending, steer)
@@ -294,8 +375,9 @@ func (a *App) steerTurn(ctx context.Context, chat chatmodel.Session, entry *queu
 		requeued = true
 	case steer.ended:
 		if persistErr := a.store.settleInputActor(chat.ID, steer.id, "", true, 0); persistErr != nil {
-			err = persistErr
+			log.Printf("chat %s: settle steering actor: %v", chat.ID, persistErr)
 		}
+		a.settleSteeringReceipt(chat.ID, current.ID, steer)
 	}
 	a.liveMu.Unlock()
 	if requeued {
@@ -308,7 +390,11 @@ func (a *App) steerTurn(ctx context.Context, chat chatmodel.Session, entry *queu
 func steeringParts(input messageInput, files []chatmodel.AgentAttachment, at int64) []chatmodel.Part {
 	var parts []chatmodel.Part
 	if strings.TrimSpace(input.Message) != "" {
-		parts = append(parts, chatmodel.Part{Role: "user", Kind: "text", Text: input.Message, Timestamp: at})
+		part := chatmodel.Part{Role: "user", Kind: "text", Text: input.Message, Timestamp: at}
+		if input.voice != nil && input.voice.Saved != nil {
+			part.Voice = input.voice.Saved.Clone()
+		}
+		parts = append(parts, part)
 	}
 	for _, file := range files {
 		parts = append(parts, chatmodel.Part{Role: "user", Kind: "context", Name: file.Name, Text: file.Name, FilePath: file.Path, Timestamp: at})
@@ -381,8 +467,15 @@ func (a *App) settleSteeringLocked(chatID string, turn *chatmodel.Turn, id, nati
 		return false, nil
 	}
 	steer := state.pending[at]
-	if err := a.store.settleInputActor(chatID, id, nativeID, taken, inputOccurrence(steer.parts, turn.Parts)); err != nil {
+	occ := inputOccurrence(steer.parts, turn.Parts)
+	if err := a.store.settleInputActor(chatID, id, nativeID, taken, occ); err != nil {
 		return false, err
+	}
+	if taken {
+		a.store.settleVoiceInput(chatID, id, nativeID, occ)
+		a.settleSteeringReceipt(chatID, turn.ID, steer)
+	} else {
+		a.store.unbindVoiceSteer(chatID, id)
 	}
 	state.pending = slices.Delete(state.pending, at, at+1)
 	if taken {
@@ -393,7 +486,14 @@ func (a *App) settleSteeringLocked(chatID string, turn *chatmodel.Turn, id, nati
 	return true, nil
 }
 
+func (a *App) settleSteeringReceipt(chatID, turnID string, steer *steeringMessage) {
+	if err := a.store.settleSilentVoiceReceipt(steer.entry.input, chatID, turnID); err != nil {
+		log.Printf("chat %s: settle voice receipt: %v", chatID, err)
+	}
+}
+
 func (a *App) discardSteeringActor(chatID, inputID string) {
+	a.store.unbindVoiceSteer(chatID, inputID)
 	if err := a.store.settleInputActor(chatID, inputID, "", false, 0); err != nil {
 		log.Printf("chat %s: discard steering actor: %v", chatID, err)
 	}
@@ -424,8 +524,11 @@ func (a *App) endSteeringLocked(chatID, turnID string, requeue bool) bool {
 		} else if requeue || steer.unconfirmed {
 			unseen = append(unseen, steer.entry)
 			a.discardSteeringActor(chatID, steer.id)
-		} else if err := a.store.settleInputActor(chatID, steer.id, "", true, 0); err != nil {
-			log.Printf("chat %s: settle steering actor: %v", chatID, err)
+		} else {
+			if err := a.store.settleInputActor(chatID, steer.id, "", true, 0); err != nil {
+				log.Printf("chat %s: settle steering actor: %v", chatID, err)
+			}
+			a.settleSteeringReceipt(chatID, turnID, steer)
 		}
 	}
 	state.pending = nil
@@ -467,14 +570,26 @@ func (a *App) deliverWhileRunning(ctx context.Context, chat chatmodel.Session, i
 	return queued, err
 }
 
-// queueResponse steers, sends or removes one queued message.
+// queueResponse edits, moves, steers or removes one queued message.
 func (a *App) queueResponse(w http.ResponseWriter, r *http.Request, chat chatmodel.Session, user string) {
 	var input struct {
-		ID       string `json:"id"`
-		Action   string `json:"action"`
-		BeforeID string `json:"before_id"`
+		ID       string  `json:"id"`
+		Action   string  `json:"action"`
+		BeforeID string  `json:"before_id"`
+		Message  *string `json:"message"`
 	}
 	if !decodeJSON(w, r, &input) {
+		return
+	}
+	// Only the internal queue drain can select the oldest entry by empty ID.
+	switch input.Action {
+	case "draft", "edit", "edit_voice", "move", "delete", "steer":
+		if input.ID == "" {
+			apiError(w, 409, errQueueMissing.Error())
+			return
+		}
+	default:
+		apiError(w, 400, "Invalid queue action")
 		return
 	}
 	respond := func() {
@@ -487,33 +602,41 @@ func (a *App) queueResponse(w http.ResponseWriter, r *http.Request, chat chatmod
 	case "draft":
 		draft, ok := a.queuedDraft(chat.ID, input.ID)
 		if !ok {
-			apiError(w, 409, "This message is no longer queued")
+			apiError(w, 409, errQueueMissing.Error())
 			return
 		}
 		apiJSON(w, 200, draft)
-	case "edit":
-		if input.ID == "" || a.takeQueued(chat.ID, input.ID) == nil {
-			apiError(w, 409, "This message is no longer queued")
+	case "edit", "edit_voice":
+		if err := a.editQueued(chat.ID, input.ID, input.Message, input.Action == "edit_voice"); err != nil {
+			status := http.StatusBadRequest
+			if errors.Is(err, errQueueMissing) || errors.Is(err, errQueueEditVoice) {
+				status = http.StatusConflict
+			}
+			apiError(w, status, err.Error())
 			return
 		}
 		a.queueChanged(chat.ID)
 		respond()
 	case "move":
 		if !a.moveQueued(chat.ID, input.ID, input.BeforeID) {
-			apiError(w, 409, "This message is no longer queued")
+			apiError(w, 409, errQueueMissing.Error())
 			return
 		}
 		a.queueChanged(chat.ID)
 		respond()
 	case "delete":
-		if a.takeQueued(chat.ID, input.ID) != nil {
+		if entry := a.takeQueued(chat.ID, input.ID); entry != nil {
+			a.store.deleteVoiceReceipt(entry.input.voiceReceipt, chat.ID)
+			if entry.hasVoice() {
+				a.store.deleteVoiceRecord(chat.ID, entry.input.voice.Saved.ID)
+			}
 			a.queueChanged(chat.ID)
 		}
 		respond()
 	case "steer":
 		entry := a.takeQueued(chat.ID, input.ID)
 		if entry == nil {
-			apiError(w, 409, "This message is no longer queued")
+			apiError(w, 409, errQueueMissing.Error())
 			return
 		}
 		var err error
@@ -533,7 +656,5 @@ func (a *App) queueResponse(w http.ResponseWriter, r *http.Request, chat chatmod
 		}
 		a.queueChanged(chat.ID)
 		respond()
-	default:
-		apiError(w, 400, "Invalid queue action")
 	}
 }

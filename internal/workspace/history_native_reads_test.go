@@ -55,10 +55,6 @@ func nativeCodexThread(t *testing.T, store *Store, thread string) (chatmodel.Ses
 	return chat, path
 }
 
-func readNatively(chat chatmodel.Session) bool {
-	return chat.History != nil && chat.History.Native
-}
-
 func TestSlowCodexReadDelaysNoOtherChat(t *testing.T) {
 	store := testStore(t)
 	fake := &selectiveCodexHistory{fakeCodexHistory: &fakeCodexHistory{count: 3, turnBytes: 10}, entered: make(chan struct{}, 1), release: make(chan struct{})}

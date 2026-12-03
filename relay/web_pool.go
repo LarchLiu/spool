@@ -17,6 +17,11 @@ const (
 	// Client addresses with reusable tunnels per host. Further addresses still
 	// work, with a tunnel per request.
 	webClientLimit = 256
+
+	webResponseHeaderTimeout = 30 * time.Second
+	// Voice messages can spend 5s waiting for ASR, then 45s transcribing.
+	// Leave room for the home server's permission checks and response work.
+	webMessageUploadResponseHeaderTimeout = 75 * time.Second
 )
 
 // webPool reuses tunnels between requests instead of opening one, with its
@@ -43,10 +48,10 @@ func newWebPool(dial func(ctx context.Context, clientIP string) (net.Conn, error
 	return &webPool{dial: dial, clients: make(map[string]*webClient)}
 }
 
-func (p *webPool) transport(clientIP string, reuse bool) *http.Transport {
+func (p *webPool) transport(clientIP string, reuse bool, headerTimeout time.Duration) *http.Transport {
 	return &http.Transport{
 		Proxy: nil, DisableKeepAlives: !reuse, DisableCompression: true,
-		ResponseHeaderTimeout: 30 * time.Second, MaxResponseHeaderBytes: 1 << 20,
+		ResponseHeaderTimeout: headerTimeout, MaxResponseHeaderBytes: 1 << 20,
 		MaxIdleConnsPerHost: webIdleTunnels, IdleConnTimeout: webIdleTimeout,
 		DialTLSContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return p.dial(ctx, clientIP)
@@ -56,7 +61,13 @@ func (p *webPool) transport(clientIP string, reuse bool) *http.Transport {
 
 // acquire returns the transport for one request and a function to call when
 // that request, including a streamed or upgraded response, has finished.
-func (p *webPool) acquire(clientIP string) (http.RoundTripper, func()) {
+func (p *webPool) acquire(clientIP string, messageUpload bool) (http.RoundTripper, func()) {
+	if messageUpload {
+		// Use a dedicated tunnel so regular requests keep their own header
+		// budget and idle pool. An upload is not replayed on a reused tunnel.
+		transport := p.transport(clientIP, false, webMessageUploadResponseHeaderTimeout)
+		return transport, transport.CloseIdleConnections
+	}
 	now := time.Now()
 	p.mu.Lock()
 	var expired []*http.Transport
@@ -71,7 +82,7 @@ func (p *webPool) acquire(clientIP string) (http.RoundTripper, func()) {
 	}
 	client := p.clients[clientIP]
 	if client == nil && !p.closed && len(p.clients) < webClientLimit {
-		client = &webClient{transport: p.transport(clientIP, true)}
+		client = &webClient{transport: p.transport(clientIP, true, webResponseHeaderTimeout)}
 		p.clients[clientIP] = client
 	}
 	if client != nil {
@@ -82,7 +93,7 @@ func (p *webPool) acquire(clientIP string) (http.RoundTripper, func()) {
 		transport.CloseIdleConnections()
 	}
 	if client == nil {
-		transport := p.transport(clientIP, false)
+		transport := p.transport(clientIP, false, webResponseHeaderTimeout)
 		return transport, transport.CloseIdleConnections
 	}
 	return client.transport, func() {

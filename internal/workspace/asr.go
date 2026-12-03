@@ -1,0 +1,156 @@
+package workspace
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+
+	"spool/internal/asr"
+	chatmodel "spool/internal/model"
+)
+
+type ASRCapability struct {
+	Enabled       bool `json:"enabled"`
+	Installed     bool `json:"installed"`
+	Ready         bool `json:"ready"`
+	MaxDurationMs int  `json:"max_duration_ms"`
+	MaxBytes      int  `json:"max_bytes"`
+}
+
+func (a *App) asrCapability() ASRCapability {
+	cap := ASRCapability{
+		MaxDurationMs: chatmodel.MaxVoiceDurationMs,
+		MaxBytes:      chatmodel.MaxVoiceBytes,
+	}
+	if a.asr == nil {
+		return cap
+	}
+	status := a.asr.Status()
+	cap.Enabled = a.asr.Enabled()
+	cap.Installed = status.Installed
+	cap.Ready = a.asrAvailable()
+	return cap
+}
+
+func (a *App) asrAvailable() bool {
+	return !a.voiceStorageUnavailable && a.asr != nil && a.asr.Available()
+}
+
+func (a *App) asrStatusResponse(w http.ResponseWriter, _ *http.Request) {
+	apiJSON(w, http.StatusOK, a.asrCapability())
+}
+
+// Local host management operations, analogous to voxl in remote_desktop.go.
+// Never exposed as remote HTTP endpoints.
+func (s *Service) ASRStatus() asr.Status {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.asrStatusLocked()
+}
+
+func (s *Service) asrStatusLocked() asr.Status {
+	var status asr.Status
+	if s.asr != nil {
+		status = s.asr.Status()
+	}
+	if s.voiceStorageErr != nil {
+		status.StorageUnavailable = true
+		warning := fmt.Errorf("Voice input is unavailable: could not clean up voice storage: %w", s.voiceStorageErr)
+		if status.Error != "" {
+			warning = errors.Join(errors.New(status.Error), warning)
+		}
+		status.Error = warning.Error()
+	}
+	return status
+}
+
+func (s *Service) InstallASR(ctx context.Context, opts asr.InstallOptions) error {
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return fmt.Errorf("service is closed")
+	}
+	manager := s.asr
+	s.workers.Add(1)
+	s.mu.Unlock()
+	defer s.workers.Done()
+	installCtx, cancel := context.WithCancel(s.ctx)
+	defer cancel()
+	stop := context.AfterFunc(ctx, cancel)
+	defer stop()
+	return manager.Install(installCtx, opts)
+}
+
+func (s *Service) BeginASRInstall(opts asr.InstallOptions) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return fmt.Errorf("service is closed")
+	}
+	s.workers.Add(1)
+	if err := s.asr.BeginInstall(s.ctx, opts, s.workers.Done); err != nil {
+		s.workers.Done()
+		return err
+	}
+	return nil
+}
+
+func (s *Service) UninstallASR(ctx context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return fmt.Errorf("service is closed")
+	}
+	settings, err := s.Store.Settings()
+	if err != nil {
+		return err
+	}
+	if err = s.asr.Uninstall(ctx); err != nil {
+		return err
+	}
+	// Stop advertising ASR even if writing the updated setting fails.
+	s.asr.SetEnabled(false)
+	if settings.ASREnabled {
+		settings.ASREnabled = false
+		if err = s.Store.SaveSettings(settings); err != nil {
+			return err
+		}
+	}
+	s.activeSettings.ASREnabled = false
+	if s.app != nil {
+		s.app.configMu.Lock()
+		s.app.settings.ASREnabled = false
+		s.app.configMu.Unlock()
+	}
+	s.Store.changes.publish(changeASR)
+	return nil
+}
+
+func (s *Service) SetASREnabled(enabled bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return fmt.Errorf("service is closed")
+	}
+	if enabled && !s.asr.Status().Installed {
+		return fmt.Errorf("Install ASR locally before enabling voice input.")
+	}
+	settings, err := s.Store.Settings()
+	if err != nil {
+		return err
+	}
+	settings.ASREnabled = enabled
+	if err = s.Store.SaveSettings(settings); err != nil {
+		return err
+	}
+	s.asr.SetEnabled(enabled)
+	s.activeSettings.ASREnabled = enabled
+	if s.app != nil {
+		s.app.configMu.Lock()
+		s.app.settings.ASREnabled = enabled
+		s.app.configMu.Unlock()
+	}
+	s.Store.changes.publish(changeASR)
+	return nil
+}

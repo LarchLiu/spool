@@ -163,14 +163,20 @@ public final class MainActivity extends Activity {
     private boolean delivering, deliveringDraft, editingQueue;
     private int deliveryGeneration, deliveryAuth;
     private static final class Delivery {
-        final String id = UUID.randomUUID().toString(), server, owner, chatID, turnID, message;
+        final String id, server, owner, chatID, turnID, message;
         final boolean steer;
         final long created = System.currentTimeMillis();
         final List<Attachment> files;
+        final JSONObject voice;
+        final File voiceFile;
         String status = "sending";
         Delivery(String server, String owner, String chatID, String turnID, String message, List<Attachment> files, boolean steer) {
-            this.server = server; this.owner = owner;
+            this(UUID.randomUUID().toString(), server, owner, chatID, turnID, message, files, steer, null, null);
+        }
+        Delivery(String id, String server, String owner, String chatID, String turnID, String message, List<Attachment> files, boolean steer, JSONObject voice, File voiceFile) {
+            this.id = id; this.server = server; this.owner = owner;
             this.chatID = chatID; this.turnID = turnID; this.message = message; this.files = files; this.steer = steer;
+            this.voice = voice; this.voiceFile = voiceFile;
         }
     }
     private final List<Delivery> localDeliveries = new ArrayList<>();
@@ -200,7 +206,36 @@ public final class MainActivity extends Activity {
     private String adbAvailability;
     private boolean adbAvailabilityBusy;
     private static final int ADB_NOTIFICATION_PERMISSION = 13;
+    private static final int VOICE_RECORD_PERMISSION = 14;
     private int adbPermissionPort, adbPermissionSession = -1;
+    private NativeGoalRequest voicePermission;
+    private boolean voicePermissionPending;
+    private NativeDialog voiceQueueEditor;
+    private VoiceSend voiceSend;
+    private boolean asrReady;
+    private int asrMaxDurationMs = NativeVoiceRecorder.MAX_DURATION_MS;
+    private int asrMaxBytes = NativeVoiceRecorder.MAX_BYTES;
+    private static final String VOICE_PREVIEW_KEY = "composer-voice-preview";
+    private boolean voiceMode, voiceRecording;
+    private NativeGoalRequest voiceInputScope;
+    private long voiceRecordStartedAt;
+    private NativeVoiceRecorder voiceRecorder;
+    private NativeVoiceRecorder.RecordedVoice voiceClip;
+    private NativeVoicePlayer voicePlayer;
+    private final Map<String, java.io.File> localVoiceFiles = new HashMap<>();
+    private final Runnable voiceRecordTick = new Runnable() {
+        @Override public void run() {
+            main.removeCallbacks(this);
+            if (!voiceRecording) return;
+            int elapsed = (int) (android.os.SystemClock.elapsedRealtime() - voiceRecordStartedAt);
+            if (composerView != null && composerView.voiceBar != null) composerView.voiceBar.updateElapsed(elapsed);
+            if (elapsed >= asrMaxDurationMs) {
+                finishVoiceRecording();
+                return;
+            }
+            main.postDelayed(this, 100);
+        }
+    };
     private final Runnable adbPoll = this::refreshAdbAvailability;
     private NativeFileBrowser fileBrowser;
     private android.app.Dialog projectPluginWindow;
@@ -223,6 +258,8 @@ public final class MainActivity extends Activity {
     private LinearLayout failedSendRows;
     private List<NativeSubmission<Attachment>> displayedFailedSends = java.util.Collections.emptyList();
     private boolean failedSendEditable;
+    private List<VoiceDraft> displayedFailedVoices = java.util.Collections.emptyList();
+    private boolean failedVoiceRetryable;
     private final Map<String, Draft> editedQueueDrafts = new HashMap<>();
     private final Map<String, NativeActivityList.State> activityStates = new java.util.LinkedHashMap<>() {
         @Override protected boolean removeEldestEntry(Map.Entry<String, NativeActivityList.State> entry) { return size() > 200; }
@@ -370,9 +407,52 @@ public final class MainActivity extends Activity {
         long touched;
         final List<Attachment> files = new ArrayList<>();
         final List<NativeSubmission<Attachment>> failed = new ArrayList<>();
+        final List<VoiceDraft> failedVoices = new ArrayList<>();
         boolean occupied() { return !text.isEmpty() || !files.isEmpty(); }
-        boolean empty() { return !occupied() && failed.isEmpty(); }
-        void clear() { text = ""; files.clear(); failed.clear(); }
+        boolean empty() { return !occupied() && failed.isEmpty() && failedVoices.isEmpty(); }
+        void clearVoices() {
+            for (VoiceDraft voice : failedVoices) voice.recorded.deleteLocalFile();
+            failedVoices.clear();
+        }
+        void clear() { text = ""; files.clear(); failed.clear(); clearVoices(); }
+    }
+
+    private record VoiceOptions(String backend, String model, String effort, String permission) {}
+
+    /** A retry resends this snapshot, not the contents of the live composer. */
+    private static final class VoiceDraft {
+        final String id = UUID.randomUUID().toString();
+        final String message;
+        final List<Attachment> files;
+        final NativeVoiceRecorder.RecordedVoice recorded;
+        boolean uncertain;
+        JSONObject createdChat;
+        VoiceOptions unadoptedChatOptions;
+
+        VoiceDraft(String message, List<Attachment> files, NativeVoiceRecorder.RecordedVoice recorded) {
+            this.message = message; this.files = new ArrayList<>(files); this.recorded = recorded;
+        }
+
+        long bytes() { return draftBytes(message, files) + recorded.wavBytes.length; }
+    }
+
+    private static final class VoiceSend {
+        final VoiceDraft voice;
+        final Draft draft;
+        final String project, server, owner;
+        final NativeSubmission<Attachment> submission;
+        final Delivery delivery;
+        final JSONObject previousChat;
+        String destination;
+        volatile boolean destinationRemoved;
+
+        VoiceSend(VoiceDraft voice, Draft draft, String project, String server, String owner, String destination,
+                  NativeSubmission<Attachment> submission, Delivery delivery, JSONObject previousChat) {
+            this.voice = voice; this.draft = draft; this.project = project; this.server = server; this.owner = owner;
+            this.destination = destination; this.submission = submission; this.delivery = delivery; this.previousChat = previousChat;
+        }
+
+        String optimisticID() { return "pending-voice-" + voice.id; }
     }
 
     private interface Result {
@@ -395,6 +475,8 @@ public final class MainActivity extends Activity {
     public void onCreate(Bundle state) {
         super.onCreate(state);
         AdbShareService.clearOrphanedNotifications(this);
+        java.io.File[] staleVoiceFiles = NativeVoiceRecorder.staleTempFiles(new java.io.File(getCacheDir(), "voice"));
+        if (staleVoiceFiles.length > 0) io.execute(() -> NativeVoiceRecorder.deleteTempFiles(staleVoiceFiles));
         useMarkwonHistory = true;
         // Production always uses the recycler; debug builds retain a persisted comparison switch.
         if ((getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
@@ -626,8 +708,7 @@ public final class MainActivity extends Activity {
     private void trimDraftCache() {
         List<Map<String, Draft>> caches = new ArrayList<>();
         caches.add(drafts);
-        for (Map.Entry<String, ServerWorkspace> state : serverWorkspaces.entrySet())
-            if (!state.getKey().equals(serverProfiles.selected)) caches.add(state.getValue().drafts);
+        for (ServerWorkspace state : serverWorkspaces.values()) caches.add(state.drafts);
         int count = 0, attachments = 0;
         long bytes = 0;
         List<Runnable> evict = new ArrayList<>();
@@ -636,12 +717,13 @@ public final class MainActivity extends Activity {
         for (Map<String, Draft> cache : caches) {
             for (Map.Entry<String, Draft> entry : cache.entrySet()) {
                 Draft value = entry.getValue();
-                count += 1 + value.failed.size();
+                count += 1 + value.failed.size() + value.failedVoices.size();
                 attachments += value.files.size(); bytes += draftBytes(value.text, value.files);
+                for (VoiceDraft voice : value.failedVoices) { attachments += voice.files.size(); bytes += voice.bytes(); }
                 for (NativeSubmission<Attachment> failed : value.failed) {
                     attachments += failed.files.size(); bytes += draftBytes(failed.message, failed.files);
                 }
-                if (value != active) {
+                if (value != active && (voiceSend == null || value != voiceSend.draft)) {
                     String key = entry.getKey();
                     entries.add(value); evict.add(() -> cache.remove(key));
                 }
@@ -653,16 +735,23 @@ public final class MainActivity extends Activity {
         for (int i : order) {
             if (count <= DRAFT_COUNT_LIMIT && attachments <= DRAFT_FILE_LIMIT && bytes <= DRAFT_BYTE_LIMIT) break;
             Draft value = entries.get(i);
-            evict.get(i).run(); count -= 1 + value.failed.size();
+            evict.get(i).run(); count -= 1 + value.failed.size() + value.failedVoices.size();
             attachments -= value.files.size(); bytes -= draftBytes(value.text, value.files);
             for (NativeSubmission<Attachment> failed : value.failed) {
                 attachments -= failed.files.size(); bytes -= draftBytes(failed.message, failed.files);
             }
+            for (VoiceDraft voice : value.failedVoices) { attachments -= voice.files.size(); bytes -= voice.bytes(); }
+            value.clearVoices();
         }
-        while (active != null && !active.failed.isEmpty()
-                && (count > DRAFT_COUNT_LIMIT || attachments > DRAFT_FILE_LIMIT || bytes > DRAFT_BYTE_LIMIT)) {
-            NativeSubmission<Attachment> failed = active.failed.remove(0);
-            count--; attachments -= failed.files.size(); bytes -= draftBytes(failed.message, failed.files);
+        while (active != null && (count > DRAFT_COUNT_LIMIT || attachments > DRAFT_FILE_LIMIT || bytes > DRAFT_BYTE_LIMIT)) {
+            if (!active.failed.isEmpty()) {
+                NativeSubmission<Attachment> failed = active.failed.remove(0);
+                count--; attachments -= failed.files.size(); bytes -= draftBytes(failed.message, failed.files);
+            } else if (!active.failedVoices.isEmpty()) {
+                VoiceDraft voice = active.failedVoices.remove(0);
+                count--; attachments -= voice.files.size(); bytes -= voice.bytes();
+                voice.recorded.deleteLocalFile();
+            } else break;
         }
     }
 
@@ -693,6 +782,9 @@ public final class MainActivity extends Activity {
     }
 
     private void detachComposer() {
+        resetVoiceInput();
+        closeVoiceQueueEditor();
+        resetVoicePlayer();
         if (remoteAgents != null) remoteAgents.reset();
         if (composer != null) {
             composer.setFocusable(false);
@@ -844,6 +936,9 @@ public final class MainActivity extends Activity {
             return;
         }
         closeChatMenu();
+        stopVoiceCapture();
+        if (voicePlayer != null) voicePlayer.stop(VOICE_PREVIEW_KEY);
+        closeVoiceQueueEditor();
         clearSidebarPreparation();
         if (ui != null) ui.dismissMenus();
         if (remoteAgents != null) remoteAgents.suspend();
@@ -938,6 +1033,10 @@ public final class MainActivity extends Activity {
         if (settingsServer() == null) { addServer(); return; }
         if (settingsOpen) return;
         closeAppearance();
+        voicePermission = null;
+        stopVoiceCapture();
+        if (voicePlayer != null) voicePlayer.stop(VOICE_PREVIEW_KEY);
+        closeVoiceQueueEditor();
         captureDraft();
         ui.dismissMenus();
         closePeople();
@@ -996,6 +1095,7 @@ public final class MainActivity extends Activity {
         connectionText = null;
         connectionHint = null;
         monitor.setActive(false);
+        updateComposer();
     }
 
     private void dismissSettingsDialog() {
@@ -1352,15 +1452,16 @@ public final class MainActivity extends Activity {
 
     private void beginNetworkHandoff() {
         finishFederation();
-        saveServerWorkspace(); closeDesktop(); stopStreams();
         // The draft was cleared when it was sent to the queue, and its answer will not arrive.
-        final boolean unanswered = delivering() && deliveringDraft;
+        final boolean unanswered = delivering() && deliveringDraft || voiceSend != null;
+        interruptVoiceSend();
+        saveServerWorkspace(false); closeDesktop(); stopStreams();
         for (Delivery delivery : localDeliveries) if (delivery.status.equals("sending")) delivery.status = "failed";
         ++generation; ++authEpoch; sessionCheckBusy = false;
         monitor.stop(); recovery.stop();
         client = null; connected = false; connecting = true;
         if (pendingSend != null || unanswered) {
-            goalError = tr("Send status unknown. The message may have arrived; it will not be retried automatically.", "发送状态未知，消息可能已送达，不会自动重发。");
+            goalError = unknownSendStatus();
             pendingSend = null;
         }
         busy = true; updateComposer(); updateConnectionSettings(); renderNavigation();
@@ -1388,7 +1489,9 @@ public final class MainActivity extends Activity {
             acceptConnectionHealth(client, generation, candidate.health, candidate.health.healthy());
             updateConnectionSettings(); return;
         }
-        saveServerWorkspace(); closeDesktop(); stopStreams();
+        final boolean interruptedVoice = voiceSend != null;
+        interruptVoiceSend();
+        saveServerWorkspace(false); closeDesktop(); stopStreams();
         final boolean retained = user != null;
         for (Delivery delivery : localDeliveries) if (delivery.status.equals("sending")) delivery.status = "failed";
         ++generation; ++authEpoch; sessionCheckBusy = false;
@@ -1396,8 +1499,8 @@ public final class MainActivity extends Activity {
         client = candidate.client; origin = candidate.endpoint.origin; connectionMode = candidate.endpoint.mode;
         connected = false; connecting = true; connectionInfo = null; routeFailures = 0;
         getPreferences(MODE_PRIVATE).edit().putString("serverOrigin", origin).putString("connectionMode", connectionMode.value).apply();
-        if (pendingSend != null) {
-            goalError = tr("Send status unknown. The message may have arrived; it will not be retried automatically.", "发送状态未知，消息可能已送达，不会自动重发。");
+        if (pendingSend != null || interruptedVoice) {
+            goalError = unknownSendStatus();
             pendingSend = null;
         }
         busy = false;
@@ -1757,7 +1860,7 @@ public final class MainActivity extends Activity {
     private void disconnect() {
         if (serverProfiles.active() == null) return;
         rememberAccount();
-        saveServerWorkspace();
+        saveServerWorkspace(true);
         connectionWanted = false; routeSelecting = false; routeLoginRequired = false;
         serverProfiles.active().enabled = false; saveServers();
         ServerRuntime runtime = serverRuntimes.get(serverProfiles.selected);
@@ -1818,11 +1921,18 @@ public final class MainActivity extends Activity {
         modelSelectionMemory.clear();
         closeChatMenu();
         chatActionPending = "";
-        if (forget) serverWorkspaces.remove(serverProfiles.selected);
+        if (forget) discardServerWorkspace(serverProfiles.selected);
         workspaceUserID = ""; workspaceCached = false;
         if (sidebar != null && !sidebarPageDeferred) sidebar.deactivate();
         closeDesktop();
         setDesktopAvailable(false);
+        asrReady = false;
+        asrMaxDurationMs = NativeVoiceRecorder.MAX_DURATION_MS;
+        asrMaxBytes = NativeVoiceRecorder.MAX_BYTES;
+        resetVoiceInput();
+        closeVoiceQueueEditor();
+        resetVoicePlayer();
+        discardVoiceSends();
         closeAdbDialog();
         // A tab switch retains the server's share; clearing its login still stops it.
         adbAvailability = null;
@@ -1922,7 +2032,6 @@ public final class MainActivity extends Activity {
                 object(),
                 value -> {
                     forgetAccount();
-                    serverWorkspaces.remove(serverProfiles.selected);
                     ServerRuntime runtime = serverRuntimes.get(serverProfiles.selected);
                     if (runtime != null) runtime.candidate = null;
                     stopStreams();
@@ -2062,7 +2171,7 @@ public final class MainActivity extends Activity {
             removeAdbSession(server);
             ServerRuntime runtime = serverRuntimes.remove(server.id);
             if (runtime != null) { stopServerFeed(runtime); if (runtime.router != null) closing.add(runtime.router.stop()); }
-            serverWorkspaces.remove(server.id);
+            discardServerWorkspace(server.id);
         }
         serverProfiles.entries.removeAll(dependents);
         removed.enabled = false;
@@ -2071,7 +2180,7 @@ public final class MainActivity extends Activity {
         ConnectionRouter<Client> previousRouter = previous == null ? connectionRouter : previous.router;
         if (previousRouter != null) closing.add(previousRouter.stop());
         Client previousClient = client;
-        stopStreams(); clearWorkspace(); serverWorkspaces.remove(removed.id);
+        stopStreams(); clearWorkspace();
         removeAdbSession(removed);
         ++generation; monitor.stop(); recovery.stop(); main.removeCallbacks(connectionRetry);
         connectionWanted = false; routeSelecting = routeLoginRequired = connected = connecting = false;
@@ -2136,7 +2245,7 @@ public final class MainActivity extends Activity {
             NativeChatState.put(account, "source_server_id", server.account.optString("source_server_id"));
         }
         ServerWorkspace cached = serverWorkspaces.get(server.id);
-        if (cached != null && !cached.userID.equals(account.optString("id"))) serverWorkspaces.remove(server.id);
+        if (cached != null && !cached.userID.equals(account.optString("id"))) discardServerWorkspace(server.id);
         if (server.account.toString().equals(account.toString())) return;
         server.account = account; saveServers();
     }
@@ -2151,6 +2260,7 @@ public final class MainActivity extends Activity {
     }
 
     private void recordActiveSession(Client captured, JSONObject value) {
+        if (value != null && value.optJSONObject("asr") != null) applyASR(value.optJSONObject("asr"));
         ServerRuntime runtime = serverRuntimes.get(serverProfiles.selected);
         if (runtime == null) return;
         ++runtime.sessionEpoch;
@@ -2180,7 +2290,7 @@ public final class MainActivity extends Activity {
         if (server == null) return;
         AdbSession sharing = adbSessions.get(server.id);
         if (sharing != null) sharing.share.stop();
-        serverWorkspaces.remove(server.id);
+        discardServerWorkspace(server.id);
         ServerRuntime runtime = serverRuntimes.get(server.id);
         stopServerFeed(runtime);
         if (runtime != null) {
@@ -2194,13 +2304,25 @@ public final class MainActivity extends Activity {
         if (!server.id.equals(serverProfiles.selected)) { updateConnectionSettings(); renderNavigation(); }
     }
 
-    private void saveServerWorkspace() {
+    private void discardServerWorkspace(String id) {
+        ServerWorkspace state = serverWorkspaces.remove(id);
+        if (state == null) return;
+        for (Draft value : state.drafts.values()) value.clear();
+        state.drafts.clear();
+    }
+
+    private void saveServerWorkspace(boolean parkDrafts) {
         String owner = user != null && !routeLoginRequired ? user.optString("id") : workspaceUserID;
         if (owner.isEmpty() || serverProfiles.active() == null) return;
         if ((user == null || routeLoginRequired) && !owner.equals(serverProfiles.active().account.optString("id"))) return;
+        // Resolve the interrupted send against its original account/chat before changing either.
+        if (parkDrafts) interruptVoiceSend();
         captureDraft();
         ServerWorkspace state = serverWorkspaces.get(serverProfiles.selected);
-        if (state == null || !owner.equals(state.userID)) state = new ServerWorkspace();
+        if (state == null || !owner.equals(state.userID)) {
+            discardServerWorkspace(serverProfiles.selected);
+            state = new ServerWorkspace();
+        }
         state.userID = owner; state.projectID = projectID; state.chatID = chatID; state.chat = chat;
         state.backend = backend; state.model = model; state.effort = effort; state.permission = permission;
         state.projects = projects; state.chats = chats; state.agents = agents; state.profiles = profiles;
@@ -2210,16 +2332,17 @@ public final class MainActivity extends Activity {
         state.notifications.copyFrom(sessionNotifications);
         state.directory.copyFrom(profileCache); state.history.copyFrom(historyScrollState);
         state.activityStates.clear(); state.activityStates.putAll(activityStates);
-        state.drafts.clear();
-        for (Map.Entry<String, Draft> entry : drafts.entrySet()) {
-            Draft value = entry.getValue();
-            if (value.empty()) continue;
-            Draft copy = new Draft(); copy.project = value.project; copy.touched = value.touched;
-            copy.text = value.text; copy.files.addAll(value.files); copy.failed.addAll(value.failed);
-            state.drafts.put(entry.getKey(), copy);
+        if (parkDrafts) {
+            // Transfer ownership of the WAVs, rather than aliasing them across both maps.
+            // In-place connection handoffs leave the visible drafts and their ownership intact.
+            for (Map.Entry<String, Draft> entry : drafts.entrySet()) {
+                if (entry.getValue().empty()) continue;
+                Draft replaced = state.drafts.put(entry.getKey(), entry.getValue());
+                if (replaced != null) replaced.clear();
+            }
+            drafts.clear();
         }
         serverWorkspaces.put(serverProfiles.selected, state);
-        trimDraftCache();
         workspaceUserID = owner; workspaceCached = state.cached;
         ServerRuntime runtime = serverRuntimes.get(serverProfiles.selected);
         if (user != null && !routeLoginRequired && runtime != null && runtime.candidate != null && runtime.candidate.client == client) {
@@ -2239,7 +2362,7 @@ public final class MainActivity extends Activity {
         }
         ServerWorkspace state = serverWorkspaces.get(serverProfiles.selected);
         if (state == null) return;
-        if (!state.userID.equals(owner)) { serverWorkspaces.remove(serverProfiles.selected); return; }
+        if (!state.userID.equals(owner)) { discardServerWorkspace(serverProfiles.selected); return; }
         projectID = state.projectID; chatID = state.chatID; chat = state.chat;
         backend = state.backend; model = state.model; effort = state.effort; permission = state.permission;
         projects = state.projects; chats = state.chats; agents = state.agents; profiles = state.profiles;
@@ -2247,7 +2370,12 @@ public final class MainActivity extends Activity {
         sidebarState.copyFrom(state.sidebar); navigation.copyFrom(state.navigation);
         sessionNotifications.copyFrom(state.notifications);
         profileCache.copyFrom(state.directory); historyScrollState.copyFrom(state.history);
-        activityStates.putAll(state.activityStates); drafts.putAll(state.drafts); state.drafts.clear();
+        activityStates.putAll(state.activityStates);
+        for (Map.Entry<String, Draft> entry : state.drafts.entrySet()) {
+            Draft replaced = drafts.put(entry.getKey(), entry.getValue());
+            if (replaced != null) replaced.clear();
+        }
+        state.drafts.clear();
         workspaceUserID = state.userID; workspaceCached = state.cached;
     }
 
@@ -2270,7 +2398,7 @@ public final class MainActivity extends Activity {
             if (sameConnectionAddresses(previous.plan, connectionDraft)) previous.plan = connectionDraft;
             else shareConnectionPlan(previous, connectionDraft);
         }
-        saveServerWorkspace(); closeDesktop();
+        saveServerWorkspace(true); closeDesktop();
         parkWorkspaceStream(previous);
         stopStreams();
         if (sidebar != null && panel.equals("sidebar")) deferWorkspacePage();
@@ -2392,7 +2520,7 @@ public final class MainActivity extends Activity {
         if (previous != null && !previous.federationAccount.equals(owner.accountKey())) {
             ServerRuntime old = serverRuntimes.remove(previous.id);
             if (old != null) { stopServerFeed(old); if (old.router != null) old.router.stop(); }
-            serverWorkspaces.remove(previous.id);
+            discardServerWorkspace(previous.id);
         }
         final ServerProfiles.Server server = serverProfiles.trustedProfile(route, owner.server, target.id, owner.accountKey());
         saveServers();
@@ -2513,7 +2641,7 @@ public final class MainActivity extends Activity {
             removeAdbSession(server);
             ServerRuntime runtime = serverRuntimes.remove(server.id);
             if (runtime != null) { stopServerFeed(runtime); if (runtime.router != null) runtime.router.stop(); }
-            serverWorkspaces.remove(server.id);
+            discardServerWorkspace(server.id);
         }
         if (selected == null || !selected.trusted() || trustedProfileCurrent(selected)) return false;
         String source = selected.federationSource;
@@ -2668,6 +2796,7 @@ public final class MainActivity extends Activity {
         if (auth.isEmpty()) { stopServerFeed(runtime); return; }
         ServerWorkspace cache = serverWorkspaces.get(server.id);
         if (cache == null || !cache.userID.equals(candidate.session.userID)) {
+            discardServerWorkspace(server.id);
             cache = new ServerWorkspace(); cache.userID = candidate.session.userID;
             serverWorkspaces.put(server.id, cache);
         }
@@ -3103,7 +3232,8 @@ public final class MainActivity extends Activity {
         historyViewport.addView(markwonHistory != null ? markwonHistory : history, new FrameLayout.LayoutParams(-1, -1));
         page.addView(historyViewport, new LinearLayout.LayoutParams(-1, 0, 1));
         composerView = ui.new Composer(composerHint(), this::pickFiles, this::chooseModel,
-                this::choosePermission, this::sendOrStop);
+                this::choosePermission, this::sendOrStop, this::toggleVoiceMode,
+                this::startVoiceRecording, this::finishVoiceRecording, this::cancelVoiceTake, this::playVoiceClip);
         if (remoteAgents == null) remoteAgents = new NativeRemoteAgents(new NativeRemoteAgents.Host() {
             public void request(JSONObject input, java.util.function.Consumer<Object> done, java.util.function.Consumer<Exception> failed) {
                 api("/federation/agents", input, done::accept, failed);
@@ -3130,6 +3260,7 @@ public final class MainActivity extends Activity {
         composerView.commands.queue = () -> deliver(false);
         failedSendRows = ui.column();
         displayedFailedSends = java.util.Collections.emptyList();
+        displayedFailedVoices = java.util.Collections.emptyList();
         composerView.addView(failedSendRows, composerView.indexOfChild(composerView.box), new LinearLayout.LayoutParams(-1, -2));
         touchDraft(draft());
         composer.setText(draft().text);
@@ -3177,10 +3308,17 @@ public final class MainActivity extends Activity {
 
     private void updateFailedSends() {
         Draft current = draft();
+        if (chat != null) current.failedVoices.removeIf(voice -> {
+            if (!hasVoiceReceipt(chat, voice.id)) return false;
+            voice.recorded.deleteLocalFile(); return true;
+        });
         List<NativeSubmission<Attachment>> failed = writable() ? current.failed : java.util.Collections.emptyList();
-        boolean editable = !current.occupied();
-        if (displayedFailedSends.equals(failed) && failedSendEditable == editable) return;
+        List<VoiceDraft> voices = writable() ? current.failedVoices : java.util.Collections.emptyList();
+        boolean editable = !current.occupied(), retryable = voiceClip == null && canSendVoice();
+        if (displayedFailedSends.equals(failed) && failedSendEditable == editable
+                && displayedFailedVoices.equals(voices) && failedVoiceRetryable == retryable) return;
         displayedFailedSends = new ArrayList<>(failed); failedSendEditable = editable;
+        displayedFailedVoices = new ArrayList<>(voices); failedVoiceRetryable = retryable;
         failedSendRows.removeAllViews();
         for (NativeSubmission<Attachment> send : displayedFailedSends) {
             LinearLayout row = ui.row();
@@ -3192,6 +3330,29 @@ public final class MainActivity extends Activity {
             } : null), new LinearLayout.LayoutParams(0, -2, 1));
             row.addView(ui.icon("close", 15, ui.t("Dismiss"), () -> {
                 if (draft() == current && current.failed.remove(send)) updateComposer();
+            }), new LinearLayout.LayoutParams(dp(32), dp(32)));
+            failedSendRows.addView(row);
+        }
+        for (VoiceDraft voice : displayedFailedVoices) {
+            LinearLayout row = ui.row(); row.setGravity(Gravity.CENTER_VERTICAL);
+            row.addView(ui.decorativeIcon("mic", 14), new LinearLayout.LayoutParams(dp(24), dp(24)));
+            LinearLayout details = new LinearLayout(this); details.setOrientation(LinearLayout.VERTICAL);
+            details.addView(ui.text(ui.t("Send failed") + " · " + NativeVoiceRecorder.formatDuration(voice.recorded.durationMs), 12, ui.error));
+            String preview = voice.message.trim();
+            if (preview.isEmpty() && !voice.files.isEmpty()) preview = voice.files.get(0).name;
+            if (!preview.isEmpty()) {
+                TextView caption = ui.text(preview, 12, ui.muted);
+                caption.setSingleLine(true); caption.setEllipsize(TextUtils.TruncateAt.END);
+                details.addView(caption);
+            }
+            row.addView(details, new LinearLayout.LayoutParams(0, -2, 1));
+            View retry = ui.quietButton(ui.t("Retry"), () -> retryVoice(current, voice));
+            retry.setEnabled(retryable);
+            row.addView(retry);
+            row.addView(ui.icon("close", 15, ui.t("Dismiss"), () -> {
+                if (draft() == current && current.failedVoices.remove(voice)) {
+                    voice.recorded.deleteLocalFile(); updateComposer();
+                }
             }), new LinearLayout.LayoutParams(dp(32), dp(32)));
             failedSendRows.addView(row);
         }
@@ -3243,14 +3404,23 @@ public final class MainActivity extends Activity {
                 foreground && !destroyed, writable(), busy, running, federationTargets);
         boolean remote = remoteAgents != null && remoteAgents.targeted();
         boolean remoteBusy = remoteAgents != null && remoteAgents.busy();
+        boolean taskSession = chat != null && chat.optString("origin_kind").equals("project_task");
+        boolean showVoice = asrReady && !remote && !taskSession && !projectID.isEmpty();
+        if (!showVoice || !writable() || (voiceInputScope != null && !voiceInputCurrent())) resetVoiceInput();
+        if (voiceMode && composer.hasFocus()) {
+            ((android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE))
+                    .hideSoftInputFromWindow(composer.getWindowToken(), 0);
+            composer.clearFocus();
+        }
+        composerView.bindVoice(showVoice, voiceMode, voiceRecording, voiceClip);
+        if (composerView.voice != null) composerView.voice.setEnabled(writable());
         composerView.commands.catalog(backend, agentCommands(), commandCatalogMessage());
         composerView.commands.bind(writable(), busy || remoteBusy, running);
         composerView.commands.notice(goalNotice, () -> { goalNotice = ""; updateComposer(); });
         composerView.commands.error(goalError, () -> { goalError = ""; updateComposer(); });
         updateFailedSends();
         boolean editing = delivering() && editingQueue;
-        boolean taskSession=chat!=null&&chat.optString("origin_kind").equals("project_task");
-        boolean enabled = writable() && !editing && !remoteBusy && !taskSession;
+        boolean enabled = writable() && !editing && !remoteBusy && !taskSession && !voiceMode;
         boolean focused = composer.hasFocus();
         composer.setEnabled(enabled);
         composer.setFocusable(enabled);
@@ -3267,13 +3437,28 @@ public final class MainActivity extends Activity {
         permissionButton.setVisibility(projectID.isEmpty() || remote ? View.GONE : View.VISIBLE);
         boolean hasDraft = !NativeGoalCommand.trim(composer.getText().toString()).isEmpty() || !draft().files.isEmpty();
         boolean showStop = activeTurn != null && !hasDraft;
-        send.setKind(showStop ? stopping ? "spinner" : "stop" : "send");
-        send.setContentDescription(showStop ? ui.t(stopping ? "Stopping…" : "Stop response") : ui.t("Send message"));
-        send.setEnabled(writable() && !taskSession && (activeTurn != null ? hasDraft ? queueingDraft(activeTurn) && !delivering() : !stopping
-                : !editing && !busy && selectedAgentAvailable() && permissionReady() && hasDraft));
+        if (voiceClip != null) {
+            send.setKind("send");
+            send.setContentDescription(ui.t("Send voice message"));
+            send.setEnabled(canSendVoice());
+        } else if (voiceMode && voiceRecorder != null && !voiceRecording) {
+            send.setKind("spinner");
+            send.setContentDescription(ui.t("Working…"));
+            send.setEnabled(false);
+        } else if (voiceMode) {
+            send.setKind("mic");
+            send.setContentDescription(ui.t(voiceRecording ? "Finish voice recording" : "Start voice recording"));
+            send.setEnabled(voiceRecording || canSendVoice() && !voicePermissionPending && adbPermissionSession == -1);
+        } else {
+            send.setKind(showStop ? stopping ? "spinner" : "stop" : "send");
+            send.setContentDescription(ui.t(showStop ? stopping ? "Stopping…" : "Stop response" : "Send message"));
+            send.setEnabled(writable() && !taskSession && (voiceSend == null || showStop)
+                    && (activeTurn != null ? hasDraft ? queueingDraft(activeTurn) && !delivering() : !stopping
+                    : !editing && !busy && selectedAgentAvailable() && permissionReady() && hasDraft));
+        }
         if (remote) {
             send.setKind(remoteBusy ? "spinner" : "send"); send.setContentDescription(ui.t("Send message"));
-            send.setEnabled(!busy && !running && !remoteBusy && remoteAgents.ready() && hasDraft && draft().files.isEmpty());
+            send.setEnabled(voiceSend == null && !busy && !running && !remoteBusy && remoteAgents.ready() && hasDraft && draft().files.isEmpty());
         }
         if (queuedView != null) queuedView.bind(writable() && chat != null ? deliveryQueue() : null, activeTurn != null, delivering());
         String modelName = model.isEmpty() ? tr("CLI default", "CLI 默认") : model;
@@ -3557,6 +3742,11 @@ public final class MainActivity extends Activity {
         JSONArray incoming = array(value, "chats"), previous = chats;
         if (pendingSend != null && draftDestinationRemoved(pendingSend.key, pendingDraftProject, projects, previous, incoming, removedChat))
             pendingDraftRemoved = true;
+        if (voiceSend != null && draftDestinationRemoved(voiceSend.destination, voiceSend.project, projects, previous, incoming, removedChat)) {
+            voiceSend.destinationRemoved = true;
+            voiceSend.voice.recorded.deleteLocalFile();
+            localVoiceFiles.remove(voiceSend.optimisticID());
+        }
         chats = NativeNavigation.merge(chats, incoming);
         NativeNavigation.Selection selected = navigation.select(projectID, chatID, projects, incoming);
         // A command response also covers a newly created chat that has not appeared in SSE yet.
@@ -3944,9 +4134,13 @@ public final class MainActivity extends Activity {
             JSONArray input = new JSONArray(parts);
             JSONObject operator = inputOperator(page, value.turn, input, 0, input.length());
             String text = NativeUserRow.text(input, 0, input.length());
+            JSONObject voice = NativeUserRow.voice(input, 0, input.length());
+            boolean transcribing = voice != null && voice.optString("id").startsWith("pending-voice-") && text.trim().isEmpty();
+            java.io.File localFile = voice == null ? null : localVoiceFiles.get(voice.optString("id"));
             row.setVisibility(NativeUserRow.hasContent(text, new JSONArray(), input, 0, input.length()) ? View.VISIBLE : View.GONE);
             row.bind(operator, text, NativeUserRow.timestamp(input, 0, input.length(), value.turn.optLong("started_at")),
-                    userFiles(page, value.turn, row, input, 0, input.length(), false));
+                    userFiles(page, value.turn, row, input, 0, input.length(), false),
+                    voice, transcribing, voice != null ? voicePlayer() : null, localFile);
             bindDeliveryStatus(row, input, 0, input.length());
         };
     }
@@ -3954,9 +4148,13 @@ public final class MainActivity extends Activity {
     private void renderTurn(JSONObject page, NativeTurnPresentation value, String key, NativeKeyedViews transcriptViews, boolean renderAnswer) {
         JSONObject turn = value.turn, operator = inputOperator(page, turn, value.parts, 0, value.inputEnd);
         if (NativeUserRow.hasContent(value.input, value.attachments, value.parts, 0, value.inputEnd)) {
+            JSONObject voice = NativeUserRow.voice(value.parts, 0, value.inputEnd);
+            boolean transcribing = voice != null && voice.optString("id").startsWith("pending-voice-") && value.input.trim().isEmpty();
+            java.io.File localFile = voice == null ? null : localVoiceFiles.get(voice.optString("id"));
             NativeUserRow userRow = (NativeUserRow) transcriptViews.use(renderAnswer ? key + "/user" : "user", "user",
                     () -> new NativeUserRow(ui, operator, value.input, value.inputTimestamp, null, this::openMessageLink));
-            userRow.bind(operator, value.input, value.inputTimestamp, userFiles(page, turn, userRow, value.parts, 0, value.inputEnd, true));
+            userRow.bind(operator, value.input, value.inputTimestamp, userFiles(page, turn, userRow, value.parts, 0, value.inputEnd, true),
+                    voice, transcribing, voice != null ? voicePlayer() : null, localFile);
             bindDeliveryStatus(userRow, value.parts, 0, value.inputEnd);
             transcriptViews.use(renderAnswer ? key + "/user-gap" : "user-gap", "", () -> ui.space(22));
         }
@@ -4409,8 +4607,10 @@ public final class MainActivity extends Activity {
         for (int i = 0; i < existing.length(); i++) queue.put(existing.opt(i));
         for (Delivery delivery : localDeliveries) if (ownsDelivery(delivery) && !delivery.steer && !deliveryPresent(delivery, false)) {
             JSONArray names = new JSONArray(); for (Attachment file : delivery.files) names.put(file.name);
-            queue.put(object("id", delivery.id, "message", delivery.message, "attachments", names,
-                    "created_at", delivery.created, "delivery_status", delivery.status));
+            JSONObject item = object("id", delivery.id, "message", delivery.message, "attachments", names,
+                    "created_at", delivery.created, "delivery_status", delivery.status);
+            if (delivery.voice != null) NativeChatState.put(item, "voice", delivery.voice);
+            queue.put(item);
         }
         return queue;
     }
@@ -4455,7 +4655,9 @@ public final class MainActivity extends Activity {
                         if (session != authEpoch || selected != selectionEpoch || !delivery.chatID.equals(chatID)) return;
                         if (NativeFileData.image(file.file.mediaType)) previewLocalImage(file); else chooseDownload(file.file, file.name, session);
                     }, image -> fileImages.local(image, file.id, file.file, Math.min(512, dp(120)), null)));
-            row.bind(user, delivery.message, delivery.created, files);
+            row.bind(user, delivery.message, delivery.created, files,
+                    delivery.voice, delivery.voice != null && delivery.status.equals("sending") && delivery.message.trim().isEmpty(),
+                    delivery.voice != null ? voicePlayer() : null, delivery.voiceFile);
             row.delivery(delivery.status, () -> editDelivery(delivery));
         }
     }
@@ -4527,6 +4729,462 @@ public final class MainActivity extends Activity {
         });
     }
 
+    private NativeVoicePlayer voicePlayer() {
+        if (voicePlayer == null) {
+            final Client captured = client;
+            final int token = generation, session = authEpoch;
+            voicePlayer = new NativeVoicePlayer(imageWorker, path -> {
+                if (!NativeFileData.voicePath(path) || captured == null || destroyed || token != generation || session != authEpoch)
+                    throw new IOException("Invalid voice playback session");
+                byte[] bytes = loadBinary(captured, path).bytes;
+                if (destroyed || token != generation || session != authEpoch) throw new IOException("Invalid voice playback session");
+                return bytes;
+            });
+        }
+        return voicePlayer;
+    }
+
+    private void resetVoicePlayer() {
+        if (voicePlayer != null) voicePlayer.stopAll();
+        voicePlayer = null;
+    }
+
+    private void applyASR(JSONObject value) {
+        if (value == null) return;
+        asrReady = value.optBoolean("ready", false);
+        int maxMs = value.optInt("max_duration_ms", NativeVoiceRecorder.MAX_DURATION_MS);
+        int maxBytes = value.optInt("max_bytes", NativeVoiceRecorder.MAX_BYTES);
+        asrMaxBytes = maxBytes > 44 ? maxBytes : NativeVoiceRecorder.MAX_BYTES;
+        asrMaxDurationMs = NativeVoiceRecorder.durationLimitMs(maxMs, asrMaxBytes);
+        if (!asrReady) resetVoiceInput();
+        updateComposer();
+    }
+
+    private boolean voiceInputCurrent() {
+        return voiceInputScope != null && voiceInputScope.current(authEpoch, selectionEpoch, selectionKey());
+    }
+
+    private void toggleVoiceMode() {
+        if (voiceMode) {
+            voiceMode = false;
+            voicePermission = null;
+            stopVoiceCapture();
+        } else {
+            if (!asrReady || !foreground || settingsOpen || routeLoginRequired || !writable()
+                    || remoteAgents != null && remoteAgents.targeted()
+                    || chat != null && "project_task".equals(chat.optString("origin_kind"))) return;
+            voiceMode = true;
+            voiceInputScope = new NativeGoalRequest(authEpoch, selectionEpoch, selectionKey(), "");
+        }
+        updateComposer();
+    }
+
+    private boolean canSendVoice() {
+        if (!asrReady || !foreground || destroyed || settingsOpen || routeLoginRequired || client == null || composer == null
+                || !writable() || busy || delivering() || voiceSend != null || voiceRecorder != null || projectID.isEmpty()) return false;
+        if (remoteAgents != null && remoteAgents.targeted()) return false;
+        if (chat != null && "project_task".equals(chat.optString("origin_kind"))) return false;
+        JSONObject active = NativeChatState.runningTurn(chat);
+        return active != null ? !chatID.isEmpty() && pendingSend == null && !active.optString("id").startsWith("pending-")
+                : (chat == null || !"running".equals(chat.optString("status"))) && selectedAgentAvailable() && permissionReady();
+    }
+
+    private void startVoiceRecording() {
+        if (!voiceMode || !voiceInputCurrent() || !canSendVoice() || voiceRecording || voiceClip != null
+                || voicePermissionPending || adbPermissionSession != -1) return;
+        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            voicePermission = voiceInputScope;
+            voicePermissionPending = true;
+            composerView.resetVoiceGesture();
+            requestPermissions(new String[] {android.Manifest.permission.RECORD_AUDIO}, VOICE_RECORD_PERMISSION);
+            updateComposer();
+            return;
+        }
+        if (voicePlayer != null) voicePlayer.stopAll();
+        NativeVoiceRecorder recorder = new NativeVoiceRecorder(
+                NativeVoiceRecorder.sampleLimit(asrMaxDurationMs, asrMaxBytes));
+        voiceRecorder = recorder;
+        voiceRecording = true;
+        voiceRecordStartedAt = android.os.SystemClock.elapsedRealtime();
+        goalError = "";
+        composerView.voiceBar.reset(asrMaxDurationMs);
+        recorder.start(this, level -> {
+            if (voiceRecorder == recorder && voiceRecording && composerView != null) composerView.voiceBar.pushLevel(level);
+        }, (clip, error) -> completeVoiceCapture(recorder, clip, error));
+        updateComposer();
+        main.postDelayed(voiceRecordTick, 100);
+    }
+
+    private void stopVoiceCapture() {
+        main.removeCallbacks(voiceRecordTick);
+        if (composerView != null) composerView.resetVoiceGesture();
+        voiceRecording = false;
+        // Keep the recorder until worker completion so a new take cannot overlap release.
+        if (voiceRecorder != null) voiceRecorder.cancel();
+    }
+
+    private NativeVoiceRecorder.RecordedVoice takeVoiceClip() {
+        NativeVoiceRecorder.RecordedVoice clip = voiceClip;
+        voiceClip = null;
+        if (clip != null && voicePlayer != null) voicePlayer.stop(VOICE_PREVIEW_KEY);
+        return clip;
+    }
+
+    private void discardVoiceClip() {
+        NativeVoiceRecorder.RecordedVoice clip = takeVoiceClip();
+        if (clip != null) clip.deleteLocalFile();
+    }
+
+    private void cancelVoiceTake() {
+        stopVoiceCapture();
+        discardVoiceClip();
+        updateComposer();
+    }
+
+    private void resetVoiceInput() {
+        voiceMode = false;
+        voiceInputScope = voicePermission = null;
+        stopVoiceCapture();
+        discardVoiceClip();
+    }
+
+    private void finishVoiceRecording() {
+        if (!voiceRecording) return;
+        if (!voiceMode || !voiceInputCurrent()) {
+            resetVoiceInput();
+            updateComposer();
+            return;
+        }
+        main.removeCallbacks(voiceRecordTick);
+        voiceRecording = false;
+        voiceRecorder.finish();
+        updateComposer();
+    }
+
+    private void completeVoiceCapture(NativeVoiceRecorder recorder, NativeVoiceRecorder.RecordedVoice recorded,
+                                      NativeVoiceRecorder.Failure error) {
+        if (voiceRecorder != recorder || destroyed) {
+            if (recorded != null) recorded.deleteLocalFile();
+            return;
+        }
+        voiceRecorder = null;
+        voiceRecording = false;
+        main.removeCallbacks(voiceRecordTick);
+        if (!voiceMode || !voiceInputCurrent() || !foreground) {
+            if (recorded != null) recorded.deleteLocalFile();
+        } else if (error != null) {
+            if (composerView != null) composerView.resetVoiceGesture();
+            goalError = ui.t(error == NativeVoiceRecorder.Failure.START
+                    ? "Could not start microphone recording" : "Microphone recording failed");
+        } else if (recorded != null && (recorded.durationMs < NativeVoiceRecorder.MIN_DURATION_MS || recorded.wavBytes.length <= 44)) {
+            recorded.deleteLocalFile();
+            goalError = ui.t("Voice recording is too short");
+        } else voiceClip = recorded;
+        updateComposer();
+    }
+
+    private void playVoiceClip() {
+        NativeVoiceRecorder.RecordedVoice clip = voiceClip;
+        if (clip == null || !voiceInputCurrent() || !foreground) return;
+        voicePlayer().toggle(VOICE_PREVIEW_KEY, "", clip.localFile, clip.durationMs, (playing, progress, currentMs, error) -> {
+            if (composerView != null) composerView.voiceBar.playback(playing, progress);
+            if (error && voiceClip == clip) {
+                goalError = ui.t("Could not play voice message");
+                updateComposer();
+            }
+        });
+    }
+
+    private void sendVoice(NativeVoiceRecorder.RecordedVoice recorded) {
+        captureDraft();
+        Draft origin = draft();
+        VoiceDraft voice = new VoiceDraft(origin.text, origin.files, recorded);
+        if (!submitVoice(origin, voice)) {
+            if (!writable() || routeLoginRequired || destroyed) recorded.deleteLocalFile();
+            else {
+                // The turn or permissions can change while the microphone is open.
+                origin.failedVoices.add(voice); touchDraft(origin);
+                origin.text = ""; origin.files.clear(); composer.setText(""); renderFiles(); updateComposer();
+            }
+            return;
+        }
+        origin.text = ""; origin.files.clear(); composer.setText("");
+        renderFiles(); renderChat();
+    }
+
+    private void retryVoice(Draft origin, VoiceDraft voice) {
+        if (draft() != origin || !origin.failedVoices.contains(voice) || !canSendVoice() || voiceClip != null) return;
+        if (hasVoiceReceipt(chat, voice.id)) { updateComposer(); return; }
+        if (voice.uncertain) {
+            NativeGoalRequest selection = new NativeGoalRequest(authEpoch, selectionEpoch, selectionKey(), "");
+            closeVoiceQueueEditor();
+            NativeDialog confirm = new NativeDialog(ui, ui.t("Retry"), ui.t("Close"));
+            voiceQueueEditor = confirm;
+            confirm.setOnDismissListener(view -> { if (voiceQueueEditor == confirm) voiceQueueEditor = null; });
+            confirm.body.addView(ui.text(unknownSendStatus(), 13, ui.text));
+            confirm.actions.addView(ui.quietButton(ui.t("Cancel"), confirm::dismiss));
+            confirm.actions.addView(ui.button(ui.t("Retry"), true, () -> {
+                closeVoiceQueueEditor();
+                if (selection.current(authEpoch, selectionEpoch, selectionKey()) && origin.failedVoices.contains(voice)
+                        && submitVoice(origin, voice)) renderChat();
+            }));
+            confirm.show();
+        } else if (submitVoice(origin, voice)) renderChat();
+    }
+
+    private String unknownSendStatus() {
+        return tr("Send status unknown. The message may have arrived; it will not be retried automatically.",
+                "发送状态未知，消息可能已送达，不会自动重发。");
+    }
+
+    private boolean submitVoice(Draft origin, VoiceDraft voice) {
+        if (origin != draft() || !canSendVoice()) return false;
+        final String pid = projectID, owner = user.optString("id"), auth = csrf, loc = locale();
+        final String destination = selectionKey();
+        final JSONObject active = NativeChatState.runningTurn(chat);
+        final VoiceOptions options = chatID.isEmpty() && voice.unadoptedChatOptions != null ? voice.unadoptedChatOptions
+                : new VoiceOptions(active == null ? backend : chat.optString("backend", backend), model, effort, permission);
+        final Client captured = client;
+        final int token = generation, session = authEpoch;
+        final String invalidResponse = ui.t("The server returned an invalid response");
+        final NativeVoiceRecorder.RecordedVoice recorded = voice.recorded;
+        final JSONArray waveform = NativeVoiceRecorder.waveformArray(recorded.waveform);
+        final String voiceID = "pending-voice-" + voice.id;
+        JSONObject optimisticVoice = object("id", voiceID, "url", "", "media_type", "audio/wav",
+                "size", recorded.wavBytes.length, "duration_ms", recorded.durationMs, "waveform", waveform);
+        JSONObject payload = object("message", voice.message, "backend", options.backend(), "model", options.model(),
+                "reasoning_effort", options.effort(), "permission_mode", options.permission(), "client_message_id", voice.id,
+                "voice_duration_ms", String.valueOf(recorded.durationMs), "voice_waveform", waveform.toString());
+        if (remoteAgents != null) remoteAgents.attachMCPs(payload);
+        String server = serverProfiles.selected;
+        NativeSubmission<Attachment> submission = active == null
+                ? new NativeSubmission<>(session, destination, chatID, voice.message, voice.files) : null;
+        Delivery delivery = active == null ? null : new Delivery(voice.id, server, owner, chatID, active.optString("id"),
+                voice.message, voice.files, false, optimisticVoice, recorded.localFile);
+        VoiceSend sending = new VoiceSend(voice, origin, pid, server, owner, destination, submission, delivery, chat);
+        voiceSend = sending;
+        origin.failedVoices.remove(voice);
+        if (recorded.localFile != null) localVoiceFiles.put(voiceID, recorded.localFile);
+        goalNotice = goalError = "";
+        if (delivery != null) {
+            NativeChatState.put(payload, "delivery", "queue");
+            localDeliveries.add(delivery);
+            beginDelivery(true);
+        } else {
+            pendingSend = optimisticSend = submission;
+            pendingDraftProject = pid; pendingDraftRemoved = false;
+            JSONArray attached = new JSONArray();
+            for (Attachment file : voice.files) attached.put(object("id", file.id, "name", file.name, "media_type",
+                    file.file.mediaType, "size", file.data.length, "excerpt", file.excerpt));
+            JSONObject turn = object("id", submission.turnID, "user_id", owner, "backend", options.backend(),
+                    "requested_model", options.model(), "reasoning_effort", options.effort(), "permission_mode", options.permission(),
+                    "attachments", attached, "started_at", System.currentTimeMillis(), "status", "running");
+            chat = NativeChatState.optimistic(chat, pid, turn, NativeChatState.input(voice.message, attached, optimisticVoice));
+            if (sending.previousChat == null) NativeChatState.put(chat, "can_control", true);
+            busy = true;
+            if (modelPopover != null) modelPopover.dismiss();
+            if (permissionMenu != null) permissionMenu.popover.dismiss();
+            closeImagePreview();
+        }
+        java.util.function.Consumer<String> upload = target -> io.execute(() -> {
+            try {
+                if (token != generation || session != authEpoch || destroyed) return;
+                if (sending.destinationRemoved) {
+                    postVoiceResult(sending, token, session, () -> { finishVoiceSend(sending); updateComposer(); });
+                    return;
+                }
+                JSONArray files = new JSONArray();
+                for (Attachment file : voice.files) files.put(object("name", file.name, "data",
+                        android.util.Base64.encodeToString(file.data, android.util.Base64.NO_WRAP)));
+                JSONObject audio = object("name", "voice.wav", "data",
+                        android.util.Base64.encodeToString(recorded.wavBytes, android.util.Base64.NO_WRAP));
+                JSONObject result = (JSONObject) decodeResponse(captured.upload(target,
+                        object("fields", uploadFields(payload), "files", files, "voice", audio).toString(), auth, loc));
+                if (result.optString("id").isEmpty()) throw new IOException(invalidResponse);
+                postVoiceResult(sending, token, session, () -> completeVoiceSend(sending, result));
+            } catch (Exception error) {
+                postVoiceResult(sending, token, session, () -> failVoiceSend(sending, error));
+            }
+        });
+        if (!chatID.isEmpty()) upload.accept(chatID);
+        else if (voice.createdChat != null) {
+            postVoiceResult(sending, token, session, () -> {
+                adoptVoiceChat(sending, voice.createdChat, options);
+                upload.accept(voice.createdChat.optString("id"));
+            });
+        } else io.execute(() -> {
+            try {
+                if (token != generation || session != authEpoch || destroyed) return;
+                if (sending.destinationRemoved) {
+                    postVoiceResult(sending, token, session, () -> { finishVoiceSend(sending); updateComposer(); });
+                    return;
+                }
+                JSONObject created = (JSONObject) request(captured, "/chats", object("project_id", pid, "backend", options.backend()), auth, loc);
+                String target = created.optString("id");
+                if (target.isEmpty()) throw new IOException(invalidResponse);
+                postVoiceResult(sending, token, session, () -> {
+                    // The main thread saves this target before an upload can become uncertain.
+                    adoptVoiceChat(sending, created, options);
+                    upload.accept(target);
+                });
+            } catch (Exception error) {
+                postVoiceResult(sending, token, session, () -> failVoiceSend(sending, error));
+            }
+        });
+        return true;
+    }
+
+    private boolean ownsVoiceDraft(VoiceSend sending) {
+        return user != null && sending.owner.equals(user.optString("id")) && sending.server.equals(serverProfiles.selected)
+                && !sending.destinationRemoved && drafts.get(sending.destination) == sending.draft;
+    }
+
+    private boolean currentVoiceDraft(VoiceSend sending) {
+        return ownsVoiceDraft(sending) && sending.destination.equals(selectionKey());
+    }
+
+    private void postVoiceResult(VoiceSend sending, int token, int session, Runnable callback) {
+        // An account change or Activity destruction may drop callbacks. Those paths release the
+        // active send themselves; don't rely on a worker finally block to decide WAV ownership.
+        main.post(() -> {
+            if (voiceSend != sending) return;
+            if (destroyed || token != generation || session != authEpoch) {
+                finishVoiceSend(sending); sending.voice.recorded.deleteLocalFile();
+                return;
+            }
+            callback.run();
+        });
+    }
+
+    private void adoptVoiceChat(VoiceSend sending, JSONObject created, VoiceOptions options) {
+        if (!ownsVoiceDraft(sending)) return;
+        sending.voice.createdChat = created;
+        String id = created.optString("id");
+        chats = containsChat(chats, id) ? NativeChatState.reconcileList(chats, created) : chats.put(created);
+        // A background creation keeps the recording in the original new-chat draft. A retry
+        // targets the same server chat with the same options, even if this draft's choices changed.
+        if (!currentVoiceDraft(sending)) {
+            sending.voice.unadoptedChatOptions = options;
+            return;
+        }
+        sending.voice.unadoptedChatOptions = null;
+        captureDraft();
+        drafts.remove(sending.destination);
+        if (remoteAgents != null) remoteAgents.adoptChat(id);
+        Draft replaced = drafts.put(id, sending.draft);
+        if (replaced != null && replaced != sending.draft) {
+            // A stream may have briefly exposed the new chat before creation was acknowledged.
+            sending.draft.failedVoices.addAll(replaced.failedVoices);
+            replaced.failedVoices.clear();
+        }
+        sending.destination = chatID = id;
+        sending.submission.adopt(id);
+        ++selectionEpoch;
+        chat = NativeChatState.adoptCreated(chat, created);
+        NativeChatState.put(chat, "can_control", created.optBoolean("can_control", true));
+        renderChat(); startChat();
+    }
+
+    private void finishVoiceSend(VoiceSend sending) {
+        voiceSend = null;
+        localVoiceFiles.remove(sending.optimisticID());
+        if (sending.delivery != null) {
+            delivering = false;
+            localDeliveries.remove(sending.delivery);
+        } else {
+            if (pendingSend == sending.submission) { pendingSend = null; busy = false; }
+            stoppingTurns.remove(sending.submission.turnID);
+        }
+    }
+
+    private static boolean hasVoiceReceipt(JSONObject value, String id) {
+        JSONArray queue = array(value, "queued_messages");
+        for (int i = 0; i < queue.length(); i++) if (id.equals(at(queue, i).optString("client_message_id"))) return true;
+        JSONArray parts = array(value == null ? null : value.optJSONObject("transcript"), "parts");
+        for (int i = 0; i < parts.length(); i++) if (id.equals(at(parts, i).optString("client_message_id"))) return true;
+        return false;
+    }
+
+    private void completeVoiceSend(VoiceSend sending, JSONObject result) {
+        finishVoiceSend(sending);
+        sending.voice.recorded.deleteLocalFile();
+        if (currentVoiceDraft(sending)) {
+            String resultID = result.optString("id");
+            if (!chatID.equals(resultID)) {
+                if (remoteAgents != null) remoteAgents.adoptChat(resultID);
+                resetVoicePlayer(); stopChat(); stopHistory();
+                chatID = resultID; ++selectionEpoch;
+                // Switching agent can fork the conversation. Leave any newer composer draft
+                // with its original chat; only the accepted voice submission moves to the fork.
+                composer.setText(draft().text); renderFiles();
+            }
+            chat = NativeChatState.reconcile(chat, result);
+            renderChat();
+            startChat();
+        } else updateComposer();
+        if (sending.submission != null) {
+            if (sending.submission.stopRequested) stopAccepted(result, sending.submission.turnID);
+            refreshWorkspace();
+        }
+    }
+
+    private void removeOptimisticVoice(VoiceSend sending) {
+        if (currentVoiceDraft(sending) && sending.submission != null) {
+            JSONObject active = NativeChatState.runningTurn(chat);
+            if (active != null && sending.submission.turnID.equals(active.optString("id"))) {
+                chat = sending.voice.createdChat != null ? sending.voice.createdChat : sending.previousChat;
+            }
+        }
+        if (optimisticSend == sending.submission) optimisticSend = null;
+    }
+
+    private void retainVoiceFailure(VoiceSend sending, boolean uncertain) {
+        boolean current = currentVoiceDraft(sending);
+        if (!ownsVoiceDraft(sending) || (current && hasVoiceReceipt(chat, sending.voice.id))) {
+            sending.voice.recorded.deleteLocalFile();
+            return;
+        }
+        removeOptimisticVoice(sending);
+        sending.voice.uncertain = uncertain;
+        sending.draft.failedVoices.add(sending.voice);
+        touchDraft(sending.draft);
+    }
+
+    private void failVoiceSend(VoiceSend sending, Exception error) {
+        finishVoiceSend(sending);
+        if (error instanceof ApiFailure && ((ApiFailure) error).status == 401) {
+            sending.voice.recorded.deleteLocalFile(); expire(); return;
+        }
+        boolean current = currentVoiceDraft(sending);
+        retainVoiceFailure(sending, !(error instanceof ApiFailure));
+        if (current) {
+            if (sending.draft.failedVoices.contains(sending.voice)) goalError = error.getMessage() == null ? error.toString() : error.getMessage();
+            renderChat();
+        } else updateComposer();
+    }
+
+    private void interruptVoiceSend() {
+        resetVoiceInput();
+        closeVoiceQueueEditor();
+        resetVoicePlayer();
+        if (voiceSend == null) return;
+        VoiceSend sending = voiceSend;
+        finishVoiceSend(sending);
+        retainVoiceFailure(sending, true);
+    }
+
+    private void discardVoiceSends() {
+        if (voiceSend != null) {
+            VoiceSend sending = voiceSend;
+            finishVoiceSend(sending);
+            sending.voice.recorded.deleteLocalFile();
+        }
+        for (Draft value : drafts.values()) value.clearVoices();
+        displayedFailedVoices = java.util.Collections.emptyList();
+        if (failedSendRows != null) failedSendRows.removeAllViews();
+        localVoiceFiles.clear();
+    }
+
     private void queueAction(String id, String action) {
         queueAction(id, action, "");
     }
@@ -4556,6 +5214,9 @@ public final class MainActivity extends Activity {
         if (!writable() || delivering() || chat == null || chatID.isEmpty()) return;
         Delivery local = localDelivery(id);
         if (local != null) { if (local.status.equals("failed")) editDelivery(local); return; }
+        JSONObject queued = queuedMessage(id);
+        if (queued == null) return;
+        if (queued.optJSONObject("voice") != null) { editQueuedVoice(queued); return; }
         captureDraft();
         final String target = chatID, path = "/chats/" + Uri.encode(chatID) + "/queue";
         final int selected = selectionEpoch;
@@ -4594,8 +5255,94 @@ public final class MainActivity extends Activity {
         }, failed);
     }
 
+    private JSONObject queuedMessage(String id) {
+        JSONArray messages = array(chat, "queued_messages");
+        for (int i = 0; i < messages.length(); i++) {
+            JSONObject message = at(messages, i);
+            if (id.equals(message.optString("id"))) return message;
+        }
+        return null;
+    }
+
+    private void closeVoiceQueueEditor() {
+        if (voiceQueueEditor != null) {
+            voiceQueueEditor.dismiss(); voiceQueueEditor = null;
+        }
+    }
+
+    private void editQueuedVoice(JSONObject queued) {
+        closeVoiceQueueEditor();
+        final String target = chatID, id = queued.optString("id");
+        final NativeGoalRequest origin = new NativeGoalRequest(authEpoch, selectionEpoch, selectionKey(), "");
+        final NativeDialog dialog = new NativeDialog(ui, ui.t("Edit message"), ui.t("Close"));
+        voiceQueueEditor = dialog;
+        dialog.setOnDismissListener(view -> { if (voiceQueueEditor == dialog) voiceQueueEditor = null; });
+        EditText input = ui.field(ui.t("Message"), false);
+        input.setId(View.generateViewId());
+        input.setSingleLine(false);
+        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                | android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        input.setFilters(new android.text.InputFilter[] {new android.text.InputFilter.LengthFilter(128 * 1024)});
+        input.setGravity(Gravity.TOP | Gravity.START);
+        input.setMinLines(4); input.setMaxLines(8);
+        input.setText(queued.optString("message")); input.setSelection(input.length());
+        TextView label = ui.text(ui.t("Message"), 13, ui.text); label.setLabelFor(input.getId());
+        dialog.body.addView(label);
+        LinearLayout.LayoutParams inputParams = new LinearLayout.LayoutParams(-1, -2);
+        inputParams.topMargin = dp(6); inputParams.bottomMargin = dp(16);
+        dialog.body.addView(input, inputParams);
+        Button cancel = ui.quietButton(ui.t("Cancel"), dialog::dismiss);
+        Button save = ui.button(ui.t("Save"), true, () -> {});
+        save.setOnClickListener(view -> {
+            if (voiceQueueEditor != dialog || !origin.current(authEpoch, selectionEpoch, selectionKey()) || !writable() || delivering()) return;
+            JSONObject latest = queuedMessage(id);
+            if (latest == null || latest.optJSONObject("voice") == null) {
+                dialog.error.setText(ui.t("This message is no longer queued")); dialog.error.setVisibility(View.VISIBLE);
+                return;
+            }
+            String message = input.getText().toString();
+            dialog.error.setVisibility(View.GONE);
+            dialog.lock(true); cancel.setEnabled(false); save.setEnabled(false); input.setEnabled(false);
+            beginDelivery(false); goalError = ""; updateComposer();
+            api("/chats/" + Uri.encode(target) + "/queue", object("id", id, "action", "edit_voice", "message", message), value -> {
+                delivering = false;
+                if (voiceQueueEditor == dialog) closeVoiceQueueEditor();
+                if (origin.current(authEpoch, selectionEpoch, selectionKey())) {
+                    chat = NativeChatState.reconcile(chat, (JSONObject) value); renderChat();
+                }
+                updateComposer();
+            }, error -> {
+                delivering = false;
+                if (voiceQueueEditor == dialog && origin.current(authEpoch, selectionEpoch, selectionKey())) {
+                    dialog.lock(false); cancel.setEnabled(true); save.setEnabled(true); input.setEnabled(true);
+                    dialog.error.setText(error.getMessage() == null ? error.toString() : error.getMessage());
+                    dialog.error.setVisibility(View.VISIBLE);
+                }
+                updateComposer();
+            });
+        });
+        dialog.actions.addView(cancel); dialog.actions.addView(save);
+        dialog.show();
+        input.requestFocus();
+    }
+
     private void sendOrStop() {
         if (!writable()) return;
+        if (voiceClip != null) {
+            if (voiceInputCurrent() && canSendVoice()) sendVoice(takeVoiceClip());
+            return;
+        }
+        if (voiceMode) {
+            if (voiceRecording) finishVoiceRecording();
+            else startVoiceRecording();
+            return;
+        }
+        if (voiceSend != null) {
+            JSONObject running = NativeChatState.runningTurn(chat);
+            if (running != null && NativeGoalCommand.trim(composer.getText().toString()).isEmpty() && draft().files.isEmpty())
+                stopResponse(running);
+            return;
+        }
         if (remoteAgents != null && remoteAgents.menuSubmission()) return;
         if (remoteAgents != null && remoteAgents.targeted()) {
             captureDraft();
@@ -5447,7 +6194,7 @@ public final class MainActivity extends Activity {
         if (kind.equals("ready")) { setWorkspaceConnected(true); return; }
         if (kind.equals("transport_error")) { if (workspaceEvents != null) workspaceEvents.failed(); return; }
         if (kind.equals("auth_expired")) { expire(); return; }
-        if (!java.util.Arrays.asList("navigation", "agents", "profiles", "presence", "chat_groups", "direct_message", "group_message", "direct_message_error", "group_result", "desktop", "server", "session_notification", "federation_targets").contains(kind)) return;
+        if (!java.util.Arrays.asList("navigation", "agents", "profiles", "presence", "chat_groups", "direct_message", "group_message", "direct_message_error", "group_result", "desktop", "asr", "server", "session_notification", "federation_targets").contains(kind)) return;
         Object value = new JSONTokener(raw).nextValue();
         applyWorkspaceEvent(kind, value, epoch);
     }
@@ -5457,7 +6204,7 @@ public final class MainActivity extends Activity {
             try { workspaceEvent(kind, raw, epoch); } catch (Exception error) { toast(error); }
             return;
         }
-        if (!java.util.Arrays.asList("navigation", "agents", "profiles", "presence", "chat_groups", "direct_message", "group_message", "direct_message_error", "group_result", "desktop", "server", "session_notification", "federation_targets").contains(kind)) return;
+        if (!java.util.Arrays.asList("navigation", "agents", "profiles", "presence", "chat_groups", "direct_message", "group_message", "direct_message_error", "group_result", "desktop", "asr", "server", "session_notification", "federation_targets").contains(kind)) return;
         final int token = generation, session = authEpoch;
         final ServerProfiles.Server server = serverProfiles.active();
         final Client sourceClient = client;
@@ -5505,6 +6252,9 @@ public final class MainActivity extends Activity {
                 break;
             case "desktop":
                 setDesktopAvailable(((JSONObject) value).optBoolean("available"));
+                break;
+            case "asr":
+                if (value instanceof JSONObject) applyASR((JSONObject) value);
                 break;
             case "navigation":
                 if (workspaceData != null && foreground) workspaceData.navigation((JSONObject) value);
@@ -5871,6 +6621,7 @@ public final class MainActivity extends Activity {
             return;
         }
         closeDrawer(); closeProjectPlugin();
+        if (NativeProjectPlugins.TASKS.equals(plugin) && voicePlayer != null) voicePlayer.stopAll();
         String name = project;
         for (int i=0;i<projects.length();i++) if (projects.optJSONObject(i).optString("id").equals(project)) name = projects.optJSONObject(i).optString("name");
         projectPluginWindow = NativeProjectPlugins.open(plugin, ui, project, user.optString("id"), name, serverProfiles.active() == null ? "Spool" : serverProfiles.active().displayName(), this::readProjectFile, this::requestProjectFile, this::openExternalLink);
@@ -6308,6 +7059,7 @@ public final class MainActivity extends Activity {
     private void startAdbShare(int port) {
         if (!canStartAdbShare()) return;
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            if (voicePermissionPending || adbPermissionSession != -1) return;
             adbPermissionPort = port;
             adbPermissionSession = authEpoch;
             requestPermissions(new String[] {android.Manifest.permission.POST_NOTIFICATIONS}, ADB_NOTIFICATION_PERMISSION);
@@ -6319,9 +7071,22 @@ public final class MainActivity extends Activity {
 
     @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == VOICE_RECORD_PERMISSION) {
+            NativeGoalRequest origin = voicePermission;
+            voicePermission = null;
+            voicePermissionPending = false;
+            // The permission dialog interrupts the gesture. Only a fresh press can begin recording.
+            if (voiceMode && origin == voiceInputScope && voiceInputCurrent()
+                    && (grantResults.length != 1 || grantResults[0] != android.content.pm.PackageManager.PERMISSION_GRANTED)) {
+                goalError = ui.t("Microphone access was denied");
+            }
+            updateComposer();
+            return;
+        }
         if (requestCode != ADB_NOTIFICATION_PERMISSION) return;
         int session = adbPermissionSession, port = adbPermissionPort;
         adbPermissionSession = -1;
+        updateComposer();
         if (session != authEpoch || !canStartAdbShare()) return;
         if (grantResults.length != 0 && grantResults[0] == android.content.pm.PackageManager.PERMISSION_GRANTED
                 && AdbShareService.canNotify(this)) beginAdbShare(port);
@@ -6346,6 +7111,10 @@ public final class MainActivity extends Activity {
     }
 
     private void back() {
+        if (voiceRecorder != null && voiceMode) {
+            cancelVoiceTake();
+            return;
+        }
         if (adbDialog != null) {
             closeAdbDialog();
             return;
@@ -6420,14 +7189,23 @@ public final class MainActivity extends Activity {
     @Override public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
         if (focused) { readSessionNotification(); resumeWorkspace(); }
+        else if (voiceRecorder != null) {
+            stopVoiceCapture();
+            updateComposer();
+        }
     }
 
     @Override
     protected void onStop() {
         if (remoteAgents != null) remoteAgents.suspend();
+        foreground = false;
+        if (voiceRecorder != null) {
+            stopVoiceCapture();
+            updateComposer();
+        }
+        if (voicePlayer != null) voicePlayer.stopAll();
         finishFederation();
         closeChatMenu();
-        foreground = false;
         if (relayDiscovery != null) relayDiscovery.close();
         // Active ADB shares still need the result, including a route replacement or login expiry.
         if (!sharingAdb(serverProfiles.selected)) {
@@ -6473,6 +7251,11 @@ public final class MainActivity extends Activity {
     protected void onDestroy() {
         closeProjectPlugin();
         if (remoteAgents != null) remoteAgents.reset();
+        resetVoiceInput();
+        closeVoiceQueueEditor();
+        resetVoicePlayer();
+        discardVoiceSends();
+        for (String id : new ArrayList<>(serverWorkspaces.keySet())) discardServerWorkspace(id);
         closeChatMenu();
         clearSidebarPreparation();
         if (devicePairingDialog != null) devicePairingDialog.dismiss();

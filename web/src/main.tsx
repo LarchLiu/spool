@@ -170,6 +170,14 @@ import {
   wikiCommandError,
 } from "./slash-commands";
 import { hasUserMessage, UserMessage } from "./user-message";
+import { VoiceMessageBubble } from "./voice-message";
+import {
+  ComposerVoiceBar,
+  ComposerInputModeButton,
+  useVoiceRecording,
+} from "./voice-composer";
+import type { RecordedVoice } from "./voice-recorder";
+import type { ASRCapability, VoiceMessage } from "./types";
 import { MessageFooter } from "./message-footer";
 import { TurnActions, TurnOperatorAvatar } from "./turn-identity";
 import { ErrorNotice, TurnError } from "./turn-error";
@@ -203,10 +211,31 @@ import type { MessageKey } from "./i18n";
 import "./style.css";
 
 type ComposerContent = { text: string; files: DraftAttachment[] };
-type FailedComposerSend = ComposerContent & { id: string; error: string };
+type VoiceUploadOptions = {
+  backend: Chat["backend"];
+  model: string;
+  reasoning_effort: string;
+  permission_mode: string;
+};
+type FailedComposerSend = ComposerContent & {
+  id: string;
+  error: string;
+  voice?: RecordedVoice;
+  createdChat?: { id: string; options: VoiceUploadOptions };
+};
 type ComposerDraft = ComposerContent & { failed: FailedComposerSend[] };
+type PendingComposerSend = { key: string; removed: boolean; files: DraftAttachment[]; voice?: RecordedVoice };
+type PendingVoiceSend = PendingComposerSend & { queue: boolean };
 const emptyComposer: ComposerDraft = { text: "", files: [], failed: [] };
-const composerKey = (project: string, chat: string) => JSON.stringify([project, chat]);
+const composerKey = (project: string, chat: string, owner?: string) => JSON.stringify([project, chat, owner]);
+const voicePreview = (id: string, voice: RecordedVoice): VoiceMessage => ({
+  id: "pending-voice-" + id,
+  url: voice.objectURL,
+  media_type: "audio/wav",
+  size: voice.blob.size,
+  duration_ms: voice.durationMs,
+  waveform: voice.waveform,
+});
 const hasComposerContent = ({ text, files }: ComposerContent) => !!text || !!files.length;
 
 function taskNavigationFromURL(): TaskNavigation | null {
@@ -239,15 +268,20 @@ function App() {
     [ready, setReady] = useState(false),
     [error, setError] = useState("");
   const [taskNavigation, setTaskNavigation] = useState<TaskNavigation | null>(taskNavigationFromURL);
+  const viewingTasks = useRef(!!taskNavigation);
+  function selectTaskView(target: TaskNavigation | null) {
+    viewingTasks.current = !!target;
+    setTaskNavigation(target);
+  }
   function leaveTasks() {
-    setTaskNavigation(null);
+    selectTaskView(null);
     const params=new URLSearchParams(location.search);
     for(const key of ["view","project","task","session","run","turn","action"])params.delete(key);
     window.history.replaceState({},"",location.pathname+(params.size?"?"+params:"")+location.hash);
   }
   function navigateTask(target:TaskNavigation) {
     if (!taskNavigation && !target.project && !target.task && retainedTasks.current?.scope === taskWorkspaceScope && retainedTasks.current.target.screen === target.screen) target = retainedTasks.current.target;
-    setTaskNavigation(target);setSidebar(false);
+    selectTaskView(target);setSidebar(false);
     const query=new URLSearchParams({view:target.screen});
     if(target.project)query.set("project",target.project);
     if(target.task)query.set("task",target.task);
@@ -258,7 +292,7 @@ function App() {
     try { const found=chats.find(c=>c.id===session)||await api<Chat>("/chats/"+encodeURIComponent(session));openChat(found);if(turn)setTaskTurnTarget({session,turn}); } catch(e){fail(e);}
   }
   useEffect(() => {
-    const restore = () => setTaskNavigation(taskNavigationFromURL());
+    const restore = () => selectTaskView(taskNavigationFromURL());
     window.addEventListener("popstate", restore); return () => window.removeEventListener("popstate", restore);
   }, []);
   const [federationDisplay, setFederationDisplay] = useState<{ account: string; targets: FederationTarget[] }>();
@@ -617,6 +651,13 @@ function App() {
     return () => window.removeEventListener("keydown", closePanels);
   }, []);
   const [clock, setClock] = useState(() => Date.now());
+  const [asr, setASR] = useState<ASRCapability>({
+    enabled: false,
+    installed: false,
+    ready: false,
+    max_duration_ms: 120_000,
+    max_bytes: 4 * 1024 * 1024,
+  });
   const [historyLoadError, setHistoryLoadError] = useState(false);
   const historyAnchor = useRef<HistoryAnchor | null>(null);
   const initialHistoryScroll = useRef("");
@@ -634,9 +675,11 @@ function App() {
   const composerURLs = useRef(new Set<string>());
   const latestComposerNavigation = useRef(new Set<string>());
   const composerSession = useRef(0);
-  const pendingComposer = useRef<{ key: string; removed: boolean; files: DraftAttachment[] } | null>(null);
+  const pendingComposer = useRef<PendingComposerSend | null>(null);
+  const pendingVoice = useRef<PendingVoiceSend | null>(null);
+  const voiceSessionRequests = useRef(new AbortController());
   const [, refreshComposer] = useState(0);
-  const draftKey = composerKey(project, chatID);
+  const draftKey = composerKey(project, chatID, user?.id);
   const { text: draft, files, failed: failedSends } = composerDrafts.current.get(draftKey) || emptyComposer;
   function updateComposerDraft(key: string, next: ComposerDraft, activeKey = draftKey) {
     const cache = composerDrafts.current;
@@ -645,7 +688,8 @@ function App() {
     // Bound retained drafts (including failed sends) by count and byte size.
     // Keep the current editor intact; evict the oldest unopened drafts first.
     const size = (value: ComposerDraft) => [value, ...value.failed].reduce(
-      (total, entry) => total + entry.text.length * 2 + entry.files.reduce((bytes, file) => bytes + file.size, 0), 0,
+      (total, entry) => total + entry.text.length * 2 + entry.files.reduce((bytes, file) => bytes + file.size, 0)
+        + ("voice" in entry ? entry.voice?.blob.size || 0 : 0), 0,
     );
     const fileCount = (value: ComposerDraft) => [value, ...value.failed].reduce((total, entry) => total + entry.files.length, 0);
     let count = 0, bytes = 0, attachments = 0;
@@ -686,6 +730,10 @@ function App() {
     trackComposerAttachments(files);
     updateComposerDraft(draftKey, { ...current, files });
   }
+  function dismissFailedSend(failed: FailedComposerSend) {
+    const current = composerDrafts.current.get(draftKey);
+    if (current) updateComposerDraft(draftKey, { ...current, failed: current.failed.filter(item => item !== failed) });
+  }
   function trackComposerAttachments(files: DraftAttachment[]) {
     for (const file of files) if (file.preview_url) composerURLs.current.add(file.preview_url);
   }
@@ -709,7 +757,7 @@ function App() {
     ...(chat?.queued_messages || []),
     ...visibleDeliveries.filter(value => value.delivery === "queue" && !deliveryReceipt(chat!, value.id).present).map(value => ({
       id: value.id, message: value.message, attachments: value.files.map(file => file.name),
-      created_at: value.createdAt, delivery_status: value.status,
+      voice: value.voice, created_at: value.createdAt, delivery_status: value.status,
     })),
   ];
   function editLocalDelivery(value: LocalDelivery) {
@@ -746,7 +794,7 @@ function App() {
     new Map<string, { message: string; files: DraftAttachment[] }>(),
   );
   function restoreEditedQueueDraft(id: string) {
-    const destination = composerKey(selection.current.project, id);
+    const destination = composerKey(selection.current.project, id, activeUser.current);
     const restored = editedQueueDrafts.current.get(destination);
     if (!restored) return;
     editedQueueDrafts.current.delete(destination);
@@ -787,6 +835,7 @@ function App() {
   const filesRef = useRef(files);
   filesRef.current = files;
   useEffect(() => () => {
+    voiceSessionRequests.current.abort();
     for (const url of composerURLs.current) URL.revokeObjectURL(url);
     composerURLs.current.clear();
     for (const draft of editedQueueDrafts.current.values())
@@ -833,11 +882,22 @@ function App() {
     };
     for (const value of composerDrafts.current.values()) {
       retain(value.files);
-      for (const failed of value.failed) retain(failed.files);
+      for (const failed of value.failed) {
+        retain(failed.files);
+        if (failed.voice) used.add(failed.voice.objectURL);
+      }
     }
-    if (pendingComposer.current && !pendingComposer.current.removed) retain(pendingComposer.current.files);
+    for (const pending of [pendingComposer.current, pendingVoice.current]) {
+      if (!pending || pending.removed) continue;
+      retain(pending.files);
+      if (pending.voice) used.add(pending.voice.objectURL);
+    }
     for (const turn of chat?.turns || []) retain(turn.attachments || []);
-    for (const delivery of localDeliveries) if (!delivery.retired) retain(delivery.files);
+    for (const part of chat?.transcript.parts || []) if (part.voice) used.add(part.voice.url);
+    for (const delivery of localDeliveries) if (!delivery.retired) {
+      retain(delivery.files);
+      if (delivery.voice) used.add(delivery.voice.url);
+    }
     if (preview) used.add(preview.url);
     for (const url of composerURLs.current) if (!used.has(url)) {
       URL.revokeObjectURL(url);
@@ -847,19 +907,26 @@ function App() {
   function adoptComposer(from: string, to: string) {
     const cached = composerDrafts.current.get(from);
     if (from === to || !cached) return;
+    // These recordings belong to this draft even though they already have a
+    // server upload target. Don't carry them into an unrelated conversation.
+    const bound = cached.failed.filter(item => item.createdChat);
     composerDrafts.current.delete(from);
-    updateComposerDraft(to, cached, to);
+    if (bound.length) composerDrafts.current.set(from, { ...emptyComposer, failed: bound });
+    const moving = { ...cached, failed: cached.failed.filter(item => !item.createdChat) };
+    if (hasComposerContent(moving) || moving.failed.length) updateComposerDraft(to, moving, to);
   }
   function pruneComposerDrafts(nextProjects: Project[], nextChats: Chat[], removedChat?: Chat) {
     const projects = new Set(nextProjects.map(item => item.id));
-    const chats = new Set(nextChats.map(item => composerKey(item.project_id, item.id)));
-    const removed = removedChat && composerKey(removedChat.project_id, removedChat.id);
+    const owner = activeUser.current;
+    const chats = new Set(nextChats.map(item => composerKey(item.project_id, item.id, owner)));
+    const removed = removedChat && composerKey(removedChat.project_id, removedChat.id, owner);
     const isRemoved = (key: string) => {
       const [project] = JSON.parse(key) as [string, string];
       return !projects.has(project) || key === removed || (latestComposerNavigation.current.has(key) && !chats.has(key));
     };
-    const pending = pendingComposer.current;
-    if (pending && isRemoved(pending.key)) pending.removed = true;
+    for (const pending of [pendingComposer.current, pendingVoice.current]) {
+      if (pending && isRemoved(pending.key)) pending.removed = true;
+    }
     let changed = false;
     for (const key of composerDrafts.current.keys()) if (isRemoved(key)) {
       composerDrafts.current.delete(key);
@@ -947,6 +1014,18 @@ function App() {
       setAvatarOpen(false);
       composerSession.current++;
       pendingComposer.current = null;
+      voiceSessionRequests.current.abort();
+      voiceSessionRequests.current = new AbortController();
+      const voice = pendingVoice.current;
+      pendingVoice.current = null;
+      if (voice?.queue) {
+        deliverRef.current = false;
+        setDelivering(false);
+      } else if (voice) {
+        pendingSend.current = null;
+        submission.current = false;
+        setPosting(false);
+      }
       composerDrafts.current.clear();
       latestComposerNavigation.current.clear();
       setPreview(null);
@@ -1163,6 +1242,13 @@ function App() {
     if (!user) {
       setOnline([]);
       setMessagingConnected(false);
+      setASR({
+        enabled: false,
+        installed: false,
+        ready: false,
+        max_duration_ms: 120_000,
+        max_bytes: 4 * 1024 * 1024,
+      });
       directInbox.reset();
       return;
     }
@@ -1172,6 +1258,11 @@ function App() {
     let previousIDs: Set<string> | undefined;
     let initializedAgents = false;
     const controller = new AbortController();
+    void api<ASRCapability>("/asr", undefined, controller.signal)
+      .then((cap) => {
+        if (!cancelled && cap) setASR(cap);
+      })
+      .catch(() => {});
     const receiveProfiles = (value: ProfileSnapshot) => {
       if (cancelled) return;
       profileCache.accept(value);
@@ -1304,6 +1395,9 @@ function App() {
           liveServerName.current = true;
           setServerName(value.server_name.trim() || "Home");
           notifyDesktopServerName(value.server_name.trim() || "Home");
+        },
+        asr: (value) => {
+          if (!cancelled && value) setASR(value);
         },
         federationTargets: desktop
           ? (targets) => {
@@ -1802,7 +1896,7 @@ function App() {
     const consume = () => {
       const cached = composerDrafts.current.get(draftKey);
       if (composerSession.current === session && activeUser.current === owner && cached?.text === message)
-        updateComposerDraft(draftKey, { ...cached, text: "" }, composerKey(selection.current.project, activeID.current));
+        updateComposerDraft(draftKey, { ...cached, text: "" }, composerKey(selection.current.project, activeID.current, activeUser.current));
     };
     submission.current = true;
     setPosting(true);
@@ -1899,7 +1993,7 @@ function App() {
         ]);
         permissions.adoptChat(target.id);
         mcp.adoptChat(target.id);
-        adoptComposer(draftKey, composerKey(projectID, target.id));
+        adoptComposer(draftKey, composerKey(projectID, target.id, owner));
         adoptedChatID.current = target.id;
         activeID.current = target.id;
         acceptedSelection = { ...origin, chatID: target.id };
@@ -1937,7 +2031,7 @@ function App() {
         project: projectID,
         text: result.message,
       });
-      const key = composerKey(projectID, target.id);
+      const key = composerKey(projectID, target.id, owner);
       const cached = composerDrafts.current.get(key);
       if (cached?.text === message) updateComposerDraft(key, { ...cached, text: "" }, key);
     } catch (error) {
@@ -2028,7 +2122,7 @@ function App() {
           remote.adoptOrigin(id);
           permissions.adoptChat(id);
           mcp.adoptChat(id);
-          adoptComposer(draftKey, composerKey(origin.project, id));
+          adoptComposer(draftKey, composerKey(origin.project, id, owner));
           adoptedChatID.current = id;
           activeID.current = id;
           selection.current = { ...origin, chatID: id };
@@ -2177,7 +2271,7 @@ function App() {
         if (stillCurrent) {
           permissions.adoptChat(id);
           mcp.adoptChat(id);
-          const nextKey = composerKey(projectID, id);
+          const nextKey = composerKey(projectID, id, owner);
           adoptComposer(destination.key, nextKey);
           destination.key = nextKey;
           adoptedChatID.current = id;
@@ -2215,7 +2309,7 @@ function App() {
         if (stillCurrent) {
           permissions.adoptChat(id);
           mcp.adoptChat(id);
-          adoptComposer(destination.key, composerKey(projectID, id));
+          adoptComposer(destination.key, composerKey(projectID, id, owner));
           adoptedChatID.current = id;
           activeID.current = id;
           selection.current = { project: projectID, chatID: id, draftVersion };
@@ -2225,7 +2319,7 @@ function App() {
       } else if (stillCurrent) setChat((old) => reconcile(old, v));
     } catch (e) {
       if (sameSession() && !destination.removed) {
-        const activeKey = composerKey(selection.current.project, activeID.current);
+        const activeKey = composerKey(selection.current.project, activeID.current, activeUser.current);
         const cached = composerDrafts.current.get(destination.key) || emptyComposer;
         const error = e instanceof Error ? e.message : t("Request failed");
         const failed = { id: sending.turnID, text: message, files: attached, error };
@@ -2327,7 +2421,298 @@ function App() {
       setDelivering(false);
     }
   }
+  const voiceAvailable = asr.ready && composerWritable && !remote.target && !taskNavigation;
+  const voiceSendReady = voiceAvailable && !preparingFiles && !delivering &&
+    (!!activeTurn || (!posting && selectedAvailable && permissions.ready));
+  const chatSnapshot = useRef(chat);
+  chatSnapshot.current = chat;
+  useEffect(() => {
+    if (!chatID || chat?.id !== chatID) return;
+    const origin = composerKey(project, "", user?.id);
+    for (const key of [draftKey, origin]) {
+      const current = composerDrafts.current.get(key);
+      if (!current) continue;
+      const remaining = current.failed.filter(item =>
+        !item.voice || (item.createdChat?.id || (key === draftKey ? chatID : "")) !== chatID ||
+        !deliveryReceipt(chat, item.id).accepted,
+      );
+      if (remaining.length !== current.failed.length)
+        updateComposerDraft(key, { ...current, failed: remaining });
+    }
+  }, [chat, draftKey]);
+
+  async function sendVoice(recorded: RecordedVoice, retry?: FailedComposerSend) {
+    const cached = composerDrafts.current.get(draftKey) || emptyComposer;
+    if ((retry && !cached.failed.includes(retry)) || !user || !voiceAvailable) {
+      if (!retry) URL.revokeObjectURL(recorded.objectURL);
+      return;
+    }
+    if (retry && chat?.id === (retry.createdChat?.id || chatID) && deliveryReceipt(chat, retry.id).accepted) {
+      updateComposerDraft(draftKey, { ...cached, failed: cached.failed.filter(item => item !== retry) });
+      return;
+    }
+    const owner = user.id, session = composerSession.current;
+    const signal = voiceSessionRequests.current.signal;
+    const projectID = project, originVersion = draftVersion;
+    const { text: message, files: attached } = retry || cached;
+    const clientID = retry?.id || crypto.randomUUID();
+    const optimisticVoice = voicePreview(clientID, recorded);
+    let createdChat = retry?.createdChat;
+    const options: VoiceUploadOptions = createdChat?.options || {
+      backend, model, reasoning_effort: effort, permission_mode: permissions.mode,
+    };
+    const queue = !createdChat && !!chat && !!activeTurn;
+    const destination: PendingVoiceSend = { key: draftKey, removed: false, files: attached, voice: recorded, queue };
+    const sameSession = () => composerSession.current === session && activeUser.current === owner && !signal.aborted;
+    let id = createdChat?.id || chatID;
+    let editorChatID = chatID;
+    const ownsEditor = () => sameSession() && !destination.removed &&
+      activeID.current === editorChatID && selection.current.project === projectID &&
+      (!!editorChatID || selection.current.draftVersion === originVersion);
+    const isCurrent = () => ownsEditor() && !viewingTasks.current;
+    const clearOutgoing = (current: ComposerDraft) => retry
+      ? { ...current, failed: current.failed.filter(item => item !== retry) }
+      : { ...emptyComposer, failed: current.failed };
+    const keepForRetry = (next: ComposerDraft, error: string) => ({
+      ...next, failed: [...next.failed, { id: clientID, text: message, files: attached, error, voice: recorded, createdChat }],
+    });
+    if (!voiceSendReady || pendingVoice.current || deliverRef.current || (!queue && submission.current)) {
+      if (!retry) {
+        composerURLs.current.add(recorded.objectURL);
+        updateComposerDraft(draftKey, keepForRetry(clearOutgoing(cached), ""));
+      }
+      return;
+    }
+    composerURLs.current.add(recorded.objectURL);
+    pendingVoice.current = destination;
+    updateComposerDraft(draftKey, clearOutgoing(cached));
+    setPreview(null);
+    setError("");
+    follow.current = true;
+
+    function upload(target: string, targetBackend: Chat["backend"]) {
+      const body = new FormData();
+      if (message) body.set("message", message);
+      body.set("backend", targetBackend);
+      body.set("model", options.model);
+      body.set("reasoning_effort", options.reasoning_effort);
+      body.set("permission_mode", options.permission_mode);
+      body.set("mcp_servers", JSON.stringify(mcp.selected));
+      if (queue) body.set("delivery", "queue");
+      body.set("client_message_id", clientID);
+      body.append("voice", recorded.blob, "voice.wav");
+      body.set("voice_duration_ms", String(recorded.durationMs));
+      body.set("voice_waveform", JSON.stringify(recorded.waveform));
+      for (const file of attached) body.append("files", file.file, file.name);
+      return api<Chat>("/chats/" + target + "/messages", body, signal);
+    }
+
+    function retainFailure(e: unknown) {
+      if (!sameSession() || destination.removed) return;
+      const latest = chatSnapshot.current;
+      if (latest?.id === id && deliveryReceipt(latest, clientID).accepted) return;
+      const current = composerDrafts.current.get(destination.key) || emptyComposer;
+      updateComposerDraft(destination.key, keepForRetry(current, e instanceof Error ? e.message : t("Request failed")),
+        composerKey(selection.current.project, activeID.current, activeUser.current));
+      if (isCurrent() && e instanceof APIError && e.code === "permission_discovery_unavailable") permissions.retry();
+    }
+
+    if (queue) {
+      const first = activeSubmission;
+      const local: LocalDelivery = {
+        id: clientID, owner, chatID: chat.id, first, turnID: activeTurn.id,
+        delivery: "queue", message, files: attached, voice: optimisticVoice,
+        createdAt: Date.now(), status: "sending",
+      };
+      setLocalDeliveries(current => [...current, local]);
+      deliverRef.current = true;
+      setDelivering(true);
+      try {
+        const accepted = first ? await first.accepted : chat;
+        if (!sameSession() || destination.removed) return;
+        if (!accepted || accepted.id.startsWith("pending-")) throw new Error(t("Send failed"));
+        id = editorChatID = accepted.id;
+        destination.key = composerKey(projectID, id, owner);
+        const next = await upload(id, accepted.backend);
+        if (isCurrent()) setChat(old => reconcile(old, next));
+      } catch (e) {
+        if (!local.retired) retainFailure(e);
+      } finally {
+        retireDelivery(local);
+        if (pendingVoice.current === destination) {
+          pendingVoice.current = null;
+          deliverRef.current = false;
+          setDelivering(false);
+        }
+      }
+      return;
+    }
+
+    setCommandNotice(null);
+    setPermissionOpen(false);
+    setPicker(false);
+    submission.current = true;
+    setPosting(true);
+    const optimistic: Turn = {
+      id: "pending-" + crypto.randomUUID(), user_id: owner,
+      part_start: 0, input_end: 0, part_end: 0,
+      backend: options.backend, requested_model: options.model,
+      reasoning_effort: options.reasoning_effort, permission_mode: options.permission_mode,
+      attachments: attached, started_at: Date.now(), status: "running",
+    };
+    const pending = optimisticChat(chat, projectID, optimistic, makeInputTranscriptParts(message, attached, optimisticVoice));
+    let acknowledge!: (value: Chat | null) => void;
+    const sending = {
+      chatID: id, turnID: optimistic.id,
+      accepted: new Promise<Chat | null>(resolve => { acknowledge = resolve; }),
+    };
+    pendingSend.current = sending;
+    setChat(pending);
+    try {
+      if (!id) {
+        const created = await api<Chat>("/chats", { project_id: projectID, backend: options.backend }, signal);
+        if (!sameSession() || destination.removed) return;
+        if (!created?.id) throw new Error(t("The server returned an invalid response"));
+        id = sending.chatID = created.id;
+        setChats(old => [created, ...old.filter(c => c.id !== created.id)]);
+        if (isCurrent()) {
+          const nextKey = composerKey(projectID, id, owner);
+          adoptComposer(destination.key, nextKey);
+          destination.key = nextKey;
+          adoptVoiceChat(id, adoptCreatedChat(pending, created));
+          setSidebar(false);
+        } else {
+          // Background creation supplies an upload target, not a new owner
+          // for the recording. A failed upload still belongs to the new draft.
+          createdChat = { id, options };
+        }
+      }
+      const next = await upload(id, options.backend);
+      if (next?.id) acknowledge(next);
+      if (!sameSession() || destination.removed) return;
+      if (!next?.id) throw new Error(t("The server returned an invalid response"));
+      sending.chatID = next.id;
+      setChats(old => [reconcile(old.find(item => item.id === next.id) || null, next), ...old.filter(item => item.id !== next.id)]);
+      if (ownsEditor()) {
+        if (next.id === editorChatID) setChat(old => reconcile(old, next));
+        else if (isCurrent()) {
+          // A retry or fork moves only the submitted recording, not newer
+          // composer input that still belongs to the original draft/chat.
+          adoptVoiceChat(next.id, next);
+        } else removeOptimisticTail();
+      }
+    } catch (e) {
+      retainFailure(e);
+      if (ownsEditor()) {
+        removeOptimisticTail();
+        if (editorChatID) void api<Chat>("/chats/" + editorChatID, undefined, signal).then(next => {
+          if (ownsEditor()) setChat(old => reconcile(old, next));
+        }).catch(() => {});
+      }
+    } finally {
+      acknowledge(null);
+      if (pendingSend.current === sending) pendingSend.current = null;
+      if (pendingVoice.current === destination) {
+        pendingVoice.current = null;
+        submission.current = false;
+        setPosting(false);
+      }
+    }
+
+    function removeOptimisticTail() {
+      // A realtime acknowledgement may already have replaced this local tail.
+      setChat(old => {
+        const tail = old?.turns.at(-1);
+        if (!old || tail?.id !== optimistic.id) return old;
+        if (!editorChatID) return null;
+        const turns = old.turns.slice(0, -1);
+        return { ...old, status: turns.at(-1)?.status || chat?.status || "ready", turns,
+          transcript: { ...old.transcript, parts: old.transcript.parts.slice(0, tail.part_start) } };
+      });
+    }
+
+    function adoptVoiceChat(id: string, next: Chat) {
+      editorChatID = id;
+      permissions.adoptChat(id);
+      mcp.adoptChat(id);
+      adoptedChatID.current = id;
+      activeID.current = id;
+      selection.current = { project: projectID, chatID: id, draftVersion: originVersion };
+      setChat(next);
+      setChatID(id);
+    }
+  }
+  const voiceScope = voiceAvailable ? JSON.stringify([user?.id, project, chatID, draftVersion, desktopSelection]) : null;
+  const [voiceMode, setVoiceMode] = useState(false);
+  const [recordedVoice, setRecordedVoice] = useState<RecordedVoice | null>(null);
+  const recordingRef = useRef<RecordedVoice | null>(null);
+  function takeRecordedVoice() {
+    const recorded = recordingRef.current;
+    recordingRef.current = null;
+    setRecordedVoice(null);
+    return recorded;
+  }
+  function discardRecordedVoice() {
+    const recorded = takeRecordedVoice();
+    if (recorded) URL.revokeObjectURL(recorded.objectURL);
+  }
+  useLayoutEffect(() => {
+    setVoiceMode(false);
+    setRecordedVoice(null);
+    return () => {
+      if (recordingRef.current) URL.revokeObjectURL(recordingRef.current.objectURL);
+      recordingRef.current = null;
+    };
+  }, [voiceScope]);
+  const voiceRecording = useVoiceRecording({
+    scope: voiceMode ? voiceScope : null,
+    maxDurationMs: asr.max_duration_ms,
+    maxBytes: asr.max_bytes,
+    onRecorded: (recorded) => {
+      recordingRef.current = recorded;
+      setRecordedVoice(recorded);
+    },
+    onError: (msg) => setError(msg),
+    t,
+  });
+  function toggleVoiceMode() {
+    if (voiceMode) voiceRecording.cancel();
+    setVoiceMode(!voiceMode);
+    setPicker(false);
+    setPermissionOpen(false);
+    setCommandFocused(false);
+  }
+  useLayoutEffect(() => {
+    if (!voiceRecording.recording && !voiceRecording.starting) return;
+    const cancelHidden = () => {
+      if (document.visibilityState === "hidden" || (isRemoteDesktopChat() && desktopSessionForeground() === false))
+        voiceRecording.cancel();
+    };
+    document.addEventListener("visibilitychange", cancelHidden);
+    const unsubscribe = subscribeDesktopSessionForeground(cancelHidden);
+    return () => {
+      document.removeEventListener("visibilitychange", cancelHidden);
+      unsubscribe();
+    };
+  }, [voiceRecording.recording, voiceRecording.starting]);
+  function startVoiceRecording() {
+    if (!voiceSendReady || document.visibilityState === "hidden") return;
+    if ((window as Window & { spoolDesktopVoiceUnavailable?: boolean }).spoolDesktopVoiceUnavailable) {
+      setError(t("Open this chat in your browser to record a voice message."));
+    } else {
+      setError("");
+      void voiceRecording.start();
+    }
+  }
   function submitDraft(steer = false) {
+    if (voiceRecording.recording || voiceRecording.starting) return;
+    if (recordingRef.current) {
+      if (!voiceSendReady) return;
+      const recorded = takeRecordedVoice();
+      if (recorded) void sendVoice(recorded);
+      return;
+    }
+    if (voiceMode) return;
     if (mcp.open) mcp.choose();
     else if (/^\/mcp\s*$/i.test(draft) && !remote.target) mcp.show();
     else if (remote.open) remote.select();
@@ -2364,10 +2749,25 @@ function App() {
       setDelivering(false);
     }
   }
+  async function editQueuedVoice(id: string, message: string) {
+    if (!chat || !composerWritable || deliverRef.current || !chat.queued_messages?.some(entry => entry.id === id && entry.voice))
+      throw new Error(t("Request failed"));
+    const target = chat.id, owner = user?.id, session = composerSession.current;
+    deliverRef.current = true;
+    setDelivering(true);
+    try {
+      const next = await api<Chat>("/chats/" + target + "/queue", { id, action: "edit_voice", message });
+      if (composerSession.current === session && activeUser.current === owner && activeID.current === target)
+        setChat(old => reconcile(old, next));
+    } finally {
+      deliverRef.current = false;
+      setDelivering(false);
+    }
+  }
   async function editQueuedMessage(id: string) {
     const local = visibleDeliveries.find(value => value.id === id);
     if (local) { if (local.status === "failed") editLocalDelivery(local); return; }
-    if (!chat || !composerWritable || deliverRef.current || preparingFiles) return;
+    if (!chat || !composerWritable || deliverRef.current || preparingFiles || chat.queued_messages?.some(entry => entry.id === id && entry.voice)) return;
     const target = chat.id,
       owner = user?.id,
       session = composerSession.current,
@@ -2397,7 +2797,7 @@ function App() {
         id, action: "edit",
       });
       if (composerSession.current !== session || activeUser.current !== owner) return;
-      const key = composerKey(origin.project, target);
+      const key = composerKey(origin.project, target, owner);
       const earlier = editedQueueDrafts.current.get(key);
       editedQueueDrafts.current.set(key, {
         message: [earlier?.message, restored.message]
@@ -3012,6 +3412,9 @@ function App() {
                     .map((part) => part.text)
                     .join("\n");
 
+                  const userVoice = input.find(
+                    (part) => part.role === "user" && part.voice,
+                  )?.voice;
                   const nativeFiles = exchangeFiles(
                     input,
                     turn.id,
@@ -3022,7 +3425,7 @@ function App() {
                     first && turn.attachments?.length
                       ? turn.attachments
                       : nativeFiles;
-                  return hasUserMessage(userText, turnFiles) ? (
+                  return userVoice || hasUserMessage(userText, turnFiles) ? (
                     <div className="user-row">
                       <div className="user-message">
                         {!!turnFiles.length && (
@@ -3033,7 +3436,19 @@ function App() {
                             onPreview={(file, url) => setPreview({ file, url })}
                           />
                         )}
-                        {userText && <UserMessage text={userText} t={t} />}
+                        {userVoice ? (
+                          <VoiceMessageBubble
+                            voice={userVoice}
+                            text={userText}
+                            t={t}
+                            transcribing={
+                              userVoice.id.startsWith("pending-voice-") &&
+                              !userText.trim()
+                            }
+                          />
+                        ) : (
+                          userText && <UserMessage text={userText} t={t} />
+                        )}
                         <MessageFooter
                           role="user"
                           leading={visibleDeliveries.filter(value => input.some(part => part.client_message_id === value.id)).map(value => (
@@ -3111,7 +3526,11 @@ function App() {
                     ).map(value => <div className="user-row local-delivery" key={value.id}>
                       <div className="user-message">
                         {!!value.files.length && <AttachmentCards files={value.files} chatID={chat.id} t={t} onPreview={(file, url) => setPreview({ file, url })} />}
-                        {!!value.message.trim() && <UserMessage text={value.message} t={t} />}
+                        {value.voice ? (
+                          <VoiceMessageBubble voice={value.voice} text={value.message} t={t} transcribing={value.status === "sending" && !value.message.trim()} />
+                        ) : (
+                          !!value.message.trim() && <UserMessage text={value.message} t={t} />
+                        )}
                         <MessageFooter role="user" text={value.message} author={displayUser ? userName(displayUser) : undefined} timestamp={value.createdAt} locale={locale} t={t}
                           leading={<DeliveryStatus status={value.status} t={t} onEdit={() => editLocalDelivery(value)} />} />
                       </div>
@@ -3136,7 +3555,19 @@ function App() {
           {error && (
             <ErrorNotice message={error} t={t} onDismiss={() => setError("")} />
           )}
-          {composerWritable && failedSends.map(failed => (
+          {composerWritable && failedSends.map(failed => failed.voice ? (
+            <div className="voice-retry-draft" key={failed.id}>
+              <VoiceMessageBubble voice={voicePreview(failed.id, failed.voice)} text={failed.text} t={t} />
+              {!!failed.files.length && <span>{t("Attachments")}: {failed.files.map(file => file.name).join(", ")}</span>}
+              <div className="error dismissible-error">
+                <span role="alert">{failed.error || t("Send failed")}</span>
+                <button type="button" disabled={!voiceSendReady || voiceRecording.recording || voiceRecording.starting}
+                  onClick={() => void sendVoice(failed.voice!, failed)}>{t("Retry")}</button>
+                <button type="button" className="icon" aria-label={t("Dismiss")} title={t("Dismiss")}
+                  onClick={() => dismissFailedSend(failed)}><X size={15} /></button>
+              </div>
+            </div>
+          ) : (
             <div className="error dismissible-error" role="alert" key={failed.id}>
               <span>{failed.error || t("Send failed")}</span>
               <button type="button" disabled={hasComposerContent({ text: draft, files })} onClick={() => {
@@ -3145,10 +3576,8 @@ function App() {
                 updateComposerDraft(draftKey, { text: failed.text, files: failed.files, failed: current.failed.filter(item => item !== failed) });
                 requestAnimationFrame(() => document.getElementById("chat-message")?.focus());
               }}>{t("Edit message")}</button>
-              <button type="button" className="icon" aria-label={t("Dismiss")} title={t("Dismiss")} onClick={() => {
-                const current = composerDrafts.current.get(draftKey);
-                if (current) updateComposerDraft(draftKey, { ...current, failed: current.failed.filter(item => item !== failed) });
-              }}><X size={15} /></button>
+              <button type="button" className="icon" aria-label={t("Dismiss")} title={t("Dismiss")}
+                onClick={() => dismissFailedSend(failed)}><X size={15} /></button>
             </div>
           ))}
           {composerWritable && selectedAvailable && !activeTurn && !remote.target && (
@@ -3177,6 +3606,7 @@ function App() {
             )}
           {composerWritable && !!queuedMessages.length && (
             <QueuedMessages
+              key={draftKey}
               messages={queuedMessages}
               running={!!activeTurn}
               busy={delivering}
@@ -3184,6 +3614,7 @@ function App() {
               onSteer={(id) => void queueAction(id, "steer")}
               onDelete={(id) => void queueAction(id, "delete")}
               onEdit={(id) => void editQueuedMessage(id)}
+              onEditVoice={editQueuedVoice}
               onMove={(id, beforeID) => void queueAction(id, "move", beforeID)}
             />
           )}
@@ -3191,6 +3622,13 @@ function App() {
             ref={attachmentDrop.ref}
             className={attachmentDrop.active ? "composer-dragging" : ""}
             {...attachmentDrop.events}
+            onKeyDown={(e) => {
+              if (e.key !== "Escape" || (!voiceRecording.recording && !voiceRecording.starting && !recordedVoice)) return;
+              e.preventDefault();
+              e.stopPropagation();
+              if (recordedVoice) discardRecordedVoice();
+              else voiceRecording.cancel();
+            }}
             onSubmit={(e) => {
               e.preventDefault();
               submitDraft();
@@ -3202,9 +3640,9 @@ function App() {
                 <span>{t("Drop files or images here")}</span>
               </div>
             )}
-            {remote.open && <RemoteTargetMenu remote={remote} t={t} />}
-            {mcp.open && <MCPMenu mcp={mcp} t={t} />}
-            {commandOpen && (
+            {!recordedVoice && remote.open && <RemoteTargetMenu remote={remote} t={t} />}
+            {!recordedVoice && mcp.open && <MCPMenu mcp={mcp} t={t} />}
+            {!recordedVoice && commandOpen && (
               <SlashCommandMenu
                 t={t}
                 commands={suggestions || []}
@@ -3232,14 +3670,32 @@ function App() {
                 />
               </div>
             )}
+            {recordedVoice && (
+              <div className="composer-recorded-voice" role="group" aria-label={t("Recorded voice message")}>
+                <button type="button" className="icon" aria-label={t("Cancel voice recording")}
+                  title={t("Cancel voice recording")} onClick={discardRecordedVoice}><X size={18} /></button>
+                <VoiceMessageBubble voice={voicePreview("composer", recordedVoice)} text="" t={t} />
+              </div>
+            )}
+            {voiceMode ? (
+              voiceRecording.recording || voiceRecording.starting ? (
+                <ComposerVoiceBar
+                  elapsedMs={voiceRecording.elapsedMs}
+                  maxDurationMs={voiceRecording.maxDurationMs}
+                  levels={voiceRecording.levels}
+                  onCancel={voiceRecording.cancel}
+                  t={t}
+                />
+              ) : !recordedVoice && <div className="composer-voice-hint">{t("Hold to record")}</div>
+            ) : (
             <ChatComposerInput
               id="chat-message"
               aria-label={t("Message")}
               aria-haspopup="listbox"
-              aria-controls={mcp.open ? "mcp-menu" : remote.open ? "remote-target-menu" : commandOpen ? "slash-command-menu" : undefined}
-              aria-expanded={mcp.open || remote.open || commandOpen}
+              aria-controls={recordedVoice ? undefined : mcp.open ? "mcp-menu" : remote.open ? "remote-target-menu" : commandOpen ? "slash-command-menu" : undefined}
+              aria-expanded={!recordedVoice && (mcp.open || remote.open || commandOpen)}
               aria-activedescendant={
-                mcp.open && mcp.rows.length ? `mcp-option-${mcp.index}` : remote.open && remote.rows.length ? `remote-target-${remote.index}` : commandOpen && suggestions?.length
+                recordedVoice ? undefined : mcp.open && mcp.rows.length ? `mcp-option-${mcp.index}` : remote.open && remote.rows.length ? `remote-target-${remote.index}` : commandOpen && suggestions?.length
                   ? `slash-command-${commandIndex}`
                   : undefined
               }
@@ -3269,6 +3725,7 @@ function App() {
                   setCommandFocused(false);
               }}
               onKeyDown={(e) => {
+                if (recordedVoice) return;
                 if (mcp.onKeyDown(e)) return;
                 if (remote.onKeyDown(e)) return;
                 if (
@@ -3317,7 +3774,7 @@ function App() {
                 }
               }}
               onSubmitAction={(steer) => {
-                if (steer && !draft.trim() && !files.length) {
+                if (steer && !recordedVoice && !draft.trim() && !files.length) {
                   const next = chat?.queued_messages?.[0];
                   if (next && composerWritable && !preparingFiles)
                     void queueAction(next.id, "steer");
@@ -3325,13 +3782,17 @@ function App() {
               }}
               maxLength={131072}
             />
-            {draftGoal && !remote.target && (
+            )}
+            {draftGoal && !recordedVoice && !voiceMode && !remote.target && (
               <div className="goal-command-hint">
                 {t("/goal <condition> · /goal to view · /goal clear to remove")}
               </div>
             )}
             <ChatComposerControls
               tools={<>
+                {asr.ready && !remote.target && !taskNavigation && composerWritable && (
+                  <ComposerInputModeButton voice={voiceMode} onClick={toggleVoiceMode} t={t} />
+                )}
                 <ComposerAttachmentTools
                   enabled={composerWritable && !posting && !preparingFiles && !remote.target}
                   context={JSON.stringify([user?.id, project, chatID, draftVersion])}
@@ -3388,10 +3849,18 @@ function App() {
                 <ComposerSendButton
                   active={!remote.target && !!activeTurn && !hasDraft}
                   stopping={!remote.target && stopping && !hasDraft}
+                  recordedVoice={!!recordedVoice}
+                  voiceCapture={voiceMode && !recordedVoice ? {
+                    active: voiceRecording.recording || voiceRecording.starting,
+                    start: startVoiceRecording,
+                    finish: voiceRecording.finish,
+                    cancel: voiceRecording.cancel,
+                  } : undefined}
                   t={t}
                   onStop={() => void stop()}
                   disabled={
-                    remote.target ? !composerWritable || !remote.ready || !draft.trim() || !!files.length || posting || remote.busy || preparingFiles : activeTurn
+                    voiceMode || recordedVoice ? !voiceSendReady && !voiceRecording.recording && !voiceRecording.starting :
+                    (remote.target ? !composerWritable || !remote.ready || !draft.trim() || !!files.length || posting || remote.busy || preparingFiles : activeTurn
                       ? !composerWritable ||
                         (hasDraft ? preparingFiles || delivering : stopping)
                       : !composerWritable ||
@@ -3399,7 +3868,7 @@ function App() {
                         !hasDraft ||
                         !permissions.ready ||
                         preparingFiles ||
-                        posting
+                        posting)
                   }
                 />
               </>}
@@ -3557,10 +4026,16 @@ function workSummary(
 function makeInputTranscriptParts(
   message: string,
   attachments: Attachment[],
+  voice?: VoiceMessage,
 ): TranscriptPart[] {
   const parts: TranscriptPart[] = [];
-  if (message.trim()) {
-    parts.push({ role: "user", kind: "text", text: message.trim() });
+  if (message.trim() || voice) {
+    parts.push({
+      role: "user",
+      kind: "text",
+      text: message.trim(),
+      ...(voice ? { voice } : {}),
+    });
   }
   for (const attachment of attachments) {
     const image = attachment.media_type.startsWith("image/");

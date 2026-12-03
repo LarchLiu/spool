@@ -164,8 +164,16 @@ final class NativeChatState {
     }
 
     static JSONArray input(String message, JSONArray attachments) {
+        return input(message, attachments, null);
+    }
+
+    static JSONArray input(String message, JSONArray attachments, JSONObject voice) {
         JSONArray parts = new JSONArray(); String text = NativeGoalCommand.trim(message);
-        if (!text.isEmpty()) parts.put(put(put(put(new JSONObject(), "role", "user"), "kind", "text"), "text", text));
+        if (!text.isEmpty() || voice != null) {
+            JSONObject part = put(put(put(new JSONObject(), "role", "user"), "kind", "text"), "text", text);
+            if (voice != null) put(part, "voice", voice);
+            parts.put(part);
+        }
         for (int i = 0; i < attachments.length(); i++) {
             JSONObject file = part(attachments, i), item = new JSONObject(); boolean image = file.optString("media_type").startsWith("image/");
             put(item, "role", "user"); put(item, "kind", image ? "image" : "context"); put(item, "name", file.optString("name"));

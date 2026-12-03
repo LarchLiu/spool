@@ -97,6 +97,73 @@ func TestChatNavigationStaysOnExactServiceOrigin(t *testing.T) {
 	}
 }
 
+func TestChatMicrophonePermissionKinds(t *testing.T) {
+	const address = "http://127.0.0.1:8787"
+	for _, platform := range []string{"darwin", "windows", "linux"} {
+		t.Run(platform, func(t *testing.T) {
+			for _, tc := range []struct {
+				name  string
+				kinds []mygo.Permission
+			}{
+				{"microphone", []mygo.Permission{mygo.PermissionMicrophone}},
+				{"camera", []mygo.Permission{mygo.PermissionCamera}},
+				{"camera and microphone", []mygo.Permission{mygo.PermissionCamera, mygo.PermissionMicrophone}},
+				{"geolocation", []mygo.Permission{mygo.PermissionGeolocation}},
+				{"notifications", []mygo.Permission{mygo.PermissionNotifications}},
+				{"unknown", []mygo.Permission{"other"}},
+				{"empty", nil},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					request := mygo.PermissionRequest{Origin: address, Permissions: tc.kinds}
+					want := tc.name == "microphone" && platform != "linux"
+					if got := chatMicrophoneAllowed(platform, address, address+"/", request); got != want {
+						t.Errorf("permission allowed = %v, want %v", got, want)
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestChatMicrophonePermissionOrigins(t *testing.T) {
+	const local = "http://127.0.0.1:8787"
+	const gateway = "http://127.0.0.1:54123"
+	const profile = gateway + "/web/server/"
+	for _, tc := range []struct {
+		name, configured, document, requester string
+		want                                  bool
+	}{
+		{"local", local, local + "/", local, true},
+		{"configured profile via gateway", profile, profile + "?chat=one#latest", gateway, true},
+		{"HTTPS default port", "https://CHAT.example:443/", "https://chat.example/", "https://chat.example", true},
+		{"IPv6 loopback", "http://[0:0:0:0:0:0:0:1]:8787", "http://[::1]:8787/", "http://[::1]:8787", true},
+		{"unconfigured page", "", local, local, false},
+		{"not committed", local, "", local, false},
+		{"configured address changed", profile, local, local, false},
+		{"new origin before commit", profile, local, gateway, false},
+		{"stale request after commit", profile, profile, local, false},
+		{"cross-origin navigation", profile, "https://other.example/", gateway, false},
+		{"cross-origin frame", profile, profile, "https://other.example", false},
+		{"profile upstream is not WebView origin", profile, profile, "https://chat.example", false},
+		{"different port", local, local, "http://127.0.0.1:8788", false},
+		{"different scheme", local, local, "https://127.0.0.1:8787", false},
+		{"loopback alias", local, local, "http://localhost:8787", false},
+		{"deceptive suffix", local, local, "http://127.0.0.1.evil.example:8787", false},
+		{"credentials", local, local, "http://user@127.0.0.1:8787", false},
+		{"opaque", local, local, "null", false},
+		{"file", "file:///chat", "file:///chat", "file:///chat", false},
+		{"custom scheme", "spool://localhost/", "spool://localhost/", "spool://localhost", false},
+		{"malformed port", "https://chat.example:", "https://chat.example", "https://chat.example", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			request := mygo.PermissionRequest{Origin: tc.requester, Permissions: []mygo.Permission{mygo.PermissionMicrophone}}
+			if got := chatMicrophoneAllowed("darwin", tc.configured, tc.document, request); got != tc.want {
+				t.Errorf("permission allowed = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestChatExternalLinksOnlyOpenWebURLs(t *testing.T) {
 	for _, address := range []string{"http://example.com/", "https://github.com/owner/repo/pull/1", "http://[::1]:8787/"} {
 		if !chatExternalLinkAllowed(address) {

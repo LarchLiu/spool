@@ -24,8 +24,9 @@ type Part struct {
 	Model    string       `json:"model,omitempty"`
 	ImageURL string       `json:"image_url,omitempty"`
 	FilePath string       `json:"file_path,omitempty"`
-	Images   []string     `json:"images,omitempty"`
-	Tool     *ToolSummary `json:"tool,omitempty"`
+	Images   []string      `json:"images,omitempty"`
+	Voice    *VoiceMessage `json:"voice,omitempty"`
+	Tool     *ToolSummary  `json:"tool,omitempty"`
 	// Native is what the provider itself said about a tool call. It never
 	// leaves the server: clients receive it through Tool.
 	Native *ToolNative `json:"-"`

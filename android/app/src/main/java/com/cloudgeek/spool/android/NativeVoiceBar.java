@@ -1,0 +1,100 @@
+package com.cloudgeek.spool.android;
+
+import android.view.Gravity;
+import android.view.View;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+/** Voice-mode hint, live recording, or an unsent clip above the composer controls. */
+final class NativeVoiceBar extends LinearLayout {
+    final NativeUi.IconButton cancelButton, playButton;
+    final TextView timerView;
+    final NativeVoiceWaveformView levelsView;
+    private final NativeUi ui;
+    private final TextView hint;
+    private final View dot;
+    private int maxDurationMs = NativeVoiceRecorder.MAX_DURATION_MS;
+    private NativeVoiceRecorder.RecordedVoice preview;
+
+    NativeVoiceBar(NativeUi ui, Runnable onCancel, Runnable onPlay) {
+        super(ui.context);
+        this.ui = ui;
+        setOrientation(HORIZONTAL);
+        setGravity(Gravity.CENTER_VERTICAL);
+        setPadding(ui.dp(10), ui.dp(8), ui.dp(10), ui.dp(8));
+        setMinimumHeight(ui.dp(52));
+
+        hint = ui.text(ui.t("Hold to record"), 14, ui.muted);
+        hint.setGravity(Gravity.CENTER);
+        addView(hint, new LinearLayout.LayoutParams(-1, -2));
+
+        cancelButton = ui.icon("close", 18, ui.t("Cancel voice recording"), onCancel);
+        LinearLayout.LayoutParams cancelParams = new LinearLayout.LayoutParams(ui.dp(34), ui.dp(34));
+        cancelParams.rightMargin = ui.dp(8);
+        addView(cancelButton, cancelParams);
+
+        playButton = ui.icon("play", 16, ui.t("Play voice message"), onPlay);
+        LinearLayout.LayoutParams playParams = new LinearLayout.LayoutParams(ui.dp(34), ui.dp(34));
+        playParams.rightMargin = ui.dp(8);
+        addView(playButton, playParams);
+
+        dot = new View(ui.context);
+        dot.setBackground(ui.shape(0xFFEF4444, 4, 0));
+        LinearLayout.LayoutParams dotParams = new LinearLayout.LayoutParams(ui.dp(8), ui.dp(8));
+        dotParams.rightMargin = ui.dp(8);
+        addView(dot, dotParams);
+
+        timerView = ui.text("", 12, ui.text);
+        timerView.setSingleLine(true);
+        LinearLayout.LayoutParams timerParams = new LinearLayout.LayoutParams(-2, -2);
+        timerParams.rightMargin = ui.dp(10);
+        addView(timerView, timerParams);
+
+        levelsView = new NativeVoiceWaveformView(ui, true);
+        addView(levelsView, new LinearLayout.LayoutParams(0, ui.dp(28), 1f));
+    }
+
+    void bind(boolean voiceMode, boolean recording, NativeVoiceRecorder.RecordedVoice recorded) {
+        boolean hasClip = recorded != null;
+        setVisibility(voiceMode || hasClip ? VISIBLE : GONE);
+        hint.setVisibility(recording || hasClip ? GONE : VISIBLE);
+        cancelButton.setVisibility(recording || hasClip ? VISIBLE : GONE);
+        playButton.setVisibility(hasClip ? VISIBLE : GONE);
+        dot.setVisibility(recording ? VISIBLE : GONE);
+        timerView.setVisibility(recording || hasClip ? VISIBLE : GONE);
+        levelsView.setVisibility(recording || hasClip ? VISIBLE : GONE);
+        levelsView.setLiveMode(recording);
+        if (preview == recorded) return;
+        preview = recorded;
+        if (hasClip) {
+            String duration = NativeVoiceRecorder.formatDuration(recorded.durationMs);
+            timerView.setText(duration);
+            timerView.setContentDescription(ui.t("Recorded voice message") + ", " + duration);
+            playButton.setEnabled(recorded.localFile != null);
+            levelsView.setBars(recorded.waveform);
+            playback(false, 0f);
+        }
+    }
+
+    void playback(boolean playing, float progress) {
+        playButton.setKind(playing ? "pause" : "play");
+        playButton.setContentDescription(ui.t(playing ? "Pause voice message" : "Play voice message"));
+        levelsView.setPlayback(playing, progress);
+    }
+
+    void reset(int maxDurationMs) {
+        this.maxDurationMs = maxDurationMs > 0 ? maxDurationMs : NativeVoiceRecorder.MAX_DURATION_MS;
+        timerView.setContentDescription(null);
+        levelsView.setLiveMode(true);
+        updateElapsed(0);
+    }
+
+    void updateElapsed(int elapsedMs) {
+        timerView.setText(NativeVoiceRecorder.formatDuration(elapsedMs)
+                + " / " + NativeVoiceRecorder.formatDuration(maxDurationMs));
+    }
+
+    void pushLevel(int level) {
+        levelsView.pushLiveLevel(level);
+    }
+}

@@ -690,10 +690,63 @@ func TestNativeMultipartUpload(t *testing.T) {
 	if _, err := client.Upload("chat", string(payload), "csrf", "en"); err != nil {
 		t.Fatal(err)
 	}
-	for _, payload := range []string{`{"fields":{"bad":"field"}}`, `{"files":[{"name":"empty","data":""}]}`} {
+	for _, payload := range []string{`{"fields":{"bad":"field"}}`, `{"files":[{"name":"empty","data":""}]}`, `{"voice":{"name":"voice.wav","data":""}}`} {
 		if _, err := client.Upload("chat", payload, "csrf", "en"); err == nil {
 			t.Fatal("invalid upload accepted")
 		}
+	}
+}
+
+func TestNativeMultipartVoiceWithImageUpload(t *testing.T) {
+	wavBytes := []byte("RIFF\x24\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x80\x3e\x00\x00\x00\x7d\x00\x00\x02\x00\x10\x00data\x00\x00\x00\x00")
+	client := nativeFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		if err := r.ParseMultipartForm(1 << 20); err != nil {
+			t.Error(err)
+			return
+		}
+		defer r.MultipartForm.RemoveAll()
+		if r.FormValue("voice_duration_ms") != "2400" || r.FormValue("voice_waveform") != "[15,55,90]" {
+			t.Errorf("voice metadata fields corrupted: dur=%q wf=%q", r.FormValue("voice_duration_ms"), r.FormValue("voice_waveform"))
+		}
+		vf, vh, err := r.FormFile("voice")
+		if err != nil {
+			t.Errorf("missing voice file: %v", err)
+			return
+		}
+		defer vf.Close()
+		vdata, _ := io.ReadAll(vf)
+		if vh.Filename != "voice.wav" || string(vdata) != string(wavBytes) {
+			t.Errorf("voice payload corrupted: name=%q len=%d", vh.Filename, len(vdata))
+		}
+		ff, fh, err := r.FormFile("files")
+		if err != nil {
+			t.Errorf("missing image attachment: %v", err)
+			return
+		}
+		defer ff.Close()
+		fdata, _ := io.ReadAll(ff)
+		if fh.Filename != "photo.png" || string(fdata) != "pngdata" {
+			t.Errorf("image attachment corrupted: name=%q data=%q", fh.Filename, string(fdata))
+		}
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"id":"chat"}`)
+	})
+	payload, _ := json.Marshal(map[string]any{
+		"fields": map[string]string{
+			"backend":           "codex",
+			"voice_duration_ms": "2400",
+			"voice_waveform":    "[15,55,90]",
+		},
+		"voice": map[string]string{
+			"name": "voice.wav",
+			"data": base64.StdEncoding.EncodeToString(wavBytes),
+		},
+		"files": []map[string]string{
+			{"name": "photo.png", "data": base64.StdEncoding.EncodeToString([]byte("pngdata"))},
+		},
+	})
+	if _, err := client.Upload("chat", string(payload), "csrf", "en"); err != nil {
+		t.Fatal(err)
 	}
 }
 

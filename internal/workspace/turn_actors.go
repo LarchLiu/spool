@@ -189,7 +189,10 @@ func (s *Store) attributeTurnsContext(ctx context.Context, chat *chatmodel.Sessi
 			turn.Actions = append([]chatmodel.TurnAction(nil), byTurn[v.id]...)
 		}
 	}
-	return s.attributeInputs(chat)
+	if err := s.attributeInputs(chat); err != nil {
+		return err
+	}
+	return s.attachVoiceMessages(chat)
 }
 
 func insertTurnAction(tx *sql.Tx, chat, turn, user, kind, approval, summary string) (chatmodel.TurnAction, error) {

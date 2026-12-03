@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   CornerDownRight,
@@ -7,12 +7,14 @@ import {
   GripVertical,
   Image,
   ListEnd,
+  Mic,
   Pencil,
   Trash2,
 } from "lucide-react";
 import type { Translator } from "./i18n";
 import type { QueuedMessage } from "./types";
 import { DeliveryStatus } from "./message-delivery";
+import { formatVoiceDuration } from "./voice-recorder";
 
 // Messages sent while the agent was still answering. Each waits for the
 // running turn to end unless it is steered into that turn or removed.
@@ -24,6 +26,7 @@ export function QueuedMessages({
   onSteer,
   onDelete,
   onEdit,
+  onEditVoice,
   onMove,
 }: {
   messages: readonly QueuedMessage[];
@@ -33,6 +36,7 @@ export function QueuedMessages({
   onSteer: (id: string) => void;
   onDelete: (id: string) => void;
   onEdit: (id: string) => void;
+  onEditVoice: (id: string, message: string) => Promise<void>;
   onMove: (id: string, beforeID: string) => void;
 }) {
   const list = useRef<HTMLUListElement>(null);
@@ -73,6 +77,7 @@ export function QueuedMessages({
     left: number;
     top: number;
   } | null>(null);
+  const [voiceEdit, setVoiceEdit] = useState<QueuedMessage | null>(null);
   const trigger = useRef<HTMLButtonElement | null>(null);
   const canReorder =
     !busy && !messages.some((message) => !!message.delivery_status);
@@ -216,6 +221,7 @@ export function QueuedMessages({
     };
   }, [menu]);
   useEffect(() => {
+    if (voiceEdit && !messages.some(message => message.id === voiceEdit.id && message.voice)) setVoiceEdit(null);
     if (busy || (menu && !messages.some((message) => message.id === menu.id)))
       setMenu(null);
     if (
@@ -336,6 +342,15 @@ export function QueuedMessages({
             ) : (
               <ListEnd size={15} aria-hidden="true" />
             )}
+            {message.voice && (
+              <span
+                className="queued-message-voice"
+                title={t("Voice message")}
+              >
+                <Mic size={14} aria-hidden="true" />
+                <span>{formatVoiceDuration(message.voice.duration_ms)}</span>
+              </span>
+            )}
             {!!message.attachments?.length && (
               <span
                 className="queued-message-attachments"
@@ -352,7 +367,8 @@ export function QueuedMessages({
               </span>
             )}
             <span className="queued-message-text">
-              {message.message.trim() || message.attachments?.join(", ")}
+              {message.message.trim() ||
+                (message.voice ? t("Voice message") : message.attachments?.join(", "))}
             </span>
             {message.delivery_status && (
               <DeliveryStatus status={message.delivery_status} t={t} />
@@ -427,8 +443,10 @@ export function QueuedMessages({
               autoFocus
               onClick={() => {
                 const id = menu.id;
+                const entry = messages.find(message => message.id === id);
                 closeMenu();
-                onEdit(id);
+                if (entry?.voice) setVoiceEdit(entry);
+                else onEdit(id);
               }}
             >
               <Pencil size={14} />
@@ -437,7 +455,67 @@ export function QueuedMessages({
           </div>,
           document.body,
         )}
+      {voiceEdit && (
+        <QueuedVoiceEditor
+          key={voiceEdit.id}
+          message={voiceEdit.message}
+          busy={busy}
+          t={t}
+          onSave={(message) => onEditVoice(voiceEdit.id, message)}
+          onClose={() => setVoiceEdit(null)}
+        />
+      )}
     </>
+  );
+}
+
+export function QueuedVoiceEditor({ message, busy, t, onSave, onClose }: {
+  message: string;
+  busy: boolean;
+  t: Translator;
+  onSave: (message: string) => Promise<void>;
+  onClose: () => void;
+}) {
+  const id = useId();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
+  const [text, setText] = useState(message);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  useLayoutEffect(() => {
+    const element = dialog.current!;
+    element.showModal();
+    input.current?.focus();
+    return () => element.close();
+  }, []);
+  return (
+    <dialog className="rename-chat-dialog queued-voice-editor" ref={dialog} aria-labelledby={id}
+      onCancel={event => { event.preventDefault(); if (!saving) onClose(); }}>
+      <form onSubmit={async event => {
+        event.preventDefault();
+        if (saving || busy) return;
+        setSaving(true);
+        setError("");
+        try {
+          await onSave(text);
+          onClose();
+        } catch (e) {
+          setError(e instanceof Error ? e.message : t("Request failed"));
+        } finally {
+          setSaving(false);
+        }
+      }}>
+        <div className="dialog-heading"><h2 id={id}>{t("Edit message")}</h2></div>
+        <label htmlFor={`${id}-message`}>{t("Message")}</label>
+        <textarea ref={input} id={`${id}-message`} value={text} rows={4} maxLength={131072}
+          disabled={saving} onChange={event => setText(event.target.value)} />
+        {error && <p role="alert" className="error">{error}</p>}
+        <div className="rename-chat-actions">
+          <button type="button" className="quiet" disabled={saving} onClick={onClose}>{t("Cancel")}</button>
+          <button type="submit" className="primary" disabled={saving || busy}>{t("Save")}</button>
+        </div>
+      </form>
+    </dialog>
   );
 }
 

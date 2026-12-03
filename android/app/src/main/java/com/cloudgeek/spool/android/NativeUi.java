@@ -11,6 +11,8 @@ import android.text.InputType;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.ViewConfiguration;
 import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
@@ -709,13 +711,21 @@ final class NativeUi extends WebPalette {
         final NativeAttachmentCards attachments;
         final android.widget.HorizontalScrollView attachmentScroll;
         final ChoiceButton model, permission;
-        final IconButton send, add;
+        final IconButton send, add, voice;
+        final NativeVoiceBar voiceBar;
         final NativeComposerBox box;
         final NativeComposerControls bottom;
         final NativeComposerCommands commands;
         private Boolean phoneLayout;
         private int floatingViewportWidth;
+        private boolean voiceMic, voiceFinishing, voiceHold;
+        boolean hasVoiceClip;
+
         Composer(String hint, Runnable addFiles, Runnable chooseModel, Runnable choosePermission, Runnable submit) {
+            this(hint, addFiles, chooseModel, choosePermission, submit, null, null, null, null, null);
+        }
+        Composer(String hint, Runnable addFiles, Runnable chooseModel, Runnable choosePermission, Runnable submit,
+                 Runnable toggleVoice, Runnable startVoice, Runnable finishVoice, Runnable cancelVoice, Runnable playVoice) {
             super(context);
             setOrientation(VERTICAL);
             setPadding(dp(12), 0, dp(12), dp(10));
@@ -729,6 +739,16 @@ final class NativeUi extends WebPalette {
             attachmentScroll.addView(attachments);
             attachmentScroll.setVisibility(GONE);
             box.addView(attachmentScroll, new LinearLayout.LayoutParams(-1, -2));
+            if (toggleVoice != null) {
+                voiceBar = new NativeVoiceBar(NativeUi.this, cancelVoice, playVoice);
+                voiceBar.setVisibility(GONE);
+                box.addView(voiceBar, new LinearLayout.LayoutParams(-1, -2));
+                voice = icon("mic", 18, t("Switch to voice input"), toggleVoice);
+                voice.setVisibility(GONE);
+            } else {
+                voiceBar = null;
+                voice = null;
+            }
             input = new NativeAutosizeInput(NativeUi.this, hint, 16, 1.6f, 6);
             input.setPadding(dp(15), dp(14), dp(15), dp(8));
             box.addView(input, new LinearLayout.LayoutParams(-1, -2));
@@ -736,10 +756,66 @@ final class NativeUi extends WebPalette {
             permission = new ChoiceButton(true, choosePermission);
             model = new ChoiceButton(false, chooseModel);
             send = sendButton(label("Send message", "发送消息"), submit);
-            bottom = new NativeComposerControls(NativeUi.this, add, permission, model, send);
+            if (voice != null) bindVoiceGesture(startVoice, finishVoice, cancelVoice);
+            bottom = new NativeComposerControls(NativeUi.this, voice, add, permission, model, send);
             box.addView(bottom, new LinearLayout.LayoutParams(-1, dp(49)));
             addView(box, new LinearLayout.LayoutParams(-1, -2));
             commands = new NativeComposerCommands(NativeUi.this, this, submit);
+        }
+
+        private void bindVoiceGesture(Runnable start, Runnable finish, Runnable cancel) {
+            int slop = ViewConfiguration.get(context).getScaledTouchSlop();
+            send.setOnTouchListener((view, event) -> {
+                switch (event.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        if (!voiceMic && !voiceFinishing) return false;
+                        view.getParent().requestDisallowInterceptTouchEvent(true);
+                        voiceHold = true;
+                        view.setPressed(true);
+                        if (voiceMic) start.run();
+                        return true;
+                    case MotionEvent.ACTION_UP:
+                        if (!voiceHold) return false;
+                        resetVoiceGesture();
+                        // A capped take may already be in preview, but this original UP is never Send.
+                        if ((event.getFlags() & MotionEvent.FLAG_CANCELED) != 0) cancel.run();
+                        else finish.run();
+                        return true;
+                    case MotionEvent.ACTION_MOVE:
+                        if (!voiceHold) return false;
+                        if (event.getX() < -slop || event.getY() < -slop
+                                || event.getX() >= view.getWidth() + slop || event.getY() >= view.getHeight() + slop) {
+                            resetVoiceGesture();
+                            cancel.run();
+                        }
+                        return true;
+                    case MotionEvent.ACTION_CANCEL:
+                    case MotionEvent.ACTION_POINTER_DOWN:
+                        if (!voiceHold) return false;
+                        resetVoiceGesture();
+                        cancel.run();
+                        return true;
+                    default: return voiceHold;
+                }
+            });
+        }
+
+        void resetVoiceGesture() {
+            if (!voiceHold) return;
+            voiceHold = false;
+            send.setPressed(false);
+        }
+
+        void bindVoice(boolean available, boolean mode, boolean recording, NativeVoiceRecorder.RecordedVoice clip) {
+            if (voiceBar == null) return;
+            hasVoiceClip = clip != null;
+            voiceMic = mode && !recording && !hasVoiceClip;
+            voiceFinishing = recording;
+            voice.setVisibility(available ? VISIBLE : GONE);
+            voice.setKind(mode ? "keyboard" : "mic");
+            voice.setContentDescription(t(mode ? "Switch to text input" : "Switch to voice input"));
+            voiceBar.bind(mode, recording, clip);
+            input.setVisibility(mode ? GONE : VISIBLE);
         }
 
         void setFloatingViewportWidth(int width) { floatingViewportWidth = width; }

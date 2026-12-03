@@ -271,6 +271,7 @@ final class NativeQueuedMessages extends ScrollView {
             JSONObject message = ordered.get(i);
             final String id = message.optString("id");
             String deliveryStatus = message.optString("delivery_status");
+            JSONObject voice = message.optJSONObject("voice");
             String body = message.optString("message").trim();
             JSONArray files = message.optJSONArray("attachments");
             List<String> names = new ArrayList<>();
@@ -283,7 +284,7 @@ final class NativeQueuedMessages extends ScrollView {
                     else documents = true;
                 }
             }
-            if (body.isEmpty()) body = String.join(", ", names);
+            if (body.isEmpty()) body = voice != null ? ui.t("Voice message") : String.join(", ", names);
             LinearLayout row = ui.row();
             row.setTag(id);
             row.setPadding(ui.dp(12), ui.dp(2), ui.dp(8), ui.dp(2));
@@ -320,6 +321,20 @@ final class NativeQueuedMessages extends ScrollView {
                 LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(ui.dp(15), ui.dp(15));
                 iconParams.rightMargin = ui.dp(8);
                 row.addView(ui.decorativeIcon("list_end", 15), iconParams);
+            }
+            if (voice != null) {
+                LinearLayout voiceBadge = ui.row();
+                voiceBadge.setGravity(Gravity.CENTER_VERTICAL);
+                voiceBadge.setContentDescription(ui.t("Voice message"));
+                voiceBadge.addView(ui.decorativeIcon("mic", 14), new LinearLayout.LayoutParams(ui.dp(14), ui.dp(14)));
+                TextView dur = ui.text(NativeVoiceRecorder.formatDuration(voice.optInt("duration_ms", 0)), 12, ui.muted);
+                dur.setSingleLine(true);
+                LinearLayout.LayoutParams durParams = new LinearLayout.LayoutParams(-2, -2);
+                durParams.leftMargin = ui.dp(4);
+                voiceBadge.addView(dur, durParams);
+                LinearLayout.LayoutParams voiceParams = new LinearLayout.LayoutParams(-2, -2);
+                voiceParams.rightMargin = ui.dp(8);
+                row.addView(voiceBadge, voiceParams);
             }
             if (!names.isEmpty()) {
                 LinearLayout attachments = ui.row();

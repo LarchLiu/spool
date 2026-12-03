@@ -80,7 +80,7 @@ final class NativeComposerCommands {
             else if (escape) { dismissed = true; hide(); }
             else if (send && writable && !posting) {
                 // The key never stops a running turn; that is the button's job.
-                if (!running) submit.run();
+                if (composer.hasVoiceClip || !running) submit.run();
                 else if (direct && steer != null) steer.run();
                 else if (queue != null) queue.run();
             }
@@ -126,8 +126,9 @@ final class NativeComposerCommands {
             state.append(item.name).append(item.description).append(item.enabled).append('\n');
         String key = catalogKey + "\n" + text + "\n" + state;
         if (!selectionKey.equals(key)) { selectionKey = key; activeIndex = 0; renderedKey = ""; }
-        hint.setVisibility(NativeGoalCommand.parse(text) == null ? View.GONE : View.VISIBLE);
-        boolean show = writable && composer.input.hasFocus() && !posting && !running && !dismissed && suggestions != null;
+        boolean textEntry = composer.input.getVisibility() == View.VISIBLE && !composer.hasVoiceClip;
+        hint.setVisibility(!textEntry || NativeGoalCommand.parse(text) == null ? View.GONE : View.VISIBLE);
+        boolean show = textEntry && writable && composer.input.hasFocus() && !posting && !running && !dismissed && suggestions != null;
         if (show && composer.box.isAttachedToWindow() && composer.box.getWidth() > 0) {
             if (!renderedKey.equals(key)) { renderedKey = key; renderOptions(); }
             if (!menu.isShowing()) menu.show(composer.box, true);

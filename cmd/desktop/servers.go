@@ -33,6 +33,7 @@ type desktopServerChat struct {
 	projectPlugins         map[string]*mygo.Window
 	webPanel               *desktopWebPanel
 	address                string
+	committedAddress       string // last committed chat document, used for WebView permissions
 	loaded                 bool
 	failed                 bool
 	renderFailed           bool

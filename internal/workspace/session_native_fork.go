@@ -47,6 +47,22 @@ func (a *App) forkNativeChat(ctx context.Context, source chatmodel.Session, opti
 	now := time.Now().UnixMilli()
 	chat := chatmodel.Session{ID: chatmodel.NewID(), UserID: user, ProjectID: source.ProjectID, Title: source.Title, Backend: source.Backend, NativeSessionID: native, Model: options.Model, ReasoningEffort: options.ReasoningEffort, PermissionMode: source.PermissionMode, Status: chatmodel.StatusReady, CreatedAt: now, UpdatedAt: now}
 	chat.ProjectPlugin = source.ProjectPlugin
+	committed := false
+	defer func() {
+		if committed {
+			return
+		}
+		a.store.deleteSessionVoiceFiles(chat.ID)
+		if deleter, ok := a.runner.(agent.SessionDeleter); ok {
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			_ = deleter.DeleteSession(cleanup, agent.AgentRequest{Backend: chat.Backend, Binary: binary, NativeSessionID: chat.NativeSessionID})
+		}
+	}()
+	voices, err := a.store.prepareForkVoices(ctx, source, nil, &chat)
+	if err != nil {
+		return chat, fmt.Errorf("could not preserve forked voice history: %w", err)
+	}
 	tx, err := a.store.db.Begin()
 	if err != nil {
 		return chat, err
@@ -58,9 +74,13 @@ func (a *App) forkNativeChat(ctx context.Context, source chatmodel.Session, opti
 	if _, err := tx.Exec(`INSERT INTO session_workspaces(session_id,directory) VALUES(?,?)`, chat.ID, directory); err != nil {
 		return chat, err
 	}
+	if err := a.store.copyForkVoices(ctx, tx, source.ID, chat, voices); err != nil {
+		return chat, err
+	}
 	if err := a.store.notify(tx.Commit(), changeNavigation); err != nil {
 		return chat, err
 	}
+	committed = true
 	chat, _ = a.store.Get(chat.ID)
 	return chat, nil
 }

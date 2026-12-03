@@ -1,11 +1,16 @@
 package relay
 
 import (
+	"bufio"
 	"context"
 	"io"
+	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/netip"
+	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -101,6 +106,79 @@ func TestIdleWebTunnelsYieldToNewConnections(t *testing.T) {
 		t.Fatal("idle Web tunnel blocked a native client", err)
 	}
 	response.Body.Close()
+}
+
+func TestWebMessageUploadWaitsForASR(t *testing.T) {
+	// Use an in-memory connection so synctest can advance past the real
+	// production header deadlines without waiting 50 wall-clock seconds.
+	identity, err := NewIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := identity.ID()
+	for _, test := range []struct {
+		name, method, path, contentType string
+		want                            int
+	}{
+		{"voice", "POST", "/api/chats/chat1234/messages", "multipart/form-data; boundary=voice", 202},
+		{"wiki voice", "POST", "/api/project-plugins/project1/wiki/conversations/chat1234/messages", "multipart/form-data; boundary=voice", 202},
+		{"text", "POST", "/api/chats/chat1234/messages", "application/json", 502},
+		{"queue controls", "POST", "/api/chats/chat1234/queue", "multipart/form-data; boundary=voice", 502},
+		{"file upload", "POST", "/api/chats/chat1234/upload", "multipart/form-data; boundary=voice", 502},
+		{"subpath", "POST", "/api/chats/chat1234/messages/extra", "multipart/form-data; boundary=voice", 502},
+		{"playback", "GET", "/api/chats/chat1234/voice?id=recording", "", 502},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				broker, err := NewServer(ServerOptions{
+					AdminToken: strings.Repeat("a", 32), DataDir: t.TempDir(), PublicURL: "https://relay.example.test",
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				origin, err := WebURL(broker.opts.PublicURL, id)
+				if err != nil {
+					t.Fatal(err)
+				}
+				stopHome := make(chan struct{})
+				defer close(stopHome)
+				pool := newWebPool(func(_ context.Context, _ string) (net.Conn, error) {
+					client, home := net.Pipe()
+					go func() {
+						defer home.Close()
+						request, err := http.ReadRequest(bufio.NewReader(home))
+						if err != nil {
+							t.Error(err)
+							return
+						}
+						defer request.Body.Close()
+						if _, err := io.Copy(io.Discard, request.Body); err != nil {
+							t.Error(err)
+							return
+						}
+						// Include 5s queued + 45s transcribing and some preflight.
+						timer := time.NewTimer(52 * time.Second)
+						defer timer.Stop()
+						select {
+						case <-stopHome:
+						case <-timer.C:
+							_, _ = io.WriteString(home, "HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\n\r\n")
+						}
+					}()
+					return client, nil
+				})
+				defer pool.close()
+				broker.hosts[id] = &registeredHost{ctx: t.Context(), webOrigin: strings.TrimSuffix(origin, "/"), web: pool}
+				r := httptest.NewRequest(test.method, strings.TrimSuffix(origin, "/")+test.path, strings.NewReader("upload body"))
+				r.Header.Set("Content-Type", test.contentType)
+				recorder := httptest.NewRecorder()
+				broker.ServeHTTP(recorder, r)
+				if recorder.Code != test.want {
+					t.Fatalf("gateway status = %d, want %d (body: %q)", recorder.Code, test.want, recorder.Body)
+				}
+			})
+		})
+	}
 }
 
 func TestWebTunnelsEndWithHostConnection(t *testing.T) {

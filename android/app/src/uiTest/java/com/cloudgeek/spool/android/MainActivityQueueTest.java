@@ -214,7 +214,8 @@ public class MainActivityQueueTest {
         try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
             show(h, running(1));
             NativeUi.IconButton button = h.composer().send;
-            assertEquals(4, h.composer().bottom.getChildCount());
+            assertEquals(5, h.composer().bottom.getChildCount());
+            assertEquals(View.GONE, h.composer().voice.getVisibility());
             assertEquals("Stop response", button.getContentDescription());
             h.composer().input.setText("Follow-up");
             assertSame(button, h.composer().send);
@@ -315,6 +316,540 @@ public class MainActivityQueueTest {
             assertArrayEquals(new byte[] {0, (byte) 255, 42, 13, 10}, ReflectionHelpers.getField(files.get(0), "data"));
             assertEquals(2, MainActivityGoalTest.ShadowClient.calls.size());
         }
+    }
+
+    @Test public void queuedVoiceEditPreloadsAndUpdatesOnlyTheMessageInPlace() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            JSONObject queued = running(1);
+            JSONObject voice = new JSONObject().put("id", "9fbaf7f249980d39a59074ec1bfbdee0").put("duration_ms", 800);
+            queued.getJSONArray("queued_messages").getJSONObject(0).put("voice", voice)
+                    .put("attachments", new JSONArray().put("notes.txt"));
+            show(h, queued);
+            h.composer().input.setText("Separate draft");
+            addDraftFile(h);
+            h.call("renderFiles");
+            openQueueEdit(h);
+            NativeDialog cancelled = h.get("voiceQueueEditor");
+            android.widget.EditText input = (android.widget.EditText) cancelled.body.getChildAt(1);
+            assertEquals("Queued message 0", input.getText().toString());
+            input.setText("Cancelled edit");
+            text(cancelled.actions, "Cancel").performClick();
+            assertTrue(h.io.jobs.isEmpty());
+            assertEquals(1, h.<NativeQueuedMessages>get("queuedView").rows());
+            assertNotNull(text(h.get("queuedView"), "Queued message 0"));
+
+            openQueueEdit(h);
+            NativeDialog editor = h.get("voiceQueueEditor");
+            input = (android.widget.EditText) editor.body.getChildAt(1);
+            assertEquals("Queued message 0", input.getText().toString());
+            input.setText("Corrected\ntranscript");
+            JSONObject response = new JSONObject(queued.toString()).put("updated_at", 21);
+            response.getJSONArray("queued_messages").getJSONObject(0).put("message", "Corrected\ntranscript");
+            MainActivityGoalTest.ShadowClient.responder = call -> envelope(response);
+            text(editor.actions, "Save").performClick();
+            assertFalse(text(editor.actions, "Save").isEnabled());
+            h.io.run();
+            assertFalse(editor.isShowing());
+            assertEquals(1, MainActivityGoalTest.ShadowClient.calls.size());
+            List<String> request = MainActivityGoalTest.ShadowClient.calls.get(0);
+            assertEquals("/api/chats/chat-one/queue", request.get(1));
+            JSONObject payload = new JSONObject(request.get(2));
+            assertEquals(3, payload.length());
+            assertEquals("queued-0", payload.getString("id"));
+            assertEquals("edit_voice", payload.getString("action"));
+            assertEquals("Corrected\ntranscript", payload.getString("message"));
+            JSONObject updated = h.<JSONObject>get("chat").getJSONArray("queued_messages").getJSONObject(0);
+            assertEquals(voice.toString(), updated.getJSONObject("voice").toString());
+            assertEquals("notes.txt", updated.getJSONArray("attachments").getString(0));
+            assertEquals("Separate draft", h.composer().input.getText().toString());
+            assertEquals(1, h.composer().attachments.getChildCount());
+        }
+    }
+
+    private void openQueueEdit(MainActivityGoalTest.Harness h) {
+        action(h, 0, "Queued message actions").performClick();
+        h.<NativeUi>get("ui").activePopover.content.getChildAt(0).performClick();
+    }
+
+    @Test public void sharedComposerSendQueuesVoiceInsteadOfStoppingTheResponse() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            JSONObject original = running(0);
+            show(h, original);
+            h.set("asrReady", true);
+            h.call("updateComposer");
+            NativeUi.IconButton send = h.composer().send;
+            assertEquals("Stop response", send.getContentDescription());
+
+            h.composer().input.setText("Caption before recording");
+            addDraftFile(h);
+            h.call("renderFiles");
+            h.composer().voice.performClick();
+            assertEquals("Start voice recording", send.getContentDescription());
+            assertEquals(View.GONE, h.composer().input.getVisibility());
+            assertEquals(1, h.composer().attachments.getChildCount());
+
+            short[] samples = new short[NativeVoiceRecorder.SAMPLE_RATE / 2];
+            samples[40] = 2000;
+            java.util.concurrent.atomic.AtomicInteger offset = new java.util.concurrent.atomic.AtomicInteger();
+            org.robolectric.shadows.ShadowAudioRecord.setSource(new org.robolectric.shadows.ShadowAudioRecord.AudioRecordSource() {
+                @Override public int readInShortArray(short[] chunk, int start, int size, boolean blocking) {
+                    assertFalse(blocking);
+                    int i = offset.get();
+                    int count = Math.min(size, samples.length - i);
+                    System.arraycopy(samples, i, chunk, start, count);
+                    offset.addAndGet(count);
+                    return count;
+                }
+            });
+            try {
+                Shadows.shadowOf(h.activity).grantPermissions(android.Manifest.permission.RECORD_AUDIO);
+                NativeVoiceTest.touch(send, android.view.MotionEvent.ACTION_DOWN);
+                assertSame(send, h.composer().send);
+                assertEquals("Finish voice recording", send.getContentDescription());
+                NativeVoiceTest.await(() -> offset.get() == samples.length);
+                NativeVoiceTest.touch(send, android.view.MotionEvent.ACTION_UP);
+                assertFalse(send.isEnabled());
+                NativeVoiceTest.await(() -> h.get("voiceRecorder") == null);
+            } finally {
+                org.robolectric.shadows.ShadowAudioRecord.clearSource();
+            }
+            assertEquals("Send voice message", send.getContentDescription());
+            assertTrue(send.isEnabled());
+            assertTrue(h.io.jobs.isEmpty());
+            assertEquals("0:01", h.composer().voiceBar.timerView.getText().toString());
+
+            h.composer().voice.performClick();
+            assertEquals(View.VISIBLE, h.composer().input.getVisibility());
+            assertEquals(View.VISIBLE, h.composer().voiceBar.getVisibility());
+            assertEquals("Caption before recording", h.composer().input.getText().toString());
+            h.composer().input.setText("Edited together with voice");
+            send.performClick();
+
+            MainActivityGoalTest.ShadowClient.responder = call -> envelope(original);
+            h.io.run();
+            assertFalse(h.<Boolean>get("voiceRecording"));
+            List<List<String>> calls = MainActivityGoalTest.ShadowClient.calls;
+            assertEquals(1, calls.size());
+            assertEquals("UPLOAD", calls.get(0).get(0));
+            assertEquals("/api/chats/chat-one/messages", calls.get(0).get(1));
+            JSONObject payload = new JSONObject(calls.get(0).get(2));
+            assertEquals("queue", payload.getJSONObject("fields").getString("delivery"));
+            assertEquals("Edited together with voice", payload.getJSONObject("fields").getString("message"));
+            assertEquals("notes.txt", payload.getJSONArray("files").getJSONObject(0).getString("name"));
+            assertArrayEquals(NativeVoiceRecorder.encodePCM16WAV(samples, NativeVoiceRecorder.SAMPLE_RATE),
+                    android.util.Base64.decode(payload.getJSONObject("voice").getString("data"), android.util.Base64.DEFAULT));
+            assertEquals("Stop response", send.getContentDescription());
+        }
+    }
+
+    @Test public void failedVoiceRetriesTheOriginalSnapshotOnlyInItsOwnDraft() throws Exception {
+        for (boolean queued : new boolean[] {false, true}) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            JSONObject original = queued ? running(0) : h.chat("chat-one");
+            JSONObject other = h.chat("chat-two");
+            show(h, original);
+            h.set("asrReady", true);
+            h.composer().input.setText("Caption at recording time"); addDraftFile(h);
+            try (VoiceFixture voice = new VoiceFixture()) {
+                voice.send(h);
+                h.composer().input.setText("Keep typing after send");
+                selectChat(h, "chat-two"); show(h, other);
+                h.composer().input.setText("Different chat draft");
+                MainActivityGoalTest.ShadowClient.responder = call -> "{status:500,body:'{error:\"Transcription failed\"}'}";
+                h.io.run();
+                assertTrue(voice.file.isFile());
+                assertNull(text(h.get("failedSendRows"), "Retry"));
+                assertEquals("Different chat draft", h.composer().input.getText().toString());
+
+                selectChat(h, "chat-one"); show(h, original);
+                // A fresh selection normally reloads permissions asynchronously.
+                h.set("permissionCatalog", new JSONObject().put("modes", new JSONArray().put(new JSONObject().put("id", "ask").put("available", true))));
+                h.set("permission", "ask"); h.call("updateComposer");
+                assertEquals("Keep typing after send", h.composer().input.getText().toString());
+                View retry = text(h.get("failedSendRows"), "Retry");
+                assertNotNull(retry); assertTrue(retry.isEnabled());
+                MainActivityGoalTest.ShadowClient.responder = call -> envelope(original);
+                retry.performClick();
+                assertEquals("Keep typing after send", h.composer().input.getText().toString());
+                h.io.run();
+                assertFalse(voice.file.exists());
+                List<List<String>> calls = MainActivityGoalTest.ShadowClient.calls;
+                assertEquals(2, calls.size());
+                for (List<String> call : calls) {
+                    assertEquals("/api/chats/chat-one/messages", call.get(1));
+                    JSONObject payload = new JSONObject(call.get(2));
+                    JSONObject fields = payload.getJSONObject("fields");
+                    assertEquals("Caption at recording time", fields.getString("message"));
+                    assertEquals(queued ? "queue" : "", fields.optString("delivery"));
+                    assertEquals("notes.txt", payload.getJSONArray("files").getJSONObject(0).getString("name"));
+                    assertEquals("QQ==", payload.getJSONArray("files").getJSONObject(0).getString("data"));
+                    assertArrayEquals(voice.recorded.wavBytes, android.util.Base64.decode(payload.getJSONObject("voice").getString("data"), android.util.Base64.DEFAULT));
+                }
+                assertEquals(new JSONObject(calls.get(0).get(2)).getJSONObject("fields").getString("client_message_id"),
+                        new JSONObject(calls.get(1).get(2)).getJSONObject("fields").getString("client_message_id"));
+            }
+        }
+    }
+
+    @Test public void newChatVoiceFailureRetriesWithoutCreatingAnotherChat() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(false); VoiceFixture voice = new VoiceFixture()) {
+            String id = "6a4c91ad86dc42b894b63fe95823bbdc";
+            JSONObject created = h.chat(id).put("project_id", "project-one");
+            h.set("asrReady", true);
+            h.composer().input.setText("New chat voice caption");
+            voice.send(h);
+            MainActivityGoalTest.ShadowClient.responder = call -> call.get(1).equals("/api/chats")
+                    ? envelope(created) : "{status:500,body:'{error:\"Transcription failed\"}'}";
+            h.io.run(); // Adopt the created chat on main before sending the voice upload.
+            assertEquals(id, h.get("chatID"));
+            h.io.run();
+            assertTrue(voice.file.isFile());
+            View retry = text(h.get("failedSendRows"), "Retry");
+            assertNotNull(retry); assertTrue(retry.isEnabled());
+            MainActivityGoalTest.ShadowClient.responder = call -> envelope(created);
+            retry.performClick();
+            h.io.run();
+            assertFalse(voice.file.exists());
+            List<List<String>> calls = MainActivityGoalTest.ShadowClient.calls;
+            assertEquals(3, calls.size());
+            assertEquals("/api/chats", calls.get(0).get(1));
+            assertEquals("/api/chats/" + id + "/messages", calls.get(1).get(1));
+            assertEquals(calls.get(1).get(1), calls.get(2).get(1));
+        }
+    }
+
+    @Test public void unadoptedNewChatVoiceRetriesWithItsOriginalSendOptions() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(false); VoiceFixture voice = new VoiceFixture()) {
+            JSONObject created = h.chat("6a4c91ad86dc42b894b63fe95823bbdc").put("project_id", "project-one");
+            h.set("asrReady", true); h.set("model", "initial-model"); h.set("effort", "high");
+            h.composer().input.setText("New chat voice caption");
+            voice.send(h);
+            selectChat(h, "chat-two"); show(h, running(0).put("id", "chat-two"));
+            MainActivityGoalTest.ShadowClient.responder = call -> call.get(1).equals("/api/chats")
+                    ? envelope(created) : "{status:500,body:'{error:\"Transcription failed\"}'}";
+            h.io.run();
+            assertEquals("chat-two", h.get("chatID"));
+            h.io.run();
+            assertTrue(voice.file.isFile());
+
+            h.set("chatID", ""); h.set("chat", null); h.call("render");
+            h.<JSONArray>get("agents").put(new JSONObject().put("backend", "claude").put("enabled", true).put("installed", true));
+            h.set("backend", "claude"); h.set("model", "different-model"); h.set("effort", "low");
+            h.set("permissionCatalog", new JSONObject().put("modes", new JSONArray().put(new JSONObject().put("id", "acceptEdits").put("available", true))));
+            h.set("permission", "acceptEdits"); h.call("updateComposer");
+            MainActivityGoalTest.ShadowClient.responder = call -> envelope(created);
+            View retry = text(h.get("failedSendRows"), "Retry");
+            assertNotNull(retry); assertTrue(retry.isEnabled());
+            retry.performClick();
+            Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+            h.io.run();
+            assertFalse(voice.file.exists());
+
+            List<List<String>> calls = MainActivityGoalTest.ShadowClient.calls;
+            assertEquals(3, calls.size());
+            assertEquals("/api/chats", calls.get(0).get(1));
+            assertEquals("/api/chats/" + created.getString("id") + "/messages", calls.get(2).get(1));
+            assertEquals(calls.get(1).get(2), calls.get(2).get(2));
+            JSONObject fields = new JSONObject(calls.get(2).get(2)).getJSONObject("fields");
+            assertEquals("codex", fields.getString("backend"));
+            assertEquals("initial-model", fields.getString("model"));
+            assertEquals("high", fields.getString("reasoning_effort"));
+            assertEquals("ask", fields.getString("permission_mode"));
+        }
+    }
+
+    @Test public void failedVoiceSurvivesRepeatedServerSwitchesAndRetriesWithTheSameID() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true); VoiceFixture voice = new VoiceFixture()) {
+            JSONObject original = running(0);
+            h.set("asrReady", true); show(h, original);
+            h.composer().input.setText("Caption for first server"); addDraftFile(h); voice.send(h);
+            MainActivityGoalTest.ShadowClient.responder = call -> "{status:500,body:'{error:\"Transcription failed\"}'}";
+            h.io.run();
+            String id = uploadID(MainActivityGoalTest.ShadowClient.calls.get(0));
+            h.composer().input.setText("Newer draft");
+            ServerProfiles servers = h.get("serverProfiles");
+            ServerProfiles.Server first = servers.active(), other = disabledServer(servers);
+            for (int i = 0; i < 2; i++) {
+                selectServer(h, other);
+                assertTrue(voice.file.isFile());
+                assertTrue(h.<java.util.Map<?, ?>>get("drafts").isEmpty());
+                selectServer(h, first);
+                reconnect(h, original);
+                assertTrue(voice.file.isFile());
+                assertEquals("Newer draft", h.composer().input.getText().toString());
+                assertNotNull(text(h.get("failedSendRows"), "Caption for first server"));
+            }
+            MainActivityGoalTest.ShadowClient.responder = call -> envelope(original);
+            text(h.get("failedSendRows"), "Retry").performClick();
+            h.io.run();
+            List<List<String>> calls = MainActivityGoalTest.ShadowClient.calls;
+            assertEquals(2, calls.size());
+            assertEquals(id, uploadID(calls.get(1)));
+            assertEquals(calls.get(0).get(2), calls.get(1).get(2));
+            assertFalse(voice.file.exists());
+        }
+    }
+
+    @Test public void disconnectKeepsTheRestoredDraftThroughAnInPlaceNetworkHandoff() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true); VoiceFixture voice = new VoiceFixture()) {
+            MainActivityConnectionTest.connectionQueue(h);
+            JSONObject original = running(0);
+            h.set("asrReady", true); show(h, original);
+            h.composer().input.setText("Retained after disconnect"); voice.send(h);
+            Runnable upload = h.io.jobs.remove(0);
+            h.call("disconnect");
+            upload.run();
+            assertTrue(voice.file.isFile());
+            assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty());
+            reconnect(h, original);
+            assertNotNull(text(h.get("failedSendRows"), "Retained after disconnect"));
+            h.call("beginNetworkHandoff");
+            assertTrue(voice.file.isFile());
+            reconnect(h, original);
+            assertNotNull(text(h.get("failedSendRows"), "Retained after disconnect"));
+        }
+    }
+
+    @Test public void switchingAfterAnUploadStartsParksItOnlyOnTheOriginAndIgnoresTheLateResult() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(false); VoiceFixture voice = new VoiceFixture()) {
+            ServerProfiles servers = h.get("serverProfiles");
+            ServerProfiles.Server first = servers.active(), other = disabledServer(servers);
+            String id = "6a4c91ad86dc42b894b63fe95823bbdc";
+            JSONObject created = h.chat(id).put("project_id", "project-one");
+            h.set("asrReady", true);
+            h.composer().input.setText("Interrupted recording"); voice.send(h);
+            MainActivityGoalTest.ShadowClient.responder = call -> envelope(created);
+            h.io.run(); // Create and adopt on the original server before upload starts.
+            Runnable upload = h.io.jobs.remove(0);
+            upload.run(); // Queue the reply, but switch before the main thread receives it.
+            selectServer(h, other);
+            Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+            assertTrue(voice.file.isFile());
+            assertTrue(h.<java.util.Map<?, ?>>get("drafts").isEmpty());
+            assertTrue(h.<java.util.Map<?, ?>>get("localVoiceFiles").isEmpty());
+            assertNull(h.get("voiceSend"));
+            selectServer(h, first);
+            reconnect(h, created);
+            assertEquals(id, h.get("chatID"));
+            text(h.get("failedSendRows"), "Retry").performClick();
+            NativeDialog confirm = h.get("voiceQueueEditor");
+            assertNotNull(confirm);
+            assertTrue(h.io.jobs.isEmpty());
+            text(confirm.actions, "Retry").performClick();
+            h.io.run();
+            List<List<String>> calls = MainActivityGoalTest.ShadowClient.calls;
+            assertEquals(3, calls.size());
+            assertEquals("/api/chats/" + id + "/messages", calls.get(2).get(1));
+            assertEquals(uploadID(calls.get(1)), uploadID(calls.get(2)));
+            assertFalse(voice.file.exists());
+        }
+    }
+
+    @Test public void parkedVoiceFilesAreReleasedWhenTheirAccountIsReplacedOrTheActivityIsDestroyed() throws Exception {
+        for (boolean replaceAccount : new boolean[] {false, true}) try (VoiceFixture voice = new VoiceFixture()) {
+            try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+                h.set("asrReady", true); show(h, running(0)); voice.send(h);
+                ServerProfiles servers = h.get("serverProfiles");
+                ServerProfiles.Server first = servers.active();
+                Runnable upload = h.io.jobs.remove(0);
+                selectServer(h, disabledServer(servers));
+                upload.run();
+                assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty());
+                assertTrue(voice.file.isFile());
+                if (replaceAccount) {
+                    ReflectionHelpers.callInstanceMethod(h.activity, "rememberAccount",
+                            ReflectionHelpers.ClassParameter.from(ServerProfiles.Server.class, first),
+                            ReflectionHelpers.ClassParameter.from(JSONObject.class, new JSONObject().put("id", "bob")));
+                    assertFalse(voice.file.exists());
+                    selectServer(h, first);
+                    assertTrue(h.<java.util.Map<?, ?>>get("drafts").isEmpty());
+                }
+            }
+            assertFalse(voice.file.exists());
+        }
+    }
+
+    private static String uploadID(List<String> call) throws Exception {
+        return new JSONObject(call.get(2)).getJSONObject("fields").getString("client_message_id");
+    }
+
+    private static ServerProfiles.Server disabledServer(ServerProfiles servers) {
+        ServerProfiles.Server other = servers.add("Other");
+        servers.active().enabled = false;
+        other.enabled = false;
+        return other;
+    }
+
+    private static void selectServer(MainActivityGoalTest.Harness h, ServerProfiles.Server server) {
+        ReflectionHelpers.callInstanceMethod(h.activity, "selectServer", ReflectionHelpers.ClassParameter.from(String.class, server.id));
+    }
+
+    private void reconnect(MainActivityGoalTest.Harness h, JSONObject chat) throws Exception {
+        h.set("user", new JSONObject().put("id", "alice"));
+        h.set("client", new Client("unused", "https://fixture.invalid"));
+        h.set("connected", true); h.set("asrReady", true);
+        h.set("permissionCatalog", new JSONObject().put("modes", new JSONArray().put(new JSONObject().put("id", "ask").put("available", true))));
+        h.set("permission", "ask");
+        h.call("closeDrawer"); h.call("render"); show(h, chat);
+    }
+
+    @Test public void voiceWavIsReleasedWhenUploadCallbacksAreDropped() throws Exception {
+        for (String exit : List.of("logout", "destroy")) {
+            MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true);
+            try (VoiceFixture voice = new VoiceFixture()) {
+                h.set("asrReady", true); show(h, running(0));
+                h.composer().input.setText("Do not leak this recording");
+                voice.send(h);
+                Runnable upload = h.io.jobs.remove(0);
+                if (exit.equals("destroy")) {
+                    h.close(); h = null;
+                    upload.run();
+                } else {
+                    h.call("logout");
+                    MainActivityGoalTest.ShadowClient.responder = call -> envelope(new JSONObject());
+                    h.io.run();
+                    upload.run();
+                }
+                assertFalse(exit, voice.file.exists());
+                assertTrue(MainActivityGoalTest.ShadowClient.calls.stream().noneMatch(call -> call.get(0).equals("UPLOAD")));
+            } finally { if (h != null) h.close(); }
+        }
+    }
+
+    @Test public void terminalMicrophoneReadErrorIsShownAndLetsTheUserRecordAgain() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            Shadows.shadowOf(h.activity).grantPermissions(android.Manifest.permission.RECORD_AUDIO);
+            h.set("asrReady", true); show(h, running(0));
+            h.composer().input.setText("Keep the unsent draft");
+            h.composer().voice.performClick();
+            java.util.concurrent.atomic.AtomicInteger reads = new java.util.concurrent.atomic.AtomicInteger();
+            org.robolectric.shadows.ShadowAudioRecord.setSource(new org.robolectric.shadows.ShadowAudioRecord.AudioRecordSource() {
+                @Override public int readInShortArray(short[] chunk, int start, int size, boolean blocking) {
+                    return reads.incrementAndGet() == 1 ? 0 : android.media.AudioRecord.ERROR_DEAD_OBJECT;
+                }
+            });
+            try {
+                NativeVoiceTest.touch(h.composer().send, android.view.MotionEvent.ACTION_DOWN);
+                NativeVoiceTest.await(() -> h.get("voiceRecorder") == null);
+                assertEquals(2, reads.get());
+                assertNull(h.get("voiceClip"));
+                assertNotNull(text(h.get("root"), "Microphone recording failed"));
+                assertEquals("Keep the unsent draft", h.composer().input.getText().toString());
+                assertEquals("Start voice recording", h.composer().send.getContentDescription());
+                assertTrue(h.composer().send.isEnabled());
+                assertTrue(h.io.jobs.isEmpty());
+            } finally {
+                org.robolectric.shadows.ShadowAudioRecord.clearSource();
+            }
+        }
+    }
+
+    @Test public void microphonePermissionCannotBeReplacedByAnotherSelection() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            String microphone = android.Manifest.permission.RECORD_AUDIO;
+            org.robolectric.shadows.ShadowActivity activity = Shadows.shadowOf(h.activity);
+            activity.denyPermissions(microphone);
+            h.set("asrReady", true); show(h, running(0));
+            h.composer().voice.performClick();
+            h.composer().send.performClick();
+            org.robolectric.shadows.ShadowActivity.PermissionsRequest original = activity.getLastRequestedPermission();
+            assertNotNull(original);
+            assertArrayEquals(new String[] {microphone}, original.requestedPermissions);
+            selectChat(h, "chat-two"); show(h, running(0).put("id", "chat-two"));
+            assertEquals("Switch to voice input", h.composer().voice.getContentDescription());
+            assertEquals(View.VISIBLE, h.composer().input.getVisibility());
+            h.composer().voice.performClick();
+            assertFalse(h.composer().send.isEnabled());
+            h.call("startVoiceRecording");
+            assertSame(original, activity.getLastRequestedPermission());
+            activity.grantPermissions(microphone);
+            h.activity.onRequestPermissionsResult(original.requestCode, original.requestedPermissions,
+                    new int[]{android.content.pm.PackageManager.PERMISSION_GRANTED});
+            assertFalse(h.<Boolean>get("voiceRecording"));
+            assertTrue(h.composer().send.isEnabled());
+            assertEquals("Start voice recording", h.composer().send.getContentDescription());
+            assertEquals("", h.<String>get("goalError"));
+        }
+    }
+
+    @Test public void microphoneGrantInTheSameChatRequiresAnotherPress() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            String microphone = android.Manifest.permission.RECORD_AUDIO;
+            org.robolectric.shadows.ShadowActivity activity = Shadows.shadowOf(h.activity);
+            activity.denyPermissions(microphone);
+            h.set("asrReady", true); show(h, running(0));
+            h.composer().voice.performClick();
+            NativeVoiceTest.touch(h.composer().send, android.view.MotionEvent.ACTION_DOWN);
+            assertFalse(h.composer().send.isEnabled());
+            org.robolectric.shadows.ShadowActivity.PermissionsRequest request = activity.getLastRequestedPermission();
+            assertNotNull(request);
+            activity.grantPermissions(microphone);
+            h.activity.onRequestPermissionsResult(request.requestCode, request.requestedPermissions,
+                    new int[]{android.content.pm.PackageManager.PERMISSION_GRANTED});
+            NativeVoiceTest.touch(h.composer().send, android.view.MotionEvent.ACTION_UP);
+            assertFalse(h.<Boolean>get("voiceRecording"));
+            assertNull(h.get("voiceClip"));
+            assertEquals("Start voice recording", h.composer().send.getContentDescription());
+            assertTrue(h.io.jobs.isEmpty());
+        }
+    }
+
+    @Test public void cancelAndChatChangeReleasePreviewWithoutDiscardingDraftText() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            h.set("asrReady", true); show(h, running(0));
+            h.composer().input.setText("Keep this draft");
+            addDraftFile(h);
+            h.call("renderFiles");
+            for (String exit : List.of("voice cancel", "text cancel", "chat switch")) try (VoiceFixture voice = new VoiceFixture()) {
+                h.composer().voice.performClick();
+                h.set("voiceClip", voice.recorded); h.call("updateComposer");
+                assertEquals("Send voice message", h.composer().send.getContentDescription());
+                if (exit.equals("chat switch")) {
+                    selectChat(h, "chat-two"); show(h, running(0).put("id", "chat-two"));
+                    assertTrue(h.composer().input.getText().toString().isEmpty());
+                    assertEquals("Switch to voice input", h.composer().voice.getContentDescription());
+                    assertEquals(View.GONE, h.composer().voiceBar.getVisibility());
+                } else {
+                    if (exit.equals("text cancel")) h.composer().voice.performClick();
+                    h.composer().voiceBar.cancelButton.performClick();
+                    assertEquals(exit.equals("voice cancel") ? "Start voice recording" : "Send message",
+                            h.composer().send.getContentDescription());
+                    if (exit.equals("voice cancel")) h.composer().voice.performClick();
+                    assertEquals("Keep this draft", h.composer().input.getText().toString());
+                    assertEquals(1, h.composer().attachments.getChildCount());
+                }
+                assertFalse(exit, voice.file.exists());
+                assertNull(h.get("voiceClip"));
+            }
+            assertTrue(MainActivityGoalTest.ShadowClient.calls.stream().noneMatch(call -> call.get(0).equals("UPLOAD")));
+        }
+    }
+
+    private static void selectChat(MainActivityGoalTest.Harness h, String id) {
+        ReflectionHelpers.callInstanceMethod(h.activity, "selectChat", ReflectionHelpers.ClassParameter.from(String.class, id));
+    }
+
+    private static final class VoiceFixture implements AutoCloseable {
+        final java.io.File file;
+        final NativeVoiceRecorder.RecordedVoice recorded;
+        VoiceFixture() throws Exception {
+            short[] samples = new short[NativeVoiceRecorder.SAMPLE_RATE / 2]; samples[40] = 2000;
+            byte[] wav = NativeVoiceRecorder.encodePCM16WAV(samples, NativeVoiceRecorder.SAMPLE_RATE);
+            file = java.io.File.createTempFile("android-recording-", ".wav");
+            java.nio.file.Files.write(file.toPath(), wav);
+            recorded = new NativeVoiceRecorder.RecordedVoice(wav, 500, new int[] {25, 75}, file);
+        }
+        void send(MainActivityGoalTest.Harness h) {
+            ReflectionHelpers.callInstanceMethod(h.activity, "sendVoice", ReflectionHelpers.ClassParameter.from(NativeVoiceRecorder.RecordedVoice.class, recorded));
+            assertEquals(1, h.io.jobs.size());
+        }
+        @Override public void close() throws Exception { java.nio.file.Files.deleteIfExists(file.toPath()); }
+    }
+
+    private void addDraftFile(MainActivityGoalTest.Harness h) throws Exception {
+        Class<?> type = Class.forName("com.cloudgeek.spool.android.MainActivity$Attachment");
+        Object file = ReflectionHelpers.callConstructor(type, ReflectionHelpers.ClassParameter.from(String.class, "notes.txt"),
+                ReflectionHelpers.ClassParameter.from(String.class, "text/plain"), ReflectionHelpers.ClassParameter.from(byte[].class, new byte[] {65}));
+        ReflectionHelpers.<List<Object>>getField(ReflectionHelpers.callInstanceMethod(h.activity, "draft"), "files").add(file);
     }
 
     @Test public void anEditConflictKeepsTheCurrentDraftAndDoesNotRestoreADuplicate() throws Exception {

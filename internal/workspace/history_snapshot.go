@@ -175,6 +175,10 @@ func (s *Store) readHistorySnapshot(chat chatmodel.Session, file *nativeHistory)
 	return chat, nil
 }
 
+func readNatively(chat chatmodel.Session) bool {
+	return chat.History != nil && chat.History.Native
+}
+
 func (s *Store) withRuntimeTurn(chat chatmodel.Session) chatmodel.Session {
 	return s.withRuntimeTurnContext(context.Background(), chat)
 }

@@ -14,6 +14,7 @@ const (
 	changeADBBridge
 	changeServer
 	changeFederationTargets
+	changeASR
 )
 
 // Notifications carry no user data. Each subscriber reads a fresh, authorized

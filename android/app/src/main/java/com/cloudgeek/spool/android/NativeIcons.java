@@ -49,6 +49,8 @@ final class NativeIcons {
             case "file_text": resource = R.drawable.web_icon_file_text; break;
             case "clipboard_list": resource = R.drawable.web_icon_clipboard_list; break;
             case "play": resource = R.drawable.web_icon_play; break;
+            case "pause": resource = R.drawable.web_icon_pause; break;
+            case "mic": resource = R.drawable.web_icon_mic; break;
             case "file_code": resource = R.drawable.web_icon_file_code; break;
             case "chevron_down": resource = R.drawable.web_icon_chevron_down; break;
             case "chevron_up": resource = R.drawable.web_icon_chevron_up; break;

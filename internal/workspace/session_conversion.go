@@ -86,17 +86,22 @@ func (s *Store) createFork(ctx context.Context, id string, backend chatmodel.Bac
 	if err != nil {
 		return source, errSessionConversion
 	}
+	now := time.Now().UnixMilli()
+	chat := chatmodel.Session{ID: chatmodel.NewID(), UserID: source.UserID, ProjectID: source.ProjectID, Title: source.Title, Backend: backend, NativeSessionID: converted.ID, NativeSessionPath: converted.Path, Model: options.Model, ReasoningEffort: options.ReasoningEffort, PermissionMode: chatmodel.DefaultPermissionMode(backend), CreatedAt: now, UpdatedAt: now, Status: chatmodel.StatusReady}
 	committed := false
 	defer func() {
 		if !committed {
 			_ = os.Remove(converted.Path)
+			s.deleteSessionVoiceFiles(chat.ID)
 		}
 	}()
-	now := time.Now().UnixMilli()
-	chat := chatmodel.Session{ID: chatmodel.NewID(), UserID: source.UserID, ProjectID: source.ProjectID, Title: source.Title, Backend: backend, NativeSessionID: converted.ID, NativeSessionPath: converted.Path, Model: options.Model, ReasoningEffort: options.ReasoningEffort, PermissionMode: chatmodel.DefaultPermissionMode(backend), CreatedAt: now, UpdatedAt: now, Status: chatmodel.StatusReady}
 	chat.ProjectPlugin = source.ProjectPlugin
 	if len(owner) > 0 {
 		chat.UserID = owner[0]
+	}
+	voices, err := s.prepareForkVoices(ctx, source, transcript, &chat)
+	if err != nil {
+		return source, errSessionConversion
 	}
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -107,6 +112,9 @@ func (s *Store) createFork(ctx context.Context, id string, backend chatmodel.Bac
 		return chat, err
 	}
 	if _, err = tx.Exec(`INSERT INTO session_workspaces(session_id,directory) VALUES(?,?)`, chat.ID, directory); err != nil {
+		return chat, err
+	}
+	if err = s.copyForkVoices(ctx, tx, source.ID, chat, voices); err != nil {
 		return chat, err
 	}
 	if err = tx.Commit(); err != nil {
@@ -165,6 +173,7 @@ func (s *Store) discardFork(chat chatmodel.Session) {
 		return
 	}
 	if tx.Commit() == nil {
+		s.deleteSessionVoiceFiles(chat.ID)
 		s.changes.publish(changeNavigation)
 		_ = os.Remove(chat.NativeSessionPath)
 	}

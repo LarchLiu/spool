@@ -86,6 +86,7 @@ type Settings struct {
 	NoProxy              string `json:"no_proxy"`
 	RemoteDesktopEnabled bool   `json:"remote_desktop_enabled"`
 	ADBBridgeEnabled     bool   `json:"adb_bridge_enabled"`
+	ASREnabled           bool   `json:"asr_enabled"`
 	RelayEnabled         bool   `json:"relay_enabled"`
 	RelayWebEnabled      bool   `json:"relay_web_enabled"`
 	RelayURL             string `json:"relay_url"`

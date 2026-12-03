@@ -912,7 +912,8 @@ input[type="checkbox"]:disabled {
   font-size: 12px;
   color: var(--muted);
 }
-.rename-chat-dialog input {
+.rename-chat-dialog input,
+.queued-voice-editor textarea {
   width: 100%;
   padding: 11px 12px;
   border: 1px solid var(--border-strong);
@@ -3052,6 +3053,22 @@ a.attachment-open {
 .message-footer .message-delivery-status { font-size: inherit; line-height: 1; }
 .message-delivery-status button { padding: 0 4px; border: 0; background: none; color: var(--muted); font-size: inherit; cursor: pointer; text-decoration: underline; }
 .local-delivery { margin-top: 16px; }
+.voice-retry-draft {
+  width: calc(100% - 32px);
+  max-width: 868px;
+  margin: 0 auto 8px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--elevated);
+}
+.voice-retry-draft > span {
+  display: block;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  color: var(--muted);
+}
+.voice-retry-draft .dismissible-error { width: 100%; margin: 8px 0 0; }
 @media (prefers-reduced-motion: reduce) {
   .message-delivery-status.sending > svg { animation: none; }
 }
@@ -3493,6 +3510,10 @@ a.attachment-open {
 .send:disabled {
   opacity: 1;
   background: var(--border-strong);
+}
+.send[data-voice-capture] {
+  touch-action: none;
+  user-select: none;
 }
 .stop-spinner {
   animation: spin 0.8s linear infinite;
@@ -5588,6 +5609,181 @@ option {
   border: 1px solid var(--line);
   border-radius: 8px;
   box-shadow: 0 3px 14px #0002;
+}
+
+/* Voice messages and composer voice recording */
+.voice-bubble {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 220px;
+  max-width: min(100%, 380px);
+  padding: 10px 12px;
+  border-radius: 16px;
+  background: var(--user-bubble, var(--elevated));
+  border: 1px solid var(--line);
+  color: var(--text);
+}
+.voice-bubble-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.voice-play-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  border: 0;
+  border-radius: 999px;
+  background: var(--accent, var(--text));
+  color: var(--accent-contrast, var(--surface));
+  cursor: pointer;
+  transition: opacity 140ms ease, transform 120ms ease;
+}
+.voice-play-btn:hover:not(:disabled) {
+  opacity: 0.9;
+}
+.voice-play-btn:active:not(:disabled) {
+  transform: scale(0.95);
+}
+.voice-play-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.voice-waveform {
+  flex: 1;
+  min-width: 84px;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  cursor: pointer;
+  user-select: none;
+  padding: 2px 0;
+}
+.voice-bar {
+  flex: 1;
+  min-width: 2px;
+  max-width: 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--muted) 45%, transparent);
+  transition: background-color 120ms ease;
+}
+.voice-bar[data-active="true"] {
+  background: var(--accent, var(--text));
+}
+.voice-duration {
+  flex-shrink: 0;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.voice-transcript-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.voice-transcript-toggle:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.voice-transcript {
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.voice-status-note {
+  font-size: 12px;
+  color: var(--muted);
+}
+.voice-status-note.error {
+  color: var(--error-text);
+}
+.composer-voice-hint {
+  padding: 16px 14px 12px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 14px;
+}
+.composer-recorded-voice {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 10px;
+}
+.composer-recorded-voice > .voice-bubble {
+  min-width: 0;
+}
+.composer-voice-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 6px 10px;
+}
+.voice-rec-dot {
+  width: 8px;
+  height: 8px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  background: #ef4444;
+  animation: voice-rec-pulse 1.1s ease-in-out infinite;
+}
+@keyframes voice-rec-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.4; transform: scale(0.85); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .voice-rec-dot { animation: none; }
+}
+.voice-rec-timer {
+  flex-shrink: 0;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  white-space: nowrap;
+}
+.voice-rec-levels {
+  flex: 1;
+  min-width: 60px;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+.voice-rec-level {
+  flex: 1;
+  min-width: 2px;
+  max-width: 4px;
+  border-radius: 999px;
+  background: var(--accent, var(--text));
+  opacity: 0.8;
+  transition: height 80ms ease;
+}
+.queued-message-voice {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
 }
 
 /* Focus moves normally; controls use their existing hover/selection surfaces. */

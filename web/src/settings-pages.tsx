@@ -5,6 +5,7 @@ import {
   FolderOpen,
   Github,
   Globe,
+  Mic,
   MonitorUp,
   Plus,
   Radio,
@@ -30,6 +31,7 @@ import { DescriptionEditor } from "./settings-descriptions";
 import { usePendingSettings, usePendingSettingsSave } from "./settings-pending";
 import { ThemePicker } from "./theme-picker";
 import { VoxlSettings } from "./voxl-settings";
+import { ASRSettings } from "./asr-settings";
 import { ADBHostSettings } from "./adb-host-settings";
 import { RelayPairing, RelayRegistration } from "./relay-settings";
 import { CustomSelect } from "./custom-select";
@@ -160,6 +162,7 @@ const serviceTabs = [
   { key: "relay", label: "Relay", icon: Radio },
   { key: "tsnet", label: "Tailscale", icon: ShieldCheck },
   { key: "desktop", label: "Remote desktop", icon: MonitorUp },
+  { key: "asr", label: "Voice input", icon: Mic },
   { key: "adb", label: "ADB bridge", icon: Smartphone },
 ] as const;
 type ServiceTab = (typeof serviceTabs)[number]["key"];
@@ -873,6 +876,9 @@ export function ServicePage({ data, run, t }: PageProps) {
       </ServiceTabPanel>
       <ServiceTabPanel id={tabsID} tab="desktop" active={activeTab}>
         <VoxlSettings data={data} run={run} t={t} />
+      </ServiceTabPanel>
+      <ServiceTabPanel id={tabsID} tab="asr" active={activeTab}>
+        <ASRSettings data={data} run={run} t={t} />
       </ServiceTabPanel>
       <ServiceTabPanel id={tabsID} tab="adb" active={activeTab}>
         <ADBHostSettings data={data} run={run} t={t} />

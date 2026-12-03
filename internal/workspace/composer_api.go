@@ -33,6 +33,10 @@ type messageInput struct {
 	Delivery        string `json:"delivery"`
 	ClientMessageID string `json:"client_message_id"`
 	files           []uploadedAttachment
+	voice           *uploadedVoice
+	voiceReceipt    *voiceSubmissionKey
+	// Wiki fixes the assistant command and passes the user's question as its body.
+	wikiQuestion bool
 	// Only trusted server-side automation can grant additional writable roots.
 	writableDirectories []string
 }
@@ -49,7 +53,7 @@ func readMessageInput(w http.ResponseWriter, r *http.Request) (messageInput, boo
 		}
 		return input, ok
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxUploadBytes+chatmodel.MaxMessageBytes+65536)
+	r.Body = http.MaxBytesReader(w, r.Body, maxUploadBytes+chatmodel.MaxVoiceBytes+chatmodel.MaxMessageBytes+65536)
 	reader, err := r.MultipartReader()
 	if err != nil {
 		apiError(w, 400, "Invalid attachment upload")
@@ -58,8 +62,12 @@ func readMessageInput(w http.ResponseWriter, r *http.Request) (messageInput, boo
 	fields := map[string]*string{"message": &input.Message, "model": &input.Model, "reasoning_effort": &input.Effort, "permission_mode": &input.PermissionMode, "delivery": &input.Delivery, "client_message_id": &input.ClientMessageID}
 	var backend string
 	var selectedMCP string
+	var voiceDurationRaw string
+	var voiceWaveformRaw string
 	fields["backend"] = &backend
 	fields["mcp_servers"] = &selectedMCP
+	fields["voice_duration_ms"] = &voiceDurationRaw
+	fields["voice_waveform"] = &voiceWaveformRaw
 	seen := map[string]bool{}
 	total := 0
 	for {
@@ -87,6 +95,17 @@ func readMessageInput(w http.ResponseWriter, r *http.Request) (messageInput, boo
 				return input, false
 			}
 			input.files = append(input.files, file)
+		} else if part.FormName() == "voice" {
+			if input.voice != nil {
+				apiError(w, 400, "Attach at most one voice recording")
+				return input, false
+			}
+			voice, err := readVoiceUpload(part)
+			if err != nil {
+				apiError(w, 400, err.Error())
+				return input, false
+			}
+			input.voice = voice
 		} else {
 			field, ok := fields[part.FormName()]
 			if !ok || seen[part.FormName()] {
@@ -104,6 +123,12 @@ func readMessageInput(w http.ResponseWriter, r *http.Request) (messageInput, boo
 		if err := part.Close(); err != nil {
 			apiError(w, 400, "Invalid attachment upload")
 			return input, false
+		}
+	}
+	if input.voice != nil && voiceWaveformRaw != "" {
+		var peaks []int
+		if json.Unmarshal([]byte(voiceWaveformRaw), &peaks) == nil {
+			input.voice.Waveform = peaks
 		}
 	}
 	input.Backend = chatmodel.Backend(backend)

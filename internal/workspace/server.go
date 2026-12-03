@@ -19,6 +19,7 @@ import (
 	resources "spool"
 	"spool/internal/adbbridge"
 	"spool/internal/agent"
+	"spool/internal/asr"
 	"spool/internal/avatar"
 	"spool/internal/i18n"
 	"spool/internal/issues"
@@ -80,8 +81,11 @@ type App struct {
 	desktop      *voxl.Manager
 	desktopMu    sync.Mutex
 	desktopViews map[string]*remoteDesktopView
+	asr          *asr.Manager
 	adb          *adbbridge.Manager
 	adbEpoch     uint64 // guarded by configMu
+
+	voiceStorageUnavailable bool // immutable after the App starts serving
 
 	federationLimiter      loginLimiter
 	federationTrustLimiter loginLimiter
@@ -199,7 +203,7 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("X-Frame-Options", "DENY")
-	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src "+a.realtimeConnectSources(r)+"; frame-src 'self' http: https:; worker-src 'self'; manifest-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src "+a.realtimeConnectSources(r)+"; frame-src 'self' http: https:; worker-src 'self'; manifest-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
 	if strings.HasPrefix(r.URL.Path, webProxyProbePath) {
 		a.serveWebProxyProbe(w, r)
 		return
@@ -323,6 +327,8 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 		a.adbBridgeStatus(w, id)
 	case path == "/api/adb/bridge" && r.Method == http.MethodGet:
 		a.adbBridgeStream(w, r, id)
+	case path == "/api/asr" && r.Method == http.MethodGet:
+		a.asrStatusResponse(w, r)
 	case path == "/api/avatars.svg" && (r.Method == http.MethodGet || r.Method == http.MethodHead):
 		a.avatarImage(w, r)
 	case strings.HasPrefix(path, "/api/push/"):
@@ -509,7 +515,7 @@ func (a *App) signedInResponse(w http.ResponseWriter, id authIdentity) {
 		apiError(w, 500, "Could not load server information")
 		return
 	}
-	response := map[string]any{"user": id.User, "csrf": id.CSRF, "preferences": preferences, "server_name": settings.ServerName}
+	response := map[string]any{"user": id.User, "csrf": id.CSRF, "preferences": preferences, "server_name": settings.ServerName, "asr": a.asrCapability()}
 	if targets, err := a.store.federationTargets(id); err == nil && len(targets) > 0 {
 		response["federation_targets"] = targets
 	}
@@ -811,6 +817,10 @@ func (a *App) chatAction(w http.ResponseWriter, r *http.Request, id authIdentity
 		a.attachmentResponse(w, r, chat)
 		return
 	}
+	if action == "voice" && (r.Method == "GET" || r.Method == "HEAD") {
+		a.voiceResponse(w, r, chat)
+		return
+	}
 	// Check current account and project permissions on every mutation, including
 	// stop, approvals, goals and agent conversion; client controls are not a gate.
 	if !a.store.CanControlChat(id.User.ID, chat.ID) {
@@ -913,7 +923,42 @@ func (a *App) submitChatMessage(w http.ResponseWriter, r *http.Request, id authI
 		apiError(w, 400, "Invalid client message ID")
 		return
 	}
-	if err := validateGoalInput(input); err != nil {
+	voiceSubmission := input.voice != nil
+	if voiceSubmission && input.ClientMessageID != "" {
+		key := voiceSubmissionKey{chat: chat.ID, user: id.User.ID, clientID: input.ClientMessageID}
+		unlock := key.lock(a.store)
+		defer unlock()
+		if r.Context().Err() != nil {
+			return
+		}
+		// A retry can have waited for the original upload. Recheck access before
+		// returning its result or admitting a replacement.
+		current, err := a.identity(r)
+		if err != nil || current.User.ID != id.User.ID {
+			apiError(w, http.StatusUnauthorized, "请先登录")
+			return
+		}
+		if !a.store.CanControlChat(id.User.ID, chat.ID) {
+			apiError(w, http.StatusForbidden, "Chat is read-only")
+			return
+		}
+		target, err := a.store.voiceReceipt(key)
+		if err != nil {
+			apiError(w, http.StatusInternalServerError, "Could not check voice submission")
+			return
+		}
+		if target != "" {
+			a.acceptedMessage(w, r, id.User.ID, target)
+			return
+		}
+		input.voiceReceipt = &key
+	}
+	if voiceSubmission && !input.wikiQuestion {
+		if err := validateVoicePrompt(input.Message); err != nil {
+			apiError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	} else if err := validateGoalInput(input); err != nil {
 		apiError(w, 400, err.Error())
 		return
 	}
@@ -952,23 +997,66 @@ func (a *App) submitChatMessage(w http.ResponseWriter, r *http.Request, id authI
 		apiError(w, 400, "Invalid message delivery")
 		return
 	}
+	if voiceSubmission {
+		if !a.prepareVoiceMessage(w, r, &input) || r.Context().Err() != nil {
+			return
+		}
+		if !input.wikiQuestion {
+			if err := validateVoicePrompt(input.Message); err != nil {
+				apiError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+		}
+		// Transcription can outlive a sign-out or revocation. A completed
+		// inference does not authorize persisting or submitting the recording.
+		current, err := a.identity(r)
+		if err != nil || current.User.ID != id.User.ID {
+			apiError(w, http.StatusUnauthorized, "请先登录")
+			return
+		}
+		if !a.store.CanControlChat(current.User.ID, source.ID) {
+			apiError(w, http.StatusForbidden, "Chat is read-only")
+			return
+		}
+		// An HTTP submission is not yet an active turn. Keep shutdown from
+		// reclaiming its audio or receipt before queue/turn admission completes.
+		a.turnMu.Lock()
+		if a.closing {
+			a.turnMu.Unlock()
+			apiError(w, http.StatusServiceUnavailable, "agent service is stopping")
+			return
+		}
+		a.turns.Add(1)
+		a.turnMu.Unlock()
+		defer a.turns.Done()
+	}
+	cleanupVoice := func(targetChatID string) {
+		a.store.deleteVoiceReceipt(input.voiceReceipt, targetChatID)
+		if input.voice != nil && input.voice.Saved != nil && input.voice.persisted {
+			a.store.deleteVoiceRecord(targetChatID, input.voice.Saved.ID)
+			input.voice.persisted = false
+		}
+	}
 	// A busy chat keeps the message for later or passes it to the running
 	// turn. Switching agents and automation follow-ups still need an idle chat.
 	if input.Delivery != "" && chat.Backend == source.Backend && !chat.AutomationChat {
+		if err := a.persistUploadedVoice(chat.ID, id.User.ID, input.voice); err != nil {
+			apiError(w, http.StatusInternalServerError, "Could not save voice recording")
+			return
+		}
 		delivered, err := a.deliverWhileRunning(r.Context(), chat, input, options)
 		if errors.Is(err, errInvalidMessage) {
+			cleanupVoice(chat.ID)
 			apiError(w, 400, err.Error())
 			return
 		}
 		if err != nil {
+			cleanupVoice(chat.ID)
 			apiError(w, 409, err.Error())
 			return
 		}
 		if delivered {
-			latest, _ := a.store.Get(chat.ID)
-			allowed := a.store.CanControlChat(id.User.ID, chat.ID)
-			latest.CanControl = &allowed
-			apiJSON(w, 202, transportWindow(r, a.snapshot(latest)))
+			a.acceptedMessage(w, r, id.User.ID, chat.ID)
 			return
 		}
 	}
@@ -984,7 +1072,15 @@ func (a *App) submitChatMessage(w http.ResponseWriter, r *http.Request, id authI
 		}
 		chat = forked
 	}
+	if err := a.persistUploadedVoice(chat.ID, id.User.ID, input.voice); err != nil {
+		if chat.ID != source.ID {
+			a.store.discardFork(chat)
+		}
+		apiError(w, http.StatusInternalServerError, "Could not save voice recording")
+		return
+	}
 	if err := a.startTurnWithInput(chat, input, options); err != nil {
+		cleanupVoice(chat.ID)
 		status := 400
 		if strings.Contains(err.Error(), "running turn") || errors.Is(err, errSessionConversion) || errors.Is(err, issues.ErrLocked) || errors.Is(err, issues.ErrLockOwnerUnknown) {
 			status = 409
@@ -999,10 +1095,7 @@ func (a *App) submitChatMessage(w http.ResponseWriter, r *http.Request, id authI
 		apiError(w, status, err.Error())
 		return
 	}
-	latest, _ := a.store.Get(chat.ID)
-	allowed := a.store.CanControlChat(id.User.ID, chat.ID)
-	latest.CanControl = &allowed
-	apiJSON(w, 202, transportWindow(r, a.snapshot(latest)))
+	a.acceptedMessage(w, r, id.User.ID, chat.ID)
 }
 func (a *App) validateSelection(ctx context.Context, chat chatmodel.Session, options chatmodel.CodexOptions) error {
 	if err := chatmodel.ValidateCodexOptions(options); err != nil {
@@ -1085,7 +1178,7 @@ func (a *App) startTurnWithContext(parent context.Context, chat chatmodel.Sessio
 	if err := parent.Err(); err != nil {
 		return err
 	}
-	turn, err := a.store.beginTurnContext(parent, chat.ID, input.Message, chat.Backend, input.PermissionMode, input.files, input.userID, options)
+	turn, err := a.store.beginSubmittedTurn(parent, chat.ID, chat.Backend, input, options)
 	if err != nil {
 		return err
 	}

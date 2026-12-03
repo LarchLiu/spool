@@ -21,6 +21,7 @@ function Scene(){const [state,setState]=useState({messages:[],running:true}),[dr
 return <main className="workspace" style={{display:'flex',flexDirection:'column',justifyContent:'flex-end',minHeight:'100vh'}}><div className="composer-wrap">
 <QueuedMessages messages={state.messages} running={state.running} busy={!!state.busy} t={t} onSteer={id=>window.actions.push('steer:'+id)} onDelete={id=>window.actions.push('delete:'+id)}
 onEdit={id=>{window.actions.push('edit:'+id);setDraft(state.messages.find(m=>m.id===id).message);setState({...state,messages:state.messages.filter(m=>m.id!==id)})}}
+onEditVoice={async(id,message)=>setState(old=>({...old,messages:old.messages.map(item=>item.id===id?{...item,message}:item)}))}
 onMove={(id,before)=>{window.actions.push('move:'+id+':'+before);const apply=()=>setState(old=>{const messages=old.messages.filter(m=>m.id!==id),at=messages.findIndex(m=>m.id===before);messages.splice(at<0?messages.length:at,0,old.messages.find(m=>m.id===id));return {...old,messages,busy:false}});if(window.deferMoves){setState(old=>({...old,busy:true}));window.acceptMove=apply}else apply()}}/>
 <form className="composer"><textarea id="chat-message" rows={1} placeholder="Message Codex" value={draft} onChange={e=>setDraft(e.target.value)}/>
 <div className="composer-bottom"><div className="composer-tools"/><div className="composer-actions">

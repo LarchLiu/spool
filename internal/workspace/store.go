@@ -56,6 +56,9 @@ type Store struct {
 	db           *sql.DB
 	runtimeMu    sync.Mutex
 	runtimeTurns map[string]chatmodel.Turn
+	// Serializes voice uploads with the sweep of an old App's queue.
+	voiceMu          sync.Mutex
+	voiceSubmissions keyedMutex
 	// A replaceable snapshot of provider metadata, never independent archive state.
 	nativeMu       sync.RWMutex
 	nativeSessions map[string]agent.LocalSession
@@ -112,6 +115,20 @@ CREATE TABLE IF NOT EXISTS auth_sessions(token_hash TEXT PRIMARY KEY,user_id TEX
 CREATE TABLE IF NOT EXISTS web_push_keys(id INTEGER PRIMARY KEY CHECK(id=1),public_key TEXT NOT NULL,private_key TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS web_push_subscriptions(endpoint TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id),token_hash TEXT REFERENCES auth_sessions(token_hash) ON DELETE SET NULL,p256dh TEXT NOT NULL,auth TEXT NOT NULL,language TEXT NOT NULL,updated_at INTEGER NOT NULL,last_test_at INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS web_push_session ON web_push_subscriptions(token_hash);
+CREATE TABLE IF NOT EXISTS voice_messages(id TEXT PRIMARY KEY,session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,turn_id TEXT NOT NULL DEFAULT '',input_id TEXT NOT NULL DEFAULT '',native_input_id TEXT NOT NULL DEFAULT '',user_id TEXT NOT NULL DEFAULT '',media_type TEXT NOT NULL,size_bytes INTEGER NOT NULL,duration_ms INTEGER NOT NULL,waveform TEXT NOT NULL,transcript TEXT NOT NULL,language TEXT NOT NULL DEFAULT '',digest TEXT NOT NULL,occurrence INTEGER NOT NULL DEFAULT 0,created_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS voice_messages_session ON voice_messages(session_id,turn_id);
+CREATE INDEX IF NOT EXISTS voice_messages_input ON voice_messages(session_id,input_id);
+CREATE TABLE IF NOT EXISTS voice_submission_receipts(
+ source_chat_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+ user_id TEXT NOT NULL,
+ client_message_id TEXT NOT NULL,
+ target_chat_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+ voice_id TEXT REFERENCES voice_messages(id) ON DELETE CASCADE,
+ turn_id TEXT NOT NULL DEFAULT '',
+ PRIMARY KEY(source_chat_id,user_id,client_message_id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS voice_submission_receipts_voice ON voice_submission_receipts(voice_id);
+CREATE INDEX IF NOT EXISTS voice_submission_receipts_target ON voice_submission_receipts(target_chat_id);
 `
 
 func OpenStore(root string) (*Store, error) {
@@ -369,10 +386,15 @@ func (s *Store) beginTurnWithInput(id, prompt string, backend chatmodel.Backend,
 }
 
 func (s *Store) beginTurnBy(id, prompt string, backend chatmodel.Backend, permission string, files []uploadedAttachment, user string, options ...chatmodel.CodexOptions) (chatmodel.Turn, error) {
-	return s.beginTurnContext(context.Background(), id, prompt, backend, permission, files, user, options...)
+	return s.beginSubmittedTurn(context.Background(), id, backend, messageInput{Message: prompt, PermissionMode: permission, files: files, userID: user}, options...)
 }
 
-func (s *Store) beginTurnContext(ctx context.Context, id, prompt string, backend chatmodel.Backend, permission string, files []uploadedAttachment, user string, options ...chatmodel.CodexOptions) (chatmodel.Turn, error) {
+func (s *Store) beginSubmittedTurn(ctx context.Context, id string, backend chatmodel.Backend, message messageInput, options ...chatmodel.CodexOptions) (chatmodel.Turn, error) {
+	prompt, permission, files, user := message.Message, message.PermissionMode, message.files, message.userID
+	var voice *chatmodel.VoiceMessage
+	if message.voice != nil {
+		voice = message.voice.Saved
+	}
 	// Reading native history can wait for the provider. Do it before taking the
 	// store lock, which every other write and every new turn waits for.
 	var v chatmodel.Session
@@ -471,7 +493,15 @@ func (s *Store) beginTurnContext(ctx context.Context, id, prompt string, backend
 	}
 	input := chatmodel.Transcript{}
 	if strings.TrimSpace(prompt) != "" {
-		appendSessionPart(&input, &t, chatmodel.Part{Role: "user", Kind: "text", Text: prompt})
+		part := chatmodel.Part{Role: "user", Kind: "text", Text: prompt}
+		if voice != nil {
+			cloned := voice.Clone()
+			if cloned.URL == "" {
+				cloned.URL = voiceURL(id, cloned.ID)
+			}
+			part.Voice = cloned
+		}
+		appendSessionPart(&input, &t, part)
 	}
 	for _, file := range files {
 		part := chatmodel.Part{Role: "user", Kind: "context", Name: file.Name, Text: file.Name}
@@ -506,6 +536,15 @@ func (s *Store) beginTurnContext(ctx context.Context, id, prompt string, backend
 		actorUser, actorKind = "", "bot"
 	}
 	if _, err = tx.Exec(`INSERT INTO turn_actors(session_id,turn_id,user_id,actor_kind,native_session_id,source_offset,source_path,source_anchor,started_at) VALUES(?,?,NULLIF(?,''),?,?,?,?,?,?)`, id, t.ID, actorUser, actorKind, v.NativeSessionID, t.SourceOffset, t.SourcePath, t.SourceAnchor, t.StartedAt); err != nil {
+		return chatmodel.Turn{}, err
+	}
+	if voice != nil {
+		record := storedVoiceRecord{voice: *voice, turnID: t.ID, transcript: prompt, digest: inputDigest(t.Parts), occurrence: 1}
+		if err = saveVoiceRecord(tx, id, actorUser, record); err != nil {
+			return chatmodel.Turn{}, err
+		}
+	}
+	if err = saveVoiceReceipt(tx, message, id, t.ID); err != nil {
 		return chatmodel.Turn{}, err
 	}
 	if err = tx.Commit(); err != nil {
@@ -977,6 +1016,9 @@ func cloneTranscript(transcript chatmodel.Transcript) chatmodel.Transcript {
 				copy.Changes = &changes
 			}
 			clone.Parts[i].Tool = &copy
+		}
+		if clone.Parts[i].Voice != nil {
+			clone.Parts[i].Voice = clone.Parts[i].Voice.Clone()
 		}
 	}
 	return clone

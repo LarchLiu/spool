@@ -34,6 +34,7 @@ func configFlags(c *command) func(*workspace.Service) error {
 	f.IntVar(&v.RelayLANPort, "relay-lan-port", v.RelayLANPort, "Secure LAN listener/discovery port (1-65535)")
 	f.BoolVar(&v.RemoteDesktopEnabled, "remote-desktop", false, "Enable on-demand voxl remote desktop (install voxl and grant users access first)")
 	f.BoolVar(&v.ADBBridgeEnabled, "adb-bridge", false, "Let granted users share Android devices with this host's adb (install adb and grant users access first)")
+	f.BoolVar(&v.ASREnabled, "asr", false, "Enable server-side voice message transcription (install ASR locally first)")
 	apply := func(s *workspace.Settings) {
 		if changed(c, "web") {
 			s.WebEnabled = v.WebEnabled
@@ -95,10 +96,16 @@ func configFlags(c *command) func(*workspace.Service) error {
 		if changed(c, "adb-bridge") {
 			s.ADBBridgeEnabled = v.ADBBridgeEnabled
 		}
+		if changed(c, "asr") {
+			s.ASREnabled = v.ASREnabled
+		}
 	}
 	return func(s *workspace.Service) error {
 		if changed(c, "remote-desktop") && v.RemoteDesktopEnabled && !s.VoxlStatus().Installed {
 			return fmt.Errorf("install voxl locally with 'spool-server voxl install' before enabling remote desktop")
+		}
+		if changed(c, "asr") && v.ASREnabled && !s.ASRStatus().Installed {
+			return fmt.Errorf("install ASR locally with 'spool-server asr install' before enabling voice input")
 		}
 		return saveConfig(s, apply)
 	}

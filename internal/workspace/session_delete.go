@@ -91,7 +91,7 @@ func (s *Store) removeDeletedSession(chat chatmodel.Session) error {
 		return err
 	}
 	defer tx.Rollback()
-	for _, table := range []string{"local_session_files", "local_sessions", "session_workspaces", "chat_collaborators", "chat_artifacts", "automation_chats"} {
+	for _, table := range []string{"local_session_files", "local_sessions", "session_workspaces", "chat_collaborators", "chat_artifacts", "automation_chats", "voice_messages"} {
 		if _, err = tx.Exec(`DELETE FROM `+table+` WHERE session_id=?`, chat.ID); err != nil {
 			return err
 		}
@@ -125,6 +125,7 @@ func (s *Store) removeDeletedSession(chat chatmodel.Session) error {
 	if chat.Backend == chatmodel.BackendCodex {
 		s.codexHistory.forget(chat.NativeSessionID)
 	}
+	s.deleteSessionVoiceFiles(chat.ID)
 	s.changes.publish(changeNavigation)
 	return nil
 }

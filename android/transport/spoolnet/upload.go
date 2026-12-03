@@ -22,15 +22,19 @@ func (c *Client) Upload(chatID, payload, csrf, language string) (string, error) 
 			Name string `json:"name"`
 			Data string `json:"data"`
 		} `json:"files"`
+		Voice *struct {
+			Name string `json:"name"`
+			Data string `json:"data"`
+		} `json:"voice"`
 	}
-	if len(payload) > 24<<20 || json.Unmarshal([]byte(payload), &input) != nil || len(input.Files) > 6 {
+	if len(payload) > 30<<20 || json.Unmarshal([]byte(payload), &input) != nil || len(input.Files) > 6 {
 		return "", errors.New("invalid attachments")
 	}
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
 	for key, value := range input.Fields {
 		switch key {
-		case "message", "backend", "model", "reasoning_effort", "permission_mode", "delivery", "client_message_id", "mcp_servers":
+		case "message", "backend", "model", "reasoning_effort", "permission_mode", "delivery", "client_message_id", "mcp_servers", "voice_duration_ms", "voice_waveform":
 		default:
 			return "", errors.New("invalid message field")
 		}
@@ -53,10 +57,27 @@ func (c *Client) Upload(chatID, payload, csrf, language string) (string, error) 
 			return "", err
 		}
 	}
+	if input.Voice != nil {
+		data, err := base64.StdEncoding.DecodeString(input.Voice.Data)
+		if err != nil || len(data) == 0 || len(data) > 4<<20 || input.Voice.Name == "" {
+			return "", errors.New("invalid voice attachment")
+		}
+		part, err := writer.CreateFormFile("voice", input.Voice.Name)
+		if err != nil {
+			return "", err
+		}
+		if _, err := part.Write(data); err != nil {
+			return "", err
+		}
+	}
 	if err := writer.Close(); err != nil {
 		return "", err
 	}
-	ctx, cancel := context.WithTimeout(c.ctx, 60*time.Second)
+	timeout := 60 * time.Second
+	if input.Voice != nil {
+		timeout = 120 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(c.ctx, timeout)
 	defer cancel()
 	resp, err := c.request(ctx, http.MethodPost, "/api/chats/"+chatID+"/messages", &body, writer.FormDataContentType(), csrf, language)
 	if err != nil {

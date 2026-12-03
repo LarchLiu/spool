@@ -18,13 +18,16 @@ final class NativeUserRow extends ViewGroup {
     final LinearLayout content;
     final NativeMessage message;
     NativeAttachmentCards attachments;
+    NativeVoiceBubble voiceBubble;
     private final View attachmentGap;
+    private final View voiceGap;
     NativeUserRow(NativeUi ui, JSONObject operator, String text, long timestamp,
             NativeAttachmentCards attachments, Consumer<String> open) {
         super(ui.context);
         this.ui = ui;
         this.attachments = attachments;
         attachmentGap = ui.space(9);
+        voiceGap = ui.space(9);
         setClipChildren(false);
         content = ui.column();
         content.setClipChildren(false);
@@ -42,7 +45,18 @@ final class NativeUserRow extends ViewGroup {
     }
 
     void bind(JSONObject operator, String text, long timestamp, List<NativeAttachmentCards.Item> files) {
-        message.bindSource(text); message.footer.bindTimestamp(timestamp); bindProfile(operator);
+        bind(operator, text, timestamp, files, null, false, null, null);
+    }
+
+    void bind(JSONObject operator, String text, long timestamp, List<NativeAttachmentCards.Item> files,
+              JSONObject voice, boolean transcribing, NativeVoicePlayer player, java.io.File localVoiceFile) {
+        if (voice != null) {
+            message.bindSource("");
+            message.footer.bindText(text == null ? "" : text);
+        } else {
+            message.bindSource(text);
+        }
+        message.footer.bindTimestamp(timestamp); bindProfile(operator);
         List<View> children = new ArrayList<>();
         if (files.isEmpty()) {
             if (attachments != null) attachments.retire();
@@ -55,6 +69,17 @@ final class NativeUserRow extends ViewGroup {
                 attachments.setLayoutParams(new LinearLayout.LayoutParams(-2, -2));
             }
             attachments.bind(files); children.add(attachments); children.add(attachmentGap);
+        }
+        if (voice != null) {
+            if (voiceBubble == null) {
+                voiceBubble = new NativeVoiceBubble(ui);
+                voiceBubble.setLayoutParams(new LinearLayout.LayoutParams(-2, -2));
+            }
+            voiceBubble.bind(voice, text, transcribing, player, localVoiceFile);
+            children.add(voiceBubble);
+            children.add(voiceGap);
+        } else {
+            voiceBubble = null;
         }
         children.add(message); NativeKeyedViews.sync(content, children);
     }
@@ -97,10 +122,22 @@ final class NativeUserRow extends ViewGroup {
         for (int i = Math.max(0, start); i < Math.min(parts.length(), end); i++) {
             JSONObject part = parts.optJSONObject(i);
             if (part != null && part.optString("role").equals("user")
-                    && (part.optString("kind").equals("image") && (!part.optString("image_url").isEmpty() || !part.optString("file_path").isEmpty() && !part.optString("name").isEmpty())
+                    && (part.optJSONObject("voice") != null
+                    || part.optString("kind").equals("image") && (!part.optString("image_url").isEmpty() || !part.optString("file_path").isEmpty() && !part.optString("name").isEmpty())
                     || part.optString("kind").equals("context") && !part.optString("name").isEmpty())) return true;
         }
         return false;
+    }
+
+    static JSONObject voice(JSONArray parts, int start, int end) {
+        for (int i = Math.max(0, start); i < Math.min(parts.length(), end); i++) {
+            JSONObject part = parts.optJSONObject(i);
+            if (part != null && part.optString("role").equals("user")) {
+                JSONObject voice = part.optJSONObject("voice");
+                if (voice != null) return voice;
+            }
+        }
+        return null;
     }
 
     static String text(JSONArray parts, int start, int end) {

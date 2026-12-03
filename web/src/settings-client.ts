@@ -36,6 +36,7 @@ export type ServerSettings = {
   no_proxy: string;
   remote_desktop_enabled?: boolean;
   adb_bridge_enabled?: boolean;
+  asr_enabled?: boolean;
   relay_enabled?: boolean;
   relay_web_enabled?: boolean;
   relay_url?: string;
@@ -184,6 +185,18 @@ export type SettingsSnapshot = {
       install_step?: string;
       application?: string;
     };
+    ASR?: {
+      installed: boolean;
+      installing: boolean;
+      running?: boolean;
+      storage_unavailable?: boolean;
+      install_step?: string;
+      directory: string;
+      runtime?: string;
+      runtime_version?: string;
+      model?: string;
+      error?: string;
+    };
     ADB?: {
       // Empty when adb is not installed on the host.
       Path: string;
@@ -231,6 +244,7 @@ export type SettingsCommand =
   | { kind: "save-appearance"; preferences: UIPreferences }
   | { kind: "save-notifications"; enabled: boolean }
   | { kind: "set-remote-desktop"; enabled: boolean }
+  | { kind: "set-asr"; enabled: boolean }
   | { kind: "set-adb-bridge"; enabled: boolean }
   | { kind: "disconnect-remote-desktop"; target: string }
   | { kind: "unregister-relay"; target: string }
@@ -276,6 +290,8 @@ export type SettingsCommand =
         | "stop-service"
         | "restart-service"
         | "install-voxl"
+        | "install-asr"
+        | "uninstall-asr"
         | "refresh-agents"
         | "check-github"
         | "check-updates"
