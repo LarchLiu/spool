@@ -159,9 +159,10 @@ export function VoiceMessageBubble({
   };
 
   const hasPosition = playing || progress > 0;
-  const durationLabel = hasPosition
-    ? `${formatVoiceDuration(currentMs)} / ${formatVoiceDuration(voice.duration_ms)}`
-    : formatVoiceDuration(voice.duration_ms);
+  const totalDuration = formatVoiceDuration(voice.duration_ms);
+  const durationLabel = playing
+    ? formatVoiceDuration(Math.min(currentMs, voice.duration_ms), totalDuration.length)
+    : totalDuration;
 
   return (
     <div className="voice-bubble" data-playing={playing || undefined}>
@@ -173,7 +174,16 @@ export function VoiceMessageBubble({
           disabled={!resolvedURL}
           onClick={togglePlay}
         >
-          {playing ? <Pause size={15} /> : <Play size={15} />}
+          {playing ? (
+            <Pause size={15} fill="currentColor" strokeWidth={0} />
+          ) : (
+            <Play
+              size={15}
+              fill="currentColor"
+              strokeWidth={0}
+              style={{ transform: "translateX(1px)" }}
+            />
+          )}
         </button>
         <div
           className="voice-waveform"

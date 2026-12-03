@@ -276,6 +276,13 @@ final class NativeVoiceRecorder {
         return String.format(Locale.ROOT, "%d:%02d", minutes, seconds);
     }
 
+    static String formatDuration(int durationMs, int minLength) {
+        String duration = formatDuration(durationMs);
+        StringBuilder padded = new StringBuilder();
+        for (int i = duration.length(); i < minLength; i++) padded.append('0');
+        return padded.append(duration).toString();
+    }
+
     static JSONArray waveformArray(int[] waveform) {
         JSONArray array = new JSONArray();
         if (waveform != null) {

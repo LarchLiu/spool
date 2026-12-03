@@ -33,6 +33,7 @@ const icons = {
   plus:'Plus', folder:'Folder', folder_open:'FolderOpen', files:'PanelRightOpen', file_list:'FolderTree',
   project_folder:'Folder', project_folder_open:'FolderOpen', columns:'Columns3', list_todo:'ListTodo', list_tree:'ListTree',messages_square:'MessagesSquare',
   people:'Users', user_plus:'UserPlus', attach:'Paperclip', settings:'Settings2', file_text:'FileText', clipboard_list:'ClipboardList', play:'Play', pause:'Pause', mic:'Mic',
+  voice_play:'Play', voice_pause:'Pause',
   file_code:'FileCode2', chevron_down:'ChevronDown', chevron_up:'ChevronUp',
   chevron_left:'ChevronLeft', chevron_right:'ChevronRight', download:'Download', upload:'Upload', log_out:'LogOut', key_round:'KeyRound', scan_qr_code:'ScanQrCode',
   monitor:'Monitor', monitor_up:'MonitorUp', smartphone:'Smartphone', palette:'Palette', sun:'Sun', moon:'Moon', check:'Check', command:'Command',
@@ -102,7 +103,7 @@ function vector(svg, filled=false, stroked=!filled) {
 }
 for (const [key,name] of Object.entries(icons))
   write(`android/app/src/main/res/drawable/web_icon_${key}.xml`, vector(renderToStaticMarkup(React.createElement(lucide[name],
-    key.startsWith('project_') ? {strokeWidth:1.4} : ['brain','wrench','workflow','bot','terminal','globe','list','book_open','file_pen','file_plus','file_x'].includes(key) ? {strokeWidth:1.6} : {})), key==='stop', true));
+    key.startsWith('project_') ? {strokeWidth:1.4} : ['brain','wrench','workflow','bot','terminal','globe','list','book_open','file_pen','file_plus','file_x'].includes(key) ? {strokeWidth:1.6} : {})), key==='stop'||key.startsWith('voice_'), !key.startsWith('voice_')));
 for (const name of ['Codex','Claude']) {
   const source=path.join(root,`web/node_modules/@lobehub/icons/es/${name}/components`);
   const module=fs.existsSync(path.join(source,'Mono.mjs')) ? 'Mono.mjs' : 'Mono.js';

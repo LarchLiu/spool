@@ -180,6 +180,9 @@ test("formatVoiceDuration formats mm:ss cleanly", () => {
   assert.equal(formatVoiceDuration(4900), "0:05");
   assert.equal(formatVoiceDuration(65000), "1:05");
   assert.equal(formatVoiceDuration(120000), "2:00");
+  assert.equal(formatVoiceDuration(5000, formatVoiceDuration(754000).length), "00:05");
+  assert.equal(formatVoiceDuration(61000, 5), "01:01");
+  assert.equal(formatVoiceDuration(754000, 4), "12:34");
 });
 
 test("VoiceMessageBubble renders player controls, waveform bars, duration, and transcript toggle", () => {

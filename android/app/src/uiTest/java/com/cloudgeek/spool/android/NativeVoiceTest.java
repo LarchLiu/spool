@@ -3,6 +3,8 @@ package com.cloudgeek.spool.android;
 import static org.junit.Assert.*;
 
 import android.app.Activity;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
 import android.os.Looper;
 import android.view.MotionEvent;
 import android.view.View;
@@ -22,6 +24,7 @@ import org.json.JSONObject;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
+import org.robolectric.RuntimeEnvironment;
 import org.robolectric.android.controller.ActivityController;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.GraphicsMode;
@@ -227,6 +230,86 @@ public class NativeVoiceTest {
             bubble.transcriptToggle.performClick();
             assertEquals(View.GONE, bubble.transcriptView.getVisibility());
         }
+    }
+
+    @Test @Config(sdk = {26, 35})
+    public void playbackControlsAreFilledAndTimesKeepTheWaveformWidthStable() throws Exception {
+        RuntimeEnvironment.setQualifiers("mdpi");
+        for (boolean dark : new boolean[] {false, true}) for (int width : new int[] {320, 360, 412}) {
+            try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
+                NativeUi ui = new NativeUi(controller.get(), dark, "en");
+                NativeVoiceBubble bubble = new NativeVoiceBubble(ui);
+                java.util.ArrayDeque<Runnable> downloads = new java.util.ArrayDeque<>();
+                NativeVoicePlayer player = new NativeVoicePlayer(downloads::add, url -> new byte[0]);
+                JSONObject voice = new JSONObject().put("id", "clip").put("url", "/voice-fixture").put("duration_ms", 754000);
+                controller.get().setContentView(bubble);
+                bubble.bind(voice, "Transcript", false, player, null);
+                layoutVoice(bubble, width);
+                int waveWidth = bubble.waveform.getWidth(), timerWidth = bubble.durationView.getWidth();
+                assertEquals("12:34", bubble.durationView.getText().toString());
+                assertEquals(ui.dp(32), bubble.playButton.getWidth());
+                assertEquals(ui.dp(15), bubble.playButton.getChildAt(0).getWidth());
+                assertEquals(ui.dp(1), bubble.playButton.getChildAt(0).getTranslationX(), .01f);
+                assertVoiceControlPixels(bubble, ui, false);
+                voiceSnapshot(bubble, width, dark, "idle");
+
+                player.seek("clip", 754000, 5f / 754, null);
+                assertEquals("Seeking while paused still shows the total", "12:34", bubble.durationView.getText().toString());
+                bubble.playButton.performClick();
+                assertEquals("00:05", bubble.durationView.getText().toString());
+                assertEquals("Pause voice message", bubble.playButton.getContentDescription());
+                assertEquals(0, bubble.playButton.getChildAt(0).getTranslationX(), .01f);
+                layoutVoice(bubble, width);
+                assertEquals(timerWidth, bubble.durationView.getWidth());
+                assertEquals(waveWidth, bubble.waveform.getWidth());
+                assertVoiceControlPixels(bubble, ui, true);
+                voiceSnapshot(bubble, width, dark, "playing");
+
+                player.seek("clip", 754000, 61f / 754, null);
+                assertEquals("01:01", bubble.durationView.getText().toString());
+                layoutVoice(bubble, width);
+                assertEquals(timerWidth, bubble.durationView.getWidth());
+                assertEquals(waveWidth, bubble.waveform.getWidth());
+                player.stopAll();
+                assertEquals("12:34", bubble.durationView.getText().toString());
+
+                NativeVoiceBar preview = new NativeVoiceBar(ui, () -> {}, () -> {});
+                preview.bind(false, false, new NativeVoiceRecorder.RecordedVoice(new byte[0], 754000, new int[] {20, 80}, null));
+                preview.playback(true, 5f / 754);
+                assertEquals("00:05", preview.timerView.getText().toString());
+                preview.playback(false, 5f / 754);
+                assertEquals("12:34", preview.timerView.getText().toString());
+            }
+        }
+    }
+
+    private void layoutVoice(View view, int width) {
+        view.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        view.layout(0, 0, view.getMeasuredWidth(), view.getMeasuredHeight());
+    }
+
+    private void assertVoiceControlPixels(NativeVoiceBubble bubble, NativeUi ui, boolean playing) {
+        Bitmap image = Bitmap.createBitmap(ui.dp(32), ui.dp(32), Bitmap.Config.ARGB_8888);
+        try {
+            bubble.playButton.draw(new Canvas(image));
+            assertEquals("Circle matches Web's text color", ui.text, image.getPixel(ui.dp(3), ui.dp(16)));
+            assertEquals("Glyph interiors are filled with Web's surface color", ui.surface, image.getPixel(ui.dp(13), ui.dp(16)));
+            assertEquals("Pause bars keep their central gap", playing ? ui.text : ui.surface, image.getPixel(ui.dp(15), ui.dp(16)));
+        } finally { image.recycle(); }
+    }
+
+    private void voiceSnapshot(NativeVoiceBubble bubble, int width, boolean dark, String state) throws Exception {
+        File folder = new File(System.getProperty("spool.ui.artifacts"), "voice-player");
+        java.nio.file.Files.createDirectories(folder.toPath());
+        Bitmap image = Bitmap.createBitmap(bubble.getWidth(), bubble.getHeight(), Bitmap.Config.ARGB_8888);
+        try {
+            bubble.draw(new Canvas(image));
+            String name = "native-api" + android.os.Build.VERSION.SDK_INT + "-" + width + (dark ? "-dark-" : "-light-") + state + ".png";
+            try (java.io.FileOutputStream output = new java.io.FileOutputStream(new File(folder, name))) {
+                assertTrue(image.compress(Bitmap.CompressFormat.PNG, 100, output));
+            }
+        } finally { image.recycle(); }
     }
 
     @Test

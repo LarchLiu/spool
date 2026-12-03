@@ -14,7 +14,7 @@ import java.io.File;
 /** Native voice message bubble: play/pause, seekable waveform, duration, and collapsible transcript. */
 final class NativeVoiceBubble extends LinearLayout {
     private final NativeUi ui;
-    final ImageView playButton;
+    final NativeVoicePlayButton playButton;
     final NativeVoiceWaveformView waveform;
     final TextView durationView;
     final LinearLayout transcriptToggle;
@@ -36,11 +36,10 @@ final class NativeVoiceBubble extends LinearLayout {
 
     private void onPlaybackUpdate(boolean isPlaying, float progress, int currentMs, boolean error) {
         playing = isPlaying;
-        playButton.setImageDrawable(NativeIcons.drawable(ui.context, isPlaying ? "pause" : "play", ui.elevated, ui.dp(15)));
-        playButton.setContentDescription(ui.t(isPlaying ? "Pause voice message" : "Play voice message"));
+        playButton.playing(isPlaying);
         waveform.setPlayback(isPlaying, progress);
-        durationView.setText(isPlaying || progress > 0f
-                ? NativeVoiceRecorder.formatDuration(currentMs) + " / " + NativeVoiceRecorder.formatDuration(durationMs)
+        durationView.setText(isPlaying
+                ? NativeVoiceRecorder.formatDuration(Math.min(currentMs, durationMs), NativeVoiceRecorder.formatDuration(durationMs).length())
                 : NativeVoiceRecorder.formatDuration(durationMs));
         if (error) {
             statusView.setText(ui.t("Could not play voice message"));
@@ -66,14 +65,7 @@ final class NativeVoiceBubble extends LinearLayout {
         LinearLayout mainRow = ui.row();
         mainRow.setGravity(Gravity.CENTER_VERTICAL);
 
-        playButton = new ImageView(ui.context);
-        playButton.setScaleType(ImageView.ScaleType.CENTER);
-        playButton.setBackground(ui.shape(ui.primary, 16, 0));
-        playButton.setImageDrawable(NativeIcons.drawable(ui.context, "play", ui.elevated, ui.dp(15)));
-        playButton.setContentDescription(ui.t("Play voice message"));
-        playButton.setFocusable(true);
-        playButton.setClickable(true);
-        playButton.setOnClickListener(v -> {
+        playButton = new NativeVoicePlayButton(ui, () -> {
             if (player != null && (!voiceUrl.isEmpty() || (localFile != null && localFile.isFile()))) {
                 player.toggle(voiceKey, voiceUrl, localFile, durationMs, playbackListener);
             }
@@ -93,6 +85,7 @@ final class NativeVoiceBubble extends LinearLayout {
 
         durationView = ui.text("0:00", 12, ui.muted);
         durationView.setSingleLine(true);
+        durationView.setFontFeatureSettings("tnum");
         mainRow.addView(durationView, new LinearLayout.LayoutParams(-2, -2));
 
         transcriptToggle = ui.row();
@@ -155,8 +148,7 @@ final class NativeVoiceBubble extends LinearLayout {
         if (player != null && player.isActive(voiceKey)) {
             player.bindListener(voiceKey, playbackListener);
         } else {
-            playButton.setImageDrawable(NativeIcons.drawable(ui.context, "play", ui.elevated, ui.dp(15)));
-            playButton.setContentDescription(ui.t("Play voice message"));
+            playButton.playing(false);
             waveform.setPlayback(false, 0f);
             durationView.setText(NativeVoiceRecorder.formatDuration(durationMs));
         }

@@ -7,7 +7,8 @@ import android.widget.TextView;
 
 /** Voice-mode hint, live recording, or an unsent clip above the composer controls. */
 final class NativeVoiceBar extends LinearLayout {
-    final NativeUi.IconButton cancelButton, playButton;
+    final NativeUi.IconButton cancelButton;
+    final NativeVoicePlayButton playButton;
     final TextView timerView;
     final NativeVoiceWaveformView levelsView;
     private final NativeUi ui;
@@ -33,8 +34,8 @@ final class NativeVoiceBar extends LinearLayout {
         cancelParams.rightMargin = ui.dp(8);
         addView(cancelButton, cancelParams);
 
-        playButton = ui.icon("play", 16, ui.t("Play voice message"), onPlay);
-        LinearLayout.LayoutParams playParams = new LinearLayout.LayoutParams(ui.dp(34), ui.dp(34));
+        playButton = new NativeVoicePlayButton(ui, onPlay);
+        LinearLayout.LayoutParams playParams = new LinearLayout.LayoutParams(ui.dp(32), ui.dp(32));
         playParams.rightMargin = ui.dp(8);
         addView(playButton, playParams);
 
@@ -46,6 +47,7 @@ final class NativeVoiceBar extends LinearLayout {
 
         timerView = ui.text("", 12, ui.text);
         timerView.setSingleLine(true);
+        timerView.setFontFeatureSettings("tnum");
         LinearLayout.LayoutParams timerParams = new LinearLayout.LayoutParams(-2, -2);
         timerParams.rightMargin = ui.dp(10);
         addView(timerView, timerParams);
@@ -77,8 +79,12 @@ final class NativeVoiceBar extends LinearLayout {
     }
 
     void playback(boolean playing, float progress) {
-        playButton.setKind(playing ? "pause" : "play");
-        playButton.setContentDescription(ui.t(playing ? "Pause voice message" : "Play voice message"));
+        playButton.playing(playing);
+        if (preview != null) {
+            String total = NativeVoiceRecorder.formatDuration(preview.durationMs);
+            int currentMs = Math.round(Math.max(0f, Math.min(1f, progress)) * preview.durationMs);
+            timerView.setText(playing ? NativeVoiceRecorder.formatDuration(currentMs, total.length()) : total);
+        }
         levelsView.setPlayback(playing, progress);
     }
 
