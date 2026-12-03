@@ -2,7 +2,9 @@ package agent
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -362,6 +364,102 @@ func TestCodexTurnIdentityIsTheOneTheRolloutRecords(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			if got, err := CodexTurnIdentity(path, tc.offset, tc.announced); err != nil || got != tc.want {
 				t.Fatalf("identity %q, want %q (%v)", got, tc.want, err)
+			}
+		})
+	}
+}
+
+func TestCodexMetadataRechecksAChangingPlainRollout(t *testing.T) {
+	for _, scenario := range []struct {
+		name    string
+		model   string
+		wantErr error
+	}{
+		{"append updates mtime before size", "model-a", nil},
+		{"same-size rewrite", "model-b", nil},
+		{"truncate", "", io.ErrUnexpectedEOF},
+		{"replace", "", io.ErrUnexpectedEOF},
+		{"keeps changing without growth", "", io.ErrUnexpectedEOF},
+		{"canceled before recheck", "", context.Canceled},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "rollout.jsonl")
+			if err := os.WriteFile(path, metadataRecord(t, 0, "model-a"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			file, err := os.Open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer file.Close()
+			info, err := file.Stat()
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			checks := 0
+			stat := func() (os.FileInfo, error) {
+				checks++
+				if checks > 3 {
+					t.Fatal("file validation did not stop retrying")
+				}
+				var err error
+				switch scenario.name {
+				case "append updates mtime before size", "same-size rewrite", "keeps changing without growth", "canceled before recheck":
+					if scenario.name == "same-size rewrite" && checks == 1 {
+						err = os.WriteFile(path, metadataRecord(t, 0, "model-b"), 0600)
+					}
+					if checks == 1 || scenario.name == "keeps changing without growth" {
+						stamp := info.ModTime().Add(time.Duration(checks) * time.Minute)
+						if err == nil {
+							err = os.Chtimes(path, stamp, stamp)
+						}
+					}
+				case "truncate":
+					err = os.Truncate(path, 0)
+				case "replace":
+					replacement := filepath.Join(filepath.Dir(path), "replacement.jsonl")
+					if err = os.WriteFile(replacement, metadataRecord(t, 0, "model-b"), 0600); err == nil {
+						err = os.Rename(replacement, path)
+					}
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				current, err := os.Stat(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if scenario.name == "append updates mtime before size" && checks == 1 {
+					// 返回旧长度，随后完成追加，模拟 mtime 先于 size 可见。
+					writer, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0600)
+					if err != nil {
+						t.Fatal(err)
+					}
+					_, err = writer.Write(metadataRecord(t, 0, "model-b"))
+					closeErr := writer.Close()
+					if err := errors.Join(err, closeErr); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if scenario.name == "canceled before recheck" {
+					cancel()
+				}
+				return current, nil
+			}
+			c := &CodexMetadata{}
+			turns := []CodexHistoryTurn{metadataTurn(0)}
+			got, err := c.readPlain(ctx, file, info, stat, turns)
+			if !errors.Is(err, scenario.wantErr) || got[turns[0].ID].Model != scenario.model {
+				t.Fatalf("metadata = %+v, %v; want model %q and error %v", got, err, scenario.model, scenario.wantErr)
+			}
+			if scenario.name == "append updates mtime before size" {
+				// 下一次读取应发现新追加的模型设置，而不是复用旧结果。
+				got, err := c.Read(path, turns)
+				if err != nil || got[turns[0].ID].Model != "model-b" {
+					t.Fatalf("metadata after append = %+v, %v; want model-b", got, err)
+				}
 			}
 		})
 	}

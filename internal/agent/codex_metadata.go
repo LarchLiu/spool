@@ -69,27 +69,42 @@ func (c *CodexMetadata) ReadTranscript(ctx context.Context, file *SessionTranscr
 	if file.compressed {
 		return c.readCompressed(ctx, file, turns)
 	}
-	var result map[string]CodexTurnContext
-	err := file.WithRandomAccess(ctx, func(input io.ReaderAt, size int64) error {
-		var err error
-		result, err = c.readSize(input, info, size, turns)
-		return err
-	})
-	if err != nil {
-		c.info = nil
-		return nil, err
-	}
-	current, err := os.Stat(file.Path())
-	if err != nil || !os.SameFile(info, current) || !sameCodexMetadataFile(info, current) && current.Size() <= info.Size() {
-		c.info = nil
-		if err != nil {
+	return c.readPlain(ctx, transcriptContextReaderAt{ctx, file.file}, info, func() (os.FileInfo, error) {
+		return os.Stat(file.Path())
+	}, turns)
+}
+
+// readPlain 在持有 c.mu 时读取已打开句柄的固定长度快照。
+func (c *CodexMetadata) readPlain(ctx context.Context, input io.ReaderAt, info os.FileInfo, stat func() (os.FileInfo, error), turns []CodexHistoryTurn) (map[string]CodexTurnContext, error) {
+	const attempts = 3
+	for range attempts {
+		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		return nil, io.ErrUnexpectedEOF
+		result, err := c.read(input, info, turns)
+		if err != nil {
+			c.info = nil
+			return nil, err
+		}
+		current, err := stat()
+		if err != nil {
+			c.info = nil
+			return nil, err
+		}
+		if !os.SameFile(info, current) || current.Size() < info.Size() {
+			c.info = nil
+			return nil, io.ErrUnexpectedEOF
+		}
+		if current.Size() > info.Size() || current.ModTime().Equal(info.ModTime()) {
+			// 如果文件在读取期间增长，下次检查追加边界并读取新增记录。
+			return result, nil
+		}
+		// 追加时修改时间可能先于新长度可见。同样大小的原地改写也会
+		// 出现这种变化，因此丢弃本次缓存，从同一个句柄有界重读。
+		c.info = nil
+		info = current
 	}
-	// An active plain rollout can grow. The next request checks whether it
-	// was an append and reads only what was added.
-	return result, nil
+	return nil, io.ErrUnexpectedEOF
 }
 
 // The reverse search is efficient for an active JSONL, but zstd must be decoded
@@ -172,10 +187,7 @@ func (c *CodexMetadata) readCompressed(ctx context.Context, file *SessionTranscr
 // The caller holds c.mu. ReaderAt keeps the scanned byte ranges observable in
 // tests, including reads across an appended or partially written JSONL record.
 func (c *CodexMetadata) read(file io.ReaderAt, info os.FileInfo, requested []CodexHistoryTurn) (map[string]CodexTurnContext, error) {
-	return c.readSize(file, info, info.Size(), requested)
-}
-
-func (c *CodexMetadata) readSize(file io.ReaderAt, info os.FileInfo, size int64, requested []CodexHistoryTurn) (map[string]CodexTurnContext, error) {
+	size := info.Size()
 	if len(c.turns) > codexMetadataTurns {
 		// After browsing many pages, begin a fresh bounded search instead of
 		// retaining every visited turn for the lifetime of the process.
