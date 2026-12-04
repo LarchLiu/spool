@@ -405,6 +405,20 @@ func pushDisplayName(value string) string {
 }
 
 func (a *App) pushNotificationText(language string, job pushJob) (string, string) {
+	var sessionTitle string
+	if job.chatID != "" {
+		switch job.kind {
+		case "completed", "failed", "approval":
+			// 本地通知和 Web Push 继续刷新原生会话标题。
+			if chat, ok := a.store.Get(job.chatID); ok {
+				sessionTitle = chat.Title
+			}
+		}
+	}
+	return a.pushNotificationTextWithTitle(language, job, sessionTitle)
+}
+
+func (a *App) pushNotificationTextWithTitle(language string, job pushJob, sessionTitle string) (string, string) {
 	title, message := "Spool - Task succeeded", "A task has finished. Open Spool to view it."
 	var sender, titleName, bodyName string
 	if job.isMessage() {
@@ -447,23 +461,15 @@ func (a *App) pushNotificationText(language string, job pushJob) (string, string
 			message, bodyName = "{name} sent a message in this group. Open Spool to view it.", sender
 		}
 	}
-	if job.chatID != "" {
+	if sessionTitle = pushDisplayName(sessionTitle); sessionTitle != "" {
+		titleName = sessionTitle
 		switch job.kind {
-		case "completed", "failed", "approval":
-			// Resolve through Get so native session titles match the chat/sidebar,
-			// including provider renames made while a notification was queued.
-			if chat, ok := a.store.Get(job.chatID); ok {
-				if titleName = pushDisplayName(chat.Title); titleName != "" {
-					switch job.kind {
-					case "completed":
-						title = "Spool - Task succeeded: {name}"
-					case "failed":
-						title = "Spool - Task failed: {name}"
-					case "approval":
-						title = "Spool - Approval required: {name}"
-					}
-				}
-			}
+		case "completed":
+			title = "Spool - Task succeeded: {name}"
+		case "failed":
+			title = "Spool - Task failed: {name}"
+		case "approval":
+			title = "Spool - Approval required: {name}"
 		}
 	}
 	return i18n.Translate(language, title, "name", titleName), i18n.Translate(language, message, "name", bodyName)

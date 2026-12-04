@@ -34,6 +34,15 @@ const server = await createTestViteServer(
       mockDesktopNavigation(),
       {
         name: "session-notification-server-mount",
+        transform(_source, id) {
+          // 测试没有原生录音宿主，避免独立的状态轮询导致浏览器离开工作区。
+          if (id.endsWith("/src/desktop-meetings.ts"))
+            return `
+              const snapshot = { supported: false };
+              export function useDesktopMeeting() { return { snapshot, reload() {} }; }
+              export async function controlDesktopMeeting() { return snapshot; }
+            `;
+        },
         configureServer(server) {
           server.middlewares.use((req, _res, next) => {
             if (req.url.startsWith(mount))
@@ -114,6 +123,7 @@ try {
               });
               if (mode !== "web") {
                 window.spoolDesktop = true;
+                window.spoolDesktopViewAck = true;
                 window.mygo = {
                   platform: "darwin",
                   locale: "en",
@@ -140,6 +150,20 @@ try {
               }
               window.fixtureSockets = [];
               window.fixtureSent = [];
+              window.fixtureDesktopViews = [];
+              window.spoolTestDesktopView = (target) => {
+                const view = new URL(target, location.href);
+                if (window.fixtureDropNextDesktopView) {
+                  window.fixtureDropNextDesktopView = false;
+                  return;
+                }
+                window.fixtureDesktopViews.push(view.searchParams.get("chat"));
+                window.dispatchEvent(new CustomEvent("spool:server-navigation-ack", { detail: target }));
+                if (mode === "local") {
+                  window.spoolViewedChat = view.searchParams.get("chat") || "";
+                  window.dispatchEvent(new Event("spool:session-view-changed"));
+                }
+              };
               window.WebSocket = class extends EventTarget {
                 readyState = 0;
                 constructor() {
@@ -205,6 +229,7 @@ try {
                 chats,
                 sidebar: { revision: 1, pinned: [chats[0].id] },
               });
+            if (endpoint === "/api/tasks/summary") return json({});
             if (endpoint === "/api/agents")
               return json([
                 {
@@ -641,9 +666,61 @@ try {
             "false",
             "Live updates do not reopen a collapsed project",
           );
+          const expectViewedChat = (chat) => page.waitForFunction(
+            ({ chat, mode }) => {
+              const socketView = window.fixtureSent.filter((value) => value.type === "view").at(-1);
+              const desktopView = window.fixtureDesktopViews.at(-1);
+              return socketView?.chat === chat && (
+                mode === "web"
+                  ? desktopView === undefined
+                  : desktopView === chat
+              );
+            },
+            { chat, mode },
+          );
+          const tasks = page.getByRole("button", { name: "Tasks", exact: true });
+          const backToChats = page.getByRole("button", { name: "Back to chats", exact: true });
+          const isCurrent = (title) => row(title).locator('.nav-chat-open[aria-current="page"]');
+          await isCurrent("completed").waitFor();
+          await expectViewedChat(chats[1].id);
+          if (mode !== "web") await page.evaluate(() => {
+            window.fixtureDropNextDesktopView = true;
+          });
+          await tasks.click();
+          await backToChats.waitFor();
+          await expectViewedChat("");
+          assert.equal(await page.locator(".composer textarea").isVisible(), false);
+          await notify(chats[1].id, "completed");
+          await expectStatus("completed", "completed");
+          await backToChats.click();
+          await isCurrent("completed").waitFor();
+          await expectViewedChat(chats[1].id);
+          // 后台收到的远端会话事件仍需显式标为已读。
+          await expectStatus("completed", mode === "remote" ? "completed" : "");
+          if (mode === "remote") {
+            await tasks.click();
+            await expectViewedChat("");
+            await page.evaluate(({ chat, user }) => {
+              window.spoolNotificationTarget = { url: "/?chat=" + chat, user };
+              window.dispatchEvent(new Event("spool:notification-changed"));
+            }, { chat: chats[3].id, user });
+            await isCurrent("approval").waitFor();
+            await expectViewedChat(chats[3].id);
+            await expectStatus("approval", "");
+          }
           await page.clock.fastForward(60_000);
           await expectAge("current", "1m");
           await expectAge("running", "2m");
+          if (mode === "remote") {
+            assert.equal(await page.evaluate(({ chat, user }) => {
+              const target = { url: "/?chat=" + chat, user };
+              window.spoolNotificationTarget = target;
+              window.dispatchEvent(new Event("spool:notification-changed"));
+              window.spoolNotificationTarget = target;
+              window.dispatchEvent(new Event("auth-expired"));
+              return window.spoolNotificationTarget;
+            }, { chat: chats[3].id, user }), undefined);
+          }
           assert.deepEqual(errors, []);
           reports.push({
             engine,

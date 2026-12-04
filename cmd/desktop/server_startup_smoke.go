@@ -301,7 +301,7 @@ func (probe *desktopServerStartupProbe) run(p *panel, report string, result chan
 		}
 	}
 	if err == nil {
-		body, _ := json.Marshal(map[string]any{"scope": "server-startup", "native": true, "dev_frontend": p.devFrontend != nil, "saved_profiles": true, "background_signed_in": true, "background_signed_out": true, "first_socket_retry_preserved": true, "startup_failure_recovery": true, "disabled_requests": probe.requests[3].Load(), "selection_preserved": true, "cookie_migration": true, "session_isolation": persistentDesktopSessions(), "remote_session_completion": true, "completion_retained_on_server_switch": true, "completion_retained_on_window_hide": true})
+		body, _ := json.Marshal(map[string]any{"scope": "server-startup", "native": true, "dev_frontend": p.devFrontend != nil, "saved_profiles": true, "background_signed_in": true, "background_signed_out": true, "first_socket_retry_preserved": true, "startup_failure_recovery": true, "disabled_requests": probe.requests[3].Load(), "selection_preserved": true, "cookie_migration": true, "session_isolation": persistentDesktopSessions(), "remote_session_completion": true, "remote_native_notification": true, "native_notification_before_window_restore": true, "remote_notification_click": true, "completion_retained_on_server_switch": true, "completion_retained_on_window_hide": true})
 		err = os.WriteFile(report, body, 0600)
 	}
 	if err != nil {
@@ -381,9 +381,27 @@ func (probe *desktopServerStartupProbe) verifyBackgroundCompletion(parent contex
 	ctx, cancel := context.WithTimeout(parent, 8*time.Second)
 	defer cancel()
 	id := probe.profiles[0].ID
+	if err := p.waitDesktopServerUI(ctx, func() bool {
+		return p.selectedDesktopServer() == id && p.chatPresentedView == p.serverChats[id].view
+	}); err != nil {
+		return fmt.Errorf("remote fixture was not presented before testing background completion: %w", err)
+	}
 	var page *mygo.Page
+	shown := make(chan mygo.NotificationOptions, 8)
+	var oldEnabled, oldSupported bool
+	var oldShow func(mygo.NotificationOptions) error
 	if err := p.rendererSmokeUI(ctx, func() error {
 		page = p.serverChats[id].view.Page()
+		oldEnabled, oldSupported, oldShow = p.notificationsEnabled, p.notificationsSupported, p.notificationShow
+		p.notificationsEnabled, p.notificationsSupported = true, true
+		p.notificationShow = func(note mygo.NotificationOptions) error {
+			select {
+			case shown <- note:
+			default:
+			}
+			return nil
+		}
+		p.refreshRemoteDesktopNotifications()
 		// Native focus can be denied by the test machine. Drive the same
 		// notification policy with actual visibility for the isolated window.
 		p.notificationFocused = p.window.IsVisible
@@ -392,12 +410,23 @@ func (probe *desktopServerStartupProbe) verifyBackgroundCompletion(parent contex
 	}); err != nil {
 		return err
 	}
-	defer p.window.Update(func() { p.notificationFocused = nil })
+	defer p.window.Update(func() {
+		p.notificationFocused = nil
+		p.notificationsEnabled, p.notificationsSupported, p.notificationShow = oldEnabled, oldSupported, oldShow
+		p.refreshRemoteDesktopNotifications()
+	})
 	if _, err := page.EvalContext(ctx, startupOpenBackground+`; window.probeWorkspaceCompletions = window.probeWorkspaceReconnects = 0;`); err != nil {
 		return err
 	}
 	if err := waitChatScript(ctx, page, fmt.Sprintf(`return window.probeWorkspaceView?.focused === true && window.probeWorkspaceView.chat === %q && !(%s);`, probe.background, startupBackgroundBadge)); err != nil {
-		return err
+		diagnosticCtx, cancel := context.WithTimeout(parent, 2*time.Second)
+		defer cancel()
+		detail, _ := page.EvalContext(diagnosticCtx, `return JSON.stringify({
+			foreground: window.spoolSessionForeground, view: window.probeWorkspaceView,
+			selected: document.querySelector('.nav-chat-open[aria-current="page"] .nav-chat-title')?.textContent,
+			badge: `+startupBackgroundBadge+`
+		});`)
+		return fmt.Errorf("could not prepare the foreground conversation (window will hide: %v): %w; rendered state: %v", hideWindow, err, detail)
 	}
 	if err := probe.startTurn(ctx, "Finish after switching servers"); err != nil {
 		return err
@@ -419,8 +448,10 @@ func (probe *desktopServerStartupProbe) verifyBackgroundCompletion(parent contex
 	}); err != nil {
 		return err
 	}
-	if err := waitChatScript(ctx, page, `return window.spoolSessionForeground === false && window.probeWorkspaceView?.focused === false;`); err != nil {
-		return fmt.Errorf("page did not report its background view (window hidden: %v): %w", hideWindow, err)
+	if !hideWindow {
+		if err := waitChatScript(ctx, page, `return window.spoolSessionForeground === false && window.probeWorkspaceView?.focused === false;`); err != nil {
+			return fmt.Errorf("parked server page did not report its background view: %w", err)
+		}
 	}
 	notifications := (&workspace.Service{Store: probe.remoteStore}).SubscribeDesktopNotifications()
 	defer notifications.Close()
@@ -430,8 +461,17 @@ func (probe *desktopServerStartupProbe) verifyBackgroundCompletion(parent contex
 	case <-ctx.Done():
 		return fmt.Errorf("task did not finish while the page was in the background: %w", ctx.Err())
 	}
-	// A window that is hidden can defer delivery in WebKit until it is shown.
-	// A parked server tab must receive the frame before it is presented again.
+	// 必须在恢复窗口或切回服务器前检测原生弹窗；这一步不调用 WebView。
+	for found := false; !found; {
+		select {
+		case note := <-shown:
+			target, valid := notificationTargetFromID(note.ID)
+			found = valid && target.Server == desktopServerMount(probe.profiles[0]) && target.URL == "/?chat="+probe.background
+		case <-ctx.Done():
+			return fmt.Errorf("no native popup while the remote conversation was hidden (window hidden: %v): %w", hideWindow, ctx.Err())
+		}
+	}
+	// WebKit 可以延迟网页徽标更新；停放的服务器标签应继续实时接收 WebSocket。
 	if !hideWindow {
 		if err := waitChatScript(ctx, page, `return window.probeWorkspaceCompletions === 1 && window.probeWorkspaceReconnects === 0;`); err != nil {
 			return fmt.Errorf("parked server page did not receive the live completion: %w", err)
@@ -472,14 +512,36 @@ func (probe *desktopServerStartupProbe) verifyCompletion(parent context.Context,
 	ctx, cancel := context.WithTimeout(parent, 8*time.Second)
 	defer cancel()
 	var view *mygo.WebView
+	shown := make(chan mygo.NotificationOptions, 8)
+	var oldEnabled, oldSupported bool
+	var oldShow func(mygo.NotificationOptions) error
 	id := probe.profiles[0].ID
 	if err := p.rendererSmokeUI(ctx, func() error {
 		view = p.serverChats[id].view
+		if inBackground {
+			oldEnabled, oldSupported, oldShow = p.notificationsEnabled, p.notificationsSupported, p.notificationShow
+			p.notificationsEnabled, p.notificationsSupported = true, true
+			p.notificationShow = func(note mygo.NotificationOptions) error {
+				select {
+				case shown <- note:
+				default:
+				}
+				return nil
+			}
+			p.refreshRemoteDesktopNotifications()
+		}
 		return nil
 	}); err != nil {
 		return err
 	}
+	if inBackground {
+		defer p.window.Update(func() {
+			p.notificationsEnabled, p.notificationsSupported, p.notificationShow = oldEnabled, oldSupported, oldShow
+			p.refreshRemoteDesktopNotifications()
+		})
+	}
 	page := view.Page()
+	var nativeNote mygo.NotificationOptions
 	const marker = startupBackgroundBadge
 	const viewingChat = `document.querySelector('.nav-chat-open[aria-current="page"] .nav-chat-title')?.textContent === 'Watching conversation'`
 	if !inBackground {
@@ -538,6 +600,15 @@ func (probe *desktopServerStartupProbe) verifyCompletion(parent context.Context,
 		if err := waitChatScript(ctx, page, `return window.probeWorkspaceCompletions === 1;`); err != nil {
 			return fmt.Errorf("connected background WebView did not receive the completion frame: %w", err)
 		}
+		select {
+		case nativeNote = <-shown:
+			target, valid := notificationTargetFromID(nativeNote.ID)
+			if !valid || target.Server != desktopServerMount(probe.profiles[0]) || target.URL != "/?chat="+probe.background {
+				return fmt.Errorf("remote native notification lost its server or conversation")
+			}
+		case <-ctx.Done():
+			return fmt.Errorf("background remote completion did not reach native notifications: %w", ctx.Err())
+		}
 		if err := p.rendererSmokeUI(ctx, func() error { return p.selectDesktopServer(id) }); err != nil {
 			return err
 		}
@@ -556,7 +627,34 @@ func (probe *desktopServerStartupProbe) verifyCompletion(parent context.Context,
 		return fmt.Errorf("remote completion (server initially in background %v): %w; rendered state: %v", inBackground, err, detail)
 	}
 	if inBackground {
-		return waitChatScript(ctx, page, `return window.probeWorkspaceReconnects === 0;`)
+		if err := p.waitDesktopServerUI(ctx, func() bool { return p.chatPresentedView == view }); err != nil {
+			diagnostic, cancel := context.WithTimeout(parent, 2*time.Second)
+			defer cancel()
+			var selection string
+			_ = p.rendererSmokeUI(diagnostic, func() error {
+				selection = p.desktopSelectionToken()
+				return nil
+			})
+			value, _ := page.EvalContext(diagnostic, `return JSON.stringify({selection: window.spoolServers?.selection, visibility: document.visibilityState, frames: await new Promise(resolve => { setTimeout(() => resolve(false), 250); requestAnimationFrame(() => resolve(true)); })});`)
+			return fmt.Errorf("remote tab was not presented after selection: %w; native selection: %s, page: %v", err, selection, value)
+		}
+		if err := p.rendererSmokeUI(ctx, func() error { return p.selectDesktopServer(localDesktopServer) }); err != nil {
+			return err
+		}
+		if err := p.waitDesktopServerUI(ctx, func() bool { return p.chatPresentedView == p.serverChats[localDesktopServer].view }); err != nil {
+			return fmt.Errorf("local tab was not presented before clicking the remote notification: %w", err)
+		}
+		// 从本地标签模拟点击，验证来源服务器选择及页面内的账号隔离路由。
+		if err := p.rendererSmokeUI(ctx, func() error {
+			p.openSystemNotification(nativeNote.ID)
+			return nil
+		}); err != nil {
+			return err
+		}
+		if err := p.waitDesktopServerUI(ctx, func() bool { return p.selectedDesktopServer() == id && p.chatPresentedView == view }); err != nil {
+			return fmt.Errorf("remote tab was not presented after clicking its notification: %w", err)
+		}
+		return waitChatScript(ctx, page, `return window.probeWorkspaceReconnects === 0 && !(`+marker+`) && document.querySelector('.nav-chat-open[aria-current="page"] .nav-chat-title')?.textContent === 'Background completion';`)
 	}
 	return nil
 }

@@ -116,9 +116,11 @@ type panel struct {
 	taskProjectContext     context.Context
 	taskProjectCancel      context.CancelFunc
 	pendingNotification    *notificationTarget
+	localNotificationIDs   desktopNotificationIDs
 	sessionNotifications   []sessionNotification
 	notificationShow       func(mygo.NotificationOptions) error
 	notificationClear      func()
+	notificationRemove     func(string)
 	notificationCookies    func(string) ([]mygo.Cookie, error)
 	notificationFocused    func() bool
 	notificationChat       string
@@ -277,6 +279,7 @@ func runDesktop() (runErr error) {
 	if *smoke != "" {
 		// Release probes must not change the installed app's Notification Center.
 		p.notificationClear = func() {}
+		p.notificationRemove = func(string) {}
 	}
 	githubContext, cancelGitHub := context.WithCancel(context.Background())
 	defer cancelGitHub()
@@ -358,6 +361,11 @@ func runDesktop() (runErr error) {
 		p.window = mygo.NewWindow(opts)
 		p.window.OnFileDrop(p.receiveAttachmentDrop)
 		p.notificationsSupported = mygo.NotificationsSupported()
+		if runtime.GOOS == "darwin" && p.notificationsSupported {
+			// 接收新事件前先清除先前运行留下的标题。MyGo 独立捕获启动点击的 ID，
+			// 不依赖通知列表，OnNotificationClick 仍可处理该点击。
+			p.clearSystemNotifications()
+		}
 		p.notificationEvents = service.SubscribeDesktopNotifications()
 		p.watchDesktopNotifications(done)
 		p.setDesktopNotificationFocused(p.window.IsFocused())
@@ -381,13 +389,12 @@ func runDesktop() (runErr error) {
 			startupProbe.restoreSession(p)
 		}
 		p.refreshDesktopNotificationSession()
+		// 等待互信来源验证或来源账号已不匹配时，仍正常打开上次的聊天界面。
 		if p.tab == "Chat" {
 			p.openChat()
 		}
-		if p.pendingNotification != nil {
-			p.openChat()
-		}
 		p.connectEnabledDesktopServers()
+		p.resumePendingNotification()
 		p.refreshBackgroundActivity()
 		p.refreshGitHubCLI()
 		p.window.OnClose(func(e *mygo.CloseEvent) {
@@ -486,10 +493,12 @@ func runDesktop() (runErr error) {
 }
 func (p *panel) load() {
 	p.preferences, _ = p.service.Store.UIPreferences("")
-	notificationsWereEnabled := p.notificationsEnabled
-	p.notificationsEnabled, _ = p.service.Store.DesktopNotificationsEnabled()
-	if notificationsWereEnabled != p.notificationsEnabled && p.window != nil {
-		p.refreshDesktopNotificationSession()
+	if enabled, err := p.service.Store.DesktopNotificationsEnabled(); err == nil && enabled != p.notificationsEnabled {
+		if p.window == nil {
+			p.notificationsEnabled = enabled
+		} else {
+			p.applyDesktopNotificationsPreference(enabled)
+		}
 	}
 	p.settings, _ = p.service.Store.Settings()
 	p.sendDesktopServers()

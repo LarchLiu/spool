@@ -640,6 +640,15 @@ func (s *desktopSettings) Action(ctx context.Context, command settingsCommand) (
 	})
 }
 
+// 写入前已验证调用权限。提交后的应用级状态更新不应依赖渲染器仍可读取快照。
+func saveDesktopNotificationPreference(enabled bool, commit func(bool) error, dispatch func(func()), apply func(bool)) error {
+	if err := commit(enabled); err != nil {
+		return err
+	}
+	dispatch(func() { apply(enabled) })
+	return nil
+}
+
 func (s *desktopSettings) Execute(ctx context.Context, command settingsCommand) (settingsSnapshot, error) {
 	p := s.panel
 	if settingsActionAllowed(command.Kind) {
@@ -714,10 +723,7 @@ func (s *desktopSettings) Execute(ctx context.Context, command settingsCommand) 
 			err = p.testSystemNotification(ctx)
 		}
 		if err == nil {
-			err = store.SaveDesktopNotificationsEnabled(command.Enabled)
-		}
-		if err == nil && !command.Enabled {
-			p.clearSystemNotifications()
+			err = saveDesktopNotificationPreference(command.Enabled, store.SaveDesktopNotificationsEnabled, mygo.RunOnMain, p.applyDesktopNotificationsPreference)
 		}
 	case "test-notification":
 		err = p.testSystemNotification(ctx)

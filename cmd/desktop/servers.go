@@ -25,34 +25,39 @@ const desktopServerHeartbeatPath = "/__desktop/server-heartbeat"
 const desktopSidebarWidthPath = "/__desktop/sidebar-width"
 
 type desktopServerChat struct {
-	view                   *mygo.WebView
-	session                *mygo.Session
-	sessionReady           bool
-	sessionPreparing       bool
-	remoteDesktop          *mygo.Window
-	projectPlugins         map[string]*mygo.Window
-	webPanel               *desktopWebPanel
-	address                string
-	committedAddress       string // last committed chat document, used for WebView permissions
-	loaded                 bool
-	failed                 bool
-	renderFailed           bool
-	notificationForeground bool
-	status                 string
-	statusRevision         uint64
-	retrying               bool
-	lastRetry              time.Time
-	pageStatus             string
-	healthFailed           bool
-	healthChecking         bool
-	lastHealthCheck        time.Time
-	lastHeartbeat          time.Time
-	lastRecovery           time.Time
-	rendererRecovery       desktopRendererRecovery
-	authenticated          bool
-	meetingCtx             context.Context
-	meetingCancel          context.CancelFunc
-	meetingLogin           desktopMeetingLogin
+	view                      *mygo.WebView
+	session                   *mygo.Session
+	sessionReady              bool
+	sessionPreparing          bool
+	remoteDesktop             *mygo.Window
+	projectPlugins            map[string]*mygo.Window
+	webPanel                  *desktopWebPanel
+	address                   string
+	committedAddress          string // last committed chat document, used for WebView permissions
+	loaded                    bool
+	failed                    bool
+	renderFailed              bool
+	notificationForeground    bool
+	notificationChat          string
+	notificationViewRevision  uint64
+	notificationAuthenticated bool // 跨渲染器重载和连接中断保留。
+	notificationSignedOut     bool
+	remoteNotifications       desktopRemoteNotifications
+	status                    string
+	statusRevision            uint64
+	retrying                  bool
+	lastRetry                 time.Time
+	pageStatus                string
+	healthFailed              bool
+	healthChecking            bool
+	lastHealthCheck           time.Time
+	lastHeartbeat             time.Time
+	lastRecovery              time.Time
+	rendererRecovery          desktopRendererRecovery
+	authenticated             bool
+	meetingCtx                context.Context
+	meetingCancel             context.CancelFunc
+	meetingLogin              desktopMeetingLogin
 	// Public federation identity, when the server reports one.
 	serverID         string
 	identityChecking bool
@@ -290,9 +295,16 @@ func (p *panel) setDesktopServers(next desktopServers) error {
 		server, exists := next.find(id)
 		if !exists || old.Enabled != server.Enabled || desktopServerMount(old) != desktopServerMount(server) || old.ConnectionID != server.ConnectionID {
 			p.invalidateDesktopMeetingLogin(id, chat)
+			p.stopRemoteDesktopNotifications(chat)
+			p.clearDesktopNotificationAccount(id, chat)
 		}
 	}
 	p.servers = next
+	if p.pendingNotification != nil {
+		if server, _ := p.notificationRoute(*p.pendingNotification); server.ID == "" {
+			p.pendingNotification = nil
+		}
+	}
 	if p.serverGateway != nil {
 		p.serverGateway.update(next)
 	}
@@ -563,12 +575,23 @@ func (p *panel) recordDesktopServerConnection(id string, connection desktopServe
 		return
 	}
 	changed := state.authenticated != connection.Authenticated
+	if !connection.Authenticated && connection.State == "login" && !state.notificationSignedOut {
+		// 初始登录页仍可接收本地线路的启动点击。只对曾确认登录的线路执行清理。
+		if state.notificationAuthenticated || state.authenticated {
+			p.invalidateDesktopNotificationSignOut(id, state)
+		} else {
+			state.notificationSignedOut = true
+		}
+	}
+	verifySource := connection.Authenticated && (changed || state.notificationSignedOut)
+	if connection.Authenticated {
+		state.notificationAuthenticated = true
+	}
 	if changed {
 		state.authenticated = connection.Authenticated
 		state.statusRevision++
 		if connection.Authenticated {
 			state.lastHeartbeat = time.Now()
-			p.refreshDesktopFederationTargets(id, state)
 		} else {
 			state.lastHeartbeat, state.lastRecovery = time.Time{}, time.Time{}
 			p.checkDesktopMeetingLogin(id, state)
@@ -580,6 +603,17 @@ func (p *panel) recordDesktopServerConnection(id string, connection desktopServe
 		}
 	}
 	p.recordDesktopServerState(id, connection.State)
+	if verifySource {
+		p.refreshDesktopFederationTargets(id, state)
+	}
+	if connection.Authenticated || connection.State == "login" {
+		p.startRemoteDesktopNotifications(id, state)
+	}
+	if !connection.Authenticated && connection.State == "login" && p.pendingNotification != nil {
+		if server, _ := p.notificationRoute(*p.pendingNotification); server.ID == "" {
+			p.pendingNotification = nil
+		}
+	}
 	if changed {
 		p.sendDesktopServers()
 	}

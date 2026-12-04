@@ -367,17 +367,20 @@ func (p *panel) refreshDesktopFederationTargets(id string, chat *desktopServerCh
 		var targets []desktopFederationTarget
 		account, err := site.sessions(store)
 		fingerprint := desktopFederationFingerprint(account)
-		valid := err == nil && len(account) == 0
+		signedOut := err == nil && len(account) == 0
+		valid := signedOut
 		if err == nil && len(account) != 0 {
-			response, err := site.do(ctx, desktopFederationClient(), "GET", "/api/federation/targets", nil, account, "")
+			client := desktopFederationClient()
+			defer client.CloseIdleConnections()
+			response, err := site.do(ctx, client, "GET", "/api/federation/targets", nil, account, "")
 			if err == nil {
-				valid = response.StatusCode == http.StatusUnauthorized
-				valid = desktopFederationJSON(response, &targets) || valid
+				signedOut = response.StatusCode == http.StatusUnauthorized
+				valid = desktopFederationJSON(response, &targets) || signedOut
 			}
-			if valid {
-				current, err := site.sessions(store)
-				valid = err == nil && desktopFederationFingerprint(current) == fingerprint
-			}
+		}
+		if valid {
+			current, err := site.sessions(store)
+			valid = err == nil && desktopFederationFingerprint(current) == fingerprint
 		}
 		return func() {
 			chat.federationChecking = false
@@ -389,11 +392,22 @@ func (p *panel) refreshDesktopFederationTargets(id string, chat *desktopServerCh
 				return
 			}
 			if valid {
-				changed := chat.federationFingerprint != fingerprint
-				chat.federationFingerprint = fingerprint
-				p.recordDesktopFederationTargets(chat, targets)
-				if changed {
+				if signedOut {
+					// 即使渲染器仍报告已登录，也不能用被拒绝的来源 Cookie 打开互信线路。
+					chat.notificationSignedOut = true
+					chat.notificationChat = ""
+					p.clearDesktopNotificationAccount(id, chat)
 					p.sendDesktopServers()
+				} else {
+					changed := chat.federationFingerprint != fingerprint || chat.notificationSignedOut
+					chat.federationFingerprint = fingerprint
+					chat.notificationSignedOut = false
+					p.recordDesktopFederationTargets(chat, targets)
+					if changed {
+						p.sendDesktopServers()
+						p.refreshRemoteDesktopNotifications()
+						p.resumePendingTrustedNotification(id)
+					}
 				}
 				p.advanceDesktopFederation()
 			}

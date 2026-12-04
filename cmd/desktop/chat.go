@@ -96,7 +96,9 @@ func (p *panel) openChat() {
 }
 
 func chatWebViewOptions() mygo.WebViewOptions {
-	preload := desktopWindowPreload + "\n" + desktopRemoteDesktopPreload
+	preload := desktopWindowPreload + `
+Object.defineProperty(window, "spoolDesktopViewAck", {value: true});
+` + desktopRemoteDesktopPreload
 	return mygo.WebViewOptions{
 		BackgroundColor: "light-dark(#ffffff, #242423)",
 		// These are only presentation hints. They grant no native methods or API
@@ -125,8 +127,8 @@ func (p *panel) loadChatView(address string) error {
 	p.setDesktopNotificationFocused(p.desktopNotificationFocused())
 	if id == localDesktopServer {
 		p.sendSessionNotifications()
-		p.sendPendingNotification()
 	}
+	p.sendPendingNotification()
 	return nil
 }
 
@@ -295,11 +297,26 @@ func (p *panel) loadDesktopServerChat(id, address string) error {
 			if hasViewHint || chatSessionChangedNavigation(state.address, e.URL) {
 				e.PreventDefault()
 				p.window.Update(func() {
+					acknowledgeDesktopServerNavigation(view.Page(), e.URL)
 					if p.quitting || p.serverChats[id] != state {
 						return
 					}
 					sessionChanged := !hasViewHint || viewHint.sessionChanged
+					if hasViewHint {
+						if viewHint.revision != 0 {
+							if viewHint.revision <= state.notificationViewRevision {
+								return
+							}
+							state.notificationViewRevision = viewHint.revision
+						}
+						state.notificationChat = viewHint.chat
+					}
 					if sessionChanged {
+						if id != localDesktopServer {
+							// 重新读取 Cookie；只有经过验证的账号变化才清除已送达的通知。
+							p.stopRemoteDesktopNotifications(state)
+							p.startRemoteDesktopNotifications(id, state)
+						}
 						// A background page can switch accounts while a project window is open.
 						p.checkDesktopMeetingLogin(id, state)
 						closeDesktopProjectPlugins(state)
@@ -413,6 +430,7 @@ func (p *panel) loadDesktopServerChat(id, address string) error {
 		})
 		page.OnDidNavigate(func(address string) {
 			if p.serverChats[id] == state {
+				state.notificationChat, state.notificationViewRevision = "", 0
 				state.committedAddress = address
 				closeDesktopWebPanel(state)
 				state.renderFailed = false
@@ -435,7 +453,9 @@ func (p *panel) loadDesktopServerChat(id, address string) error {
 			}
 			p.chatFailed, p.chatLoaded = false, true
 			p.setDesktopNotificationFocused(p.desktopNotificationFocused())
-			p.refreshDesktopNotificationSession()
+			if id == localDesktopServer {
+				p.refreshDesktopNotificationSession()
+			}
 			p.sendSessionNotifications()
 			p.sendPendingNotification()
 			if p.tab == "Chat" && p.chatPresentedView == view && !p.serverDialogOpen {
@@ -465,6 +485,8 @@ func (p *panel) loadDesktopServerChat(id, address string) error {
 	if state.address != address || state.failed {
 		if state.address != address {
 			if state.address != "" {
+				p.stopRemoteDesktopNotifications(state)
+				p.clearRemoteDesktopNotifications(state)
 				p.invalidateDesktopMeetingLogin(id, state)
 			}
 			closeDesktopRemoteDesktop(state)
@@ -486,6 +508,7 @@ func (p *panel) loadDesktopServerChat(id, address string) error {
 			p.prepareDesktopChatSession(id, state)
 			return nil
 		}
+		p.startRemoteDesktopNotifications(id, state)
 		if err := state.view.Page().LoadURL(address); err != nil {
 			if p.chatView == state.view {
 				p.chatFailed = true
@@ -687,6 +710,7 @@ func chatSessionChangedNavigation(address, target string) bool {
 type desktopView struct {
 	chat           string
 	sessionChanged bool
+	revision       uint64
 }
 
 // This hint only suppresses redundant presentation. It carries no account or
@@ -700,17 +724,35 @@ func desktopViewNavigation(address, target string) (desktopView, bool) {
 		return desktopView{}, false
 	}
 	params, err := url.ParseQuery(u.RawQuery)
-	if err != nil || len(params["chat"]) != 1 || len(params) > 2 || len(params["session"]) > 1 {
+	if err != nil || len(params["chat"]) != 1 {
 		return desktopView{}, false
 	}
-	chat := params.Get("chat")
-	if chat != "" && !chatmodel.ValidID(chat) {
+	view := desktopView{chat: params.Get("chat")}
+	if view.chat != "" && !chatmodel.ValidID(view.chat) {
 		return desktopView{}, false
 	}
-	if len(params) == 2 && params.Get("session") != "changed" {
-		return desktopView{}, false
+	for key, values := range params {
+		if len(values) != 1 {
+			return desktopView{}, false
+		}
+		switch key {
+		case "chat":
+		case "session":
+			if values[0] != "changed" {
+				return desktopView{}, false
+			}
+			view.sessionChanged = true
+		case "revision":
+			revision, err := strconv.ParseUint(values[0], 10, 53)
+			if err != nil || revision == 0 || values[0] != strconv.FormatUint(revision, 10) {
+				return desktopView{}, false
+			}
+			view.revision = revision
+		default:
+			return desktopView{}, false
+		}
 	}
-	return desktopView{chat, params.Get("session") == "changed"}, true
+	return view, true
 }
 
 func chatReservedNavigation(address, target, path string) bool {

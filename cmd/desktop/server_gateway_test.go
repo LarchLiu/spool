@@ -10,13 +10,16 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/egoist/mygo"
 	"golang.org/x/crypto/bcrypt"
 	"spool/internal/agent"
 	chatmodel "spool/internal/model"
@@ -486,7 +489,14 @@ func TestDesktopRemoteGatewayPushesOwnSessionNotifications(t *testing.T) {
 		t.Fatal(err)
 	}
 	app := workspace.NewApp(store, gatewayNotificationRunner{}, "", "")
-	upstream := httptest.NewServer(app)
+	var failNextResolution atomic.Bool
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/session-notifications/") && failNextResolution.Swap(false) {
+			http.Error(w, "temporarily unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		app.ServeHTTP(w, r)
+	}))
 	t.Cleanup(func() { _ = app.Close(); upstream.Close() })
 	profiles, err := defaultDesktopServers().save(desktopServer{Name: "Remote", Address: upstream.URL, Enabled: true})
 	if err != nil {
@@ -577,23 +587,55 @@ func TestDesktopRemoteGatewayPushesOwnSessionNotifications(t *testing.T) {
 		read(conn, "ready")
 		return conn
 	}
-	expect := func(conn *websocket.Conn, chat, kind string) {
-		t.Helper()
-		body := read(conn, "session_notification")
-		var note struct{ Chat, User, Kind string }
-		if err := json.Unmarshal(body, &note); err != nil || note.Chat != chat || note.Kind != kind || note.User != me.User.ID {
-			t.Fatalf("remote notification = %s (%v), want %s for %s", body, err, kind, chat)
+	profile := profiles.Entries[1]
+	mount := desktopServerMount(profile)
+	page := &desktopServerChat{loaded: true}
+	panel := &panel{servers: profiles, serverChats: map[string]*desktopServerChat{profile.ID: page}, notificationsEnabled: true, notificationsSupported: true}
+	var shown []mygo.NotificationOptions
+	panel.notificationShow = func(note mygo.NotificationOptions) error { shown = append(shown, note); return nil }
+	address, _ := url.Parse(gateway.url + mount)
+	cookies := &fakeFederationCookies{}
+	for _, cookie := range jar.Cookies(address) {
+		cookies.items = append(cookies.items, mygo.Cookie{Name: cookie.Name, Value: cookie.Value, Path: mount, HTTPOnly: true})
+	}
+	site := desktopFederationSite{base: address.String(), prefix: "spool_remote_" + strings.Split(mount, "/")[2] + "_"}
+	login, err := site.sessions(cookies)
+	if err != nil || len(login) != 1 {
+		t.Fatal("native subscription missing gateway session", err)
+	}
+	nativeClient := desktopFederationClient()
+	defer nativeClient.CloseIdleConnections()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	completed, failed, approval := start("finish"), start("fail"), start("approve")
+	events, status := pollRemoteDesktopNotifications(ctx, nativeClient, site, login, "")
+	if status != http.StatusOK || len(events) != 3 {
+		t.Fatalf("native poll without a renderer socket = %d, %+v", status, events)
+	}
+	failNextResolution.Store(true)
+	for i, want := range []struct{ chat, kind string }{{completed, "completed"}, {failed, "failed"}, {approval, "approval"}} {
+		event := events[i]
+		if event.Chat != want.chat || event.Kind != want.kind || event.User != me.User.ID {
+			t.Fatalf("native event = %+v, want %+v", event, want)
+		}
+		resolved, status := resolveRemoteDesktopNotification(ctx, nativeClient, site, cookies, login, event, "zh-CN")
+		if status != http.StatusOK || !panel.showRemoteDesktopNotification(profile.ID, page, resolved) {
+			t.Fatalf("native resolution through gateway = %+v, status %d", resolved, status)
 		}
 	}
+	if len(shown) != 3 {
+		t.Fatalf("native notifications = %d, want one per event", len(shown))
+	}
+	// 原生订阅不会消费工作区 WebSocket 的通知；后者仍能显示会话徽标。
 	conn := connect()
-	completed := start("finish")
-	expect(conn, completed, "completed")
+	for _, expected := range events {
+		var received desktopRemoteNotification
+		body := read(conn, "session_notification")
+		if err := json.Unmarshal(body, &received); err != nil || received != expected {
+			t.Fatalf("workspace event = %s (%v), want %+v", body, err, expected)
+		}
+	}
 	_ = conn.CloseNow()
-	failed, approval := start("fail"), start("approve")
-	conn = connect()
-	expect(conn, completed, "completed")
-	expect(conn, failed, "failed")
-	expect(conn, approval, "approval")
 }
 
 func TestDesktopServerGatewayUpdatesRoutesDuringRequests(t *testing.T) {

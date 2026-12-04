@@ -381,15 +381,69 @@ export async function notifyDesktopSessionChanged(
   desktopNavigationHint("/__desktop/session-changed", surface);
 }
 
+let desktopViewRevision = 0;
+const pendingDesktopView = new WeakMap<
+  object,
+  { sessionChanged: boolean; stop: () => void }
+>();
+
 export async function notifyDesktopViewChanged(
   chat: string,
   sessionChanged: boolean,
   surface: unknown = globalThis,
 ): Promise<void> {
-  if (chat && !/^[a-zA-Z0-9_][a-zA-Z0-9_-]{7,127}$/.test(chat)) return;
+  if (
+    !isDesktopChat(surface) ||
+    (chat && !/^[a-zA-Z0-9_][a-zA-Z0-9_-]{7,127}$/.test(chat))
+  ) return;
+  const previous = pendingDesktopView.get(surface);
+  // 切换所查看的会话时，保留尚未确认的账号刷新。
+  sessionChanged ||= previous?.sessionChanged === true;
+  previous?.stop();
   const params = new URLSearchParams({ chat });
   if (sessionChanged) params.set("session", "changed");
-  desktopNavigationHint("/__desktop/view?" + params, surface);
+  if (
+    !("spoolDesktopViewAck" in surface) ||
+    surface.spoolDesktopViewAck !== true
+  ) {
+    desktopNavigationHint("/__desktop/view?" + params, surface);
+    return;
+  }
+
+  // 重新打开同一会话时，不接受旧视图的迟到确认。
+  params.set("revision", String(++desktopViewRevision));
+  const path = "/__desktop/view?" + params;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  let attempts = 0;
+  let stopped = false;
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    clearTimeout(retry);
+    offAck();
+    offPageHide();
+    pendingDesktopView.delete(surface);
+  };
+  const offAck = subscribeDesktopEvent(
+    "spool:server-navigation-ack",
+    (event) => {
+      if ((event as CustomEvent).detail === path) stop();
+    },
+    surface,
+  );
+  const offPageHide = subscribeDesktopEvent("pagehide", stop, surface);
+  const send = () => {
+    if (stopped) return;
+    try {
+      desktopNavigationHint(path, surface);
+    } catch {
+      // 导航暂时失败时重试，避免原生视图状态过期。
+    }
+    // 使用不同于健康和就绪提示的重试间隔，以免导航被反复覆盖。
+    if (!stopped && ++attempts < 25) retry = setTimeout(send, 137);
+  };
+  pendingDesktopView.set(surface, { sessionChanged, stop });
+  send();
 }
 
 const pendingDesktopServerNavigation = new WeakMap<object, () => void>();

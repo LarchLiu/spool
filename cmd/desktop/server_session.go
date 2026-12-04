@@ -127,6 +127,7 @@ func (p *panel) prepareDesktopChatSession(id string, chat *desktopServerChat) {
 			chat.sessionPreparing = false
 			if err == nil {
 				chat.sessionReady = true
+				p.startRemoteDesktopNotifications(id, chat)
 				err = chat.view.Page().LoadURL(chat.address)
 			}
 			if err != nil {

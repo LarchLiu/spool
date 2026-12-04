@@ -22,6 +22,7 @@ import {
   subscribeDesktopDownload,
   notifyDesktopSessionChanged,
   notifyDesktopViewChanged,
+  selectDesktopServer,
   reportDesktopRenderFailure,
   notifyDesktopServerHeartbeat,
   subscribeDesktopServerRecovery,
@@ -107,7 +108,7 @@ test("desktop session changes send only a refresh hint, without an account or cr
 test("desktop viewed-session hints distinguish navigation from account changes", async () => {
   const calls = [];
   const location = { assign: (target) => calls.push(target) };
-  const surface = { spoolDesktop: true, location };
+  const surface = { spoolDesktop: true, spoolServerNavigationAck: true, location };
   await notifyDesktopViewChanged("chat-12345678", false, surface);
   await notifyDesktopViewChanged("", false, surface);
   await notifyDesktopViewChanged("chat-12345678", true, surface);
@@ -119,6 +120,55 @@ test("desktop viewed-session hints distinguish navigation from account changes",
   for (const chat of ["short", "chat-12345678&user=someone", "/api/me"]) await notifyDesktopViewChanged(chat, true, surface);
   await notifyDesktopViewChanged("chat-12345678", false, { location });
   assert.equal(calls.length, 4, "invalid IDs or browser surfaces must not navigate");
+});
+
+test("interrupted desktop view hints retry independently until acknowledged or pagehide", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const calls = [];
+  const surface = Object.assign(new EventTarget(), {
+    spoolDesktop: true,
+    spoolServerNavigationAck: true,
+    spoolDesktopViewAck: true,
+    location: { assign: (path) => calls.push(path) },
+  });
+  const acknowledge = (detail) => surface.dispatchEvent(new CustomEvent(
+    "spool:server-navigation-ack", { detail },
+  ));
+  t.after(() => surface.dispatchEvent(new Event("pagehide")));
+
+  const chat = "chat-12345678";
+  await notifyDesktopViewChanged(chat, true, surface);
+  const first = calls.at(-1);
+  await notifyDesktopViewChanged("", false, surface);
+  const hidden = calls.at(-1);
+  const hiddenParams = new URL(hidden, "http://localhost").searchParams;
+  assert.equal(hiddenParams.get("chat"), "");
+  assert.equal(hiddenParams.get("session"), "changed");
+  acknowledge(first);
+  selectDesktopServer("remote-1234", surface);
+  const server = calls.at(-1);
+  t.mock.timers.tick(150);
+  assert.deepEqual(calls, [first, hidden, server, server, hidden]);
+  acknowledge(hidden);
+  acknowledge(server);
+  t.mock.timers.tick(300);
+  assert.equal(calls.length, 5);
+
+  await notifyDesktopViewChanged(chat, false, surface);
+  const shown = calls.at(-1);
+  assert.equal(new URL(shown, "http://localhost").searchParams.has("session"), false);
+  await notifyDesktopViewChanged("", false, surface);
+  const hiddenAgain = calls.at(-1);
+  await notifyDesktopViewChanged(chat, false, surface);
+  const shownAgain = calls.at(-1);
+  assert.notEqual(shownAgain, shown, "a second visit must have a distinct revision");
+  acknowledge(shown);
+  acknowledge(hiddenAgain);
+  t.mock.timers.tick(150);
+  assert.deepEqual(calls.slice(5), [shown, hiddenAgain, shownAgain, shownAgain]);
+  surface.dispatchEvent(new Event("pagehide"));
+  t.mock.timers.tick(500);
+  assert.equal(calls.length, 9);
 });
 
 test("attachment access links preserve the exact file and only appear on macOS desktop", () => {

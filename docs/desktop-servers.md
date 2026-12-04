@@ -90,6 +90,19 @@ selectable and can be connected again from its sidebar. Local Settings continues
 to manage the local service. Connection profiles are kept on this desktop,
 separately from server settings and account preferences.
 
+Every enabled, signed-in remote server reports session status through its live
+connection, including Public HTTPS, Tailscale, Relay, and trusted entries.
+Completed, failed, and approval events update workspace session indicators.
+Desktop uses a separate native connection for system notifications, so another
+server can be selected or the window can be hidden. Turning off system
+notifications leaves workspace indicators available. Popups are suppressed only
+for the conversation actually visible in the foreground. Clicking a popup opens
+its server and conversation using that route's own account. Desktop deduplicates
+replayed events while running; the server retains events for up to five minutes.
+Desktop does not receive events while it is closed, and delivery across server
+restarts is not guaranteed. Older servers without the native notification API
+can still display workspace indicators.
+
 Profiles live in `desktop-servers.json` in the local data directory, normally
 `~/.spool/` (`~/.spool-dev/` in development), overridden by `SPOOL_HOME` or
 `-data-dir`. Each manually added profile has its own ID; names, addresses and

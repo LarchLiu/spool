@@ -5,8 +5,8 @@ import { createServer } from "vite";
 import { createScratch } from "../../tools/test-scratch.mjs";
 
 // Browser fixtures have no native OnWillNavigate guard. A routed 204 still
-// cancels pending fetches in WebKit, so replace only the native notification
-// boundary. runtime.test.mjs and the real desktop smoke cover its delivery.
+// 会取消 WebKit 中未完成的请求，因此替换这些原生导航副作用。
+// runtime.test.mjs 和原生 Desktop 冒烟测试覆盖该桥接。
 export function mockDesktopNavigation() {
   const runtime = fileURLToPath(new URL("../src/runtime.ts", import.meta.url));
   const id = "\0spool-test-desktop-navigation";
@@ -21,8 +21,19 @@ export function mockDesktopNavigation() {
     load(source) {
       if (source !== id) return;
       return `export * from ${JSON.stringify(runtime)};
+import { notifyDesktopViewChanged as sendDesktopView } from ${JSON.stringify(runtime)};
 export async function notifyDesktopSessionChanged() {}
-export async function notifyDesktopViewChanged() {}
+const viewSurfaces = new WeakMap();
+export function notifyDesktopViewChanged(chat, sessionChanged, surface = globalThis) {
+  if (!viewSurfaces.has(surface)) viewSurfaces.set(surface, {
+    spoolDesktop: surface.spoolDesktop,
+    spoolDesktopViewAck: surface.spoolDesktopViewAck,
+    addEventListener: surface.addEventListener.bind(surface),
+    removeEventListener: surface.removeEventListener.bind(surface),
+    location: { assign: (target) => surface.spoolTestDesktopView?.(target) },
+  });
+  return sendDesktopView(chat, sessionChanged, viewSurfaces.get(surface));
+}
 export function notifyDesktopServerHeartbeat() {}
 export function notifyDesktopServerState() {}
 export function reportDesktopServerState() { return () => {}; }

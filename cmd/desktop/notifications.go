@@ -8,6 +8,7 @@ import (
 	"errors"
 	"log"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo"
@@ -19,6 +20,8 @@ import (
 type notificationTarget struct {
 	URL  string `json:"url"`
 	User string `json:"user"`
+	// 本地通知留空；远端通知使用对应配置的精确线路挂载路径。
+	Server string `json:"server,omitempty"`
 }
 
 var desktopNotificationOpen = mygo.NewEvent[notificationTarget]("spool:notification-open")
@@ -44,7 +47,7 @@ func notificationTargetFromID(id string) (notificationTarget, bool) {
 		return target, false
 	}
 	body, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(id, "spool-native-"))
-	if err != nil || json.Unmarshal(body, &target) != nil || !chatmodel.ValidID(target.User) {
+	if err != nil || json.Unmarshal(body, &target) != nil || !chatmodel.ValidID(target.User) || !validNotificationServer(target.Server) {
 		return notificationTarget{}, false
 	}
 	u, err := url.Parse(target.URL)
@@ -65,12 +68,48 @@ func (p *panel) systemNotification(opts mygo.NotificationOptions) error {
 	return mygo.NewNotification(opts).Show()
 }
 
+const desktopNotificationLimit = 128
+
+type desktopNotificationIDs []string
+
+func (ids *desktopNotificationIDs) add(id string, remove func(string)) {
+	if slices.Contains(*ids, id) {
+		return
+	}
+	if len(*ids) == desktopNotificationLimit {
+		remove((*ids)[0])
+		copy(*ids, (*ids)[1:])
+		*ids = (*ids)[:len(*ids)-1]
+	}
+	*ids = append(*ids, id)
+}
+
+func (ids *desktopNotificationIDs) clear(remove func(string)) {
+	shown := *ids
+	*ids = nil
+	for _, id := range shown {
+		remove(id)
+	}
+}
+
 func (p *panel) clearSystemNotifications() {
+	p.localNotificationIDs = nil
+	for _, chat := range p.serverChats {
+		chat.remoteNotifications.shown = nil
+	}
 	if p.notificationClear != nil {
 		p.notificationClear()
 		return
 	}
 	mygo.ClearNotifications()
+}
+
+func (p *panel) removeSystemNotification(id string) {
+	if p.notificationRemove != nil {
+		p.notificationRemove(id)
+		return
+	}
+	mygo.NewNotification(mygo.NotificationOptions{ID: id}).Close()
 }
 
 func desktopSessionCookies(address string) ([]mygo.Cookie, error) {
@@ -230,14 +269,80 @@ func (p *panel) refreshDesktopNotificationSession() {
 	if p.quitting {
 		return
 	}
-	// Invalidate a cookie lookup that predates login, logout, a page reload or a
-	// preference change. Clear old-account notifications without waiting for it.
-	p.notificationRevision++
-	p.cancelDesktopTaskProjects()
-	p.clearSystemNotifications()
-	p.notificationSession = [32]byte{}
+	p.resetDesktopNotificationSession()
 	p.notificationRefresh = true
 	p.processDesktopNotifications()
+}
+
+func (p *panel) resetDesktopNotificationSession() {
+	// 使先前的 Cookie 查询和仍在等待系统显示的弹窗失效。
+	p.notificationRevision++
+	p.cancelDesktopTaskProjects()
+	p.notificationSession = [32]byte{}
+	p.localNotificationIDs.clear(p.removeSystemNotification)
+}
+
+func (p *panel) applyDesktopNotificationsPreference(enabled bool) {
+	changed := p.notificationsEnabled != enabled
+	p.notificationsEnabled = enabled
+	p.refreshRemoteDesktopNotifications()
+	if !enabled {
+		p.clearSystemNotifications()
+	}
+	if changed {
+		p.refreshDesktopNotificationSession()
+	}
+}
+
+func (p *panel) invalidateDesktopNotificationSignOut(id string, chat *desktopServerChat) {
+	chat.notificationSignedOut = true
+	chat.notificationChat = ""
+	p.stopRemoteDesktopNotifications(chat)
+	p.clearDesktopNotificationAccount(id, chat)
+}
+
+// 原生凭据检查可以清理旧账号，同时保留订阅以检测同一线路的后续登录。
+func (p *panel) clearDesktopNotificationAccount(id string, chat *desktopServerChat) {
+	chat.federationRevision++
+	chat.federationFingerprint = ""
+	chat.federationTargets = nil
+	if id == localDesktopServer {
+		p.notificationChat = ""
+		p.notificationRefresh = false
+		p.sessionNotifications = nil
+		p.taskProjectRefresh = nil
+		p.resetDesktopNotificationSession()
+		p.setDesktopNotificationFocused(p.desktopNotificationFocused())
+	}
+	p.clearRemoteDesktopNotifications(chat)
+	for _, profile := range p.servers.Entries {
+		if profile.FederationSource == id && profile.FederationTarget != "" {
+			if dependent := p.serverChats[profile.ID]; dependent != nil {
+				p.stopRemoteDesktopNotifications(dependent)
+				p.clearRemoteDesktopNotifications(dependent)
+			}
+		}
+	}
+	p.discardPendingNotificationForServer(id)
+}
+
+func (p *panel) discardPendingNotificationForServer(id string) {
+	pending := p.pendingNotification
+	if pending == nil {
+		return
+	}
+	if pending.Server == "" {
+		if id == localDesktopServer {
+			p.pendingNotification = nil
+		}
+		return
+	}
+	for _, server := range p.servers.Entries {
+		if (server.ID == id || server.FederationSource == id) && desktopServerMount(server) == pending.Server {
+			p.pendingNotification = nil
+			return
+		}
+	}
 }
 
 func (p *panel) refreshDesktopTaskProject(project string) {
@@ -313,9 +418,12 @@ func (p *panel) processDesktopNotifications() {
 			if revision == p.notificationRevision {
 				previousSession := p.notificationSession
 				p.applyDesktopNotificationSession(identity)
-				projects := p.taskProjectRefresh
-				p.taskProjectRefresh = nil
-				p.initializeDesktopTaskProjects(identity, refreshTaskProjects || previousSession != p.notificationSession, projects)
+				// 显示系统弹窗时可能同时处理 UI 事件，包括退出登录。
+				if !p.quitting && revision == p.notificationRevision {
+					projects := p.taskProjectRefresh
+					p.taskProjectRefresh = nil
+					p.initializeDesktopTaskProjects(identity, refreshTaskProjects || previousSession != p.notificationSession, projects)
+				}
 			}
 			if p.notificationRefresh || len(p.taskProjectRefresh) != 0 || len(p.notificationEvents.Events()) != 0 {
 				p.processDesktopNotifications()
@@ -341,11 +449,13 @@ func (p *panel) applyDesktopNotificationSession(identity desktopNotificationSess
 	}
 	if session != p.notificationSession {
 		p.cancelDesktopTaskProjects()
-		p.clearSystemNotifications()
+		p.sessionNotifications = nil
+		p.localNotificationIDs.clear(p.removeSystemNotification)
 		p.notificationSession = session
 	}
+	revision := p.notificationRevision
 	for range 16 {
-		if p.quitting {
+		if p.quitting || p.notificationRevision != revision || p.notificationSession != session {
 			return
 		}
 		select {
@@ -372,10 +482,16 @@ func (p *panel) applyDesktopNotificationSession(identity desktopNotificationSess
 			if !p.notificationsEnabled || !p.notificationsSupported {
 				continue
 			}
-			id := notificationID(notificationTarget{note.URL, note.UserID})
+			id := notificationID(notificationTarget{URL: note.URL, User: note.UserID})
 			if err := p.systemNotification(mygo.NotificationOptions{ID: id, Group: id, Title: note.Title, Body: note.Body}); err != nil {
-				// Never log names, session cookies or notification contents.
+				// 不记录账号名、登录 Cookie 或通知内容。
 				log.Print("event=desktop_notification_failed")
+			} else if p.notificationRevision != revision || p.notificationSession != session || !p.notificationsEnabled {
+				if !slices.Contains(p.localNotificationIDs, id) {
+					p.removeSystemNotification(id)
+				}
+			} else {
+				p.localNotificationIDs.add(id, p.removeSystemNotification)
 			}
 		default:
 			return
@@ -401,25 +517,129 @@ func (p *panel) openSystemNotification(id string) {
 	if !valid || p.quitting {
 		return
 	}
+	if server, _ := p.notificationRoute(target); server.ID == "" {
+		return
+	}
 	p.pendingNotification = &target
-	if p.window == nil {
-		return
-	}
-	if p.selectedDesktopServer() != localDesktopServer {
-		if err := p.selectDesktopServer(localDesktopServer); err != nil {
-			p.chatError(err)
+	p.resumePendingNotification()
+}
+
+func (p *panel) resumePendingTrustedNotification(source string) {
+	if pending := p.pendingNotification; pending != nil && pending.Server != "" {
+		for _, server := range p.servers.Entries {
+			if server.FederationSource == source && server.FederationTarget != "" && desktopServerMount(server) == pending.Server {
+				p.resumePendingNotification()
+				return
+			}
 		}
+	}
+}
+
+func (p *panel) resumePendingNotification() {
+	if p.window == nil || p.quitting {
 		return
 	}
-	p.openChat()
-	p.sendPendingNotification()
+	if err := p.activatePendingNotification(func(server, alias string) error {
+		if p.selectedDesktopServer() == server && p.federation.selectedTab == alias {
+			p.openChat() // Also presents a hidden window and delivers to a loaded page.
+			return nil
+		}
+		return p.selectDesktopServerEntry(server, nil, alias)
+	}); err != nil {
+		p.chatError(err)
+	}
+	if p.pendingNotification != nil {
+		if _, ready := p.notificationRoute(*p.pendingNotification); !ready {
+			p.showMainWindow()
+		}
+	}
+}
+
+func (p *panel) activatePendingNotification(open func(server, alias string) error) error {
+	pending := p.pendingNotification
+	if pending == nil {
+		return nil
+	}
+	server, ready := p.notificationRoute(*pending)
+	if server.ID == "" {
+		p.pendingNotification = nil
+		return nil
+	}
+	if p.serverDialogRequested || p.serverDialogOpen {
+		p.hideServerDialog()
+	}
+	if !ready {
+		return nil
+	}
+	alias := ""
+	if server.FederationTarget != "" {
+		alias = desktopFederationTabKey(server.FederationSource, server.FederationTarget)
+	}
+	err := open(server.ID, alias)
+	if err != nil && p.pendingNotification == pending {
+		p.pendingNotification = nil
+	}
+	return err
 }
 
 func (p *panel) sendPendingNotification() {
-	if p.selectedDesktopServer() != localDesktopServer || p.pendingNotification == nil || p.chatView == nil || p.chatFailed || !p.chatLoaded {
+	pending := p.pendingNotification
+	if pending == nil || p.quitting || p.chatView == nil || p.chatFailed || !p.chatLoaded || p.tab != "Chat" || p.serverDialogOpen || p.serverDialogRequested {
 		return
 	}
-	if desktopNotificationOpen.EmitPage(p.chatView.Page(), *p.pendingNotification) == nil {
+	server, ready := p.notificationRoute(*pending)
+	if server.ID == "" {
+		p.pendingNotification = nil
+		return
+	}
+	if !ready || p.selectedDesktopServer() != server.ID {
+		return
+	}
+	if desktopNotificationOpen.EmitPage(p.chatView.Page(), *pending) == nil && p.pendingNotification == pending {
 		p.pendingNotification = nil
 	}
+}
+
+func validNotificationServer(server string) bool {
+	return server == "" || len(server) == 58 && strings.HasPrefix(server, "/web/") && strings.HasSuffix(server, "/") && validDesktopFederationID(server[5:57])
+}
+
+func (p *panel) notificationServer(target notificationTarget) (string, bool) {
+	if server, ready := p.notificationRoute(target); ready {
+		return server.ID, true
+	}
+	return "", false
+}
+
+// 来源账号未加载时可以识别已启用的互信线路，但必须等原生 Cookie 验证完成，
+// 才能在启动时选中该线路或显示该线路的新通知。
+func (p *panel) notificationRoute(target notificationTarget) (desktopServer, bool) {
+	if target.Server == "" {
+		return desktopServer{ID: localDesktopServer}, true
+	}
+	for _, server := range p.servers.Entries {
+		if server.ID == localDesktopServer || !server.Enabled || desktopServerMount(server) != target.Server {
+			continue
+		}
+		if server.FederationTarget == "" {
+			return server, true
+		}
+		if profile, ok := p.servers.find(server.FederationSource); !ok || !profile.Enabled {
+			break
+		}
+		source := p.serverChats[server.FederationSource]
+		if source != nil {
+			if source.notificationSignedOut || (!source.authenticated && source.pageStatus == "login") {
+				break
+			}
+			if source.authenticated && !source.failed && source.federationFingerprint != "" {
+				if source.federationFingerprint != server.FederationAccount {
+					break
+				}
+				return server, true
+			}
+		}
+		return server, false
+	}
+	return desktopServer{}, false
 }

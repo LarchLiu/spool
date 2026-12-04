@@ -249,7 +249,13 @@ func TestDesktopViewedSessionHintValidatesOriginAndPresentationFields(t *testing
 	for _, test := range []struct {
 		target, chat string
 		changed, ok  bool
+		revision     uint64
 	}{
+		{target: origin + desktopViewPath + "?chat=&session=changed&revision=9007199254740991", changed: true, ok: true, revision: 9007199254740991},
+		{target: origin + desktopViewPath + "?chat=&revision=1", ok: true, revision: 1},
+		{target: origin + desktopViewPath + "?chat=&revision=0"},
+		{target: origin + desktopViewPath + "?chat=&revision=9007199254740992"},
+		{target: origin + desktopViewPath + "?chat=&revision=1&revision=2"},
 		{target: origin + desktopViewPath + "?chat=", ok: true},
 		{target: origin + desktopViewPath + "?chat=chat-12345678", chat: "chat-12345678", ok: true},
 		{target: origin + desktopViewPath + "?chat=chat-12345678&session=changed", chat: "chat-12345678", changed: true, ok: true},
@@ -267,7 +273,7 @@ func TestDesktopViewedSessionHintValidatesOriginAndPresentationFields(t *testing
 		{target: origin + desktopViewPath + "?session=changed"},
 	} {
 		view, ok := desktopViewNavigation(origin, test.target)
-		if ok != test.ok || view.chat != test.chat || view.sessionChanged != test.changed {
+		if ok != test.ok || view.chat != test.chat || view.sessionChanged != test.changed || view.revision != test.revision {
 			t.Errorf("view hint %q = %+v, %v", test.target, view, ok)
 		}
 	}

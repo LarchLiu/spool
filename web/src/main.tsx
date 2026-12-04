@@ -345,8 +345,14 @@ function App() {
       ? chat
       : chats.find((item) => item.id === chatID);
   const chatLoading = !!chatID && chat?.id !== chatID;
+  // 任务页保留所选会话，但不显示它。
+  const viewedChatID = user && !taskNavigation ? chatID : "";
+  const viewedChat = useRef(viewedChatID);
+  useLayoutEffect(() => {
+    viewedChat.current = viewedChatID;
+  }, [viewedChatID]);
   const sidebarPreferences = useSidebarPreferences(user?.id, fail);
-  const sessionNotifications = useSessionNotifications(user?.id, chatID);
+  const sessionNotifications = useSessionNotifications(user?.id, viewedChatID);
   const meetingRecorder = useDesktopMeeting(user?.id || "");
   const localMeeting = meetingRecorder.snapshot.state;
   const headingProject = projects.find((p) => p.id === (selectedChat?.project_id ?? project));
@@ -562,11 +568,20 @@ function App() {
       notifyDesktopServerReady(desktopPageState, desktopSelection, globalThis, desktopAuthenticated);
       if (!acknowledged) retry = setTimeout(notify, 100);
     };
+    let fallback: ReturnType<typeof setTimeout>;
+    const start = () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(fallback);
+      notify();
+    };
     let frame = requestAnimationFrame(() => {
-      frame = requestAnimationFrame(notify);
+      frame = requestAnimationFrame(start);
     });
+    // 隐藏的 WebView 可能暂停动画帧。React 已提交 DOM，允许宿主呈现后再绘制。
+    fallback = setTimeout(start, 250);
     return () => {
       cancelAnimationFrame(frame);
+      clearTimeout(fallback);
       clearTimeout(retry);
       unsubscribe();
     };
@@ -959,6 +974,7 @@ function App() {
   }
   useEffect(() => {
     let active = true;
+    let starting = true;
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 8000);
     const version = api<{ version: string; server_name?: string }>(
@@ -988,6 +1004,7 @@ function App() {
     });
     void Promise.allSettled([version, session]).then(([server, account]) => {
       if (!active) return;
+      starting = false;
       clearTimeout(timeout);
       const failure = server.status === "rejected"
         ? server.reason
@@ -1002,6 +1019,14 @@ function App() {
     const expire = () => {
       // An authentication rejection still confirms the server is reachable.
       setServerAvailable(true);
+      // 冷启动点击可能在登录前遇到 /me 返回 401。
+      // 一旦会话已加载，登录失效后就不能保留该账号的点击目标。
+      if (isDesktopChat() && (!starting || activeUser.current)) {
+        setDesktopNotification(null);
+        takeDesktopNotification();
+        setNotificationChat({ id: "" });
+        setNotificationInbox(null);
+      }
       for (const value of localDeliveriesRef.current) retireDelivery(value);
       for (const draft of editedQueueDrafts.current.values())
         releaseAttachments(draft.files);
@@ -1051,11 +1076,11 @@ function App() {
     const account = user?.id || "";
     const changed = desktopAccount.current !== account;
     desktopAccount.current = account;
-    void notifyDesktopViewChanged(user ? chatID : "", changed).catch(() => {});
-  }, [ready, user?.id, chatID]);
+    void notifyDesktopViewChanged(viewedChatID, changed).catch(() => {});
+  }, [ready, user?.id, viewedChatID]);
   useEffect(() => {
     messageStream.current?.view();
-  }, [user?.id, chatID]);
+  }, [user?.id, viewedChatID]);
   useEffect(() => {
     if (!user || isDesktopChat()) return;
     const controller = new AbortController();
@@ -1452,7 +1477,7 @@ function App() {
             (isRemoteDesktopChat() ? desktopSessionForeground() : undefined)
             ?? (document.visibilityState === "visible" && document.hasFocus())
           ),
-          chat: activeID.current,
+          chat: viewedChat.current,
         }),
         checkAuth: (signal) => api("/me", undefined, signal),
         activity: desktop ? notifyDesktopServerHeartbeat : undefined,

@@ -371,6 +371,10 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 		a.pushRoute(w, r, id, path)
 	case path == "/api/events" && r.Method == "GET":
 		a.realtimeStream(w, r, id)
+	case path == "/api/session-notifications" && r.Method == http.MethodGet:
+		a.pollSessionNotifications(w, r, id, sessionNotificationPollWait)
+	case strings.HasPrefix(path, "/api/session-notifications/") && r.Method == http.MethodGet:
+		a.sessionNotification(w, r, id, strings.TrimPrefix(path, "/api/session-notifications/"))
 	case path == "/api/me" && r.Method == "GET":
 		a.signedInResponse(w, id)
 	case path == "/api/profiles" && r.Method == "GET":
