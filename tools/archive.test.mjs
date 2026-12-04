@@ -128,7 +128,9 @@ test("ELF syntax check enforces ABI, 16KiB alignment, and all JNI exports", () =
   assert.throws(() => dexMethods(Buffer.alloc(120)), /DEX/);
 });
 
-test("adapted Java bytecode keeps offsets valid and calls the Android compatibility bridge", (t) => {
+test("adapted Java bytecode keeps offsets valid and calls the Android compatibility bridge", { timeout: 60_000 }, (t) => {
+  // The version check, compiler and verifier each start a JVM on the runner.
+  const javaProcess = { encoding: "utf8", timeout: 15_000 };
   const javaHome = [
     process.env.JAVA_HOME,
     "/Applications/Android Studio.app/Contents/jbr/Contents/Home",
@@ -140,7 +142,8 @@ test("adapted Java bytecode keeps offsets valid and calls the Android compatibil
   );
   const javac = javaHome ? join(javaHome, "bin/javac") : Bun.which("javac");
   const java = javaHome ? join(javaHome, "bin/java") : Bun.which("java");
-  const version = javac && spawnSync(javac, ["-version"], { encoding: "utf8" });
+  const version = javac && spawnSync(javac, ["-version"], javaProcess);
+  assert.ifError(version?.error);
   const major = version && /javac (\d+)/.exec(version.stdout + version.stderr);
   if (!java || !major || version.status !== 0 || Number(major[1]) < 17) {
     t.skip(
@@ -168,8 +171,9 @@ test("adapted Java bytecode keeps offsets valid and calls the Android compatibil
       join(root, "CompatibilityProbe.java"),
       "android/textmate/src/main/java/com/cloudgeek/spool/textmate/TextMatePlatform.java",
     ],
-    { encoding: "utf8" },
+    javaProcess,
   );
+  assert.ifError(compile.error);
   assert.equal(compile.status, 0, compile.stderr);
   const file = join(root, "CompatibilityProbe.class"),
     data = readFileSync(file),
@@ -179,8 +183,9 @@ test("adapted Java bytecode keeps offsets valid and calls the Android compatibil
   const result = spawnSync(
     java,
     ["-Xverify:all", "-cp", root, "CompatibilityProbe"],
-    { encoding: "utf8" },
+    javaProcess,
   );
+  assert.ifError(result.error);
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stderr, /ok/);
 });
