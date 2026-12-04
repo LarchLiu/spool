@@ -204,6 +204,71 @@ func TestAdminRegistrationSearch(t *testing.T) {
 	}
 }
 
+func TestAdminTrafficSearch(t *testing.T) {
+	s := testBroker(t)
+	r, _ := createViaAPI(t, s, "家庭服务器")
+	_, _ = createViaAPI(t, s, "未注册")
+	id, purgedID := ServerID([]byte("registered")), ServerID([]byte("purged"))
+	s.mu.Lock()
+	record := s.registrations[r.ID]
+	record.ServerID = id
+	s.registrations[r.ID] = record
+	s.mu.Unlock()
+	if err := os.MkdirAll(s.traffic.directory, 0700); err != nil {
+		t.Fatal(err)
+	}
+	today := time.Now().UTC().Format(time.DateOnly)
+	for date, traffic := range map[string]map[string]trafficTotals{
+		today:        {id: {Upload: 10, Download: 20}, purgedID: {Upload: 33}},
+		"2025-01-02": {purgedID: {Upload: 1, Download: 5}},
+	} {
+		if err := s.traffic.saveDay(date, traffic); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const path = "/v1/traffic/search"
+	for _, test := range []struct {
+		method, token, date string
+		status              int
+	}{
+		{"POST", "", today, 401},
+		{"GET", testAdminToken, today, 405},
+		{"POST", testAdminToken, "2025-02-30", 400},
+		{"POST", testAdminToken, "../2025-01-02", 400},
+	} {
+		w := adminRequest(t, s, test.method, path, test.token, fmt.Sprintf(`{"date":%q}`, test.date))
+		if w.Code != test.status {
+			t.Errorf("%s %q: HTTP %d，预期 %d", test.method, test.date, w.Code, test.status)
+		}
+	}
+	search := func(date string) []trafficRow {
+		t.Helper()
+		w := adminRequest(t, s, "POST", path, testAdminToken, fmt.Sprintf(`{"date":%q}`, date))
+		var result struct{ Rows []trafficRow }
+		if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil || w.Code != 200 || result.Rows == nil {
+			t.Fatalf("读取日报：HTTP %d %s，错误 %v", w.Code, w.Body, err)
+		}
+		return result.Rows
+	}
+	if got := search("2025-01-02"); !slices.Equal(got, []trafficRow{{ServerID: purgedID, trafficTotals: trafficTotals{Upload: 1, Download: 5}}}) {
+		t.Errorf("历史日报 = %+v", got)
+	}
+	if got := search("2025-01-03"); len(got) != 0 {
+		t.Errorf("空日报 = %+v", got)
+	}
+	if got := search(today); !slices.Contains(got, trafficRow{ServerID: id, Name: r.Name, trafficTotals: trafficTotals{Upload: 10, Download: 20}}) {
+		t.Errorf("当天日报 = %+v", got)
+	}
+	w := adminRequest(t, s, "POST", "/v1/registrations/search", testAdminToken, `{"page":1,"page_size":20,"group":"all","connection":"all","web":"all","include_traffic":true}`)
+	var list struct {
+		Date    string `json:"traffic_date"`
+		Traffic map[string]trafficTotals
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil || w.Code != 200 || list.Date != today || len(list.Traffic) != 1 || list.Traffic[id] != (trafficTotals{Upload: 10, Download: 20}) {
+		t.Fatalf("列表流量：HTTP %d %s，错误 %v", w.Code, w.Body, err)
+	}
+}
+
 func TestAdminActivityPersistenceAndPurge(t *testing.T) {
 	s := testBroker(t)
 	empty := adminRequest(t, s, "POST", "/v1/activity/search", testAdminToken, `{"page":99,"page_size":20}`)

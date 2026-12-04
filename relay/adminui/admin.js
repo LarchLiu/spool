@@ -21,6 +21,9 @@ import { locale, t } from "./presentation.js";
   let listRevision = 0;
   let activityPage = 1;
   let activityResult = { events: [], page: 1, pages: 1, total: 0 };
+  let trafficRows = [];
+  let trafficRevision = 0;
+  let trafficStatus = "";
   let currentPage = "servers";
   let purgeEntries = [];
 
@@ -141,6 +144,11 @@ import { locale, t } from "./presentation.js";
     activityPage = 1;
     activityResult = { events: [], page: 1, pages: 1, total: 0 };
     renderActivity();
+    trafficRevision++;
+    trafficRows = [];
+    trafficStatus = "";
+    $("traffic-date").value = "";
+    renderTraffic();
     purgeEntries = [];
     $("purge-dialog").close();
     $("purge-confirmation").value = "";
@@ -438,6 +446,7 @@ import { locale, t } from "./presentation.js";
           web: $("token-web-filter").value,
           selected: [...selectedTokens],
           detail_id: requestedDetail,
+          include_traffic: true,
         }),
       });
       if (revision !== listRevision) return;
@@ -797,6 +806,69 @@ import { locale, t } from "./presentation.js";
         }
       }
     });
+  function byteValue(bytes, className) {
+    const units = ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"];
+    let amount = bytes;
+    let unit = 0;
+    while (amount >= 1024 && unit < units.length - 1) {
+      amount /= 1024;
+      unit++;
+    }
+    const value = node("span", amount.toLocaleString(locale(), {
+      maximumFractionDigits: 2,
+    }) + " " + units[unit], className);
+    value.title = t("{bytes} 字节", { bytes: bytes.toLocaleString(locale()) });
+    return value;
+  }
+  function renderTraffic() {
+    const body = $("traffic-rows");
+    const rows = document.createDocumentFragment();
+    for (const entry of trafficRows) {
+      const row = document.createElement("tr");
+      const server = node("td", entry.name || "");
+      server.append(node("code", entry.server_id, entry.name ? "server-detail mono" : "mono"));
+      row.append(server);
+      for (const [label, bytes] of [["上传", entry.upload_bytes], ["下载", entry.download_bytes]]) {
+        const cell = node("td", "", "traffic-amount");
+        cell.dataset.label = t(label);
+        cell.append(byteValue(bytes));
+        row.append(cell);
+      }
+      rows.append(row);
+    }
+    body.replaceChildren(rows);
+    $("traffic-table").hidden = !trafficRows.length;
+    $("traffic-status").hidden = !trafficStatus;
+    $("traffic-status").textContent = t(trafficStatus);
+    $("traffic-report").setAttribute("aria-busy", String(trafficStatus === "正在加载…"));
+  }
+  async function loadTraffic() {
+    if (!credential) return;
+    const revision = ++trafficRevision;
+    const date = $("traffic-date").value;
+    trafficRows = [];
+    trafficStatus = date ? "正在加载…" : "";
+    renderTraffic();
+    if (!date) return;
+    try {
+      const result = await api("/v1/traffic/search", {
+        method: "POST",
+        body: JSON.stringify({ date }),
+      });
+      if (revision !== trafficRevision) return;
+      trafficRows = result.rows;
+      trafficStatus = trafficRows.length ? "" : "当天暂无流量记录。";
+    } catch {
+      if (revision !== trafficRevision) return;
+      trafficStatus = "流量数据暂时无法读取。";
+    } finally {
+      if (revision === trafficRevision) renderTraffic();
+    }
+  }
+  $("traffic-date").addEventListener("change", () => {
+    showNotice("");
+    loadTraffic();
+  });
   const activityLabels = {
     generate: "生成 token",
     rotate: "重新签发 token",
@@ -1122,7 +1194,21 @@ import { locale, t } from "./presentation.js";
       ip.dataset.label = t("注册 IP");
       web.dataset.label = t("Web 状态");
       action.dataset.label = t("操作");
-      row.append(identity, status, ip, web, action);
+      const daily = node("td", "", "token-traffic");
+      daily.dataset.label = t("今日流量（UTC）");
+      if (tokenResult.traffic_date) daily.title = tokenResult.traffic_date;
+      const totals = tokenResult.traffic?.[entry.server_id];
+      if (totals) {
+        for (const [label, bytes] of [["上传", totals.upload_bytes], ["下载", totals.download_bytes]]) {
+          const line = document.createElement("div");
+          line.append(node("span", t(label), "muted"), byteValue(bytes));
+          daily.append(line);
+        }
+      } else {
+        daily.textContent = "—";
+        if (entry.server_id) daily.title = t("流量数据暂时无法读取。");
+      }
+      row.append(identity, status, ip, web, daily, action);
       return row;
     });
     $("servers").replaceChildren(...rows);
@@ -1177,6 +1263,7 @@ import { locale, t } from "./presentation.js";
       api("/v1/settings"),
       loadTokens(),
       currentPage === "activity" ? loadActivity() : null,
+      currentPage === "traffic" ? loadTraffic() : null,
     ])
       .then(([next]) => {
         renderSettings(next, true);
@@ -1196,20 +1283,16 @@ import { locale, t } from "./presentation.js";
   function navigate(page) {
     hideDeviceID();
     currentPage = page;
-    const network = page === "network";
-    $("activity-page").hidden = page !== "activity";
-    $("network-page").hidden = !network;
-    $("servers-page").hidden = page !== "servers";
-    $("page-title").textContent = t(
-      page === "activity" ? "操作记录" : network ? "公网连接" : "服务器授权",
-    );
-    $("page-description").textContent = t(
-      page === "activity"
-        ? "查看 token 和 Web 权限的变更记录。"
-        : network
-          ? "查看 Relay 的公网入口与代理连接状态。"
-          : "管理 token 的生成、注册状态与访问权限。",
-    );
+    const pages = {
+      servers: ["服务器授权", "管理 token 的生成、注册状态与访问权限。"],
+      network: ["公网连接", "查看 Relay 的公网入口与代理连接状态。"],
+      traffic: ["流量统计", "按服务器查看每日上传和下载总量。"],
+      activity: ["操作记录", "查看 token 和 Web 权限的变更记录。"],
+    };
+    for (const id of Object.keys(pages)) $(id + "-page").hidden = id !== page;
+    const [title, description] = pages[page];
+    $("page-title").textContent = t(title);
+    $("page-description").textContent = t(description);
     for (const button of document.querySelectorAll("[data-page]")) {
       const selected = button.dataset.page === page;
       button.classList.toggle("selected", selected);
@@ -1223,6 +1306,10 @@ import { locale, t } from "./presentation.js";
       navigate(button.dataset.page);
       if (button.dataset.page === "activity")
         loadActivity().catch((error) => showNotice(error.message));
+      if (button.dataset.page === "traffic") {
+        $("traffic-date").value ||= tokenResult.traffic_date || new Date().toISOString().slice(0, 10);
+        loadTraffic();
+      }
       setSidebar(false, true);
     });
   }
@@ -1483,6 +1570,7 @@ import { locale, t } from "./presentation.js";
     if (notice) showNotice(notice.message, notice.success, notice.values);
     navigate(currentPage);
     renderActivity();
+    renderTraffic();
     renderIssuedTokens();
     renderTokenMode();
   });

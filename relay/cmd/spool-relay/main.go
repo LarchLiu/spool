@@ -21,7 +21,7 @@ func main() {
 	listen := flag.String("listen", "127.0.0.1:28080", "HTTP listen address (put a TLS reverse proxy in front)")
 	adminListen := flag.String("admin-listen", "127.0.0.1:28081", "private administrative HTTP listen address")
 	proxyListen := flag.String("proxy-listen", "127.0.0.1:28082", "private Caddy/Traefik integration listen address; never publish to the Internet")
-	dataDir := flag.String("data-dir", "relay-data", "persistent registration and revocation directory")
+	dataDir := flag.String("data-dir", "relay-data", "persistent Relay data directory")
 	requireTokenFlag := flag.Bool("require-registration-token", true, "require a per-server token (defaults to RELAY_REQUIRE_REGISTRATION_TOKEN, or true when unset)")
 	cert := flag.String("tls-cert", "", "optional public TLS certificate PEM")
 	key := flag.String("tls-key", "", "optional public TLS key PEM")
@@ -81,7 +81,11 @@ func main() {
 	}()
 	defer proxy.Close()
 	go func() { <-ctx.Done(); broker.Close(); server.Close(); admin.Close(); proxy.Close() }()
-	defer broker.Close()
+	defer func() {
+		if err := broker.Close(); err != nil {
+			log.Printf("relay traffic: %v", err)
+		}
+	}()
 	defer admin.Close()
 	log.Printf("Spool relay registration: require_registration_token=%t", requireToken)
 	log.Printf("Spool relay administration listening on %s", adminListener.Addr())

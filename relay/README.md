@@ -589,6 +589,21 @@ broker. For migration, configure `SPOOL_RELAY_ADMIN_TOKEN` and persistent storag
 on the VPS, then issue and install a separate token for every home server. On
 the home server, `SPOOL_RELAY_REGISTRATION_TOKEN` still names its own issued token.
 
+## 每日流量统计
+
+登录 Relay 管理后台，在侧栏选择 **流量统计**，可以按日期查看每台服务器的上传和下载总量。
+**服务器授权 → Token 管理** 的 **今日流量（UTC）** 列也会显示当天总量。
+点击页面右上角的刷新按钮可重新读取已保存的数据。
+
+Relay 按 UTC 日期将各 Spool Server ID 的流量汇总到
+`<data-dir>/traffic/YYYY-MM-DD.json`。文件以 Server ID 为键，每条只有
+`upload_bytes` 和 `download_bytes` 两个字节数，合计原生连接与 Web/PWA 的流量。
+上传和下载以访问者为视角。每个方向只在 Relay 与 Spool 服务器之间的隧道上计量一次，
+以该隧道内层的 TLS 字节为准。
+
+有流量的日期每分钟更新一次，正常停机时保存剩余数据。异常退出可能丢失尚未保存的增量。
+历史日报会保留在数据目录中，由管理员按需归档。
+
 ## Desktop and Android pairing
 
 1. In **Spool Desktop → Service → Spool Relay**, enter the relay HTTPS origin

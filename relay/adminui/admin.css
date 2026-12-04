@@ -743,6 +743,26 @@ code,
 .token-filters .token-search {
   flex: 2 1 220px;
 }
+.token-filters .traffic-date {
+  max-width: 190px;
+}
+.traffic-amount {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.token-traffic {
+  font-variant-numeric: tabular-nums;
+}
+.token-traffic > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  white-space: nowrap;
+}
+.token-traffic > div + div {
+  margin-top: 4px;
+}
 .token-selection,
 .token-bulk-actions,
 .selection-label {
@@ -1321,6 +1341,15 @@ dialog.token-drawer {
   }
   #servers td:last-child {
     grid-area: 2 / 2 / 5 / 3;
+  }
+  #servers .token-traffic {
+    grid-column: 1 / -1;
+  }
+  #servers .token-traffic > div {
+    justify-content: flex-start;
+  }
+  #traffic-rows .traffic-amount {
+    text-align: left;
   }
   #servers .server-actions {
     flex-direction: column;

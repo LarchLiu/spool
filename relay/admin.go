@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"time"
 )
 
 // AdminHandler is served on a separate operator listener, never on the public
@@ -66,6 +67,32 @@ func (s *Server) AdminHandler() http.Handler {
 				return
 			}
 			adminJSON(w, http.StatusOK, result)
+			return
+		}
+		if r.URL.Path == "/v1/traffic/search" {
+			if r.Method != http.MethodPost {
+				w.Header().Set("Allow", "POST")
+				adminError(w, "method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			var input struct {
+				Date string `json:"date"`
+			}
+			if !decodeAdminJSON(w, r, &input) {
+				return
+			}
+			date, err := time.Parse(time.DateOnly, input.Date)
+			if err != nil || date.Format(time.DateOnly) != input.Date {
+				adminError(w, "invalid traffic date", http.StatusBadRequest)
+				return
+			}
+			rows, err := s.trafficRows(input.Date)
+			if err != nil {
+				log.Printf("relay traffic: %v", err)
+				adminError(w, "traffic storage unavailable", http.StatusInternalServerError)
+				return
+			}
+			adminJSON(w, http.StatusOK, map[string]any{"rows": rows})
 			return
 		}
 		if r.URL.Path == "/v1/settings" {

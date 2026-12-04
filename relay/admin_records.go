@@ -111,14 +111,15 @@ func (s *Server) auditFailure(w *adminResponse, action string, ids []string) {
 }
 
 type registrationSearch struct {
-	Page       int      `json:"page"`
-	PageSize   int      `json:"page_size"`
-	Group      string   `json:"group"`
-	Query      string   `json:"query"`
-	Connection string   `json:"connection"`
-	Web        string   `json:"web"`
-	Selected   []string `json:"selected"`
-	DetailID   string   `json:"detail_id"`
+	Page           int      `json:"page"`
+	PageSize       int      `json:"page_size"`
+	Group          string   `json:"group"`
+	Query          string   `json:"query"`
+	Connection     string   `json:"connection"`
+	Web            string   `json:"web"`
+	Selected       []string `json:"selected"`
+	DetailID       string   `json:"detail_id"`
+	IncludeTraffic bool     `json:"include_traffic,omitempty"`
 }
 
 func registrationGroup(record Registration) string {
@@ -140,9 +141,19 @@ func (s *Server) searchRegistrations(input registrationSearch) (any, error) {
 		(input.DetailID != "" && !validToken(input.DetailID)) {
 		return nil, errors.New("invalid registration search")
 	}
+	var trafficDate string
+	var traffic map[string]trafficTotals
+	if input.IncludeTraffic {
+		trafficDate = time.Now().UTC().Format(time.DateOnly)
+		var err error
+		traffic, err = s.traffic.readDay(trafficDate)
+		if err != nil {
+			log.Printf("relay traffic: %v", err)
+		}
+	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	list := s.registrationStatusesLocked("")
+	s.mu.Unlock()
 	counts := map[string]int{"all": len(list), "registered": 0, "unused": 0, "revoked": 0}
 	metrics := map[string]int{"online": 0, "active": 0, "connections": 0}
 	filtered := make([]registrationStatus, 0)
@@ -185,7 +196,21 @@ func (s *Server) searchRegistrations(input registrationSearch) (any, error) {
 	pages := max(1, (total+input.PageSize-1)/input.PageSize)
 	page := min(input.Page, pages)
 	start := (page - 1) * input.PageSize
-	return map[string]any{"registrations": filtered[start:min(start+input.PageSize, total)], "page": page, "pages": pages, "total": total, "counts": counts, "metrics": metrics, "selected": selected, "detail": detail}, nil
+	entries := filtered[start:min(start+input.PageSize, total)]
+	result := map[string]any{"registrations": entries, "page": page, "pages": pages, "total": total, "counts": counts, "metrics": metrics, "selected": selected, "detail": detail}
+	if input.IncludeTraffic {
+		result["traffic_date"] = trafficDate
+		if traffic != nil {
+			pageTraffic := make(map[string]trafficTotals, len(entries))
+			for _, entry := range entries {
+				if entry.ServerID != "" {
+					pageTraffic[entry.ServerID] = traffic[entry.ServerID]
+				}
+			}
+			result["traffic"] = pageTraffic
+		}
+	}
+	return result, nil
 }
 
 func (s *Server) activityPage(page, size int) any {

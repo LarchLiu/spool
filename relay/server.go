@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/netip"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -38,6 +39,9 @@ type Server struct {
 	connections    int
 	registering    int
 	closed         bool
+	closeOnce      sync.Once
+	closeErr       error
+	traffic        dailyTraffic
 	registrations  map[string]registrationRecord
 	activity       []activityEvent
 	tokenIndex     map[string]string
@@ -121,7 +125,8 @@ func NewServer(opts ServerOptions) (*Server, error) {
 		opts.AutomaticRegistrationsPerHour = 5
 	}
 	s := &Server{opts: opts, hosts: make(map[string]*registeredHost), pending: make(map[string]*relayPair), registrations: make(map[string]registrationRecord), tokenIndex: make(map[string]string), takeoverProbe: takeoverProbeTimeout,
-		enrollments: enrollmentLimiter{limit: opts.AutomaticRegistrationsPerHour, recent: make(map[string][]time.Time)}}
+		enrollments: enrollmentLimiter{limit: opts.AutomaticRegistrationsPerHour, recent: make(map[string][]time.Time)},
+		traffic:     dailyTraffic{directory: filepath.Join(opts.DataDir, "traffic")}}
 	if err := s.loadRegistrations(); err != nil {
 		return nil, err
 	}
@@ -222,6 +227,7 @@ func (s *Server) reservePair(h *registeredHost, web bool) *relayPair {
 			ctx, cancel := context.WithCancel(h.ctx)
 			p := &relayPair{id: randomID(), secret: randomID(), host: h, ctx: ctx, cancel: cancel, data: make(chan *websocket.Conn, 1), done: make(chan struct{})}
 			s.pending[p.id], h.pairs[p.id] = p, p
+			s.traffic.start()
 			s.connections++
 			s.mu.Unlock()
 			return p
@@ -312,7 +318,7 @@ func (s *Server) connect(w http.ResponseWriter, r *http.Request, id string) {
 	select {
 	case agent := <-p.data:
 		defer agent.CloseNow()
-		bridge(ctx, client, agent)
+		s.bridge(p, client, agent)
 	case <-ctx.Done():
 	case <-timer.C:
 	}
@@ -340,10 +346,11 @@ func (s *Server) data(w http.ResponseWriter, r *http.Request, id string) {
 	}
 	<-p.done
 }
-func bridge(ctx context.Context, a, b *websocket.Conn) {
-	ctx, cancel := context.WithCancel(ctx)
+func (s *Server) bridge(p *relayPair, a, b *websocket.Conn) {
+	ctx, cancel := context.WithCancel(p.ctx)
 	defer cancel()
-	x, y := byteStream(ctx, a), byteStream(ctx, b)
+	x := byteStream(ctx, a)
+	y := s.traffic.wrap(p, byteStream(ctx, b))
 	go keepAlive(ctx, a)
 	go keepAlive(ctx, b)
 	done := make(chan struct{})
@@ -370,19 +377,22 @@ func bridge(ctx context.Context, a, b *websocket.Conn) {
 }
 
 func (s *Server) Close() error {
-	s.mu.Lock()
-	s.closed = true
-	if s.proxyJob != nil {
-		s.proxyJob.cancel()
-	}
-	for _, h := range s.hosts {
-		h.cancel()
-		h.control.CloseNow()
-		for _, p := range h.pairs {
-			p.cancel()
+	s.closeOnce.Do(func() {
+		s.mu.Lock()
+		s.closed = true
+		if s.proxyJob != nil {
+			s.proxyJob.cancel()
 		}
-	}
-	s.mu.Unlock()
-	s.proxyWorkers.Wait()
-	return nil
+		for _, h := range s.hosts {
+			h.cancel()
+			h.control.CloseNow()
+			for _, p := range h.pairs {
+				p.cancel()
+			}
+		}
+		s.mu.Unlock()
+		s.closeErr = s.traffic.close()
+		s.proxyWorkers.Wait()
+	})
+	return s.closeErr
 }

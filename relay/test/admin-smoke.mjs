@@ -47,6 +47,7 @@ try {
     "--headless", "--no-first-run", "--no-default-browser-check", "--disable-background-networking",
     "--disable-component-update", "--disable-sync", "--disable-extensions", "--disable-breakpad",
     "--disable-crash-reporter", "--ignore-certificate-errors", "--remote-debugging-port=0",
+    "--host-resolver-rules=MAP *.relay.localhost 127.0.0.1, MAP relay.localhost 127.0.0.1",
     "--user-data-dir=" + profile, "about:blank",
   ], { stdio: "ignore" });
   browserDone = once(browser, "close");
@@ -98,7 +99,7 @@ try {
     { name: "prefers-color-scheme", value },
     { name: "prefers-reduced-motion", value: "reduce" },
   ] });
-  const idleLists = () => until(() => evaluate('document.getElementById("token-panel")?.getAttribute("aria-busy")!=="true" && document.getElementById("activity-page")?.getAttribute("aria-busy")!=="true"'), 'server list response');
+  const idleLists = () => until(() => evaluate('!["token-panel", "activity-page", "traffic-report"].some(id => document.getElementById(id)?.getAttribute("aria-busy")==="true")'), 'server list response');
   const click = async (selector) => {
     const { x, y } = await evaluate(`(() => {
       const element = document.querySelector(${JSON.stringify(selector)});
@@ -187,7 +188,7 @@ try {
   const mobileTokenLayout = async () => {
     assert.equal(await evaluate(`(() => {
       return [...document.querySelectorAll('#servers tr')].every(row => {
-        const [identity, device, ip, web, action]=[...row.cells].map(cell=>cell.getBoundingClientRect());
+        const [identity, device, ip, web, traffic, action]=[...row.cells].map(cell=>cell.getBoundingClientRect());
         const buttons=[...row.querySelectorAll('.server-actions button')].map(button=>button.getBoundingClientRect());
         const created=row.querySelector('.token-created');
         const expectedDate=new Date(created.dateTime).toLocaleDateString(document.documentElement.lang);
@@ -195,6 +196,8 @@ try {
           && ip.top>=device.bottom && web.top>=ip.bottom
           && Math.abs(device.left-ip.left)<1 && Math.abs(device.left-web.left)<1
           && action.left>device.right && action.left>ip.right && action.left>web.right
+          && traffic.top>=web.bottom && traffic.top>=action.bottom
+          && Math.abs(traffic.left-device.left)<1 && Math.abs(traffic.right-action.right)<1
           && buttons.every((rect,i)=>rect.left>=action.left && rect.right<=action.right+1 && (!i||rect.top>=buttons[i-1].bottom))
           && created.innerText.startsWith(expectedDate) && !created.innerText.includes(':');
       });
@@ -212,7 +215,8 @@ try {
   await viewport(1280, 900);
   await theme("light");
   await send("Page.navigate", { url });
-  await until(() => evaluate('!!document.documentElement.dataset.theme && !!document.getElementById("login-form")'), "dashboard shell");
+  // Navigation can briefly expose a document without its root element.
+  await until(() => evaluate('!!document.documentElement?.dataset.theme && !!document.getElementById("login-form")'), "dashboard shell");
   await until(() => evaluate('document.querySelector(".brand-mark").naturalWidth > 0'), "Spool logo");
   await mkdir(artifacts, { recursive: true });
   const loginAppearance = async () => {
@@ -299,12 +303,44 @@ try {
   await until(() => evaluate('!document.getElementById("dashboard").hidden'), "login");
   assert.equal(await evaluate('document.getElementById("network-page").hidden'), true);
   assert.equal(await evaluate('document.getElementById("servers-page").hidden'), false);
-  assert.deepEqual(await evaluate('[...document.querySelectorAll("[data-page]")].map(e=>e.dataset.page)'), ['servers', 'network', 'activity']);
+  assert.deepEqual(await evaluate('[...document.querySelectorAll("[data-page]")].map(e=>e.dataset.page)'), ['servers', 'network', 'traffic', 'activity']);
   assert.deepEqual(await tabCounts(), [2, 1, 0, 3]);
   assert.deepEqual(await evaluate('[...document.querySelectorAll("#servers .server-name")].map(e=>e.textContent).sort()'), ['home-mac', 'offline-server']);
   assert.deepEqual(await evaluate('[...document.querySelectorAll("#servers .badge")].map(e=>e.textContent)'), ['已注册', '已注册']);
   assert.deepEqual(await evaluate('[...document.querySelectorAll("#servers .connection-state")].map(e=>e.textContent).sort()'), ['在线', '离线']);
-  assert.deepEqual(await evaluate('[...document.querySelectorAll("#token-table th")].map(e=>e.textContent)'), ['Token 名称', '设备状态', '注册 IP', 'Web 状态', '操作']);
+  assert.deepEqual(await evaluate('[...document.querySelectorAll("#token-table th")].map(e=>e.textContent)'), ['Token 名称', '设备状态', '注册 IP', 'Web 状态', '今日流量（UTC）', '操作']);
+  const todayTraffic = (name) => evaluate(`(() => {
+    const row = [...document.querySelectorAll('#servers tr')].find(row => row.querySelector('.server-name').textContent === ${JSON.stringify(name)});
+    return [...row.querySelectorAll('.token-traffic > div')].map(line => [...line.children].map(cell => cell.textContent));
+  })()`);
+  assert.deepEqual(await todayTraffic('home-mac'), [['上传', '1 KiB'], ['下载', '2 MiB']]);
+  assert.deepEqual(await todayTraffic('offline-server'), [['上传', '0 B'], ['下载', '0 B']]);
+  await navigate('traffic');
+  assert.equal(await evaluate('document.getElementById("traffic-date").value'), fixtureInfo.traffic_date);
+  const trafficCells = () => evaluate('[...document.querySelectorAll("#traffic-rows td")].map(e=>e.textContent)');
+  assert.deepEqual((await trafficCells()).slice(1), ['1 KiB', '2 MiB']);
+  await capture('traffic-desktop');
+  const selectTrafficDate = async (date) => {
+    await evaluate(`(() => { const field = document.getElementById('traffic-date'); field.value = ${JSON.stringify(date)}; field.dispatchEvent(new Event('change', {bubbles: true})); })()`);
+    await idleLists();
+  };
+  await selectTrafficDate(fixtureInfo.traffic_history);
+  const historyCells = await trafficCells();
+  assert.match(historyCells[0], /^[a-z2-7]{52}$/);
+  assert.deepEqual(historyCells.slice(1), ['23 B', '456 B']);
+  await click('#refresh');
+  assert.equal(await evaluate('document.getElementById("traffic-date").value'), fixtureInfo.traffic_history);
+  assert.deepEqual(await trafficCells(), historyCells);
+  await selectTrafficDate('2025-01-03');
+  assert.equal(await evaluate('document.getElementById("traffic-status").textContent'), '当天暂无流量记录。');
+  await selectTrafficDate(fixtureInfo.traffic_date);
+  await viewport(320, 720, true);
+  await theme('dark');
+  await fitsViewport();
+  await capture('traffic-mobile-dark');
+  await viewport(1280, 900);
+  await theme('light');
+  await navigate('servers');
   const initialList = await evaluate(`fetch('/v1/registrations',{headers:{Authorization:'Bearer '+${JSON.stringify(adminToken)}}}).then(r=>r.json()).then(s=>s.registrations)`);
   for (const entry of initialList.filter(entry => !entry.unregistered_at)) {
     const rendered = await evaluate(`(() => {
@@ -613,7 +649,7 @@ try {
   assert.equal(await evaluate('document.getElementById("create-token").textContent'), 'Generate tokens');
   assert.equal(await evaluate('document.getElementById("token-result-title").textContent'), 'Session tokens: 4');
   assert.equal(await evaluate('document.getElementById("servers-title").textContent'), 'Token management');
-  assert.deepEqual(await evaluate('[...document.querySelectorAll("#token-table th")].map(e=>e.textContent)'), ['Token name', 'Device status', 'Registration IP', 'Web status', 'Action']);
+  assert.deepEqual(await evaluate('[...document.querySelectorAll("#token-table th")].map(e=>e.textContent)'), ['Token name', 'Device status', 'Registration IP', 'Web status', 'Today’s traffic (UTC)', 'Action']);
   assert.equal(await evaluate('document.getElementById("token-tab-unused").getAttribute("aria-selected")'), 'true');
   await click('[data-theme-choice="dark"]');
   await click('#close-preferences');
@@ -968,6 +1004,7 @@ try {
   assert.equal(await evaluate('document.getElementById("token-search").value==="" && document.getElementById("token-selection-count").textContent==="0 selected" && !document.getElementById("token-details").open'), true, 'Logout must clear management state');
   assert.equal(await evaluate('document.getElementById("detail-device-id").textContent'), '', 'Logout must clear detail metadata');
   assert.equal(await evaluate('document.getElementById("activity-rows").childElementCount'), 0, 'Logout must clear activity metadata');
+  assert.deepEqual(await trafficCells(), [], 'Logout must clear traffic data');
   await evaluate('window.releaseAction()');
   await evaluate('new Promise(resolve => setTimeout(resolve, 50))');
   assert.equal(await evaluate('window.actionAttempts'), 1, 'Logging out must prevent subsequent batch requests');

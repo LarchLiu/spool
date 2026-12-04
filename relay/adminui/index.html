@@ -168,6 +168,19 @@
             </button>
             <button
               type="button"
+              data-page="traffic"
+              aria-controls="traffic-page"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M7 20V4m-4 4 4-4 4 4m6-4v16m-4-4 4 4 4-4" />
+              </svg>
+              <span>流量统计</span
+              ><svg class="nav-chevron" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="m9 6 6 6-6 6" />
+              </svg>
+            </button>
+            <button
+              type="button"
               data-page="activity"
               aria-controls="activity-page"
             >
@@ -335,6 +348,33 @@
                 </div>
               </form>
             </details>
+          </div>
+
+          <div id="traffic-page" hidden>
+            <section class="settings-group" aria-label="流量统计">
+              <div class="token-filters">
+                <label class="traffic-date">
+                  <span>日期（UTC）</span>
+                  <input id="traffic-date" type="date" required />
+                </label>
+              </div>
+              <p class="settings-hint">合计原生连接与 Web/PWA，每分钟更新。</p>
+              <div id="traffic-report" class="settings-card">
+                <p id="traffic-status" class="empty" role="status" hidden></p>
+                <div id="traffic-table" class="table-scroll" hidden>
+                  <table aria-label="流量统计">
+                    <thead>
+                      <tr>
+                        <th scope="col">服务器</th>
+                        <th scope="col" class="traffic-amount">上传</th>
+                        <th scope="col" class="traffic-amount">下载</th>
+                      </tr>
+                    </thead>
+                    <tbody id="traffic-rows"></tbody>
+                  </table>
+                </div>
+              </div>
+            </section>
           </div>
 
           <div id="activity-page" hidden>
@@ -609,6 +649,7 @@
                           <th scope="col" class="device-status">设备状态</th>
                           <th scope="col">注册 IP</th>
                           <th scope="col">Web 状态</th>
+                          <th scope="col" id="token-traffic-heading">今日流量（UTC）</th>
                           <th scope="col">操作</th>
                         </tr>
                       </thead>

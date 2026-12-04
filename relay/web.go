@@ -195,7 +195,7 @@ func (s *Server) dialWeb(ctx context.Context, h *registeredHost, clientIP string
 	case socket := <-p.data:
 		stream := byteStream(p.ctx, socket)
 		go keepAlive(p.ctx, socket)
-		conn := tls.Client(stream, (Pairing{PublicKey: h.publicKey}).TLSConfig())
+		conn := tls.Client(s.traffic.wrap(p, stream), (Pairing{PublicKey: h.publicKey}).TLSConfig())
 		if err := conn.HandshakeContext(ctx); err != nil {
 			stream.Close()
 			return nil, err

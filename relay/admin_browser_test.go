@@ -8,6 +8,7 @@ import (
 	"os"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // Opt-in real backend for test/admin-smoke.mjs. The parent owns all scratch
@@ -67,7 +68,19 @@ func TestAdminBrowserFixture(t *testing.T) {
 			}
 		}
 	}
-	if err := json.NewEncoder(os.Stdout).Encode(map[string]string{"fixture_url": admin.URL, "public_url": public.URL}); err != nil {
+	// 使用已保存的日报，避免浏览器测试等待一分钟的生产写入周期。
+	today := time.Now().UTC().Format(time.DateOnly)
+	history := "2025-01-02"
+	if err := os.MkdirAll(s.traffic.directory, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.traffic.saveDay(today, map[string]trafficTotals{id.ID(): {Upload: 1024, Download: 2 << 20}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.traffic.saveDay(history, map[string]trafficTotals{ServerID([]byte("purged fixture server")): {Upload: 23, Download: 456}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.NewEncoder(os.Stdout).Encode(map[string]string{"fixture_url": admin.URL, "public_url": public.URL, "traffic_date": today, "traffic_history": history}); err != nil {
 		t.Fatal(err)
 	}
 	_, _ = io.Copy(io.Discard, os.Stdin)
