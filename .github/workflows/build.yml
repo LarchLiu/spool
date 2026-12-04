@@ -45,7 +45,7 @@ jobs:
         with:
           bun-version-file: .bun-version
       - name: Test build and release tooling
-        run: bun test tools/*.test.mjs
+        run: make test-tools
       - name: Validate test build configuration without changing metadata
         id: config
         run: bun tools/prepare-build.mjs --check
@@ -114,7 +114,14 @@ jobs:
       - name: Build test installers without signing secrets
         env:
           CGO_ENABLED: ${{ startsWith(matrix.target, 'darwin-') && '1' || '0' }}
-        run: sh tools/desktop-build-env.sh "${{ matrix.platform }}" go run github.com/egoist/mygo/cmd/mygo@v0.10.0 build -platform "${{ matrix.platform }}" -skip-build-command -sign - -skip-notarize
+          TARGET_PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -- go run github.com/egoist/mygo/cmd/mygo@v0.10.0 build -platform "$TARGET_PLATFORM" -skip-build-command -sign - -skip-notarize
+          # Older source commits do not contain the desktop environment helper.
+          if [ -f tools/desktop-build-env.sh ]; then
+            set -- sh tools/desktop-build-env.sh "$TARGET_PLATFORM" "$@"
+          fi
+          "$@"
       - name: Package unsigned archive for native startup tests
         run: bun tools/package-release.mjs "${{ matrix.target }}"
       - name: Build and package headless server (no GUI or CGO)

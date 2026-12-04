@@ -33,19 +33,21 @@ outlive the meeting window. The macOS meeting backend calls Objective-C system
 APIs through CGO; this is why macOS development/package commands and build/release
 workflows enable CGO. Linux chat recording does not need that backend.
 
-## Validate on Linux with Box
+## Validate on Linux
 
-With an authenticated Box CLI and an x86_64 Linux Box containing GTK 3,
-WebKitGTK 4.1 or 4.0, Xorg with the dummy driver, xauth and D-Bus:
+On a Linux host with Go, Bun, GTK 3, WebKitGTK 4.1 or 4.0, Xvfb, xauth and
+D-Bus, bundle the production recorder fixture and run the native WebView test
+on an isolated display:
 
 ```sh
-sh tools/run.sh chat-voice-linux-box bun tools/chat-voice-linux-box.mjs main
+sh tools/run.sh chat-voice-linux-native sh -eu -c '
+  fixture="$TMPDIR/native-voice-fixture.js"
+  bun build web/test/native-voice-fixture.ts --target browser --outfile "$fixture"
+  GDK_BACKEND=x11 SPOOL_CHAT_VOICE_NATIVE=1 SPOOL_CHAT_VOICE_FIXTURE="$fixture" \
+    xvfb-run -a dbus-run-session -- go test ./internal/chatwebview -run "^TestLinuxChatVoiceNative$" -v
+'
 ```
 
-The runner cross-compiles the current native test and bundles the production
-TypeScript recorder locally. On Box it creates a private display and ephemeral
-WebView profile, uses WebKit's synthetic microphone, and checks non-silent WAV
-data, released microphone tracks and denied iframe recording. It does not open a
-physical microphone, change the existing desktop display or transfer application
-data. Its temporary processes and files are cleaned up; the latest diagnostic
-report is saved under `build/artifacts/chat-voice-linux-box/`.
+The test uses an ephemeral WebView profile and WebKit's synthetic microphone. It
+checks non-silent WAV data, released microphone tracks and denied iframe recording
+without opening a physical microphone.

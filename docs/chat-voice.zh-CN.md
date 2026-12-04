@@ -26,17 +26,19 @@ Web/PWA 的浏览器录音要求安全上下文（HTTPS 或回环地址）。Des
 通过 CGO 调用 Objective-C 系统 API，这就是 macOS 开发、打包命令及 build/release
 工作流开启 CGO 的原因。Linux 聊天录音不需要这个后端。
 
-## 在 Box 验证 Linux
+## 在 Linux 上验证
 
-需要已登录的 Box CLI，以及安装 GTK 3、WebKitGTK 4.1 或 4.0、带 dummy 驱动的
-Xorg、xauth 和 D-Bus 的 x86_64 Linux Box：
+在安装了 Go、Bun、GTK 3、WebKitGTK 4.1 或 4.0、Xvfb、xauth 和 D-Bus 的
+Linux 主机上，打包生产录音器的测试入口，再用独立显示会话运行原生 WebView 测试：
 
 ```sh
-sh tools/run.sh chat-voice-linux-box bun tools/chat-voice-linux-box.mjs main
+sh tools/run.sh chat-voice-linux-native sh -eu -c '
+  fixture="$TMPDIR/native-voice-fixture.js"
+  bun build web/test/native-voice-fixture.ts --target browser --outfile "$fixture"
+  GDK_BACKEND=x11 SPOOL_CHAT_VOICE_NATIVE=1 SPOOL_CHAT_VOICE_FIXTURE="$fixture" \
+    xvfb-run -a dbus-run-session -- go test ./internal/chatwebview -run "^TestLinuxChatVoiceNative$" -v
+'
 ```
 
-执行器在本机交叉编译当前原生测试，打包生产 TypeScript 录音器；在 Box 中创建独立
-显示会话和临时 WebView 配置，使用 WebKit 的模拟麦克风，检查非静音 WAV、麦克风
-轨道释放、iframe 录音拒绝。它不会打开实体麦克风、修改现有桌面显示会话或传输应用
-数据。临时进程和文件会在退出时清理，最新诊断报告保存在
-`build/artifacts/chat-voice-linux-box/`。
+测试使用临时 WebView 配置和 WebKit 的模拟麦克风，检查非静音 WAV、麦克风轨道释放，
+以及 iframe 的录音请求被拒绝。测试不会打开实体麦克风。

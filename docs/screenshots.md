@@ -146,21 +146,6 @@ cancellation, and pending-request cleanup. They also capture two display regions
 concurrently, checking per-display target clipping, negative editor origins,
 window stacking, frame extents, and UTF-8 titles against actual XCB replies.
 
-To run the current capture package on an authenticated Linux x64 box without
-installing Go there, sign in once with `bunx --yes @simular-ai/box login`, then run:
-
-```sh
-sh tools/run.sh screenshot-linux-box bun tools/screenshot-linux-box.mjs main
-```
-
-This compiles locally and transfers only the test binary and its runner through
-the official box CLI. The box needs Xorg with its dummy driver, `xauth`, and
-`dbus-run-session`. The runner verifies the binary checksum, starts a private
-authenticated virtual display with TCP disabled and a separate D-Bus session,
-and removes its processes and temporary files after the test. It never uses the
-box's existing desktop display. The latest log and report are retained under
-`build/artifacts/screenshot-linux-box/`.
-
 The desktop and capture packages
 also cross-compile for Windows/Linux amd64 and arm64. Cross-compilation and
 browser mocks do not replace native Windows/Linux or physical multi-monitor

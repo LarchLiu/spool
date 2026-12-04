@@ -40,10 +40,42 @@ esac
   ]);
 });
 
-test("CI routes both desktop packaging jobs through the shared environment setup", async () => {
+test("CI runs tooling tests through the shared isolated test target", async () => {
   for (const name of ["build", "release"]) {
     const config = Bun.YAML.parse(await readFile(`.github/workflows/${name}.yml`, "utf8"));
-    const step = Object.values(config.jobs).flatMap((job) => job.steps ?? []).find((step) => step.run?.includes("mygo@v0.10.0 build"));
-    assert.ok(step?.run.startsWith('sh tools/desktop-build-env.sh "${{ matrix.platform }}"'));
+    const testCommands = config.jobs.prepare.steps
+      .map((step) => step.run)
+      .filter((run) => /^(?:make test-tools|.*bun test tools\/)/m.test(run ?? ""));
+    assert.deepEqual(testCommands, ["make test-tools"], name);
+  }
+});
+
+test("CI packages desktop source with or without the environment helper", async (t) => {
+  const root = await mkdtemp(join(requireRunTemp(), "desktop-packaging-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const bin = join(root, "bin");
+  await mkdir(bin);
+  await writeFile(join(bin, "go"), '#!/bin/sh\nprintf "%s\\n" "$@"\n', { mode: 0o755 });
+  const args = ["run", "github.com/egoist/mygo/cmd/mygo@v0.10.0", "build", "-platform", "darwin/arm64", "-skip-build-command", "-sign", "-", "-skip-notarize"];
+
+  for (const hasHelper of [false, true]) {
+    const checkout = await mkdtemp(join(root, "source-"));
+    if (hasHelper) {
+      await mkdir(join(checkout, "tools"));
+      await writeFile(join(checkout, "tools", "desktop-build-env.sh"), '#!/bin/sh\nprintf "setup %s\\n" "$1"\nshift\nexec "$@"\n');
+    }
+    for (const name of ["build", "release"]) {
+      const config = Bun.YAML.parse(await readFile(`.github/workflows/${name}.yml`, "utf8"));
+      const step = config.jobs.build.steps.find((step) => step.run?.includes("mygo@v0.10.0 build"));
+      assert.equal(step?.env?.TARGET_PLATFORM, "${{ matrix.platform }}");
+      const result = spawnSync("sh", ["-ec", step.run], {
+        cwd: checkout,
+        encoding: "utf8",
+        env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, TARGET_PLATFORM: "darwin/arm64" },
+      });
+      assert.equal(result.status, 0, `${name}: ${result.stderr}`);
+      const expected = hasHelper ? ["setup darwin/arm64", ...args] : args;
+      assert.deepEqual(result.stdout.trimEnd().split("\n"), expected, name);
+    }
   }
 });

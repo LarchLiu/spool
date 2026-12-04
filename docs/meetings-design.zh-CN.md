@@ -42,13 +42,14 @@ Desktop 由应用宿主持有麦克风。macOS 首次录音时，会议页会提
 
 上传分片用于断线重试，转录段用于阅读和回放，两者不一一对应。原生端连续采集约每 30 秒将一片音频写入应用私有目录，不为分片重开麦克风。Windows 会为新缓存设置私有 ACL，并拒绝读取权限过宽的旧缓存，不会自动删除这些文件。服务器按会议和序号幂等接收，使用相邻且时间连续的音频识别跨片语句，不填补真正缺失的分片。会中通常要等到下一分片才能确认上一片末尾的语音；超长连续语音仍可能因推理窗口而拆段。上传途中断线或超时会保留本地分片，待重连后重试。停止录音后，服务器继续处理最后一片。已接收的分片若缺失或损坏，会议标为中断，其余完好分片仍可转写。会议音频与转录存放在服务器数据目录的 SQLite 数据库，不写入项目 Git 仓库，也不会自动变成聊天消息。
 
-## 4. Linux 实际窗口验收
+## 4. Linux 录音测试
 
-使用 `bunx --yes @simular-ai/box login` 登录后，可在仓库根目录对 `main` Box（Ubuntu Noble x64）运行：
+在 Linux 上准备前端资源后，可运行和 Build／Release 相同的会议测试，不需要实体麦克风：
 
 ```sh
 make web
-sh tools/run.sh meeting-linux-box bun tools/meeting-linux-box.mjs
+CGO_ENABLED=0 sh tools/run.sh linux-meetings go test -v \
+  -run '^Test(DesktopMeeting|LinuxMeeting)' ./cmd/desktop
 ```
 
-检查会启动真实 Desktop、独立 X11 显示、临时 Spool 服务和本地 PulseAudio 合成音源。PulseAudio 仅下载并解包到本次测试目录，不安装系统软件，也不接触 Box 的现有账户或麦克风。测试用固定转录验证服务器与界面之间的流程，不验证模型识别准确率。最新报告、录音中截图 `report.json-recording.png` 和结束后截图 `report.json-meeting.png` 保存到 `build/artifacts/meeting-linux-box/current/`。以 `runner.json` 的 `phase` 和 `files` 为准：`running` 表示尚未完成，`files` 只列出本次发布的文件。
+这些测试覆盖录音生命周期和 PulseAudio 协议处理，不验证实际窗口或模型识别准确率。
