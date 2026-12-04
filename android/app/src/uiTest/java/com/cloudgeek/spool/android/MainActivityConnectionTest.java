@@ -961,6 +961,24 @@ public class MainActivityConnectionTest {
         }
     }
 
+    @Test public void checkedSessionRestoresVoiceToggleWithoutWaitingForTheWorkspaceSocket() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            connectionQueue(h);
+            Client next = new Client("unused", "https://tail.example.ts.net");
+            ConnectionPlan.Endpoint endpoint = new ConnectionPlan.Endpoint(ConnectionMode.TAILSCALE, "https://tail.example.ts.net");
+            ConnectionRecovery.Snapshot healthy = new ConnectionRecovery.Snapshot("Running", "Verified", "", "", "");
+            assertEquals(View.GONE, h.composer().voice.getVisibility());
+            for (boolean ready : new boolean[] {true, false, true}) {
+                ConnectionRouter.Candidate<Client> candidate = new ConnectionRouter.Candidate<>(endpoint, next, healthy,
+                        new ConnectionRouter.Session("alice", "{user:{id:'alice'},csrf:'tail-csrf',asr:{ready:" + ready + "}}"));
+                ReflectionHelpers.callInstanceMethod(h.activity, "adoptConnection",
+                        ReflectionHelpers.ClassParameter.from(ConnectionRouter.Candidate.class, candidate));
+                assertEquals("chat-one", h.<String>get("chatID"));
+                assertEquals(ready ? View.VISIBLE : View.GONE, h.composer().voice.getVisibility());
+            }
+        }
+    }
+
     private static void idle() { Shadows.shadowOf(Looper.getMainLooper()).idle(); }
 
     private void response(int status, String body) throws Exception {

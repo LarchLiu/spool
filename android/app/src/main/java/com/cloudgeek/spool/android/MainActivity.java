@@ -213,6 +213,7 @@ public final class MainActivity extends Activity {
     private boolean voicePermissionPending;
     private NativeDialog voiceQueueEditor;
     private VoiceSend voiceSend;
+    private JSONObject asrCapability;
     private boolean asrReady;
     private int asrMaxDurationMs = NativeVoiceRecorder.MAX_DURATION_MS;
     private int asrMaxBytes = NativeVoiceRecorder.MAX_BYTES;
@@ -1212,9 +1213,9 @@ public final class MainActivity extends Activity {
                                     user = account;
                                     csrf = value.optString("csrf");
                                     federationTargets = value.optJSONArray("federation_targets");
+                                    restoreServerWorkspace();
                                     recordActiveSession(captured, value);
                                     rememberServerName(serverProfiles.active(), value);
-                                    restoreServerWorkspace();
                                     loginErrorText = "";
                                     render();
                                     refreshWorkspace();
@@ -1492,8 +1493,15 @@ public final class MainActivity extends Activity {
                     forgetAccount(); stopStreams(); clearWorkspace(); render();
                 } else if (candidate.session != null && user != null && !routeLoginRequired && !restoringSession
                         && user.optString("id").equals(candidate.session.userID)) {
-                    try { federationTargets = new JSONObject(candidate.session.json).optJSONArray("federation_targets"); }
-                    catch (Exception ignored) {}
+                    try {
+                        JSONObject value = new JSONObject(candidate.session.json);
+                        federationTargets = value.optJSONArray("federation_targets");
+                        JSONObject asr = value.optJSONObject("asr");
+                        if (asr != null) {
+                            setASRCapability(asr);
+                            updateComposer();
+                        }
+                    } catch (Exception ignored) {}
                 }
             }
             acceptConnectionHealth(client, generation, candidate.health, candidate.health.healthy());
@@ -1520,11 +1528,13 @@ public final class MainActivity extends Activity {
             if (!trustedSigningIn) forgetAccount();
             clearWorkspaceData(true);
         }
+        JSONObject asr = null;
         if (retained && candidate.session != null && user.optString("id").equals(candidate.session.userID)) {
             try {
                 JSONObject value = new JSONObject(candidate.session.json);
                 user = value.optJSONObject("user"); csrf = value.optString("csrf");
                 federationTargets = value.optJSONArray("federation_targets");
+                asr = value.optJSONObject("asr");
             } catch (Exception error) { routeLoginRequired = true; csrf = ""; }
             restoringSession = false;
         } else if (retained) {
@@ -1536,10 +1546,12 @@ public final class MainActivity extends Activity {
                 JSONObject value = new JSONObject(candidate.session.json);
                 user = value.optJSONObject("user"); csrf = value.optString("csrf");
                 federationTargets = value.optJSONArray("federation_targets");
+                asr = value.optJSONObject("asr");
                 restoringSession = false;
                 restoreServerWorkspace();
             } catch (Exception ignored) {}
         }
+        setASRCapability(asr);
         final int token = generation;
         if (connectionMode != ConnectionMode.DIRECT) monitor.start(client::connectionInfo, snapshot -> {
             if (generation != token) return;
@@ -1662,8 +1674,8 @@ public final class MainActivity extends Activity {
         federationTargets = result.optJSONArray("federation_targets");
         rememberAccount(serverProfiles.active(), account);
         rememberServerName(serverProfiles.active(), result);
-        recordActiveSession(captured, result);
         restoreServerWorkspace();
+        recordActiveSession(captured, result);
         render();
         refreshWorkspace();
         startWorkspace();
@@ -1940,10 +1952,7 @@ public final class MainActivity extends Activity {
         if (sidebar != null && !sidebarPageDeferred) sidebar.deactivate();
         closeDesktop();
         setDesktopAvailable(false);
-        asrReady = false;
-        asrMaxDurationMs = NativeVoiceRecorder.MAX_DURATION_MS;
-        asrMaxBytes = NativeVoiceRecorder.MAX_BYTES;
-        resetVoiceInput();
+        setASRCapability(null);
         closeVoiceQueueEditor();
         resetVoicePlayer();
         discardVoiceSends();
@@ -2277,7 +2286,7 @@ public final class MainActivity extends Activity {
     }
 
     private void recordActiveSession(Client captured, JSONObject value) {
-        if (value != null && value.optJSONObject("asr") != null) applyASR(value.optJSONObject("asr"));
+        setASRCapability(value.optJSONObject("asr"));
         ServerRuntime runtime = serverRuntimes.get(serverProfiles.selected);
         if (runtime == null) return;
         ++runtime.sessionEpoch;
@@ -2288,11 +2297,14 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void rememberFederationTargets(ServerRuntime runtime, String account, JSONArray targets) throws Exception {
+    private void rememberSessionField(ServerRuntime runtime, String account, String field, Object value) throws Exception {
         ConnectionRouter.Candidate<Client> previous = runtime == null ? null : runtime.candidate;
         if (previous == null || previous.session == null || !previous.session.userID.equals(account)) return;
-        JSONObject profile = new JSONObject(previous.session.json).put("federation_targets", targets);
-        // 会话检查可能在 WebSocket 消息到达之前就已读取旧名单。
+        JSONObject profile = new JSONObject(previous.session.json);
+        // 转写开始和结束都会推送 ASR 状态；未变化时不使正在进行的会话检查失效。
+        if (field.equals("asr") && NativeChatState.equivalent(value, profile.opt(field))) return;
+        profile.put(field, value);
+        // 会话检查可能在 WebSocket 消息到达之前就已读取旧状态。
         ++runtime.sessionEpoch;
         runtime.candidate = new ConnectionRouter.Candidate<>(previous.endpoint, previous.client, previous.health,
                 new ConnectionRouter.Session(account, profile.toString()), previous.sessionChecked);
@@ -2366,7 +2378,8 @@ public final class MainActivity extends Activity {
         if (user != null && !routeLoginRequired && runtime != null && runtime.candidate != null && runtime.candidate.client == client) {
             ConnectionRouter.Candidate<Client> previous = runtime.candidate;
             runtime.candidate = new ConnectionRouter.Candidate<>(previous.endpoint, previous.client, previous.health,
-                    new ConnectionRouter.Session(owner, object("user", user, "csrf", csrf, "federation_targets", federationTargets).toString()));
+                    new ConnectionRouter.Session(owner, object("user", user, "csrf", csrf,
+                            "federation_targets", federationTargets, "asr", asrCapability).toString()));
         }
     }
 
@@ -2870,7 +2883,7 @@ public final class MainActivity extends Activity {
                 probeServer(server, true);
             }
             public void event(String kind, String raw) {
-                if (!java.util.Arrays.asList("navigation", "agents", "profiles", "desktop", "presence", "server", "session_notification", "federation_targets").contains(kind)) return;
+                if (!java.util.Arrays.asList("navigation", "agents", "profiles", "desktop", "asr", "presence", "server", "session_notification", "federation_targets").contains(kind)) return;
                 EventStream stream = feed.stream;
                 workspaceDecode.execute(() -> {
                     if (destroyed) return;
@@ -2930,10 +2943,10 @@ public final class MainActivity extends Activity {
         else if (kind.equals("desktop") && value instanceof JSONObject) feed.desktopAvailable = ((JSONObject) value).optBoolean("available");
         else if (kind.equals("presence") && value instanceof JSONArray) feed.presence = (JSONArray) value;
         else if (kind.equals("server") && value instanceof JSONObject) rememberServerName(server, (JSONObject) value);
-        else if (kind.equals("federation_targets") && value instanceof JSONArray) {
+        else if ((kind.equals("asr") && value instanceof JSONObject) || (kind.equals("federation_targets") && value instanceof JSONArray)) {
             try {
-                rememberFederationTargets(runtime, account, (JSONArray) value);
-                renderNavigation();
+                rememberSessionField(runtime, account, kind, value);
+                if (kind.equals("federation_targets")) renderNavigation();
             } catch (Exception ignored) { /* 保留上一次有效的会话快照。 */ }
         }
         else if (kind.equals("session_notification") && value instanceof JSONObject) feed.cache.notifications.receive((JSONObject) value, feed.userID, "");
@@ -4794,15 +4807,14 @@ public final class MainActivity extends Activity {
         voicePlayer = null;
     }
 
-    private void applyASR(JSONObject value) {
-        if (value == null) return;
-        asrReady = value.optBoolean("ready", false);
-        int maxMs = value.optInt("max_duration_ms", NativeVoiceRecorder.MAX_DURATION_MS);
-        int maxBytes = value.optInt("max_bytes", NativeVoiceRecorder.MAX_BYTES);
+    private void setASRCapability(JSONObject value) {
+        asrCapability = value;
+        asrReady = value != null && value.optBoolean("ready", false);
+        int maxMs = value == null ? NativeVoiceRecorder.MAX_DURATION_MS : value.optInt("max_duration_ms", NativeVoiceRecorder.MAX_DURATION_MS);
+        int maxBytes = value == null ? NativeVoiceRecorder.MAX_BYTES : value.optInt("max_bytes", NativeVoiceRecorder.MAX_BYTES);
         asrMaxBytes = maxBytes > 44 ? maxBytes : NativeVoiceRecorder.MAX_BYTES;
         asrMaxDurationMs = NativeVoiceRecorder.durationLimitMs(maxMs, asrMaxBytes);
         if (!asrReady) resetVoiceInput();
-        updateComposer();
     }
 
     private boolean voiceInputCurrent() {
@@ -6295,7 +6307,7 @@ public final class MainActivity extends Activity {
             case "federation_targets":
                 if (value instanceof JSONArray && !routeLoginRequired) {
                     federationTargets = (JSONArray) value;
-                    rememberFederationTargets(serverRuntimes.get(serverProfiles.selected), user.optString("id"), federationTargets);
+                    rememberSessionField(serverRuntimes.get(serverProfiles.selected), user.optString("id"), kind, federationTargets);
                     updateComposer();
                 }
                 break;
@@ -6303,7 +6315,11 @@ public final class MainActivity extends Activity {
                 setDesktopAvailable(((JSONObject) value).optBoolean("available"));
                 break;
             case "asr":
-                if (value instanceof JSONObject) applyASR((JSONObject) value);
+                if (value instanceof JSONObject) {
+                    setASRCapability((JSONObject) value);
+                    rememberSessionField(serverRuntimes.get(serverProfiles.selected), user.optString("id"), kind, value);
+                    updateComposer();
+                }
                 break;
             case "navigation":
                 if (workspaceData != null && foreground) workspaceData.navigation((JSONObject) value);

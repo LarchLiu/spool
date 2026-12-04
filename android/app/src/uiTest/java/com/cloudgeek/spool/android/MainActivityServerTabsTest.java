@@ -771,6 +771,42 @@ public class MainActivityServerTabsTest {
         }
     }
 
+    @Test public void voiceToggleUsesTheLatestCapabilityFromItsOwnServerAcrossLiveStreamHandoffs() throws Exception {
+        try (Fixture f = new Fixture(true)) {
+            f.push(f.officeClient, "navigation", navigation("Office"));
+            f.push(f.homeClient, "asr", "{ready:true}");
+            f.push(f.officeClient, "asr", "{ready:false}");
+            openWritableChat(f);
+            assertEquals(View.VISIBLE, f.h.composer().voice.getVisibility());
+            EventListener homeSocket = f.listener(f.homeClient);
+            EventListener officeSocket = f.listener(f.officeClient);
+
+            f.select(f.office.id); openWritableChat(f);
+            assertSame(officeSocket, f.listener(f.officeClient));
+            assertEquals(View.GONE, f.h.composer().voice.getVisibility());
+            f.select(f.home); openWritableChat(f);
+            assertSame(homeSocket, f.listener(f.homeClient));
+            assertEquals(View.VISIBLE, f.h.composer().voice.getVisibility());
+
+            f.push(f.officeClient, "asr", "{ready:true}");
+            f.select(f.office.id); openWritableChat(f);
+            assertSame(officeSocket, f.listener(f.officeClient));
+            assertEquals(View.VISIBLE, f.h.composer().voice.getVisibility());
+            f.push(f.homeClient, "asr", "{ready:false}");
+            assertEquals(View.VISIBLE, f.h.composer().voice.getVisibility());
+            f.select(f.home); openWritableChat(f);
+            assertEquals(View.GONE, f.h.composer().voice.getVisibility());
+        }
+    }
+
+    private void openWritableChat(Fixture f) throws Exception {
+        f.h.set("chatID", "chat-one");
+        f.h.set("chat", f.h.chat("chat-one"));
+        f.h.call("closeDrawer");
+        f.h.call("updateComposer");
+        assertTrue(f.h.composer().input.isEnabled());
+    }
+
     @Test public void sessionNotificationsStayWithTheirServerAcrossLiveStreamHandoffs() throws Exception {
         try (Fixture f = new Fixture(true)) {
             f.push(f.officeClient, "navigation", navigation("Office"));
