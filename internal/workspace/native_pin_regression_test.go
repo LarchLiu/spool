@@ -14,7 +14,7 @@ import (
 	chatmodel "spool/internal/model"
 )
 
-func TestNativePinRegressionExternalRepinBetweenScans(t *testing.T) {
+func TestNativePinLastAccountUnpinsRegardlessOfNativeOrigin(t *testing.T) {
 	s := testStore(t)
 	owner := testUser(t, s, "owner")
 	p := testProject(t, s, owner)
@@ -35,8 +35,8 @@ func TestNativePinRegressionExternalRepinBetweenScans(t *testing.T) {
 	}
 	refreshNativePinRegression(t, s)
 	got := changeNativePinRegression(t, s, owner, nativePinRegressionEdit(chat.ID, false))
-	if len(got.Pinned) != 0 || got.Revision <= pin.Revision || source.writes != 3 || !source.sessions[0].Pinned {
-		t.Fatalf("account unpin changed the re-added native pin: %+v, writes=%d, native=%t", got, source.writes, source.sessions[0].Pinned)
+	if len(got.Pinned) != 0 || got.Revision <= pin.Revision || source.writes != 4 || source.sessions[0].Pinned {
+		t.Fatalf("last account did not unpin the re-added native pin: %+v, writes=%d, native=%t", got, source.writes, source.sessions[0].Pinned)
 	}
 }
 
@@ -233,8 +233,8 @@ func TestNativePinRegressionLocalRemapKeepsAccountSelection(t *testing.T) {
 		t.Fatalf("remapped pin did not follow Alice's chat only: old=%s new=%s Alice=%+v Bob=%+v", oldID, newID, got, peer)
 	}
 	cleared := changeNativePinRegression(t, s, alice, nativePinRegressionEdit(newID, false))
-	if len(cleared.Pinned) != 0 || cleared.Revision <= got.Revision || source.writes != 1 || !source.sessions[0].Pinned {
-		t.Fatalf("unpin via remapped ID changed Codex or retained the selection: %+v, writes=%d", cleared, source.writes)
+	if len(cleared.Pinned) != 0 || cleared.Revision <= got.Revision || source.writes != 2 || source.sessions[0].Pinned {
+		t.Fatalf("last unpin via remapped ID did not clear Codex and the account selection: %+v, writes=%d", cleared, source.writes)
 	}
 	// A stale record on the original local ID must not reappear if it maps back.
 	source.sessions[0].Directory = oldProject.Path

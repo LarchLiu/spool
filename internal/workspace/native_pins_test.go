@@ -150,7 +150,7 @@ func TestNativePinsMigrateOnceAndFollowExternalChanges(t *testing.T) {
 	if !slices.Equal(got.Pinned, []string{claude.ID}) || got.Revision != 5 || source.writes != 1 {
 		t.Fatalf("native unpin did not win: %+v writes=%d", got, source.writes)
 	}
-	// 在 Codex 中重新置顶后，只对明确选择过该会话的账号显示。外部重新置顶不归 Spool 管理。
+	// 在 Codex 中重新置顶后，只对明确选择过该会话的账号显示。
 	source.sessions[0].Pinned = true
 	if err := s.syncLocalSessions(true); err != nil {
 		t.Fatal(err)
@@ -166,8 +166,8 @@ func TestNativePinsMigrateOnceAndFollowExternalChanges(t *testing.T) {
 	}
 	off := false
 	got, err := s.ChangeSidebarPreferences(owner.ID, SidebarPreferenceChange{ChatID: chat.ID, Pinned: &off})
-	if err != nil || !slices.Equal(got.Pinned, []string{claude.ID}) || !source.sessions[0].Pinned || source.writes != 1 {
-		t.Fatalf("unpin removed an external native pin: %+v writes=%d err=%v", got, source.writes, err)
+	if err != nil || !slices.Equal(got.Pinned, []string{claude.ID}) || source.sessions[0].Pinned || source.writes != 2 {
+		t.Fatalf("last unpin did not remove the native pin: %+v writes=%d err=%v", got, source.writes, err)
 	}
 }
 
@@ -234,10 +234,76 @@ func TestNativePinSharedAccountChoicesSurviveRestart(t *testing.T) {
 		t.Fatal("removing the first account's pin changed the native section")
 	}
 	change(reopened, bob, false)
-	if !source.sessions[0].Pinned || source.writes != 2 {
-		t.Fatal("the last account unpin changed the native section")
+	if source.sessions[0].Pinned || source.writes != 3 {
+		t.Fatal("the last account did not clear the native pin")
 	}
 	check(reopened, alice, true, false)
+}
+
+func TestNativePinConcurrentUnpinsRemoveNativePinOnce(t *testing.T) {
+	s := testStore(t)
+	alice, bob := testUser(t, s, "alice"), testUser(t, s, "bob")
+	project := testProject(t, s, alice, bob)
+	project.SharedChats = true
+	if _, err := s.SaveProject(project); err != nil {
+		t.Fatal(err)
+	}
+	chat, _ := titleSessionFixture(t, s, chatmodel.BackendCodex, alice.ID, project.ID)
+	source := &nativePinSource{sessions: []agent.LocalSession{{ID: chat.NativeSessionID, Directory: project.Path}}}
+	s.localSources = map[chatmodel.Backend]agent.SessionLister{chat.Backend: source}
+	on, off := true, false
+	for _, user := range []User{alice, bob} {
+		if _, err := s.ChangeSidebarPreferences(user.ID, SidebarPreferenceChange{ChatID: chat.ID, Pinned: &on}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start := make(chan struct{})
+	results := make(chan error, 2)
+	for _, user := range []User{alice, bob} {
+		go func() {
+			<-start
+			p, err := s.ChangeSidebarPreferences(user.ID, SidebarPreferenceChange{ChatID: chat.ID, Pinned: &off})
+			if err == nil && (len(p.Pinned) != 0 || len(p.InactiveNativePins) != 0) {
+				err = fmt.Errorf("account %s retained its pin: %+v", user.Username, p)
+			}
+			results <- err
+		}()
+	}
+	close(start)
+	for range 2 {
+		if err := <-results; err != nil {
+			t.Error(err)
+		}
+	}
+	if source.sessions[0].Pinned || source.writes != 3 {
+		t.Fatalf("concurrent unpins did not make exactly one native unpin: writes=%d native=%t", source.writes, source.sessions[0].Pinned)
+	}
+}
+
+func TestNativePinPermanentlyRemovedAccountDoesNotKeepNativePin(t *testing.T) {
+	s := testStore(t)
+	alice, bob := testUser(t, s, "alice"), testUser(t, s, "bob")
+	project := testProject(t, s, alice, bob)
+	project.SharedChats = true
+	if _, err := s.SaveProject(project); err != nil {
+		t.Fatal(err)
+	}
+	chat, _ := titleSessionFixture(t, s, chatmodel.BackendCodex, alice.ID, project.ID)
+	source := &nativePinSource{sessions: []agent.LocalSession{{ID: chat.NativeSessionID, Directory: project.Path}}}
+	s.localSources = map[chatmodel.Backend]agent.SessionLister{chat.Backend: source}
+	for _, user := range []User{alice, bob} {
+		changeNativePinRegression(t, s, user, nativePinRegressionEdit(chat.ID, true))
+	}
+	if err := s.DeleteUser(bob.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RemoveDisabledUser(bob.ID); err != nil {
+		t.Fatal(err)
+	}
+	p := changeNativePinRegression(t, s, alice, nativePinRegressionEdit(chat.ID, false))
+	if len(p.Pinned) != 0 || source.sessions[0].Pinned || source.writes != 3 {
+		t.Fatalf("an account removed permanently kept the native pin: %+v writes=%d", p, source.writes)
+	}
 }
 
 func TestNativePinLegacyProjectionIsNotOwnership(t *testing.T) {
@@ -366,7 +432,7 @@ func TestNativePinRefreshDoesNotBlockWritesOrOverwriteThem(t *testing.T) {
 	}
 }
 
-func TestNativePinDraftMigratesAndCanBeClearedDuringProviderOutage(t *testing.T) {
+func TestNativePinDraftMigratesAndLastUnpinCanBeRetried(t *testing.T) {
 	s := testStore(t)
 	owner := testUser(t, s, "owner")
 	p := testProject(t, s, owner)
@@ -397,9 +463,18 @@ func TestNativePinDraftMigratesAndCanBeClearedDuringProviderOutage(t *testing.T)
 	}
 	source.listErr = nil
 	source.err = errors.New("private native failure")
-	got, err := s.ChangeSidebarPreferences(owner.ID, SidebarPreferenceChange{ChatID: chat.ID, Pinned: &off})
-	if err != nil || len(got.Pinned) != 0 || got.Revision != 2 || !source.sessions[0].Pinned || source.writes != 1 {
-		t.Fatalf("account unpin depended on the unavailable provider: %+v writes=%d err=%v", got, source.writes, err)
+	change := SidebarPreferenceChange{ChatID: chat.ID, Pinned: &off}
+	if _, err := s.ChangeSidebarPreferences(owner.ID, change); !errors.Is(err, source.err) {
+		t.Fatalf("last unpin did not report provider failure: %v", err)
+	}
+	got, err := s.sidebarPreferences(owner.ID)
+	if err != nil || !slices.Equal(got.Pinned, retained.Pinned) || got.Revision != retained.Revision || !source.sessions[0].Pinned {
+		t.Fatalf("failed unpin changed the account or native pin: %+v err=%v", got, err)
+	}
+	source.err = nil
+	got, err = s.ChangeSidebarPreferences(owner.ID, change)
+	if err != nil || len(got.Pinned) != 0 || got.Revision != 2 || source.sessions[0].Pinned || source.writes != 3 {
+		t.Fatalf("retry did not clear both pins: %+v writes=%d err=%v", got, source.writes, err)
 	}
 }
 
@@ -502,7 +577,7 @@ func TestNativePinReadOnlyPersonalAndPluginExcluded(t *testing.T) {
 	if _, err := s.ChangeSidebarPreferences(owner.ID, SidebarPreferenceChange{ChatID: chat.ID, Pinned: &off}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.ChangeSidebarPreferences(viewer.ID, SidebarPreferenceChange{ChatID: chat.ID, Pinned: &on}); err != nil || source.writes != 1 {
+	if _, err := s.ChangeSidebarPreferences(viewer.ID, SidebarPreferenceChange{ChatID: chat.ID, Pinned: &on}); err != nil || source.writes != 2 {
 		t.Fatalf("read-only pin made a native write: writes=%d err=%v", source.writes, err)
 	}
 }
@@ -770,7 +845,7 @@ func TestNativePinConfirmedEvenIfSQLiteProjectionFails(t *testing.T) {
 	}
 	off := false
 	got, err := s.ChangeSidebarPreferences(owner.ID, SidebarPreferenceChange{ChatID: chat.ID, Pinned: &off})
-	if err != nil || len(got.Pinned) != 0 || !source.sessions[0].Pinned || source.writes != 1 {
-		t.Fatalf("recovered account pin could not be cleared independently: %+v writes=%d err=%v", got, source.writes, err)
+	if err != nil || len(got.Pinned) != 0 || source.sessions[0].Pinned || source.writes != 2 {
+		t.Fatalf("recovered last pin was not cleared in both places: %+v writes=%d err=%v", got, source.writes, err)
 	}
 }

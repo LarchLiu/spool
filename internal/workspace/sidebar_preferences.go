@@ -294,7 +294,10 @@ func (s *Store) changeSidebarPreferencesContext(ctx context.Context, user string
 	if err := c.Validate(); err != nil {
 		return SidebarPreferences{}, err
 	}
-	if c.Pinned != nil && *c.Pinned {
+	if c.Pinned != nil {
+		if !*c.Pinned {
+			return s.unpinSidebarChat(ctx, user, c)
+		}
 		p, handled, err := s.writeNativePin(ctx, user, c.ChatID, false, nil)
 		if handled || err != nil {
 			return p, err

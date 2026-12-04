@@ -3,10 +3,10 @@
 Desktop, Web/PWA, and Android use the same sidebar API. A Spool account sees only
 its own pins, even when several accounts can read and control the same chat.
 Pinning a controllable Codex chat still uses the native Pinned section without
-resuming the chat or sending a prompt. Unpinning in Spool always clears only the
-current account's choice. To remove a native pin, unpin it in Codex. The Codex
-API cannot distinguish a Spool-created pin from a later pin of the same thread,
-so Spool never removes a native pin on an account's behalf.
+resuming the chat or sending a prompt. Unpinning clears the current account's
+choice. If another Spool account still has a native pin for that thread, the
+Codex pin stays. Otherwise, an account that can control the chat also removes
+its native pin from Codex, regardless of where it was originally created.
 
 Read-only accounts, Claude chats, and unsent drafts use personal pins that do
 not change provider state. Codex auto-archive skips native pins, not personal
@@ -52,14 +52,14 @@ snapshot. Updates use the authenticated, CSRF-protected
 
 After native success, the server updates the sidebar revision if its contents
 changed and invalidates navigation. Repeating a pin leaves its position intact.
-If Codex confirms the update but SQLite cannot save the sidebar, the response
-reports partial success. Spool saves the account's intent before sending the
-native request. Navigation or background discovery can reconcile it without
-repeating the move, including after a restart or a lost response. An
-unconfirmed request is matched against a complete Codex listing; if the thread
-is absent, an explicit request must be made again. Connected devices receive
-their authorized snapshot
-through the existing workspace stream. When the stream is
+If Codex confirms an update but SQLite cannot save the sidebar, the response
+reports partial success. For a native pin, Spool saves the account's intent
+before sending the request. Navigation or background discovery can reconcile
+it without repeating the move, including after a restart or a lost response.
+If a complete listing does not contain the thread, an unconfirmed explicit pin
+must be requested again. For a last-account unpin, a Codex error leaves the
+account's choice in place so the user can retry. Connected devices receive
+their authorized snapshot through the existing workspace stream. When the stream is
 unavailable, the existing navigation refresh restores synchronization. Clients
 serialize their own writes, show changes optimistically, rebase pending operations
 over incoming snapshots, and reject older revisions. Failed writes roll back
