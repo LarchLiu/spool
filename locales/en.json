@@ -1793,6 +1793,7 @@
   "meetings.sync": "Recording and transcription",
   "meetings.connectionLost": "Could not refresh meetings. Retrying…",
   "meetings.openFromProject": "Open Meetings from the project sidebar.",
+  "meetings.serverUnavailable": "Meetings are unavailable on this server. Make sure the server is running Spool 0.1.41 or later, then try again.",
   "meetings.recordingUnavailable": "Another project is recording on this device.",
   "meetings.startingMicrophone": "Starting microphone…",
   "meetings.waitingForMicrophone": "Starting microphone… Allow microphone access if macOS asks.",

@@ -172,7 +172,9 @@ public class NativeMeetingQueueTest {
         static final AtomicInteger finishes = new AtomicInteger();
         @Implementation protected static void __staticInitializer__() {}
         @Implementation protected void __constructor__() {}
-        @Implementation protected boolean verify() { return true; }
+        @Implementation protected String profile() {
+            return "{\"status\":200,\"body\":\"{\\\"user\\\":{\\\"id\\\":\\\"owner\\\"},\\\"csrf\\\":\\\"active\\\"}\"}";
+        }
         @Implementation protected void close() {}
         @Implementation protected String request(String project, String id, String action, String body) {
             assertEquals("removed-project", project);

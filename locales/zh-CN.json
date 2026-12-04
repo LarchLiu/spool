@@ -1793,6 +1793,7 @@
   "meetings.sync": "录音与转录",
   "meetings.connectionLost": "无法刷新会议，正在重试…",
   "meetings.openFromProject": "请从项目侧栏打开会议。",
+  "meetings.serverUnavailable": "当前服务器无法使用会议功能。请确认服务端的 Spool 已更新到 0.1.41 或更高版本，然后重试。",
   "meetings.recordingUnavailable": "此设备正在为另一个项目录音。",
   "meetings.startingMicrophone": "正在启动麦克风…",
   "meetings.waitingForMicrophone": "正在启动麦克风… 如果 macOS 弹出授权提示，请允许访问麦克风。",

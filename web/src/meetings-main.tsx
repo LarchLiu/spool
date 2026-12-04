@@ -29,6 +29,7 @@ import type { MessageKey, Translator } from "./i18n";
 import {
   MeetingAccountChanged,
   meetingIdentity,
+  meetingRead,
   meetingsAPI,
   type MeetingDetailUpdate,
   type MeetingPatch,
@@ -72,6 +73,16 @@ function message(t: Translator, error: unknown) {
   const value = error instanceof Error ? error.message : String(error);
   return Object.hasOwn(en, value) ? t(value as MessageKey) : value;
 }
+
+async function findMeetingProject(id: string, signal: AbortSignal) {
+  const projects = await meetingRead(signal, (readSignal) =>
+    api<Project[]>("/projects", undefined, readSignal),
+  );
+  if (!Array.isArray(projects) || projects.some((project) => typeof project?.id !== "string" || !project.id))
+    throw new Error("meetings.connectionLost");
+  return projects.find((project) => project.id === id);
+}
+
 const notesAgentNames = {
   codex: "Codex",
   claude: "Claude Code",
@@ -166,9 +177,7 @@ function Page() {
             ? t("This window belongs to another account")
             : error.status === 401
               ? t("Sign in to continue")
-              : error.status === 403
-                ? message(t, error)
-                : t("Project is unavailable"),
+              : message(t, error),
         );
         return true;
       }
@@ -193,17 +202,12 @@ function Page() {
     } else {
       void (async () => {
         try {
-          const account = await meetingIdentity(
+          const { user: { id: account } } = await meetingIdentity(
             verifiedAccount.current,
             abort.signal,
           );
-          const projects = await api<Project[]>(
-            "/projects",
-            undefined,
-            abort.signal,
-          );
-          const project = projects.find((p) => p.id === binding.project);
-          if (!project) throw new APIError(t("Project is unavailable"), 404);
+          const project = await findMeetingProject(binding.project, abort.signal);
+          if (!project) throw new APIError("Project is unavailable", 404);
           await meetingIdentity(account, abort.signal);
           if (!abort.signal.aborted) {
             verifiedAccount.current = account;
@@ -302,9 +306,36 @@ function Meetings({
   const load = useCallback(
     async (signal: AbortSignal) => {
       await meetingIdentity(account, signal);
-      return host.list(signal);
+      const list = () => meetingRead(signal, host.list);
+      try {
+        return await list();
+      } catch (error) {
+        if (!(error instanceof APIError) || error.status !== 404) throw error;
+      }
+      // 先清掉远端档案和详情，再核实 404；本机录音状态由宿主单独校验。
+      setCollection(undefined);
+      let visible: Project | undefined;
+      let supported: boolean | undefined;
+      try {
+        visible = await findMeetingProject(project.id, signal);
+        ({ meetings_api: supported } = await meetingIdentity(account, signal));
+      } catch (error) {
+        if (error instanceof MeetingAccountChanged ||
+            (error instanceof APIError && error.status === 401)) throw error;
+        throw new Error("meetings.connectionLost");
+      }
+      if (!visible) throw new APIError("Project is unavailable", 404);
+      if (supported !== false) {
+        // 权限可能在首次 404 与项目探测之间恢复；缺少能力字段不等于不支持。
+        try {
+          return await list();
+        } catch (error) {
+          if (!(error instanceof APIError) || error.status !== 404) throw error;
+        }
+      }
+      throw new Error(supported ? "meetings.connectionLost" : "meetings.serverUnavailable");
     },
-    [host, account],
+    [host, account, project.id],
   );
   const accept = useCallback((value: MeetingCollection) => {
     setCollection(value);
@@ -357,12 +388,12 @@ function Meetings({
 
   const list = collection?.meetings ?? [];
   const id = meetingSelection(explicit, local, list);
-  const capture = local && (local.id ?? "") === id ? local : undefined;
+  const capture = local && (!collection || (local.id ?? "") === id) ? local : undefined;
   const readOnly =
     (collection?.can_manage_recordings ?? project.can_create) === false;
   const discardLabel = t("meetings.discardLocalRecording");
   async function control(action: Parameters<typeof controlDesktopMeeting>[0]) {
-    if (controlRequest.current) return;
+    if (controlRequest.current || (action === "start" && !collection?.can_record)) return;
     const request = new AbortController();
     controlRequest.current = request;
     setPendingAction(action);
@@ -396,12 +427,13 @@ function Meetings({
   }
 
   return (
-    <div className={`meeting-room${archive ? " meeting-show-archive" : ""}`}>
+    <div className={`meeting-room${archive && collection ? " meeting-show-archive" : ""}`}>
       <header className="meeting-toolbar">
         <button
           className="meeting-mobile-archive"
           type="button"
-          aria-expanded={archive}
+          aria-expanded={archive && !!collection}
+          disabled={!collection}
           onClick={() => setArchive(!archive)}
         >
           {archive ? (
@@ -467,11 +499,7 @@ function Meetings({
         ))}
         {collection && !list.length && <p>{t("meetings.empty")}</p>}
         {!collection && !listError && <p role="status">{t("Loading…")}</p>}
-        {listError && (
-          <p role="status">
-            {collection ? t("meetings.connectionLost") : listError}
-          </p>
-        )}
+        {collection && listError && <p role="status">{t("meetings.connectionLost")}</p>}
       </aside>
       <main className="meeting-detail">
         {native.snapshot.supported &&
@@ -533,7 +561,13 @@ function Meetings({
             </p>
           </ReviewDialog>
         )}
-        {id ? (
+        {!collection && (
+          <div className="meeting-notice" role={listError ? "alert" : "status"}>
+            {listError || t("Loading…")}
+            {listError && <div className="meeting-actions"><button type="button" onClick={reload}>{t("Retry")}</button></div>}
+          </div>
+        )}
+        {collection && id ? (
           <Detail
             key={id}
             id={id}
@@ -548,7 +582,7 @@ function Meetings({
           />
         ) : capture?.status === "recording" || capture?.status === "paused" ? (
           <MicrophoneLevel waveform={capture.waveform} t={t} />
-        ) : (
+        ) : collection && (
           <div className="meeting-empty">
             <AudioLines size={30} aria-hidden="true" />
             <h1>{t("meetings.title")}</h1>

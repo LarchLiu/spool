@@ -52,7 +52,7 @@ final class NativeMeetingWindow extends Dialog {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final LinearLayout root, body, controls;
     private final ScrollView scroll;
-    private final TextView heading, status, notice;
+    private final TextView heading, status, notice, remoteNotice;
     private final Button start;
     private final Runnable changed = this::captureChanged;
     private final Runnable poll = this::load;
@@ -70,7 +70,7 @@ final class NativeMeetingWindow extends Dialog {
     private String error = "", loadError = "", notesError = "", notesSubmitError = "";
     private String requestedNotesChat = "", replacedNotesChat = "", deniedNotesChat = "";
     private boolean canRecord, canManageRecordings = true, closed, mutating, loading, startingNotes, dragging, queuedRender;
-    private AlertDialog notesPicker, draftEditor;
+    private AlertDialog notesPicker, draftEditor, recordingPrompt;
     private DraftSuggestion editingDraft;
     private OnBackInvokedCallback backCallback;
     private EditText search;
@@ -114,18 +114,14 @@ final class NativeMeetingWindow extends Dialog {
         header.addView(ui.icon("close", 17, ui.t("Close"), this::dismiss));
         root.addView(header, new LinearLayout.LayoutParams(-1, ui.dp(54))); root.addView(ui.divider());
         status = ui.text("", 13, ui.muted); status.setPadding(ui.dp(16), ui.dp(8), ui.dp(16), ui.dp(8)); root.addView(status);
-        notice = ui.text("", 13, ui.muted); notice.setPadding(ui.dp(16), 0, ui.dp(16), ui.dp(8));
-        notice.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE); root.addView(notice);
+        remoteNotice = addNotice(); notice = addNotice();
         scroll = new ScrollView(ui.context); scroll.setFillViewport(false);
         body = ui.column(); body.setPadding(ui.dp(16), ui.dp(8), ui.dp(16), ui.dp(20));
         body.setFocusableInTouchMode(true);
         body.setDescendantFocusability(LinearLayout.FOCUS_BEFORE_DESCENDANTS);
         scroll.addView(body); root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         controls = ui.row(); controls.setPadding(ui.dp(12), ui.dp(8), ui.dp(12), ui.dp(8)); root.addView(controls);
-        start = button(ui.t("meetings.record"), "mic", () -> prompt(ui.t("meetings.record"), "", title ->
-                record.start(title.isEmpty() ? ui.t("meetings.meeting") : title, e -> {
-                    if (!closed) { if (isDetail()) navigate(""); showError(e); }
-                })));
+        start = button(ui.t("meetings.record"), "mic", this::promptRecording);
         setContentView(root); setCanceledOnTouchOutside(false);
         Window window = getWindow();
         if (window != null) {
@@ -135,6 +131,25 @@ final class NativeMeetingWindow extends Dialog {
         }
         NativeMeetingCapture.Snapshot live = local();
         if (live != null) { localToken = live.token(); selected = live.id(); } else selected = initialID;
+    }
+    private TextView addNotice() {
+        TextView view = ui.text("", 13, ui.muted); view.setPadding(ui.dp(16), 0, ui.dp(16), ui.dp(8));
+        view.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE); root.addView(view);
+        return view;
+    }
+    private boolean mayStartRecording() {
+        NativeMeetingNetwork.Login auth = login.get();
+        return !closed && !inBackground && !isDetail() && canRecord && !capture.busyOnDevice()
+                && auth != null && auth.matches(scope);
+    }
+    private void promptRecording() {
+        if (recordingPrompt != null || !mayStartRecording()) return;
+        recordingPrompt = prompt(ui.t("meetings.record"), "", title -> {
+            if (recordingPrompt == null || !recordingPrompt.isShowing() || !mayStartRecording()) return;
+            record.start(title.isEmpty() ? ui.t("meetings.meeting") : title, e -> {
+                if (!closed) { if (isDetail()) navigate(""); showError(e); }
+            });
+        });
     }
     @Override public void show() {
         super.show();
@@ -225,9 +240,10 @@ final class NativeMeetingWindow extends Dialog {
                 return;
             }
             JSONArray next = array(value, "meetings");
-            boolean repaint = !meetings.toString().equals(next.toString()); meetings = next;
+            boolean repaint = !loadedArchive || !meetings.toString().equals(next.toString()); meetings = next;
             canRecord = value.optBoolean("can_record"); loadedArchive = true;
             canManageRecordings = value.optBoolean("can_manage_recordings", true);
+            if (!canRecord && recordingPrompt != null) recordingPrompt.dismiss();
             loadError = "";
             if (repaint) renderPreservingPosition(); else refreshChrome();
         });
@@ -324,15 +340,23 @@ final class NativeMeetingWindow extends Dialog {
             JSONObject result = null; Exception failed = null;
             try (wire) {
                 wire.verify();
-                if (action.equals("read") && !id.isEmpty()) {
-                    NativeMeetingDetail.poll(wire, id, previous, state -> main.post(() -> {
-                        if (currentRequest(epoch, wire)) acceptDetail(state);
-                    }));
-                } else result = wire.request(id, action, body);
+                try {
+                    if (action.equals("read") && !id.isEmpty()) {
+                        NativeMeetingDetail.poll(wire, id, previous, state -> main.post(() -> {
+                            if (currentRequest(epoch, wire, auth)) acceptDetail(state);
+                        }));
+                    } else result = wire.request(id, action, body);
+                } catch (NativeMeetingNetwork.Failure ex) {
+                    if (!action.equals("read") || ex.status != 404 && ex.status != 403) throw ex;
+                    main.post(() -> {
+                        if (currentRequest(epoch, wire, auth)) clearRemoteMeetings();
+                    });
+                    result = recoverRead(wire, id, ex);
+                }
             } catch (Exception ex) { failed = ex; }
             JSONObject value = result; Exception failure = failed;
             main.post(() -> {
-                if (!currentRequest(epoch, wire)) return;
+                if (!currentRequest(epoch, wire, auth)) return;
                 apiWire = null; loading = mutating = false;
                 if (notesEligibilityWire == wire) notesEligibilityWire = null;
                 if (failure != null) {
@@ -340,13 +364,8 @@ final class NativeMeetingWindow extends Dialog {
                     if (api != null && api.status == 401) { capture.revoke(scope.server(), scope.origin()); dismiss(); return; }
                     if (failedRequest != null) failedRequest.accept(failure);
                     else if (action.equals("read")) {
-                        if (api != null && api.accessLost()) {
-                            if (id.isEmpty() || currentTake() != null) { capture.projectRevoked(scope); dismiss(); return; }
-                            closeAudio(); playing = false; playPosition = 0; detail = null; detailState = null; transcriptPage = 0;
-                            clearNotes(); forgetPendingNotes(); deniedNotesChat = "";
-                            if (child != null) child.dismiss();
-                            error = ""; render(); showLoadError(apiErrorMessage(failure, "meetings.connectionLost"));
-                        } else showLoadError(ui.t("meetings.connectionLost"));
+                        if (failure instanceof ProjectUnavailable) { capture.projectRevoked(scope); dismiss(); return; }
+                        showLoadError(apiErrorMessage(failure, "meetings.connectionLost"));
                     } else showError(new java.io.IOException(apiErrorMessage(failure, "meetings.updateFailed")));
                 } else {
                     // 旧服务端的 can_record=false 也可能仅表示 ASR 未启用。
@@ -360,10 +379,48 @@ final class NativeMeetingWindow extends Dialog {
             });
         });
     }
-    private boolean currentRequest(int epoch, NativeMeetingApi wire) {
+    private static final class ProjectUnavailable extends Exception {}
+
+    private JSONObject recoverRead(NativeMeetingApi wire, String id, NativeMeetingNetwork.Failure original) throws Exception {
+        // 只有同一冻结账号的有效项目列表才能确认撤权。
+        boolean visible;
+        Boolean supported;
+        try {
+            visible = wire.projectVisible();
+            supported = wire.meetingsSupported();
+        } catch (NativeMeetingNetwork.Failure ex) {
+            if (ex.status == 401) throw ex;
+            throw new java.io.IOException("Could not verify project access", ex);
+        }
+        if (!visible) throw new ProjectUnavailable();
+        if (original.status == 403) throw original;
+        if (!Boolean.FALSE.equals(supported)) {
+            try {
+                JSONObject archive = wire.request("", "read", null);
+                if (id.isEmpty()) return archive;
+                // 档案可读，只有这场会议不可用，不能撤销整个项目。
+            } catch (NativeMeetingNetwork.Failure ex) {
+                if (ex.status != 404) throw ex;
+                if (supported == null) throw new NativeMeetingNetwork.Failure(404, "meetings.serverUnavailable");
+                throw new java.io.IOException("Meeting archive unavailable", ex);
+            }
+            throw original;
+        }
+        throw new NativeMeetingNetwork.Failure(404, "meetings.serverUnavailable");
+    }
+    private void clearRemoteMeetings() {
+        meetings = new JSONArray(); loadedArchive = canRecord = false;
+        closeAudio(); playing = false; playPosition = playEnd = 0;
+        detail = null; detailState = null; transcriptPage = 0;
+        clearNotes(); forgetPendingNotes(); deniedNotesChat = "";
+        if (child != null) child.dismiss();
+        loadError = ui.t("Loading…");
+        render();
+    }
+    private boolean currentRequest(int epoch, NativeMeetingApi wire, NativeMeetingNetwork.Login auth) {
         if (closed || navigation != epoch || apiWire != wire) return false;
         NativeMeetingNetwork.Login current = login.get();
-        if (current != null && current.matches(scope)) return true;
+        if (current != null && current.matches(scope) && current.client() == auth.client() && current.csrf().equals(auth.csrf())) return true;
         dismiss(); return false;
     }
     private void schedulePoll() {
@@ -390,15 +447,15 @@ final class NativeMeetingWindow extends Dialog {
         status.setText(name + "  ·  " + (isDetail() ? ui.t("meetings.details") : ui.t("meetings.archive")));
         NativeMeetingCapture.CaptureFailure failure = capture.captureFailure(scope, localToken);
         if (isDetail() && localToken.isEmpty() && failure != null && !selected.equals(failure.id())) failure = null;
-        String message = !error.isEmpty() ? error : failure == null ? loadError : ui.t(failure.error());
+        String message = !error.isEmpty() ? error : failure == null ? "" : ui.t(failure.error());
+        remoteNotice.setText(loadError); remoteNotice.setVisibility(loadError.isEmpty() ? View.GONE : View.VISIBLE);
         NativeMeetingCapture.Snapshot live = isDetail() ? currentTake() : local();
         if (live != null && capture.resumeBlocked(live.token())) message = ui.t("meetings.captureResumeLimit");
         if (message.isEmpty() && (capture.hasPending(scope) || currentTake() != null && currentTake().waiting())) message = ui.t("meetings.savedLocally");
-        if (message.isEmpty() && !isDetail() && !loadedArchive) message = ui.t("Loading…");
-        if (message.isEmpty() && !isDetail() && !canRecord) message = ui.t(canManageRecordings ? "meetings.asrUnavailable" : "Read-only");
+        if (message.isEmpty() && loadError.isEmpty() && !isDetail() && !loadedArchive) message = ui.t("Loading…");
+        if (message.isEmpty() && !isDetail() && loadedArchive && !canRecord) message = ui.t(canManageRecordings ? "meetings.asrUnavailable" : "Read-only");
         if (message.isEmpty() && !isDetail() && capture.busyOnDevice() && local() == null) message = ui.t("meetings.recordingUnavailable");
-        NativeMeetingNetwork.Login auth = login.get();
-        start.setEnabled(canRecord && !capture.busyOnDevice() && auth != null && auth.matches(scope));
+        start.setEnabled(mayStartRecording());
         notice.setText(message); notice.setVisibility(message.isEmpty() ? View.GONE : View.VISIBLE);
     }
     private void renderPreservingPosition() {
@@ -427,7 +484,7 @@ final class NativeMeetingWindow extends Dialog {
         renderedArchiveToken = live == null ? "" : live.token();
         if (live != null) body.addView(button(ui.t(live.mode().returnLabel()), "audio_lines", this::followRecording));
         for (NativeMeetingCapture.RejectedRecording rejected : renderedRejected) renderRejected(rejected);
-        if (meetings.length() == 0 && live == null && renderedRejected.isEmpty()) body.addView(ui.text(ui.t("meetings.empty"), 15, ui.muted));
+        if (loadedArchive && meetings.length() == 0 && live == null && renderedRejected.isEmpty()) body.addView(ui.text(ui.t("meetings.empty"), 15, ui.muted));
         for (int i = 0; i < meetings.length(); i++) {
             JSONObject meeting = meetings.optJSONObject(i);
             if (meeting == null || live != null && !live.id().isEmpty() && live.id().equals(meeting.optString("id"))) continue;
@@ -679,9 +736,9 @@ final class NativeMeetingWindow extends Dialog {
         String[] labels = ids.stream().map(id -> id.isEmpty() && filtering ? ui.t("meetings.allSpeakers") : speakerName(id)).toArray(String[]::new);
         showChild(new AlertDialog.Builder(ui.context).setTitle(title).setItems(labels, (dialog, which) -> choose.accept(ids.get(which))));
     }
-    private void prompt(String title, String value, Consumer<String> done) {
+    private AlertDialog prompt(String title, String value, Consumer<String> done) {
         EditText input = new EditText(ui.context); input.setSingleLine(); input.setText(value); input.setSelectAllOnFocus(true);
-        showChild(new AlertDialog.Builder(ui.context).setTitle(title).setView(input).setNegativeButton(ui.t("Cancel"), null)
+        return showChild(new AlertDialog.Builder(ui.context).setTitle(title).setView(input).setNegativeButton(ui.t("Cancel"), null)
                 .setPositiveButton(ui.t("Save"), (dialog, which) -> done.accept(input.getText().toString().trim())));
     }
     private void chooseNotesAgent() {
@@ -805,6 +862,7 @@ final class NativeMeetingWindow extends Dialog {
         child = dialog;
         dialog.setOnDismissListener(view -> {
             if (child == dialog) child = null;
+            if (recordingPrompt == dialog) recordingPrompt = null;
             if (draftEditor == dialog) { draftEditor = null; editingDraft = null; }
             if (notesPicker == dialog) {
                 notesPicker = null;

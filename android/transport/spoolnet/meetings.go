@@ -57,31 +57,20 @@ func (c *Client) OpenMeetingSession(account, csrf, language string) (*MeetingSes
 
 func (s *MeetingSession) Close() { s.close() }
 
-// Verify confirms that the frozen cookie still represents the expected login.
-func (s *MeetingSession) Verify() (bool, error) {
+// Profile and Projects preserve HTTP status and use the same frozen login as
+// the meeting request, even if the client's shared login changes.
+func (s *MeetingSession) Profile() (string, error) { return s.probe("/api/me") }
+
+func (s *MeetingSession) Projects() (string, error) { return s.probe("/api/projects") }
+
+func (s *MeetingSession) probe(path string) (string, error) {
 	ctx, cancel := context.WithTimeout(s.ctx, 15*time.Second)
 	defer cancel()
-	resp, err := s.client.requestWithHTTP(ctx, s.http, http.MethodGet, "/api/me", nil, "", "", s.language)
+	resp, err := s.client.requestWithHTTP(ctx, s.http, http.MethodGet, path, nil, "", "", s.language)
 	if err != nil {
-		return false, err
+		return "", err
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		return false, nil
-	}
-	if resp.StatusCode != http.StatusOK {
-		return false, errors.New("could not verify the meeting account")
-	}
-	var profile struct {
-		CSRF string `json:"csrf"`
-		User struct {
-			ID string `json:"id"`
-		} `json:"user"`
-	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&profile); err != nil {
-		return false, err
-	}
-	return profile.User.ID == s.account && profile.CSRF == s.csrf, nil
+	return s.client.encodeResponse(resp)
 }
 
 func meetingRoute(project, id string) (string, error) {

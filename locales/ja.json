@@ -1793,6 +1793,7 @@
   "meetings.sync": "録音と文字起こし",
   "meetings.connectionLost": "会議を更新できません。再試行しています…",
   "meetings.openFromProject": "プロジェクトのサイドバーから会議を開いてください。",
+  "meetings.serverUnavailable": "このサーバーでは会議を利用できません。サーバー側の Spool が 0.1.41 以降であることを確認してから、もう一度お試しください。",
   "meetings.recordingUnavailable": "この端末は別のプロジェクトを録音しています。",
   "meetings.startingMicrophone": "マイクを起動しています…",
   "meetings.waitingForMicrophone": "マイクを起動しています… macOS に確認されたら、マイクへのアクセスを許可してください。",

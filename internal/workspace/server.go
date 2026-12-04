@@ -556,7 +556,7 @@ func (a *App) signedInResponse(w http.ResponseWriter, id authIdentity) {
 		apiError(w, 500, "Could not load server information")
 		return
 	}
-	response := map[string]any{"user": id.User, "csrf": id.CSRF, "preferences": preferences, "server_name": settings.ServerName, "asr": a.asrCapability()}
+	response := map[string]any{"user": id.User, "csrf": id.CSRF, "preferences": preferences, "server_name": settings.ServerName, "asr": a.asrCapability(), "meetings_api": true}
 	if targets, err := a.store.federationTargets(id); err == nil && len(targets) > 0 {
 		response["federation_targets"] = targets
 	}

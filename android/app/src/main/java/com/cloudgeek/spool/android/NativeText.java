@@ -1057,6 +1057,7 @@ final class NativeText {
             case "meetings.savedLocally": return "待上传录音已保存在此设备上。";
             case "meetings.search": return "搜索转录";
             case "meetings.seek": return "定位录音";
+            case "meetings.serverUnavailable": return "当前服务器无法使用会议功能。请确认服务端的 Spool 已更新到 0.1.41 或更高版本，然后重试。";
             case "meetings.speakers": return "说话人";
             case "meetings.stale": return "正在等待录音设备";
             case "meetings.statusComplete": return "已完成";
@@ -2143,6 +2144,7 @@ final class NativeText {
             case "meetings.savedLocally": return "アップロード待ちの録音はこの端末に保存されています。";
             case "meetings.search": return "文字起こしを検索";
             case "meetings.seek": return "再生位置";
+            case "meetings.serverUnavailable": return "このサーバーでは会議を利用できません。サーバー側の Spool が 0.1.41 以降であることを確認してから、もう一度お試しください。";
             case "meetings.speakers": return "話者";
             case "meetings.stale": return "録音端末を待っています";
             case "meetings.statusComplete": return "完了";
@@ -2252,6 +2254,7 @@ final class NativeText {
             case "meetings.savedLocally": return "Audio waiting to upload is saved on this device.";
             case "meetings.search": return "Search transcript";
             case "meetings.seek": return "Seek recording";
+            case "meetings.serverUnavailable": return "Meetings are unavailable on this server. Make sure the server is running Spool 0.1.41 or later, then try again.";
             case "meetings.speakers": return "Speakers";
             case "meetings.stale": return "Waiting for the recording device";
             case "meetings.statusComplete": return "Complete";

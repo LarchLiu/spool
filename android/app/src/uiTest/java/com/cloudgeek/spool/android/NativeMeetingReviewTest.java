@@ -34,6 +34,123 @@ import org.robolectric.util.ReflectionHelpers;
 public class NativeMeetingReviewTest {
     private final NativeMeetingSpool.Scope scope = new NativeMeetingSpool.Scope("profile", "https://spool.example", "account", "project");
 
+    @Test public void archiveDistinguishesAnUnsupportedServerFromRevokedProjectAccess() throws Exception {
+        try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+            var ui = new NativeUi(controller.get(), false, "en");
+            var worker = new ArrayDeque<Runnable>();
+            var api = new NativeMeetingApi() {
+                boolean visible = true, supported, missingOnce;
+                int probeStatus;
+                Runnable checking = () -> {};
+                @Override public void close() {}
+                @Override public void verify() {}
+                @Override public Boolean meetingsSupported() { return supported ? true : null; }
+                @Override public boolean projectVisible() throws Exception {
+                    idle(0); checking.run();
+                    if (probeStatus != 0) throw new NativeMeetingNetwork.Failure(probeStatus, "Project probe failed");
+                    return visible;
+                }
+                @Override public JSONObject request(String id, String action, JSONObject body) throws Exception {
+                    assertEquals("", id);
+                    assertEquals("read", action);
+                    if (!supported || !visible || missingOnce) {
+                        missingOnce = false;
+                        throw new NativeMeetingNetwork.Failure(404, "Not found");
+                    }
+                    return new JSONObject().put("can_record", true).put("meetings", new JSONArray()
+                            .put(new JSONObject().put("id", "meeting-1").put("title", "Cached archive row")));
+                }
+            };
+            var window = new NativeMeetingWindow(ui, scope, NativeMeetingCapture.get(controller.get()), "Project",
+                    this::login, worker::add, (title, failed) -> fail("Unexpected capture start"), id -> {}, "", (auth, project) -> api);
+            window.show();
+            try {
+                View root = window.getWindow().getDecorView();
+                drain(worker);
+                assertTrue(window.isShowing());
+                assertNotNull(find(root, text(ui.t("meetings.serverUnavailable"))));
+                assertFalse(find(root, text(ui.t("meetings.record"))).isEnabled());
+                assertNull(find(root, text(ui.t("meetings.empty"))));
+
+                api.supported = true;
+                View refresh = find(root, view -> ui.t("Refresh").contentEquals(view.getContentDescription() == null ? "" : view.getContentDescription()));
+                assertNotNull(refresh);
+                refresh.performClick();
+                drain(worker);
+                assertNull(find(root, text(ui.t("meetings.serverUnavailable"))));
+                assertNotNull(find(root, text("Cached archive row")));
+                View record = find(root, text(ui.t("meetings.record")));
+                assertTrue(record.isEnabled());
+                record.performClick();
+                AlertDialog prompt = ShadowAlertDialog.getLatestAlertDialog();
+                assertTrue(prompt.isShowing());
+
+                api.checking = () -> {
+                    assertNull(find(root, text("Cached archive row")));
+                    assertFalse(record.isEnabled());
+                    assertFalse(prompt.isShowing());
+                    prompt.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+                    idle(0);
+                };
+                api.missingOnce = true;
+                api.probeStatus = 503;
+                refresh.performClick(); drain(worker);
+                assertTrue(window.isShowing());
+                assertNotNull(find(root, text(ui.t("meetings.connectionLost"))));
+                assertNull(find(root, text(ui.t("meetings.serverUnavailable"))));
+
+                api.probeStatus = 0;
+                api.missingOnce = true;
+                refresh.performClick(); drain(worker);
+                assertNotNull(find(root, text("Cached archive row")));
+                assertTrue(record.isEnabled());
+                assertNull(find(root, text(ui.t("meetings.serverUnavailable"))));
+
+                api.visible = false;
+                refresh.performClick();
+                drain(worker);
+                assertFalse(window.isShowing());
+            } finally { if (window.isShowing()) window.dismiss(); }
+        }
+    }
+
+    @Test public void notificationDistinguishesMissingMeetingFromMissingArchiveAndExpiredLogin() throws Exception {
+        try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+            var worker = new ArrayDeque<Runnable>();
+            var ui = new NativeUi(controller.get(), false, "en");
+            var api = new NativeMeetingApi() {
+                boolean archive = true, expired;
+                @Override public void close() {}
+                @Override public void verify() {}
+                @Override public boolean projectVisible() throws Exception {
+                    if (expired) throw new NativeMeetingNetwork.Failure(401, "Expired");
+                    return true;
+                }
+                @Override public JSONObject request(String id, String action, JSONObject body) throws Exception {
+                    if (id.isEmpty() && archive) return new JSONObject().put("meetings", new JSONArray());
+                    throw new NativeMeetingNetwork.Failure(404, "Meeting not found");
+                }
+            };
+            var window = new NativeMeetingWindow(ui, scope, NativeMeetingCapture.get(controller.get()), "Project",
+                    this::login, worker::add, (title, failed) -> fail("Unexpected capture start"), id -> {}, "meeting-1", (auth, project) -> api);
+            window.show();
+            try {
+                View root = window.getWindow().getDecorView();
+                View refresh = find(root, view -> ui.t("Refresh").equals(view.getContentDescription()));
+                drain(worker);
+                assertNotNull(find(root, text("Meeting not found")));
+                assertNull(find(root, text(ui.t("meetings.serverUnavailable"))));
+                api.archive = false;
+                refresh.performClick(); drain(worker);
+                assertTrue(window.isShowing());
+                assertNotNull(find(root, text(ui.t("meetings.serverUnavailable"))));
+                api.expired = true;
+                refresh.performClick(); drain(worker);
+                assertFalse(window.isShowing());
+            } finally { if (window.isShowing()) window.dismiss(); }
+        }
+    }
+
     @Test public void ownerCanCreateTheFirstSpeaker() throws Exception {
         try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
             NativeMeetingWindow window = window(controller.get(), true);

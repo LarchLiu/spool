@@ -192,6 +192,11 @@ try {
         canEditPlanning = false,
         failOnce = !desktop,
         projectRevoked = false,
+        meetingsUnsupported = false,
+        explicitCapability,
+        archiveMissingOnce = false,
+        archiveMissing = false,
+        projectProbe,
         notesRevoked = false;
       const savedDrafts = new Map();
       let segments = [
@@ -244,9 +249,13 @@ try {
           return json({
             user: { id: signedInAs, nickname: "Reviewer" },
             csrf: "fixture",
+            meetings_api: explicitCapability,
           });
         const visibleProjects = projectRevoked ? projects.slice(1) : projects;
-        if (endpoint.pathname === "/api/projects") return json(visibleProjects);
+        if (endpoint.pathname === "/api/projects") {
+          if (projectProbe) await projectProbe;
+          return json(visibleProjects);
+        }
         if (endpoint.pathname === "/api/navigation")
           return json({
             projects: visibleProjects,
@@ -278,6 +287,12 @@ try {
         assert.equal(endpoint.searchParams.get("account"), account);
         if (signedInAs !== account)
           return json({ error: "This window belongs to another account" }, 403);
+        if (projectRevoked || meetingsUnsupported)
+          return json({ error: "Project plugin is unavailable" }, 404);
+        if (endpoint.pathname === base && (archiveMissing || archiveMissingOnce)) {
+          archiveMissingOnce = false;
+          return json({ error: "Project plugin is unavailable" }, 404);
+        }
         if (endpoint.pathname === base)
           return json({
             meetings: [
@@ -416,8 +431,54 @@ try {
           account,
           ...(desktop ? {} : { meeting }),
         });
+      meetingsUnsupported = true;
       await page.goto(entry);
-      await page.getByRole("heading", { name: title, exact: true }).waitFor();
+      const serverUnavailable = page.getByRole("alert").filter({
+        hasText: "Meetings are unavailable on this server. Make sure the server is running Spool 0.1.41 or later, then try again.",
+      });
+      await serverUnavailable.waitFor();
+      assert.equal(await page.getByText("Project is unavailable", { exact: true }).count(), 0);
+      meetingsUnsupported = false;
+      await page.getByRole("button", { name: "Retry", exact: true }).click();
+      const meetingHeading = page.getByRole("heading", { name: title, exact: true });
+      await meetingHeading.waitFor();
+      // A transient 404 on a server without the capability field must recover.
+      const probe = Promise.withResolvers();
+      projectProbe = probe.promise;
+      archiveMissingOnce = true;
+      const checking = page.waitForRequest((request) => new URL(request.url()).pathname === "/api/projects");
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      try {
+        await checking;
+        await meetingHeading.waitFor({ state: "detached" });
+        assert.equal(await page.getByRole("button", { name: "Edit title" }).count(), 0);
+      } finally {
+        projectProbe = undefined;
+        probe.resolve();
+      }
+      await meetingHeading.waitFor();
+      assert.equal(await serverUnavailable.count(), 0);
+
+      // A server that advertises meetings must never be presented as out of date.
+      explicitCapability = true;
+      archiveMissing = true;
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      const archiveAlert = page.locator(".meeting-detail").getByRole("alert");
+      await archiveAlert.waitFor();
+      assert.equal(await serverUnavailable.count(), 0);
+      assert.equal(await meetingHeading.count(), 0);
+      if (desktop) {
+        await page.getByRole("button", { name: "Stop recording" }).click();
+        assert.equal((await page.evaluate(() => window.spoolMeetingCalls)).at(-1), "stop");
+        await page.evaluate(() => {
+          window.spoolMeetingStatus = "recording";
+          window.spoolMeetingCalls.length = 0;
+        });
+      }
+      archiveMissing = false;
+      if (desktop) await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      else await archiveAlert.getByRole("button", { name: "Retry" }).click();
+      await meetingHeading.waitFor();
       const generate = page.getByRole("button", {
         name: generateLabel,
         exact: true,
@@ -650,11 +711,18 @@ try {
         await headingIndicator.waitFor({ state: "detached" });
         await sidebarIndicator.waitFor();
 
-        projectRevoked = true;
         await page.goto(entry);
+        await page.getByRole("heading", { name: title, exact: true }).waitFor();
+        projectRevoked = true;
+        await page.evaluate(() => window.dispatchEvent(new Event("focus")));
         await page
-          .getByText("Project is unavailable", { exact: true })
+          .getByRole("alert")
+          .filter({ hasText: /^Project is unavailable$/ })
           .waitFor();
+        assert.equal(await page.getByRole("heading", { name: title, exact: true }).count(), 0);
+        await page.goto(entry);
+        await page.getByRole("alert").filter({ hasText: /^Project is unavailable$/ }).waitFor();
+        assert.equal(await page.getByRole("button", { name: "Record", exact: true }).count(), 0);
         await page.goto(url + "/");
         await page.evaluate(() => {
           window.spoolMeetingStatus = "stopping";

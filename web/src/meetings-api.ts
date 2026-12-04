@@ -14,12 +14,26 @@ import type { Backend } from "./types";
 
 export class MeetingAccountChanged extends Error {}
 
-type Identity = { user: { id: string }; csrf: string };
+export async function meetingRead<T>(signal: AbortSignal | undefined, read: (signal: AbortSignal) => Promise<T>) {
+  signal?.throwIfAborted();
+  const request = new AbortController();
+  const cancel = () => request.abort(signal?.reason);
+  signal?.addEventListener("abort", cancel, { once: true });
+  const timer = setTimeout(() => request.abort(), 15_000);
+  try {
+    return await read(request.signal);
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", cancel);
+  }
+}
+
+type Identity = { user: { id: string }; csrf: string; meetings_api?: boolean };
 export async function meetingIdentity(account: string, signal?: AbortSignal) {
-  const me = await api<Identity>("/me", undefined, signal);
+  const me = await meetingRead(signal, (readSignal) => api<Identity>("/me", undefined, readSignal));
   if (account && me.user.id !== account) throw new MeetingAccountChanged();
   setCSRF(me.csrf);
-  return me.user.id;
+  return me;
 }
 
 export type MeetingPatch = {

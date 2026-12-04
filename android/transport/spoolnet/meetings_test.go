@@ -39,7 +39,7 @@ func TestMeetingTransport(t *testing.T) {
 		if err != nil || cookie.Value != "old-account" {
 			t.Error("wrong meeting identity")
 		}
-		if r.URL.Path != "/api/me" && r.URL.Query().Get("account") != "original" {
+		if r.URL.Path != "/api/me" && r.URL.Path != "/api/projects" && r.URL.Query().Get("account") != "original" {
 			t.Error("missing server-side account guard")
 		}
 		if r.Method == http.MethodPost || r.Method == http.MethodPatch {
@@ -50,7 +50,10 @@ func TestMeetingTransport(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case r.URL.Path == "/api/me":
-			io.WriteString(w, `{"user":{"id":"original"},"csrf":"token"}`)
+			io.WriteString(w, `{"user":{"id":"original"},"csrf":"token","meetings_api":true}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/projects":
+			w.WriteHeader(http.StatusUnauthorized)
+			io.WriteString(w, `{"error":`)
 		case r.URL.Path == base+"/m1/chunks" && r.Method == http.MethodPost:
 			if r.Header.Get("Content-Type") != "audio/wav" || r.URL.Query().Get("seq") != "2" || r.URL.Query().Get("offset_ms") != "30000" {
 				t.Error("wrong chunk request")
@@ -121,8 +124,13 @@ func TestMeetingTransport(t *testing.T) {
 	}
 	defer session.Close()
 	client.http.Jar.SetCookies(client.origin, []*http.Cookie{{Name: "spool_session", Value: "new-account", Path: "/", Secure: true}})
-	if ok, err := session.Verify(); !ok || err != nil {
-		t.Fatalf("verify old account: %t, %v", ok, err)
+	if got, err := session.Profile(); err != nil || !strings.Contains(got, `\"meetings_api\":true`) {
+		t.Fatalf("profile of frozen account: %s (%v)", got, err)
+	}
+	var probe apiResponse
+	got, err := session.Projects()
+	if err != nil || json.Unmarshal([]byte(got), &probe) != nil || probe.Status != http.StatusUnauthorized {
+		t.Fatalf("project probe lost HTTP 401: %s (%v)", got, err)
 	}
 	if _, err := session.Request("p-1", "m1", "edit", `{"title":"Review"}`); err != nil {
 		t.Fatal(err)

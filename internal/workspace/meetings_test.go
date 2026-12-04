@@ -66,6 +66,12 @@ func TestProjectMeetingsHTTPAuthorizationAndContract(t *testing.T) {
 	do := func(method, path, body string) *httptest.ResponseRecorder {
 		return apiRequest(a, method, path, body, ownerCookie, csrf)
 	}
+	profile := decodeMeetingHTTP[struct {
+		MeetingsAPI bool `json:"meetings_api"`
+	}](t, apiRequest(a, "GET", "/api/me", "", outsiderCookie, outsiderCSRF), 200)
+	if !profile.MeetingsAPI {
+		t.Fatal("meeting API capability must not depend on ASR or project membership")
+	}
 	start := `{"title":" Daily sync ","device":"Android","client_id":"local-session"}`
 	expectMeetingHTTP(t, do("POST", collection, start), 503)
 	if got := decodeMeetingHTTP[meetingCollection](t, do("GET", collection, ""), 200); got.CanRecord || !got.CanManageRecordings || got.Meetings == nil || len(got.Meetings) != 0 {
