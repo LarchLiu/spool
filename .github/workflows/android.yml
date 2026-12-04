@@ -1,21 +1,12 @@
 name: Android
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/android.yml'
-      - 'android/**'
-      - '.bun-version'
-      - 'web/bun.lock'
-      - 'web/src/mermaid-document.ts'
-      - 'web/src/mermaid-frame.js'
-      - 'tools/run.sh'
-      - 'tools/run.mjs'
-      - 'tools/test-scratch.mjs'
-      - 'tools/archive.mjs'
-      - 'tools/tar.mjs'
   workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch or full commit SHA to build (blank uses the selected branch)
+        required: false
+        type: string
   workflow_call:
     inputs:
       ref:
@@ -55,7 +46,7 @@ jobs:
           distribution: temurin
           java-version: '21'
       # Tags can restore default-branch caches, but not another tag's cache.
-      # The push trigger above populates this cache on main for future releases.
+      # Manual runs on the default branch populate this cache for future releases.
       - name: Restore Gradle dependencies and distribution
         id: gradle-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
