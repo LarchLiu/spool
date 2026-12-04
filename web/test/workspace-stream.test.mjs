@@ -66,6 +66,7 @@ function fixture(t, view) {
         "profiles",
         "server",
         "federationTargets",
+        "adbPairings",
         "connected",
         "expired",
         "directMessage",
@@ -120,6 +121,31 @@ function fixture(t, view) {
     },
   };
 }
+
+test("workspace anchors each pairing snapshot to its monotonic receipt time", (t) => {
+  const f = fixture(t);
+  const socket = f.sockets[0];
+  socket.opened();
+  let now = 100;
+  t.mock.method(performance, "now", () => now);
+  const first = { id: "first", device: "Pixel", qr: "data:image/png;base64,first" };
+  const second = { id: "second", device: "Redmi", qr: "data:image/png;base64,second" };
+  socket.emit("adb_pairings", [
+    { ...first, remaining_ms: 30000 },
+    { ...second, remaining_ms: 18000 },
+    { ...second, id: "expired", remaining_ms: 0 },
+    { ...first, id: "no-duration", expires_at: Date.now() + 30000 },
+    null,
+  ]);
+  now = 2600;
+  socket.emit("adb_pairings", [{ ...second, remaining_ms: 14000 }]);
+  socket.emit("adb_pairings", []);
+  assert.deepEqual(f.received.filter(([kind]) => kind === "adbPairings"), [
+    ["adbPairings", [{ ...first, deadline: 30100 }, { ...second, deadline: 18100 }]],
+    ["adbPairings", [{ ...second, deadline: 16600 }]],
+    ["adbPairings", []],
+  ]);
+});
 
 test("workspace socket authenticates and synchronizes navigation/agents/presence", (t) => {
   const f = fixture(t);

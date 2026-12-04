@@ -87,6 +87,8 @@ type App struct {
 	meetingDone  chan struct{}
 	adb          *adbbridge.Manager
 	adbEpoch     uint64 // guarded by configMu
+	adbPairingMu sync.Mutex
+	adbPairings  map[adbPairingDevice]adbPairing
 
 	voiceStorageUnavailable bool // immutable after the App starts serving
 
@@ -363,6 +365,8 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 		a.adbBridgeStatus(w, id)
 	case path == "/api/adb/bridge" && r.Method == http.MethodGet:
 		a.adbBridgeStream(w, r, id)
+	case path == "/api/adb/pairings" || strings.HasPrefix(path, "/api/adb/pairings/"):
+		a.adbPairingRoute(w, r, id, strings.TrimPrefix(path, "/api/adb/pairings"))
 	case path == "/api/asr" && r.Method == http.MethodGet:
 		a.asrStatusResponse(w, r)
 	case path == "/api/avatars.svg" && (r.Method == http.MethodGet || r.Method == http.MethodHead):

@@ -67,6 +67,7 @@ public final class MainActivity extends Activity {
     private NativeAppUpdate appUpdates;
     private NativeUpdateView updateView;
     private final Handler main = new Handler(Looper.getMainLooper());
+    private AdbDiscovery.Resolver adbResolver;
     private final ExecutorService io = Executors.newFixedThreadPool(3);
     private final ExecutorService workspaceWorker = Executors.newFixedThreadPool(3);
     private final ExecutorService workspaceSocketWorker = Executors.newFixedThreadPool(2);
@@ -7102,18 +7103,23 @@ public final class MainActivity extends Activity {
     /** Owns its server, login and discovery independently of the visible workspace. */
     private final class AdbSession implements AdbShareService.Controls {
         final ServerProfiles.Server server;
-        final AdbDiscovery discovery = new AdbDiscovery(MainActivity.this);
+        final AdbDiscovery discovery, qrDiscovery;
         final AdbShare share;
+        final AdbQrPairing qr;
+        final Map<String, Runnable> qrDismissals = new HashMap<>();
         String account = "";
 
         AdbSession(ServerProfiles.Server server) {
             this.server = server;
+            if (adbResolver == null) adbResolver = new AdbDiscovery.Resolver(MainActivity.this);
+            discovery = new AdbDiscovery(adbResolver);
+            qrDiscovery = new AdbDiscovery(adbResolver);
             share = new AdbShare(new AdbShare.Host() {
                 public void port(boolean pairing, java.util.function.IntConsumer found) {
                     discovery.find(pairing ? AdbDiscovery.PAIRING : AdbDiscovery.CONNECT, found);
                 }
                 public void cancelDiscovery() { discovery.close(); }
-                private AdbShare.Link open(boolean pairing, String code, int port, AdbShare.Events events) throws Exception {
+                private AdbShare.Link open(String code, String invitation, int port, AdbShare.Events events) throws Exception {
                     ConnectionRouter.Session login = login();
                     Client captured = transport();
                     if (captured == null || login == null) throw new IOException("Not connected");
@@ -7126,17 +7132,26 @@ public final class MainActivity extends Activity {
                             text = fields.optString("message");
                         } catch (Exception ignored) {}
                         final String first = value, second = text;
-                        main.post(() -> { if (!destroyed) events.event(kind, first, second); });
+                        main.post(() -> {
+                            if (invitation != null) {
+                                if (kind.equals("paired")) qrDismissals.remove(invitation);
+                                else if (kind.equals("closed")) dismissQr(invitation);
+                            }
+                            if (!destroyed) events.event(kind, first, second);
+                        });
                     };
-                    spoolnet.ADBStream stream = pairing ? captured.pairADB(auth, code, port, listener)
+                    spoolnet.ADBStream stream = invitation != null ? captured.pairADBInvitation(auth, invitation, port, listener)
+                            : code != null ? captured.pairADB(auth, code, port, listener)
                             : captured.shareADB(auth, adbDeviceKey(), port, listener);
                     return () -> {
+                        if (invitation != null) dismissQr(invitation);
                         try { streamCloser.execute(stream::close); }
                         catch (java.util.concurrent.RejectedExecutionException ignored) { stream.close(); }
                     };
                 }
-                public AdbShare.Link share(int port, AdbShare.Events events) throws Exception { return open(false, "", port, events); }
-                public AdbShare.Link pair(String code, int port, AdbShare.Events events) throws Exception { return open(true, code, port, events); }
+                public AdbShare.Link share(int port, AdbShare.Events events) throws Exception { return open(null, null, port, events); }
+                public AdbShare.Link pair(String code, int port, AdbShare.Events events) throws Exception { return open(code, null, port, events); }
+                public AdbShare.Link pairInvitation(String id, int port, AdbShare.Events events) throws Exception { return open(null, id, port, events); }
                 public void availability(java.util.function.Consumer<String> result) {
                     ConnectionRouter.Session login = login();
                     Client captured = transport();
@@ -7154,6 +7169,57 @@ public final class MainActivity extends Activity {
                 public long now() { return android.os.SystemClock.elapsedRealtime(); }
                 public double random() { return Math.random(); }
             }, this::changed);
+            qr = new AdbQrPairing(new AdbQrPairing.Host() {
+                public Runnable create(java.util.function.Consumer<AdbQrPairing.Ticket> result) {
+                    Client captured = transport();
+                    ConnectionRouter.Session login = login();
+                    if (captured == null || login == null) { result.accept(null); return () -> {}; }
+                    java.util.concurrent.atomic.AtomicBoolean cancelled = new java.util.concurrent.atomic.AtomicBoolean();
+                    try {
+                        String auth = new JSONObject(login.json).getString("csrf"), loc = locale();
+                        JSONObject body = object("device", adbDeviceKey(), "name", android.os.Build.MODEL, "sequence", nextAdbPairingSequence());
+                        io.execute(() -> {
+                            if (cancelled.get()) return;
+                            AdbQrPairing.Ticket created = null;
+                            try {
+                                JSONObject value = (JSONObject) request(captured, "/adb/pairings", body, auth, loc);
+                                created = new AdbQrPairing.Ticket(value.getString("id"), value.getString("service"), value.getLong("remaining_ms"));
+                            } catch (Exception ignored) {}
+                            final AdbQrPairing.Ticket ticket = created;
+                            main.post(() -> {
+                                // 优先用当前仍属于同一次登录的路由撤销；否则使用发起时的路由。
+                                if (ticket != null) qrDismissals.put(ticket.id, () -> {
+                                    Client route = transport();
+                                    Client target = currentLogin(route, auth) && route != null ? route : captured;
+                                    try { io.execute(() -> {
+                                        try { request(target, "/adb/pairings/" + ticket.id, object(), auth, loc); }
+                                        catch (Exception ignored) {}
+                                    }); } catch (java.util.concurrent.RejectedExecutionException ignored) {}
+                                });
+                                result.accept(ticket);
+                            });
+                        });
+                    } catch (Exception error) { result.accept(null); }
+                    return () -> cancelled.set(true);
+                }
+                public void dismiss(AdbQrPairing.Ticket ticket) { dismissQr(ticket.id); }
+                public void discover(String service, long timeout, java.util.function.IntConsumer found) {
+                    qrDiscovery.find(AdbDiscovery.PAIRING, service, timeout, found);
+                }
+                public void cancelDiscovery() { qrDiscovery.close(); }
+                public void later(Runnable task, long millis) { main.postDelayed(task, millis); }
+                public void cancel(Runnable task) { main.removeCallbacks(task); }
+                public long now() { return android.os.SystemClock.elapsedRealtime(); }
+                public void pair(AdbQrPairing.Ticket ticket, int port) {
+                    if (!share.pairInvitation(ticket.id, port)) dismissQr(ticket.id);
+                }
+                public void waiting(boolean value) { share.qrPending(value); }
+            });
+        }
+
+        private void dismissQr(String id) {
+            Runnable dismiss = qrDismissals.remove(id);
+            if (dismiss != null) dismiss.run();
         }
 
         private boolean available() {
@@ -7191,12 +7257,20 @@ public final class MainActivity extends Activity {
         public void notificationUnavailable() { share.notificationUnavailable(); }
 
         private void changed() {
+            if (qr != null && !share.canPair()) qr.stop();
             if (share.active()) {
-                if (!AdbShareService.canNotify(MainActivity.this, share)) share.notificationUnavailable();
+                if (!AdbShareService.canNotify(MainActivity.this)) share.notificationUnavailable();
                 else if (!AdbShareService.show(MainActivity.this, this, share, server.displayName(), locale())) share.foregroundUnavailable();
             } else AdbShareService.end(MainActivity.this, this);
             if (server.id.equals(serverProfiles.selected)) bindAdbSettings();
         }
+    }
+
+    private long nextAdbPairingSequence() {
+        android.content.SharedPreferences prefs = getPreferences(MODE_PRIVATE);
+        long sequence = prefs.getLong("adbPairingSequence", 0) + 1;
+        prefs.edit().putLong("adbPairingSequence", sequence).apply();
+        return sequence;
     }
 
     private String adbDeviceKey() {
@@ -7347,6 +7421,7 @@ public final class MainActivity extends Activity {
         AdbSession session = adbSessions.get(serverProfiles.selected);
         session.account = user.optString("id");
         share.start(port);
+        if (share.canPair()) session.qr.start();
     }
 
     private void back() {

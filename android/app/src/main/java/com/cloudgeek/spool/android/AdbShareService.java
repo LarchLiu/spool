@@ -15,6 +15,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.widget.RemoteViews;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.RemoteInput;
 import androidx.core.app.ServiceCompat;
@@ -38,7 +39,8 @@ public final class AdbShareService extends Service {
         void foregroundUnavailable();
         void notificationUnavailable();
     }
-    private static final String CHANNEL = "adb-share", PAIRING_CHANNEL = "adb-pairing", SESSION = "adb-share-session", START = "start", STOP = "stop", PAIR = "pair", CODE = "code";
+    static final String CHANNEL = "adb-share";
+    private static final String LEGACY_PAIRING_CHANNEL = "adb-pairing", SESSION = "adb-share-session", START = "start", STOP = "stop", PAIR = "pair", CODE = "code";
     private static int nextID = 41;
     private static final long NOTIFICATION_CHECK_MS = 5000;
 
@@ -52,7 +54,7 @@ public final class AdbShareService extends Service {
         @Override public void onReceive(Context context, Intent intent) {
             if (NotificationManager.ACTION_NOTIFICATION_CHANNEL_BLOCK_STATE_CHANGED.equals(intent.getAction())) {
                 String channel = intent.getStringExtra(NotificationManager.EXTRA_NOTIFICATION_CHANNEL_ID);
-                if (!CHANNEL.equals(channel) && !PAIRING_CHANNEL.equals(channel)) return;
+                if (!CHANNEL.equals(channel)) return;
             }
             checkNotification();
         }
@@ -63,6 +65,7 @@ public final class AdbShareService extends Service {
         final int id = nextID++;
         final android.net.Uri identity = android.net.Uri.fromParts(CHANNEL, java.util.UUID.randomUUID().toString(), null);
         Notification notice;
+        AdbShare share;
         Session(Controls owner) { this.owner = owner; }
         Intent command(Context context, String action) {
             return new Intent(context, AdbShareService.class).setAction(action).setData(identity);
@@ -72,11 +75,6 @@ public final class AdbShareService extends Service {
     static boolean canNotify(Context context) {
         NotificationManager manager = context.getSystemService(NotificationManager.class);
         return manager.areNotificationsEnabled() && channelEnabled(manager, CHANNEL);
-    }
-
-    static boolean canNotify(Context context, AdbShare share) {
-        return canNotify(context) && (share.phase != AdbShare.Phase.UNPAIRED
-                || channelEnabled(context.getSystemService(NotificationManager.class), PAIRING_CHANNEL));
     }
 
     private static boolean channelEnabled(NotificationManager manager, String id) {
@@ -89,7 +87,7 @@ public final class AdbShareService extends Service {
         NotificationManager manager = context.getSystemService(NotificationManager.class);
         for (android.service.notification.StatusBarNotification posted : manager.getActiveNotifications()) {
             Notification notice = posted.getNotification();
-            if (!CHANNEL.equals(notice.getChannelId()) && !PAIRING_CHANNEL.equals(notice.getChannelId())) continue;
+            if (!CHANNEL.equals(notice.getChannelId()) && !LEGACY_PAIRING_CHANNEL.equals(notice.getChannelId())) continue;
             String identity = notice.extras == null ? null : notice.extras.getString(SESSION);
             boolean owned = false;
             for (Session session : sessions.values()) {
@@ -108,22 +106,13 @@ public final class AdbShareService extends Service {
         Session session = starting ? new Session(owner) : sessions.get(owner);
         try {
             NotificationManager manager = app.getSystemService(NotificationManager.class);
+            session.share = share;
             session.notice = notification(app, session, share, server, locale);
             if (!starting) {
                 if (running != null) manager.notify(session.id, session.notice);
                 return true;
             }
-            NotificationChannel channel = new NotificationChannel(CHANNEL, NativeText.translate("ADB bridge", locale), NotificationManager.IMPORTANCE_LOW);
-            channel.setShowBadge(false);
-            manager.createNotificationChannel(channel);
-            // Channel importance cannot be raised after creation. Keep pairing out of the
-            // existing quiet service channel so Android can expose its inline reply controls.
-            NotificationChannel pairing = new NotificationChannel(PAIRING_CHANNEL,
-                    NativeText.translate("ADB bridge", locale) + " · " + NativeText.translate("Pairing code", locale), NotificationManager.IMPORTANCE_HIGH);
-            pairing.setSound(null, null);
-            pairing.enableVibration(false);
-            pairing.setShowBadge(false);
-            manager.createNotificationChannel(pairing);
+            createChannel(app, locale);
             sessions.put(owner, session);
             if (running != null) {
                 manager.notify(session.id, session.notice);
@@ -160,35 +149,54 @@ public final class AdbShareService extends Service {
         return PendingIntent.getService(context, 0, session.command(context, action), flags);
     }
 
+    static void createChannel(Context context, String locale) {
+        NotificationManager manager = context.getSystemService(NotificationManager.class);
+        NotificationChannel channel = new NotificationChannel(CHANNEL, NativeText.translate("ADB bridge", locale), NotificationManager.IMPORTANCE_LOW);
+        channel.setShowBadge(false);
+        manager.createNotificationChannel(channel);
+    }
+
     private static Notification notification(Context context, Session session, AdbShare share, String server, String locale) {
-        boolean pairing = share.phase == AdbShare.Phase.UNPAIRED;
+        Notification notice = notification(context, share, server, locale,
+                command(context, session, PAIR, true), command(context, session, STOP, false));
+        notice.extras.putString(SESSION, session.identity.toString());
+        return notice;
+    }
+
+    /** Shared with the network-free device probe so it exercises the actual notification UI. */
+    static Notification notification(Context context, AdbShare share, String server, String locale, PendingIntent pair, PendingIntent stop) {
+        boolean pairing = share.canPair();
         String text = NativeAdbSettings.status(share, locale);
-        NotificationCompat.Builder builder = new NotificationCompat.Builder(context, pairing ? PAIRING_CHANNEL : CHANNEL)
+        NotificationCompat.Builder builder = new NotificationCompat.Builder(context, CHANNEL)
                 .setSmallIcon(R.drawable.web_icon_smartphone)
                 .setContentTitle(NativeText.translate("Sharing this phone", locale) + " · " + server)
                 .setContentText(text)
                 .setStyle(new NotificationCompat.BigTextStyle().bigText(text))
-                .setOngoing(true).setOnlyAlertOnce(!pairing).setShowWhen(false)
+                .setOngoing(true).setOnlyAlertOnce(true).setShowWhen(false)
                 .setCategory(NotificationCompat.CATEGORY_SERVICE)
                 .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE);
+        // Opening Spool can close the system's Wireless debugging dialog and invalidate the code.
+        if (!pairing && share.phase != AdbShare.Phase.PAIRING) {
+            builder.setContentIntent(PendingIntent.getActivity(context, 0,
+                    new Intent(context, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE));
+        }
         if (pairing) {
             String label = NativeText.translate("Enter pairing code", locale);
-            builder.addAction(new NotificationCompat.Action.Builder(R.drawable.web_icon_keyboard, label, command(context, session, PAIR, true))
+            builder.addAction(new NotificationCompat.Action.Builder(R.drawable.web_icon_keyboard, label, pair)
                     .addRemoteInput(new RemoteInput.Builder(CODE).setLabel(NativeText.translate("Pairing code", locale))
                             .setAllowFreeFormInput(true).build())
                     .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY)
                     .setShowsUserInterface(false)
                     .setAllowGeneratedReplies(false).build());
-            // Opening an Activity pauses Wireless debugging and invalidates its pairing code.
-            // Only SystemUI's inline reply may collect the code; the body must not open Spool.
-        } else if (share.phase != AdbShare.Phase.PAIRING) {
-            builder.setContentIntent(PendingIntent.getActivity(context, 0,
-                    new Intent(context, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE));
+            // 小米的普通通知可能把回复当成普通按钮。只换展开视图，保留收起的卡片和渠道。
+            if ("xiaomi".equalsIgnoreCase(Build.MANUFACTURER)) {
+                RemoteViews expanded = new RemoteViews(context.getPackageName(), R.layout.adb_notification_pairing);
+                expanded.setTextViewText(R.id.adb_pairing_hint, text);
+                builder.setStyle(new NotificationCompat.DecoratedCustomViewStyle()).setCustomBigContentView(expanded);
+            }
         }
-        PendingIntent stop = command(context, session, STOP, false);
         // Android can let the user dismiss even an ongoing notification.
         builder.addAction(0, NativeText.translate("Stop sharing", locale), stop).setDeleteIntent(stop);
-        builder.getExtras().putString(SESSION, session.identity.toString());
         return builder.build();
     }
 
@@ -240,7 +248,7 @@ public final class AdbShareService extends Service {
             else getSystemService(NotificationManager.class).notify(session.id, session.notice);
             checkNotification();
         } else if (STOP.equals(action)) session.owner.stop();
-        else if (PAIR.equals(action)) {
+        else if (PAIR.equals(action) && session.share.canPair()) {
             Bundle reply = RemoteInput.getResultsFromIntent(intent);
             CharSequence code = reply == null ? null : reply.getCharSequence(CODE);
             // The code is handed over and never stored or logged.

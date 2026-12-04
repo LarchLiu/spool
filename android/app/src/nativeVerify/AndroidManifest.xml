@@ -6,8 +6,10 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" tools:node="remove" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" tools:node="remove" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" tools:node="remove" />
-    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" tools:node="remove" />
     <application android:label="Spool Native Verify" tools:replace="android:label">
+        <activity android:name=".NativeAdbNotificationProbeActivity" android:exported="true" android:launchMode="singleTask" />
+        <activity-alias android:name=".MainActivity" android:targetActivity=".NativeAdbNotificationProbeActivity" android:exported="false" />
+        <receiver android:name=".NativeAdbNotificationProbeActivity$Reply" android:exported="false" />
         <activity android:name=".NativeDesktopProbeActivity" android:exported="true" android:windowSoftInputMode="adjustResize|stateAlwaysHidden" />
         <activity android:name=".MainActivity" tools:node="remove" />
         <activity android:name=".NativeVisualProbeActivity" android:exported="true" android:windowSoftInputMode="adjustResize|stateAlwaysHidden">

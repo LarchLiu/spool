@@ -1,0 +1,37 @@
+.adb-pairing-dialog {
+  width: min(420px, calc(100vw - 32px));
+}
+.adb-pairing-dialog p {
+  line-height: 1.6;
+}
+.adb-pairing-device {
+  overflow-wrap: anywhere;
+}
+.adb-pairing-device-picker {
+  display: grid;
+  gap: 6px;
+}
+.adb-pairing-device-picker select {
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--input);
+  color: var(--text);
+  font: inherit;
+}
+.adb-pairing-qr {
+  display: block;
+  width: min(288px, 100%);
+  height: auto;
+  margin: 20px auto;
+  background: white;
+  border-radius: 8px;
+}
+.adb-pairing-countdown {
+  text-align: center;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}

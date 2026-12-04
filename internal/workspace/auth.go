@@ -50,8 +50,12 @@ const validAuthSessionSQL = `a.token_hash=? AND a.expires_at>? AND u.disabled=0 
 		WHERE g.peer_id=fu.peer_id AND g.incoming=1 AND json_extract(p.config,'$.accept')=1)))`
 
 func (s *Store) authenticate(token string) (authIdentity, error) {
+	return s.authenticateHash(tokenHash(token))
+}
+
+func (s *Store) authenticateHash(hash string) (authIdentity, error) {
 	var v authIdentity
-	v.TokenHash = tokenHash(token)
+	v.TokenHash = hash
 	now := time.Now()
 	err := s.db.QueryRow(`SELECT u.id,u.username,u.nickname,u.disabled,u.created_at,a.csrf,COALESCE(av.style,?),COALESCE(av.seed,''),COALESCE(rd.enabled,0),COALESCE(ab.enabled,0),COALESCE(ae.epoch,0),COALESCE(fu.peer_id,''),COALESCE(json_extract(fp.config,'$.name'),''),COALESCE(fu.subject,'')
 		FROM auth_sessions a JOIN users u ON u.id=a.user_id LEFT JOIN user_avatars av ON av.user_id=u.id LEFT JOIN user_remote_desktop rd ON rd.user_id=u.id LEFT JOIN user_adb_bridge ab ON ab.user_id=u.id LEFT JOIN user_adb_bridge_epochs ae ON ae.user_id=u.id`+

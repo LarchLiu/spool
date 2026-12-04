@@ -154,6 +154,11 @@ func (a *App) realtimeStream(w http.ResponseWriter, r *http.Request, identity au
 				return false
 			}
 		}
+		if changes&(changeADBBridge|changeAuth) != 0 {
+			if send("adb_pairings", a.adbPairingSnapshot(current)) != nil {
+				return false
+			}
+		}
 		if changes&changeASR != 0 {
 			if send("asr", a.asrCapability()) != nil {
 				return false
@@ -229,7 +234,7 @@ func (a *App) realtimeStream(w http.ResponseWriter, r *http.Request, identity au
 			Kind string `json:"kind"`
 		}{event.id, event.job.chatID, identity.User.ID, event.job.kind}) == nil
 	}
-	const initialChanges = changeNavigation | changeAgents | changePresence | changeRemoteDesktop | changeServer | changeFederationTargets | changeASR
+	const initialChanges = changeNavigation | changeAgents | changePresence | changeRemoteDesktop | changeServer | changeFederationTargets | changeASR | changeADBBridge
 	if !syncState(initialChanges) || !syncGroups() || send("ready", true) != nil {
 		return
 	}

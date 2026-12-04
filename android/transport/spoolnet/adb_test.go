@@ -28,11 +28,12 @@ var (
 
 // What the Spool server reads as the first message of a bridge stream.
 type bridgeHello struct {
-	Type      string `json:"type"`
-	CSRF      string `json:"csrf"`
-	Transport string `json:"transport"`
-	Device    string `json:"device"`
-	Code      string `json:"code"`
+	Type       string `json:"type"`
+	CSRF       string `json:"csrf"`
+	Transport  string `json:"transport"`
+	Device     string `json:"device"`
+	Code       string `json:"code"`
+	Invitation string `json:"invitation"`
 }
 
 // hostADB stands in for the adb executable on the Spool server. Like adb, it
@@ -167,8 +168,13 @@ func adbBridgeFixture(t *testing.T, adb adbbridge.ADB) (*Client, chan bridgeHell
 	hellos := make(chan bridgeHello, 4)
 	client := adbServerFixture(t, func(conn *websocket.Conn, hello bridgeHello) {
 		hellos <- hello
-		if hello.Type == "pair" {
+		switch hello.Type {
+		case "pair":
 			_ = manager.Pair(ctx, conn, hello.Code)
+			return
+		case "pair_invitation":
+			// The workspace validates the ID and looks up the QR secret; this fixture tests only the relay.
+			_ = manager.Pair(ctx, conn, "012345678901")
 			return
 		}
 		_, _ = manager.Attach(ctx, conn, adbbridge.Request{Owner: "owner", Transport: adbbridge.Transport(hello.Transport), Device: hello.Device})
@@ -445,9 +451,11 @@ func TestADBShareReportsAPhoneThatRefusesTheServersKey(t *testing.T) {
 func TestADBPairingRelaysTheExchangeAndReportsADBsVerdict(t *testing.T) {
 	for _, tc := range []struct {
 		name, output, kind, code, message string
+		invitation                        bool
 	}{
-		{"accepted", "Successfully paired to 127.0.0.1:1 [guid=adb-fixture]", "paired", "", ""},
-		{"wrong code", "Failed: Wrong password or connection was dropped.", "closed", "pair_failed", "Failed: Wrong password or connection was dropped."},
+		{"accepted", "Successfully paired to 127.0.0.1:1 [guid=adb-fixture]", "paired", "", "", false},
+		{"wrong code", "Failed: Wrong password or connection was dropped.", "closed", "pair_failed", "Failed: Wrong password or connection was dropped.", false},
+		{"invitation", "Successfully paired to 127.0.0.1:1 [guid=adb-fixture]", "paired", "", "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			phone := newWirelessDebugging(t)
@@ -460,19 +468,29 @@ func TestADBPairingRelaysTheExchangeAndReportsADBsVerdict(t *testing.T) {
 			}
 			client, hellos := adbBridgeFixture(t, host)
 			events := make(eventRecorder, 8)
-			stream, err := client.PairADB("csrf-token", "123456", phone.port(), events)
+			expected := bridgeHello{Type: "pair", CSRF: "csrf-token", Code: "123456"}
+			wantCode := expected.Code
+			var stream *ADBStream
+			var err error
+			if tc.invitation {
+				expected = bridgeHello{Type: "pair_invitation", CSRF: "csrf-token", Invitation: strings.Repeat("a", 32)}
+				wantCode = "012345678901"
+				stream, err = client.PairADBInvitation(expected.CSRF, expected.Invitation, phone.port(), events)
+			} else {
+				stream, err = client.PairADB(expected.CSRF, expected.Code, phone.port(), events)
+			}
 			if err != nil {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { stream.Close(); <-stream.done })
 
-			if hello := adbReceive(t, hellos); hello != (bridgeHello{Type: "pair", CSRF: "csrf-token", Code: "123456"}) {
+			if hello := adbReceive(t, hellos); hello != expected {
 				t.Fatalf("unexpected hello: %+v", hello)
 			}
 			if fields := expectADBEvent(t, events, "ready"); len(fields) != 0 {
 				t.Fatalf("a pairing has no serial: %v", fields)
 			}
-			if code := adbReceive(t, codes); code != "123456" {
+			if code := adbReceive(t, codes); code != wantCode {
 				t.Fatalf("adb paired with %q", code)
 			}
 			dialog := phone.accept(t)
@@ -621,16 +639,20 @@ func TestADBRequestsAreCheckedBeforeAnythingIsDialed(t *testing.T) {
 	events := make(eventRecorder, 1)
 	const device, code, port = "android-0123456789abcdef", "123456", 37000
 	for name, open := range map[string]func() (*ADBStream, error){
-		"no session token":   func() (*ADBStream, error) { return client.ShareADB("", device, port, events) },
-		"no listener":        func() (*ADBStream, error) { return client.ShareADB("csrf-token", device, port, nil) },
-		"device key":         func() (*ADBStream, error) { return client.ShareADB("csrf-token", "my phone", port, events) },
-		"long device key":    func() (*ADBStream, error) { return client.ShareADB("csrf-token", strings.Repeat("a", 97), port, events) },
+		"no session token": func() (*ADBStream, error) { return client.ShareADB("", device, port, events) },
+		"no listener":      func() (*ADBStream, error) { return client.ShareADB("csrf-token", device, port, nil) },
+		"device key":       func() (*ADBStream, error) { return client.ShareADB("csrf-token", "my phone", port, events) },
+		"long device key": func() (*ADBStream, error) {
+			return client.ShareADB("csrf-token", strings.Repeat("a", 97), port, events)
+		},
 		"port zero":          func() (*ADBStream, error) { return client.ShareADB("csrf-token", device, 0, events) },
 		"port out of range":  func() (*ADBStream, error) { return client.ShareADB("csrf-token", device, 65536, events) },
 		"short pairing code": func() (*ADBStream, error) { return client.PairADB("csrf-token", "12345", port, events) },
 		"pairing code":       func() (*ADBStream, error) { return client.PairADB("csrf-token", "12345a", port, events) },
 		"pairing token":      func() (*ADBStream, error) { return client.PairADB("", code, port, events) },
 		"pairing port":       func() (*ADBStream, error) { return client.PairADB("csrf-token", code, -1, events) },
+		"QR code as manual":  func() (*ADBStream, error) { return client.PairADB("csrf-token", "012345678901", port, events) },
+		"invitation ID":      func() (*ADBStream, error) { return client.PairADBInvitation("csrf-token", "not-an-id", port, events) },
 	} {
 		if stream, err := open(); err == nil || stream != nil {
 			t.Errorf("%s: an invalid request was accepted", name)

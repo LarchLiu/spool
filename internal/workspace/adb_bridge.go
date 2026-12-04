@@ -28,11 +28,12 @@ type ADBBridgeStatus struct {
 }
 
 type adbBridgeHello struct {
-	Type      string `json:"type"`
-	CSRF      string `json:"csrf"`
-	Transport string `json:"transport"`
-	Device    string `json:"device"`
-	Code      string `json:"code"`
+	Type       string `json:"type"`
+	CSRF       string `json:"csrf"`
+	Transport  string `json:"transport"`
+	Device     string `json:"device"`
+	Code       string `json:"code"`
+	Invitation string `json:"invitation"`
 }
 
 var (
@@ -136,7 +137,7 @@ func (a *App) adbBridgeStream(w http.ResponseWriter, r *http.Request, id authIde
 		_ = conn.Close(websocket.StatusPolicyViolation, "invalid credentials")
 		return
 	}
-	if hello.Type != "attach" && hello.Type != "pair" {
+	if hello.Type != "attach" && hello.Type != "pair" && hello.Type != "pair_invitation" {
 		_ = conn.Close(websocket.StatusPolicyViolation, "invalid message")
 		return
 	}
@@ -179,10 +180,33 @@ func (a *App) adbBridgeStream(w http.ResponseWriter, r *http.Request, id authIde
 	}()
 	defer func() { cancel(nil); <-watchDone }()
 
+	rejectPairing := func(code, message string) {
+		payload, _ := json.Marshal(map[string]string{"type": "error", "code": code, "message": message})
+		writeCtx, done := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+		defer done()
+		_ = conn.Write(writeCtx, websocket.MessageText, payload)
+	}
+	if hello.Type == "pair_invitation" {
+		if ctx.Err() != nil {
+			rejectPairing(revoked.Code, revoked.Message)
+			return
+		}
+		var ok bool
+		hello.Code, ok = a.takeADBPairing(id, hello.Invitation, true, hostEpoch)
+		if !ok {
+			rejectPairing("invitation_expired", "The pairing invitation is no longer available.")
+			return
+		}
+		a.store.changes.publish(changeADBBridge)
+	} else if hello.Type == "pair" && len(hello.Code) != 6 {
+		rejectPairing("invalid", "Invalid pairing code.")
+		return
+	}
+
 	// The pairing code and CSRF token are never logged.
 	log.Printf("event=adb_bridge_opened user=%q kind=%s transport=%q", id.User.Username, hello.Type, hello.Transport)
 	var serial string
-	if hello.Type == "pair" {
+	if hello.Type == "pair" || hello.Type == "pair_invitation" {
 		err = a.adb.Pair(ctx, conn, hello.Code)
 	} else {
 		serial, err = a.adb.Attach(ctx, conn, adbbridge.Request{Owner: id.User.ID, Transport: adbbridge.Transport(hello.Transport), Device: hello.Device})

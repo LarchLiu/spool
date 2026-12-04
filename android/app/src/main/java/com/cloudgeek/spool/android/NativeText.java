@@ -732,6 +732,9 @@ final class NativeText {
             case "Saving…": return "保存中…";
             case "Say hello. Only the two of you can see these messages.": return "打个招呼吧，消息仅你们双方可见。";
             case "Scan pairing QR code": return "扫描配对二维码";
+            case "Open the main Spool workspace on Desktop or Web, signed in to this server with the same account. On this phone, open Developer options → Wireless debugging → Pair device with QR code, then scan the code in the workspace.": return "请用同一账号登录此服务器，打开桌面端或 Web 端的 Spool 主工作区。在这部手机上打开「开发者选项 → 无线调试 → 使用二维码配对设备」，然后扫描主工作区里的二维码。";
+            case "Enter the six-digit pairing code shown in Wireless debugging.": return "请输入无线调试中显示的六位配对码。";
+            case "The pairing invitation expired or was canceled. Start sharing again for a new QR code.": return "配对邀请已过期或被撤销。请重新开始共享以获取新的二维码。";
             case "Scroll to latest": return "滚动到最新消息";
             case "Search documents": return "搜索文档";
             case "Search files": return "搜索文件";
@@ -836,13 +839,13 @@ final class NativeText {
             case "The meeting needs a complete transcript before notes can be generated": return "生成纪要前需要完整的会议转写。";
             case "The meeting notes changed; review the current suggestions": return "会议纪要已变更，请查看当前的待办建议。";
             case "The next message creates a new chat with the selected agent and converted context.": return "下一条消息将在新聊天中由所选 Agent 继续，并携带转换后的上下文。";
-            case "The phone is shared as {serial}.": return "手机已共享，地址为 {serial}。";
             default: return null;
         }
     }
 
     private static String chinese4(String key) {
         switch (key) {
+            case "The phone is shared as {serial}.": return "手机已共享，地址为 {serial}。";
             case "The selected Agent is unavailable for meeting notes": return "所选 Agent 无法生成会议纪要和待办。";
             case "The server cannot take another device right now. Stop sharing one, or try again shortly.": return "服务器暂时无法接入更多设备。请先停止共享一台设备，或稍后重试。";
             case "The server rejected this meeting recording": return "服务器拒绝了此会议录音。";
@@ -1042,13 +1045,13 @@ final class NativeText {
             case "meetings.recordedTime": return "已录时长";
             case "meetings.recordingUnavailable": return "此设备正在为另一个项目录音。";
             case "meetings.renameSpeaker": return "重命名 {speaker}";
-            case "meetings.resume": return "继续录音";
             default: return null;
         }
     }
 
     private static String chinese5(String key) {
         switch (key) {
+            case "meetings.resume": return "继续录音";
             case "meetings.retryNotes": return "重新生成纪要和待办";
             case "meetings.returnPaused": return "录音已暂停 · 返回会议";
             case "meetings.returnPausing": return "正在暂停录音 · 返回会议";
@@ -1823,6 +1826,9 @@ final class NativeText {
             case "Saving…": return "保存中…";
             case "Say hello. Only the two of you can see these messages.": return "挨拶してみましょう。メッセージはお互いにのみ表示されます。";
             case "Scan pairing QR code": return "Scan pairing QR code";
+            case "Open the main Spool workspace on Desktop or Web, signed in to this server with the same account. On this phone, open Developer options → Wireless debugging → Pair device with QR code, then scan the code in the workspace.": return "同じアカウントでこのサーバーにログインし、デスクトップ版または Web 版の Spool のメインワークスペースを開いてください。このスマートフォンで「開発者向けオプション → ワイヤレス デバッグ → QR コードによるデバイスのペア設定」を開き、ワークスペースのコードをスキャンしてください。";
+            case "Enter the six-digit pairing code shown in Wireless debugging.": return "ワイヤレス デバッグに表示される 6 桁のペア設定コードを入力してください。";
+            case "The pairing invitation expired or was canceled. Start sharing again for a new QR code.": return "ペア設定の招待は期限切れか、キャンセルされました。共有を開始し直して新しい QR コードを表示してください。";
             case "Scroll to latest": return "最新メッセージへ移動";
             case "Search documents": return "ドキュメントを検索";
             case "Search files": return "ファイルを検索";
@@ -1927,13 +1933,13 @@ final class NativeText {
             case "The meeting needs a complete transcript before notes can be generated": return "議事録を作成するには、会議の文字起こしが完了している必要があります。";
             case "The meeting notes changed; review the current suggestions": return "議事録が変更されました。現在のタスク候補を確認してください。";
             case "The next message creates a new chat with the selected agent and converted context.": return "次のメッセージで、変換したコンテキストを引き継ぐ新しいチャットを作成します。";
-            case "The phone is shared as {serial}.": return "スマートフォンを {serial} として共有中です。";
             default: return null;
         }
     }
 
     private static String japanese4(String key) {
         switch (key) {
+            case "The phone is shared as {serial}.": return "スマートフォンを {serial} として共有中です。";
             case "The selected Agent is unavailable for meeting notes": return "選択したエージェントでは議事録とタスクを作成できません。";
             case "The server cannot take another device right now. Stop sharing one, or try again shortly.": return "サーバーは現在これ以上デバイスを受け入れられません。共有中のデバイスを停止するか、しばらくしてから再試行してください。";
             case "The server rejected this meeting recording": return "サーバーがこの会議の録音を拒否しました。";
@@ -2133,13 +2139,13 @@ final class NativeText {
             case "meetings.recordedTime": return "録音時間";
             case "meetings.recordingUnavailable": return "この端末は別のプロジェクトを録音しています。";
             case "meetings.renameSpeaker": return "{speaker} の名前を変更";
-            case "meetings.resume": return "録音を再開";
             default: return null;
         }
     }
 
     private static String japanese5(String key) {
         switch (key) {
+            case "meetings.resume": return "録音を再開";
             case "meetings.retryNotes": return "議事録とタスクを再作成";
             case "meetings.returnPaused": return "録音一時停止中・会議に戻る";
             case "meetings.returnPausing": return "録音を一時停止しています・会議に戻る";

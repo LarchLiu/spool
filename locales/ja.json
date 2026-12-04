@@ -2031,5 +2031,13 @@
   "The speech recognition engine and model are downloaded to this computer and run locally on demand. Nothing is sent to a third-party cloud speech API.": "音声認識エンジンとモデルはこのコンピューターにダウンロードされ、必要に応じてローカルで実行されます。外部のクラウド音声 API には送信されません。",
   "sherpa-onnx is licensed under Apache-2.0, Silero VAD under MIT, and SenseVoiceSmall under the FunASR Model Open Source License Agreement v1.1.": "sherpa-onnx は Apache-2.0、Silero VAD は MIT、SenseVoiceSmall は FunASR Model Open Source License Agreement v1.1 ライセンスで提供されています。",
   "Install ASR locally before enabling voice input.": "音声入力を有効にする前に、ローカルに音声認識をインストールしてください。",
-  "ASR installation is already in progress.": "音声認識のインストールはすでに進行中です。"
+  "ASR installation is already in progress.": "音声認識のインストールはすでに進行中です。",
+  "Pair this phone with the server": "このスマートフォンをサーバーとペア設定",
+  "On the phone, open Developer options → Wireless debugging → Pair device with QR code, then scan this code.": "スマートフォンで「開発者向けオプション → ワイヤレス デバッグ → QR コードによるデバイスのペア設定」を開き、このコードをスキャンしてください。",
+  "Choose a device to pair": "ペア設定するデバイスを選択",
+  "ADB pairing QR code": "ADB ペア設定用 QR コード",
+  "QR code expires in {seconds}s": "QR コードは {seconds} 秒後に無効になります",
+  "Open the main Spool workspace on Desktop or Web, signed in to this server with the same account. On this phone, open Developer options → Wireless debugging → Pair device with QR code, then scan the code in the workspace.": "同じアカウントでこのサーバーにログインし、デスクトップ版または Web 版の Spool のメインワークスペースを開いてください。このスマートフォンで「開発者向けオプション → ワイヤレス デバッグ → QR コードによるデバイスのペア設定」を開き、ワークスペースのコードをスキャンしてください。",
+  "Enter the six-digit pairing code shown in Wireless debugging.": "ワイヤレス デバッグに表示される 6 桁のペア設定コードを入力してください。",
+  "The pairing invitation expired or was canceled. Start sharing again for a new QR code.": "ペア設定の招待は期限切れか、キャンセルされました。共有を開始し直して新しい QR コードを表示してください。"
 }

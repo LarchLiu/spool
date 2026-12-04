@@ -37,6 +37,10 @@ public class AdbShareTest {
             assertEquals("012345", code);
             Wire wire = new Wire(port, events); pairs.add(wire); return wire;
         }
+        @Override public AdbShare.Link pairInvitation(String id, int port, AdbShare.Events events) {
+            assertEquals("test-invitation", id);
+            Wire wire = new Wire(port, events); pairs.add(wire); return wire;
+        }
         @Override public void availability(Consumer<String> result) { availability = result; }
         @Override public void later(Runnable task, long millis) { retry = task; delay = millis; }
         @Override public void cancel(Runnable task) { retry = null; }
@@ -67,6 +71,13 @@ public class AdbShareTest {
         current.event("state", "online");
         assertEquals(ONLINE, h.share.phase);
         assertEquals("127.0.0.1:20000", h.share.serial);
+    }
+
+    @Test public void initialDiscoveryCanWaitForQrScanningWithoutEndingTheShare() {
+        Host h = new Host(); h.share.start(0); h.share.qrPending(true); h.found(0);
+        assertEquals(UNPAIRED, h.share.phase); assertTrue(h.share.active()); assertTrue(h.share.canPair());
+        h.share.pair("012345", 44001);
+        assertEquals(PAIRING, h.share.phase); assertEquals(1, h.pairs.size());
     }
 
     @Test public void retryChecksAccessBeforeLookingForThePhoneAgain() {
@@ -103,8 +114,11 @@ public class AdbShareTest {
             h.shares.get(0).event("closed", "unpaired");
             h.share.pair("123", 0);
             assertEquals(UNPAIRED, h.share.phase);
+            assertTrue(h.share.invalidPairingCode);
+            assertEquals("", h.share.code);
             assertNull(h.discovery);
             h.share.pair(" 012345 ", 0);
+            assertFalse(h.share.invalidPairingCode);
             assertTrue(h.pairing);
             h.found(10001);
             Wire first = h.pairs.get(0);
@@ -134,6 +148,101 @@ public class AdbShareTest {
         assertFalse(h.pairing);
         h.found(10002);
         assertEquals(10002, h.shares.get(1).port);
+    }
+
+    @Test public void pairingCanStartBeforeConnectDiscoveryFinishes() {
+        Host h = new Host();
+        h.share.start(0);
+        IntConsumer oldDiscovery = h.discovery;
+        h.share.pair("012345", 0);
+        assertEquals(PAIRING, h.share.phase);
+        assertTrue(h.pairing);
+        oldDiscovery.accept(10000);
+        assertTrue(h.shares.isEmpty());
+        h.found(10001);
+        assertEquals(1, h.pairs.size());
+        h.pairs.get(0).event("paired", "");
+        assertEquals(CONNECTING, h.share.phase);
+        assertFalse(h.pairing);
+        h.found(10002);
+        assertEquals(10002, h.shares.get(0).port);
+    }
+
+    @Test public void pairingCanReplaceAnUnfinishedConnectionWithoutWaitingForAnUnpairedVerdict() {
+        for (AdbShare.Phase phase : List.of(CONNECTING, UNAUTHORIZED, WAITING, UNPAIRED)) {
+            Host h = new Host();
+            h.share.start(10000);
+            Wire first = h.shares.get(0);
+            if (phase == UNAUTHORIZED) first.event("state", "unauthorized");
+            else if (phase == WAITING) first.event("closed", "network");
+            else if (phase == UNPAIRED) first.event("closed", "unpaired");
+            assertEquals(phase, h.share.phase);
+            h.share.pair("012345", 10001);
+            assertEquals(PAIRING, h.share.phase);
+            assertTrue(first.closed);
+            assertNull(h.retry);
+            first.event("closed", "revoked");
+            assertEquals(PAIRING, h.share.phase);
+            assertEquals(1, h.pairs.size());
+            h.pairs.get(0).event("paired", "");
+            assertEquals(CONNECTING, h.share.phase);
+            assertEquals(2, h.shares.size());
+            h.shares.get(1).event("state", "online");
+            assertEquals(ONLINE, h.share.phase);
+            h.share.pair("012345", 10001);
+            assertEquals(ONLINE, h.share.phase);
+            assertEquals(1, h.pairs.size());
+        }
+    }
+
+    @Test public void invalidInputDoesNotInterruptDiscoveryOrAnInFlightConnection() {
+        Host h = new Host();
+        h.share.start(0);
+        IntConsumer discovery = h.discovery;
+        h.share.pair("123", 10001);
+        assertEquals(CONNECTING, h.share.phase);
+        assertSame(discovery, h.discovery);
+        assertFalse(h.pairing);
+        h.found(10000);
+        Wire first = h.shares.get(0);
+        h.share.pair(null, 0);
+        assertEquals(CONNECTING, h.share.phase);
+        first.event("state", "unauthorized");
+        h.share.pair("01234x", 0);
+        assertEquals(UNAUTHORIZED, h.share.phase);
+        assertFalse(first.closed);
+        assertTrue(h.pairs.isEmpty());
+        first.event("state", "online");
+        assertEquals(ONLINE, h.share.phase);
+    }
+
+    @Test public void anInvalidatedInvitationDoesNotEndSharingOrFallBackToTheManualPairingCode() {
+        Host h = new Host();
+        h.share.start(10000);
+        assertTrue(h.share.pairInvitation("test-invitation", 44001));
+        assertEquals(PAIRING, h.share.phase);
+        h.pairs.get(0).event("closed", "invitation_expired");
+        assertEquals(UNPAIRED, h.share.phase);
+        assertEquals("invitation_expired", h.share.code);
+        assertEquals(1, h.pairs.size());
+        assertTrue(h.share.canPair());
+    }
+
+    @Test public void invalidInputDoesNotCancelAScheduledRetry() {
+        Host h = new Host();
+        h.share.start(10000);
+        h.shares.get(0).event("closed", "network");
+        Runnable retry = h.retry;
+        assertNotNull(retry);
+        h.share.pair("0123456789012", 10001);
+        assertEquals(WAITING, h.share.phase);
+        assertEquals("network", h.share.code);
+        assertSame(retry, h.retry);
+        assertTrue(h.pairs.isEmpty());
+        h.retry.run();
+        h.availability.accept("");
+        assertEquals(CONNECTING, h.share.phase);
+        assertEquals(10000, h.shares.get(1).port);
     }
 
     @Test public void losingNotificationsClosesAnOnlineShareWithoutRetry() {

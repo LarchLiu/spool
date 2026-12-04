@@ -32,6 +32,8 @@ import {
   ListTodo,
 } from "lucide-react";
 import { api, APIError, getCSRF, setCSRF } from "./api";
+import { ADBPairingInvitations } from "./adb-pairing-dialog";
+import type { ADBPairingInvitation } from "./adb-pairing";
 import {
   isDesktopChat,
   isLocalDesktopChat,
@@ -261,6 +263,7 @@ function App() {
   }, [preferences]);
   const [appearanceOpen, setAppearanceOpen] = useState(false);
   const [avatarOpen, setAvatarOpen] = useState(false);
+  const [adbPairings, setADBPairings] = useState<ADBPairingInvitation[]>([]);
   const [version, setVersion] = useState("");
   const [serverName, setServerName] = useState("Home");
   const liveServerName = useRef(false);
@@ -1273,6 +1276,7 @@ function App() {
   }, []);
   useEffect(() => {
     if (!user) {
+      setADBPairings([]);
       setOnline([]);
       setMessagingConnected(false);
       setASR({
@@ -1432,6 +1436,9 @@ function App() {
         asr: (value) => {
           if (!cancelled && value) setASR(value);
         },
+        adbPairings: value => {
+          if (!cancelled) setADBPairings(value);
+        },
         federationTargets: desktop
           ? (targets) => {
               if (cancelled) return;
@@ -1449,6 +1456,7 @@ function App() {
           if (!cancelled) setMessagingConnected(value);
           if (!cancelled) setServerAvailable(value);
           if (!value && !cancelled) setOnline([]);
+          if (!value && !cancelled) setADBPairings([]);
         },
         expired: () => window.dispatchEvent(new Event("auth-expired")),
         groups: (groups) => {
@@ -4006,6 +4014,7 @@ function App() {
         }}
       />}
       {appearance}
+      {user && <ADBPairingInvitations key={user.id} invitations={adbPairings} t={t} />}
       {user && avatarOpen && (
         <AvatarDialog
           user={displayUser!}

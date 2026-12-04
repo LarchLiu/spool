@@ -29,17 +29,22 @@ public class MainActivityAdbLifecycleTest {
     public static class ShadowClient extends MainActivityGoalTest.ShadowClient {
         EventListener adb, pairing;
         ADBStream stream;
-        String adbAuth, pairingCode, pairingAuth;
+        String adbAuth, pairingCode, pairingAuth, pairingInvitation;
         long pairingPort;
+        boolean onlineOnShare = true;
         int attaches, networkChanges;
         @Implementation protected ADBStream shareADB(String csrf, String device, long port, EventListener listener) {
             attaches++; adb = listener; adbAuth = csrf; stream = new ADBStream();
             adb.onEvent("ready", "{\"serial\":\"127.0.0.1:41000\"}");
-            adb.onEvent("state", "{\"state\":\"online\"}");
+            if (onlineOnShare) adb.onEvent("state", "{\"state\":\"online\"}");
             return stream;
         }
         @Implementation protected ADBStream pairADB(String csrf, String code, long port, EventListener listener) {
             pairingAuth = csrf; pairingCode = code; pairingPort = port; pairing = listener;
+            return new ADBStream();
+        }
+        @Implementation protected ADBStream pairADBInvitation(String csrf, String id, long port, EventListener listener) {
+            pairingAuth = csrf; pairingInvitation = id; pairingPort = port; pairing = listener;
             return new ADBStream();
         }
         @Override @Implementation protected void networkChanged() {
@@ -63,12 +68,18 @@ public class MainActivityAdbLifecycleTest {
     }
 
     private ShadowClient startSelected(MainActivityGoalTest.Harness h) {
+        return startSelected(h, true);
+    }
+
+    private ShadowClient startSelected(MainActivityGoalTest.Harness h, boolean online) {
+        ShadowClient transport = org.robolectric.shadow.api.Shadow.extract(h.<Client>get("client"));
+        transport.onlineOnShare = online;
         Shadows.shadowOf(h.activity).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS);
         h.set("adbAvailability", ""); h.set("chatID", ""); h.set("chat", null);
         ReflectionHelpers.callInstanceMethod(h.activity, "startAdbShare", ReflectionHelpers.ClassParameter.from(int.class, 44000));
         Shadows.shadowOf(Looper.getMainLooper()).idle();
-        assertEquals(AdbShare.Phase.ONLINE, h.<AdbShare>get("adbShare").phase);
-        return org.robolectric.shadow.api.Shadow.extract(h.<Client>get("client"));
+        assertEquals(online ? AdbShare.Phase.ONLINE : AdbShare.Phase.CONNECTING, h.<AdbShare>get("adbShare").phase);
+        return transport;
     }
 
     @Test public void openingTheAppClearsOnlyOrphanedAdbNotifications() throws Exception {
@@ -88,17 +99,21 @@ public class MainActivityAdbLifecycleTest {
     }
 
     @Test public void notificationPairsAndResumesSharingWhileTheActivityStaysInTheBackground() throws Exception {
-        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(false)) {
-            ShadowClient transport = start(h);
+        for (AdbShare.Phase phase : java.util.List.of(AdbShare.Phase.CONNECTING, AdbShare.Phase.UNAUTHORIZED,
+                AdbShare.Phase.WAITING, AdbShare.Phase.UNPAIRED)) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(false)) {
+            MainActivityConnectionTest.connectionQueue(h);
+            ShadowClient transport = startSelected(h, false);
             org.robolectric.android.controller.ServiceController<AdbShareService> service =
                     org.robolectric.Robolectric.buildService(AdbShareService.class).create();
             try {
                 android.app.Application app = org.robolectric.RuntimeEnvironment.getApplication();
                 service.get().onStartCommand(Shadows.shadowOf(app).getNextStartedService(), 0, 1);
-                transport.adb.onEvent("closed", "{code:'unpaired'}");
+                if (phase == AdbShare.Phase.UNPAIRED) transport.adb.onEvent("closed", "{code:'unpaired'}");
+                else if (phase == AdbShare.Phase.WAITING) transport.adb.onEvent("closed", "{code:'network'}");
+                else if (phase == AdbShare.Phase.UNAUTHORIZED) transport.adb.onEvent("state", "{state:'unauthorized'}");
                 Shadows.shadowOf(Looper.getMainLooper()).idle();
                 AdbShare share = h.get("adbShare");
-                assertEquals(AdbShare.Phase.UNPAIRED, share.phase);
+                assertEquals(phase, share.phase);
                 h.controller.pause().stop();
                 android.app.Notification notification = Shadows.shadowOf(app.getSystemService(android.app.NotificationManager.class))
                         .getAllNotifications().get(0);
@@ -115,13 +130,16 @@ public class MainActivityAdbLifecycleTest {
                 android.net.nsd.NsdServiceInfo advertised = new android.net.nsd.NsdServiceInfo();
                 advertised.setServiceName("this-phone"); advertised.setServiceType(AdbDiscovery.PAIRING);
                 advertised.setHost(java.net.InetAddress.getByName("127.0.0.1")); advertised.setPort(44001);
-                nsd.getDiscoveryListeners(AdbDiscovery.PAIRING).get(0).onServiceFound(advertised);
+                java.util.List<android.net.nsd.NsdManager.DiscoveryListener> scanners = nsd.getDiscoveryListeners(AdbDiscovery.PAIRING);
+                scanners.get(scanners.size() - 1).onServiceFound(advertised);
                 Shadows.shadowOf(Looper.getMainLooper()).idle();
-                nsd.getResolveListeners(advertised).get(0).onServiceResolved(advertised);
+                java.util.List<android.net.nsd.NsdManager.ResolveListener> resolvers = nsd.getResolveListeners(advertised);
+                resolvers.get(resolvers.size() - 1).onServiceResolved(advertised);
                 Shadows.shadowOf(Looper.getMainLooper()).idle();
-                assertEquals("012345", transport.pairingCode);
+                assertEquals("Pairing code from " + phase, "012345", transport.pairingCode);
                 assertEquals("test-csrf", transport.pairingAuth);
                 assertEquals(44001, transport.pairingPort);
+                transport.onlineOnShare = true;
                 transport.pairing.onEvent("paired", "{}");
                 Shadows.shadowOf(Looper.getMainLooper()).idle();
                 assertEquals(AdbShare.Phase.ONLINE, share.phase);
@@ -129,6 +147,65 @@ public class MainActivityAdbLifecycleTest {
                 assertFalse(h.<Boolean>get("foreground"));
                 assertNull(Shadows.shadowOf(app).getNextStartedActivity());
             } finally { service.destroy(); }
+        }
+    }
+
+    @Test public void qrPairingUsesTheMatchingServiceWhileTheActivityIsStopped() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(false)) {
+            MainActivityConnectionTest.connectionQueue(h);
+            java.util.function.Function<java.util.List<String>, String> fallback = MainActivityGoalTest.ShadowClient.responder;
+            MainActivityGoalTest.ShadowClient.responder = call -> {
+                if (call.get(1).equals("/api/adb/pairings")) return "{status:200,body:'{id:\"qr-ticket\",service:\"spool-qr-test\",remaining_ms:30000}'}";
+                return fallback.apply(call);
+            };
+            ShadowClient transport = startSelected(h, false);
+            h.io.run();
+            AdbShare share = h.get("adbShare");
+            assertTrue(share.qrPending);
+            java.util.List<String> creation = MainActivityGoalTest.ShadowClient.calls.stream()
+                    .filter(call -> call.get(1).equals("/api/adb/pairings")).findFirst().orElseThrow();
+            assertEquals("test-csrf", creation.get(3));
+            org.json.JSONObject body = new org.json.JSONObject(creation.get(2));
+            assertTrue(body.getString("device").startsWith("android-"));
+            assertTrue(body.getLong("sequence") > 0);
+            h.controller.pause().stop();
+            android.app.Application app = org.robolectric.RuntimeEnvironment.getApplication();
+            org.robolectric.shadows.ShadowNsdManager nsd = Shadows.shadowOf(app.getSystemService(android.net.nsd.NsdManager.class));
+            java.util.List<android.net.nsd.NsdManager.DiscoveryListener> scanners = nsd.getDiscoveryListeners(AdbDiscovery.PAIRING);
+            android.net.nsd.NsdManager.DiscoveryListener scanner = scanners.get(scanners.size() - 1);
+            android.net.nsd.NsdServiceInfo advertised = new android.net.nsd.NsdServiceInfo();
+            advertised.setServiceName("another-qr"); advertised.setServiceType(AdbDiscovery.PAIRING);
+            advertised.setHost(java.net.InetAddress.getByName("127.0.0.1")); advertised.setPort(44001);
+            scanner.onServiceFound(advertised); Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertNull(nsd.getResolveListeners(advertised));
+            advertised.setServiceName("spool-qr-test");
+            scanner.onServiceFound(advertised); Shadows.shadowOf(Looper.getMainLooper()).idle();
+            java.util.List<android.net.nsd.NsdManager.ResolveListener> resolvers = nsd.getResolveListeners(advertised);
+            resolvers.get(resolvers.size() - 1).onServiceResolved(advertised);
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertNull(transport.pairingCode);
+            assertEquals("qr-ticket", transport.pairingInvitation);
+            assertEquals("test-csrf", transport.pairingAuth);
+            assertEquals(44001, transport.pairingPort);
+            assertFalse(share.qrPending);
+            assertTrue(h.io.jobs.isEmpty());
+            assertFalse(MainActivityGoalTest.ShadowClient.calls.stream().anyMatch(call -> call.get(1).equals("/api/adb/pairings/qr-ticket")));
+            transport.onlineOnShare = true; transport.pairing.onEvent("paired", "{}");
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertEquals(AdbShare.Phase.ONLINE, share.phase); assertFalse(h.<Boolean>get("foreground"));
+            assertNull(Shadows.shadowOf(app).getNextStartedActivity());
+        }
+    }
+
+    @Test public void stoppingBeforeTheCreateJobRunsSkipsTheOldRequest() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(false)) {
+            MainActivityConnectionTest.connectionQueue(h);
+            startSelected(h, false);
+            assertEquals(1, h.io.jobs.size());
+            h.call("stopAdbShare");
+            h.io.run();
+            assertTrue(MainActivityGoalTest.ShadowClient.calls.stream().noneMatch(call -> call.get(1).equals("/api/adb/pairings")));
+            assertFalse(h.<AdbShare>get("adbShare").qrPending);
         }
     }
 

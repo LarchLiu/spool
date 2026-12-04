@@ -21,8 +21,9 @@ import (
 // the user typed; the server never chooses where its bytes go.
 
 var (
-	adbDeviceKey   = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,96}$`)
-	adbPairingCode = regexp.MustCompile(`^[0-9]{6,12}$`)
+	adbDeviceKey    = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,96}$`)
+	adbPairingCode  = regexp.MustCompile(`^[0-9]{6}$`)
+	adbInvitationID = regexp.MustCompile(`^[0-9a-f]{32}$`)
 )
 
 const (
@@ -82,11 +83,12 @@ func (s *ADBStream) emit(kind string, value any, final bool) {
 }
 
 type adbHello struct {
-	Type      string `json:"type"`
-	CSRF      string `json:"csrf"`
-	Transport string `json:"transport,omitempty"`
-	Device    string `json:"device,omitempty"`
-	Code      string `json:"code,omitempty"`
+	Type       string `json:"type"`
+	CSRF       string `json:"csrf"`
+	Transport  string `json:"transport,omitempty"`
+	Device     string `json:"device,omitempty"`
+	Code       string `json:"code,omitempty"`
+	Invitation string `json:"invitation,omitempty"`
 }
 
 type adbNotice struct {
@@ -133,6 +135,14 @@ func (c *Client) PairADB(csrf, code string, port int, listener EventListener) (*
 	return c.relayADB(adbHello{Type: "pair", CSRF: csrf, Code: code}, port, listener)
 }
 
+// PairADBInvitation 使用一次性邀请 ID 启动配对，不接受客户端提供的二维码密码。
+func (c *Client) PairADBInvitation(csrf, invitation string, port int, listener EventListener) (*ADBStream, error) {
+	if !adbInvitationID.MatchString(invitation) {
+		return nil, errors.New("invalid ADB bridge request")
+	}
+	return c.relayADB(adbHello{Type: "pair_invitation", CSRF: csrf, Invitation: invitation}, port, listener)
+}
+
 func (c *Client) relayADB(hello adbHello, port int, listener EventListener) (*ADBStream, error) {
 	if listener == nil || hello.CSRF == "" || port < 1 || port > 65535 {
 		return nil, errors.New("invalid ADB bridge request")
@@ -147,7 +157,7 @@ func (c *Client) relayADB(hello adbHello, port int, listener EventListener) (*AD
 func (s *ADBStream) run(c *Client, hello adbHello, port int) {
 	defer close(s.done)
 	ctx := s.stream.ctx
-	pairing := hello.Type == "pair"
+	pairing := hello.Type == "pair" || hello.Type == "pair_invitation"
 	end := func(code, message string) { s.emit("closed", adbEnding{code, message}, true) }
 	// Also how a stream ends when its route is closed under it.
 	defer func() { end("network", ""); s.stream.Close() }()

@@ -2031,5 +2031,13 @@
   "The speech recognition engine and model are downloaded to this computer and run locally on demand. Nothing is sent to a third-party cloud speech API.": "The speech recognition engine and model are downloaded to this computer and run locally on demand. Nothing is sent to a third-party cloud speech API.",
   "sherpa-onnx is licensed under Apache-2.0, Silero VAD under MIT, and SenseVoiceSmall under the FunASR Model Open Source License Agreement v1.1.": "sherpa-onnx is licensed under Apache-2.0, Silero VAD under MIT, and SenseVoiceSmall under the FunASR Model Open Source License Agreement v1.1.",
   "Install ASR locally before enabling voice input.": "Install ASR locally before enabling voice input.",
-  "ASR installation is already in progress.": "ASR installation is already in progress."
+  "ASR installation is already in progress.": "ASR installation is already in progress.",
+  "Pair this phone with the server": "Pair this phone with the server",
+  "On the phone, open Developer options → Wireless debugging → Pair device with QR code, then scan this code.": "On the phone, open Developer options → Wireless debugging → Pair device with QR code, then scan this code.",
+  "Choose a device to pair": "Choose a device to pair",
+  "ADB pairing QR code": "ADB pairing QR code",
+  "QR code expires in {seconds}s": "QR code expires in {seconds}s",
+  "Open the main Spool workspace on Desktop or Web, signed in to this server with the same account. On this phone, open Developer options → Wireless debugging → Pair device with QR code, then scan the code in the workspace.": "Open the main Spool workspace on Desktop or Web, signed in to this server with the same account. On this phone, open Developer options → Wireless debugging → Pair device with QR code, then scan the code in the workspace.",
+  "Enter the six-digit pairing code shown in Wireless debugging.": "Enter the six-digit pairing code shown in Wireless debugging.",
+  "The pairing invitation expired or was canceled. Start sharing again for a new QR code.": "The pairing invitation expired or was canceled. Start sharing again for a new QR code."
 }

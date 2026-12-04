@@ -11,6 +11,7 @@ import {
 } from "./direct-messages.js";
 
 import type { SidebarSnapshot } from "./sidebar-sync";
+import { readADBPairingSnapshot, type ADBPairingInvitation } from "./adb-pairing";
 import { isSessionNotification, type SessionNotification } from "./runtime";
 import { parseFederationTargets, type FederationTarget } from "./desktop-federation";
 export type Navigation = {
@@ -44,6 +45,7 @@ export function subscribeWorkspaceEvents(
     profiles: (value: ProfileSnapshot) => void;
     server?: (value: { server_name: string }) => void;
     asr?: (value: ASRCapability) => void;
+    adbPairings?: (value: ADBPairingInvitation[]) => void;
     federationTargets?: (value: FederationTarget[]) => void;
     connected: (value: boolean) => void;
     expired: () => void;
@@ -191,6 +193,10 @@ export function subscribeWorkspaceEvents(
           break;
         case "asr":
           handlers.asr?.(message.data as ASRCapability);
+          break;
+        case "adb_pairings":
+          if (Array.isArray(message.data))
+            handlers.adbPairings?.(readADBPairingSnapshot(message.data));
           break;
         case "federation_targets": {
           if (!handlers.federationTargets) break;

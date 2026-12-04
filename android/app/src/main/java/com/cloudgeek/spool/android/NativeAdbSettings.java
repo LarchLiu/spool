@@ -31,6 +31,7 @@ final class NativeAdbSettings extends LinearLayout {
         LayoutParams gap = new LayoutParams(-1, -2); gap.topMargin = ui.dp(8);
         addView(port, gap);
         pairing = ui.column();
+        // 保留多余字符供格式校验，避免把粘贴的错误代码截断成六位后提交。
         pairingCode = number(ui.t("Pairing code"), 12);
         pairingPort = number(ui.t("Pairing port (automatic)"), 5);
         pairing.addView(pairingCode, new LayoutParams(-1, -2));
@@ -79,7 +80,7 @@ final class NativeAdbSettings extends LinearLayout {
         show(detail, explained(share.code) ? "" : share.detail);
         show(usage, share.phase == AdbShare.Phase.ONLINE
                 ? ui.t("Agents on the server use it with adb -s {serial}. Use the notification to stop sharing.", "serial", share.serial) : "");
-        boolean pairable = share.phase == AdbShare.Phase.UNPAIRED;
+        boolean pairable = share.canPair();
         pairing.setVisibility(pairable ? VISIBLE : GONE);
         if (!pairable) pairingCode.setText("");
         boolean startable = !sharing && supported && "".equals(availability);
@@ -98,13 +99,15 @@ final class NativeAdbSettings extends LinearLayout {
     private static boolean explained(String code) {
         switch (code) {
             case "revoked": case "not_authorized": case "forbidden": case "disabled": case "adb_missing":
-            case "unavailable": case "replaced": case "busy": case "device_unreachable": case "pairing_unreachable": return true;
+            case "unavailable": case "replaced": case "busy": case "device_unreachable": case "pairing_unreachable": case "invitation_expired": return true;
             default: return false;
         }
     }
 
     /** One line for where sharing stands; empty while nothing is shared. Also the notification's text. */
     static String status(AdbShare share, String locale) {
+        if (share.invalidPairingCode && share.canPair()) return NativeText.translate("Enter the six-digit pairing code shown in Wireless debugging.", locale);
+        if (share.qrPending && share.canPair()) return NativeText.translate("Open the main Spool workspace on Desktop or Web, signed in to this server with the same account. On this phone, open Developer options → Wireless debugging → Pair device with QR code, then scan the code in the workspace.", locale);
         String key;
         switch (share.phase) {
             case IDLE: return "";
@@ -119,10 +122,12 @@ final class NativeAdbSettings extends LinearLayout {
             case PAIRING: key = "Pairing…"; break;
             case UNPAIRED:
                 switch (share.code) {
+                    case "device_unreachable": key = "Turn on Wireless debugging in Developer options, then try again."; break;
                     case "pairing_unreachable": key = "Keep the pairing dialog open in Wireless debugging, then enter its code."; break;
                     case "": key = "This phone is not paired with the server yet. In Developer options, open Wireless debugging and choose Pair device with pairing code, then enter the code here or in the notification."; break;
                     case "network": key = "The connection to the server was interrupted. Try pairing again."; break;
                     case "busy": key = "Too many devices are pairing. Try again shortly."; break;
+                    case "invitation_expired": key = "The pairing invitation expired or was canceled. Start sharing again for a new QR code."; break;
                     default: key = "Pairing failed. Check the code and try again.";
                 }
                 break;

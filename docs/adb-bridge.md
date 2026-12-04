@@ -68,22 +68,38 @@ Requires Android 11 or later and Wi-Fi, which wireless debugging needs.
 2. In the Spool app, open the server's Settings and choose **Share this phone**.
    Allow Spool to show ADB bridge notifications; the app does not start a share
    without them.
-3. The first time, pair the phone with the host's adb: in Wireless debugging
-   choose **Pair device with pairing code** and keep that dialog open. Pull down
-   the notification shade, expand that server's Spool notification, and tap
-   **Enter pairing code** to type and send the code inside the notification.
-   This uses Android's inline reply; it must not open Spool, because leaving
-   Wireless debugging closes its dialog and invalidates the code. The pairing
-   notification itself does not open the app. If the phone's notification UI
-   does not offer inline reply, keep Wireless debugging and Spool visible in
-   split screen and enter the code in Spool's ADB bridge dialog.
-   If automatic discovery fails, enter the port shown in Android's Wireless
-   debugging settings, or the pairing port shown in its pairing dialog.
+3. Open the **main Spool workspace** (not a standalone Wiki, board, or meeting
+   window) in Desktop or Web/PWA, signed in to the **same server with the same
+   account**. If several phones are waiting, select the phone you want to pair.
+   On the phone, open Wireless debugging and choose **Pair device with QR code**,
+   then scan the code in the workspace. Spool stays in the background and
+   forwards the pairing connection to the server's adb. The server can be
+   headless and does not need to share the phone's LAN.
+   The invitation is valid for 30 seconds. The QR disappears on all clients
+   when the server accepts the one-time invitation, the share is stopped, or
+   the invitation expires. Closing the dialog only dismisses it on that screen.
+   Once paired, sharing resumes automatically. An already-paired phone connects
+   directly and any pending QR closes. Stop and start sharing for a new QR.
 
-Pairing uses its own **ADB bridge · Pairing code** notification channel so the
-input action is visible above quiet service notifications. Allow that channel
-as well as **ADB bridge**. Once paired, the share returns to its quiet ongoing
-notification.
+As a fallback, in Wireless debugging choose **Pair device with pairing code**
+and keep that dialog open. Pull down the notification shade, find that server's
+Spool notification, and tap **Enter pairing code** to type and send the code
+using Android's inline editor. If your phone hides the actions, expand the
+notification. While code entry is available or pairing is in progress, tapping
+its body does not open Spool: leaving Wireless debugging closes its dialog and
+invalidates the code. Once the phone is online, tapping the notification body
+opens Spool. If the phone does not offer inline reply, keep Wireless debugging
+and Spool visible in split screen and enter the code in Spool's ADB bridge dialog.
+If automatic discovery fails, enter the port shown in Android's Wireless
+debugging settings, or the pairing port shown in its pairing dialog.
+
+All sharing states use the standard **ADB bridge** notification channel.
+Code entry is available as soon as sharing starts, including while connecting,
+waiting for authorization or reconnecting; it does not wait for the server to
+report that the phone is unpaired. Sending a six-digit code replaces the pending
+connection attempt with pairing and updates the same notification to show
+progress. An invalid format leaves the current connection or retry running.
+The phone controls how it groups notifications in the shade.
 
 You can share with several servers at once. Start sharing and pair separately
 on each server; switching server tabs keeps existing shares connected. Each
