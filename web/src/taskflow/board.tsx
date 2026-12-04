@@ -30,6 +30,7 @@ import { boardPath } from "./client";
 import type { Board, Collection, Item, Task, SavedView } from "./types";
 import { MarkdownMessage } from "../markdown-message";
 import { TaskForm, useTaskData } from "./workspace";
+import { ProjectPluginTitle } from "../project-plugin-title";
 import "./board.css";
 
 export function KanbanBoard({
@@ -505,12 +506,12 @@ export function KanbanBoard({
           >
             <Menu size={17} />
           </button>
-          <Columns3 size={19} className="tf-board-mark" />
-          <h1>{t("Kanban")}</h1>
-          <span className="tf-board-divider" />
-          <span className="tf-board-project" title={project.name}>
-            {project.name}
-          </span>
+          <Columns3 size={19} className="tf-board-mark" aria-hidden="true" />
+          <ProjectPluginTitle
+            as="h1"
+            feature={t("Kanban")}
+            project={project.name}
+          />
         </div>
         <div className="tf-board-actions">
           <SegmentedTabs
@@ -522,9 +523,17 @@ export function KanbanBoard({
               {
                 value: "kanban",
                 label: t("Kanban"),
-                icon: <Columns3 size={14} />,
+                title: t("Kanban"),
+                accessibleLabel: t("Kanban"),
+                icon: <Columns3 size={14} aria-hidden="true" />,
               },
-              { value: "table", label: t("Table"), icon: <List size={14} /> },
+              {
+                value: "table",
+                label: t("Table"),
+                title: t("Table"),
+                accessibleLabel: t("Table"),
+                icon: <List size={14} aria-hidden="true" />,
+              },
             ]}
           />
           <button

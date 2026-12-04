@@ -88,8 +88,13 @@ try {
       await page.locator(".wiki-article h1").waitFor();
       assert.equal(await page.locator(".wiki-document-list button").count(), latest.documents.length);
       assert.deepEqual(await page.locator(".wiki-document-list button").evaluateAll(nodes => nodes.slice(0,2).map(n => n.textContent)), [latest.documents.find(d => d.path === "index.md").title, latest.documents.find(d => d.path === "overview.md").title]);
+      const brand = page.locator(".wiki-brand");
+      const title = brand.getByText("Wiki", { exact: true });
+      const projectName = brand.getByText("Spool", { exact: true });
+      assert.equal(await projectName.isVisible(), true);
       if (width < 720) {
         await page.setViewportSize({ width: 320, height: 950 });
+        assert.equal(await title.isVisible(), false);
         const toolbar = await page.locator(".wiki-toolbar").boundingBox();
         for (const button of await page.locator(".wiki-toolbar button:visible").all()) {
           const bounds = await button.boundingBox();
@@ -102,6 +107,9 @@ try {
         assert.ok(navigationBox.x + navigationBox.width <= logo.x, "Mobile navigation precedes the Wiki logo");
         await navigationButton.click();
         assert.equal(await navigationButton.getAttribute("aria-expanded"), "true");
+      } else {
+        const titleBox = await title.boundingBox(), projectBox = await projectName.boundingBox();
+        assert.ok(titleBox.x + titleBox.width <= projectBox.x, "Project name follows Wiki on wide screens");
       }
       await assertContextHeading(page, "Spool", "Development");
       const navigation = page.locator(".wiki-document-list");

@@ -48,6 +48,15 @@ public class NativeTaskWorkspaceTest {
       Shadows.shadowOf(Looper.getMainLooper()).idle();
       View root = window.getWindow().getDecorView();
       layout(root, 360, 800);
+      View toolbar = (View) description(root, "Collections").getParent();
+      assertTrue(text(toolbar, "Example").isShown());
+      assertFalse(text(toolbar, "Kanban").isShown());
+      toolbar.measure(View.MeasureSpec.makeMeasureSpec(ui.dp(900), View.MeasureSpec.EXACTLY),
+          View.MeasureSpec.makeMeasureSpec(ui.dp(56), View.MeasureSpec.EXACTLY));
+      toolbar.layout(0, 0, ui.dp(900), ui.dp(56));
+      assertTrue(text(toolbar, "Kanban").isShown());
+      assertTrue(text(toolbar, "Kanban").getRight() <= text(toolbar, "Example").getLeft());
+      layout(root, 360, 800);
       assertNotNull(text(root, "Review the output"));
       assertNull(text(root, "Export Markdown"));
       description(root, "Table").performClick();
@@ -55,6 +64,23 @@ public class NativeTaskWorkspaceTest {
       assertNotNull(text(root, "Awaiting review"));
       assertNotNull(text(root, "Assigned to me"));
       assertNotNull(button(root, "Title"));
+      View originalItem = description(root, "Review the output");
+      description(root, "Collections").performClick();
+      View closeSidebar = description(root, "Close sidebar");
+      assertNotNull(closeSidebar);
+      View drawer = (View) closeSidebar.getParent().getParent();
+      assertNull(description(drawer, "Back"));
+      assertNull(button(drawer, "Back"));
+      assertTrue(closeSidebar.performClick());
+      Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(250));
+      assertNull(description(root, "Close sidebar"));
+      assertTrue(window.isShowing());
+      assertSame(originalItem, description(root, "Review the output"));
+      description(root, "Collections").performClick();
+      window.onBackPressed();
+      Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(250));
+      assertNull(description(root, "Close sidebar"));
+      assertTrue(window.isShowing());
       description(root, "Collections").performClick();
       button(root, "Delivery table").performClick();
       assertNotNull(description(root, "Review the output"));
@@ -69,7 +95,44 @@ public class NativeTaskWorkspaceTest {
       layout(root, 360, 800);
       tap(root, description(root, "Add item"));
       assertNotNull(field(root, "Title"));
-      window.dismiss();
+      window.onBackPressed();
+      assertTrue(description(root, "Close").performClick());
+      assertFalse(window.isShowing());
+    }
+  }
+
+  @Test @Config(qualifiers = "w360dp-h800dp-mdpi")
+  @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+  public void compactEmptyPlanningKeepsColumnsTableAndCreationEntry() throws Exception {
+    try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+      NativeUi ui = new NativeUi(controller.get(), false, "en");
+      JSONObject board = new JSONObject().put("can_edit", true).put("items", new JSONArray())
+          .put("collections", new JSONArray()).put("views", new JSONArray());
+      NativeTaskWorkspace window = new NativeTaskWorkspace(ui, "project-one", "owner", "Example",
+          "kanban", (path, done) -> done.done(board, null), (path, input, done) -> {});
+      window.show();
+      try {
+        View root = window.getWindow().getDecorView();
+        layout(root, 360, 800);
+        ProjectPluginScreenshots.capture(root, "kanban-360");
+        NativeKanbanPager columns = pager(root);
+        assertEquals(5, columns.getAdapter().getItemCount());
+        View draft = columns.getLayoutManager().findViewByPosition(0);
+        assertTrue(text(draft, "Draft").isShown());
+        assertNotNull(text(draft, "0"));
+        assertTrue(description(draft, "Add item").isEnabled());
+        TextView allItems = text(root, "All items");
+        assertTrue(allItems.isShown());
+        TextView count = text((View) allItems.getParent(), "0");
+        assertEquals(allItems.getRight(), count.getLeft());
+        description(root, "Table").performClick();
+        layout(root, 360, 800);
+        assertNull(pager(root));
+        assertTrue(button(root, "Title").isShown());
+        assertTrue(button(root, "Add item").isEnabled());
+        assertTrue(button(root, "Add item").performClick());
+        assertNotNull(field(root, "Title"));
+      } finally { window.dismiss(); }
     }
   }
 

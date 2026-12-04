@@ -15,7 +15,8 @@ import org.json.*;
 /** Bundled Wiki plugin's native container. All reads use the host's authorized
  * project-plugin bridge; no chat selection or provider state is accessed here. */
 final class NativeWikiReader extends Dialog {
-    final LinearLayout shell, body, toolbar, header;
+    final LinearLayout shell, body, toolbar;
+    final NativeProjectPluginToolbar header;
     final ScrollView scroll;
     NativeDrawer navigation, inspector;
     private final NativeUi.IconButton navigationButton, inspectorButton, askButton;
@@ -29,7 +30,7 @@ final class NativeWikiReader extends Dialog {
     NativeWikiQuestions.Pick attachmentPicker;
     NativeWikiQuestions.Assets attachmentAssets;
     private final Consumer<String> external;
-    private final String project, account, endpoint, server;
+    private final String project, account, endpoint, server, projectName;
     private final Handler main = new Handler(Looper.getMainLooper());
     private JSONObject bundle;
     private LinkedHashMap<String, JSONObject> documents = new LinkedHashMap<>();
@@ -40,7 +41,7 @@ final class NativeWikiReader extends Dialog {
     private View clampedHeading;
     private int clampedOffset;
     private NativeWikiInspector contentsView;
-    private final TextView title, notice;
+    private final TextView notice;
     private int epoch, viewEpoch;
     private boolean closed, loadingBundle;
     private final NativeWikiInspector.State inspectorState = new NativeWikiInspector.State();
@@ -56,6 +57,7 @@ final class NativeWikiReader extends Dialog {
     NativeWikiReader(NativeUi ui, String project, String account, String name, String server,
                      NativeFileBrowser.Read read, NativeFileBrowser.Write write, Consumer<String> external) {
         super(ui.context); this.ui = ui; this.project = project; this.account = account; this.read = read; this.write = write; this.external = external; this.server = server;
+        projectName = name;
         // Plugin disclosures must not invoke the host chat's scroll hooks.
         disclosureUi = new NativeUi(ui.context, ui.dark, ui.locale);
         endpoint = "/api/project-plugins/" + android.net.Uri.encode(project) + "/wiki";
@@ -67,14 +69,8 @@ final class NativeWikiReader extends Dialog {
             else view.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(), insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
             return insets;
         });
-        header = ui.row(); header.setPadding(ui.dp(8), ui.dp(12), ui.dp(8), ui.dp(12));
         navigationButton = headerButton("menu", 17, ui.t("Documents"), this::toggleNavigation);
-        header.addView(navigationButton);
-        FrameLayout mark = new FrameLayout(ui.context);
-        ImageView logo = ui.decorativeIcon("book_open", 19); logo.setImageTintList(android.content.res.ColorStateList.valueOf(ui.primary));
-        mark.addView(logo, new FrameLayout.LayoutParams(ui.dp(19), ui.dp(19), Gravity.CENTER));
-        LinearLayout.LayoutParams markParams = new LinearLayout.LayoutParams(ui.dp(24), ui.dp(30)); markParams.setMarginStart(ui.dp(6)); header.addView(mark, markParams);
-        title = ui.bold("Wiki", 14); title.setSingleLine(true); title.setEllipsize(android.text.TextUtils.TruncateAt.END); title.setPadding(ui.dp(6), 0, ui.dp(6), 0); header.addView(title,new LinearLayout.LayoutParams(0,-2,1));
+        header = new NativeProjectPluginToolbar(ui, navigationButton, "book_open", "Wiki", projectName);
         toolbar = ui.row(); toolbar.setPadding(ui.dp(2), ui.dp(2), ui.dp(2), ui.dp(2)); toolbar.setBackground(ui.shape(ui.sidebar, 8, 0)); header.addView(toolbar);
         askButton = headerButton("message", 17, ui.t("Ask Wiki"), this::ask); askButton.setEnabled(false); header.addView(askButton);
         header.addView(headerButton("refresh", 17, ui.t("Refresh"), () -> load(true)));
@@ -84,9 +80,9 @@ final class NativeWikiReader extends Dialog {
         detailToolbar = ui.row(); detailToolbar.addView(ui.icon("back", 18, ui.t("Back"), this::back)); shell.addView(detailToolbar);
         notice = ui.text("", 11, ui.muted); notice.setPadding(ui.dp(18), ui.dp(9), ui.dp(18), ui.dp(9)); notice.setBackgroundColor(ui.sidebar); notice.setVisibility(View.GONE); notice.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE); shell.addView(notice);
         scroll = new ScrollView(ui.context); scroll.setFillViewport(true);
-        body = ui.column(); body.setPadding(ui.dp(20), ui.dp(24), ui.dp(20), ui.dp(32)); scroll.addView(body, new ScrollView.LayoutParams(-1, -2)); shell.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        body = ui.column(); scroll.addView(body, new ScrollView.LayoutParams(-1, -2)); shell.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         scroll.setOnScrollChangeListener((view, x, y, oldX, oldY) -> {
-            if (mode.equals("Read")) positions.put(path, y);
+            if (mode.equals("Read") && documents.containsKey(path)) positions.put(path, y);
             updateContentsSelection();
         });
         View.OnLayoutChangeListener updateContents = (view, l, t, r, b, oldL, oldT, oldR, oldB) -> updateContentsSelection();
@@ -268,6 +264,7 @@ final class NativeWikiReader extends Dialog {
         });
     }
     private void updateNotice() {
+        header.setProjectName(bundle == null ? projectName : bundle.optString("project_name", projectName));
         String message = "";
         if (bundle != null) {
             String status = bundle.optString("status");
@@ -293,20 +290,78 @@ final class NativeWikiReader extends Dialog {
         clampedHeading = null;
         renderToolbar(); updateNotice();
         body.removeAllViews();
+        boolean noDocument = bundle != null && documents.isEmpty() && !mode.equals("History");
+        boolean centered = bundle == null || noDocument;
+        body.setGravity(centered ? Gravity.CENTER : Gravity.START | Gravity.TOP);
+        body.setPadding(ui.dp(centered ? 24 : 20), ui.dp(centered ? 45 : 24),
+                ui.dp(centered ? 24 : 20), ui.dp(centered ? 45 : 32));
+        if (centered) scroll.scrollTo(0, 0);
         if (bundle == null) {
             if (loadError != null) {
-                heading(ui.t("Wiki unavailable")); paragraph(loadError);
-                if (!revision.isEmpty()) action(ui.t("Back to latest"), () -> openRevision(""));
-            } else if (loadingBundle) paragraph(ui.t("Loading…"));
+                addEmptyRow(emptyMark(false), 0);
+                addEmptyRow(emptyTitle("Wiki unavailable"), 15);
+                addEmptyRow(emptyText(loadError, 13, 1.8f), 15);
+                addEmptyRow(ui.button(ui.t("Retry"), true, () -> load(true)), 15);
+                if (!revision.isEmpty()) addEmptyRow(ui.quietButton(ui.t("Back to latest"), () -> openRevision("")), 8);
+            } else if (loadingBundle) addEmptyRow(emptyText(ui.t("Loading…"), 13, 1.8f), 0);
             return;
         }
-        if (documents.isEmpty() && !mode.equals("History")) { heading(ui.t("Your project, documented.")); paragraph(ui.t(bundle.optBoolean("updating") ? "The first Wiki is being generated. Refresh after it is published." : "Create a Wiki from the chat to explore business domains, flows and source evidence.")); code("/wiki create"); paragraph(ui.t("Use / → Wiki → Create Wiki in the project chat.")); return; }
+        if (noDocument) {
+            emptyWiki();
+            return;
+        }
         switch (mode) {
             case "History": history(); break;
             case "Source": heading(documents.get(path).optString("title")); code(documents.get(path).optString("content")); break;
             case "Read": renderDocument(anchor, renderedView); break;
         }
         if (!mode.equals("Read")) scroll.post(() -> { if (!closed && renderedView == viewEpoch) scroll.scrollTo(0, 0); });
+    }
+    private void emptyWiki() {
+        body.addView(emptyMark(true), new LinearLayout.LayoutParams(ui.dp(80), ui.dp(80)));
+        TextView eyebrow = ui.eyebrow(ui.t("PROJECT KNOWLEDGE"), 10, .13f);
+        eyebrow.setGravity(Gravity.CENTER);
+        addEmptyRow(eyebrow, 25);
+        addEmptyRow(emptyTitle("Your project, documented."), 15);
+        addEmptyRow(emptyText(ui.t(bundle.optBoolean("updating")
+                ? "The first Wiki is being generated. Refresh after it is published."
+                : "Create a Wiki from the chat to explore business domains, flows and source evidence."), 13, 1.8f), 15);
+        TextView command = ui.text("/wiki create", 12, ui.text);
+        command.setTypeface(Typeface.MONOSPACE);
+        command.setTextIsSelectable(true);
+        command.setPadding(ui.dp(24), ui.dp(10), ui.dp(24), ui.dp(10));
+        command.setBackground(ui.shape(ui.sidebar, 7, ui.line));
+        addEmptyRow(command, 23);
+        addEmptyRow(emptyText(ui.t("Use / → Wiki → Create Wiki in the project chat."), 11, 1.7f), 23);
+    }
+    private ImageView emptyMark(boolean framed) {
+        int size = framed ? 34 : 30;
+        ImageView icon = ui.decorativeIcon("book_open", size);
+        icon.setImageDrawable(NativeIcons.drawable(ui.context, "book_open", ui.primary, ui.dp(size)));
+        if (framed) {
+            int inset = ui.dp(23);
+            icon.setPadding(inset, inset, inset, inset);
+            icon.setBackground(ui.shape(ui.sidebar, 22, ui.line));
+        }
+        return icon;
+    }
+    private TextView emptyTitle(String key) {
+        TextView title = ui.bold(ui.t(key), 24);
+        title.setGravity(Gravity.CENTER);
+        androidx.core.view.ViewCompat.setAccessibilityHeading(title, true);
+        return title;
+    }
+    private TextView emptyText(String value, int size, float lineHeight) {
+        TextView text = ui.text(value, size, ui.muted);
+        text.setGravity(Gravity.CENTER);
+        text.setMaxWidth(ui.dp(360));
+        ui.lineHeight(text, lineHeight);
+        return text;
+    }
+    private void addEmptyRow(View view, int gap) {
+        LinearLayout.LayoutParams bounds = new LinearLayout.LayoutParams(-2, -2);
+        bounds.topMargin = ui.dp(gap);
+        body.addView(view, bounds);
     }
     private void renderDocument(String anchor, int renderedView) {
         JSONObject document = documents.get(path); if (document == null) return;
@@ -362,7 +417,7 @@ final class NativeWikiReader extends Dialog {
                     }
                 });
             }
-            if (list.getChildCount() == 0) list.addView(ui.text(ui.t("No matching documents"), 12, ui.muted));
+            if (!query.isEmpty() && list.getChildCount() == 0) list.addView(ui.text(ui.t("No matching documents"), 12, ui.muted));
         };
         refreshNavigation = filter;
         search.addTextChangedListener(new android.text.TextWatcher() { public void beforeTextChanged(CharSequence s,int start,int count,int after){} public void onTextChanged(CharSequence s,int start,int before,int count){query = s.toString();clear.setVisibility(query.isEmpty() ? View.GONE : View.VISIBLE);collapsedSearchGroups.clear();filter.run();} public void afterTextChanged(android.text.Editable text){} }); filter.run();

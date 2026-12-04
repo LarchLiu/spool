@@ -42,28 +42,9 @@
   --app-region: no-drag;
   -webkit-app-region: no-drag;
 }
-.tf-board-brand h1 {
-  font-size: 15px;
-  font-weight: 650;
-  letter-spacing: -0.4px;
-  margin: 0;
-}
 .tf-board-mark {
   flex-shrink: 0;
   color: var(--color-primary);
-}
-.tf-board-divider {
-  width: 1px;
-  height: 16px;
-  background: var(--line);
-  margin: 0 2px;
-  flex-shrink: 0;
-}
-.tf-board-project {
-  color: var(--muted);
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
 }
 .tf-board .icon {
   width: 28px;
@@ -586,11 +567,6 @@
   .tf-board-actions {
     gap: 6px;
   }
-  .tf-board-brand h1 {
-    font-size: 14px;
-  }
-  .tf-board-divider,
-  .tf-board-project,
   .tf-board-task-link > span {
     display: none;
   }
@@ -598,9 +574,12 @@
     padding: 7px;
   }
   .tf-board .tf-view-tabs {
-    --tab-min-width: 52px;
+    --tab-min-width: 28px;
     --tab-padding: 6px;
-    width: 148px;
+    width: 78px;
+  }
+  .tf-view-tabs .segmented-tab-label {
+    display: none;
   }
   .tf-board .tf-board-navigation-toggle {
     display: inline-flex;
@@ -669,12 +648,5 @@
   .tf-board-toolbar {
     padding: 0 8px;
     gap: 6px;
-  }
-  .tf-board .tf-view-tabs {
-    --tab-min-width: 28px;
-    width: 78px;
-  }
-  .tf-view-tabs .segmented-tab-label {
-    display: none;
   }
 }

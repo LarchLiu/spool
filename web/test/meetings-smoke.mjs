@@ -1,5 +1,6 @@
 // Run with: sh tools/run.sh meetings-browser bun web/test/meetings-smoke.mjs
 import assert from "node:assert/strict";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import react from "@vitejs/plugin-react";
@@ -53,6 +54,30 @@ wav.writeUInt16LE(16, 34);
 wav.write("data", 36);
 wav.writeUInt32LE(32000, 40);
 
+async function captureToolbar(toolbar, name) {
+  const output = process.env.SPOOL_MEETINGS_ARTIFACTS;
+  if (output) await toolbar.screenshot({ path: join(output, name + ".png") });
+}
+
+async function assertCompactToolbar(page, desktop = false) {
+  const toolbar = page.locator(".meeting-toolbar");
+  const archive = toolbar.getByRole("button", { name: "Meeting archive" });
+  const title = toolbar.getByText("Spool", { exact: true });
+  const record = toolbar.getByRole("button", { name: "Record", exact: true });
+  assert.equal(await toolbar.getByText("Meetings", { exact: true }).isVisible(), false);
+  const bounds = await toolbar.boundingBox();
+  const center = bounds.y + bounds.height / 2;
+  let left = desktop ? 98 : 0;
+  for (const control of desktop ? [archive, title, record] : [archive, title]) {
+    const box = await control.boundingBox();
+    assert.ok(box.x >= left, "Controls follow the title bar inset and reading order");
+    assert.ok(Math.abs(box.y + box.height / 2 - center) <= 1, "Controls share one row");
+    left = box.x + box.width;
+  }
+  assert.ok(left <= page.viewportSize().width, "Controls stay within the viewport");
+  if (desktop) assert.equal(await record.innerText(), "", "Record is icon-only");
+}
+
 let browser;
 try {
   await server.listen();
@@ -95,6 +120,10 @@ try {
           window.spoolWaveform = [0, 25, 70, 10];
           window.spoolMeetingCalls = [];
           window.mygo = { platform: "darwin" };
+          document.addEventListener("DOMContentLoaded", () => {
+            document.documentElement.dataset.desktopPlatform = "darwin";
+            document.documentElement.style.setProperty("--desktop-controls-left", "82px");
+          }, { once: true });
           window.spoolReplyToMeeting = (target) => {
             const q = new URL(target).searchParams;
             const action = q.get("action");
@@ -628,9 +657,24 @@ try {
         assert.equal(await record.isEnabled(), false);
         readOnly = false;
         await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+        await page.getByText("Read-only", { exact: true }).waitFor({ state: "hidden" });
+        const toolbar = page.locator(".meeting-toolbar");
+        const titleBox = await toolbar.getByText("Meetings", { exact: true }).boundingBox();
+        const projectBox = await toolbar.getByText("Spool", { exact: true }).boundingBox();
+        assert.ok(titleBox.x + titleBox.width <= projectBox.x, "Project name follows Meetings on wide screens");
+        assert.equal(await record.innerText(), "Record");
+        await captureToolbar(toolbar, "desktop-wide");
+        await page.setViewportSize({ width: 480, height: 850 });
+        await assertCompactToolbar(page, true);
+        await captureToolbar(toolbar, "desktop-narrow");
         const archived = page.getByRole("button", { name: /Design review/ });
+        const archive = toolbar.getByRole("button", { name: "Meeting archive" });
+        await archive.click();
+        assert.equal(await archive.getAttribute("aria-expanded"), "true");
         await archived.click();
+        assert.equal(await archive.getAttribute("aria-expanded"), "false");
         await record.click();
+        await page.setViewportSize({ width: 1250, height: 850 });
         await mic.waitFor();
         await page.getByRole("button", { name: "Pause recording" }).waitFor();
         assert.equal(
@@ -741,6 +785,9 @@ try {
           "discard",
         );
       } else {
+        await page.setViewportSize({ width: 320, height: 850 });
+        await assertCompactToolbar(page);
+        await page.setViewportSize({ width: 390, height: 850 });
         assert.equal(
           await page
             .getByText("Some parts of the recording are missing.")

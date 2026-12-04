@@ -34,6 +34,44 @@ public class NativeWikiReaderTest {
         viewport.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
         viewport.layout(0, 0, width, height); viewport.getViewTreeObserver().dispatchOnPreDraw(); return viewport;
     }
+    @Test @Config(qualifiers = "w360dp-h800dp-mdpi")
+    public void compactEmptyWikiCentersChatInstructionsUntilDocumentsArrive() throws Exception {
+        try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+            NativeUi ui = new NativeUi(controller.get(), false, "en");
+            JSONObject published = bundle("latest", "# Published Wiki");
+            JSONObject empty = new JSONObject(published.toString()).put("documents", new JSONArray());
+            JSONObject[] response = {empty};
+            NativeWikiReader reader = new NativeWikiReader(ui, "project-123", "account-123", "Example", "Server",
+                    (path, done) -> done.done(response[0], null), link -> {});
+            reader.show();
+            try {
+                View viewport = layoutViewport(reader, 360, 800);
+                ProjectPluginScreenshots.capture(viewport, "wiki-360");
+                TextView title = text(reader.body, "Your project, documented.");
+                TextView command = text(reader.body, "/wiki create");
+                assertTrue(visible(text(reader.body, "PROJECT KNOWLEDGE")));
+                assertTrue(title.getTop() > reader.body.getHeight() / 4);
+                assertEquals(reader.body.getWidth(), title.getLeft() + title.getRight(), 1);
+                assertTrue(title.getBottom() < command.getTop());
+                assertTrue(command.isTextSelectable());
+                assertTrue(visible(text(reader.body, "Use / → Wiki → Create Wiki in the project chat.")));
+                assertFalse(control(reader.header, "Read").isEnabled());
+
+                control(reader.header, "Documents").performClick();
+                assertNull(text(reader.navigation.sheet, "No matching documents"));
+                reader.onBackPressed();
+                empty.put("updating", true);
+                control(reader.header, "Refresh").performClick();
+                assertTrue(visible(text(reader.body, "The first Wiki is being generated. Refresh after it is published.")));
+
+                response[0] = published;
+                control(reader.header, "Refresh").performClick();
+                assertNull(text(reader.body, "/wiki create"));
+                assertTrue(visible(text(reader.body, "index.md")));
+                assertTrue(control(reader.header, "Read").isEnabled());
+            } finally { reader.dismiss(); }
+        }
+    }
     @Test public void compactInspectorMatchesWebContentsAndLeavesTheExitAccessible() throws Exception {
         RuntimeEnvironment.setQualifiers("w600dp-h900dp-mdpi");
         for (boolean dark : new boolean[]{false, true}) try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
@@ -45,6 +83,8 @@ public class NativeWikiReaderTest {
             for (int width : new int[]{320, 390, 400, 600}) {
                 layoutViewport(reader, width, 900);
                 assertEquals(56, reader.header.getHeight());
+                assertTrue(visible(text(reader.header, "Example")));
+                assertFalse(visible(text(reader.header, "Wiki")));
                 View exit = control(reader.header, "Close"); assertTrue(exit.getRight() <= reader.header.getWidth() - reader.header.getPaddingRight());
                 control(reader.header, "Contents").performClick(); reader.inspector.show(false);
                 View viewport = layoutViewport(reader, width, 900);
@@ -70,7 +110,13 @@ public class NativeWikiReaderTest {
                 }
                 related.performClick(); evidence.performClick(); reader.inspector.performClick(); assertNull(reader.inspector);
             }
+            layoutViewport(reader, 900, 900);
+            TextView feature = text(reader.header, "Wiki"), project = text(reader.header, "Example");
+            assertTrue(visible(feature)); assertTrue(visible(project));
+            assertTrue(feature.getRight() <= project.getLeft());
+            value.put("project_name", "Renamed Project");
             value.getJSONArray("documents").getJSONObject(0).put("content", "# Only a title"); control(reader.header, "Refresh").performClick();
+            assertTrue(visible(text(reader.header, "Renamed Project")));
             control(reader.header, "Contents").performClick(); assertNotNull(text(reader.inspector.sheet, "No sections in this view"));
             control(reader.header, "Close").performClick(); assertFalse(reader.isShowing());
         }
@@ -492,13 +538,15 @@ public class NativeWikiReaderTest {
     @Test public void nativeReaderHasScrollablePhoneLayoutInBothThemes() throws Exception {
         for (boolean dark : new boolean[]{false,true}) try(var controller=Robolectric.buildActivity(Activity.class).setup()) {
             NativeUi ui=new NativeUi(controller.get(),dark,"zh-CN");
-            JSONObject value=bundle("latest","# 项目业务全景\n\nSpool 为个人与团队提供统一的 AI 编程工作区。\n\n## 阅读入口与边界\n\n浏览项目的业务域、功能和端到端流程。\n\n- 业务架构与流程\n- 源码依据和授权边界\n\n## 三端一致性\n\nDesktop 使用独立窗口，Web 使用独立页面，Android 使用原生阅读页。\n\n[ref: src/main.go:2]");
+            JSONObject value=bundle("latest","# 项目业务全景\n\nSpool 为个人与团队提供统一的 AI 编程工作区。\n\n## 阅读入口与边界\n\n浏览项目的业务域、功能和端到端流程。\n\n- 业务架构与流程\n- 源码依据和授权边界\n\n## 三端一致性\n\nDesktop 使用独立窗口，Web 使用独立页面，Android 使用原生阅读页。\n\n[ref: src/main.go:2]").put("project_name", "Spool");
             NativeWikiReader reader=new NativeWikiReader(ui,"project-123","account-123","Spool","Development",(path,done)->done.done(value,null),link->{});
             reader.show();Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
             reader.shell.measure(View.MeasureSpec.makeMeasureSpec(390,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(900,View.MeasureSpec.EXACTLY));reader.shell.layout(0,0,390,900);
             View menu = control(reader.header,"文档"), logo = reader.header.getChildAt(1);
             assertTrue("Navigation precedes the Wiki logo", menu.getRight() <= logo.getLeft());
-            assertEquals("Wiki", ((TextView)reader.header.getChildAt(2)).getText().toString());
+            TextView project = text(reader.header, "Spool");
+            assertTrue(visible(project)); assertTrue(logo.getRight() <= ((View) project.getParent()).getLeft());
+            assertFalse(visible(text(reader.header, "Wiki")));
             for (String label : new String[]{"阅读","源码","历史","询问 Wiki","刷新","目录"}) {
                 View action = control(reader.header,label);
                 assertTrue("Header controls fit the phone", action.getWidth() > 0 && action.getRight() <= ((View)action.getParent()).getWidth());

@@ -69,7 +69,7 @@ public class NativeMeetingReviewTest {
                 drain(worker);
                 assertTrue(window.isShowing());
                 assertNotNull(find(root, text(ui.t("meetings.serverUnavailable"))));
-                assertFalse(find(root, text(ui.t("meetings.record"))).isEnabled());
+                assertFalse(find(root, description(ui.t("meetings.record"))).isEnabled());
                 assertNull(find(root, text(ui.t("meetings.empty"))));
 
                 api.supported = true;
@@ -79,7 +79,7 @@ public class NativeMeetingReviewTest {
                 drain(worker);
                 assertNull(find(root, text(ui.t("meetings.serverUnavailable"))));
                 assertNotNull(find(root, text("Cached archive row")));
-                View record = find(root, text(ui.t("meetings.record")));
+                View record = find(root, description(ui.t("meetings.record")));
                 assertTrue(record.isEnabled());
                 record.performClick();
                 AlertDialog prompt = ShadowAlertDialog.getLatestAlertDialog();
@@ -136,7 +136,7 @@ public class NativeMeetingReviewTest {
             window.show();
             try {
                 View root = window.getWindow().getDecorView();
-                View refresh = find(root, view -> ui.t("Refresh").equals(view.getContentDescription()));
+                View refresh = find(root, description(ui.t("Refresh")));
                 drain(worker);
                 assertNotNull(find(root, text("Meeting not found")));
                 assertNull(find(root, text(ui.t("meetings.serverUnavailable"))));
@@ -148,6 +148,115 @@ public class NativeMeetingReviewTest {
                 refresh.performClick(); drain(worker);
                 assertFalse(window.isShowing());
             } finally { if (window.isShowing()) window.dismiss(); }
+        }
+    }
+
+    @Test @Config(qualifiers = "w360dp-h800dp-mdpi")
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    public void compactEmptyMeetingsShowsOverviewBeforeOpeningArchive() throws Exception {
+        try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+            var ui = new NativeUi(controller.get(), false, "en");
+            var worker = new ArrayDeque<Runnable>();
+            var starts = new ArrayList<String>();
+            var window = new NativeMeetingWindow(ui, scope, NativeMeetingCapture.get(controller.get()), "Example",
+                    this::login, worker::add, (title, failed) -> starts.add(title), id -> {}, "",
+                    (auth, project) -> new NativeMeetingApi() {
+                        @Override public void close() {}
+                        @Override public void verify() {}
+                        @Override public JSONObject request(String id, String action, JSONObject body) throws Exception {
+                            assertEquals("", id);
+                            assertEquals("read", action);
+                            return new JSONObject().put("can_record", true).put("meetings", new JSONArray());
+                        }
+                    });
+            window.show();
+            try {
+                View root = window.getWindow().getDecorView();
+                View toolbar = find(root, v -> v instanceof NativeProjectPluginToolbar);
+                View record = find(toolbar, description(ui.t("meetings.record")));
+                assertFalse(record.isEnabled());
+                assertNotNull(find(root, text(ui.t("Loading…"))));
+                assertNull(find(root, text(ui.t("meetings.empty"))));
+                assertNull(findArchive(root));
+                drain(worker);
+                root.measure(View.MeasureSpec.makeMeasureSpec(360, View.MeasureSpec.EXACTLY),
+                        View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.EXACTLY));
+                root.layout(0, 0, 360, 800);
+                ProjectPluginScreenshots.capture(root, "meetings-360");
+                assertNull(findArchive(root));
+                View empty = find(root, text(ui.t("meetings.empty")));
+                assertTrue(empty.isShown());
+                assertEquals(((View) empty.getParent()).getWidth(), empty.getLeft() + empty.getRight(), 1);
+                assertTrue(record.isEnabled());
+
+                assertTrue(find(toolbar, description(ui.t("meetings.archive"))).performClick());
+                NativeDrawer drawer = findArchive(root);
+                assertNotNull(find(drawer, text(ui.t("meetings.empty"))));
+                assertTrue(find(drawer, description(ui.t("Close sidebar"))).performClick());
+                idle(250);
+                assertNull(findArchive(root));
+                assertSame(empty, find(root, text(ui.t("meetings.empty"))));
+
+                assertTrue(record.performClick());
+                AlertDialog prompt = ShadowAlertDialog.getLatestAlertDialog();
+                prompt.getButton(AlertDialog.BUTTON_POSITIVE).performClick(); idle(0);
+                assertEquals(List.of(ui.t("meetings.meeting")), starts);
+            } finally { window.dismiss(); }
+        }
+    }
+
+    @Test @Config(qualifiers = "w360dp-h800dp-mdpi")
+    public void compactToolbarShowsProjectAndOpensArchiveAndRecordPrompt() throws Exception {
+        try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+            var activity = controller.get();
+            var ui = new NativeUi(activity, false, "en");
+            List<String> starts = new ArrayList<>();
+            var meeting = new JSONObject().put("id", "meeting-1").put("title", "Review").put("status", "complete");
+            var window = new NativeMeetingWindow(ui, scope, NativeMeetingCapture.get(activity), "Example Project",
+                    this::login, Runnable::run, (title, failed) -> starts.add(title), id -> {}, "meeting-1",
+                    (auth, project) -> new NativeMeetingApi() {
+                        @Override public void close() {}
+                        @Override public void verify() {}
+                        @Override public JSONObject request(String id, String action, JSONObject body) throws Exception {
+                            assertEquals("read", action);
+                            return id.isEmpty() ? new JSONObject().put("can_record", true).put("meetings", new JSONArray().put(meeting)) : meeting;
+                        }
+                    });
+            window.show();
+            try {
+                idle(0);
+                View root = window.getWindow().getDecorView();
+                View toolbar = find(root, view -> view instanceof NativeProjectPluginToolbar);
+                toolbar.measure(View.MeasureSpec.makeMeasureSpec(360, View.MeasureSpec.EXACTLY),
+                        View.MeasureSpec.makeMeasureSpec(56, View.MeasureSpec.EXACTLY));
+                toolbar.layout(0, 0, 360, 56);
+                assertTrue(find(toolbar, text("Example Project")).isShown());
+                assertFalse(find(toolbar, text("Meetings")).isShown());
+                View originalDetail = find(root, text("Review"));
+                assertNotNull(originalDetail);
+                View archive = find(toolbar, description("Meeting archive"));
+                assertTrue(archive.performClick()); idle(0);
+                NativeDrawer drawer = findArchive(root);
+                assertNotNull(find(drawer, text("Meeting archive")));
+                assertNull(find(drawer, description("Back")));
+                assertNull(find(toolbar, description("Back")));
+                View record = find(drawer, description("Record"));
+                assertTrue(record.isEnabled());
+                assertTrue(record.performClick());
+                AlertDialog prompt = ShadowAlertDialog.getLatestAlertDialog();
+                prompt.getButton(AlertDialog.BUTTON_POSITIVE).performClick(); idle(0);
+                assertEquals(List.of("Meeting"), starts);
+                assertTrue(find(drawer, description("Close sidebar")).performClick()); idle(250);
+                assertNull(findArchive(root));
+                assertTrue(window.isShowing());
+                assertSame(originalDetail, find(root, text("Review")));
+                assertTrue(archive.performClick()); idle(0);
+                window.onBackPressed(); idle(250);
+                assertNull(findArchive(root));
+                assertTrue(window.isShowing());
+                assertTrue(find(toolbar, description("Close")).performClick());
+                assertFalse(window.isShowing());
+            } finally { window.dismiss(); }
         }
     }
 
@@ -546,6 +655,14 @@ public class NativeMeetingReviewTest {
 
     private static Predicate<View> text(String label) {
         return view -> view instanceof TextView text && label.contentEquals(text.getText());
+    }
+
+    private static NativeDrawer findArchive(View root) {
+        return (NativeDrawer) find(root, view -> view instanceof NativeDrawer);
+    }
+
+    private static Predicate<View> description(String label) {
+        return view -> view.getContentDescription() != null && label.contentEquals(view.getContentDescription());
     }
 
     private static View find(View view, Predicate<View> predicate) {

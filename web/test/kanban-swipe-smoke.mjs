@@ -77,6 +77,14 @@ try {
       const viewport = page.locator(".tf-columns");
       const left = () => viewport.evaluate((element) => element.scrollLeft);
       await page.locator(".tf-card-open").first().waitFor();
+      const brand = page.locator(".tf-board-brand");
+      assert.equal(await brand.getByText("Kanban", { exact: true }).isVisible(), false);
+      await brand.getByRole("heading", { name: "Planning", exact: true }).waitFor();
+      await page.setViewportSize({ width: 1024, height: 800 });
+      const title = await brand.getByText("Kanban", { exact: true }).boundingBox();
+      const project = await brand.getByText("Planning", { exact: true }).boundingBox();
+      assert.ok(title.x + title.width <= project.x, "Project name follows Kanban on wide screens");
+      await page.setViewportSize({ width, height: 800 });
       await expectColumn(page, 0);
       const card = await page.locator(".tf-card-open").first().boundingBox();
       const from = { x: card.x + card.width * 0.88, y: card.y + 25 };

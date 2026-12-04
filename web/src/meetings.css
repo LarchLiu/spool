@@ -33,17 +33,17 @@
 .meeting-toolbar {
   grid-column: 1 / -1;
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  min-height: 58px;
-  padding: 10px max(15px, env(safe-area-inset-right)) 10px
-    max(15px, env(safe-area-inset-left));
+  gap: 16px;
+  height: 60px;
+  padding: 0 max(22px, env(safe-area-inset-right)) 0
+    max(22px, env(safe-area-inset-left));
   border-bottom: 1px solid var(--line);
   background: var(--surface);
 }
 :root[data-desktop-platform="darwin"] .meeting-toolbar {
   --app-region: drag;
+  height: 54px;
   padding-left: calc(
     var(--mygo-titlebar-inset-left, var(--desktop-controls-left, 80px)) + 16px
   );
@@ -52,32 +52,19 @@
 }
 .meeting-toolbar button {
   --app-region: no-drag;
+  flex: none;
+  white-space: nowrap;
 }
 .meeting-brand {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   min-width: 0;
   flex: 1;
 }
-.meeting-brand svg {
+.meeting-brand-mark {
   flex: none;
   color: var(--color-primary);
-}
-.meeting-brand span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--meeting-muted);
-}
-.meeting-brand strong {
-  white-space: nowrap;
-}
-.meeting-brand strong::before {
-  content: "/";
-  margin-right: 10px;
-  color: var(--muted);
-  font-weight: normal;
 }
 .meeting-room .meeting-record {
   color: var(--meeting-record-accent);
@@ -538,12 +525,31 @@
     margin: 0;
   }
 }
-@media (max-width: 620px) {
+@media (max-width: 720px) {
+  .meeting-toolbar {
+    height: 56px;
+    padding-inline: max(12px, env(safe-area-inset-left))
+      max(12px, env(safe-area-inset-right));
+    gap: 8px;
+  }
+  .meeting-brand {
+    gap: 6px;
+  }
+  .meeting-room .meeting-toolbar button {
+    width: 34px;
+    padding: 0;
+  }
+  .meeting-toolbar button > span {
+    display: none;
+  }
   .meeting-room {
     grid-template-columns: minmax(0, 1fr);
   }
   .meeting-room .meeting-mobile-archive {
     display: inline-flex;
+    border: 0;
+    background: transparent;
+    color: var(--muted);
   }
   .meeting-archive,
   .meeting-show-archive .meeting-detail {
@@ -552,10 +558,8 @@
   .meeting-show-archive .meeting-archive {
     display: block;
   }
-  .meeting-brand {
-    order: -1;
-    flex-basis: 100%;
-  }
+}
+@media (max-width: 620px) {
   .meeting-room:has(.meeting-capture-controls) .meeting-detail {
     padding-bottom: calc(70px + env(safe-area-inset-bottom));
   }

@@ -4,7 +4,9 @@ import android.animation.ValueAnimator;
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.view.Gravity;
+import android.text.TextUtils;
 import android.view.ViewGroup;
+import android.widget.TextView;
 import android.view.animation.PathInterpolator;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -45,6 +47,18 @@ final class NativeDrawer extends NativeSwipeLayout {
         sheet.setClickable(true);
         sheet.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         addView(sheet, new FrameLayout.LayoutParams(ui.dp(right ? 360 : 298), -1, right ? Gravity.END : Gravity.START));
+    }
+
+    void addHeading(NativeUi ui, String name, String closeLabel, Runnable close) {
+        LinearLayout header = ui.row();
+        header.setPadding(ui.dp(16), 0, ui.dp(8), 0);
+        TextView title = ui.bold(name, 15);
+        title.setSingleLine(true);
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        header.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+        header.addView(ui.icon("close", 18, ui.t(closeLabel), close));
+        sheet.addView(header, new LinearLayout.LayoutParams(-1, ui.dp(56)));
+        sheet.addView(ui.divider());
     }
 
     void show() {

@@ -23,6 +23,7 @@ import { MarkdownMessage } from "../markdown-message";
 import { RenderBoundary } from "../render-boundary";
 import { PlainFileSource } from "../file-source";
 import { PanelResizeHandle } from "../panel-resize-handle";
+import { ProjectPluginTitle } from "../project-plugin-title";
 import { CustomSelect } from "../custom-select";
 import { appBasePath } from "../app-path";
 import { APIError } from "../api";
@@ -556,14 +557,10 @@ export function WikiReader({
           >
             <Menu size={17} />
           </button>
-          <span className="wiki-brand-mark">
+          <span className="wiki-brand-mark" aria-hidden="true">
             <BookOpen size={19} />
           </span>
-          <strong>Wiki</strong>
-          <span className="wiki-toolbar-divider" />
-          <span className="wiki-project-name">
-            {bundle?.project_name || t("Project Wiki")}
-          </span>
+          <ProjectPluginTitle feature="Wiki" project={bundle?.project_name} />
         </div>
         <div className="wiki-toolbar-actions">
           <div className="wiki-mode" aria-label={t("View")}>

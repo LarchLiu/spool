@@ -11,7 +11,7 @@ import {
   AudioLines,
   ChevronLeft,
   Cloud,
-  List,
+  Menu,
   Mic,
   Pause,
   Pencil,
@@ -48,6 +48,7 @@ import {
 } from "./meetings-model";
 import { MeetingPlayer, type MeetingSeek } from "./meetings-player";
 import { parsePreferences, preferencesStorageKey } from "./preferences";
+import { ProjectPluginTitle } from "./project-plugin-title";
 import {
   isDesktopChat,
   isMacDesktop,
@@ -392,6 +393,9 @@ function Meetings({
   const readOnly =
     (collection?.can_manage_recordings ?? project.can_create) === false;
   const discardLabel = t("meetings.discardLocalRecording");
+  const archiveLabel = t("meetings.archive");
+  const recordLabel = t("meetings.record");
+  const localStatus = local && t(statusKeys[local.status]);
   async function control(action: Parameters<typeof controlDesktopMeeting>[0]) {
     if (controlRequest.current || (action === "start" && !collection?.can_record)) return;
     const request = new AbortController();
@@ -429,46 +433,70 @@ function Meetings({
   return (
     <div className={`meeting-room${archive && collection ? " meeting-show-archive" : ""}`}>
       <header className="meeting-toolbar">
-        <button
-          className="meeting-mobile-archive"
-          type="button"
-          aria-expanded={archive && !!collection}
-          disabled={!collection}
-          onClick={() => setArchive(!archive)}
-        >
-          {archive ? (
-            <ChevronLeft size={16} aria-hidden="true" />
-          ) : (
-            <List size={16} aria-hidden="true" />
-          )}
-          {t("meetings.archive")}
-        </button>
         <div className="meeting-brand">
-          <AudioLines size={19} aria-hidden="true" />
-          <span>{project.name}</span>
-          <strong>{t("meetings.title")}</strong>
+          <button
+            className="meeting-mobile-archive"
+            type="button"
+            aria-label={archiveLabel}
+            title={archiveLabel}
+            aria-expanded={archive && !!collection}
+            aria-controls="meeting-archive"
+            disabled={!collection}
+            onClick={() => setArchive(!archive)}
+          >
+            {archive ? (
+              <ChevronLeft size={17} aria-hidden="true" />
+            ) : (
+              <Menu size={17} aria-hidden="true" />
+            )}
+          </button>
+          <AudioLines
+            size={19}
+            className="meeting-brand-mark"
+            aria-hidden="true"
+          />
+          <ProjectPluginTitle
+            feature={t("meetings.title")}
+            project={project.name}
+          />
         </div>
         {local && !capture && (
-          <button type="button" onClick={() => select(local.id ?? null, true)}>
-            {t(statusKeys[local.status])}
+          <button
+            type="button"
+            aria-label={localStatus}
+            title={localStatus}
+            onClick={() => select(local.id ?? null, true)}
+          >
+            {local.status === "paused" ? (
+              <Pause size={15} aria-hidden="true" />
+            ) : (
+              <AudioLines size={15} aria-hidden="true" />
+            )}
+            <span>{localStatus}</span>
           </button>
         )}
         {native.snapshot.supported && !local && (
           <button
             className="meeting-record"
             type="button"
+            aria-label={recordLabel}
+            title={recordLabel}
             disabled={
               pending || !collection?.can_record || !!native.snapshot.state
             }
             onClick={() => void control("start")}
           >
             <Mic size={15} aria-hidden="true" />
-            {t("meetings.record")}
+            <span>{recordLabel}</span>
           </button>
         )}
       </header>
-      <aside className="meeting-archive" aria-label={t("meetings.archive")}>
-        <h2>{t("meetings.archive")}</h2>
+      <aside
+        id="meeting-archive"
+        className="meeting-archive"
+        aria-label={archiveLabel}
+      >
+        <h2>{archiveLabel}</h2>
         {list.map((meeting) => (
           <button
             key={meeting.id}

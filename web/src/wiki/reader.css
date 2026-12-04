@@ -329,26 +329,13 @@
 .wiki-question-window .direct-message-drag > small {
   margin-left: auto;
 }
-.wiki-brand strong {
-  font-size: 15px;
-  font-weight: 650;
-  letter-spacing: -0.4px;
-}
 .wiki-brand-mark {
   color: var(--color-primary);
   display: flex;
+  flex: none;
 }
-.wiki-toolbar-divider {
-  height: 16px;
-  width: 1px;
-  background: var(--line);
-  margin: 0 2px;
-}
-.wiki-project-name {
-  color: var(--muted);
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+.wiki-toolbar-actions {
+  flex: none;
 }
 .wiki-mode {
   display: flex;
@@ -1265,6 +1252,9 @@
     padding-left: 8px;
     gap: 6px;
   }
+  .wiki-shell .wiki-mode button {
+    padding-inline: 5px;
+  }
 }
 @media (min-width: 1600px) {
   .wiki-inspector {
@@ -1314,13 +1304,6 @@
   .wiki-brand,
   .wiki-toolbar-actions {
     gap: 6px;
-  }
-  .wiki-toolbar-divider,
-  .wiki-project-name {
-    display: none;
-  }
-  .wiki-brand strong {
-    font-size: 14px;
   }
   .wiki-mode button {
     padding: 6px 8px;
