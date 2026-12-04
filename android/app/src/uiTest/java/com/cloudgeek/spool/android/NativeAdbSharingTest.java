@@ -5,6 +5,7 @@ import static org.junit.Assert.*;
 import android.app.Application;
 import android.app.Notification;
 import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.net.nsd.NsdManager;
@@ -72,6 +73,66 @@ public class NativeAdbSharingTest {
             assertNotNull(intent);
             return intent;
         }
+    }
+
+    @Test @Config(sdk = {30, 35})
+    public void pairingUsesAnInlineReplyWithoutOpeningTheApp() throws Exception {
+        Owner owner = new Owner();
+        owner.share.phase = AdbShare.Phase.UNPAIRED;
+        // Android grants this merged AndroidX signature permission on installation.
+        Shadows.shadowOf(owner.app).grantPermissions(owner.app.getPackageName() + ".DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION");
+        NotificationManager manager = owner.app.getSystemService(NotificationManager.class);
+        ServiceController<AdbShareService> controller = Robolectric.buildService(AdbShareService.class).create();
+        AdbShareService service = controller.get();
+        try {
+            service.onStartCommand(owner.show(), 0, 1);
+            Notification notice = notice(manager, "Home");
+            assertNull("Tapping the pairing notification must not pause Wireless debugging", notice.contentIntent);
+            assertEquals(NotificationManager.IMPORTANCE_HIGH, manager.getNotificationChannel(notice.getChannelId()).getImportance());
+            assertNull(manager.getNotificationChannel(notice.getChannelId()).getSound());
+            assertFalse(manager.getNotificationChannel(notice.getChannelId()).shouldVibrate());
+            Notification.Action reply = notice.actions[0];
+            assertEquals(Notification.Action.SEMANTIC_ACTION_REPLY, reply.getSemanticAction());
+            assertFalse(androidx.core.app.NotificationCompat.getAction(notice, 0).getShowsUserInterface());
+            assertFalse(reply.getAllowGeneratedReplies());
+            assertEquals(1, reply.getRemoteInputs().length);
+            assertTrue(reply.getRemoteInputs()[0].getAllowFreeFormInput());
+            // SystemUI recognizes inline input through the rendered action's framework tag.
+            View expanded = Notification.Builder.recoverBuilder(owner.app, notice).createBigContentView()
+                    .apply(owner.app, new android.widget.FrameLayout(owner.app));
+            android.view.ViewGroup actions = expanded.findViewById(owner.app.getResources().getIdentifier("actions", "id", "android"));
+            Object inputs = actions.getChildAt(0).getTag(owner.app.getResources().getIdentifier("remote_input_tag", "id", "android"));
+            assertTrue(inputs instanceof android.app.RemoteInput[]);
+            assertTrue(((android.app.RemoteInput[]) inputs)[0].getAllowFreeFormInput());
+            assertTrue(Shadows.shadowOf(reply.actionIntent).isServiceIntent());
+            assertEquals(0, Shadows.shadowOf(reply.actionIntent).getFlags() & PendingIntent.FLAG_IMMUTABLE);
+            if (android.os.Build.VERSION.SDK_INT >= 31)
+                assertNotEquals(0, Shadows.shadowOf(reply.actionIntent).getFlags() & PendingIntent.FLAG_MUTABLE);
+
+            // Exercise the actual PendingIntent delivery, including SystemUI's RemoteInput payload.
+            reply.actionIntent.send(owner.app, 0, pairReply(reply, "123456"));
+            Intent delivered = Shadows.shadowOf(owner.app).getNextStartedService();
+            assertNotNull(delivered);
+            service.onStartCommand(delivered, 0, 2);
+            assertEquals(List.of("123456"), owner.codes);
+            assertNull(Shadows.shadowOf(owner.app).getNextStartedActivity());
+            // A plain click without inline input must neither submit an empty code nor launch UI.
+            service.onStartCommand(Shadows.shadowOf(reply.actionIntent).getSavedIntent(), 0, 3);
+            assertEquals(List.of("123456"), owner.codes);
+
+            owner.share.phase = AdbShare.Phase.PAIRING;
+            assertTrue(AdbShareService.show(owner.app, owner, owner.share, "Home", "en"));
+            Notification working = notice(manager, "Home");
+            assertNull(working.contentIntent);
+            assertEquals(1, working.actions.length);
+            owner.share.phase = AdbShare.Phase.ONLINE;
+            assertTrue(AdbShareService.show(owner.app, owner, owner.share, "Home", "en"));
+            Notification online = notice(manager, "Home");
+            assertEquals("adb-share", online.getChannelId());
+            assertEquals(NotificationManager.IMPORTANCE_LOW, manager.getNotificationChannel(online.getChannelId()).getImportance());
+            assertNotNull(online.contentIntent);
+            assertEquals(1, Shadows.shadowOf(manager).getAllNotifications().size());
+        } finally { AdbShareService.end(owner.app, owner); controller.destroy(); }
     }
 
     @Test public void oldNotificationActionsDoNotAffectANewShare() {
@@ -271,6 +332,32 @@ public class NativeAdbSharingTest {
             assertEquals(1, owner.notificationFailures);
             assertTrue(Shadows.shadowOf(service).isForegroundStopped());
         } finally { AdbShareService.end(owner.app, owner); controller.destroy(); }
+    }
+
+    @Test public void blockingPairingNotificationsEndsOnlySharesWaitingForACode() {
+        Owner home = new Owner(), office = new Owner();
+        home.share.phase = AdbShare.Phase.UNPAIRED;
+        office.share.phase = AdbShare.Phase.ONLINE;
+        NotificationManager manager = home.app.getSystemService(NotificationManager.class);
+        ServiceController<AdbShareService> controller = Robolectric.buildService(AdbShareService.class).create();
+        try {
+            controller.get().onStartCommand(home.show(), 0, 1);
+            assertTrue(AdbShareService.show(office.app, office, office.share, "Office", "en"));
+            String channel = notice(manager, "Home").getChannelId();
+            manager.deleteNotificationChannel(channel);
+            manager.createNotificationChannel(new android.app.NotificationChannel(channel, "ADB pairing", NotificationManager.IMPORTANCE_NONE));
+            assertFalse(AdbShareService.canNotify(home.app, home.share));
+            assertTrue(AdbShareService.canNotify(office.app, office.share));
+            home.app.sendBroadcast(new Intent(NotificationManager.ACTION_NOTIFICATION_CHANNEL_BLOCK_STATE_CHANGED)
+                    .setPackage(home.app.getPackageName())
+                    .putExtra(NotificationManager.EXTRA_NOTIFICATION_CHANNEL_ID, channel));
+            idle();
+            assertEquals(1, home.notificationFailures);
+            assertEquals(0, office.notificationFailures);
+            assertEquals(1, Shadows.shadowOf(manager).getAllNotifications().size());
+            assertNotNull(notice(manager, "Office"));
+            assertFalse(Shadows.shadowOf(controller.get()).isForegroundStopped());
+        } finally { AdbShareService.end(home.app, home); AdbShareService.end(office.app, office); controller.destroy(); }
     }
 
     @Test public void disablingAppNotificationsWithoutABroadcastEndsTheShare() {

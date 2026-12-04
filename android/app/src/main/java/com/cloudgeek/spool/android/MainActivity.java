@@ -7192,7 +7192,7 @@ public final class MainActivity extends Activity {
 
         private void changed() {
             if (share.active()) {
-                if (!AdbShareService.canNotify(MainActivity.this)) share.notificationUnavailable();
+                if (!AdbShareService.canNotify(MainActivity.this, share)) share.notificationUnavailable();
                 else if (!AdbShareService.show(MainActivity.this, this, share, server.displayName(), locale())) share.foregroundUnavailable();
             } else AdbShareService.end(MainActivity.this, this);
             if (server.id.equals(serverProfiles.selected)) bindAdbSettings();

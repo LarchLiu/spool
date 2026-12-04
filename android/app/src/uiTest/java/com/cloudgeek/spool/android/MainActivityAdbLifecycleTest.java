@@ -27,15 +27,20 @@ import spoolnet.EventListener;
 public class MainActivityAdbLifecycleTest {
     @Implements(value = Client.class, isInAndroidSdk = false)
     public static class ShadowClient extends MainActivityGoalTest.ShadowClient {
-        EventListener adb;
+        EventListener adb, pairing;
         ADBStream stream;
-        String adbAuth;
+        String adbAuth, pairingCode, pairingAuth;
+        long pairingPort;
         int attaches, networkChanges;
         @Implementation protected ADBStream shareADB(String csrf, String device, long port, EventListener listener) {
             attaches++; adb = listener; adbAuth = csrf; stream = new ADBStream();
             adb.onEvent("ready", "{\"serial\":\"127.0.0.1:41000\"}");
             adb.onEvent("state", "{\"state\":\"online\"}");
             return stream;
+        }
+        @Implementation protected ADBStream pairADB(String csrf, String code, long port, EventListener listener) {
+            pairingAuth = csrf; pairingCode = code; pairingPort = port; pairing = listener;
+            return new ADBStream();
         }
         @Override @Implementation protected void networkChanged() {
             networkChanges++;
@@ -70,14 +75,61 @@ public class MainActivityAdbLifecycleTest {
         android.content.Context context = org.robolectric.RuntimeEnvironment.getApplication();
         android.app.NotificationManager manager = context.getSystemService(android.app.NotificationManager.class);
         manager.createNotificationChannel(new android.app.NotificationChannel("adb-share", "ADB bridge", android.app.NotificationManager.IMPORTANCE_LOW));
+        manager.createNotificationChannel(new android.app.NotificationChannel("adb-pairing", "ADB pairing", android.app.NotificationManager.IMPORTANCE_HIGH));
         manager.createNotificationChannel(new android.app.NotificationChannel("other", "Other", android.app.NotificationManager.IMPORTANCE_LOW));
         manager.notify(42, new android.app.Notification.Builder(context, "adb-share").setSmallIcon(R.drawable.web_icon_smartphone).setOngoing(true).build());
+        manager.notify(43, new android.app.Notification.Builder(context, "adb-pairing").setSmallIcon(R.drawable.web_icon_smartphone).setOngoing(true).build());
         manager.notify(900, new android.app.Notification.Builder(context, "other").setSmallIcon(R.drawable.web_icon_smartphone).setContentTitle("Keep this").build());
         try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(false)) {
             java.util.List<android.app.Notification> notices = Shadows.shadowOf(manager).getAllNotifications();
             assertEquals(1, notices.size());
             assertEquals("Keep this", notices.get(0).extras.getString(android.app.Notification.EXTRA_TITLE));
-        } finally { manager.cancel(42); manager.cancel(900); }
+        } finally { manager.cancel(42); manager.cancel(43); manager.cancel(900); }
+    }
+
+    @Test public void notificationPairsAndResumesSharingWhileTheActivityStaysInTheBackground() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(false)) {
+            ShadowClient transport = start(h);
+            org.robolectric.android.controller.ServiceController<AdbShareService> service =
+                    org.robolectric.Robolectric.buildService(AdbShareService.class).create();
+            try {
+                android.app.Application app = org.robolectric.RuntimeEnvironment.getApplication();
+                service.get().onStartCommand(Shadows.shadowOf(app).getNextStartedService(), 0, 1);
+                transport.adb.onEvent("closed", "{code:'unpaired'}");
+                Shadows.shadowOf(Looper.getMainLooper()).idle();
+                AdbShare share = h.get("adbShare");
+                assertEquals(AdbShare.Phase.UNPAIRED, share.phase);
+                h.controller.pause().stop();
+                android.app.Notification notification = Shadows.shadowOf(app.getSystemService(android.app.NotificationManager.class))
+                        .getAllNotifications().get(0);
+                assertNull(notification.contentIntent);
+                android.app.Notification.Action reply = notification.actions[0];
+                android.content.Intent result = new android.content.Intent();
+                android.os.Bundle values = new android.os.Bundle();
+                values.putCharSequence(reply.getRemoteInputs()[0].getResultKey(), "012345");
+                android.app.RemoteInput.addResultsToIntent(reply.getRemoteInputs(), result, values);
+                reply.actionIntent.send(app, 0, result);
+                service.get().onStartCommand(Shadows.shadowOf(app).getNextStartedService(), 0, 2);
+                assertEquals(AdbShare.Phase.PAIRING, share.phase);
+                org.robolectric.shadows.ShadowNsdManager nsd = Shadows.shadowOf(app.getSystemService(android.net.nsd.NsdManager.class));
+                android.net.nsd.NsdServiceInfo advertised = new android.net.nsd.NsdServiceInfo();
+                advertised.setServiceName("this-phone"); advertised.setServiceType(AdbDiscovery.PAIRING);
+                advertised.setHost(java.net.InetAddress.getByName("127.0.0.1")); advertised.setPort(44001);
+                nsd.getDiscoveryListeners(AdbDiscovery.PAIRING).get(0).onServiceFound(advertised);
+                Shadows.shadowOf(Looper.getMainLooper()).idle();
+                nsd.getResolveListeners(advertised).get(0).onServiceResolved(advertised);
+                Shadows.shadowOf(Looper.getMainLooper()).idle();
+                assertEquals("012345", transport.pairingCode);
+                assertEquals("test-csrf", transport.pairingAuth);
+                assertEquals(44001, transport.pairingPort);
+                transport.pairing.onEvent("paired", "{}");
+                Shadows.shadowOf(Looper.getMainLooper()).idle();
+                assertEquals(AdbShare.Phase.ONLINE, share.phase);
+                assertEquals(2, transport.attaches);
+                assertFalse(h.<Boolean>get("foreground"));
+                assertNull(Shadows.shadowOf(app).getNextStartedActivity());
+            } finally { service.destroy(); }
+        }
     }
 
     @Test public void twoServersKeepTheirTunnelsAcrossTabSwitchesAndStopIndependently() throws Exception {
