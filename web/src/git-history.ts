@@ -24,6 +24,7 @@ export function useGitHistory(
   refresh: number,
   retry: number,
   t: Translator,
+  suspended = false,
 ) {
   const [data, setData] = useState<GitView>();
   const [loading, setLoading] = useState(false);
@@ -34,6 +35,7 @@ export function useGitHistory(
   const more = useRef<(() => void) | undefined>(undefined);
   const loadMore = useCallback(() => more.current?.(), []);
   const key = JSON.stringify([scope, url]);
+  const mayRead = useEffectEvent(() => !suspended);
   const request = useEffectEvent((cursor: string | undefined, signal: AbortSignal) =>
     api<GitView>(
       base + url + (cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""),
@@ -61,6 +63,7 @@ export function useGitHistory(
       if (
         pending ||
         controller.signal.aborted ||
+        !mayRead() ||
         (additional && !snapshot?.next_cursor)
       )
         return;

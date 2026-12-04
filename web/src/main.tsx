@@ -349,6 +349,11 @@ function App() {
       ? chat
       : chats.find((item) => item.id === chatID);
   const chatLoading = !!chatID && chat?.id !== chatID;
+  const [openedMeetingNotesID, setOpenedMeetingNotesID] = useState("");
+  // Notes chats are not in navigation. Their deep-link snapshot identifies them
+  // before the chat's event stream supplies the selected chat.
+  const meetingNotes = !!chatID &&
+    (openedMeetingNotesID === chatID || selectedChat?.project_plugin === "meetings");
   // 任务页保留所选会话，但不显示它。
   const viewedChatID = user && !taskNavigation ? chatID : "";
   const viewedChat = useRef(viewedChatID);
@@ -524,7 +529,7 @@ function App() {
     leftWidth: number;
   }>();
   const visiblePanels = fitPanelLayout(
-    { ...panels, rightOpen: panels.rightOpen && !!user },
+    { ...panels, rightOpen: panels.rightOpen && !!user && !meetingNotes },
     viewportWidth,
     preferredPanel,
     historyScrollbarWidth,
@@ -604,15 +609,16 @@ function App() {
     setFileSidebarMobile(matchMedia("(max-width: 900px)").matches);
     setSidebar(false);
   }, []);
-  const [fileContext, setFileContext] = useState({ project, chatID });
+  const workspaceChatID = meetingNotes ? "" : chatID;
+  const [fileContext, setFileContext] = useState({ project, chatID: workspaceChatID });
   if (
     fileContext.project !== project ||
-    (chatID && fileContext.chatID !== chatID)
-  ) setFileContext({ project, chatID });
+    (workspaceChatID && fileContext.chatID !== workspaceChatID)
+  ) setFileContext({ project, chatID: workspaceChatID });
   // A same-project draft keeps browsing the current directory until its first
   // message creates a chat with its own workspace and file transport.
-  const fileChatID = (
-    chatID || (fileContext.project === project ? fileContext.chatID : "")
+  const fileChatID = meetingNotes ? undefined : (
+    workspaceChatID || (fileContext.project === project ? fileContext.chatID : "")
   ) || undefined;
   const sessionWorkspace = useSessionWorkspace(
     fileChatID,
@@ -847,8 +853,8 @@ function App() {
   } | null>(null);
   const localFileContext = useMemo(
     () => ({
-      openFile: project ? openLocalFile : undefined,
-      imageURL: project
+      openFile: project && !meetingNotes ? openLocalFile : undefined,
+      imageURL: project && !meetingNotes
         ? (target: LocalFileTarget) => projectFileURL(project, target.path, "image", fileChatID)
         : undefined,
       previewImage: (name: string, url: string) => setPreview({
@@ -856,7 +862,7 @@ function App() {
         url,
       }),
     }),
-    [project, fileChatID, openLocalFile],
+    [project, fileChatID, openLocalFile, meetingNotes],
   );
   const filesRef = useRef(files);
   filesRef.current = files;
@@ -2958,6 +2964,9 @@ function App() {
       chatID: chat.id,
       draftVersion,
     };
+    const notes = chat.project_plugin === "meetings";
+    setOpenedMeetingNotesID(notes ? chat.id : "");
+    if (notes) setFileSidebarMobile(false);
     setProject(chat.project_id);
     setChatID(chat.id);
     setSidebar(false);
@@ -3330,7 +3339,7 @@ function App() {
                 </span>
               )}
             </button>
-            {!(narrowLayout ? fileSidebarMobile : visiblePanels.rightOpen) && (
+            {!meetingNotes && !(narrowLayout ? fileSidebarMobile : visiblePanels.rightOpen) && (
               <button
                 className="icon"
                 aria-label={t("Open file sidebar")}
@@ -3978,7 +3987,7 @@ function App() {
           }}
         />
       )}
-      {user && !taskNavigation && <FileSidebar
+      {user && !taskNavigation && !meetingNotes && <FileSidebar
         project={projects.find((item) => item.id === project)}
         chatID={fileChatID}
         workspace={sessionWorkspace.workspace}
@@ -4034,7 +4043,7 @@ function App() {
     </div>
   );
   return (
-    <WebPanelNavigationContext.Provider value={openWebLink}>
+    <WebPanelNavigationContext.Provider value={meetingNotes ? undefined : openWebLink}>
       <LocalFileContext.Provider value={localFileContext}>
         {workspace}
       </LocalFileContext.Provider>

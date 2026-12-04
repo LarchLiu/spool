@@ -1843,6 +1843,8 @@
   "Meeting notes require exactly one backend: codex or claude": "議事録とタスクを作成するには、Codex または Claude Code のいずれかを選択してください。",
   "The selected Agent is unavailable for meeting notes": "選択したエージェントでは議事録とタスクを作成できません。",
   "Meeting notes already use a different Agent": "この会議では、別のエージェントが議事録とタスクの作成用に選択されています。",
+  "Meeting notes already use a different model selection": "この会議の議事録とタスクには、別のエージェント、モデル、または推論レベルが選択されています。",
+  "The selected model or reasoning level is unavailable for meeting notes": "選択したモデルまたは推論レベルは利用できません。選択し直してください。",
   "The meeting notes changed; review the current suggestions": "議事録が変更されました。現在のタスク候補を確認してください。",
   "Meeting suggestion is unavailable": "このタスク候補は利用できません。",
   "Invalid meeting draft request": "会議の下書き保存リクエストが無効です。",

@@ -101,12 +101,15 @@
 .meeting-archive p {
   padding-inline: 8px;
 }
-.meeting-archive > button {
+.meeting-room .meeting-archive > button {
   display: grid;
+  grid-template-columns: 14px minmax(0, 1fr);
+  align-items: start;
   justify-items: start;
+  column-gap: 6px;
   width: 100%;
   margin-block: 4px;
-  padding: 10px;
+  padding: 10px 7px;
   background: transparent;
   border-color: transparent;
   text-align: left;
@@ -115,7 +118,11 @@
   background: var(--elevated);
   border-color: var(--border-strong);
 }
-.meeting-archive > button > * {
+.meeting-archive > button > svg {
+  margin-top: 1px;
+}
+.meeting-archive > button > :not(svg) {
+  grid-column: 2;
   max-width: 100%;
   overflow-wrap: anywhere;
 }
@@ -487,8 +494,6 @@
   margin-top: 10px;
 }
 .meeting-notes-agents {
-  display: grid;
-  gap: 6px;
   min-inline-size: 0;
   margin: 0;
   padding: 0;
@@ -498,31 +503,23 @@
   margin-bottom: 6px;
   font-weight: 600;
 }
-.meeting-notes-agents label {
-  display: flex;
-  align-items: center;
-  min-height: 44px;
-  margin: 0;
-  padding: 8px 10px;
-  border: 1px solid var(--border-strong);
-  border-radius: 8px;
-  background: var(--surface);
-  cursor: pointer;
+.meeting-notes-agents .model-menu-inline {
+  position: static;
+  width: 100%;
+  max-width: none;
+  max-height: none;
+  box-shadow: none;
 }
-.meeting-notes-agents label:has(:checked) {
-  border-color: var(--color-primary);
-  background: var(--soft);
+.meeting-room .meeting-notes-agents .agent-model-option {
+  justify-content: space-between;
+  border: 0;
+  min-height: 40px;
+  background: transparent;
+  text-align: start;
 }
-.meeting-notes-agents label:has(:focus-visible) {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 2px;
-}
-.meeting-notes-agents input[type="radio"] {
-  flex: none;
-  min-height: auto;
-  padding: 0;
-  margin: 0 3px 0 0;
-  accent-color: var(--color-primary);
+.meeting-room .meeting-notes-agents .agent-model-option:hover,
+.meeting-room .meeting-notes-agents .agent-model-option.selected {
+  background: var(--selected);
 }
 .meeting-notes-agents-empty button {
   max-width: 100%;

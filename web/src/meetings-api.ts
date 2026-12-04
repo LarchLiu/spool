@@ -10,7 +10,7 @@ import type {
   MeetingNotesLink,
   MeetingSuggestion,
 } from "./meetings-model";
-import type { Backend } from "./types";
+import type { ModelSelection } from "./model-selection";
 
 export class MeetingAccountChanged extends Error {}
 
@@ -257,14 +257,14 @@ export function meetingsAPI(project: string, account: string) {
     },
     async notes(
       id: string,
-      backend: Backend,
+      { backend, model, effort }: ModelSelection,
       signal: AbortSignal,
       retryChatID?: string,
     ) {
       await meetingIdentity(account, signal);
       return api<MeetingNotesLink>(
         path(id, "/notes"),
-        { backend, ...(retryChatID && { retry_chat_id: retryChatID }) },
+        { backend, model, reasoning_effort: effort, ...(retryChatID && { retry_chat_id: retryChatID }) },
         signal,
       );
     },

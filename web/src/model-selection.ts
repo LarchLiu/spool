@@ -18,7 +18,7 @@ export class ModelSelectionMemory {
     models.set(selection.model, selection.effort);
   }
 
-  choose(agent: Agent, model: string): ModelSelection {
+  choose(agent: Pick<Agent, "backend" | "catalog">, model: string): ModelSelection {
     const selected = chooseModel(agent, model);
     const effort = this.efforts.get(agent.backend)?.get(model);
     const entry = agent.catalog.models?.find((item) => item.model === model);
@@ -34,10 +34,10 @@ export class ModelSelectionMemory {
   }
 }
 
-export function chooseModel(agent: Agent, model: string): ModelSelection {
+export function chooseModel(agent: Pick<Agent, "backend" | "catalog">, model: string): ModelSelection {
   const entry = agent.catalog.models?.find((item) => item.model === model);
   const effort =
-    (model === agent.catalog.defaultModel ? agent.catalog.defaultEffort : "") ||
+    (model && model === agent.catalog.defaultModel ? agent.catalog.defaultEffort : "") ||
     entry?.defaultReasoningEffort ||
     "";
   return {

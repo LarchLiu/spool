@@ -11,11 +11,12 @@ import android.media.AudioManager;
 import android.media.AudioRecord;
 import android.media.AudioRecordingConfiguration;
 import android.os.Looper;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.RadioButton;
 import android.widget.SeekBar;
 import android.widget.TextView;
 import java.io.File;
@@ -823,6 +824,149 @@ public class NativeMeetingTest {
         } finally { ReflectionHelpers.setField(capture, "active", null); }
     }
 
+    @Test @Config(qualifiers = "w360dp-h800dp-mdpi") @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void archiveKeepsOneLiveRowAndUsesTheMeetingTabs() throws Exception {
+        NativeMeetingCapture capture = NativeMeetingCapture.get(RuntimeEnvironment.getApplication());
+        var take = new NativeMeetingCapture.Take(project, "Release review", "Project", "en");
+        take.mode = NativeMeetingCapture.Mode.RECORDING;
+        short[] second = new short[NativeMeetingSpool.RATE];
+        take.captured(second, 0, second.length);
+        var auth = new NativeMeetingNetwork.Login(project.server(), project.origin(), project.account(), null, "mock-token", "en");
+        ReflectionHelpers.setField(capture, "active", take);
+        try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+            var ui = new NativeUi(controller.get(), false, "en");
+            var remote = new JSONObject().put("id", "local-meeting").put("title", take.title)
+                    .put("status", "recording").put("duration_ms", 1000).put("created_at", 1760000000000L);
+            var window = new NativeMeetingWindow(ui, project, capture, "Project", () -> auth, Runnable::run,
+                    (title, failed) -> fail("Unexpected capture start"), id -> {}, "", (login, scope) -> new NativeMeetingApi() {
+                        @Override public void close() {}
+                        @Override public void verify() {}
+                        @Override public JSONObject request(String id, String action, JSONObject body) throws Exception {
+                            assertEquals("read", action);
+                            if (!id.isEmpty()) return remote;
+                            return new JSONObject().put("meetings", take.job == null ? new JSONArray() : new JSONArray().put(remote));
+                        }
+                    });
+            window.show();
+            try {
+                idle(0);
+                View root = window.getWindow().getDecorView();
+                View archive = find(root, v -> ui.t("meetings.archive").equals(v.getContentDescription()));
+                assertNotNull(archive); archive.performClick(); idle(250);
+                View drawer = find(root, v -> v instanceof NativeDrawer);
+                ViewGroup row = archiveRow(drawer, take.title);
+                assertTrue(row.isSelected()); assertText(row, "00:01");
+                take.captured(second, 0, second.length); idle(250);
+                assertSame(row, archiveRow(drawer, take.title)); assertText(row, "00:02");
+                layoutMeeting(root, 360);
+                ProjectPluginScreenshots.capture(root, "meetings-ui", "android-archive-recording-360");
+                row.performClick(); idle(250);
+                assertNotNull(find(root, v -> v instanceof NativeMeetingWaveform));
+
+                take.job = new NativeMeetingSpool(tmp.newFolder()).create(project, take.title, "Android");
+                take.job.identify("local-meeting");
+                take.mode = NativeMeetingCapture.Mode.PAUSED; capture.changed(take); idle(0);
+                archive.performClick(); idle(250); layoutMeeting(root, 360);
+                drawer = find(root, v -> v instanceof NativeDrawer);
+                row = archiveRow(drawer, take.title);
+                assertTrue(row.isSelected());
+                View status = assertText(row, ui.t("meetings.statusPaused"));
+                assertEquals(1, ((ViewGroup) row.getParent()).getChildCount());
+                View metadata = find(row, view -> view instanceof TextView text && text.getText().toString().endsWith(" · 00:02"));
+                assertNotNull(metadata);
+                ImageView icon = (ImageView) find(row, view -> view instanceof ImageView);
+                assertNotNull(icon);
+                assertFalse(icon.isImportantForAccessibility());
+                assertEquals(((TextView) assertText(row, take.title)).getCurrentTextColor(), icon.getImageTintList().getDefaultColor());
+                int[] headingAt = new int[2], iconAt = new int[2], titleAt = new int[2], metadataAt = new int[2], statusAt = new int[2];
+                assertText(drawer, ui.t("meetings.archive")).getLocationInWindow(headingAt);
+                icon.getLocationInWindow(iconAt);
+                assertText(row, take.title).getLocationInWindow(titleAt);
+                metadata.getLocationInWindow(metadataAt);
+                status.getLocationInWindow(statusAt);
+                assertEquals(headingAt[0], iconAt[0]);
+                assertTrue(iconAt[0] + icon.getWidth() < titleAt[0]);
+                assertEquals(titleAt[0], metadataAt[0]);
+                assertEquals(titleAt[0], statusAt[0]);
+                ProjectPluginScreenshots.capture(root, "meetings-ui", "android-archive-360");
+                row.performClick(); idle(250);
+                NativeTabs tabs = (NativeTabs) find(root, v -> v instanceof NativeTabs);
+                assertNotNull(tabs);
+                assertTrue(tabs.button("transcript").createAccessibilityNodeInfo().isSelected());
+                tabs.button("notes").performClick(); idle(0);
+                assertTrue(tabs.button("notes").createAccessibilityNodeInfo().isSelected());
+                assertFalse(tabs.button("transcript").isSelected());
+                layoutMeeting(root, 220);
+                assertTrue(tabs.tabs.getWidth() > tabs.scroll.getWidth());
+                tabs.button("notes").dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT));
+                idle(0); layoutMeeting(root, 220);
+                assertTrue(tabs.button("tasks").isSelected());
+                assertFalse(tabs.button("notes").isSelected());
+                assertTrue(tabs.scroll.getScrollX() > 0);
+                assertTrue(tabs.button("tasks").getRight() <= tabs.scroll.getScrollX() + tabs.scroll.getWidth());
+                idle(250);
+                ProjectPluginScreenshots.capture(tabs, "meetings-ui", "android-tabs-narrow-220");
+                layoutMeeting(root, 360); idle(250);
+                ProjectPluginScreenshots.capture(root, "meetings-ui", "android-tabs-360");
+            } finally { window.dismiss(); }
+        } finally { ReflectionHelpers.setField(capture, "active", null); }
+    }
+
+    @Test @Config(qualifiers = "w360dp-h800dp-mdpi") @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void titleEditorValidatesUtf8AndPreservesInputAfterFailure() throws Exception {
+        NativeMeetingCapture capture = NativeMeetingCapture.get(RuntimeEnvironment.getApplication());
+        var auth = new NativeMeetingNetwork.Login(project.server(), project.origin(), project.account(), null, "mock-token", "en");
+        AtomicInteger edits = new AtomicInteger();
+        try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+            var ui = new NativeUi(controller.get(), false, "en");
+            var detail = new JSONObject().put("id", "meeting").put("status", "complete").put("title", "Release review").put("can_manage", true);
+            var window = new NativeMeetingWindow(ui, project, capture, "Project", () -> auth, Runnable::run,
+                    (title, failed) -> fail("Unexpected recording"), id -> {}, "meeting", (login, scope) -> new NativeMeetingApi() {
+                        @Override public void close() {}
+                        @Override public void verify() {}
+                        @Override public JSONObject request(String id, String action, JSONObject body) throws Exception {
+                            assertEquals("meeting", id);
+                            if (action.equals("edit")) {
+                                assertEquals("Updated 标题", body.getString("title"));
+                                if (edits.incrementAndGet() == 1) throw new NativeMeetingNetwork.Failure(409, "Retry this edit");
+                                detail.put("title", body.getString("title"));
+                            } else assertEquals("read", action);
+                            return detail;
+                        }
+                    });
+            window.show();
+            try {
+                idle(0);
+                View root = window.getWindow().getDecorView();
+                View edit = find(root, v -> ui.t("meetings.editTitle").equals(v.getContentDescription()));
+                assertNotNull(edit); edit.performClick();
+                NativeDialog dialog = (NativeDialog) org.robolectric.shadows.ShadowDialog.getLatestDialog();
+                View editor = dialog.getWindow().getDecorView();
+                var input = (android.widget.EditText) find(editor, v -> v instanceof android.widget.EditText);
+                assertEquals("Release review", input.getText().toString());
+                View save = assertText(dialog.actions, ui.t("Save"));
+                input.setText("  "); assertFalse(save.isEnabled());
+                input.setText("界".repeat(171)); assertFalse(save.isEnabled());
+                assertTrue(dialog.error.isShown());
+                assertText(editor, ui.t("meetings.labelTooLong", "count", 512));
+                input.setText("  Updated 标题  "); assertTrue(save.isEnabled());
+                layoutMeeting(editor, 360);
+                ProjectPluginScreenshots.capture(editor, "meetings-ui", "android-edit-title-360");
+                save.performClick(); idle(0);
+                assertTrue(dialog.isShowing()); assertTrue(save.isEnabled());
+                assertEquals("  Updated 标题  ", input.getText().toString());
+                assertText(editor, "Retry this edit");
+                save.performClick(); idle(0);
+                assertFalse(dialog.isShowing()); assertText(root, "Updated 标题"); assertEquals(2, edits.get());
+
+                find(root, v -> ui.t("meetings.editTitle").equals(v.getContentDescription())).performClick();
+                NativeDialog revoked = (NativeDialog) org.robolectric.shadows.ShadowDialog.getLatestDialog();
+                detail.put("can_manage", false); idle(4_100);
+                assertFalse(revoked.isShowing()); assertEquals(2, edits.get());
+            } finally { window.dismiss(); }
+        }
+    }
+
     @Test public void anotherMeetingStillPlaysAvailableChunksWhileThisDeviceRecords() throws Exception {
         NativeMeetingCapture capture = NativeMeetingCapture.get(RuntimeEnvironment.getApplication());
         try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
@@ -863,7 +1007,8 @@ public class NativeMeetingTest {
         }
     }
 
-    @Test public void notesAndTasksShareOneExplicitAgentSelectionAndOneResult() throws Exception {
+    @Test @Config(qualifiers = "w360dp-h800dp-mdpi") @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void notesAndTasksShareOneExplicitModelSelectionAndOneResult() throws Exception {
         try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
             var ui = new NativeUi(controller.get(), false, "en");
             var api = new NotesApi("codex", "claude");
@@ -871,26 +1016,49 @@ public class NativeMeetingTest {
             try {
                 View root = window.getWindow().getDecorView();
                 assertText(root, ui.t("meetings.tasks")).performClick();
-                assertText(root, ui.t("meetings.generateNotes")).performClick();
-                AlertDialog dialog = (AlertDialog) org.robolectric.shadows.ShadowDialog.getLatestDialog();
-                View picker = dialog.getWindow().getDecorView();
-                var confirm = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+                assertText(root, ui.t("meetings.noTasks"));
+                String generate = ui.t("meetings.generateNotes");
+                assertText(root, generate).performClick();
+                NativeDialog dialog = latestNotesDialog();
+                var confirm = assertText(dialog.actions, generate);
                 assertFalse(confirm.isEnabled());
                 idle(0);
-                var codex = (RadioButton) assertText(picker, "Codex");
-                var claude = (RadioButton) assertText(picker, "Claude Code");
-                assertFalse(codex.isChecked()); assertFalse(claude.isChecked()); assertFalse(confirm.isEnabled());
-                assertText(picker, ui.t("meetings.notesConfirm"));
-                claude.performClick();
-                assertText(picker, ui.t("meetings.notesSendTo", "agent", "Claude Code"));
+                assertText(dialog.body, ui.t("meetings.notesConfirm"));
+                var codex = modelOption(dialog, "Codex model");
+                var claude = modelOption(dialog, "Claude model");
+                assertFalse(codex.isSelected()); assertFalse(claude.isSelected()); assertFalse(confirm.isEnabled());
+                assertNull(find(dialog.body, v -> v instanceof NativeReasoningSlider));
+                assertNull(find(dialog.body, v -> ui.t("CLI default").equals(v.getContentDescription())));
+                assertTrue(claude.performClick());
+                assertText(dialog.body, ui.t("meetings.notesSendTo", "agent", "Claude Code"));
+                NativeReasoningSlider slider = (NativeReasoningSlider) find(dialog.body, v -> v instanceof NativeReasoningSlider);
+                assertNotNull(slider);
+                assertTrue(slider.onKeyDown(KeyEvent.KEYCODE_DPAD_RIGHT, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT)));
                 assertTrue(confirm.isEnabled()); assertEquals(0, api.posts);
+                View picker = dialog.getWindow().getDecorView();
+                layoutMeeting(picker, 360);
+                ProjectPluginScreenshots.capture(picker, "meetings-ui", "android-model-picker-360");
                 confirm.performClick(); idle(0);
                 assertEquals(1, api.posts);
                 assertEquals("claude", api.backend);
-                assertText(root, "Review milestones"); assertText(root, ui.t("meetings.notesGeneratedBy", "agent", "Claude Code"));
+                assertEquals("claude-model", api.model);
+                assertEquals("low", api.effort);
+                String credit = ui.t("meetings.notesGeneratedBy", "agent", "Claude Code · claude-model · " + ui.t("Low"));
+                assertText(root, "Review milestones");
+                assertText(root, "Confirm the release dates.");
+                assertTrue(assertText(root, ui.t("meetings.reviewDraft")).isEnabled());
+                assertText(root, credit);
+                assertText(root, ui.t("meetings.openNotesChat"));
+                assertNull(find(root, v -> v instanceof TextView text && "The team agreed on milestones.".contentEquals(text.getText())));
+                layoutMeeting(root, 360);
+                ProjectPluginScreenshots.capture(root, "meetings-ui", "android-suggested-tasks-360");
                 assertText(root, ui.t("meetings.notes")).performClick(); idle(0);
                 assertText(root, "The team agreed on milestones.");
-                assertText(root, ui.t("meetings.notesGeneratedBy", "agent", "Claude Code"));
+                assertNull(find(root, v -> v instanceof TextView text && "Review milestones".contentEquals(text.getText())));
+                assertText(root, credit);
+                assertText(root, ui.t("meetings.openNotesChat"));
+                layoutMeeting(root, 360); idle(250);
+                ProjectPluginScreenshots.capture(root, "meetings-ui", "android-notes-360");
                 assertEquals(1, api.posts);
             } finally { window.dismiss(); }
         }
@@ -904,20 +1072,32 @@ public class NativeMeetingTest {
             try {
                 View root = window.getWindow().getDecorView();
                 assertText(root, ui.t("meetings.notes")).performClick();
-                assertText(root, ui.t("meetings.generateNotes")).performClick(); idle(0);
-                AlertDialog empty = (AlertDialog) org.robolectric.shadows.ShadowDialog.getLatestDialog();
-                assertText(empty.getWindow().getDecorView(), ui.t("meetings.noNotesAgents"));
-                assertFalse(empty.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled());
-                empty.getButton(AlertDialog.BUTTON_NEGATIVE).performClick(); idle(0);
+                String generate = ui.t("meetings.generateNotes");
+                api.discoveryFails = true;
+                assertText(root, generate).performClick(); idle(0);
+                NativeDialog dialog = latestNotesDialog();
+                View confirm = assertText(dialog.actions, generate);
+                View retry = assertText(dialog.body, ui.t("Retry"));
+                assertText(dialog.body, ui.t("meetings.loadNotesAgentsFailed"));
+                assertFalse(confirm.isEnabled());
+
+                api.discoveryFails = false;
+                retry.performClick(); idle(0);
+                assertText(dialog.body, ui.t("meetings.noNotesAgents"));
+                assertFalse(confirm.isEnabled());
+
+                api.agents = List.of("claude"); api.legacy = true;
+                retry.performClick(); idle(0);
+                assertText(dialog.body, ui.t("meetings.noNotesAgents"));
+                assertFalse(confirm.isEnabled());
                 assertEquals(0, api.posts);
 
-                api.agents = List.of("claude"); api.reject = true;
-                assertText(root, ui.t("meetings.generateNotes")).performClick(); idle(0);
-                AlertDialog retry = (AlertDialog) org.robolectric.shadows.ShadowDialog.getLatestDialog();
-                assertFalse(retry.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled());
-                assertText(retry.getWindow().getDecorView(), "Claude Code").performClick();
-                retry.getButton(AlertDialog.BUTTON_POSITIVE).performClick(); idle(0);
-                idle(4_100); // A successful detail poll must not erase the refusal.
+                api.legacy = false; api.reject = true;
+                retry.performClick(); idle(0);
+                assertFalse(confirm.isEnabled());
+                modelOption(dialog, "Claude model").performClick();
+                confirm.performClick(); idle(0);
+                idle(4_100); // 成功轮询不能清除提交错误。
                 assertText(root, "The selected Agent is no longer available");
                 assertText(root, ui.t("meetings.tasks")).performClick(); idle(0);
                 assertText(root, "The selected Agent is no longer available");
@@ -926,26 +1106,82 @@ public class NativeMeetingTest {
         }
     }
 
-    @Test public void retryNotesUsesTheFailedRunIdAndPrefersTheNewResultOverStaleDetail() throws Exception {
+    @Test @Config(qualifiers = "w360dp-h800dp-mdpi") @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void retryNotesUsesTheFailedRunIdAndPrefersTheNewResultOverStaleDetail() throws Exception {
         try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
             var ui = new NativeUi(controller.get(), false, "en");
             var api = new NotesApi("codex");
-            api.retry = true;
+            api.retry = api.emptyCatalog = true;
             var window = notesWindow(ui, api);
             try {
                 View root = window.getWindow().getDecorView();
                 assertText(root, ui.t("meetings.notes")).performClick(); idle(0);
                 assertText(root, ui.t("meetings.notesFailed"));
-                assertText(root, ui.t("meetings.retryNotes")).performClick(); idle(0);
-                AlertDialog dialog = (AlertDialog) org.robolectric.shadows.ShadowDialog.getLatestDialog();
-                assertText(dialog.getWindow().getDecorView(), "Codex").performClick();
-                dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick(); idle(0);
+                String retry = ui.t("meetings.retryNotes");
+                assertText(root, retry).performClick(); idle(0);
+                NativeDialog dialog = latestNotesDialog();
+                View confirm = assertText(dialog.actions, retry);
+                assertFalse(confirm.isEnabled());
+                modelOption(dialog, ui.t("CLI default")).performClick();
+                assertTrue(confirm.isEnabled());
+                View picker = dialog.getWindow().getDecorView();
+                layoutMeeting(picker, 360);
+                ProjectPluginScreenshots.capture(picker, "meetings-ui", "android-retry-picker-360");
+                confirm.performClick(); idle(0);
                 assertEquals(1, api.posts); assertEquals("codex", api.backend);
+                assertEquals("", api.model); assertEquals("", api.effort);
                 idle(4_100); // 旧详情不能覆盖 POST 已确认的新尝试。
                 assertText(root, "The team agreed on milestones.");
-                assertNull(find(root, view -> view instanceof TextView text && ui.t("meetings.retryNotes").contentEquals(text.getText())));
+                assertText(root, ui.t("meetings.notesGeneratedBy", "agent", "Codex"));
+                assertNull(find(root, view -> view instanceof TextView text && retry.contentEquals(text.getText())));
             } finally { window.dismiss(); }
         }
+    }
+
+    @Test public void notesSelectionCannotSubmitAfterPermissionChangeOrBackground() throws Exception {
+        try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+            var ui = new NativeUi(controller.get(), false, "en");
+            var api = new NotesApi("codex");
+            var window = notesWindow(ui, api);
+            try {
+                View root = window.getWindow().getDecorView();
+                String generate = ui.t("meetings.generateNotes");
+                assertText(root, ui.t("meetings.notes")).performClick();
+                assertText(root, generate).performClick(); idle(0);
+                NativeDialog dialog = latestNotesDialog();
+                modelOption(dialog, "Codex model").performClick();
+                View confirm = assertText(dialog.actions, generate);
+                assertTrue(confirm.isEnabled());
+                api.canManage = false;
+                idle(4_100);
+                assertFalse(dialog.isShowing());
+                confirm.performClick(); idle(0);
+                assertEquals(0, api.posts);
+                assertNull(find(root, v -> v instanceof Button button && generate.contentEquals(button.getText())));
+
+                api.canManage = true;
+                idle(4_100);
+                assertText(root, generate).performClick(); idle(0);
+                dialog = latestNotesDialog();
+                modelOption(dialog, "Codex model").performClick();
+                confirm = assertText(dialog.actions, generate);
+                assertTrue(confirm.isEnabled());
+                window.background();
+                confirm.performClick(); idle(0);
+                assertFalse(dialog.isShowing());
+                assertEquals(0, api.posts);
+            } finally { window.dismiss(); }
+        }
+    }
+
+    private static NativeDialog latestNotesDialog() {
+        return (NativeDialog) org.robolectric.shadows.ShadowDialog.getLatestDialog();
+    }
+    private static View modelOption(NativeDialog dialog, String label) {
+        View option = find(dialog.body, view -> view.isClickable() && label.contentEquals(
+                view.getContentDescription() == null ? "" : view.getContentDescription()));
+        assertNotNull(label, option);
+        return option;
     }
 
     @Test public void refreshDoesNotClearAnActionError() throws Exception {
@@ -974,8 +1210,9 @@ public class NativeMeetingTest {
     private static final class NotesApi {
         List<String> agents;
         int posts;
-        String backend = "";
-        boolean reject, retry;
+        String backend = "", model = "", effort = "";
+        boolean reject, retry, discoveryFails, legacy, emptyCatalog;
+        boolean canManage = true;
         NotesApi(String... agents) { this.agents = List.of(agents); }
         NativeMeetingApi open() {
             return new NativeMeetingApi() {
@@ -990,29 +1227,42 @@ public class NativeMeetingTest {
             assertEquals("meeting", id);
             return switch (action) {
                 case "read" -> {
-                    var detail = new JSONObject().put("status", "complete").put("can_manage", true)
+                    var detail = new JSONObject().put("status", "complete").put("can_manage", canManage)
                             .put("segments", new JSONArray().put(new JSONObject().put("text", "Mock transcript")));
                     if (retry || posts > 0 && !reject) detail.put("notes_chat_id", retry ? "old-notes-chat" : "notes-chat");
                     yield detail;
                 }
                 case "notes-agents" -> {
                     assertNull(body);
+                    if (discoveryFails) throw new java.io.IOException("Discovery failed");
                     JSONArray options = new JSONArray();
-                    for (String agent : agents) options.put(new JSONObject().put("backend", agent));
+                    for (String agent : agents) {
+                        JSONObject option = new JSONObject().put("backend", agent);
+                        if (!legacy) {
+                            JSONArray models = new JSONArray();
+                            if (!emptyCatalog) models.put(new JSONObject().put("model", agent + "-model")
+                                    .put("displayName", agent.equals("codex") ? "Codex model" : "Claude model")
+                                    .put("supportedReasoningEfforts", new JSONArray().put(new JSONObject().put("reasoningEffort", "low"))
+                                            .put(new JSONObject().put("reasoningEffort", "high"))));
+                            option.put("enabled", true).put("installed", true).put("catalog", new JSONObject().put("models", models));
+                        }
+                        options.put(option);
+                    }
                     yield new JSONObject().put("agents", options);
                 }
                 case "notes" -> {
                     posts++;
-                    assertEquals(retry ? 2 : 1, body.length());
+                    assertEquals(retry ? 4 : 3, body.length());
                     if (retry) assertEquals("old-notes-chat", body.getString("retry_chat_id"));
-                    backend = body.getString("backend");
+                    backend = body.getString("backend"); model = body.getString("model"); effort = body.getString("reasoning_effort");
                     if (reject) throw new NativeMeetingNetwork.Failure(409, "The selected Agent is no longer available");
-                    yield new JSONObject().put("notes_chat_id", "notes-chat").put("backend", backend);
+                    yield new JSONObject().put("notes_chat_id", "notes-chat").put("backend", backend).put("model", model).put("reasoning_effort", effort);
                 }
                 case "review" -> retry && posts == 0 ? new JSONObject().put("notes_chat_id", "old-notes-chat").put("status", "failed")
                         : new JSONObject().put("notes_chat_id", "notes-chat").put("status", "completed").put("backend", backend)
-                                .put("notes", "The team agreed on milestones.")
-                                .put("task_suggestions", new JSONArray().put(new JSONObject().put("title", "Review milestones")));
+                                .put("model", model).put("reasoning_effort", effort).put("notes", "The team agreed on milestones.").put("can_edit", true)
+                                .put("task_suggestions", new JSONArray().put(new JSONObject().put("title", "Review milestones")
+                                        .put("description", "Confirm the release dates.")));
                 default -> throw new AssertionError("Unexpected request: " + action);
             };
         }
@@ -1046,6 +1296,13 @@ public class NativeMeetingTest {
         assertEquals(allowed, timestamp instanceof Button);
         assertEquals(allowed, timestamp.isClickable());
         if (allowed) assertTrue(timestamp.isEnabled());
+    }
+
+    private static ViewGroup archiveRow(View archive, String title) {
+        View row = assertText(archive, title);
+        while (row != archive && !row.isClickable()) row = (View) row.getParent();
+        assertNotSame(archive, row);
+        return (ViewGroup) row;
     }
 
     private static View assertText(View root, String value) {

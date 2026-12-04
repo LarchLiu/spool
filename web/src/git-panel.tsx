@@ -212,6 +212,7 @@ export function GitPanel({
   workspace,
   active,
   ready,
+  workspacePending = false,
   refresh,
   t,
 }: {
@@ -220,6 +221,7 @@ export function GitPanel({
   workspace?: string;
   active: boolean;
   ready: boolean;
+  workspacePending?: boolean;
   refresh: number;
   t: Translator;
 }) {
@@ -267,14 +269,21 @@ export function GitPanel({
   const listURL = query(mode === "history" && !commit ? "history" : "changes");
   const diffURL = selected ? query("diff", selected) : "";
   const historyList = mode === "history" && !commit;
+  // Keep directory subscriptions while the next chat's directory is checked.
+  // Reads pause until that check finishes; a different directory remounts us.
+  const subscription = useRef(active);
+  if (!workspacePending) subscription.current = active;
+  const subscribed = subscription.current;
+  const mayRead = useEffectEvent(() => !workspacePending);
   const history = useGitHistory(
     base,
     scope,
     query("history"),
-    active && ready && historyList,
+    subscribed && ready && historyList,
     refresh,
     retry,
     t,
+    workspacePending,
   );
   const data = historyList ? history.data : changesData;
   const error = historyList ? history.error : changesError;
@@ -333,11 +342,11 @@ export function GitPanel({
     api<GitDiff>(base + url, undefined, signal),
   );
   useEffect(() => {
-    if (!active || !ready || historyList) return;
+    if (!subscribed || !ready || historyList) return;
     const controller = new AbortController();
     let pending = false;
     const load = async (updatePreview = false) => {
-      if (pending || controller.signal.aborted) return;
+      if (pending || controller.signal.aborted || !mayRead()) return;
       pending = true;
       setLoading(true);
       try {
@@ -368,14 +377,14 @@ export function GitPanel({
       clearInterval(timer);
       window.removeEventListener("focus", poll);
     };
-  }, [scope, active, ready, historyList, listURL, refresh, retry, t]);
+  }, [scope, subscribed, ready, historyList, listURL, refresh, retry, t]);
   useEffect(() => {
-    if (!active || !ready || !diffURL) return;
+    if (!subscribed || !ready || !diffURL) return;
     const controller = new AbortController();
     setDiffError("");
     let pending = false;
     const load = async () => {
-      if (pending || controller.signal.aborted) return;
+      if (pending || controller.signal.aborted || !mayRead()) return;
       pending = true;
       try {
         const value = await readDiff(diffURL, controller.signal);
@@ -406,7 +415,7 @@ export function GitPanel({
       controller.abort();
       reloadDiff.current = undefined;
     };
-  }, [scope, active, ready, diffURL, diffRefresh, t]);
+  }, [scope, subscribed, ready, diffURL, diffRefresh, t]);
   useEffect(() => {
     reloadDiff.current?.();
   }, [diffPoll]);

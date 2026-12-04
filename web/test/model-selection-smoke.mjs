@@ -16,8 +16,20 @@ const cleanup = [];
 const server = await createTestViteServer({ after: fn => cleanup.push(fn) }, {
   configFile: false,
   root: path.join(root, "web"),
-  plugins: [react(), mockDesktopNavigation()],
-  server: { host: "127.0.0.1", port: 0, strictPort: true },
+  plugins: [react(), mockDesktopNavigation(), {
+    // This fixture has no native guard to intercept recorder status navigation.
+    name: "mock-model-selection-meeting-recorder",
+    enforce: "pre",
+    resolveId(id) {
+      if (id === "./desktop-meetings") return "\0model-selection-meeting-recorder";
+    },
+    load(id) {
+      if (id !== "\0model-selection-meeting-recorder") return;
+      return `export function useDesktopMeeting() { return { snapshot: { supported: false }, reload() {} }; }
+        export async function controlDesktopMeeting() { throw new Error("Unexpected meeting action"); }`;
+    },
+  }],
+  server: { host: "127.0.0.1", port: 0 },
 });
 const chat = {
   id: "chat", title: "Model selection", project_id: "project", user_id: "owner",

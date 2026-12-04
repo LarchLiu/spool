@@ -436,7 +436,7 @@ function ProjectFiles({
         { value: "git", label: t("Git panel"), icon: <GitBranch size={14} /> },
       ]} />
       {panel === "git" && <GitPanel base={fileAPIBase(project.id, chatID).slice(4)} scope={directoryScope} workspace={chatID ? workspacePath : undefined}
-        active={active} ready={ready} refresh={gitRefresh} t={t} />}
+        active={active} ready={ready} workspacePending={workspacePending} refresh={gitRefresh} t={t} />}
       <div className="file-project-panel" hidden={panel !== "project"}>
       <FilePreviewSplit
         t={t}

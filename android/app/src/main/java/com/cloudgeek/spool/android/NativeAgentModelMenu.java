@@ -18,7 +18,7 @@ final class NativeAgentModelMenu extends LinearLayout {
     private final NativeUi ui;
     private JSONArray agents;
     private final String currentBackend;
-    private final boolean remote;
+    private final boolean remote, standalone;
     private final Consumer<NativeModelSelection> change;
     private NativeModelSelection selection;
     private final NativeModelSelection.Memory memory;
@@ -36,6 +36,17 @@ final class NativeAgentModelMenu extends LinearLayout {
 
     NativeAgentModelMenu(NativeUi ui, JSONArray agents, NativeModelSelection selection,
             String currentBackend, boolean remote, NativeModelSelection.Memory memory, Consumer<NativeModelSelection> change) {
+        this(ui, agents, selection, currentBackend, remote, false, memory, change);
+    }
+
+    static NativeAgentModelMenu forExplicitSelection(NativeUi ui, JSONArray agents, Consumer<NativeModelSelection> change) {
+        return new NativeAgentModelMenu(ui, agents, new NativeModelSelection("", "", ""), "", false, true,
+                new NativeModelSelection.Memory(), change);
+    }
+
+    private NativeAgentModelMenu(NativeUi ui, JSONArray agents, NativeModelSelection selection,
+            String currentBackend, boolean remote, boolean standalone, NativeModelSelection.Memory memory,
+            Consumer<NativeModelSelection> change) {
         super(ui.context);
         this.ui = ui;
         this.agents = agents;
@@ -44,6 +55,7 @@ final class NativeAgentModelMenu extends LinearLayout {
         memory.remember(selection);
         this.currentBackend = currentBackend;
         this.remote = remote;
+        this.standalone = standalone;
         this.change = change;
         setOrientation(VERTICAL);
         setPadding(ui.dp(15), ui.dp(17), ui.dp(15), ui.dp(15));
@@ -123,13 +135,13 @@ final class NativeAgentModelMenu extends LinearLayout {
             boolean discovered = false;
             if (entries != null) for (int j = 0; j < entries.length(); j++) {
                 JSONObject entry = entries.optJSONObject(j);
-                if (entry == null) continue;
+                if (entry == null || standalone && entry.optString("model").isBlank()) continue;
                 discovered |= entry.optString("model").equals(selection.model);
                 models.add(entry);
             }
-            if (backend.equals(selection.backend) && !selection.model.isEmpty() && !discovered)
+            if (!standalone && backend.equals(selection.backend) && !selection.model.isEmpty() && !discovered)
                 models.add(0, NativeModelSelection.entry(selection.model));
-            if (models.isEmpty()) models.add(new JSONObject());
+            if (models.isEmpty() && (!standalone || entries == null || entries.length() == 0)) models.add(new JSONObject());
             for (JSONObject entry : models) {
                 String id = entry.optString("model");
                 boolean active = backend.equals(selection.backend) && id.equals(selection.model);
@@ -157,7 +169,8 @@ final class NativeAgentModelMenu extends LinearLayout {
                 row.setEnabled(available);
                 row.setAlpha(available ? 1 : .45f);
                 row.setOnClickListener(view -> {
-                    selection = memory.choose(agent, id);
+                    if (!view.isEnabled()) return;
+                    selection = standalone && id.isEmpty() ? new NativeModelSelection(backend, "", "") : memory.choose(agent, id);
                     memory.remember(selection);
                     change.accept(selection);
                     render();
@@ -203,11 +216,13 @@ final class NativeAgentModelMenu extends LinearLayout {
             captions.addView(ui.text(ui.t(selection.backend.equals("claude") ? "Default" : "Less"), 9, ui.muted), new LinearLayout.LayoutParams(0, -2, 1));
             captions.addView(ui.text(ui.t("More"), 9, ui.muted));
             addView(captions);
-        } else note(ui.t("This model has no adjustable reasoning level."));
-        note(ui.t("Applies to the next message. Context is preserved."));
-        if (!remote) note(ui.t(!currentBackend.isEmpty() && !currentBackend.equals(selection.backend)
-                ? "The next message creates a new chat with the selected agent and converted context."
-                : "Only sending with another agent creates a new chat. The original chat stays unchanged."));
+        } else if (!selection.backend.isEmpty() || !standalone) note(ui.t("This model has no adjustable reasoning level."));
+        if (!standalone) {
+            note(ui.t("Applies to the next message. Context is preserved."));
+            if (!remote) note(ui.t(!currentBackend.isEmpty() && !currentBackend.equals(selection.backend)
+                    ? "The next message creates a new chat with the selected agent and converted context."
+                    : "Only sending with another agent creates a new chat. The original chat stays unchanged."));
+        }
     }
 
     private void note(String value) {

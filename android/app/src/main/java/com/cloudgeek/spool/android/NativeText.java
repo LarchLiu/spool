@@ -339,6 +339,7 @@ final class NativeText {
             case "Enter a web address": return "输入网页地址";
             case "Enter commit message": return "输入提交信息";
             case "Enter pairing code": return "输入配对码";
+            case "Enter the six-digit pairing code shown in Wireless debugging.": return "请输入无线调试中显示的六位配对码。";
             case "Enter workspace": return "进入工作空间";
             case "Entire Wiki": return "整个 Wiki";
             case "Everyone online can read this group chat.": return "所有在线成员都能看到群聊消息。";
@@ -424,13 +425,13 @@ final class NativeText {
             case "Keep current mode": return "保持当前模式";
             case "Keep current model": return "保持当前模型";
             case "Keep current settings": return "保持当前设置";
-            case "Keep the pairing dialog open in Wireless debugging, then enter its code.": return "请保持“无线调试”中的配对对话框打开，然后输入其中的配对码。";
             default: return null;
         }
     }
 
     private static String chinese2(String key) {
         switch (key) {
+            case "Keep the pairing dialog open in Wireless debugging, then enter its code.": return "请保持“无线调试”中的配对对话框打开，然后输入其中的配对码。";
             case "Labels": return "标签";
             case "Language": return "语言";
             case "Language server recommendation": return "语言服务器推荐";
@@ -473,7 +474,7 @@ final class NativeText {
             case "Meeting chunk exceeds the allowed duration": return "会议录音片段超过时长限制。";
             case "Meeting detail must be reloaded": return "请重新加载会议详情。";
             case "Meeting is unavailable": return "会议不可用。";
-            case "Meeting notes already use a different Agent": return "本场会议已选择其他 Agent 生成纪要和待办。";
+            case "Meeting notes already use a different model selection": return "本场会议已使用另一组 Agent、模型或思考等级生成纪要和待办。";
             case "Meeting notes are unavailable": return "会议纪要不可用。";
             case "Meeting notes require exactly one backend: codex or claude": return "生成会议纪要和待办时必须选择一个 Agent：Codex 或 Claude Code。";
             case "Meeting suggestion is unavailable": return "这条会议待办建议已不可用。";
@@ -555,6 +556,7 @@ final class NativeText {
             case "Open in Browser": return "在浏览器中打开";
             case "Open session": return "打开会话";
             case "Open sidebar": return "打开侧边栏";
+            case "Open the main Spool workspace on Desktop or Web, signed in to this server with the same account. On this phone, open Developer options → Wireless debugging → Pair device with QR code, then scan the code in the workspace.": return "请用同一账号登录此服务器，打开桌面端或 Web 端的 Spool 主工作区。在这部手机上打开「开发者选项 → 无线调试 → 使用二维码配对设备」，然后扫描主工作区里的二维码。";
             case "Or pick one you like": return "也可以选一个喜欢的";
             case "Other answer": return "其他回答";
             case "Output truncated. Read remote history for details.": return "内容已截断，可读取远端历史了解详情。";
@@ -629,14 +631,14 @@ final class NativeText {
             case "Raw input": return "原始输入";
             case "Raw output": return "原始输出";
             case "Read": return "阅读";
-            case "Read files": return "读取文件";
-            case "Read the documents and check source code when needed to answer": return "读取文档，必要时回查源码回答问题";
             default: return null;
         }
     }
 
     private static String chinese3(String key) {
         switch (key) {
+            case "Read files": return "读取文件";
+            case "Read the documents and check source code when needed to answer": return "读取文档，必要时回查源码回答问题";
             case "Read {path}": return "读取 {path}";
             case "Read-only": return "只读";
             case "Reading Git repository…": return "正在读取 Git 仓库…";
@@ -732,9 +734,6 @@ final class NativeText {
             case "Saving…": return "保存中…";
             case "Say hello. Only the two of you can see these messages.": return "打个招呼吧，消息仅你们双方可见。";
             case "Scan pairing QR code": return "扫描配对二维码";
-            case "Open the main Spool workspace on Desktop or Web, signed in to this server with the same account. On this phone, open Developer options → Wireless debugging → Pair device with QR code, then scan the code in the workspace.": return "请用同一账号登录此服务器，打开桌面端或 Web 端的 Spool 主工作区。在这部手机上打开「开发者选项 → 无线调试 → 使用二维码配对设备」，然后扫描主工作区里的二维码。";
-            case "Enter the six-digit pairing code shown in Wireless debugging.": return "请输入无线调试中显示的六位配对码。";
-            case "The pairing invitation expired or was canceled. Start sharing again for a new QR code.": return "配对邀请已过期或被撤销。请重新开始共享以获取新的二维码。";
             case "Scroll to latest": return "滚动到最新消息";
             case "Search documents": return "搜索文档";
             case "Search files": return "搜索文件";
@@ -838,15 +837,17 @@ final class NativeText {
             case "The last sequence does not match the uploaded meeting chunks": return "最后一个序号与已上传的会议录音片段不符。";
             case "The meeting needs a complete transcript before notes can be generated": return "生成纪要前需要完整的会议转写。";
             case "The meeting notes changed; review the current suggestions": return "会议纪要已变更，请查看当前的待办建议。";
-            case "The next message creates a new chat with the selected agent and converted context.": return "下一条消息将在新聊天中由所选 Agent 继续，并携带转换后的上下文。";
             default: return null;
         }
     }
 
     private static String chinese4(String key) {
         switch (key) {
+            case "The next message creates a new chat with the selected agent and converted context.": return "下一条消息将在新聊天中由所选 Agent 继续，并携带转换后的上下文。";
+            case "The pairing invitation expired or was canceled. Start sharing again for a new QR code.": return "配对邀请已过期或被撤销。请重新开始共享以获取新的二维码。";
             case "The phone is shared as {serial}.": return "手机已共享，地址为 {serial}。";
             case "The selected Agent is unavailable for meeting notes": return "所选 Agent 无法生成会议纪要和待办。";
+            case "The selected model or reasoning level is unavailable for meeting notes": return "所选模型或思考等级已不可用，请重新选择。";
             case "The server cannot take another device right now. Stop sharing one, or try again shortly.": return "服务器暂时无法接入更多设备。请先停止共享一台设备，或稍后重试。";
             case "The server rejected this meeting recording": return "服务器拒绝了此会议录音。";
             case "The server returned an invalid response": return "服务返回了无效响应";
@@ -999,7 +1000,6 @@ final class NativeText {
             case "meetings.captureStorageFailed": return "无法保存录音，录音已停止。此前已保存的录音会保留在此设备上，直到上传完成。";
             case "meetings.captureStorageLimit": return "已达到本地录音上限。已保存的录音仍可上传，释放空间后可开始新录音。";
             case "meetings.changeSpeaker": return "更改 {time} 的说话人";
-            case "meetings.chooseNotesAgent": return "选择 Agent";
             case "meetings.connectionLost": return "无法刷新会议，正在重试…";
             case "meetings.details": return "会议资料";
             case "meetings.device": return "设备";
@@ -1009,6 +1009,7 @@ final class NativeText {
             case "meetings.editTitle": return "编辑标题";
             case "meetings.empty": return "暂无会议";
             case "meetings.generateNotes": return "生成纪要和待办";
+            case "meetings.labelTooLong": return "请输入不超过 {count} 字节的 UTF-8 文本。";
             case "meetings.loadNotesAgentsFailed": return "无法加载可用的 Agent。";
             case "meetings.localAccessLost": return "当前无权上传此录音。";
             case "meetings.localActionFailed": return "无法更新本地录音。请重试。";
@@ -1042,15 +1043,15 @@ final class NativeText {
             case "meetings.pending": return "待上传";
             case "meetings.play": return "播放录音";
             case "meetings.record": return "录音";
-            case "meetings.recordedTime": return "已录时长";
-            case "meetings.recordingUnavailable": return "此设备正在为另一个项目录音。";
-            case "meetings.renameSpeaker": return "重命名 {speaker}";
             default: return null;
         }
     }
 
     private static String chinese5(String key) {
         switch (key) {
+            case "meetings.recordedTime": return "已录时长";
+            case "meetings.recordingUnavailable": return "此设备正在为另一个项目录音。";
+            case "meetings.renameSpeaker": return "重命名 {speaker}";
             case "meetings.resume": return "继续录音";
             case "meetings.retryNotes": return "重新生成纪要和待办";
             case "meetings.returnPaused": return "录音已暂停 · 返回会议";
@@ -1433,6 +1434,7 @@ final class NativeText {
             case "Enter a web address": return "Web アドレスを入力";
             case "Enter commit message": return "コミットメッセージを入力";
             case "Enter pairing code": return "ペア設定コードを入力";
+            case "Enter the six-digit pairing code shown in Wireless debugging.": return "ワイヤレス デバッグに表示される 6 桁のペア設定コードを入力してください。";
             case "Enter workspace": return "ワークスペースを開く";
             case "Entire Wiki": return "Wiki 全体";
             case "Everyone online can read this group chat.": return "オンラインの全員がこのグループチャットを閲覧できます。";
@@ -1518,13 +1520,13 @@ final class NativeText {
             case "Keep current mode": return "現在のモードを維持";
             case "Keep current model": return "現在のモデルを維持";
             case "Keep current settings": return "現在の設定を維持";
-            case "Keep the pairing dialog open in Wireless debugging, then enter its code.": return "「ワイヤレスデバッグ」のペア設定ダイアログを開いたまま、そのコードを入力してください。";
             default: return null;
         }
     }
 
     private static String japanese2(String key) {
         switch (key) {
+            case "Keep the pairing dialog open in Wireless debugging, then enter its code.": return "「ワイヤレスデバッグ」のペア設定ダイアログを開いたまま、そのコードを入力してください。";
             case "Labels": return "ラベル";
             case "Language": return "言語";
             case "Language server recommendation": return "言語サーバーの提案";
@@ -1567,7 +1569,7 @@ final class NativeText {
             case "Meeting chunk exceeds the allowed duration": return "会議の録音チャンクが許可された長さを超えています。";
             case "Meeting detail must be reloaded": return "会議の詳細を再読み込みしてください。";
             case "Meeting is unavailable": return "会議を利用できません。";
-            case "Meeting notes already use a different Agent": return "この会議では、別のエージェントが議事録とタスクの作成用に選択されています。";
+            case "Meeting notes already use a different model selection": return "この会議の議事録とタスクには、別のエージェント、モデル、または推論レベルが選択されています。";
             case "Meeting notes are unavailable": return "会議の議事録を利用できません。";
             case "Meeting notes require exactly one backend: codex or claude": return "議事録とタスクを作成するには、Codex または Claude Code のいずれかを選択してください。";
             case "Meeting suggestion is unavailable": return "このタスク候補は利用できません。";
@@ -1649,6 +1651,7 @@ final class NativeText {
             case "Open in Browser": return "ブラウザーで開く";
             case "Open session": return "セッションを開く";
             case "Open sidebar": return "サイドバーを開く";
+            case "Open the main Spool workspace on Desktop or Web, signed in to this server with the same account. On this phone, open Developer options → Wireless debugging → Pair device with QR code, then scan the code in the workspace.": return "同じアカウントでこのサーバーにログインし、デスクトップ版または Web 版の Spool のメインワークスペースを開いてください。このスマートフォンで「開発者向けオプション → ワイヤレス デバッグ → QR コードによるデバイスのペア設定」を開き、ワークスペースのコードをスキャンしてください。";
             case "Or pick one you like": return "好きなアバターを選ぶ";
             case "Other answer": return "その他の回答";
             case "Output truncated. Read remote history for details.": return "出力は省略されています。詳細はリモート履歴を確認してください。";
@@ -1723,14 +1726,14 @@ final class NativeText {
             case "Raw input": return "元の入力";
             case "Raw output": return "元の出力";
             case "Read": return "読む";
-            case "Read files": return "ファイルを読み取り";
-            case "Read the documents and check source code when needed to answer": return "文書を読み、必要に応じてソースを確認して回答";
             default: return null;
         }
     }
 
     private static String japanese3(String key) {
         switch (key) {
+            case "Read files": return "ファイルを読み取り";
+            case "Read the documents and check source code when needed to answer": return "文書を読み、必要に応じてソースを確認して回答";
             case "Read {path}": return "{path} を読み取り";
             case "Read-only": return "読み取り専用";
             case "Reading Git repository…": return "Git リポジトリを読み込み中…";
@@ -1826,9 +1829,6 @@ final class NativeText {
             case "Saving…": return "保存中…";
             case "Say hello. Only the two of you can see these messages.": return "挨拶してみましょう。メッセージはお互いにのみ表示されます。";
             case "Scan pairing QR code": return "Scan pairing QR code";
-            case "Open the main Spool workspace on Desktop or Web, signed in to this server with the same account. On this phone, open Developer options → Wireless debugging → Pair device with QR code, then scan the code in the workspace.": return "同じアカウントでこのサーバーにログインし、デスクトップ版または Web 版の Spool のメインワークスペースを開いてください。このスマートフォンで「開発者向けオプション → ワイヤレス デバッグ → QR コードによるデバイスのペア設定」を開き、ワークスペースのコードをスキャンしてください。";
-            case "Enter the six-digit pairing code shown in Wireless debugging.": return "ワイヤレス デバッグに表示される 6 桁のペア設定コードを入力してください。";
-            case "The pairing invitation expired or was canceled. Start sharing again for a new QR code.": return "ペア設定の招待は期限切れか、キャンセルされました。共有を開始し直して新しい QR コードを表示してください。";
             case "Scroll to latest": return "最新メッセージへ移動";
             case "Search documents": return "ドキュメントを検索";
             case "Search files": return "ファイルを検索";
@@ -1932,15 +1932,17 @@ final class NativeText {
             case "The last sequence does not match the uploaded meeting chunks": return "最後の連番がアップロード済みの会議録音チャンクと一致しません。";
             case "The meeting needs a complete transcript before notes can be generated": return "議事録を作成するには、会議の文字起こしが完了している必要があります。";
             case "The meeting notes changed; review the current suggestions": return "議事録が変更されました。現在のタスク候補を確認してください。";
-            case "The next message creates a new chat with the selected agent and converted context.": return "次のメッセージで、変換したコンテキストを引き継ぐ新しいチャットを作成します。";
             default: return null;
         }
     }
 
     private static String japanese4(String key) {
         switch (key) {
+            case "The next message creates a new chat with the selected agent and converted context.": return "次のメッセージで、変換したコンテキストを引き継ぐ新しいチャットを作成します。";
+            case "The pairing invitation expired or was canceled. Start sharing again for a new QR code.": return "ペア設定の招待は期限切れか、キャンセルされました。共有を開始し直して新しい QR コードを表示してください。";
             case "The phone is shared as {serial}.": return "スマートフォンを {serial} として共有中です。";
             case "The selected Agent is unavailable for meeting notes": return "選択したエージェントでは議事録とタスクを作成できません。";
+            case "The selected model or reasoning level is unavailable for meeting notes": return "選択したモデルまたは推論レベルは利用できません。選択し直してください。";
             case "The server cannot take another device right now. Stop sharing one, or try again shortly.": return "サーバーは現在これ以上デバイスを受け入れられません。共有中のデバイスを停止するか、しばらくしてから再試行してください。";
             case "The server rejected this meeting recording": return "サーバーがこの会議の録音を拒否しました。";
             case "The server returned an invalid response": return "サーバーから無効な応答が返されました";
@@ -2093,7 +2095,6 @@ final class NativeText {
             case "meetings.captureStorageFailed": return "録音を保存できなかったため、録音を停止しました。保存済みの録音はアップロードが完了するまでこの端末に残ります。";
             case "meetings.captureStorageLimit": return "端末の録音上限に達しました。保存済みの録音はアップロードでき、空きができたら新たに録音できます。";
             case "meetings.changeSpeaker": return "{time} の話者を変更";
-            case "meetings.chooseNotesAgent": return "エージェントを選択";
             case "meetings.connectionLost": return "会議を更新できません。再試行しています…";
             case "meetings.details": return "会議の詳細";
             case "meetings.device": return "端末";
@@ -2103,6 +2104,7 @@ final class NativeText {
             case "meetings.editTitle": return "タイトルを編集";
             case "meetings.empty": return "会議はまだありません";
             case "meetings.generateNotes": return "議事録とタスクを作成";
+            case "meetings.labelTooLong": return "UTF-8 で {count} バイト以内のテキストを入力してください。";
             case "meetings.loadNotesAgentsFailed": return "利用可能なエージェントを読み込めませんでした。";
             case "meetings.localAccessLost": return "この録音をアップロードする権限がありません。";
             case "meetings.localActionFailed": return "ローカル録音を更新できませんでした。もう一度お試しください。";
@@ -2136,15 +2138,15 @@ final class NativeText {
             case "meetings.pending": return "アップロード待ち";
             case "meetings.play": return "録音を再生";
             case "meetings.record": return "録音";
-            case "meetings.recordedTime": return "録音時間";
-            case "meetings.recordingUnavailable": return "この端末は別のプロジェクトを録音しています。";
-            case "meetings.renameSpeaker": return "{speaker} の名前を変更";
             default: return null;
         }
     }
 
     private static String japanese5(String key) {
         switch (key) {
+            case "meetings.recordedTime": return "録音時間";
+            case "meetings.recordingUnavailable": return "この端末は別のプロジェクトを録音しています。";
+            case "meetings.renameSpeaker": return "{speaker} の名前を変更";
             case "meetings.resume": return "録音を再開";
             case "meetings.retryNotes": return "議事録とタスクを再作成";
             case "meetings.returnPaused": return "録音一時停止中・会議に戻る";
@@ -2213,7 +2215,6 @@ final class NativeText {
             case "meetings.captureStorageFailed": return "Recording stopped because audio could not be saved. Any audio already saved is kept on this device until it uploads.";
             case "meetings.captureStorageLimit": return "The local recording limit was reached. Saved audio can still upload. Start a new recording when space is available.";
             case "meetings.changeSpeaker": return "Change speaker at {time}";
-            case "meetings.chooseNotesAgent": return "Choose an Agent";
             case "meetings.connectionLost": return "Could not refresh meetings. Retrying…";
             case "meetings.details": return "Meeting details";
             case "meetings.device": return "Device";
@@ -2223,6 +2224,7 @@ final class NativeText {
             case "meetings.editTitle": return "Edit title";
             case "meetings.empty": return "No meetings yet";
             case "meetings.generateNotes": return "Generate notes and tasks";
+            case "meetings.labelTooLong": return "Enter up to {count} UTF-8 bytes.";
             case "meetings.loadNotesAgentsFailed": return "Could not load available Agents.";
             case "meetings.localAccessLost": return "You no longer have permission to upload this recording.";
             case "meetings.localActionFailed": return "Could not update the local recording. Try again.";

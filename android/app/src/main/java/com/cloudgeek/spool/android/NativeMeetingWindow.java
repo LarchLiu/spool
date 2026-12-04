@@ -3,6 +3,7 @@ package com.cloudgeek.spool.android;
 import android.app.AlertDialog;
 import android.app.Dialog;
 import android.graphics.Insets;
+import android.graphics.drawable.StateListDrawable;
 import android.media.MediaPlayer;
 import android.os.Build;
 import android.os.Handler;
@@ -13,19 +14,19 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowInsets;
+import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.RadioButton;
-import android.widget.RadioGroup;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
 import java.io.File;
+import java.nio.charset.StandardCharsets;
 import java.text.DateFormat;
 import java.util.ArrayList;
 import java.util.Date;
@@ -59,6 +60,7 @@ final class NativeMeetingWindow extends Dialog {
     private final LinearLayout inspectorBody;
     private NativeDrawer archiveDrawer, inspectorDrawer;
     private LinearLayout archiveBody;
+    private ArchiveEntry activeArchiveEntry;
     private LoadNotice archiveNotice;
     private final TextView notice;
     private final LoadNotice remoteNotice;
@@ -78,14 +80,16 @@ final class NativeMeetingWindow extends Dialog {
     private static final int TRANSCRIPT_PAGE_SIZE = 40;
     private record DraftSuggestion(String chat, int index, String title, String description) {}
     private final Set<DraftSuggestion> savedDrafts = new HashSet<>();
-    private AlertDialog child;
+    private Dialog child;
+    private NativeDialog titleEditor;
     private boolean inBackground, loadedArchive, openInitialArchive = true;
     private String selected = "", localToken = "", tab = "transcript", filter = "", speaker = "";
     private String error = "", loadError = "", notesError = "", notesSubmitError = "";
     private boolean loadFailed;
     private String requestedNotesChat = "", replacedNotesChat = "", deniedNotesChat = "";
     private boolean canRecord, canManageRecordings = true, closed, mutating, loading, startingNotes, dragging, queuedRender;
-    private AlertDialog notesPicker, draftEditor, recordingPrompt;
+    private NotesPicker notesPicker;
+    private AlertDialog draftEditor, recordingPrompt;
     private DraftSuggestion editingDraft;
     private OnBackInvokedCallback backCallback;
     private EditText search;
@@ -255,7 +259,7 @@ final class NativeMeetingWindow extends Dialog {
         archiveNotice = new LoadNotice(archiveDrawer.sheet);
         ScrollView list = new ScrollView(ui.context);
         list.setFillViewport(true);
-        archiveBody = ui.padded(16, 12);
+        archiveBody = ui.padded(6, 12);
         list.addView(archiveBody);
         archiveDrawer.sheet.addView(list, new LinearLayout.LayoutParams(-1, 0, 1));
         content.addView(archiveDrawer, new FrameLayout.LayoutParams(-1, -1));
@@ -268,7 +272,7 @@ final class NativeMeetingWindow extends Dialog {
     private void closeArchive() {
         if (archiveDrawer == null) return;
         NativeDrawer drawer = archiveDrawer;
-        archiveDrawer = null; archiveBody = null; archiveNotice = null;
+        archiveDrawer = null; archiveBody = null; archiveNotice = null; activeArchiveEntry = null;
         if (recordingPrompt != null) recordingPrompt.dismiss();
         drawer.dismiss();
         archiveButton.setSelected(false);
@@ -428,6 +432,7 @@ final class NativeMeetingWindow extends Dialog {
             if (isNotesTab()) repaintTab();
         }
         if (notesPicker != null && !canGenerateNotes()) notesPicker.dismiss();
+        if (titleEditor != null && !detail.optBoolean("can_manage")) titleEditor.dismiss();
         loadError = ""; loadFailed = false;
         if (repaint || transcriptChanged && isNotesTab()) renderPreservingPosition();
         else { refreshChrome(); updateTimers(); }
@@ -697,33 +702,88 @@ final class NativeMeetingWindow extends Dialog {
     private void renderArchiveDrawer() {
         if (archiveBody == null) return;
         archiveBody.removeAllViews();
-        renderArchive(archiveBody);
-    }
-    private void renderArchive(LinearLayout target) {
+        activeArchiveEntry = null;
         NativeMeetingCapture.Snapshot live = local();
-        List<NativeMeetingCapture.RejectedRecording> rejectedRecordings = capture.rejectedRecordings(login.get(), scope);
-        if (live != null) target.addView(button(ui.t(live.mode().returnLabel()), "audio_lines", this::followRecording));
-        for (NativeMeetingCapture.RejectedRecording rejected : rejectedRecordings) renderRejected(target, rejected);
-        if (loadedArchive && meetings.length() == 0 && live == null && rejectedRecordings.isEmpty()) target.addView(ui.text(ui.t("meetings.empty"), 15, ui.muted));
+        List<NativeMeetingCapture.RejectedRecording> rejected = capture.rejectedRecordings(login.get(), scope);
+        for (NativeMeetingCapture.RejectedRecording item : rejected) renderRejected(archiveBody, item);
         for (int i = 0; i < meetings.length(); i++) {
             JSONObject meeting = meetings.optJSONObject(i);
-            if (meeting == null || live != null && !live.id().isEmpty() && live.id().equals(meeting.optString("id"))) continue;
-            LinearLayout row = ui.column(); row.setPadding(ui.dp(10), ui.dp(12), ui.dp(10), ui.dp(12));
-            row.setBackground(ui.states(0, 8, 0, ui.hover, 0));
-            row.addView(ui.bold(title(meeting), 15));
-            String date = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(new Date(meeting.optLong("created_at")));
-            row.addView(ui.text(date + "  ·  " + time(meeting.optLong("duration_ms")) + "  ·  " + meetingStatus(meeting), 12, ui.muted));
-            row.setFocusable(true);
-            row.setSelected(meeting.optString("id").equals(selected));
-            row.setOnClickListener(view -> {
-                String id = meeting.optString("id");
-                if (id.equals(selected)) closeArchive(); else navigate(id);
-            });
-            target.addView(row); target.addView(ui.divider());
+            if (meeting == null) continue;
+            String id = meeting.optString("id");
+            addArchiveEntry(meeting, live != null && !id.isEmpty() && id.equals(live.id()) ? live : null);
+        }
+        if (live != null && activeArchiveEntry == null) {
+            addArchiveEntry(currentTake() != null && !live.id().isEmpty() ? detail : null, live);
+        }
+        if (loadedArchive && archiveBody.getChildCount() == 0) {
+            TextView empty = ui.text(ui.t("meetings.empty"), 15, ui.muted);
+            empty.setPadding(ui.dp(10), 0, ui.dp(10), 0);
+            archiveBody.addView(empty);
+        }
+    }
+    private void addArchiveEntry(JSONObject meeting, NativeMeetingCapture.Snapshot live) {
+        String id = meeting == null ? "" : meeting.optString("id");
+        boolean current = live != null && live.token().equals(localToken) || !id.isEmpty() && id.equals(selected);
+        String title = meeting == null ? live.title() : title(meeting);
+        if (title.isEmpty()) title = ui.t("meetings.meeting");
+        ArchiveEntry entry = new ArchiveEntry(title, meeting == null ? 0 : meeting.optLong("created_at"), current, () -> {
+            if (current) closeArchive();
+            else if (live != null) followRecording();
+            else navigate(id);
+        });
+        if (live == null) entry.update(meeting.optLong("duration_ms"), meetingStatus(meeting));
+        else {
+            entry.update(live.duration(), ui.t(live.mode().statusLabel()));
+            activeArchiveEntry = entry;
+        }
+        archiveBody.addView(entry, new LinearLayout.LayoutParams(-1, -2));
+    }
+    private final class ArchiveEntry extends LinearLayout {
+        private final TextView metadata, status;
+        private final String date;
+
+        ArchiveEntry(String title, long created, boolean current, Runnable open) {
+            super(ui.context);
+            date = created > 0 ? DateFormat.getDateInstance(DateFormat.DEFAULT, Locale.forLanguageTag(ui.locale)).format(new Date(created)) : "";
+            setOrientation(HORIZONTAL);
+            StateListDrawable background = new StateListDrawable();
+            background.addState(new int[]{android.R.attr.state_pressed}, ui.shape(ui.controlActive, 8, 0));
+            background.addState(new int[]{android.R.attr.state_selected}, ui.shape(ui.selected, 8, ui.borderStrong));
+            background.addState(new int[]{android.R.attr.state_hovered}, ui.shape(ui.hover, 8, 0));
+            background.addState(new int[0], ui.shape(0, 8, 0));
+            setBackground(background);
+            setPadding(ui.dp(10), ui.dp(9), ui.dp(10), ui.dp(9));
+            setBaselineAligned(false);
+            ImageView icon = ui.decorativeIcon("audio_lines", 14);
+            icon.setImageTintList(android.content.res.ColorStateList.valueOf(ui.text));
+            LayoutParams iconBounds = new LayoutParams(ui.dp(14), ui.dp(14));
+            iconBounds.topMargin = ui.dp(2);
+            iconBounds.setMarginEnd(ui.dp(6));
+            addView(icon, iconBounds);
+            LinearLayout labels = ui.column();
+            labels.addView(ui.bold(title, 15));
+            metadata = ui.text("", 12, ui.muted);
+            status = ui.text("", 12, ui.muted);
+            labels.addView(metadata);
+            labels.addView(status);
+            addView(labels, new LayoutParams(0, -2, 1));
+            setSelected(current);
+            setFocusable(true);
+            setOnClickListener(view -> open.run());
+            ui.buttonKeys(this);
+        }
+        void update(long duration, String state) {
+            setTextIfChanged(metadata, date.isEmpty() ? time(duration) : date + " · " + time(duration));
+            setTextIfChanged(status, state);
         }
     }
     private void renderRejected(LinearLayout target, NativeMeetingCapture.RejectedRecording rejected) {
-        target.addView(ui.bold(rejected.title(), 15));
+        TextView title = ui.bold(rejected.title(), 15);
+        if (target == archiveBody) {
+            title.setPaddingRelative(ui.dp(10), 0, ui.dp(10), 0);
+            ui.setButtonIcon(title, "audio_lines", 14, false);
+        }
+        target.addView(title);
         target.addView(ui.text(ui.t(rejected.error()), 13, ui.muted));
         if (rejected.canRetry()) target.addView(button(ui.t("Retry"), "refresh", () -> resolveRejected(rejected, false)));
         String discard = ui.t("meetings.discardLocalRecording");
@@ -748,8 +808,7 @@ final class NativeMeetingWindow extends Dialog {
         if (recording) { renderCaptureCard(); gap(12); }
         String title = detail != null ? title(detail) : live != null && !live.title().isEmpty() ? live.title() : ui.t("meetings.meeting");
         LinearLayout top = ui.row(); top.addView(ui.bold(title, 24), new LinearLayout.LayoutParams(0, -2, 1));
-        if (manage()) top.addView(ui.icon("pencil", 18, ui.t("meetings.editTitle"), () -> prompt(ui.t("meetings.editTitle"), title,
-                value -> { if (!value.trim().isEmpty()) patch(NativeMeetingSpool.jsonObject("title", value)); })));
+        if (manage()) top.addView(ui.icon("pencil", 18, ui.t("meetings.editTitle"), () -> editTitle(title)));
         body.addView(top);
         long created = detail == null ? 0 : detail.optLong("created_at");
         if (created > 0) body.addView(ui.text(DateFormat.getDateTimeInstance().format(new Date(created)), 13, ui.muted));
@@ -776,19 +835,12 @@ final class NativeMeetingWindow extends Dialog {
             }
         }
         gap(12);
-        LinearLayout tabs = ui.row();
-        List<String> keys = List.of("transcript", "notes", "tasks");
-        List<String> labels = List.of(ui.t("meetings.transcript"), ui.t("meetings.notes"), ui.t("meetings.tasks"));
-        for (int i = 0; i < keys.size(); i++) {
-            String key = keys.get(i);
-            Button item = button(labels.get(i), "", () -> {
-                tab = key;
-                for (int index = 0; index < keys.size(); index++) tabs.getChildAt(index).setSelected(keys.get(index).equals(tab));
-                repaintTab(); if (!key.equals("transcript")) load();
-            });
-            item.setSelected(tab.equals(key)); place(tabs, item);
-        }
-        body.addView(tabs); body.addView(ui.divider()); gap(10);
+        NativeTabs tabs = new NativeTabs(ui, ui.t("meetings.title"), NativeTabs.Size.COMPACT);
+        tabs.addTab("transcript", ui.t("meetings.transcript"), () -> selectTab(tabs, "transcript"));
+        tabs.addTab("notes", ui.t("meetings.notes"), () -> selectTab(tabs, "notes"));
+        tabs.addTab("tasks", ui.t("meetings.tasks"), () -> selectTab(tabs, "tasks"));
+        tabs.select(tab);
+        body.addView(tabs, new LinearLayout.LayoutParams(-1, -2)); gap(10);
         section = ui.column(); body.addView(section); repaintTab();
         if (recording && live.mode() != NativeMeetingCapture.Mode.STOPPING) {
             boolean canResume = live.mode().canResume();
@@ -902,55 +954,84 @@ final class NativeMeetingWindow extends Dialog {
         if (!value.contentEquals(view.getText())) view.setText(value);
     }
     private LinearLayout section, transcriptResults;
+    private void selectTab(NativeTabs tabs, String key) {
+        if (key.equals(tab)) return;
+        tab = key;
+        tabs.select(key);
+        repaintTab();
+        if (isNotesTab()) load();
+    }
     private void repaintTab() {
         search = null; transcriptResults = null;
         section.removeAllViews(); timestamps.clear();
         // Keep the focused search field mounted while its results change.
         if (tab.equals("transcript")) { transcript(); return; }
         String chat = notesChat(), link = authorizedNotesChat();
-        JSONObject output = link.isEmpty() ? null : notes == null ? detail : notes;
-        String notesStatus = textValue(notes, "status");
+        JSONObject output = link.isEmpty() ? null : notes;
+        String notesStatus = textValue(output, "status");
         String state = !notesSubmitError.isEmpty() ? notesSubmitError : notesError.isEmpty() ? switch (notesStatus) {
             case "failed", "stopped", "interrupted" -> ui.t("meetings.notesFailed");
             case "ready", "running" -> ui.t("meetings.notesRunning");
-            default -> startingNotes || notes == null && !chat.isEmpty() ? ui.t("meetings.notesRunning") : "";
+            default -> startingNotes || output == null && !chat.isEmpty() ? ui.t("meetings.notesRunning") : "";
         } : notesError;
-        if (tab.equals("notes")) {
-            String saved = textValue(output, "notes");
-            if (!saved.isEmpty() || state.isEmpty()) section.addView(ui.text(saved.isEmpty() ? ui.t("meetings.noNotes") : saved, 14, ui.text));
-        } else {
-            JSONArray suggestions = array(output, "task_suggestions");
-            if (suggestions.length() == 0 && state.isEmpty()) section.addView(ui.text(ui.t("meetings.noTasks"), 14, ui.muted));
-            for (int i = 0; i < suggestions.length(); i++) {
-                DraftSuggestion suggestion = suggestionAt(chat, suggestions, i);
-                if (suggestion == null) continue;
-                section.addView(ui.bold(suggestion.title(), 15));
-                section.addView(ui.text(suggestion.description(), 14, ui.text));
-                if (isDraftSaved(suggestion)) {
-                    TextView saved = ui.text(ui.t("Saved"), 12, ui.muted);
-                    saved.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-                    section.addView(saved);
-                } else if (notes != null && notes.optBoolean("can_edit")) {
-                    Button review = button(ui.t("meetings.reviewDraft"), "clipboard_list", () -> reviewDraft(suggestion));
-                    review.setEnabled(!mutating);
-                    section.addView(review);
-                }
-                section.addView(ui.divider());
-            }
-        }
         if (!state.isEmpty()) {
             TextView message = ui.text(state, 14, ui.muted);
             message.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
             section.addView(message);
         }
-        String agent = agentLabel(textValue(notes, "backend"));
-        if (notesStatus.equals("completed") && !agent.isEmpty())
-            section.addView(ui.text(ui.t("meetings.notesGeneratedBy", "agent", agent), 12, ui.muted));
-        if (!link.isEmpty()) section.addView(button(ui.t("meetings.openNotesChat"), "message", () -> {
+        if (tab.equals("notes")) {
+            String saved = textValue(output, "notes");
+            if (!saved.isEmpty()) section.addView(ui.text(saved, 14, ui.text));
+            else if (state.isEmpty()) section.addView(ui.text(ui.t("meetings.noNotes"), 14, ui.muted));
+        } else {
+            JSONArray suggestions = array(output, "task_suggestions");
+            boolean any = false;
+            for (int i = 0; i < suggestions.length(); i++) {
+                DraftSuggestion suggestion = suggestionAt(chat, suggestions, i);
+                if (suggestion == null) continue;
+                if (any) section.addView(ui.divider());
+                any = true;
+                LinearLayout item = ui.padded(0, 8);
+                item.addView(ui.bold(suggestion.title(), 15));
+                if (!suggestion.description().isEmpty()) item.addView(ui.text(suggestion.description(), 14, ui.text));
+                if (isDraftSaved(suggestion)) {
+                    TextView saved = ui.text(ui.t("Saved"), 12, ui.muted);
+                    saved.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+                    item.addView(saved);
+                } else if (output.optBoolean("can_edit")) {
+                    Button review = outlineButton(ui.t("meetings.reviewDraft"), "", ui.text, () -> reviewDraft(suggestion));
+                    review.setEnabled(!mutating);
+                    LinearLayout.LayoutParams bounds = new LinearLayout.LayoutParams(-2, -2);
+                    bounds.topMargin = ui.dp(6);
+                    item.addView(review, bounds);
+                }
+                section.addView(item);
+            }
+            if (!any && state.isEmpty()) section.addView(ui.text(ui.t("meetings.noTasks"), 14, ui.muted));
+        }
+        String agent = agentLabel(textValue(output, "backend"));
+        if (notesStatus.equals("completed") && !agent.isEmpty()) {
+            List<String> selection = new ArrayList<>(List.of(agent));
+            String model = textValue(output, "model"), effort = textValue(output, "reasoning_effort");
+            if (!model.isEmpty()) selection.add(model);
+            if (!effort.isEmpty()) selection.add(NativeAgentModelMenu.effortLabel(ui, effort));
+            section.addView(ui.text(ui.t("meetings.notesGeneratedBy", "agent", String.join(" · ", selection)), 12, ui.muted));
+        }
+        boolean generate = canGenerateNotes();
+        if (link.isEmpty() && !generate) return;
+        LinearLayout actions = ui.row();
+        if (!link.isEmpty()) actions.addView(outlineButton(ui.t("meetings.openNotesChat"), "", ui.text, () -> {
             if (closed || inBackground || !link.equals(authorizedNotesChat())) return;
             dismiss(); openChat.accept(link);
-        }));
-        if (canGenerateNotes()) section.addView(button(ui.t(notesAction()), "message", this::chooseNotesAgent));
+        }), new LinearLayout.LayoutParams(-2, -2));
+        if (generate) {
+            LinearLayout.LayoutParams bounds = link.isEmpty() ? new LinearLayout.LayoutParams(-2, -2)
+                    : new LinearLayout.LayoutParams(0, -2, 1);
+            if (!link.isEmpty()) bounds.setMarginStart(ui.dp(8));
+            actions.addView(outlineButton(ui.t(notesAction()), "", ui.text, this::chooseNotesAgent), bounds);
+        }
+        section.addView(ui.space(8));
+        section.addView(actions);
     }
     private String notesAction() { return notesChat().isEmpty() ? "meetings.generateNotes" : "meetings.retryNotes"; }
     private String retryNotesChat() {
@@ -962,8 +1043,13 @@ final class NativeMeetingWindow extends Dialog {
         };
     }
     private boolean canGenerateNotes() {
-        return !selected.isEmpty() && !startingNotes && manage() && (notesChat().isEmpty() || !retryNotesChat().isEmpty())
-                && detail.optString("status").equals("complete") && array(detail, "segments").length() > 0;
+        if (selected.isEmpty() || startingNotes || !manage() || !detail.optString("status").equals("complete")
+                || !notesChat().isEmpty() && retryNotesChat().isEmpty()) return false;
+        JSONArray segments = array(detail, "segments");
+        for (int i = 0; i < segments.length(); i++) {
+            if (!textValue(segments.optJSONObject(i), "text").isBlank()) return true;
+        }
+        return false;
     }
     private static String agentLabel(String backend) {
         return switch (backend) { case "codex" -> "Codex"; case "claude" -> "Claude Code"; default -> ""; };
@@ -1078,59 +1164,163 @@ final class NativeMeetingWindow extends Dialog {
         return showChild(new AlertDialog.Builder(ui.context).setTitle(title).setView(input).setNegativeButton(ui.t("Cancel"), null)
                 .setPositiveButton(ui.t("Save"), (dialog, which) -> done.accept(input.getText().toString().trim())));
     }
-    private void chooseNotesAgent() {
-        if (!canGenerateNotes() || inBackground || notesPicker != null) return;
-        String id = selected, retryChat = retryNotesChat();
-        String actionLabel = ui.t(notesAction());
-        LinearLayout fields = ui.column(); fields.setPadding(ui.dp(24), ui.dp(8), ui.dp(24), ui.dp(8));
-        TextView privacy = ui.text(ui.t("meetings.notesConfirm"), 14, ui.text);
-        privacy.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE); fields.addView(privacy);
-        TextView status = ui.text(ui.t("Loading…"), 14, ui.text);
-        status.setPadding(0, ui.dp(12), 0, 0);
-        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE); fields.addView(status);
-        RadioGroup choices = new RadioGroup(ui.context); fields.addView(choices);
-        ScrollView panel = new ScrollView(ui.context); panel.addView(fields);
-        AlertDialog dialog = showChild(new AlertDialog.Builder(ui.context).setTitle(actionLabel).setView(panel)
-                .setNegativeButton(ui.t("Cancel"), null).setPositiveButton(actionLabel, null));
-        notesPicker = dialog;
-        Button confirm = dialog.getButton(AlertDialog.BUTTON_POSITIVE); confirm.setEnabled(false);
-        choices.setOnCheckedChangeListener((group, checked) -> {
-            View choice = group.findViewById(checked);
-            String backend = choice == null ? "" : (String) choice.getTag();
-            confirm.setEnabled(!backend.isEmpty());
-            privacy.setText(ui.t("meetings.notesSendTo", "agent", agentLabel(backend)));
+    private static final int MAX_TITLE_BYTES = 512;
+
+    private void editTitle(String title) {
+        if (!manage() || inBackground || closed || child != null) return;
+        String id = selected;
+        NativeDialog dialog = new NativeDialog(ui, ui.t("meetings.editTitle"), ui.t("Close"));
+        EditText input = ui.field(ui.t("Title"), false);
+        input.setText(title);
+        input.setSelectAllOnFocus(true);
+        dialog.body.addView(input, new LinearLayout.LayoutParams(-1, -2));
+        dialog.body.addView(ui.space(12));
+        Button cancel = ui.quietButton(ui.t("Cancel"), dialog::dismiss);
+        Button save = ui.button(ui.t("Save"), true, () -> {});
+        dialog.actions.addView(cancel);
+        dialog.actions.addView(save);
+        Runnable validate = () -> {
+            String value = input.getText().toString().trim();
+            boolean tooLong = value.getBytes(StandardCharsets.UTF_8).length > MAX_TITLE_BYTES;
+            save.setEnabled(!value.isEmpty() && !tooLong);
+            setTextIfChanged(dialog.error, tooLong ? ui.t("meetings.labelTooLong", "count", MAX_TITLE_BYTES) : "");
+            dialog.error.setVisibility(tooLong ? View.VISIBLE : View.GONE);
+        };
+        input.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence value, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence value, int start, int before, int count) { validate.run(); }
+            @Override public void afterTextChanged(Editable value) {}
         });
-        confirm.setOnClickListener(view -> {
-            View choice = choices.findViewById(choices.getCheckedRadioButtonId());
-            if (notesPicker != dialog || choice == null || !selected.equals(id) || !canGenerateNotes() || !retryNotesChat().equals(retryChat)) return;
-            dialog.dismiss();
-            generateNotes(id, (String) choice.getTag(), retryChat);
+        save.setOnClickListener(view -> {
+            if (titleEditor != dialog || !dialog.isShowing() || !id.equals(selected) || !manage() || inBackground || closed) return;
+            String value = input.getText().toString().trim();
+            if (value.isEmpty() || value.getBytes(StandardCharsets.UTF_8).length > MAX_TITLE_BYTES) return;
+            main.removeCallbacks(poll); closeAPI(); loading = false; mutating = true;
+            dialog.lock(true);
+            input.setEnabled(false); cancel.setEnabled(false); save.setEnabled(false);
+            request(id, "edit", NativeMeetingSpool.jsonObject("title", value), result -> {
+                dialog.dismiss(); error = ""; load();
+            }, failure -> {
+                if (accessLost(failure)) { dialog.dismiss(); showError(new java.io.IOException(apiErrorMessage(failure, "meetings.updateFailed"))); load(); return; }
+                if (titleEditor != dialog || !dialog.isShowing()) return;
+                dialog.lock(false);
+                input.setEnabled(true); cancel.setEnabled(true); save.setEnabled(true);
+                dialog.error.setText(apiErrorMessage(failure, "meetings.updateFailed"));
+                dialog.error.setVisibility(View.VISIBLE);
+            });
         });
-        main.removeCallbacks(poll); closeAPI(); loading = false;
-        request(id, "notes-agents", null, result -> {
-            if (notesPicker != dialog || !dialog.isShowing()) return;
-            JSONArray agents = result.optJSONArray("agents");
-            if (agents == null) { status.setText(ui.t("meetings.loadNotesAgentsFailed")); return; }
-            List<String> offered = new ArrayList<>();
-            for (int i = 0; i < agents.length(); i++) {
-                String backend = textValue(agents.optJSONObject(i), "backend"), label = agentLabel(backend);
-                if (label.isEmpty() || offered.contains(backend)) continue;
-                offered.add(backend);
-                RadioButton option = new RadioButton(ui.context);
-                option.setId(View.generateViewId()); option.setText(label); option.setTag(backend);
-                choices.addView(option);
-            }
-            status.setText(ui.t(offered.isEmpty() ? "meetings.noNotesAgents" : "meetings.chooseNotesAgent"));
-        }, ex -> {
-            if (notesPicker != dialog || !dialog.isShowing()) return;
-            status.setText(apiErrorMessage(ex, "meetings.loadNotesAgentsFailed"));
+        input.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+        input.setOnEditorActionListener((view, action, event) -> {
+            if (action != android.view.inputmethod.EditorInfo.IME_ACTION_DONE || !save.isEnabled()) return false;
+            save.performClick(); return true;
         });
+        validate.run();
+        titleEditor = dialog;
+        dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+                | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+        showChild(dialog);
+        input.requestFocus();
     }
-    private void generateNotes(String id, String backend, String retryChat) {
+    private void chooseNotesAgent() {
+        if (closed || inBackground || !canGenerateNotes() || notesPicker != null) return;
+        notesPicker = new NotesPicker(ui.t(notesAction()));
+        showChild(notesPicker);
+        notesPicker.loadAgents();
+    }
+    private final class NotesPicker extends NativeDialog {
+        private final String id = selected, retryChat = retryNotesChat();
+        private final TextView privacy, status;
+        private final Button confirm, retry;
+        private NativeModelSelection choice;
+
+        NotesPicker(String title) {
+            super(NativeMeetingWindow.this.ui, title, NativeMeetingWindow.this.ui.t("Close"));
+            privacy = ui.text(ui.t("meetings.notesConfirm"), 14, ui.text);
+            privacy.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            body.addView(privacy);
+            status = ui.text("", 14, ui.muted);
+            status.setPadding(0, ui.dp(12), 0, 0);
+            status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            body.addView(status);
+            retry = ui.button(ui.t("Retry"), false, this::loadAgents);
+            body.addView(retry, new LinearLayout.LayoutParams(-2, -2));
+            confirm = ui.button(title, true, this::submit);
+            actions.addView(ui.quietButton(ui.t("Cancel"), this::dismiss));
+            actions.addView(confirm);
+        }
+
+        private boolean active() {
+            return notesPicker == this && isShowing() && !closed && !inBackground && selected.equals(id)
+                    && canGenerateNotes() && retryNotesChat().equals(retryChat);
+        }
+        private void loadAgents() {
+            if (!active()) return;
+            choice = null;
+            confirm.setEnabled(false);
+            privacy.setText(ui.t("meetings.notesConfirm"));
+            showStatus(ui.t("Loading…"), false);
+            main.removeCallbacks(poll); closeAPI(); loading = false;
+            request(id, "notes-agents", null, result -> {
+                if (!active()) return;
+                JSONArray agents = result.optJSONArray("agents");
+                if (agents == null) { showStatus(ui.t("meetings.loadNotesAgentsFailed"), true); return; }
+                JSONArray offered = eligibleNotesAgents(agents);
+                if (offered.length() == 0) { showStatus(ui.t("meetings.noNotesAgents"), true); return; }
+                status.setVisibility(View.GONE);
+                body.addView(NativeAgentModelMenu.forExplicitSelection(ui, offered, selection -> {
+                    if (!active()) return;
+                    choice = selection;
+                    privacy.setText(ui.t("meetings.notesSendTo", "agent", agentLabel(choice.backend)));
+                    confirm.setEnabled(true);
+                }));
+            }, ex -> {
+                if (!active()) return;
+                showStatus(apiErrorMessage(ex, "meetings.loadNotesAgentsFailed"), true);
+                if (accessLost(ex)) load();
+            });
+        }
+        private void showStatus(String message, boolean retryable) {
+            status.setText(message);
+            status.setVisibility(View.VISIBLE);
+            retry.setVisibility(retryable ? View.VISIBLE : View.GONE);
+            retry.setEnabled(retryable);
+        }
+        private void submit() {
+            if (!active() || choice == null) return;
+            dismiss();
+            generateNotes(id, choice, retryChat);
+        }
+    }
+    private static JSONArray eligibleNotesAgents(JSONArray agents) {
+        JSONArray offered = new JSONArray();
+        Set<String> seen = new HashSet<>();
+        for (int i = 0; i < agents.length(); i++) {
+            JSONObject agent = agents.optJSONObject(i);
+            String backend = textValue(agent, "backend");
+            if (agentLabel(backend).isEmpty() || !agent.optBoolean("enabled") || !agent.optBoolean("installed")) continue;
+            JSONObject catalog = agent.optJSONObject("catalog");
+            // 旧服务端仅返回后端名称，不能将其当作确认可用的 CLI 默认模型。
+            if (catalog == null) continue;
+            JSONArray models = catalog.optJSONArray("models");
+            if (models == null && !catalog.isNull("models")) continue;
+            if (models != null && models.length() > 0) {
+                boolean hasModel = false;
+                for (int j = 0; j < models.length(); j++) {
+                    if (!textValue(models.optJSONObject(j), "model").isBlank()) { hasModel = true; break; }
+                }
+                if (!hasModel) continue;
+            }
+            if (seen.add(backend)) offered.put(agent);
+        }
+        return offered;
+    }
+    private void generateNotes(String id, NativeModelSelection selection, String retryChat) {
         main.removeCallbacks(poll); closeAPI(); loading = false; mutating = startingNotes = true;
         notesError = notesSubmitError = ""; repaintTab();
-        JSONObject body = retryChat.isEmpty() ? NativeMeetingSpool.jsonObject("backend", backend)
-                : NativeMeetingSpool.jsonObject("backend", backend, "retry_chat_id", retryChat);
+        JSONObject body = NativeMeetingSpool.jsonObject("backend", selection.backend, "model", selection.model,
+                "reasoning_effort", selection.effort);
+        if (!retryChat.isEmpty()) body = NativeMeetingSpool.jsonObject("backend", selection.backend, "model", selection.model,
+                "reasoning_effort", selection.effort, "retry_chat_id", retryChat);
         request(id, "notes", body, result -> {
             startingNotes = false;
             String nextChat = textValue(result, "notes_chat_id");
@@ -1196,9 +1386,14 @@ final class NativeMeetingWindow extends Dialog {
     }
     private AlertDialog showChild(AlertDialog.Builder builder) {
         AlertDialog dialog = builder.create();
+        showChild(dialog);
+        return dialog;
+    }
+    private void showChild(Dialog dialog) {
         child = dialog;
         dialog.setOnDismissListener(view -> {
             if (child == dialog) child = null;
+            if (titleEditor == dialog) titleEditor = null;
             if (recordingPrompt == dialog) recordingPrompt = null;
             if (draftEditor == dialog) { draftEditor = null; editingDraft = null; }
             if (notesPicker == dialog) {
@@ -1207,7 +1402,6 @@ final class NativeMeetingWindow extends Dialog {
             }
         });
         dialog.show();
-        return dialog;
     }
     private void renderPlayer() {
         LinearLayout row = ui.row();
@@ -1364,6 +1558,10 @@ final class NativeMeetingWindow extends Dialog {
             playPosition = Math.min(playEnd, playOffset + player.getCurrentPosition());
     }
     private void updateTimers() {
+        if (activeArchiveEntry != null) {
+            NativeMeetingCapture.Snapshot active = local();
+            if (active != null) activeArchiveEntry.update(active.duration(), ui.t(active.mode().statusLabel()));
+        }
         NativeMeetingCapture.Snapshot live = currentTake();
         updateInspectorTime(live);
         if (timer == null) return;

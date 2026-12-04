@@ -24,12 +24,12 @@ import {
   X,
 } from "lucide-react";
 import en from "../../locales/en.json";
-import { AgentIcon } from "./agent-icon";
+import { AgentModelMenu } from "./agent-model-menu";
 import { api, APIError, setCSRF } from "./api";
 import { appBasePath, appURL } from "./app-path";
 import { ApplicationBoundary } from "./application-boundary";
 import { controlDesktopMeeting, useDesktopMeeting } from "./desktop-meetings";
-import type { MessageKey, Translator } from "./i18n";
+import { effortLabel, type MessageKey, type Translator } from "./i18n";
 import {
   MeetingAccountChanged,
   meetingIdentity,
@@ -51,6 +51,7 @@ import {
   type MeetingSuggestion,
 } from "./meetings-model";
 import { MeetingPlayer, type MeetingSeek } from "./meetings-player";
+import type { ModelSelection } from "./model-selection";
 import { parsePreferences, preferencesStorageKey } from "./preferences";
 import { ProjectPluginTitle } from "./project-plugin-title";
 import {
@@ -559,6 +560,7 @@ function Meetings({
             aria-current={meeting.id === id ? "true" : undefined}
             onClick={() => select(meeting.id, true)}
           >
+            <AudioLines size={14} aria-hidden="true" />
             <strong>{meeting.title || t("meetings.meeting")}</strong>
             <span>
               {new Date(meeting.created_at).toLocaleDateString(locale)}
@@ -1070,9 +1072,9 @@ function Detail({
     },
     [invalidate, reload],
   );
-  const generateNotes = (backend: Backend) =>
+  const generateNotes = (selection: ModelSelection) =>
     edit(async (signal) => {
-      const result = await host.notes(id, backend, signal, notesChoice?.chatID);
+      const result = await host.notes(id, selection, signal, notesChoice?.chatID);
       if (!signal.aborted) {
         setNotesLink({ ...result, replaces: chatID });
         setNotesResult(undefined);
@@ -1133,6 +1135,8 @@ function Detail({
       ? appURL("/") + "?" + new URLSearchParams({ chat: chatID })
       : "";
   const notesBackend = notes?.backend ?? pendingLink?.backend;
+  const notesModel = notes?.model ?? pendingLink?.model;
+  const notesEffort = notes?.reasoning_effort ?? pendingLink?.reasoning_effort;
   const notesStatus =
     notesError ||
     (notesPending
@@ -1149,7 +1153,11 @@ function Detail({
         notes?.status === "completed" && (
           <p className="meeting-muted">
             {t("meetings.notesGeneratedBy", {
-              agent: notesAgentNames[notesBackend],
+              agent: [
+                notesAgentNames[notesBackend],
+                notesModel,
+                notesEffort && effortLabel(notesEffort, t),
+              ].filter(Boolean).join(" · "),
             })}
           </p>
         )}
@@ -1656,10 +1664,10 @@ function NotesAgentDialog({
   error: string;
   t: Translator;
   close(): void;
-  submit(backend: Backend): Promise<boolean>;
+  submit(selection: ModelSelection): Promise<boolean>;
 }) {
-  const [choice, setChoice] = useState<Backend>();
-  const [available, setAvailable] = useState<Backend[]>();
+  const [choice, setChoice] = useState<ModelSelection>();
+  const [available, setAvailable] = useState<MeetingNotesAgent[]>();
   const [failed, setFailed] = useState(false);
   const [retry, setRetry] = useState(0);
   function reload() {
@@ -1675,9 +1683,26 @@ function NotesAgentDialog({
         const { agents } = await load(request.signal);
         if (!request.signal.aborted)
           setAvailable(
-            (["codex", "claude"] as const).filter((backend) =>
-              agents.some((agent) => agent.backend === backend),
-            ),
+            (["codex", "claude"] as const).flatMap((backend) => {
+              const agent = Array.isArray(agents) && agents.find((agent) =>
+                agent?.backend === backend && agent.enabled === true &&
+                agent.installed === true && agent.catalog &&
+                typeof agent.catalog === "object" && !Array.isArray(agent.catalog),
+              );
+              // A backend-only response predates model selection. Allow a CLI
+              // default only when the server confirms this Agent's catalog.
+              if (!agent) return [];
+              const models = agent.catalog.models;
+              if (models == null) return [agent];
+              if (!Array.isArray(models)) return [];
+              const valid = models.filter((model) =>
+                typeof model?.model === "string" && model.model.length > 0 &&
+                typeof model.displayName === "string",
+              );
+              return models.length && !valid.length
+                ? []
+                : [{ ...agent, catalog: { ...agent.catalog, models: valid } }];
+            }),
           );
       } catch (error) {
         if (!request.signal.aborted && !invalidate(error)) setFailed(true);
@@ -1691,37 +1716,30 @@ function NotesAgentDialog({
       title={label}
       action={label}
       description="meeting-notes-disclosure"
-      canSubmit={!!choice && available?.includes(choice)}
+      canSubmit={!!choice}
       busy={busy}
       error={error}
       t={t}
       close={close}
       submit={async () => {
-        if (choice && available?.includes(choice) && !(await submit(choice)))
-          reload();
+        if (choice && !(await submit(choice))) reload();
       }}
     >
       <p id="meeting-notes-disclosure" aria-live="polite">
         {choice
-          ? t("meetings.notesSendTo", { agent: notesAgentNames[choice] })
+          ? t("meetings.notesSendTo", { agent: notesAgentNames[choice.backend] })
           : t("meetings.notesConfirm")}
       </p>
       {available?.length ? (
         <fieldset className="meeting-notes-agents" disabled={busy}>
-          <legend>{t("meetings.chooseNotesAgent")}</legend>
-          {available.map((backend) => (
-            <label key={backend}>
-              <input
-                type="radio"
-                name="notes-agent"
-                value={backend}
-                checked={choice === backend}
-                onChange={() => setChoice(backend)}
-              />
-              <AgentIcon backend={backend} decorative />
-              {notesAgentNames[backend]}
-            </label>
-          ))}
+          <legend>{t("Choose agent and model")}</legend>
+          <AgentModelMenu
+            inline
+            agents={available}
+            selection={choice}
+            t={t}
+            onChange={setChoice}
+          />
         </fieldset>
       ) : failed || available ? (
         <div className="meeting-notes-agents-empty">

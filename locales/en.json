@@ -1843,6 +1843,8 @@
   "Meeting notes require exactly one backend: codex or claude": "Meeting notes require exactly one backend: codex or claude",
   "The selected Agent is unavailable for meeting notes": "The selected Agent is unavailable for meeting notes",
   "Meeting notes already use a different Agent": "Meeting notes already use a different Agent",
+  "Meeting notes already use a different model selection": "Meeting notes already use a different model selection",
+  "The selected model or reasoning level is unavailable for meeting notes": "The selected model or reasoning level is unavailable for meeting notes",
   "The meeting notes changed; review the current suggestions": "The meeting notes changed; review the current suggestions",
   "Meeting suggestion is unavailable": "Meeting suggestion is unavailable",
   "Invalid meeting draft request": "Invalid meeting draft request",

@@ -9,6 +9,7 @@ import android.view.View;
 import android.widget.FrameLayout;
 import java.time.Duration;
 import org.json.JSONArray;
+import org.json.JSONObject;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Shadows;
@@ -73,6 +74,34 @@ public class MainActivitySwipeTest {
             assertSame(editor, h.composer()); assertEquals("Keep my draft", editor.input.getText().toString());
             assertSame(transcript, recycler ? h.get("markwonHistory") : h.get("history"));
             assertEquals("chat-one", h.<String>get("chatID"));
+        }
+    }
+
+    @Test public void readOnlyMeetingNotesDoNotOpenTheWorkspaceSidebar() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            FrameLayout root = h.get("root"); layout(root);
+            NativeUi.Header header = h.get("workspaceHeader");
+            assertEquals(View.VISIBLE, header.filesButton.getVisibility());
+            JSONObject notes = h.chat("chat-one").put("project_plugin", "meetings")
+                    .put("project_id", "project-one").put("title", "Meeting notes: Release review")
+                    .put("can_control", false).put("can_edit", false)
+                    .put("turns", new JSONArray().put(new JSONObject().put("id", "notes-turn").put("backend", "codex")
+                            .put("status", "completed").put("part_start", 0).put("input_end", 0).put("part_end", 1)))
+                    .put("transcript", new JSONObject().put("parts", new JSONArray().put(new JSONObject()
+                            .put("role", "assistant").put("kind", "text").put("phase", "final_answer")
+                            .put("text", "## Summary\n\nThe team agreed on the release milestones.\n\n- Confirm the release dates.\n- Review the final checklist."))));
+            h.set("chat", notes);
+            h.call("renderChat"); layout(root);
+            assertEquals(View.GONE, header.filesButton.getVisibility());
+            assertFalse(h.composer().input.isEnabled());
+            header.filesButton.performClick();
+            swipe(root, 180, 300, -140, 0); settle(root);
+            assertNull(h.get("drawer")); assertNull(h.get("fileBrowser"));
+            assertTrue(h.io.jobs.isEmpty());
+            if (android.os.Build.VERSION.SDK_INT == 35)
+                ProjectPluginScreenshots.capture(root, "meetings-ui", "android-read-only-chat-360");
+            swipe(root, 180, 300, 140, 0); settle(root);
+            assertEquals("sidebar", h.<String>get("panel"));
         }
     }
 

@@ -1,4 +1,4 @@
-import type { Backend } from "./types";
+import type { Agent, Backend } from "./types";
 
 export type MeetingStatus =
   "recording" | "processing" | "complete" | "interrupted";
@@ -52,8 +52,13 @@ export type MeetingDetail = MeetingSummary &
   };
 
 export type MeetingSuggestion = { title: string; description?: string };
-export type MeetingNotesAgent = { backend: Backend };
-export type MeetingNotesLink = { notes_chat_id: string; backend?: Backend };
+export type MeetingNotesAgent = Pick<Agent, "backend" | "catalog" | "enabled" | "installed">;
+export type MeetingNotesLink = {
+  notes_chat_id: string;
+  backend?: Backend;
+  model?: string;
+  reasoning_effort?: string;
+};
 export type MeetingNotes = MeetingNotesLink & {
   status: string;
   can_edit?: boolean;

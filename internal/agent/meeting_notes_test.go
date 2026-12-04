@@ -24,6 +24,7 @@ func meetingNotesRequest(t *testing.T, backend chatmodel.Backend) AgentRequest {
 
 func TestMeetingNotesAgentUsesPersistentRestrictedThread(t *testing.T) {
 	request := meetingNotesRequest(t, chatmodel.BackendCodex)
+	request.Model, request.ReasoningEffort = "other-model", "high"
 	if err := os.WriteFile(filepath.Join(request.WorkingDirectory, "fixture-config.json"), []byte(`{"mcp_servers":{"fixture":{"command":"fixture"}}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -49,6 +50,9 @@ func TestMeetingNotesAgentUsesPersistentRestrictedThread(t *testing.T) {
 			}
 		case "turn/start":
 			sawTurn = true
+			if params["model"] != request.Model || params["effort"] != request.ReasoningEffort {
+				t.Fatalf("notes turn did not select the requested model and effort: %#v", params)
+			}
 			policy, _ := params["sandboxPolicy"].(map[string]any)
 			schema, _ := params["outputSchema"].(map[string]any)
 			if params["approvalPolicy"] != "never" || policy["type"] != "readOnly" || schema["type"] != "object" {
@@ -67,6 +71,7 @@ func TestMeetingNotesAgentUsesPersistentRestrictedThread(t *testing.T) {
 
 func TestMeetingNotesClaudeUsesIsolatedTextSession(t *testing.T) {
 	request := meetingNotesRequest(t, chatmodel.BackendClaude)
+	request.Model, request.ReasoningEffort = "other-model", "high"
 	result, _ := runFixture(t, newTestRunner(t), request)
 	if result.SessionID == "" || result.Text == "" || result.PermissionMode != claudeNotesPermissionMode {
 		t.Fatalf("could not retain isolated Claude result: %#v", result)
@@ -102,9 +107,12 @@ func TestMeetingNotesClaudeUsesIsolatedTextSession(t *testing.T) {
 			if kind == "initialize" && len(control) != 1 {
 				t.Fatal("notes initialized with extra capabilities")
 			}
+			if kind == "set_model" && control["model"] != request.Model || kind == "apply_flag_settings" && nestedString(control, "settings", "effortLevel") != request.ReasoningEffort {
+				t.Fatalf("notes turn did not select the requested model and effort: %#v", control)
+			}
 			checks = append(checks, kind)
 		case "user":
-			if !slices.Equal(checks, []string{"initialize", "get_settings", "mcp_status"}) {
+			if !slices.Equal(checks, []string{"initialize", "get_settings", "mcp_status", "set_model", "set_permission_mode", "apply_flag_settings", "get_settings"}) {
 				t.Fatalf("transcript submitted before verification: %v", checks)
 			}
 			content := value["message"].(map[string]any)["content"]

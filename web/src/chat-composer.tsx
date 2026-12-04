@@ -11,7 +11,6 @@ import { ComposerScreenshot } from "./composer-screenshot";
 import { AgentModelMenu } from "./agent-model-menu";
 import { AgentIcon } from "./agent-icon";
 import { effortLabel, type Translator } from "./i18n";
-import type { Agent } from "./types";
 import { composerEnterAction, inputMethodKey } from "./queued-messages";
 
 /** Shared composer surface, input behavior and controls for project conversations. */
@@ -125,7 +124,8 @@ export function ComposerModelPicker({
   onOpen,
   disabled,
   ...props
-}: ComponentProps<typeof AgentModelMenu> & {
+}: Omit<ComponentProps<typeof AgentModelMenu>, "inline" | "selection"> & {
+  selection: NonNullable<ComponentProps<typeof AgentModelMenu>["selection"]>;
   open: boolean;
   onOpen: (open: boolean) => void;
   disabled: boolean;
@@ -148,7 +148,7 @@ export function ComposerModelPicker({
   }, [open, onOpen]);
   const { selection, t } = props;
   const model = props.agents
-    .find((a: Agent) => a.backend === selection.backend)
+    .find((a) => a.backend === selection.backend)
     ?.catalog.models?.find((m) => m.model === selection.model);
   const name = model?.displayName || selection.model || t("CLI default");
   const effort = selection.effort ? effortLabel(selection.effort, t) : "";

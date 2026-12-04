@@ -1,5 +1,7 @@
 // Run with: sh tools/run.sh meetings-browser bun web/test/meetings-smoke.mjs
+// For UI PNGs only, pass --ui-screenshots and set SPOOL_MEETINGS_ARTIFACTS.
 import assert from "node:assert/strict";
+import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
@@ -11,13 +13,30 @@ import {
 } from "./vite-fixture.mjs";
 
 requireRunTemp();
+const screenshotOutput = process.env.SPOOL_MEETINGS_ARTIFACTS;
+const uiScreenshots = process.argv.includes("--ui-screenshots");
+if (uiScreenshots) assert.ok(screenshotOutput, "Set SPOOL_MEETINGS_ARTIFACTS for UI screenshots");
+if (screenshotOutput) await mkdir(screenshotOutput, { recursive: true });
 const cleanup = [];
+const notesStreams = new Map();
+const screenshotNotesStream = {
+  name: "meetings-screenshot-notes-stream",
+  configureServer(server) {
+    server.middlewares.use((req, res, next) => {
+      const chat = notesStreams.get(req.url?.split("?", 1)[0]);
+      if (!chat) return next();
+      res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store" });
+      // Leave the connection open until the browser context closes, as in production.
+      res.write(`event: snapshot\ndata: ${JSON.stringify(chat)}\n\n`);
+    });
+  },
+};
 const server = await createTestViteServer(
   { after: (fn) => cleanup.push(fn) },
   {
     configFile: false,
     root: fileURLToPath(new URL("../", import.meta.url)),
-    plugins: [react(), mockDesktopNavigation()],
+    plugins: [react(), mockDesktopNavigation(), ...(uiScreenshots ? [screenshotNotesStream] : [])],
     server: { host: "127.0.0.1", port: 0 },
   },
 );
@@ -30,6 +49,28 @@ const account = "account-123",
   retriedNotes = "notes-chat-987";
 const base = `/api/project-plugins/${project}/meetings`;
 const generateLabel = "Generate notes and tasks";
+const codexModel = "fixture-codex";
+const claudeModel = "fixture-claude";
+const recordingWaveform = [3, 10, 23, 48, 70, 43, 56, 31, 16, 9, 3, 3, 13, 36, 54, 29, 75, 57, 22, 14,
+  8, 4, 6, 19, 34, 62, 80, 52, 26, 39, 20, 12, 4, 8, 28, 49, 71, 53, 32, 18];
+const notesSelection = (backend, cliDefault = false) => ({
+  backend,
+  model: cliDefault ? "" : backend === "codex" ? codexModel : claudeModel,
+  reasoning_effort: cliDefault ? "" : "high",
+});
+const notesCatalog = (backend) => {
+  const model = backend === "codex" ? codexModel : claudeModel;
+  return {
+    defaultModel: model,
+    defaultEffort: "",
+    models: [{
+      model,
+      displayName: backend === "codex" ? "Codex fixture model" : "Claude fixture model",
+      defaultReasoningEffort: "medium",
+      supportedReasoningEfforts: ["medium", "high"].map((reasoningEffort) => ({ reasoningEffort })),
+    }],
+  };
+};
 const summary = {
   id: meeting,
   title: "Design review",
@@ -55,8 +96,10 @@ wav.write("data", 36);
 wav.writeUInt32LE(32000, 40);
 
 async function captureMeeting(view, name) {
-  const output = process.env.SPOOL_MEETINGS_ARTIFACTS;
-  if (output) await view.screenshot({ path: join(output, name + ".png") });
+  if (screenshotOutput) await view.screenshot({
+    path: join(screenshotOutput, name + ".png"),
+    animations: "disabled",
+  });
 }
 
 async function assertInspector(page, open) {
@@ -81,6 +124,31 @@ async function assertInspector(page, open) {
     }
   }
   return { toggle, inspector };
+}
+
+async function assertArchiveAligned(page) {
+  const archive = page.getByRole("complementary", { name: "Meeting archive" });
+  const heading = archive.getByRole("heading", { name: "Meeting archive" });
+  await heading.waitFor();
+  const headingStart = await heading.evaluate((element) => {
+    const text = document.createRange();
+    text.selectNodeContents(element);
+    return text.getBoundingClientRect().left;
+  });
+  for (const title of ["Design review", "New meeting"]) {
+    const button = archive.getByRole("button", { name: new RegExp(title) });
+    const icon = button.locator('svg[aria-hidden="true"]');
+    assert.ok(await icon.isVisible());
+    const [iconBounds, titleBounds, dateBounds, statusBounds] = await Promise.all([
+      icon.boundingBox(), button.locator("strong").boundingBox(),
+      button.locator(":scope > span").boundingBox(), button.locator("small").boundingBox(),
+    ]);
+    assert.ok(Math.abs(iconBounds.x - headingStart) < 1);
+    assert.ok(iconBounds.x + iconBounds.width < titleBounds.x);
+    assert.ok(Math.abs(dateBounds.x - titleBounds.x) < 1 && Math.abs(statusBounds.x - titleBounds.x) < 1);
+    assert.equal(await icon.evaluate((element) => getComputedStyle(element).color),
+      await button.locator("strong").evaluate((element) => getComputedStyle(element).color));
+  }
 }
 
 async function assertCompactToolbar(page, desktop = false) {
@@ -114,18 +182,34 @@ try {
   await server.listen();
   const url = `http://127.0.0.1:${server.httpServer.address().port}`;
   browser = await chromium.launch({ channel: "chrome", headless: true });
-  for (const desktop of [false, true]) {
+  const surfaces = uiScreenshots
+    ? [
+        { desktop: false, width: 390, name: "pwa" },
+        { desktop: false, width: 1250, name: "web" },
+        { desktop: true, width: 1250, name: "desktop" },
+      ]
+    : [{ desktop: false, width: 390 }, { desktop: true, width: 1250 }];
+  for (const { desktop, width, name } of surfaces) {
     const context = await browser.newContext({
-      viewport: { width: desktop ? 1250 : 390, height: 850 },
+      viewport: { width, height: 850 },
       serviceWorkers: "block",
       locale: "en-US",
+      ...(uiScreenshots && { timezoneId: "UTC" }),
     });
     try {
+      if (uiScreenshots) await context.route("**/*", (route) =>
+        new URL(route.request().url()).origin === url ? route.fallback() : route.abort(),
+      );
       await context.addInitScript(
-        ({ account, meeting, project, desktop }) => {
+        ({ account, meeting, project, desktop, uiScreenshots, origin }) => {
+          if (location.origin !== origin) return;
           localStorage.setItem(
             "spool.ui-preferences.v1",
             JSON.stringify({ language: "en", theme: "light" }),
+          );
+          if (uiScreenshots) localStorage.setItem(
+            "spool.panel-layout.v1",
+            JSON.stringify({ leftOpen: true, rightOpen: true }),
           );
           window.WebSocket = class extends EventTarget {
             readyState = 0;
@@ -145,7 +229,8 @@ try {
           };
           if (!desktop) return;
           window.spoolDesktop = true;
-          window.spoolMeetingStatus = "recording";
+          window.spoolMeetingStatus = !uiScreenshots || location.pathname === "/meetings.html"
+            ? "recording" : undefined;
           window.spoolMeetingID = meeting;
           window.spoolMeetingElapsed = 3000;
           window.spoolWaveform = [0, 25, 70, 10];
@@ -212,9 +297,13 @@ try {
             );
           };
         },
-        { account, meeting, project, desktop },
+        { account, meeting, project, desktop, uiScreenshots, origin: url },
       );
       const page = await context.newPage();
+      const capture = async (nameSuffix) => {
+        await page.mouse.move(0, 0);
+        await captureMeeting(page, `${name}-${nameSuffix}`);
+      };
       if (desktop) {
         await context.route("**/__desktop/project-plugin?*", (route) =>
           route.fulfill({ status: 204 }),
@@ -242,15 +331,17 @@ try {
         title = summary.title,
         readOnly = false,
         rejectPatch = false,
-        notesBackend,
+        notesMetadata,
+        legacyNotesAgents = false,
+        cliDefaultOnly = false,
         notesID = notes,
         detailNotesID = notes,
         notesStatus = desktop ? "running" : "completed",
         availableAgents = desktop ? ["codex"] : [],
         agentsError = desktop ? 0 : 503,
         rejectNotes = !desktop,
-        canEditPlanning = false,
-        failOnce = !desktop,
+        canEditPlanning = uiScreenshots,
+        failOnce = !desktop && !uiScreenshots,
         projectRevoked = false,
         meetingsUnsupported = false,
         explicitCapability,
@@ -300,6 +391,16 @@ try {
         updated_at: 100 - index,
         transcript: { parts: [] },
       }));
+      const notesText = "Keep the transcript unchanged.";
+      const readOnlyNotes = () => ({
+        ...chats[0], id: notesID, title: "Meeting notes · Design review",
+        project_plugin: "meetings", backend: notesMetadata?.backend,
+        model: notesMetadata?.model, reasoning_effort: notesMetadata?.reasoning_effort,
+        can_control: false, can_edit: false, can_stop: false, status: "completed",
+        turns: [{ id: "notes-turn", status: "completed", part_start: 0, input_end: 0, part_end: 1 }],
+        transcript: { parts: [{ role: "assistant", kind: "text", text: notesText }] },
+      });
+      const notesWorkspaceRequests = [];
       await context.route("**/api/**", async (route) => {
         const request = route.request(),
           endpoint = new URL(request.url());
@@ -331,9 +432,15 @@ try {
           ["/api/agents", "/api/federation/agents"].includes(endpoint.pathname)
         )
           return json([]);
-        const chat = chats.find((chat) =>
-          endpoint.pathname.startsWith(`/api/chats/${chat.id}`),
-        );
+        if (notesStreams.has(endpoint.pathname)) return route.continue();
+        const chat = uiScreenshots &&
+            (endpoint.pathname === `/api/chats/${notesID}` || endpoint.pathname.startsWith(`/api/chats/${notesID}/`))
+          ? readOnlyNotes()
+          : chats.find((chat) => endpoint.pathname.startsWith(`/api/chats/${chat.id}`));
+        if (chat?.project_plugin === "meetings" && /\/(workspace|files|file|git|upload)(\/|$)/.test(endpoint.pathname)) {
+          notesWorkspaceRequests.push(endpoint.pathname);
+          return json({ error: "Meeting notes are read-only" }, 409);
+        }
         if (chat && endpoint.pathname.endsWith("/events"))
           return route.fulfill({
             contentType: "text/event-stream",
@@ -379,7 +486,7 @@ try {
           chunks: [{ seq: 1, offset_ms: 0, duration_ms: 1000 }],
           next_chunk_seq: 1,
           speakers: { "speaker-a": "Ada", "speaker-b": "Sam" },
-          ...(notesBackend ? { notes_chat_id: detailNotesID } : {}),
+          ...(notesMetadata ? { notes_chat_id: detailNotesID } : {}),
         };
         if (endpoint.pathname === `${base}/${meeting}`) {
           if (request.method() === "PATCH") {
@@ -436,7 +543,14 @@ try {
               agentsError,
             );
           return json({
-            agents: availableAgents.map((backend) => ({ backend })),
+            agents: availableAgents.map((backend) => ({
+              backend,
+              ...(!legacyNotesAgents && {
+                enabled: true,
+                installed: true,
+                catalog: cliDefaultOnly ? { models: null, defaultModel: "", defaultEffort: "high" } : notesCatalog(backend),
+              }),
+            })),
           });
         }
         if (endpoint.pathname === `${base}/${meeting}/notes`) {
@@ -446,8 +560,8 @@ try {
             assert.deepEqual(
               input,
               input.retry_chat_id
-                ? { backend: "claude", retry_chat_id: notes }
-                : { backend: desktop ? "codex" : "claude" },
+                ? { ...notesSelection("claude"), retry_chat_id: notes }
+                : notesSelection(desktop && !uiScreenshots ? "codex" : "claude", cliDefaultOnly),
             );
             writes.push(["notes", input]);
             if (rejectNotes) {
@@ -458,19 +572,20 @@ try {
               notesID = retriedNotes;
               notesStatus = "running";
             }
-            notesBackend = input.backend;
-            return json({ notes_chat_id: notesID }, 202);
+            const { backend, model, reasoning_effort } = input;
+            notesMetadata = { backend, model, reasoning_effort };
+            return json({ notes_chat_id: notesID, ...notesMetadata }, 202);
           }
-          assert.ok(notesBackend);
+          assert.ok(notesMetadata);
           if (notesRevoked)
             return json({ error: "Meeting notes are unavailable" }, 404);
           return json({
             notes_chat_id: notesID,
-            backend: notesBackend,
+            ...notesMetadata,
             status: notesStatus,
             can_edit: canEditPlanning,
             ...(notesStatus === "completed" && {
-              notes: "Keep the transcript unchanged.",
+              notes: notesText,
               saved_drafts: savedDrafts.get(notesID),
               task_suggestions: [
                 {
@@ -489,8 +604,99 @@ try {
         new URLSearchParams({
           project,
           account,
-          ...(desktop ? {} : { meeting }),
+          ...(desktop && !uiScreenshots ? {} : { meeting }),
         });
+      if (uiScreenshots) {
+        await page.goto(entry);
+        await page.getByRole("heading", { name: title, exact: true }).waitFor();
+        if (desktop) {
+          await page.evaluate((waveform) => {
+            window.spoolMeetingElapsed = 4000;
+            window.spoolWaveform = waveform;
+          }, recordingWaveform);
+          await page.locator(".meeting-capture-clock").getByText("00:04").waitFor();
+          const { toggle } = await assertInspector(page, true);
+          await capture("recording-waveform");
+          await toggle.click();
+          await page.setViewportSize({ width: 480, height: 850 });
+          const pause = page.getByRole("button", { name: "Pause recording" });
+          await pause.waitFor();
+          assert.ok(await page.getByRole("figure", { name: "Microphone level" }).isVisible());
+          await capture("recording-waveform-compact");
+          await page.setViewportSize({ width, height: 850 });
+          await page.getByRole("button", { name: "Stop recording" }).click();
+          await page.evaluate(() => {
+            window.spoolMeetingStatus = undefined;
+            window.dispatchEvent(new Event("focus"));
+          });
+          await page.getByRole("button", { name: "Record", exact: true }).waitFor();
+        } else if (width > 940) {
+          const { toggle } = await assertInspector(page, true);
+          await toggle.click();
+        }
+
+        const archiveButton = page.getByRole("button", { name: "Meeting archive" });
+        if (width < 720) await archiveButton.click();
+        await assertArchiveAligned(page);
+        await capture("archive-left-aligned");
+        if (width < 720) await page.getByRole("button", { name: /Design review/ }).click();
+        await page.getByRole("button", { name: "Notes", exact: true }).click();
+        const chooseAndCapture = async (action, suffix) => {
+          await page.getByRole("button", { name: action, exact: true }).click();
+          const dialog = page.getByRole("dialog", { name: action });
+          const model = dialog.getByRole("button", { name: "Claude fixture model" });
+          const submit = dialog.getByRole("button", { name: action, exact: true });
+          await model.waitFor();
+          assert.equal(await submit.isEnabled(), false);
+          await model.click();
+          const reasoning = dialog.getByRole("slider", { name: "Reasoning level" });
+          await reasoning.press("End");
+          assert.equal(await reasoning.getAttribute("aria-valuetext"), "High");
+          assert.equal(await submit.isEnabled(), true);
+          await capture(suffix);
+          await submit.click();
+        };
+        availableAgents = ["codex", "claude"];
+        agentsError = 0;
+        rejectNotes = false;
+        notesStatus = "failed";
+        await chooseAndCapture(generateLabel, "choose-model-reasoning");
+        await page.getByText("Could not generate meeting notes and tasks.", { exact: true }).waitFor();
+        await chooseAndCapture("Retry notes and tasks", "retry-model-reasoning");
+        await page.getByRole("link", { name: "Open notes chat" }).and(
+          page.locator(`a[href="/?chat=${retriedNotes}"]`),
+        ).waitFor();
+        notesStatus = "completed";
+        detailNotesID = retriedNotes;
+        await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+        const attribution = page.getByText(`Generated by Claude Code · ${claudeModel} · High`, { exact: true });
+        await attribution.waitFor();
+        await page.getByText(notesText, { exact: true }).waitFor();
+        await capture("generated-notes");
+        await page.getByRole("button", { name: "Suggested tasks" }).click();
+        await page.getByText("Review uploads", { exact: true }).waitFor();
+        await page.getByRole("button", { name: "Review Kanban draft" }).waitFor();
+        await attribution.waitFor();
+        await capture("generated-tasks");
+
+        notesStreams.set(`/api/chats/${notesID}/events`, readOnlyNotes());
+        const openNotes = page.getByRole("link", { name: "Open notes chat" });
+        const [chatPage] = await Promise.all([context.waitForEvent("page"), openNotes.click()]);
+        chatPage.on("pageerror", (error) => errors.push(String(error)));
+        await chatPage.getByText(notesText, { exact: true }).waitFor();
+        assert.equal(await chatPage.getByText("Connection lost. Reconnecting; submitted tasks keep running.").count(), 0);
+        const input = chatPage.getByRole("textbox", { name: "Message", exact: true });
+        assert.equal(await input.getAttribute("placeholder"), "Read-only");
+        assert.ok(await input.isDisabled());
+        assert.equal(await chatPage.getByRole("complementary", { name: "Project files" }).count(), 0);
+        assert.equal(await chatPage.getByRole("button", { name: "Open file sidebar" }).count(), 0);
+        assert.equal(await chatPage.getByRole("tab", { name: "Git panel" }).count(), 0);
+        assert.deepEqual(notesWorkspaceRequests, []);
+        await captureMeeting(chatPage, `${name}-opened-read-only-notes`);
+        assert.deepEqual(errors, []);
+        console.log(`Captured ${name} UI in Chromium ${browser.version()} (${width} × 850).`);
+        continue;
+      }
       meetingsUnsupported = true;
       await page.goto(entry);
       const serverUnavailable = page.getByRole("alert").filter({
@@ -548,8 +754,14 @@ try {
         name: generateLabel,
         exact: true,
       });
-      const codex = confirm.getByRole("radio", { name: "Codex" });
-      const claude = confirm.getByRole("radio", { name: "Claude Code" });
+      const codex = confirm.getByRole("button", { name: "Codex fixture model" });
+      const claude = confirm.getByRole("button", { name: "Claude fixture model" });
+      const chooseHigh = async (dialog, model) => {
+        await model.click();
+        const reasoning = dialog.getByRole("slider", { name: "Reasoning level" });
+        await reasoning.press("End");
+        assert.equal(await reasoning.getAttribute("aria-valuetext"), "High");
+      };
       const tasksTab = page.getByRole("button", { name: "Suggested tasks" });
       const notesTab = page.getByRole("button", { name: "Notes", exact: true });
       const noteRequests = () => writes.filter(([kind]) => kind === "notes");
@@ -589,11 +801,10 @@ try {
             .count(),
           0,
         );
-        await page.evaluate(() => {
+        await page.evaluate((waveform) => {
           window.spoolMeetingElapsed = 4000;
-          window.spoolWaveform = [3, 10, 23, 48, 70, 43, 56, 31, 16, 9, 3, 3, 13, 36, 54, 29, 75, 57, 22, 14,
-            8, 4, 6, 19, 34, 62, 80, 52, 26, 39, 20, 12, 4, 8, 28, 49, 71, 53, 32, 18];
-        });
+          window.spoolWaveform = waveform;
+        }, recordingWaveform);
         await clock.getByText("00:04").waitFor();
         const { toggle } = await assertInspector(page, true);
         await page.mouse.move(0, 0);
@@ -675,9 +886,10 @@ try {
         await generate.click();
         await codex.waitFor();
         assert.equal(await claude.count(), 0);
-        assert.equal(await codex.isChecked(), false);
+        assert.equal(await codex.getAttribute("aria-pressed"), "false");
         assert.equal(await submit.isEnabled(), false);
-        await codex.check();
+        await chooseHigh(confirm, codex);
+        assert.equal(await confirm.getByText(/Context is preserved/).count(), 0);
         assert.deepEqual(noteRequests(), []);
         await submit.click();
         await page
@@ -699,12 +911,14 @@ try {
           await page.getByRole("link", { name: "Open notes chat" }).isVisible(),
           true,
         );
-        assert.deepEqual(noteRequests(), [["notes", { backend: "codex" }]]);
+        assert.deepEqual(noteRequests(), [["notes", notesSelection("codex")]]);
         const retryNotes = "Retry notes and tasks";
         availableAgents = ["claude"];
         await page.getByRole("button", { name: retryNotes }).click();
         const retryDialog = page.getByRole("dialog", { name: retryNotes });
-        await retryDialog.getByRole("radio", { name: "Claude Code" }).check();
+        const retryModel = retryDialog.getByRole("button", { name: "Claude fixture model" });
+        assert.equal(await retryModel.getAttribute("aria-pressed"), "false");
+        await chooseHigh(retryDialog, retryModel);
         await retryDialog.getByRole("button", { name: retryNotes }).click();
         await page
           .getByText("Generating notes and tasks…", { exact: true })
@@ -717,7 +931,7 @@ try {
         );
         assert.deepEqual(noteRequests().at(-1), [
           "notes",
-          { backend: "claude", retry_chat_id: notes },
+          { ...notesSelection("claude"), retry_chat_id: notes },
         ]);
         detailNotesID = retriedNotes;
 
@@ -740,6 +954,7 @@ try {
         const projectBox = await toolbar.getByText("Spool", { exact: true }).boundingBox();
         assert.ok(titleBox.x + titleBox.width <= projectBox.x, "Project name follows Meetings on wide screens");
         assert.equal(await record.innerText(), "Record");
+        await assertArchiveAligned(page);
         await captureMeeting(toolbar, "desktop-wide");
         await page.setViewportSize({ width: 480, height: 850 });
         await assertCompactToolbar(page, true);
@@ -882,6 +1097,7 @@ try {
           0,
         );
         await page.getByRole("button", { name: "Meeting archive" }).click();
+        await assertArchiveAligned(page);
         await page.getByRole("button", { name: /Design review/ }).click();
         const overlappingAudio = page.waitForRequest((request) =>
           new URL(request.url()).pathname.endsWith("/audio/2"),
@@ -1001,12 +1217,20 @@ try {
         assert.deepEqual(noteRequests(), []);
 
         availableAgents = ["codex", "claude"];
+        legacyNotesAgents = true;
+        await Promise.all([
+          page.waitForResponse((response) => new URL(response.url()).pathname.endsWith("/notes/agents")),
+          confirm.getByRole("button", { name: "Retry" }).click(),
+        ]);
+        await confirm.getByText("No Agents are available to generate notes and suggested tasks.").waitFor();
+        assert.equal(await submit.isEnabled(), false, "Backend-only entries cannot be selected");
+        legacyNotesAgents = false;
         await confirm.getByRole("button", { name: "Retry" }).click();
         await claude.waitFor();
-        assert.equal(await codex.isChecked(), false);
-        assert.equal(await claude.isChecked(), false);
+        assert.equal(await codex.getAttribute("aria-pressed"), "false");
+        assert.equal(await claude.getAttribute("aria-pressed"), "false");
         assert.equal(await submit.isEnabled(), false);
-        await claude.check();
+        await chooseHigh(confirm, claude);
         await confirm
           .getByText(
             /sent to Claude Code and its model provider.*No (?:original )?audio/,
@@ -1019,38 +1243,44 @@ try {
         assert.deepEqual(noteRequests(), []);
 
         await tasksTab.click();
+        cliDefaultOnly = true;
         await generate.click();
-        await claude.waitFor();
-        assert.equal(await claude.isChecked(), false);
+        const cliDefault = confirm.getByRole("group", { name: "Claude", exact: true })
+          .getByRole("button", { name: "CLI default" });
+        assert.equal(await cliDefault.getAttribute("aria-pressed"), "false");
         assert.equal(await submit.isEnabled(), false);
-        await claude.check();
+        await cliDefault.click();
+        assert.equal(await confirm.getByRole("slider", { name: "Reasoning level" }).count(), 0);
         assert.deepEqual(noteRequests(), []);
         await submit.click();
         await confirm
           .getByRole("alert")
           .filter({ hasText: "Selected Agent is unavailable" })
           .waitFor();
-        await codex.waitFor();
-        assert.equal(await claude.count(), 0);
-        assert.equal(await codex.isChecked(), false);
+        const reloadedDefault = confirm.getByRole("group", { name: "Codex", exact: true })
+          .getByRole("button", { name: "CLI default" });
+        await reloadedDefault.waitFor();
+        assert.equal(await cliDefault.count(), 0);
+        assert.equal(await reloadedDefault.getAttribute("aria-pressed"), "false");
         assert.equal(await submit.isEnabled(), false);
-        assert.deepEqual(noteRequests(), [["notes", { backend: "claude" }]]);
+        assert.deepEqual(noteRequests(), [["notes", notesSelection("claude", true)]]);
         await page.keyboard.press("Escape");
         await confirm.waitFor({ state: "hidden" });
 
         rejectNotes = false;
+        cliDefaultOnly = false;
         availableAgents = ["codex", "claude"];
         await generate.click();
-        await claude.check();
+        await chooseHigh(confirm, claude);
         await submit.click();
         await page.getByText("Review uploads", { exact: true }).waitFor();
         await page
-          .getByText("Generated by Claude Code", { exact: true })
+          .getByText(`Generated by Claude Code · ${claudeModel} · High`, { exact: true })
           .waitFor();
         await notesTab.click();
         await page.getByText("Keep the transcript unchanged.").waitFor();
         await page
-          .getByText("Generated by Claude Code", { exact: true })
+          .getByText(`Generated by Claude Code · ${claudeModel} · High`, { exact: true })
           .waitFor();
         assert.equal(
           await page
@@ -1059,8 +1289,8 @@ try {
           `/?chat=${notes}`,
         );
         assert.deepEqual(noteRequests(), [
-          ["notes", { backend: "claude" }],
-          ["notes", { backend: "claude" }],
+          ["notes", notesSelection("claude", true)],
+          ["notes", notesSelection("claude")],
         ]);
         await tasksTab.click();
         assert.equal(
@@ -1128,9 +1358,10 @@ try {
       throw error;
     } finally {
       await context.close();
+      notesStreams.clear();
     }
   }
-  console.log(
+  if (!uiScreenshots) console.log(
     "Meetings browser: playback, reconnect, edits, Agent selection and consent, notes and drafts, account invalidation, and Desktop recording scope passed.",
   );
 } finally {

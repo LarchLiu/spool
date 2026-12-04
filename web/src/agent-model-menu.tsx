@@ -16,9 +16,11 @@ export function AgentModelMenu({
   memory,
   t,
   onChange,
+  inline = false,
 }: {
-  agents: Agent[];
-  selection: ModelSelection;
+  agents: Pick<Agent, "backend" | "catalog" | "enabled" | "installed">[];
+  selection?: ModelSelection;
+  inline?: boolean;
   currentBackend?: ModelSelection["backend"];
   memory?: ModelSelectionMemory;
   t: Translator;
@@ -30,18 +32,18 @@ export function AgentModelMenu({
     selections.remember(next);
     onChange(next);
   };
-  const agent = agents.find((item) => item.backend === selection.backend);
+  const agent = agents.find((item) => item.backend === selection?.backend);
   const model = agent?.catalog.models?.find(
-    (item) => item.model === selection.model,
+    (item) => item.model === selection?.model,
   );
-  const levels = effortChoices(selection.backend, model);
+  const levels = selection ? effortChoices(selection.backend, model) : [];
   const levelIndex = Math.max(
     0,
-    levels.findIndex((level) => level.reasoningEffort === selection.effort),
+    levels.findIndex((level) => level.reasoningEffort === selection?.effort),
   );
   return (
     <div
-      className="model-popover"
+      className={inline ? "model-popover model-menu-inline" : "model-popover"}
       role="region"
       aria-label={t("Choose agent and model")}
     >
@@ -50,7 +52,7 @@ export function AgentModelMenu({
           const available = item.enabled && item.installed;
           const models = [...(item.catalog.models || [])];
           if (
-            item.backend === selection.backend &&
+            item.backend === selection?.backend &&
             selection.model &&
             !models.some((model) => model.model === selection.model)
           ) {
@@ -92,7 +94,7 @@ export function AgentModelMenu({
                   ]
               ).map((model) => {
                 const active =
-                  item.backend === selection.backend &&
+                  item.backend === selection?.backend &&
                   model.model === selection.model;
                 return (
                   <button
@@ -104,7 +106,7 @@ export function AgentModelMenu({
                     aria-pressed={active}
                     disabled={!available}
                     onClick={() => {
-                      selections.remember(selection);
+                      if (selection) selections.remember(selection);
                       change(selections.choose(item, model.model));
                     }}
                   >
@@ -123,7 +125,7 @@ export function AgentModelMenu({
           );
         })}
       </div>
-      {levels.length ? (
+      {selection && (levels.length ? (
         <div className="model-effort">
           <strong className="effort-heading">
             {effortLabel(selection.effort, t)}
@@ -165,15 +167,19 @@ export function AgentModelMenu({
         </div>
       ) : (
         <p>{t("This model has no adjustable reasoning level.")}</p>
+      ))}
+      {!inline && selection && (
+        <>
+          <p>{t("Applies to the next message. Context is preserved.")}</p>
+          <p>
+            {t(
+              currentBackend && currentBackend !== selection.backend
+                ? "The next message creates a new chat with the selected agent and converted context."
+                : "Only sending with another agent creates a new chat. The original chat stays unchanged.",
+            )}
+          </p>
+        </>
       )}
-      <p>{t("Applies to the next message. Context is preserved.")}</p>
-      <p>
-        {t(
-          currentBackend && currentBackend !== selection.backend
-            ? "The next message creates a new chat with the selected agent and converted context."
-            : "Only sending with another agent creates a new chat. The original chat stays unchanged.",
-        )}
-      </p>
     </div>
   );
 }

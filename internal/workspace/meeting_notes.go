@@ -24,6 +24,12 @@ const meetingNotesInstructions = `Write meeting notes using only the meeting tra
 type meetingNotesRequest struct {
 	Backend     chatmodel.Backend
 	RetryChatID string
+	Options     *chatmodel.CodexOptions // nil 保留旧版客户端的 CLI 默认设置。
+}
+
+func (r meetingNotesRequest) matches(chat chatmodel.Session) bool {
+	return chat.Backend == r.Backend && (r.Options == nil ||
+		chat.Model == r.Options.Model && chat.ReasoningEffort == r.Options.ReasoningEffort)
 }
 
 var (
@@ -31,7 +37,8 @@ var (
 	errMeetingNotesEmpty      = errors.New("There is no speech in the meeting transcript")
 	errMeetingNotesTooLong    = errors.New("The complete meeting transcript is too long for one notes request; no transcript was sent")
 	errMeetingNotesAgent      = errors.New("The selected Agent is unavailable for meeting notes")
-	errMeetingNotesConflict   = errors.New("Meeting notes already use a different Agent")
+	errMeetingNotesSelection  = errors.New("The selected model or reasoning level is unavailable for meeting notes")
+	errMeetingNotesConflict   = errors.New("Meeting notes already use a different model selection")
 	errMeetingNotesStopping   = errors.New("Agent service is stopping")
 	errMeetingNotesHistory    = errors.New("Native session history is unavailable")
 )
@@ -39,10 +46,12 @@ var (
 type meetingNotesLink struct {
 	ChatID  string            `json:"notes_chat_id"`
 	Backend chatmodel.Backend `json:"backend"`
+	Model   string            `json:"model,omitempty"`
+	Effort  string            `json:"reasoning_effort,omitempty"`
 }
 
-type meetingNotesAgent struct {
-	Backend chatmodel.Backend `json:"backend"`
+func meetingNotesLinkFor(chat chatmodel.Session) meetingNotesLink {
+	return meetingNotesLink{ChatID: chat.ID, Backend: chat.Backend, Model: chat.Model, Effort: chat.ReasoningEffort}
 }
 
 type meetingTaskSuggestion struct {
@@ -97,7 +106,8 @@ func decodeMeetingNotesRequest(w http.ResponseWriter, r *http.Request) (meetingN
 	if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
 		return out, false
 	}
-	seen := make(map[string]bool, 2)
+	seen := make(map[string]bool, 4)
+	var options chatmodel.CodexOptions
 	for decoder.More() {
 		token, err := decoder.Token()
 		key, ok := token.(string)
@@ -114,6 +124,16 @@ func decodeMeetingNotesRequest(w http.ResponseWriter, r *http.Request) (meetingN
 			if err := decoder.Decode(&out.RetryChatID); err != nil || !chatmodel.ValidID(out.RetryChatID) {
 				return out, false
 			}
+		case "model", "reasoning_effort":
+			var value *string
+			if err := decoder.Decode(&value); err != nil || value == nil {
+				return out, false
+			}
+			if key == "model" {
+				options.Model = *value
+			} else {
+				options.ReasoningEffort = *value
+			}
 		default:
 			return out, false
 		}
@@ -122,6 +142,12 @@ func decodeMeetingNotesRequest(w http.ResponseWriter, r *http.Request) (meetingN
 		return out, false
 	}
 	_, err := decoder.Token()
+	if seen["model"] || seen["reasoning_effort"] {
+		if !seen["model"] || chatmodel.ValidateCodexOptions(options) != nil {
+			return out, false
+		}
+		out.Options = &options
+	}
 	return out, seen["backend"] && err == io.EOF
 }
 
@@ -154,17 +180,18 @@ func (a *App) meetingNotesAgents(w http.ResponseWriter, r *http.Request, user, p
 		return
 	}
 	out := struct {
-		Agents []meetingNotesAgent `json:"agents"`
-	}{Agents: []meetingNotesAgent{}}
+		Agents []AgentInfo `json:"agents"`
+	}{Agents: []AgentInfo{}}
 	for _, backend := range localAgentBackends {
-		if _, err := a.meetingNotesBinary(ctx, tx, backend); err != nil {
-			if errors.Is(err, errMeetingNotesAgent) {
-				continue
-			}
+		info, _, err := a.meetingNotesAgent(ctx, tx, backend)
+		if errors.Is(err, errMeetingNotesAgent) {
+			continue
+		}
+		if err != nil {
 			meetingNotesError(w, err)
 			return
 		}
-		out.Agents = append(out.Agents, meetingNotesAgent{Backend: backend})
+		out.Agents = append(out.Agents, AgentInfo{Backend: backend, Enabled: true, Installed: true, Catalog: info.Catalog})
 	}
 	if err := tx.Commit(); err != nil {
 		meetingNotesError(w, err)
@@ -173,28 +200,41 @@ func (a *App) meetingNotesAgents(w http.ResponseWriter, r *http.Request, user, p
 	apiJSON(w, http.StatusOK, out)
 }
 
-func (a *App) meetingNotesBinary(ctx context.Context, tx *sql.Tx, backend chatmodel.Backend) (string, error) {
+func (a *App) meetingNotesAgent(ctx context.Context, tx *sql.Tx, backend chatmodel.Backend) (AgentInfo, string, error) {
 	if !backend.Valid() {
-		return "", errMeetingNotesAgent
+		return AgentInfo{}, "", errMeetingNotesAgent
 	}
 	var body string
 	if err := tx.QueryRowContext(ctx, `SELECT body FROM agents WHERE backend=?`, backend).Scan(&body); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return "", errMeetingNotesAgent
+			return AgentInfo{}, "", errMeetingNotesAgent
 		}
-		return "", err
+		return AgentInfo{}, "", err
 	}
 	var configured agentRecord
 	if err := json.Unmarshal([]byte(body), &configured); err != nil {
-		return "", err
+		return AgentInfo{}, "", err
 	}
 	if configured.Backend != backend || !configured.Enabled || !configured.Installed {
-		return "", errMeetingNotesAgent
+		return AgentInfo{}, "", errMeetingNotesAgent
 	}
 	if path, err := a.runner.Binary(backend); err == nil && path != "" {
-		return path, nil
+		return configured.AgentInfo, path, nil
 	}
-	return "", errMeetingNotesAgent
+	return AgentInfo{}, "", errMeetingNotesAgent
+}
+
+func validateMeetingNotesSelection(info AgentInfo, options chatmodel.CodexOptions) error {
+	if options.Model == "" && len(info.Catalog.Models) == 0 && options.ReasoningEffort == "" {
+		return nil // 没有探测到模型时，仅允许明确选择 CLI 默认设置。
+	}
+	if _, known := info.Catalog.Find(options.Model); options.Model == "" || !known {
+		return errMeetingNotesSelection
+	}
+	if info.Catalog.Validate(options) != nil || info.Backend == chatmodel.BackendClaude && chatmodel.ValidateClaudeEffort(options.ReasoningEffort) != nil {
+		return errMeetingNotesSelection
+	}
+	return nil
 }
 
 func meetingNotesError(w http.ResponseWriter, err error) {
@@ -203,6 +243,8 @@ func meetingNotesError(w http.ResponseWriter, err error) {
 		apiError(w, http.StatusNotFound, "Meeting notes are unavailable")
 	case errors.Is(err, errMeetingForbidden):
 		apiError(w, http.StatusForbidden, errMeetingForbidden.Error())
+	case errors.Is(err, errMeetingNotesSelection):
+		apiError(w, http.StatusBadRequest, err.Error())
 	case errors.Is(err, errMeetingNotesIncomplete), errors.Is(err, errMeetingNotesEmpty), errors.Is(err, errMeetingNotesAgent), errors.Is(err, errMeetingNotesConflict):
 		apiError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, errMeetingNotesTooLong):
@@ -247,10 +289,10 @@ func (a *App) startMeetingNotes(ctx context.Context, user, projectID, meetingID 
 			return link, false, sql.ErrNoRows
 		}
 		if request.RetryChatID != chat.ID || chat.Status == chatmodel.StatusRunning || chat.Status == chatmodel.StatusReady {
-			if chat.Backend != backend {
+			if !request.matches(chat) {
 				return link, false, errMeetingNotesConflict
 			}
-			return meetingNotesLink{ChatID: chat.ID, Backend: chat.Backend}, false, nil
+			return meetingNotesLinkFor(chat), false, nil
 		}
 		if chat.Status == chatmodel.StatusCompleted {
 			if err := tx.Rollback(); err != nil {
@@ -261,10 +303,10 @@ func (a *App) startMeetingNotes(ctx context.Context, user, projectID, meetingID 
 				return link, false, err
 			}
 			if notes != "" {
-				if chat.Backend != backend {
+				if !request.matches(chat) {
 					return link, false, errMeetingNotesConflict
 				}
-				return meetingNotesLink{ChatID: chat.ID, Backend: chat.Backend}, false, nil
+				return meetingNotesLinkFor(chat), false, nil
 			}
 			tx, err = a.store.db.BeginTx(ctx, nil)
 			if err != nil {
@@ -294,8 +336,16 @@ func (a *App) startMeetingNotes(ctx context.Context, user, projectID, meetingID 
 	if err != nil {
 		return link, false, err
 	}
-	if _, err := a.meetingNotesBinary(ctx, tx, backend); err != nil {
+	info, _, err := a.meetingNotesAgent(ctx, tx, backend)
+	if err != nil {
 		return link, false, err
+	}
+	var options chatmodel.CodexOptions
+	if request.Options != nil {
+		options = *request.Options
+		if err := validateMeetingNotesSelection(info, options); err != nil {
+			return link, false, err
+		}
 	}
 	// Never launch in the actual project (whose files/configuration aren't
 	// notes evidence). This private, empty directory is dedicated to notes.
@@ -306,11 +356,12 @@ func (a *App) startMeetingNotes(ctx context.Context, user, projectID, meetingID 
 	now := time.Now().UnixMilli()
 	chat := chatmodel.Session{
 		ID: chatmodel.NewID(), UserID: user, ProjectID: projectID, Title: chatmodel.Clip("Meeting notes: "+m.Title, 240),
-		Backend: backend, PermissionMode: meetingNotesPermissionMode(backend),
+		Backend: backend, PermissionMode: meetingNotesPermissionMode(backend), Model: options.Model, ReasoningEffort: options.ReasoningEffort,
 		CreatedAt: now, UpdatedAt: now, Status: chatmodel.StatusRunning, ProjectPlugin: meetingNotesPlugin, OriginKind: "project_plugin",
 	}
 	turn := chatmodel.Turn{
 		ID: chatmodel.NewID(), UserID: user, Backend: chat.Backend, Prompt: prompt, PermissionMode: chat.PermissionMode,
+		RequestedModel: chat.Model, ReasoningEffort: chat.ReasoningEffort,
 		StartedAt: now, Status: chatmodel.StatusRunning, InputEnd: 1, PartEnd: 1,
 		Parts: []chatmodel.Part{{Role: "user", Kind: "text", Text: prompt}},
 	}
@@ -352,7 +403,7 @@ func (a *App) startMeetingNotes(ctx context.Context, user, projectID, meetingID 
 		}
 	}()
 	a.store.changes.publish(changeNavigation)
-	return meetingNotesLink{ChatID: chat.ID, Backend: chat.Backend}, true, nil
+	return meetingNotesLinkFor(chat), true, nil
 }
 
 func meetingNotesPermissionMode(backend chatmodel.Backend) string {
@@ -467,9 +518,14 @@ func (a *App) configureMeetingNotesTurn(ctx context.Context, chat chatmodel.Sess
 	if !allowed {
 		return errMeetingForbidden
 	}
-	binary, err := a.meetingNotesBinary(ctx, tx, chat.Backend)
+	info, binary, err := a.meetingNotesAgent(ctx, tx, chat.Backend)
 	if err != nil {
 		return err
+	}
+	if request.Model != "" || request.ReasoningEffort != "" {
+		if err := validateMeetingNotesSelection(info, chatmodel.CodexOptions{Model: request.Model, ReasoningEffort: request.ReasoningEffort}); err != nil {
+			return err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return err
@@ -507,7 +563,7 @@ func (a *App) meetingNotesReview(w http.ResponseWriter, r *http.Request, user, p
 		return
 	}
 	view := meetingNotesView{
-		meetingNotesLink: meetingNotesLink{ChatID: chat.ID, Backend: chat.Backend}, Status: chat.Status,
+		meetingNotesLink: meetingNotesLinkFor(chat), Status: chat.Status,
 		TaskSuggestions: []meetingTaskSuggestion{}, CanEdit: a.taskStore().CanEditPlanning(user, projectID),
 	}
 	if chat.Status == chatmodel.StatusCompleted {

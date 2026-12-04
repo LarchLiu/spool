@@ -512,6 +512,7 @@ final class NativeUi extends WebPalette {
         final ImageView titleChevron;
         final LinearLayout online;
         final NativeMeetingPulse meetingPulse;
+        final IconButton filesButton;
         private Object peopleSignature;
         Header(String titleText, String subtitleText, Runnable menu, Runnable people, Runnable files) {
             super(context);
@@ -571,7 +572,8 @@ final class NativeUi extends WebPalette {
             addView(online, new LinearLayout.LayoutParams(-2, dp(32)));
             LinearLayout.LayoutParams file = new LinearLayout.LayoutParams(dp(32), dp(32));
             file.setMarginStart(dp(8));
-            addView(icon("files", 18, label("Open file sidebar", "打开文件侧边栏"), files), file);
+            filesButton = icon("files", 18, label("Open file sidebar", "打开文件侧边栏"), files);
+            addView(filesButton, file);
             // The separate divider completes the CSS 50px border box, also at fractional DPR.
             setLayoutParams(new LinearLayout.LayoutParams(-1, dp(50) - dp(1)));
         }

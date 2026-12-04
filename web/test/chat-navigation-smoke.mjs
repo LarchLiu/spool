@@ -52,6 +52,7 @@ try {
   page.on("pageerror", error => errors.push(String(error)));
   await page.addInitScript(() => {
     localStorage.setItem("spool.ui-preferences.v1", JSON.stringify({ language: "en", theme: "light" }));
+    localStorage.setItem("spool.panel-layout.v1", JSON.stringify({ leftOpen: true, rightOpen: true }));
     window.WebSocket = class extends EventTarget { readyState = 0; send() {} close() { this.readyState = 3; } };
     const EventSource = window.EventSource;
     window.EventSource = class extends EventSource {
@@ -96,6 +97,9 @@ try {
           { role: "assistant", kind: "text", text: "Response from created" }] } });
       return json(chat);
     }
+    if (chat === notes && /\/(workspace|files|file|git|upload)$/.test(endpoint)) {
+      return json({ error: "Meeting notes are read-only" }, 409);
+    }
     if (endpoint.endsWith("/workspace")) {
       if (gate?.fail) return json({ error: "Workspace unavailable" }, 500);
       return json({ ...workspace, workspaces: [main, tree] });
@@ -120,6 +124,14 @@ try {
     await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/?chat=meeting-notes`);
     await page.getByText("Draft notes", { exact: true }).waitFor();
     assert.equal(await page.locator(".nav-chat-open").filter({ hasText: "Meeting notes" }).count(), 0);
+    const fileToggle = page.getByRole("button", { name: "Open file sidebar", exact: true });
+    const projectFiles = page.getByRole("complementary", { name: "Project files" });
+    assert.equal(await projectFiles.count(), 0);
+    assert.equal(await fileToggle.count(), 0);
+    await page.setViewportSize({ width: 390, height: 850 });
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    assert.equal(await projectFiles.count(), 0);
+    assert.equal(await fileToggle.count(), 0);
     const stop = page.getByRole("button", { name: "Stop response", exact: true });
     const input = page.getByRole("textbox", { name: "Message", exact: true });
     await stop.waitFor();
@@ -141,9 +153,15 @@ try {
     await page.getByRole("button", { name: "Send message", exact: true }).waitFor();
     assert.equal(await input.isDisabled(), true);
     assert.deepEqual(stopRequests, [{ turn_id: "notes-turn" }]);
-    assert.ok(requests.every(url => !url.startsWith("/api/chats/meeting-notes/messages")));
+    assert.deepEqual(requests.filter(url =>
+      /^\/api\/chats\/meeting-notes\/(messages|workspace|files|file|git|upload)(\?|$)/.test(url),
+    ), [], "Meeting notes never request chat mutations or workspace controls");
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.locator(".nav-chat-open").filter({ hasText: "Conversation alpha-chat" }).first().click();
+    await projectFiles.waitFor();
+    assert.equal(await fileToggle.count(), 0, "The saved open panel remains open in ordinary chats");
     assert.deepEqual(errors, []);
-    console.log("Meeting notes stop-only controls passed in the browser.");
+    console.log("Meeting notes stop-only controls and workspace isolation passed in the browser.");
   };
   await verifyNotesStop();
   if (!process.argv.includes("--notes-only")) await verifyNavigation(page);
@@ -177,11 +195,11 @@ async function verifyNavigation(page) {
   await page.waitForFunction(() => document.querySelector(".chat-heading")?.textContent.includes("Conversation beta") && document.querySelector(".history")?.textContent.includes("Loading conversation…"));
   assert.equal(await page.locator(".welcome").count(), 0, "Loading an existing chat cannot show the new-chat welcome screen");
   assert.equal(await page.getByText("Response from alpha-chat", { exact: true }).count(), 0, "The previous transcript is hidden immediately");
-  assert.equal(await page.locator(".file-sidebar").getAttribute("inert"), "", "The retained directory cannot be used before discovery finishes");
+  assert.equal(await page.locator(".file-workspace-panel > .file-sidebar-content").getAttribute("inert"), "", "The retained directory cannot be used before discovery finishes");
   assert.equal(await page.locator(".file-preview").count(), 0, "Chat-scoped previews clear during navigation");
   workspaceGate.release(); snapshotGate.release(); gates.clear();
   await page.getByText("Response from beta", { exact: true }).waitFor();
-  await page.waitForFunction(() => !document.querySelector(".file-sidebar").inert);
+  await page.waitForFunction(() => !document.querySelector(".file-workspace-panel > .file-sidebar-content").inert);
   assert.equal(await directory.evaluate(element => window.originalDirectory === element), true, "Same-directory navigation retains the file tree DOM");
   assert.ok(await page.locator('[data-item-path="src/nested.txt"]').isVisible(), "Expanded directories survive navigation");
   assert.ok(requests.slice(beforeSwitch).every(url => !url.includes("/files?")), "Same-directory navigation does not reload files");
@@ -194,10 +212,16 @@ async function verifyNavigation(page) {
   const navigate = async id => {
     await page.locator(".nav-chat-open").filter({ hasText: `Conversation ${id}` }).first().click();
     await page.getByText(`Response from ${id}`, { exact: true }).waitFor();
-    await page.waitForFunction(() => !document.querySelector(".file-sidebar").inert);
+    await page.waitForFunction(() => !document.querySelector(".file-workspace-panel > .file-sidebar-content").inert);
   };
   let offset = requests.length;
-  await navigate("alpha-chat");
+  const directoryGate = hold("/api/chats/alpha-chat/workspace");
+  const switching = navigate("alpha-chat");
+  await page.waitForFunction(() => document.querySelector(".file-workspace-panel > .file-sidebar-content").inert);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  assert.ok(requests.slice(offset).every(url => !url.includes("/git?") && !url.includes("/files?")), "Pending discovery does not read the previous chat's Git or files");
+  directoryGate.release(); gates.clear();
+  await switching;
   assert.ok(await page.locator(".git-diff-source").isVisible(), "Git selection and diff survive switching within a directory");
   assert.ok(requests.slice(offset).every(url => !url.includes("/git?") && !url.includes("/files?")), "Switching chats reloads neither Git nor the tree");
   await Promise.all([
@@ -247,7 +271,9 @@ async function verifyNavigation(page) {
   ]);
   assert.ok(requests.slice(offset).some(url => url.startsWith("/api/chats/beta/files?")), "Explicit refresh still reloads the current directory");
   const newChat = async (name = "Project") => {
-    await page.getByRole("button", { name: `New chat in ${name}`, exact: true }).click();
+    const create = page.getByRole("button", { name: `New chat in ${name}`, exact: true });
+    await page.locator(".project-row").filter({ has: create }).hover();
+    await create.click();
     await page.locator(".welcome").waitFor();
     assert.equal(await page.locator(".chat-heading").innerText(), "New chat", "Explicit new-chat navigation keeps its welcome state");
   };
@@ -265,7 +291,7 @@ async function verifyNavigation(page) {
   assertNoDirectoryReload(offset);
   assert.equal(await directory.evaluate(element => window.draftDirectory === element), true, "A new draft retains the file tree DOM");
   assert.ok(await page.locator('[data-item-path="src/nested.txt"]').isVisible(), "A new draft retains expanded directories");
-  assert.equal(await page.locator(".file-sidebar").getAttribute("inert"), null, "The retained directory remains usable in a draft");
+  assert.equal(await page.locator(".file-workspace-panel > .file-sidebar-content").getAttribute("inert"), null, "The retained directory remains usable in a draft");
   assert.equal(await page.locator(".file-preview").count(), 0, "Chat-scoped file previews clear when opening a draft");
   await newChat();
   assertNoDirectoryReload(offset);
@@ -290,9 +316,9 @@ async function verifyNavigation(page) {
   await page.locator("#chat-message").fill("First message in the new chat");
   await page.getByRole("button", { name: "Send message", exact: true }).click();
   await page.getByText("Response from created", { exact: true }).waitFor();
-  assert.equal(await page.locator(".file-sidebar").getAttribute("inert"), "", "Workspace discovery still gates the newly created chat");
+  assert.equal(await page.locator(".file-workspace-panel > .file-sidebar-content").getAttribute("inert"), "", "Workspace discovery still gates the newly created chat");
   createdWorkspace.release(); gates.clear();
-  await page.waitForFunction(() => !document.querySelector(".file-sidebar").inert);
+  await page.waitForFunction(() => !document.querySelector(".file-workspace-panel > .file-sidebar-content").inert);
   assertNoDirectoryReload(offset);
   assert.equal(await directory.evaluate(element => window.draftDirectory === element), true, "First-message creation retains the same directory DOM");
   assert.equal(await page.getByRole("textbox", { name: "Commit message", exact: true }).inputValue(), "Keep this commit draft");

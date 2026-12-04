@@ -3317,7 +3317,8 @@ public final class MainActivity extends Activity {
             }
         });
         composerDock.swipes(direction -> drawer == null && peoplePanel == null && !settingsOpen
-                        && user != null && !routeLoginRequired && ui.activePopover == null,
+                        && user != null && !routeLoginRequired && ui.activePopover == null
+                        && (direction > 0 || canOpenFileSidebar()),
                 new NativeSwipeLayout.SwipeListener() {
                     private NativeDrawer opening;
                     @Override public void drag(int direction, float distance) {
@@ -3422,9 +3423,17 @@ public final class MainActivity extends Activity {
         return chatProject() != null && NativeChatState.canStop(chat);
     }
 
+    private boolean isMeetingNotesChat() {
+        return chat != null && "meetings".equals(chat.optString("project_plugin"));
+    }
+
+    private boolean canOpenFileSidebar() {
+        // 等会话类型确认后，再发出工作区请求。
+        return chatID.isEmpty() || chat != null && chatID.equals(chat.optString("id")) && !isMeetingNotesChat();
+    }
+
     private boolean canRespondToApproval() {
-        return chatProject() != null && chat != null && !"meetings".equals(chat.optString("project_plugin"))
-                && chat.optBoolean("can_control");
+        return chatProject() != null && chat != null && !isMeetingNotesChat() && chat.optBoolean("can_control");
     }
 
     private boolean showStop(JSONObject activeTurn, boolean hasDraft) {
@@ -3441,6 +3450,7 @@ public final class MainActivity extends Activity {
     private void closeProjectUpload() { if (projectUpload != null) { projectUpload.close(); projectUpload = null; } }
 
     private void updateComposer() {
+        if (workspaceHeader != null) workspaceHeader.filesButton.setVisibility(canOpenFileSidebar() ? View.VISIBLE : View.GONE);
         updateChatOptions();
         renderNavigation();
         if (composer == null || composerView == null) return;
@@ -6634,6 +6644,11 @@ public final class MainActivity extends Activity {
     }
 
     private void openFiles(String path, boolean animate, NativeProjectUpload retainedUpload, String webURL) {
+        if (!canOpenFileSidebar()) {
+            if (retainedUpload != null) retainedUpload.close();
+            if (!webURL.isEmpty()) openExternalLink(webURL);
+            return;
+        }
         closeDrawer();
         panel = "files";
         NativeDrawer overlay = new NativeDrawer(ui, true, this::closeDrawer);
@@ -6925,7 +6940,7 @@ public final class MainActivity extends Activity {
     }
 
     private void openFile(NativeFileTarget target) {
-        if (projectID.isEmpty()) return;
+        if (projectID.isEmpty() || !canOpenFileSidebar()) return;
         if (fileBrowser == null) openFiles(".");
         fileBrowser.select(target);
     }
