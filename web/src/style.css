@@ -2931,6 +2931,11 @@ a.attachment-open {
   flex-shrink: 0;
 }
 .composer {
+  --composer-input-font-size: 14px;
+  --composer-input-line-height: 1.6;
+  --composer-input-top: 17px;
+  --composer-input-bottom: 8px;
+  --composer-input-inline: 19px;
   position: relative;
   container: composer / inline-size;
   max-width: 900px;
@@ -2966,12 +2971,12 @@ a.attachment-open {
   width: 100%;
   resize: none;
   overflow-y: hidden;
-  padding: 17px 19px 8px;
+  padding: var(--composer-input-top) var(--composer-input-inline) var(--composer-input-bottom);
   border-radius: 19px 19px 0 0;
   background: transparent;
   color: var(--text);
-  font-size: 14px;
-  line-height: 1.6;
+  font-size: var(--composer-input-font-size);
+  line-height: var(--composer-input-line-height);
 }
 .composer textarea::placeholder {
   color: var(--subtle);
@@ -4162,9 +4167,10 @@ a.attachment-open {
   .composer-wrap {
     padding-bottom: max(10px, env(safe-area-inset-bottom));
   }
-  .composer textarea {
-    font-size: 16px;
-    padding: 14px 15px 8px;
+  .composer {
+    --composer-input-font-size: 16px;
+    --composer-input-top: 14px;
+    --composer-input-inline: 15px;
   }
   .composer-bottom {
     padding-left: 10px;
@@ -5817,27 +5823,55 @@ option {
 .voice-status-note.error {
   color: var(--error-text);
 }
+.composer-voice-input {
+  /* 与 AutosizeTextarea 的单行最小高度采用同样的向上取整。 */
+  display: grid;
+  height: calc(var(--composer-input-font-size) * var(--composer-input-line-height)
+    + var(--composer-input-top) + var(--composer-input-bottom));
+  height: round(up, calc(var(--composer-input-font-size) * var(--composer-input-line-height)
+    + var(--composer-input-top) + var(--composer-input-bottom)), 1px);
+}
+.composer-voice-input:has(> .composer-voice-hint, > .composer-voice-bar) {
+  touch-action: none;
+  user-select: none;
+}
+.composer-voice-hint,
+.composer-voice-bar {
+  grid-area: 1 / 1;
+}
 .composer-voice-hint {
-  padding: 16px 14px 12px;
-  text-align: center;
+  border: 0;
+  border-radius: 19px 19px 0 0;
+  padding: 0 var(--composer-input-inline);
+  background: transparent;
   color: var(--muted);
-  font-size: 14px;
+  font-size: var(--composer-input-font-size);
+  text-align: center;
 }
-.composer-recorded-voice {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 8px 10px;
+.composer-voice-hint:active:not(:disabled) {
+  background: var(--hover);
 }
-.composer-recorded-voice > .voice-bubble {
-  min-width: 0;
+.composer-voice-hint[data-recording="true"] {
+  pointer-events: none;
 }
+.composer-voice-bar {
+  z-index: 1;
+}
+.composer-recorded-voice,
 .composer-voice-bar {
   display: flex;
   align-items: center;
+  padding: 4px 10px;
+}
+.composer-recorded-voice {
+  gap: 4px;
+}
+.composer-recorded-voice > .voice-bubble {
+  min-width: 0;
+  padding-block: 2px;
+}
+.composer-voice-bar {
   gap: 10px;
-  min-height: 44px;
-  padding: 6px 10px;
 }
 .voice-rec-dot {
   width: 8px;

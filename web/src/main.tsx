@@ -177,6 +177,7 @@ import { hasUserMessage, UserMessage } from "./user-message";
 import { VoiceMessageBubble } from "./voice-message";
 import {
   ComposerVoiceBar,
+  ComposerVoiceInput,
   ComposerInputModeButton,
   useVoiceRecording,
 } from "./voice-composer";
@@ -2995,6 +2996,12 @@ function App() {
   const composerSelection = remote.target ? remote.selection : { backend, model, effort };
   const showStop = !!activeTurn && (!composerWritable || !remote.target && !hasDraft);
   const voiceAction = composerWritable && (voiceMode || !!recordedVoice);
+  const voiceCapture = voiceAction && !recordedVoice ? {
+    active: voiceRecording.recording || voiceRecording.starting,
+    start: startVoiceRecording,
+    finish: voiceRecording.finish,
+    cancel: voiceRecording.cancel,
+  } : undefined;
   const remoteModelSelectionMemory = useMemo(
     () => new ModelSelectionMemory(),
     [serverSelection, user?.id, remote.target?.server.id, remote.target?.project.id],
@@ -3704,24 +3711,26 @@ function App() {
                 />
               </div>
             )}
-            {recordedVoice && (
-              <div className="composer-recorded-voice" role="group" aria-label={t("Recorded voice message")}>
-                <button type="button" className="icon" aria-label={t("Cancel voice recording")}
-                  title={t("Cancel voice recording")} onClick={discardRecordedVoice}><X size={18} /></button>
-                <VoiceMessageBubble voice={voicePreview("composer", recordedVoice)} text="" t={t} />
-              </div>
+            {(voiceMode || recordedVoice) && (
+              <ComposerVoiceInput capture={voiceCapture} disabled={!voiceSendReady} t={t}>
+                {recordedVoice ? (
+                  <div className="composer-recorded-voice" role="group" aria-label={t("Recorded voice message")}>
+                    <button type="button" className="icon" aria-label={t("Cancel voice recording")}
+                      title={t("Cancel voice recording")} onClick={discardRecordedVoice}><X size={18} /></button>
+                    <VoiceMessageBubble voice={voicePreview("composer", recordedVoice)} text="" t={t} />
+                  </div>
+                ) : voiceCapture?.active && (
+                  <ComposerVoiceBar
+                    elapsedMs={voiceRecording.elapsedMs}
+                    maxDurationMs={voiceRecording.maxDurationMs}
+                    levels={voiceRecording.levels}
+                    onCancel={voiceRecording.cancel}
+                    t={t}
+                  />
+                )}
+              </ComposerVoiceInput>
             )}
-            {voiceMode ? (
-              voiceRecording.recording || voiceRecording.starting ? (
-                <ComposerVoiceBar
-                  elapsedMs={voiceRecording.elapsedMs}
-                  maxDurationMs={voiceRecording.maxDurationMs}
-                  levels={voiceRecording.levels}
-                  onCancel={voiceRecording.cancel}
-                  t={t}
-                />
-              ) : !recordedVoice && <div className="composer-voice-hint">{t("Hold to record")}</div>
-            ) : (
+            {!voiceMode && (
             <ChatComposerInput
               id="chat-message"
               aria-label={t("Message")}
@@ -3884,12 +3893,7 @@ function App() {
                   active={showStop}
                   stopping={showStop && stopping}
                   recordedVoice={voiceAction && !!recordedVoice}
-                  voiceCapture={voiceAction && !recordedVoice ? {
-                    active: voiceRecording.recording || voiceRecording.starting,
-                    start: startVoiceRecording,
-                    finish: voiceRecording.finish,
-                    cancel: voiceRecording.cancel,
-                  } : undefined}
+                  voiceCapture={voiceCapture}
                   t={t}
                   onStop={() => void stop()}
                   disabled={

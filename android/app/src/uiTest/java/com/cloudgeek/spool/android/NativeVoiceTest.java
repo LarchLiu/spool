@@ -415,6 +415,62 @@ public class NativeVoiceTest {
         }
     }
 
+    @Test
+    public void fullVoiceInputKeepsTheTextHeightAndHandlesHoldWithoutSending() {
+        try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
+            NativeUi ui = new NativeUi(controller.get(), false, "en");
+            AtomicInteger starts = new AtomicInteger(), finishes = new AtomicInteger(), cancels = new AtomicInteger(), sends = new AtomicInteger();
+            NativeUi.Composer composer = ui.new Composer("Message Codex", () -> {}, () -> {}, () -> {},
+                    sends::incrementAndGet, () -> {}, starts::incrementAndGet, finishes::incrementAndGet, cancels::incrementAndGet, () -> {});
+            controller.get().setContentView(composer);
+            NativeVoiceBar area = composer.voiceBar;
+            for (int width : new int[] {360, 1024}) {
+                composer.bindVoice(true, false, false, null);
+                measureComposer(composer, ui.dp(width));
+                int textHeight = composer.input.getHeight(), boxHeight = composer.box.getHeight();
+
+                composer.bindVoice(true, true, false, null);
+                composer.bindVoiceHoldAction();
+                measureComposer(composer, ui.dp(width));
+                assertEquals(textHeight, area.getHeight());
+                assertEquals(boxHeight, composer.box.getHeight());
+                assertEquals("Hold to record", area.getContentDescription());
+                int before = starts.get();
+                touch(area, MotionEvent.ACTION_DOWN);
+                assertEquals(before + 1, starts.get());
+
+                composer.bindVoice(true, true, true, null);
+                composer.bindVoiceHoldAction();
+                measureComposer(composer, ui.dp(width));
+                assertEquals(boxHeight, composer.box.getHeight());
+                int finished = finishes.get();
+                touch(area, MotionEvent.ACTION_UP);
+                assertEquals(finished + 1, finishes.get());
+                NativeVoiceRecorder.RecordedVoice clip = new NativeVoiceRecorder.RecordedVoice(new byte[0], 3000, new int[] {25, 75}, null);
+                composer.bindVoice(true, true, false, clip);
+                composer.bindVoiceHoldAction();
+                measureComposer(composer, ui.dp(width));
+                assertEquals(boxHeight, composer.box.getHeight());
+                assertFalse(area.isClickable());
+                assertEquals(0, sends.get());
+
+                composer.bindVoice(true, true, false, null);
+                composer.bindVoiceHoldAction();
+                touch(area, MotionEvent.ACTION_DOWN);
+                int canceled = cancels.get();
+                touch(area, MotionEvent.ACTION_CANCEL);
+                assertEquals(canceled + 1, cancels.get());
+                assertEquals(finished + 1, finishes.get());
+            }
+        }
+    }
+
+    private static void measureComposer(NativeUi.Composer composer, int width) {
+        composer.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        composer.layout(0, 0, composer.getMeasuredWidth(), composer.getMeasuredHeight());
+    }
+
     static void touch(View view, int action) {
         MotionEvent event = MotionEvent.obtain(0, 0, action, view.getWidth() / 2f, view.getHeight() / 2f, 0);
         try { assertTrue(view.dispatchTouchEvent(event)); } finally { event.recycle(); }

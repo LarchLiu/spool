@@ -13,7 +13,9 @@ final class NativeVoiceBar extends LinearLayout {
     final NativeVoiceWaveformView levelsView;
     private final NativeUi ui;
     private final TextView hint;
+    private boolean holdingEnabled;
     private final View dot;
+    float inputCssHeight;
     private int maxDurationMs = NativeVoiceRecorder.MAX_DURATION_MS;
     private NativeVoiceRecorder.RecordedVoice preview;
 
@@ -22,8 +24,8 @@ final class NativeVoiceBar extends LinearLayout {
         this.ui = ui;
         setOrientation(HORIZONTAL);
         setGravity(Gravity.CENTER_VERTICAL);
-        setPadding(ui.dp(10), ui.dp(8), ui.dp(10), ui.dp(8));
-        setMinimumHeight(ui.dp(52));
+        setPadding(ui.dp(10), ui.dp(4), ui.dp(10), ui.dp(4));
+        setMinimumHeight(ui.dp(48));
 
         hint = ui.text(ui.t("Hold to record"), 14, ui.muted);
         hint.setGravity(Gravity.CENTER);
@@ -76,6 +78,19 @@ final class NativeVoiceBar extends LinearLayout {
             levelsView.setBars(recorded.waveform);
             playback(false, 0f);
         }
+    }
+
+    void bindHoldAction(boolean enabled, boolean recording) {
+        holdingEnabled = enabled;
+        setClickable(enabled);
+        setFocusable(enabled);
+        setImportantForAccessibility(enabled ? IMPORTANT_FOR_ACCESSIBILITY_YES : IMPORTANT_FOR_ACCESSIBILITY_NO);
+        setContentDescription(enabled ? ui.t(recording ? "Finish voice recording" : "Hold to record") : null);
+        hint.setImportantForAccessibility(enabled ? IMPORTANT_FOR_ACCESSIBILITY_NO : IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+    }
+
+    @Override public CharSequence getAccessibilityClassName() {
+        return holdingEnabled ? android.widget.Button.class.getName() : super.getAccessibilityClassName();
     }
 
     void playback(boolean playing, float progress) {

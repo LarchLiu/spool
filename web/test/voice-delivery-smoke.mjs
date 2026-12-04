@@ -43,7 +43,15 @@ function fixture(id, title, running) {
 try {
   await server.listen();
   browser = await chromium.launch({ channel: "chrome", headless: true });
+  const desktop = process.argv.includes("--desktop");
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: screenshotDir ? 2 : 1, serviceWorkers: "block" });
+  if (desktop) await page.route("**/__desktop/meeting?*", async route => {
+    const request = route.request();
+    await route.fulfill({ status: 204 });
+    await request.frame().evaluate(id => {
+      window.dispatchEvent(new CustomEvent("spool:meeting-reply", { detail: { id, snapshot: { supported: false } } }));
+    }, new URL(request.url()).searchParams.get("id"));
+  });
   if (screenshotDir) await mkdir(screenshotDir, { recursive: true });
   const capture = async (name) => {
     if (!screenshotDir) return;
@@ -54,8 +62,12 @@ try {
   const errors = [];
   page.on("pageerror", error => errors.push(String(error)));
   page.on("console", message => { if (message.type() === "error" && message.text().includes("Spool rendering failed")) errors.push(message.text()); });
-  await page.addInitScript(() => {
+  await page.addInitScript(desktop => {
     localStorage.setItem("spool.ui-preferences.v1", JSON.stringify({ language: "en", theme: "light" }));
+    if (desktop) {
+      window.spoolDesktop = true;
+      window.mygo = { platform: "darwin" };
+    }
     window.WebSocket = class extends EventTarget {
       readyState = 0;
       send() {}
@@ -90,7 +102,7 @@ try {
       createGain() { return { gain: {}, connect() {}, disconnect() {} }; }
       async close() { this.state = "closed"; }
     };
-  });
+  }, desktop);
 
   const chats = {
     "chat-A": fixture("chat-A", "Chat A", true),
@@ -194,14 +206,21 @@ try {
   const openChat = title => page.locator(".nav-chat-open").filter({ hasText: title }).first().click();
   const toVoice = page.getByRole("button", { name: "Switch to voice input" });
   const toText = page.getByRole("button", { name: "Switch to text input" });
-  const record = page.getByRole("button", { name: "Start voice recording" });
-  const finish = page.getByRole("button", { name: "Finish voice recording" });
+  const sendControl = page.locator("form.composer .composer-actions");
+  const record = sendControl.getByRole("button", { name: "Start voice recording" });
+  const finish = sendControl.getByRole("button", { name: "Finish voice recording" });
+  const finishArea = page.locator(".composer-voice-input").getByRole("button", { name: "Finish voice recording" });
   const sendVoice = page.getByRole("button", { name: "Send voice message" });
   const preview = page.getByRole("group", { name: "Recorded voice message" });
   const bar = page.getByRole("region", { name: "Voice recording" });
   const composer = page.locator("#chat-message");
-  const pressRecord = async () => {
-    const { x, y, width, height } = await record.boundingBox();
+  const holdArea = page.getByRole("button", { name: "Hold to record", exact: true });
+  const composerBox = page.locator("form.composer");
+  const checkComposerHeight = async (expected) => {
+    assert.equal((await composerBox.boundingBox()).height, expected);
+  };
+  const pressRecord = async (target = record) => {
+    const { x, y, width, height } = await target.boundingBox();
     await page.mouse.move(x + width / 2, y + height / 2);
     await page.mouse.down();
   };
@@ -214,10 +233,12 @@ try {
   stage = "在权限请求完成前松手";
   await page.getByText("A turn is running", { exact: true }).waitFor();
   await capture("idle");
+  const desktopComposerHeight = (await composerBox.boundingBox()).height;
   await toVoice.click();
-  await record.waitFor();
+  await holdArea.waitFor();
+  await checkComposerHeight(desktopComposerHeight);
   await capture("voice-mode");
-  await pressRecord();
+  await pressRecord(holdArea);
   await page.waitForFunction(() => window.__mic.asks === 1);
   await page.mouse.up();
   await record.waitFor();
@@ -312,15 +333,15 @@ try {
   assert.equal(await queue.getByRole("img", { name: "Attachments: context.txt" }).count(), 1);
   assert.equal(await composer.inputValue(), "New draft in A");
 
-  stage = "用键盘录音，取消后回到录音键";
+  stage = "用上方录音区的键盘操作录音，取消后回到录音键";
   await toVoice.click();
-  await record.press("Enter");
+  await holdArea.press("Enter");
   await page.waitForFunction(() => window.__mic.asks === 3);
   await page.evaluate(() => window.__mic.grant());
   await page.waitForFunction(() => window.__mic.contexts === 2 && !!window.__mic.processor?.onaudioprocess);
-  await finish.waitFor();
+  await finishArea.waitFor();
   await giveSamples();
-  await finish.focus();
+  assert.equal(await finishArea.evaluate(button => button === document.activeElement), true);
   await page.keyboard.down("Enter");
   await preview.waitFor();
   await page.keyboard.down("Enter");
@@ -337,15 +358,20 @@ try {
   const touch = await page.context().newCDPSession(page);
   await touch.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
   await page.setViewportSize({ width: 390, height: 780 });
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const phoneComposerHeight = (await composerBox.boundingBox()).height;
   await toVoice.click();
   for (const [request, end] of [[4, "touchCancel"], [5, "touchEnd"]]) {
-    await record.waitFor();
-    const { x, y, width, height } = await record.boundingBox();
+    await holdArea.waitFor();
+    await checkComposerHeight(phoneComposerHeight);
+    const { x, y, width, height } = await holdArea.boundingBox();
     await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: x + width / 2, y: y + height / 2 }] });
     await page.waitForFunction(asks => window.__mic.asks === asks, request);
     await page.evaluate(() => window.__mic.grant());
     await page.waitForFunction(contexts => window.__mic.contexts === contexts && !!window.__mic.processor?.onaudioprocess, request - 1);
     await giveSamples();
+    await bar.waitFor();
+    await checkComposerHeight(phoneComposerHeight);
     await touch.send("Input.dispatchTouchEvent", { type: end, touchPoints: [] });
     if (end === "touchCancel") {
       await record.waitFor();
@@ -353,6 +379,7 @@ try {
     } else {
       await preview.waitFor();
     }
+    await checkComposerHeight(phoneComposerHeight);
     assert.equal(uploads.length, 2);
   }
   await touch.send("Emulation.setTouchEmulationEnabled", { enabled: false });
@@ -446,28 +473,32 @@ try {
   assert.equal(await composer.inputValue(), "Unrelated draft in New chat");
   assert.equal(await retry.count(), 0);
 
-  stage = "切换账号后清除旧录音并忽略迟到的请求";
-  const oldVoiceURL = await recordVoice();
-  const oldUpload = uploadGate = holdRequest();
-  await sendVoice.click();
-  await oldUpload.started;
-  const delayed401 = page.waitForEvent("requestfailed", request => new URL(request.url()).pathname === "/api/chats/created-2/messages");
-  await page.evaluate(() => window.dispatchEvent(new Event("auth-expired")));
-  await delayed401;
-  await waitForRevocation(oldVoiceURL);
-  await page.getByRole("textbox", { name: "Username", exact: true }).fill("other");
-  await page.getByLabel("Password", { exact: true }).fill("fixture-password");
-  await page.getByRole("button", { name: "Enter workspace", exact: true }).click();
-  await newChat();
-  assert.equal(await composer.inputValue(), "");
-  await composer.fill("Draft for other user");
-  oldUpload.release(401);
-  await page.getByRole("button", { name: "Switch to voice input" }).waitFor();
-  assert.equal(await composer.inputValue(), "Draft for other user");
-  assert.equal(await retry.count(), 0);
-  assert.equal(await page.locator(".nav-chat-open").filter({ hasText: "Created 2" }).count(), 0);
+  // Desktop 登录由原生端管理，只在 Web 验证从网页表单切换到另一个账号。
+  if (!desktop) {
+    stage = "切换账号后清除旧录音并忽略迟到的请求";
+    const oldVoiceURL = await recordVoice();
+    const oldUpload = uploadGate = holdRequest();
+    await sendVoice.click();
+    await oldUpload.started;
+    const delayed401 = page.waitForEvent("requestfailed", request => new URL(request.url()).pathname === "/api/chats/created-2/messages");
+    await page.evaluate(() => window.dispatchEvent(new Event("auth-expired")));
+    await delayed401;
+    await waitForRevocation(oldVoiceURL);
+    await page.getByRole("textbox", { name: "Username", exact: true }).fill("other");
+    await page.getByLabel("Password", { exact: true }).fill("fixture-password");
+    await page.getByRole("button", { name: "Enter workspace", exact: true }).click();
+    await newChat();
+    assert.equal(await composer.inputValue(), "");
+    await composer.fill("Draft for other user");
+    oldUpload.release(401);
+    await page.getByRole("button", { name: "Switch to voice input" }).waitFor();
+    assert.equal(await composer.inputValue(), "Draft for other user");
+    assert.equal(await retry.count(), 0);
+    assert.equal(await page.locator(".nav-chat-open").filter({ hasText: "Created 2" }).count(), 0);
+  }
   assert.deepEqual(errors, []);
-  console.log("已验证录音交互、队列编辑、回放授权、新建草稿重试及跨账号录音清理。");
+  console.log(desktop ? "已验证 Desktop 语音布局、录音交互、队列编辑、回放授权及草稿重试。"
+    : "已验证 Web/PWA 语音布局、录音交互、队列编辑、回放授权、草稿重试及跨账号录音清理。");
 } catch (error) {
   throw new Error(`语音浏览器回归失败：${stage}`, { cause: error });
 } finally {

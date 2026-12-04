@@ -34,6 +34,7 @@ final class NativeComposerBox extends NativeSurface {
 
     private float height(View child) {
         if (child instanceof NativeAutosizeInput) return ((NativeAutosizeInput) child).cssHeight();
+        if (child instanceof NativeVoiceBar && ((NativeVoiceBar) child).inputCssHeight > 0) return ((NativeVoiceBar) child).inputCssHeight;
         if (child instanceof NativeComposerControls) return 49 * density;
         return child.getMeasuredHeight();
     }

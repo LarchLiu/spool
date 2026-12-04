@@ -16,6 +16,15 @@ final class NativeAutosizeInput extends EditText {
 
     float cssHeight() { return cssHeight; }
 
+    private float cssVerticalPadding(float density) {
+        return Math.round(getPaddingTop() / density) + Math.round(getPaddingBottom() / density);
+    }
+
+    float oneLineCssHeight() {
+        float density = getResources().getDisplayMetrics().density;
+        return (float) Math.ceil(getTextSize() * lineMultiplier / density + cssVerticalPadding(density)) * density;
+    }
+
     @android.annotation.SuppressLint("InlinedApi") // Constant is inlined; the setter exists on API 23.
     NativeAutosizeInput(NativeUi ui, String hint, int size, float lineMultiplier, int rows) {
         super(ui.context);
@@ -62,7 +71,7 @@ final class NativeAutosizeInput extends EditText {
         super.onMeasure(widthSpec, heightSpec);
         if (MeasureSpec.getMode(heightSpec) != MeasureSpec.EXACTLY) {
             float density = getResources().getDisplayMetrics().density;
-            float padding = Math.round(getPaddingTop() / density) + Math.round(getPaddingBottom() / density);
+            float padding = cssVerticalPadding(density);
             float line = spanHeight / density;
             int minimum = (int) Math.ceil(getMinLines() * line + padding);
             int maximum = (int) Math.ceil(getMaxLines() * line + padding);

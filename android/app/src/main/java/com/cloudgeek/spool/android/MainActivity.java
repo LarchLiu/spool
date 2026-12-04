@@ -3507,6 +3507,7 @@ public final class MainActivity extends Activity {
             send.setKind(remoteBusy ? "spinner" : "send"); send.setContentDescription(ui.t("Send message"));
             send.setEnabled(voiceSend == null && !busy && !running && !remoteBusy && remoteAgents.ready() && hasDraft && draft().files.isEmpty());
         }
+        composerView.bindVoiceHoldAction();
         if (queuedView != null) queuedView.bind(writable() && chat != null ? deliveryQueue() : null, activeTurn != null, delivering());
         String modelName = model.isEmpty() ? tr("CLI default", "CLI 默认") : model;
         for (int i = 0; i < agents.length(); i++) {

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import { Keyboard, Mic, X } from "lucide-react";
 import type { Translator } from "./i18n";
 import {
@@ -137,6 +137,80 @@ export function useVoiceRecording({
   }, [scope, maxDurationMs, maxBytes]);
 
   return { recording, starting, start, cancel, finish, elapsedMs, levels, maxDurationMs };
+}
+
+export type VoiceCapture = {
+  active: boolean;
+  start: () => void;
+  finish: () => void;
+  cancel: () => void;
+};
+
+/** 在同一个控件上保留按住手势，避免状态更换时丢失松手事件。 */
+export function useVoiceHold(capture: VoiceCapture | undefined, disabled: boolean) {
+  const pointer = useRef<number | null>(null);
+  const suppressClick = useRef(false);
+  const cancelPointer = (event: PointerEvent<HTMLElement>) => {
+    if (pointer.current !== event.pointerId) return;
+    pointer.current = null;
+    capture?.cancel();
+  };
+  return {
+    onPointerDown(event: PointerEvent<HTMLElement>) {
+      if (event.button !== 0 || !event.isPrimary) return;
+      suppressClick.current = false;
+      if (!capture || disabled || capture.active) return;
+      event.currentTarget.setPointerCapture(event.pointerId);
+      pointer.current = event.pointerId;
+      suppressClick.current = true;
+      capture.start();
+    },
+    onPointerUp(event: PointerEvent<HTMLElement>) {
+      if (pointer.current !== event.pointerId) return;
+      pointer.current = null;
+      capture?.finish();
+    },
+    onPointerCancel: cancelPointer,
+    onLostPointerCapture: cancelPointer,
+    onContextMenu: capture ? (event: MouseEvent<HTMLElement>) => event.preventDefault() : undefined,
+    consumeClick(event: MouseEvent<HTMLElement>) {
+      // 松手生成的 click 不得触发刚变成发送键的同一个控件。
+      const fromPointer = event.detail > 0 || ("pointerType" in event.nativeEvent && !!event.nativeEvent.pointerType);
+      if (!suppressClick.current || !fromPointer) return false;
+      suppressClick.current = false;
+      event.preventDefault();
+      return true;
+    },
+  };
+}
+
+export function ComposerVoiceInput({ capture, disabled, children, t }: {
+  capture?: VoiceCapture;
+  disabled: boolean;
+  children?: ReactNode;
+  t: Translator;
+}) {
+  const { consumeClick, ...hold } = useVoiceHold(capture, disabled);
+  return (
+    <div className="composer-voice-input" {...hold}>
+      {capture && (
+        <button type="button" className="composer-voice-hint" data-recording={capture.active}
+          disabled={disabled && !capture.active}
+          aria-label={t(capture.active ? "Finish voice recording" : "Hold to record")}
+          onKeyDown={event => {
+            if (event.repeat && (event.key === "Enter" || event.key === " ")) event.preventDefault();
+          }}
+          onClick={event => {
+            if (consumeClick(event)) return;
+            if (capture.active) capture.finish();
+            else capture.start();
+          }}>
+          {!capture.active && t("Hold to record")}
+        </button>
+      )}
+      {children}
+    </div>
+  );
 }
 
 export function ComposerInputModeButton({ voice, onClick, t }: {
