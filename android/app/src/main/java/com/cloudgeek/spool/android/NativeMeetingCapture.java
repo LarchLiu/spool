@@ -181,6 +181,7 @@ final class NativeMeetingCapture {
     private final Map<String, Long> retryAt = new HashMap<>();
     private final CountDownLatch recovered = new CountDownLatch(1);
     private final List<NativeMeetingSpool.Job> jobs = new ArrayList<>();
+    private final List<NativeMeetingSpool.FinishCleanup> finishCleanups = new ArrayList<>();
     private final Set<String> localActions = new HashSet<>();
     private final Map<String, Long> denied = new HashMap<>();
     private final Map<NativeMeetingSpool.Scope, Long> blockedProjects = new HashMap<>();
@@ -190,7 +191,7 @@ final class NativeMeetingCapture {
     private final Map<NativeMeetingSpool.Scope, FailedTake> captureFailures = new HashMap<>();
     private final Runnable retry = this::pump;
     private Take active;
-    private boolean ready, waiting;
+    private boolean ready, waiting, cleaningFinished;
     private UploadAttempt uploading;
     private Consumer<Exception> startError;
     private NativeMeetingSpool.Scope recentlyStoppedScope;
@@ -204,8 +205,13 @@ final class NativeMeetingCapture {
         this.context = context;
         this.spool = spool;
         upload.execute(() -> {
-            List<NativeMeetingSpool.Job> pending = spool.recover();
-            main.post(() -> { jobs.addAll(pending); ready = true; changed(); pump(); });
+            NativeMeetingSpool.Recovery pending = spool.recover();
+            main.post(() -> {
+                jobs.addAll(pending.jobs());
+                finishCleanups.addAll(pending.finishCleanups());
+                ready = true;
+                changed(); pump();
+            });
             recovered.countDown();
         });
     }
@@ -244,7 +250,7 @@ final class NativeMeetingCapture {
         return null;
     }
     boolean hasPending(NativeMeetingSpool.Scope scope) {
-        for (NativeMeetingSpool.Job job : jobs) if (job.scope.equals(scope) && job.isSealed()) return true;
+        for (NativeMeetingSpool.Job job : jobs) if (job.scope.equals(scope) && job.isSealed() && !job.isFinishConfirmed()) return true;
         return false;
     }
     boolean ownsQueue(NativeMeetingNetwork.Login login) {
@@ -270,7 +276,9 @@ final class NativeMeetingCapture {
         }
         return rejected;
     }
-    private boolean isLocalPending(NativeMeetingSpool.Job job) { return job.isSealed() && takeJob(active) != job; }
+    private boolean isLocalPending(NativeMeetingSpool.Job job) {
+        return job.isSealed() && !job.isFinishConfirmed() && takeJob(active) != job;
+    }
     private boolean accessBlocked(NativeMeetingSpool.Job job) {
         return denied.containsKey(job.key) || blockedProjects.containsKey(job.scope);
     }
@@ -477,11 +485,6 @@ final class NativeMeetingCapture {
         }
         changed();
     }
-    void interrupt(Take take, String failure) {
-        if (active != take || take.mode != Mode.RECORDING) return;
-        take.interruption = failure;
-        stop(take, true);
-    }
     private void stop(Take take, boolean interrupted) {
         synchronized (take) {
             take.interrupted |= interrupted;
@@ -525,9 +528,28 @@ final class NativeMeetingCapture {
         projectRevoked(take.scope);
     }
 
+    private static final long RETRY_DELAY_MS = 10_000;
+
     private void pump() {
         main.removeCallbacks(retry);
-        if (!ready || uploading != null) return;
+        if (!ready || uploading != null || cleaningFinished) return;
+        long now = SystemClock.elapsedRealtime(), earliest = Long.MAX_VALUE;
+        for (NativeMeetingSpool.FinishCleanup cleanup : finishCleanups) {
+            long after = retryAt.getOrDefault(cleanup.key(), 0L);
+            if (after > now) { earliest = Math.min(earliest, after); continue; }
+            // The server already accepted this recording; never bind or authorize local deletion.
+            cleaningFinished = true;
+            upload.execute(() -> {
+                boolean removed = tryFinishCleanup(cleanup);
+                main.post(() -> {
+                    cleaningFinished = false;
+                    if (removed) { finishCleanups.remove(cleanup); retryAt.remove(cleanup.key()); }
+                    else retryAt.put(cleanup.key(), SystemClock.elapsedRealtime() + RETRY_DELAY_MS);
+                    pump();
+                });
+            });
+            return;
+        }
         final Take take = active;
         for (Binding route : routes.values()) {
             boolean needed = take != null && route.login.matches(take.scope);
@@ -535,7 +557,6 @@ final class NativeMeetingCapture {
             if (!needed) unhold(route);
         }
         NativeMeetingSpool.Job job = null;
-        long now = SystemClock.elapsedRealtime(), earliest = Long.MAX_VALUE;
         for (NativeMeetingSpool.Job pending : jobs) {
             Binding route = binding(pending.scope);
             if (!allowed(pending) || route == null || !route.hold()) continue;
@@ -554,7 +575,8 @@ final class NativeMeetingCapture {
         final UploadAttempt attempt = new UploadAttempt(current, connection);
         uploading = attempt;
         upload.execute(() -> {
-            boolean done = false, progress = false;
+            boolean progress = false;
+            NativeMeetingSpool.FinishCleanup finishCleanup = null;
             Exception failure = null;
             try {
                 NativeMeetingSpool.UploadStep step = current.nextUpload();
@@ -570,7 +592,8 @@ final class NativeMeetingCapture {
                         current.acknowledge(chunk); progress = true;
                     } else if (step instanceof NativeMeetingSpool.Finish finish) {
                         wire.request(current.id, "finish", finish.body());
-                        current.remove(); done = true;
+                        finishCleanup = current.confirmFinish();
+                        if (tryFinishCleanup(finishCleanup)) finishCleanup = null;
                     } else {
                         // Distinguish archived/membership revocation from loss of the capture role.
                         JSONObject currentDetail = wire.request(current.id, "read", null);
@@ -586,12 +609,18 @@ final class NativeMeetingCapture {
             } finally {
                 connection.closed(attempt);
             }
-            final boolean finished = done, advanced = progress;
+            final boolean advanced = progress;
+            final NativeMeetingSpool.FinishCleanup cleanup = finishCleanup;
             final Exception result = failure;
             main.post(() -> {
                 uploading = null;
-                if (finished) { jobs.remove(current); retryAt.remove(current.key); denied.remove(current.key); }
-                else retryAt.put(current.key, SystemClock.elapsedRealtime() + (result != null ? 10_000 : advanced ? 0 : 5_000));
+                if (current.isFinishConfirmed()) {
+                    jobs.remove(current); retryAt.remove(current.key); denied.remove(current.key);
+                    if (cleanup != null) {
+                        finishCleanups.add(cleanup);
+                        retryAt.put(cleanup.key(), SystemClock.elapsedRealtime() + RETRY_DELAY_MS);
+                    }
+                } else retryAt.put(current.key, SystemClock.elapsedRealtime() + (result != null ? RETRY_DELAY_MS : advanced ? 0 : 5_000));
                 if (current.key.equals(recentlyStoppedJob)) recentlyStoppedID = current.id;
                 boolean stillAuthorized = binding(current.scope) == connection && connection.projectGeneration(current.scope) == generation;
                 if (result instanceof NativeMeetingNetwork.Failure && stillAuthorized) {
@@ -610,13 +639,17 @@ final class NativeMeetingCapture {
                     waiting = result != null;
                 }
                 changed();
-                if (!stillAuthorized) retryAt.remove(current.key);
+                if (!stillAuthorized && !current.isFinishConfirmed()) retryAt.remove(current.key);
                 main.post(retry);
             });
         });
     }
+    private boolean tryFinishCleanup(NativeMeetingSpool.FinishCleanup cleanup) {
+        try { spool.cleanupFinished(cleanup); return true; }
+        catch (IOException | RuntimeException error) { return false; }
+    }
     private boolean allowed(NativeMeetingSpool.Job job) {
-        return !job.isRejected() && !job.isDiscarded() && !localActions.contains(job.key) && !accessBlocked(job);
+        return !job.isFinishConfirmed() && !job.isRejected() && !job.isDiscarded() && !localActions.contains(job.key) && !accessBlocked(job);
     }
     private static NativeMeetingSpool.Job takeJob(Take take) { return take == null ? null : take.job; }
 }

@@ -63,13 +63,6 @@ func desktopMeetingCheck(ctx context.Context, transport desktopMeetingTransport,
 
 const desktopMeetingRequestTimeout = 12 * time.Second
 
-func desktopMeetingUploadTimeout(size int) time.Duration {
-	// 按 256 kbit/s 预留传输时间，另给连接建立和服务端响应 12 秒。
-	// 按最大分片封顶，避免网络停滞时无限等待。
-	const bytesPerSecond = 256_000 / 8
-	return desktopMeetingRequestTimeout + time.Duration(min(size, desktopMeetingChunkBytes))*time.Second/bytesPerSecond
-}
-
 type desktopMeetingRequest struct {
 	kind                string
 	title, clientID, id string
@@ -82,7 +75,7 @@ type desktopMeetingRequest struct {
 func (req desktopMeetingRequest) send(ctx context.Context, transport desktopMeetingTransport) (string, error) {
 	timeout := desktopMeetingRequestTimeout
 	if req.kind == "upload" {
-		timeout = desktopMeetingUploadTimeout(len(req.wav))
+		timeout = desktopMeetingUploadTimeout
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -312,9 +305,17 @@ func (r *desktopMeetingRecorder) discardLocalRecording(s *desktopMeetingSession)
 		return r.state(s), errDesktopMeetingStorage
 	}
 	if err := desktopMeetingRemoveDiscarded(r.root, s.dir); err != nil {
+		if s.quarantinedBytes > 0 {
+			// A partial discard may have removed some files. Keep charging
+			// the remaining files, or the full budget if inspection fails.
+			remaining, _ := desktopMeetingRemainingBytes(r.root, s.dir, r.config.spoolLimit)
+			r.bytes += remaining - s.quarantinedBytes
+			s.quarantinedBytes = remaining
+		}
 		r.blockStorage(s)
 		return r.state(s), errDesktopMeetingStorage
 	}
+	r.bytes -= s.quarantinedBytes
 	for _, chunk := range s.chunks {
 		r.bytes -= chunk.size
 	}

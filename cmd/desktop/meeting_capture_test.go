@@ -578,6 +578,178 @@ func TestDesktopMeetingRecoveryIsolatesCorruptSpoolAndKeepsBudget(t *testing.T) 
 	}
 }
 
+func TestDesktopMeetingRecoveryQuarantinesDamagedWAV(t *testing.T) {
+	for _, damage := range []string{"malformed", "oversized", "unreadable"} {
+		t.Run(damage, func(t *testing.T) {
+			if damage == "unreadable" && (runtime.GOOS == "windows" || os.Geteuid() == 0) {
+				t.Skip("unreadable file requires unprivileged POSIX permissions")
+			}
+			dir := filepath.Join(t.TempDir(), "meetings")
+			factory := newDesktopMeetingTestFactory()
+			config := desktopMeetingTestConfig(factory)
+			scope := desktopMeetingTestScope
+			wav := asr.EncodePCM16WAV(make([]int16, config.chunkSamples), desktopMeetingRate)
+			bad := []byte("broken WAV")
+			if damage == "oversized" {
+				bad = make([]byte, desktopMeetingChunkBytes+1)
+			} else if damage == "unreadable" {
+				bad = wav
+			}
+			// The last chunk is damaged: valid earlier chunks alone would make
+			// a contiguous queue and could otherwise be uploaded and finished.
+			const spoolID = "00000000-0000-0000-0000-000000000001"
+			spool := desktopMeetingWriteRecoveryFixture(t, dir, spoolID, desktopMeetingManifest{
+				Server: desktopMeetingKey(scope.Server), Account: desktopMeetingKey(scope.Account), Project: scope.Project,
+				Title: "Damaged recording", ID: "remote-id", Stopping: true, Sealed: true, AckSeq: 1, AckMS: 100,
+			}, map[string][]byte{"0001.wav": wav, "0002.wav": wav, "0003.wav": bad, "0004.wav.tmp": wav})
+			badPath := filepath.Join(spool, "0003.wav")
+			if damage == "unreadable" {
+				if err := os.Chmod(badPath, 0); err != nil {
+					t.Fatal(err)
+				}
+			}
+			config.spoolLimit = int64(len(wav)*2 + len(bad) - 1)
+			r := desktopMeetingTestRecorder(t, dir, config)
+			accountScope := desktopMeetingScope{Server: scope.Server, Account: scope.Account}
+			state := desktopMeetingTestSnapshot(t, r, accountScope)
+			if state.Status != "stopping" || state.LocalID != spoolID || state.ID != "remote-id" || state.Project != scope.Project ||
+				state.Error == "" || state.CanRetry || state.NeedsAttach || !state.CanDiscard || state.UploadedMS != 100 || state.PendingMS != 100 {
+				t.Fatalf("damaged spool should be visible for discard only: %+v", state)
+			}
+			other := scope
+			other.Account = "another-account"
+			for _, wrong := range []desktopMeetingScope{other, {Server: scope.Server + "/other", Account: scope.Account}, {Server: scope.Server, Account: scope.Account, Project: "another-project"}} {
+				if s := desktopMeetingTestSnapshot(t, r, wrong); s.Status != "" {
+					t.Fatalf("damaged spool leaked to another scope: %+v", s)
+				}
+				if s, err := r.actionForLogin(t.Context(), t.Context(), wrong, "discard", spoolID); err != nil || s.Status != "" {
+					t.Fatalf("wrong-scope discard: %+v, %v", s, err)
+				}
+			}
+			tr := &desktopMeetingTestTransport{check: func(context.Context, string) error {
+				t.Error("quarantined spool called the transport")
+				return errDesktopMeetingAuthorization
+			}}
+			for _, automatic := range []bool{true, false} {
+				if s, err := r.attach(scope, tr, automatic); err != nil || s.LocalID != state.LocalID || s.NeedsAttach || s.CanRetry || !s.CanDiscard {
+					t.Fatalf("attach changed quarantined state: %+v, %v", s, err)
+				}
+			}
+			if _, err := r.action(t.Context(), scope, "retry"); !errors.Is(err, errDesktopMeetingStorage) {
+				t.Fatalf("retry of damaged spool returned %v", err)
+			}
+			if raw, err := os.ReadFile(filepath.Join(spool, desktopMeetingManifestName)); err != nil || !bytes.Contains(raw, []byte(`"missing_chunk":true`)) {
+				t.Fatalf("quarantine was not persisted: %v", err)
+			}
+			for _, name := range []string{"0001.wav", "0004.wav.tmp"} {
+				if _, err := os.Stat(filepath.Join(spool, name)); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("disposable file %s remained: %v", name, err)
+				}
+			}
+			for name, size := range map[string]int{"0002.wav": len(wav), "0003.wav": len(bad)} {
+				if info, err := os.Stat(filepath.Join(spool, name)); err != nil || info.Size() != int64(size) {
+					t.Fatalf("quarantined file %s did not remain intact: %v", name, err)
+				}
+			}
+			manifest, err := os.Stat(filepath.Join(spool, desktopMeetingManifestName))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := min(config.spoolLimit, int64(len(wav)+len(bad))+manifest.Size()); r.bytes != want {
+				t.Fatalf("charged %d bytes for damaged spool, want %d", r.bytes, want)
+			}
+			if _, err := r.start(t.Context(), other, &desktopMeetingTestTransport{}, "New capture"); !errors.Is(err, errDesktopMeetingLimit) {
+				t.Fatalf("damaged spool did not prevent over-budget capture: %v", err)
+			}
+			if s, err := r.actionForLogin(t.Context(), t.Context(), accountScope, "discard", state.LocalID); err != nil || s.Status != "" {
+				t.Fatalf("verified account could not discard: %+v, %v", s, err)
+			}
+			if _, err := os.Stat(spool); !errors.Is(err, os.ErrNotExist) || r.bytes != 0 {
+				t.Fatalf("discard did not remove spool and release its bytes: %d, %v", r.bytes, err)
+			}
+			if s, err := r.start(t.Context(), other, &desktopMeetingTestTransport{}, "New capture"); err != nil || s.Status != "recording" {
+				t.Fatalf("capture after discard = %+v, %v", s, err)
+			}
+		})
+	}
+}
+
+func TestDesktopMeetingRecoveryKeepsQuarantineWhenCleanupFails(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("cleanup fault requires unprivileged POSIX permissions")
+	}
+	dir := filepath.Join(t.TempDir(), "meetings")
+	config := desktopMeetingTestConfig(newDesktopMeetingTestFactory())
+	scope := desktopMeetingTestScope
+	wav := asr.EncodePCM16WAV(make([]int16, config.chunkSamples), desktopMeetingRate)
+	bad := []byte("truncated WAV")
+	const spoolID = "00000000-0000-0000-0000-000000000001"
+	spool := desktopMeetingWriteRecoveryFixture(t, dir, spoolID, desktopMeetingManifest{
+		Server: desktopMeetingKey(scope.Server), Account: desktopMeetingKey(scope.Account), Project: scope.Project,
+		Title: "Damaged recording", ID: "remote-id", Stopping: true, Sealed: true, AckSeq: 1, AckMS: 100,
+	}, map[string][]byte{"0001.wav": wav, "0002.wav": bad, "0003.wav.tmp": wav})
+	if err := os.Chmod(spool, 0500); err != nil {
+		t.Fatal(err)
+	}
+	discarded := filepath.Join(dir, desktopMeetingDiscardPrefix+spoolID)
+	t.Cleanup(func() {
+		for _, path := range []string{spool, discarded} {
+			if err := os.Chmod(path, 0700); err != nil && !errors.Is(err, os.ErrNotExist) {
+				t.Error(err)
+			}
+		}
+	})
+	manifest, err := os.Stat(filepath.Join(spool, desktopMeetingManifestName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantBytes := int64(len(wav)*2+len(bad)) + manifest.Size()
+	r := desktopMeetingTestRecorder(t, dir, config)
+	if state := desktopMeetingTestSnapshot(t, r, scope); state.LocalID != spoolID || state.NeedsAttach || state.CanRetry || !state.CanDiscard || state.Error == "" {
+		t.Fatalf("failed cleanup hid damaged recording: %+v", state)
+	}
+	if r.bytes != wantBytes {
+		t.Fatalf("accounting omitted retained acknowledged or temporary bytes: got %d, want %d", r.bytes, wantBytes)
+	}
+	if s, err := r.actionForLogin(t.Context(), t.Context(), scope, "discard", spoolID); !errors.Is(err, errDesktopMeetingStorage) || !s.CanDiscard || r.bytes != wantBytes {
+		t.Fatalf("failed discard lost state or accounting: state=%+v, bytes=%d, err=%v", s, r.bytes, err)
+	}
+	if err := os.Chmod(discarded, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := r.actionForLogin(t.Context(), t.Context(), scope, "discard", spoolID); err != nil || s.Status != "" || r.bytes != 0 {
+		t.Fatalf("discard retry failed: state=%+v, bytes=%d, err=%v", s, r.bytes, err)
+	}
+}
+
+func TestDesktopMeetingRecoveryRejectsUnsafeWAV(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows spool ACLs and reparse points are covered separately")
+	}
+	base := t.TempDir()
+	dir := filepath.Join(base, "meetings")
+	scope := desktopMeetingTestScope
+	spool := desktopMeetingWriteRecoveryFixture(t, dir, "00000000-0000-0000-0000-000000000001", desktopMeetingManifest{
+		Server: desktopMeetingKey(scope.Server), Account: desktopMeetingKey(scope.Account), Project: scope.Project,
+		Title: "Private recording", ID: "remote-id", Stopping: true,
+	}, map[string][]byte{"0001.wav": []byte("truncated WAV")})
+	target := filepath.Join(base, "outside.wav")
+	if err := os.WriteFile(target, []byte("outside data"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(spool, "0002.wav")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	r := desktopMeetingTestRecorder(t, dir, desktopMeetingDefaults())
+	if s := desktopMeetingTestSnapshot(t, r, scope); s.Status != "" || r.bytes != 0 {
+		t.Fatalf("unsafe spool was published: state=%+v, bytes=%d", s, r.bytes)
+	}
+	if got, err := os.Readlink(link); err != nil || got != target {
+		t.Fatalf("unsafe spool link was not preserved: %q, %v", got, err)
+	}
+}
+
 func TestDesktopMeetingRecoveryChargesDiscardedSpoolUntilRemoved(t *testing.T) {
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("删除故障模拟需要普通用户的 POSIX 权限")

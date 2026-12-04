@@ -1,7 +1,9 @@
 package workspace
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -16,6 +18,7 @@ const meetingChunkLease = 2 * time.Minute
 var (
 	errMeetingLease           = errors.New("meeting chunk lease is no longer owned by this worker")
 	errMeetingInvalidSegments = errors.New("invalid meeting transcription segments")
+	errMeetingInvalidAudio    = errors.New("meeting chunk audio is missing or corrupt")
 )
 
 type meetingChunkJob struct {
@@ -66,7 +69,15 @@ func (s *Store) claimMeetingChunk(ctx context.Context) (meetingChunkJob, error) 
 		job.lease, now.Add(meetingChunkLease).UnixMilli(), job.MeetingID, job.Seq); err != nil {
 		return meetingChunkJob{}, err
 	}
-	job.WAV, err = readMeetingWAV(ctx, tx, job.MeetingID, job.Seq)
+	job.WAV, err = readMeetingJobWAV(ctx, tx, job.MeetingID, job.Seq)
+	if errors.Is(err, errMeetingInvalidAudio) {
+		// Commit the lease so the worker can mark this chunk failed, rather
+		// than repeatedly picking it and starving the queue.
+		if err := tx.Commit(); err != nil {
+			return meetingChunkJob{}, err
+		}
+		return job, nil
+	}
 	if err != nil {
 		return meetingChunkJob{}, err
 	}
@@ -84,17 +95,39 @@ func (s *Store) claimMeetingChunk(ctx context.Context) (meetingChunkJob, error) 
 		return meetingChunkJob{}, err
 	}
 	if err == nil && meetingCloseEnough(job.OffsetMs+job.DurationMs, next.OffsetMs) {
-		job.NextWAV, err = readMeetingWAV(ctx, tx, job.MeetingID, next.Seq)
-		if err != nil {
+		job.NextWAV, err = readMeetingJobWAV(ctx, tx, job.MeetingID, next.Seq)
+		if err != nil && !errors.Is(err, errMeetingInvalidAudio) {
 			return meetingChunkJob{}, err
 		}
-		job.nextStartMs = next.OffsetMs - job.OffsetMs
-		job.nextEndMs = job.nextStartMs + next.DurationMs
+		if err == nil {
+			job.nextStartMs = next.OffsetMs - job.OffsetMs
+			job.nextEndMs = job.nextStartMs + next.DurationMs
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return meetingChunkJob{}, err
 	}
 	return job, nil
+}
+
+func readMeetingJobWAV(ctx context.Context, tx *sql.Tx, id string, seq int) ([]byte, error) {
+	var wav, digest []byte
+	err := tx.QueryRowContext(ctx, `SELECT a.wav,c.digest FROM project_meeting_audio a
+		JOIN project_meeting_chunks c ON c.meeting_id=a.meeting_id AND c.seq=a.seq WHERE a.meeting_id=? AND a.seq=?`, id, seq).Scan(&wav, &digest)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, errMeetingInvalidAudio
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(wav) == 0 || len(wav) > meetingMaxChunkBytes {
+		return nil, errMeetingInvalidAudio
+	}
+	sum := sha256.Sum256(wav)
+	if !bytes.Equal(sum[:], digest) {
+		return nil, errMeetingInvalidAudio
+	}
+	return wav, nil
 }
 
 func readMeetingNeighbor(ctx context.Context, tx *sql.Tx, id string, seq int) (meetingChunk, error) {

@@ -163,8 +163,8 @@ func (f desktopMeetingTestRoundTripper) RoundTrip(req *http.Request) (*http.Resp
 func TestDesktopMeetingUploadRequestDeadlines(t *testing.T) {
 	fullChunk := asr.EncodePCM16WAV(make([]int16, desktopMeetingChunkSamples), desktopMeetingRate)
 	shortChunk := asr.EncodePCM16WAV(make([]int16, desktopMeetingRate/10), desktopMeetingRate)
-	// 用虚拟时间模拟 512 kbit/s 的传输耗时，再留两秒接收服务端确认。
-	slowUpload := time.Duration(len(fullChunk))*8*time.Second/512_000 + 2*time.Second
+	// A 30-second chunk over a 128 kbit/s uplink already takes about a minute.
+	slowUpload := time.Duration(len(fullChunk))*8*time.Second/128_000 + 2*time.Second
 	for _, tc := range []struct {
 		name, kind                 string
 		wav                        []byte
@@ -172,9 +172,10 @@ func TestDesktopMeetingUploadRequestDeadlines(t *testing.T) {
 		direct, wantSuccess        bool
 	}{
 		{name: "full chunk over slow uplink", kind: "upload", wav: fullChunk, latency: slowUpload, maxWait: slowUpload, wantSuccess: true},
-		{name: "stalled full chunk", kind: "upload", wav: fullChunk, latency: time.Minute, maxWait: 45 * time.Second},
-		{name: "stalled direct upload", kind: "upload", wav: fullChunk, latency: time.Minute, maxWait: 45 * time.Second, direct: true},
-		{name: "stalled short chunk", kind: "upload", wav: shortChunk, latency: time.Minute, maxWait: 13 * time.Second},
+		{name: "response after server read budget", kind: "upload", wav: fullChunk, latency: 76 * time.Second, maxWait: 76 * time.Second, direct: true, wantSuccess: true},
+		{name: "stalled full chunk", kind: "upload", wav: fullChunk, latency: 2 * time.Minute, maxWait: 90 * time.Second},
+		{name: "stalled direct upload", kind: "upload", wav: fullChunk, latency: 2 * time.Minute, maxWait: 90 * time.Second, direct: true},
+		{name: "stalled short chunk", kind: "upload", wav: shortChunk, latency: 2 * time.Minute, maxWait: 90 * time.Second},
 		{name: "stalled authorization check", kind: "check", latency: time.Minute, maxWait: 12 * time.Second},
 		{name: "logout during upload", kind: "upload", wav: fullChunk, latency: time.Minute, cancelAt: time.Second, maxWait: time.Second},
 	} {

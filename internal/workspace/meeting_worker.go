@@ -71,7 +71,7 @@ func (a *App) runMeetingTranscription(ctx context.Context) {
 
 func (a *App) transcribeMeetingChunk(ctx context.Context, job meetingChunkJob) {
 	segments, err := meetingTranscription(ctx, job, a.asr.TranscribeSegments)
-	inferenceFailed := false
+	inferenceFailed, invalidAudio := false, false
 	switch {
 	case err == nil:
 		if err = a.store.applyMeetingChunk(ctx, job, segments); err == nil || errors.Is(err, errMeetingLease) {
@@ -82,6 +82,8 @@ func (a *App) transcribeMeetingChunk(ctx context.Context, job meetingChunkJob) {
 		if !inferenceFailed && ctx.Err() == nil {
 			log.Print("event=meeting_transcription_save_failed")
 		}
+	case errors.Is(err, errMeetingInvalidAudio):
+		invalidAudio = true
 	case errors.Is(err, asr.ErrBusy), errors.Is(err, asr.ErrUnavailable):
 	case errors.Is(err, asr.ErrInputPreparation):
 		if ctx.Err() == nil {
@@ -96,8 +98,10 @@ func (a *App) transcribeMeetingChunk(ctx context.Context, job meetingChunkJob) {
 	} else if inferenceFailed {
 		delay = time.Duration(1<<min(job.Attempts+1, 6)) * time.Second
 	}
-	terminal := inferenceFailed && job.Attempts+1 >= meetingASRFailureLimit
-	if terminal {
+	terminal := invalidAudio || inferenceFailed && job.Attempts+1 >= meetingASRFailureLimit
+	if invalidAudio {
+		log.Print("event=meeting_transcription_audio_invalid")
+	} else if terminal {
 		log.Print("event=meeting_transcription_failed")
 	}
 	releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
@@ -110,20 +114,24 @@ func (a *App) transcribeMeetingChunk(ctx context.Context, job meetingChunkJob) {
 func meetingTranscription(ctx context.Context, job meetingChunkJob, recognize func(context.Context, string, int) ([]asr.Segment, error)) ([]meetingSegmentInput, error) {
 	// 前一段可以延伸到这个分片，因此跳过已转写的语音，避免重复。
 	trimMs := min(job.DurationMs, max(0, job.PreviousSpeechEndMs-job.OffsetMs))
+	pcm, err := meetingPCM(job.WAV, trimMs, job.DurationMs)
+	if err != nil {
+		return nil, errors.Join(errMeetingInvalidAudio, err)
+	}
 	if trimMs == job.DurationMs {
 		return []meetingSegmentInput{}, nil
 	}
-	pcm, err := meetingPCM(job.WAV, trimMs, job.DurationMs)
-	if err != nil {
-		return nil, errors.Join(asr.ErrInputPreparation, err)
-	}
 	// 后继分片可以延伸当前句子，但必须对齐服务端记录的采样时间轴。
 	// 丢弃重叠的后继采样，并用静音填补取整产生的空隙。
+	var next []int16
 	if len(job.NextWAV) != 0 {
-		next, err := meetingPCM(job.NextWAV, 0, meetingSpeechLookaheadMs)
-		if err != nil {
-			return nil, errors.Join(asr.ErrInputPreparation, err)
-		}
+		// Invalid optional lookahead must not fail the current chunk. The
+		// next chunk will be marked failed when its own lease is processed.
+		next, _ = meetingPCM(job.NextWAV, 0, meetingSpeechLookaheadMs)
+	}
+	if len(next) == 0 {
+		job.NextWAV, job.nextStartMs, job.nextEndMs = nil, 0, 0
+	} else {
 		nextStart := (job.nextStartMs - trimMs) * (asr.RequiredSampleRate / 1000)
 		switch {
 		case nextStart > len(pcm):

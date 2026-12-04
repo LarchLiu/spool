@@ -14,12 +14,14 @@ export type MeetingSeek = { at: number };
 
 export function MeetingPlayer({
   detail,
+  moreChunks,
   seek,
   audioURL,
   onPosition,
   t,
 }: {
   detail: MeetingDetail;
+  moreChunks?: boolean;
   seek?: MeetingSeek;
   audioURL(seq: number): string;
   onPosition(at: number): void;
@@ -212,8 +214,9 @@ export function MeetingPlayer({
         </div>
         <Volume2 size={17} aria-hidden="true" />
       </div>
-      {!available && <small>{t("meetings.noAudio")}</small>}
-      {(timeline.hasGap || (finished && timeline.trailingGap)) && (
+      {moreChunks && <small role="status">{t("Loading…")}</small>}
+      {!moreChunks && !available && <small>{t("meetings.noAudio")}</small>}
+      {!moreChunks && (timeline.hasGap || (finished && timeline.trailingGap)) && (
         <small>{t("meetings.missingAudio")}</small>
       )}
       {error && <small role="alert">{t("meetings.audioError")}</small>}

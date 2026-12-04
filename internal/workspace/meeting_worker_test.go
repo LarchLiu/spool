@@ -3,6 +3,8 @@ package workspace
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"database/sql"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -36,11 +38,7 @@ func TestMeetingWorkerOnlyChargesInferenceFailures(t *testing.T) {
 	recognizer := &meetingErrorRecognizer{}
 	a.asr.SetTranscriber(recognizer)
 	a.asr.SetEnabled(true)
-	id := seedMeetingForNotes(t, s, owner.ID, project.ID, meetingProcessing, "pending")
-	wav := asr.EncodePCM16WAV(make([]int16, 60*asr.RequiredSampleRate), asr.RequiredSampleRate)
-	if _, err := s.db.Exec(`INSERT INTO project_meeting_audio(meeting_id,seq,wav) VALUES(?,1,?)`, id, wav); err != nil {
-		t.Fatal(err)
-	}
+	id := seedMeetingWorkerChunks(t, s, owner.ID, project.ID, 1)
 	for _, tc := range []struct {
 		err      error
 		cancel   bool
@@ -107,11 +105,7 @@ func TestMeetingWorkerRetriesMalformedRuntimeOutput(t *testing.T) {
 	}
 	a.asr = asr.New(root, nil)
 	a.asr.SetEnabled(true)
-	id := seedMeetingForNotes(t, s, owner.ID, project.ID, meetingProcessing, "pending")
-	wav := asr.EncodePCM16WAV(make([]int16, 60*asr.RequiredSampleRate), asr.RequiredSampleRate)
-	if _, err := s.db.Exec(`INSERT INTO project_meeting_audio(meeting_id,seq,wav) VALUES(?,1,?)`, id, wav); err != nil {
-		t.Fatal(err)
-	}
+	id := seedMeetingWorkerChunks(t, s, owner.ID, project.ID, 1)
 	ctx := t.Context()
 	for _, step := range []struct{ script, state, transcript string }{
 		{`printf '%s\n' '{"text":"truncated"'`, "pending", ""},
@@ -135,6 +129,85 @@ func TestMeetingWorkerRetriesMalformedRuntimeOutput(t *testing.T) {
 		if state != step.state || lease != "" || attempts != 1 || transcript != step.transcript {
 			t.Fatalf("state=%s lease=%q attempts=%d transcript=%q, want state=%s and transcript=%q", state, lease, attempts, transcript, step.state, step.transcript)
 		}
+	}
+}
+
+func seedMeetingWorkerChunks(t *testing.T, s *Store, user, project string, last int) string {
+	t.Helper()
+	ctx := t.Context()
+	m, _, err := s.createMeeting(ctx, user, project, meetingCreate{Title: "Worker fixture", Device: "Desktop", ClientID: "worker"}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wav := asr.EncodePCM16WAV(make([]int16, asr.RequiredSampleRate), asr.RequiredSampleRate)
+	for seq := 1; seq <= last; seq++ {
+		chunk := meetingChunk{Seq: seq, OffsetMs: (seq - 1) * 1000, DurationMs: 1000}
+		if err := s.addMeetingChunk(ctx, user, project, m.ID, chunk, wav); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.finishMeeting(ctx, user, project, m.ID, meetingFinish{LastSeq: &last}); err != nil {
+		t.Fatal(err)
+	}
+	return m.ID
+}
+
+func TestMeetingWorkerTranscribesAroundMissingAndCorruptAudio(t *testing.T) {
+	for _, cause := range []string{"missing", "checksum mismatch", "invalid WAV"} {
+		t.Run(cause, func(t *testing.T) {
+			s := testStore(t)
+			owner := testUser(t, s, "meeting-damaged-audio")
+			project := testProject(t, s, owner)
+			a := NewApp(s, nil, "", "")
+			t.Cleanup(func() { _ = a.Close() })
+			a.asr = asr.New(t.TempDir(), nil)
+			a.asr.SetTranscriber(meetingTimedRecognizer{})
+			a.asr.SetEnabled(true)
+			id := seedMeetingWorkerChunks(t, s, owner.ID, project.ID, 3)
+			exec := func(query string, args ...any) {
+				t.Helper()
+				if _, err := s.db.Exec(query, args...); err != nil {
+					t.Fatal(err)
+				}
+			}
+			switch cause {
+			case "missing":
+				exec(`DELETE FROM project_meeting_audio WHERE meeting_id=? AND seq=2`, id)
+			case "checksum mismatch":
+				wav := asr.EncodePCM16WAV(make([]int16, asr.RequiredSampleRate), asr.RequiredSampleRate)
+				wav[len(wav)-1] = 1 // still parses but differs from the accepted upload
+				exec(`UPDATE project_meeting_audio SET wav=? WHERE meeting_id=? AND seq=2`, wav, id)
+			case "invalid WAV":
+				wav := []byte("malformed WAV")
+				digest := sha256.Sum256(wav)
+				exec(`UPDATE project_meeting_audio SET wav=? WHERE meeting_id=? AND seq=2`, wav, id)
+				exec(`UPDATE project_meeting_chunks SET digest=? WHERE meeting_id=? AND seq=2`, digest[:], id)
+			}
+			ctx := t.Context()
+			for seq := 1; seq <= 3; seq++ {
+				job, err := s.claimMeetingChunk(ctx)
+				if err != nil || job.Seq != seq {
+					t.Fatalf("claim chunk %d: got %d, %v", seq, job.Seq, err)
+				}
+				a.transcribeMeetingChunk(ctx, job)
+			}
+			if _, err := s.claimMeetingChunk(ctx); !errors.Is(err, sql.ErrNoRows) {
+				t.Fatalf("queue after processing: %v", err)
+			}
+			var state string
+			var attempts int
+			if err := s.db.QueryRow(`SELECT state,attempts FROM project_meeting_chunks WHERE meeting_id=? AND seq=2`, id).Scan(&state, &attempts); err != nil || state != "failed" || attempts != 0 {
+				t.Fatalf("damaged chunk: state=%s, inference attempts=%d, err=%v", state, attempts, err)
+			}
+			detail, err := s.getMeeting(ctx, owner.ID, project.ID, id)
+			if err != nil || detail.Status != meetingInterrupted || len(detail.Segments) != 2 {
+				t.Fatalf("interrupted meeting should retain both neighbors: %+v, %v", detail, err)
+			}
+			before, after := detail.Segments[0], detail.Segments[1]
+			if before.StartMs != 10 || before.EndMs != 990 || after.StartMs != 2010 || after.EndMs != 2990 {
+				t.Fatalf("damaged lookahead extended or shifted the transcript: %+v", detail.Segments)
+			}
+		})
 	}
 }
 

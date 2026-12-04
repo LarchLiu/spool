@@ -74,7 +74,7 @@ CREATE TABLE IF NOT EXISTS project_meeting_segments (
  FOREIGN KEY(meeting_id,speaker) REFERENCES project_meeting_speakers(meeting_id,id)
 );
 CREATE INDEX IF NOT EXISTS project_meeting_segments_timeline ON project_meeting_segments(meeting_id,start_ms,end_ms,id);
-`
+` + meetingDetailRevisionSchema
 
 const (
 	meetingMaxDurationMs  = 24 * 60 * 60 * 1000
@@ -123,6 +123,7 @@ type meetingDetail struct {
 	meetingSummary
 	meetingChunkPage
 	meetingSegmentPage
+	meetingDetailRevisions
 	Speakers    map[string]string `json:"speakers"`
 	NotesChatID string            `json:"notes_chat_id,omitempty"`
 }
@@ -245,16 +246,11 @@ func meetingRows[T any](ctx context.Context, tx *sql.Tx, query string, scan func
 }
 
 func readMeetingDetail(ctx context.Context, tx *sql.Tx, m meetingRow) (meetingDetail, error) {
+	return readMeetingDetailSince(ctx, tx, m, nil)
+}
+
+func readMeetingMetadata(ctx context.Context, tx *sql.Tx, m meetingRow) (meetingDetail, error) {
 	detail := meetingDetail{meetingSummary: m.meetingSummary, NotesChatID: m.NotesChatID, Speakers: map[string]string{}}
-	var err error
-	detail.meetingChunkPage, err = readMeetingChunkPage(ctx, tx, m.ID, 0)
-	if err != nil {
-		return detail, err
-	}
-	detail.meetingSegmentPage, err = readMeetingSegmentPage(ctx, tx, m.ID, meetingSegmentCursor{})
-	if err != nil {
-		return detail, err
-	}
 	rows, err := tx.QueryContext(ctx, `SELECT id,name FROM project_meeting_speakers WHERE meeting_id=?`, m.ID)
 	if err != nil {
 		return detail, err

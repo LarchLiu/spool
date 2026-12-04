@@ -190,7 +190,7 @@ for (const key of [
  'Enter a question of up to 16000 UTF-16 code units.',
 ]) textKeys.add(key);
 // 会议接口错误来自 Go 响应，不会出现在 Android UI 的字面量扫描中。
-for (const file of ['meetings.go', 'meetings_store.go', 'meeting_notes.go']) {
+for (const file of ['meetings.go', 'meetings_store.go', 'meeting_notes.go', 'meeting_drafts.go', 'meetings_detail_revisions.go']) {
  const source=fs.readFileSync(path.join(root,'internal/workspace',file),'utf8');
  for(const match of source.matchAll(/"((?:[^"\\]|\\.)*)"/g)) {
   let key;try{key=JSON.parse('"'+match[1]+'"');}catch{continue;}

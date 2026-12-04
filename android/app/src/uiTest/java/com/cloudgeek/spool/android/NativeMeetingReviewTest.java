@@ -96,8 +96,9 @@ public class NativeMeetingReviewTest {
                                 .put("task_suggestions", new JSONArray().put(new JSONObject().put("title", "Check release"))
                                         .put(new JSONObject().put("title", "Update checklist")));
                         case "draft" -> {
-                            assertEquals("", id);
-                            assertEquals("draft", body.getString("status"));
+                            assertEquals("meeting-1", id);
+                            assertEquals("notes-1", body.getString("notes_chat_id"));
+                            assertEquals(0, body.getInt("suggestion_index"));
                             titles.add(body.getString("title"));
                             if (titles.size() == 1) throw new NativeMeetingNetwork.Failure(503, "Try again");
                             yield new JSONObject().put("id", "task-1");
@@ -278,24 +279,43 @@ public class NativeMeetingReviewTest {
                 ShadowAlertDialog.getLatestAlertDialog().getButton(AlertDialog.BUTTON_POSITIVE).performClick(); idle(0);
                 assertEquals(2, api.posts);
             } finally { window.dismiss(); }
+            NativeMeetingWindow reopened = window(controller.get(), api);
+            try {
+                View root = reopened.getWindow().getDecorView();
+                click(root, "Suggested tasks"); idle(0);
+                assertNotNull(find(root, text("Saved")));
+                assertNotNull(find(root, text("Review Kanban draft")));
+                assertEquals(2, api.posts);
+            } finally { reopened.dismiss(); }
         }
     }
 
-    @Test public void paginatedDetailIsPublishedOnlyAfterEveryPageSucceeds() throws Exception {
+    @Test public void paginatedDetailPublishesHeadThenRetriesOnlyTheFailedStream() throws Exception {
         try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
-            var api = new ReviewApi(); api.paginated = true;
+            var api = new ReviewApi(); api.paginated = api.failPage = true;
             NativeMeetingWindow window = window(controller.get(), api);
             try {
                 View root = window.getWindow().getDecorView();
                 assertNotNull(find(root, text("A transcript")));
-                assertNotNull(find(root, text("A later segment")));
-                assertEquals(List.of("chunks:1", "segments:next.segment"), api.pages);
-                int priorDuration = ((SeekBar) find(root, view -> view instanceof SeekBar)).getMax();
-                api.pageTitle = "Partial transcript"; api.failPage = true;
+                assertNull(find(root, text("A later segment")));
+                assertNotNull(find(root, view -> view instanceof SeekBar));
+                api.pageTitle = "Fresh metadata despite the failure";
                 idle(4_001);
+                assertNotNull(find(root, text(api.pageTitle)));
                 assertNotNull(find(root, text("A transcript")));
-                assertNull(find(root, text("Partial transcript")));
-                assertEquals(priorDuration, ((SeekBar) find(root, view -> view instanceof SeekBar)).getMax());
+                assertEquals(9_000, ((SeekBar) find(root, view -> view instanceof SeekBar)).getMax());
+                api.failPage = false;
+                idle(4_001);
+                assertNotNull(find(root, text("A later segment")));
+                assertNull(find(root, text("Far segment 50")));
+                click(root, "Next page");
+                assertNotNull(find(root, text("Far segment 50")));
+                assertNull(find(root, text("A transcript")));
+                click(root, "Previous page");
+                idle(4_001);
+                assertNotNull(find(root, text("Edited old segment")));
+                assertEquals(List.of("chunks:1", "segments:1000.2000.segment-1000", "metadata:2", "segments:1000.2000.segment-1000",
+                        "metadata:3", "segments:1000.2000.segment-1000", "delta:3:61"), api.pages);
             } finally { window.dismiss(); }
         }
     }
@@ -313,6 +333,7 @@ public class NativeMeetingReviewTest {
         String detailChat = "notes-1", pageTitle = "A transcript";
         int reviewStatus, posts;
         boolean twoSuggestions, paginated, failPage;
+        final java.util.Set<String> savedChats = new java.util.HashSet<>();
         final List<String> pages = new ArrayList<>();
 
         NativeMeetingApi open() {
@@ -326,33 +347,52 @@ public class NativeMeetingReviewTest {
         }
 
         JSONObject request(String id, String action, JSONObject body) throws Exception {
-            assertEquals(action.equals("draft") ? "" : "meeting-1", id);
+            assertEquals("meeting-1", id);
             if (action.equals("read")) {
-                JSONObject detail = new JSONObject().put("id", id).put("title", "Review").put("status", "complete")
-                        .put("segments", new JSONArray().put(segment(1000, pageTitle)));
+                JSONObject detail = new JSONObject().put("id", id).put("title", paginated ? pageTitle : "Review").put("status", "complete");
                 if (!detailChat.isEmpty()) detail.put("notes_chat_id", detailChat);
-                if (paginated) detail.put("chunks", new JSONArray().put(chunk(1, 0))).put("next_chunk_seq", 1)
-                        .put("next_segment_cursor", "next.segment");
-                return detail;
+                if (!paginated) return detail.put("segments", new JSONArray().put(segment(1000, pageTitle)));
+                if (body != null && body.optBoolean("metadata")) {
+                    long since = body.getLong("chunk_since");
+                    assertFalse(body.has("segment_since"));
+                    pages.add("metadata:" + since);
+                    return detail.put("chunk_revision", 3).put("segment_revision", 61)
+                            .put("chunks", since == 2 ? new JSONArray().put(chunk(3, 6000)) : new JSONArray());
+                }
+                if (body != null) {
+                    pages.add("delta:" + body.getLong("chunk_since") + ":" + body.getLong("segment_since"));
+                    return detail.put("chunk_revision", 3).put("segment_revision", 62)
+                            .put("segments", new JSONArray().put(segment(1000, "Edited old segment")));
+                }
+                return detail.put("chunk_revision", 2).put("segment_revision", 61)
+                        .put("chunks", new JSONArray().put(chunk(1, 0))).put("next_chunk_seq", 1)
+                        .put("segments", new JSONArray().put(segment(1000, "A transcript")))
+                        .put("next_segment_cursor", "1000.2000.segment-1000");
             }
             if (action.equals("review")) {
                 if (reviewStatus != 0) throw new NativeMeetingNetwork.Failure(reviewStatus, "Notes access denied");
                 JSONArray suggestions = new JSONArray().put(new JSONObject().put("title", "Check the release"));
                 if (twoSuggestions) suggestions.put("Review the release notes");
                 return new JSONObject().put("notes_chat_id", detailChat).put("status", "completed").put("notes", "Private notes")
-                        .put("can_edit", true).put("task_suggestions", suggestions);
+                        .put("can_edit", true).put("task_suggestions", suggestions)
+                        .put("saved_drafts", savedChats.contains(detailChat) ? new JSONObject().put("0", "draft-1") : new JSONObject());
             }
             if (action.equals("draft")) {
                 posts++;
+                assertEquals(detailChat, body.getString("notes_chat_id"));
+                assertEquals(0, body.getInt("suggestion_index"));
                 assertEquals("Check the release", body.getString("title"));
-                return new JSONObject();
+                savedChats.add(detailChat);
+                return new JSONObject().put("id", "draft-1");
             }
             pages.add(action + ":" + body.getString("after"));
             return switch (action) {
                 case "chunks" -> new JSONObject().put("chunks", new JSONArray().put(chunk(2, 3000)));
                 case "segments" -> {
                     if (failPage) throw new java.io.IOException("Page failed");
-                    yield new JSONObject().put("segments", new JSONArray().put(segment(4000, "A later segment")));
+                    JSONArray tail = new JSONArray().put(segment(4000, "A later segment"));
+                    for (int i = 2; i <= 60; i++) tail.put(segment(4_000 + i, "Far segment " + i));
+                    yield new JSONObject().put("segments", tail);
                 }
                 default -> throw new AssertionError("Unexpected request: " + action);
             };
@@ -360,7 +400,7 @@ public class NativeMeetingReviewTest {
     }
 
     private static JSONObject segment(int start, String text) throws Exception {
-        return new JSONObject().put("start_ms", start).put("end_ms", start + 1000).put("text", text);
+        return new JSONObject().put("id", "segment-" + start).put("start_ms", start).put("end_ms", start + 1000).put("text", text);
     }
     private static JSONObject chunk(int seq, int start) throws Exception {
         return new JSONObject().put("seq", seq).put("offset_ms", start).put("duration_ms", 3000);
@@ -374,8 +414,10 @@ public class NativeMeetingReviewTest {
 
     private NativeMeetingWindow window(Activity activity, boolean manage) throws Exception {
         NativeUi ui = new NativeUi(activity, false, "en");
-        NativeMeetingWindow window = new NativeMeetingWindow(ui, scope, NativeMeetingCapture.get(activity), "Project", () -> null, Runnable::run,
-                (title, failed) -> fail("Unexpected capture start"), id -> {}, "meeting-1");
+        NativeMeetingWindow window = new NativeMeetingWindow(ui, scope, NativeMeetingCapture.get(activity), "Project", this::login, Runnable::run,
+                (title, failed) -> fail("Unexpected capture start"), id -> {}, "meeting-1", (auth, project) -> {
+                    throw new java.io.IOException("No network in render-only test");
+                });
         JSONObject detail = new JSONObject().put("id", "meeting-1").put("title", "Review").put("status", "complete")
                 .put("duration_ms", 3000).put("can_manage", manage).put("speakers", new JSONObject())
                 .put("segments", new JSONArray().put(new JSONObject().put("id", "segment-1").put("start_ms", 1000)

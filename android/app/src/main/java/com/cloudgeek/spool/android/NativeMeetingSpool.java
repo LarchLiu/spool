@@ -6,12 +6,18 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.ToLongFunction;
 import java.util.regex.Matcher;
@@ -26,6 +32,7 @@ final class NativeMeetingSpool {
     // Leave room for manifest/ACK commits and other app writes when capture stops.
     static final long FREE_SPACE_RESERVE = 32L << 20;
     private static final Pattern NAME = Pattern.compile("([1-9][0-9]*)-([0-9]+)\\.wav");
+    private static final String FINISH_CLEANUP_SUFFIX = ".finished";
     static final class Limit extends IOException {}
     static final class MissingChunk extends IOException {
         MissingChunk() { super("A saved meeting chunk is missing"); }
@@ -36,6 +43,31 @@ final class NativeMeetingSpool {
             return new Scope(json.getString("server"), json.getString("origin"), json.getString("account"), json.getString("project"));
         }
     }
+    record FinishCleanup(File dir, File marker) {
+        String key() { return dir.getName(); }
+
+        private void remove() throws IOException {
+            // Commit a marker outside the job directory, so even a failed final rmdir
+            // cannot make a finished recording disappear from recovery or replay its finish.
+            try (FileChannel file = FileChannel.open(marker.toPath(), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
+                file.force(true);
+            } catch (FileAlreadyExistsException error) {
+                if (!Files.isRegularFile(marker.toPath(), LinkOption.NOFOLLOW_LINKS)) throw error;
+            }
+            try (FileChannel parent = FileChannel.open(marker.getParentFile().toPath(), StandardOpenOption.READ)) {
+                parent.force(true);
+                if (Files.isDirectory(dir.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                    File[] files = dir.listFiles();
+                    if (files == null) throw new IOException("Could not read local meeting storage");
+                    for (File file : files) Files.deleteIfExists(file.toPath());
+                }
+                Files.deleteIfExists(dir.toPath()); // Delete a symlink itself, never its contents.
+                parent.force(true); // Commit directory removal before forgetting the cleanup.
+                Files.deleteIfExists(marker.toPath());
+            }
+        }
+    }
+    record Recovery(List<Job> jobs, List<FinishCleanup> finishCleanups) {}
     interface UploadStep {}
     record Chunk(File file, long seq, long start, long samples) implements UploadStep {}
     record Finish(long lastSequence, boolean interrupted) implements UploadStep {
@@ -50,7 +82,7 @@ final class NativeMeetingSpool {
         private final NativeMeetingSpool spool;
         private final AtomicFile manifest;
         volatile String id = "";
-        private volatile boolean sealed, rejected, missingChunk, discarded;
+        private volatile boolean sealed, rejected, missingChunk, discarded, finishConfirmed;
         private boolean interrupted;
         private long samples, lastSeq, ack, ackSamples;
         Job(NativeMeetingSpool spool, File dir, Scope scope, String title, String device) {
@@ -88,6 +120,7 @@ final class NativeMeetingSpool {
         boolean isRejected() { return rejected || missingChunk; }
         boolean isMissingChunk() { return missingChunk; }
         boolean isDiscarded() { return discarded; }
+        boolean isFinishConfirmed() { return finishConfirmed; }
         synchronized void reject() throws IOException {
             // Stop automatic uploads even if writing the rejection fails.
             rejected = true;
@@ -103,6 +136,7 @@ final class NativeMeetingSpool {
             try { save(); } catch (IOException | RuntimeException error) { rejected = true; throw error; }
         }
         synchronized void discard() throws IOException {
+            if (finishConfirmed) return; // A confirmed finish owns its cleanup, including marker-write retries.
             if (!sealed) throw new IOException("Recording is still in progress");
             if (Files.notExists(dir.toPath())) return; // An in-flight finish may have won.
             // Commit the discard before deleting audio. A failed write still stops uploads in this process.
@@ -143,6 +177,7 @@ final class NativeMeetingSpool {
         }
         void checkChunkCapacity() throws IOException { spool.checkCapacity(CHUNK_SAMPLES, false); }
         synchronized UploadStep nextUpload() throws IOException {
+            if (finishConfirmed) throw new IOException("Meeting finish already confirmed");
             if (missingChunk) throw new MissingChunk();
             if (ack < lastSeq) {
                 for (Chunk chunk : chunks()) {
@@ -181,14 +216,14 @@ final class NativeMeetingSpool {
             chunks.sort(Comparator.comparingLong(Chunk::seq));
             return chunks;
         }
-        synchronized void remove() {
-            synchronized (spool) {
-                // 先删除清单，避免清理未完成时重放已经结束的录音。
-                manifest.delete();
-                File[] files = dir.listFiles();
-                if (files != null) for (File file : files) file.delete();
-                dir.delete();
-            }
+        synchronized FinishCleanup confirmFinish() {
+            finishConfirmed = true;
+            return new FinishCleanup(dir, new File(dir.getParentFile(), key + FINISH_CLEANUP_SUFFIX));
+        }
+
+        private void removeUncommitted() {
+            manifest.delete();
+            dir.delete(); // The initial state was never saved; there is no audio yet.
         }
     }
 
@@ -228,25 +263,38 @@ final class NativeMeetingSpool {
             }
         }
     }
-    private static boolean isJobFolder(File folder) {
-        if (!folder.isDirectory()) return false;
-        try { return UUID.fromString(folder.getName()).toString().equals(folder.getName()); }
+    private static boolean isJobFolder(File folder) { return folder.isDirectory() && isJobKey(folder.getName()); }
+    private static boolean isJobKey(String name) {
+        try { return UUID.fromString(name).toString().equals(name); }
         catch (IllegalArgumentException ignored) { return false; }
     }
+    synchronized void cleanupFinished(FinishCleanup cleanup) throws IOException { cleanup.remove(); }
     synchronized Job create(Scope scope, String title, String device) throws IOException {
         checkCapacity(CHUNK_SAMPLES, true);
         File folder = new File(dir, UUID.randomUUID().toString());
         if (!folder.mkdirs()) throw new IOException("Could not open local meeting storage");
         Job job = new Job(this, folder, scope, title, device);
-        try { job.save(); } catch (IOException error) { job.remove(); throw error; }
+        try { job.save(); } catch (IOException error) { job.removeUncommitted(); throw error; }
         return job;
     }
-    List<Job> recover() {
+    Recovery recover() {
         List<Job> jobs = new ArrayList<>();
+        List<FinishCleanup> finishCleanups = new ArrayList<>();
         File[] folders = dir.listFiles();
-        if (folders != null) for (File folder : folders) {
+        if (folders == null) return new Recovery(jobs, finishCleanups);
+        Set<String> finished = new HashSet<>();
+        for (File marker : folders) {
+            String name = marker.getName();
+            if (!name.endsWith(FINISH_CLEANUP_SUFFIX)) continue;
+            String key = name.substring(0, name.length() - FINISH_CLEANUP_SUFFIX.length());
+            if (isJobKey(key) && Files.isRegularFile(marker.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                finished.add(key);
+                finishCleanups.add(new FinishCleanup(new File(dir, key), marker));
+            }
+        }
+        for (File folder : folders) {
             try {
-                if (!isJobFolder(folder)) continue;
+                if (finished.contains(folder.getName()) || !isJobFolder(folder)) continue;
                 JSONObject state = new JSONObject(new String(new AtomicFile(new File(folder, "state.json")).readFully(), StandardCharsets.UTF_8));
                 Job job = new Job(this, folder, Scope.read(state.getJSONObject("scope")), state.getString("title"), state.getString("device"));
                 job.id = state.getString("id"); job.lastSeq = state.getLong("last_seq"); job.samples = state.getLong("samples");
@@ -277,7 +325,7 @@ final class NativeMeetingSpool {
                 jobs.add(job);
             } catch (Exception ignored) { /* Never deliver an unidentifiable queue. */ }
         }
-        return jobs;
+        return new Recovery(jobs, finishCleanups);
     }
 
     static byte[] wav(short[] pcm, int count) {

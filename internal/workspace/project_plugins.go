@@ -44,6 +44,9 @@ func (a *App) projectPluginRoute(w http.ResponseWriter, r *http.Request, identit
 			case len(parts) == 5 && parts[4] == "agents":
 				a.meetingNotesAgents(w, r, identity.User.ID, project.ID, parts[2])
 				return
+			case len(parts) == 5 && parts[4] == "drafts":
+				a.meetingDraft(w, r, user, project.ID, parts[2])
+				return
 			}
 		}
 		a.handleProjectMeetings(w, r, identity, project, parts[2:])

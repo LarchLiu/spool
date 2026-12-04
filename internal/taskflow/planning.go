@@ -1,6 +1,7 @@
 package taskflow
 
 import (
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
@@ -20,6 +21,52 @@ func (s *Store) CanEditPlanning(user, project string) bool {
 		return s.Access.CanCreateChat(user, project)
 	}
 	return err == nil && config.allows(user, "edit", "")
+}
+
+// CheckPlanningDraftAccess applies the board's current edit policy inside a
+// caller-owned transaction. The caller has already checked project membership
+// and supplies the member's create permission for unconfigured boards.
+func CheckPlanningDraftAccess(ctx context.Context, tx *sql.Tx, user, project string, canCreate bool) error {
+	var body string
+	err := tx.QueryRowContext(ctx, `SELECT body FROM taskflow_objects WHERE kind='project_config' AND id=?`, project).Scan(&body)
+	if errors.Is(err, sql.ErrNoRows) {
+		if canCreate {
+			return nil
+		}
+		return ErrPermission
+	}
+	var config ProjectConfig
+	if err := decode(body, &config, err); err != nil {
+		return err
+	}
+	if !config.allows(user, "edit", "") {
+		return ErrPermission
+	}
+	return nil
+}
+
+const maxPlanningItems = 5000
+
+var ErrPlanningItemLimit = errors.New("Project item limit reached")
+
+// InsertPlanningDraft creates only a board item, not a task. It lets the
+// caller commit a reviewed source reference and the new draft together.
+func InsertPlanningDraft(ctx context.Context, tx *sql.Tx, project, title, description string) (string, error) {
+	if !validText(title, 640) || len(description) > 65536 {
+		return "", fmt.Errorf("Invalid item or size limit exceeded")
+	}
+	var count int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM taskflow_objects WHERE kind='item' AND project_id=?`, project).Scan(&count); err != nil {
+		return "", err
+	}
+	if count >= maxPlanningItems {
+		return "", ErrPlanningItemLimit
+	}
+	item := Item{ID: id(), Project: project, Version: 1, ContentVersion: 1, Title: title, Description: description, Status: "draft", Updated: now()}
+	if err := saveObject(tx, "item", item.ID, project, "", item.Version, item); err != nil {
+		return "", err
+	}
+	return item.ID, nil
 }
 
 type Board struct {
@@ -203,7 +250,7 @@ func (s *Store) SaveItem(user, project string, item Item) (Item, error) {
 		if err != nil {
 			return item, err
 		}
-		if len(items) >= 5000 {
+		if len(items) >= maxPlanningItems {
 			return item, fmt.Errorf("Project item limit reached")
 		}
 		item.ID = id()

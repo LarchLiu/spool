@@ -287,11 +287,32 @@ func checkMeetingNotesGeneration(t *testing.T, backend, other chatmodel.Backend,
 	if board, err := fresh.taskStore().Board(owner.ID, project.ID); err != nil || len(board.Items) != 0 || len(board.Tasks) != 0 {
 		t.Fatalf("agent created items or tasks: %#v, %v", board, err)
 	}
-	kanban := "/api/project-plugins/" + project.ID + "/kanban/items"
-	w = apiRequest(fresh, http.MethodPost, kanban, `{"title":"Reviewed milestone","description":"Owner-edited description","status":"draft"}`, cookie, csrf)
-	var item taskflow.Item
-	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &item) != nil || item.Status != "draft" || item.Title != "Reviewed milestone" || item.Task != "" {
-		t.Fatalf("explicit draft review did not create only an item: %d %s", w.Code, w.Body)
+	drafts := route + "/drafts"
+	draftBody := `{"notes_chat_id":"` + chatID + `","suggestion_index":0,"title":"Reviewed milestone","description":"Owner-edited description"}`
+	expectMeetingHTTP(t, apiRequest(fresh, http.MethodPost, drafts, draftBody, otherCookie, otherCSRF), http.StatusNotFound)
+	expectMeetingHTTP(t, apiRequest(fresh, http.MethodPost, drafts, strings.Replace(draftBody, `"suggestion_index":0`, `"suggestion_index":1`, 1), cookie, csrf), http.StatusNotFound)
+	expectMeetingHTTP(t, apiRequest(fresh, http.MethodPost, drafts, strings.Replace(draftBody, chatID, "previous-notes", 1), cookie, csrf), http.StatusConflict)
+	var draftResults [4]*httptest.ResponseRecorder
+	for i := range draftResults {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			draftResults[i] = apiRequest(fresh, http.MethodPost, drafts, draftBody, cookie, csrf)
+		}()
+	}
+	wg.Wait()
+	savedID := decodeMeetingHTTP[meetingDraftResult](t, draftResults[0], http.StatusOK).ID
+	for _, result := range draftResults {
+		if got := decodeMeetingHTTP[meetingDraftResult](t, result, http.StatusOK); savedID == "" || got.ID != savedID {
+			t.Fatalf("concurrent saves did not reuse %q: %+v", savedID, got)
+		}
+	}
+	if board, err := fresh.taskStore().Board(owner.ID, project.ID); err != nil || len(board.Items) != 1 || len(board.Tasks) != 0 ||
+		board.Items[0].ID != savedID || board.Items[0].Status != "draft" || board.Items[0].Title != "Reviewed milestone" || board.Items[0].Description != "Owner-edited description" {
+		t.Fatalf("explicit confirmation did not create exactly one edited draft: %#v, %v", board, err)
+	}
+	if got := decodeMeetingHTTP[meetingNotesView](t, apiRequest(a, http.MethodGet, route, "", cookie, csrf), http.StatusOK); got.SavedDrafts[0] != savedID {
+		t.Fatalf("a separate store cannot see the saved draft: %+v", got.SavedDrafts)
 	}
 
 	// 配置看板后，会议所有权和创建聊天权限都不能替代看板授权。
@@ -321,7 +342,11 @@ func checkMeetingNotesGeneration(t *testing.T, backend, other chatmodel.Backend,
 		if tc.canEdit {
 			status = http.StatusOK
 		}
-		expectMeetingHTTP(t, apiRequest(fresh, http.MethodPost, kanban, `{"title":"Configured planning","status":"draft"}`, tc.cookie, tc.csrf), status)
+		result := apiRequest(fresh, http.MethodPost, drafts, strings.Replace(draftBody, "Reviewed milestone", "A different edited title", 1), tc.cookie, tc.csrf)
+		expectMeetingHTTP(t, result, status)
+		if tc.canEdit && decodeMeetingHTTP[meetingDraftResult](t, result, status).ID != savedID {
+			t.Fatal("retry from a different permitted account did not reuse the project draft")
+		}
 	}
 }
 

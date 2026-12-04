@@ -167,7 +167,7 @@ func OpenStore(root string) (*Store, error) {
 	if _, err = db.Exec(`PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;`); err != nil {
 		return fail(err)
 	}
-	if _, err = db.Exec(schema + federationSchema + taskflow.Schema + meetingSchema + meetingDiarizationSchema); err != nil {
+	if _, err = db.Exec(schema + federationSchema + taskflow.Schema + meetingSchema + meetingDiarizationSchema + meetingDraftSchema); err != nil {
 		return fail(err)
 	}
 	if err = (&taskflow.Store{DB: db}).InitializeDefaultBots(); err != nil {

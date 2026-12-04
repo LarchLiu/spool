@@ -56,6 +56,7 @@ type meetingNotesView struct {
 	Notes           string                  `json:"notes"`
 	TaskSuggestions []meetingTaskSuggestion `json:"task_suggestions"`
 	CanEdit         bool                    `json:"can_edit"`
+	SavedDrafts     map[int]string          `json:"saved_drafts,omitempty"`
 }
 
 func isMeetingNotesChat(chat chatmodel.Session) bool { return chat.ProjectPlugin == meetingNotesPlugin }
@@ -517,6 +518,12 @@ func (a *App) meetingNotesReview(w http.ResponseWriter, r *http.Request, user, p
 		}
 		if view.Notes == "" {
 			view.Status = chatmodel.StatusFailed
+		} else if len(view.TaskSuggestions) > 0 {
+			view.SavedDrafts, err = a.store.savedMeetingDrafts(r.Context(), meetingID, chat.ID)
+			if err != nil {
+				meetingNotesError(w, err)
+				return
+			}
 		}
 	}
 	apiJSON(w, http.StatusOK, view)

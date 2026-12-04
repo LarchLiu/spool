@@ -7,8 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"testing"
 	"time"
 
@@ -199,6 +201,86 @@ func TestProjectMeetingsHTTPAuthorizationAndContract(t *testing.T) {
 	expectMeetingHTTP(t, upload(chunkPath, wav, ownerCookie, csrf), 403)
 	if got := decodeMeetingHTTP[meetingDetail](t, do("GET", path, ""), 200); got.CanManage {
 		t.Fatalf("revoked recording control still present: %+v", got)
+	}
+}
+
+type meetingInterruptedBody struct{ err error }
+
+func (b meetingInterruptedBody) Read([]byte) (int, error) { return 0, b.err }
+
+func TestProjectMeetingUploadRetriesInterruptedBodies(t *testing.T) {
+	s := testStore(t)
+	owner := testUser(t, s, "meeting-interrupted-upload")
+	project := testProject(t, s, owner)
+	m, _, err := s.createMeeting(t.Context(), owner.ID, project.ID, meetingCreate{Title: "Retry", Device: "Desktop", ClientID: "retry"}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := NewApp(s, nil, "", "")
+	t.Cleanup(func() { _ = a.Close() })
+	cookie, csrf := loginRequest(t, a, owner.Username)
+	path := "/api/project-plugins/" + project.ID + "/meetings/" + m.ID
+	upload := func(body io.Reader) *httptest.ResponseRecorder {
+		r := localRequest(http.MethodPost, path+"/chunks?seq=1&offset_ms=0", body)
+		r.AddCookie(cookie)
+		r.Header.Set("Content-Type", "audio/wav")
+		r.Header.Set("X-CSRF-Token", csrf)
+		w := httptest.NewRecorder()
+		a.ServeHTTP(w, r)
+		return w
+	}
+	wav := asr.EncodePCM16WAV(make([]int16, 1600), asr.RequiredSampleRate)
+	partial := wav[:len(wav)/2]
+	for _, err := range []error{os.ErrDeadlineExceeded, io.ErrUnexpectedEOF, context.Canceled} {
+		expectMeetingHTTP(t, upload(io.MultiReader(bytes.NewReader(partial), meetingInterruptedBody{err})), http.StatusRequestTimeout)
+	}
+	// A fully read but invalid file is still rejected. Unknown-length
+	// streaming requests are bounded by the same byte limit as sized ones.
+	expectMeetingHTTP(t, upload(bytes.NewReader(partial)), http.StatusBadRequest)
+	expectMeetingHTTP(t, upload(io.LimitReader(bytes.NewReader(make([]byte, meetingMaxChunkBytes+1)), meetingMaxChunkBytes+1)), http.StatusRequestEntityTooLarge)
+	expectMeetingHTTP(t, apiRequest(a, "GET", path+"/audio/1", "", cookie, csrf), http.StatusNotFound)
+
+	// Exercise a real connection: the authorized WAV can finish after the
+	// ingress's shorter read deadline without changing that deadline globally.
+	const ingressTimeout = 100 * time.Millisecond
+	server := httptest.NewUnstartedServer(a)
+	server.Config.ReadTimeout = ingressTimeout
+	server.Start()
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	reader, writer := io.Pipe()
+	defer reader.Close()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, server.URL+path+"/chunks?seq=1&offset_ms=0", reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.AddCookie(cookie)
+	req.Header.Set("Content-Type", "audio/wav")
+	req.Header.Set("X-CSRF-Token", csrf)
+	go func() {
+		defer writer.Close()
+		// Sending a prefix lets net/http begin reading the body before the pause.
+		if _, err := writer.Write(partial); err != nil {
+			return
+		}
+		select {
+		case <-time.After(3 * ingressTimeout):
+			_, _ = writer.Write(wav[len(partial):])
+		case <-ctx.Done():
+		}
+	}()
+	resp, err := server.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("slow retry: %s", resp.Status)
+	}
+	ack := decodeMeetingHTTP[meetingChunk](t, upload(bytes.NewReader(wav)), http.StatusOK)
+	if ack != (meetingChunk{Seq: 1, DurationMs: 100}) {
+		t.Fatalf("retry ACK: %+v", ack)
 	}
 }
 

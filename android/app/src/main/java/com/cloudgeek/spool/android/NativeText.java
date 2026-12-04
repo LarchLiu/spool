@@ -205,6 +205,7 @@ final class NativeText {
             case "Connected · Signed in": return "已连通 · 已登录";
             case "Connecting to your workspace…": return "连接你的工作空间…";
             case "Connecting…": return "正在连接…";
+            case "Connection": return "连接";
             case "Connection failed": return "连接异常";
             case "Contents": return "目录";
             case "Continue": return "继续";
@@ -218,13 +219,13 @@ final class NativeText {
             case "Copy code": return "复制代码";
             case "Copy collection": return "复制集合";
             case "Copy item": return "复制事项";
-            case "Copy message": return "复制消息";
             default: return null;
         }
     }
 
     private static String chinese1(String key) {
         switch (key) {
+            case "Copy message": return "复制消息";
             case "Could not access meeting data": return "无法访问会议数据。";
             case "Could not check for updates. Try again.": return "检查更新失败，请重试。";
             case "Could not copy SHA": return "无法复制 SHA";
@@ -409,8 +410,11 @@ final class NativeText {
             case "Integration diff": return "整合差异";
             case "Invalid file upload": return "无效的文件上传";
             case "Invalid history cursor": return "历史分页位置无效";
+            case "Invalid item or size limit exceeded": return "看板条目无效或超出大小限制。";
             case "Invalid last meeting chunk sequence": return "会议最后一段录音的序号无效。";
             case "Invalid meeting chunk sequence or offset": return "会议录音片段的序号或偏移无效。";
+            case "Invalid meeting detail cursor": return "会议详情分页位置无效。";
+            case "Invalid meeting draft request": return "保存会议草稿的请求无效。";
             case "Invalid meeting edit": return "会议编辑内容无效。";
             case "Invalid meeting title": return "会议标题无效。";
             case "Invalid upload filename": return "上传文件名无效";
@@ -421,16 +425,16 @@ final class NativeText {
             case "Keep current model": return "保持当前模型";
             case "Keep current settings": return "保持当前设置";
             case "Keep the pairing dialog open in Wireless debugging, then enter its code.": return "请保持“无线调试”中的配对对话框打开，然后输入其中的配对码。";
-            case "Labels": return "标签";
-            case "Language": return "语言";
-            case "Language server recommendation": return "语言服务器推荐";
-            case "Large directories show up to 2,000 entries.": return "大型目录最多显示 2,000 项。";
             default: return null;
         }
     }
 
     private static String chinese2(String key) {
         switch (key) {
+            case "Labels": return "标签";
+            case "Language": return "语言";
+            case "Language server recommendation": return "语言服务器推荐";
+            case "Large directories show up to 2,000 entries.": return "大型目录最多显示 2,000 项。";
             case "Latest update": return "最新进展";
             case "Latest version": return "最新版本";
             case "Leave blank to use the name from the server's settings.": return "留空时使用服务器设置中的名称。";
@@ -467,10 +471,12 @@ final class NativeText {
             case "Meeting WAV metadata exceeds the allowed size": return "会议 WAV 元数据超出大小限制。";
             case "Meeting chunk exceeds 2 MB": return "会议录音片段超过 2 MB。";
             case "Meeting chunk exceeds the allowed duration": return "会议录音片段超过时长限制。";
+            case "Meeting detail must be reloaded": return "请重新加载会议详情。";
             case "Meeting is unavailable": return "会议不可用。";
             case "Meeting notes already use a different Agent": return "本场会议已选择其他 Agent 生成纪要和待办。";
             case "Meeting notes are unavailable": return "会议纪要不可用。";
             case "Meeting notes require exactly one backend: codex or claude": return "生成会议纪要和待办时必须选择一个 Agent：Codex 或 Claude Code。";
+            case "Meeting suggestion is unavailable": return "这条会议待办建议已不可用。";
             case "Meeting transcription is not available": return "会议转写不可用。";
             case "Member": return "成员";
             case "Merge Bot": return "合并助手";
@@ -602,6 +608,7 @@ final class NativeText {
             case "Project file actions": return "项目文件操作";
             case "Project file tree": return "项目文件树";
             case "Project files": return "项目文件";
+            case "Project item limit reached": return "已达到项目看板条目上限。";
             case "Project panel": return "项目";
             case "Project panels": return "项目面板";
             case "Project plugin is unavailable": return "项目插件不可用";
@@ -624,6 +631,12 @@ final class NativeText {
             case "Read": return "阅读";
             case "Read files": return "读取文件";
             case "Read the documents and check source code when needed to answer": return "读取文档，必要时回查源码回答问题";
+            default: return null;
+        }
+    }
+
+    private static String chinese3(String key) {
+        switch (key) {
             case "Read {path}": return "读取 {path}";
             case "Read-only": return "只读";
             case "Reading Git repository…": return "正在读取 Git 仓库…";
@@ -631,12 +644,6 @@ final class NativeText {
             case "Reason": return "原因";
             case "Reasoning level": return "推理级别";
             case "Recent steps": return "最近步骤";
-            default: return null;
-        }
-    }
-
-    private static String chinese3(String key) {
-        switch (key) {
             case "Recents": return "最近聊天";
             case "Reconnecting…": return "正在重连…";
             case "Recorded voice message": return "已录制的语音消息";
@@ -714,11 +721,11 @@ final class NativeText {
             case "Run time limit (seconds; 0 = unlimited)": return "执行时间上限（秒，0 表示不限时）";
             case "Running": return "运行中";
             case "Save": return "保存";
-            case "Saved": return "已保存";
             case "Save avatar": return "保存头像";
             case "Save current view": return "保存当前视图";
             case "Save task settings": return "保存任务设置";
             case "Save this authorization for future requests.": return "保存授权，后续请求也会生效。";
+            case "Saved": return "已保存";
             case "Saved Wiki snapshots, independent of source commits.": return "保存每次发布的 Wiki 快照，独立于源码提交记录。";
             case "Saved views": return "保存的视图";
             case "Saving {name}…": return "正在保存 {name}…";
@@ -827,8 +834,15 @@ final class NativeText {
             case "The first Wiki is being generated. Refresh after it is published.": return "首个 Wiki 正在生成，发布后刷新即可阅读。";
             case "The last sequence does not match the uploaded meeting chunks": return "最后一个序号与已上传的会议录音片段不符。";
             case "The meeting needs a complete transcript before notes can be generated": return "生成纪要前需要完整的会议转写。";
+            case "The meeting notes changed; review the current suggestions": return "会议纪要已变更，请查看当前的待办建议。";
             case "The next message creates a new chat with the selected agent and converted context.": return "下一条消息将在新聊天中由所选 Agent 继续，并携带转换后的上下文。";
             case "The phone is shared as {serial}.": return "手机已共享，地址为 {serial}。";
+            default: return null;
+        }
+    }
+
+    private static String chinese4(String key) {
+        switch (key) {
             case "The selected Agent is unavailable for meeting notes": return "所选 Agent 无法生成会议纪要和待办。";
             case "The server cannot take another device right now. Stop sharing one, or try again shortly.": return "服务器暂时无法接入更多设备。请先停止共享一台设备，或稍后重试。";
             case "The server rejected this meeting recording": return "服务器拒绝了此会议录音。";
@@ -838,12 +852,6 @@ final class NativeText {
             case "There is no speech in the meeting transcript": return "会议转写中没有发言内容。";
             case "Think": return "思考";
             case "This Office file cannot be previewed. Download it to open locally.": return "无法预览此 Office 文件，请下载后在本地打开。";
-            default: return null;
-        }
-    }
-
-    private static String chinese4(String key) {
-        switch (key) {
             case "This PDF cannot be previewed. Download it to open locally.": return "此 PDF 无法预览，请下载后在本地打开。";
             case "This directory is empty.": return "此目录为空。";
             case "This directory is not a Git repository.": return "此目录不是 Git 仓库。";
@@ -983,10 +991,10 @@ final class NativeText {
             case "meetings.archive": return "会议档案";
             case "meetings.asrUnavailable": return "开始录音需要服务器语音识别可用。";
             case "meetings.audioError": return "无法播放该录音。";
-            case "meetings.captureStorageLimit": return "已达到本地录音上限。已保存的录音仍可上传，释放空间后可开始新录音。";
             case "meetings.captureResumeLimit": return "本地录音空间不足，录音保持暂停。释放空间后可继续录音。";
             case "meetings.captureStoppedUnexpectedly": return "录音意外停止。此前已保存的录音会保留在此设备上，直到上传完成。";
             case "meetings.captureStorageFailed": return "无法保存录音，录音已停止。此前已保存的录音会保留在此设备上，直到上传完成。";
+            case "meetings.captureStorageLimit": return "已达到本地录音上限。已保存的录音仍可上传，释放空间后可开始新录音。";
             case "meetings.changeSpeaker": return "更改 {time} 的说话人";
             case "meetings.chooseNotesAgent": return "选择 Agent";
             case "meetings.connectionLost": return "无法刷新会议，正在重试…";
@@ -1035,6 +1043,12 @@ final class NativeText {
             case "meetings.resume": return "继续录音";
             case "meetings.retryNotes": return "重新生成纪要和待办";
             case "meetings.returnPaused": return "录音已暂停 · 返回会议";
+            default: return null;
+        }
+    }
+
+    private static String chinese5(String key) {
+        switch (key) {
             case "meetings.returnPausing": return "正在暂停录音 · 返回会议";
             case "meetings.returnRecording": return "正在录音 · 返回会议";
             case "meetings.returnResuming": return "正在恢复录音 · 返回会议";
@@ -1053,12 +1067,6 @@ final class NativeText {
             case "meetings.statusRecording": return "正在录音";
             case "meetings.statusResuming": return "正在恢复录音…";
             case "meetings.statusStopping": return "正在结束";
-            default: return null;
-        }
-    }
-
-    private static String chinese5(String key) {
-        switch (key) {
             case "meetings.statusUploading": return "上传中";
             case "meetings.stop": return "结束录音";
             case "meetings.tasks": return "待确认待办";
@@ -1283,6 +1291,7 @@ final class NativeText {
             case "Connected · Signed in": return "接続済み · ログイン済み";
             case "Connecting to your workspace…": return "ワークスペースに接続中…";
             case "Connecting…": return "接続中…";
+            case "Connection": return "接続";
             case "Connection failed": return "接続エラー";
             case "Contents": return "目次";
             case "Continue": return "続行";
@@ -1296,13 +1305,13 @@ final class NativeText {
             case "Copy code": return "コードをコピー";
             case "Copy collection": return "コレクションを複製";
             case "Copy item": return "事項を複製";
-            case "Copy message": return "メッセージをコピー";
             default: return null;
         }
     }
 
     private static String japanese1(String key) {
         switch (key) {
+            case "Copy message": return "メッセージをコピー";
             case "Could not access meeting data": return "会議のデータにアクセスできませんでした。";
             case "Could not check for updates. Try again.": return "更新を確認できませんでした。もう一度お試しください。";
             case "Could not copy SHA": return "SHA をコピーできませんでした";
@@ -1487,8 +1496,11 @@ final class NativeText {
             case "Integration diff": return "統合後の差分";
             case "Invalid file upload": return "無効なファイルアップロードです";
             case "Invalid history cursor": return "履歴のページ位置が無効です";
+            case "Invalid item or size limit exceeded": return "ボードの項目が無効か、サイズの上限を超えています。";
             case "Invalid last meeting chunk sequence": return "会議の最後の録音チャンクの連番が無効です。";
             case "Invalid meeting chunk sequence or offset": return "会議の録音チャンクの連番またはオフセットが無効です。";
+            case "Invalid meeting detail cursor": return "会議詳細のページ位置が無効です。";
+            case "Invalid meeting draft request": return "会議の下書き保存リクエストが無効です。";
             case "Invalid meeting edit": return "会議の編集内容が無効です。";
             case "Invalid meeting title": return "会議のタイトルが無効です。";
             case "Invalid upload filename": return "アップロードするファイル名が無効です";
@@ -1499,16 +1511,16 @@ final class NativeText {
             case "Keep current model": return "現在のモデルを維持";
             case "Keep current settings": return "現在の設定を維持";
             case "Keep the pairing dialog open in Wireless debugging, then enter its code.": return "「ワイヤレスデバッグ」のペア設定ダイアログを開いたまま、そのコードを入力してください。";
-            case "Labels": return "ラベル";
-            case "Language": return "言語";
-            case "Language server recommendation": return "言語サーバーの提案";
-            case "Large directories show up to 2,000 entries.": return "大きなフォルダーは最大 2,000 件まで表示します。";
             default: return null;
         }
     }
 
     private static String japanese2(String key) {
         switch (key) {
+            case "Labels": return "ラベル";
+            case "Language": return "言語";
+            case "Language server recommendation": return "言語サーバーの提案";
+            case "Large directories show up to 2,000 entries.": return "大きなフォルダーは最大 2,000 件まで表示します。";
             case "Latest update": return "最新の進捗";
             case "Latest version": return "最新バージョン";
             case "Leave blank to use the name from the server's settings.": return "空欄の場合、サーバー設定の名前を使用します。";
@@ -1545,10 +1557,12 @@ final class NativeText {
             case "Meeting WAV metadata exceeds the allowed size": return "会議の WAV メタデータが許可されたサイズを超えています。";
             case "Meeting chunk exceeds 2 MB": return "会議の録音チャンクが 2 MB を超えています。";
             case "Meeting chunk exceeds the allowed duration": return "会議の録音チャンクが許可された長さを超えています。";
+            case "Meeting detail must be reloaded": return "会議の詳細を再読み込みしてください。";
             case "Meeting is unavailable": return "会議を利用できません。";
             case "Meeting notes already use a different Agent": return "この会議では、別のエージェントが議事録とタスクの作成用に選択されています。";
             case "Meeting notes are unavailable": return "会議の議事録を利用できません。";
             case "Meeting notes require exactly one backend: codex or claude": return "議事録とタスクを作成するには、Codex または Claude Code のいずれかを選択してください。";
+            case "Meeting suggestion is unavailable": return "このタスク候補は利用できません。";
             case "Meeting transcription is not available": return "会議の文字起こしを利用できません。";
             case "Member": return "メンバー";
             case "Merge Bot": return "マージ Bot";
@@ -1680,6 +1694,7 @@ final class NativeText {
             case "Project file actions": return "プロジェクトファイル操作";
             case "Project file tree": return "プロジェクトのファイルツリー";
             case "Project files": return "プロジェクトファイル";
+            case "Project item limit reached": return "プロジェクトのボード項目数が上限に達しました。";
             case "Project panel": return "プロジェクト";
             case "Project panels": return "プロジェクトパネル";
             case "Project plugin is unavailable": return "プロジェクトプラグインを利用できません";
@@ -1702,6 +1717,12 @@ final class NativeText {
             case "Read": return "読む";
             case "Read files": return "ファイルを読み取り";
             case "Read the documents and check source code when needed to answer": return "文書を読み、必要に応じてソースを確認して回答";
+            default: return null;
+        }
+    }
+
+    private static String japanese3(String key) {
+        switch (key) {
             case "Read {path}": return "{path} を読み取り";
             case "Read-only": return "読み取り専用";
             case "Reading Git repository…": return "Git リポジトリを読み込み中…";
@@ -1709,12 +1730,6 @@ final class NativeText {
             case "Reason": return "理由";
             case "Reasoning level": return "推論レベル";
             case "Recent steps": return "最近のステップ";
-            default: return null;
-        }
-    }
-
-    private static String japanese3(String key) {
-        switch (key) {
             case "Recents": return "最近のチャット";
             case "Reconnecting…": return "再接続中…";
             case "Recorded voice message": return "録音した音声メッセージ";
@@ -1792,11 +1807,11 @@ final class NativeText {
             case "Run time limit (seconds; 0 = unlimited)": return "実行時間の上限（秒、0 は無制限）";
             case "Running": return "実行中";
             case "Save": return "保存";
-            case "Saved": return "保存済み";
             case "Save avatar": return "アバターを保存";
             case "Save current view": return "現在のビューを保存";
             case "Save task settings": return "タスク設定を保存";
             case "Save this authorization for future requests.": return "この承認を今後のリクエストにも適用します。";
+            case "Saved": return "保存しました";
             case "Saved Wiki snapshots, independent of source commits.": return "Wiki の公開スナップショットをソースのコミットとは別に保存します。";
             case "Saved views": return "保存したビュー";
             case "Saving {name}…": return "{name} を保存中…";
@@ -1905,8 +1920,15 @@ final class NativeText {
             case "The first Wiki is being generated. Refresh after it is published.": return "最初の Wiki を生成中です。公開後に更新してください。";
             case "The last sequence does not match the uploaded meeting chunks": return "最後の連番がアップロード済みの会議録音チャンクと一致しません。";
             case "The meeting needs a complete transcript before notes can be generated": return "議事録を作成するには、会議の文字起こしが完了している必要があります。";
+            case "The meeting notes changed; review the current suggestions": return "議事録が変更されました。現在のタスク候補を確認してください。";
             case "The next message creates a new chat with the selected agent and converted context.": return "次のメッセージで、変換したコンテキストを引き継ぐ新しいチャットを作成します。";
             case "The phone is shared as {serial}.": return "スマートフォンを {serial} として共有中です。";
+            default: return null;
+        }
+    }
+
+    private static String japanese4(String key) {
+        switch (key) {
             case "The selected Agent is unavailable for meeting notes": return "選択したエージェントでは議事録とタスクを作成できません。";
             case "The server cannot take another device right now. Stop sharing one, or try again shortly.": return "サーバーは現在これ以上デバイスを受け入れられません。共有中のデバイスを停止するか、しばらくしてから再試行してください。";
             case "The server rejected this meeting recording": return "サーバーがこの会議の録音を拒否しました。";
@@ -1916,12 +1938,6 @@ final class NativeText {
             case "There is no speech in the meeting transcript": return "会議の文字起こしに発言がありません。";
             case "Think": return "思考";
             case "This Office file cannot be previewed. Download it to open locally.": return "この Office ファイルはプレビューできません。ダウンロードしてローカルで開いてください。";
-            default: return null;
-        }
-    }
-
-    private static String japanese4(String key) {
-        switch (key) {
             case "This PDF cannot be previewed. Download it to open locally.": return "この PDF はプレビューできません。ダウンロードして開いてください。";
             case "This directory is empty.": return "このフォルダーは空です。";
             case "This directory is not a Git repository.": return "このディレクトリは Git リポジトリではありません。";
@@ -2061,10 +2077,10 @@ final class NativeText {
             case "meetings.archive": return "会議アーカイブ";
             case "meetings.asrUnavailable": return "録音の開始にはサーバーの文字起こし機能が必要です。";
             case "meetings.audioError": return "録音を再生できませんでした。";
-            case "meetings.captureStorageLimit": return "端末の録音上限に達しました。保存済みの録音はアップロードでき、空きができたら新たに録音できます。";
             case "meetings.captureResumeLimit": return "端末の空き容量が足りないため、録音は一時停止したままです。空きができたら再開できます。";
             case "meetings.captureStoppedUnexpectedly": return "録音が予期せず停止しました。保存済みの録音はアップロードが完了するまでこの端末に残ります。";
             case "meetings.captureStorageFailed": return "録音を保存できなかったため、録音を停止しました。保存済みの録音はアップロードが完了するまでこの端末に残ります。";
+            case "meetings.captureStorageLimit": return "端末の録音上限に達しました。保存済みの録音はアップロードでき、空きができたら新たに録音できます。";
             case "meetings.changeSpeaker": return "{time} の話者を変更";
             case "meetings.chooseNotesAgent": return "エージェントを選択";
             case "meetings.connectionLost": return "会議を更新できません。再試行しています…";
@@ -2113,6 +2129,12 @@ final class NativeText {
             case "meetings.resume": return "録音を再開";
             case "meetings.retryNotes": return "議事録とタスクを再作成";
             case "meetings.returnPaused": return "録音一時停止中・会議に戻る";
+            default: return null;
+        }
+    }
+
+    private static String japanese5(String key) {
+        switch (key) {
             case "meetings.returnPausing": return "録音を一時停止しています・会議に戻る";
             case "meetings.returnRecording": return "録音中・会議に戻る";
             case "meetings.returnResuming": return "録音を再開しています・会議に戻る";
@@ -2131,12 +2153,6 @@ final class NativeText {
             case "meetings.statusRecording": return "録音中";
             case "meetings.statusResuming": return "録音を再開しています…";
             case "meetings.statusStopping": return "終了中";
-            default: return null;
-        }
-    }
-
-    private static String japanese5(String key) {
-        switch (key) {
             case "meetings.statusUploading": return "アップロード中";
             case "meetings.stop": return "録音を終了";
             case "meetings.tasks": return "タスク候補";
@@ -2176,10 +2192,10 @@ final class NativeText {
             case "meetings.archive": return "Meeting archive";
             case "meetings.asrUnavailable": return "New recording requires server transcription to be available.";
             case "meetings.audioError": return "Could not play this audio.";
-            case "meetings.captureStorageLimit": return "The local recording limit was reached. Saved audio can still upload. Start a new recording when space is available.";
             case "meetings.captureResumeLimit": return "Recording is still paused because local recording space is full. Try resuming after space is available.";
             case "meetings.captureStoppedUnexpectedly": return "Recording stopped unexpectedly. Any audio already saved is kept on this device until it uploads.";
             case "meetings.captureStorageFailed": return "Recording stopped because audio could not be saved. Any audio already saved is kept on this device until it uploads.";
+            case "meetings.captureStorageLimit": return "The local recording limit was reached. Saved audio can still upload. Start a new recording when space is available.";
             case "meetings.changeSpeaker": return "Change speaker at {time}";
             case "meetings.chooseNotesAgent": return "Choose an Agent";
             case "meetings.connectionLost": return "Could not refresh meetings. Retrying…";

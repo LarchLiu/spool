@@ -24,7 +24,6 @@ import android.widget.TextView;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
 import java.io.File;
-import java.io.IOException;
 import java.text.DateFormat;
 import java.util.ArrayList;
 import java.util.Date;
@@ -61,6 +60,8 @@ final class NativeMeetingWindow extends Dialog {
     private final Runnable waveformTick = this::updateWaveform;
     private JSONArray meetings = new JSONArray();
     private JSONObject detail, notes;
+    private NativeMeetingDetail.State detailState;
+    private static final int TRANSCRIPT_PAGE_SIZE = 40;
     private record DraftSuggestion(String chat, int index, String title, String description) {}
     private final Set<DraftSuggestion> savedDrafts = new HashSet<>();
     private AlertDialog child;
@@ -70,9 +71,10 @@ final class NativeMeetingWindow extends Dialog {
     private String requestedNotesChat = "", replacedNotesChat = "", deniedNotesChat = "";
     private boolean canRecord, canManageRecordings = true, closed, mutating, loading, startingNotes, dragging, queuedRender;
     private AlertDialog notesPicker, draftEditor;
+    private DraftSuggestion editingDraft;
     private OnBackInvokedCallback backCallback;
     private EditText search;
-    private int navigation, audioEpoch;
+    private int navigation, audioEpoch, transcriptPage;
     private TextView timer, uploaded, playbackTime;
     private NativeMeetingWaveform waveform;
     private Button playButton;
@@ -187,10 +189,12 @@ final class NativeMeetingWindow extends Dialog {
     private void captureChanged() {
         if (closed) return;
         NativeMeetingCapture.Snapshot live = local();
-        if (live != null && (!localToken.isEmpty() && localToken.equals(live.token()) && !live.id().equals(selected))) { selected = live.id(); load(); }
+        if (live != null && !localToken.isEmpty() && localToken.equals(live.token()) && !live.id().equals(selected)) {
+            navigate(live.id(), localToken); return;
+        }
         if (currentTake() == null && !localToken.isEmpty()) {
             String id = capture.stoppedID(scope, localToken);
-            if (!id.isEmpty() && !id.equals(selected)) { selected = id; load(); }
+            if (!id.isEmpty() && !id.equals(selected)) { navigate(id, localToken); return; }
         }
         if (!renderedMode.equals(mode()) || !isDetail() && !renderedArchiveToken.equals(live == null ? "" : live.token())
                 || !renderedRejected.equals(visibleRejected())) renderPreservingPosition();
@@ -204,7 +208,7 @@ final class NativeMeetingWindow extends Dialog {
     private void navigate(String id) { navigate(id, ""); }
     private void navigate(String id, String token) {
         ++navigation; closeAPI(); closeAudio(); playing = false; playPosition = playEnd = 0; selected = id; localToken = token;
-        detail = null; clearNotes(); forgetPendingNotes(); deniedNotesChat = "";
+        detail = null; detailState = null; transcriptPage = 0; clearNotes(); forgetPendingNotes(); deniedNotesChat = "";
         if (child != null) child.dismiss();
         tab = "transcript"; filter = speaker = "";
         error = loadError = ""; mutating = loading = false;
@@ -216,29 +220,37 @@ final class NativeMeetingWindow extends Dialog {
         String id = selected;
         if (isDetail() && id.isEmpty()) { main.postDelayed(poll, 3_000); return; }
         request(id, "read", null, value -> {
-            boolean repaint;
-            if (id.isEmpty()) {
-                JSONArray next = array(value, "meetings");
-                repaint = !meetings.toString().equals(next.toString()); meetings = next;
-                canRecord = value.optBoolean("can_record"); loadedArchive = true;
-                canManageRecordings = value.optBoolean("can_manage_recordings", true);
-            } else {
-                String previousChat = notesChat();
-                repaint = detail == null || !detail.toString().equals(value.toString()); detail = value;
-                String confirmed = textValue(detail, "notes_chat_id");
-                if (!requestedNotesChat.isEmpty() && (confirmed.isEmpty() || !confirmed.equals(replacedNotesChat))) {
-                    forgetPendingNotes();
-                }
-                if (!previousChat.equals(notesChat())) {
-                    clearNotes(); deniedNotesChat = ""; repaint = true;
-                    if (isNotesTab()) repaintTab();
-                }
-                if (notesPicker != null && !canGenerateNotes()) notesPicker.dismiss();
+            if (!id.isEmpty()) {
+                if (!notesChat().isEmpty() && isNotesTab()) reviewNotes(id);
+                return;
             }
+            JSONArray next = array(value, "meetings");
+            boolean repaint = !meetings.toString().equals(next.toString()); meetings = next;
+            canRecord = value.optBoolean("can_record"); loadedArchive = true;
+            canManageRecordings = value.optBoolean("can_manage_recordings", true);
             loadError = "";
             if (repaint) renderPreservingPosition(); else refreshChrome();
-            if (!id.isEmpty() && !notesChat().isEmpty() && isNotesTab()) reviewNotes(id);
         });
+    }
+    private void acceptDetail(NativeMeetingDetail.State next) {
+        NativeMeetingDetail.State old = detailState;
+        detailState = next;
+        String previousChat = notesChat();
+        detail = next.detail();
+        boolean repaint = old == null || old.metadata() != next.metadata() || old.chunks() != next.chunks()
+                || old.moreChunks() != next.moreChunks();
+        boolean transcriptChanged = old == null || old.segments() != next.segments() || old.moreSegments() != next.moreSegments();
+        String confirmed = textValue(detail, "notes_chat_id");
+        if (!requestedNotesChat.isEmpty() && (confirmed.isEmpty() || !confirmed.equals(replacedNotesChat))) forgetPendingNotes();
+        if (!previousChat.equals(notesChat())) {
+            clearNotes(); deniedNotesChat = ""; repaint = true;
+            if (isNotesTab()) repaintTab();
+        }
+        if (notesPicker != null && !canGenerateNotes()) notesPicker.dismiss();
+        loadError = "";
+        if (repaint || transcriptChanged && isNotesTab()) renderPreservingPosition();
+        else { refreshChrome(); updateTimers(); }
+        if (transcriptChanged && transcriptResults != null && tab.equals("transcript")) segments(transcriptResults);
     }
     private boolean isNotesTab() { return tab.equals("notes") || tab.equals("tasks"); }
     private String notesChat() {
@@ -264,7 +276,7 @@ final class NativeMeetingWindow extends Dialog {
             }
             boolean repaint = !notesError.isEmpty() || notes == null || !notes.toString().equals(next.toString());
             notesError = deniedNotesChat = ""; notes = next;
-            if (draftEditor != null && !canEditDraft()) draftEditor.dismiss();
+            if (draftEditor != null && (!canEditDraft() || isDraftSaved(editingDraft))) draftEditor.dismiss();
             if (repaint && isNotesTab()) repaintTab();
         }, ex -> {
             if (accessLost(ex)) denyNotes(chat, notesErrorMessage(ex));
@@ -291,9 +303,9 @@ final class NativeMeetingWindow extends Dialog {
     }
     private void request(String id, String action, JSONObject body, Consumer<JSONObject> success, Consumer<Exception> failedRequest) {
         NativeMeetingNetwork.Login auth = login.get();
+        if (auth == null || !auth.matches(scope)) { dismiss(); return; }
         final NativeMeetingApi wire;
         try {
-            if (auth == null || !auth.matches(scope)) throw new java.io.IOException(ui.t("meetings.connectionLost"));
             wire = openAPI.open(auth, scope);
         } catch (Exception ex) {
             mutating = false;
@@ -307,19 +319,20 @@ final class NativeMeetingWindow extends Dialog {
         apiWire = wire; loading = true;
         if (action.equals("notes-agents")) notesEligibilityWire = wire;
         int epoch = navigation;
+        NativeMeetingDetail.State previous = detailState;
         io.execute(() -> {
             JSONObject result = null; Exception failed = null;
             try (wire) {
                 wire.verify();
-                result = wire.request(id, action, body);
                 if (action.equals("read") && !id.isEmpty()) {
-                    appendPages(wire, id, result, "chunks", "next_chunk_seq");
-                    appendPages(wire, id, result, "segments", "next_segment_cursor");
-                }
+                    NativeMeetingDetail.poll(wire, id, previous, state -> main.post(() -> {
+                        if (currentRequest(epoch, wire)) acceptDetail(state);
+                    }));
+                } else result = wire.request(id, action, body);
             } catch (Exception ex) { failed = ex; }
             JSONObject value = result; Exception failure = failed;
             main.post(() -> {
-                if (closed || navigation != epoch || apiWire != wire) return;
+                if (!currentRequest(epoch, wire)) return;
                 apiWire = null; loading = mutating = false;
                 if (notesEligibilityWire == wire) notesEligibilityWire = null;
                 if (failure != null) {
@@ -329,7 +342,7 @@ final class NativeMeetingWindow extends Dialog {
                     else if (action.equals("read")) {
                         if (api != null && api.accessLost()) {
                             if (id.isEmpty() || currentTake() != null) { capture.projectRevoked(scope); dismiss(); return; }
-                            closeAudio(); playing = false; playPosition = 0; detail = null;
+                            closeAudio(); playing = false; playPosition = 0; detail = null; detailState = null; transcriptPage = 0;
                             clearNotes(); forgetPendingNotes(); deniedNotesChat = "";
                             if (child != null) child.dismiss();
                             error = ""; render(); showLoadError(apiErrorMessage(failure, "meetings.connectionLost"));
@@ -347,20 +360,11 @@ final class NativeMeetingWindow extends Dialog {
             });
         });
     }
-    private static void appendPages(NativeMeetingApi wire, String id, JSONObject detail,
-                                    String collection, String cursorKey) throws Exception {
-        String cursor = textValue(detail, cursorKey);
-        if (cursor.isEmpty()) return;
-        JSONArray all = detail.getJSONArray(collection);
-        Set<String> followed = new HashSet<>();
-        while (!cursor.isEmpty()) {
-            if (!followed.add(cursor)) throw new IOException("Repeated meeting page cursor");
-            JSONObject page = wire.request(id, collection, new JSONObject().put("after", cursor));
-            JSONArray entries = page.getJSONArray(collection);
-            for (int i = 0; i < entries.length(); i++) all.put(entries.getJSONObject(i));
-            cursor = textValue(page, cursorKey);
-        }
-        detail.remove(cursorKey);
+    private boolean currentRequest(int epoch, NativeMeetingApi wire) {
+        if (closed || navigation != epoch || apiWire != wire) return false;
+        NativeMeetingNetwork.Login current = login.get();
+        if (current != null && current.matches(scope)) return true;
+        dismiss(); return false;
     }
     private void schedulePoll() {
         if (closed || inBackground || loading) return;
@@ -405,7 +409,7 @@ final class NativeMeetingWindow extends Dialog {
     }
     private void render() {
         renderedMode = mode(); queuedRender = dragging = false;
-        search = null;
+        search = null; transcriptResults = null;
         body.removeAllViews(); controls.removeAllViews(); timestamps.clear(); timer = uploaded = playbackTime = null; playButton = null; seek = null;
         waveform = null;
         renderedRejected = visibleRejected();
@@ -478,7 +482,7 @@ final class NativeMeetingWindow extends Dialog {
         } else if (detail != null) {
             JSONArray chunks = array(detail, "chunks");
             if (chunks.length() > 0) renderPlayer();
-            else body.addView(ui.text(ui.t("meetings.noAudio"), 13, ui.muted));
+            else body.addView(ui.text(ui.t(detailState != null && detailState.moreChunks() ? "Loading…" : "meetings.noAudio"), 13, ui.muted));
         }
         gap(12);
         LinearLayout tabs = ui.row();
@@ -508,9 +512,9 @@ final class NativeMeetingWindow extends Dialog {
             place(controls, button(ui.t("meetings.stop"), "stop", () -> capture.control(live.token(), MeetingRecorderService.STOP)));
         }
     }
-    private LinearLayout section;
+    private LinearLayout section, transcriptResults;
     private void repaintTab() {
-        search = null;
+        search = null; transcriptResults = null;
         section.removeAllViews(); timestamps.clear();
         // Keep the focused search field mounted while its results change.
         if (tab.equals("transcript")) { transcript(); return; }
@@ -533,7 +537,7 @@ final class NativeMeetingWindow extends Dialog {
                 if (suggestion == null) continue;
                 section.addView(ui.bold(suggestion.title(), 15));
                 section.addView(ui.text(suggestion.description(), 14, ui.text));
-                if (savedDrafts.contains(suggestion)) {
+                if (isDraftSaved(suggestion)) {
                     TextView saved = ui.text(ui.t("Saved"), 12, ui.muted);
                     saved.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
                     section.addView(saved);
@@ -584,12 +588,13 @@ final class NativeMeetingWindow extends Dialog {
         LinearLayout results = ui.column();
         if (speakers().length() > 0) section.addView(button(speaker.isEmpty() ? ui.t("meetings.allSpeakers") : speakerName(speaker), "people", () -> {
             List<String> ids = speakerIds(); ids.add(0, "");
-            choose(ui.t("meetings.speakers"), ids, true, id -> { speaker = id; repaintTab(); });
+            choose(ui.t("meetings.speakers"), ids, true, id -> { speaker = id; transcriptPage = 0; repaintTab(); });
         }));
+        transcriptResults = results;
         section.addView(results); segments(results);
         search.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
-            public void onTextChanged(CharSequence s, int start, int before, int count) { filter = s.toString(); segments(results); }
+            public void onTextChanged(CharSequence s, int start, int before, int count) { filter = s.toString(); transcriptPage = 0; segments(results); }
             public void afterTextChanged(Editable s) {}
         });
     }
@@ -598,12 +603,20 @@ final class NativeMeetingWindow extends Dialog {
         JSONArray segments = array(detail, "segments");
         boolean staticTimestamps = hasRecordingControls(currentTake());
         boolean hasChunks = array(detail, "chunks").length() > 0;
-        int visible = 0;
+        boolean incomplete = detailState != null && detailState.moreSegments();
+        String query = filter.trim().toLowerCase(Locale.ROOT);
+        List<JSONObject> matches = new ArrayList<>();
         for (int i = 0; i < segments.length(); i++) {
             JSONObject segment = segments.optJSONObject(i);
-            if (segment == null) continue;
+            if (segment == null || !speaker.isEmpty() && !speaker.equals(segment.optString("speaker"))) continue;
+            if (query.isEmpty() || segment.optString("text").toLowerCase(Locale.ROOT).contains(query)) matches.add(segment);
+        }
+        int lastPage = Math.max(0, (matches.size() - 1) / TRANSCRIPT_PAGE_SIZE);
+        transcriptPage = Math.min(transcriptPage, lastPage);
+        int first = transcriptPage * TRANSCRIPT_PAGE_SIZE;
+        for (int i = first; i < Math.min(first + TRANSCRIPT_PAGE_SIZE, matches.size()); i++) {
+            JSONObject segment = matches.get(i);
             String text = segment.optString("text"), id = segment.optString("speaker");
-            if ((!speaker.isEmpty() && !speaker.equals(id)) || !text.toLowerCase(Locale.ROOT).contains(filter.trim().toLowerCase(Locale.ROOT))) continue;
             long at = segment.optLong("start_ms");
             LinearLayout row = ui.row(), copy = ui.column();
             if (staticTimestamps) {
@@ -615,7 +628,6 @@ final class NativeMeetingWindow extends Dialog {
                 stamp.setEnabled(hasChunks); stamp.setTag(new long[]{at, segment.optLong("end_ms")});
                 timestamps.add(stamp); row.addView(stamp);
             }
-            visible++;
             copy.setPadding(ui.dp(8), ui.dp(9), ui.dp(8), ui.dp(9));
             copy.addView(ui.bold(speakerName(id), 12)); copy.addView(ui.text(text, 15, ui.text));
             row.addView(copy, new LinearLayout.LayoutParams(0, -2, 1));
@@ -623,8 +635,22 @@ final class NativeMeetingWindow extends Dialog {
                     () -> changeSpeaker(segment.optString("id"))));
             list.addView(row); list.addView(ui.divider());
         }
-        if (visible == 0) list.addView(ui.text(ui.t(segments.length() == 0 ? "meetings.noTranscript" : "meetings.noMatches"), 14, ui.muted));
+        if (lastPage > 0) {
+            LinearLayout navigation = ui.row();
+            Button previous = button(ui.t("Previous page"), "", () -> showTranscriptPage(list, -1));
+            Button next = button(ui.t("Next page"), "", () -> showTranscriptPage(list, 1));
+            previous.setEnabled(transcriptPage > 0); next.setEnabled(transcriptPage < lastPage);
+            place(navigation, previous); place(navigation, next); list.addView(navigation);
+        }
+        if (incomplete || matches.isEmpty()) {
+            String label = incomplete ? "Loading…" : segments.length() == 0 ? "meetings.noTranscript" : "meetings.noMatches";
+            list.addView(ui.text(ui.t(label), 14, ui.muted));
+        }
         updateTimers();
+    }
+    private void showTranscriptPage(LinearLayout list, int direction) {
+        transcriptPage += direction; segments(list);
+        scroll.scrollTo(0, section.getTop());
     }
     private void changeSpeaker(String segmentID) {
         List<String> ids = speakerIds(); ids.add(0, "");
@@ -734,11 +760,12 @@ final class NativeMeetingWindow extends Dialog {
         EditText title = new EditText(ui.context); title.setHint(ui.t("Title")); title.setSingleLine(); title.setText(suggestion.title()); fields.addView(title);
         EditText description = new EditText(ui.context); description.setHint(ui.t("Description"));
         description.setText(suggestion.description()); description.setMaxLines(8); fields.addView(description);
+        editingDraft = suggestion;
         draftEditor = showChild(new AlertDialog.Builder(ui.context).setTitle(ui.t("meetings.reviewDraft")).setView(fields).setNegativeButton(ui.t("Cancel"), null)
                 .setPositiveButton(ui.t("meetings.saveDraft"), (dialog, which) -> {
                     String label = title.getText().toString().trim();
                     if (draftEditor != dialog || label.isEmpty() || !canSaveDraft(suggestion)) return;
-                    draftEditor = null;
+                    draftEditor = null; editingDraft = null;
                     saveDraft(suggestion, label, description.getText().toString().trim());
                 }));
     }
@@ -749,16 +776,23 @@ final class NativeMeetingWindow extends Dialog {
         if (value instanceof String title) return new DraftSuggestion(chat, index, title, "");
         return null;
     }
+    private boolean isDraftSaved(DraftSuggestion suggestion) {
+        if (suggestion == null) return false;
+        JSONObject saved = notes == null ? null : notes.optJSONObject("saved_drafts");
+        return savedDrafts.contains(suggestion) || saved != null && suggestion.chat().equals(textValue(notes, "notes_chat_id"))
+                && !textValue(saved, Integer.toString(suggestion.index())).isEmpty();
+    }
     private boolean canSaveDraft(DraftSuggestion suggestion) {
         String chat = authorizedNotesChat();
-        return !closed && !inBackground && canEditDraft() && !chat.isEmpty()
+        return !closed && !inBackground && canEditDraft() && !chat.isEmpty() && !selected.isEmpty()
                 && suggestion.equals(suggestionAt(chat, array(notes, "task_suggestions"), suggestion.index()))
-                && !savedDrafts.contains(suggestion);
+                && !isDraftSaved(suggestion);
     }
     private void saveDraft(DraftSuggestion suggestion, String title, String description) {
         main.removeCallbacks(poll); closeAPI(); loading = false; mutating = true;
         error = ""; refreshChrome(); repaintTab();
-        request("", "draft", NativeMeetingSpool.jsonObject("status", "draft", "title", title, "description", description), value -> {
+        request(selected, "draft", NativeMeetingSpool.jsonObject("notes_chat_id", suggestion.chat(), "suggestion_index", suggestion.index(),
+                "title", title, "description", description), value -> {
             savedDrafts.add(suggestion);
             if (isNotesTab()) repaintTab();
         }, failure -> {
@@ -771,7 +805,7 @@ final class NativeMeetingWindow extends Dialog {
         child = dialog;
         dialog.setOnDismissListener(view -> {
             if (child == dialog) child = null;
-            if (draftEditor == dialog) draftEditor = null;
+            if (draftEditor == dialog) { draftEditor = null; editingDraft = null; }
             if (notesPicker == dialog) {
                 notesPicker = null;
                 if (notesEligibilityWire != null) { closeAPI(); loading = false; schedulePoll(); }
@@ -796,7 +830,8 @@ final class NativeMeetingWindow extends Dialog {
             public void onProgressChanged(SeekBar bar, int value, boolean user) { if (user && !dragging) seekTo(value, playing); }
         });
         body.addView(seek);
-        if (missingAudio()) body.addView(ui.text(ui.t("meetings.missingAudio"), 12, ui.muted));
+        if (detailState != null && detailState.moreChunks()) body.addView(ui.text(ui.t("Loading…"), 12, ui.muted));
+        else if (missingAudio()) body.addView(ui.text(ui.t("meetings.missingAudio"), 12, ui.muted));
     }
     private long playbackDuration() {
         long end = detail == null ? 0 : detail.optLong("duration_ms");

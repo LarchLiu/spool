@@ -131,7 +131,7 @@ public final class MeetingRecorderService extends Service {
     }
 
     @SuppressLint("MissingPermission")
-    private AudioRecord openMic(NativeMeetingCapture.Take current) throws IOException {
+    private AudioRecord openMic() throws IOException {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
             throw new IOException("Microphone permission is not available");
         int min = AudioRecord.getMinBufferSize(NativeMeetingSpool.RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
@@ -141,16 +141,6 @@ public final class MeetingRecorderService extends Service {
         try {
             recorder.startRecording();
             if (recorder.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) throw new IOException("Could not start the microphone");
-            if (Build.VERSION.SDK_INT >= 29) {
-                recordingCallback = new AudioManager.AudioRecordingCallback() {
-                    @Override public void onRecordingConfigChanged(List<AudioRecordingConfiguration> configs) {
-                        if (mic != recorder || current.mode != NativeMeetingCapture.Mode.RECORDING) return;
-                        for (AudioRecordingConfiguration config : configs)
-                            if (config.isClientSilenced()) { capture.interrupt(current, NativeMeetingCapture.MICROPHONE_FAILED); break; }
-                    }
-                };
-                recorder.registerAudioRecordingCallback(getMainExecutor(), recordingCallback);
-            }
             return recorder;
         } catch (RuntimeException | IOException error) {
             try { releaseMic(recorder); }
@@ -161,6 +151,37 @@ public final class MeetingRecorderService extends Service {
 
     private volatile AudioRecord mic;
     private AudioManager.AudioRecordingCallback recordingCallback;
+
+    private void watchMic(NativeMeetingCapture.Take current, AudioRecord recorder) {
+        if (Build.VERSION.SDK_INT < 29) return;
+        recordingCallback = new AudioManager.AudioRecordingCallback() {
+            @Override public void onRecordingConfigChanged(List<AudioRecordingConfiguration> configs) {
+                for (AudioRecordingConfiguration config : configs) {
+                    if (config.isClientSilenced()) {
+                        stopIfSilenced(current, recorder);
+                        break;
+                    }
+                }
+            }
+        };
+        recorder.registerAudioRecordingCallback(getMainExecutor(), recordingCallback);
+        // Registration reports changes, not necessarily an already-silenced configuration.
+        // Check after adoption, both at startup and on the new recorder after Resume.
+        AudioRecordingConfiguration config = recorder.getActiveRecordingConfiguration();
+        if (config != null && config.isClientSilenced()) stopIfSilenced(current, recorder);
+    }
+
+    private void stopIfSilenced(NativeMeetingCapture.Take current, AudioRecord recorder) {
+        synchronized (current) {
+            if (destroyed || mic != recorder || current.mode != NativeMeetingCapture.Mode.RECORDING) return;
+            current.interruption = NativeMeetingCapture.MICROPHONE_FAILED;
+            current.interrupted = true;
+            current.mode = NativeMeetingCapture.Mode.STOPPING;
+            current.notifyAll();
+        }
+        main.post(() -> capture.changed(current));
+    }
+
     private void record(NativeMeetingCapture.Take current) {
         String failure = "", failureKind = NativeMeetingCapture.MICROPHONE_FAILED;
         NativeMeetingSpool.Job job = null;
@@ -172,7 +193,7 @@ public final class MeetingRecorderService extends Service {
                 capture.checkStartCapacity();
                 if (current.mode == NativeMeetingCapture.Mode.STOPPING || destroyed) return;
                 failureKind = NativeMeetingCapture.MICROPHONE_FAILED;
-                mic = openMic(current);
+                AudioRecord recorder = mic = openMic();
                 failureKind = NativeMeetingCapture.STORAGE_FAILED;
                 job = capture.prepare(current);
                 failureKind = NativeMeetingCapture.MICROPHONE_FAILED;
@@ -182,6 +203,7 @@ public final class MeetingRecorderService extends Service {
                 }
                 NativeMeetingSpool.Job started = job;
                 main.post(() -> capture.started(current, started));
+                if (!destroyed && current.mode == NativeMeetingCapture.Mode.RECORDING) watchMic(current, recorder);
             }
             boolean sequenceLimit = false;
             while (!destroyed && current.mode != NativeMeetingCapture.Mode.STOPPING && current.samples < MAX_SAMPLES && !sequenceLimit) {
@@ -218,16 +240,24 @@ public final class MeetingRecorderService extends Service {
                     current.resumeBlocked = false;
                     failureKind = NativeMeetingCapture.MICROPHONE_FAILED;
                 }
-                if (mic == null) mic = openMic(current);
+                AudioRecord recorder = mic;
+                if (recorder == null) {
+                    recorder = mic = openMic();
+                    if (!destroyed && current.mode == NativeMeetingCapture.Mode.RECORDING) watchMic(current, recorder);
+                }
                 int request;
                 synchronized (current) {
                     // Claim just one read before Pause, without holding the lock across native I/O.
                     if (destroyed || current.mode != NativeMeetingCapture.Mode.RECORDING) continue;
                     request = (int) Math.min(MAX_SAMPLES - current.samples, Math.min(1600, chunk.length - used));
                 }
-                int count = mic.read(chunk, used, request, AudioRecord.READ_BLOCKING);
-                if (count <= 0) throw new IOException("The microphone stopped returning audio");
-                current.captured(chunk, used, count);
+                int count = recorder.read(chunk, used, request, AudioRecord.READ_BLOCKING);
+                synchronized (current) {
+                    // A read claimed before Pause is valid; a read that raced with silencing is not.
+                    if (!current.interruption.isEmpty()) break;
+                    if (count <= 0) throw new IOException("The microphone stopped returning audio");
+                    current.captured(chunk, used, count);
+                }
                 used += count;
                 if (used == chunk.length) {
                     failureKind = NativeMeetingCapture.STORAGE_FAILED;

@@ -12,8 +12,12 @@ import (
 	"time"
 )
 
-// 与服务端会议分片的 HTTP 请求体上限一致，给 WAV 元数据留出空间。
-const maxMeetingWAV = 2 << 20
+const (
+	// 与服务端会议分片的 HTTP 请求体上限一致，给 WAV 元数据留出空间。
+	maxMeetingWAV = 2 << 20
+	// Allow for the server's 75-second WAV read budget plus connection and response time.
+	meetingUploadTimeout = 90 * time.Second
+)
 
 // MeetingSession uses the selected transport without sharing its mutable login
 // jar. Even a login switch between a queue check and a send cannot redirect the
@@ -91,6 +95,8 @@ func meetingRoute(project, id string) (string, error) {
 	return path, nil
 }
 
+func validMeetingRevision(n *int64) bool { return n != nil && *n >= 0 && *n < 1<<53 }
+
 // Request accepts only the collection/detail routes and their known JSON actions.
 func (s *MeetingSession) Request(project, id, action, body string) (string, error) {
 	path, err := meetingRoute(project, id)
@@ -101,21 +107,55 @@ func (s *MeetingSession) Request(project, id, action, body string) (string, erro
 	query := url.Values{"account": {s.account}}
 	switch {
 	case action == "read" && body == "":
-	case (action == "chunks" || action == "segments") && id != "":
-		var page struct {
-			After string `json:"after"`
+	case action == "read" && id != "":
+		var cursor struct {
+			Chunks   *int64 `json:"chunk_since"`
+			Segments *int64 `json:"segment_since"`
+			Metadata bool   `json:"metadata"`
 		}
-		if err := json.Unmarshal([]byte(body), &page); err != nil || page.After == "" {
-			return "", errors.New("invalid meeting page cursor")
+		if json.Unmarshal([]byte(body), &cursor) != nil || !cursor.Metadata && cursor.Chunks == nil && cursor.Segments == nil {
+			return "", errors.New("invalid meeting detail cursor")
 		}
-		if action == "chunks" {
-			seq, err := strconv.ParseInt(page.After, 10, 64)
-			if err != nil || seq <= 0 {
-				return "", errors.New("invalid meeting chunk cursor")
+		if cursor.Metadata {
+			query.Set("metadata", "1")
+		}
+		for key, revision := range map[string]*int64{"chunk_since": cursor.Chunks, "segment_since": cursor.Segments} {
+			if revision != nil {
+				if !validMeetingRevision(revision) {
+					return "", errors.New("invalid meeting detail cursor")
+				}
+				query.Set(key, strconv.FormatInt(*revision, 10))
 			}
 		}
+		body = ""
+	case (action == "chunks" || action == "segments") && id != "":
+		var page struct {
+			After   string `json:"after"`
+			Since   *int64 `json:"since"`
+			Through *int64 `json:"through"`
+		}
+		if err := json.Unmarshal([]byte(body), &page); err != nil {
+			return "", errors.New("invalid meeting page cursor")
+		}
+		if page.After == "" {
+			if !validMeetingRevision(page.Since) || !validMeetingRevision(page.Through) || *page.Since > *page.Through {
+				return "", errors.New("invalid meeting page revision")
+			}
+			query.Set("since", strconv.FormatInt(*page.Since, 10))
+			query.Set("through", strconv.FormatInt(*page.Through, 10))
+		} else {
+			if page.Since != nil || page.Through != nil {
+				return "", errors.New("invalid meeting page cursor")
+			}
+			if action == "chunks" {
+				seq, err := strconv.ParseInt(page.After, 10, 64)
+				if err != nil || seq <= 0 {
+					return "", errors.New("invalid meeting chunk cursor")
+				}
+			}
+			query.Set("after", page.After)
+		}
 		path += "/" + action
-		query.Set("after", page.After)
 		body = ""
 	case action == "review" && id != "" && body == "":
 		path += "/notes"
@@ -127,8 +167,8 @@ func (s *MeetingSession) Request(project, id, action, body string) (string, erro
 		method = http.MethodPatch
 	case (action == "finish" || action == "notes") && id != "":
 		method, path = http.MethodPost, path+"/"+action
-	case action == "draft" && id == "":
-		method, path = http.MethodPost, strings.TrimSuffix(path, "/meetings")+"/kanban/items"
+	case action == "draft" && id != "":
+		method, path = http.MethodPost, path+"/notes/drafts"
 	default:
 		return "", errors.New("invalid meeting action")
 	}
@@ -151,7 +191,7 @@ func (s *MeetingSession) Upload(project, id string, seq, offset int64, source De
 		return "", errors.New("invalid meeting chunk")
 	}
 	path += "/chunks?" + url.Values{"account": {s.account}, "seq": {strconv.FormatInt(seq, 10)}, "offset_ms": {strconv.FormatInt(offset, 10)}}.Encode()
-	ctx, cancel := context.WithTimeout(s.ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(s.ctx, meetingUploadTimeout)
 	defer cancel()
 	body := io.LimitReader(desktopFileReader{ctx, source}, maxMeetingWAV+1)
 	resp, err := s.client.requestWithHTTP(ctx, s.http, http.MethodPost, path, body, "audio/wav", s.csrf, s.language)

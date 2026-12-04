@@ -59,6 +59,18 @@ func TestMeetingTransport(t *testing.T) {
 				t.Errorf("wrong WAV body %v (%v)", body, err)
 			}
 			io.WriteString(w, `{"seq":2}`)
+		case r.Method == http.MethodGet && r.URL.Path == base+"/m1":
+			q := r.URL.Query()
+			if b, err := io.ReadAll(r.Body); err != nil || len(b) != 0 || (q.Get("metadata") != "1" && (q.Get("chunk_since") != "0" || q.Get("segment_since") != "42")) {
+				t.Errorf("wrong detail request: %s (body %q, error %v)", r.URL, b, err)
+			}
+			io.WriteString(w, `{"id":"m1"}`)
+		case r.Method == http.MethodGet && r.URL.Path == base+"/m1/segments" && r.URL.Query().Has("since"):
+			q := r.URL.Query()
+			if b, err := io.ReadAll(r.Body); err != nil || len(b) != 0 || q.Get("since") != "42" || q.Get("through") != "99" || q.Has("after") {
+				t.Errorf("wrong delta page: %s (body %q, error %v)", r.URL, b, err)
+			}
+			io.WriteString(w, `{"segments":[]}`)
 		case r.URL.Path == base+"/m1/chunks" || r.URL.Path == base+"/m1/segments":
 			want := "256"
 			if strings.HasSuffix(r.URL.Path, "/segments") {
@@ -91,6 +103,12 @@ func TestMeetingTransport(t *testing.T) {
 			io.WriteString(w, `{"error":"Selected Agent is unavailable"}`)
 		case r.URL.Path == base+"/m1/notes" && r.Method == http.MethodGet:
 			io.WriteString(w, `{"status":"completed","backend":"claude","notes":"Ready","task_suggestions":[{"title":"Follow up"}]}`)
+		case r.URL.Path == base+"/m1/notes/drafts" && r.Method == http.MethodPost:
+			body, err := io.ReadAll(r.Body)
+			if err != nil || string(body) != `{"notes_chat_id":"notes-1","suggestion_index":0,"title":"Review"}` {
+				t.Errorf("wrong draft input: %s (%v)", body, err)
+			}
+			io.WriteString(w, `{"id":"draft-1"}`)
 		default:
 			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(404)
@@ -114,6 +132,17 @@ func TestMeetingTransport(t *testing.T) {
 			t.Fatalf("%s page: %s (%v)", action, got, err)
 		}
 	}
+	for _, body := range []string{`{"chunk_since":0,"segment_since":42}`, `{"metadata":true}`} {
+		if got, err := session.Request("p-1", "m1", "read", body); err != nil || !strings.Contains(got, `\"id\":\"m1\"`) {
+			t.Fatalf("detail query: %s (%v)", got, err)
+		}
+	}
+	if got, err := session.Request("p-1", "m1", "segments", `{"since":42,"through":99}`); err != nil || !strings.Contains(got, `\"segments\":[]`) {
+		t.Fatalf("delta query: %s (%v)", got, err)
+	}
+	if _, err := session.Request("p-1", "m1", "segments", `{"since":42,"through":1}`); err == nil {
+		t.Fatal("accepted reversed revision range")
+	}
 	if got, err := session.Upload("p-1", "m1", 2, 30000, &meetingTestSource{*bytes.NewReader(content)}); err != nil || !strings.Contains(got, `\"seq\":2`) {
 		t.Fatalf("chunk ACK: %s (%v)", got, err)
 	}
@@ -129,6 +158,9 @@ func TestMeetingTransport(t *testing.T) {
 	}
 	if got, err := session.Request("p-1", "m1", "review", ""); err != nil || !strings.Contains(got, `\"backend\":\"claude\"`) || !strings.Contains(got, "Follow up") {
 		t.Fatalf("notes review: %s (%v)", got, err)
+	}
+	if got, err := session.Request("p-1", "m1", "draft", `{"notes_chat_id":"notes-1","suggestion_index":0,"title":"Review"}`); err != nil || !strings.Contains(got, `\"id\":\"draft-1\"`) {
+		t.Fatalf("meeting draft: %s (%v)", got, err)
 	}
 	for _, project := range []string{"..", "p%2f1", "p1/other", "p1?x=1", "https://example.com"} {
 		if _, err := session.Request(project, "m1", "read", ""); err == nil {

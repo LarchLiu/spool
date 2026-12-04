@@ -50,7 +50,7 @@ func desktopMeetingOpenSpoolEntry(root *os.Root, name string, dir bool) (*os.Fil
 		return nil, err
 	}
 	if !desktopMeetingPrivate(info, dir) {
-		return nil, errors.New("invalid private meeting spool entry")
+		return nil, errDesktopMeetingUnsafeSpoolEntry
 	}
 	return root.Open(name)
 }

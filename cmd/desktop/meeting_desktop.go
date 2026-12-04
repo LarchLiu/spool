@@ -23,6 +23,8 @@ const (
 	desktopMeetingControlTimeout = 20 * time.Second
 	// Leave time for session verification, server preflight, and the macOS prompt.
 	desktopMeetingStartupTimeout = 90 * time.Second
+	// Allow for the server's 75-second WAV read budget plus connection and response time.
+	desktopMeetingUploadTimeout = 90 * time.Second
 )
 
 var desktopMeetingReply = mygo.NewEvent[desktopMeetingResponse]("spool:meeting-reply")
@@ -544,7 +546,7 @@ func (t *desktopMeetingHTTP) request(ctx context.Context, method, route string, 
 	}
 	timeout := desktopMeetingRequestTimeout
 	if kind == "audio/wav" {
-		timeout = desktopMeetingUploadTimeout(len(body))
+		timeout = desktopMeetingUploadTimeout
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()

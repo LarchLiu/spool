@@ -7,7 +7,9 @@ import android.app.AlertDialog;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.media.AudioManager;
 import android.media.AudioRecord;
+import android.media.AudioRecordingConfiguration;
 import android.os.Looper;
 import android.view.View;
 import android.view.ViewGroup;
@@ -24,6 +26,7 @@ import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Predicate;
@@ -39,11 +42,13 @@ import org.robolectric.RuntimeEnvironment;
 import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.GraphicsMode;
+import org.robolectric.annotation.Implementation;
+import org.robolectric.annotation.Implements;
 import org.robolectric.shadows.ShadowAudioRecord;
 import org.robolectric.util.ReflectionHelpers;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 35)
+@Config(sdk = 35, shadows = NativeMeetingTest.MicConfiguration.class)
 public class NativeMeetingTest {
     @Rule public final TemporaryFolder tmp = new TemporaryFolder();
     private final NativeMeetingSpool.Scope project = new NativeMeetingSpool.Scope("profile", "https://spool.example", "owner", "project-a");
@@ -56,10 +61,10 @@ public class NativeMeetingTest {
             spool.create(scope, "Pending " + i, "Android").seal(true);
         }
         var reopened = new NativeMeetingSpool(dir);
-        var recovered = reopened.recover();
+        var recovered = reopened.recover().jobs();
         assertEquals(16, recovered.size());
         assertThrows(NativeMeetingSpool.Limit.class, () -> reopened.create(project, "Blocked", "Android"));
-        recovered.get(0).remove();
+        reopened.cleanupFinished(recovered.get(0).confirmFinish());
         assertNotNull(reopened.create(project, "Available again", "Android"));
     }
 
@@ -95,7 +100,7 @@ public class NativeMeetingTest {
             assertEquals(NativeMeetingCapture.STORAGE_LIMIT, capture.captureFailure(project, take.token).error());
             assertNull(ReflectionHelpers.getField(service.get(), "mic"));
             var reopened = new NativeMeetingSpool(dir, budget, volume -> Long.MAX_VALUE);
-            var recovered = reopened.recover();
+            var recovered = reopened.recover().jobs();
             var saved = recovered.stream().filter(job -> job.scope.equals(project)).findFirst().orElseThrow();
             assertThrows(NativeMeetingSpool.Limit.class, () -> reopened.create(project, "Still full", "Android"));
             var chunk = (NativeMeetingSpool.Chunk) saved.nextUpload();
@@ -140,7 +145,7 @@ public class NativeMeetingTest {
         take.add(pcm, 16000);
         Files.write(new File(take.dir, "chunk.partial").toPath(), new byte[]{1, 2, 3});
 
-        List<NativeMeetingSpool.Job> recovered = new NativeMeetingSpool(dir).recover();
+        List<NativeMeetingSpool.Job> recovered = new NativeMeetingSpool(dir).recover().jobs();
         assertEquals(1, recovered.size());
         NativeMeetingSpool.Job job = recovered.get(0);
         assertEquals(project, job.scope);
@@ -155,8 +160,8 @@ public class NativeMeetingTest {
         assertEquals(16_000, remaining.samples());
         job.acknowledge(remaining);
         assertEquals(new NativeMeetingSpool.Finish(2, true), job.nextUpload());
-        job.remove();
-        assertTrue(spool.recover().isEmpty());
+        spool.cleanupFinished(job.confirmFinish());
+        assertTrue(spool.recover().jobs().isEmpty());
     }
 
     @Test public void rejectedUploadKeepsUnsentAudioUntilExplicitRetryOrLocalDiscard() throws Exception {
@@ -167,16 +172,16 @@ public class NativeMeetingTest {
         job.acknowledge((NativeMeetingSpool.Chunk) job.nextUpload());
         job.add(new short[3200], 3200);
         job.reject();
-        job = spool.recover().get(0);
+        job = spool.recover().jobs().get(0);
         assertTrue(job.isRejected()); assertTrue(job.isSealed());
         NativeMeetingSpool.Chunk tail = (NativeMeetingSpool.Chunk) job.nextUpload();
         assertEquals(2, tail.seq()); assertEquals(3200, tail.samples()); assertTrue(tail.file().isFile());
         job.retryRejected();
-        job = spool.recover().get(0);
+        job = spool.recover().jobs().get(0);
         assertFalse(job.isRejected()); assertEquals("existing-server-recording", job.id);
         assertEquals(tail, job.nextUpload());
         job.reject(); job.discard();
-        assertFalse(tail.file().exists()); assertTrue(spool.recover().isEmpty());
+        assertFalse(tail.file().exists()); assertTrue(spool.recover().jobs().isEmpty());
         for (int status : new int[]{400, 409, 413, 415, 422})
             assertTrue(new NativeMeetingNetwork.Failure(status, "rejected").uploadRejected());
         for (int status : new int[]{401, 403, 404, 408, 425, 429, 503})
@@ -188,7 +193,7 @@ public class NativeMeetingTest {
         NativeMeetingSpool.Job job = spool.create(project, "Review", "Android");
         job.add(new short[12000], 12000);
         job.seal(false);
-        NativeMeetingSpool.Job restored = spool.recover().get(0);
+        NativeMeetingSpool.Job restored = spool.recover().jobs().get(0);
         assertTrue(restored.isSealed());
         NativeMeetingSpool.Chunk tail = (NativeMeetingSpool.Chunk) restored.nextUpload();
         assertEquals(12000, tail.samples());
@@ -215,7 +220,7 @@ public class NativeMeetingTest {
         job.acknowledge(tail);
         assertFalse(tail.file().exists());
         assertEquals(new NativeMeetingSpool.Finish(1, true), job.nextUpload());
-        assertEquals(new NativeMeetingSpool.Finish(1, true), spool.recover().get(0).nextUpload());
+        assertEquals(new NativeMeetingSpool.Finish(1, true), spool.recover().jobs().get(0).nextUpload());
     }
 
     @Test public void interruptedFinishDoesNotSkipMissingUnacknowledgedAudio() throws Exception {
@@ -226,7 +231,7 @@ public class NativeMeetingTest {
         job.seal(true);
         assertTrue(tail.file().delete());
         assertThrows(java.io.IOException.class, job::nextUpload);
-        assertThrows(java.io.IOException.class, spool.recover().get(0)::nextUpload);
+        assertThrows(java.io.IOException.class, spool.recover().jobs().get(0)::nextUpload);
     }
 
     @Test public void onlyFreshSameScopeGrantsRestoreDeniedRecordings() throws Exception {
@@ -359,7 +364,94 @@ public class NativeMeetingTest {
         } finally {
             controller.destroy();
             ShadowAudioRecord.clearSource();
-            if (take.job != null) take.job.remove();
+            if (take.job != null) take.job.discard();
+        }
+    }
+
+    // Robolectric's AudioRecord can supply PCM but has no platform recording monitor service.
+    @Implements(className = "android.media.AudioRecordingMonitorImpl", isInAndroidSdk = false, minSdk = 29)
+    public static class MicConfiguration {
+        static volatile AudioRecordingConfiguration current;
+        static volatile AudioManager.AudioRecordingCallback callback;
+
+        @Implementation protected void registerAudioRecordingCallback(Executor executor, AudioManager.AudioRecordingCallback next) {
+            callback = next; // Don't dispatch an event for a recording config that hasn't changed.
+        }
+        @Implementation protected void unregisterAudioRecordingCallback(AudioManager.AudioRecordingCallback previous) {
+            callback = null;
+        }
+        @Implementation protected AudioRecordingConfiguration getActiveRecordingConfiguration() { return current; }
+
+        static AudioRecordingConfiguration silenced() {
+            var configuration = ReflectionHelpers.callConstructor(AudioRecordingConfiguration.class);
+            ReflectionHelpers.setField(configuration, "mClientSilenced", true);
+            return configuration;
+        }
+    }
+
+    @Test
+    public void alreadySilencedMicrophoneStopsBeforeItsFirstRead() throws Exception {
+        checkAlreadySilencedMic(false);
+    }
+
+    @Test public void alreadySilencedResumeKeepsTheTailFromBeforePause() throws Exception {
+        checkAlreadySilencedMic(true);
+    }
+
+    private void checkAlreadySilencedMic(boolean resume) throws Exception {
+        var context = RuntimeEnvironment.getApplication();
+        Shadows.shadowOf(context).grantPermissions(android.Manifest.permission.RECORD_AUDIO);
+        var spool = new NativeMeetingSpool(tmp.newFolder());
+        var capture = new NativeMeetingCapture(context, spool);
+        var previous = ReflectionHelpers.getStaticField(NativeMeetingCapture.class, "instance");
+        ReflectionHelpers.setStaticField(NativeMeetingCapture.class, "instance", capture);
+        var take = new NativeMeetingCapture.Take(project, "Review", "Project", "en");
+        ReflectionHelpers.setField(capture, "active", take);
+        CountDownLatch reading = new CountDownLatch(1), returnRead = new CountDownLatch(1);
+        var reads = new AtomicInteger();
+        MicConfiguration.current = resume ? null : MicConfiguration.silenced();
+        ShadowAudioRecord.setSource(new ShadowAudioRecord.AudioRecordSource() {
+            @Override public int readInShortArray(short[] buffer, int offset, int size, boolean blocking) {
+                if (resume && reads.getAndIncrement() == 0) {
+                    reading.countDown();
+                    if (unblocked(returnRead)) return pcmRead(buffer, offset, (short) 4096);
+                } else if (!resume) reads.incrementAndGet();
+                return AudioRecord.ERROR_DEAD_OBJECT;
+            }
+        });
+        var service = Robolectric.buildService(MeetingRecorderService.class).create();
+        try {
+            service.get().onStartCommand(new Intent(context, MeetingRecorderService.class).setAction(MeetingRecorderService.START)
+                    .putExtra(MeetingRecorderService.TOKEN, take.token), 0, 1);
+            if (resume) {
+                assertTrue(reading.await(5, TimeUnit.SECONDS));
+                capture.control(take.token, MeetingRecorderService.PAUSE);
+                returnRead.countDown();
+                NativeVoiceTest.await(() -> take.mode == NativeMeetingCapture.Mode.PAUSED);
+                assertNull(MicConfiguration.callback);
+                MicConfiguration.current = MicConfiguration.silenced();
+                capture.control(take.token, MeetingRecorderService.RESUME);
+            }
+            NativeVoiceTest.await(() -> capture.snapshot() == null);
+            assertEquals(resume ? 1 : 0, reads.get());
+            assertNull(MicConfiguration.callback);
+            assertEquals(NativeMeetingCapture.MICROPHONE_FAILED, capture.captureFailure(project, take.token).error());
+            if (resume) {
+                var tail = (NativeMeetingSpool.Chunk) take.job.nextUpload();
+                assertEquals(1280, tail.samples());
+                take.job.acknowledge(tail);
+            }
+            assertEquals(new NativeMeetingSpool.Finish(resume ? 1 : 0, true), take.job.nextUpload());
+        } finally {
+            capture.control(take.token, MeetingRecorderService.STOP);
+            returnRead.countDown();
+            try { NativeVoiceTest.await(() -> capture.snapshot() == null); }
+            finally {
+                service.destroy();
+                ReflectionHelpers.setStaticField(NativeMeetingCapture.class, "instance", previous);
+                ShadowAudioRecord.clearSource();
+                MicConfiguration.current = null;
+            }
         }
     }
 
@@ -496,7 +588,7 @@ public class NativeMeetingTest {
                 controller.destroy();
                 ShadowAudioRecord.clearSource();
                 if (limited) ReflectionHelpers.setStaticField(NativeMeetingCapture.class, "instance", previous);
-                if (take.job != null) take.job.remove();
+                if (take.job != null) take.job.discard();
             }
         }
     }
@@ -805,8 +897,11 @@ public class NativeMeetingTest {
     }
 
     private NativeMeetingWindow meetingWindow(NativeUi ui, NativeMeetingCapture capture, String id, String detailId) throws Exception {
-        NativeMeetingWindow window = new NativeMeetingWindow(ui, project, capture, "Project", () -> null, Runnable::run,
-                (title, failed) -> fail("Unexpected capture start"), key -> {}, id);
+        var auth = new NativeMeetingNetwork.Login(project.server(), project.origin(), project.account(), null, "mock-token", "en");
+        NativeMeetingWindow window = new NativeMeetingWindow(ui, project, capture, "Project", () -> auth, Runnable::run,
+                (title, failed) -> fail("Unexpected capture start"), key -> {}, id, (login, scope) -> {
+                    throw new java.io.IOException("No network in render-only test");
+                });
         JSONObject detail = new JSONObject().put("id", detailId).put("title", "Review").put("status", "recording")
                 .put("duration_ms", 7000)
                 .put("chunks", new JSONArray().put(new JSONObject().put("seq", 1).put("offset_ms", 0).put("duration_ms", 7000)))

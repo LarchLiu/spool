@@ -16,13 +16,15 @@ const (
 )
 
 type meetingChunkPage struct {
-	Chunks       []meetingChunk `json:"chunks"`
-	NextChunkSeq int            `json:"next_chunk_seq,omitempty"`
+	Chunks            []meetingChunk `json:"chunks"`
+	NextChunkSeq      int            `json:"next_chunk_seq,omitempty"`
+	NextChunkRevision int64          `json:"next_chunk_revision,omitempty"`
 }
 
 type meetingSegmentPage struct {
-	Segments          []meetingSegment `json:"segments"`
-	NextSegmentCursor string           `json:"next_segment_cursor,omitempty"`
+	Segments            []meetingSegment `json:"segments"`
+	NextSegmentCursor   string           `json:"next_segment_cursor,omitempty"`
+	NextSegmentRevision int64            `json:"next_segment_revision,omitempty"`
 }
 
 type meetingSegmentCursor struct {
@@ -72,7 +74,7 @@ func readMeetingSegmentPage(ctx context.Context, tx *sql.Tx, id string, after me
 	return page, err
 }
 
-func meetingPage[T any](ctx context.Context, s *Store, user, projectID, id string, read func(*sql.Tx) (T, error)) (T, error) {
+func meetingPage[T any](ctx context.Context, s *Store, user, projectID, id string, read func(*sql.Tx, meetingRow) (T, error)) (T, error) {
 	var zero T
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -83,8 +85,9 @@ func meetingPage[T any](ctx context.Context, s *Store, user, projectID, id strin
 	if err != nil {
 		return zero, err
 	}
-	if _, err := readMeetingRow(ctx, tx, access, projectID, id); err != nil {
+	m, err := readMeetingRow(ctx, tx, access, projectID, id)
+	if err != nil {
 		return zero, err
 	}
-	return read(tx)
+	return read(tx, m)
 }

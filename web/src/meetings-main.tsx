@@ -30,6 +30,7 @@ import {
   MeetingAccountChanged,
   meetingIdentity,
   meetingsAPI,
+  type MeetingDetailUpdate,
   type MeetingPatch,
 } from "./meetings-api";
 import {
@@ -39,7 +40,6 @@ import {
   meetingTime,
   type LocalMeetingState,
   type MeetingCollection,
-  type MeetingDetail,
   type MeetingNotes,
   type MeetingNotesAgent,
   type MeetingNotesLink,
@@ -79,11 +79,13 @@ const notesAgentNames = {
 
 function usePoll<T>(
   load: (signal: AbortSignal) => Promise<T>,
-  success: (value: T) => void,
+  success: ((value: T) => void) | undefined,
   failure: (error: unknown) => void,
   ms: number,
   refresh: number,
 ) {
+  const delay = useRef(ms);
+  useEffect(() => { delay.current = ms; }, [ms]);
   useEffect(() => {
     const controller = new AbortController();
     let running = false;
@@ -94,12 +96,12 @@ function usePoll<T>(
       clearTimeout(timer);
       try {
         const result = await load(controller.signal);
-        if (!controller.signal.aborted) success(result);
+        if (!controller.signal.aborted) success?.(result);
       } catch (error) {
         if (!controller.signal.aborted) failure(error);
       } finally {
         running = false;
-        if (!controller.signal.aborted) timer = setTimeout(poll, ms);
+        if (!controller.signal.aborted) timer = setTimeout(poll, delay.current);
       }
     };
     void poll();
@@ -116,7 +118,7 @@ function usePoll<T>(
       window.removeEventListener("online", wake);
       document.removeEventListener("visibilitychange", wake);
     };
-  }, [load, success, failure, ms, refresh]);
+  }, [load, success, failure, refresh]);
 }
 
 function Page() {
@@ -717,7 +719,9 @@ function Detail({
   refresh: number;
   reload(): void;
 }) {
-  const [detail, setDetail] = useState<MeetingDetail>();
+  const [snapshot, setSnapshot] = useState<MeetingDetailUpdate>();
+  const detail = snapshot?.detail;
+  const reader = useMemo(() => host.detail(id), [host, id]);
   const [loadError, setLoadError] = useState("");
   const [editError, setEditError] = useState("");
   const [notesLink, setNotesLink] = useState<
@@ -730,6 +734,7 @@ function Detail({
   const [draft, setDraft] = useState<{
     key: string;
     chatID: string;
+    index: number;
     suggestion: MeetingSuggestion;
   }>();
   const [savedDrafts, setSavedDrafts] = useState<Set<string>>(() => new Set());
@@ -766,12 +771,9 @@ function Detail({
     setEditError("");
   }
   useEffect(() => () => mutation.current?.abort(), []);
-  const load = useCallback(
-    (signal: AbortSignal) => host.detail(id, signal),
-    [host, id],
-  );
-  const accept = useCallback((value: MeetingDetail) => {
-    setDetail(value);
+  const accept = useCallback((update: MeetingDetailUpdate) => {
+    const value = update.detail;
+    setSnapshot(update);
     setNotesLink((link) =>
       value.notes_chat_id && value.notes_chat_id !== link?.replaces
         ? undefined
@@ -779,18 +781,24 @@ function Detail({
     );
     setLoadError("");
   }, []);
+  const load = useCallback(
+    (signal: AbortSignal) => reader.poll(signal, accept),
+    [reader, accept],
+  );
   const fail = useCallback(
     (error: unknown) => {
       if (error instanceof APIError && error.status === 404) {
-        setDetail(undefined);
+        reader.reset();
+        setSnapshot(undefined);
         setLoadError(message(t, error));
-      } else if (!invalidate(error)) setLoadError(message(t, error));
+      } else if (invalidate(error)) reader.reset();
+      else setLoadError(message(t, error));
     },
-    [invalidate, t],
+    [invalidate, reader, t],
   );
   usePoll(
     load,
-    accept,
+    undefined,
     fail,
     detail?.status === "recording" || detail?.status === "processing"
       ? 2_200
@@ -809,7 +817,10 @@ function Detail({
     !notesDenied && notesResult?.notes_chat_id === chatID
       ? notesResult
       : undefined;
-  const activeDraft = draft?.chatID === chatID ? draft : undefined;
+  const activeDraft =
+    draft?.chatID === chatID && draft && !notes?.saved_drafts?.[draft.index]
+      ? draft
+      : undefined;
   const notesFailed =
     !!notes && ["failed", "stopped", "interrupted"].includes(notes.status);
   const loadNotes = useCallback(
@@ -912,7 +923,7 @@ function Detail({
     activeDraft &&
     !savedDrafts.has(activeDraft.key) &&
     edit(async (signal) => {
-      await host.saveDraft(values, signal);
+      await host.saveDraft(id, activeDraft.chatID, activeDraft.index, values, signal);
       if (!signal.aborted) {
         setSavedDrafts((old) => new Set([...old, activeDraft.key]));
         setDraft(undefined);
@@ -1059,6 +1070,7 @@ function Detail({
           ) : (
             <MeetingPlayer
               detail={detail}
+              moreChunks={snapshot?.moreChunks}
               seek={seek}
               onPosition={setPosition}
               audioURL={(seq) => host.audio(id, seq)}
@@ -1179,7 +1191,10 @@ function Detail({
                   </li>
                 ))}
               </ol>
-              {!filtered.length && (
+              {snapshot?.moreSegments && (
+                <p className="meeting-muted" role="status">{t("Loading…")}</p>
+              )}
+              {!snapshot?.moreSegments && !filtered.length && (
                 <p className="meeting-muted">
                   {t(
                     segments.length
@@ -1222,7 +1237,7 @@ function Detail({
                         {suggestion.description && (
                           <p>{suggestion.description}</p>
                         )}
-                        {savedDrafts.has(key) ? (
+                        {notes?.saved_drafts?.[i] || savedDrafts.has(key) ? (
                           <small role="status">{t("Saved")}</small>
                         ) : (
                           canEditDraft &&
@@ -1232,7 +1247,7 @@ function Detail({
                               disabled={busy}
                               onClick={() => {
                                 setEditError("");
-                                setDraft({ key, chatID, suggestion });
+                                setDraft({ key, chatID, index: i, suggestion });
                               }}
                             >
                               {t("meetings.reviewDraft")}

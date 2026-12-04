@@ -53,6 +53,7 @@ public class MainActivityGoalTest {
         static final List<List<String>> workspaceSubscriptions = new ArrayList<>();
         static java.util.function.Supplier<spoolnet.EventStream> workspaceFactory = () -> null;
         String healthResponse = "{state:'Running',https:'Verified'}", meetingOrigin;
+        private String origin;
         java.util.function.Function<List<String>, String> responses;
         FederationPreparation federationPreparation;
         java.util.function.Function<String, String> federationRoute;
@@ -65,7 +66,7 @@ public class MainActivityGoalTest {
         java.util.function.Function<String, Client> sessionFactory;
         int closes;
         @Implementation protected static void __staticInitializer__() {}
-        @Implementation protected void __constructor__(String data, String origin) {}
+        @Implementation protected void __constructor__(String data, String origin) { this.origin = new OriginPolicy(origin).origin; }
         @Implementation protected String request(String method, String path, String body, String auth, String locale) {
             List<String> call = java.util.Arrays.asList(method, path, body, auth, locale); calls.add(call);
             return responses != null ? responses.apply(call) : responder == null ? response : responder.apply(call);
@@ -81,7 +82,7 @@ public class MainActivityGoalTest {
         @Implementation protected void close() { closes++; }
         @Implementation protected Client newSessionClient(String directory, String direct, String tailscale, String code) {
             if (sessionFactory != null) return sessionFactory.apply(directory);
-            Client session = new Client("unused", "https://fixture.example.com");
+            Client session = new Client("unused", origin);
             ShadowClient shadow = org.robolectric.shadow.api.Shadow.extract(session);
             shadow.device = real; shadow.healthResponse = healthResponse;
             shadow.usePairedServerSession(directory, direct, tailscale, code);
@@ -98,7 +99,7 @@ public class MainActivityGoalTest {
             useServerSession(directory, direct, tailscale); relayCode = code;
         }
         @Implementation protected String health() { return healthResponse; }
-        @Implementation protected String serverURL() { return meetingOrigin; }
+        @Implementation protected String serverURL() { return meetingOrigin == null ? origin : meetingOrigin; }
         @Implementation protected String status() { return "{state:'Running',authURL:''}"; }
         @Implementation protected long responseAgeMillis() { return responseAge; }
         @Implementation protected String loginURL() { return "https://login.tailscale.com/a/test"; }
@@ -185,6 +186,13 @@ public class MainActivityGoalTest {
         NativeUi.Composer composer() { return get("composerView"); }
         void send(String text) { composer().input.setText(text); call("sendOrStop"); }
         @Override public void close() { set("client", null); io.jobs.clear(); controller.pause().stop().destroy(); refreshIO.jobs.clear(); }
+    }
+
+    @Test public void authenticatedMeetingLoginUsesTheFixtureTransportOrigin() throws Exception {
+        try (Harness h = new Harness(true)) {
+            NativeMeetingNetwork.Login login = ReflectionHelpers.callInstanceMethod(h.activity, "meetingLogin");
+            assertTrue(login.matches(new NativeMeetingSpool.Scope("legacy", "https://fixture.invalid", "alice", "project-one")));
+        }
     }
 
     @Test public void getAndClearUseTheGoalApiWithoutCreatingChatsOrTranscriptTurns() throws Exception {

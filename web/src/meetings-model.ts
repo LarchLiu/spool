@@ -35,16 +35,20 @@ export type MeetingChunk = {
 export type MeetingChunkPage = {
   chunks: MeetingChunk[];
   next_chunk_seq?: number;
+  next_chunk_revision?: number;
 };
 export type MeetingSegmentPage = {
   segments: MeetingSegment[];
   next_segment_cursor?: string;
+  next_segment_revision?: number;
 };
 export type MeetingDetail = MeetingSummary &
   MeetingChunkPage &
   MeetingSegmentPage & {
     speakers: Record<string, string>;
     notes_chat_id?: string;
+    chunk_revision?: number;
+    segment_revision?: number;
   };
 
 export type MeetingSuggestion = { title: string; description?: string };
@@ -55,6 +59,7 @@ export type MeetingNotes = MeetingNotesLink & {
   can_edit?: boolean;
   notes?: string;
   task_suggestions?: MeetingSuggestion[];
+  saved_drafts?: Record<number, string>;
 };
 
 export type LocalMeetingState = {

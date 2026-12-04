@@ -61,8 +61,7 @@ func (a *App) handleProjectMeetings(w http.ResponseWriter, r *http.Request, iden
 			}
 			w.WriteHeader(http.StatusNoContent)
 		case http.MethodGet:
-			detail, err := a.store.getMeeting(ctx, user, project.ID, id)
-			a.meetingDetailResponse(w, user, project.ID, detail, http.StatusOK, err)
+			a.readMeetingDetail(w, r, user, project.ID, id)
 		case http.MethodPatch:
 			var input meetingPatch
 			if !decodeJSONLimit(w, r, &input, 4096) {
@@ -97,6 +96,9 @@ func (a *App) handleProjectMeetings(w http.ResponseWriter, r *http.Request, iden
 		case http.MethodPost:
 			a.uploadMeetingChunk(w, r, user, project.ID, id)
 		case http.MethodGet:
+			if a.readMeetingChanges(w, r, user, project.ID, id, "chunks") {
+				return
+			}
 			after := 0
 			if raw := r.URL.Query().Get("after"); raw != "" {
 				var ok bool
@@ -106,7 +108,7 @@ func (a *App) handleProjectMeetings(w http.ResponseWriter, r *http.Request, iden
 					return
 				}
 			}
-			page, err := meetingPage(ctx, a.store, user, project.ID, id, func(tx *sql.Tx) (meetingChunkPage, error) {
+			page, err := meetingPage(ctx, a.store, user, project.ID, id, func(tx *sql.Tx, _ meetingRow) (meetingChunkPage, error) {
 				return readMeetingChunkPage(ctx, tx, id, after)
 			})
 			meetingResponse(w, page, http.StatusOK, err)
@@ -118,12 +120,15 @@ func (a *App) handleProjectMeetings(w http.ResponseWriter, r *http.Request, iden
 			meetingMethodNotAllowed(w, "GET")
 			return
 		}
+		if a.readMeetingChanges(w, r, user, project.ID, id, "segments") {
+			return
+		}
 		after, ok := parseMeetingSegmentCursor(r.URL.Query().Get("after"))
 		if !ok {
 			apiError(w, http.StatusBadRequest, "Invalid meeting segment cursor")
 			return
 		}
-		page, err := meetingPage(ctx, a.store, user, project.ID, id, func(tx *sql.Tx) (meetingSegmentPage, error) {
+		page, err := meetingPage(ctx, a.store, user, project.ID, id, func(tx *sql.Tx, _ meetingRow) (meetingSegmentPage, error) {
 			return readMeetingSegmentPage(ctx, tx, id, after)
 		})
 		meetingResponse(w, page, http.StatusOK, err)
@@ -148,6 +153,10 @@ func (a *App) handleProjectMeetings(w http.ResponseWriter, r *http.Request, iden
 		meetingError(w, sql.ErrNoRows)
 	}
 }
+
+// At 256 kbit/s the full 2 MiB body takes about 66 seconds. Native clients
+// allow 90 seconds total to leave time for connection setup and the response.
+const meetingUploadReadTimeout = 75 * time.Second
 
 func (a *App) uploadMeetingChunk(w http.ResponseWriter, r *http.Request, user, projectID, id string) {
 	ctx := r.Context()
@@ -175,16 +184,26 @@ func (a *App) uploadMeetingChunk(w http.ResponseWriter, r *http.Request, user, p
 		apiError(w, http.StatusRequestEntityTooLarge, "Meeting chunk exceeds 2 MB")
 		return
 	}
+	// Extend only the authorized, size-limited audio request, not the
+	// ingress-wide 30-second read timeout for other routes.
+	controller := http.NewResponseController(w)
+	_ = controller.SetReadDeadline(time.Now().Add(meetingUploadReadTimeout))
 	wav, err := io.ReadAll(http.MaxBytesReader(w, r.Body, meetingMaxChunkBytes))
 	if err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
 			apiError(w, http.StatusRequestEntityTooLarge, "Meeting chunk exceeds 2 MB")
 		} else {
-			apiError(w, http.StatusBadRequest, "Could not read meeting audio")
+			// Timeouts and interrupted reads do not imply an invalid WAV.
+			// Native uploaders keep the local chunk and retry on 408.
+			if r.ProtoMajor == 1 {
+				w.Header().Set("Connection", "close")
+			}
+			apiError(w, http.StatusRequestTimeout, "Could not read meeting audio")
 		}
 		return
 	}
+	_ = controller.SetReadDeadline(time.Time{})
 	info, err := asr.ParseWAV(wav)
 	if err != nil {
 		apiError(w, http.StatusBadRequest, err.Error())

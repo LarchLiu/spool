@@ -30,6 +30,8 @@ const (
 	desktopMeetingDiscardPrefix = ".discard-"
 )
 
+var errDesktopMeetingUnsafeSpoolEntry = errors.New("invalid private meeting spool entry")
+
 // Only stable binding identifiers (not credentials or a transport URL) are
 // written to disk. A recovered session cannot be attached by project alone.
 type desktopMeetingManifest struct {
@@ -205,7 +207,7 @@ func (r *desktopMeetingRecorder) recoverSpools() error {
 		}
 		if discarded {
 			if err := desktopMeetingRemoveDiscarded(r.root, name); err != nil {
-				remaining, sizeErr := desktopMeetingDiscardedBytes(r.root, name, r.config.spoolLimit)
+				remaining, sizeErr := desktopMeetingRemainingBytes(r.root, name, r.config.spoolLimit)
 				r.bytes += remaining
 				log.Printf("event=desktop_meeting_spool_cleanup_failed spool=%q error=%q", name, errors.Join(err, sizeErr))
 			}
@@ -234,9 +236,9 @@ func desktopMeetingRemoveDiscarded(root *os.Root, name string) error {
 	return root.RemoveAll(name)
 }
 
-// 删除可能只完成一部分。只统计仍在目录里的普通文件，不读取录音或跟随链接。
-// 如果无法检查剩余内容，就保守地预留整个预算。
-func desktopMeetingDiscardedBytes(root *os.Root, name string, limit int64) (int64, error) {
+// Count files still on disk without reading audio or following links. If
+// their sizes cannot be determined, conservatively reserve the whole budget.
+func desktopMeetingRemainingBytes(root *os.Root, name string, limit int64) (int64, error) {
 	entries, err := desktopMeetingReadDir(root, name)
 	if errors.Is(err, os.ErrNotExist) {
 		return 0, nil
@@ -247,7 +249,7 @@ func desktopMeetingDiscardedBytes(root *os.Root, name string, limit int64) (int6
 	var size int64
 	for _, entry := range entries {
 		if entry.IsDir() {
-			return limit, errors.New("unexpected directory in discarded meeting spool")
+			return limit, errors.New("unexpected directory in meeting spool")
 		}
 		info, err := entry.Info()
 		if err != nil {
@@ -325,6 +327,7 @@ func (r *desktopMeetingRecorder) recoverSpool(dir string) error {
 	s := &desktopMeetingSession{dir: dir, manifest: m, manifestReady: true, status: "stopping"}
 	var chunks [desktopMeetingMaxSeq]*desktopMeetingChunk
 	var disposable []string
+	var damaged bool
 	for _, entry := range entries {
 		name := entry.Name()
 		if name == desktopMeetingManifestName {
@@ -347,12 +350,17 @@ func (r *desktopMeetingRecorder) recoverSpool(dir string) error {
 			continue
 		}
 		data, err := desktopMeetingReadFile(r.root, path, desktopMeetingChunkBytes)
-		if err != nil {
-			return err
+		if err == nil {
+			c.ms, err = desktopMeetingWAVDuration(data)
 		}
-		c.ms, err = desktopMeetingWAVDuration(data)
 		if err != nil {
-			return err
+			// Invalid paths and privacy failures still fail closed. For a
+			// damaged regular file, preserve the verified-scope recording.
+			if !entry.Type().IsRegular() || errors.Is(err, errDesktopMeetingUnsafeSpoolEntry) {
+				return err
+			}
+			damaged = true
+			continue
 		}
 		c.size = int64(len(data))
 		chunks[seq-1] = &c
@@ -374,8 +382,11 @@ func (r *desktopMeetingRecorder) recoverSpool(dir string) error {
 	}
 	// Once Finish was issued, keep its exact arguments: the previous process
 	// may have died after the server accepted it but before recording the ACK.
-	if m.FinishIssued && len(s.chunks) != 0 {
+	if m.FinishIssued && (len(s.chunks) != 0 || damaged) {
 		return errors.New("invalid unfinished chunks after meeting finish")
+	}
+	if m.FailedStart && (len(s.chunks) != 0 || damaged) {
+		return errors.New("invalid audio after failed meeting startup")
 	}
 	// Validate the entire recording before removing any temporary or acknowledged files.
 	for _, name := range disposable {
@@ -383,9 +394,14 @@ func (r *desktopMeetingRecorder) recoverSpool(dir string) error {
 			return err
 		}
 	}
+	var recoveryErr error
 	for _, name := range disposable {
 		if err := r.root.Remove(filepath.Join(dir, name)); err != nil {
-			return err
+			if !damaged {
+				return err
+			}
+			recoveryErr = err
+			break
 		}
 	}
 	if m.Finished {
@@ -398,10 +414,11 @@ func (r *desktopMeetingRecorder) recoverSpool(dir string) error {
 	// 可能是临界点取消的启动，也可能是发送 Create 后丢失确认的录音。
 	// 保留可显式重试或丢弃的机会，但不自动创建一个空白会议。
 	if m.FailedStart {
-		if len(s.chunks) != 0 {
-			return errors.New("invalid audio after failed meeting startup")
-		}
 		r.blockStorage(s)
+	} else if damaged {
+		s.manifest.MissingChunk = true
+		// Keep the validated duration for display, but no chunks for upload.
+		s.chunks = nil
 	} else if m.ID == "" && len(s.chunks) == 0 && !m.Rejected {
 		s.frozen = true
 		s.networkProblem = errDesktopMeetingOffline
@@ -413,13 +430,22 @@ func (r *desktopMeetingRecorder) recoverSpool(dir string) error {
 	}
 	if s.manifest != m {
 		if _, err := desktopMeetingWriteManifest(r.root, dir, s.manifest); err != nil {
-			return err
+			if !damaged {
+				return err
+			}
+			// Still offer discard if the quarantine flag could not be saved.
+			recoveryErr = errors.Join(recoveryErr, err)
 		}
 	}
-	// Publish audio accounting only after all recovery checks and writes pass.
-	// Already-saved audio can upload even if its aggregate exceeds today's
-	// budget; new capture still checks the budget until uploads free space.
+	if damaged {
+		var sizeErr error
+		s.quarantinedBytes, sizeErr = desktopMeetingRemainingBytes(r.root, dir, r.config.spoolLimit)
+		recoveredBytes = s.quarantinedBytes
+		recoveryErr = errors.Join(recoveryErr, sizeErr)
+	}
+	// Healthy saved audio can upload even if its aggregate exceeds today's
+	// budget; new capture checks the budget until upload or discard frees it.
 	r.bytes += recoveredBytes
 	r.sessions = append(r.sessions, s)
-	return nil
+	return recoveryErr
 }

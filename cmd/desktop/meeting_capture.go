@@ -110,6 +110,7 @@ type desktopMeetingSession struct {
 	manifest                desktopMeetingManifest
 	chunks, garbage         []desktopMeetingChunk
 	pendingMS               int64
+	quarantinedBytes        int64 // recovered damaged spool; no uploadable chunks
 	partial                 []int16
 	waveform                desktopMeetingWaveform
 	status                  string

@@ -193,6 +193,7 @@ try {
         failOnce = !desktop,
         projectRevoked = false,
         notesRevoked = false;
+      const savedDrafts = new Map();
       let segments = [
         {
           id: "segment-a",
@@ -273,13 +274,6 @@ try {
           return json({ path: "/work", kind: "main", available: true });
         if (chat && endpoint.pathname === `/api/chats/${chat.id}`)
           return json(chat);
-        if (
-          endpoint.pathname === `/api/project-plugins/${project}/kanban/items`
-        ) {
-          assert.equal(endpoint.searchParams.get("account"), account);
-          writes.push(["draft", request.postDataJSON()]);
-          return json({ id: "kanban-item-123" });
-        }
         if (!endpoint.pathname.startsWith(base)) return json({});
         assert.equal(endpoint.searchParams.get("account"), account);
         if (signedInAs !== account)
@@ -349,6 +343,16 @@ try {
         }
         if (endpoint.pathname.includes("/audio/"))
           return route.fulfill({ body: wav, contentType: "audio/wav" });
+        if (endpoint.pathname === `${base}/${meeting}/notes/drafts`) {
+          assert.equal(request.method(), "POST");
+          assert.equal(request.headers()["x-csrf-token"], "fixture");
+          const input = request.postDataJSON();
+          assert.equal(input.notes_chat_id, notesID);
+          assert.equal(input.suggestion_index, 0);
+          writes.push(["draft", input]);
+          savedDrafts.set(notesID, { 0: "kanban-item-123" });
+          return json({ id: "kanban-item-123" });
+        }
         if (endpoint.pathname === `${base}/${meeting}/notes/agents`) {
           assert.equal(request.method(), "GET");
           if (agentsError)
@@ -392,6 +396,7 @@ try {
             can_edit: canEditPlanning,
             ...(notesStatus === "completed" && {
               notes: "Keep the transcript unchanged.",
+              saved_drafts: savedDrafts.get(notesID),
               task_suggestions: [
                 {
                   title: "Review uploads",
@@ -890,9 +895,14 @@ try {
           {
             title: "Review recording upload",
             description: "Check the draft before saving.",
-            status: "draft",
+            notes_chat_id: notes,
+            suggestion_index: 0,
           },
         ]);
+        await page.reload();
+        await tasksTab.click();
+        await page.getByRole("status").filter({ hasText: "Saved" }).waitFor();
+        assert.equal(writes.filter(([kind]) => kind === "draft").length, 1);
         notesRevoked = true;
         await page.evaluate(() => window.dispatchEvent(new Event("focus")));
         await page

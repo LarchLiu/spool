@@ -471,6 +471,7 @@ public class MainActivityServerTabsTest {
             f.tabs().button(NativeFederation.tabKey(f.home, id)).performClick(); f.drainConnections(); f.drain();
             Client trusted = f.h.get("client"), device = clientShadow(f.officeClient).device;
             assertSame(device, clientShadow(trusted).device);
+            assertEquals(address, trusted.serverURL());
             assertEquals(f.office.id, f.servers.active().connectionID());
             f.select(f.office.id); f.drain();
 

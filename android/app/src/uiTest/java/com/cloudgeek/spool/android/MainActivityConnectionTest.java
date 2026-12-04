@@ -51,7 +51,7 @@ public class MainActivityConnectionTest {
         }
         @Implementation protected static Client newRelayClient(String data, String code) {
             mode = "relay"; directory = data; origin = code;
-            return new Client("unused", "https://" + new RelayPairing(code).id + ".spool.invalid");
+            return new Client("unused", relayOrigin(code));
         }
         @Implementation protected static Client newFederationRelayClient(String data, String code) {
             Client client = newRelayClient(data, code);
@@ -68,6 +68,8 @@ public class MainActivityConnectionTest {
             return client;
         }
     }
+
+    private static String relayOrigin(String code) { return "https://" + new RelayPairing(code).id + ".spool.invalid"; }
 
     static MainActivityGoalTest.Queue connectionQueue(MainActivityGoalTest.Harness h) {
         ExecutorService original = h.get("connectionWorker");
@@ -613,7 +615,7 @@ public class MainActivityConnectionTest {
                 ConnectionPlan plan = new ConnectionPlan(mode == ConnectionMode.DIRECT ? address : "", mode == ConnectionMode.TAILSCALE ? address : "", mode == ConnectionMode.RELAY ? address : "", mode, false);
                 ServerProfiles profiles = h.get("serverProfiles"); profiles.active().plan = plan;
                 h.set("connectionPlan", plan); h.set("connectionDraft", plan); h.call("openSidebar");
-                Client next = new Client("unused", address);
+                Client next = new Client("unused", mode == ConnectionMode.RELAY ? relayOrigin(address) : address);
                 ConnectionRouter.Candidate<Client> candidate = new ConnectionRouter.Candidate<>(new ConnectionPlan.Endpoint(mode, address), next,
                         new ConnectionRecovery.Snapshot("Running", "Verified", "", "", ""), null);
                 response(401, "{error:'Sign in required'}");
@@ -875,17 +877,18 @@ public class MainActivityConnectionTest {
                     settings = h.get("connectionSettings");
                     settings.rows.get(ConnectionMode.TAILSCALE).use.performClick(); drain(connections);
                     assertSame("The selected network stays active while its node is not ready", ConnectionMode.TAILSCALE, h.get("connectionMode"));
-                    assertNotNull(h.get("client"));
+                    Client selected = h.get("client");
+                    assertNotNull(selected);
+                    assertEquals("https://spool.example.ts.net", selected.serverURL());
                     assertEquals("https://spool.example.ts.net", h.<String>get("origin"));
                     assertSame("The clicked entry becomes this server's saved choice", ConnectionMode.TAILSCALE, h.<ServerProfiles>get("serverProfiles").active().plan.selected);
                     ServerProfiles restored = ServerProfiles.restore(h.activity.getPreferences(Activity.MODE_PRIVATE).getString("servers", null),
                             h.<ServerProfiles>get("serverProfiles").selected, new ConnectionPlan("", "", ConnectionMode.DIRECT));
                     assertSame(ConnectionMode.TAILSCALE, restored.active().plan.selected);
-                    assertEquals("tailscale", ShadowSpoolnet.mode);
                     for (int i = 0; i < 3; i++) {
                         health(h, problem, false); drain(connections);
                         assertSame(ConnectionMode.TAILSCALE, h.get("connectionMode"));
-                        assertEquals("tailscale", ShadowSpoolnet.mode);
+                        assertSame("Health samples must not replace the selected Tailscale session", selected, h.<Client>get("client"));
                     }
                 } finally {
                     ShadowSpoolnet.tailnetHealth = null;
@@ -1103,7 +1106,9 @@ public class MainActivityConnectionTest {
                     }
                 } finally {
                     if (launch == 1) activity.getPreferences(Activity.MODE_PRIVATE).edit().clear().commit();
-                    controller.pause().stop().destroy(); connections.jobs.clear(); reads.jobs.clear();
+                    controller.pause().stop().destroy();
+                    drain(connections); // Release the device leases before the next Activity opens them.
+                    reads.jobs.clear();
                 }
             }
         }

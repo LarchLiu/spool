@@ -91,7 +91,7 @@ func desktopMeetingOpenCheckedSpoolEntry(root *os.Root, name string, flags int, 
 	}
 	if err := privatedir.Check(f, dir, true); err != nil {
 		f.Close()
-		return nil, fmt.Errorf("invalid private meeting spool entry %q: %w", name, err)
+		return nil, fmt.Errorf("%w %q: %w", errDesktopMeetingUnsafeSpoolEntry, name, err)
 	}
 	return f, nil
 }
