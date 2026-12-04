@@ -133,13 +133,48 @@ func (p *agentProcess) handleClaudeApproval(ctx context.Context, value map[strin
 	return settle(!decision.Allow)
 }
 
+const claudeNotesPermissionMode = "dontAsk"
+
+func claudeNotesToolBlock(kind string) bool {
+	return kind == "tool_use" || strings.HasSuffix(kind, "_tool_use")
+}
+
+// A notes session has no app hooks or tools. Check the effective CLI policy
+// before sending the transcript, including overrides from managed settings.
+func (p *agentProcess) initializeClaudeNotes(ctx context.Context) error {
+	if p.initialized || p.sessionID != "" {
+		return errors.New("meeting notes cannot reuse a Claude session; no message was sent")
+	}
+	init, err := p.claudeControl(ctx, map[string]any{"subtype": "initialize"})
+	if err != nil || init["current_permission_mode"] != claudeNotesPermissionMode || init["remote_control_auto_connect_default"] == true || init["remote_control_auto_on_by_default"] == true {
+		return errors.New("could not verify Claude meeting notes permissions; no message was sent")
+	}
+	settings, err := p.claudeControl(ctx, map[string]any{"subtype": "get_settings"})
+	effective, _ := settings["effective"].(map[string]any)
+	if err != nil || effective["disableAllHooks"] != true {
+		return errors.New("could not verify that Claude hooks are disabled; no message was sent")
+	}
+	status, err := p.claudeControl(ctx, map[string]any{"subtype": "mcp_status"})
+	servers, ok := status["mcpServers"].([]any)
+	if err != nil || !ok || len(servers) != 0 {
+		return errors.New("could not verify that Claude MCP is disabled; no message was sent")
+	}
+	p.permissionMode, p.initialized = claudeNotesPermissionMode, true
+	return nil
+}
+
 func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit func(AgentEvent) error) (AgentResult, error, bool) {
 	emit = compactionEvents(emit)
 	p.approve = request.Approve
 	defer func() { p.approve = nil }()
 	result := AgentResult{SessionID: p.sessionID, Model: p.model}
 	resuming := !p.initialized && request.NativeSessionID != ""
-	if !p.initialized {
+	if request.NotesOnly {
+		if err := p.initializeClaudeNotes(ctx); err != nil {
+			return result, err, false
+		}
+		request.PermissionMode = claudeNotesPermissionMode
+	} else if !p.initialized {
 		response, err := p.claudeControl(ctx, claudeInitializeRequest())
 		if err != nil {
 			return result, err, false
@@ -552,6 +587,9 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 				followupBy = time.Time{}
 			}
 		case "control_request":
+			if request.NotesOnly {
+				return result, errors.New("Claude requested an action in a notes-only session"), false
+			}
 			if err := p.handleClaudeApproval(ctx, value, consumeTask, settleDialog, denyTool); err != nil {
 				return result, err, false
 			}
@@ -604,6 +642,10 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 				}
 			case "message_stop":
 				currentMessage, messageStarted = "", false
+			case "content_block_start":
+				if request.NotesOnly && claudeNotesToolBlock(nestedString(value, "event", "content_block", "type")) {
+					return result, errors.New("Claude attempted to use a tool in a notes-only session"), false
+				}
 			case "content_block_delta":
 				deltaType := nestedString(value, "event", "delta", "type")
 				switch deltaType {
@@ -651,7 +693,11 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 			remaining := messageTexts[id]
 			for _, part := range content {
 				item, _ := part.(map[string]any)
-				switch stringValue(item["type"]) {
+				kind := stringValue(item["type"])
+				if request.NotesOnly && claudeNotesToolBlock(kind) {
+					return result, errors.New("Claude attempted to use a tool in a notes-only session"), false
+				}
+				switch kind {
 				case "text":
 					text := stringValue(item["text"])
 					if strings.HasPrefix(remaining, text) {

@@ -1,0 +1,189 @@
+package spoolnet
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// 与服务端会议分片的 HTTP 请求体上限一致，给 WAV 元数据留出空间。
+const maxMeetingWAV = 2 << 20
+
+// MeetingSession uses the selected transport without sharing its mutable login
+// jar. Even a login switch between a queue check and a send cannot redirect the
+// audio to the new account. Closing it cancels outstanding operations.
+type MeetingSession struct {
+	client                  *Client
+	http                    *http.Client
+	ctx                     context.Context
+	close                   context.CancelFunc
+	account, csrf, language string
+}
+
+type meetingCookieJar struct{ cookies []*http.Cookie }
+
+func (j meetingCookieJar) Cookies(*url.URL) []*http.Cookie     { return j.cookies }
+func (j meetingCookieJar) SetCookies(*url.URL, []*http.Cookie) {}
+
+func (c *Client) OpenMeetingSession(account, csrf, language string) (*MeetingSession, error) {
+	if account == "" || csrf == "" || c.ctx.Err() != nil || c.http.Jar == nil {
+		return nil, errors.New("meeting session is unavailable")
+	}
+	var cookies []*http.Cookie
+	for _, cookie := range c.http.Jar.Cookies(c.origin) {
+		if cookie.Name == "spool_session" && cookie.Value != "" {
+			copy := *cookie
+			cookies = append(cookies, &copy)
+		}
+	}
+	if len(cookies) != 1 {
+		return nil, errors.New("meeting session is unavailable")
+	}
+	ctx, cancel := context.WithCancel(c.ctx)
+	httpClient := *c.http
+	httpClient.Jar = meetingCookieJar{cookies}
+	return &MeetingSession{client: c, http: &httpClient, ctx: ctx, close: cancel, account: account, csrf: csrf, language: language}, nil
+}
+
+func (s *MeetingSession) Close() { s.close() }
+
+// Verify confirms that the frozen cookie still represents the expected login.
+func (s *MeetingSession) Verify() (bool, error) {
+	ctx, cancel := context.WithTimeout(s.ctx, 15*time.Second)
+	defer cancel()
+	resp, err := s.client.requestWithHTTP(ctx, s.http, http.MethodGet, "/api/me", nil, "", "", s.language)
+	if err != nil {
+		return false, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		return false, nil
+	}
+	if resp.StatusCode != http.StatusOK {
+		return false, errors.New("could not verify the meeting account")
+	}
+	var profile struct {
+		CSRF string `json:"csrf"`
+		User struct {
+			ID string `json:"id"`
+		} `json:"user"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&profile); err != nil {
+		return false, err
+	}
+	return profile.User.ID == s.account && profile.CSRF == s.csrf, nil
+}
+
+func meetingRoute(project, id string) (string, error) {
+	if !chatIDPattern.MatchString(project) || id != "" && !chatIDPattern.MatchString(id) {
+		return "", errors.New("invalid meeting route")
+	}
+	path := "/api/project-plugins/" + project + "/meetings"
+	if id != "" {
+		path += "/" + id
+	}
+	return path, nil
+}
+
+// Request accepts only the collection/detail routes and their known JSON actions.
+func (s *MeetingSession) Request(project, id, action, body string) (string, error) {
+	path, err := meetingRoute(project, id)
+	if err != nil {
+		return "", err
+	}
+	method, contentType := http.MethodGet, ""
+	query := url.Values{"account": {s.account}}
+	switch {
+	case action == "read" && body == "":
+	case (action == "chunks" || action == "segments") && id != "":
+		var page struct {
+			After string `json:"after"`
+		}
+		if err := json.Unmarshal([]byte(body), &page); err != nil || page.After == "" {
+			return "", errors.New("invalid meeting page cursor")
+		}
+		if action == "chunks" {
+			seq, err := strconv.ParseInt(page.After, 10, 64)
+			if err != nil || seq <= 0 {
+				return "", errors.New("invalid meeting chunk cursor")
+			}
+		}
+		path += "/" + action
+		query.Set("after", page.After)
+		body = ""
+	case action == "review" && id != "" && body == "":
+		path += "/notes"
+	case action == "notes-agents" && id != "" && body == "":
+		path += "/notes/agents"
+	case action == "create" && id == "":
+		method = http.MethodPost
+	case action == "edit" && id != "":
+		method = http.MethodPatch
+	case (action == "finish" || action == "notes") && id != "":
+		method, path = http.MethodPost, path+"/"+action
+	case action == "draft" && id == "":
+		method, path = http.MethodPost, strings.TrimSuffix(path, "/meetings")+"/kanban/items"
+	default:
+		return "", errors.New("invalid meeting action")
+	}
+	if method != http.MethodGet {
+		contentType = "application/json"
+	}
+	ctx, cancel := context.WithTimeout(s.ctx, 30*time.Second)
+	defer cancel()
+	path += "?" + query.Encode()
+	resp, err := s.client.requestWithHTTP(ctx, s.http, method, path, strings.NewReader(body), contentType, s.csrf, s.language)
+	if err != nil {
+		return "", err
+	}
+	return s.client.encodeResponse(resp)
+}
+
+func (s *MeetingSession) Upload(project, id string, seq, offset int64, source DesktopFileSource) (string, error) {
+	path, err := meetingRoute(project, id)
+	if err != nil || id == "" || seq <= 0 || offset < 0 || source == nil {
+		return "", errors.New("invalid meeting chunk")
+	}
+	path += "/chunks?" + url.Values{"account": {s.account}, "seq": {strconv.FormatInt(seq, 10)}, "offset_ms": {strconv.FormatInt(offset, 10)}}.Encode()
+	ctx, cancel := context.WithTimeout(s.ctx, 30*time.Second)
+	defer cancel()
+	body := io.LimitReader(desktopFileReader{ctx, source}, maxMeetingWAV+1)
+	resp, err := s.client.requestWithHTTP(ctx, s.http, http.MethodPost, path, body, "audio/wav", s.csrf, s.language)
+	if err != nil {
+		return "", err
+	}
+	return s.client.encodeResponse(resp)
+}
+
+func (s *MeetingSession) Download(project, id string, seq int64, sink DesktopFileSink) (string, error) {
+	path, err := meetingRoute(project, id)
+	if err != nil || id == "" || seq <= 0 || sink == nil {
+		return "", errors.New("invalid meeting audio")
+	}
+	ctx, cancel := context.WithTimeout(s.ctx, 30*time.Second)
+	defer cancel()
+	path += "/audio/" + strconv.FormatInt(seq, 10) + "?" + url.Values{"account": {s.account}}.Encode()
+	resp, err := s.client.requestWithHTTP(ctx, s.http, http.MethodGet, path, nil, "", "", s.language)
+	if err != nil {
+		return "", err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return s.client.encodeResponse(resp)
+	}
+	defer resp.Body.Close()
+	s.client.receivedResponse()
+	body := &io.LimitedReader{R: resp.Body, N: maxMeetingWAV + 1}
+	if err := streamFileDownload(ctx, body, sink); err != nil {
+		return "", err
+	}
+	if body.N == 0 {
+		return "", errors.New("meeting audio is too large")
+	}
+	return `{"status":200,"body":"{}"}`, nil
+}

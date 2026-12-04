@@ -27,10 +27,23 @@ export function turnOperator(
 
 export function canControlChat(chat: Chat | null, userID: string): boolean {
   if (!chat) return true;
+  if (chat.project_plugin === "meetings") return false;
   if (chat.can_control !== undefined) return chat.can_control;
   if (chat.local_session) return false;
   if (chat.automation_chat) return !!chat.collaborator_ids?.includes(userID);
   return chat.user_id == null || chat.user_id === userID;
+}
+
+export function canEditChat(chat: Chat, userID: string): boolean {
+  return chat.can_edit ?? (chat.origin_kind !== "project_task" && canControlChat(chat, userID));
+}
+
+export function canStopChat(chat: Chat, userID: string): boolean {
+  return chat.can_stop ?? (chat.origin_kind !== "project_task" && canControlChat(chat, userID));
+}
+
+export function chatCapabilities(chat: Chat) {
+  return { can_control: chat.can_control, can_edit: chat.can_edit, can_stop: chat.can_stop };
 }
 
 export function reconcileMetadata(
@@ -52,6 +65,8 @@ export function reconcileMetadata(
     artifacts: next.artifacts ?? [],
     participants: next.participants ?? previous.participants,
     can_control: next.can_control ?? previous.can_control,
+    can_edit: next.can_edit ?? previous.can_edit,
+    can_stop: next.can_stop ?? previous.can_stop,
   };
 }
 

@@ -1,6 +1,17 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { BookOpen, Columns3, ExternalLink } from "lucide-react";
+import {
+  AudioLines,
+  BookOpen,
+  Columns3,
+  ExternalLink,
+  LayoutGrid,
+  Pause,
+} from "lucide-react";
+import {
+  meetingIndicatorState,
+  type LocalMeetingState,
+} from "./meetings-model";
 import { appURL } from "./app-path";
 import { isDesktopChat } from "./runtime";
 import type { ProjectPluginDescriptor } from "./project-plugin";
@@ -9,6 +20,14 @@ import { wikiPlugin } from "./wiki/manifest";
 
 // The host owns discovery and containers. Modules supply a static descriptor,
 // never inject code or state into the chat application.
+const meetingsPlugin: ProjectPluginDescriptor = {
+  id: "meetings",
+  label: "meetings.title",
+  openLabel: "meetings.openProject",
+  fallbackLabel: "meetings.open",
+  page: "meetings.html",
+  icon: "audio-lines",
+};
 export const projectPlugins: readonly ProjectPluginDescriptor[] = [
   wikiPlugin,
   {
@@ -19,8 +38,61 @@ export const projectPlugins: readonly ProjectPluginDescriptor[] = [
     page: "kanban.html",
     icon: "columns",
   },
+  meetingsPlugin,
 ];
-const icons = { "book-open": BookOpen, columns: Columns3 };
+const icons = {
+  "book-open": BookOpen,
+  columns: Columns3,
+  "audio-lines": AudioLines,
+};
+
+export function MeetingIndicator({
+  state,
+  project,
+  account,
+  t,
+}: {
+  state?: LocalMeetingState;
+  project: string;
+  account: string;
+  t: Translator;
+}) {
+  const current = meetingIndicatorState(state, project);
+  if (!current || !account) return null;
+  const paused = current.status === "paused";
+  const label = t(
+    paused ? "meetings.returnPaused" : "meetings.returnRecording",
+  );
+  const openMeeting = () =>
+    location.assign(
+      desktopProjectPluginURL(meetingsPlugin, project, account, current.id),
+    );
+  return (
+    <button
+      type="button"
+      className="meeting-indicator"
+      aria-label={label}
+      title={label}
+      onClick={openMeeting}
+      onAuxClick={(event) => {
+        if (event.button !== 1) return;
+        event.preventDefault();
+        openMeeting();
+      }}
+    >
+      {paused ? (
+        <Pause
+          size={11}
+          fill="currentColor"
+          strokeWidth={0}
+          aria-hidden="true"
+        />
+      ) : (
+        <i aria-hidden="true" />
+      )}
+    </button>
+  );
+}
 export function projectPluginURL(
   app: (typeof projectPlugins)[number],
   project: string,
@@ -70,48 +142,53 @@ export function ProjectPluginActions({
     anchor: HTMLAnchorElement;
   } | null>(null);
   const dismissFallback = useCallback(() => setBlocked(null), []);
-  return (
-    <>
-      {projectPlugins.map((app) => {
-        const href = projectPluginURL(app, project, account, server);
-        const target = projectPluginWindowName(app, project, account);
-        const label = t(app.openLabel, { project: name });
-        const Icon = icons[app.icon];
-        return (
-          <span className="project-plugin-action" key={app.id}>
-            <a
-              className="project-plugin icon"
-              href={disabled ? undefined : href}
-              target={target}
-              aria-disabled={disabled}
-              aria-label={label}
-              title={label}
-              onClick={(event) => {
-                event.preventDefault();
-                if (disabled) return;
-                if (isDesktopChat()) {
-                  location.assign(
-                    desktopProjectPluginURL(app, project, account),
-                  );
-                } else {
-                  const page = window.open(href, target);
-                  setBlocked(
-                    page ? null : { href, anchor: event.currentTarget },
-                  );
-                  if (page) {
-                    try {
-                      page.opener = null;
-                      page.focus();
-                    } catch {
-                      /* browser owns focus */
-                    }
+  const menu = useRef<HTMLDetailsElement>(null);
+  const links = (compact: boolean) =>
+    projectPlugins.map((app) => {
+      const href = projectPluginURL(app, project, account, server);
+      const target = projectPluginWindowName(app, project, account);
+      const label = t(app.openLabel, { project: name });
+      const Icon = icons[app.icon];
+      return (
+        <span className="project-plugin-action" key={app.id}>
+          <a
+            className={
+              compact ? "project-plugin-menu-link" : "project-plugin icon"
+            }
+            href={disabled ? undefined : href}
+            target={target}
+            aria-disabled={disabled}
+            aria-label={label}
+            title={label}
+            onClick={(event) => {
+              event.preventDefault();
+              if (disabled) return;
+              if (isDesktopChat()) {
+                if (compact && menu.current) menu.current.open = false;
+                location.assign(desktopProjectPluginURL(app, project, account));
+              } else {
+                const page = window.open(href, target);
+                if (page && compact && menu.current) menu.current.open = false;
+                setBlocked(page ? null : { href, anchor: event.currentTarget });
+                if (page) {
+                  try {
+                    page.opener = null;
+                    page.focus();
+                  } catch {
+                    /* browser owns focus */
                   }
                 }
-              }}
-            >
-              <Icon size={14} />
-            </a>
-            {!disabled && blocked?.href === href && (
+              }
+            }}
+          >
+            <Icon size={14} aria-hidden="true" />
+            {compact && t(app.label)}
+          </a>
+          {!disabled &&
+            blocked?.anchor.classList.contains(
+              compact ? "project-plugin-menu-link" : "project-plugin",
+            ) &&
+            blocked.href === href && (
               <BlockedPluginLink
                 href={href}
                 anchor={blocked.anchor}
@@ -119,9 +196,35 @@ export function ProjectPluginActions({
                 onClose={dismissFallback}
               />
             )}
-          </span>
-        );
-      })}
+        </span>
+      );
+    });
+  return (
+    <>
+      <div className="project-plugin-links">{links(false)}</div>
+      <details
+        className="project-plugin-menu"
+        ref={menu}
+        onKeyDown={(event) => {
+          if (event.key !== "Escape" || !event.currentTarget.open) return;
+          event.stopPropagation();
+          event.currentTarget.open = false;
+          event.currentTarget.querySelector("summary")?.focus();
+        }}
+        onBlur={(event) => {
+          if (
+            !event.currentTarget.contains(event.relatedTarget as Node) &&
+            !blocked
+          )
+            event.currentTarget.open = false;
+        }}
+      >
+        <summary>
+          <LayoutGrid size={14} aria-hidden="true" />
+          {t("meetings.projectApps")}
+        </summary>
+        <div className="project-plugin-menu-links">{links(true)}</div>
+      </details>
     </>
   );
 }

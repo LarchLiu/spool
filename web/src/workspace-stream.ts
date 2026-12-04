@@ -1,4 +1,5 @@
 import type { ASRCapability, Agent, Chat, Online, Project } from "./types";
+import { chatCapabilities } from "./chat-state";
 import type { ProfileSnapshot } from "./user-profiles";
 import {
   DirectMessageError,
@@ -30,7 +31,7 @@ export function mergeNavigationChats(
     .map((next) => {
       const old = byID.get(next.id);
       return old && old.updated_at > next.updated_at
-        ? { ...old, can_control: next.can_control }
+        ? { ...old, ...chatCapabilities(next) }
         : next;
     });
 }

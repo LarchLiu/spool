@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -15,6 +16,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"spool/internal/chatwebview"
 	chatmodel "spool/internal/model"
 )
 
@@ -95,9 +97,6 @@ func (p *panel) openChat() {
 
 func chatWebViewOptions() mygo.WebViewOptions {
 	preload := desktopWindowPreload + "\n" + desktopRemoteDesktopPreload
-	if runtime.GOOS == "linux" {
-		preload += "\nwindow.spoolDesktopVoiceUnavailable = true;"
-	}
 	return mygo.WebViewOptions{
 		BackgroundColor: "light-dark(#ffffff, #242423)",
 		// These are only presentation hints. They grant no native methods or API
@@ -158,7 +157,7 @@ func (p *panel) loadDesktopServerChat(id, address string) error {
 		options.Page.Session = state.session
 		tabs, _ := json.Marshal(p.desktopServerTabsFor(id))
 		options.Page.PreloadScript += "\nwindow.spoolServers = " + string(tabs) + ";"
-		view, err := p.window.NewWebView(options)
+		view, err := chatwebview.New(p.window, options)
 		if err != nil {
 			state.address, state.failed = address, true
 			p.recordDesktopServerState(id, "error")
@@ -301,7 +300,8 @@ func (p *panel) loadDesktopServerChat(id, address string) error {
 					}
 					sessionChanged := !hasViewHint || viewHint.sessionChanged
 					if sessionChanged {
-						// A background page can switch accounts while its Wiki window is open.
+						// A background page can switch accounts while a project window is open.
+						p.checkDesktopMeetingLogin(id, state)
 						closeDesktopProjectPlugins(state)
 					}
 					if id == localDesktopServer {
@@ -314,6 +314,9 @@ func (p *panel) loadDesktopServerChat(id, address string) error {
 						}
 					}
 				})
+				return
+			}
+			if p.handleDesktopMeetingNavigation(context.Background(), state.address, view.Page(), false, e) {
 				return
 			}
 			if p.chatView != view {
@@ -461,6 +464,9 @@ func (p *panel) loadDesktopServerChat(id, address string) error {
 	}
 	if state.address != address || state.failed {
 		if state.address != address {
+			if state.address != "" {
+				p.invalidateDesktopMeetingLogin(id, state)
+			}
 			closeDesktopRemoteDesktop(state)
 			closeDesktopProjectPlugins(state)
 			closeDesktopWebPanel(state)
@@ -605,9 +611,10 @@ func (p *panel) openBrowser() {
 }
 
 func chatMicrophoneAllowed(platform, address, committedAddress string, request mygo.PermissionRequest) bool {
-	// MyGo's WebKitGTK callback reports the top-level URL, not the requesting
-	// frame's origin. MediaStream is also not enabled on its production views.
-	if platform != "darwin" && platform != "windows" {
+	// WebKitGTK reports the top-level origin. Embedded previews must explicitly
+	// deny microphone in their iframe policy; external native panels have no
+	// microphone handler. Response policies add a restriction on other engines.
+	if platform != "darwin" && platform != "windows" && platform != "linux" {
 		return false
 	}
 	if len(request.Permissions) != 1 || request.Permissions[0] != mygo.PermissionMicrophone {

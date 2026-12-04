@@ -219,6 +219,7 @@ async function drain() {
           frame.className = "mermaid-compiler";
           frame.title = "Mermaid compiler";
           frame.setAttribute("sandbox", "allow-scripts");
+          frame.allow = "microphone 'none'";
           frame.setAttribute("aria-hidden", "true");
           frame.tabIndex = -1;
           await load(frame, html, job.abort.signal);

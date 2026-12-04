@@ -23,6 +23,7 @@ export function mockDesktopNavigation() {
       return `export * from ${JSON.stringify(runtime)};
 export async function notifyDesktopSessionChanged() {}
 export async function notifyDesktopViewChanged() {}
+export function notifyDesktopServerHeartbeat() {}
 export function notifyDesktopServerState() {}
 export function reportDesktopServerState() { return () => {}; }
 export function notifyDesktopServerReady(state, selection, surface, authenticated = state === 'connected') { window.dispatchEvent(new CustomEvent('spool:server-ready-ack', {detail: {state, selection, authenticated}})); }

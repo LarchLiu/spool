@@ -31,7 +31,7 @@ const icons = {
   more:'Ellipsis', grip_vertical:'GripVertical', list_end:'ListEnd', corner_down_right:'CornerDownRight', pencil:'Pencil', archive:'Archive', trash:'Trash2', pin:'Pin', pin_off:'PinOff',
   files_close:'PanelRightClose', file:'File', info:'Info', folder_git:'FolderGit2', git_branch:'GitBranch', git_commit:'GitCommitHorizontal', tag:'Tag',
   plus:'Plus', folder:'Folder', folder_open:'FolderOpen', files:'PanelRightOpen', file_list:'FolderTree',
-  project_folder:'Folder', project_folder_open:'FolderOpen', columns:'Columns3', list_todo:'ListTodo', list_tree:'ListTree',messages_square:'MessagesSquare',
+  project_folder:'Folder', project_folder_open:'FolderOpen', columns:'Columns3', audio_lines:'AudioLines', list_todo:'ListTodo', list_tree:'ListTree',messages_square:'MessagesSquare',
   people:'Users', user_plus:'UserPlus', attach:'Paperclip', settings:'Settings2', file_text:'FileText', clipboard_list:'ClipboardList', play:'Play', pause:'Pause', mic:'Mic',
   voice_play:'Play', voice_pause:'Pause',
   file_code:'FileCode2', chevron_down:'ChevronDown', chevron_up:'ChevronUp',
@@ -189,6 +189,14 @@ for (const key of [
  'Wiki response is too large',
  'Enter a question of up to 16000 UTF-16 code units.',
 ]) textKeys.add(key);
+// 会议接口错误来自 Go 响应，不会出现在 Android UI 的字面量扫描中。
+for (const file of ['meetings.go', 'meetings_store.go', 'meeting_notes.go']) {
+ const source=fs.readFileSync(path.join(root,'internal/workspace',file),'utf8');
+ for(const match of source.matchAll(/"((?:[^"\\]|\\.)*)"/g)) {
+  let key;try{key=JSON.parse('"'+match[1]+'"');}catch{continue;}
+  if(key in english&&key in chinese&&key in japanese)textKeys.add(key);
+ }
+}
 for(const file of fs.readdirSync(nativeSource).filter(file=>file.endsWith('.java')&&file!=='NativeText.java')) {
  const source=fs.readFileSync(path.join(nativeSource,file),'utf8');
  for(const match of source.matchAll(/\bui\.t\("((?:[^"\\]|\\.)*)"/g))textKeys.add(JSON.parse('"'+match[1]+'"'));

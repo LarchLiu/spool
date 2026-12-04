@@ -81,6 +81,8 @@ type Session struct {
 	SessionRole       string            `json:"session_role,omitempty"`
 	LocalSession      bool              `json:"local_session,omitempty"`
 	CanControl        *bool             `json:"can_control,omitempty"`
+	CanEdit           *bool             `json:"can_edit,omitempty"`
+	CanStop           *bool             `json:"can_stop,omitempty"`
 	Participants      []ChatParticipant `json:"participants,omitempty"`
 	History           *HistoryState     `json:"history,omitempty"`
 	AutomationChat    bool              `json:"automation_chat,omitempty"`

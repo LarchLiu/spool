@@ -124,3 +124,5 @@ ADB access; **Settings → Projects** controls membership, personal chat creatio
 and shared session access. Remote chat settings manage the connection. Use
 Desktop on the destination host or the [server CLI](server-cli.md) to administer
 its people and permissions.
+
+For microphone behavior and Linux validation, see [Chat voice messages](chat-voice.md).

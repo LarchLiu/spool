@@ -127,7 +127,7 @@ const controllableSessionSQL = `(CASE WHEN s.user_id=u.id AND NOT EXISTS(SELECT 
 
 func (s *Store) setSessionControls(user string, chats []chatmodel.Session) {
 	for i := range chats {
-		chats[i].CanControl = new(bool)
+		sessionCapabilities(chats[i], user, false).apply(&chats[i])
 	}
 	for start := 0; start < len(chats); start += 200 {
 		batch := chats[start:min(start+200, len(chats))]
@@ -145,7 +145,8 @@ func (s *Store) setSessionControls(user string, chats []chatmodel.Session) {
 		for rows.Next() {
 			var id string
 			if rows.Scan(&id) == nil {
-				*batch[positions[id]].CanControl = true
+				chat := &batch[positions[id]]
+				sessionCapabilities(*chat, user, true).apply(chat)
 			}
 		}
 		rows.Close()

@@ -26,6 +26,7 @@ import (
 	chatmodel "spool/internal/model"
 	"spool/internal/taskflow"
 	"spool/internal/voxl"
+	"spool/internal/websecurity"
 	"spool/relay"
 )
 
@@ -82,6 +83,8 @@ type App struct {
 	desktopMu    sync.Mutex
 	desktopViews map[string]*remoteDesktopView
 	asr          *asr.Manager
+	meetingStop  context.CancelFunc
+	meetingDone  chan struct{}
 	adb          *adbbridge.Manager
 	adbEpoch     uint64 // guarded by configMu
 
@@ -111,6 +114,8 @@ type completedTurn struct {
 
 type chatMetadata struct {
 	CanControl      *bool                       `json:"can_control,omitempty"`
+	CanEdit         *bool                       `json:"can_edit,omitempty"`
+	CanStop         *bool                       `json:"can_stop,omitempty"`
 	Participants    []chatmodel.ChatParticipant `json:"participants,omitempty"`
 	ID              string                      `json:"id"`
 	Title           string                      `json:"title"`
@@ -125,7 +130,37 @@ type chatMetadata struct {
 }
 
 func sessionMetadata(chat chatmodel.Session) chatMetadata {
-	return chatMetadata{chat.CanControl, chat.Participants, chat.ID, chat.Title, chat.UpdatedAt, chat.AutomationChat, chat.ProjectPlugin, chat.CollaboratorIDs, chat.Artifacts, chat.OriginKind, chat.TaskID, chat.SessionRole}
+	return chatMetadata{
+		CanControl: chat.CanControl, CanEdit: chat.CanEdit, CanStop: chat.CanStop,
+		Participants: chat.Participants, ID: chat.ID, Title: chat.Title, UpdatedAt: chat.UpdatedAt,
+		AutomationChat: chat.AutomationChat, ProjectPlugin: chat.ProjectPlugin, CollaboratorIDs: chat.CollaboratorIDs,
+		Artifacts: chat.Artifacts, OriginKind: chat.OriginKind, TaskID: chat.TaskID, SessionRole: chat.SessionRole,
+	}
+}
+
+// Chat capabilities layer session-specific restrictions on top of live account
+// and project permissions. Legacy control also permits project-task approvals.
+type chatCapabilities struct {
+	control, edit, stop bool
+}
+
+func sessionCapabilities(chat chatmodel.Session, user string, allowed bool) chatCapabilities {
+	switch {
+	case isMeetingNotesChat(chat):
+		return chatCapabilities{stop: allowed && chat.UserID == user}
+	case chat.OriginKind == "project_task":
+		return chatCapabilities{control: allowed}
+	default:
+		return chatCapabilities{control: allowed, edit: allowed, stop: allowed}
+	}
+}
+
+func (c chatCapabilities) apply(chat *chatmodel.Session) {
+	chat.CanControl, chat.CanEdit, chat.CanStop = &c.control, &c.edit, &c.stop
+}
+
+func (s *Store) setChatCapabilities(chat *chatmodel.Session, user string) {
+	sessionCapabilities(*chat, user, s.CanControlChat(user, chat.ID)).apply(chat)
 }
 
 func NewApp(store *Store, runner agent.AgentRunner, _, _ string) *App {
@@ -203,6 +238,7 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("X-Frame-Options", "DENY")
+	websecurity.SetMicrophonePolicy(w.Header())
 	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src "+a.realtimeConnectSources(r)+"; frame-src 'self' http: https:; worker-src 'self'; manifest-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
 	if strings.HasPrefix(r.URL.Path, webProxyProbePath) {
 		a.serveWebProxyProbe(w, r)
@@ -496,6 +532,7 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 			apiError(w, 403, "无权在该项目创建聊天")
 			return
 		}
+		a.store.setChatCapabilities(&chat, id.User.ID)
 		apiJSON(w, 201, chat)
 	case strings.HasPrefix(path, "/api/chats/"):
 		a.chatRoute(w, r, id, path)
@@ -542,8 +579,9 @@ func (a *App) accessibleChatContext(ctx context.Context, user, id string) (chatm
 		return chatmodel.Session{}, false
 	}
 	chat, ok := a.store.getContext(ctx, id)
-	allowed := a.store.CanControlChat(user, id)
-	chat.CanControl = &allowed
+	if ok {
+		a.store.setChatCapabilities(&chat, user)
+	}
 	return chat, ok
 }
 
@@ -746,6 +784,13 @@ func (a *App) chatRoute(w http.ResponseWriter, r *http.Request, id authIdentity,
 // Both the ordinary chat route and project-plugin routes dispatch an already
 // authorized chat here. Plugins must allowlist their supported actions first.
 func (a *App) chatAction(w http.ResponseWriter, r *http.Request, id authIdentity, chat chatmodel.Session, action string, started time.Time) {
+	if isMeetingNotesChat(chat) {
+		read := (r.Method == http.MethodGet || r.Method == http.MethodHead) && (action == "" || action == "history" || action == "events")
+		if !read && !(r.Method == http.MethodPost && action == "stop" && chat.UserID == id.User.ID) {
+			apiError(w, http.StatusConflict, "Meeting notes are read-only")
+			return
+		}
+	}
 	if chat.OriginKind == "project_task" && r.Method != http.MethodGet && r.Method != http.MethodHead && action != "approvals" {
 		apiError(w, http.StatusConflict, "Use task controls to change or continue this task session")
 		return
@@ -821,9 +866,18 @@ func (a *App) chatAction(w http.ResponseWriter, r *http.Request, id authIdentity
 		a.voiceResponse(w, r, chat)
 		return
 	}
-	// Check current account and project permissions on every mutation, including
-	// stop, approvals, goals and agent conversion; client controls are not a gate.
-	if !a.store.CanControlChat(id.User.ID, chat.ID) {
+	// Recheck permissions on mutation; neither the browser nor capability fields
+	// on an earlier snapshot can authorize a write.
+	allowed := a.store.CanControlChat(id.User.ID, chat.ID)
+	if action == "stop" && r.Method == "POST" {
+		if !sessionCapabilities(chat, id.User.ID, allowed).stop {
+			apiError(w, 404, "聊天不存在")
+			return
+		}
+		a.stopTurnResponse(w, r, chat, id.User.ID)
+		return
+	}
+	if !allowed {
 		apiError(w, 404, "聊天不存在")
 		return
 	}
@@ -875,17 +929,12 @@ func (a *App) chatAction(w http.ResponseWriter, r *http.Request, id authIdentity
 			return
 		}
 		fork.NativeSessionID = ""
-		allowed := a.store.CanControlChat(id.User.ID, fork.ID)
-		fork.CanControl = &allowed
+		a.store.setChatCapabilities(&fork, id.User.ID)
 		apiJSON(w, 201, transportWindow(r, fork))
 		return
 	}
 	if action == "approvals" && r.Method == "POST" {
 		a.approvalResponse(w, r, chat, id.User.ID)
-		return
-	}
-	if action == "stop" && r.Method == "POST" {
-		a.stopTurnResponse(w, r, chat, id.User.ID)
 		return
 	}
 	if action == "queue" && r.Method == "POST" {
@@ -1151,6 +1200,9 @@ func (a *App) startTurnWithCallback(chat chatmodel.Session, input messageInput, 
 }
 
 func (a *App) startTurnWithContext(parent context.Context, chat chatmodel.Session, input messageInput, options chatmodel.CodexOptions, finished func(error)) error {
+	if isMeetingNotesChat(chat) {
+		return errors.New("Meeting notes are read-only")
+	}
 	if err := validateMCPSelection(input.MCPServers); err != nil {
 		return err
 	}
@@ -1276,7 +1328,15 @@ func (a *App) runTurn(ctx context.Context, id, prompt string, emit func(agent.Ag
 }
 func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel.Turn, emit func(agent.AgentEvent) error, files []uploadedAttachment, writableDirectories []string) (agent.AgentResult, error) {
 	chat, _ := a.store.Get(id)
+	isNotes := isMeetingNotesChat(chat)
 	finish := func(result agent.AgentResult, runErr error) (agent.AgentResult, error) {
+		if isNotes {
+			// Restricted runs never change the normal project chat permission preference.
+			result.PermissionMode = ""
+			if runErr != nil && !errors.Is(runErr, context.Canceled) {
+				runErr = errors.New("Meeting notes generation failed. Check the configured Agent.")
+			}
+		}
 		a.liveMu.Lock()
 		if current, ok := a.live[id]; ok && current.ID == turn.ID {
 			if runErr != nil {
@@ -1375,9 +1435,13 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 	if err := ctx.Err(); err != nil {
 		return finish(agent.AgentResult{}, err)
 	}
-	binary, err := a.runner.Binary(chat.Backend)
-	if err != nil {
-		return finish(agent.AgentResult{}, err)
+	var binary string
+	if !isNotes {
+		var err error
+		binary, err = a.runner.Binary(chat.Backend)
+		if err != nil {
+			return finish(agent.AgentResult{}, err)
+		}
 	}
 	directory, err := a.store.sessionDirectory(chat)
 	if err != nil {
@@ -1433,6 +1497,11 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 		}
 		defer release()
 		request.MCP = mcp
+	}
+	if isNotes {
+		if err := a.configureMeetingNotesTurn(ctx, chat, &request); err != nil {
+			return finish(agent.AgentResult{}, err)
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		return finish(agent.AgentResult{}, err)
@@ -1554,6 +1623,10 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 }
 func (a *App) Close() error {
 	a.closeOnce.Do(func() { close(a.shutdown) })
+	if a.meetingStop != nil {
+		a.meetingStop()
+		<-a.meetingDone
+	}
 	if a.projectTaskStop != nil {
 		a.projectTaskStop()
 		<-a.projectTaskDone
@@ -1675,7 +1748,7 @@ func (a *App) chatStream(w http.ResponseWriter, r *http.Request, user, id string
 	cachedPath := chat.NativeSessionPath
 	var nextTranscriptProbe time.Time
 	cachedTitle := chat.Title
-	cachedControl := chat.CanControl != nil && *chat.CanControl
+	cachedCapabilities := chatCapabilities{control: *chat.CanControl, edit: *chat.CanEdit, stop: *chat.CanStop}
 	previousMetadata, _ := json.Marshal(sessionMetadata(chat))
 	for {
 		// Poll only indexed metadata. Never decode an entire conversation on every
@@ -1685,7 +1758,7 @@ func (a *App) chatStream(w http.ResponseWriter, r *http.Request, user, id string
 			return
 		}
 		allowed := a.store.CanControlChat(user, id)
-		meta.CanControl = &allowed
+		capabilities := sessionCapabilities(meta, user, allowed)
 		// Only running turns need frame polling. Idle streams wake on store
 		// changes or the heartbeat, even while a hidden desktop stays connected.
 		if meta.Status == chatmodel.StatusRunning && ticker == nil {
@@ -1708,13 +1781,14 @@ func (a *App) chatStream(w http.ResponseWriter, r *http.Request, user, id string
 		pathChanged := cachedPath != meta.NativeSessionPath
 		// Shared histories can become unavailable without a metadata update.
 		// Recheck at the heartbeat so a connected client also drops that view.
-		if revisionChanged || pathChanged || meta.LocalSession || cachedTitle != meta.Title || cachedControl != allowed {
+		if revisionChanged || pathChanged || meta.LocalSession || cachedTitle != meta.Title || cachedCapabilities != capabilities {
 			latest, ok := a.store.getContext(r.Context(), id)
 			if !ok {
 				return
 			}
 			latest = a.snapshot(latest)
-			latest.CanControl = &allowed
+			capabilities = sessionCapabilities(latest, user, allowed)
+			capabilities.apply(&latest)
 			sourceChanged := transcriptSnapshot.SourceID != latest.Transcript.SourceID
 			meta = latest
 			if sourceChanged && len(latest.Turns) == 0 {
@@ -1746,7 +1820,7 @@ func (a *App) chatStream(w http.ResponseWriter, r *http.Request, user, id string
 			cachedUpdated = meta.UpdatedAt
 			cachedPath = meta.NativeSessionPath
 			cachedTitle = meta.Title
-			cachedControl = allowed
+			cachedCapabilities = capabilities
 		}
 		a.liveMu.Lock()
 		current, live := a.live[id]

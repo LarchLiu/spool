@@ -121,6 +121,45 @@ automatically verified trust is managed separately and bound to its public URL.
 `serve` accepts the same network, runtime and remote desktop options as
 `config set`. Explicit options persist; omitted options keep their saved values.
 
+## Meeting speaker diarization
+
+Optional on the Spool host; Desktop, Web/PWA, and Android read the same saved
+labels. Install and enable ASR first (`spool-server asr install --enable`, or
+Voice Input in Desktop settings). For an offline ASR installation, pass local
+`--binary-dir` and `--model-dir` to `asr install --enable`; include `silero_vad.onnx`
+in the model directory for meeting transcription. Diarization itself does not
+download anything or send audio, embeddings, or results to a remote service.
+
+With Spool stopped, import these trusted local files below `<data-dir>/asr/`:
+
+| Path under `asr/diarization/` | Source |
+| --- | --- |
+| `bin/sherpa-onnx-offline-speaker-diarization` (`.exe` on Windows) | The command-line binary from the platform's [sherpa-onnx v2.0.3 runtime](https://github.com/k2-fsa/sherpa-onnx/releases/tag/v2.0.3); keep its executable permissions |
+| `lib/` (or DLLs beside the executable on Windows) | Matching shared libraries from that same runtime, if needed |
+| `segmentation.onnx` | The `model.onnx` from [sherpa-onnx-pyannote-segmentation-3-0](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-segmentation-models), renamed |
+| `embedding.onnx` | For example, `3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx` from the upstream [speaker embedding releases](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models), renamed |
+
+Use a platform package that includes the command-line tools, not a library-only
+package. Keep these files readable by the Spool service user and writable only
+by the host administrator or service user. Start Spool again. To disable this
+optional step, stop Spool and remove or move the `asr/diarization/` directory;
+ordinary ASR updates do not manage it, and existing labels stay saved.
+
+The host processes eligible finished meetings, including interrupted recordings
+with saved speech. It keeps original transcript timing and missing-audio gaps.
+`Speaker 1`, `Speaker 2`, etc. are anonymous, per-meeting labels, not identities
+or cross-meeting matches. A transcript segment gets at most one automatic label
+based on overlap; ties and uncovered segments are left unlabeled. Manual
+assignments, explicit clears, and renamed labels are never overwritten.
+
+Diarization is limited to one meeting at a time, a 30-minute timeline (including
+gaps), 10,000 unlabeled transcript segments, 64 speaker clusters, and a 10-minute
+CPU inference window. The temporary WAV is private and at most about 55 MiB.
+Results may be incomplete; unavailable files, failed inference, and long meetings
+do not block playback, transcription, or manual speaker edits. Failed jobs retry
+up to a total of three failures. The worker does not retry a meeting after a result
+is saved.
+
 ## Local administration
 
 | Command | Purpose |
@@ -136,7 +175,9 @@ automatically verified trust is managed separately and bound to its public URL.
 | `relay status/register/unregister/devices/revoke/pair` | Relay credentials and Android pairing |
 | `tailscale login/enroll` | Browser enrollment or Auth Key enrollment |
 
-Use command help for every available option and its defaults. Project selectors
+Use command help for every available option and its defaults. For optional local
+speaker labels on finished meetings, see [Meeting speaker diarization](#meeting-speaker-diarization).
+Project selectors
 accept an ID or an unambiguous name. User selectors accept a username or ID.
 `project list` includes local paths, member IDs and the `member_access`,
 `member_own_access` and `member_upload` permission maps.

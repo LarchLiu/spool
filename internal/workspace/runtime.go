@@ -266,6 +266,7 @@ func (s *Service) startWithSettingsLocked(settings Settings) error {
 	app.startLocalSessionSync()
 	app.startIssueScheduler(s.lease)
 	app.startProjectTasks()
+	app.startMeetingWorker()
 	app.startFederation()
 	server := &http.Server{Handler: app, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 1 << 20}
 	s.server = server

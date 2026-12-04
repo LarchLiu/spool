@@ -23,6 +23,7 @@ require (
 	github.com/dicebear/dicebear-go/v11 v11.0.0-rc.2 // indirect
 	github.com/dicebear/schema/v2 v2.0.2 // indirect
 	github.com/dicebear/styles/v10 v10.6.0 // indirect
+	github.com/ebitengine/purego v0.11.1 // indirect
 	github.com/fxamacker/cbor/v2 v2.9.3 // indirect
 	github.com/gaissmai/bart v0.29.0 // indirect
 	github.com/go-json-experiment/json v0.0.0-20260820222146-c27c302e5fc3 // indirect

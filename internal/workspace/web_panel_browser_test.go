@@ -41,6 +41,9 @@ func TestWebPanelSecurityPolicy(t *testing.T) {
 	if response.Header().Get("X-Frame-Options") != "DENY" {
 		t.Fatal("the workspace itself must still reject framing")
 	}
+	if response.Header().Get("Permissions-Policy") != "microphone=(self)" || response.Header().Get("Feature-Policy") != "microphone 'self'" {
+		t.Fatal("workspace must not delegate its microphone permission to external frames")
+	}
 }
 
 // Build frontend/ first. Use the real workspace response, policy, login and

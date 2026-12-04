@@ -7,6 +7,9 @@
 本文介绍安装、服务配置、Web/PWA、Tailscale 和 voxl 远程桌面。使用 `./build/`
 路径的命令在仓库根目录运行；源码构建见 [README](../README.zh-CN.md#开发)。
 
+Apple Silicon 和 Intel 机型的 Desktop 发布版均要求 macOS 13 或更高版本。
+从源码构建 macOS Desktop 应用还需要 Xcode 命令行工具来编译麦克风采集代码。
+
 ## Linux 发布版安装
 
 从发布附件下载 `install.sh`，使用普通用户运行：
@@ -15,8 +18,8 @@
 sh install.sh
 ```
 
-脚本验证发布包后，会准备 WebKitGTK、桌面图形和托盘运行库，以及 voxl
-构建依赖（Clang/libclang、esbuild、pkg-config、x264、libyuv、Opus、
+脚本验证发布包后，会准备 WebKitGTK、桌面图形、托盘和 PulseAudio 客户端运行库，
+以及 voxl 构建依赖（Clang/libclang、esbuild、pkg-config、x264、libyuv、Opus、
 PulseAudio 和 XCB）。支持 apt-get、dnf、pacman 和 zypper；缺失的系统包通过 sudo
 或 polkit 请求管理员授权。脚本先读取 `/etc/os-release`，刷新软件包元数据并
 检查所有候选包；缺包时统一列出缺项和软件源提示，不会先安装部分依赖。
@@ -59,7 +62,8 @@ sudo apt-get install --no-install-recommends \
 并重新打开 Spool；Xfce 的菜单入口是 **Applications → Development → Spool**。
 
 应用菜单启动项直接运行 Spool，使用 WebKit 的默认渲染配置。
-voxl 屏幕采集需要 X11/Xvfb。
+voxl 屏幕采集需要 X11/Xvfb。项目会议录音使用当前桌面用户的 PulseAudio 或
+`pipewire-pulse` 服务；仅安装客户端库并不会启动音频服务。
 
 Docker 验证**仅供手动运行**，不会加入普通测试或发布自动化。在仓库根目录可选执行：
 

@@ -33,12 +33,13 @@ export async function api<T>(
   path: string,
   body?: unknown,
   signal?: AbortSignal,
+  method = body === undefined ? "GET" : "POST",
 ): Promise<T> {
   const multipart = body instanceof FormData;
   const lazyPath = path.startsWith("/chats/") && !path.includes("/tool-detail?")
     ? path + (path.includes("?") ? "&" : "?") + "tool_details=lazy" : path;
   const response = await fetch(appURL("/api" + lazyPath), {
-    method: body === undefined ? "GET" : "POST",
+    method,
     credentials: "same-origin",
     cache: "no-store",
     signal,

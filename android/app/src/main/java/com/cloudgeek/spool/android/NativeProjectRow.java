@@ -23,6 +23,7 @@ final class NativeProjectRow extends LinearLayout {
     final FrameLayout create, wiki;
     final LinearLayout actions;
     final LinearLayout status;
+    final NativeMeetingPulse meetingPulse;
     private final NativeUi ui;
     private String projectID = "", statusSignature = "";
     private boolean expanded, pointerHovered;
@@ -36,7 +37,17 @@ final class NativeProjectRow extends LinearLayout {
         toggle = ui.row(); toggle.setPadding(ui.dp(8), ui.dp(5), ui.dp(8), ui.dp(5)); toggle.setFocusable(true); toggle.setOnClickListener(view -> expand.run());
         folder = ui.decorativeIcon("project-folder", 15); folder.setColorFilter(ui.text); toggle.addView(folder);
         title = ui.text("", 13, ui.text); ui.fixedLineHeight(title, 15f / 13); ui.preciseText(title); title.setSingleLine(true); title.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        LayoutParams name = new LayoutParams(0, -2, 1); name.setMarginStart(ui.dp(9)); toggle.addView(title, name); addView(toggle, new LayoutParams(0, ui.dp(25), 1));
+        meetingPulse = new NativeMeetingPulse(ui);
+        LinearLayout project = new LinearLayout(ui.context) {
+            @Override protected void onMeasure(int widthSpec, int heightSpec) {
+                title.setMaxWidth(Math.max(0, MeasureSpec.getSize(widthSpec) - (meetingPulse.getVisibility() == GONE ? 0 : ui.dp(22))));
+                super.onMeasure(widthSpec, heightSpec);
+            }
+        };
+        project.setGravity(Gravity.CENTER_VERTICAL);
+        project.addView(title, new LayoutParams(-2, -2));
+        project.addView(meetingPulse, new LayoutParams(ui.dp(22), ui.dp(25)));
+        LayoutParams name = new LayoutParams(0, -2, 1); name.setMarginStart(ui.dp(9)); toggle.addView(project, name); addView(toggle, new LayoutParams(0, ui.dp(25), 1));
         status = ui.row(); status.setTag("project-chat-status"); status.setVisibility(GONE); status.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS); addView(status, new LayoutParams(-2, ui.dp(16)));
         actions=ui.row();addView(actions,new LayoutParams(-2,-2));
         wiki = new FrameLayout(ui.context); wiki.setFocusable(true); wiki.setBackground(ui.states(0, 99, 0, ui.controlHover, 0));
@@ -74,6 +85,8 @@ final class NativeProjectRow extends LinearLayout {
             }
         });
     }
+
+    String projectID() { return projectID; }
 
     void status(JSONArray chats, NativeSessionNotifications notifications) {
         boolean running = false;

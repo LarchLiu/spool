@@ -52,13 +52,17 @@ func (s *Store) readHistory(chat chatmodel.Session) (chatmodel.Session, error) {
 }
 
 func (s *Store) readHistoryContext(ctx context.Context, chat chatmodel.Session) (chatmodel.Session, error) {
+	return s.readNativeHistory(ctx, chat, true)
+}
+
+func (s *Store) readNativeHistory(ctx context.Context, chat chatmodel.Session, allowCodexPaging bool) (chatmodel.Session, error) {
 	chat.Turns = []chatmodel.Turn{}
 	chat.Transcript = chatmodel.Transcript{Parts: []chatmodel.Part{}, Source: string(chat.Backend) + "-native"}
 	chat.History = nil
 	if chat.NativeSessionID == "" && chat.NativeSessionPath == "" {
 		return chat, nil
 	}
-	nativePaging := chat.Backend == chatmodel.BackendCodex && chat.NativeSessionID != "" && !chat.LocalSession
+	nativePaging := allowCodexPaging && chat.Backend == chatmodel.BackendCodex && chat.NativeSessionID != "" && !chat.LocalSession
 	for range 3 {
 		source, err := s.openNativeTranscript(ctx, chat, true)
 		if err != nil {

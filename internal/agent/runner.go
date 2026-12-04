@@ -34,7 +34,11 @@ type AgentRequest struct {
 	Files               []chatmodel.AgentAttachment
 	Approve             chatmodel.ApprovalHandler
 	// SummaryOnly uses a fresh, non-persistent session with no write grants.
-	SummaryOnly  bool
+	SummaryOnly bool
+	// NotesOnly summarizes an untrusted transcript in a fresh, restricted
+	// session. Native history remains available for the read-only review chat.
+	// It requires StageReadOnly and ReapAfterTurn, with no grants or attachments.
+	NotesOnly    bool
 	SystemPrompt string
 	// StageReadOnly is an enforced provider policy for independent task review.
 	// Adapters that cannot implement it must reject the request before execution.
@@ -42,6 +46,17 @@ type AgentRequest struct {
 	// ReapAfterTurn makes Run wait for provider cleanup even on success.
 	ReapAfterTurn bool
 	MCP           *MCPServer
+}
+
+// validateMeetingNotesRequest also runs before choosing a provider process.
+func validateMeetingNotesRequest(request AgentRequest) error {
+	if request.NotesOnly && (!request.Backend.Valid() || !request.StageReadOnly || !request.ReapAfterTurn ||
+		request.SummaryOnly || request.SystemPrompt == "" || request.NativeSessionID != "" || request.NativeSessionPath != "" ||
+		request.MCP != nil || len(request.WritableDirectories) != 0 || len(request.Attachments) != 0 || len(request.Files) != 0 ||
+		!json.Valid([]byte(request.Prompt))) {
+		return fmt.Errorf("meeting notes require a fresh, isolated agent session and transcript JSON; no message was sent")
+	}
+	return nil
 }
 
 // MCPServer is an application-owned local capability. Its token stays the same

@@ -207,6 +207,7 @@ public final class MainActivity extends Activity {
     private boolean adbAvailabilityBusy;
     private static final int ADB_NOTIFICATION_PERMISSION = 13;
     private static final int VOICE_RECORD_PERMISSION = 14;
+    private static final int MEETING_PERMISSION = 15;
     private int adbPermissionPort, adbPermissionSession = -1;
     private NativeGoalRequest voicePermission;
     private boolean voicePermissionPending;
@@ -239,6 +240,11 @@ public final class MainActivity extends Activity {
     private final Runnable adbPoll = this::refreshAdbAvailability;
     private NativeFileBrowser fileBrowser;
     private android.app.Dialog projectPluginWindow;
+    private NativeMeetingCapture meetingCapture;
+    private android.app.AlertDialog localRecordingsDialog;
+    private final Runnable meetingListener = this::updateMeetingIndicators;
+    private Runnable meetingPermission;
+    private String meetingReturnToken = "";
     private final java.util.Map<String,JSONObject> taskNavigationStates=new java.util.HashMap<>();
     private String taskNavigationKey="";
     private NativeChatAttachments wikiAttachments;
@@ -301,7 +307,7 @@ public final class MainActivity extends Activity {
     // Keep lanes for this Activity's lifetime so retired routers finish before
     // a new runtime can reopen the same shared device directory.
     private final Map<String, java.util.concurrent.Executor> connectionLanes = new HashMap<>();
-    private final ServerConnections<Client> serverConnections = new ServerConnections<>();
+    private final ServerConnections<Client> serverConnections = NativeMeetingCapture.CONNECTIONS;
     /** 当前已验证会话的互信目标。不保存到服务器配置。 */
     private JSONArray federationTargets;
     private int federationAttempt;
@@ -488,6 +494,8 @@ public final class MainActivity extends Activity {
             }
         }
         Seq.setContext(getApplicationContext());
+        meetingCapture = NativeMeetingCapture.get(this);
+        captureMeetingReturn(getIntent());
         appUpdates = new NativeAppUpdate(this, this::bindAppUpdates);
         theme = getPreferences(MODE_PRIVATE).getString("theme", "system");
         language = getPreferences(MODE_PRIVATE).getString("language", "system");
@@ -917,6 +925,7 @@ public final class MainActivity extends Activity {
     }
 
     private void render() {
+        bindMeetingLogin();
         rememberAccount();
         boolean reopenFiles = panel.equals("files");
         boolean reopenSidebar = panel.equals("sidebar");
@@ -1343,6 +1352,7 @@ public final class MainActivity extends Activity {
         }
         // A share may follow existing routes, but a newly configured endpoint has not been trusted for ADB.
         if (!sameConnectionAddresses(connectionPlan, validated)) {
+            meetingCapture.disconnect(serverProfiles.selected);
             adbAvailability = null;
             stopAdbShare(); bindAdbSettings();
         }
@@ -1859,6 +1869,7 @@ public final class MainActivity extends Activity {
 
     private void disconnect() {
         if (serverProfiles.active() == null) return;
+        meetingCapture.disconnect(serverProfiles.selected);
         rememberAccount();
         saveServerWorkspace(true);
         connectionWanted = false; routeSelecting = false; routeLoginRequired = false;
@@ -1917,6 +1928,9 @@ public final class MainActivity extends Activity {
     private void clearWorkspaceData(boolean forget) { clearWorkspaceData(forget, false); }
 
     private void clearWorkspaceData(boolean forget, boolean preserveAdb) {
+        meetingPermission = null;
+        if (forget) meetingCapture.revoke(serverProfiles.selected, "");
+        closeLocalRecordings();
         closeProjectPlugin();
         modelSelectionMemory.clear();
         closeChatMenu();
@@ -2027,6 +2041,8 @@ public final class MainActivity extends Activity {
     }
 
     private void logout() {
+        meetingCapture.revoke(serverProfiles.selected, "");
+        if (projectPluginWindow instanceof NativeMeetingWindow) closeProjectPlugin();
         api(
                 "/logout",
                 object(),
@@ -2168,6 +2184,7 @@ public final class MainActivity extends Activity {
             if (server == removed || !server.trusted()) continue;
             if (!server.federationSource.equals(removed.id) && !server.connectionID().equals(removed.id)) continue;
             dependents.add(server);
+            meetingCapture.revoke(server.id, "");
             removeAdbSession(server);
             ServerRuntime runtime = serverRuntimes.remove(server.id);
             if (runtime != null) { stopServerFeed(runtime); if (runtime.router != null) closing.add(runtime.router.stop()); }
@@ -2288,6 +2305,7 @@ public final class MainActivity extends Activity {
 
     private void forgetAccount(ServerProfiles.Server server) {
         if (server == null) return;
+        meetingCapture.revoke(server.id, "");
         AdbSession sharing = adbSessions.get(server.id);
         if (sharing != null) sharing.share.stop();
         discardServerWorkspace(server.id);
@@ -2817,7 +2835,7 @@ public final class MainActivity extends Activity {
             public void navigation(JSONObject value) {
                 if (serverFeedCurrent(server, runtime, feed)) {
                     feed.cache.sidebar.bindPreferences(MainActivity.this, server.id, feed.userID);
-                    acceptServerNavigation(feed.cache, value);
+                    acceptServerNavigation(server.id, feed.cache, value);
                 }
             }
             public void agents(JSONArray value) {
@@ -2905,7 +2923,7 @@ public final class MainActivity extends Activity {
                 || feed.stream != stream || !feed.userID.equals(account) || !feed.csrf.equals(auth)) return;
         if (kind.equals("navigation") && value instanceof JSONObject) {
             if (feed.data != null) feed.data.navigation((JSONObject) value);
-            else acceptServerNavigation(feed.cache, (JSONObject) value);
+            else acceptServerNavigation(server.id, feed.cache, (JSONObject) value);
         }
         else if (kind.equals("agents") && value instanceof JSONArray) feed.cache.agents = (JSONArray) value;
         else if (kind.equals("profiles") && value instanceof JSONObject) acceptServerProfiles(server, feed.cache, (JSONObject) value);
@@ -2921,9 +2939,10 @@ public final class MainActivity extends Activity {
         else if (kind.equals("session_notification") && value instanceof JSONObject) feed.cache.notifications.receive((JSONObject) value, feed.userID, "");
     }
 
-    private void acceptServerNavigation(ServerWorkspace cache, JSONObject value) {
+    private void acceptServerNavigation(String server, ServerWorkspace cache, JSONObject value) {
         cache.sidebar.acceptPreferences(value.optJSONObject("sidebar"));
         cache.projects = array(value, "projects");
+        meetingCapture.checkProjects(server, cache.userID, cache.projects);
         JSONArray incoming = array(value, "chats");
         pruneComposerDrafts(cache.drafts, cache.projects, cache.chats, incoming, "");
         cache.chats = NativeNavigation.merge(cache.chats, incoming);
@@ -2934,7 +2953,8 @@ public final class MainActivity extends Activity {
             JSONObject metadata = at(incoming, i);
             if (!cache.chatID.equals(metadata.optString("id"))) continue;
             cache.chat = NativeChatState.copy(cache.chat);
-            for (String field : new String[] {"title", "participants", "can_control", "origin_kind", "task_id", "session_role"}) NativeChatState.put(cache.chat, field, metadata.opt(field));
+            for (String field : new String[] {"title", "participants", "origin_kind", "task_id", "session_role"}) NativeChatState.put(cache.chat, field, metadata.opt(field));
+            NativeChatState.copyCapabilities(cache.chat, metadata);
             break;
         }
         cache.sidebar.select(cache.projectID, cache.chatID, cache.projects, cache.chats);
@@ -3206,6 +3226,7 @@ public final class MainActivity extends Activity {
         NativeUi.Header header = ui.new Header(tr("Workspace", "工作空间"), projectName(),
                 this::openSidebar, this::openOnlinePeople, () -> openFiles("."));
         workspaceHeader = header;
+        updateMeetingIndicators();
         updateHeaderPeople();
         heading = header.title;
         subheading = header.subtitle;
@@ -3371,15 +3392,29 @@ public final class MainActivity extends Activity {
         return tr("Local agent workspace", "本地 agent 工作空间");
     }
 
-    private boolean writable() {
-        boolean authorized = false;
-        for (int i = 0; i < projects.length(); i++) authorized |= at(projects, i).optString("id").equals(projectID);
-        if (user == null || !authorized || !chatID.isEmpty() && (chat == null || !chatID.equals(chat.optString("id")))) return false;
-        if (chat != null) return chat.optBoolean("can_control", false);
+    private JSONObject chatProject() {
+        if (user == null || !chatID.isEmpty() && (chat == null || !chatID.equals(chat.optString("id")))) return null;
         for (int i = 0; i < projects.length(); i++)
-            if (at(projects, i).optString("id").equals(projectID))
-                return at(projects, i).optBoolean("can_create", true);
-        return false;
+            if (at(projects, i).optString("id").equals(projectID)) return at(projects, i);
+        return null;
+    }
+
+    private boolean writable() {
+        JSONObject project = chatProject();
+        return project != null && (chat == null ? project.optBoolean("can_create", true) : NativeChatState.canEdit(chat));
+    }
+
+    private boolean stoppable() {
+        return chatProject() != null && NativeChatState.canStop(chat);
+    }
+
+    private boolean canRespondToApproval() {
+        return chatProject() != null && chat != null && !"meetings".equals(chat.optString("project_plugin"))
+                && chat.optBoolean("can_control");
+    }
+
+    private boolean showStop(JSONObject activeTurn, boolean hasDraft) {
+        return activeTurn != null && (!writable() || !hasDraft);
     }
 
     private boolean canUploadFiles() {
@@ -3402,11 +3437,10 @@ public final class MainActivity extends Activity {
         if (remoteAgents != null) remoteAgents.bind(authEpoch + "\n" + serverProfiles.selected + "\n" + projectID + "\n" + draftVersion,
                 chatID, user != null && user.optString("source_server_id").isEmpty() && !routeLoginRequired,
                 foreground && !destroyed, writable(), busy, running, federationTargets);
-        boolean remote = remoteAgents != null && remoteAgents.targeted();
+        boolean remote = writable() && remoteAgents != null && remoteAgents.targeted();
         boolean remoteBusy = remoteAgents != null && remoteAgents.busy();
-        boolean taskSession = chat != null && chat.optString("origin_kind").equals("project_task");
-        boolean showVoice = asrReady && !remote && !taskSession && !projectID.isEmpty();
-        if (!showVoice || !writable() || (voiceInputScope != null && !voiceInputCurrent())) resetVoiceInput();
+        boolean showVoice = asrReady && !remote && writable() && !projectID.isEmpty();
+        if (!showVoice || (voiceInputScope != null && !voiceInputCurrent())) resetVoiceInput();
         if (voiceMode && composer.hasFocus()) {
             ((android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE))
                     .hideSoftInputFromWindow(composer.getWindowToken(), 0);
@@ -3420,7 +3454,7 @@ public final class MainActivity extends Activity {
         composerView.commands.error(goalError, () -> { goalError = ""; updateComposer(); });
         updateFailedSends();
         boolean editing = delivering() && editingQueue;
-        boolean enabled = writable() && !editing && !remoteBusy && !taskSession && !voiceMode;
+        boolean enabled = writable() && !editing && !remoteBusy && !voiceMode;
         boolean focused = composer.hasFocus();
         composer.setEnabled(enabled);
         composer.setFocusable(enabled);
@@ -3436,7 +3470,7 @@ public final class MainActivity extends Activity {
         modelButton.setVisibility(projectID.isEmpty() ? View.GONE : View.VISIBLE);
         permissionButton.setVisibility(projectID.isEmpty() || remote ? View.GONE : View.VISIBLE);
         boolean hasDraft = !NativeGoalCommand.trim(composer.getText().toString()).isEmpty() || !draft().files.isEmpty();
-        boolean showStop = activeTurn != null && !hasDraft;
+        boolean showStop = showStop(activeTurn, hasDraft);
         if (voiceClip != null) {
             send.setKind("send");
             send.setContentDescription(ui.t("Send voice message"));
@@ -3452,8 +3486,8 @@ public final class MainActivity extends Activity {
         } else {
             send.setKind(showStop ? stopping ? "spinner" : "stop" : "send");
             send.setContentDescription(ui.t(showStop ? stopping ? "Stopping…" : "Stop response" : "Send message"));
-            send.setEnabled(writable() && !taskSession && (voiceSend == null || showStop)
-                    && (activeTurn != null ? hasDraft ? queueingDraft(activeTurn) && !delivering() : !stopping
+            send.setEnabled(showStop ? stoppable() && !stopping : writable() && voiceSend == null
+                    && (activeTurn != null ? queueingDraft(activeTurn) && !delivering()
                     : !editing && !busy && selectedAgentAvailable() && permissionReady() && hasDraft));
         }
         if (remote) {
@@ -3525,6 +3559,7 @@ public final class MainActivity extends Activity {
                 () -> { closeDrawer(); openAvatarPicker(); }, this::openSettings, this::logout, this::loginFromSidebar, this::openAppearance);
         next.chatOptions((value, anchor) -> openChatOptions(value, anchor, false));
         next.projectPlugins(this::openProjectPlugin);
+        next.localRecordingsAction(this::openLocalRecordings);
         next.taskRead(this::readProjectFile);
         next.taskNavigate((project,task)->{openProjectPlugin(NativeProjectPlugins.TASKS,project);if(projectPluginWindow instanceof NativeTaskWorkspace)((NativeTaskWorkspace)projectPluginWindow).selectTask(task);});
         return next;
@@ -3624,6 +3659,8 @@ public final class MainActivity extends Activity {
     }
 
     private void renderNavigation() {
+        bindMeetingLogin();
+        updateMeetingIndicators();
         if (!restoringTrustedServer.isEmpty()) {
             ServerProfiles.Server saved = serverProfiles.entries.stream().filter(server -> server.id.equals(restoringTrustedServer)).findFirst().orElse(null);
             ServerProfiles.Server source = saved == null ? null : serverProfiles.entries.stream().filter(server -> server.id.equals(saved.federationSource)).findFirst().orElse(null);
@@ -3658,6 +3695,8 @@ public final class MainActivity extends Activity {
         JSONObject account = signedIn ? ServerProfiles.displayAccount(person(user.optString("id")))
                 : serverProfiles.active() == null ? new JSONObject() : serverProfiles.active().account;
         target.connection(account, action, pending);
+        target.meetingRecording(visibleMeeting());
+        target.localRecordingsAvailable(meetingCapture.ownsQueue(meetingLogin()));
         target.notifications(showWorkspace ? sessionNotifications : new NativeSessionNotifications());
         target.bind(signedIn ? person(user.optString("id")) : new JSONObject(), showWorkspace ? projects : new JSONArray(),
                 showWorkspace ? chats : new JSONArray(), showWorkspace ? projectID : "", showWorkspace ? chatID : "",
@@ -3737,6 +3776,12 @@ public final class MainActivity extends Activity {
         workspaceCached = true;
         workspaceUserID = user == null ? workspaceUserID : user.optString("id");
         projects = array(value, "projects");
+        if (user != null) meetingCapture.checkProjects(serverProfiles.selected, user.optString("id"), projects);
+        if (projectPluginWindow instanceof NativeMeetingWindow window) {
+            boolean authorized = false;
+            for (int i = 0; i < projects.length(); i++) if (window.scope().project().equals(at(projects, i).optString("id"))) authorized = true;
+            if (!authorized) closeProjectPlugin();
+        }
         if (projectUpload != null) projectUpload.permissionsChanged();
         if (fileBrowser != null) fileBrowser.uploadPermissionsChanged();
         JSONArray incoming = array(value, "chats"), previous = chats;
@@ -3777,7 +3822,7 @@ public final class MainActivity extends Activity {
                             chat.put("title", next.opt("title"));
                             chat.put("participants", next.opt("participants"));
                         }
-                        chat.put("can_control", next.optBoolean("can_control"));
+                        NativeChatState.copyCapabilities(chat, next);
                         if (heading != null) heading.setText(chat.optString("title"));
                         if (subheading != null) subheading.setText(projectName());
                     } catch (Exception ignored) {
@@ -3861,7 +3906,7 @@ public final class MainActivity extends Activity {
             }
             public boolean canManage() {
                 JSONObject current = current();
-                if (current == null || !current.optBoolean("can_control")) return false;
+                if (!NativeChatState.canEdit(current)) return false;
                 if (target.equals(chatID)) return writable();
                 for (int i = 0; i < projects.length(); i++)
                     if (at(projects, i).optString("id").equals(current.optString("project_id"))) return true;
@@ -4177,7 +4222,7 @@ public final class MainActivity extends Activity {
     private void renderTurnStatus(JSONObject page, NativeTurnPresentation value, String key, NativeKeyedViews children) {
         JSONObject approval = value.approval;
         if (approval != null) children.use(key + "/approval/" + approval.optString("id"),
-                new JSONArray().put(approval).put(writable()).put(value.turn.optString("id")), () -> approvalCard(page.optString("id"), value.turn.optString("id"), approval));
+                new JSONArray().put(approval).put(canRespondToApproval()).put(value.turn.optString("id")), () -> approvalCard(page.optString("id"), value.turn.optString("id"), approval));
         NativeTurnError.State error = activityState(page, value.turn).error;
         error.update(value.error, value.turn.optLong("finished_at"));
         if (!value.error.isEmpty()) children.use(key + "/error", new JSONArray().put(value.error).put(error.finishedAt), () -> new NativeTurnError(ui, error));
@@ -4286,13 +4331,13 @@ public final class MainActivity extends Activity {
         String unavailable = approval.optString("unavailable");
         if (!unavailable.isEmpty()) card.addView(ui.text(ui.t(unavailable), 12, ui.muted));
         NativeApprovalForm form = new NativeApprovalForm(ui, approval);
-        form.setEnabled(writable()); card.addView(form);
+        form.setEnabled(canRespondToApproval()); card.addView(form);
         if (array(approval, "decisions").length() == 0) card.addView(ui.text(ui.t("Approval applies only to this request. No permanent rules are saved."), 10, ui.muted));
         TextView decisionDetail = ui.text("", 11, ui.muted); decisionDetail.setTextIsSelectable(true); card.addView(decisionDetail);
         boolean[] sending = {false}, resolved = {false};
         NativeApprovalActions[] actions = new NativeApprovalActions[1];
         actions[0] = new NativeApprovalActions(ui, approval, decisionDetail, choice -> {
-            if (sending[0] || resolved[0] || destroyed || !foreground || session != authEpoch || selection != selectionEpoch || !ownerChat.equals(chatID) || !writable()) return;
+            if (sending[0] || resolved[0] || destroyed || !foreground || session != authEpoch || selection != selectionEpoch || !ownerChat.equals(chatID) || !canRespondToApproval()) return;
             JSONObject pending = null;
             for (int i = 0; i < array(chat, "turns").length(); i++) {
                 JSONObject candidate = at(array(chat, "turns"), i);
@@ -4305,10 +4350,10 @@ public final class MainActivity extends Activity {
             catch (IllegalArgumentException invalid) { toast(invalid); return; }
             sending[0] = true; form.setEnabled(false); actions[0].setEnabled(false);
             api("/chats/" + ownerChat + "/approvals", body, result -> { resolved[0] = true; }, error -> {
-                sending[0] = false; form.setEnabled(writable()); actions[0].setEnabled(writable()); toast(error);
+                sending[0] = false; form.setEnabled(canRespondToApproval()); actions[0].setEnabled(canRespondToApproval()); toast(error);
             });
         });
-        actions[0].setEnabled(writable());
+        actions[0].setEnabled(canRespondToApproval());
         LinearLayout.LayoutParams actionParams = new LinearLayout.LayoutParams(-1, -2); actionParams.topMargin = dp(16);
         card.addView(actions[0], actionParams);
         return card;
@@ -4770,7 +4815,7 @@ public final class MainActivity extends Activity {
             voicePermission = null;
             stopVoiceCapture();
         } else {
-            if (!asrReady || !foreground || settingsOpen || routeLoginRequired || !writable()
+            if (meetingCapture.busyOnDevice() || !asrReady || !foreground || settingsOpen || routeLoginRequired || !writable()
                     || remoteAgents != null && remoteAgents.targeted()
                     || chat != null && "project_task".equals(chat.optString("origin_kind"))) return;
             voiceMode = true;
@@ -4780,7 +4825,7 @@ public final class MainActivity extends Activity {
     }
 
     private boolean canSendVoice() {
-        if (!asrReady || !foreground || destroyed || settingsOpen || routeLoginRequired || client == null || composer == null
+        if (meetingCapture.busyOnDevice() || !asrReady || !foreground || destroyed || settingsOpen || routeLoginRequired || client == null || composer == null
                 || !writable() || busy || delivering() || voiceSend != null || voiceRecorder != null || projectID.isEmpty()) return false;
         if (remoteAgents != null && remoteAgents.targeted()) return false;
         if (chat != null && "project_task".equals(chat.optString("origin_kind"))) return false;
@@ -5327,7 +5372,11 @@ public final class MainActivity extends Activity {
     }
 
     private void sendOrStop() {
-        if (!writable()) return;
+        JSONObject activeTurn = NativeChatState.runningTurn(chat);
+        if (!writable()) {
+            if (activeTurn != null) stopResponse(activeTurn);
+            return;
+        }
         if (voiceClip != null) {
             if (voiceInputCurrent() && canSendVoice()) sendVoice(takeVoiceClip());
             return;
@@ -5356,7 +5405,6 @@ public final class MainActivity extends Activity {
             });
             return;
         }
-        JSONObject activeTurn = NativeChatState.runningTurn(chat);
         if (activeTurn != null) {
             if (!NativeGoalCommand.trim(composer.getText().toString()).isEmpty() || !draft().files.isEmpty()) deliver(false);
             else stopResponse(activeTurn);
@@ -5569,6 +5617,7 @@ public final class MainActivity extends Activity {
     }
 
     private void stopResponse(JSONObject turn) {
+        if (!stoppable()) return;
         String id = turn.optString("id");
         if (stoppingTurns.contains(id)) return;
         NativeSubmission<Attachment> pending = activeSubmission(turn);
@@ -6614,7 +6663,173 @@ public final class MainActivity extends Activity {
         fileBrowser.start();
     }
 
+    private NativeMeetingNetwork.Login meetingLogin() {
+        if (client == null || user == null || routeLoginRequired || csrf.isEmpty() || serverProfiles.active() == null) return null;
+        return new NativeMeetingNetwork.Login(serverProfiles.selected, client.serverURL(), user.optString("id"), client, csrf, locale());
+    }
+
+    private void bindMeetingLogin() {
+        if (meetingCapture == null) return;
+        NativeMeetingNetwork.Login login = meetingLogin();
+        if (login != null) meetingCapture.login(login);
+        if (!meetingReturnToken.isEmpty()) main.post(this::openNotificationMeeting);
+    }
+
+    private NativeMeetingCapture.Snapshot visibleMeeting() {
+        if (meetingCapture == null || user == null || routeLoginRequired) return null;
+        NativeMeetingCapture.Snapshot live = meetingCapture.snapshot();
+        return live != null && live.scope().server().equals(serverProfiles.selected)
+                && live.scope().account().equals(user.optString("id")) ? live : null;
+    }
+
+    private void updateMeetingIndicators() {
+        NativeMeetingCapture.Snapshot live = visibleMeeting();
+        if (workspaceHeader != null) {
+            NativeMeetingCapture.Snapshot current = live != null && live.scope().project().equals(projectID) ? live : null;
+            workspaceHeader.meetingPulse.bind(current, () -> openMeetings(projectID, ""));
+        }
+        boolean ownsQueue = meetingCapture != null && meetingCapture.ownsQueue(meetingLogin());
+        if (sidebar != null) {
+            sidebar.meetingRecording(live);
+            sidebar.localRecordingsAvailable(ownsQueue);
+        }
+        if (preparedSidebar != null) {
+            preparedSidebar.meetingRecording(live);
+            preparedSidebar.localRecordingsAvailable(ownsQueue);
+        }
+        if (!ownsQueue) closeLocalRecordings();
+    }
+
+    private void openLocalRecordings() {
+        if (!foreground || destroyed || ui == null || !meetingCapture.ownsQueue(meetingLogin())) return;
+        closeDrawer(); closeProjectPlugin(); closeLocalRecordings();
+        NativeMeetingQueueDialog.show(ui, meetingCapture, this::meetingLogin, project -> {
+            for (int i = 0; i < projects.length(); i++) {
+                JSONObject item = at(projects, i);
+                if (project.equals(item.optString("id"))) return item.optString("name", project);
+            }
+            return project;
+        }, dialog -> localRecordingsDialog = dialog,
+                dialog -> { if (localRecordingsDialog == dialog) localRecordingsDialog = null; });
+    }
+
+    private void closeLocalRecordings() {
+        android.app.AlertDialog dialog = localRecordingsDialog;
+        localRecordingsDialog = null;
+        if (dialog != null) dialog.dismiss();
+    }
+
+    private void captureMeetingReturn(Intent intent) {
+        if (intent != null && MeetingRecorderService.RETURN.equals(intent.getAction())) {
+            String token = intent.getStringExtra(MeetingRecorderService.TOKEN);
+            if (token != null && meetingCapture.notificationScope(token) != null) meetingReturnToken = token;
+        }
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        captureMeetingReturn(intent);
+        openNotificationMeeting();
+    }
+
+    private void openNotificationMeeting() {
+        if (!foreground || meetingReturnToken.isEmpty() || ui == null) return;
+        NativeMeetingSpool.Scope scope = meetingCapture.notificationScope(meetingReturnToken);
+        if (scope == null) { meetingReturnToken = ""; return; }
+        if (!scope.server().equals(serverProfiles.selected)) {
+            if (serverProfiles.entries.stream().anyMatch(server -> server.id.equals(scope.server()))) selectServer(scope.server());
+            else meetingReturnToken = "";
+            return;
+        }
+        NativeMeetingNetwork.Login auth = meetingLogin();
+        if (!meetingCapture.ownsQueue(auth)) return;
+        if (!auth.matches(scope)) { meetingReturnToken = ""; return; }
+        NativeMeetingCapture.CaptureFailure failure = meetingCapture.captureFailure(scope, meetingReturnToken);
+        if (failure != null && (failure.error().equals(NativeMeetingCapture.MISSING_CHUNK)
+                || failure.error().equals(NativeMeetingCapture.STORAGE_LIMIT))) {
+            meetingReturnToken = "";
+            openLocalRecordings();
+            return;
+        }
+        // Restoring a project view still requires current navigation data.
+        if (!workspaceCached || !auth.account().equals(workspaceUserID)) return;
+        meetingReturnToken = "";
+        for (int i = 0; i < projects.length(); i++) {
+            if (scope.project().equals(at(projects, i).optString("id"))) {
+                openMeetings(scope.project(), failure == null ? "" : failure.id());
+                return;
+            }
+        }
+        openLocalRecordings();
+    }
+
+    private void openMeetings(String project, String id) {
+        if (!foreground || destroyed || project.isEmpty()) return;
+        NativeMeetingCapture.Snapshot live = visibleMeeting();
+        boolean reattach = live != null && live.scope().project().equals(project);
+        NativeMeetingNetwork.Login login = meetingLogin();
+        if (!reattach && login == null) { toast(new IOException(ui.t("Connect to this server"))); return; }
+        NativeMeetingSpool.Scope scope = reattach ? live.scope() : login.scope(project);
+        if (projectPluginWindow instanceof NativeMeetingWindow current && current.scope().equals(scope)) {
+            if (reattach) current.followRecording();
+            return;
+        }
+        String name = project;
+        for (int i = 0; i < projects.length(); i++) if (project.equals(at(projects, i).optString("id"))) name = at(projects, i).optString("name");
+        final String projectName = name;
+        closeDrawer(); closeProjectPlugin();
+        if (voicePlayer != null) voicePlayer.stopAll();
+        NativeMeetingWindow window = new NativeMeetingWindow(ui, scope, meetingCapture, name, this::meetingLogin, io,
+                (title, failed) -> startMeeting(scope, projectName, title, failed), idToOpen -> {
+                    NativeMeetingNetwork.Login auth = meetingLogin();
+                    if (auth == null || !auth.matches(scope)) return;
+                    projectID = scope.project();
+                    openChat(idToOpen);
+                }, id);
+        projectPluginWindow = window;
+        window.setOnDismissListener(dialog -> { if (projectPluginWindow == window) closeProjectPlugin(); });
+        window.show();
+    }
+
+    private void startMeeting(NativeMeetingSpool.Scope scope, String name, String title, java.util.function.Consumer<Exception> failed) {
+        if (!foreground || !(projectPluginWindow instanceof NativeMeetingWindow window) || !window.scope().equals(scope)) return;
+        if (meetingPermission != null || voicePermissionPending || adbPermissionSession != -1) return;
+        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            meetingPermission = () -> {
+                if (projectPluginWindow != window || !window.isShowing() || !foreground) return;
+                if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+                    failed.accept(new IOException(ui.t("Microphone access was denied")));
+                else startMeeting(scope, name, title, failed);
+            };
+            requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO}, MEETING_PERMISSION);
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            meetingPermission = () -> {
+                if (projectPluginWindow == window && window.isShowing() && foreground) beginMeeting(scope, name, title, failed);
+            };
+            requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, MEETING_PERMISSION);
+            return;
+        }
+        beginMeeting(scope, name, title, failed);
+    }
+
+    private void beginMeeting(NativeMeetingSpool.Scope scope, String name, String title, java.util.function.Consumer<Exception> failed) {
+        NativeMeetingNetwork.Login auth = meetingLogin();
+        if (auth == null || !auth.matches(scope)) return;
+        android.app.NotificationManager notifications = getSystemService(android.app.NotificationManager.class);
+        android.app.NotificationChannel channel = notifications.getNotificationChannel(MeetingRecorderService.CHANNEL);
+        if (!notifications.areNotificationsEnabled() || channel != null && channel.getImportance() == android.app.NotificationManager.IMPORTANCE_NONE) {
+            failed.accept(new IOException(ui.t("meetings.notificationsRequired")));
+            return;
+        }
+        stopVoiceCapture();
+        meetingCapture.start(auth, scope.project(), name, title, failed);
+        if (projectPluginWindow instanceof NativeMeetingWindow window) window.followRecording();
+    }
+
     private void openProjectPlugin(String plugin, String project) {
+        if (NativeProjectPlugins.MEETINGS.equals(plugin)) { openMeetings(project, ""); return; }
         if (user == null || routeLoginRequired) return;
         if (!connected || client == null) {
             toast(new IOException(ui.t("Connect to this server")));
@@ -7071,6 +7286,11 @@ public final class MainActivity extends Activity {
 
     @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == MEETING_PERMISSION) {
+            Runnable attempt = meetingPermission; meetingPermission = null;
+            if (attempt != null) attempt.run();
+            return;
+        }
         if (requestCode == VOICE_RECORD_PERMISSION) {
             NativeGoalRequest origin = voicePermission;
             voicePermission = null;
@@ -7168,6 +7388,11 @@ public final class MainActivity extends Activity {
     protected void onStart() {
         super.onStart();
         foreground = true;
+        meetingCapture.observe(meetingListener);
+        if (projectPluginWindow instanceof NativeMeetingWindow window) window.foreground();
+        bindMeetingLogin();
+        updateMeetingIndicators();
+        openNotificationMeeting();
         if (relayDiscovery != null) relayDiscovery.refresh();
         monitor.setActive(settingsOpen);
         recovery.setActive(true);
@@ -7188,7 +7413,7 @@ public final class MainActivity extends Activity {
 
     @Override public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
-        if (focused) { readSessionNotification(); resumeWorkspace(); }
+        if (focused) { readSessionNotification(); resumeWorkspace(); openNotificationMeeting(); }
         else if (voiceRecorder != null) {
             stopVoiceCapture();
             updateComposer();
@@ -7199,6 +7424,9 @@ public final class MainActivity extends Activity {
     protected void onStop() {
         if (remoteAgents != null) remoteAgents.suspend();
         foreground = false;
+        meetingCapture.remove(meetingListener);
+        closeLocalRecordings();
+        if (projectPluginWindow instanceof NativeMeetingWindow window) window.background();
         if (voiceRecorder != null) {
             stopVoiceCapture();
             updateComposer();

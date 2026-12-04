@@ -365,13 +365,6 @@ try {
   assert.equal(await composer.inputValue(), "New draft in A");
   assert.equal(await preview.count(), 0);
 
-  stage = "Linux 桌面录音回退提示";
-  await page.evaluate(() => { window.spoolDesktopVoiceUnavailable = true; });
-  await toVoice.click();
-  await record.press("Enter");
-  await page.getByText("Open this chat in your browser to record a voice message.", { exact: true }).waitFor();
-  assert.equal(await page.evaluate(() => window.__mic.asks), 5);
-
   stage = "暂停后重新校验播放权限";
   await page.evaluate(() => {
     const Audio = window.Audio;
@@ -405,7 +398,6 @@ try {
     return page.evaluate(() => window.__voiceURLs.at(-1));
   };
   const waitForRevocation = url => page.waitForFunction(value => fetch(value).then(() => false, () => true), url);
-  await page.evaluate(() => { window.spoolDesktopVoiceUnavailable = false; });
 
   stage = "离开新建草稿后创建成功、上传失败并重试";
   await newChat();

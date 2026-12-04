@@ -196,7 +196,7 @@ func (c *Client) requestWithHTTP(ctx context.Context, client *http.Client, metho
 	if err != nil {
 		return nil, err
 	}
-	if method != http.MethodGet && method != http.MethodPost {
+	if method != http.MethodGet && method != http.MethodPost && method != http.MethodPatch {
 		return nil, errors.New("unsupported API method")
 	}
 	req, err := http.NewRequestWithContext(ctx, method, address, body)
@@ -212,7 +212,7 @@ func (c *Client) requestWithHTTP(ctx context.Context, client *http.Client, metho
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
 	}
-	if method == http.MethodPost {
+	if method == http.MethodPost || method == http.MethodPatch {
 		req.Header.Set("X-CSRF-Token", csrf)
 	}
 	resp, err := client.Do(req)
@@ -256,6 +256,9 @@ func encodeResponse(resp *http.Response) (string, error) {
 
 // Request retains session cookies privately; credentials never cross the Go boundary.
 func (c *Client) Request(method, path, body, csrf, language string) (string, error) {
+	if method != http.MethodGet && method != http.MethodPost {
+		return "", errors.New("unsupported API method")
+	}
 	timeout := 30 * time.Second
 	if parsed, err := url.ParseRequestURI(path); err == nil && method == http.MethodPost && strings.HasSuffix(parsed.Path, "/git") {
 		timeout = 105 * time.Second

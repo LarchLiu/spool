@@ -317,36 +317,14 @@ func (p *panel) authorizeScreenshotFrom(source screenshotOrigin, request screens
 	}()
 }
 
-// PermissionFlow destroys its native guide on the UI thread before returning.
-// Keep that thread pumping while canceled screenshot work finishes; OnQuit may
-// only wait after done is closed, otherwise the guide and quit wait on each other.
-func (p *panel) deferQuitForScreenshot(event *mygo.QuitEvent) {
+// PermissionFlow 要在主线程销毁原生引导窗口；等待完成时须保持主线程运行。
+func (p *panel) cancelScreenshotForQuit() <-chan struct{} {
 	if p.screenshotCancel == nil {
-		return
+		return nil
 	}
 	p.screenshotCancel()
 	p.closeScreenshotWindows()
-	if event.SessionEnding {
-		return
-	}
-	select {
-	case <-p.screenshotDone:
-		return
-	default:
-	}
-	event.PreventDefault()
-	if p.screenshotQuitPending {
-		return
-	}
-	p.screenshotQuitPending = true
-	done := p.screenshotDone
-	go func() {
-		<-done
-		p.window.Update(func() {
-			p.screenshotQuitPending = false
-			mygo.App.Quit()
-		})
-	}()
+	return p.screenshotDone
 }
 
 func (p *panel) closeScreenshotWindows() {

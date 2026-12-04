@@ -8,5 +8,5 @@ export interface ProjectPluginDescriptor {
   openLabel: MessageKey;
   fallbackLabel: MessageKey;
   page: string;
-  icon: "book-open" | "columns";
+  icon: "book-open" | "columns" | "audio-lines";
 }

@@ -73,7 +73,9 @@ import {
 } from "./workspace-stream";
 import {
   adoptCreatedChat,
-  canControlChat,
+  canEditChat,
+  canStopChat,
+  chatCapabilities,
   optimisticChat,
   reconcile,
   reconcileMetadata,
@@ -138,9 +140,11 @@ import { TaskWorkspace } from "./taskflow/workspace";
 import type { TaskNavigation } from "./taskflow/sidebar";
 import {
   desktopProjectPluginURL,
+  MeetingIndicator,
   projectPlugins,
   projectPluginURL,
 } from "./project-plugins";
+import { useDesktopMeeting } from "./desktop-meetings";
 import { loadFederationTargets, type FederationTarget } from "./desktop-federation";
 import { FileSidebar, type FileSelection } from "./file-sidebar";
 import { LocalFileContext } from "./local-file-context";
@@ -343,6 +347,9 @@ function App() {
   const chatLoading = !!chatID && chat?.id !== chatID;
   const sidebarPreferences = useSidebarPreferences(user?.id, fail);
   const sessionNotifications = useSessionNotifications(user?.id, chatID);
+  const meetingRecorder = useDesktopMeeting(user?.id || "");
+  const localMeeting = meetingRecorder.snapshot.state;
+  const headingProject = projects.find((p) => p.id === (selectedChat?.project_id ?? project));
   const [online, setOnline] = useState<Online[]>([]),
     [posting, setPosting] = useState(false),
     [connected, setConnected] = useState(true),
@@ -1111,7 +1118,7 @@ function App() {
       .then((chat) => {
         if (!current()) return;
         consume();
-        if (!chat.project_plugin) {
+        if (!chat.project_plugin || chat.project_plugin === "meetings") {
           directInbox.close();
           openChat(chat);
           return;
@@ -1283,7 +1290,7 @@ function App() {
           ...(next.updated_at >= old.updated_at
             ? { title: next.title, participants: next.participants }
             : {}),
-          can_control: next.can_control,
+          ...chatCapabilities(next),
         };
       });
       pruneComposerDrafts(p, navigationChats);
@@ -1536,7 +1543,7 @@ function App() {
           setChats((old) =>
             old.map((item) =>
               item.id === v.id && item.updated_at <= v.updated_at
-                ? { ...item, title: v.title, participants: v.participants }
+                ? { ...item, title: v.title, participants: v.participants, ...chatCapabilities(v) }
                 : item,
             ),
           );
@@ -1656,10 +1663,8 @@ function App() {
   const canCreate =
     projects.find((p) => p.id === project)?.can_create !== false;
   const composerWritable =
-    composerReady &&
-    !!user &&
-    chat?.origin_kind !== "project_task" &&
-    (chat ? canControlChat(chat, user.id) : canCreate);
+    composerReady && !!user && (chat ? canEditChat(chat, user.id) : canCreate);
+  const composerStoppable = composerReady && !!user && !!chat && canStopChat(chat, user.id);
   useEffect(() => {
     // Phone navigation must not open the IME when the conversation becomes ready.
     if (!composerWritable || !autoFocusComposer) return;
@@ -2697,12 +2702,8 @@ function App() {
   }, [voiceRecording.recording, voiceRecording.starting]);
   function startVoiceRecording() {
     if (!voiceSendReady || document.visibilityState === "hidden") return;
-    if ((window as Window & { spoolDesktopVoiceUnavailable?: boolean }).spoolDesktopVoiceUnavailable) {
-      setError(t("Open this chat in your browser to record a voice message."));
-    } else {
-      setError("");
-      void voiceRecording.start();
-    }
+    setError("");
+    void voiceRecording.start();
   }
   function submitDraft(steer = false) {
     if (voiceRecording.recording || voiceRecording.starting) return;
@@ -2821,7 +2822,7 @@ function App() {
     }
   }
   async function stop() {
-    if (!chat || !activeTurn || !composerWritable) return;
+    if (!chat || !activeTurn || !composerStoppable) return;
     const target = chat;
     const owner = user?.id;
     const pending = activeSubmission;
@@ -2967,6 +2968,8 @@ function App() {
     waiting.postMessage({ type: "SKIP_WAITING" });
   }
   const composerSelection = remote.target ? remote.selection : { backend, model, effort };
+  const showStop = !!activeTurn && (!composerWritable || !remote.target && !hasDraft);
+  const voiceAction = composerWritable && (voiceMode || !!recordedVoice);
   const remoteModelSelectionMemory = useMemo(
     () => new ModelSelectionMemory(),
     [serverSelection, user?.id, remote.target?.server.id, remote.target?.project.id],
@@ -3124,6 +3127,8 @@ function App() {
         projects={projects}
         chats={chats}
         notifications={sessionNotifications.notifications}
+        localMeeting={localMeeting}
+        onDiscardLocalMeeting={meetingRecorder.reload}
         pinned={sidebarPreferences.pinned}
         collapsed={sidebarPreferences.collapsed}
         onToggleSection={sidebarPreferences.toggleSection}
@@ -3191,7 +3196,7 @@ function App() {
                     t={t}
                     pinned={sidebarPreferences.pinned.includes(selectedChat.id)}
                     onTogglePin={() => sidebarPreferences.togglePin(selectedChat.id)}
-                    canManage={canControlChat(selectedChat, user!.id)}
+                    canManage={canEditChat(selectedChat, user!.id)}
                     onRename={(title) => renameChat(selectedChat, title)}
                     onArchive={() => removeChat(selectedChat, "archive")}
                     onDelete={() => removeChat(selectedChat, "delete")}
@@ -3206,9 +3211,13 @@ function App() {
                   </strong>
                 )}
               </div>
-              <span>
-                {projects.find((p) => p.id === project)?.name ||
-                  (serverStart ? t("Workspace") : t("Local agent workspace"))}
+              <span className="heading-project">
+                <span className="heading-project-name">
+                  {headingProject?.name || (serverStart ? t("Workspace") : t("Local agent workspace"))}
+                </span>
+                {headingProject && !serverStart && (
+                  <MeetingIndicator state={localMeeting} project={headingProject.id} account={user?.id || ""} t={t} />
+                )}
               </span>
             </div>
           </div>
@@ -3847,10 +3856,10 @@ function App() {
                   />
                 )}
                 <ComposerSendButton
-                  active={!remote.target && !!activeTurn && !hasDraft}
-                  stopping={!remote.target && stopping && !hasDraft}
-                  recordedVoice={!!recordedVoice}
-                  voiceCapture={voiceMode && !recordedVoice ? {
+                  active={showStop}
+                  stopping={showStop && stopping}
+                  recordedVoice={voiceAction && !!recordedVoice}
+                  voiceCapture={voiceAction && !recordedVoice ? {
                     active: voiceRecording.recording || voiceRecording.starting,
                     start: startVoiceRecording,
                     finish: voiceRecording.finish,
@@ -3859,16 +3868,13 @@ function App() {
                   t={t}
                   onStop={() => void stop()}
                   disabled={
-                    voiceMode || recordedVoice ? !voiceSendReady && !voiceRecording.recording && !voiceRecording.starting :
-                    (remote.target ? !composerWritable || !remote.ready || !draft.trim() || !!files.length || posting || remote.busy || preparingFiles : activeTurn
-                      ? !composerWritable ||
-                        (hasDraft ? preparingFiles || delivering : stopping)
-                      : !composerWritable ||
-                        !selectedAvailable ||
-                        !hasDraft ||
-                        !permissions.ready ||
-                        preparingFiles ||
-                        posting)
+                    voiceAction ? !voiceSendReady && !voiceRecording.recording && !voiceRecording.starting :
+                    showStop ? !composerStoppable || stopping :
+                    !composerWritable || (remote.target
+                      ? !remote.ready || !draft.trim() || !!files.length || posting || remote.busy || preparingFiles
+                      : activeTurn
+                        ? preparingFiles || delivering
+                        : !selectedAvailable || !hasDraft || !permissions.ready || preparingFiles || posting)
                   }
                 />
               </>}

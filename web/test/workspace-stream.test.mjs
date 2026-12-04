@@ -34,11 +34,13 @@ test("authorized navigation removes revoked chats without losing newer SSE revis
 
 test("older activity metadata still updates current session control permissions", () => {
   const result = mergeNavigationChats(
-    [{ id: "chat", updated_at: 5, title: "Current", can_control: true }],
-    [{ id: "chat", updated_at: 4, title: "Older", can_control: false }],
+    [{ id: "chat", updated_at: 5, title: "Current", can_control: true, can_edit: true, can_stop: true }],
+    [{ id: "chat", updated_at: 4, title: "Older", can_control: false, can_edit: false, can_stop: false }],
   );
   assert.equal(result[0].title, "Current");
   assert.equal(result[0].can_control, false);
+  assert.equal(result[0].can_edit, false);
+  assert.equal(result[0].can_stop, false);
 });
 
 test("navigation never restores plugin conversations from incoming or cached records", () => {

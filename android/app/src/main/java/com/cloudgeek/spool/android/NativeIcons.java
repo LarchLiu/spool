@@ -39,6 +39,7 @@ final class NativeIcons {
             case "project_folder": resource = R.drawable.web_icon_project_folder; break;
             case "project_folder_open": resource = R.drawable.web_icon_project_folder_open; break;
             case "columns": resource = R.drawable.web_icon_columns; break;
+            case "audio_lines": resource = R.drawable.web_icon_audio_lines; break;
             case "list_todo": resource = R.drawable.web_icon_list_todo; break;
             case "list_tree": resource = R.drawable.web_icon_list_tree; break;
             case "messages_square": resource = R.drawable.web_icon_messages_square; break;

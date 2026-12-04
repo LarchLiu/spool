@@ -185,6 +185,11 @@ func NormalizeWaveform(peaks []int, data []byte, info WAVInfo) []int {
 	return ComputeWaveform(data, info, chatmodel.DefaultVoicePeaks)
 }
 
+const (
+	vadWindowSamples = 512
+	vadPaddingMaxMs  = 2 * vadWindowSamples * 1000 / RequiredSampleRate
+)
+
 // writeVADInput makes a private working copy without changing the uploaded
 // recording or its duration. It normalizes the container but preserves every
 // original PCM sample.
@@ -208,9 +213,8 @@ func writeVADInput(wavPath string) (string, error) {
 	// zero window for Silero v5's lookahead, and leave one zero in a partial
 	// window to force Flush. A long silence could close the segment early
 	// under the model's normal silence rule and trim the tail instead.
-	const windowSamples = 512
 	samples := info.DataSize / 2
-	fullSamples := (samples + 2*windowSamples - 1) / windowSamples * windowSamples
+	fullSamples := (samples + 2*vadWindowSamples - 1) / vadWindowSamples * vadWindowSamples
 	padded := make([]byte, 44+(fullSamples+1)*2)
 	putPCM16WAVHeader(padded, info.SampleRate)
 	copy(padded[44:], data[info.DataOffset:info.DataOffset+info.DataSize])

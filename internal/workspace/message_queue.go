@@ -594,8 +594,7 @@ func (a *App) queueResponse(w http.ResponseWriter, r *http.Request, chat chatmod
 	}
 	respond := func() {
 		latest, _ := a.store.Get(chat.ID)
-		allowed := a.store.CanControlChat(user, chat.ID)
-		latest.CanControl = &allowed
+		a.store.setChatCapabilities(&latest, user)
 		apiJSON(w, 200, transportWindow(r, a.snapshot(latest)))
 	}
 	switch input.Action {

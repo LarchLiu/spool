@@ -10,6 +10,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"spool/internal/websecurity"
 )
 
 type desktopDevFrontend struct {
@@ -42,6 +44,10 @@ func startDesktopDevFrontend(development bool, address string, serviceURL func()
 	frontend := &desktopDevFrontend{url: "http://" + listener.Addr().String()}
 	assets := httputil.NewSingleHostReverseProxy(target)
 	assets.ErrorHandler = desktopDevProxyError
+	assets.ModifyResponse = func(response *http.Response) error {
+		websecurity.SetMicrophonePolicy(response.Header)
+		return nil
+	}
 	frontend.server = &http.Server{
 		ReadHeaderTimeout: 10 * time.Second,
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

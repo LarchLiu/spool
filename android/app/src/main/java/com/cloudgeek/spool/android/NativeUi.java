@@ -511,6 +511,7 @@ final class NativeUi extends WebPalette {
         final LinearLayout titleAction;
         final ImageView titleChevron;
         final LinearLayout online;
+        final NativeMeetingPulse meetingPulse;
         private Object peopleSignature;
         Header(String titleText, String subtitleText, Runnable menu, Runnable people, Runnable files) {
             super(context);
@@ -544,9 +545,19 @@ final class NativeUi extends WebPalette {
             titleAction.addView(titleChevron, arrow);
             titleChevron.setVisibility(View.GONE);
             titles.addView(titleAction, new LinearLayout.LayoutParams(-1, -2));
-            LinearLayout.LayoutParams sub = new LinearLayout.LayoutParams(-2, -2);
+            meetingPulse = new NativeMeetingPulse(NativeUi.this);
+            LinearLayout project = new LinearLayout(context) {
+                @Override protected void onMeasure(int widthSpec, int heightSpec) {
+                    subtitle.setMaxWidth(Math.max(0, MeasureSpec.getSize(widthSpec) - (meetingPulse.getVisibility() == GONE ? 0 : dp(22))));
+                    super.onMeasure(widthSpec, heightSpec);
+                }
+            };
+            project.setGravity(Gravity.CENTER_VERTICAL);
+            project.addView(subtitle, new LinearLayout.LayoutParams(-2, -2));
+            project.addView(meetingPulse, new LinearLayout.LayoutParams(dp(22), dp(16)));
+            LinearLayout.LayoutParams sub = new LinearLayout.LayoutParams(-1, -2);
             sub.topMargin = dp(1);
-            titles.addView(subtitle, sub);
+            titles.addView(project, sub);
             LinearLayout.LayoutParams copy = new LinearLayout.LayoutParams(0, -2, 1);
             copy.setMarginStart(dp(10));
             copy.setMarginEnd(dp(8));

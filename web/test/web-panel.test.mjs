@@ -1,6 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { WebPanel } from "../.test-build/components/web/src/web-panel.js";
 import {
   webPanelURL,
   webLinkURL,
@@ -9,6 +12,18 @@ import {
   nativeWebPanelSupported,
   webPanelBounds,
 } from "../.test-build/components/web/src/native-web-panel.js";
+
+test("embedded web pages deny microphone even when the workspace can record", () => {
+  const html = renderToStaticMarkup(createElement(WebPanel, {
+    active: true,
+    navigation: { url: "https://example.com/", revision: 1 },
+    t: text => text,
+    onProject() {},
+    onClose() {},
+  }));
+  assert.match(html, /<iframe\b/);
+  assert.match(html, /allow="microphone &#x27;none&#x27;"/);
+});
 
 test("native panel requires the native host capability", () => {
   assert.equal(nativeWebPanelSupported({ spoolDesktop: true }), false);

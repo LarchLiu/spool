@@ -67,7 +67,9 @@ type panel struct {
 	serverDialogHeight     float32
 	serverPairing          *spoolnet.PairingSession
 	quitting               bool
-	screenshotQuitPending  bool
+	meetingRecorder        *desktopMeetingRecorder
+	quitWaiting            bool
+	systemSessionEnding    bool
 	backgroundActivity     desktopBackgroundActivity
 	tray                   *mygo.Tray
 	logo                   *ui.Bitmap
@@ -145,11 +147,16 @@ func runDesktop() (runErr error) {
 	development := mygo.IsDev()
 	root := flag.String("data-dir", workspace.DefaultDataDir(development), "Data directory (database in db/spool.sqlite)")
 	smoke := flag.String("release-smoke", "", "Probe the packaged desktop using fresh temporary data; write a JSON report")
-	smokeProbe := flag.String("smoke-probe", "", "Run only the notifications, servers, server-startup, server-recovery, settings-startup, renderer, attachments or web-panel native probe (requires --release-smoke)")
+	smokeProbe := flag.String("smoke-probe", "", "Run a specific native probe (notifications, servers, server-startup, server-recovery, settings-startup, renderer, attachments, web-panel, meetings; requires --release-smoke)")
 	smokeHistoryPath := flag.String("smoke-release-history", "", "ReleaseHistory JSON fixture for --release-smoke screenshots only")
 	flag.Parse()
-	if *smokeProbe != "" && (*smoke == "" || (*smokeProbe != "notifications" && *smokeProbe != "servers" && *smokeProbe != "server-startup" && *smokeProbe != "server-recovery" && *smokeProbe != "settings-startup" && *smokeProbe != "renderer" && *smokeProbe != "attachments" && *smokeProbe != "web-panel")) {
-		return fmt.Errorf("--smoke-probe only accepts notifications, servers, server-startup, server-recovery, settings-startup, renderer, attachments or web-panel and requires --release-smoke")
+	if *smokeProbe != "" && *smoke == "" {
+		return fmt.Errorf("--smoke-probe requires --release-smoke")
+	}
+	switch *smokeProbe {
+	case "", "notifications", "servers", "server-startup", "server-recovery", "settings-startup", "renderer", "attachments", "web-panel", "meetings":
+	default:
+		return fmt.Errorf("unknown --smoke-probe: %s", *smokeProbe)
 	}
 	var smokeHistory *appupdate.ReleaseHistory
 	if *smokeHistoryPath != "" {
@@ -247,6 +254,26 @@ func runDesktop() (runErr error) {
 	}
 	defer p.serverGateway.close()
 	defer p.serverNetworks.close()
+	if desktopMeetingCaptureSupported() {
+		p.meetingRecorder, err = newDesktopMeetingRecorder(filepath.Join(service.Store.Root(), "meeting-recordings"))
+		if err != nil {
+			log.Print("event=desktop_meeting_recorder_unavailable")
+		} else {
+			defer func() {
+				// 系统结束时 OnQuit 已完成有界等待，不能在这里再无限等待。
+				if !p.systemSessionEnding {
+					p.meetingRecorder.shutdown()
+				}
+			}()
+		}
+	}
+	var meetingProbe workspace.Project
+	if *smokeProbe == "meetings" {
+		meetingProbe, err = prepareDesktopMeetingSmoke(service)
+		if err != nil {
+			return err
+		}
+	}
 	if *smoke != "" {
 		// Release probes must not change the installed app's Notification Center.
 		p.notificationClear = func() {}
@@ -278,6 +305,7 @@ func runDesktop() (runErr error) {
 	smokeResult := make(chan error, 1)
 	var shutdownErr error
 	mygo.App.OnQuit(func() {
+		p.finishMeetingShutdown()
 		if p.screenshotCancel != nil {
 			p.closeScreenshotWindows()
 			p.screenshotCancel()
@@ -319,8 +347,7 @@ func runDesktop() (runErr error) {
 			p.message = "Wait for the update to finish before quitting."
 			return
 		}
-		p.quitting = true
-		p.deferQuitForScreenshot(e)
+		p.prepareDesktopQuit(e, mygo.RunOnMain, mygo.App.Quit, func() { mygo.App.Relaunch() })
 	})
 	mygo.App.OnNotificationClick(p.openSystemNotification)
 	mygo.App.WhenReady(func() {
@@ -407,6 +434,8 @@ func runDesktop() (runErr error) {
 				go p.smokeAttachmentsOnly(*smoke, smokeResult)
 			} else if *smokeProbe == "web-panel" {
 				go p.smokeWebPanelOnly(*smoke, smokeResult)
+			} else if *smokeProbe == "meetings" {
+				go p.smokeMeetingsOnly(*smoke, meetingProbe, smokeResult)
 			} else if *smokeProbe == "settings-startup" {
 				go p.smokeSettingsStartupOnly(*smoke, smokeResult)
 			} else if startupProbe != nil {

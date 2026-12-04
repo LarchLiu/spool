@@ -373,6 +373,7 @@ input[type="checkbox"]:disabled {
   flex-shrink: 0;
 }
 .project-group {
+  container: project-group / inline-size;
   margin: 0 0 5px;
 }
 .project-row {
@@ -385,6 +386,48 @@ input[type="checkbox"]:disabled {
 }
 .project-row:hover {
   background: var(--hover);
+}
+.project-row-name {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.project-row-name:has(.meeting-indicator) .project-toggle {
+  flex: 0 1 auto;
+  padding-right: 2px;
+}
+.meeting-indicator {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: 21px;
+  height: 21px;
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--danger, #d44b50);
+  border-radius: 50%;
+}
+.meeting-indicator i,
+.meeting-indicator:has(i)::after {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.meeting-indicator:has(i)::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  animation: meeting-indicator-pulse 2.4s infinite ease-out;
+}
+@keyframes meeting-indicator-pulse {
+  from { transform: scale(1); opacity: .55; }
+  75%, to { transform: scale(2.5); opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .meeting-indicator:has(i)::after { animation: none; display: none; }
 }
 .project-toggle {
   display: flex;
@@ -443,8 +486,52 @@ input[type="checkbox"]:disabled {
   border-radius: 50%;
 }
 .project-row:hover .project-actions,
-.project-row:has(:focus-visible) .project-actions {
+.project-row:has(:focus-visible) .project-actions,
+.project-row:has(.project-plugin-menu[open]) .project-actions {
   opacity: 1;
+}
+.project-plugin-links {
+  display: flex;
+}
+.project-plugin-menu {
+  display: none;
+  position: relative;
+}
+.project-plugin-menu summary,
+.project-plugin-menu-link {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 7px;
+  color: var(--text);
+  text-decoration: none;
+  font-size: 12px;
+  white-space: nowrap;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.project-plugin-menu summary::-webkit-details-marker { display: none; }
+.project-plugin-menu summary:hover,
+.project-plugin-menu-link:hover { background: var(--hover); }
+.project-plugin-menu-links {
+  position: absolute;
+  z-index: 4;
+  top: calc(100% + 4px);
+  right: 0;
+  min-width: 126px;
+  display: grid;
+  padding: 4px;
+  border: 1px solid var(--line);
+  background: var(--elevated);
+  border-radius: 8px;
+  box-shadow: 0 8px 20px var(--shadow);
+}
+@container project-group (max-width: 274px) {
+  .project-row { grid-template-columns: minmax(0, 1fr) auto auto; }
+  .project-actions { grid-area: 1 / 3; opacity: 1; }
+  .project-row .project-chat-status { opacity: 1; margin-right: 0; }
+  .project-plugin-links { display: none; }
+  .project-plugin-menu { display: block; }
 }
 .nav-chat {
   -webkit-user-select: none;
@@ -957,6 +1044,21 @@ input[type="checkbox"]:disabled {
 }
 .heading-copy.has-agent > span {
   padding-left: 22px;
+}
+.heading .heading-project {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.heading .heading-project-name {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.heading-project .meeting-indicator {
+  height: 16px;
 }
 .header-actions {
   display: flex;

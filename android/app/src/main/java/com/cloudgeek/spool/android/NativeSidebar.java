@@ -29,6 +29,24 @@ final class NativeSidebar extends LinearLayout {
     private final Consumer<String> select, create;
     private BiConsumer<String,String> projectPlugins = (plugin, project) -> {};
     void projectPlugins(BiConsumer<String,String> action) { projectPlugins = action; }
+    private NativeMeetingCapture.Snapshot meetingRecording;
+    private boolean localRecordingsAvailable;
+    private Runnable openLocalRecordings = () -> {};
+    void localRecordingsAction(Runnable open) { openLocalRecordings = open; }
+    void localRecordingsAvailable(boolean available) {
+        if (localRecordingsAvailable == available) return;
+        localRecordingsAvailable = available;
+        render();
+    }
+    void meetingRecording(NativeMeetingCapture.Snapshot snapshot) {
+        meetingRecording = snapshot;
+        for (NativeProjectRow row : projectRows) bindMeetingPulse(row);
+    }
+    private void bindMeetingPulse(NativeProjectRow row) {
+        String id = row.projectID();
+        NativeMeetingCapture.Snapshot local = meetingRecording != null && meetingRecording.scope().project().equals(id) ? meetingRecording : null;
+        row.meetingPulse.bind(local, () -> { if (active) projectPlugins.accept(NativeProjectPlugins.MEETINGS, id); });
+    }
     private BiConsumer<String,String> taskNavigate=(project,task)->{};
     void taskNavigate(BiConsumer<String,String> action){taskNavigate=action;}
     private NativeFileBrowser.Read taskRead;
@@ -254,7 +272,7 @@ final class NativeSidebar extends LinearLayout {
         if (!active) return;
         String identity=serverID+":"+user.optString("id");if(!identity.equals(taskIdentity)){taskIdentity=identity;taskLists.clear();taskNext.clear();taskPageCount.clear();taskLoading.clear();taskSessions.clear();taskSessionNext.clear();taskSessionPageCount.clear();taskSessionLoading.clear();taskErrors.clear();taskSummary=null;summaryLoading=false;}
         StringBuilder next = new StringBuilder().append(serverID).append(serverLabel).append('\0').append(serverName).append(ServerProfiles.displayAccount(user)).append(project).append('\0').append(chat).append('\0').append(backend).append(posting).append(cached).append(state.projectLimit).append(state.recentLimit).append(state.expanded).append(state.chatLimits);
-        next.append(state.pinned).append(state.collapsed);
+        next.append(state.pinned).append(state.collapsed).append(localRecordingsAvailable);
         if (user.optString("id").isEmpty() && !cached) next.append(connectionAction);
         // Metadata signatures must never serialize transcript payloads or hidden agent catalogs.
         for (int i = 0; i < projects.length(); i++) {
@@ -264,7 +282,7 @@ final class NativeSidebar extends LinearLayout {
         for (int i = 0; i < chats.length(); i++) {
             JSONObject value = chats.optJSONObject(i);
             next.append(new JSONArray().put(value.optString("id")).put(value.optString("project_id")).put(value.optString("title"))
-                    .put(value.optString("backend")).put(value.optString("status")).put(value.opt("updated_at")).put(value.optBoolean("local_session")).put(value.optBoolean("can_control")));
+                    .put(value.optString("backend")).put(value.optString("status")).put(value.opt("updated_at")).put(value.optBoolean("local_session")).put(NativeChatState.canEdit(value)));
             JSONArray participants = value.optJSONArray("participants");
             if (participants != null) for (int j = 0; j < participants.length(); j++) next.append(ServerProfiles.displayAccount(person.apply(participants.optJSONObject(j).optString("id"))));
         }
@@ -288,6 +306,17 @@ final class NativeSidebar extends LinearLayout {
         taskButton.setPadding(ui.dp(8), 0, ui.dp(8), 0);
         LayoutParams taskParams = new LayoutParams(-1, ui.dp(31)); taskParams.bottomMargin = ui.dp(9);
         navigation.addView(taskButton, taskParams);
+        if (localRecordingsAvailable && !cached) {
+            Button recordings = ui.quietButton(ui.t("meetings.localRecordings"), () -> { if (active) openLocalRecordings.run(); });
+            recordings.setTag("local-recordings");
+            ui.typography(recordings, 13, ui.muted, 500);
+            ui.setButtonIcon(recordings, "audio_lines", 14, false);
+            recordings.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+            recordings.setPadding(ui.dp(8), 0, ui.dp(8), 0);
+            LayoutParams recordingsParams = new LayoutParams(-1, ui.dp(40));
+            recordingsParams.bottomMargin = ui.dp(9);
+            navigation.addView(recordings, recordingsParams);
+        }
         if(taskSummary==null)post(this::loadTaskSummary);
         if (heading("Pinned", "pinned")) {
             List<JSONObject> pinned = state.pinnedChats(chats);
@@ -302,13 +331,18 @@ final class NativeSidebar extends LinearLayout {
                 row.status(chats, notifications);
                 NativeUi.IconButton taskToggle=ui.icon(taskModes.contains(id)?"list-tree":"messages-square",14,ui.t(taskModes.contains(id)?"Task sessions; switch to human sessions":"Human sessions; switch to task sessions"),()->{if(!taskModes.add(id))taskModes.remove(id);else loadTasks(id);state.saveTaskNavigation();removeCallbacks(refreshTasks);postDelayed(refreshTasks,3000);signature="";render();});
                 NativeUi.IconButton kanban=ui.icon("columns",14,ui.t("Kanban"),()->projectPlugins.accept(NativeProjectPlugins.KANBAN,id));
+                NativeUi.IconButton meetings = ui.icon("audio_lines", 14, ui.t("meetings.openProject", "project", value.optString("name")),
+                        () -> { if (active) projectPlugins.accept(NativeProjectPlugins.MEETINGS, id); });
+                meetings.setTag("meetings:" + id);
+                bindMeetingPulse(row);
                 // Match Wiki/new-chat's 14dp glyph inside 27dp, rather than IconButton's default 32dp.
                 int actionSize = ui.dp(27), glyphSize = ui.dp(14), inset = (actionSize - glyphSize) / 2;
                 int endInset = actionSize - glyphSize - inset;
-                for (NativeUi.IconButton action : new NativeUi.IconButton[] {taskToggle, kanban})
+                for (NativeUi.IconButton action : new NativeUi.IconButton[] {taskToggle, kanban, meetings})
                     action.setPadding(inset, inset, endInset, endInset);
                 taskToggle.setSelected(taskModes.contains(id));row.actions.addView(taskToggle,0,new LayoutParams(actionSize,actionSize));
                 row.actions.addView(kanban,new LayoutParams(actionSize,actionSize));
+                row.actions.addView(meetings,new LayoutParams(actionSize,actionSize));
                 navigation.addView(row, new LayoutParams(-1, ui.dp(31))); projectRows.add(row); if (open) {if(taskModes.contains(id))taskList(id);else list(id,true);} navigation.addView(ui.space(5));
             }
             if (projects.length() == 0) empty("No authorized projects", false);

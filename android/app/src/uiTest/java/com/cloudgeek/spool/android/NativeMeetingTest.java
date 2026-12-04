@@ -1,0 +1,880 @@
+package com.cloudgeek.spool.android;
+
+import static org.junit.Assert.*;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.media.AudioRecord;
+import android.os.Looper;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.RadioButton;
+import android.widget.SeekBar;
+import android.widget.TextView;
+import java.io.File;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.file.Files;
+import java.time.Duration;
+import java.util.Arrays;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Predicate;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
+import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.Shadows;
+import org.robolectric.annotation.Config;
+import org.robolectric.annotation.GraphicsMode;
+import org.robolectric.shadows.ShadowAudioRecord;
+import org.robolectric.util.ReflectionHelpers;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 35)
+public class NativeMeetingTest {
+    @Rule public final TemporaryFolder tmp = new TemporaryFolder();
+    private final NativeMeetingSpool.Scope project = new NativeMeetingSpool.Scope("profile", "https://spool.example", "owner", "project-a");
+
+    @Test public void pendingJobsAcrossAccountsShareTheDesktopLimitAndFreeSlotsOnRemoval() throws Exception {
+        File dir = tmp.newFolder();
+        var spool = new NativeMeetingSpool(dir);
+        for (int i = 0; i < 16; i++) {
+            var scope = new NativeMeetingSpool.Scope("server-" + i, project.origin(), "account-" + i, project.project());
+            spool.create(scope, "Pending " + i, "Android").seal(true);
+        }
+        var reopened = new NativeMeetingSpool(dir);
+        var recovered = reopened.recover();
+        assertEquals(16, recovered.size());
+        assertThrows(NativeMeetingSpool.Limit.class, () -> reopened.create(project, "Blocked", "Android"));
+        recovered.get(0).remove();
+        assertNotNull(reopened.create(project, "Available again", "Android"));
+    }
+
+    @Test public void recorderStopsAtTheSharedByteLimitAndTheRecoveredAudioStillDrains() throws Exception {
+        var context = RuntimeEnvironment.getApplication();
+        Shadows.shadowOf(context).grantPermissions(android.Manifest.permission.RECORD_AUDIO);
+        var dir = tmp.newFolder();
+        int samples = NativeMeetingSpool.CHUNK_SAMPLES;
+        long budget = 2 * (44L + 2L * samples);
+        var spool = new NativeMeetingSpool(dir, budget, volume -> Long.MAX_VALUE);
+        var other = new NativeMeetingSpool.Scope("other-server", project.origin(), "other-account", project.project());
+        var backlog = spool.create(other, "Existing audio", "Android");
+        backlog.identify("existing-id");
+        backlog.add(new short[samples], samples);
+        var capture = new NativeMeetingCapture(context, spool);
+        var previous = ReflectionHelpers.getStaticField(NativeMeetingCapture.class, "instance");
+        ReflectionHelpers.setStaticField(NativeMeetingCapture.class, "instance", capture);
+        var take = new NativeMeetingCapture.Take(project, "Last free chunk", "Project", "en");
+        AtomicInteger readSamples = new AtomicInteger();
+        ShadowAudioRecord.setSource(new ShadowAudioRecord.AudioRecordSource() {
+            @Override public int readInShortArray(short[] buffer, int offset, int size, boolean blocking) {
+                readSamples.addAndGet(size);
+                return size;
+            }
+        });
+        var service = Robolectric.buildService(MeetingRecorderService.class).create();
+        try {
+            ReflectionHelpers.setField(capture, "active", take);
+            service.get().onStartCommand(new Intent(context, MeetingRecorderService.class).setAction(MeetingRecorderService.START)
+                    .putExtra(MeetingRecorderService.TOKEN, take.token), 0, 1);
+            NativeVoiceTest.await(() -> capture.snapshot() == null);
+            assertEquals(samples, readSamples.get());
+            assertEquals(NativeMeetingCapture.STORAGE_LIMIT, capture.captureFailure(project, take.token).error());
+            assertNull(ReflectionHelpers.getField(service.get(), "mic"));
+            var reopened = new NativeMeetingSpool(dir, budget, volume -> Long.MAX_VALUE);
+            var recovered = reopened.recover();
+            var saved = recovered.stream().filter(job -> job.scope.equals(project)).findFirst().orElseThrow();
+            assertThrows(NativeMeetingSpool.Limit.class, () -> reopened.create(project, "Still full", "Android"));
+            var chunk = (NativeMeetingSpool.Chunk) saved.nextUpload();
+            assertEquals(samples, chunk.samples());
+            saved.acknowledge(chunk);
+            assertEquals(new NativeMeetingSpool.Finish(1, true), saved.nextUpload());
+            assertNotNull(reopened.create(project, "New take after ACK", "Android"));
+            var existing = recovered.stream().filter(job -> job.scope.equals(other)).findFirst().orElseThrow();
+            assertEquals(1, ((NativeMeetingSpool.Chunk) existing.nextUpload()).seq());
+        } finally {
+            capture.control(take.token, MeetingRecorderService.STOP);
+            try { NativeVoiceTest.await(() -> capture.snapshot() == null); }
+            finally {
+                service.destroy();
+                ShadowAudioRecord.clearSource();
+                ReflectionHelpers.setStaticField(NativeMeetingCapture.class, "instance", previous);
+            }
+        }
+    }
+
+    @Test public void recoveredRecordingNeverRestartsAndRetriesOnlyUnackedChunks() throws Exception {
+        File dir = tmp.newFolder();
+        NativeMeetingSpool spool = new NativeMeetingSpool(dir);
+        NativeMeetingSpool.Job take = spool.create(project, "Release review", "Android");
+        take.identify("meeting-01");
+        short[] pcm = new short[NativeMeetingSpool.CHUNK_SAMPLES];
+        pcm[0] = 0x1234;
+        take.add(pcm, pcm.length);
+        NativeMeetingSpool.Chunk first = (NativeMeetingSpool.Chunk) take.nextUpload();
+        assertEquals(1, first.seq());
+        assertEquals(0, first.start());
+        byte[] bytes = Files.readAllBytes(first.file().toPath());
+        ByteBuffer wav = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
+        assertEquals(44 + 960000, bytes.length);
+        assertEquals(1, wav.getShort(22));
+        assertEquals(16000, wav.getInt(24));
+        assertEquals(16, wav.getShort(34));
+        assertEquals(960000, wav.getInt(40));
+        assertEquals(0x1234, wav.getShort(44));
+        take.acknowledge(first);
+        assertFalse(first.file().exists());
+        take.add(pcm, 16000);
+        Files.write(new File(take.dir, "chunk.partial").toPath(), new byte[]{1, 2, 3});
+
+        List<NativeMeetingSpool.Job> recovered = new NativeMeetingSpool(dir).recover();
+        assertEquals(1, recovered.size());
+        NativeMeetingSpool.Job job = recovered.get(0);
+        assertEquals(project, job.scope);
+        assertEquals(take.key, job.key);
+        assertEquals("meeting-01", job.id);
+        assertTrue(job.isSealed());
+        assertFalse(new File(job.dir, "chunk.partial").exists());
+        assertEquals(30_000, job.acknowledgedMs());
+        NativeMeetingSpool.Chunk remaining = (NativeMeetingSpool.Chunk) job.nextUpload();
+        assertEquals(2, remaining.seq());
+        assertEquals(480_000, remaining.start());
+        assertEquals(16_000, remaining.samples());
+        job.acknowledge(remaining);
+        assertEquals(new NativeMeetingSpool.Finish(2, true), job.nextUpload());
+        job.remove();
+        assertTrue(spool.recover().isEmpty());
+    }
+
+    @Test public void rejectedUploadKeepsUnsentAudioUntilExplicitRetryOrLocalDiscard() throws Exception {
+        NativeMeetingSpool spool = new NativeMeetingSpool(tmp.newFolder());
+        NativeMeetingSpool.Job job = spool.create(project, "Review", "Android");
+        job.identify("existing-server-recording");
+        job.add(new short[1600], 1600);
+        job.acknowledge((NativeMeetingSpool.Chunk) job.nextUpload());
+        job.add(new short[3200], 3200);
+        job.reject();
+        job = spool.recover().get(0);
+        assertTrue(job.isRejected()); assertTrue(job.isSealed());
+        NativeMeetingSpool.Chunk tail = (NativeMeetingSpool.Chunk) job.nextUpload();
+        assertEquals(2, tail.seq()); assertEquals(3200, tail.samples()); assertTrue(tail.file().isFile());
+        job.retryRejected();
+        job = spool.recover().get(0);
+        assertFalse(job.isRejected()); assertEquals("existing-server-recording", job.id);
+        assertEquals(tail, job.nextUpload());
+        job.reject(); job.discard();
+        assertFalse(tail.file().exists()); assertTrue(spool.recover().isEmpty());
+        for (int status : new int[]{400, 409, 413, 415, 422})
+            assertTrue(new NativeMeetingNetwork.Failure(status, "rejected").uploadRejected());
+        for (int status : new int[]{401, 403, 404, 408, 425, 429, 503})
+            assertFalse(new NativeMeetingNetwork.Failure(status, "retry or reauthorize").uploadRejected());
+    }
+
+    @Test public void explicitlyFinishedRecordingRecoversWithoutInterruption() throws Exception {
+        NativeMeetingSpool spool = new NativeMeetingSpool(tmp.newFolder());
+        NativeMeetingSpool.Job job = spool.create(project, "Review", "Android");
+        job.add(new short[12000], 12000);
+        job.seal(false);
+        NativeMeetingSpool.Job restored = spool.recover().get(0);
+        assertTrue(restored.isSealed());
+        NativeMeetingSpool.Chunk tail = (NativeMeetingSpool.Chunk) restored.nextUpload();
+        assertEquals(12000, tail.samples());
+        restored.acknowledge(tail);
+        assertEquals(new NativeMeetingSpool.Finish(1, false), restored.nextUpload());
+        NativeMeetingNetwork.Login same = new NativeMeetingNetwork.Login("profile", "https://spool.example", "owner", null, "", "en");
+        assertTrue(same.matches(restored.scope));
+        assertFalse(new NativeMeetingNetwork.Login("other", "https://spool.example", "owner", null, "", "en").matches(restored.scope));
+        assertFalse(new NativeMeetingNetwork.Login("profile", "https://other.example", "owner", null, "", "en").matches(restored.scope));
+        assertFalse(new NativeMeetingNetwork.Login("profile", "https://spool.example", "other", null, "", "en").matches(restored.scope));
+        assertNotEquals(same.scope("project-b"), restored.scope);
+    }
+
+    @Test public void interruptedTailMustBeAcknowledgedBeforeFinishAndRemoval() throws Exception {
+        NativeMeetingSpool spool = new NativeMeetingSpool(tmp.newFolder());
+        NativeMeetingSpool.Job job = spool.create(project, "Review", "Android");
+        assertNull(job.nextUpload()); // Uploader was idle immediately before Stop flushed the tail.
+        job.add(new short[1600], 1600);
+        job.seal(true);
+        NativeMeetingSpool.Chunk tail = (NativeMeetingSpool.Chunk) job.nextUpload();
+        assertEquals(1, tail.seq());
+        assertTrue(tail.file().exists());
+        assertEquals(tail, job.nextUpload());
+        job.acknowledge(tail);
+        assertFalse(tail.file().exists());
+        assertEquals(new NativeMeetingSpool.Finish(1, true), job.nextUpload());
+        assertEquals(new NativeMeetingSpool.Finish(1, true), spool.recover().get(0).nextUpload());
+    }
+
+    @Test public void interruptedFinishDoesNotSkipMissingUnacknowledgedAudio() throws Exception {
+        NativeMeetingSpool spool = new NativeMeetingSpool(tmp.newFolder());
+        NativeMeetingSpool.Job job = spool.create(project, "Review", "Android");
+        job.add(new short[1600], 1600);
+        NativeMeetingSpool.Chunk tail = (NativeMeetingSpool.Chunk) job.nextUpload();
+        job.seal(true);
+        assertTrue(tail.file().delete());
+        assertThrows(java.io.IOException.class, job::nextUpload);
+        assertThrows(java.io.IOException.class, spool.recover().get(0)::nextUpload);
+    }
+
+    @Test public void onlyFreshSameScopeGrantsRestoreDeniedRecordings() throws Exception {
+        NativeMeetingCapture capture = NativeMeetingCapture.get(RuntimeEnvironment.getApplication());
+        var login = new NativeMeetingNetwork.Login(project.server(), project.origin(), project.account(), null, "meeting-csrf", "en");
+        capture.login(login);
+        var other = login.scope("project-b");
+        var spool = new NativeMeetingSpool(tmp.newFolder());
+        var manageable = spool.create(project, "Manageable", "Android");
+        manageable.identify("owned-recording");
+        var forbidden = spool.create(project, "Forbidden", "Android");
+        forbidden.identify("other-recording");
+        var missing = spool.create(project, "Missing", "Android");
+        missing.identify("missing-recording");
+        var awaitingCreate = spool.create(project, "Not created yet", "Android");
+        var unrelated = spool.create(other, "Other project", "Android");
+        List<NativeMeetingSpool.Job> jobs = ReflectionHelpers.getField(capture, "jobs");
+        var fixtures = List.of(manageable, forbidden, missing, awaitingCreate, unrelated);
+        jobs.addAll(fixtures);
+        JSONArray archive = new JSONArray()
+                .put(new JSONObject().put("id", manageable.id).put("can_manage", true))
+                .put(new JSONObject().put("id", forbidden.id).put("can_manage", false));
+        try {
+            var stale = capture.beginProjectAuthorization(login, project);
+            assertNotNull(stale);
+            capture.projectRevoked(project);
+            capture.projectRevoked(other);
+            var afterRevocation = capture.beginProjectAuthorization(login, project);
+            capture.projectAuthorization(stale, true, archive);
+            assertFalse(uploadAllowed(capture, manageable));
+
+            var differentLogin = new NativeMeetingNetwork.Login(project.server(), project.origin(), project.account(), null, "different-csrf", "en");
+            capture.login(differentLogin);
+            capture.projectAuthorization(afterRevocation, true, archive);
+            assertFalse(uploadAllowed(capture, manageable));
+            assertNull(capture.beginProjectAuthorization(login, project));
+            assertNull(capture.beginProjectAuthorization(differentLogin,
+                    new NativeMeetingSpool.Scope(project.server(), "https://other.example", project.account(), project.project())));
+
+            capture.login(login);
+            var older = capture.beginProjectAuthorization(login, project);
+            var restored = capture.beginProjectAuthorization(login, project);
+            capture.projectAuthorization(restored, true, archive);
+            capture.projectAuthorization(older, false, new JSONArray());
+            assertTrue(uploadAllowed(capture, manageable));
+            assertTrue(uploadAllowed(capture, awaitingCreate));
+            assertFalse(uploadAllowed(capture, forbidden));
+            assertFalse(uploadAllowed(capture, missing));
+            assertFalse(uploadAllowed(capture, unrelated));
+        } finally {
+            jobs.removeAll(fixtures);
+            capture.disconnect(project.server());
+        }
+    }
+
+    private static boolean uploadAllowed(NativeMeetingCapture capture, NativeMeetingSpool.Job job) {
+        return ReflectionHelpers.callInstanceMethod(capture, "allowed", ReflectionHelpers.ClassParameter.from(NativeMeetingSpool.Job.class, job));
+    }
+
+    @Test public void failedTakeRemainsQueryableByExactScopeAndTokenAfterItStops() throws Exception {
+        var context = RuntimeEnvironment.getApplication();
+        Shadows.shadowOf(context).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS);
+        NativeMeetingCapture capture = NativeMeetingCapture.get(context);
+        var take = new NativeMeetingCapture.Take(project, "Private title", "Private project", "en");
+        take.mode = NativeMeetingCapture.Mode.RECORDING;
+        take.job = new NativeMeetingSpool(tmp.newFolder()).create(project, take.title, "Android");
+        ReflectionHelpers.setField(capture, "active", take);
+        capture.ended(take, NativeMeetingCapture.STORAGE_FAILED);
+        assertNull(capture.snapshot());
+        assertNull(capture.captureFailure(project, "unrelated-token"));
+        var other = new NativeMeetingSpool.Scope(project.server(), project.origin(), "other-owner", project.project());
+        assertNull(capture.captureFailure(other, take.token));
+        assertEquals(project, capture.notificationScope(take.token));
+        assertEquals(NativeMeetingCapture.STORAGE_FAILED, capture.captureFailure(project, take.token).error());
+        take.job.identify("recovered-id");
+        var failure = capture.captureFailure(project, "");
+        assertEquals("recovered-id", failure.id());
+        assertEquals(take.token, failure.token());
+        var manager = context.getSystemService(android.app.NotificationManager.class);
+        var notice = Arrays.stream(manager.getActiveNotifications()).filter(item -> take.token.equals(item.getTag())).findFirst().orElseThrow().getNotification();
+        assertEquals(android.app.Notification.VISIBILITY_PRIVATE, notice.visibility);
+        assertEquals(NativeText.translate(NativeMeetingCapture.STORAGE_FAILED, "en"), notice.extras.getCharSequence(android.app.Notification.EXTRA_TEXT));
+        assertFalse(notice.extras.toString().contains(take.title));
+        assertNotNull(capture.captureFailure(project, take.token)); // State is not consumed by polling or notification.
+
+        var replacement = new NativeMeetingCapture.Take(project, "Replacement", "Project", "en");
+        replacement.job = new NativeMeetingSpool(tmp.newFolder()).create(project, replacement.title, "Android");
+        ReflectionHelpers.setField(capture, "active", replacement);
+        capture.started(replacement, replacement.job);
+        capture.ended(replacement, "");
+        assertNull(capture.captureFailure(project, ""));
+        assertNull(capture.notificationScope(take.token));
+        assertFalse(Arrays.stream(manager.getActiveNotifications()).anyMatch(item -> take.token.equals(item.getTag())));
+    }
+
+    @Test public void microphoneFailureAfterStartupPreservesTheInterruptedTail() throws Exception {
+        var context = RuntimeEnvironment.getApplication();
+        Shadows.shadowOf(context).grantPermissions(android.Manifest.permission.RECORD_AUDIO);
+        NativeMeetingCapture capture = NativeMeetingCapture.get(context);
+        var take = new NativeMeetingCapture.Take(project, "Review", "Project", "en");
+        ReflectionHelpers.setField(capture, "active", take);
+        var reads = new AtomicInteger();
+        ShadowAudioRecord.setSource(new ShadowAudioRecord.AudioRecordSource() {
+            @Override public int readInShortArray(short[] buffer, int offset, int size, boolean blocking) {
+                if (reads.getAndIncrement() != 0) return android.media.AudioRecord.ERROR_DEAD_OBJECT;
+                buffer[offset] = Short.MAX_VALUE;
+                return size;
+            }
+        });
+        var controller = Robolectric.buildService(MeetingRecorderService.class).create();
+        try {
+            var service = controller.get();
+            service.onStartCommand(new android.content.Intent(context, MeetingRecorderService.class).setAction(MeetingRecorderService.START)
+                    .putExtra(MeetingRecorderService.TOKEN, take.token), 0, 1);
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (capture.snapshot() != null && System.nanoTime() < deadline) {
+                Thread.sleep(10);
+                idle(0);
+            }
+            assertNull(capture.snapshot());
+            var wakeLock = Shadows.shadowOf(context.getSystemService(android.os.PowerManager.class)).getLatestWakeLock();
+            assertNotNull(wakeLock); assertFalse(wakeLock.isHeld());
+            assertNull(ReflectionHelpers.getField(service, "recordingCallback"));
+            assertEquals(2, reads.get());
+            assertEquals(NativeMeetingCapture.MICROPHONE_FAILED, capture.captureFailure(project, take.token).error());
+            NativeMeetingSpool.Chunk tail = (NativeMeetingSpool.Chunk) take.job.nextUpload();
+            assertEquals(1600, tail.samples());
+            take.job.acknowledge(tail);
+            assertEquals(new NativeMeetingSpool.Finish(1, true), take.job.nextUpload());
+        } finally {
+            controller.destroy();
+            ShadowAudioRecord.clearSource();
+            if (take.job != null) take.job.remove();
+        }
+    }
+
+    @Test public void microphoneServiceIsPrivateAndDoesNotRestartWithoutALiveUserStart() throws Exception {
+        var context = RuntimeEnvironment.getApplication();
+        var component = new android.content.ComponentName(context, MeetingRecorderService.class);
+        var serviceInfo = context.getPackageManager().getServiceInfo(component, 0);
+        assertFalse(serviceInfo.exported);
+        assertEquals(android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE, serviceInfo.getForegroundServiceType());
+        var permissions = context.getPackageManager().getPackageInfo(context.getPackageName(), android.content.pm.PackageManager.GET_PERMISSIONS).requestedPermissions;
+        assertTrue(List.of(permissions).contains(android.Manifest.permission.WAKE_LOCK));
+        assertTrue(List.of(permissions).contains(android.Manifest.permission.FOREGROUND_SERVICE_MICROPHONE));
+        var controller = org.robolectric.Robolectric.buildService(MeetingRecorderService.class).create();
+        try {
+            var service = controller.get();
+            assertEquals(android.app.Service.START_NOT_STICKY, service.onStartCommand(null, 0, 1));
+            var stale = new android.content.Intent(context, MeetingRecorderService.class).setAction(MeetingRecorderService.START)
+                    .putExtra(MeetingRecorderService.TOKEN, "dead-process-token");
+            assertEquals(android.app.Service.START_NOT_STICKY, service.onStartCommand(stale, 0, 2));
+            assertNull(org.robolectric.Shadows.shadowOf(service).getLastForegroundNotification());
+        } finally { controller.destroy(); }
+    }
+
+    @Test public void pauseDrainsOnlyTheInFlightReadBeforeFreezing() throws Exception {
+        checkPauseDrain(false);
+    }
+
+    @Test public void quickResumeDiscardsUnreadAudioFromTheOldMicrophone() throws Exception {
+        checkPauseDrain(true);
+    }
+
+    @Test public void pausedRecordingCanResumeAfterAnUploadFreesSpace() throws Exception {
+        checkPauseDrain(false, true);
+    }
+
+    private void checkPauseDrain(boolean quickResume) throws Exception { checkPauseDrain(quickResume, false); }
+
+    private void checkPauseDrain(boolean quickResume, boolean limited) throws Exception {
+        var context = RuntimeEnvironment.getApplication();
+        Shadows.shadowOf(context).grantPermissions(android.Manifest.permission.RECORD_AUDIO);
+        var previous = NativeMeetingCapture.get(context);
+        NativeMeetingCapture capture = limited ? new NativeMeetingCapture(context, new NativeMeetingSpool(tmp.newFolder(),
+                44L + 2L * NativeMeetingSpool.CHUNK_SAMPLES, volume -> Long.MAX_VALUE)) : previous;
+        if (limited) ReflectionHelpers.setStaticField(NativeMeetingCapture.class, "instance", capture);
+        var take = new NativeMeetingCapture.Take(project, "Review", "Project", "en");
+        ReflectionHelpers.setField(capture, "active", take);
+        CountDownLatch readingTail = new CountDownLatch(1), returnTail = new CountDownLatch(1);
+        CountDownLatch readingAfterResume = new CountDownLatch(1), returnAfterResume = new CountDownLatch(1);
+        AtomicInteger reads = new AtomicInteger();
+        var recorders = new AudioRecord[2];
+        ShadowAudioRecord.setSourceProvider(recorder -> new ShadowAudioRecord.AudioRecordSource() {
+            @Override public int readInShortArray(short[] chunk, int start, int size, boolean blocking) {
+                if (!blocking || size < 1280) return AudioRecord.ERROR_BAD_VALUE;
+                switch (reads.getAndIncrement()) {
+                    case 0 -> { recorders[0] = recorder; return pcmRead(chunk, start, (short) 4096); }
+                    case 1 -> {
+                        readingTail.countDown();
+                        if (unblocked(returnTail)) return pcmRead(chunk, start, Short.MIN_VALUE);
+                    }
+                    case 2 -> {
+                        recorders[1] = recorder;
+                        readingAfterResume.countDown();
+                        if (unblocked(returnAfterResume)) return pcmRead(chunk, start, (short) 8192);
+                    }
+                    default -> { }
+                }
+                return AudioRecord.ERROR_INVALID_OPERATION;
+            }
+        });
+        var controller = Robolectric.buildService(MeetingRecorderService.class).create();
+        var service = controller.get();
+        try {
+            service.onStartCommand(new Intent(context, MeetingRecorderService.class)
+                    .setAction(MeetingRecorderService.START).putExtra(MeetingRecorderService.TOKEN, take.token), 0, 1);
+            assertTrue(readingTail.await(5, TimeUnit.SECONDS));
+            capture.control(take.token, MeetingRecorderService.PAUSE);
+            assertEquals(NativeMeetingCapture.Mode.PAUSING, capture.snapshot().mode());
+            assertEquals(80, capture.snapshot().duration());
+            assertArrayEquals(new int[]{13}, capture.waveform(take.token));
+            if (quickResume) {
+                capture.control(take.token, MeetingRecorderService.RESUME);
+                assertEquals(NativeMeetingCapture.Mode.RESUMING, capture.snapshot().mode());
+                capture.control(take.token, MeetingRecorderService.PAUSE);
+                assertEquals(NativeMeetingCapture.Mode.PAUSING, capture.snapshot().mode());
+                capture.control(take.token, MeetingRecorderService.RESUME);
+                assertEquals(NativeMeetingCapture.Mode.RESUMING, capture.snapshot().mode());
+            }
+            returnTail.countDown();
+            if (!quickResume) {
+                NativeVoiceTest.await(() -> take.mode == NativeMeetingCapture.Mode.PAUSED);
+                idle(1250);
+                assertEquals(2, reads.get());
+                assertEquals(160, capture.snapshot().duration());
+                assertArrayEquals(new int[]{13, 100}, capture.waveform(take.token));
+                if (limited) {
+                    capture.control(take.token, MeetingRecorderService.RESUME);
+                    NativeVoiceTest.await(() -> capture.resumeBlocked(take.token));
+                    assertEquals(NativeMeetingCapture.Mode.PAUSED, capture.snapshot().mode());
+                    assertEquals(2, reads.get());
+                    take.job.acknowledge((NativeMeetingSpool.Chunk) take.job.nextUpload());
+                }
+                capture.control(take.token, MeetingRecorderService.RESUME);
+            }
+            assertTrue(readingAfterResume.await(5, TimeUnit.SECONDS));
+            assertNotSame(recorders[0], recorders[1]);
+            assertEquals(AudioRecord.STATE_UNINITIALIZED, recorders[0].getState());
+            if (!limited) {
+                var tail = (NativeMeetingSpool.Chunk) take.job.nextUpload();
+                assertEquals(2560, tail.samples());
+                assertEquals(Short.MIN_VALUE, ByteBuffer.wrap(Files.readAllBytes(tail.file().toPath()))
+                        .order(ByteOrder.LITTLE_ENDIAN).getShort(44 + 1280 * 2));
+                take.job.acknowledge(tail);
+            }
+            assertEquals(160, capture.snapshot().duration());
+            assertEquals(160, capture.snapshot().uploaded());
+            assertArrayEquals(new int[]{13, 100}, capture.waveform(take.token));
+
+            capture.control(take.token, MeetingRecorderService.STOP);
+            returnAfterResume.countDown();
+            NativeVoiceTest.await(() -> capture.snapshot() == null);
+            var resumed = (NativeMeetingSpool.Chunk) take.job.nextUpload();
+            assertEquals(2560, resumed.start());
+            assertEquals(1280, resumed.samples());
+            assertEquals(3, reads.get());
+            assertEquals(240, take.durationMs());
+            take.job.acknowledge(resumed);
+            assertEquals(new NativeMeetingSpool.Finish(2, false), take.job.nextUpload());
+        } finally {
+            capture.control(take.token, MeetingRecorderService.STOP);
+            returnTail.countDown();
+            returnAfterResume.countDown();
+            try { NativeVoiceTest.await(() -> capture.snapshot() == null); }
+            finally {
+                controller.destroy();
+                ShadowAudioRecord.clearSource();
+                if (limited) ReflectionHelpers.setStaticField(NativeMeetingCapture.class, "instance", previous);
+                if (take.job != null) take.job.remove();
+            }
+        }
+    }
+
+    private static int pcmRead(short[] chunk, int start, short value) {
+        Arrays.fill(chunk, start, start + 1280, value);
+        return 1280;
+    }
+
+    private static boolean unblocked(CountDownLatch latch) {
+        try { return latch.await(5, TimeUnit.SECONDS); }
+        catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); return false; }
+    }
+
+    @Test public void waveformUsesOnlyPcmPeaksAcrossReadsAndKeepsTheMostRecentBuckets() {
+        var take = new NativeMeetingCapture.Take(project, "Review", "Project", "en");
+        take.mode = NativeMeetingCapture.Mode.RECORDING;
+        short[] pcm = new short[1282];
+        pcm[0] = Short.MIN_VALUE; // Outside the read range.
+        pcm[400] = -16384;
+        take.captured(pcm, 1, 640);
+        assertArrayEquals(new int[0], take.waveform());
+        take.captured(pcm, 641, 640);
+        assertArrayEquals(new int[]{50}, take.waveform());
+        take.captured(pcm, 1, 1280); // One full bucket per 80 ms at 16 kHz.
+        assertArrayEquals(new int[]{50, 50}, take.waveform());
+        Arrays.fill(pcm, (short) 0);
+        for (int i = 0; i < 41; i++) {
+            pcm[1] = (short) (i * 300);
+            take.captured(pcm, 1, 1280);
+        }
+        int[] expected = new int[40];
+        for (int i = 0; i < expected.length; i++) expected[i] = (int) Math.round((i + 1) * 300 / 327.68);
+        assertArrayEquals(expected, take.waveform());
+        pcm[1] = Short.MIN_VALUE;
+        take.captured(pcm, 1, 1280);
+        assertEquals(100, take.waveform()[39]);
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void localMeetingShowsRealLevelsAndElapsedTimeThenRestoresPlaybackOnStop() throws Exception {
+        NativeMeetingCapture capture = NativeMeetingCapture.get(RuntimeEnvironment.getApplication());
+        var take = new NativeMeetingCapture.Take(project, "Review", "Project", "en");
+        take.job = new NativeMeetingSpool(tmp.newFolder()).create(project, "Review", "Android");
+        take.job.identify("local-meeting");
+        ReflectionHelpers.setField(capture, "active", take);
+        try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+            NativeUi ui = new NativeUi(controller.get(), false, "en");
+            take.mode = NativeMeetingCapture.Mode.RECORDING;
+            short[] pcm = new short[NativeMeetingSpool.RATE];
+            NativeMeetingWindow window = meetingWindow(ui, capture, "local-meeting", "local-meeting");
+            try {
+                View root = window.getWindow().getDecorView();
+                assertText(root, "Recorded time 00:00  ·  Recording");
+                var meter = (NativeMeetingWaveform) find(root, view -> view instanceof NativeMeetingWaveform);
+                assertNotNull(meter);
+                assertEquals("Microphone level", meter.getContentDescription());
+                assertFalse(meter.isClickable());
+                assertNull(meter.createAccessibilityNodeInfo().getRangeInfo());
+                Bitmap empty = drawMeter(meter);
+                assertEquals(0, empty.getPixel(316, 15));
+                assertPlayback(root, false);
+
+                take.captured(pcm, 0, pcm.length);
+                idle(250);
+                assertText(root, "Recorded time 00:01  ·  Recording");
+                assertText(root, "Uploaded 00:00  ·  Pending upload 00:01");
+                assertEquals(0f, meter.createAccessibilityNodeInfo().getRangeInfo().getCurrent(), 0f);
+                Bitmap silence = drawMeter(meter);
+                assertEquals(ui.muted, silence.getPixel(316, 15));
+                assertEquals(0, silence.getPixel(316, 2));
+
+                take.captured(pcm, 0, pcm.length - 1280);
+                capture.control(take.token, MeetingRecorderService.PAUSE);
+                assertText(root, "Recorded time 00:01  ·  " + ui.t("meetings.statusPausing"));
+                assertText(root, "Resume recording");
+                assertText(root, "Stop recording");
+                assertPlayback(root, false);
+
+                // The last read completes a waveform bucket and brings the timer to 2 seconds.
+                Arrays.fill(pcm, Short.MIN_VALUE);
+                take.captured(pcm, 0, 1280);
+                assertTrue(take.finishPause());
+                capture.changed(take);
+                View pausedRoot = window.getWindow().getDecorView();
+                var pausedMeter = (NativeMeetingWaveform) find(pausedRoot, view -> view instanceof NativeMeetingWaveform);
+                assertNotNull(pausedMeter);
+                assertEquals(1f, pausedMeter.createAccessibilityNodeInfo().getRangeInfo().getCurrent(), 0f);
+                Bitmap paused = drawMeter(pausedMeter);
+                assertEquals(ui.muted, paused.getPixel(316, 2));
+                idle(1250);
+                assertText(pausedRoot, "Recorded time 00:02  ·  Paused");
+                assertPlayback(pausedRoot, false);
+                assertTrue(paused.sameAs(drawMeter(pausedMeter)));
+                capture.control(take.token, MeetingRecorderService.RESUME);
+                Arrays.fill(pcm, (short) 0);
+                take.captured(pcm, 0, pcm.length);
+                idle(250);
+                View resumedRoot = window.getWindow().getDecorView();
+                assertText(resumedRoot, "Recorded time 00:03  ·  Recording");
+                var resumedMeter = (NativeMeetingWaveform) find(resumedRoot, view -> view instanceof NativeMeetingWaveform);
+                assertEquals(0f, resumedMeter.createAccessibilityNodeInfo().getRangeInfo().getCurrent(), 0f);
+                assertEquals(3000, capture.snapshot().duration());
+                assertPlayback(resumedRoot, false);
+
+                capture.control(take.token, MeetingRecorderService.STOP);
+                assertNull(find(root, view -> view instanceof NativeMeetingWaveform));
+                assertPlayback(root, true);
+            } finally { window.dismiss(); }
+        } finally { ReflectionHelpers.setField(capture, "active", null); }
+    }
+
+    @Test public void anotherMeetingStillPlaysAvailableChunksWhileThisDeviceRecords() throws Exception {
+        NativeMeetingCapture capture = NativeMeetingCapture.get(RuntimeEnvironment.getApplication());
+        try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+            NativeUi ui = new NativeUi(controller.get(), true, "en");
+            NativeMeetingWindow window = meetingWindow(ui, capture, "viewer-meeting", "viewer-meeting");
+            try {
+                var take = new NativeMeetingCapture.Take(project, "Review", "Project", "en");
+                take.mode = NativeMeetingCapture.Mode.RECORDING;
+                ReflectionHelpers.setField(capture, "active", take);
+                capture.changed(take);
+                View root = window.getWindow().getDecorView();
+                assertNull(find(root, view -> view instanceof NativeMeetingWaveform));
+                assertPlayback(root, true);
+            } finally {
+                window.dismiss();
+                ReflectionHelpers.setField(capture, "active", null);
+            }
+        }
+    }
+
+    @Test public void jumpingWithinTheLoadingAudioChunkWaitsForPrepare() throws Exception {
+        NativeMeetingCapture capture = NativeMeetingCapture.get(RuntimeEnvironment.getApplication());
+        try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+            NativeUi ui = new NativeUi(controller.get(), true, "en");
+            NativeMeetingWindow window = meetingWindow(ui, capture, "viewer-meeting", "viewer-meeting");
+            try {
+                var preparing = new android.media.MediaPlayer() {
+                    @Override public void seekTo(int at) { fail("The preparing player cannot seek"); }
+                    @Override public void start() { fail("The preparing player cannot start"); }
+                };
+                ReflectionHelpers.setField(window, "player", preparing);
+                ReflectionHelpers.setField(window, "audioLoading", true);
+                ReflectionHelpers.setField(window, "playSeq", 1L);
+                var stamp = assertText(window.getWindow().getDecorView(), "00:05");
+                assertTrue(stamp.performClick());
+                assertEquals(5000L, (long) ReflectionHelpers.getField(window, "pendingPlayPosition"));
+            } finally { window.dismiss(); }
+        }
+    }
+
+    @Test public void notesAndTasksShareOneExplicitAgentSelectionAndOneResult() throws Exception {
+        try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+            var ui = new NativeUi(controller.get(), false, "en");
+            var api = new NotesApi("codex", "claude");
+            var window = notesWindow(ui, api);
+            try {
+                View root = window.getWindow().getDecorView();
+                assertText(root, ui.t("meetings.tasks")).performClick();
+                assertText(root, ui.t("meetings.generateNotes")).performClick();
+                AlertDialog dialog = (AlertDialog) org.robolectric.shadows.ShadowDialog.getLatestDialog();
+                View picker = dialog.getWindow().getDecorView();
+                var confirm = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+                assertFalse(confirm.isEnabled());
+                idle(0);
+                var codex = (RadioButton) assertText(picker, "Codex");
+                var claude = (RadioButton) assertText(picker, "Claude Code");
+                assertFalse(codex.isChecked()); assertFalse(claude.isChecked()); assertFalse(confirm.isEnabled());
+                assertText(picker, ui.t("meetings.notesConfirm"));
+                claude.performClick();
+                assertText(picker, ui.t("meetings.notesSendTo", "agent", "Claude Code"));
+                assertTrue(confirm.isEnabled()); assertEquals(0, api.posts);
+                confirm.performClick(); idle(0);
+                assertEquals(1, api.posts);
+                assertEquals("claude", api.backend);
+                assertText(root, "Review milestones"); assertText(root, ui.t("meetings.notesGeneratedBy", "agent", "Claude Code"));
+                assertText(root, ui.t("meetings.notes")).performClick(); idle(0);
+                assertText(root, "The team agreed on milestones.");
+                assertText(root, ui.t("meetings.notesGeneratedBy", "agent", "Claude Code"));
+                assertEquals(1, api.posts);
+            } finally { window.dismiss(); }
+        }
+    }
+
+    @Test public void unavailableAndRejectedMeetingAgentsNeverFallBack() throws Exception {
+        try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+            var ui = new NativeUi(controller.get(), false, "en");
+            var api = new NotesApi();
+            var window = notesWindow(ui, api);
+            try {
+                View root = window.getWindow().getDecorView();
+                assertText(root, ui.t("meetings.notes")).performClick();
+                assertText(root, ui.t("meetings.generateNotes")).performClick(); idle(0);
+                AlertDialog empty = (AlertDialog) org.robolectric.shadows.ShadowDialog.getLatestDialog();
+                assertText(empty.getWindow().getDecorView(), ui.t("meetings.noNotesAgents"));
+                assertFalse(empty.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled());
+                empty.getButton(AlertDialog.BUTTON_NEGATIVE).performClick(); idle(0);
+                assertEquals(0, api.posts);
+
+                api.agents = List.of("claude"); api.reject = true;
+                assertText(root, ui.t("meetings.generateNotes")).performClick(); idle(0);
+                AlertDialog retry = (AlertDialog) org.robolectric.shadows.ShadowDialog.getLatestDialog();
+                assertFalse(retry.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled());
+                assertText(retry.getWindow().getDecorView(), "Claude Code").performClick();
+                retry.getButton(AlertDialog.BUTTON_POSITIVE).performClick(); idle(0);
+                idle(4_100); // A successful detail poll must not erase the refusal.
+                assertText(root, "The selected Agent is no longer available");
+                assertText(root, ui.t("meetings.tasks")).performClick(); idle(0);
+                assertText(root, "The selected Agent is no longer available");
+                assertEquals(1, api.posts); assertEquals("claude", api.backend);
+            } finally { window.dismiss(); }
+        }
+    }
+
+    @Test public void retryNotesUsesTheFailedRunIdAndPrefersTheNewResultOverStaleDetail() throws Exception {
+        try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+            var ui = new NativeUi(controller.get(), false, "en");
+            var api = new NotesApi("codex");
+            api.retry = true;
+            var window = notesWindow(ui, api);
+            try {
+                View root = window.getWindow().getDecorView();
+                assertText(root, ui.t("meetings.notes")).performClick(); idle(0);
+                assertText(root, ui.t("meetings.notesFailed"));
+                assertText(root, ui.t("meetings.retryNotes")).performClick(); idle(0);
+                AlertDialog dialog = (AlertDialog) org.robolectric.shadows.ShadowDialog.getLatestDialog();
+                assertText(dialog.getWindow().getDecorView(), "Codex").performClick();
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick(); idle(0);
+                assertEquals(1, api.posts); assertEquals("codex", api.backend);
+                idle(4_100); // 旧详情不能覆盖 POST 已确认的新尝试。
+                assertText(root, "The team agreed on milestones.");
+                assertNull(find(root, view -> view instanceof TextView text && ui.t("meetings.retryNotes").contentEquals(text.getText())));
+            } finally { window.dismiss(); }
+        }
+    }
+
+    @Test public void refreshDoesNotClearAnActionError() throws Exception {
+        try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+            var ui = new NativeUi(controller.get(), false, "en");
+            var window = notesWindow(ui, new NotesApi());
+            try {
+                String permission = ui.t("meetings.notificationsRequired");
+                ReflectionHelpers.callInstanceMethod(window, "showError", ReflectionHelpers.ClassParameter.from(Exception.class, new java.io.IOException(permission)));
+                idle(4_100);
+                assertText(window.getWindow().getDecorView(), permission);
+                assertEquals("会議を録音する前に通知を許可してください。", NativeText.translate("meetings.notificationsRequired", "ja"));
+            } finally { window.dismiss(); }
+        }
+    }
+
+    private NativeMeetingWindow notesWindow(NativeUi ui, NotesApi api) {
+        NativeMeetingCapture capture = NativeMeetingCapture.get(RuntimeEnvironment.getApplication());
+        var auth = new NativeMeetingNetwork.Login(project.server(), project.origin(), project.account(), null, "mock-token", "en");
+        NativeMeetingWindow window = new NativeMeetingWindow(ui, project, capture, "Project", () -> auth, Runnable::run,
+                (title, failed) -> fail("Unexpected capture start"), key -> fail("Unexpected chat navigation"), "meeting", (login, scope) -> api.open());
+        window.show(); idle(0);
+        return window;
+    }
+
+    private static final class NotesApi {
+        List<String> agents;
+        int posts;
+        String backend = "";
+        boolean reject, retry;
+        NotesApi(String... agents) { this.agents = List.of(agents); }
+        NativeMeetingApi open() {
+            return new NativeMeetingApi() {
+                @Override public void close() {}
+                @Override public void verify() {}
+                @Override public JSONObject request(String id, String action, JSONObject body) throws Exception {
+                    return NotesApi.this.request(id, action, body);
+                }
+            };
+        }
+        JSONObject request(String id, String action, JSONObject body) throws Exception {
+            assertEquals("meeting", id);
+            return switch (action) {
+                case "read" -> {
+                    var detail = new JSONObject().put("status", "complete").put("can_manage", true)
+                            .put("segments", new JSONArray().put(new JSONObject().put("text", "Mock transcript")));
+                    if (retry || posts > 0 && !reject) detail.put("notes_chat_id", retry ? "old-notes-chat" : "notes-chat");
+                    yield detail;
+                }
+                case "notes-agents" -> {
+                    assertNull(body);
+                    JSONArray options = new JSONArray();
+                    for (String agent : agents) options.put(new JSONObject().put("backend", agent));
+                    yield new JSONObject().put("agents", options);
+                }
+                case "notes" -> {
+                    posts++;
+                    assertEquals(retry ? 2 : 1, body.length());
+                    if (retry) assertEquals("old-notes-chat", body.getString("retry_chat_id"));
+                    backend = body.getString("backend");
+                    if (reject) throw new NativeMeetingNetwork.Failure(409, "The selected Agent is no longer available");
+                    yield new JSONObject().put("notes_chat_id", "notes-chat").put("backend", backend);
+                }
+                case "review" -> retry && posts == 0 ? new JSONObject().put("notes_chat_id", "old-notes-chat").put("status", "failed")
+                        : new JSONObject().put("notes_chat_id", "notes-chat").put("status", "completed").put("backend", backend)
+                                .put("notes", "The team agreed on milestones.")
+                                .put("task_suggestions", new JSONArray().put(new JSONObject().put("title", "Review milestones")));
+                default -> throw new AssertionError("Unexpected request: " + action);
+            };
+        }
+    }
+
+    private NativeMeetingWindow meetingWindow(NativeUi ui, NativeMeetingCapture capture, String id, String detailId) throws Exception {
+        NativeMeetingWindow window = new NativeMeetingWindow(ui, project, capture, "Project", () -> null, Runnable::run,
+                (title, failed) -> fail("Unexpected capture start"), key -> {}, id);
+        JSONObject detail = new JSONObject().put("id", detailId).put("title", "Review").put("status", "recording")
+                .put("duration_ms", 7000)
+                .put("chunks", new JSONArray().put(new JSONObject().put("seq", 1).put("offset_ms", 0).put("duration_ms", 7000)))
+                .put("segments", new JSONArray().put(new JSONObject().put("start_ms", 5000).put("end_ms", 6500).put("text", "A transcript")));
+        ReflectionHelpers.setField(window, "detail", detail);
+        window.show();
+        return window;
+    }
+
+    private static void assertPlayback(View root, boolean allowed) {
+        assertEquals(allowed, find(root, view -> view instanceof SeekBar) != null);
+        assertEquals(allowed, find(root, view -> view instanceof Button button && "Play recording".contentEquals(button.getText())) != null);
+        View timestamp = assertText(root, "00:05");
+        assertEquals(allowed, timestamp instanceof Button);
+        assertEquals(allowed, timestamp.isClickable());
+        if (allowed) assertTrue(timestamp.isEnabled());
+    }
+
+    private static View assertText(View root, String value) {
+        View view = find(root, candidate -> candidate instanceof TextView text && value.contentEquals(text.getText()));
+        assertNotNull(value, view);
+        return view;
+    }
+
+    private static View find(View view, Predicate<View> predicate) {
+        if (predicate.test(view)) return view;
+        if (view instanceof ViewGroup group) for (int i = 0; i < group.getChildCount(); i++) {
+            View match = find(group.getChildAt(i), predicate);
+            if (match != null) return match;
+        }
+        return null;
+    }
+
+    private static void idle(long millis) {
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(millis));
+    }
+
+    private static Bitmap drawMeter(NativeMeetingWaveform meter) {
+        meter.layout(0, 0, 320, 30);
+        Bitmap bitmap = Bitmap.createBitmap(320, 30, Bitmap.Config.ARGB_8888);
+        meter.draw(new Canvas(bitmap));
+        return bitmap;
+    }
+
+    @Test public void projectNamePulseIsAdjacentAndIndependentlyActivatable() throws Exception {
+        NativeUi ui = new NativeUi(RuntimeEnvironment.getApplication(), false, "en");
+        AtomicInteger opened = new AtomicInteger(), toggled = new AtomicInteger();
+        NativeProjectRow row = new NativeProjectRow(ui, toggled::incrementAndGet, () -> {});
+        row.bind(new JSONObject().put("id", "project-a").put("name", "Short project"), false, false);
+        assertEquals(View.GONE, row.meetingPulse.getVisibility());
+        NativeMeetingCapture.Snapshot active = new NativeMeetingCapture.Snapshot(project, "token", "meeting", "Review",
+                NativeMeetingCapture.Mode.RECORDING, 42, 0, false);
+        row.meetingPulse.bind(active, opened::incrementAndGet);
+        row.measure(View.MeasureSpec.makeMeasureSpec(ui.dp(270), View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(ui.dp(31), View.MeasureSpec.EXACTLY));
+        row.layout(0, 0, row.getMeasuredWidth(), row.getMeasuredHeight());
+        assertSame(row.title.getParent(), row.meetingPulse.getParent());
+        assertEquals(row.title.getRight(), row.meetingPulse.getLeft());
+        assertEquals("Recording · Return to meeting", row.meetingPulse.getContentDescription());
+        row.meetingPulse.performClick();
+        assertEquals(1, opened.get()); assertEquals(0, toggled.get());
+        row.meetingPulse.bind(new NativeMeetingCapture.Snapshot(project, "token", "meeting", "Review", NativeMeetingCapture.Mode.PAUSED, 42, 0, false), opened::incrementAndGet);
+        assertEquals("Paused · Return to meeting", row.meetingPulse.getContentDescription());
+        row.meetingPulse.bind(null, opened::incrementAndGet);
+        assertEquals(View.GONE, row.meetingPulse.getVisibility());
+
+        NativeUi.Header header = ui.new Header("Chat", "Short project", () -> {}, () -> {}, () -> {});
+        header.meetingPulse.bind(active, opened::incrementAndGet);
+        LinearLayout subtitle = (LinearLayout) header.subtitle.getParent();
+        assertSame(header.meetingPulse, subtitle.getChildAt(subtitle.indexOfChild(header.subtitle) + 1));
+    }
+}

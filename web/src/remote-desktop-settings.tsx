@@ -112,7 +112,7 @@ export function RemoteDesktopViewer({
           title={t("Remote desktop")}
           src={appURL(`/api/desktop/view/?token=${encodeURIComponent(token)}`)}
           referrerPolicy="no-referrer"
-          allow="fullscreen; clipboard-read; clipboard-write"
+          allow="fullscreen; clipboard-read; clipboard-write; microphone 'none'"
           allowFullScreen
           onLoad={(event) => {
             disposeViewer.current?.();

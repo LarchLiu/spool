@@ -114,7 +114,7 @@ test("cold Linux runtime installation uses official mirrors, downloads first and
     assert.ok(args.includes("install"));
     assert.ok(mirrors.startsWith("https://archive.ubuntu.com/ubuntu/\tpriority:1"));
     assert.ok(!mirrors.includes("ec2.archive"));
-    for (const name of ["libgtk-3-0t64", "libwebkit2gtk-4.1-0", "libgl1", "libegl1", "libgl1-mesa-dri", "libxkbcommon0", "xvfb", "xauth", "dbus-x11"]) assert.ok(args.includes(name), name);
+    for (const name of ["libgtk-3-0t64", "libwebkit2gtk-4.1-0", "libgl1", "libegl1", "libgl1-mesa-dri", "libxkbcommon0", "libpulse0", "xvfb", "xauth", "dbus-x11"]) assert.ok(args.includes(name), name);
   }
 });
 
@@ -177,7 +177,9 @@ test("build and release share native package caches and save before desktop star
     assert.ok(steps.indexOf(prepare) < steps.indexOf(restore));
     assert.ok(steps.indexOf(restore) < steps.indexOf(install));
     assert.ok(steps.indexOf(install) < steps.indexOf(save));
-    assert.ok(steps.indexOf(save) < steps.indexOf(launch));
+    const meetings = steps.find((step) => step.name === "Test Linux meeting recording without a physical microphone");
+    assert.ok(steps.indexOf(save) < steps.indexOf(meetings));
+    assert.ok(steps.indexOf(meetings) < steps.indexOf(launch));
     assert.equal(install.if, "runner.os == 'Linux'");
     assert.equal(save.with.key, restore.with.key);
     assert.equal(save.with.path, restore.with.path);

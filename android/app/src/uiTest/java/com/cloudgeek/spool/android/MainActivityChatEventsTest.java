@@ -131,6 +131,8 @@ public class MainActivityChatEventsTest {
 
     @Test public void initializedStreamFailureOnlyChecksAuthenticationAndDoesNotFetchHistoryAgain() throws Exception {
         try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            // 联邦账号不轮询远程调用，让测试队列只包含聊天流认证探测。
+            h.<JSONObject>get("user").put("source_server_id", "fixture-home");
             open(h, "chat-two"); event("snapshot", chat("chat-two", 20)); permissions(h);
             for (int status : new int[] {0, 403, 404}) {
                 error(status); assertEquals(1, h.io.jobs.size());
@@ -203,6 +205,69 @@ public class MainActivityChatEventsTest {
             NativeSidebar sidebar = h.get("sidebar");
             assertTrue(sidebar.chatRows.stream().anyMatch(row -> row.open.getContentDescription().toString().contains("Renamed live")));
             assertEquals(0, reads("/api/chats/chat-one"));
+        }
+    }
+
+    @Test public void meetingNotesStayReadOnlyWhileSseIndependentlyGrantsAndRevokesStop() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            h.call("startChat");
+            JSONObject notes = chat("chat-one", 20).put("project_plugin", "meetings").put("status", "running");
+            notes.getJSONArray("turns").getJSONObject(0).put("status", "running");
+            event("snapshot", notes); // Legacy servers claimed can_control=true for notes.
+            assertFalse(h.composer().input.isEnabled());
+            assertFalse(h.composer().send.isEnabled());
+
+            JSONObject capability = new JSONObject().put("id", "chat-one").put("updated_at", 20)
+                    .put("can_control", false).put("can_edit", false).put("can_stop", true);
+            h.composer().input.setText("This draft must not mask Stop");
+            event("metadata", capability);
+            assertFalse(h.composer().input.isEnabled());
+            assertFalse(h.composer().add.isEnabled());
+            assertEquals("Stop response", h.composer().send.getContentDescription());
+            assertTrue(h.composer().send.isEnabled());
+
+            event("metadata", capability.put("can_stop", false));
+            assertFalse(h.composer().send.isEnabled());
+            assertEquals(0, reads("/api/chats/chat-one/stop"));
+
+            event("metadata", capability.put("can_stop", true));
+            h.composer().send.performClick();
+            JSONObject stopped = new JSONObject(notes.toString()).put("status", "stopped").put("updated_at", 21)
+                    .put("can_control", false).put("can_edit", false).put("can_stop", true);
+            stopped.getJSONArray("turns").getJSONObject(0).put("status", "stopped");
+            MainActivityGoalTest.ShadowClient.response = envelope(200, stopped);
+            while (!h.io.jobs.isEmpty()) run(h, 0);
+            assertEquals(1, reads("/api/chats/chat-one/stop"));
+            assertEquals(0, reads("/api/chats/chat-one/messages"));
+            assertEquals("stopped", h.<JSONObject>get("chat").getString("status"));
+            assertFalse(h.composer().input.isEnabled());
+            assertFalse(h.composer().send.isEnabled());
+        }
+    }
+
+    @Test public void recordingNotificationWaitsForAuthenticatedProjectNavigation() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            h.set("serverProfiles", new ServerProfiles(new ConnectionPlan("https://fixture.example.com", "", ConnectionMode.DIRECT)));
+            h.set("workspaceCached", false); h.set("workspaceUserID", ""); h.set("projects", new JSONArray());
+            NativeMeetingCapture capture = h.get("meetingCapture");
+            var scope = new NativeMeetingSpool.Scope("legacy", "https://fixture.example.com", "alice", "project-one");
+            MainActivityGoalTest.ShadowClient shadow = org.robolectric.shadow.api.Shadow.extract(h.<spoolnet.Client>get("client"));
+            shadow.meetingOrigin = scope.origin();
+            var take = new NativeMeetingCapture.Take(scope, "Review", "Project", "en");
+            ReflectionHelpers.setField(capture, "active", take);
+            try {
+                h.set("meetingReturnToken", take.token);
+                h.call("openNotificationMeeting");
+                assertEquals(take.token, h.<String>get("meetingReturnToken"));
+                assertNull(h.get("projectPluginWindow"));
+                var snapshot = new JSONObject().put("projects", new JSONArray().put(new JSONObject()
+                        .put("id", scope.project()).put("name", "Project").put("can_create", true)))
+                        .put("chats", new JSONArray());
+                ReflectionHelpers.callInstanceMethod(h.activity, "acceptNavigation", ReflectionHelpers.ClassParameter.from(JSONObject.class, snapshot));
+                idle();
+                assertEquals("", h.<String>get("meetingReturnToken"));
+                assertEquals(scope, h.<NativeMeetingWindow>get("projectPluginWindow").scope());
+            } finally { ReflectionHelpers.setField(capture, "active", null); }
         }
     }
 

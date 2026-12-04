@@ -4,7 +4,7 @@ import { appendFileSync, existsSync } from "node:fs";
 
 const packages = [
   "libgtk-3-0t64", "libwebkit2gtk-4.1-0", "libgl1", "libegl1",
-  "libgl1-mesa-dri", "libxkbcommon0", "xvfb", "xauth", "dbus-x11",
+  "libgl1-mesa-dri", "libxkbcommon0", "libpulse0", "xvfb", "xauth", "dbus-x11",
 ];
 const options = [
   "-o", "Acquire::Retries=2",

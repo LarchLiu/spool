@@ -23,6 +23,13 @@ const chats = ["alpha-chat", "beta", "gamma", "delta"].map(id => ({
   turns: [{ id: `turn-${id}`, status: "completed", part_start: 0, input_end: 0, part_end: 1 }],
   transcript: { parts: [{ role: "assistant", kind: "text", text: `Response from ${id}` }] },
 }));
+const notes = {
+  ...chats[0], id: "meeting-notes", title: "Meeting notes", project_plugin: "meetings",
+  can_control: false, can_edit: false, can_stop: false, status: "running",
+  turns: [{ id: "notes-turn", status: "running", part_start: 0, input_end: 0, part_end: 1 }],
+  transcript: { parts: [{ role: "assistant", kind: "text", text: "Draft notes" }] },
+};
+const stopRequests = [];
 const hold = endpoint => {
   let release;
   const promise = new Promise(resolve => { release = resolve; });
@@ -46,6 +53,13 @@ try {
   await page.addInitScript(() => {
     localStorage.setItem("spool.ui-preferences.v1", JSON.stringify({ language: "en", theme: "light" }));
     window.WebSocket = class extends EventTarget { readyState = 0; send() {} close() { this.readyState = 3; } };
+    const EventSource = window.EventSource;
+    window.EventSource = class extends EventSource {
+      constructor(url, options) {
+        super(url, options);
+        if (new URL(this.url).pathname === "/api/chats/meeting-notes/events") window.notesSource = this;
+      }
+    };
     // Polls are exercised explicitly through focus, keeping request counts deterministic.
     const interval = window.setInterval;
     window.setInterval = (callback, delay, ...args) => interval(callback, delay === 10000 ? 3600000 : delay, ...args);
@@ -68,7 +82,12 @@ try {
       chats.unshift(created);
       return json(created);
     }
-    const chat = chats.find(item => endpoint.startsWith(`/api/chats/${item.id}`));
+    const chat = [notes, ...chats].find(item => endpoint.startsWith(`/api/chats/${item.id}`));
+    if (endpoint === "/api/chats/meeting-notes/stop" && request.method() === "POST") {
+      stopRequests.push(request.postDataJSON());
+      Object.assign(notes, { status: "stopped", updated_at: 2, turns: [{ ...notes.turns[0], status: "stopped" }] });
+      return json(notes);
+    }
     const workspace = [main, tree].find(item => item.path === url.searchParams.get("workspace")) || (chat?.id === "gamma" ? tree : main);
     if (endpoint.endsWith("/messages") && request.method() === "POST") {
       Object.assign(chat, { status: "completed", updated_at: 2,
@@ -97,6 +116,46 @@ try {
     if (chat) return json(chat);
     return json([]);
   });
+  const verifyNotesStop = async () => {
+    await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/?chat=meeting-notes`);
+    await page.getByText("Draft notes", { exact: true }).waitFor();
+    assert.equal(await page.locator(".nav-chat-open").filter({ hasText: "Meeting notes" }).count(), 0);
+    const stop = page.getByRole("button", { name: "Stop response", exact: true });
+    const input = page.getByRole("textbox", { name: "Message", exact: true });
+    await stop.waitFor();
+    assert.equal(await input.isDisabled(), true);
+    assert.equal(await stop.isDisabled(), true);
+    const grantStop = can_stop => page.evaluate(({ id, updated_at, can_control, can_edit, can_stop }) => {
+      window.notesSource.dispatchEvent(new MessageEvent("metadata", {
+        data: JSON.stringify({ id, updated_at, can_control, can_edit, can_stop }),
+      }));
+    }, { ...notes, can_stop });
+    await grantStop(true);
+    await page.waitForFunction(() => !document.querySelector('.send[aria-label="Stop response"]').disabled);
+    await grantStop(false);
+    await page.waitForFunction(() => document.querySelector('.send[aria-label="Stop response"]').disabled);
+    assert.deepEqual(stopRequests, []);
+    Object.assign(notes, { can_stop: true });
+    await grantStop(true);
+    await stop.click();
+    await page.getByRole("button", { name: "Send message", exact: true }).waitFor();
+    assert.equal(await input.isDisabled(), true);
+    assert.deepEqual(stopRequests, [{ turn_id: "notes-turn" }]);
+    assert.ok(requests.every(url => !url.startsWith("/api/chats/meeting-notes/messages")));
+    assert.deepEqual(errors, []);
+    console.log("Meeting notes stop-only controls passed in the browser.");
+  };
+  await verifyNotesStop();
+  if (!process.argv.includes("--notes-only")) await verifyNavigation(page);
+  passed = true;
+} finally {
+  for (const gate of gates.values()) gate.release();
+  await browser?.close();
+  for (const close of cleanup.reverse()) await close();
+  await writeFile(path.join(output, "report.json"), JSON.stringify({ passed, errors, requests }, null, 2));
+}
+
+async function verifyNavigation(page) {
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/`);
   await page.getByText("Response from delta", { exact: true }).waitFor();
   assert.equal(await page.locator(".recents .nav-chat-open").first().innerText(), "Conversation delta", "Startup opens the latest recent across projects");
@@ -259,11 +318,5 @@ try {
   assert.equal(await page.locator(".file-sidebar-title strong").innerText(), "main", "Directory selection remains functional in a draft");
   assert.deepEqual(errors, []);
   await page.screenshot({ path: path.join(output, "navigation.png") });
-  passed = true;
   console.log("Chat navigation passed: delayed loading, same-directory file/Git reuse, new-chat drafts and first-message creation, current-chat requests, directory/project changes, retry and explicit refresh.");
-} finally {
-  for (const gate of gates.values()) gate.release();
-  await browser?.close();
-  for (const close of cleanup.reverse()) await close();
-  await writeFile(path.join(output, "report.json"), JSON.stringify({ passed, errors, requests }, null, 2));
 }

@@ -308,6 +308,8 @@ export type Chat = {
   session_role?: string;
   local_session?: boolean;
   can_control?: boolean;
+  can_edit?: boolean;
+  can_stop?: boolean;
   participants?: { id: string }[];
   history?: { before?: string; has_more?: boolean; error?: string };
   automation_chat?: boolean;
@@ -351,6 +353,8 @@ export type ChatMetadata = Pick<
   | "artifacts"
   | "participants"
   | "can_control"
+  | "can_edit"
+  | "can_stop"
 > & { title?: string };
 export type Online = {
   id: string;

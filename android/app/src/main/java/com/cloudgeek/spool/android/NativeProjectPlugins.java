@@ -6,7 +6,7 @@ import java.util.function.Consumer;
 /** Static registration of bundled project plugins; the host owns their lifetime. */
 final class NativeProjectPlugins {
     static final String WIKI = "wiki";
-    static final String KANBAN = "kanban", TASKS = "tasks";
+    static final String KANBAN = "kanban", TASKS = "tasks", MEETINGS = "meetings";
     static Dialog open(String id, NativeUi ui, String project, String account, String name, String server,
                        NativeFileBrowser.Read read, NativeFileBrowser.Write write, Consumer<String> external) {
         if (id.equals(KANBAN) || id.equals(TASKS)) {

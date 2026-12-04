@@ -195,6 +195,7 @@ export function WebPanel({
               src={url}
               title={t("Web page")}
               sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads"
+              allow="microphone 'none'"
               referrerPolicy="no-referrer"
             />
           )}

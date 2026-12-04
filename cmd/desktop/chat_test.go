@@ -99,7 +99,7 @@ func TestChatNavigationStaysOnExactServiceOrigin(t *testing.T) {
 
 func TestChatMicrophonePermissionKinds(t *testing.T) {
 	const address = "http://127.0.0.1:8787"
-	for _, platform := range []string{"darwin", "windows", "linux"} {
+	for _, platform := range []string{"darwin", "windows", "linux", "unsupported"} {
 		t.Run(platform, func(t *testing.T) {
 			for _, tc := range []struct {
 				name  string
@@ -115,7 +115,7 @@ func TestChatMicrophonePermissionKinds(t *testing.T) {
 			} {
 				t.Run(tc.name, func(t *testing.T) {
 					request := mygo.PermissionRequest{Origin: address, Permissions: tc.kinds}
-					want := tc.name == "microphone" && platform != "linux"
+					want := tc.name == "microphone" && platform != "unsupported"
 					if got := chatMicrophoneAllowed(platform, address, address+"/", request); got != want {
 						t.Errorf("permission allowed = %v, want %v", got, want)
 					}
@@ -157,8 +157,10 @@ func TestChatMicrophonePermissionOrigins(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			request := mygo.PermissionRequest{Origin: tc.requester, Permissions: []mygo.Permission{mygo.PermissionMicrophone}}
-			if got := chatMicrophoneAllowed("darwin", tc.configured, tc.document, request); got != tc.want {
-				t.Errorf("permission allowed = %v, want %v", got, tc.want)
+			for _, platform := range []string{"darwin", "windows", "linux"} {
+				if got := chatMicrophoneAllowed(platform, tc.configured, tc.document, request); got != tc.want {
+					t.Errorf("%s permission allowed = %v, want %v", platform, got, tc.want)
+				}
 			}
 		})
 	}
@@ -290,6 +292,9 @@ func TestChatEmbedsInMainWindowInsteadOfOpeningAnotherWindow(t *testing.T) {
 			t.Error("chat must not create a top-level window")
 		}
 		if method.Sel.Name == "NewWebView" {
+			embedded = true
+		}
+		if receiver, ok := method.X.(*ast.Ident); ok && receiver.Name == "chatwebview" && method.Sel.Name == "New" {
 			embedded = true
 		}
 		return true

@@ -41,8 +41,8 @@ func TestScreenshotQuitCancelsCompletedWorkAndCannotDeferSystemTermination(t *te
 		}
 		p := &panel{screenshotCancel: func() { canceled = true }, screenshotDone: done}
 		event := &mygo.QuitEvent{SessionEnding: sessionEnding}
-		p.deferQuitForScreenshot(event)
-		if !canceled || event.DefaultPrevented() || p.screenshotQuitPending {
+		p.prepareDesktopQuit(event, nil, nil, nil)
+		if !canceled || event.DefaultPrevented() || p.quitWaiting {
 			t.Fatalf("quit cancellation: system=%v canceled=%v deferred=%v", sessionEnding, canceled, event.DefaultPrevented())
 		}
 	}

@@ -1,0 +1,985 @@
+package com.cloudgeek.spool.android;
+
+import android.app.AlertDialog;
+import android.app.Dialog;
+import android.graphics.Insets;
+import android.media.MediaPlayer;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.Editable;
+import android.text.TextWatcher;
+import android.view.Gravity;
+import android.view.View;
+import android.view.Window;
+import android.view.WindowInsets;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
+import android.widget.ScrollView;
+import android.widget.SeekBar;
+import android.widget.TextView;
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
+import java.io.File;
+import java.io.IOException;
+import java.text.DateFormat;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.concurrent.Executor;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+/** Native archive/detail page. The recorder and durable uploader outlive this window. */
+final class NativeMeetingWindow extends Dialog {
+    interface Record { void start(String title, Consumer<Exception> failed); }
+    private final NativeUi ui;
+    private final NativeMeetingSpool.Scope scope;
+    private final NativeMeetingCapture capture;
+    private final String name;
+    private final Supplier<NativeMeetingNetwork.Login> login;
+    private final NativeMeetingApi.Open openAPI;
+    private final Record record;
+    private final Consumer<String> openChat;
+    private final Executor io;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final LinearLayout root, body, controls;
+    private final ScrollView scroll;
+    private final TextView heading, status, notice;
+    private final Button start;
+    private final Runnable changed = this::captureChanged;
+    private final Runnable poll = this::load;
+    private final Runnable tick = this::tick;
+    private final Runnable waveformTick = this::updateWaveform;
+    private JSONArray meetings = new JSONArray();
+    private JSONObject detail, notes;
+    private record DraftSuggestion(String chat, int index, String title, String description) {}
+    private final Set<DraftSuggestion> savedDrafts = new HashSet<>();
+    private AlertDialog child;
+    private boolean inBackground, loadedArchive;
+    private String selected = "", localToken = "", tab = "transcript", filter = "", speaker = "";
+    private String error = "", loadError = "", notesError = "", notesSubmitError = "";
+    private String requestedNotesChat = "", replacedNotesChat = "", deniedNotesChat = "";
+    private boolean canRecord, canManageRecordings = true, closed, mutating, loading, startingNotes, dragging, queuedRender;
+    private AlertDialog notesPicker, draftEditor;
+    private OnBackInvokedCallback backCallback;
+    private EditText search;
+    private int navigation, audioEpoch;
+    private TextView timer, uploaded, playbackTime;
+    private NativeMeetingWaveform waveform;
+    private Button playButton;
+    private SeekBar seek;
+    private final ArrayList<TextView> timestamps = new ArrayList<>();
+    private MediaPlayer player;
+    private NativeMeetingApi playbackWire, apiWire, notesEligibilityWire;
+    private File audioFile;
+    private long playOffset, playPosition, playEnd, playSeq, pendingPlayPosition;
+    private boolean audioLoading, audioSeeking, playing;
+
+    NativeMeetingWindow(NativeUi ui, NativeMeetingSpool.Scope scope, NativeMeetingCapture capture, String name,
+                        Supplier<NativeMeetingNetwork.Login> login, Executor io, Record record, Consumer<String> openChat, String initialID) {
+        this(ui, scope, capture, name, login, io, record, openChat, initialID, NativeMeetingNetwork::new);
+    }
+    NativeMeetingWindow(NativeUi ui, NativeMeetingSpool.Scope scope, NativeMeetingCapture capture, String name,
+                        Supplier<NativeMeetingNetwork.Login> login, Executor io, Record record, Consumer<String> openChat,
+                        String initialID, NativeMeetingApi.Open openAPI) {
+        super(ui.context);
+        this.ui = ui; this.scope = scope; this.capture = capture; this.name = name;
+        this.login = login; this.io = io; this.record = record; this.openChat = openChat; this.openAPI = openAPI;
+        requestWindowFeature(Window.FEATURE_NO_TITLE);
+        root = ui.column(); root.setBackgroundColor(ui.surface);
+        root.setOnApplyWindowInsetsListener((view, insets) -> {
+            if (Build.VERSION.SDK_INT >= 30) {
+                Insets safe = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
+                view.setPadding(safe.left, safe.top, safe.right, safe.bottom);
+            } else view.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(), insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
+            return insets;
+        });
+        LinearLayout header = ui.row(); header.setPadding(ui.dp(8), 0, ui.dp(8), 0);
+        header.addView(ui.icon("back", 18, ui.t("Back"), this::back));
+        header.addView(ui.decorativeIcon("audio_lines", 19));
+        heading = ui.bold(ui.t("meetings.title"), 15); heading.setPadding(ui.dp(8), 0, 0, 0);
+        header.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
+        header.addView(ui.icon("refresh", 17, ui.t("Refresh"), this::load));
+        header.addView(ui.icon("close", 17, ui.t("Close"), this::dismiss));
+        root.addView(header, new LinearLayout.LayoutParams(-1, ui.dp(54))); root.addView(ui.divider());
+        status = ui.text("", 13, ui.muted); status.setPadding(ui.dp(16), ui.dp(8), ui.dp(16), ui.dp(8)); root.addView(status);
+        notice = ui.text("", 13, ui.muted); notice.setPadding(ui.dp(16), 0, ui.dp(16), ui.dp(8));
+        notice.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE); root.addView(notice);
+        scroll = new ScrollView(ui.context); scroll.setFillViewport(false);
+        body = ui.column(); body.setPadding(ui.dp(16), ui.dp(8), ui.dp(16), ui.dp(20));
+        body.setFocusableInTouchMode(true);
+        body.setDescendantFocusability(LinearLayout.FOCUS_BEFORE_DESCENDANTS);
+        scroll.addView(body); root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        controls = ui.row(); controls.setPadding(ui.dp(12), ui.dp(8), ui.dp(12), ui.dp(8)); root.addView(controls);
+        start = button(ui.t("meetings.record"), "mic", () -> prompt(ui.t("meetings.record"), "", title ->
+                record.start(title.isEmpty() ? ui.t("meetings.meeting") : title, e -> {
+                    if (!closed) { if (isDetail()) navigate(""); showError(e); }
+                })));
+        setContentView(root); setCanceledOnTouchOutside(false);
+        Window window = getWindow();
+        if (window != null) {
+            window.setBackgroundDrawableResource(android.R.color.transparent);
+            if (Build.VERSION.SDK_INT >= 30) window.setDecorFitsSystemWindows(false);
+            window.getDecorView().setSystemUiVisibility(ui.dark ? 0 : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        }
+        NativeMeetingCapture.Snapshot live = local();
+        if (live != null) { localToken = live.token(); selected = live.id(); } else selected = initialID;
+    }
+    @Override public void show() {
+        super.show();
+        Window window = getWindow();
+        if (window != null) window.setLayout(-1, -1);
+        if (Build.VERSION.SDK_INT >= 33 && backCallback == null) {
+            backCallback = this::back;
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCallback);
+        }
+        capture.observe(changed); render(); load(); main.post(tick);
+    }
+    @android.annotation.SuppressLint("GestureBackNavigation") // API 33+ 使用已注册的 dispatcher。
+    @Override public void onBackPressed() { back(); }
+    void background() {
+        inBackground = true; closeAudio(); playing = false;
+        if (notesPicker != null) notesPicker.dismiss();
+        if (!mutating) { closeAPI(); loading = false; }
+        main.removeCallbacks(poll); main.removeCallbacks(tick); main.removeCallbacks(waveformTick);
+    }
+    void foreground() {
+        if (closed || !inBackground) return;
+        inBackground = false; load(); main.post(tick); updateWaveform();
+    }
+    private void back() { if (isDetail()) navigate(""); else dismiss(); }
+    @Override public void dismiss() {
+        closed = true; capture.remove(changed); main.removeCallbacksAndMessages(null); closeAudio(); closeAPI();
+        if (Build.VERSION.SDK_INT >= 33 && backCallback != null) {
+            getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backCallback); backCallback = null;
+        }
+        if (child != null) { child.dismiss(); child = null; }
+        super.dismiss();
+    }
+    NativeMeetingSpool.Scope scope() { return scope; }
+    private NativeMeetingCapture.Snapshot local() {
+        NativeMeetingCapture.Snapshot live = capture.snapshot();
+        return live != null && scope.equals(live.scope()) ? live : null;
+    }
+    private NativeMeetingCapture.Snapshot currentTake() {
+        NativeMeetingCapture.Snapshot live = local();
+        return live != null && (live.token().equals(localToken) || !selected.isEmpty() && selected.equals(live.id())) ? live : null;
+    }
+    private static boolean hasRecordingControls(NativeMeetingCapture.Snapshot live) {
+        return live != null && live.mode().monitorsMic();
+    }
+    private boolean isDetail() { return !selected.isEmpty() || !localToken.isEmpty(); }
+    private String mode() {
+        NativeMeetingCapture.Snapshot live = isDetail() ? currentTake() : local();
+        return live == null ? "" : live.mode().name();
+    }
+    private String renderedMode = "", renderedArchiveToken = "";
+    private List<NativeMeetingCapture.RejectedRecording> renderedRejected = List.of();
+    private void captureChanged() {
+        if (closed) return;
+        NativeMeetingCapture.Snapshot live = local();
+        if (live != null && (!localToken.isEmpty() && localToken.equals(live.token()) && !live.id().equals(selected))) { selected = live.id(); load(); }
+        if (currentTake() == null && !localToken.isEmpty()) {
+            String id = capture.stoppedID(scope, localToken);
+            if (!id.isEmpty() && !id.equals(selected)) { selected = id; load(); }
+        }
+        if (!renderedMode.equals(mode()) || !isDetail() && !renderedArchiveToken.equals(live == null ? "" : live.token())
+                || !renderedRejected.equals(visibleRejected())) renderPreservingPosition();
+        refreshChrome(); updateTimers();
+    }
+    void followRecording() {
+        NativeMeetingCapture.Snapshot live = local();
+        if (live == null) return;
+        navigate(live.id(), live.token());
+    }
+    private void navigate(String id) { navigate(id, ""); }
+    private void navigate(String id, String token) {
+        ++navigation; closeAPI(); closeAudio(); playing = false; playPosition = playEnd = 0; selected = id; localToken = token;
+        detail = null; clearNotes(); forgetPendingNotes(); deniedNotesChat = "";
+        if (child != null) child.dismiss();
+        tab = "transcript"; filter = speaker = "";
+        error = loadError = ""; mutating = loading = false;
+        scroll.scrollTo(0, 0); render(); load();
+    }
+    private void load() {
+        if (closed || inBackground || loading || mutating) return;
+        main.removeCallbacks(poll);
+        String id = selected;
+        if (isDetail() && id.isEmpty()) { main.postDelayed(poll, 3_000); return; }
+        request(id, "read", null, value -> {
+            boolean repaint;
+            if (id.isEmpty()) {
+                JSONArray next = array(value, "meetings");
+                repaint = !meetings.toString().equals(next.toString()); meetings = next;
+                canRecord = value.optBoolean("can_record"); loadedArchive = true;
+                canManageRecordings = value.optBoolean("can_manage_recordings", true);
+            } else {
+                String previousChat = notesChat();
+                repaint = detail == null || !detail.toString().equals(value.toString()); detail = value;
+                String confirmed = textValue(detail, "notes_chat_id");
+                if (!requestedNotesChat.isEmpty() && (confirmed.isEmpty() || !confirmed.equals(replacedNotesChat))) {
+                    forgetPendingNotes();
+                }
+                if (!previousChat.equals(notesChat())) {
+                    clearNotes(); deniedNotesChat = ""; repaint = true;
+                    if (isNotesTab()) repaintTab();
+                }
+                if (notesPicker != null && !canGenerateNotes()) notesPicker.dismiss();
+            }
+            loadError = "";
+            if (repaint) renderPreservingPosition(); else refreshChrome();
+            if (!id.isEmpty() && !notesChat().isEmpty() && isNotesTab()) reviewNotes(id);
+        });
+    }
+    private boolean isNotesTab() { return tab.equals("notes") || tab.equals("tasks"); }
+    private String notesChat() {
+        return requestedNotesChat.isEmpty() ? textValue(detail, "notes_chat_id") : requestedNotesChat;
+    }
+    private String authorizedNotesChat() {
+        String chat = notesChat();
+        if (chat.equals(deniedNotesChat)) return "";
+        return chat.equals(textValue(detail, "notes_chat_id")) || chat.equals(textValue(notes, "notes_chat_id")) ? chat : "";
+    }
+    private void forgetPendingNotes() { requestedNotesChat = replacedNotesChat = ""; }
+    private void clearNotes() {
+        notes = null; notesError = notesSubmitError = ""; startingNotes = false; savedDrafts.clear();
+        if (notesPicker != null) notesPicker.dismiss();
+        if (draftEditor != null) { draftEditor.dismiss(); draftEditor = null; }
+    }
+    private void reviewNotes(String id) {
+        String chat = notesChat();
+        request(id, "review", null, next -> {
+            if (!chat.equals(textValue(next, "notes_chat_id"))) {
+                denyNotes(chat, ui.t("meetings.notesFailed"));
+                return;
+            }
+            boolean repaint = !notesError.isEmpty() || notes == null || !notes.toString().equals(next.toString());
+            notesError = deniedNotesChat = ""; notes = next;
+            if (draftEditor != null && !canEditDraft()) draftEditor.dismiss();
+            if (repaint && isNotesTab()) repaintTab();
+        }, ex -> {
+            if (accessLost(ex)) denyNotes(chat, notesErrorMessage(ex));
+            else showNotesError(ex);
+        });
+    }
+    private void denyNotes(String chat, String message) {
+        clearNotes(); deniedNotesChat = chat; notesError = message;
+        if (isNotesTab()) repaintTab();
+    }
+    private static boolean accessLost(Exception ex) {
+        return ex instanceof NativeMeetingNetwork.Failure api && (api.status == 403 || api.status == 404);
+    }
+    private void patch(JSONObject body) {
+        if (selected.isEmpty() || mutating) return;
+        main.removeCallbacks(poll); closeAPI(); loading = false; mutating = true; refreshChrome();
+        request(selected, "edit", body, value -> {
+            error = "";
+            load();
+        });
+    }
+    private void request(String id, String action, JSONObject body, Consumer<JSONObject> success) {
+        request(id, action, body, success, null);
+    }
+    private void request(String id, String action, JSONObject body, Consumer<JSONObject> success, Consumer<Exception> failedRequest) {
+        NativeMeetingNetwork.Login auth = login.get();
+        final NativeMeetingApi wire;
+        try {
+            if (auth == null || !auth.matches(scope)) throw new java.io.IOException(ui.t("meetings.connectionLost"));
+            wire = openAPI.open(auth, scope);
+        } catch (Exception ex) {
+            mutating = false;
+            if (failedRequest != null) failedRequest.accept(ex);
+            else if (action.equals("read")) showLoadError(ui.t("meetings.connectionLost"));
+            else showError(new java.io.IOException(apiErrorMessage(ex, "meetings.updateFailed")));
+            schedulePoll(); return;
+        }
+        NativeMeetingCapture.AuthorizationCheck authorization = id.isEmpty() && action.equals("read")
+                ? capture.beginProjectAuthorization(auth, scope) : null;
+        apiWire = wire; loading = true;
+        if (action.equals("notes-agents")) notesEligibilityWire = wire;
+        int epoch = navigation;
+        io.execute(() -> {
+            JSONObject result = null; Exception failed = null;
+            try (wire) {
+                wire.verify();
+                result = wire.request(id, action, body);
+                if (action.equals("read") && !id.isEmpty()) {
+                    appendPages(wire, id, result, "chunks", "next_chunk_seq");
+                    appendPages(wire, id, result, "segments", "next_segment_cursor");
+                }
+            } catch (Exception ex) { failed = ex; }
+            JSONObject value = result; Exception failure = failed;
+            main.post(() -> {
+                if (closed || navigation != epoch || apiWire != wire) return;
+                apiWire = null; loading = mutating = false;
+                if (notesEligibilityWire == wire) notesEligibilityWire = null;
+                if (failure != null) {
+                    NativeMeetingNetwork.Failure api = failure instanceof NativeMeetingNetwork.Failure f ? f : null;
+                    if (api != null && api.status == 401) { capture.revoke(scope.server(), scope.origin()); dismiss(); return; }
+                    if (failedRequest != null) failedRequest.accept(failure);
+                    else if (action.equals("read")) {
+                        if (api != null && api.accessLost()) {
+                            if (id.isEmpty() || currentTake() != null) { capture.projectRevoked(scope); dismiss(); return; }
+                            closeAudio(); playing = false; playPosition = 0; detail = null;
+                            clearNotes(); forgetPendingNotes(); deniedNotesChat = "";
+                            if (child != null) child.dismiss();
+                            error = ""; render(); showLoadError(apiErrorMessage(failure, "meetings.connectionLost"));
+                        } else showLoadError(ui.t("meetings.connectionLost"));
+                    } else showError(new java.io.IOException(apiErrorMessage(failure, "meetings.updateFailed")));
+                } else {
+                    // 旧服务端的 can_record=false 也可能仅表示 ASR 未启用。
+                    if (authorization != null && (value.has("can_manage_recordings") || value.optBoolean("can_record"))) {
+                        capture.projectAuthorization(authorization,
+                                value.optBoolean("can_manage_recordings", value.optBoolean("can_record")), value.optJSONArray("meetings"));
+                    }
+                    success.accept(value);
+                }
+                schedulePoll();
+            });
+        });
+    }
+    private static void appendPages(NativeMeetingApi wire, String id, JSONObject detail,
+                                    String collection, String cursorKey) throws Exception {
+        String cursor = textValue(detail, cursorKey);
+        if (cursor.isEmpty()) return;
+        JSONArray all = detail.getJSONArray(collection);
+        Set<String> followed = new HashSet<>();
+        while (!cursor.isEmpty()) {
+            if (!followed.add(cursor)) throw new IOException("Repeated meeting page cursor");
+            JSONObject page = wire.request(id, collection, new JSONObject().put("after", cursor));
+            JSONArray entries = page.getJSONArray(collection);
+            for (int i = 0; i < entries.length(); i++) all.put(entries.getJSONObject(i));
+            cursor = textValue(page, cursorKey);
+        }
+        detail.remove(cursorKey);
+    }
+    private void schedulePoll() {
+        if (closed || inBackground || loading) return;
+        main.removeCallbacks(poll); main.postDelayed(poll, 4_000);
+    }
+    private void showNotesError(Exception ex) {
+        notesError = notesErrorMessage(ex);
+        if (isNotesTab()) repaintTab();
+    }
+    private String notesErrorMessage(Exception ex) { return apiErrorMessage(ex, "meetings.notesFailed"); }
+    private String apiErrorMessage(Exception ex, String fallback) {
+        if (ex instanceof NativeMeetingNetwork.Failure && ex.getMessage() != null && !ex.getMessage().isBlank())
+            return ui.t(ex.getMessage());
+        return ui.t(fallback);
+    }
+    private void closeAPI() {
+        if (apiWire != null) { apiWire.close(); apiWire = null; }
+        notesEligibilityWire = null;
+    }
+    private void showError(Exception ex) { error = ex.getMessage() == null ? ui.t("meetings.connectionLost") : ui.t(ex.getMessage()); refreshChrome(); }
+    private void showLoadError(String message) { loadError = message == null ? ui.t("meetings.connectionLost") : message; refreshChrome(); }
+    private void refreshChrome() {
+        status.setText(name + "  ·  " + (isDetail() ? ui.t("meetings.details") : ui.t("meetings.archive")));
+        NativeMeetingCapture.CaptureFailure failure = capture.captureFailure(scope, localToken);
+        if (isDetail() && localToken.isEmpty() && failure != null && !selected.equals(failure.id())) failure = null;
+        String message = !error.isEmpty() ? error : failure == null ? loadError : ui.t(failure.error());
+        NativeMeetingCapture.Snapshot live = isDetail() ? currentTake() : local();
+        if (live != null && capture.resumeBlocked(live.token())) message = ui.t("meetings.captureResumeLimit");
+        if (message.isEmpty() && (capture.hasPending(scope) || currentTake() != null && currentTake().waiting())) message = ui.t("meetings.savedLocally");
+        if (message.isEmpty() && !isDetail() && !loadedArchive) message = ui.t("Loading…");
+        if (message.isEmpty() && !isDetail() && !canRecord) message = ui.t(canManageRecordings ? "meetings.asrUnavailable" : "Read-only");
+        if (message.isEmpty() && !isDetail() && capture.busyOnDevice() && local() == null) message = ui.t("meetings.recordingUnavailable");
+        NativeMeetingNetwork.Login auth = login.get();
+        start.setEnabled(canRecord && !capture.busyOnDevice() && auth != null && auth.matches(scope));
+        notice.setText(message); notice.setVisibility(message.isEmpty() ? View.GONE : View.VISIBLE);
+    }
+    private void renderPreservingPosition() {
+        if ((dragging || search != null && search.hasFocus()) && renderedMode.equals(mode())) {
+            queuedRender = true; refreshChrome(); return;
+        }
+        int y = scroll.getScrollY(); render(); scroll.post(() -> scroll.scrollTo(0, y));
+    }
+    private void render() {
+        renderedMode = mode(); queuedRender = dragging = false;
+        search = null;
+        body.removeAllViews(); controls.removeAllViews(); timestamps.clear(); timer = uploaded = playbackTime = null; playButton = null; seek = null;
+        waveform = null;
+        renderedRejected = visibleRejected();
+        if (isDetail()) renderDetail(); else renderArchive();
+        refreshChrome(); updateTimers(); updateWaveform();
+    }
+    private List<NativeMeetingCapture.RejectedRecording> visibleRejected() {
+        List<NativeMeetingCapture.RejectedRecording> rejected = new ArrayList<>(capture.rejectedRecordings(login.get(), scope));
+        if (isDetail()) rejected.removeIf(job -> !job.id().equals(selected));
+        return rejected;
+    }
+    private void renderArchive() {
+        place(controls, start);
+        NativeMeetingCapture.Snapshot live = local();
+        renderedArchiveToken = live == null ? "" : live.token();
+        if (live != null) body.addView(button(ui.t(live.mode().returnLabel()), "audio_lines", this::followRecording));
+        for (NativeMeetingCapture.RejectedRecording rejected : renderedRejected) renderRejected(rejected);
+        if (meetings.length() == 0 && live == null && renderedRejected.isEmpty()) body.addView(ui.text(ui.t("meetings.empty"), 15, ui.muted));
+        for (int i = 0; i < meetings.length(); i++) {
+            JSONObject meeting = meetings.optJSONObject(i);
+            if (meeting == null || live != null && !live.id().isEmpty() && live.id().equals(meeting.optString("id"))) continue;
+            LinearLayout row = ui.column(); row.setPadding(ui.dp(10), ui.dp(12), ui.dp(10), ui.dp(12));
+            row.setBackground(ui.states(0, 8, 0, ui.hover, 0));
+            row.addView(ui.bold(title(meeting), 15));
+            String date = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(new Date(meeting.optLong("created_at")));
+            row.addView(ui.text(date + "  ·  " + time(meeting.optLong("duration_ms")) + "  ·  " + meetingStatus(meeting), 12, ui.muted));
+            row.setFocusable(true); row.setOnClickListener(view -> navigate(meeting.optString("id"))); body.addView(row); body.addView(ui.divider());
+        }
+    }
+    private void renderRejected(NativeMeetingCapture.RejectedRecording rejected) {
+        body.addView(ui.bold(rejected.title(), 15));
+        body.addView(ui.text(ui.t(rejected.error()), 13, ui.muted));
+        if (rejected.canRetry()) body.addView(button(ui.t("Retry"), "refresh", () -> resolveRejected(rejected, false)));
+        String discard = ui.t("meetings.discardLocalRecording");
+        Button discardButton = button(discard, "", () -> showChild(new AlertDialog.Builder(ui.context).setTitle(discard)
+                .setMessage(ui.t("meetings.discardLocalRecordingConfirm")).setNegativeButton(ui.t("Cancel"), null)
+                .setPositiveButton(discard, (dialog, which) -> resolveRejected(rejected, true))));
+        discardButton.setEnabled(rejected.canDiscard());
+        body.addView(discardButton);
+        body.addView(ui.divider());
+    }
+    private void resolveRejected(NativeMeetingCapture.RejectedRecording rejected, boolean discard) {
+        NativeMeetingNetwork.Login auth = login.get();
+        if (closed || inBackground || auth == null || !auth.matches(scope)) return;
+        error = ""; refreshChrome();
+        capture.resolveRejected(auth, scope, rejected.key(), discard, e -> {
+            if (!closed) showError(new java.io.IOException(ui.t(NativeMeetingCapture.STORAGE_FAILED), e));
+        });
+    }
+    private void renderDetail() {
+        NativeMeetingCapture.Snapshot live = currentTake();
+        boolean recording = hasRecordingControls(live);
+        String title = detail != null ? title(detail) : live != null && !live.title().isEmpty() ? live.title() : ui.t("meetings.meeting");
+        LinearLayout top = ui.row(); top.addView(ui.bold(title, 24), new LinearLayout.LayoutParams(0, -2, 1));
+        if (manage()) top.addView(ui.icon("pencil", 18, ui.t("meetings.editTitle"), () -> prompt(ui.t("meetings.editTitle"), title,
+                value -> { if (!value.trim().isEmpty()) patch(NativeMeetingSpool.jsonObject("title", value)); })));
+        body.addView(top); gap(10);
+        for (NativeMeetingCapture.RejectedRecording rejected : renderedRejected) renderRejected(rejected);
+        timer = ui.bold("", 22); body.addView(timer);
+        uploaded = ui.text("", 13, ui.muted); body.addView(uploaded); gap(8);
+        if (recording) {
+            if (player != null || audioLoading) closeAudio();
+            playing = false; playPosition = 0;
+            String label = ui.t("meetings.microphoneLevel");
+            TextView meterLabel = ui.text(label, 12, ui.text);
+            meterLabel.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO); // The meter owns this label.
+            body.addView(meterLabel); gap(4);
+            waveform = new NativeMeetingWaveform(ui, label);
+            body.addView(waveform, new LinearLayout.LayoutParams(-1, ui.dp(30)));
+        } else if (detail != null) {
+            JSONArray chunks = array(detail, "chunks");
+            if (chunks.length() > 0) renderPlayer();
+            else body.addView(ui.text(ui.t("meetings.noAudio"), 13, ui.muted));
+        }
+        gap(12);
+        LinearLayout tabs = ui.row();
+        List<String> keys = List.of("transcript", "notes", "tasks");
+        List<String> labels = List.of(ui.t("meetings.transcript"), ui.t("meetings.notes"), ui.t("meetings.tasks"));
+        for (int i = 0; i < keys.size(); i++) {
+            String key = keys.get(i);
+            Button item = button(labels.get(i), "", () -> {
+                tab = key;
+                for (int index = 0; index < keys.size(); index++) tabs.getChildAt(index).setSelected(keys.get(index).equals(tab));
+                repaintTab(); if (!key.equals("transcript")) load();
+            });
+            item.setSelected(tab.equals(key)); place(tabs, item);
+        }
+        body.addView(tabs); body.addView(ui.divider()); gap(10);
+        section = ui.column(); body.addView(section); repaintTab();
+        if (detail != null) {
+            gap(16); body.addView(ui.divider()); gap(8);
+            body.addView(ui.text(ui.t("meetings.device") + ": " + detail.optString("device", "—"), 12, ui.muted));
+            if (tab.equals("transcript") && manage() && speakers().length() > 0)
+                body.addView(button(ui.t("meetings.speakers"), "people", this::renameSpeaker));
+        }
+        if (recording) {
+            boolean canResume = live.mode().canResume();
+            place(controls, button(canResume ? ui.t("meetings.resume") : ui.t("meetings.pause"), canResume ? "voice_play" : "voice_pause", () ->
+                    capture.control(live.token(), canResume ? MeetingRecorderService.RESUME : MeetingRecorderService.PAUSE)));
+            place(controls, button(ui.t("meetings.stop"), "stop", () -> capture.control(live.token(), MeetingRecorderService.STOP)));
+        }
+    }
+    private LinearLayout section;
+    private void repaintTab() {
+        search = null;
+        section.removeAllViews(); timestamps.clear();
+        // Keep the focused search field mounted while its results change.
+        if (tab.equals("transcript")) { transcript(); return; }
+        String chat = notesChat(), link = authorizedNotesChat();
+        JSONObject output = link.isEmpty() ? null : notes == null ? detail : notes;
+        String notesStatus = textValue(notes, "status");
+        String state = !notesSubmitError.isEmpty() ? notesSubmitError : notesError.isEmpty() ? switch (notesStatus) {
+            case "failed", "stopped", "interrupted" -> ui.t("meetings.notesFailed");
+            case "ready", "running" -> ui.t("meetings.notesRunning");
+            default -> startingNotes || notes == null && !chat.isEmpty() ? ui.t("meetings.notesRunning") : "";
+        } : notesError;
+        if (tab.equals("notes")) {
+            String saved = textValue(output, "notes");
+            if (!saved.isEmpty() || state.isEmpty()) section.addView(ui.text(saved.isEmpty() ? ui.t("meetings.noNotes") : saved, 14, ui.text));
+        } else {
+            JSONArray suggestions = array(output, "task_suggestions");
+            if (suggestions.length() == 0 && state.isEmpty()) section.addView(ui.text(ui.t("meetings.noTasks"), 14, ui.muted));
+            for (int i = 0; i < suggestions.length(); i++) {
+                DraftSuggestion suggestion = suggestionAt(chat, suggestions, i);
+                if (suggestion == null) continue;
+                section.addView(ui.bold(suggestion.title(), 15));
+                section.addView(ui.text(suggestion.description(), 14, ui.text));
+                if (savedDrafts.contains(suggestion)) {
+                    TextView saved = ui.text(ui.t("Saved"), 12, ui.muted);
+                    saved.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+                    section.addView(saved);
+                } else if (notes != null && notes.optBoolean("can_edit")) {
+                    Button review = button(ui.t("meetings.reviewDraft"), "clipboard_list", () -> reviewDraft(suggestion));
+                    review.setEnabled(!mutating);
+                    section.addView(review);
+                }
+                section.addView(ui.divider());
+            }
+        }
+        if (!state.isEmpty()) {
+            TextView message = ui.text(state, 14, ui.muted);
+            message.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            section.addView(message);
+        }
+        String agent = agentLabel(textValue(notes, "backend"));
+        if (notesStatus.equals("completed") && !agent.isEmpty())
+            section.addView(ui.text(ui.t("meetings.notesGeneratedBy", "agent", agent), 12, ui.muted));
+        if (!link.isEmpty()) section.addView(button(ui.t("meetings.openNotesChat"), "message", () -> {
+            if (closed || inBackground || !link.equals(authorizedNotesChat())) return;
+            dismiss(); openChat.accept(link);
+        }));
+        if (canGenerateNotes()) section.addView(button(ui.t(notesAction()), "message", this::chooseNotesAgent));
+    }
+    private String notesAction() { return notesChat().isEmpty() ? "meetings.generateNotes" : "meetings.retryNotes"; }
+    private String retryNotesChat() {
+        String reviewed = textValue(notes, "notes_chat_id");
+        if (!reviewed.equals(notesChat())) return "";
+        return switch (textValue(notes, "status")) {
+            case "failed", "stopped", "interrupted" -> reviewed;
+            default -> "";
+        };
+    }
+    private boolean canGenerateNotes() {
+        return !selected.isEmpty() && !startingNotes && manage() && (notesChat().isEmpty() || !retryNotesChat().isEmpty())
+                && detail.optString("status").equals("complete") && array(detail, "segments").length() > 0;
+    }
+    private static String agentLabel(String backend) {
+        return switch (backend) { case "codex" -> "Codex"; case "claude" -> "Claude Code"; default -> ""; };
+    }
+    private void transcript() {
+        search = new EditText(ui.context); search.setSingleLine(); search.setTextSize(14);
+        search.setHint(ui.t("meetings.search")); search.setText(filter); section.addView(search);
+        search.setOnFocusChangeListener((view, focused) -> {
+            if (!focused && queuedRender && view == search) main.post(() -> { if (!closed && queuedRender) renderPreservingPosition(); });
+        });
+        LinearLayout results = ui.column();
+        if (speakers().length() > 0) section.addView(button(speaker.isEmpty() ? ui.t("meetings.allSpeakers") : speakerName(speaker), "people", () -> {
+            List<String> ids = speakerIds(); ids.add(0, "");
+            choose(ui.t("meetings.speakers"), ids, true, id -> { speaker = id; repaintTab(); });
+        }));
+        section.addView(results); segments(results);
+        search.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            public void onTextChanged(CharSequence s, int start, int before, int count) { filter = s.toString(); segments(results); }
+            public void afterTextChanged(Editable s) {}
+        });
+    }
+    private void segments(LinearLayout list) {
+        list.removeAllViews(); timestamps.clear();
+        JSONArray segments = array(detail, "segments");
+        boolean staticTimestamps = hasRecordingControls(currentTake());
+        boolean hasChunks = array(detail, "chunks").length() > 0;
+        int visible = 0;
+        for (int i = 0; i < segments.length(); i++) {
+            JSONObject segment = segments.optJSONObject(i);
+            if (segment == null) continue;
+            String text = segment.optString("text"), id = segment.optString("speaker");
+            if ((!speaker.isEmpty() && !speaker.equals(id)) || !text.toLowerCase(Locale.ROOT).contains(filter.trim().toLowerCase(Locale.ROOT))) continue;
+            long at = segment.optLong("start_ms");
+            LinearLayout row = ui.row(), copy = ui.column();
+            if (staticTimestamps) {
+                TextView stamp = ui.text(time(at), 12, ui.text);
+                stamp.setPadding(ui.dp(13), 0, ui.dp(13), 0);
+                row.addView(stamp);
+            } else {
+                Button stamp = button(time(at), "", () -> seekTo(at, playing));
+                stamp.setEnabled(hasChunks); stamp.setTag(new long[]{at, segment.optLong("end_ms")});
+                timestamps.add(stamp); row.addView(stamp);
+            }
+            visible++;
+            copy.setPadding(ui.dp(8), ui.dp(9), ui.dp(8), ui.dp(9));
+            copy.addView(ui.bold(speakerName(id), 12)); copy.addView(ui.text(text, 15, ui.text));
+            row.addView(copy, new LinearLayout.LayoutParams(0, -2, 1));
+            if (manage()) row.addView(ui.icon("pencil", 15, ui.t("meetings.changeSpeaker", "time", time(at)),
+                    () -> changeSpeaker(segment.optString("id"))));
+            list.addView(row); list.addView(ui.divider());
+        }
+        if (visible == 0) list.addView(ui.text(ui.t(segments.length() == 0 ? "meetings.noTranscript" : "meetings.noMatches"), 14, ui.muted));
+        updateTimers();
+    }
+    private void changeSpeaker(String segmentID) {
+        List<String> ids = speakerIds(); ids.add(0, "");
+        List<String> labels = new ArrayList<>();
+        for (String id : ids) labels.add(speakerName(id));
+        labels.add(ui.t("meetings.newSpeaker"));
+        showChild(new AlertDialog.Builder(ui.context).setTitle(ui.t("meetings.speakers"))
+                .setItems(labels.toArray(new String[0]), (dialog, which) -> {
+                    if (which < ids.size()) {
+                        patch(NativeMeetingSpool.jsonObject("segment_id", segmentID, "segment_speaker", ids.get(which)));
+                    } else {
+                        prompt(ui.t("meetings.newSpeaker"), "", name -> {
+                            if (name.isEmpty()) return;
+                            String id = java.util.UUID.randomUUID().toString().replace("-", "");
+                            patch(NativeMeetingSpool.jsonObject("speaker_id", id, "speaker_name", name,
+                                    "segment_id", segmentID, "segment_speaker", id));
+                        });
+                    }
+                }));
+    }
+    private void renameSpeaker() {
+        choose(ui.t("meetings.speakers"), speakerIds(), false, id -> prompt(ui.t("meetings.renameSpeaker", "speaker", speakerName(id)), speakerName(id),
+                next -> { if (!next.trim().isEmpty()) patch(NativeMeetingSpool.jsonObject("speaker_id", id, "speaker_name", next)); }));
+    }
+    private void choose(String title, List<String> ids, boolean filtering, Consumer<String> choose) {
+        String[] labels = ids.stream().map(id -> id.isEmpty() && filtering ? ui.t("meetings.allSpeakers") : speakerName(id)).toArray(String[]::new);
+        showChild(new AlertDialog.Builder(ui.context).setTitle(title).setItems(labels, (dialog, which) -> choose.accept(ids.get(which))));
+    }
+    private void prompt(String title, String value, Consumer<String> done) {
+        EditText input = new EditText(ui.context); input.setSingleLine(); input.setText(value); input.setSelectAllOnFocus(true);
+        showChild(new AlertDialog.Builder(ui.context).setTitle(title).setView(input).setNegativeButton(ui.t("Cancel"), null)
+                .setPositiveButton(ui.t("Save"), (dialog, which) -> done.accept(input.getText().toString().trim())));
+    }
+    private void chooseNotesAgent() {
+        if (!canGenerateNotes() || inBackground || notesPicker != null) return;
+        String id = selected, retryChat = retryNotesChat();
+        String actionLabel = ui.t(notesAction());
+        LinearLayout fields = ui.column(); fields.setPadding(ui.dp(24), ui.dp(8), ui.dp(24), ui.dp(8));
+        TextView privacy = ui.text(ui.t("meetings.notesConfirm"), 14, ui.text);
+        privacy.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE); fields.addView(privacy);
+        TextView status = ui.text(ui.t("Loading…"), 14, ui.text);
+        status.setPadding(0, ui.dp(12), 0, 0);
+        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE); fields.addView(status);
+        RadioGroup choices = new RadioGroup(ui.context); fields.addView(choices);
+        ScrollView panel = new ScrollView(ui.context); panel.addView(fields);
+        AlertDialog dialog = showChild(new AlertDialog.Builder(ui.context).setTitle(actionLabel).setView(panel)
+                .setNegativeButton(ui.t("Cancel"), null).setPositiveButton(actionLabel, null));
+        notesPicker = dialog;
+        Button confirm = dialog.getButton(AlertDialog.BUTTON_POSITIVE); confirm.setEnabled(false);
+        choices.setOnCheckedChangeListener((group, checked) -> {
+            View choice = group.findViewById(checked);
+            String backend = choice == null ? "" : (String) choice.getTag();
+            confirm.setEnabled(!backend.isEmpty());
+            privacy.setText(ui.t("meetings.notesSendTo", "agent", agentLabel(backend)));
+        });
+        confirm.setOnClickListener(view -> {
+            View choice = choices.findViewById(choices.getCheckedRadioButtonId());
+            if (notesPicker != dialog || choice == null || !selected.equals(id) || !canGenerateNotes() || !retryNotesChat().equals(retryChat)) return;
+            dialog.dismiss();
+            generateNotes(id, (String) choice.getTag(), retryChat);
+        });
+        main.removeCallbacks(poll); closeAPI(); loading = false;
+        request(id, "notes-agents", null, result -> {
+            if (notesPicker != dialog || !dialog.isShowing()) return;
+            JSONArray agents = result.optJSONArray("agents");
+            if (agents == null) { status.setText(ui.t("meetings.loadNotesAgentsFailed")); return; }
+            List<String> offered = new ArrayList<>();
+            for (int i = 0; i < agents.length(); i++) {
+                String backend = textValue(agents.optJSONObject(i), "backend"), label = agentLabel(backend);
+                if (label.isEmpty() || offered.contains(backend)) continue;
+                offered.add(backend);
+                RadioButton option = new RadioButton(ui.context);
+                option.setId(View.generateViewId()); option.setText(label); option.setTag(backend);
+                choices.addView(option);
+            }
+            status.setText(ui.t(offered.isEmpty() ? "meetings.noNotesAgents" : "meetings.chooseNotesAgent"));
+        }, ex -> {
+            if (notesPicker != dialog || !dialog.isShowing()) return;
+            status.setText(apiErrorMessage(ex, "meetings.loadNotesAgentsFailed"));
+        });
+    }
+    private void generateNotes(String id, String backend, String retryChat) {
+        main.removeCallbacks(poll); closeAPI(); loading = false; mutating = startingNotes = true;
+        notesError = notesSubmitError = ""; repaintTab();
+        JSONObject body = retryChat.isEmpty() ? NativeMeetingSpool.jsonObject("backend", backend)
+                : NativeMeetingSpool.jsonObject("backend", backend, "retry_chat_id", retryChat);
+        request(id, "notes", body, result -> {
+            startingNotes = false;
+            String nextChat = textValue(result, "notes_chat_id");
+            if (nextChat.isEmpty()) notesSubmitError = ui.t("meetings.notesFailed");
+            else {
+                clearNotes(); deniedNotesChat = "";
+                replacedNotesChat = textValue(detail, "notes_chat_id");
+                requestedNotesChat = nextChat;
+            }
+            if (isNotesTab()) repaintTab();
+            if (!nextChat.isEmpty() && isNotesTab() && !inBackground) reviewNotes(id);
+        }, ex -> {
+            startingNotes = false;
+            notesSubmitError = notesErrorMessage(ex);
+            if (isNotesTab()) repaintTab();
+        });
+    }
+    private void reviewDraft(DraftSuggestion suggestion) {
+        if (draftEditor != null || !canSaveDraft(suggestion)) return;
+        LinearLayout fields = ui.column(); fields.setPadding(ui.dp(20), 0, ui.dp(20), 0);
+        EditText title = new EditText(ui.context); title.setHint(ui.t("Title")); title.setSingleLine(); title.setText(suggestion.title()); fields.addView(title);
+        EditText description = new EditText(ui.context); description.setHint(ui.t("Description"));
+        description.setText(suggestion.description()); description.setMaxLines(8); fields.addView(description);
+        draftEditor = showChild(new AlertDialog.Builder(ui.context).setTitle(ui.t("meetings.reviewDraft")).setView(fields).setNegativeButton(ui.t("Cancel"), null)
+                .setPositiveButton(ui.t("meetings.saveDraft"), (dialog, which) -> {
+                    String label = title.getText().toString().trim();
+                    if (draftEditor != dialog || label.isEmpty() || !canSaveDraft(suggestion)) return;
+                    draftEditor = null;
+                    saveDraft(suggestion, label, description.getText().toString().trim());
+                }));
+    }
+    private static DraftSuggestion suggestionAt(String chat, JSONArray suggestions, int index) {
+        Object value = suggestions.opt(index);
+        if (value instanceof JSONObject task)
+            return new DraftSuggestion(chat, index, task.optString("title"), task.optString("description"));
+        if (value instanceof String title) return new DraftSuggestion(chat, index, title, "");
+        return null;
+    }
+    private boolean canSaveDraft(DraftSuggestion suggestion) {
+        String chat = authorizedNotesChat();
+        return !closed && !inBackground && canEditDraft() && !chat.isEmpty()
+                && suggestion.equals(suggestionAt(chat, array(notes, "task_suggestions"), suggestion.index()))
+                && !savedDrafts.contains(suggestion);
+    }
+    private void saveDraft(DraftSuggestion suggestion, String title, String description) {
+        main.removeCallbacks(poll); closeAPI(); loading = false; mutating = true;
+        error = ""; refreshChrome(); repaintTab();
+        request("", "draft", NativeMeetingSpool.jsonObject("status", "draft", "title", title, "description", description), value -> {
+            savedDrafts.add(suggestion);
+            if (isNotesTab()) repaintTab();
+        }, failure -> {
+            showError(new java.io.IOException(apiErrorMessage(failure, "meetings.updateFailed")));
+            if (isNotesTab()) repaintTab();
+        });
+    }
+    private AlertDialog showChild(AlertDialog.Builder builder) {
+        AlertDialog dialog = builder.create();
+        child = dialog;
+        dialog.setOnDismissListener(view -> {
+            if (child == dialog) child = null;
+            if (draftEditor == dialog) draftEditor = null;
+            if (notesPicker == dialog) {
+                notesPicker = null;
+                if (notesEligibilityWire != null) { closeAPI(); loading = false; schedulePoll(); }
+            }
+        });
+        dialog.show();
+        return dialog;
+    }
+    private void renderPlayer() {
+        LinearLayout row = ui.row();
+        playButton = button(playing ? ui.t("meetings.pausePlayback") : ui.t("meetings.play"), playing ? "voice_pause" : "voice_play", this::togglePlay);
+        row.addView(playButton);
+        playbackTime = ui.text("", 12, ui.muted); row.addView(playbackTime); body.addView(row);
+        seek = new SeekBar(ui.context); seek.setContentDescription(ui.t("meetings.seek"));
+        seek.setMax((int) Math.min(Integer.MAX_VALUE, playbackDuration()));
+        seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onStartTrackingTouch(SeekBar bar) { dragging = true; }
+            public void onStopTrackingTouch(SeekBar bar) {
+                dragging = false; seekTo(bar.getProgress(), playing);
+                if (queuedRender) renderPreservingPosition();
+            }
+            public void onProgressChanged(SeekBar bar, int value, boolean user) { if (user && !dragging) seekTo(value, playing); }
+        });
+        body.addView(seek);
+        if (missingAudio()) body.addView(ui.text(ui.t("meetings.missingAudio"), 12, ui.muted));
+    }
+    private long playbackDuration() {
+        long end = detail == null ? 0 : detail.optLong("duration_ms");
+        JSONArray chunks = array(detail, "chunks");
+        for (int i = 0; i < chunks.length(); i++) { JSONObject c = chunks.optJSONObject(i); if (c != null) end = Math.max(end, c.optLong("offset_ms") + c.optLong("duration_ms")); }
+        return end;
+    }
+    private boolean missingAudio() {
+        JSONArray chunks = array(detail, "chunks"); long expected = 0;
+        for (int i = 0; i < chunks.length(); i++) {
+            JSONObject c = chunks.optJSONObject(i); if (c == null) continue;
+            if (c.optLong("offset_ms") > expected + 2) return true;
+            expected = c.optLong("offset_ms") + c.optLong("duration_ms");
+        }
+        return playbackDuration() > expected + 2;
+    }
+    private JSONObject chunkAt(long position, boolean skipGap) {
+        JSONArray chunks = array(detail, "chunks");
+        JSONObject nearest = null;
+        for (int i = 0; i < chunks.length(); i++) {
+            JSONObject c = chunks.optJSONObject(i); if (c == null) continue;
+            long start = c.optLong("offset_ms");
+            if (position >= start && position < start + c.optLong("duration_ms")) return c;
+            if (skipGap && position < start && (nearest == null || start < nearest.optLong("offset_ms"))) nearest = c;
+        }
+        return nearest;
+    }
+    private void togglePlay() {
+        if (hasRecordingControls(currentTake())) return;
+        if (audioLoading) { playing = !playing; updateTimers(); return; }
+        if (player != null) {
+            if (playing) {
+                player.pause();
+                updatePlayPosition();
+            } else player.start();
+            playing = !playing;
+            updateTimers();
+            return;
+        }
+        seekTo(chunkAt(playPosition, true) == null ? 0 : playPosition, true);
+    }
+    private void seekTo(long position, boolean shouldPlay) {
+        if (hasRecordingControls(currentTake())) return;
+        long at = Math.max(0, Math.min(position, playbackDuration()));
+        JSONObject chunk = chunkAt(at, shouldPlay);
+        if (chunk == null) {
+            closeAudio(); playing = false; playPosition = at; updateTimers();
+            return;
+        }
+        long seq = chunk.optLong("seq"), start = chunk.optLong("offset_ms");
+        long end = start + chunk.optLong("duration_ms");
+        long targetPosition = Math.max(start, at);
+        if (seq == playSeq) {
+            if (audioLoading) { pendingPlayPosition = playPosition = targetPosition; updateTimers(); return; }
+            if (player != null) {
+                seekPrepared(player, targetPosition);
+                updateTimers();
+                return;
+            }
+        }
+        closeAudio();
+        NativeMeetingNetwork.Login auth = login.get();
+        if (auth == null || !auth.matches(scope)) { audioError(); return; }
+        NativeMeetingApi wire;
+        final File target;
+        try { target = File.createTempFile("meeting-playback-", ".wav", ui.context.getCacheDir()); }
+        catch (Exception ex) { audioError(); return; }
+        try { wire = openAPI.open(auth, scope); }
+        catch (Exception ex) { target.delete(); audioError(); return; }
+        playbackWire = wire; audioFile = target; audioLoading = true; playing = shouldPlay;
+        playSeq = seq; pendingPlayPosition = playPosition = targetPosition;
+        int epoch = audioEpoch;
+        String id = selected;
+        updateTimers();
+        io.execute(() -> {
+            boolean good;
+            try (wire) { wire.verify(); wire.audio(id, seq, target); good = true; } catch (Exception ex) { good = false; }
+            boolean loaded = good;
+            main.post(() -> {
+                if (closed || audioEpoch != epoch) { target.delete(); return; }
+                playbackWire = null;
+                if (!loaded) { audioError(); return; }
+                try {
+                    MediaPlayer media = new MediaPlayer(); player = media;
+                    media.setDataSource(target.getAbsolutePath());
+                    media.setOnErrorListener((m, what, extra) -> { if (m == player) audioError(); return true; });
+                    media.setOnSeekCompleteListener(m -> { if (m == player) audioSeeking = false; });
+                    media.setOnPreparedListener(m -> {
+                        if (m != player || closed) return;
+                        audioLoading = false; playOffset = start; playEnd = end; playPosition = pendingPlayPosition;
+                        error = ""; refreshChrome();
+                        if (playPosition != start) seekPrepared(m, playPosition);
+                        if (playing) m.start();
+                        updateTimers();
+                    });
+                    media.setOnCompletionListener(m -> {
+                        if (m != player || !playing) return;
+                        long next = playEnd; closeAudio();
+                        seekTo(next, true);
+                    });
+                    media.prepareAsync();
+                } catch (Exception ex) { audioError(); }
+            });
+        });
+    }
+    private void seekPrepared(MediaPlayer media, long position) {
+        audioSeeking = true;
+        playPosition = position;
+        media.seekTo(position - playOffset, MediaPlayer.SEEK_CLOSEST);
+    }
+    private void audioError() { closeAudio(); playing = false; error = ui.t("meetings.audioError"); refreshChrome(); updateTimers(); }
+    private void closeAudio() {
+        ++audioEpoch; audioLoading = audioSeeking = false; playSeq = 0;
+        if (playbackWire != null) { playbackWire.close(); playbackWire = null; }
+        if (player != null) { player.release(); player = null; }
+        if (audioFile != null) { audioFile.delete(); audioFile = null; }
+    }
+    private void updateWaveform() {
+        main.removeCallbacks(waveformTick);
+        if (closed || inBackground || waveform == null) return;
+        NativeMeetingCapture.Snapshot live = currentTake();
+        if (!hasRecordingControls(live)) return;
+        waveform.showPeaks(capture.waveform(live.token()));
+        if (live.mode() != NativeMeetingCapture.Mode.PAUSED)
+            main.postDelayed(waveformTick, NativeMeetingCapture.WAVEFORM_BUCKET_MS);
+    }
+    private void tick() {
+        if (closed) return;
+        if (playing) updatePlayPosition();
+        updateTimers();
+        main.postDelayed(tick, 250);
+    }
+    private void updatePlayPosition() {
+        if (player != null && !audioLoading && !audioSeeking)
+            playPosition = Math.min(playEnd, playOffset + player.getCurrentPosition());
+    }
+    private void updateTimers() {
+        if (timer == null) return;
+        NativeMeetingCapture.Snapshot live = currentTake();
+        long duration = live != null ? live.duration() : detail != null ? detail.optLong("duration_ms") : 0;
+        long synced = live != null ? live.uploaded() : detail != null ? detail.optLong("uploaded_ms") : 0;
+        String state = live == null ? (detail == null ? ui.t("meetings.statusUploading") : meetingStatus(detail)) : ui.t(live.mode().statusLabel());
+        timer.setText((live == null ? "" : ui.t("meetings.recordedTime") + " ") + time(duration) + "  ·  " + state);
+        uploaded.setText(ui.t("meetings.uploaded") + " " + time(synced) + (live == null ? "" : "  ·  " + ui.t("meetings.pending") + " " + time(Math.max(0, duration - synced))));
+        if (seek != null && !dragging && !seek.isPressed()) seek.setProgress((int) playPosition);
+        if (playbackTime != null) playbackTime.setText(time(playPosition) + " / " + time(playbackDuration()));
+        if (playButton != null) {
+            String label = playing ? ui.t("meetings.pausePlayback") : ui.t("meetings.play");
+            if (!label.contentEquals(playButton.getText())) {
+                playButton.setText(label);
+                ui.setButtonIcon(playButton, playing ? "voice_pause" : "voice_play", 15, false);
+            }
+        }
+        for (TextView stamp : timestamps) {
+            long[] range = (long[]) stamp.getTag();
+            stamp.setSelected((player != null || playPosition > 0) && playPosition >= range[0] && playPosition < range[1]);
+        }
+    }
+    private String meetingStatus(JSONObject meeting) { return meeting.optBoolean("stale") ? ui.t("meetings.stale") : status(meeting.optString("status")); }
+    private String status(String value) { return switch (value) {
+        case "recording" -> ui.t("meetings.statusRecording"); case "processing" -> ui.t("meetings.statusProcessing");
+        case "complete" -> ui.t("meetings.statusComplete"); case "interrupted" -> ui.t("meetings.statusInterrupted"); default -> value;
+    }; }
+    private boolean manage() { return detail != null && detail.optBoolean("can_manage") && !mutating; }
+    private boolean canEditDraft() { return notes != null && notes.optBoolean("can_edit") && !mutating; }
+    private JSONObject speakers() { JSONObject value = detail == null ? null : detail.optJSONObject("speakers"); return value == null ? new JSONObject() : value; }
+    private List<String> speakerIds() { List<String> ids = new ArrayList<>(); speakers().keys().forEachRemaining(ids::add); ids.sort(String::compareTo); return ids; }
+    private String speakerName(String id) { return id.isEmpty() ? ui.t("meetings.unknownSpeaker") : speakers().optString(id, id); }
+    private String title(JSONObject data) { String text = data.optString("title"); return text.isEmpty() ? ui.t("meetings.meeting") : text; }
+    private static JSONArray array(JSONObject data, String key) { JSONArray list = data == null ? null : data.optJSONArray(key); return list == null ? new JSONArray() : list; }
+    private static String textValue(JSONObject data, String key) {
+        if (data == null || data.isNull(key)) return "";
+        JSONArray list = data.optJSONArray(key);
+        if (list == null) return data.optString(key);
+        List<String> lines = new ArrayList<>();
+        for (int i = 0; i < list.length(); i++) { JSONObject item = list.optJSONObject(i); lines.add("• " + (item == null ? list.optString(i) : item.optString("title", item.optString("text")))); }
+        return String.join("\n", lines);
+    }
+    static String time(long ms) {
+        long sec = Math.max(0, ms) / 1000, hours = sec / 3600;
+        return hours > 0 ? String.format(Locale.ROOT, "%d:%02d:%02d", hours, sec / 60 % 60, sec % 60) : String.format(Locale.ROOT, "%02d:%02d", sec / 60, sec % 60);
+    }
+    private Button button(String label, String icon, Runnable click) { Button b = ui.quietButton(label, click); if (!icon.isEmpty()) ui.setButtonIcon(b, icon, 15, false); return b; }
+    private void place(LinearLayout row, Button b) { row.addView(b, new LinearLayout.LayoutParams(0, -2, 1)); }
+    private void gap(int dp) { body.addView(ui.space(dp)); }
+}

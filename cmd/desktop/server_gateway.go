@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"spool"
+	"spool/internal/websecurity"
 )
 
 // Remote workspaces use the bundled client and a separate API/cookie mount per
@@ -118,6 +119,7 @@ func (g *desktopServerGateway) update(profiles desktopServers) {
 }
 
 func (g *desktopServerGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	websecurity.SetMicrophonePolicy(w.Header())
 	if "http://"+r.Host != g.url || r.Header.Get("Sec-Fetch-Site") == "cross-site" && !g.mermaidScriptRequest(r) ||
 		r.Header.Get("Origin") != "" && r.Header.Get("Origin") != g.url {
 		http.Error(w, "invalid desktop request origin", http.StatusForbidden)

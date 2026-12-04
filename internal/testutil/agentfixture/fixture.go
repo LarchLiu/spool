@@ -119,6 +119,18 @@ func Run(t *testing.T) {
 	claudeModel := "test-model"
 	claudeEffort := "high"
 	claudeMode := "acceptEdits"
+	hooksDisabled := false
+	for i, arg := range os.Args[:len(os.Args)-1] {
+		switch arg {
+		case "--permission-mode":
+			claudeMode = os.Args[i+1]
+		case "--settings":
+			var settings struct{ DisableAllHooks bool }
+			if json.Unmarshal([]byte(os.Args[i+1]), &settings) == nil {
+				hooksDisabled = settings.DisableAllHooks
+			}
+		}
+	}
 	forwardSubagentText := false
 	var claudeHooks map[string]any
 	turn := 0
@@ -387,6 +399,10 @@ func Run(t *testing.T) {
 				initialization, _ := value["request"].(map[string]any)
 				forwardSubagentText = initialization["forwardSubagentText"] == true
 				claudeHooks, _ = initialization["hooks"].(map[string]any)
+				body["current_permission_mode"] = claudeMode
+				if _, err := os.Stat("fixture-notes-permission-mismatch"); err == nil {
+					body["current_permission_mode"] = "acceptEdits"
+				}
 				body["commands"] = []any{
 					map[string]any{"name": "code-review", "description": "Review code changes", "argumentHint": "[target]", "aliases": []any{"review"}, "builtin": true},
 					map[string]any{"name": "loop", "description": "Run a prompt on a recurring interval", "argumentHint": "[interval] [prompt]", "builtin": true},
@@ -406,7 +422,16 @@ func Run(t *testing.T) {
 				if claudeModel == "clamp-effort" {
 					effort = "low"
 				}
-				body = map[string]any{"applied": map[string]any{"model": claudeModel, "effort": effort, "permissionMode": claudeMode}}
+				_, policyErr := os.Stat("fixture-notes-hooks-enabled")
+				body = map[string]any{"applied": map[string]any{"model": claudeModel, "effort": effort, "permissionMode": claudeMode},
+					"effective": map[string]any{"disableAllHooks": hooksDisabled && os.IsNotExist(policyErr)}}
+			}
+			if NestedString(value, "request", "subtype") == "mcp_status" {
+				servers := []any{}
+				if _, err := os.Stat("fixture-notes-mcp-enabled"); err == nil {
+					servers = append(servers, map[string]any{"name": "fixture", "status": "disabled"})
+				}
+				body = map[string]any{"mcpServers": servers}
 			}
 			send(map[string]any{"type": "control_response", "response": map[string]any{"subtype": "success", "request_id": value["request_id"], "response": body}})
 			continue
@@ -609,8 +634,10 @@ func Run(t *testing.T) {
 			notify("item/reasoning/summaryTextDelta", map[string]any{"itemId": "reasoning", "summaryIndex": 0, "delta": "Checking the fixture"})
 			notify("item/reasoning/summaryTextDelta", map[string]any{"itemId": "reasoning", "summaryIndex": 0, "delta": " before running the tool."})
 			notify("item/completed", map[string]any{"item": map[string]any{"id": "reasoning", "type": "reasoning", "summary": []any{map[string]any{"text": "Checking the fixture before running the tool."}}}})
-			notify("item/started", map[string]any{"item": map[string]any{"id": "tool", "type": "commandExecution", "command": []string{"git", "status", "--short"}}})
-			notify("item/commandExecution/outputDelta", map[string]any{"itemId": "tool", "delta": "fixture output\n"})
+			if params["outputSchema"] == nil {
+				notify("item/started", map[string]any{"item": map[string]any{"id": "tool", "type": "commandExecution", "command": []string{"git", "status", "--short"}}})
+				notify("item/commandExecution/outputDelta", map[string]any{"itemId": "tool", "delta": "fixture output\n"})
+			}
 			if strings.Contains(prompt, "restated-items") {
 				// Completions that restate what was streamed rather than continue it.
 				notify("item/started", map[string]any{"item": map[string]any{"id": "sections", "type": "reasoning", "summary": []any{}}})
@@ -644,11 +671,13 @@ func Run(t *testing.T) {
 			if !strings.Contains(prompt, "full-only") {
 				send(map[string]any{"type": "stream_event", "event": map[string]any{"type": "content_block_delta", "delta": map[string]any{"type": "text_delta", "text": text}}})
 			}
-			content := []any{map[string]any{"type": "tool_use", "id": "tool", "name": "Read"}}
-			if strings.Contains(prompt, "thinking-tool") {
-				content = append([]any{map[string]any{"type": "thinking", "thinking": "Fixture thought"}}, content...)
+			if !hooksDisabled || strings.Contains(prompt, "unexpected-notes-tool") {
+				content := []any{map[string]any{"type": "tool_use", "id": "tool", "name": "Read"}}
+				if strings.Contains(prompt, "thinking-tool") {
+					content = append([]any{map[string]any{"type": "thinking", "thinking": "Fixture thought"}}, content...)
+				}
+				send(map[string]any{"type": "assistant", "message": map[string]any{"model": claudeModel, "content": content}})
 			}
-			send(map[string]any{"type": "assistant", "message": map[string]any{"model": claudeModel, "content": content}})
 			if strings.Contains(prompt, "structured-diff") {
 				send(map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": []any{map[string]any{"type": "tool_result", "tool_use_id": "tool", "content": "edited"}}}, "toolUseResult": map[string]any{"filePath": "main.go", "structuredPatch": []any{map[string]any{"oldStart": 1, "oldLines": 1, "newStart": 1, "newLines": 1, "lines": []any{"-old", "+new"}}}}})
 			}

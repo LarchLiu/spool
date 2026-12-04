@@ -37,6 +37,9 @@ window.mygo?.on("spool:server-selected", () => {
 window.mygo?.on("spool:server-navigation-ack", path => {
   window.dispatchEvent(new CustomEvent("spool:server-navigation-ack", {detail: path}));
 });
+window.mygo?.on("spool:meeting-reply", reply => {
+  window.dispatchEvent(new CustomEvent("spool:meeting-reply", {detail: reply}));
+});
 window.mygo?.on("spool:server-recover", () => {
   window.dispatchEvent(new Event("spool:server-recover"));
 });

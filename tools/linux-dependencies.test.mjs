@@ -124,8 +124,10 @@ test("desktop-only mode omits voxl libraries and Rust", async (t) => {
   const result = f.run("skip_voxl_dependencies=yes");
   assert.equal(result.status, 0, result.stderr);
   const actions = await f.actions();
-  assert.ok(actions.some((line) => line.includes("libwebkit2gtk-4.1-0")));
-  assert.ok(actions.every((line) => !/rustup|clang|libx264|libpulse|libxcb/.test(line)));
+  const install = actions.find((line) => line.startsWith("apt-get install "));
+  assert.ok(install, actions.join("\n"));
+  for (const name of ["libwebkit2gtk-4.1-0", "libpulse0"]) assert.ok(install.split(" ").includes(name), install);
+  assert.ok(actions.every((line) => !/rustup|clang|libx264|libpulse-dev|libxcb/.test(line)));
 });
 
 test("skip-dependencies performs no installation or runtime probing", async (t) => {
@@ -146,9 +148,9 @@ test("package failure stops before Rust bootstrap and does not report success", 
 
 test("supported package managers use native package names with authorization", async (t) => {
   for (const [manager, names] of [
-    ["dnf", ["webkit2gtk4.1", "clang-devel", "pulseaudio-libs-devel", "libxcb-devel"]],
+    ["dnf", ["webkit2gtk4.1", "pulseaudio-libs", "clang-devel", "pulseaudio-libs-devel", "libxcb-devel"]],
     ["pacman", ["webkit2gtk-4.1", "base-devel", "libpulse", "libxcb"]],
-    ["zypper", ["libwebkit2gtk-4_1-0", "libclang-devel", "libpulse-devel", "libxcb-devel"]],
+    ["zypper", ["libwebkit2gtk-4_1-0", "libpulse0", "libclang-devel", "libpulse-devel", "libxcb-devel"]],
   ]) {
     await t.test(manager, async (t) => {
       const f = await fixture(t, { manager, privilege: "pkexec" });

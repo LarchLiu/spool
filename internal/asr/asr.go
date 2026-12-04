@@ -31,6 +31,10 @@ var (
 	ErrUnavailable     = errors.New("Voice input (ASR) is not installed or enabled on this server")
 	ErrBusy            = errors.New("Voice transcription is busy; try again shortly")
 	ErrEmptyTranscript = errors.New("No speech detected in voice recording")
+	// ErrDiarizationDeferred means meeting transcription took priority.
+	ErrDiarizationDeferred = errors.New("speaker diarization deferred for meeting transcription")
+	// ErrInputPreparation means local audio preparation failed before inference.
+	ErrInputPreparation = errors.New("could not prepare audio for inference")
 )
 
 type Status struct {
@@ -75,6 +79,9 @@ type Manager struct {
 	mutating          bool
 	active            int
 	sem               chan struct{}
+	meetingActive     bool
+	diarizationCancel context.CancelCauseFunc
+	diarizationDone   chan struct{}
 	transcribeTimeout time.Duration
 	vadThresholdMs    int
 	transcriber       Transcriber
@@ -192,35 +199,40 @@ func (m *Manager) availableLocked() bool {
 	return m.enabled && !m.mutating && (m.transcriber != nil || m.installedOnDisk())
 }
 
-// Transcribe converts a 16 kHz mono PCM WAV file into text using SenseVoiceSmall.
-func (m *Manager) Transcribe(ctx context.Context, wavPath string, durationMs int) (Result, error) {
+type inference struct {
+	custom    Transcriber
+	threshold int
+}
+
+func withInference[T any](ctx context.Context, m *Manager, timeout time.Duration, run func(context.Context, inference) (T, error)) (T, error) {
+	var zero T
 	if !m.Available() {
-		return Result{}, ErrUnavailable
+		return zero, ErrUnavailable
 	}
 	select {
 	case m.sem <- struct{}{}:
 	case <-ctx.Done():
-		return Result{}, ctx.Err()
+		return zero, ctx.Err()
 	case <-time.After(5 * time.Second):
-		return Result{}, ErrBusy
+		return zero, ErrBusy
 	}
 	defer func() { <-m.sem }()
 
 	m.mu.Lock()
-	// Availability may have changed while waiting, and mutation and inference
-	// must never access the installed runtime at the same time.
+	// 等待期间的配置变更不能与推理同时访问运行时。
 	if !m.availableLocked() {
 		m.mu.Unlock()
-		return Result{}, ErrUnavailable
+		return zero, ErrUnavailable
 	}
 	if err := ctx.Err(); err != nil {
 		m.mu.Unlock()
-		return Result{}, err
+		return zero, err
 	}
 	m.active++
-	custom := m.transcriber
-	timeout := m.transcribeTimeout
-	threshold := m.vadThresholdMs
+	config := inference{custom: m.transcriber, threshold: m.vadThresholdMs}
+	if timeout == 0 {
+		timeout = m.transcribeTimeout
+	}
 	m.mu.Unlock()
 	m.notify()
 	defer func() {
@@ -230,22 +242,30 @@ func (m *Manager) Transcribe(ctx context.Context, wavPath string, durationMs int
 		m.notify()
 	}()
 
-	runCtx := ctx
-	var cancel context.CancelFunc
 	if timeout > 0 {
-		runCtx, cancel = context.WithTimeout(ctx, timeout)
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout)
 		defer cancel()
 	}
+	return run(ctx, config)
+}
 
-	var (
-		res Result
-		err error
-	)
-	if custom != nil {
-		res, err = custom.Transcribe(runCtx, wavPath, durationMs)
-	} else {
-		res, err = m.runSherpa(runCtx, wavPath, durationMs, threshold)
-	}
+// Transcribe converts a 16 kHz mono PCM WAV file into text using SenseVoiceSmall.
+func (m *Manager) Transcribe(ctx context.Context, wavPath string, durationMs int) (Result, error) {
+	res, err := withInference(ctx, m, 0, func(ctx context.Context, config inference) (Result, error) {
+		if config.custom != nil {
+			return config.custom.Transcribe(ctx, wavPath, durationMs)
+		}
+		useVAD := durationMs > config.threshold && isRegularFile(m.vadOfflineBinary()) && isRegularFile(m.vadModelPath())
+		raw, err := m.runSherpa(ctx, wavPath, useVAD)
+		if err != nil {
+			return Result{}, err
+		}
+		if useVAD {
+			return parseVADOutput(raw), nil
+		}
+		return parseOfflineOutput(raw)
+	})
 	if err != nil {
 		return Result{}, err
 	}
@@ -257,9 +277,8 @@ func (m *Manager) Transcribe(ctx context.Context, wavPath string, durationMs int
 	return res, nil
 }
 
-func (m *Manager) runSherpa(ctx context.Context, wavPath string, durationMs, threshold int) (Result, error) {
+func (m *Manager) runSherpa(ctx context.Context, wavPath string, useVAD bool) (string, error) {
 	threads := min(4, max(1, runtime.NumCPU()))
-	useVAD := durationMs > threshold && isRegularFile(m.vadOfflineBinary()) && isRegularFile(m.vadModelPath())
 
 	bin := m.offlineBinary()
 	args := []string{
@@ -273,7 +292,7 @@ func (m *Manager) runSherpa(ctx context.Context, wavPath string, durationMs, thr
 	if useVAD {
 		paddedPath, err := writeVADInput(wavPath)
 		if err != nil {
-			return Result{}, fmt.Errorf("prepare sherpa-onnx VAD input: %w", err)
+			return "", fmt.Errorf("%w: prepare sherpa-onnx VAD input: %w", ErrInputPreparation, err)
 		}
 		defer os.Remove(paddedPath)
 		wavPath = paddedPath
@@ -289,23 +308,20 @@ func (m *Manager) runSherpa(ctx context.Context, wavPath string, durationMs, thr
 	if err := cmd.Run(); err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			if errors.Is(ctxErr, context.DeadlineExceeded) {
-				return Result{}, fmt.Errorf("voice transcription timed out: %w", ctxErr)
+				return "", fmt.Errorf("voice transcription timed out: %w", ctxErr)
 			}
-			return Result{}, ctxErr
+			return "", ctxErr
 		}
 		detail := strings.TrimSpace(stderr.String())
 		if len(detail) > 240 {
 			detail = detail[len(detail)-240:]
 		}
 		if detail != "" {
-			return Result{}, fmt.Errorf("sherpa-onnx failed: %w (%s)", err, detail)
+			return "", fmt.Errorf("sherpa-onnx failed: %w (%s)", err, detail)
 		}
-		return Result{}, fmt.Errorf("sherpa-onnx failed: %w", err)
+		return "", fmt.Errorf("sherpa-onnx failed: %w", err)
 	}
-	if useVAD {
-		return parseVADOutput(stdout.String()), nil
-	}
-	return parseOfflineOutput(stdout.String())
+	return stdout.String(), nil
 }
 
 func (m *Manager) runtimeEnv(base []string) []string {

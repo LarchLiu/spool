@@ -144,10 +144,11 @@ jobs:
         run: bun tools/prepare-release.mjs
       - name: Build installers without signing secrets
         env:
+          CGO_ENABLED: ${{ startsWith(matrix.target, 'darwin-') && '1' || '0' }}
           MYGO_LDFLAGS: >-
             -X spool/internal/appupdate.releaseRepository=${{ github.repository }}
             -X spool/internal/appupdate.releasePublicKey=${{ vars.MYGO_UPDATER_PUBLIC_KEY }}
-        run: go run github.com/egoist/mygo/cmd/mygo@v0.10.0 build -platform "${{ matrix.platform }}" -skip-build-command -sign - -skip-notarize
+        run: sh tools/desktop-build-env.sh "${{ matrix.platform }}" go run github.com/egoist/mygo/cmd/mygo@v0.10.0 build -platform "${{ matrix.platform }}" -skip-build-command -sign - -skip-notarize
       - name: Package unsigned update archive
         run: bun tools/package-release.mjs "${{ matrix.target }}"
       - name: Build and package headless server (no GUI or CGO)
@@ -298,7 +299,7 @@ jobs:
         with:
           go-version-file: go.mod
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' || runner.os == 'Linux'
         with:
           name: release-resources
       - name: Test Windows file preview authorization
@@ -307,6 +308,11 @@ jobs:
           bun test tools/run.test.mjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           bun tools/run.mjs windows-file-preview go test -count=1 -v -run '^TestFilePreviewsAcceptWindowsDriveLinks$' ./internal/workspace
+      - name: Test Windows meeting recording without a physical microphone
+        if: runner.os == 'Windows'
+        env:
+          CGO_ENABLED: '0'
+        run: bun tools/run.mjs windows-meetings go test -v -run '^Test(DesktopMeeting|WindowsMeeting)' ./cmd/desktop
       - name: Run headless server without a display
         env:
           RELEASE_TAG: ${{ env.RELEASE_TAG }}
@@ -334,6 +340,11 @@ jobs:
         with:
           path: ${{ steps.linux-runtime.outputs.cache-path }}
           key: ${{ steps.linux-runtime.outputs.cache-key }}
+      - name: Test Linux meeting recording without a physical microphone
+        if: runner.os == 'Linux'
+        env:
+          CGO_ENABLED: '0'
+        run: sh tools/run.sh linux-meetings go test -v -run '^Test(DesktopMeeting|LinuxMeeting)' ./cmd/desktop
       - name: Launch packaged desktop and probe Web service
         env:
           TARGET: ${{ matrix.target }}

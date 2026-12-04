@@ -26,6 +26,7 @@ export default defineConfig({
         servers: "servers.html",
         wiki: "wiki.html",
         kanban: "kanban.html",
+        meetings: "meetings.html",
         remoteDesktop: "remote-desktop.html",
         screenshot: "screenshot.html",
       },

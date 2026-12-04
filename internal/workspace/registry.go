@@ -35,6 +35,8 @@ type agentRecord struct {
 	ResolvedPath string `json:"resolved_path"`
 }
 
+var localAgentBackends = [...]chatmodel.Backend{chatmodel.BackendCodex, chatmodel.BackendClaude}
+
 func (s *Store) Agents() ([]AgentInfo, error) {
 	out := []AgentInfo{}
 	summaries, err := s.entitySummaries("agent")
@@ -45,7 +47,7 @@ func (s *Store) Agents() ([]AgentInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, backend := range []chatmodel.Backend{chatmodel.BackendCodex, chatmodel.BackendClaude} {
+	for _, backend := range localAgentBackends {
 		var body string
 		err := s.db.QueryRow(`SELECT body FROM agents WHERE backend=?`, backend).Scan(&body)
 		if err != nil && err != sql.ErrNoRows {

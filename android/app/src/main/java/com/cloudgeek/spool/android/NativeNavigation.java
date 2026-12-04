@@ -43,8 +43,7 @@ final class NativeNavigation {
             if (before != null && !before.optString("project_plugin").isEmpty()) continue;
             if (before != null && before.optDouble("updated_at") > next.optDouble("updated_at")) {
                 next = NativeChatState.copy(before);
-                if (incoming.optJSONObject(i).has("can_control")) NativeChatState.put(next, "can_control", incoming.optJSONObject(i).opt("can_control"));
-                else next.remove("can_control");
+                NativeChatState.copyCapabilities(next, incoming.optJSONObject(i));
             }
             result.put(next);
         }

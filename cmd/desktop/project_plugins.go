@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"net/url"
 	"runtime"
 	"strings"
@@ -15,7 +16,7 @@ const desktopProjectPluginPath = "/__desktop/project-plugin"
 
 type projectPluginRequest struct{ ID, Project, Account, Conversation, Item string }
 
-var desktopProjectPlugins = map[string]string{"wiki": "wiki.html", "kanban": "kanban.html"}
+var desktopProjectPlugins = map[string]string{"wiki": "wiki.html", "kanban": "kanban.html", "meetings": "meetings.html"}
 
 func projectPluginNavigation(address, target string) (projectPluginRequest, bool) {
 	var request projectPluginRequest
@@ -119,6 +120,20 @@ func projectPluginTaskNavigation(address, target string, request projectPluginRe
 	return notificationTarget{URL: u.RequestURI(), User: request.Account}, true
 }
 
+func projectPluginMeetingChatNavigation(address, target string, request projectPluginRequest) (notificationTarget, bool) {
+	if request.ID != "meetings" || !chatNavigationAllowed(address, target) {
+		return notificationTarget{}, false
+	}
+	base, _ := url.Parse(address)
+	u, _ := url.Parse(target)
+	query, err := url.ParseQuery(u.RawQuery)
+	if err != nil || u.Path != strings.TrimRight(base.Path, "/")+"/" || u.RawPath != "" || u.Fragment != "" ||
+		len(query) != 1 || len(query["chat"]) != 1 || !chatmodel.ValidID(query.Get("chat")) {
+		return notificationTarget{}, false
+	}
+	return notificationTarget{URL: "/?" + query.Encode(), User: request.Account}, true
+}
+
 func closeDesktopProjectPlugins(chat *desktopServerChat) {
 	// OnClosed removes the entry. Work on a copy because callbacks can run inline.
 	windows := make([]*mygo.Window, 0, len(chat.projectPlugins))
@@ -141,8 +156,12 @@ func (p *panel) openProjectPlugin(id string, chat *desktopServerChat, request pr
 			_ = desktopNotificationOpen.EmitPage(window.Page(), notificationTarget{URL: "/?" + url.Values{"item": {request.Item}, "project": {request.Project}}.Encode(), User: request.Account})
 		}
 		if request.Conversation != "" {
+			query := url.Values{"chat": {request.Conversation}}
+			if request.ID == "meetings" {
+				query = url.Values{"project": {request.Project}, "meeting": {request.Conversation}}
+			}
 			_ = desktopNotificationOpen.EmitPage(window.Page(), notificationTarget{
-				URL: "/?" + url.Values{"chat": {request.Conversation}}.Encode(), User: request.Account,
+				URL: "/?" + query.Encode(), User: request.Account,
 			})
 		}
 		window.Show()
@@ -160,8 +179,11 @@ func (p *panel) openProjectPlugin(id string, chat *desktopServerChat, request pr
 	options := desktopPageOptions(desktopWindowPreload)
 	options.Session = chat.session
 	label := "Wiki"
-	if request.ID == "kanban" {
+	switch request.ID {
+	case "kanban":
 		label = "Kanban"
+	case "meetings":
+		label = p.tr("meetings.title")
 	}
 	windowOptions := mygo.WindowOptions{Title: label + " · " + p.remoteDesktopServerName(id) + " · Spool", Width: 1280, Height: 850, MinWidth: 480, MinHeight: 400, BackgroundColor: "light-dark(#ffffff, #242423)", Page: options}
 	configureWindowChrome(&windowOptions, runtime.GOOS)
@@ -170,7 +192,9 @@ func (p *panel) openProjectPlugin(id string, chat *desktopServerChat, request pr
 		chat.projectPlugins = map[string]*mygo.Window{}
 	}
 	chat.projectPlugins[key] = window
+	pageCtx, cancelPage := context.WithCancel(context.Background())
 	window.OnClosed(func() {
+		cancelPage()
 		if p.screenshotSourceWindow == window && p.screenshotCancel != nil {
 			p.screenshotCancel()
 		}
@@ -180,6 +204,9 @@ func (p *panel) openProjectPlugin(id string, chat *desktopServerChat, request pr
 	})
 	page := window.Page()
 	page.OnWillNavigate(func(event *mygo.NavigateEvent) {
+		if request.ID == "meetings" && p.handleDesktopMeetingNavigation(pageCtx, chat.address, page, true, event) {
+			return
+		}
 		if capture, reserved, ok := screenshotNavigation(address, event.URL); reserved {
 			event.PreventDefault()
 			sourceAddress := page.URL()
@@ -203,7 +230,11 @@ func (p *panel) openProjectPlugin(id string, chat *desktopServerChat, request pr
 		}
 	})
 	page.SetWindowOpenHandler(func(open mygo.WindowOpenRequest) *mygo.WindowOptions {
-		if target, ok := projectPluginTaskNavigation(chat.address, open.URL, request); ok && chat.view != nil && chat.authenticated {
+		target, ok := projectPluginTaskNavigation(chat.address, open.URL, request)
+		if !ok && desktopMeetingPageAllowed(chat.address, page.URL(), request.Project, request.Account, true) {
+			target, ok = projectPluginMeetingChatNavigation(chat.address, open.URL, request)
+		}
+		if ok && chat.view != nil && chat.authenticated && p.serverChats[id] == chat {
 			_ = p.selectDesktopServer(id)
 			_ = desktopNotificationOpen.EmitPage(chat.view.Page(), target)
 			p.openChat()

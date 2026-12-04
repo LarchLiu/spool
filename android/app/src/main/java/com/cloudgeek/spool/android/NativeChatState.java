@@ -101,10 +101,22 @@ final class NativeChatState {
         Object item = value.opt(key); return item == null || item == JSONObject.NULL ? fallback : item;
     }
 
+    static boolean canEdit(JSONObject chat) { return capability(chat, "can_edit"); }
+    static boolean canStop(JSONObject chat) { return capability(chat, "can_stop"); }
+
+    private static boolean capability(JSONObject chat, String key) {
+        return chat != null && chat.optBoolean(key, !"meetings".equals(chat.optString("project_plugin"))
+                && !"project_task".equals(chat.optString("origin_kind")) && chat.optBoolean("can_control"));
+    }
+
+    static void copyCapabilities(JSONObject target, JSONObject source) {
+        for (String key : new String[] {"can_control", "can_edit", "can_stop"}) nullable(target, source, key);
+    }
+
     static JSONObject metadata(JSONObject previous, JSONObject next) {
         if (previous == null || !previous.optString("id").equals(next.optString("id")) || previous.optDouble("updated_at") > next.optDouble("updated_at")) return previous;
         JSONObject result = shallow(previous);
-        for (String key : new String[] {"title", "participants", "can_control"}) put(result, key, coalesce(next, key, previous.opt(key)));
+        for (String key : new String[] {"title", "participants", "can_control", "can_edit", "can_stop"}) put(result, key, coalesce(next, key, previous.opt(key)));
         nullable(result, next, "updated_at");
         put(result, "automation_chat", coalesce(next, "automation_chat", false));
         put(result, "project_plugin", coalesce(next, "project_plugin", previous.opt("project_plugin")));
@@ -154,6 +166,7 @@ final class NativeChatState {
             else if (kind.equals("snapshot") && previous.optString("id").equals(data.optString("id")) && previous.optDouble("updated_at") <= data.optDouble("updated_at")) {
                 next = shallow(previous);
                 for (String key : new String[] {"title", "participants"}) nullable(next, data, key);
+                copyCapabilities(next, data);
             } else if (kind.equals("turn") && previous.optString("id").equals(chatID)) {
                 next = shallow(previous);
                 for (String key : new String[] {"title", "backend", "model", "reasoning_effort", "status", "updated_at"}) nullable(next, data, key);

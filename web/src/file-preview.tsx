@@ -41,6 +41,7 @@ export function HtmlFilePreview({
       className="file-html-preview"
       title={title}
       sandbox=""
+      allow="microphone 'none'"
       referrerPolicy="no-referrer"
       srcDoc={document}
     />

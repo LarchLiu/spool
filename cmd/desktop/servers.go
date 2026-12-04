@@ -50,6 +50,9 @@ type desktopServerChat struct {
 	lastRecovery           time.Time
 	rendererRecovery       desktopRendererRecovery
 	authenticated          bool
+	meetingCtx             context.Context
+	meetingCancel          context.CancelFunc
+	meetingLogin           desktopMeetingLogin
 	// Public federation identity, when the server reports one.
 	serverID         string
 	identityChecking bool
@@ -282,6 +285,13 @@ func (p *panel) setDesktopServers(next desktopServers) error {
 		return err
 	}
 	previous := p.servers
+	for id, chat := range p.serverChats {
+		old, _ := previous.find(id)
+		server, exists := next.find(id)
+		if !exists || old.Enabled != server.Enabled || desktopServerMount(old) != desktopServerMount(server) || old.ConnectionID != server.ConnectionID {
+			p.invalidateDesktopMeetingLogin(id, chat)
+		}
+	}
 	p.servers = next
 	if p.serverGateway != nil {
 		p.serverGateway.update(next)
@@ -561,6 +571,7 @@ func (p *panel) recordDesktopServerConnection(id string, connection desktopServe
 			p.refreshDesktopFederationTargets(id, state)
 		} else {
 			state.lastHeartbeat, state.lastRecovery = time.Time{}, time.Time{}
+			p.checkDesktopMeetingLogin(id, state)
 			closeDesktopRemoteDesktop(state)
 			closeDesktopProjectPlugins(state)
 			state.federationRevision++

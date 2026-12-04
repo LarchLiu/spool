@@ -202,7 +202,7 @@ process.exit(result.status ?? 1);
 test("library probing accepts either complete WebKit stack and either tray implementation", async (t) => {
   const f = await fixture(t);
   // Isolate loader outcomes while exercising every shell stack fallback.
-  const base = "libgtk-3.so.0 libGL.so.1 libEGL.so.1 libxkbcommon.so.0";
+  const base = "libgtk-3.so.0 libGL.so.1 libEGL.so.1 libxkbcommon.so.0 libpulse.so.0";
   const modern =
     "libwebkit2gtk-4.1.so.0 libjavascriptcoregtk-4.1.so.0 libsoup-3.0.so.0";
   const legacy =
@@ -222,6 +222,7 @@ spool_runtime_ready`,
   }
   for (const missing of [
     "libgtk-3.so.0",
+    "libpulse.so.0",
     "libsoup-3.0.so.0",
     "libayatana-appindicator3.so.1",
   ]) {

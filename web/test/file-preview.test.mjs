@@ -94,6 +94,7 @@ test("HTML is contained in an opaque sandbox with a policy before all file conte
   const frame = HtmlFilePreview({ contents, title: "Preview page.html" });
   assert.equal(frame.type, "iframe");
   assert.equal(frame.props.sandbox, "");
+  assert.equal(frame.props.allow, "microphone 'none'");
   assert.equal(frame.props.referrerPolicy, "no-referrer");
   assert.equal(frame.props.src, undefined);
   assert.equal(frame.props.children, undefined);

@@ -18,6 +18,47 @@ type codexRPCError struct {
 
 func (e *codexRPCError) Error() string { return "Codex " + e.method + ": " + e.message }
 
+var errCodexNotesTool = errors.New("Codex attempted to use a tool during meeting notes generation")
+
+// 纪要仅接受已知的纯文本及推理事件，不把未来的工具类型当作普通活动。
+func codexNotesEventAllowed(value map[string]any) bool {
+	if value["method"] == nil {
+		return true // RPC 响应
+	}
+	method := stringValue(value["method"])
+	if value["id"] != nil {
+		return false // 不响应审批、客户端工具和交互请求
+	}
+	params, _ := value["params"].(map[string]any)
+	allowedItem := func(item map[string]any) bool {
+		switch codexItemKind(item) {
+		case "usermessage", "agentmessage", "reasoning":
+			return true
+		default:
+			return codexCompactionItem(item)
+		}
+	}
+	switch method {
+	case "item/started", "item/completed":
+		item, _ := params["item"].(map[string]any)
+		return allowedItem(item)
+	case "item/agentMessage/delta", "item/reasoning/summaryTextDelta", "item/reasoning/summaryPartAdded", "item/reasoning/textDelta":
+		return true
+	case "turn/started", "turn/completed":
+		turn, _ := params["turn"].(map[string]any)
+		items, _ := turn["items"].([]any)
+		for _, value := range items {
+			item, _ := value.(map[string]any)
+			if !allowedItem(item) {
+				return false
+			}
+		}
+		return true
+	default:
+		return !strings.HasPrefix(method, "item/")
+	}
+}
+
 func (p *agentProcess) codexRPC(ctx context.Context, method string, params map[string]any) (map[string]any, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
@@ -31,6 +72,9 @@ func (p *agentProcess) codexRPC(ctx context.Context, method string, params map[s
 		value, err := p.read(ctx)
 		if err != nil {
 			return nil, err
+		}
+		if p.codexNotesOnly && !codexNotesEventAllowed(value) {
+			return nil, errCodexNotesTool
 		}
 		if value["id"] == float64(id) && value["method"] == nil {
 			if rpcError, ok := value["error"].(map[string]any); ok {
@@ -160,10 +204,33 @@ func (p *agentProcess) denyCodexRequest(value map[string]any) error {
 	return p.write(response)
 }
 
+func codexMeetingNotesSchema() map[string]any {
+	text := map[string]string{"type": "string"}
+	item := map[string]any{"type": "object", "additionalProperties": false, "required": []string{"title", "description"},
+		"properties": map[string]any{"title": text, "description": text}}
+	return map[string]any{"type": "object", "additionalProperties": false, "required": []string{"notes", "task_suggestions"},
+		"properties": map[string]any{"notes": text, "task_suggestions": map[string]any{"type": "array", "items": item}}}
+}
+
+func validNotesMCPName(name string) bool {
+	if name == "" {
+		return false
+	}
+	for _, r := range name {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '-') {
+			return false
+		}
+	}
+	return true
+}
+
 func (p *agentProcess) runCodex(ctx context.Context, request AgentRequest, emit func(AgentEvent) error) (AgentResult, error, bool) {
+	if request.NotesOnly && p.sessionID != "" {
+		return AgentResult{}, fmt.Errorf("meeting notes cannot reuse a native thread; no message was sent"), false
+	}
 	emit = compactionEvents(emit)
-	p.approve = request.Approve
-	defer func() { p.approve = nil }()
+	p.approve, p.codexNotesOnly = request.Approve, request.NotesOnly
+	defer func() { p.approve, p.codexNotesOnly = nil, false }()
 	permissions := codexPermissionMode(request.PermissionMode)
 	if request.SummaryOnly || request.StageReadOnly {
 		permissions.policy, permissions.sandbox = "never", "read-only"
@@ -177,22 +244,39 @@ func (p *agentProcess) runCodex(ctx context.Context, request AgentRequest, emit 
 			"cwd": request.WorkingDirectory, "approvalPolicy": permissions.policy, "approvalsReviewer": permissions.reviewer,
 			"sandbox": permissions.sandbox,
 		}
-		if request.SystemPrompt != "" && !request.SummaryOnly {
+		if request.SystemPrompt != "" && !request.SummaryOnly && !request.NotesOnly {
 			params["developerInstructions"] = request.SystemPrompt
 		}
-		if request.SummaryOnly {
+		if request.SummaryOnly || request.NotesOnly {
 			config, err := p.codexRPC(ctx, "config/read", map[string]any{"includeLayers": false, "cwd": request.WorkingDirectory})
 			if err != nil {
 				return result, err, false
 			}
-			settings, _ := config["config"].(map[string]any)
-			servers, _ := settings["mcp_servers"].(map[string]any)
+			settings, ok := config["config"].(map[string]any)
+			if request.NotesOnly && !ok {
+				return result, fmt.Errorf("could not inspect Codex tool configuration; no message was sent"), false
+			}
+			rawServers := settings["mcp_servers"]
+			servers, ok := rawServers.(map[string]any)
+			if request.NotesOnly && rawServers != nil && !ok {
+				return result, fmt.Errorf("could not inspect Codex MCP configuration; no message was sent"), false
+			}
 			overrides := map[string]any{"web_search": "disabled", "features.multi_agent": false}
 			for name := range servers {
+				// Codex applies dotted override keys as TOML paths. Fail closed
+				// rather than letting an unexpected ID address another config key.
+				if request.NotesOnly && !validNotesMCPName(name) {
+					return result, fmt.Errorf("could not safely disable configured Codex MCP server; no message was sent"), false
+				}
 				overrides["mcp_servers."+name+".enabled"] = false
 			}
+			if request.NotesOnly {
+				for _, feature := range []string{"apps", "browser_use", "computer_use", "default_mode_request_user_input", "goals", "image_generation", "hooks", "memories", "multi_agent_v2", "plugins", "request_permissions_tool", "shell_tool", "skill_mcp_dependency_install", "skill_search", "unified_exec", "view_image"} {
+					overrides["features."+feature] = false
+				}
+			}
 			params["config"] = overrides
-			params["sandbox"], params["approvalPolicy"], params["ephemeral"] = "read-only", "never", true
+			params["sandbox"], params["approvalPolicy"], params["ephemeral"] = "read-only", "never", request.SummaryOnly
 			params["baseInstructions"] = request.SystemPrompt
 		}
 		if request.MCP != nil && !request.SummaryOnly {
@@ -350,6 +434,9 @@ func (p *agentProcess) runCodex(ctx context.Context, request AgentRequest, emit 
 		params["approvalPolicy"] = "never"
 		params["sandboxPolicy"] = map[string]any{"type": "readOnly"}
 	}
+	if request.NotesOnly {
+		params["outputSchema"] = codexMeetingNotesSchema()
+	}
 	if request.Model != "" {
 		params["model"] = request.Model
 	}
@@ -434,6 +521,9 @@ func (p *agentProcess) runCodex(ctx context.Context, request AgentRequest, emit 
 			if err != nil {
 				return result, err, false
 			}
+		}
+		if request.NotesOnly && !codexNotesEventAllowed(value) {
+			return result, errCodexNotesTool, false
 		}
 		if handled, taskErr := tasks.response(p, value, emit); handled || taskErr != nil {
 			if taskErr != nil {

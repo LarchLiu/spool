@@ -50,6 +50,7 @@ type chatProcess struct {
 	writableDirectories []string
 	proxyEnvironment    []string
 	summaryOnly         bool
+	notesOnly           bool
 	stageReadOnly       bool
 	systemPrompt        string
 	mcp                 MCPServer
@@ -145,7 +146,7 @@ func (r *CLIRunner) reserve(request AgentRequest) (*chatProcess, error) {
 			default:
 			}
 		}
-		if chat != nil && (dead || chat.ctx.Err() != nil || chat.backend != request.Backend || chat.binary != request.Binary || chat.directory != request.WorkingDirectory || chat.summaryOnly != request.SummaryOnly || chat.stageReadOnly != request.StageReadOnly || chat.systemPrompt != request.SystemPrompt || chat.mcp != requestMCP(request) || !slices.Equal(chat.writableDirectories, request.WritableDirectories) || !slices.Equal(chat.proxyEnvironment, proxyEnvironment)) {
+		if chat != nil && (dead || chat.ctx.Err() != nil || chat.backend != request.Backend || chat.binary != request.Binary || chat.directory != request.WorkingDirectory || chat.summaryOnly != request.SummaryOnly || chat.notesOnly != request.NotesOnly || chat.stageReadOnly != request.StageReadOnly || chat.systemPrompt != request.SystemPrompt || chat.mcp != requestMCP(request) || !slices.Equal(chat.writableDirectories, request.WritableDirectories) || !slices.Equal(chat.proxyEnvironment, proxyEnvironment)) {
 			if chat.mcp != requestMCP(request) && chat.process != nil {
 				replacedMCPProcess = chat.process.done
 			}
@@ -156,7 +157,7 @@ func (r *CLIRunner) reserve(request AgentRequest) (*chatProcess, error) {
 	if chat == nil {
 		ctx, cancel := context.WithCancel(context.Background())
 		chat = &chatProcess{backend: request.Backend, binary: request.Binary, directory: request.WorkingDirectory, writableDirectories: slices.Clone(request.WritableDirectories), proxyEnvironment: proxyEnvironment, ctx: ctx, cancel: cancel}
-		chat.summaryOnly = request.SummaryOnly
+		chat.summaryOnly, chat.notesOnly = request.SummaryOnly, request.NotesOnly
 		chat.stageReadOnly, chat.systemPrompt = request.StageReadOnly, request.SystemPrompt
 		chat.mcp = requestMCP(request)
 		chat.replacedMCPProcess = replacedMCPProcess
@@ -207,6 +208,9 @@ func (r *CLIRunner) release(chatID string, chat *chatProcess, reusable bool) {
 }
 
 func (r *CLIRunner) Run(ctx context.Context, request AgentRequest, emit func(AgentEvent) error) (AgentResult, error) {
+	if err := validateMeetingNotesRequest(request); err != nil {
+		return AgentResult{}, err
+	}
 	command, err := chatmodel.ParseGoalCommand(request.Prompt)
 	if err != nil {
 		return AgentResult{}, err
@@ -386,6 +390,7 @@ type agentProcess struct {
 	waitErr             error
 	initialized         bool
 	claudeGoalSupported bool
+	codexNotesOnly      bool
 	claudeCommands      []chatmodel.SlashCommand
 	sessionID           string
 	model               string
@@ -410,7 +415,10 @@ type agentProcess struct {
 }
 
 func startAgentProcess(ctx context.Context, request AgentRequest) (*agentProcess, error) {
-	if request.StageReadOnly && request.Backend != chatmodel.BackendCodex {
+	if err := validateMeetingNotesRequest(request); err != nil {
+		return nil, err
+	}
+	if request.StageReadOnly && request.Backend != chatmodel.BackendCodex && !request.NotesOnly {
 		return nil, fmt.Errorf("unsupported_bot_policy: this backend has no verified read-only review policy")
 	}
 	cleanupMCP := func() {}
@@ -419,8 +427,14 @@ func startAgentProcess(ctx context.Context, request AgentRequest) (*agentProcess
 	}
 	args := []string{"app-server", "--listen", "stdio://", "--config", "sandbox_workspace_write.network_access=false"}
 	if request.Backend == chatmodel.BackendClaude {
-		args = []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-			"--include-partial-messages", "--permission-mode", "acceptEdits", "--permission-prompts", "host", "--allow-dangerously-skip-permissions"}
+		args = []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages"}
+		if request.NotesOnly {
+			args = append(args, "--permission-mode", claudeNotesPermissionMode, "--permission-prompts", "none",
+				"--safe-mode", "--tools", "", "--strict-mcp-config", "--mcp-config", `{"mcpServers":{}}`,
+				"--disable-slash-commands", "--settings", `{"disableAllHooks":true}`, "--system-prompt", request.SystemPrompt)
+		} else {
+			args = append(args, "--permission-mode", "acceptEdits", "--permission-prompts", "host", "--allow-dangerously-skip-permissions")
+		}
 		for _, directory := range request.WritableDirectories {
 			args = append(args, "--add-dir", directory)
 		}
@@ -431,7 +445,7 @@ func startAgentProcess(ctx context.Context, request AgentRequest) (*agentProcess
 			args = append(args, "--tools", "", "--strict-mcp-config", "--mcp-config", `{"mcpServers":{}}`, "--disable-slash-commands", "--no-session-persistence")
 			args = append(args, "--system-prompt", request.SystemPrompt)
 		}
-		if !request.SummaryOnly && request.SystemPrompt != "" {
+		if !request.SummaryOnly && !request.NotesOnly && request.SystemPrompt != "" {
 			args = append(args, "--append-system-prompt", request.SystemPrompt)
 		}
 		if request.MCP != nil && !request.SummaryOnly {

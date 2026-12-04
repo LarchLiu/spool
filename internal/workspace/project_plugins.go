@@ -30,6 +30,25 @@ func (a *App) projectPluginRoute(w http.ResponseWriter, r *http.Request, identit
 		return
 	}
 	project, err := a.store.Project(parts[0])
+	if err == nil && parts[1] == "meetings" {
+		w.Header().Set("Cache-Control", "no-store")
+		if account := r.URL.Query().Get("account"); account != "" && account != user {
+			apiError(w, http.StatusForbidden, "This window belongs to another account")
+			return
+		}
+		if len(parts) >= 4 && parts[3] == "notes" && chatmodel.ValidID(parts[2]) {
+			switch {
+			case len(parts) == 4:
+				a.meetingNotes(w, r, identity.User.ID, project.ID, parts[2])
+				return
+			case len(parts) == 5 && parts[4] == "agents":
+				a.meetingNotesAgents(w, r, identity.User.ID, project.ID, parts[2])
+				return
+			}
+		}
+		a.handleProjectMeetings(w, r, identity, project, parts[2:])
+		return
+	}
 	if err == nil && parts[1] == "kanban" {
 		if account := r.URL.Query().Get("account"); account != "" && account != user {
 			apiError(w, 403, "This window belongs to another account")

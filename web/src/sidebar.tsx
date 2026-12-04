@@ -1,4 +1,6 @@
-import { ProjectPluginActions } from "./project-plugins";
+import { MeetingIndicator, ProjectPluginActions } from "./project-plugins";
+import type { LocalMeetingState } from "./meetings-model";
+import { DesktopRecordingQueue } from "./desktop-recording-queue";
 import { userName } from "./user-name";
 import { appURL } from "./app-path";
 import { useEffect, useMemo, useState } from "react";
@@ -30,7 +32,7 @@ import {
   isMacDesktop,
   type DesktopServerStatus,
 } from "./runtime";
-import { canControlChat } from "./chat-state";
+import { canEditChat } from "./chat-state";
 import { ChatActionMenu } from "./chat-title-menu";
 import {
   sortedSidebarChats,
@@ -66,6 +68,8 @@ type Props = {
   projects: Project[];
   chats: Chat[];
   notifications: SessionNotifications;
+  localMeeting?: LocalMeetingState;
+  onDiscardLocalMeeting: () => void;
   pinned: string[];
   collapsed: SidebarPreferences["collapsed"];
   onToggleSection: (section: Section) => void;
@@ -155,7 +159,7 @@ export function Sidebar(props: Props) {
   function chatButton(chat: Chat, nested: boolean) {
     const title = chat.title === "New chat" ? t("New chat") : chat.title;
     const pinned = props.pinned.includes(chat.id);
-    const canManage = canControlChat(chat, props.user?.id || "");
+    const canManage = canEditChat(chat, props.user?.id || "");
     const notification = props.notifications[chat.id];
     const backend =
       chat.id === chatID && props.activeBackend
@@ -300,6 +304,15 @@ export function Sidebar(props: Props) {
       </div>
       <DesktopServerTabs t={t} account={props.user?.id} targets={props.federationTargets} />
       <nav className="sidebar-scroll" aria-label={t("Workspace")}>
+        {authenticated && props.user && props.localMeeting?.local_id && (
+          <DesktopRecordingQueue
+            key={`${props.user.id}:${props.localMeeting.local_id}`}
+            account={props.user.id}
+            state={props.localMeeting}
+            t={t}
+            onDiscard={props.onDiscardLocalMeeting}
+          />
+        )}
         {props.user && props.onTaskNavigate && <TaskNavigationButtons account={props.user.id+":"+(props.taskScope||"")} activeScreen={props.taskScreen} t={t} onNavigate={props.onTaskNavigate} />}
         {!props.user ? (
           <p className="nav-empty">
@@ -339,34 +352,42 @@ export function Sidebar(props: Props) {
                         "project-row " + (p.id === project ? "current" : "")
                       }
                     >
-                      <button
-                        type="button"
-                        className="project-toggle"
-                        aria-expanded={isOpen}
-                        aria-controls={"project-chats-" + p.id}
-                        title={p.name}
-                        onClick={() => {
-                          if (isOpen) {
-                            setChatLimits((old) => ({
-                              ...old,
-                              [p.id]: INITIAL_CHAT_LIMIT,
-                            }));
-                          }
-                          setExpanded((old) => {
-                            const next = new Set(old);
-                            if (next.has(p.id)) next.delete(p.id);
-                            else next.add(p.id);
-                            return next;
-                          });
-                        }}
-                      >
-                        {isOpen ? (
-                          <FolderOpen size={15} />
-                        ) : (
-                          <Folder size={15} />
-                        )}
-                        <span>{p.name}</span>
-                      </button>
+                      <div className="project-row-name">
+                        <button
+                          type="button"
+                          className="project-toggle"
+                          aria-expanded={isOpen}
+                          aria-controls={"project-chats-" + p.id}
+                          title={p.name}
+                          onClick={() => {
+                            if (isOpen) {
+                              setChatLimits((old) => ({
+                                ...old,
+                                [p.id]: INITIAL_CHAT_LIMIT,
+                              }));
+                            }
+                            setExpanded((old) => {
+                              const next = new Set(old);
+                              if (next.has(p.id)) next.delete(p.id);
+                              else next.add(p.id);
+                              return next;
+                            });
+                          }}
+                        >
+                          {isOpen ? (
+                            <FolderOpen size={15} />
+                          ) : (
+                            <Folder size={15} />
+                          )}
+                          <span>{p.name}</span>
+                        </button>
+                        <MeetingIndicator
+                          state={props.localMeeting}
+                          project={p.id}
+                          account={props.user?.id || ""}
+                          t={t}
+                        />
+                      </div>
                       <ProjectChatStatus
                         collapsed={!isOpen}
                         chats={list}

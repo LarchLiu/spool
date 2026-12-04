@@ -62,6 +62,7 @@ func (a *App) wikiConversationRoute(w http.ResponseWriter, r *http.Request, iden
 			apiError(w, 403, "无权在该项目创建聊天")
 			return
 		}
+		a.store.setChatCapabilities(&chat, user)
 		apiJSON(w, 201, chat)
 		return
 	}

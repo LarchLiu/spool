@@ -5,6 +5,8 @@ GO_TEST_FLAGS ?=
 TOOLS_TESTS ?= tools/*.test.mjs
 WEB_TESTS ?= ./test
 
+DESKTOP_BUILD = sh tools/desktop-build-env.sh native
+
 .PHONY: dev web desktop server test test-tools test-web test-go test-race vet-go package auto-format branding build apk release
 web: branding
 	# Force dependency lifecycle scripts to use Bun as well.
@@ -12,13 +14,13 @@ web: branding
 	bun run --bun --cwd web build
 
 dev: web
-	go run github.com/egoist/mygo/cmd/mygo@v0.10.0 dev
+	$(DESKTOP_BUILD) go run github.com/egoist/mygo/cmd/mygo@v0.10.0 dev
 
 branding:
 	go run ./tools/branding.go
 
 desktop: web
-	go build -ldflags "-X github.com/egoist/mygo.production=1" -o build/spool-desktop ./cmd/desktop
+	$(DESKTOP_BUILD) go build -ldflags "-X github.com/egoist/mygo.production=1" -o build/spool-desktop ./cmd/desktop
 
 server: web
 	go build -ldflags "-X main.production=1" -o build/spool-server ./cmd/server
@@ -47,7 +49,7 @@ auto-format:
 	bun run --bun --cwd web format
 
 package: web
-	go run github.com/egoist/mygo/cmd/mygo@v0.10.0 build -skip-dmg
+	$(DESKTOP_BUILD) go run github.com/egoist/mygo/cmd/mygo@v0.10.0 build -skip-dmg
 
 build: apk
 

@@ -53,7 +53,7 @@ try {
 }
 
 spool_runtime_ready() {
-  spool_load_libraries libgtk-3.so.0 libGL.so.1 libEGL.so.1 libxkbcommon.so.0 || return 1
+  spool_load_libraries libgtk-3.so.0 libGL.so.1 libEGL.so.1 libxkbcommon.so.0 libpulse.so.0 || return 1
   # Keep the two WebKit/libsoup stacks in separate probe processes. Loading
   # libsoup 2 and 3 into the same process can itself abort the process.
   if ! spool_load_libraries libwebkit2gtk-4.1.so.0 libjavascriptcoregtk-4.1.so.0 libsoup-3.0.so.0; then
@@ -198,6 +198,7 @@ spool_install_packages() {
         spool_add_package WebKitGTK libwebkit2gtk-4.1-0 libwebkit2gtk-4.0-37
         for spool_package in libgl1 libegl1 libgl1-mesa-dri libxkbcommon0; do spool_add_package "$spool_package" "$spool_package"; done
         spool_add_package 'tray indicator' libayatana-appindicator3-1 libappindicator3-1
+        spool_add_package 'PulseAudio client library' libpulse0
       fi
       if [ "$spool_need_native" = yes ]; then
         for spool_package in build-essential clang libclang-dev pkg-config esbuild libx264-dev libyuv-dev libopus-dev libpulse-dev libxcb1-dev; do spool_add_package "$spool_package" "$spool_package"; done
@@ -209,6 +210,7 @@ spool_install_packages() {
         spool_add_package WebKitGTK webkit2gtk4.1 webkit2gtk4.0 webkit2gtk3
         for spool_package in mesa-libGL mesa-libEGL mesa-dri-drivers libxkbcommon; do spool_add_package "$spool_package" "$spool_package"; done
         spool_add_package 'tray indicator' libayatana-appindicator-gtk3 libappindicator-gtk3
+        spool_add_package 'PulseAudio client library' pulseaudio-libs
       fi
       if [ "$spool_need_native" = yes ]; then
         for spool_package in gcc clang clang-devel pkgconf-pkg-config esbuild x264-devel libyuv-devel opus-devel pulseaudio-libs-devel libxcb-devel; do spool_add_package "$spool_package" "$spool_package"; done
@@ -221,9 +223,11 @@ spool_install_packages() {
         spool_add_package 'OpenGL dispatch' libglvnd
         for spool_package in mesa libxkbcommon; do spool_add_package "$spool_package" "$spool_package"; done
         spool_add_package 'tray indicator' libayatana-appindicator libappindicator-gtk3
+        spool_add_package 'PulseAudio client library' libpulse
       fi
       if [ "$spool_need_native" = yes ]; then
-        for spool_package in base-devel clang pkgconf esbuild x264 libyuv opus libpulse libxcb; do spool_add_package "$spool_package" "$spool_package"; done
+        for spool_package in base-devel clang pkgconf esbuild x264 libyuv opus libxcb; do spool_add_package "$spool_package" "$spool_package"; done
+        if [ "$spool_need_runtime" != yes ]; then spool_add_package libpulse libpulse; fi
       fi
       ;;
     zypper)
@@ -234,6 +238,7 @@ spool_install_packages() {
         spool_add_package EGL libEGL1 Mesa-libEGL1
         for spool_package in Mesa-dri libxkbcommon0; do spool_add_package "$spool_package" "$spool_package"; done
         spool_add_package 'tray indicator' libayatana-appindicator3-1 libappindicator3-1
+        spool_add_package 'PulseAudio client library' libpulse0
       fi
       if [ "$spool_need_native" = yes ]; then
         for spool_package in gcc clang esbuild libx264-devel libyuv-devel libopus-devel libpulse-devel libxcb-devel; do spool_add_package "$spool_package" "$spool_package"; done

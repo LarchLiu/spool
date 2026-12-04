@@ -653,6 +653,7 @@ function FileContent({
         {previewKind === "pdf" && (
           <iframe
             className="file-pdf-preview"
+            allow="microphone 'none'"
             src={projectFileURL(project, file.path, "preview", chatID, workspacePath)}
             title={t("Preview {name}", { name: file.name })}
             referrerPolicy="no-referrer"

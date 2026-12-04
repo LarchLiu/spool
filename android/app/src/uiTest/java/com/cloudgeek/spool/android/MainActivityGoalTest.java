@@ -52,7 +52,7 @@ public class MainActivityGoalTest {
         static final java.util.Map<Client, spoolnet.EventStream> workspaceStreams = new java.util.IdentityHashMap<>();
         static final List<List<String>> workspaceSubscriptions = new ArrayList<>();
         static java.util.function.Supplier<spoolnet.EventStream> workspaceFactory = () -> null;
-        String healthResponse = "{state:'Running',https:'Verified'}";
+        String healthResponse = "{state:'Running',https:'Verified'}", meetingOrigin;
         java.util.function.Function<List<String>, String> responses;
         FederationPreparation federationPreparation;
         java.util.function.Function<String, String> federationRoute;
@@ -98,6 +98,7 @@ public class MainActivityGoalTest {
             useServerSession(directory, direct, tailscale); relayCode = code;
         }
         @Implementation protected String health() { return healthResponse; }
+        @Implementation protected String serverURL() { return meetingOrigin; }
         @Implementation protected String status() { return "{state:'Running',authURL:''}"; }
         @Implementation protected long responseAgeMillis() { return responseAge; }
         @Implementation protected String loginURL() { return "https://login.tailscale.com/a/test"; }

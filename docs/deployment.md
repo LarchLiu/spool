@@ -8,6 +8,10 @@ For source builds, see the [README](../README.md#development).
 For signed Desktop updates and compatibility between releases, see
 [Desktop updates](desktop-updates.md).
 
+The packaged Desktop app requires macOS 13 or later on Apple Silicon and Intel.
+Source builds of the macOS Desktop app also need Xcode Command Line Tools for
+microphone capture.
+
 ## Linux release installation
 
 Download `install.sh` from the release assets and run it as your regular user:
@@ -16,10 +20,10 @@ Download `install.sh` from the release assets and run it as your regular user:
 sh install.sh
 ```
 
-After verifying the release, the script prepares WebKitGTK, desktop graphics
-and tray libraries, and voxl build dependencies (Clang/libclang, esbuild,
-pkg-config, x264, libyuv, Opus, PulseAudio and XCB). It supports apt-get, dnf, pacman
-and zypper. Missing packages require administrator authorization through sudo or
+After verifying the release, the script prepares WebKitGTK, desktop graphics,
+tray and PulseAudio client libraries, and voxl build dependencies (Clang/libclang,
+esbuild, pkg-config, x264, libyuv, Opus, PulseAudio and XCB). It supports apt-get,
+dnf, pacman and zypper. Missing packages require administrator authorization through sudo or
 polkit; distributions may require additional repositories for codec packages.
 The script reads `/etc/os-release`, refreshes package metadata and checks all
 package candidates before installing any dependency packages. Missing packages
@@ -75,7 +79,9 @@ Spool after installing libraries. Its menu entry is Applications → Development
 → Spool on Xfce.
 
 The applications-menu launcher starts Spool directly with WebKit's default
-rendering configuration. voxl screen capture requires X11/Xvfb.
+rendering configuration. voxl screen capture requires X11/Xvfb. Project meeting
+recording uses the signed-in desktop user's PulseAudio or `pipewire-pulse`
+service; the client library alone is not an audio service.
 
 Docker checks are **manual only** and are not part of normal tests or release
 automation. From the repository root, an optional disposable-container check is:

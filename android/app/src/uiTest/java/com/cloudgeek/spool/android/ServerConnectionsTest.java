@@ -3,6 +3,9 @@ package com.cloudgeek.spool.android;
 import static org.junit.Assert.*;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.junit.Test;
 
 public class ServerConnectionsTest {
@@ -20,6 +23,59 @@ public class ServerConnectionsTest {
         assertEquals(List.of(a), closed);
         connections.close(ordinary); assertEquals(List.of(a, ordinary), closed);
         connections.close(d); assertEquals(List.of(a, ordinary, d, opened.get(0)), closed);
+    }
+
+    @Test public void recordingLeaseOutlivesItsActivityButDoesNotLeakTheDevice() throws Exception {
+        ServerConnections<Object> connections = new ServerConnections<>();
+        List<Object> closed = new ArrayList<>(); Object device = new Object();
+        Object client = connections.open("device", new ServerConnections.Factory<>() {
+            public Object device() { return device; }
+            public Object session(Object client) { return new Object(); }
+            public void close(Object client) { closed.add(client); }
+        });
+        assertTrue(connections.retain(client));
+        connections.close(client);
+        assertTrue(closed.isEmpty());
+        connections.close(client);
+        assertEquals(List.of(client, device), closed);
+        assertFalse(connections.retain(client));
+    }
+
+    @Test public void retainingARecordingSessionNeverWaitsForOtherTransportIO() throws Exception {
+        ServerConnections<Object> connections = new ServerConnections<>();
+        CountDownLatch opening = new CountDownLatch(1), resumeOpen = new CountDownLatch(1);
+        CountDownLatch closing = new CountDownLatch(1), resumeClose = new CountDownLatch(1);
+        ServerConnections.Factory<Object> plain = new ServerConnections.Factory<>() {
+            public Object device() { return new Object(); }
+            public Object session(Object client) { return new Object(); }
+            public void close(Object client) {}
+        };
+        Object live = connections.open("live", plain);
+        var workers = Executors.newFixedThreadPool(3);
+        try {
+            var slow = workers.submit(() -> connections.open("slow", new ServerConnections.Factory<>() {
+                public Object device() throws Exception { opening.countDown(); assertTrue(resumeOpen.await(10, TimeUnit.SECONDS)); return new Object(); }
+                public Object session(Object client) { return new Object(); }
+                public void close(Object client) {
+                    closing.countDown();
+                    try { assertTrue(resumeClose.await(10, TimeUnit.SECONDS)); }
+                    catch (InterruptedException error) { throw new AssertionError(error); }
+                }
+            }));
+            assertTrue(opening.await(5, TimeUnit.SECONDS));
+            assertTrue(workers.submit(() -> connections.retain(live)).get(5, TimeUnit.SECONDS));
+            resumeOpen.countDown();
+            Object slowClient = slow.get(5, TimeUnit.SECONDS);
+            var close = workers.submit(() -> connections.close(slowClient));
+            assertTrue(closing.await(5, TimeUnit.SECONDS));
+            assertTrue(workers.submit(() -> connections.retain(live)).get(5, TimeUnit.SECONDS));
+            Object independent = workers.submit(() -> connections.open("third", plain)).get(5, TimeUnit.SECONDS);
+            connections.close(independent);
+            resumeClose.countDown(); close.get(5, TimeUnit.SECONDS);
+        } finally {
+            resumeOpen.countDown(); resumeClose.countDown(); workers.shutdownNow();
+            connections.close(live); connections.close(live); connections.close(live);
+        }
     }
 
     @Test public void failedSessionReleasesOnlyAnOtherwiseUnusedDevice() throws Exception {

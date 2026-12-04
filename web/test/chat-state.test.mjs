@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import {
   adoptCreatedChat,
   canControlChat,
+  canEditChat,
+  canStopChat,
   optimisticChat,
   reconcile,
   reconcileMetadata,
@@ -46,6 +48,28 @@ test("server-projected permissions override owner and task defaults, including l
     canControlChat({ local_session: true, can_control: true }, "bob"),
     true,
   );
+});
+
+test("meeting notes retain stop-only controls through detail and metadata updates", () => {
+  const legacy = { ...chat([running], 10, helloTranscript), project_plugin: "meetings", can_control: true };
+  assert.equal(canEditChat(legacy, "alice"), false);
+  assert.equal(canStopChat(legacy, "alice"), false);
+
+  const owner = reconcile(legacy, { ...legacy, can_control: false, can_edit: false, can_stop: true });
+  assert.equal(canEditChat(owner, "alice"), false);
+  assert.equal(canStopChat(owner, "alice"), true);
+  const revoked = reconcileMetadata(owner, { id: owner.id, updated_at: 10, can_edit: false, can_stop: false });
+  assert.equal(revoked.transcript, owner.transcript);
+  assert.equal(canEditChat(revoked, "alice"), false);
+  assert.equal(canStopChat(revoked, "alice"), false);
+
+  const ordinary = { ...legacy, project_plugin: undefined, user_id: "bob", can_control: true };
+  assert.equal(canEditChat(ordinary, "alice"), true);
+  assert.equal(canStopChat(ordinary, "alice"), true);
+  const task = { ...ordinary, origin_kind: "project_task" };
+  assert.equal(canControlChat(task, "alice"), true);
+  assert.equal(canEditChat(task, "alice"), false);
+  assert.equal(canStopChat(task, "alice"), false);
 });
 
 test("permission metadata revokes controls without replacing history at the same revision", () => {

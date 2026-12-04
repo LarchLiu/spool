@@ -19,6 +19,7 @@ Spool 是面向个人和团队的本地 AI 编程工作区。通过 Desktop、We
 - **Codex 与 Claude Code**：独立原生会话，支持模型与推理等级选择、[Agent 斜杠命令](docs/agent-commands.md)、流式输出、停止和恢复。
 - **聊天与文件**：Markdown、代码、Diff、工具活动、图片、[截图](docs/screenshots.md)、附件、项目文件、Git worktree，以及 [Word/Excel 预览](docs/office-preview.md)。
 - **多人协作**：项目成员、共享会话、私聊、群聊和在线状态。
+- **项目会议**：Android 和 Desktop（macOS、Windows、Linux）支持后台录音，三端共享转录、回放和经确认的待办草稿。参见[会议指南](docs/meetings-design.zh-CN.md)。
 - **权限与审批**：用户与项目权限、会话访问控制、命令和文件审批，以及交互式提问。
 - **自动化**：定时处理 GitHub Issues，在隔离 worktree 中执行任务并创建 PR 供审阅。
 - **远程访问**：支持 headless server、HTTPS、内置 Tailscale、中继配对和可选的中继 Web/PWA 入口。
