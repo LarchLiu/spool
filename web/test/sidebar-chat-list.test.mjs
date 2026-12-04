@@ -65,8 +65,9 @@ test("sidebar preferences validate stored pins and restore each section independ
   }
   assert.deepEqual(parseSidebarPreferences(JSON.stringify({
     pinned: ["second", 1, null, "first", "second", ""],
+    inactive_native_pins: ["inactive", null, "inactive", false, ""],
     collapsed: { pinned: true, projects: "true", recents: true },
-  })), { pinned: ["second", "first"], collapsed: { pinned: true, projects: false, recents: true } });
+  })), { pinned: ["second", "first"], inactive_native_pins: ["inactive"], collapsed: { pinned: true, projects: false, recents: true } });
 });
 
 test("pins retain the chosen order across activity updates and only show authorized navigation records", () => {

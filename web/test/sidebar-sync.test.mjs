@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createSidebarSync } from "../.test-build/sidebar-sync.js";
+import { hasSidebarPin, parseSidebarPreferences } from "../.test-build/sidebar-state.js";
 
 const snapshot = (revision = 0, pinned = [], collapsed = {}) => ({
   revision, pinned, collapsed: { pinned: false, projects: false, recents: false, ...collapsed },
@@ -78,6 +79,49 @@ test("native projection allows a legacy import without replaying cached native p
   const projectedOnly = fixture(t, snapshot(5, ["native"]));
   projectedOnly.sync.accept({ ...snapshot(6), legacy_import_pending: true });
   assert.equal(projectedOnly.requests.length, 0, "a previously observed native pin is not a legacy candidate");
+});
+
+test("unpinning an inactive native pin rebases, rolls back on failure, and accepts old server responses", async t => {
+  const { sync, requests, errors } = fixture(t, snapshot(0, [], { pinned: true }));
+  sync.accept({ ...snapshot(1, ["active"]), inactive_native_pins: ["inactive"] });
+  assert.equal(hasSidebarPin(sync.snapshot(), "inactive"), true);
+  assert.deepEqual(sync.snapshot().pinned, ["active"]);
+  sync.togglePin("inactive");
+  assert.deepEqual(requests[0].change, { chat_id: "inactive", pinned: false });
+  assert.equal(hasSidebarPin(sync.snapshot(), "inactive"), false);
+  assert.equal(sync.snapshot().collapsed.pinned, true, "unpinning does not expand Pinned");
+  sync.accept({ ...snapshot(3, ["active"]), inactive_native_pins: ["inactive", "other"] });
+  assert.deepEqual(sync.snapshot().inactive_native_pins, ["other"]);
+  const failure = new Error("Cannot save preferences");
+  requests[0].reject(failure);
+  await tick();
+  assert.deepEqual(errors, [failure]);
+  assert.deepEqual(sync.snapshot().inactive_native_pins, ["inactive", "other"]);
+
+  sync.togglePin("inactive");
+  sync.accept({ ...snapshot(5, ["active"]), inactive_native_pins: ["other"] });
+  requests[1].resolve({ ...snapshot(4), inactive_native_pins: ["inactive"] });
+  await tick();
+  assert.deepEqual(sync.snapshot().inactive_native_pins, ["other"]);
+  sync.accept(snapshot(6, ["active"]));
+  assert.equal(hasSidebarPin(sync.snapshot(), "other"), false, "an omitted field clears previous inactive pins");
+});
+
+test("cached or live inactive native pins stay out of legacy import", async t => {
+  const stored = parseSidebarPreferences(JSON.stringify({
+    ...snapshot(0, ["legacy", "live-inactive"]),
+    inactive_native_pins: ["cached-inactive"],
+  }));
+  const { sync, requests } = fixture(t, stored);
+  assert.equal(hasSidebarPin(sync.snapshot(), "cached-inactive"), true);
+  const remote = { ...snapshot(1, ["active"]), legacy_import_pending: true, inactive_native_pins: ["live-inactive"] };
+  sync.accept(remote);
+  assert.deepEqual(requests[0].change, { initial: { pinned: ["legacy"] } });
+  assert.deepEqual(sync.snapshot().pinned, ["active", "legacy"]);
+  assert.deepEqual(sync.snapshot().inactive_native_pins, ["live-inactive"]);
+  const restarted = fixture(t, parseSidebarPreferences(JSON.stringify(sync.snapshot())));
+  restarted.sync.accept(remote);
+  assert.deepEqual(restarted.requests[0].change, requests[0].change);
 });
 
 test("failed operations roll back without discarding newer device changes or queued edits", async t => {

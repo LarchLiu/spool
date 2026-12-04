@@ -17,7 +17,17 @@ const cleanup = [];
 const server = await createTestViteServer({ after: fn => cleanup.push(fn) }, {
   configFile: false,
   root: path.join(root, "web"),
-  plugins: [react(), mockDesktopNavigation()],
+  plugins: [react(), mockDesktopNavigation(), {
+    name: "sidebar-test-desktop-meetings",
+    // Unlike the native navigation guard, a routed 204 cancels in-flight
+    // requests in WebKit. Keep unrelated recorder polling out of this fixture.
+    transform(_source, id) {
+      if (id === path.join(root, "web/src/desktop-meetings.ts"))
+        return `const unavailable = { supported: false };
+          export const useDesktopMeeting = () => ({ snapshot: unavailable, reload() {} });
+          export const controlDesktopMeeting = async () => unavailable;`;
+    },
+  }],
   server: { host: "127.0.0.1", port: 0 },
 });
 let browser;
@@ -71,6 +81,11 @@ try {
               next.revision++;
               assert.equal(change.section, undefined); assert.equal(change.collapsed, undefined);
               next.pinned = next.pinned.filter(id => id !== change.chat_id);
+              if (next.inactive_native_pins?.includes(change.chat_id)) {
+                assert.equal(change.pinned, false, "clearing an inactive pin must not pin it again");
+                next.inactive_native_pins = next.inactive_native_pins.filter(id => id !== change.chat_id);
+                if (!next.inactive_native_pins.length) delete next.inactive_native_pins;
+              }
               if (change.pinned) next.pinned.unshift(change.chat_id);
             }
             stored.set(scope, next);
@@ -118,8 +133,7 @@ try {
           await page.goto(origin + base + "/?chat=chat-one");
           await page.locator(".chat-title-trigger").waitFor();
         };
-        await page.goto(origin + "/");
-        await page.waitForFunction(title => document.querySelector(".chat-title-trigger strong")?.textContent === title, chats[0].title);
+        await load();
         await showSidebar();
         assert.equal(await sidebar.getByText(chats[3].title, { exact: true }).count(), 0, "Wiki questions stay out of all main sidebar lists");
         assert.deepEqual(await titles("recents"), chats.slice(0, 3).map(chat => chat.title));
@@ -195,7 +209,21 @@ try {
           const unpinned = remote.waitForResponse(response => response.url().endsWith("/api/sidebar-preferences"));
           await remote.getByRole("menuitem", { name: "Unpin chat", exact: true }).click(); await unpinned; await push();
           await page.waitForFunction(() => document.querySelectorAll(".pinned .nav-chat-title").length === 1);
+          const previous = stored.get(":alice");
+          stored.set(":alice", { ...previous, revision: previous.revision + 1, inactive_native_pins: ["chat-one", "chat-three"] });
+          await push();
         } finally { await device.close(); }
+        await showSidebar();
+        const inactiveRow = sidebar.locator(".recents .nav-chat").filter({ hasText: chats[2].title });
+        await inactiveRow.getByRole("button", { name: "Unpin chat", exact: true, includeHidden: true }).waitFor({ state: "attached" });
+        assert.deepEqual(await titles("pinned"), [chats[1].title], "inactive records do not appear in Pinned");
+        await inactiveRow.locator(".nav-chat-open").press("Shift+F10");
+        await save(() => page.getByRole("menuitem", { name: "Unpin chat", exact: true }).click());
+        await inactiveRow.getByRole("button", { name: "Pin chat", exact: true, includeHidden: true }).waitFor({ state: "attached" });
+        assert.equal(await page.locator(".chat-title-trigger strong").textContent(), chats[0].title, "row unpin does not select that chat");
+        await hideSidebar(); await titleMenu("Unpin chat");
+        await showSidebar();
+        assert.deepEqual(await titles("pinned"), [chats[1].title]);
         await page.evaluate(() => localStorage.removeItem("/spool.sidebar.v1:alice"));
         await load(); await showSidebar();
         assert.deepEqual(await titles("pinned"), [chats[1].title]);
@@ -203,8 +231,8 @@ try {
         assert.equal(await rows("pinned").count(), 0);
         await load(); await showSidebar();
         assert.deepEqual(await titles("pinned"), [chats[1].title]);
-        assert.equal(writes.length, 5, JSON.stringify(writes)); assert.ok(writes.every(path => path === "/api/sidebar-preferences")); assert.deepEqual(errors, []);
-        console.log(`${engine} ${width}px ${theme}: pin/unpin, sections, independent device restore, live navigation sync, cache removal and account/server isolation passed`);
+        assert.equal(writes.length, 7, JSON.stringify(writes)); assert.ok(writes.every(path => path === "/api/sidebar-preferences")); assert.deepEqual(errors, []);
+        console.log(`${engine} ${width}px ${theme}: pin/unpin, inactive pin removal, sections, independent device restore, live navigation sync, cache removal and account/server isolation passed`);
       } finally { await context.close(); }
     }
     await browser.close(); browser = null;

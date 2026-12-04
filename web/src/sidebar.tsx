@@ -39,6 +39,8 @@ import {
   revealSidebarProject,
   revealSidebarChat,
   pinnedSidebarChats,
+  hasSidebarPin,
+  type SidebarPins,
   type SidebarPreferences,
   type SidebarSection as Section,
 } from "./sidebar-state";
@@ -55,7 +57,7 @@ import type { Locale } from "./preferences";
 import { TaskNavigationButtons, TaskSessionToggle, TaskSessionTree, type TaskNavigation } from "./taskflow/sidebar";
 import { useTaskNavigationPreference } from "./taskflow/navigation-preferences";
 
-type Props = {
+type Props = SidebarPins & {
   taskScope?:string;
   taskPreferenceScope?:string;
   taskScreen?: "tasks";
@@ -70,7 +72,6 @@ type Props = {
   notifications: SessionNotifications;
   localMeeting?: LocalMeetingState;
   onDiscardLocalMeeting: () => void;
-  pinned: string[];
   collapsed: SidebarPreferences["collapsed"];
   onToggleSection: (section: Section) => void;
   resolveProfile: (id: string) => AvatarIdentity;
@@ -158,7 +159,7 @@ export function Sidebar(props: Props) {
   }, [project, chatID]);
   function chatButton(chat: Chat, nested: boolean) {
     const title = chat.title === "New chat" ? t("New chat") : chat.title;
-    const pinned = props.pinned.includes(chat.id);
+    const pinned = hasSidebarPin(props, chat.id);
     const canManage = canEditChat(chat, props.user?.id || "");
     const notification = props.notifications[chat.id];
     const backend =

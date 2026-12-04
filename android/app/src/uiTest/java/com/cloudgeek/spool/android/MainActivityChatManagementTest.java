@@ -45,7 +45,7 @@ public class MainActivityChatManagementTest {
         assertEquals(5, menu.popup.content.getChildCount());
         NativeUi ui = h.get("ui");
         assertEquals(ui.t("Rename"), menu.popup.content.getChildAt(0).getContentDescription());
-        assertEquals(ui.t(h.<NativeSidebarState>get("sidebarState").pinned.contains(h.<String>get("chatID")) ? "Unpin chat" : "Pin chat"), menu.popup.content.getChildAt(1).getContentDescription());
+        assertEquals(ui.t(h.<NativeSidebarState>get("sidebarState").hasPin(h.<String>get("chatID")) ? "Unpin chat" : "Pin chat"), menu.popup.content.getChildAt(1).getContentDescription());
         assertFalse(menu.popup.content.getChildAt(2).isFocusable());
         assertFalse(menu.popup.content.getChildAt(2).isClickable());
         assertEquals(ui.dp(1), menu.popup.content.getChildAt(2).getHeight());
@@ -107,6 +107,8 @@ public class MainActivityChatManagementTest {
     private NativeChatMenu longPress(MainActivityGoalTest.Harness h, String prefix) throws Exception {
         int requests = MainActivityGoalTest.ShadowClient.calls.size();
         h.call("openSidebar");
+        // Task badges load independently; keep this queue scoped to chat management.
+        h.<NativeSidebar>get("sidebar").taskRead(null);
         // Android 11+ checks wireless ADB availability independently of chat actions.
         boolean wirelessAdb = android.os.Build.VERSION.SDK_INT >= 30;
         assertEquals("Only the supported sidebar availability check should be queued", wirelessAdb ? 1 : 0, h.io.jobs.size());
@@ -163,6 +165,34 @@ public class MainActivityChatManagementTest {
             assertEquals("Original title", h.<NativeUi.Header>get("workspaceHeader").title.getText().toString());
             assertEquals("chat-one", h.<String>get("chatID"));
             assertEquals("Keep this draft", h.composer().input.getText().toString());
+        }
+    }
+
+    @Test public void inactiveNativePinCanBeRemovedFromTheNormalChatMenus() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            seed(h, "codex");
+            h.<JSONArray>get("chats").put(h.chat("chat-two").put("title", "Native conversation").put("project_id", "project-one").put("backend", "codex"));
+            acceptSidebar(h, sidebar(1, false));
+            NativeChatMenu menu = open(h, -1);
+            assertEquals("Pin chat", menu.popup.content.getChildAt(1).getContentDescription());
+            acceptSidebar(h, sidebar(2, false).put("inactive_native_pins", new JSONArray(List.of("chat-one", "chat-two"))));
+            assertFalse("The open menu may not keep its old Pin action", menu.popup.isShowing());
+            menu = open(h, -1);
+            assertEquals("Unpin chat", menu.popup.content.getChildAt(1).getContentDescription());
+            menu.dismiss();
+            NativeChatMenu row = longPress(h, "recent");
+            assertNull(h.<NativeSidebar>get("sidebar").findViewWithTag("pinned:chat-two"));
+            assertEquals("Unpin chat", row.popup.content.getChildAt(1).getContentDescription());
+            row.popup.content.getChildAt(1).performClick();
+            assertFalse(h.<NativeSidebarState>get("sidebarState").hasPin("chat-two"));
+            sidebarReply(h, sidebar(3, false).put("inactive_native_pins", new JSONArray(List.of("chat-one"))));
+            List<String> request = MainActivityGoalTest.ShadowClient.calls.get(MainActivityGoalTest.ShadowClient.calls.size() - 1);
+            JSONObject change = new JSONObject(request.get(2));
+            assertEquals("chat-two", change.getString("chat_id"));
+            assertFalse(change.getBoolean("pinned"));
+            assertEquals("chat-one", h.<String>get("chatID"));
+            row = longPress(h, "recent");
+            assertEquals("Pin chat", row.popup.content.getChildAt(1).getContentDescription());
         }
     }
 

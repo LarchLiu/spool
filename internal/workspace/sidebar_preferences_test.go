@@ -10,6 +10,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"spool/internal/agent"
 	chatmodel "spool/internal/model"
 )
 
@@ -124,10 +125,22 @@ func TestSidebarPreferencesConcurrentDevicesKeepIndependentChanges(t *testing.T)
 }
 
 func TestSidebarPreferencesRealtimeUpdatesOtherDevicesWithoutLeakingAccounts(t *testing.T) {
-	a, server, alice, project, cookie, csrf := realtimeFixture(t)
+	a, server, alice, project, cookie, csrf := realtimeFixture(t, func(a *App) {
+		a.store.localSources = map[chatmodel.Backend]agent.SessionLister{chatmodel.BackendCodex: &nativePinSource{
+			sessions: []agent.LocalSession{{ID: "shared-thread"}},
+		}}
+	})
 	bob := testUser(t, a.store, "bob")
+	project.Members = append(project.Members, bob.ID)
+	project.SharedChats = true
+	if _, err := a.store.SaveProject(project); err != nil {
+		t.Fatal(err)
+	}
 	otherCookie, otherCSRF := loginRequest(t, a, bob.Username)
 	chat, _ := a.store.CreateChat(alice.ID, project.ID, chatmodel.BackendCodex)
+	if err := a.store.SetNativeSession(chat.ID, "shared-thread"); err != nil {
+		t.Fatal(err)
+	}
 	first := realtimeConnect(t, server, cookie, csrf, true)
 	second := realtimeConnect(t, server, cookie, csrf, true)
 	other := realtimeConnect(t, server, otherCookie, otherCSRF, true)
@@ -161,7 +174,7 @@ func TestSidebarPreferencesRealtimeUpdatesOtherDevicesWithoutLeakingAccounts(t *
 	})
 	var nav Navigation
 	json.Unmarshal(message.Data, &nav)
-	if len(nav.Sidebar.Pinned) != 0 {
-		t.Fatalf("sidebar leaked between accounts: %s", message.Data)
+	if len(nav.Sidebar.Pinned) != 0 || !slices.ContainsFunc(nav.Chats, func(entry chatmodel.Session) bool { return entry.ID == chat.ID }) {
+		t.Fatalf("shared chat should be visible to Bob without appearing in Bob's pins: %s", message.Data)
 	}
 }

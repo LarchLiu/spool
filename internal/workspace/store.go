@@ -30,16 +30,18 @@ type Store struct {
 	codexHistory  codexWindows
 	settingsMu    sync.Mutex
 	// pinMu guards short pin state/SQLite changes, never provider I/O.
-	pinMu       sync.Mutex
-	pinGates    map[string]*nativePinGate
-	pinEpoch    uint64
-	pinWriting  int
-	pinComplete bool
-	pinOrder    []string
-	pinEdits    map[string]bool
-	pinSettled  map[string]bool
-	mu          sync.Mutex
-	agentMu     sync.Mutex
+	pinMu        sync.Mutex
+	pinSection   chan struct{}
+	pinEpoch     uint64
+	pinWriting   bool
+	pinComplete  bool
+	pinOrder     []string
+	pinPresent   map[string]bool
+	pinMoved     map[string]bool
+	pinConfirmed map[nativePinIntent]struct{}
+	pinHistory   map[string]bool
+	mu           sync.Mutex
+	agentMu      sync.Mutex
 	// localScanMu serializes provider discovery and owns localIndex,
 	// localClaude and localFailing. localMu guards localScanAt and the
 	// projection of discovered sessions; it is never held during discovery.
@@ -89,6 +91,10 @@ CREATE TABLE IF NOT EXISTS project_permission_preferences(project_id TEXT NOT NU
 CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY,user_id TEXT REFERENCES users(id),project_id TEXT REFERENCES projects(id),title TEXT NOT NULL,backend TEXT NOT NULL,native_session_id TEXT NOT NULL DEFAULT '',native_session_path TEXT NOT NULL DEFAULT '',model TEXT NOT NULL DEFAULT '',reasoning_effort TEXT NOT NULL DEFAULT '',permission_mode TEXT NOT NULL DEFAULT '',status TEXT NOT NULL,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS sessions_owner ON sessions(user_id,project_id,updated_at DESC);
 CREATE INDEX IF NOT EXISTS sessions_native ON sessions(backend,native_session_id);
+CREATE TABLE IF NOT EXISTS sidebar_native_pins(user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,thread_id TEXT NOT NULL,PRIMARY KEY(user_id,session_id));
+CREATE INDEX IF NOT EXISTS sidebar_native_pins_thread ON sidebar_native_pins(thread_id);
+CREATE TABLE IF NOT EXISTS sidebar_native_pin_intents(id TEXT NOT NULL UNIQUE,user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,thread_id TEXT NOT NULL,migration INTEGER NOT NULL,confirmed INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(user_id,session_id));
+CREATE INDEX IF NOT EXISTS sidebar_native_pin_intents_thread ON sidebar_native_pin_intents(thread_id);
 CREATE TABLE IF NOT EXISTS session_transcript_hints(session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,backend TEXT NOT NULL,native_session_id TEXT NOT NULL,directory TEXT NOT NULL);
 CREATE TRIGGER IF NOT EXISTS invalidate_session_transcript_hint AFTER UPDATE OF backend,native_session_id ON sessions
 WHEN OLD.backend<>NEW.backend OR OLD.native_session_id<>NEW.native_session_id BEGIN

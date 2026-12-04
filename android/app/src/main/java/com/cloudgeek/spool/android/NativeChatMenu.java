@@ -13,7 +13,7 @@ import java.util.function.Consumer;
 final class NativeChatMenu {
     interface Actions {
         boolean canManage();
-        boolean pinned();
+        boolean hasPin();
         void togglePin();
         void rename(String title, Consumer<Exception> done);
         void archive(Consumer<Exception> done);
@@ -31,7 +31,8 @@ final class NativeChatMenu {
         this.ui = ui; this.title = title; this.actions = actions; this.failed = failed;
         popup = NativePopover.actions(ui);
         if (actions.canManage()) option("Rename", "pencil", false, this::rename);
-        option(actions.pinned() ? "Unpin chat" : "Pin chat", actions.pinned() ? "pin-off" : "pin", false, actions::togglePin);
+        boolean hasPin = actions.hasPin();
+        option(hasPin ? "Unpin chat" : "Pin chat", hasPin ? "pin-off" : "pin", false, actions::togglePin);
         if (actions.canManage()) {
             View separator = ui.divider();
             separator.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);

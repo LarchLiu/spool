@@ -3,12 +3,16 @@ import type { Chat, Project } from "./types";
 export const INITIAL_CHAT_LIMIT = 5;
 
 export type SidebarSection = "pinned" | "projects" | "recents";
-export type SidebarPreferences = {
-  pinned: string[];
+export type SidebarPins = { pinned: string[]; inactive_native_pins?: string[] };
+export type SidebarPreferences = SidebarPins & {
   revision?: number;
   legacy_pinned?: string[];
   collapsed: Record<SidebarSection, boolean>;
 };
+
+export function hasSidebarPin(pins: SidebarPins, chat: string): boolean {
+  return pins.pinned.includes(chat) || (pins.inactive_native_pins?.includes(chat) ?? false);
+}
 
 export function parseSidebarPreferences(
   raw: string | null,
@@ -31,6 +35,9 @@ export function parseSidebarPreferences(
       : [];
   return {
     pinned: pins(value?.pinned),
+    ...(Array.isArray(value?.inactive_native_pins) && {
+      inactive_native_pins: pins(value.inactive_native_pins),
+    }),
     ...(Number.isSafeInteger(value?.revision) && { revision: value.revision }),
     ...(Array.isArray(value?.legacy_pinned) && {
       legacy_pinned: pins(value.legacy_pinned),

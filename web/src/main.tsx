@@ -117,7 +117,7 @@ import { OnlinePeopleMenu } from "./online-people-menu";
 import { ChatTitleMenu } from "./chat-title-menu";
 import { useSidebarPreferences } from "./use-sidebar-preferences";
 import { useSessionNotifications } from "./use-session-notifications";
-import { sortedSidebarChats } from "./sidebar-state";
+import { hasSidebarPin, sortedSidebarChats } from "./sidebar-state";
 import {
   createDirectInbox,
   formatUnreadCount,
@@ -3162,6 +3162,7 @@ function App() {
         localMeeting={localMeeting}
         onDiscardLocalMeeting={meetingRecorder.reload}
         pinned={sidebarPreferences.pinned}
+        inactive_native_pins={sidebarPreferences.inactive_native_pins}
         collapsed={sidebarPreferences.collapsed}
         onToggleSection={sidebarPreferences.toggleSection}
         project={project}
@@ -3226,7 +3227,7 @@ function App() {
                     key={selectedChat.id}
                     title={selectedChat.title === "New chat" ? t("New chat") : selectedChat.title}
                     t={t}
-                    pinned={sidebarPreferences.pinned.includes(selectedChat.id)}
+                    pinned={hasSidebarPin(sidebarPreferences, selectedChat.id)}
                     onTogglePin={() => sidebarPreferences.togglePin(selectedChat.id)}
                     canManage={canEditChat(selectedChat, user!.id)}
                     onRename={(title) => renameChat(selectedChat, title)}

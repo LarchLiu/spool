@@ -343,12 +343,16 @@ func (s *Store) syncLocalSessionsContext(ctx context.Context, force bool) error 
 		if n, _ := result.RowsAffected(); n > 0 {
 			changed = true
 		}
-		if !previous[id] {
-			changed = true
-		}
+		wasVisible := previous[id]
+		changed = changed || !wasVisible
 		delete(previous, id)
 		if _, err = tx.Exec(`INSERT INTO local_sessions(session_id,visible,directory) VALUES(?,1,?) ON CONFLICT(session_id) DO UPDATE SET visible=1,directory=excluded.directory`, id, directory); err != nil {
 			return err
+		}
+		if !wasVisible && native.Backend == chatmodel.BackendCodex {
+			if err := remapLocalNativePinChoices(ctx, tx, id, native.ID, match.ID); err != nil {
+				return err
+			}
 		}
 		// Leave the generation pending while a Spool turn is running so its
 		// final native writes are picked up after that turn completes.

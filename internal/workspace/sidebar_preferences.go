@@ -15,6 +15,7 @@ const sidebarPersonalPinLimit = 1000
 
 type SidebarPreferences struct {
 	Pinned              []string `json:"pinned"`
+	InactiveNativePins  []string `json:"inactive_native_pins,omitempty"`
 	Revision            int64    `json:"revision"`
 	LegacyImportPending bool     `json:"legacy_import_pending"`
 }
@@ -39,8 +40,8 @@ func (c SidebarPreferenceChange) Validate() error {
 
 func sidebarPreferenceKey(user string) string { return "sidebar:user:" + user }
 
-// Keep the last public projection for revision comparison, but never treat it
-// as a source of migration candidates. Private choices aren't shared with Codex.
+// The cached projection only establishes order and revisions. Account contains
+// personal pins and pending imports, never the shared Codex catalogue.
 type sidebarRecord struct {
 	SidebarPreferences
 	Account []string        `json:"account_pinned"`
@@ -94,15 +95,14 @@ var errSidebarChatAccess = errors.New("chat access denied")
 var errNativePinProjection = errors.New("Codex updated, but the sidebar could not be saved")
 
 type sidebarChat struct {
-	id, thread              string
-	codex, control, settled bool
+	id, thread     string
+	codex, control bool
 }
 
 // Use the navigation and control policies before considering a chat for either
 // pin projection or migration. Plugin chats never belong in the main sidebar.
 func (s *Store) sidebarChats(ctx context.Context, db sidebarDB, user, chat string) ([]sidebarChat, error) {
-	query := `SELECT s.id,CASE WHEN s.backend='codex' THEN s.native_session_id ELSE '' END,` + controllableSessionSQL + `,
-		EXISTS(SELECT 1 FROM meta WHERE key='codex-native-pin:'||s.native_session_id),s.backend,s.native_session_id
+	query := `SELECT s.id,CASE WHEN s.backend='codex' THEN s.native_session_id ELSE '' END,` + controllableSessionSQL + `,s.backend,s.native_session_id
 		FROM sessions s JOIN projects p ON p.id=s.project_id
 		JOIN project_members m ON m.project_id=p.id AND m.user_id=? JOIN users u ON u.id=m.user_id AND u.disabled=0
 		LEFT JOIN users owner ON owner.id=s.user_id
@@ -124,7 +124,7 @@ func (s *Store) sidebarChats(ctx context.Context, db sidebarDB, user, chat strin
 		var c sidebarChat
 		var backend chatmodel.Backend
 		var nativeID string
-		if err := rows.Scan(&c.id, &c.thread, &c.control, &c.settled, &backend, &nativeID); err != nil {
+		if err := rows.Scan(&c.id, &c.thread, &c.control, &backend, &nativeID); err != nil {
 			return nil, err
 		}
 		c.codex = backend == chatmodel.BackendCodex
@@ -156,25 +156,36 @@ func (s *Store) updateSidebar(ctx context.Context, user string, c *SidebarPrefer
 		byID[chat.id] = chat
 	}
 	changed := false
-	// Convert old read-only pins into personal choices and remove migrated
-	// candidates. Absent bindings are never guessed to be read-only.
-	kept := make([]string, 0, len(p.Account))
+	// An existing personal choice stays personal if control is lost. It may
+	// still be displayed as long as the account can read the chat.
 	for _, id := range p.Account {
-		chat := byID[id]
-		if chat.codex && !chat.control {
-			if _, private := p.Private[id]; !private {
-				p.Private[id] = true
-				changed = true
-			}
-		}
-		if _, private := p.Private[id]; !private && chat.thread != "" && (chat.settled || s.pinSettled[chat.thread]) {
+		if chat := byID[id]; chat.codex && !chat.control && !p.Private[id] {
+			p.Private[id] = true
 			changed = true
-			continue
 		}
-		kept = append(kept, id)
 	}
-	p.Account = kept
 	oldPending := p.LegacyImportPending
+	if c != nil && c.Pinned != nil {
+		// 个人操作不等待原生 RPC；先撤销同一会话的旧意图，迟到的确认无法覆盖它。
+		result, err := tx.ExecContext(ctx, `DELETE FROM sidebar_native_pin_intents WHERE user_id=? AND session_id=?`, user, c.ChatID)
+		if err != nil {
+			return p.SidebarPreferences, err
+		}
+		n, err := result.RowsAffected()
+		if err != nil {
+			return p.SidebarPreferences, err
+		}
+		changed = changed || n != 0
+	}
+	recovered, err := consumeNativePinIntents(ctx, tx, user, &p, byID)
+	if err != nil {
+		return p.SidebarPreferences, err
+	}
+	changed = changed || recovered
+	owned, err := sidebarNativePins(ctx, tx, user)
+	if err != nil {
+		return p.SidebarPreferences, err
+	}
 	if c != nil && c.Initial != nil && p.LegacyImportPending {
 		seen := make(map[string]bool, len(p.Account))
 		for _, id := range p.Account {
@@ -182,7 +193,7 @@ func (s *Store) updateSidebar(ctx context.Context, user string, c *SidebarPrefer
 		}
 		for _, id := range c.Initial.Pinned {
 			chat, allowed := byID[id]
-			if !allowed || seen[id] || len(p.Account) >= sidebarPersonalPinLimit || (chat.thread != "" && chat.control && (chat.settled || s.pinSettled[chat.thread])) {
+			if !allowed || seen[id] || (chat.thread != "" && owned[id] == chat.thread) || len(p.Account) >= sidebarPersonalPinLimit {
 				continue
 			}
 			if chat.codex && !chat.control {
@@ -198,22 +209,28 @@ func (s *Store) updateSidebar(ctx context.Context, user string, c *SidebarPrefer
 		if *c.Pinned && !allowed {
 			return p.SidebarPreferences, errSidebarChatAccess
 		}
-		native := chat.thread != "" && chat.control
-		if *c.Pinned && !native && !slices.Contains(p.Account, id) {
+		if *c.Pinned && !slices.Contains(p.Account, id) {
 			if len(p.Account) >= sidebarPersonalPinLimit {
 				return p.SidebarPreferences, fmt.Errorf("too many personal pinned chats")
 			}
 			p.Account = append([]string{id}, p.Account...)
 			changed = true
 		}
-		if !*c.Pinned || native {
+		if !*c.Pinned {
 			n := len(p.Account)
 			p.Account = slices.DeleteFunc(p.Account, func(v string) bool { return v == id })
 			changed = changed || n != len(p.Account)
+			if owned[id] != "" {
+				if _, err := tx.ExecContext(ctx, `DELETE FROM sidebar_native_pins WHERE user_id=? AND session_id=?`, user, id); err != nil {
+					return p.SidebarPreferences, err
+				}
+				delete(owned, id)
+				changed = true
+			}
 		}
-		if chat.codex && !chat.control {
-			if prior, exists := p.Private[id]; !exists || prior != *c.Pinned {
-				p.Private[id] = *c.Pinned
+		if *c.Pinned && chat.codex && !chat.control {
+			if !p.Private[id] {
+				p.Private[id] = true
 				changed = true
 			}
 		} else if _, exists := p.Private[id]; exists {
@@ -222,25 +239,24 @@ func (s *Store) updateSidebar(ctx context.Context, user string, c *SidebarPrefer
 		}
 		p.LegacyImportPending = false
 	}
-	// Native snapshots are authoritative for the native subset, including a
-	// confirmed absence outside the recent window. Keep persisted native pins
-	// when the source has never provided a complete snapshot in this process.
-	native := s.projectSidebarNative(p.Native, chats)
+	// The native list supplies order and presence, never account ownership.
+	native, inactive := s.projectSidebarNative(p.Native, chats, owned)
 	changed = changed || !slices.Equal(p.Native, native)
 	p.Native = native
+	inactive = slices.DeleteFunc(inactive, func(id string) bool { return slices.Contains(p.Account, id) })
 	next := make([]string, 0, len(native)+len(p.Account))
 	seen := make(map[string]bool, cap(next))
 	for _, ids := range [][]string{native, p.Account} {
 		for _, id := range ids {
-			if choice, private := p.Private[id]; byID[id].id != "" && !seen[id] && (!private || choice) {
+			if byID[id].id != "" && !seen[id] {
 				seen[id] = true
 				next = append(next, id)
 			}
 		}
 	}
-	visibleChanged := oldPending != p.LegacyImportPending || !slices.Equal(p.Pinned, next)
+	visibleChanged := oldPending != p.LegacyImportPending || !slices.Equal(p.Pinned, next) || !slices.Equal(p.InactiveNativePins, inactive)
 	if visibleChanged {
-		p.Pinned, p.Revision = next, p.Revision+1
+		p.Pinned, p.InactiveNativePins, p.Revision = next, inactive, p.Revision+1
 	}
 	if !changed && !visibleChanged {
 		return p.SidebarPreferences, nil
@@ -251,13 +267,23 @@ func (s *Store) updateSidebar(ctx context.Context, user string, c *SidebarPrefer
 	if err := tx.Commit(); err != nil {
 		return SidebarPreferences{}, err
 	}
+	if recovered {
+		// 任何恢复路径都必须使其他已连接设备重新读取导航。
+		s.changes.publish(changeNavigation)
+	}
 	return p.SidebarPreferences, nil
 }
 
 func (s *Store) sidebarPreferences(user string) (SidebarPreferences, error) {
 	s.pinMu.Lock()
 	defer s.pinMu.Unlock()
-	return s.updateSidebar(context.Background(), user, nil)
+	ctx := context.Background()
+	for intent := range s.pinConfirmed {
+		if intent.user == user {
+			_ = s.confirmNativePin(ctx, intent)
+		}
+	}
+	return s.updateSidebar(ctx, user, nil)
 }
 
 func (s *Store) ChangeSidebarPreferences(user string, c SidebarPreferenceChange) (SidebarPreferences, error) {
@@ -268,19 +294,9 @@ func (s *Store) changeSidebarPreferencesContext(ctx context.Context, user string
 	if err := c.Validate(); err != nil {
 		return SidebarPreferences{}, err
 	}
-	if c.Pinned != nil {
-		var p SidebarPreferences
-		var native bool
-		err := s.writeNativePin(ctx, user, c.ChatID, *c.Pinned, false, func() error {
-			native = true
-			var err error
-			p, err = s.updateSidebar(context.WithoutCancel(ctx), user, &c)
-			if err != nil {
-				return fmt.Errorf("%w: %w", errNativePinProjection, err)
-			}
-			return nil
-		})
-		if native || err != nil {
+	if c.Pinned != nil && *c.Pinned {
+		p, handled, err := s.writeNativePin(ctx, user, c.ChatID, false, nil)
+		if handled || err != nil {
 			return p, err
 		}
 	}

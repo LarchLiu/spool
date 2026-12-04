@@ -1,36 +1,46 @@
 # Sidebar preferences
 
-Desktop, Web/PWA, and Android use the same sidebar API. If an account can control
-an existing Codex chat, pin/unpin updates the native app-server Pinned section
-without resuming the chat or sending a prompt. Clients using that Codex home
-share the native pins. Spool shows them only to accounts that can read the chat.
-Read-only accounts can pin or hide a pin in their own sidebar without affecting
-Codex or other accounts. Claude chats and unsent drafts also keep personal pins.
-Codex auto-archive skips native pins, not personal pins.
+Desktop, Web/PWA, and Android use the same sidebar API. A Spool account sees only
+its own pins, even when several accounts can read and control the same chat.
+Pinning a controllable Codex chat still uses the native Pinned section without
+resuming the chat or sending a prompt. Unpinning in Spool always clears only the
+current account's choice. To remove a native pin, unpin it in Codex. The Codex
+API cannot distinguish a Spool-created pin from a later pin of the same thread,
+so Spool never removes a native pin on an account's behalf.
+
+Read-only accounts, Claude chats, and unsent drafts use personal pins that do
+not change provider state. Codex auto-archive skips native pins, not personal
+pins.
 
 The collapsed state of Pinned, Projects, and Recents stays on each device, as do
 individual project expansion, pagination, and
 scroll position. Pinned chats also remain in Recents.
 
-The server stores personal pins and the sidebar projection separately in SQLite
-under `sidebar:user:<user ID>`. The API returns ordered `pinned` chat IDs and a
-monotonically increasing `revision`. Native pins appear in Codex section order,
-followed by personal pins. A new native pin goes first in Codex; personal pins go
-first among personal pins. Pinning expands Pinned on the device performing the
-action. Only authorized main-navigation chats appear; plugin chats do not.
+SQLite stores per-account native pin records separately from the personal pins
+and cached projection under `sidebar:user:<user ID>`. The API returns ordered
+`pinned` chat IDs and a monotonically increasing `revision`. The sidebar shows
+only recorded native pins present in the Codex Pinned section, in native order,
+followed by personal pins. Only authorized main-navigation chats appear; plugin
+chats do not. New pins go first in their respective groups, and pinning expands
+Pinned on the device performing the action.
 
 Discovery reads the entire Codex Pinned section independently of the recent and
 archived lists. Pinned local chats appear in addition to the latest 20 local chats
-per shared project. A failed pin lookup is not an empty list; a successful empty
-list can remove an old pin whose thread no longer appears in recents.
+per shared project. A failed pin lookup is not an empty list. A confirmed native
+unpin hides the entry from Pinned, but does not remove the recorded account
+choice. For chats still in navigation, `inactive_native_pins` lets clients offer
+Unpin in the chat menu without listing the chat in Pinned. Pinning again in
+Codex restores the entry only for accounts that kept their choice.
 
-Existing personal Codex pins migrate in the background, independently per thread,
-only when that account can control the chat. A pinned draft becomes eligible when
-it acquires a native thread. Failed migrations retain the personal pin and retry;
-a migration marker prevents a later native unpin from being undone. Servers need
+Existing personal Codex pins migrate independently per account when the account
+can control the chat. A pinned draft becomes eligible when it acquires a native
+thread. Failed migrations retain the personal pin and retry, but a completed
+migration does not re-pin a thread unpinned outside Spool. Pins from the previous
+shared projection have no reliable account attribution: they remain in Codex
+and only appear in Spool after an account explicitly pins the chat. Servers need
 a Codex version supporting native thread sections for native edits. The 1,000-pin
-limit applies to adding personal pins, not to the native projection; removing a
-pin is allowed even when the saved list exceeds that limit.
+limit applies to adding personal pins, not native pins; removing a pin is allowed
+even when the saved list exceeds that limit.
 
 `GET /api/navigation` and the WebSocket `navigation` event include a `sidebar`
 snapshot. Updates use the authenticated, CSRF-protected
@@ -43,8 +53,12 @@ snapshot. Updates use the authenticated, CSRF-protected
 After native success, the server updates the sidebar revision if its contents
 changed and invalidates navigation. Repeating a pin leaves its position intact.
 If Codex confirms the update but SQLite cannot save the sidebar, the response
-reports the partial success; navigation recovers the confirmed native state
-without repeating the move. Connected devices receive their authorized snapshot
+reports partial success. Spool saves the account's intent before sending the
+native request. Navigation or background discovery can reconcile it without
+repeating the move, including after a restart or a lost response. An
+unconfirmed request is matched against a complete Codex listing; if the thread
+is absent, an explicit request must be made again. Connected devices receive
+their authorized snapshot
 through the existing workspace stream. When the stream is
 unavailable, the existing navigation refresh restores synchronization. Clients
 serialize their own writes, show changes optimistically, rebase pending operations
@@ -67,9 +81,8 @@ Navigation refreshes preserve the selected chat or an explicit new-chat view.
 
 For existing installations, the first device with legacy local pins can send
 `{"initial":{"pinned":[...]}}` while `legacy_import_pending` is true (or when an
-older server reports revision zero). Native discovery may advance the revision
-without closing imports. The server merges accessible legacy pins without
-replacing the native projection or replaying already synchronized threads. Once
+older server reports revision zero). The server merges accessible legacy pins
+without replacing existing account records or replaying synchronized threads. Once
 an account imports pins or explicitly edits its sidebar, another device's old
 cache cannot overwrite it. Clients retain genuine legacy candidates separately
 from observed native pins. LocalStorage belonging to an inaccessible Desktop

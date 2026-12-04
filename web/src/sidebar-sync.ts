@@ -1,7 +1,11 @@
-import { type SidebarPreferences, type SidebarSection } from "./sidebar-state";
+import {
+  hasSidebarPin,
+  type SidebarPins,
+  type SidebarPreferences,
+  type SidebarSection,
+} from "./sidebar-state";
 
-export type SidebarSnapshot = {
-  pinned: string[];
+export type SidebarSnapshot = SidebarPins & {
   revision: number;
   legacy_import_pending?: boolean;
 };
@@ -17,16 +21,25 @@ function apply(value: SidebarSnapshot, change: SidebarChange): SidebarSnapshot {
     return canImport(value)
       ? {
           ...value,
-          pinned: [...new Set([...value.pinned, ...change.initial.pinned])],
+          pinned: [...new Set([
+            ...value.pinned,
+            ...withoutInactivePins(change.initial.pinned, value),
+          ])],
         }
       : value;
-  if (change.pinned && value.pinned.includes(change.chat_id)) return value;
+  const chat = change.chat_id;
   return {
     ...value,
     pinned: change.pinned
-      ? [change.chat_id, ...value.pinned.filter((id) => id !== change.chat_id)]
-      : value.pinned.filter((id) => id !== change.chat_id),
+      ? value.pinned.includes(chat) ? value.pinned : [chat, ...value.pinned]
+      : value.pinned.filter((id) => id !== chat),
+    inactive_native_pins: value.inactive_native_pins?.filter((id) => id !== chat),
   };
+}
+
+function withoutInactivePins(ids: string[], pins: SidebarPins): string[] {
+  const inactive = new Set(pins.inactive_native_pins);
+  return ids.filter((id) => !inactive.has(id));
 }
 
 // Rebase unsent operations over live snapshots. A delayed response cannot undo
@@ -39,10 +52,15 @@ export function createSidebarSync(
   ) => Promise<SidebarSnapshot>,
   failed: (error: unknown) => void,
 ) {
-  let base: SidebarSnapshot = { pinned: initial.pinned, revision: -1 };
-  let legacy =
-    initial.legacy_pinned ??
-    ((initial.revision ?? 0) <= 0 ? initial.pinned : []);
+  let base: SidebarSnapshot = {
+    pinned: initial.pinned,
+    inactive_native_pins: initial.inactive_native_pins,
+    revision: -1,
+  };
+  let legacy = withoutInactivePins(
+    initial.legacy_pinned ?? ((initial.revision ?? 0) <= 0 ? initial.pinned : []),
+    initial,
+  );
   let collapsed = initial.collapsed;
   let value = { ...base, collapsed, legacy_pinned: legacy };
   let ready = false,
@@ -70,8 +88,11 @@ export function createSidebarSync(
       return;
     if (!ready) {
       ready = true;
-      if (canImport(snapshot) && legacy.length)
-        pending.unshift({ initial: { pinned: legacy.slice(0, 1000) } });
+      if (canImport(snapshot) && legacy.length) {
+        legacy = withoutInactivePins(legacy, snapshot);
+        if (legacy.length)
+          pending.unshift({ initial: { pinned: legacy.slice(0, 1000) } });
+      }
     }
     if (snapshot.revision >= base.revision) base = snapshot;
     emit();
@@ -126,9 +147,9 @@ export function createSidebarSync(
       busy = false;
     },
     togglePin(chat: string) {
-      if (!value.pinned.includes(chat))
-        collapsed = { ...collapsed, pinned: false };
-      change({ chat_id: chat, pinned: !value.pinned.includes(chat) });
+      const pin = !hasSidebarPin(value, chat);
+      if (pin) collapsed = { ...collapsed, pinned: false };
+      change({ chat_id: chat, pinned: pin });
     },
     toggleSection(section: SidebarSection) {
       collapsed = { ...collapsed, [section]: !collapsed[section] };

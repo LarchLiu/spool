@@ -22,8 +22,10 @@ final class NativeSidebarPreferences {
 
     NativeSidebarPreferences(JSONObject stored, Consumer<JSONObject> cache) {
         base = normalize(stored, -1); this.cache = cache;
-        legacyPins = stored.optJSONArray("legacy_pinned");
-        if (legacyPins == null) legacyPins = stored.optLong("revision", 0) <= 0 ? base.optJSONArray("pinned") : new JSONArray();
+        legacyPins = new JSONArray(pinIds(stored, "legacy_pinned"));
+        if (stored.optJSONArray("legacy_pinned") == null && stored.optLong("revision", 0) <= 0)
+            legacyPins = base.optJSONArray("pinned");
+        legacyPins = withoutInactivePins(legacyPins, base);
         JSONObject groups = stored.optJSONObject("collapsed");
         for (String section : new String[] {"pinned", "projects", "recents"})
             if (groups != null && Boolean.TRUE.equals(groups.opt(section))) collapsed.add(section);
@@ -35,13 +37,25 @@ final class NativeSidebarPreferences {
         catch (org.json.JSONException error) { throw new IllegalStateException(error); }
         return result;
     }
-    private static JSONObject normalize(JSONObject value, long revision) {
+    static final String INACTIVE_PINS = "inactive_native_pins";
+
+    private static Set<String> pinIds(JSONObject value, String field) {
         Set<String> ids = new LinkedHashSet<>();
-        JSONArray pins = value.optJSONArray("pinned");
+        JSONArray pins = value.optJSONArray(field);
         if (pins != null) for (int i = 0; i < pins.length(); i++) {
             Object id = pins.opt(i); if (id instanceof String && !((String) id).isEmpty()) ids.add((String) id);
         }
-        JSONObject result = object("pinned", new JSONArray(ids), "revision", revision);
+        return ids;
+    }
+    private static JSONArray withoutInactivePins(JSONArray pins, JSONObject snapshot) {
+        Set<String> inactive = pinIds(snapshot, INACTIVE_PINS);
+        JSONArray result = new JSONArray();
+        for (int i = 0; i < pins.length(); i++) if (!inactive.contains(pins.optString(i))) result.put(pins.opt(i));
+        return result;
+    }
+    private static JSONObject normalize(JSONObject value, long revision) {
+        JSONObject result = object("pinned", new JSONArray(pinIds(value, "pinned")), "revision", revision,
+                INACTIVE_PINS, new JSONArray(pinIds(value, INACTIVE_PINS)));
         if (value.has("legacy_import_pending")) {
             try { result.put("legacy_import_pending", value.optBoolean("legacy_import_pending")); }
             catch (org.json.JSONException error) { throw new IllegalStateException(error); }
@@ -60,18 +74,19 @@ final class NativeSidebarPreferences {
         if (!ready) {
             ready = true;
             if (canImport(snapshot) && legacyPins.length() > 0) {
-                JSONArray limited = new JSONArray();
-                for (int i = 0; i < Math.min(legacyPins.length(), 1000); i++) limited.put(legacyPins.opt(i));
-                pending.addFirst(object("initial", object("pinned", limited)));
+                legacyPins = withoutInactivePins(legacyPins, snapshot);
+                if (legacyPins.length() > 0) {
+                    JSONArray limited = new JSONArray();
+                    for (int i = 0; i < Math.min(legacyPins.length(), 1000); i++) limited.put(legacyPins.opt(i));
+                    pending.addFirst(object("initial", object("pinned", limited)));
+                }
             }
         }
         if (snapshot.optLong("revision") >= base.optLong("revision")) base = normalize(snapshot, snapshot.optLong("revision"));
         emit(); pump();
     }
     void togglePin(String chat) {
-        boolean pinned = false;
-        JSONArray ids = value.optJSONArray("pinned");
-        for (int i = 0; i < ids.length(); i++) if (chat.equals(ids.optString(i))) pinned = true;
+        boolean pinned = contains(value.optJSONArray("pinned"), chat) || contains(value.optJSONArray(INACTIVE_PINS), chat);
         if (!pinned) collapsed.remove("pinned");
         change(object("chat_id", chat, "pinned", !pinned));
     }
@@ -89,22 +104,32 @@ final class NativeSidebarPreferences {
         } catch (org.json.JSONException error) { throw new IllegalStateException(error); }
         cache.accept(value); changed.run();
     }
+    private static boolean contains(JSONArray ids, String chat) {
+        for (int i = 0; i < ids.length(); i++) if (chat.equals(ids.optString(i))) return true;
+        return false;
+    }
+    private static JSONArray withoutPin(JSONArray ids, String chat, boolean prepend) {
+        JSONArray result = new JSONArray();
+        if (prepend) result.put(chat);
+        for (int i = 0; i < ids.length(); i++) if (!chat.equals(ids.optString(i))) result.put(ids.opt(i));
+        return result;
+    }
     private static JSONObject apply(JSONObject old, JSONObject operation) {
-        if (operation.has("initial")) {
-            if (!canImport(old)) return old;
-            JSONArray ids = new JSONArray(), existing = old.optJSONArray("pinned"), initial = operation.optJSONObject("initial").optJSONArray("pinned");
-            for (JSONArray pins : new JSONArray[]{existing, initial})
-                for (int i = 0; i < pins.length(); i++) ids.put(pins.opt(i));
-            return normalize(object("pinned", ids, "legacy_import_pending", true), old.optLong("revision"));
-        }
+        if (operation.has("initial") && !canImport(old)) return old;
         JSONObject next = normalize(old, old.optLong("revision"));
         try {
-            String chat = operation.optString("chat_id"); boolean pin = operation.optBoolean("pinned");
-            JSONArray ids = new JSONArray(), previous = next.optJSONArray("pinned");
-            if (pin) for (int i = 0; i < previous.length(); i++) if (chat.equals(previous.optString(i))) return next;
-            if (pin) ids.put(chat);
-            for (int i = 0; i < previous.length(); i++) if (!chat.equals(previous.optString(i))) ids.put(previous.optString(i));
-            next.put("pinned", ids);
+            if (operation.has("initial")) {
+                Set<String> ids = pinIds(old, "pinned");
+                Set<String> initial = pinIds(operation.optJSONObject("initial"), "pinned");
+                initial.removeAll(pinIds(old, INACTIVE_PINS));
+                ids.addAll(initial);
+                next.put("pinned", new JSONArray(ids));
+            } else {
+                String chat = operation.optString("chat_id"); boolean pin = operation.optBoolean("pinned");
+                JSONArray active = old.optJSONArray("pinned");
+                if (!pin || !contains(active, chat)) next.put("pinned", withoutPin(active, chat, pin));
+                next.put(INACTIVE_PINS, withoutPin(old.optJSONArray(INACTIVE_PINS), chat, false));
+            }
         } catch (org.json.JSONException error) { throw new IllegalStateException(error); }
         return next;
     }

@@ -83,6 +83,56 @@ public class NativeSidebarPreferencesTest {
         assertEquals(0, observed.snapshot().getJSONArray("pinned").length());
     }
 
+    @Test public void inactiveUnpinRebasesRollsBackAndHandlesOlderServers() throws Exception {
+        JSONObject local = snapshot(0); local.getJSONObject("collapsed").put("pinned", true);
+        NativeSidebarPreferences sync = sync(local);
+        String inactive = NativeSidebarPreferences.INACTIVE_PINS;
+        sync.accept(snapshot(1, "active").put(inactive, new JSONArray(List.of("inactive"))));
+        sync.togglePin("inactive");
+        assertEquals("inactive", requests.get(0).change.getString("chat_id"));
+        assertFalse(requests.get(0).change.getBoolean("pinned"));
+        assertEquals("[\"active\"]", sync.snapshot().getJSONArray("pinned").toString());
+        assertEquals(0, sync.snapshot().getJSONArray(inactive).length());
+        assertTrue(sync.snapshot().getJSONObject("collapsed").getBoolean("pinned"));
+        sync.accept(snapshot(3, "active").put(inactive, new JSONArray(List.of("inactive", "other"))));
+        assertEquals("[\"other\"]", sync.snapshot().getJSONArray(inactive).toString());
+        requests.get(0).failed.accept(new IOException("temporary failure"));
+        assertEquals(1, errors.size());
+        assertEquals("[\"inactive\",\"other\"]", sync.snapshot().getJSONArray(inactive).toString());
+        sync.togglePin("inactive");
+        sync.accept(snapshot(5, "active").put(inactive, new JSONArray(List.of("other"))));
+        requests.get(1).done.accept(snapshot(4).put(inactive, new JSONArray(List.of("inactive"))));
+        assertEquals("[\"other\"]", sync.snapshot().getJSONArray(inactive).toString());
+        sync.accept(snapshot(6, "active"));
+        assertEquals(0, sync.snapshot().getJSONArray(inactive).length());
+    }
+
+    @Test public void inactiveNativePinsStayInTheirAccountCacheAndOutOfLegacyImport() throws Exception {
+        android.content.Context context = org.robolectric.RuntimeEnvironment.getApplication();
+        String storageKey = new JSONArray(List.of("server-a", "alice")).toString();
+        String inactive = NativeSidebarPreferences.INACTIVE_PINS;
+        JSONObject local = snapshot(0, "legacy", "live-inactive").put(inactive, new JSONArray(List.of("cached-inactive")));
+        context.getSharedPreferences("sidebar", android.content.Context.MODE_PRIVATE).edit().putString(storageKey, local.toString()).apply();
+        NativeSidebarState active = new NativeSidebarState(); active.bindPreferences(context, "server-a", "alice");
+        assertTrue(active.hasPin("cached-inactive"));
+        assertFalse(active.pinned.contains("cached-inactive"));
+        active.sync.configure((change, done, failed) -> requests.add(new Request(change, done, failed)), active::refreshPreferences, errors::add);
+        JSONObject remote = snapshot(1, "active").put("legacy_import_pending", true).put(inactive, new JSONArray(List.of("live-inactive")));
+        active.acceptPreferences(remote);
+        assertEquals("[\"legacy\"]", requests.get(0).change.getJSONObject("initial").getJSONArray("pinned").toString());
+        assertEquals(List.of("active", "legacy"), new ArrayList<>(active.pinned));
+        assertTrue(active.hasPin("live-inactive"));
+        NativeSidebarState cached = new NativeSidebarState(); cached.copyFrom(active);
+        active.bindPreferences(context, "server-a", "bob");
+        assertFalse(active.hasPin("live-inactive"));
+        assertTrue(cached.hasPin("live-inactive"));
+        active.reset(); active.bindPreferences(context, "server-a", "alice");
+        assertTrue(active.hasPin("live-inactive"));
+        active.sync.configure((change, done, failed) -> requests.add(new Request(change, done, failed)), active::refreshPreferences, errors::add);
+        active.acceptPreferences(remote);
+        assertEquals(requests.get(0).change.toString(), requests.get(1).change.toString());
+    }
+
     @Test public void failedWriteRollsBackOnlyItsOperationAndSharedWorkspaceKeepsPendingWrites() throws Exception {
         NativeSidebarPreferences sync = sync(snapshot(0)); sync.accept(snapshot(1));
         sync.togglePin("rejected"); sync.toggleSection("projects"); sync.togglePin("next");

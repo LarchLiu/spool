@@ -3926,7 +3926,7 @@ public final class MainActivity extends Activity {
                     if (at(projects, i).optString("id").equals(current.optString("project_id"))) return true;
                 return false;
             }
-            public boolean pinned() { return sidebarState.pinned.contains(target); }
+            public boolean hasPin() { return sidebarState.hasPin(target); }
             public void togglePin() {
                 if (current() == null || !chatActionPending.isEmpty()) return;
                 sidebarState.togglePin(target); renderNavigation();
@@ -3987,9 +3987,11 @@ public final class MainActivity extends Activity {
             }
         }) : null, () -> {
             if (!destroyed && sidebarState.sync == target) {
+                boolean hadPin = sidebarState.hasPin(chatMenuTarget);
                 boolean wasPinned = sidebarState.pinned.contains(chatMenuTarget);
                 sidebarState.refreshPreferences();
-                if (wasPinned != sidebarState.pinned.contains(chatMenuTarget) && chatMenu != null && chatMenu.popup.isShowing()) closeChatMenu();
+                if (chatMenu != null && chatMenu.popup.isShowing() && (hadPin != sidebarState.hasPin(chatMenuTarget)
+                        || wasPinned != sidebarState.pinned.contains(chatMenuTarget))) closeChatMenu();
                 renderNavigation();
             }
         }, error -> {

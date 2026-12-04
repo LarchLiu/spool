@@ -6,7 +6,6 @@ import (
 	"log"
 	"maps"
 	"slices"
-	"sync"
 	"time"
 
 	"spool/internal/agent"
@@ -15,166 +14,285 @@ import (
 
 var errNativePinUnavailable = errors.New("Codex native pinning is unavailable")
 
-func nativePinMigrationKey(id string) string { return "codex-native-pin:" + id }
-
-// Serialize only competing operations on the same native thread. A blocked
-// provider must not hold up another thread or a purely personal sidebar edit.
-type nativePinGate struct {
-	ready chan struct{}
-	refs  int
+type nativePinIntent struct {
+	id, user, thread string
 }
 
-func (s *Store) lockNativePin(ctx context.Context, thread string, wait bool) (func(), error) {
+func saveNativePinChoice(ctx context.Context, db sidebarDB, user, chat, thread string) error {
+	_, err := db.ExecContext(ctx, `INSERT INTO sidebar_native_pins(user_id,session_id,thread_id) VALUES(?,?,?)
+		ON CONFLICT(user_id,session_id) DO UPDATE SET thread_id=excluded.thread_id`, user, chat, thread)
+	return err
+}
+
+// 账号意图和偏好投影在同一事务提交。确认不会恢复已取消的意图；绑定变化则保留个人选择。
+func consumeNativePinIntents(ctx context.Context, db sidebarDB, user string, p *sidebarRecord, chats map[string]sidebarChat) (bool, error) {
+	rows, err := db.QueryContext(ctx, `SELECT i.session_id,i.thread_id,i.migration,
+		EXISTS(SELECT 1 FROM users WHERE id=i.user_id AND disabled=0)
+		FROM sidebar_native_pin_intents i WHERE i.user_id=? AND i.confirmed=1 ORDER BY i.session_id`, user)
+	if err != nil {
+		return false, err
+	}
+	type choice struct {
+		chat, thread       string
+		migration, enabled bool
+	}
+	var intents []choice
+	for rows.Next() {
+		var intent choice
+		if err := rows.Scan(&intent.chat, &intent.thread, &intent.migration, &intent.enabled); err != nil {
+			rows.Close()
+			return false, err
+		}
+		intents = append(intents, intent)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return false, err
+	}
+	for _, intent := range intents {
+		id, chat := intent.chat, chats[intent.chat]
+		if intent.enabled && (!intent.migration || slices.Contains(p.Account, id)) {
+			if chat.thread == intent.thread && (!intent.migration || (chat.control && !p.Private[id])) {
+				if err := saveNativePinChoice(ctx, db, user, id, intent.thread); err != nil {
+					return false, err
+				}
+				p.Account = slices.DeleteFunc(p.Account, func(v string) bool { return v == id })
+				delete(p.Private, id)
+			} else if chat.id != "" || intent.migration {
+				if !slices.Contains(p.Account, id) {
+					p.Account = append([]string{id}, p.Account...)
+				}
+				// 不把旧线程的确认自动重放到后来绑定的线程。
+				p.Private[id] = true
+			}
+			if !intent.migration {
+				p.LegacyImportPending = false
+			}
+		}
+		if _, err := db.ExecContext(ctx, `DELETE FROM sidebar_native_pin_intents WHERE user_id=? AND session_id=?`, user, id); err != nil {
+			return false, err
+		}
+	}
+	return len(intents) > 0, nil
+}
+
+// 本地会话 ID 包含项目 ID。只有能访问新项目的账号才继承原选择；
+// 其余账号的记录留在旧 ID，以便恢复原项目映射时仍能使用。
+func remapLocalNativePinChoices(ctx context.Context, db sidebarDB, chat, thread, project string) error {
+	args := []any{chat, thread, project}
+	for _, table := range []string{"sidebar_native_pins", "sidebar_native_pin_intents"} {
+		_, err := db.ExecContext(ctx, `UPDATE OR REPLACE `+table+` AS pin SET session_id=?1
+			WHERE pin.thread_id=?2 AND pin.session_id<>?1
+			AND EXISTS(SELECT 1 FROM local_sessions l JOIN sessions s ON s.id=l.session_id
+				WHERE s.id=pin.session_id AND s.backend='codex' AND s.native_session_id=?2)
+			AND EXISTS(SELECT 1 FROM project_members m JOIN users u ON u.id=m.user_id
+				WHERE m.project_id=?3 AND m.user_id=pin.user_id AND u.disabled=0)`, args...)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func sidebarNativePins(ctx context.Context, db sidebarDB, user string) (map[string]string, error) {
+	rows, err := db.QueryContext(ctx, `SELECT session_id,thread_id FROM sidebar_native_pins WHERE user_id=?`, user)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	pins := make(map[string]string)
+	for rows.Next() {
+		var chat, thread string
+		if err := rows.Scan(&chat, &thread); err != nil {
+			return nil, err
+		}
+		pins[chat] = thread
+	}
+	return pins, rows.Err()
+}
+
+// 只序列化原生分组里的读和插入，不阻塞个人操作或导航。
+func (s *Store) lockNativePinSection(ctx context.Context) (func(), error) {
 	s.pinMu.Lock()
-	gate := s.pinGates[thread]
-	if gate != nil && !wait {
-		s.pinMu.Unlock()
-		return nil, nil
+	if s.pinSection == nil {
+		s.pinSection = make(chan struct{}, 1)
 	}
-	if gate == nil {
-		gate = &nativePinGate{ready: make(chan struct{}, 1)}
-		gate.ready <- struct{}{}
-		if s.pinGates == nil {
-			s.pinGates = map[string]*nativePinGate{}
-		}
-		s.pinGates[thread] = gate
-	}
-	gate.refs++
+	section := s.pinSection
 	s.pinMu.Unlock()
-	releaseRef := func() {
-		s.pinMu.Lock()
-		if gate.refs--; gate.refs == 0 {
-			delete(s.pinGates, thread)
-		}
-		s.pinMu.Unlock()
-	}
 	select {
 	case <-ctx.Done():
-		releaseRef()
 		return nil, ctx.Err()
-	case <-gate.ready:
+	case section <- struct{}{}:
+		return func() { <-section }, nil
 	}
-	return func() { gate.ready <- struct{}{}; releaseRef() }, nil
 }
 
-// Returns without native I/O for read-only chats and account-owned pins. The
-// imminent write rechecks permissions and the binding after waiting on a thread.
-func (s *Store) writeNativePin(ctx context.Context, user, id string, pinned, migration bool, confirmed func() error) error {
+func nativePinHistoryKey(thread string) string { return "codex-native-pin:" + thread }
+
+func saveNativePinHistory(ctx context.Context, db sidebarDB, thread string) error {
+	_, err := db.ExecContext(ctx, `INSERT OR IGNORE INTO meta(key,value) VALUES(?, '1')`, nativePinHistoryKey(thread))
+	return err
+}
+
+// 记录已见过的原生置顶；它消失后，较晚到达的旧偏好也不应把它重新置顶。
+// 调用方持有 pinMu；失败时保留待写入的历史，不把后来的快照当作重试的依据。
+func (s *Store) rememberNativePin(ctx context.Context, thread string) {
+	if err := saveNativePinHistory(ctx, s.db, thread); err != nil {
+		if s.pinHistory == nil {
+			s.pinHistory = make(map[string]bool)
+		}
+		s.pinHistory[thread] = true
+	} else {
+		delete(s.pinHistory, thread)
+	}
+}
+
+// 显式取消只修改账号偏好。Codex 没有提供置顶代次或有条件的原子移除，
+// 即使最后一个账号取消也不能安全地删除原生置顶。
+func (s *Store) writeNativePin(ctx context.Context, user, id string, migration bool, attempted map[string]bool) (SidebarPreferences, bool, error) {
 	chats, err := s.sidebarChats(ctx, s.db, user, id)
 	if err != nil || len(chats) == 0 || chats[0].thread == "" || !chats[0].control {
-		return err
+		return SidebarPreferences{}, false, err
 	}
-	thread := chats[0].thread
-	unlock, err := s.lockNativePin(ctx, thread, !migration)
-	if err != nil || unlock == nil {
-		return err
-	}
-	defer unlock()
-	// Moving different threads still modifies one ordered Codex section.
-	// Serialize only that provider's read-first/move, never personal edits,
-	// navigation or discovery. The empty key is reserved for the section.
-	unlockSection, err := s.lockNativePin(ctx, "", true)
+	release, err := s.lockNativePinSection(ctx)
 	if err != nil {
-		return err
+		return SidebarPreferences{}, true, err
 	}
-	defer unlockSection()
-	chats, err = s.sidebarChats(ctx, s.db, user, id)
-	if err != nil || len(chats) == 0 || chats[0].thread != thread || !chats[0].control {
-		return err
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	// Validate the record before issuing a command; migration also rechecks
-	// that its candidate still exists, rather than replaying an old read.
+	defer release()
+
+	sources, sourceErr := s.localSessionSources()
+	pinner, available := sources[chatmodel.BackendCodex].(agent.NativeSessionPinner)
+
 	s.pinMu.Lock()
-	p, err := readSidebarRecord(ctx, s.db, user)
-	_, personal := p.Private[id]
-	settled := chats[0].settled || s.pinSettled[thread]
-	if err != nil || (migration && (settled || personal || !slices.Contains(p.Account, id))) {
+	p, handled, intent, err := s.prepareNativePin(ctx, user, id, migration, attempted, sourceErr, available)
+	if err != nil || intent.thread == "" {
 		s.pinMu.Unlock()
-		return err
+		return p, handled, err
 	}
-	if migration && !s.pinComplete {
-		s.pinMu.Unlock()
-		return nil
-	}
-	s.pinMu.Unlock()
-	sources, err := s.localSessionSources()
-	if err != nil {
-		return err
-	}
-	pinner, ok := sources[chatmodel.BackendCodex].(agent.NativeSessionPinner)
-	if !ok {
-		return errNativePinUnavailable
-	}
-	s.pinMu.Lock()
-	s.pinWriting++
+	s.pinWriting = true
 	s.pinEpoch++
 	s.pinMu.Unlock()
-	moved, err := pinner.SetSessionPinned(ctx, thread, pinned)
+
+	moved, err := pinner.SetSessionPinned(ctx, intent.thread, true)
+	persist := context.WithoutCancel(ctx)
 	s.pinMu.Lock()
-	s.pinWriting--
+	s.pinWriting = false
 	s.pinEpoch++
 	if err == nil {
-		s.applyNativePin(thread, pinned, moved)
-		// Once the provider has acknowledged a mutation, record it even if
-		// its HTTP caller has disconnected. A failed SQLite write is retried
-		// by the worker, without replaying the native command.
-		s.pinSettled[thread] = true
-		if markerErr := s.persistNativePinMarkers(context.WithoutCancel(ctx)); markerErr != nil {
-			log.Print("event=native_pin_marker_write_failed")
+		s.applyNativePin(intent.thread, moved)
+		// 源端已确认；将确认和账号投影分开保存，单个账号的写入失败不阻塞其他账号。
+		if s.pinConfirmed == nil {
+			s.pinConfirmed = make(map[nativePinIntent]struct{})
 		}
-		if confirmed != nil {
-			err = confirmed()
+		s.pinConfirmed[intent] = struct{}{}
+		if err = s.confirmNativePin(persist, intent); err == nil {
+			p, err = s.updateSidebar(persist, user, nil)
+		}
+		if err != nil {
+			err = errors.Join(errNativePinProjection, err)
 		}
 	}
 	s.pinMu.Unlock()
-	// Even a cancelled RPC may have reached Codex. Fence the old discovery
-	// and let another clean listing establish the actual result.
+	// 即使没有收到响应，Codex 也可能已经执行。只用之后的列表确认，不重放原请求。
 	s.localMu.Lock()
 	s.localScanAt = time.Time{}
 	s.localMu.Unlock()
 	s.changes.publish(changeNavigation)
-	return err
+	return p, true, err
 }
 
-// The caller holds pinMu. Keep provider confirmation in memory if SQLite is
-// unavailable, and retry persisting the marker before attempting other migration.
-func (s *Store) persistNativePinMarkers(ctx context.Context) error {
-	if len(s.pinSettled) == 0 {
-		return nil
-	}
+// 在原生写入前持久化账号意图。调用方持有 pinMu 和分组锁。
+func (s *Store) prepareNativePin(ctx context.Context, user, id string, migration bool, attempted map[string]bool, sourceErr error, available bool) (SidebarPreferences, bool, nativePinIntent, error) {
+	var empty nativePinIntent
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return SidebarPreferences{}, true, empty, err
 	}
 	defer tx.Rollback()
-	for thread := range s.pinSettled {
-		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO meta(key,value) VALUES(?, '1')`, nativePinMigrationKey(thread)); err != nil {
-			return err
+	chats, err := s.sidebarChats(ctx, tx, user, id)
+	if err != nil || len(chats) == 0 || chats[0].thread == "" || !chats[0].control {
+		return SidebarPreferences{}, false, empty, err
+	}
+	chat := chats[0]
+	prefs, err := readSidebarRecord(ctx, tx, user)
+	if err != nil {
+		return SidebarPreferences{}, true, empty, err
+	}
+	present := s.pinPresent[chat.thread]
+	var seen, pending bool
+	if migration {
+		if !s.pinComplete || prefs.Private[id] || !slices.Contains(prefs.Account, id) {
+			return prefs.SidebarPreferences, true, empty, nil
+		}
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM meta WHERE key=?),
+			EXISTS(SELECT 1 FROM sidebar_native_pin_intents WHERE thread_id=?)`, nativePinHistoryKey(chat.thread), chat.thread).Scan(&seen, &pending); err != nil {
+			return SidebarPreferences{}, true, empty, err
+		}
+	}
+	// 历史只允许登记较晚到达的旧选择，不允许复活确认已经消失的原生置顶。
+	settled := migration && (present || seen || s.pinHistory[chat.thread])
+	if !settled {
+		if migration && (pending || attempted[chat.thread]) {
+			return prefs.SidebarPreferences, true, empty, nil
+		}
+		if sourceErr != nil {
+			return SidebarPreferences{}, true, empty, sourceErr
+		}
+		if !available {
+			return SidebarPreferences{}, true, empty, errNativePinUnavailable
+		}
+	}
+	intent := nativePinIntent{id: chatmodel.NewID(), user: user, thread: chat.thread}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO sidebar_native_pin_intents(id,user_id,session_id,thread_id,migration,confirmed)
+		VALUES(?,?,?,?,?,?) ON CONFLICT(user_id,session_id) DO UPDATE SET id=excluded.id,thread_id=excluded.thread_id,migration=excluded.migration,confirmed=excluded.confirmed`,
+		intent.id, user, id, chat.thread, migration, settled); err != nil {
+		return SidebarPreferences{}, true, empty, err
+	}
+	if settled {
+		if err = saveNativePinHistory(ctx, tx, chat.thread); err != nil {
+			return SidebarPreferences{}, true, empty, err
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		return err
+		return SidebarPreferences{}, true, empty, err
 	}
-	clear(s.pinSettled)
-	return nil
+	if settled {
+		p, err := s.updateSidebar(ctx, user, nil)
+		s.changes.publish(changeNavigation)
+		return p, true, empty, err
+	}
+	if attempted != nil {
+		attempted[chat.thread] = true
+	}
+	return SidebarPreferences{}, true, intent, nil
 }
 
-func (s *Store) applyNativePin(thread string, pinned, moved bool) {
-	if s.pinEdits == nil {
-		s.pinEdits = map[string]bool{}
+// 独立保存线程历史，即使调用账号已在等待期间取消意图。
+func (s *Store) confirmNativePin(ctx context.Context, intent nativePinIntent) error {
+	s.rememberNativePin(ctx, intent.thread)
+	_, err := s.db.ExecContext(ctx, `UPDATE sidebar_native_pin_intents SET confirmed=1 WHERE id=?`, intent.id)
+	if err == nil {
+		delete(s.pinConfirmed, intent)
 	}
-	if s.pinSettled == nil {
-		s.pinSettled = map[string]bool{}
+	return err
+}
+
+func (s *Store) applyNativePin(thread string, moved bool) {
+	if s.pinPresent == nil {
+		s.pinPresent = make(map[string]bool)
 	}
-	s.pinEdits[thread] = pinned
-	if !pinned || moved {
+	present := s.pinPresent[thread]
+	s.pinPresent[thread] = true
+	if moved {
+		if s.pinMoved == nil {
+			s.pinMoved = make(map[string]bool)
+		}
+		s.pinMoved[thread] = true
 		s.pinOrder = slices.DeleteFunc(s.pinOrder, func(id string) bool { return id == thread })
-	}
-	if pinned && !slices.Contains(s.pinOrder, thread) {
 		s.pinOrder = append([]string{thread}, s.pinOrder...)
+	} else if !present {
+		// 原生无移动时，不能把该线程移到已缓存的顺序之前。
+		s.pinOrder = append(s.pinOrder, thread)
 	}
 	s.nativeMu.Lock()
 	if s.nativeSessions == nil {
@@ -182,90 +300,88 @@ func (s *Store) applyNativePin(thread string, pinned, moved bool) {
 	}
 	key := "codex:" + thread
 	native := s.nativeSessions[key]
-	native.ID, native.Backend, native.Pinned, native.PinsKnown = thread, chatmodel.BackendCodex, pinned, true
+	native.ID, native.Backend, native.Pinned, native.PinsKnown = thread, chatmodel.BackendCodex, true, true
 	s.nativeSessions[key] = native
 	s.nativeMu.Unlock()
 }
 
-// The caller holds pinMu. A failed listing keeps the last reliable order; a
-// complete empty listing is authoritative. Pending account candidates never
-// come from the projection, even after native pins are removed or reordered.
-func (s *Store) projectSidebarNative(previous []string, chats []sidebarChat) []string {
+// 调用方持有 pinMu。原生列表只决定顺序和存在性；读取失败时保留已确认的选择。
+func (s *Store) projectSidebarNative(previous []string, chats []sidebarChat, owned map[string]string) (active, inactive []string) {
 	byThread := make(map[string][]string)
-	byID := make(map[string]string, len(chats))
+	byID := make(map[string]string, len(owned))
 	for _, chat := range chats {
-		if chat.thread != "" {
+		if chat.thread != "" && owned[chat.id] == chat.thread {
 			byThread[chat.thread] = append(byThread[chat.thread], chat.id)
 			byID[chat.id] = chat.thread
 		}
 	}
-	var next []string
-	for _, thread := range s.pinOrder {
-		next = append(next, byThread[thread]...)
+	seen := make(map[string]bool, len(byID))
+	appendID := func(id string) {
+		if !seen[id] {
+			active = append(active, id)
+			seen[id] = true
+		}
 	}
-	if !s.pinComplete {
-		for _, id := range previous {
-			if thread := byID[id]; thread != "" {
-				if _, edited := s.pinEdits[thread]; !edited {
-					next = append(next, id)
-				}
+	for _, thread := range s.pinOrder {
+		if s.pinComplete || s.pinMoved[thread] {
+			for _, id := range byThread[thread] {
+				appendID(id)
 			}
 		}
 	}
-	return next
+	if !s.pinComplete {
+		for _, id := range previous {
+			if byID[id] != "" {
+				appendID(id)
+			}
+		}
+		for _, thread := range s.pinOrder {
+			for _, id := range byThread[thread] {
+				appendID(id)
+			}
+		}
+	}
+	for _, chat := range chats {
+		if byID[chat.id] != "" && !seen[chat.id] {
+			inactive = append(inactive, chat.id)
+		}
+	}
+	return active, inactive
 }
 
-// Capture and validate an epoch around provider discovery, without a lock held
-// across provider calls. Archive metadata remains independently useful.
 func (s *Store) nativePinEpoch() (uint64, bool) {
 	s.pinMu.Lock()
 	defer s.pinMu.Unlock()
-	return s.pinEpoch, s.pinWriting == 0
+	return s.pinEpoch, !s.pinWriting
 }
 
 func (s *Store) acceptNativeCatalogue(native map[string]agent.LocalSession, pinned []agent.LocalSession, complete bool, epoch uint64, stable bool, local []agent.LocalSession) {
 	s.pinMu.Lock()
 	defer s.pinMu.Unlock()
 	changed := false
-	if complete && stable && epoch == s.pinEpoch && s.pinWriting == 0 {
+	if complete && stable && epoch == s.pinEpoch && !s.pinWriting {
 		order := make([]string, 0, len(pinned))
+		present := make(map[string]bool, len(pinned))
 		for _, pin := range pinned {
 			if !native["codex:"+pin.ID].Archived {
 				order = append(order, pin.ID)
+				present[pin.ID] = true
 			}
 		}
 		changed = !s.pinComplete || !slices.Equal(s.pinOrder, order)
-		if changed {
-			prior := make(map[string]bool, len(s.pinOrder))
-			for _, id := range s.pinOrder {
-				prior[id] = true
-			}
-			for _, id := range order {
-				if !prior[id] {
-					if s.pinSettled == nil {
-						s.pinSettled = map[string]bool{}
-					}
-					s.pinSettled[id] = true
-				}
-			}
-		}
-		s.pinComplete, s.pinOrder = true, order
-		clear(s.pinEdits)
-	}
-	known := make(map[string]bool, len(s.pinOrder))
-	for _, id := range s.pinOrder {
-		known[id] = true
+		s.reconcileNativePinIntents(s.localContext, order, present)
+		s.pinComplete, s.pinOrder, s.pinPresent = true, order, present
+		clear(s.pinMoved)
 	}
 	for key, row := range native {
 		if row.Backend == chatmodel.BackendCodex {
-			_, edited := s.pinEdits[row.ID]
-			row.Pinned, row.PinsKnown = known[row.ID] && !row.Archived, s.pinComplete || edited
+			row.Pinned, row.PinsKnown = s.pinPresent[row.ID] && !row.Archived, s.pinComplete || s.pinPresent[row.ID]
 			native[key] = row
 		}
 	}
 	for i := range local {
 		if local[i].Backend == chatmodel.BackendCodex {
-			local[i].Pinned = known[local[i].ID]
+			local[i].Pinned = s.pinPresent[local[i].ID]
 		}
 	}
 	s.nativeMu.Lock()
@@ -277,24 +393,81 @@ func (s *Store) acceptNativeCatalogue(native map[string]agent.LocalSession, pinn
 	}
 }
 
-type nativePinCandidate struct{ user, chat string }
+// 用一次完整、未被本地写入跨越的列表处理未收到确认的持久意图。
+// 只登记实际存在的原生置顶，不会向 Codex 重发已经尝试过的请求。
+func (s *Store) reconcileNativePinIntents(ctx context.Context, order []string, present map[string]bool) {
+	for intent := range s.pinConfirmed {
+		_ = s.confirmNativePin(ctx, intent)
+	}
+	for thread := range s.pinHistory {
+		s.rememberNativePin(ctx, thread)
+	}
+	// 只给新出现的原生置顶写历史，避免每次扫描重复写入。
+	for _, thread := range order {
+		if !s.pinPresent[thread] {
+			s.rememberNativePin(ctx, thread)
+		}
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT id,user_id,thread_id FROM sidebar_native_pin_intents WHERE confirmed=0`)
+	if err != nil {
+		return
+	}
+	var intents []nativePinIntent
+	for rows.Next() {
+		var intent nativePinIntent
+		if err := rows.Scan(&intent.id, &intent.user, &intent.thread); err != nil {
+			rows.Close()
+			return
+		}
+		intents = append(intents, intent)
+	}
+	rows.Close()
+	if rows.Err() != nil {
+		return
+	}
+	for _, intent := range intents {
+		if _, confirmed := s.pinConfirmed[intent]; confirmed {
+			continue
+		}
+		if present[intent.thread] {
+			_ = s.confirmNativePin(ctx, intent)
+		} else {
+			_, _ = s.db.ExecContext(ctx, `DELETE FROM sidebar_native_pin_intents WHERE id=?`, intent.id)
+		}
+	}
+	if len(intents) > 0 {
+		s.changes.publish(changeNavigation)
+	}
+}
 
-// Migrations are independent per thread. A malformed account, a missing thread,
-// or a provider failure cannot stop navigation or drop other accounts' pins.
+// 按账号登记选择，每轮对同一线程最多尝试一次原生写入。
 func (s *Store) runNativePinMigrations(ctx context.Context) {
 	s.pinMu.Lock()
 	complete := s.pinComplete
-	err := s.persistNativePinMarkers(ctx)
-	s.pinMu.Unlock()
-	if err != nil {
-		if ctx.Err() == nil {
-			log.Print("event=native_pin_marker_retry_failed")
+	for intent := range s.pinConfirmed {
+		_ = s.confirmNativePin(ctx, intent)
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT user_id FROM sidebar_native_pin_intents WHERE confirmed=1`)
+	var pending []string
+	if err == nil {
+		for rows.Next() {
+			var user string
+			if rows.Scan(&user) == nil {
+				pending = append(pending, user)
+			}
+		}
+		rows.Close()
+	}
+	for _, user := range pending {
+		if _, err := s.updateSidebar(ctx, user, nil); err != nil && ctx.Err() == nil {
+			log.Print("event=native_pin_preference_retry_failed")
 		}
 	}
+	s.pinMu.Unlock()
 	if !complete || ctx.Err() != nil {
 		return
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id FROM users WHERE disabled=0 AND EXISTS(SELECT 1 FROM settings WHERE key='sidebar:user:'||users.id) ORDER BY id`)
+	rows, err = s.db.QueryContext(ctx, `SELECT id FROM users WHERE disabled=0 AND EXISTS(SELECT 1 FROM settings WHERE key='sidebar:user:'||users.id) ORDER BY id`)
 	if err != nil {
 		return
 	}
@@ -305,15 +478,13 @@ func (s *Store) runNativePinMigrations(ctx context.Context) {
 			users = append(users, user)
 		}
 	}
+	rows.Close()
 	if rows.Err() != nil {
-		rows.Close()
 		return
 	}
-	rows.Close()
-	candidates := map[string]nativePinCandidate{}
+	attempted := make(map[string]bool)
 	for _, user := range users {
-		// First preserve read-only account pins as personal, so another
-		// account's migration of the same thread cannot erase their choice.
+		// 同时把已失去控制权的旧选择保留为个人置顶。
 		if _, err := s.sidebarPreferences(user); err != nil {
 			continue
 		}
@@ -329,37 +500,15 @@ func (s *Store) runNativePinMigrations(ctx context.Context) {
 		for _, chat := range chats {
 			byID[chat.id] = chat
 		}
-		for _, id := range p.Account {
+		for i := len(p.Account) - 1; i >= 0; i-- {
+			if ctx.Err() != nil {
+				return
+			}
+			id := p.Account[i]
 			chat := byID[id]
-			if _, personal := p.Private[id]; personal || chat.thread == "" || !chat.control || chat.settled {
-				continue
+			if !p.Private[id] && chat.thread != "" && chat.control {
+				_, _, _ = s.writeNativePin(ctx, user, id, true, attempted)
 			}
-			candidates[chat.thread] = nativePinCandidate{user, id}
-		}
-	}
-	jobs := make(chan nativePinCandidate)
-	var workers sync.WaitGroup
-	for range min(4, len(candidates)) {
-		workers.Go(func() {
-			for job := range jobs {
-				if ctx.Err() != nil {
-					return
-				}
-				// The account candidate remains durable on failure, and the
-				// next pass retries it without undoing completed threads.
-				if err := s.writeNativePin(ctx, job.user, job.chat, true, true, nil); err == nil {
-					_, _ = s.sidebarPreferences(job.user)
-				}
-			}
-		})
-	}
-	defer workers.Wait()
-	defer close(jobs)
-	for _, job := range candidates {
-		select {
-		case jobs <- job:
-		case <-ctx.Done():
-			return
 		}
 	}
 }
