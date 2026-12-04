@@ -15,7 +15,18 @@ const { chromium, webkit } = require("playwright");
 const output = path.join(root, "build/artifacts/sidebar-actions");
 const cleanup = [];
 const server = await createTestViteServer({ after: fn => cleanup.push(fn) }, {
-  configFile: false, root: path.join(root, "web"), plugins: [react(), mockDesktopNavigation()],
+  configFile: false, root: path.join(root, "web"), plugins: [react(), mockDesktopNavigation(), {
+    name: "mock-sidebar-meeting-recorder",
+    enforce: "pre",
+    resolveId(id) {
+      if (id === "./desktop-meetings") return "\0sidebar-meeting-recorder";
+    },
+    load(id) {
+      if (id !== "\0sidebar-meeting-recorder") return;
+      return `export function useDesktopMeeting() { return { snapshot: { supported: false }, reload() {} }; }
+        export async function controlDesktopMeeting() { throw new Error("Unexpected meeting action"); }`;
+    },
+  }],
   server: { host: "127.0.0.1", port: 0 },
 });
 let browser;
@@ -32,11 +43,25 @@ try {
         page.setDefaultTimeout(8000);
         const errors = [], writes = [];
         page.on("pageerror", error => errors.push(String(error)));
-        await page.addInitScript(({ desktop }) => {
+        const initPage = ({ desktop }) => {
           localStorage.setItem("spool.ui-preferences.v1", JSON.stringify({ language: "en", theme: desktop ? "dark" : "light" }));
           if (desktop) { window.spoolDesktop = true; window.mygo = { platform: "darwin" }; }
-          window.WebSocket = class extends EventTarget { readyState = 0; send() {} close() { this.readyState = 3; } };
-        }, { desktop });
+          window.WebSocket = class extends EventTarget {
+            readyState = 0;
+            constructor() {
+              super();
+              queueMicrotask(() => {
+                if (this.readyState !== 0) return;
+                this.readyState = 1;
+                this.onopen?.();
+                this.onmessage?.({ data: JSON.stringify({ type: "ready", data: true }) });
+              });
+            }
+            send() {}
+            close() { this.readyState = 3; }
+          };
+        };
+        await page.addInitScript(initPage, { desktop });
         const chats = [
           { id: "selected", title: "Current conversation", backend: "codex", can_control: true },
           { id: "native", title: "Native conversation", backend: "claude", local_session: true, can_control: true },
@@ -46,7 +71,7 @@ try {
         const projects = [{ id: "project", name: "Project", can_create: true }];
         let sidebar = { revision: 1, pinned: [] }, renameFail = true, archiveFail = true;
         const navigation = () => ({ projects, chats: chats.filter(chat => !chat.removed), sidebar });
-        await page.route("**/api/**", async route => {
+        const routeAPI = async route => {
           const request = route.request(), endpoint = new URL(request.url()).pathname;
           const json = (value, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(value) });
           if (endpoint === "/api/federation/agents") return json([]);
@@ -78,7 +103,8 @@ try {
           if (chat && endpoint === `/api/chats/${chat.id}`) return json(chat);
           if (endpoint.endsWith("/workspace")) return json({ path: "/work", kind: "main", available: true });
           return json({ path: ".", entries: [], truncated: false });
-        });
+        };
+        await page.route("**/api/**", routeAPI);
         await page.goto(origin + "/?chat=selected");
         const title = page.locator(".chat-title-trigger strong");
         await title.waitFor();
@@ -99,7 +125,9 @@ try {
         };
         await page.mouse.move(1000, 30);
         const project = page.locator(".project-row"), addChat = project.getByRole("button", { name: "New chat in Project", exact: true });
-        const addOpacity = () => addChat.evaluate(el => Number(getComputedStyle(el).opacity));
+        const resize = page.getByRole("separator", { name: "Resize left sidebar" });
+        await resize.press("End");
+        const addOpacity = () => project.locator(".project-actions").evaluate(el => Number(getComputedStyle(el).opacity));
         assert.equal(await addOpacity(), 0, "Project actions stay hidden at rest");
         const projectBounds = await project.boundingBox();
         await project.hover();
@@ -211,8 +239,55 @@ try {
         await row("recents", chats[3].title).waitFor({ state: "detached" });
         await assertSelection();
         assert.deepEqual(writes.map(write => write.endpoint), ["/api/sidebar-preferences", "/api/sidebar-preferences", "/api/sidebar-preferences", "/api/chats/native/rename", "/api/chats/native/rename", "/api/chats/native/archive", "/api/chats/native/archive", "/api/chats/delete/delete"]);
+
+        await page.mouse.move(1000, 30);
+        await resize.press("Home");
+        const apps = project.getByLabel("Project apps", { exact: true });
+        await apps.waitFor();
+        assert.equal(await addOpacity(), 0, "Narrowing a mouse-driven sidebar does not keep actions visible");
+        await project.hover();
+        assert.equal(await addOpacity(), 1, "Hover reveals the compact actions");
+        assert.equal(await apps.innerText(), "", "The narrow sidebar shows no text on the project apps trigger");
+        assert.equal(await apps.locator("svg").isVisible(), true, "The compact trigger displays its icon");
+        assert.ok((await apps.boundingBox()).width <= (await addChat.boundingBox()).width + 1, "The trigger is no wider than the new-chat icon");
+        await page.mouse.move(1000, 30);
+        assert.equal(await addOpacity(), 0);
+        await addChat.focus();
+        assert.equal(await addOpacity(), 1, "Keyboard focus reveals the compact actions");
+        await apps.click();
+        const appLinks = project.getByRole("link");
+        assert.deepEqual(await appLinks.allTextContents(), ["Wiki", "Kanban", "Meetings"]);
+        await apps.click();
+        await resize.press("End");
+        await apps.waitFor({ state: "hidden" });
+        assert.equal(await appLinks.count(), 3, "The wide sidebar still shows separate app shortcuts");
+
+        await page.setViewportSize({ width: 390, height: 820 });
+        await page.getByRole("button", { name: "Open sidebar", exact: true }).click();
+        assert.equal(await addOpacity(), 0, "A phone-sized viewport alone does not make mouse actions persistent");
+        await project.hover();
+        assert.equal(await addOpacity(), 1);
+
+        const touchContext = await browser.newContext({ viewport: { width: 390, height: 820 }, hasTouch: true, isMobile: true, serviceWorkers: "block" });
+        try {
+          const touchPage = await touchContext.newPage();
+          touchPage.setDefaultTimeout(8000);
+          await touchPage.addInitScript(initPage, { desktop });
+          await touchPage.route("**/api/**", routeAPI);
+          await touchPage.goto(origin + "/?chat=selected");
+          assert.equal(await touchPage.evaluate(() => matchMedia("(hover: none) and (pointer: coarse)").matches), true);
+          await touchPage.getByRole("button", { name: "Open sidebar", exact: true }).tap();
+          const actions = touchPage.locator(".project-actions");
+          await actions.waitFor();
+          assert.equal(await actions.evaluate(el => Number(getComputedStyle(el).opacity)), desktop ? 0 : 1, "Only Web/PWA keeps project actions visible on touch-first devices");
+          if (!desktop) {
+            const wiki = actions.getByRole("link", { name: "Open Wiki for Project", exact: true });
+            assert.equal(await wiki.evaluate(el => getComputedStyle(el).pointerEvents), "auto", "Touch users can tap the app shortcut without hovering");
+          }
+        } finally { await touchContext.close(); }
+
         assert.deepEqual(errors, []);
-        console.log(`${engine} ${desktop ? "desktop" : "web"}: hover actions, context/keyboard menu, permissions, row targets, retries and draft preservation passed`);
+        console.log(`${engine} ${desktop ? "desktop" : "web"}: responsive project apps, hover and touch actions, context/keyboard menu, permissions, row targets, retries and draft preservation passed`);
       } finally { await context.close(); }
     }
     await browser.close(); browser = null;

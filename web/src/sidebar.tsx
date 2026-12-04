@@ -283,6 +283,7 @@ export function Sidebar(props: Props) {
   return (
     <aside
       className={"sidebar " + (props.open ? "open" : "")}
+      data-desktop={isDesktopChat() || undefined}
       inert={!props.active}
     >
       <div className="brand">

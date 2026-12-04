@@ -472,9 +472,11 @@ input[type="checkbox"]:disabled {
   justify-self: end;
   align-items: center;
   opacity: 0;
+  pointer-events: none;
 }
 .project-new,
-.project-plugin {
+.project-plugin,
+.project-plugin-trigger {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -489,6 +491,7 @@ input[type="checkbox"]:disabled {
 .project-row:has(:focus-visible) .project-actions,
 .project-row:has(.project-plugin-menu[open]) .project-actions {
   opacity: 1;
+  pointer-events: auto;
 }
 .project-plugin-links {
   display: flex;
@@ -497,7 +500,9 @@ input[type="checkbox"]:disabled {
   display: none;
   position: relative;
 }
-.project-plugin-menu summary,
+.project-plugin-trigger { cursor: pointer; }
+.project-plugin-trigger::-webkit-details-marker { display: none; }
+.project-plugin-trigger:focus-visible { background: var(--control-hover); }
 .project-plugin-menu-link {
   display: flex;
   align-items: center;
@@ -510,8 +515,6 @@ input[type="checkbox"]:disabled {
   border-radius: 6px;
   cursor: pointer;
 }
-.project-plugin-menu summary::-webkit-details-marker { display: none; }
-.project-plugin-menu summary:hover,
 .project-plugin-menu-link:hover { background: var(--hover); }
 .project-plugin-menu-links {
   position: absolute;
@@ -528,10 +531,16 @@ input[type="checkbox"]:disabled {
 }
 @container project-group (max-width: 274px) {
   .project-row { grid-template-columns: minmax(0, 1fr) auto auto; }
-  .project-actions { grid-area: 1 / 3; opacity: 1; }
+  .project-actions { grid-area: 1 / 3; }
   .project-row .project-chat-status { opacity: 1; margin-right: 0; }
   .project-plugin-links { display: none; }
   .project-plugin-menu { display: block; }
+}
+@media (hover: none) and (pointer: coarse) {
+  .sidebar:not([data-desktop]) .project-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
 }
 .nav-chat {
   -webkit-user-select: none;
@@ -4722,11 +4731,6 @@ option {
       #717b6410 48px
     ),
     var(--sidebar);
-}
-@media (hover: none) {
-  .project-actions {
-    opacity: 1;
-  }
 }
 @media (max-width: 800px) and (min-width: 601px) {
   .app {

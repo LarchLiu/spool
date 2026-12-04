@@ -143,6 +143,7 @@ export function ProjectPluginActions({
   } | null>(null);
   const dismissFallback = useCallback(() => setBlocked(null), []);
   const menu = useRef<HTMLDetailsElement>(null);
+  const menuLabel = t("meetings.projectApps");
   const links = (compact: boolean) =>
     projectPlugins.map((app) => {
       const href = projectPluginURL(app, project, account, server);
@@ -219,9 +220,12 @@ export function ProjectPluginActions({
             event.currentTarget.open = false;
         }}
       >
-        <summary>
+        <summary
+          className="project-plugin-trigger icon"
+          aria-label={menuLabel}
+          title={menuLabel}
+        >
           <LayoutGrid size={14} aria-hidden="true" />
-          {t("meetings.projectApps")}
         </summary>
         <div className="project-plugin-menu-links">{links(true)}</div>
       </details>
