@@ -811,12 +811,17 @@ function MicrophoneLevel({
         {t("meetings.microphoneLevel")}
       </figcaption>
       <div className="meeting-microphone-bars" aria-hidden="true">
-        {Array.from({ length: microphoneBars }, (_, i) => {
-          const sample = samples[i - padding];
-          const peak = Number.isFinite(sample)
+        {samples.map((sample, i) => {
+          const level = Number.isFinite(sample)
             ? Math.max(0, Math.min(100, sample))
             : 0;
-          return <i key={i} style={{ height: `max(2px, ${peak}%)` }} />;
+          const column = padding + i + 1;
+          return (
+            <i
+              key={column}
+              style={{ gridColumn: column, height: `max(2px, ${level}%)` }}
+            />
+          );
         })}
       </div>
     </figure>

@@ -571,6 +571,16 @@ try {
         const player = page.getByRole("region", { name: "Recording playback" });
         const clock = page.locator(".meeting-capture-clock");
         await mic.waitFor();
+        const bars = mic.locator(".meeting-microphone-bars");
+        const heights = await bars.locator("i").evaluateAll((items) =>
+          items.map((bar) => Math.round(bar.getBoundingClientRect().height)),
+        );
+        assert.deepEqual(heights, [2, 11, 31, 4]);
+        const [track, newest] = await Promise.all([
+          bars.boundingBox(),
+          bars.locator("i").last().boundingBox(),
+        ]);
+        assert.ok(Math.abs(newest.x + newest.width / 2 - (track.x + track.width * (39.5 / 40))) < 1);
         assert.match(await clock.innerText(), /Recorded time\s+00:03/);
         assert.equal(await player.count(), 0);
         assert.equal(

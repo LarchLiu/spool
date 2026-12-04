@@ -1349,7 +1349,7 @@ final class NativeMeetingWindow extends Dialog {
         if (closed || inBackground || waveform == null) return;
         NativeMeetingCapture.Snapshot live = currentTake();
         if (!hasRecordingControls(live)) return;
-        waveform.showPeaks(capture.waveform(live.token()));
+        waveform.showLevels(capture.waveform(live.token()));
         if (live.mode() != NativeMeetingCapture.Mode.PAUSED)
             main.postDelayed(waveformTick, NativeMeetingCapture.WAVEFORM_BUCKET_MS);
     }

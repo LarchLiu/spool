@@ -177,16 +177,14 @@
 }
 .meeting-microphone-bars {
   display: grid;
-  grid-template-columns: repeat(40, minmax(0, 1fr));
+  grid-template: 1fr / repeat(40, minmax(0, 1fr));
   align-items: center;
-  gap: 2px;
   height: 44px;
   margin-top: 6px;
 }
 .meeting-microphone-bars i {
   justify-self: center;
-  width: 100%;
-  max-width: 6px;
+  width: min(65%, 4px);
   border-radius: 4px;
   background: var(--color-primary);
 }

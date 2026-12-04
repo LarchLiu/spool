@@ -530,7 +530,7 @@ public class NativeMeetingTest {
             capture.control(take.token, MeetingRecorderService.PAUSE);
             assertEquals(NativeMeetingCapture.Mode.PAUSING, capture.snapshot().mode());
             assertEquals(80, capture.snapshot().duration());
-            assertArrayEquals(new int[]{13}, capture.waveform(take.token));
+            assertArrayEquals(new int[]{45}, capture.waveform(take.token));
             if (quickResume) {
                 capture.control(take.token, MeetingRecorderService.RESUME);
                 assertEquals(NativeMeetingCapture.Mode.RESUMING, capture.snapshot().mode());
@@ -545,7 +545,7 @@ public class NativeMeetingTest {
                 idle(1250);
                 assertEquals(2, reads.get());
                 assertEquals(160, capture.snapshot().duration());
-                assertArrayEquals(new int[]{13, 100}, capture.waveform(take.token));
+                assertArrayEquals(new int[]{45, 100}, capture.waveform(take.token));
                 if (limited) {
                     capture.control(take.token, MeetingRecorderService.RESUME);
                     NativeVoiceTest.await(() -> capture.resumeBlocked(take.token));
@@ -567,7 +567,7 @@ public class NativeMeetingTest {
             }
             assertEquals(160, capture.snapshot().duration());
             assertEquals(160, capture.snapshot().uploaded());
-            assertArrayEquals(new int[]{13, 100}, capture.waveform(take.token));
+            assertArrayEquals(new int[]{45, 100}, capture.waveform(take.token));
 
             capture.control(take.token, MeetingRecorderService.STOP);
             returnAfterResume.countDown();
@@ -603,29 +603,29 @@ public class NativeMeetingTest {
         catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); return false; }
     }
 
-    @Test public void waveformUsesOnlyPcmPeaksAcrossReadsAndKeepsTheMostRecentBuckets() {
+    @Test public void waveformShowsQuietSpeechWithoutOverstatingShortPeaks() {
         var take = new NativeMeetingCapture.Take(project, "Review", "Project", "en");
         take.mode = NativeMeetingCapture.Mode.RECORDING;
         short[] pcm = new short[1282];
-        pcm[0] = Short.MIN_VALUE; // Outside the read range.
-        pcm[400] = -16384;
+        pcm[0] = Short.MIN_VALUE; // 读入范围之外。
+        Arrays.fill(pcm, 1, 1281, (short) -1024);
         take.captured(pcm, 1, 640);
         assertArrayEquals(new int[0], take.waveform());
         take.captured(pcm, 641, 640);
-        assertArrayEquals(new int[]{50}, take.waveform());
-        take.captured(pcm, 1, 1280); // One full bucket per 80 ms at 16 kHz.
-        assertArrayEquals(new int[]{50, 50}, take.waveform());
-        Arrays.fill(pcm, (short) 0);
-        for (int i = 0; i < 41; i++) {
-            pcm[1] = (short) (i * 300);
-            take.captured(pcm, 1, 1280);
-        }
-        int[] expected = new int[40];
-        for (int i = 0; i < expected.length; i++) expected[i] = (int) Math.round((i + 1) * 300 / 327.68);
-        assertArrayEquals(expected, take.waveform());
+        Arrays.fill(pcm, 1, 1281, (short) 0);
         pcm[1] = Short.MIN_VALUE;
         take.captured(pcm, 1, 1280);
-        assertEquals(100, take.waveform()[39]);
+        Arrays.fill(pcm, 1, 1281, Short.MIN_VALUE);
+        take.captured(pcm, 1, 1280);
+        Arrays.fill(pcm, 1, 1281, (short) 0);
+        take.captured(pcm, 1, 1280);
+        assertArrayEquals(new int[]{21, 20, 100, 0}, take.waveform());
+        for (int i = 0; i < 38; i++) take.captured(pcm, 1, 1280);
+        Arrays.fill(pcm, 1, 1281, (short) 8192);
+        take.captured(pcm, 1, 1280);
+        int[] expected = new int[40];
+        expected[39] = 65;
+        assertArrayEquals(expected, take.waveform());
     }
 
     @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -663,7 +663,11 @@ public class NativeMeetingTest {
                 assertEquals(ui.primary, silence.getPixel(316, 15));
                 assertEquals(0, silence.getPixel(316, 2));
 
+                Arrays.fill(pcm, (short) -1024);
                 take.captured(pcm, 0, pcm.length - 1280);
+                idle(250);
+                assertEquals(.21f, meter.createAccessibilityNodeInfo().getRangeInfo().getCurrent(), 0f);
+                assertEquals(ui.primary, drawMeter(meter).getPixel(316, 13));
                 capture.control(take.token, MeetingRecorderService.PAUSE);
                 assertText(root, ui.t("meetings.statusPausing"));
                 assertText(root, "00:01");
@@ -719,10 +723,10 @@ public class NativeMeetingTest {
         take.job.acknowledge((NativeMeetingSpool.Chunk) take.job.nextUpload());
         take.captured(firstChunk, 0, 10 * NativeMeetingSpool.RATE);
         short[] bucket = new short[NativeMeetingSpool.RATE * NativeMeetingCapture.WAVEFORM_BUCKET_MS / 1000];
-        int[] levels = {3, 10, 23, 48, 70, 43, 56, 31, 16, 9, 3, 3, 13, 36, 54, 29, 75, 57, 22, 14,
-                8, 4, 6, 19, 34, 62, 80, 52, 26, 39, 20, 12, 4, 8, 28, 49, 71, 53, 32, 18};
-        for (int level : levels) {
-            bucket[0] = (short) (level * 327);
+        int[] amplitudes = {64, 256, 1024, 4608, 9216, 3584, 6144, 2048, 640, 256, 64, 64, 384, 2816, 5632, 1792, 10240, 6400, 1152, 512,
+                192, 96, 128, 896, 2560, 7168, 12288, 5120, 1536, 3072, 896, 384, 96, 192, 1792, 4608, 9216, 5632, 2304, 768};
+        for (int amplitude : amplitudes) {
+            Arrays.fill(bucket, (short) amplitude);
             take.captured(bucket, 0, bucket.length);
         }
 

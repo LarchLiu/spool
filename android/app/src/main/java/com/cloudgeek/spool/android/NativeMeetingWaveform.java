@@ -6,11 +6,11 @@ import android.view.View;
 import android.view.accessibility.AccessibilityNodeInfo;
 import java.util.Arrays;
 
-/** Read-only monitor: most recent microphone peak is at the right. */
+/** 只读麦克风电平，最新一格显示在右侧。 */
 final class NativeMeetingWaveform extends View {
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final float maxBarWidth, minBarHeight;
-    private int[] peaks = new int[0];
+    private int[] levels = new int[0];
 
     NativeMeetingWaveform(NativeUi ui, String label) {
         super(ui.context);
@@ -21,28 +21,28 @@ final class NativeMeetingWaveform extends View {
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
     }
 
-    void showPeaks(int[] next) {
-        if (Arrays.equals(peaks, next)) return;
-        peaks = next;
+    void showLevels(int[] next) {
+        if (Arrays.equals(levels, next)) return;
+        levels = next;
         invalidate();
     }
 
     @Override public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
         super.onInitializeAccessibilityNodeInfo(info);
-        // Expose the current peak when queried, without announcing each sample.
+        // 查询时提供当前电平，不逐次播报。
         info.setClassName("android.widget.ProgressBar");
-        if (peaks.length > 0)
+        if (levels.length > 0)
             info.setRangeInfo(AccessibilityNodeInfo.RangeInfo.obtain(AccessibilityNodeInfo.RangeInfo.RANGE_TYPE_PERCENT,
-                    0, 1, peaks[peaks.length - 1] / 100f));
+                    0, 1, levels[levels.length - 1] / 100f));
     }
 
     @Override protected void onDraw(Canvas canvas) {
         float step = (float) getWidth() / NativeMeetingCapture.WAVEFORM_BARS;
         float halfWidth = Math.min(maxBarWidth, step * .65f) / 2;
         float centerY = getHeight() / 2f, minHeight = Math.min(minBarHeight, getHeight());
-        for (int i = 0; i < peaks.length; i++) {
-            float x = getWidth() - step * (peaks.length - i - .5f);
-            float halfHeight = (minHeight + (getHeight() - minHeight) * peaks[i] / 100f) / 2;
+        for (int i = 0; i < levels.length; i++) {
+            float x = getWidth() - step * (levels.length - i - .5f);
+            float halfHeight = Math.max(minHeight, getHeight() * levels[i] / 100f) / 2;
             canvas.drawRoundRect(x - halfWidth, centerY - halfHeight, x + halfWidth, centerY + halfHeight,
                     halfWidth, halfWidth, paint);
         }

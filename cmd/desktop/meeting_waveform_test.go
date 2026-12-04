@@ -6,29 +6,29 @@ import (
 	"testing"
 )
 
-func TestDesktopMeetingWaveformUsesBoundedAbsolutePeaks(t *testing.T) {
+func TestDesktopMeetingWaveformShowsQuietSpeechWithoutOverstatingShortPeaks(t *testing.T) {
 	var w desktopMeetingWaveform
-	pcm := make([]int16, desktopMeetingWaveformSamples)
-	pcm[0] = -32768
-	w.append(pcm[:1])
+	pcm := slices.Repeat([]int16{-1024}, desktopMeetingWaveformSamples)
+	w.append(pcm[:640])
 	if got := w.snapshot(); len(got) != 0 {
 		t.Fatalf("partial input produced a complete bucket: %v", got)
 	}
-	w.append(pcm[1:])
-	pcm[0] = 16384
+	w.append(pcm[640:])
+	clear(pcm)
+	pcm[0] = -32768
 	w.append(pcm)
+	w.append(slices.Repeat([]int16{-32768}, len(pcm)))
 	clear(pcm)
 	w.append(pcm)
-	if got := w.snapshot(); !slices.Equal(got, []int{100, 50, 0}) {
-		t.Fatalf("peaks = %v, want negative full scale, half scale, silence", got)
+	if got := w.snapshot(); !slices.Equal(got, []int{21, 20, 100, 0}) {
+		t.Fatalf("levels = %v, want quiet speech, one-sample peak, full scale, silence", got)
 	}
-	for range desktopMeetingWaveformBars - 1 {
+	for range desktopMeetingWaveformBars - 2 {
 		w.append(pcm)
 	}
-	pcm[0] = 8192
-	w.append(pcm)
+	w.append(slices.Repeat([]int16{8192}, len(pcm)))
 	want := make([]int, desktopMeetingWaveformBars)
-	want[len(want)-1] = 25
+	want[len(want)-1] = 65
 	if got := w.snapshot(); !slices.Equal(got, want) {
 		t.Fatalf("waveform did not retain the newest buckets in order: %v", got)
 	}
@@ -42,15 +42,13 @@ func TestDesktopMeetingWaveformAndActualTimeFreezeOnPause(t *testing.T) {
 		t.Fatal(err)
 	}
 	mic := desktopMeetingReceive(t, factory.opened)
-	pcm := make([]int16, desktopMeetingWaveformSamples)
-	pcm[0] = 16384
-	mic.samples <- pcm
+	mic.samples <- slices.Repeat([]int16{4096}, desktopMeetingWaveformSamples)
 	desktopMeetingEventually(t, func() bool { return desktopMeetingTestSnapshot(t, r, scope).ElapsedMS == 80 })
 	if _, err := r.action(t.Context(), scope, "pause"); err != nil {
 		t.Fatal(err)
 	}
 	paused := desktopMeetingTestSnapshot(t, r, scope)
-	if paused.ElapsedMS != 80 || !slices.Equal(paused.Waveform, []int{50}) {
+	if paused.ElapsedMS != 80 || !slices.Equal(paused.Waveform, []int{45}) {
 		t.Fatalf("paused = %+v", paused)
 	}
 	chat := desktopMeetingTestSnapshot(t, r, desktopMeetingScope{scope.Server, scope.Account, ""})
@@ -58,7 +56,7 @@ func TestDesktopMeetingWaveformAndActualTimeFreezeOnPause(t *testing.T) {
 		t.Fatalf("main chat received waveform: %v", chat.Waveform)
 	}
 	paused.Waveform[0] = 99
-	if got := desktopMeetingTestSnapshot(t, r, scope); got.ElapsedMS != 80 || !slices.Equal(got.Waveform, []int{50}) {
+	if got := desktopMeetingTestSnapshot(t, r, scope); got.ElapsedMS != 80 || !slices.Equal(got.Waveform, []int{45}) {
 		t.Fatalf("paused snapshot changed: %+v", got)
 	}
 	if _, err := r.action(t.Context(), scope, "resume"); err != nil {
@@ -68,6 +66,6 @@ func TestDesktopMeetingWaveformAndActualTimeFreezeOnPause(t *testing.T) {
 	resumed.samples <- make([]int16, desktopMeetingWaveformSamples)
 	desktopMeetingEventually(t, func() bool {
 		state := desktopMeetingTestSnapshot(t, r, scope)
-		return state.ElapsedMS == 160 && slices.Equal(state.Waveform, []int{50, 0})
+		return state.ElapsedMS == 160 && slices.Equal(state.Waveform, []int{45, 0})
 	})
 }

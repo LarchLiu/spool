@@ -82,9 +82,10 @@ final class NativeMeetingCapture {
         volatile long samples;
         long projectRevokedAt; // Main thread only; prepare() can still be creating the job.
         volatile NativeMeetingSpool.Job job;
-        // UI-only peaks, guarded by the take lock shared with pause and stop.
-        private final int[] peaks = new int[WAVEFORM_BARS];
-        private int nextPeak, peakCount, bucketSamples, bucketPeak;
+        // 电平只用于界面显示，与暂停、停止共用同一把锁。
+        private final int[] levels = new int[WAVEFORM_BARS];
+        private int nextLevel, levelCount, bucketSamples;
+        private long bucketSumSquares;
         Take(NativeMeetingSpool.Scope scope, String title, String projectName, String language) {
             this.scope = scope; this.title = title; this.projectName = projectName; this.language = language;
         }
@@ -92,12 +93,15 @@ final class NativeMeetingCapture {
         synchronized void captured(short[] pcm, int offset, int count) {
             samples += count;
             for (int i = offset; i < offset + count; i++) {
-                bucketPeak = Math.max(bucketPeak, Math.abs((int) pcm[i]));
+                int sample = pcm[i];
+                bucketSumSquares += sample * sample;
                 if (++bucketSamples == WAVEFORM_BUCKET_SAMPLES) {
-                    peaks[nextPeak] = (bucketPeak * 100 + 16_384) / 32_768;
-                    nextPeak = (nextPeak + 1) % peaks.length;
-                    peakCount = Math.min(peakCount + 1, peaks.length);
-                    bucketSamples = bucketPeak = 0;
+                    double rms = Math.sqrt((double) bucketSumSquares / bucketSamples) / 32_768;
+                    levels[nextLevel] = NativeVoiceRecorder.liveWaveformLevel(rms);
+                    nextLevel = (nextLevel + 1) % levels.length;
+                    levelCount = Math.min(levelCount + 1, levels.length);
+                    bucketSamples = 0;
+                    bucketSumSquares = 0;
                 }
             }
         }
@@ -115,11 +119,11 @@ final class NativeMeetingCapture {
         }
         long durationMs() { return samples / (NativeMeetingSpool.RATE / 1000); }
         synchronized int[] waveform() {
-            int[] result = new int[peakCount];
-            int start = (nextPeak - peakCount + peaks.length) % peaks.length;
-            int first = Math.min(peakCount, peaks.length - start);
-            System.arraycopy(peaks, start, result, 0, first);
-            System.arraycopy(peaks, 0, result, first, peakCount - first);
+            int[] result = new int[levelCount];
+            int start = (nextLevel - levelCount + levels.length) % levels.length;
+            int first = Math.min(levelCount, levels.length - start);
+            System.arraycopy(levels, start, result, 0, first);
+            System.arraycopy(levels, 0, result, first, levelCount - first);
             return result;
         }
     }

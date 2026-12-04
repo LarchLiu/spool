@@ -170,7 +170,7 @@ final class NativeVoiceRecorder {
                             sum += v * v;
                         }
                         double rms = Math.sqrt(sum / take);
-                        int level = Math.max(12, Math.min(100, (int) Math.round(Math.pow(rms, 0.55) * 140)));
+                        int level = Math.max(12, liveWaveformLevel(rms));
                         main.post(() -> { if (request == Request.RECORD) levels.onLevel(level); });
                     }
                 }
@@ -236,6 +236,11 @@ final class NativeVoiceRecorder {
             buf.putShort(samples[i]);
         }
         return buf.array();
+    }
+
+    // 聊天和会议的实时波形使用同一显示曲线；各界面决定静音柱的最小高度。
+    static int liveWaveformLevel(double rms) {
+        return Math.min(100, (int) Math.round(Math.pow(rms, 0.55) * 140));
     }
 
     /** Computes normalized 10..100 RMS waveform peaks matching Web and server normalization. */
