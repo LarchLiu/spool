@@ -54,9 +54,33 @@ wav.writeUInt16LE(16, 34);
 wav.write("data", 36);
 wav.writeUInt32LE(32000, 40);
 
-async function captureToolbar(toolbar, name) {
+async function captureMeeting(view, name) {
   const output = process.env.SPOOL_MEETINGS_ARTIFACTS;
-  if (output) await toolbar.screenshot({ path: join(output, name + ".png") });
+  if (output) await view.screenshot({ path: join(output, name + ".png") });
+}
+
+async function assertInspector(page, open) {
+  const toolbar = page.locator(".meeting-toolbar");
+  const toggle = toolbar.getByRole("button", { name: "Meeting details" });
+  assert.equal(await toggle.locator("svg").isVisible(), true);
+  assert.equal(await toggle.getAttribute("aria-expanded"), String(open));
+  const inspector = page.getByRole("complementary", { name: "Meeting details" });
+  assert.equal(await inspector.isVisible(), open);
+  if (open) {
+    await inspector.getByText("Ada", { exact: true }).waitFor();
+    await inspector.getByText("Recording and transcription").waitFor();
+    await inspector.getByText("Desktop", { exact: true }).waitFor();
+    const [header, panel] = await Promise.all([toolbar.boundingBox(), inspector.boundingBox()]);
+    assert.ok(panel.y >= header.y + header.height);
+    if (page.viewportSize().width > 940) {
+      const material = await page.locator(".meeting-material").boundingBox();
+      assert.ok(panel.x >= material.x + material.width);
+    } else {
+      assert.equal(panel.x + panel.width, page.viewportSize().width);
+      assert.equal(await inspector.getByRole("button", { name: "Close sidebar" }).isVisible(), true);
+    }
+  }
+  return { toggle, inspector };
 }
 
 async function assertCompactToolbar(page, desktop = false) {
@@ -68,14 +92,21 @@ async function assertCompactToolbar(page, desktop = false) {
   const bounds = await toolbar.boundingBox();
   const center = bounds.y + bounds.height / 2;
   let left = desktop ? 98 : 0;
-  for (const control of desktop ? [archive, title, record] : [archive, title]) {
+  const inspector = toolbar.getByRole("button", { name: "Meeting details" });
+  const controls = desktop ? [archive, title, record] : [archive, title];
+  if (await inspector.isVisible()) controls.push(inspector);
+  for (const control of controls) {
     const box = await control.boundingBox();
     assert.ok(box.x >= left, "Controls follow the title bar inset and reading order");
     assert.ok(Math.abs(box.y + box.height / 2 - center) <= 1, "Controls share one row");
     left = box.x + box.width;
   }
   assert.ok(left <= page.viewportSize().width, "Controls stay within the viewport");
-  if (desktop) assert.equal(await record.innerText(), "", "Record is icon-only");
+  if (desktop) {
+    assert.equal(await record.innerText(), "Record");
+    assert.equal(await record.getByText("Record", { exact: true }).isVisible(), true);
+    assert.equal(await record.locator("svg").isVisible(), true);
+  }
 }
 
 let browser;
@@ -522,6 +553,19 @@ try {
       const tasksTab = page.getByRole("button", { name: "Suggested tasks" });
       const notesTab = page.getByRole("button", { name: "Notes", exact: true });
       const noteRequests = () => writes.filter(([kind]) => kind === "notes");
+      if (!desktop) {
+        const { toggle } = await assertInspector(page, false);
+        await toggle.click();
+        const { inspector } = await assertInspector(page, true);
+        await captureMeeting(page, "web-inspector-390");
+        await inspector.getByRole("button", { name: "Rename Ada" }).click();
+        const rename = page.getByRole("dialog");
+        assert.equal(await rename.getByRole("textbox").inputValue(), "Ada");
+        await rename.getByRole("button", { name: "Cancel" }).click();
+        await inspector.getByRole("button", { name: "Close sidebar" }).press("Escape");
+        await assertInspector(page, false);
+        assert.equal(await toggle.evaluate((button) => button === document.activeElement), true);
+      }
       if (desktop) {
         const mic = page.getByRole("figure", { name: "Microphone level" });
         const player = page.getByRole("region", { name: "Recording playback" });
@@ -537,9 +581,32 @@ try {
         );
         await page.evaluate(() => {
           window.spoolMeetingElapsed = 4000;
-          window.spoolWaveform = [0, 25, 70, 10, 90];
+          window.spoolWaveform = [3, 10, 23, 48, 70, 43, 56, 31, 16, 9, 3, 3, 13, 36, 54, 29, 75, 57, 22, 14,
+            8, 4, 6, 19, 34, 62, 80, 52, 26, 39, 20, 12, 4, 8, 28, 49, 71, 53, 32, 18];
         });
         await clock.getByText("00:04").waitFor();
+        const { toggle } = await assertInspector(page, true);
+        await page.mouse.move(0, 0);
+        await captureMeeting(page, "desktop-recording-1250");
+        await toggle.click();
+        await assertInspector(page, false);
+        await page.setViewportSize({ width: 480, height: 850 });
+        await assertInspector(page, false);
+        const pause = page.getByRole("button", { name: "Pause recording" });
+        await pause.waitFor();
+        const controls = await pause.boundingBox();
+        assert.ok(controls.y + controls.height <= page.viewportSize().height);
+        await captureMeeting(page, "desktop-recording-480");
+        await toggle.click();
+        const narrowInspector = (await assertInspector(page, true)).inspector;
+        await captureMeeting(page, "desktop-inspector-480");
+        await narrowInspector.getByRole("button", { name: "Close sidebar" }).click();
+        await assertInspector(page, false);
+        await mic.waitFor();
+        await clock.getByText("00:04").waitFor();
+        await pause.waitFor();
+        assert.deepEqual(await page.evaluate(() => window.spoolMeetingCalls), []);
+        await page.setViewportSize({ width: 1250, height: 850 });
         await page.evaluate(() => {
           window.spoolHoldStatus = true;
         });
@@ -663,10 +730,10 @@ try {
         const projectBox = await toolbar.getByText("Spool", { exact: true }).boundingBox();
         assert.ok(titleBox.x + titleBox.width <= projectBox.x, "Project name follows Meetings on wide screens");
         assert.equal(await record.innerText(), "Record");
-        await captureToolbar(toolbar, "desktop-wide");
+        await captureMeeting(toolbar, "desktop-wide");
         await page.setViewportSize({ width: 480, height: 850 });
         await assertCompactToolbar(page, true);
-        await captureToolbar(toolbar, "desktop-narrow");
+        await captureMeeting(toolbar, "desktop-narrow");
         const archived = page.getByRole("button", { name: /Design review/ });
         const archive = toolbar.getByRole("button", { name: "Meeting archive" });
         await archive.click();

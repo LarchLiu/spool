@@ -61,10 +61,13 @@ async function swipeColumn(page, forward, index) {
 
 async function expectTaskNavigation(page, width) {
   const address = page.url();
-  const projectTasks = page.getByRole("button", {
-    name: "Project tasks",
-    exact: true,
-  });
+  const toolbar = page.locator(".tf-board-toolbar");
+  assert.equal(await toolbar.getByRole("button", { name: "Project tasks", exact: true }).count(), 0);
+  await toolbar.getByRole("tab", { name: "Kanban", exact: true }).waitFor();
+  await toolbar.getByRole("tab", { name: "Table", exact: true }).waitFor();
+  await page.locator(".tf-card-open").filter({ hasText: "Review the task output" }).click();
+  const detail = page.locator(".tf-item-detail");
+  const viewTask = detail.getByRole("button", { name: "View task", exact: true });
   const workspaceLink = page.getByRole("link", {
     name: "Open workspace",
     exact: true,
@@ -79,9 +82,10 @@ async function expectTaskNavigation(page, width) {
   });
   try {
     // A real browser popup block retains a manual link inside the board.
-    await projectTasks.click();
+    await viewTask.click();
     await workspaceLink.waitFor();
-    assert.equal(new URL(await workspaceLink.getAttribute("href"), address).search, "?view=tasks&project=project");
+    const taskSearch = "?view=tasks&project=project&task=task-one";
+    assert.equal(new URL(await workspaceLink.getAttribute("href"), address).search, taskSearch);
     assert.equal(await workspaceLink.getAttribute("target"), "spool-workspace-owner");
     assert.equal(await workspaceLink.evaluate((element) => {
       const board = element.closest(".tf-board");
@@ -105,7 +109,7 @@ async function expectTaskNavigation(page, width) {
         return opened;
       };
     });
-    await projectTasks.click();
+    await viewTask.click();
     await workspaceLink.waitFor({ state: "hidden" });
     assert.equal(await page.evaluate(() => window.taskNavigation.at(-1).detached), true);
 
@@ -118,20 +122,13 @@ async function expectTaskNavigation(page, width) {
         return null;
       };
     });
-    await projectTasks.click();
+    await viewTask.click();
     assert.equal(await workspaceLink.count(), 0);
-    assert.equal(await page.locator(".tf-board-toolbar").evaluate((element) => element.getBoundingClientRect().top), 0);
-    await page.locator(".tf-card-open").filter({ hasText: "Review the task output" }).click();
-    const detail = page.locator(".tf-item-detail");
-    await detail.getByRole("button", { name: "View task", exact: true }).click();
-    assert.equal(await workspaceLink.count(), 0);
-    const navigation = await page.evaluate(() => window.taskNavigation.slice(-2));
-    assert.deepEqual(navigation.map(({ href, target }) => ({
-      search: new URL(href, address).search, target,
-    })), [
-      { search: "?view=tasks&project=project", target: "spool-workspace-owner" },
-      { search: "?view=tasks&project=project&task=task-one", target: "spool-workspace-owner" },
-    ]);
+    assert.equal(await toolbar.getByRole("button", { name: "Project tasks", exact: true }).count(), 0);
+    assert.equal(await toolbar.evaluate((element) => element.getBoundingClientRect().top), 0);
+    const { href, target } = await page.evaluate(() => window.taskNavigation.at(-1));
+    assert.equal(new URL(href, address).search, taskSearch);
+    assert.equal(target, "spool-workspace-owner");
     await detail.getByRole("button", { name: "Close", exact: true }).click();
     await page.screenshot({ animations: "disabled", path: path.join(output, `kanban-navigation-desktop-${width}.png`) });
     assert.equal(page.url(), address);

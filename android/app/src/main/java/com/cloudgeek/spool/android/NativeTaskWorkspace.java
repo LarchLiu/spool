@@ -126,7 +126,6 @@ final class NativeTaskWorkspace extends Dialog {
         });
     header = ui.row();
     header.setPadding(ui.dp(8), ui.dp(12), ui.dp(8), ui.dp(12));
-    header.addView(ui.icon("chevron_left", 18, ui.t("Back"), this::back));
     headerMark = ui.decorativeIcon(screen.equals("kanban") ? "columns" : "list_todo", 19);
     headerMark.setImageTintList(android.content.res.ColorStateList.valueOf(ui.primary));
     LinearLayout.LayoutParams markParams = new LinearLayout.LayoutParams(ui.dp(19), ui.dp(19));
@@ -137,7 +136,7 @@ final class NativeTaskWorkspace extends Dialog {
     title.setEllipsize(android.text.TextUtils.TruncateAt.END);
     header.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
     header.addView(ui.icon("refresh", 18, ui.t("Refresh"), this::load));
-    header.addView(ui.icon("close", 18, ui.t("Close"), this::dismiss));
+    header.addView(ui.icon("close", 18, ui.t("Close"), this::back));
     shell.addView(header);
     toolbar = ui.row();
     shell.addView(toolbar);
@@ -389,7 +388,17 @@ final class NativeTaskWorkspace extends Dialog {
     handler.removeCallbacks(poll);
     loadingPath = path;
     loadingDepth = depth;
-    if (lastValue.isEmpty()) {
+    boolean enteringPlanning = screen.equals("kanban") && selected.isEmpty()
+        && (toolbar.getVisibility() != View.VISIBLE
+            || !(toolbar.getChildAt(0) instanceof NativeProjectPluginToolbar));
+    if (enteringPlanning) {
+      tabs(true);
+      taskNavigationScroll.setVisibility(View.GONE);
+      taskHeading.setVisibility(View.GONE);
+      taskActionScroll.setVisibility(View.GONE);
+      body.removeAllViews();
+    }
+    if (enteringPlanning || lastValue.isEmpty()) {
       notice.setText(ui.t("Loading…"));
       notice.setVisibility(View.VISIBLE);
     }
@@ -780,8 +789,7 @@ final class NativeTaskWorkspace extends Dialog {
 
   private String choice(NativeSelect input) { return input.value(); }
 
-  private void tabs() {
-    boolean planning = screen.equals("kanban") && selected.isEmpty();
+  private void tabs(boolean planning) {
     header.setVisibility(View.GONE);
     headerMark.setImageDrawable(NativeIcons.drawable(ui.context,
         screen.equals("kanban") ? "columns" : "list_todo", ui.primary, ui.dp(19)));
@@ -791,6 +799,7 @@ final class NativeTaskWorkspace extends Dialog {
     if (planning) {
       planningToggle = ui.icon("menu", 17, ui.t("Collections"), this::planningNavigation);
       planningToggle.setSelected(planningDrawer != null);
+      planningToggle.setEnabled(board != null);
       NativeProjectPluginToolbar bar = new NativeProjectPluginToolbar(ui,
           planningToggle, "columns", ui.t("Kanban"), projectName);
       NativeTabs modes = new NativeTabs(ui, ui.t("View"), NativeTabs.Size.COMPACT);
@@ -803,19 +812,28 @@ final class NativeTaskWorkspace extends Dialog {
       LinearLayout.LayoutParams modeBounds = new LinearLayout.LayoutParams(ui.dp(148), -2);
       bar.addView(modes, modeBounds);
       bar.onCompactChanged = compact -> {
-        modeBounds.width = ui.dp(compact ? 78 : 148);
+        modeBounds.width = ui.dp(compact ? 84 : 148);
         for (String mode : List.of("kanban", "table")) {
           Button option = modes.button(mode);
+          String icon = mode.equals("kanban") ? "columns" : "list";
+          LinearLayout.LayoutParams bounds = (LinearLayout.LayoutParams) option.getLayoutParams();
+          bounds.width = compact ? 0 : -2;
+          bounds.setMarginEnd(compact && mode.equals("table") ? 0 : ui.dp(4));
           option.setText(compact ? "" : option.getContentDescription());
-          option.setMinimumWidth(ui.dp(compact ? 28 : 64));
-          option.setCompoundDrawablePadding(ui.dp(compact ? 0 : 6));
-          option.setPadding(ui.dp(compact ? 7 : 8), ui.dp(compact ? 0 : 6),
-              ui.dp(compact ? 7 : 8), ui.dp(compact ? 0 : 6));
+          option.setMinimumWidth(ui.dp(compact ? 0 : 64));
+          if (compact) {
+            int iconSize = ui.dp(14);
+            // A top compound drawable centers itself horizontally; pad it to the segment's center.
+            option.setCompoundDrawablesRelative(null,
+                NativeIcons.drawable(ui.context, icon, option.getCurrentTextColor(), iconSize), null, null);
+            option.setCompoundDrawablePadding(0);
+            option.setPadding(0, (ui.dp(modes.tabHeight()) - iconSize) / 2, 0, 0);
+          } else {
+            ui.setButtonIcon(option, icon, 14, false);
+            option.setPadding(ui.dp(8), ui.dp(6), ui.dp(8), ui.dp(6));
+          }
         }
       };
-      bar.addView(ui.icon("list_todo", 15, ui.t("Project tasks"), () -> {
-        screen = "tasks"; selected = ""; load();
-      }));
       bar.addView(ui.icon("refresh", 15, ui.t("Refresh"), this::load));
       bar.addView(ui.icon("close", 16, ui.t("Close"), this::dismiss));
       toolbar.addView(bar, new LinearLayout.LayoutParams(-1, ui.dp(56)));
@@ -823,7 +841,6 @@ final class NativeTaskWorkspace extends Dialog {
     }
     LinearLayout bar = ui.row();
     bar.setPadding(ui.dp(8), 0, ui.dp(8), 0);
-    bar.addView(ui.icon("chevron_left", 18, ui.t("Back"), this::dismiss));
     ImageView mark = ui.decorativeIcon("list_todo", 19);
     mark.setImageTintList(android.content.res.ColorStateList.valueOf(ui.primary));
     LinearLayout.LayoutParams markBounds = new LinearLayout.LayoutParams(ui.dp(19), ui.dp(19));
@@ -843,6 +860,7 @@ final class NativeTaskWorkspace extends Dialog {
       }));
     }
     bar.addView(ui.icon("refresh", 16, ui.t("Refresh"), this::load));
+    bar.addView(ui.icon("close", 16, ui.t("Close"), this::dismiss));
     toolbar.addView(bar, new LinearLayout.LayoutParams(-1, ui.dp(56)));
   }
 
@@ -869,7 +887,7 @@ final class NativeTaskWorkspace extends Dialog {
             if (!closed) scroll.scrollTo(0, position);
           });
     }
-    tabs();
+    tabs(planning);
     taskNavigationScroll.setVisibility(wideTasks() ? View.VISIBLE : View.GONE);
     if (wideTasks()) {
       taskNavigation.removeAllViews();
@@ -1073,8 +1091,7 @@ final class NativeTaskWorkspace extends Dialog {
     if (spec == null) return;
     taskHeading.setVisibility(View.VISIBLE);
     LinearLayout titleBar = ui.row();
-    titleBar.setPadding(ui.dp(12), ui.dp(14), ui.dp(16), ui.dp(10));
-    titleBar.addView(ui.icon("chevron_left", 17, ui.t("Close"), this::back));
+    titleBar.setPadding(ui.dp(20), ui.dp(14), ui.dp(8), ui.dp(10));
     LinearLayout titles = ui.column();
     String id = value.optString("id");
     TextView identifier = ui.text(id.substring(0, Math.min(8, id.length())), 10, ui.muted);
@@ -1085,10 +1102,9 @@ final class NativeTaskWorkspace extends Dialog {
     title.setEllipsize(android.text.TextUtils.TruncateAt.END);
     title.setPadding(0, ui.dp(4), ui.dp(8), 0);
     titles.addView(title);
-    LinearLayout.LayoutParams titleBounds = new LinearLayout.LayoutParams(0, -2, 1);
-    titleBounds.setMarginStart(ui.dp(8));
-    titleBar.addView(titles, titleBounds);
+    titleBar.addView(titles, new LinearLayout.LayoutParams(0, -2, 1));
     titleBar.addView(taskBadge(value));
+    titleBar.addView(ui.icon("close", 17, ui.t("Close"), this::back));
     taskHeading.addView(titleBar);
     NativeTabs detailTabs = new NativeTabs(ui, ui.t("Tasks"), NativeTabs.Size.COMPACT);
     String[] names = {"Requirements", "Execution", "Result", "Action history"};

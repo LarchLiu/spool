@@ -537,15 +537,6 @@ export function KanbanBoard({
             ]}
           />
           <button
-            className="tf-board-task-link"
-            aria-label={t("Project tasks")}
-            title={t("Project tasks")}
-            onClick={() => openTask({ project_id: project.id, id: "" } as Task)}
-          >
-            <ListTodo size={15} />
-            <span>{t("Project tasks")}</span>
-          </button>
-          <button
             className="icon"
             aria-label={t("Refresh")}
             title={t("Refresh")}

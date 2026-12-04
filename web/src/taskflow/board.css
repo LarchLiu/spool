@@ -58,13 +58,6 @@
   background: transparent;
   color: var(--muted);
 }
-.tf-board .tf-board-task-link {
-  background: var(--surface);
-  border-color: var(--line);
-  border-radius: 7px;
-  padding: 6px 9px;
-  white-space: nowrap;
-}
 .tf-board .tf-view-tabs {
   --tab-height: 28px;
   --tab-min-width: 64px;
@@ -566,12 +559,6 @@
   .tf-board-brand,
   .tf-board-actions {
     gap: 6px;
-  }
-  .tf-board-task-link > span {
-    display: none;
-  }
-  .tf-board .tf-board-task-link {
-    padding: 7px;
   }
   .tf-board .tf-view-tabs {
     --tab-min-width: 28px;

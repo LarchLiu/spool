@@ -642,7 +642,8 @@ public class NativeMeetingTest {
             NativeMeetingWindow window = meetingWindow(ui, capture, "local-meeting", "local-meeting");
             try {
                 View root = window.getWindow().getDecorView();
-                assertText(root, "Recorded time 00:00  ·  Recording");
+                assertText(root, "Recording");
+                assertText(root, "00:00");
                 var meter = (NativeMeetingWaveform) find(root, view -> view instanceof NativeMeetingWaveform);
                 assertNotNull(meter);
                 assertEquals("Microphone level", meter.getContentDescription());
@@ -654,16 +655,18 @@ public class NativeMeetingTest {
 
                 take.captured(pcm, 0, pcm.length);
                 idle(250);
-                assertText(root, "Recorded time 00:01  ·  Recording");
+                assertText(root, "Recording");
+                assertText(root, "00:01");
                 assertText(root, "Uploaded 00:00  ·  Pending upload 00:01");
                 assertEquals(0f, meter.createAccessibilityNodeInfo().getRangeInfo().getCurrent(), 0f);
                 Bitmap silence = drawMeter(meter);
-                assertEquals(ui.muted, silence.getPixel(316, 15));
+                assertEquals(ui.primary, silence.getPixel(316, 15));
                 assertEquals(0, silence.getPixel(316, 2));
 
                 take.captured(pcm, 0, pcm.length - 1280);
                 capture.control(take.token, MeetingRecorderService.PAUSE);
-                assertText(root, "Recorded time 00:01  ·  " + ui.t("meetings.statusPausing"));
+                assertText(root, ui.t("meetings.statusPausing"));
+                assertText(root, "00:01");
                 assertText(root, "Resume recording");
                 assertText(root, "Stop recording");
                 assertPlayback(root, false);
@@ -678,9 +681,10 @@ public class NativeMeetingTest {
                 assertNotNull(pausedMeter);
                 assertEquals(1f, pausedMeter.createAccessibilityNodeInfo().getRangeInfo().getCurrent(), 0f);
                 Bitmap paused = drawMeter(pausedMeter);
-                assertEquals(ui.muted, paused.getPixel(316, 2));
+                assertEquals(ui.primary, paused.getPixel(316, 2));
                 idle(1250);
-                assertText(pausedRoot, "Recorded time 00:02  ·  Paused");
+                assertText(pausedRoot, "Paused");
+                assertText(pausedRoot, "00:02");
                 assertPlayback(pausedRoot, false);
                 assertTrue(paused.sameAs(drawMeter(pausedMeter)));
                 capture.control(take.token, MeetingRecorderService.RESUME);
@@ -688,7 +692,8 @@ public class NativeMeetingTest {
                 take.captured(pcm, 0, pcm.length);
                 idle(250);
                 View resumedRoot = window.getWindow().getDecorView();
-                assertText(resumedRoot, "Recorded time 00:03  ·  Recording");
+                assertText(resumedRoot, "Recording");
+                assertText(resumedRoot, "00:03");
                 var resumedMeter = (NativeMeetingWaveform) find(resumedRoot, view -> view instanceof NativeMeetingWaveform);
                 assertEquals(0f, resumedMeter.createAccessibilityNodeInfo().getRangeInfo().getCurrent(), 0f);
                 assertEquals(3000, capture.snapshot().duration());
@@ -697,6 +702,119 @@ public class NativeMeetingTest {
                 capture.control(take.token, MeetingRecorderService.STOP);
                 assertNull(find(root, view -> view instanceof NativeMeetingWaveform));
                 assertPlayback(root, true);
+            } finally { window.dismiss(); }
+        } finally { ReflectionHelpers.setField(capture, "active", null); }
+    }
+
+    @Test @Config(qualifiers = "w360dp-h800dp-mdpi") @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void recordingInspectorAndPollKeepTheActiveTakeAndUploadProgress() throws Exception {
+        NativeMeetingCapture capture = NativeMeetingCapture.get(RuntimeEnvironment.getApplication());
+        var take = new NativeMeetingCapture.Take(project, "版本发布周会", "示例项目", "zh-CN");
+        take.job = new NativeMeetingSpool(tmp.newFolder()).create(project, take.title, "Android");
+        take.job.identify("local-meeting");
+        take.mode = NativeMeetingCapture.Mode.RECORDING;
+        short[] firstChunk = new short[NativeMeetingSpool.CHUNK_SAMPLES];
+        take.captured(firstChunk, 0, firstChunk.length);
+        take.job.add(firstChunk, firstChunk.length);
+        take.job.acknowledge((NativeMeetingSpool.Chunk) take.job.nextUpload());
+        take.captured(firstChunk, 0, 10 * NativeMeetingSpool.RATE);
+        short[] bucket = new short[NativeMeetingSpool.RATE * NativeMeetingCapture.WAVEFORM_BUCKET_MS / 1000];
+        int[] levels = {3, 10, 23, 48, 70, 43, 56, 31, 16, 9, 3, 3, 13, 36, 54, 29, 75, 57, 22, 14,
+                8, 4, 6, 19, 34, 62, 80, 52, 26, 39, 20, 12, 4, 8, 28, 49, 71, 53, 32, 18};
+        for (int level : levels) {
+            bucket[0] = (short) (level * 327);
+            take.captured(bucket, 0, bucket.length);
+        }
+
+        JSONObject detail = new JSONObject().put("id", take.job.id).put("title", take.title)
+                .put("status", "recording").put("device", "Android").put("can_manage", true)
+                .put("duration_ms", 30_000).put("uploaded_ms", 30_000)
+                .put("speakers", new JSONObject().put("speaker-1", "说话人 1").put("speaker-2", "说话人 2"))
+                .put("segments", new JSONArray()
+                        .put(new JSONObject().put("id", "segment-1").put("speaker", "speaker-1").put("start_ms", 2_000).put("end_ms", 8_000).put("text", "先确认这次发布的范围，再讨论上线前的检查项。"))
+                        .put(new JSONObject().put("id", "segment-2").put("speaker", "speaker-2").put("start_ms", 11_000).put("end_ms", 17_000).put("text", "移动端的回归已经跑完，接下来核对桌面端的窗口表现。"))
+                        .put(new JSONObject().put("id", "segment-3").put("speaker", "speaker-1").put("start_ms", 22_000).put("end_ms", 29_000).put("text", "我们把剩下的检查项整理到看板，方便跟进。")));
+        var auth = new NativeMeetingNetwork.Login(project.server(), project.origin(), project.account(), null, "mock-token", take.language);
+        AtomicInteger reads = new AtomicInteger();
+        ReflectionHelpers.setField(capture, "active", take);
+        try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+            var ui = new NativeUi(controller.get(), false, take.language);
+            var window = new NativeMeetingWindow(ui, project, capture, take.projectName, () -> auth, Runnable::run,
+                    (title, failed) -> fail("Refreshing should not start a new recording"), id -> {}, "",
+                    (login, scope) -> new NativeMeetingApi() {
+                        @Override public void close() {}
+                        @Override public void verify() {}
+                        @Override public JSONObject request(String id, String action, JSONObject body) {
+                            assertEquals(take.job.id, id);
+                            assertEquals("read", action);
+                            reads.incrementAndGet();
+                            return detail;
+                        }
+                    });
+            window.show();
+            try {
+                idle(0);
+                View root = window.getWindow().getDecorView();
+                var before = capture.snapshot();
+                assertNull(find(root, v -> ui.t("Refresh").equals(v.getContentDescription())));
+                assertFalse(assertText(root, ui.t("Retry")).isShown());
+                assertEquals(1, reads.get());
+                View inspector = find(root, v -> ui.t("meetings.details").equals(v.getContentDescription()));
+                assertNotNull(inspector);
+                assertFalse(inspector.isSelected());
+                assertText(root, "正在录音");
+                assertText(root, "00:43");
+                assertText(root, "已上传 00:30  ·  待上传 00:13");
+                View waveform = find(root, v -> v instanceof NativeMeetingWaveform);
+                assertNotNull(waveform);
+                layoutMeeting(root, 360);
+                assertTrue(assertText(root, ui.t("meetings.pause")).isShown());
+                assertTrue(assertText(root, ui.t("meetings.stop")).isShown());
+                ProjectPluginScreenshots.capture(root, "meetings-recording", "android-recording-360");
+
+                assertTrue(inspector.performClick());
+                idle(250);
+                layoutMeeting(root, 360);
+                assertTrue(inspector.isSelected());
+                assertTrue(assertText(root, "录音与转录").isShown());
+                NativeDrawer drawer = (NativeDrawer) find(root, v -> v instanceof NativeDrawer);
+                assertTrue(assertText(drawer, "设备").isShown());
+                assertTrue(assertText(drawer, "Android").isShown());
+                assertTrue(assertText(drawer, "项目").isShown());
+                assertTrue(assertText(drawer, "示例项目").isShown());
+                assertTrue(assertText(drawer, "00:43").isShown());
+                assertTrue(assertText(drawer, "00:30").isShown());
+                View rename = find(drawer, v -> ui.t("meetings.renameSpeaker", "speaker", "说话人 1").equals(v.getContentDescription()));
+                assertNotNull(rename);
+                ProjectPluginScreenshots.capture(root, "meetings-recording", "android-inspector-360");
+                assertTrue(rename.performClick());
+                AlertDialog editor = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+                assertTrue(editor.isShowing());
+                assertEquals("说话人 1", ((android.widget.EditText) find(editor.getWindow().getDecorView(), v -> v instanceof android.widget.EditText)).getText().toString());
+                editor.getButton(AlertDialog.BUTTON_NEGATIVE).performClick();
+                idle(3_750);
+                assertEquals(2, reads.get());
+                assertEquals(before, capture.snapshot());
+                assertTrue(find(drawer, v -> ui.t("Close sidebar").equals(v.getContentDescription())).performClick());
+                idle(250);
+                assertTrue(window.isShowing());
+                assertFalse(inspector.isSelected());
+                assertSame(waveform, find(root, v -> v instanceof NativeMeetingWaveform));
+                assertEquals(before, capture.snapshot());
+
+                layoutMeeting(root, 1024);
+                assertTrue(inspector.performClick());
+                layoutMeeting(root, 1024);
+                assertTrue(inspector.isSelected());
+                assertNull(find(root, v -> v instanceof NativeDrawer));
+                assertTrue(assertText(root, "录音与转录").isShown());
+                View stop = assertText(root, ui.t("meetings.stop"));
+                int[] stopAt = new int[2], meterAt = new int[2];
+                stop.getLocationInWindow(stopAt);
+                waveform.getLocationInWindow(meterAt);
+                assertTrue("Wide recording controls belong in the capture card above the waveform",
+                        stopAt[1] + stop.getHeight() <= meterAt[1]);
+                ProjectPluginScreenshots.capture(root, "meetings-recording", "android-recording-1024");
             } finally { window.dismiss(); }
         } finally { ReflectionHelpers.setField(capture, "active", null); }
     }
@@ -909,6 +1027,12 @@ public class NativeMeetingTest {
         ReflectionHelpers.setField(window, "detail", detail);
         window.show();
         return window;
+    }
+
+    private static void layoutMeeting(View root, int width) {
+        root.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.EXACTLY));
+        root.layout(0, 0, width, 800);
     }
 
     private static void assertPlayback(View root, boolean allowed) {

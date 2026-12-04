@@ -50,12 +50,15 @@ public class NativeTaskWorkspaceTest {
       layout(root, 360, 800);
       View toolbar = (View) description(root, "Collections").getParent();
       assertTrue(text(toolbar, "Example").isShown());
+      assertNull(description(toolbar, "Project tasks"));
       assertFalse(text(toolbar, "Kanban").isShown());
       toolbar.measure(View.MeasureSpec.makeMeasureSpec(ui.dp(900), View.MeasureSpec.EXACTLY),
           View.MeasureSpec.makeMeasureSpec(ui.dp(56), View.MeasureSpec.EXACTLY));
       toolbar.layout(0, 0, ui.dp(900), ui.dp(56));
       assertTrue(text(toolbar, "Kanban").isShown());
       assertTrue(text(toolbar, "Kanban").getRight() <= text(toolbar, "Example").getLeft());
+      assertNull(description(toolbar, "Project tasks"));
+      assertEquals("Table", ((Button) description(toolbar, "Table")).getText().toString());
       layout(root, 360, 800);
       assertNotNull(text(root, "Review the output"));
       assertNull(text(root, "Export Markdown"));
@@ -102,6 +105,98 @@ public class NativeTaskWorkspaceTest {
   }
 
   @Test @Config(qualifiers = "w360dp-h800dp-mdpi")
+  public void compactPlanningUsesItsOwnToolbarWhileLoadingAndOnRetry() throws Exception {
+    try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+      NativeUi ui = new NativeUi(controller.get(), false, "en");
+      List<NativeFileBrowser.Completion> replies = new ArrayList<>();
+      NativeTaskWorkspace window = new NativeTaskWorkspace(ui, "project-one", "owner", "Example",
+          "kanban", (path, done) -> {
+            if (path.equals("/api/profiles")) done.done(new JSONObject(), null);
+            else replies.add(done);
+          }, (path, input, done) -> fail("Loading should not write"));
+      window.show();
+      try {
+        View root = window.getWindow().getDecorView();
+        layout(root, 360, 800);
+        assertTrue(text(root, "Loading…").isShown());
+        View back = description(root, "Back");
+        assertTrue("The generic back arrow should not be visible", back == null || !back.isShown());
+        View collections = description(root, "Collections");
+        assertTrue(collections.isShown());
+        assertFalse(collections.isEnabled());
+        View toolbar = (View) collections.getParent();
+        assertTrue(text(toolbar, "Example").isShown());
+        assertTrue(description(toolbar, "Close").isShown());
+
+        replies.get(0).done(null, new java.io.IOException("Board unavailable"));
+        assertTrue(text(root, "Board unavailable").isShown());
+        assertTrue(description(toolbar, "Refresh").performClick());
+        assertTrue(text(root, "Loading…").isShown());
+        replies.get(1).done(new JSONObject().put("items", new JSONArray()), null);
+        layout(root, 360, 800);
+        assertFalse(notice(root).isShown());
+        assertTrue(description(root, "Collections").isEnabled());
+      } finally { window.dismiss(); }
+    }
+  }
+
+  @Test
+  public void taskToolbarsCloseFromTheRightWhileLoadingInTheListAndInDetails() throws Exception {
+    for (int width : new int[] {360, 1024}) {
+      RuntimeEnvironment.setQualifiers("w" + width + "dp-h800dp-mdpi");
+      try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+        var ui = new NativeUi(controller.get(), false, "en");
+        JSONObject detail = task();
+        JSONObject tasks = new JSONObject().put("items", new JSONArray().put(detail));
+        List<NativeFileBrowser.Completion> listRequests = new ArrayList<>();
+        var window = new NativeTaskWorkspace(ui, "project-one", "owner", "Example", "tasks",
+            (path, done) -> {
+              if (path.endsWith("/task-one")) done.done(detail, null);
+              else if (path.endsWith("/diff")) done.done(new JSONObject(), null);
+              else listRequests.add(done);
+            }, (path, input, done) -> fail("Closing a task should not write"));
+        window.show();
+        try {
+          View root = window.getWindow().getDecorView();
+          layout(root, width, 800);
+          assertTrue(text(root, "Loading…").isShown());
+          assertRightmostClose((LinearLayout) text(root, "Example").getParent());
+
+          listRequests.get(0).done(tasks, null);
+          layout(root, width, 800);
+          assertRightmostClose((LinearLayout) button(root, "New task").getParent());
+          assertTrue(description(root, "Fix cancellation · Awaiting review").performClick());
+          layout(root, width, 800);
+          View tabs = button(root, "Requirements");
+          assertNotNull(tabs);
+          while (!(tabs instanceof NativeTabs)) tabs = (View) tabs.getParent();
+          LinearLayout heading = (LinearLayout) tabs.getParent();
+          assertTrue(text(heading, "Fix cancellation").isShown());
+          assertTrue(assertRightmostClose((LinearLayout) heading.getChildAt(0)).performClick());
+          assertTrue(window.isShowing());
+          assertEquals("", window.navigationState().getString("selected"));
+          listRequests.get(listRequests.size() - 1).done(tasks, null);
+          layout(root, width, 800);
+          assertNull(button(root, "Requirements"));
+          assertTrue(assertRightmostClose((LinearLayout) button(root, "New task").getParent()).performClick());
+          assertFalse(window.isShowing());
+        } finally { if (window.isShowing()) window.dismiss(); }
+      }
+    }
+  }
+
+  private View assertRightmostClose(LinearLayout toolbar) {
+    assertTrue(toolbar.isShown());
+    assertNull(description(toolbar, "Back"));
+    View close = description(toolbar, "Close");
+    assertNotNull(close);
+    assertTrue(close.isShown());
+    assertSame(toolbar.getChildAt(toolbar.getChildCount() - 1), close);
+    assertEquals(toolbar.getWidth() - toolbar.getPaddingRight(), close.getRight());
+    return close;
+  }
+
+  @Test @Config(qualifiers = "w360dp-h800dp-mdpi")
   @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
   public void compactEmptyPlanningKeepsColumnsTableAndCreationEntry() throws Exception {
     try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
@@ -115,6 +210,12 @@ public class NativeTaskWorkspaceTest {
         View root = window.getWindow().getDecorView();
         layout(root, 360, 800);
         ProjectPluginScreenshots.capture(root, "kanban-360");
+        Button kanban = (Button) description(root, "Kanban");
+        Button table = (Button) description(root, "Table");
+        assertEquals(kanban.getWidth(), table.getWidth());
+        assertTrue(kanban.isSelected());
+        assertPaintedIconCentered(kanban);
+        assertPaintedIconCentered(table);
         NativeKanbanPager columns = pager(root);
         assertEquals(5, columns.getAdapter().getItemCount());
         View draft = columns.getLayoutManager().findViewByPosition(0);
@@ -125,8 +226,11 @@ public class NativeTaskWorkspaceTest {
         assertTrue(allItems.isShown());
         TextView count = text((View) allItems.getParent(), "0");
         assertEquals(allItems.getRight(), count.getLeft());
-        description(root, "Table").performClick();
+        table.performClick();
         layout(root, 360, 800);
+        table = (Button) description(root, "Table");
+        assertTrue(table.isSelected());
+        assertPaintedIconCentered(table);
         assertNull(pager(root));
         assertTrue(button(root, "Title").isShown());
         assertTrue(button(root, "Add item").isEnabled());
@@ -134,6 +238,24 @@ public class NativeTaskWorkspaceTest {
         assertNotNull(field(root, "Title"));
       } finally { window.dismiss(); }
     }
+  }
+
+  private void assertPaintedIconCentered(Button tab) {
+    var image = android.graphics.Bitmap.createBitmap(tab.getWidth(), tab.getHeight(), android.graphics.Bitmap.Config.ARGB_8888);
+    try {
+      tab.draw(new android.graphics.Canvas(image));
+      int left = image.getWidth(), right = -1, top = image.getHeight(), bottom = -1;
+      for (int y = 0; y < image.getHeight(); y++) for (int x = 0; x < image.getWidth(); x++) {
+        if (android.graphics.Color.alpha(image.getPixel(x, y)) < 64) continue;
+        left = Math.min(left, x);
+        right = Math.max(right, x);
+        top = Math.min(top, y);
+        bottom = Math.max(bottom, y);
+      }
+      assertTrue(tab.getContentDescription() + " icon must paint", right >= left);
+      assertEquals("Icon must be centered horizontally", tab.getWidth() / 2f, (left + right + 1) / 2f, 1f);
+      assertEquals("Icon must be centered vertically", tab.getHeight() / 2f, (top + bottom + 1) / 2f, 1f);
+    } finally { image.recycle(); }
   }
 
   private TextView notice(View root) {
@@ -1277,7 +1399,8 @@ public class NativeTaskWorkspaceTest {
       assertNull(button(root, "Create and execute"));
       assertEquals(List.of("/api/projects/project-one/task-config"), preflight);
 
-      description(root, "Back").performClick();
+      assertTrue(description(root, "Close").performClick());
+      assertTrue(window.isShowing());
       button(root, "New task").performClick();
       window.onBackPressed();
       configReplies.get(1).done(new JSONObject().put("version", 1), null);

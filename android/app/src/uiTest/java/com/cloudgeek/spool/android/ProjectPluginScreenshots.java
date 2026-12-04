@@ -11,7 +11,11 @@ final class ProjectPluginScreenshots {
     private ProjectPluginScreenshots() {}
 
     static void capture(View view, String name) throws IOException {
-        Path directory = Path.of(System.getProperty("spool.ui.artifacts"), "project-plugin-empty");
+        capture(view, "project-plugin-empty", name);
+    }
+
+    static void capture(View view, String group, String name) throws IOException {
+        Path directory = Path.of(System.getProperty("spool.ui.artifacts"), group);
         Files.createDirectories(directory);
         Bitmap image = Bitmap.createBitmap(view.getWidth(), view.getHeight(), Bitmap.Config.ARGB_8888);
         try (var output = Files.newOutputStream(directory.resolve(name + ".png"))) {

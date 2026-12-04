@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
   type FormEvent,
+  type ReactNode,
 } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -13,11 +14,14 @@ import {
   Cloud,
   Menu,
   Mic,
+  PanelRightClose,
+  PanelRightOpen,
   Pause,
   Pencil,
   Play,
   Square,
   Users,
+  X,
 } from "lucide-react";
 import en from "../../locales/en.json";
 import { AgentIcon } from "./agent-icon";
@@ -290,6 +294,20 @@ function Meetings({
   const [listError, setListError] = useState("");
   const [explicit, setExplicit] = useState(urlMeeting);
   const [archive, setArchive] = useState(false);
+  const [wideInspector, setWideInspector] = useState(() =>
+    !matchMedia("(max-width: 940px)").matches,
+  );
+  const [inspectorChoice, setInspectorChoice] = useState<{
+    id: string;
+    open: boolean;
+  }>();
+  const inspectorToggle = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const media = matchMedia("(max-width: 940px)");
+    const changed = () => setWideInspector(!media.matches);
+    media.addEventListener("change", changed);
+    return () => media.removeEventListener("change", changed);
+  }, []);
   const [refresh, setRefresh] = useState(0);
   const reload = useCallback(() => setRefresh((n) => n + 1), []);
   const [pendingAction, setPendingAction] =
@@ -353,6 +371,7 @@ function Meetings({
   const select = useCallback((id: string | null, push: boolean) => {
     setExplicit(id);
     setArchive(false);
+    setInspectorChoice(undefined);
     const url = new URL(location.href);
     url.searchParams.delete("conversation");
     if (id) url.searchParams.set("meeting", id);
@@ -363,6 +382,7 @@ function Meetings({
     const back = () => {
       setExplicit(urlMeeting());
       setArchive(false);
+      setInspectorChoice(undefined);
     };
     window.addEventListener("popstate", back);
     if (!isDesktopChat())
@@ -390,6 +410,15 @@ function Meetings({
   const list = collection?.meetings ?? [];
   const id = meetingSelection(explicit, local, list);
   const capture = local && (!collection || (local.id ?? "") === id) ? local : undefined;
+  const inspectorID = collection ? id : undefined;
+  const inspector = !!inspectorID && !archive &&
+    (inspectorChoice?.id === inspectorID ? inspectorChoice.open : wideInspector);
+  const floatingInspector = inspector && !wideInspector;
+  function closeInspector() {
+    if (!inspectorID) return;
+    setInspectorChoice({ id: inspectorID, open: false });
+    inspectorToggle.current?.focus();
+  }
   const readOnly =
     (collection?.can_manage_recordings ?? project.can_create) === false;
   const discardLabel = t("meetings.discardLocalRecording");
@@ -431,7 +460,16 @@ function Meetings({
   }
 
   return (
-    <div className={`meeting-room${archive && collection ? " meeting-show-archive" : ""}`}>
+    <div
+      className={`meeting-room${archive && collection ? " meeting-show-archive" : ""}`}
+      onKeyDown={(event) => {
+        if (floatingInspector && event.key === "Escape" && !event.defaultPrevented &&
+            !(event.target instanceof Element && event.target.closest("dialog"))) {
+          event.preventDefault();
+          closeInspector();
+        }
+      }}
+    >
       <header className="meeting-toolbar">
         <div className="meeting-brand">
           <button
@@ -488,6 +526,23 @@ function Meetings({
           >
             <Mic size={15} aria-hidden="true" />
             <span>{recordLabel}</span>
+          </button>
+        )}
+        {inspectorID && (
+          <button
+            ref={inspectorToggle}
+            className="meeting-inspector-toggle"
+            type="button"
+            aria-label={t("meetings.details")}
+            title={t("meetings.details")}
+            aria-controls="meeting-inspector"
+            aria-expanded={inspector}
+            onClick={() => {
+              setArchive(false);
+              setInspectorChoice({ id: inspectorID, open: !inspector });
+            }}
+          >
+            {inspector ? <PanelRightClose size={17} aria-hidden="true" /> : <PanelRightOpen size={17} aria-hidden="true" />}
           </button>
         )}
       </header>
@@ -558,16 +613,18 @@ function Meetings({
           </p>
         )}
         {capture && capture.status !== "starting" && (
-          <Capture
-            state={capture}
-            pending={pending}
-            onControl={control}
-            onDiscard={() => {
-              setControlError("");
-              setConfirmDiscard(capture.local_id);
-            }}
-            t={t}
-          />
+          <div inert={floatingInspector || undefined}>
+            <Capture
+              state={capture}
+              pending={pending}
+              onControl={control}
+              onDiscard={() => {
+                setControlError("");
+                setConfirmDiscard(capture.local_id);
+              }}
+              t={t}
+            />
+          </div>
         )}
         {confirmDiscard && (
           <ReviewDialog
@@ -601,6 +658,9 @@ function Meetings({
             id={id}
             capture={capture}
             projectName={project.name}
+            inspector={inspector}
+            floatingInspector={floatingInspector}
+            closeInspector={closeInspector}
             host={host}
             refresh={refresh}
             reload={reload}
@@ -763,10 +823,45 @@ function MicrophoneLevel({
   );
 }
 
+function MeetingInspector({ floating, close, t, children }: {
+  floating: boolean;
+  close(): void;
+  t: Translator;
+  children: ReactNode;
+}) {
+  const closeButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (floating) closeButton.current?.focus({ preventScroll: true });
+  }, [floating]);
+  return (
+    <>
+      {floating && <div className="meeting-inspector-shade" aria-hidden="true" onClick={close} />}
+      <aside
+        id="meeting-inspector"
+        className={`meeting-inspector${floating ? " meeting-inspector-drawer" : ""}`}
+        aria-label={t("meetings.details")}
+      >
+        {floating && (
+          <div className="meeting-inspector-heading">
+            <h2>{t("meetings.details")}</h2>
+            <button ref={closeButton} type="button" aria-label={t("Close sidebar")} onClick={close}>
+              <X size={17} aria-hidden="true" />
+            </button>
+          </div>
+        )}
+        {children}
+      </aside>
+    </>
+  );
+}
+
 function Detail({
   id,
   capture,
   projectName,
+  inspector,
+  floatingInspector,
+  closeInspector,
   host,
   refresh,
   reload,
@@ -777,6 +872,9 @@ function Detail({
   id: string;
   capture?: LocalMeetingState;
   projectName: string;
+  inspector: boolean;
+  floatingInspector: boolean;
+  closeInspector(): void;
   host: ReturnType<typeof meetingsAPI>;
   refresh: number;
   reload(): void;
@@ -817,7 +915,6 @@ function Detail({
   const [tab, setTab] = useState<"transcript" | "notes" | "tasks">(
     "transcript",
   );
-  const [inspector, setInspector] = useState(false);
   const [editor, setEditor] = useState<{
     label: string;
     value: string;
@@ -999,6 +1096,11 @@ function Detail({
         <p className="meeting-notice" role={loadError ? "alert" : "status"}>
           {loadError || t("Loading…")}
         </p>
+        {inspector && (
+          <MeetingInspector floating={floatingInspector} close={closeInspector} t={t}>
+            <p role="status">{loadError || t("Loading…")}</p>
+          </MeetingInspector>
+        )}
       </>
     );
   const speakers = detail.speakers ?? {};
@@ -1075,12 +1177,12 @@ function Detail({
   const NEW_SPEAKER = ":new";
   return (
     <>
-      <div className="meeting-title-row">
+      <div className="meeting-title-row" inert={floatingInspector || undefined}>
         <div>
           <h1>{detail.title || t("meetings.meeting")}</h1>
           <p>
             {new Date(detail.created_at).toLocaleString(locale)} ·{" "}
-            {t(detail.stale ? "meetings.stale" : statusKeys[detail.status])}
+            {t(capture ? statusKeys[capture.status] : detail.stale ? "meetings.stale" : statusKeys[detail.status])}
           </p>
         </div>
         {detail.can_manage && (
@@ -1101,14 +1203,6 @@ function Detail({
             <Pencil size={15} aria-hidden="true" />
           </button>
         )}
-        <button
-          className="meeting-inspector-toggle"
-          type="button"
-          aria-expanded={inspector}
-          onClick={() => setInspector(!inspector)}
-        >
-          {t("meetings.details")}
-        </button>
       </div>
       {loadError && (
         <p className="meeting-notice" role="status">
@@ -1124,9 +1218,9 @@ function Detail({
           </p>
         )}
       <div
-        className={`meeting-detail-grid${inspector ? " meeting-show-inspector" : ""}`}
+        className={`meeting-detail-grid${inspector && !floatingInspector ? " meeting-show-inspector" : ""}`}
       >
-        <div className="meeting-material">
+        <div className="meeting-material" inert={floatingInspector || undefined}>
           {monitoring ? (
             <MicrophoneLevel waveform={capture?.waveform} t={t} />
           ) : (
@@ -1329,7 +1423,7 @@ function Detail({
             </section>
           )}
         </div>
-        <aside className="meeting-inspector" aria-label={t("meetings.details")}>
+        {inspector && <MeetingInspector floating={floatingInspector} close={closeInspector} t={t}>
           <section>
             <h2>
               <Users size={16} aria-hidden="true" />
@@ -1390,7 +1484,7 @@ function Detail({
               <dd>{projectName}</dd>
             </dl>
           </section>
-        </aside>
+        </MeetingInspector>}
       </div>
       {editor && (
         <Editor

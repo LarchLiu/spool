@@ -73,9 +73,8 @@ public class NativeMeetingReviewTest {
                 assertNull(find(root, text(ui.t("meetings.empty"))));
 
                 api.supported = true;
-                View refresh = find(root, view -> ui.t("Refresh").contentEquals(view.getContentDescription() == null ? "" : view.getContentDescription()));
-                assertNotNull(refresh);
-                refresh.performClick();
+                assertNull(find(root, description(ui.t("Refresh"))));
+                assertTrue(find(root, text(ui.t("Retry"))).performClick());
                 drain(worker);
                 assertNull(find(root, text(ui.t("meetings.serverUnavailable"))));
                 assertNotNull(find(root, text("Cached archive row")));
@@ -94,21 +93,20 @@ public class NativeMeetingReviewTest {
                 };
                 api.missingOnce = true;
                 api.probeStatus = 503;
-                refresh.performClick(); drain(worker);
+                idle(4_000); drain(worker);
                 assertTrue(window.isShowing());
                 assertNotNull(find(root, text(ui.t("meetings.connectionLost"))));
                 assertNull(find(root, text(ui.t("meetings.serverUnavailable"))));
 
                 api.probeStatus = 0;
                 api.missingOnce = true;
-                refresh.performClick(); drain(worker);
+                assertTrue(find(root, text(ui.t("Retry"))).performClick()); drain(worker);
                 assertNotNull(find(root, text("Cached archive row")));
                 assertTrue(record.isEnabled());
                 assertNull(find(root, text(ui.t("meetings.serverUnavailable"))));
 
                 api.visible = false;
-                refresh.performClick();
-                drain(worker);
+                idle(4_000); drain(worker);
                 assertFalse(window.isShowing());
             } finally { if (window.isShowing()) window.dismiss(); }
         }
@@ -136,16 +134,15 @@ public class NativeMeetingReviewTest {
             window.show();
             try {
                 View root = window.getWindow().getDecorView();
-                View refresh = find(root, description(ui.t("Refresh")));
                 drain(worker);
                 assertNotNull(find(root, text("Meeting not found")));
                 assertNull(find(root, text(ui.t("meetings.serverUnavailable"))));
                 api.archive = false;
-                refresh.performClick(); drain(worker);
+                assertTrue(find(root, text(ui.t("Retry"))).performClick()); drain(worker);
                 assertTrue(window.isShowing());
                 assertNotNull(find(root, text(ui.t("meetings.serverUnavailable"))));
                 api.expired = true;
-                refresh.performClick(); drain(worker);
+                assertTrue(find(root, text(ui.t("Retry"))).performClick()); drain(worker);
                 assertFalse(window.isShowing());
             } finally { if (window.isShowing()) window.dismiss(); }
         }
@@ -192,6 +189,8 @@ public class NativeMeetingReviewTest {
                 assertTrue(find(toolbar, description(ui.t("meetings.archive"))).performClick());
                 NativeDrawer drawer = findArchive(root);
                 assertNotNull(find(drawer, text(ui.t("meetings.empty"))));
+                assertNull(find(drawer, description(ui.t("meetings.record"))));
+                assertNull(find(drawer, description(ui.t("Refresh"))));
                 assertTrue(find(drawer, description(ui.t("Close sidebar"))).performClick());
                 idle(250);
                 assertNull(findArchive(root));
@@ -210,7 +209,7 @@ public class NativeMeetingReviewTest {
         try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
             var activity = controller.get();
             var ui = new NativeUi(activity, false, "en");
-            List<String> starts = new ArrayList<>();
+            List<String> starts = new ArrayList<>(), reads = new ArrayList<>();
             var meeting = new JSONObject().put("id", "meeting-1").put("title", "Review").put("status", "complete");
             var window = new NativeMeetingWindow(ui, scope, NativeMeetingCapture.get(activity), "Example Project",
                     this::login, Runnable::run, (title, failed) -> starts.add(title), id -> {}, "meeting-1",
@@ -219,6 +218,7 @@ public class NativeMeetingReviewTest {
                         @Override public void verify() {}
                         @Override public JSONObject request(String id, String action, JSONObject body) throws Exception {
                             assertEquals("read", action);
+                            reads.add(id);
                             return id.isEmpty() ? new JSONObject().put("can_record", true).put("meetings", new JSONArray().put(meeting)) : meeting;
                         }
                     });
@@ -240,7 +240,24 @@ public class NativeMeetingReviewTest {
                 assertNotNull(find(drawer, text("Meeting archive")));
                 assertNull(find(drawer, description("Back")));
                 assertNull(find(toolbar, description("Back")));
-                View record = find(drawer, description("Record"));
+                assertNull(find(drawer, description("Record")));
+                assertNull(find(drawer, description("Refresh")));
+                root.measure(View.MeasureSpec.makeMeasureSpec(360, View.MeasureSpec.EXACTLY),
+                        View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.EXACTLY));
+                root.layout(0, 0, 360, 800);
+                int[] toolbarAt = new int[2], drawerAt = new int[2];
+                toolbar.getLocationInWindow(toolbarAt);
+                drawer.getLocationInWindow(drawerAt);
+                assertTrue("The archive must not cover the main toolbar", drawerAt[1] >= toolbarAt[1] + toolbar.getHeight());
+                assertNull(find(toolbar, description("Refresh")));
+                int requests = reads.size();
+                idle(4_000);
+                assertEquals(List.of(""), reads.subList(requests, reads.size()));
+                View record = find(toolbar, description("Record"));
+                assertTrue(record.isShown());
+                assertEquals("Record", ((TextView) record).getText().toString());
+                assertNotNull(((TextView) record).getCompoundDrawablesRelative()[0]);
+                assertTrue(find(toolbar, description("Close")).getRight() <= toolbar.getWidth());
                 assertTrue(record.isEnabled());
                 assertTrue(record.performClick());
                 AlertDialog prompt = ShadowAlertDialog.getLatestAlertDialog();

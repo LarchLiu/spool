@@ -14,7 +14,7 @@ final class NativeMeetingWaveform extends View {
 
     NativeMeetingWaveform(NativeUi ui, String label) {
         super(ui.context);
-        paint.setColor(ui.muted);
+        paint.setColor(ui.primary);
         maxBarWidth = ui.dp(4);
         minBarHeight = ui.dp(2);
         setContentDescription(label);

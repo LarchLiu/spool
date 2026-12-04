@@ -561,6 +561,7 @@ final class NativeText {
             case "Overview": return "概览";
             case "PDF page {page} of {count}": return "PDF 第 {page} 页，共 {count} 页";
             case "PDF preview": return "PDF 预览";
+            case "PROJECT KNOWLEDGE": return "项目知识库";
             case "Pair": return "配对";
             case "Pairing code": return "配对码";
             case "Pairing code expired. Generate a new code.": return "配对码已过期，请生成新配对码。";
@@ -613,7 +614,6 @@ final class NativeText {
             case "Project panels": return "项目面板";
             case "Project plugin is unavailable": return "项目插件不可用";
             case "Project sandbox · network access requires approval": return "项目目录沙箱 · 网络访问需审批；代我审批不会取消沙箱";
-            case "Project tasks": return "项目任务";
             case "Projects": return "项目";
             case "Prompt": return "任务说明";
             case "Public HTTPS": return "公网 HTTPS";
@@ -1002,6 +1002,7 @@ final class NativeText {
             case "meetings.device": return "设备";
             case "meetings.discardLocalRecording": return "丢弃本地录音";
             case "meetings.discardLocalRecordingConfirm": return "尚未同步的音频将从此设备永久删除，已上传到服务器的音频不会删除。";
+            case "meetings.duration": return "时长";
             case "meetings.editTitle": return "编辑标题";
             case "meetings.empty": return "暂无会议";
             case "meetings.generateNotes": return "生成纪要和待办";
@@ -1021,6 +1022,7 @@ final class NativeText {
             case "meetings.noMatches": return "未找到匹配的段落。";
             case "meetings.noNotes": return "暂无纪要。";
             case "meetings.noNotesAgents": return "没有可用于生成会议纪要和待办的 Agent。";
+            case "meetings.noSpeakers": return "暂未标注说话人。";
             case "meetings.noTasks": return "暂无待办建议。";
             case "meetings.noTranscript": return "暂无转录。";
             case "meetings.notes": return "纪要";
@@ -1041,14 +1043,14 @@ final class NativeText {
             case "meetings.recordingUnavailable": return "此设备正在为另一个项目录音。";
             case "meetings.renameSpeaker": return "重命名 {speaker}";
             case "meetings.resume": return "继续录音";
-            case "meetings.retryNotes": return "重新生成纪要和待办";
-            case "meetings.returnPaused": return "录音已暂停 · 返回会议";
             default: return null;
         }
     }
 
     private static String chinese5(String key) {
         switch (key) {
+            case "meetings.retryNotes": return "重新生成纪要和待办";
+            case "meetings.returnPaused": return "录音已暂停 · 返回会议";
             case "meetings.returnPausing": return "正在暂停录音 · 返回会议";
             case "meetings.returnRecording": return "正在录音 · 返回会议";
             case "meetings.returnResuming": return "正在恢复录音 · 返回会议";
@@ -1057,6 +1059,7 @@ final class NativeText {
             case "meetings.savedLocally": return "待上传录音已保存在此设备上。";
             case "meetings.search": return "搜索转录";
             case "meetings.seek": return "定位录音";
+            case "meetings.selectMeeting": return "选择会议以查看录音与转录。";
             case "meetings.serverUnavailable": return "当前服务器无法使用会议功能。请确认服务端的 Spool 已更新到 0.1.41 或更高版本，然后重试。";
             case "meetings.speakers": return "说话人";
             case "meetings.stale": return "正在等待录音设备";
@@ -1070,6 +1073,7 @@ final class NativeText {
             case "meetings.statusStopping": return "正在结束";
             case "meetings.statusUploading": return "上传中";
             case "meetings.stop": return "结束录音";
+            case "meetings.sync": return "录音与转录";
             case "meetings.tasks": return "待确认待办";
             case "meetings.title": return "会议";
             case "meetings.transcript": return "转录";
@@ -1648,6 +1652,7 @@ final class NativeText {
             case "Overview": return "概要";
             case "PDF page {page} of {count}": return "PDF {count} ページ中 {page} ページ";
             case "PDF preview": return "PDF プレビュー";
+            case "PROJECT KNOWLEDGE": return "プロジェクトナレッジ";
             case "Pair": return "ペア設定";
             case "Pairing code": return "Pairing code";
             case "Pairing code expired. Generate a new code.": return "ペアリングコードの期限が切れました。新しいコードを生成してください。";
@@ -1700,7 +1705,6 @@ final class NativeText {
             case "Project panels": return "プロジェクトパネル";
             case "Project plugin is unavailable": return "プロジェクトプラグインを利用できません";
             case "Project sandbox · network access requires approval": return "プロジェクト内のサンドボックス · ネットワーク接続には承認が必要です";
-            case "Project tasks": return "プロジェクトのタスク";
             case "Projects": return "プロジェクト";
             case "Prompt": return "タスクの指示";
             case "Public HTTPS": return "公開HTTPS";
@@ -2089,6 +2093,7 @@ final class NativeText {
             case "meetings.device": return "端末";
             case "meetings.discardLocalRecording": return "ローカル録音を破棄";
             case "meetings.discardLocalRecordingConfirm": return "未同期の音声はこの端末から完全に削除されます。サーバーにアップロード済みの音声は保持されます。";
+            case "meetings.duration": return "長さ";
             case "meetings.editTitle": return "タイトルを編集";
             case "meetings.empty": return "会議はまだありません";
             case "meetings.generateNotes": return "議事録とタスクを作成";
@@ -2108,6 +2113,7 @@ final class NativeText {
             case "meetings.noMatches": return "一致する区間がありません。";
             case "meetings.noNotes": return "議事録はまだありません。";
             case "meetings.noNotesAgents": return "議事録とタスク候補を作成できるエージェントがありません。";
+            case "meetings.noSpeakers": return "話者はまだ識別されていません。";
             case "meetings.noTasks": return "タスク候補はまだありません。";
             case "meetings.noTranscript": return "文字起こしはまだありません。";
             case "meetings.notes": return "議事録";
@@ -2128,14 +2134,14 @@ final class NativeText {
             case "meetings.recordingUnavailable": return "この端末は別のプロジェクトを録音しています。";
             case "meetings.renameSpeaker": return "{speaker} の名前を変更";
             case "meetings.resume": return "録音を再開";
-            case "meetings.retryNotes": return "議事録とタスクを再作成";
-            case "meetings.returnPaused": return "録音一時停止中・会議に戻る";
             default: return null;
         }
     }
 
     private static String japanese5(String key) {
         switch (key) {
+            case "meetings.retryNotes": return "議事録とタスクを再作成";
+            case "meetings.returnPaused": return "録音一時停止中・会議に戻る";
             case "meetings.returnPausing": return "録音を一時停止しています・会議に戻る";
             case "meetings.returnRecording": return "録音中・会議に戻る";
             case "meetings.returnResuming": return "録音を再開しています・会議に戻る";
@@ -2144,6 +2150,7 @@ final class NativeText {
             case "meetings.savedLocally": return "アップロード待ちの録音はこの端末に保存されています。";
             case "meetings.search": return "文字起こしを検索";
             case "meetings.seek": return "再生位置";
+            case "meetings.selectMeeting": return "会議を選択して録音と文字起こしを確認します。";
             case "meetings.serverUnavailable": return "このサーバーでは会議を利用できません。サーバー側の Spool が 0.1.41 以降であることを確認してから、もう一度お試しください。";
             case "meetings.speakers": return "話者";
             case "meetings.stale": return "録音端末を待っています";
@@ -2157,6 +2164,7 @@ final class NativeText {
             case "meetings.statusStopping": return "終了中";
             case "meetings.statusUploading": return "アップロード中";
             case "meetings.stop": return "録音を終了";
+            case "meetings.sync": return "録音と文字起こし";
             case "meetings.tasks": return "タスク候補";
             case "meetings.title": return "会議";
             case "meetings.transcript": return "文字起こし";
@@ -2205,6 +2213,7 @@ final class NativeText {
             case "meetings.device": return "Device";
             case "meetings.discardLocalRecording": return "Discard local recording";
             case "meetings.discardLocalRecordingConfirm": return "Unsynced audio will be permanently removed from this device. Audio already uploaded to the server will be kept.";
+            case "meetings.duration": return "Duration";
             case "meetings.editTitle": return "Edit title";
             case "meetings.empty": return "No meetings yet";
             case "meetings.generateNotes": return "Generate notes and tasks";
@@ -2224,6 +2233,7 @@ final class NativeText {
             case "meetings.noMatches": return "No matching segments.";
             case "meetings.noNotes": return "No notes yet.";
             case "meetings.noNotesAgents": return "No Agents are available to generate notes and suggested tasks.";
+            case "meetings.noSpeakers": return "No speakers have been identified yet.";
             case "meetings.noTasks": return "No suggested tasks yet.";
             case "meetings.noTranscript": return "No transcript yet.";
             case "meetings.notes": return "Notes";
@@ -2254,6 +2264,7 @@ final class NativeText {
             case "meetings.savedLocally": return "Audio waiting to upload is saved on this device.";
             case "meetings.search": return "Search transcript";
             case "meetings.seek": return "Seek recording";
+            case "meetings.selectMeeting": return "Select a meeting to view its recording and transcript.";
             case "meetings.serverUnavailable": return "Meetings are unavailable on this server. Make sure the server is running Spool 0.1.41 or later, then try again.";
             case "meetings.speakers": return "Speakers";
             case "meetings.stale": return "Waiting for the recording device";
@@ -2267,6 +2278,7 @@ final class NativeText {
             case "meetings.statusStopping": return "Stopping";
             case "meetings.statusUploading": return "Uploading";
             case "meetings.stop": return "Stop recording";
+            case "meetings.sync": return "Recording and transcription";
             case "meetings.tasks": return "Suggested tasks";
             case "meetings.title": return "Meetings";
             case "meetings.transcript": return "Transcript";
