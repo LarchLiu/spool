@@ -1027,7 +1027,8 @@ public class NativeMeetingTest {
                 assertTrue(claude.performClick());
                 assertText(dialog.body, ui.t("meetings.notesSendTo", "agent", "Claude Code"));
                 assertNotNull(find(dialog.body, v -> v instanceof TextView text
-                        && text.getText().toString().contains("original transcript will be sent if it fits")));
+                        && text.getText().toString().contains("original transcript is used if it fits")
+                        && text.getText().toString().contains("manually assigned speaker names")));
                 NativeReasoningSlider slider = (NativeReasoningSlider) find(dialog.body, v -> v instanceof NativeReasoningSlider);
                 assertNotNull(slider);
                 assertTrue(slider.onKeyDown(KeyEvent.KEYCODE_DPAD_RIGHT, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT)));

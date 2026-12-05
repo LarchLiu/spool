@@ -515,8 +515,15 @@ func TestMeetingNotesConflictingSelectionsReserveOnlyOneBackend(t *testing.T) {
 		t.Fatalf("fixture did not persist the completed native turn: %s", chat.Status)
 	}
 	w := apiRequest(a, http.MethodGet, path, "", cookie, csrf)
-	if view := decodeMeetingHTTP[meetingNotesView](t, w, http.StatusOK); view.Status != chatmodel.StatusFailed || view.meetingNotesLink != accepted.link || view.Notes != "" || len(view.TaskSuggestions) != 0 {
+	view := decodeMeetingHTTP[meetingNotesView](t, w, http.StatusOK)
+	if view.Status != chatmodel.StatusFailed || view.meetingNotesLink != accepted.link || view.Notes != "" || len(view.TaskSuggestions) != 0 {
 		t.Fatalf("review accepted malformed native output: %s", w.Body)
+	}
+	for _, include := range []bool{false, true} {
+		got, err := a.codeModeMeetingStatus(t.Context(), owner.ID, project.ID, id, include)
+		if err != nil || got.NotesStatus != string(view.Status) || got.meetingNotesLink == nil || *got.meetingNotesLink != view.meetingNotesLink || got.Notes != "" || len(got.TaskSuggestions) != 0 {
+			t.Fatalf("include_results=%v: Code Mode diverged from the meeting page: %+v, %v", include, got, err)
+		}
 	}
 }
 
@@ -581,6 +588,12 @@ func TestMeetingNotesHistoryUnavailableDoesNotReplaceCompletedChat(t *testing.T)
 					expectMeetingHTTP(t, w, http.StatusServiceUnavailable)
 					if !strings.Contains(w.Body.String(), "Native session history is unavailable") {
 						t.Fatalf("wrong history error: %s", w.Body)
+					}
+				}
+				for _, include := range []bool{false, true} {
+					view, err := a.codeModeMeetingStatus(t.Context(), owner.ID, project.ID, id, include)
+					if err != nil || view.NotesStatus != "unavailable" || view.meetingNotesLink == nil || *view.meetingNotesLink != first || view.Notes != "" || len(view.TaskSuggestions) != 0 {
+						t.Fatalf("include_results=%v: unreadable notes appeared retryable or complete: %+v, %v", include, view, err)
 					}
 				}
 				if duplicate := decodeMeetingHTTP[meetingNotesLink](t, post(backend, ""), http.StatusOK); duplicate != first {

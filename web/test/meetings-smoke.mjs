@@ -953,7 +953,7 @@ try {
         assert.equal(await count.getAttribute("max"), "4");
         assert.equal(await submitDialogue.isEnabled(), false);
         await chooseHigh(dialog, dialog.getByRole("button", { name: "Codex fixture model" }));
-        await dialog.getByText(/sent to Codex and its model provider.*No audio.*may change speaker assignments.*text and timestamps/).waitFor();
+        await dialog.getByText(/dialogue text, segment IDs, timestamps.*sent to Codex and its model provider.*identifying details.*No recording/).waitFor();
         await count.fill("5");
         await submitDialogue.click();
         assert.deepEqual(dialogueWrites, []);
@@ -1199,7 +1199,7 @@ try {
         assert.equal(await codex.getAttribute("aria-pressed"), "false");
         assert.equal(await submit.isEnabled(), false);
         await chooseHigh(confirm, codex);
-        await confirm.getByText(/sent to Codex and its model provider.*exceeds the processing limit.*original transcript will be sent if it fits/).waitFor();
+        await confirm.getByText(/sent to Codex and its model provider.*original transcript.*manually assigned speaker names/).waitFor();
         assert.equal(await confirm.getByText(/Context is preserved/).count(), 0);
         assert.deepEqual(noteRequests(), []);
         await submit.click();
@@ -1530,7 +1530,7 @@ try {
         await chooseHigh(confirm, claude);
         await confirm
           .getByText(
-            /sent to Claude Code and its model provider.*No (?:original )?audio/,
+            /sent to Claude Code and its model provider.*No recording or dialogue display names/,
           )
           .waitFor();
         const bounds = await confirm.boundingBox();

@@ -205,6 +205,13 @@ export function ApprovalCard({
   const needsContent = (choice: ApprovalDecision) =>
     choice.kind === "approve" || choice.kind === "submit";
   const translate = (value: string) => t(value as MessageKey) || value;
+  const localizedDetail = request.detail_i18n?.map(({ key, args }) => {
+    const line = t(key as MessageKey, args);
+    return line === key ? "" : line;
+  });
+  const detail = localizedDetail?.length && localizedDetail.every(Boolean)
+    ? localizedDetail.join("\n")
+    : request.detail;
   async function decide(choice: ApprovalDecision) {
     if (sending || resolved || !form.current) return;
     const allow = needsContent(choice);
@@ -274,7 +281,7 @@ export function ApprovalCard({
       </div>
       <p>{translate(request.title)}</p>
       {request.reason && <p>{request.reason}</p>}
-      {request.detail && <pre>{request.detail}</pre>}
+      {detail && <pre>{detail}</pre>}
       {request.url && (
         <p>
           <a href={request.url} target="_blank" rel="noopener noreferrer">

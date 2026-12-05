@@ -64,7 +64,6 @@ import { DesktopWindowChrome } from "./desktop-window-chrome";
 import { LoginStory } from "./login-story";
 import { ComposerSendButton } from "./composer-send-button";
 import { RemoteCalls, RemoteTargetChip, RemoteTargetMenu, useRemoteAgents } from "./remote-agents";
-import { mcpCommand, MCPChips, MCPMenu, useComposerMCP } from "./composer-mcp";
 import { DeliveryStatus, deliveryReceipt, type LocalDelivery } from "./message-delivery";
 import { QueuedMessages } from "./queued-messages";
 import { subscribeChatEvents, watchChatSnapshots } from "./chat-stream";
@@ -1744,23 +1743,12 @@ function App() {
     !!user && composerWritable && selectedAvailable && !remote.target,
     chat?.backend === backend ? chat.permission_mode : undefined,
   );
-  const mcp = useComposerMCP({
-    scope: JSON.stringify([user?.id, project, draftVersion]),
-    chatID,
-    draft,
-    focused: commandFocused,
-    enabled: composerWritable && !remote.target,
-    disabled: posting || chat?.status === "running",
-    available: user?.source_server_id
-      ? false
-      : remote.serversLoaded
-        ? !!remote.servers.length
-        : undefined,
-    onDraft: setDraft,
-  });
   const agentCommands = useMemo(
-    () => [mcpCommand, wikiCommand, ...(permissions.catalog?.commands || selectedAgent?.catalog.commands || [])
-      .filter(command => command.name !== "mcp" && command.name !== "wiki")],
+    () => [
+      wikiCommand,
+      ...(permissions.catalog?.commands || selectedAgent?.catalog.commands || [])
+        .filter(command => !["mcp", "wiki"].includes(command.name.toLowerCase())),
+    ],
     [permissions.catalog?.commands, selectedAgent?.catalog.commands],
   );
   const suggestions = useMemo(
@@ -1778,7 +1766,6 @@ function App() {
   const commandOpen =
     !remote.target &&
     !remote.open &&
-    !mcp.open &&
     composerWritable &&
     commandFocused &&
     !posting &&
@@ -1911,8 +1898,7 @@ function App() {
   }
   function selectCommand(command = suggestions?.[commandIndex]) {
     if (!command) return;
-    if (command.name === "mcp") mcp.show();
-    else setDraft(`/${command.name} `);
+    setDraft(`/${command.name} `);
     setCommandDismissed(false);
     requestAnimationFrame(() =>
       document.getElementById("chat-message")?.focus(),
@@ -2028,7 +2014,6 @@ function App() {
           ...old.filter((item) => item.id !== target!.id),
         ]);
         permissions.adoptChat(target.id);
-        mcp.adoptChat(target.id);
         adoptComposer(draftKey, composerKey(projectID, target.id, owner));
         adoptedChatID.current = target.id;
         activeID.current = target.id;
@@ -2157,7 +2142,6 @@ function App() {
         if (isCurrent()) {
           remote.adoptOrigin(id);
           permissions.adoptChat(id);
-          mcp.adoptChat(id);
           adoptComposer(draftKey, composerKey(origin.project, id, owner));
           adoptedChatID.current = id;
           activeID.current = id;
@@ -2195,10 +2179,6 @@ function App() {
       return;
     const command = parseGoalCommand(draft);
     const slash = parseSlashCommand(draft);
-    if (slash?.name.toLowerCase() === "mcp") {
-      mcp.show();
-      return;
-    }
     if (slash?.name.toLowerCase() === "wiki" && !slash.arguments) {
       setDraft("/wiki ");
       setCommandDismissed(false);
@@ -2306,7 +2286,6 @@ function App() {
         setChats((old) => [created, ...old.filter((c) => c.id !== id)]);
         if (stillCurrent) {
           permissions.adoptChat(id);
-          mcp.adoptChat(id);
           const nextKey = composerKey(projectID, id, owner);
           adoptComposer(destination.key, nextKey);
           destination.key = nextKey;
@@ -2324,7 +2303,6 @@ function App() {
         model,
         reasoning_effort: effort,
         permission_mode: permissions.mode,
-        mcp_servers: mcp.selected,
       };
       let body: typeof payload | FormData = payload;
       if (attached.length) {
@@ -2344,7 +2322,6 @@ function App() {
         sending.chatID = id;
         if (stillCurrent) {
           permissions.adoptChat(id);
-          mcp.adoptChat(id);
           adoptComposer(destination.key, composerKey(projectID, id, owner));
           adoptedChatID.current = id;
           activeID.current = id;
@@ -2433,7 +2410,6 @@ function App() {
         permission_mode: permissions.mode,
         delivery,
         client_message_id: local.id,
-        mcp_servers: mcp.selected,
       };
       let body: typeof payload | FormData = payload;
       if (attached.length) {
@@ -2533,7 +2509,6 @@ function App() {
       body.set("model", options.model);
       body.set("reasoning_effort", options.reasoning_effort);
       body.set("permission_mode", options.permission_mode);
-      body.set("mcp_servers", JSON.stringify(mcp.selected));
       if (queue) body.set("delivery", "queue");
       body.set("client_message_id", clientID);
       body.append("voice", recorded.blob, "voice.wav");
@@ -2670,7 +2645,6 @@ function App() {
     function adoptVoiceChat(id: string, next: Chat) {
       editorChatID = id;
       permissions.adoptChat(id);
-      mcp.adoptChat(id);
       adoptedChatID.current = id;
       activeID.current = id;
       selection.current = { project: projectID, chatID: id, draftVersion: originVersion };
@@ -2745,9 +2719,7 @@ function App() {
       return;
     }
     if (voiceMode) return;
-    if (mcp.open) mcp.choose();
-    else if (/^\/mcp\s*$/i.test(draft) && !remote.target) mcp.show();
-    else if (remote.open) remote.select();
+    if (remote.open) remote.select();
     else if (remote.target) void sendRemote();
     else if (activeTurn) void deliver(steer ? "steer" : "queue");
     else void send();
@@ -3562,7 +3534,9 @@ function App() {
                       />
                     )}
                     <TurnError turn={turn} t={t} />
-                    {turn.status === "running" && <ChatStatusIndicator t={t} />}
+                    {turn.approval_waiting ? (
+                      <p className="approval-waiting" role="status">{t("Waiting for the person who started this turn")}</p>
+                    ) : turn.status === "running" && <ChatStatusIndicator t={t} />}
                     {visibleDeliveries.filter(value => value.delivery === "steer" &&
                       !deliveryReceipt(chat, value.id).present &&
                       (value.turnID === turn.id || (!chat.turns.some(item => item.id === value.turnID) && turn === chat.turns.at(-1)))
@@ -3684,7 +3658,6 @@ function App() {
               </div>
             )}
             {!recordedVoice && remote.open && <RemoteTargetMenu remote={remote} t={t} />}
-            {!recordedVoice && mcp.open && <MCPMenu mcp={mcp} t={t} />}
             {!recordedVoice && commandOpen && (
               <SlashCommandMenu
                 t={t}
@@ -3699,7 +3672,6 @@ function App() {
               />
             )}
             <RemoteTargetChip remote={remote} t={t} />
-            {!remote.target && <MCPChips mcp={mcp} t={t} disabled={posting || chat?.status === "running"} />}
             <RemoteCalls remote={remote} t={t} onError={fail} onContext={useRemoteContext} />
             {!!files.length && (
               <div className="composer-attachments">
@@ -3737,10 +3709,10 @@ function App() {
               id="chat-message"
               aria-label={t("Message")}
               aria-haspopup="listbox"
-              aria-controls={recordedVoice ? undefined : mcp.open ? "mcp-menu" : remote.open ? "remote-target-menu" : commandOpen ? "slash-command-menu" : undefined}
-              aria-expanded={!recordedVoice && (mcp.open || remote.open || commandOpen)}
+              aria-controls={recordedVoice ? undefined : remote.open ? "remote-target-menu" : commandOpen ? "slash-command-menu" : undefined}
+              aria-expanded={!recordedVoice && (remote.open || commandOpen)}
               aria-activedescendant={
-                recordedVoice ? undefined : mcp.open && mcp.rows.length ? `mcp-option-${mcp.index}` : remote.open && remote.rows.length ? `remote-target-${remote.index}` : commandOpen && suggestions?.length
+                recordedVoice ? undefined : remote.open && remote.rows.length ? `remote-target-${remote.index}` : commandOpen && suggestions?.length
                   ? `slash-command-${commandIndex}`
                   : undefined
               }
@@ -3771,13 +3743,12 @@ function App() {
               }}
               onKeyDown={(e) => {
                 if (recordedVoice) return;
-                if (mcp.onKeyDown(e)) return;
                 if (remote.onKeyDown(e)) return;
                 if (
                   commandOpen &&
                   !!suggestions?.length &&
                   (e.key === "Tab" ||
-                    (e.key === "ArrowRight" && ["mcp", "wiki"].includes(suggestions[commandIndex]?.name)) ||
+                    (e.key === "ArrowRight" && suggestions[commandIndex]?.name === "wiki") ||
                     (e.key === "Enter" &&
                       !e.metaKey &&
                       !e.altKey &&

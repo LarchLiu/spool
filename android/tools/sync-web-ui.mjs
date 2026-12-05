@@ -179,6 +179,12 @@ for (const key of [
  'This request uses a form that Spool cannot display yet.',
  'This request contains an unsupported authorization link.',
  'This request requires device verification in the Codex app.',
+ 'Delegate to a remote agent',
+ 'Stop a remote agent task',
+ 'Task question',
+ 'Answer',
+ 'Authorize automatic merge after agent approval',
+ ...Object.keys(english).filter(key=>key.startsWith('tasks.approval')),
 ]) textKeys.add(key);
 // Wiki API errors also arrive dynamically from the server.
 for (const key of [
@@ -190,7 +196,7 @@ for (const key of [
  'Enter a question of up to 16000 UTF-16 code units.',
 ]) textKeys.add(key);
 // 会议接口错误来自 Go 响应，不会出现在 Android UI 的字面量扫描中。
-for (const file of ['meetings.go', 'meetings_store.go', 'meeting_notes.go', 'meeting_drafts.go', 'meetings_detail_revisions.go', 'meeting_dialogue.go']) {
+for (const file of ['meetings.go', 'meetings_store.go', 'meeting_notes.go', 'meeting_drafts.go', 'meetings_detail_revisions.go', 'meeting_dialogue.go', 'meeting_code_mode.go']) {
  const source=fs.readFileSync(path.join(root,'internal/workspace',file),'utf8');
  for(const match of source.matchAll(/"((?:[^"\\]|\\.)*)"/g)) {
   let key;try{key=JSON.parse('"'+match[1]+'"');}catch{continue;}

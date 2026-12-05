@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net/http"
 	"strings"
 	"testing"
 
@@ -74,42 +73,18 @@ func (r *remoteResultRunner) Run(ctx context.Context, request agent.AgentRequest
 func TestRemoteAgentMCPReturnsOnlyFinalAnswer(t *testing.T) {
 	runner := &remoteResultRunner{started: make(chan struct{}), release: make(chan struct{})}
 	f := remoteFixtureForTest(t, runner)
-	config, release, err := f.a.agentMCPGrant(t.Context(), f.identity, f.origin, "parent-turn")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer release()
+	m := newFederationCodeModeFixture(t, f)
 	mcp := func(operation string, arguments map[string]any) json.RawMessage {
 		t.Helper()
-		body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": "spool_" + operation, "arguments": arguments}})
-		req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, config.URL, bytes.NewReader(body))
-		req.Header.Set("Authorization", "Bearer "+config.Token)
-		response, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatal(err)
+		var approve func(chatmodel.ApprovalRequest) bool
+		if operation == "delegate" {
+			approve = allowFederationCodeMode
 		}
-		defer response.Body.Close()
-		var result struct {
-			Result struct {
-				IsError bool `json:"isError"`
-				Content []struct {
-					Text string `json:"text"`
-				} `json:"content"`
-				Structured struct {
-					Result json.RawMessage `json:"result"`
-				} `json:"structuredContent"`
-			} `json:"result"`
+		body := m.execute(t, operation, arguments, approve).data(t)
+		if strings.Contains(string(body), "private") {
+			t.Fatal("remote process leaked into context", string(body))
 		}
-		if json.NewDecoder(response.Body).Decode(&result) != nil || result.Result.IsError || len(result.Result.Content) != 1 {
-			t.Fatalf("invalid MCP response: %+v", result)
-		}
-		if !bytes.Equal([]byte(result.Result.Content[0].Text), result.Result.Structured.Result) {
-			t.Fatal("text and structured context differ")
-		}
-		if strings.Contains(result.Result.Content[0].Text, "private") {
-			t.Fatal("remote process leaked into context", result.Result.Content)
-		}
-		return result.Result.Structured.Result
+		return body
 	}
 	body := mcp("delegate", map[string]any{"server": f.peer, "project": f.project, "agent": "codex", "message": "private task instructions", "request_id": chatmodel.NewID()})
 	var task remoteAgentTask

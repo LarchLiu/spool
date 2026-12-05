@@ -16,6 +16,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -103,7 +104,7 @@ type Manager struct {
 
 	embeddingHelper     string
 	probeSlot           chan struct{}
-	embeddingProbe      embeddingProbe
+	embeddingProbe      atomic.Pointer[embeddingProbe]
 	fingerprintMu       sync.Mutex
 	acousticFingerprint acousticFingerprint
 }
@@ -193,20 +194,50 @@ func (m *Manager) BaseStatus() Status {
 	return v
 }
 
+// Status may check cold resources, but never queues behind a concurrent probe.
 func (m *Manager) Status() Status {
-	m.checkInstalledVAD()
-	v, _ := m.dialogueStatus(false)
+	ctx := context.Background()
+	m.checkInstalledVAD(ctx, false)
+	v, _ := m.dialogueStatus(ctx, false, false)
 	return v
+}
+
+func takeProbeSlot(ctx context.Context, slot chan struct{}, wait bool) bool {
+	if !wait {
+		select {
+		case slot <- struct{}{}:
+			return true
+		default:
+			return false
+		}
+	}
+	select {
+	case slot <- struct{}{}:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+// MeetingTranscriptionStatus validates speech resources without starting the
+// unrelated speaker embedding helper. Cancellation does not cache a failure.
+func (m *Manager) MeetingTranscriptionStatus(ctx context.Context) (Status, error) {
+	m.checkInstalledVAD(ctx, true)
+	return m.BaseStatus(), ctx.Err()
 }
 
 // DialogueCapabilities returns enabled short- and long-dialogue support from
 // the same snapshot and native capability check used by local settings.
 func (m *Manager) DialogueCapabilities() (available, longAvailable bool) {
-	status, usable := m.dialogueStatus(true)
+	return m.DialogueCapabilitiesContext(context.Background())
+}
+
+func (m *Manager) DialogueCapabilitiesContext(ctx context.Context) (available, longAvailable bool) {
+	status, usable := m.dialogueStatus(ctx, true, true)
 	return usable && status.DialogueInstalled, usable && status.DialogueLongInstalled
 }
 
-func (m *Manager) dialogueStatus(requireEnabled bool) (Status, bool) {
+func (m *Manager) dialogueStatus(ctx context.Context, requireEnabled, waitProbe bool) (Status, bool) {
 	m.mu.Lock()
 	status, files := m.statusLocked()
 	usable := m.inferenceEnabledLocked()
@@ -219,7 +250,7 @@ func (m *Manager) dialogueStatus(requireEnabled bool) (Status, bool) {
 	if !ok {
 		return status, usable
 	}
-	probe := m.embeddingCapabilities(context.Background(), install)
+	probe := m.probeEmbeddingCapabilities(ctx, install, waitProbe)
 	// Do not hold the manager lock across a child process, or combine an
 	// old result with a different layout published while the probe ran.
 	m.mu.Lock()

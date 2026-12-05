@@ -25,6 +25,26 @@ type meetingNotesRequest struct {
 	Backend     chatmodel.Backend
 	RetryChatID string
 	Options     *chatmodel.CodexOptions // nil 保留旧版客户端的 CLI 默认设置。
+	approval    *meetingChatApproval
+	preview     bool // MCP preflight: validate through the admission path without creating work.
+}
+
+func migrateMeetingNotesChatSelection(db *sql.DB) error {
+	for _, column := range []struct{ name, definition string }{
+		{"from_chat", "INTEGER NOT NULL DEFAULT 0"},
+		{"meeting_receiver", "TEXT NOT NULL DEFAULT ''"},
+	} {
+		var present bool
+		if err := db.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('project_meeting_notes_inputs') WHERE name=?)`, column.name).Scan(&present); err != nil {
+			return err
+		}
+		if !present {
+			if _, err := db.Exec(`ALTER TABLE project_meeting_notes_inputs ADD COLUMN ` + column.name + ` ` + column.definition); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func (r meetingNotesRequest) matches(chat chatmodel.Session) bool {
@@ -245,13 +265,16 @@ func (a *App) meetingNotesAgent(ctx context.Context, tx *sql.Tx, backend chatmod
 	return AgentInfo{}, "", errMeetingNotesAgent
 }
 
-func validateMeetingNotesSelection(info AgentInfo, options chatmodel.CodexOptions) error {
-	if options.Model == "" && len(info.Catalog.Models) == 0 && options.ReasoningEffort == "" {
-		return nil // 没有探测到模型时，仅允许明确选择 CLI 默认设置。
+func validateMeetingSelection(info AgentInfo, options chatmodel.CodexOptions, fromChat bool) error {
+	if !fromChat {
+		if options.Model == "" && len(info.Catalog.Models) == 0 && options.ReasoningEffort == "" {
+			return nil // 没有探测到模型时，会议 UI 可显式选择 CLI 默认设置。
+		}
+		if _, known := info.Catalog.Find(options.Model); options.Model == "" || !known {
+			return errMeetingNotesSelection
+		}
 	}
-	if _, known := info.Catalog.Find(options.Model); options.Model == "" || !known {
-		return errMeetingNotesSelection
-	}
+	// 宿主继承的聊天模型可使用目录未列出的原生模型 ID 或别名，交由 CLI 校验。
 	if info.Catalog.Validate(options) != nil || info.Backend == chatmodel.BackendClaude && chatmodel.ValidateClaudeEffort(options.ReasoningEffort) != nil {
 		return errMeetingNotesSelection
 	}
@@ -300,17 +323,26 @@ func (a *App) startMeetingNotes(ctx context.Context, user, projectID, meetingID 
 	if err != nil {
 		return link, false, err
 	}
+	if err := request.approval.check(ctx, tx, projectID, m); err != nil {
+		return link, false, err
+	}
 	if m.NotesChatID != "" {
 		chat, err := scanSession(tx.QueryRowContext(ctx, `SELECT `+sessionColumns+` FROM sessions
 			WHERE id=? AND project_id=? AND user_id=?`, m.NotesChatID, projectID, user))
 		if err != nil {
 			return link, false, err
 		}
-		if !isMeetingNotesChat(chat) {
+		if !isMeetingNotesChat(chat) || a.store.nativeSessionArchived(chat.Backend, chat.NativeSessionID) {
 			return link, false, sql.ErrNoRows
 		}
+		if request.approval != nil && request.RetryChatID != "" && request.RetryChatID != chat.ID {
+			return link, false, errMeetingNotesConflict
+		}
 		if request.RetryChatID != chat.ID || chat.Status == chatmodel.StatusRunning || chat.Status == chatmodel.StatusReady {
-			if !request.matches(chat) {
+			// An MCP lookup without an explicit retry returns the readable
+			// existing link, regardless of this source turn's model selection.
+			lookup := request.approval != nil && request.RetryChatID == ""
+			if !lookup && !request.matches(chat) {
 				return link, false, errMeetingNotesConflict
 			}
 			link, err := readMeetingNotesLink(ctx, tx, chat)
@@ -328,12 +360,6 @@ func (a *App) startMeetingNotes(ctx context.Context, user, projectID, meetingID 
 			if err != nil {
 				return link, false, err
 			}
-			if notes != "" {
-				if !request.matches(chat) {
-					return link, false, errMeetingNotesConflict
-				}
-				return existing, false, nil
-			}
 			tx, err = a.store.db.BeginTx(ctx, nil)
 			if err != nil {
 				return link, false, err
@@ -343,13 +369,25 @@ func (a *App) startMeetingNotes(ctx context.Context, user, projectID, meetingID 
 			if err != nil {
 				return link, false, err
 			}
+			if err := request.approval.check(ctx, tx, projectID, m); err != nil {
+				return link, false, err
+			}
 			if m.NotesChatID != chat.ID {
 				return link, false, errMeetingNotesConflict
+			}
+			if notes != "" {
+				if !request.matches(chat) {
+					return link, false, errMeetingNotesConflict
+				}
+				return existing, false, nil
 			}
 		} else if chat.Status != chatmodel.StatusFailed && chat.Status != chatmodel.StatusStopped && chat.Status != chatmodel.StatusInterrupted {
 			return link, false, errMeetingNotesConflict
 		}
 	} else if request.RetryChatID != "" {
+		if request.approval != nil {
+			return link, false, errMeetingNotesConflict
+		}
 		return link, false, sql.ErrNoRows
 	}
 	if a.closing {
@@ -369,9 +407,12 @@ func (a *App) startMeetingNotes(ctx context.Context, user, projectID, meetingID 
 	var options chatmodel.CodexOptions
 	if request.Options != nil {
 		options = *request.Options
-		if err := validateMeetingNotesSelection(info, options); err != nil {
+		if err := validateMeetingSelection(info, options, request.approval != nil); err != nil {
 			return link, false, err
 		}
+	}
+	if request.preview {
+		return link, true, nil
 	}
 	// Never launch in the actual project (whose files/configuration aren't
 	// notes evidence). This private, empty directory is dedicated to notes.
@@ -397,7 +438,7 @@ func (a *App) startMeetingNotes(ctx context.Context, user, projectID, meetingID 
 	if err := insertSession(tx, chat); err != nil {
 		return link, false, err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO project_meeting_notes_inputs(chat_id,source) VALUES(?,?)`, chat.ID, input); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO project_meeting_notes_inputs(chat_id,source,from_chat,meeting_receiver) VALUES(?,?,?,?)`, chat.ID, input, request.approval != nil, request.approval.receiver()); err != nil {
 		return link, false, err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO session_workspaces(session_id,directory) VALUES(?,?)`, chat.ID, directory); err != nil {
@@ -415,7 +456,7 @@ func (a *App) startMeetingNotes(ctx context.Context, user, projectID, meetingID 
 	if n, err := res.RowsAffected(); err != nil || n != 1 {
 		return link, false, fmt.Errorf("meeting notes reservation changed")
 	}
-	if err := tx.Commit(); err != nil {
+	if err := request.approval.commit(ctx, tx); err != nil {
 		return link, false, err
 	}
 	// HTTP disconnects don't cancel an admitted generation. Application
@@ -487,13 +528,24 @@ func (a *App) configureMeetingNotesTurn(ctx context.Context, chat chatmodel.Sess
 	if err != nil {
 		return err
 	}
-	request.Binary = binary
+	receiver, err := a.meetingNotesReceiver(ctx, chat)
+	if err != nil || request.MeetingReceiver != "" && request.MeetingReceiver != receiver {
+		return errCodeModeMeetingReceiver
+	}
+	request.Binary, request.MeetingReceiver = binary, receiver
 	request.BeforeTranscript = func(ctx context.Context) error {
 		current, err := a.authorizeMeetingNotesTurn(ctx, chat)
-		if err == nil && current != binary {
+		if err != nil {
+			return err
+		}
+		if current != binary {
 			return errMeetingNotesAgent
 		}
-		return err
+		currentReceiver, err := a.meetingNotesReceiver(ctx, chat)
+		if err != nil || currentReceiver != receiver {
+			return errCodeModeMeetingReceiver
+		}
+		return nil
 	}
 	request.PermissionMode = meetingNotesPermissionMode(chat.Backend)
 	request.SystemPrompt = meetingNotesInstructions
@@ -503,6 +555,22 @@ func (a *App) configureMeetingNotesTurn(ctx context.Context, chat chatmodel.Sess
 		return chatmodel.ApprovalResponse{Allow: false}, nil
 	}
 	return nil
+}
+
+func (a *App) meetingNotesReceiver(ctx context.Context, chat chatmodel.Session) (string, error) {
+	var fromChat bool
+	var receiver string
+	err := a.store.db.QueryRowContext(ctx, `SELECT from_chat,meeting_receiver FROM project_meeting_notes_inputs WHERE chat_id=?`, chat.ID).Scan(&fromChat, &receiver)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil // Legacy direct meeting-page chats had no input metadata.
+	}
+	if err != nil {
+		return "", err
+	}
+	if fromChat && chat.Backend == chatmodel.BackendCodex && !agent.ValidCodexMeetingReceiver(receiver) {
+		return "", errCodeModeMeetingReceiver
+	}
+	return receiver, nil
 }
 
 // Recheck owner access and the reserved selection before sending any evidence.
@@ -532,7 +600,12 @@ func (a *App) authorizeMeetingNotesTurn(ctx context.Context, chat chatmodel.Sess
 		return "", err
 	}
 	if chat.Model != "" || chat.ReasoningEffort != "" {
-		if err := validateMeetingNotesSelection(info, chatmodel.CodexOptions{Model: chat.Model, ReasoningEffort: chat.ReasoningEffort}); err != nil {
+		var fromChat bool
+		err := tx.QueryRowContext(ctx, `SELECT from_chat FROM project_meeting_notes_inputs WHERE chat_id=?`, chat.ID).Scan(&fromChat)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return "", err
+		}
+		if err := validateMeetingSelection(info, chatmodel.CodexOptions{Model: chat.Model, ReasoningEffort: chat.ReasoningEffort}, fromChat); err != nil {
 			return "", err
 		}
 	}
@@ -565,27 +638,35 @@ func (a *App) meetingNotesReview(w http.ResponseWriter, r *http.Request, user, p
 		meetingNotesError(w, err)
 		return
 	}
-	view := meetingNotesView{
-		meetingNotesLink: link, Status: chat.Status,
-		TaskSuggestions: []meetingTaskSuggestion{}, CanEdit: a.taskStore().CanEditPlanning(user, projectID),
+	view, err := a.store.meetingNotesResultView(r.Context(), chat, link)
+	if err != nil {
+		meetingNotesError(w, err)
+		return
 	}
-	if chat.Status == chatmodel.StatusCompleted {
-		view.Notes, view.TaskSuggestions, err = a.store.readMeetingNotesResult(r.Context(), chat)
+	view.CanEdit = a.taskStore().CanEditPlanning(user, projectID)
+	if len(view.TaskSuggestions) > 0 {
+		view.SavedDrafts, err = a.store.savedMeetingDrafts(r.Context(), meetingID, chat.ID)
 		if err != nil {
 			meetingNotesError(w, err)
 			return
 		}
-		if view.Notes == "" {
-			view.Status = chatmodel.StatusFailed
-		} else if len(view.TaskSuggestions) > 0 {
-			view.SavedDrafts, err = a.store.savedMeetingDrafts(r.Context(), meetingID, chat.ID)
-			if err != nil {
-				meetingNotesError(w, err)
-				return
-			}
-		}
 	}
 	apiJSON(w, http.StatusOK, view)
+}
+
+func (s *Store) meetingNotesResultView(ctx context.Context, chat chatmodel.Session, link meetingNotesLink) (meetingNotesView, error) {
+	view := meetingNotesView{meetingNotesLink: link, Status: chat.Status, TaskSuggestions: []meetingTaskSuggestion{}}
+	if chat.Status == chatmodel.StatusCompleted {
+		var err error
+		view.Notes, view.TaskSuggestions, err = s.readMeetingNotesResult(ctx, chat)
+		if err != nil {
+			return view, err
+		}
+		if view.Notes == "" {
+			view.Status = chatmodel.StatusFailed
+		}
+	}
+	return view, nil
 }
 
 func (s *Store) readMeetingNotesResult(ctx context.Context, chat chatmodel.Session) (string, []meetingTaskSuggestion, error) {

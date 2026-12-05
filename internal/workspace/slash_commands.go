@@ -12,7 +12,7 @@ import (
 // Native local commands have no conversation turn. Reserve the same session
 // slot as messages, but return their output directly instead of inventing a
 // model response or a native-history entry.
-func (a *App) agentCommandResponse(w http.ResponseWriter, r *http.Request, chat chatmodel.Session) {
+func (a *App) agentCommandResponse(w http.ResponseWriter, r *http.Request, chat chatmodel.Session, identity authIdentity) {
 	var input struct {
 		Command        string  `json:"command"`
 		Model          *string `json:"model"`
@@ -88,10 +88,16 @@ func (a *App) agentCommandResponse(w http.ResponseWriter, r *http.Request, chat 
 		apiError(w, 409, err.Error())
 		return
 	}
+	mcp, err := a.prepareInactiveAgentMCP(identity, chat.ID)
+	if err != nil {
+		apiError(w, 500, "Could not prepare agent tools")
+		return
+	}
 	result, err := a.runner.Run(ctx, agent.AgentRequest{
 		ChatID: chat.ID, Backend: chat.Backend, Binary: binary, WorkingDirectory: directory,
 		NativeSessionID: chat.NativeSessionID, NativeSessionPath: chat.NativeSessionPath,
 		Prompt: strings.TrimSpace(input.Command), Model: chat.Model, ReasoningEffort: chat.ReasoningEffort, PermissionMode: chat.PermissionMode,
+		MCP: mcp,
 	}, nil)
 	if err != nil {
 		apiError(w, 409, err.Error())

@@ -120,6 +120,9 @@ func TestSpeakerEmbeddingsUseManagedDialogueRuntime(t *testing.T) {
 	if !mgr.BaseStatus().DialogueInstalled || isRegularFile(count) {
 		t.Fatal("base status must report short support without probing")
 	}
+	if status, err := mgr.MeetingTranscriptionStatus(t.Context()); err != nil || !status.Installed || isRegularFile(count) {
+		t.Fatalf("meeting transcription status started an unrelated embedding probe: %+v, %v", status, err)
+	}
 	if !mgr.SpeakerEmbeddingsAvailable() || !mgr.Status().DialogueLongInstalled {
 		t.Fatal("managed bin/ layouts should also support embeddings")
 	}

@@ -28,7 +28,7 @@ public class MainActivityRemoteAgentsTest {
     private static String envelope(int status, Object value) { return json("status", status, "body", value.toString()).toString(); }
     private static JSONArray targets() { return new JSONArray().put(json("id", "server-b", "name", "Trusted B")); }
     private static final class Fixture {
-        boolean trusted = true, failDelegate, failServers, projectWritable = true, bothAgents, historyOnly;
+        boolean trusted = true, failDelegate, projectWritable = true, bothAgents, historyOnly;
         JSONObject task;
         final List<JSONObject> requests = new ArrayList<>();
         String respond(List<String> call) {
@@ -39,9 +39,7 @@ public class MainActivityRemoteAgentsTest {
                 if (!call.get(1).equals("/api/federation/agents")) return envelope(200, new JSONArray());
                 JSONObject input = new JSONObject(call.get(2)); requests.add(input);
                 switch (input.optString("operation")) {
-                    case "servers":
-                        if (failServers) return envelope(503, json("error", "Server list unavailable"));
-                        return envelope(200, trusted ? targets() : new JSONArray());
+                    case "servers": return envelope(200, trusted ? targets() : new JSONArray());
                     case "projects": return envelope(200, new JSONArray().put(json("id", "read-only", "name", "Read project", "can_create", false))
                             .put(json("id", "project-b", "name", "Build project", "can_create", projectWritable, "summary", json("text", "Remote purpose"))));
                     case "agents":
@@ -124,38 +122,6 @@ public class MainActivityRemoteAgentsTest {
     }
     private NativeDialog dialog(MainActivityGoalTest.Harness h) { return ReflectionHelpers.getField(h.get("remoteAgents"), "dialog"); }
 
-    @Test public void mcpIsDisabledWithoutTrustAndOptInTravelsOnlyInMetadata() throws Exception {
-        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
-            Fixture fixture = new Fixture(); fixture.trusted = false; prepare(h, fixture);
-            open(h, "/"); NativeSlashCommandMenu root = row(h, "mcp");
-            assertEquals("Choose MCP tools for this chat", root.detail.getText().toString());
-            root.performClick(); h.io.run();
-            NativeSlashCommandMenu unavailable = row(h, "Remote agents"); assertFalse(unavailable.isEnabled());
-            screenshot(h, "mcp-disabled");
-            assertEquals("No trusted servers available", unavailable.detail.getText().toString());
-            unavailable.performClick(); key(h, KeyEvent.KEYCODE_ENTER);
-            assertEquals("/mcp ", h.composer().input.getText().toString());
-            assertNull(description(h.composer(), "Remove remote agent MCP"));
-            fixture.trusted = true; h.set("federationTargets", targets()); h.call("updateComposer");
-            key(h, KeyEvent.KEYCODE_DPAD_LEFT); row(h, "mcp").performClick(); h.io.run();
-            key(h, KeyEvent.KEYCODE_DPAD_RIGHT);
-            assertEquals("", h.composer().input.getText().toString());
-            assertNotNull(description(h.composer(), "Remove remote agent MCP"));
-            assertEquals(0, MainActivityGoalTest.ShadowClient.calls.stream().filter(call -> call.get(1).endsWith("/messages")).count());
-            h.send("Local task"); h.io.run();
-            List<String> request = MainActivityGoalTest.ShadowClient.calls.stream().filter(call -> call.get(1).endsWith("/messages")).findFirst().orElseThrow();
-            JSONObject input = new JSONObject(request.get(2)); assertEquals("Local task", input.getString("message"));
-            assertEquals("spool_federation", input.getJSONArray("mcp_servers").getString(0));
-            h.set("chat", Fixture.chat("chat-one")); h.call("renderChat");
-            description(h.composer(), "Remove remote agent MCP").performClick();
-            assertEquals(0, ((NativeRemoteAgents) h.get("remoteAgents")).mcpServers().length());
-            open(h, "/mcp"); key(h, KeyEvent.KEYCODE_ENTER);
-            ReflectionHelpers.callInstanceMethod(h.activity, "newChat", ReflectionHelpers.ClassParameter.from(String.class, "project-one"));
-            assertEquals(0, ((NativeRemoteAgents) h.get("remoteAgents")).mcpServers().length());
-            assertNull(description(h.composer(), "Remove remote agent MCP"));
-        }
-    }
-
     @Test public void mentionSelectsAuthorizedProjectPreservesTextAndDelegatesWithoutLocalAgent() throws Exception {
         for (boolean existing : new boolean[] {true, false}) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(existing)) {
             Fixture fixture = new Fixture(); prepare(h, fixture);
@@ -175,7 +141,6 @@ public class MainActivityRemoteAgentsTest {
             assertTrue(fixture.requests.stream().noneMatch(input -> input.optString("operation").equals("agents")));
             row(h, "Build project").performClick(); h.io.run();
             assertEquals("Analyze", h.composer().input.getText().toString()); assertTrue(h.composer().send.isEnabled());
-            assertNull(description(h.composer(), "Remove remote agent MCP"));
             h.composer().model.performClick();
             NativePopover popup = ((NativeUi) h.get("ui")).activePopover;
             assertNotNull(allText(popup.content), description(popup.content, "Remote Model"));
@@ -194,39 +159,6 @@ public class MainActivityRemoteAgentsTest {
             assertEquals("", h.composer().input.getText().toString());
             ((NativeRemoteAgents) h.get("remoteAgents")).reset();
             assertFalse(((NativeRemoteAgents) h.get("remoteAgents")).targeted());
-        }
-    }
-
-    @Test public void mcpSubmenuListsEntriesAndKeepsSelectionsIndependent() throws Exception {
-        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
-            Fixture fixture = new Fixture(); prepare(h, fixture);
-            open(h, "/mcp"); h.io.run();
-            assertEquals("One built-in MCP plus Back", 2, h.composer().commands.options.size());
-            NativeRemoteAgents original = h.get("remoteAgents");
-            NativeRemoteAgents.Host host = ReflectionHelpers.getField(original, "host");
-            original.reset();
-            h.composer().box.removeView(ReflectionHelpers.getField(original, "controls"));
-            List<NativeRemoteAgents.MCPEntry> catalog = new ArrayList<>(NativeRemoteAgents.BUILTIN_MCPS);
-            catalog.add(new NativeRemoteAgents.MCPEntry("fixture_search", "Fixture search", "Second MCP fixture", "Unavailable",
-                    "Remove fixture MCP", "fixture", false));
-            NativeRemoteAgents remote = new NativeRemoteAgents(host, catalog);
-            h.set("remoteAgents", remote); remote.attach(h.get("ui"), h.composer()); h.call("updateComposer");
-            open(h, "/mcp"); drain(h);
-            assertEquals(3, h.composer().commands.options.size());
-            key(h, KeyEvent.KEYCODE_ENTER);
-            assertNotNull(description(h.composer(), "Remove remote agent MCP"));
-            open(h, "/mcp"); key(h, KeyEvent.KEYCODE_DPAD_DOWN); key(h, KeyEvent.KEYCODE_ENTER);
-            assertNotNull(description(h.composer(), "Remove fixture MCP"));
-            assertEquals("[\"spool_federation\",\"fixture_search\"]", remote.mcpServers().toString());
-            h.send("Local task with two MCPs"); h.io.run();
-            List<String> sent = MainActivityGoalTest.ShadowClient.calls.stream().filter(call -> call.get(1).endsWith("/messages")).findFirst().orElseThrow();
-            assertEquals(remote.mcpServers().toString(), new JSONObject(sent.get(2)).getJSONArray("mcp_servers").toString());
-            h.set("chat", Fixture.chat("chat-one")); h.call("renderChat");
-            description(h.composer(), "Remove remote agent MCP").performClick();
-            assertEquals("[\"fixture_search\"]", remote.mcpServers().toString());
-            open(h, "/mcp fixture"); assertEquals(2, h.composer().commands.options.size());
-            key(h, KeyEvent.KEYCODE_TAB); assertEquals(0, remote.mcpServers().length());
-            assertNull(description(h.composer(), "Remove fixture MCP"));
         }
     }
 
@@ -365,48 +297,54 @@ public class MainActivityRemoteAgentsTest {
         }
     }
 
-    @Test public void selectedMCPSurvivesAMissingOrFailedServerList() throws Exception {
-        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+    @Test public void composerOmitsManualMcpSelectionAndMetadataWithOrWithoutLegacyCatalog() throws Exception {
+        for (boolean legacyCatalog : new boolean[] {true, false}) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
             Fixture fixture = new Fixture(); prepare(h, fixture);
-            NativeRemoteAgents remote = h.get("remoteAgents");
-            open(h, "/mcp"); h.io.run(); key(h, KeyEvent.KEYCODE_ENTER);
-            assertEquals("[\"spool_federation\"]", remote.mcpServers().toString());
-            // The list is absent while a route or session is being checked.
-            h.set("federationTargets", null); h.call("updateComposer");
-            assertNotNull(description(h.composer(), "Remove remote agent MCP"));
-            h.set("federationTargets", targets()); h.call("updateComposer");
-            assertEquals("[\"spool_federation\"]", remote.mcpServers().toString());
-            // A changed list is refreshed from the server; that refresh fails.
-            fixture.failServers = true;
-            h.set("federationTargets", targets().put(json("id", "server-c", "name", "Trusted C"))); h.call("updateComposer");
-            open(h, "/mcp"); drain(h);
-            assertTrue(fixture.requests.stream().filter(input -> input.optString("operation").equals("servers")).count() > 1);
-            assertEquals("[\"spool_federation\"]", remote.mcpServers().toString());
-            // An empty list is an answer: no trusted server remains.
-            h.set("federationTargets", new JSONArray()); h.call("updateComposer");
-            assertEquals(0, remote.mcpServers().length());
+            if (legacyCatalog) h.<JSONObject>get("permissionCatalog").put("commands", new JSONArray()
+                    .put(json("name", "mcp", "kind", "control", "aliases", new JSONArray().put("mcp-tools")))
+                    .put(json("name", "MCP", "kind", "prompt"))
+                    .put(json("name", "plan", "kind", "control")));
+            h.call("updateComposer");
+            open(h, "/");
+            assertNotNull(row(h, "Plan mode"));
+            assertTrue(h.composer().commands.options.stream().noneMatch(item ->
+                    item.title.getText().toString().replaceFirst("^/", "").equalsIgnoreCase("mcp")));
+            for (String command : new String[] {"/mcp", "/MCP", "/mcp-tools"}) {
+                h.send(command);
+                assertFalse(h.composer().commands.clientMenuShowing());
+                assertEquals("No matching agent commands", h.<String>get("goalError"));
+                assertTrue(h.io.jobs.isEmpty());
+            }
+            assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty());
             assertNull(description(h.composer(), "Remove remote agent MCP"));
-        }
-    }
 
-    @Test public void selectedMCPIsSerializedForMultipartAndDefaultIsEmpty() throws Exception {
-        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
-            Fixture fixture = new Fixture(); prepare(h, fixture);
-            assertEquals(0, ((NativeRemoteAgents) h.get("remoteAgents")).mcpServers().length());
-            open(h, "/mcp"); h.io.run(); key(h, KeyEvent.KEYCODE_ENTER);
+            String message = "Explain the old /mcp command";
+            h.send(message); drain(h);
+            List<String> sent = MainActivityGoalTest.ShadowClient.calls.stream()
+                    .filter(call -> call.get(1).endsWith("/messages")).findFirst().orElseThrow();
+            JSONObject input = new JSONObject(sent.get(2));
+            assertEquals(message, input.getString("message"));
+            assertFalse(input.has("mcp_servers"));
+
+            h.set("chat", Fixture.chat("chat-one")); h.call("renderChat");
             Object draft = ReflectionHelpers.callInstanceMethod(h.activity, "draft");
             Class<?> type = Class.forName("com.cloudgeek.spool.android.MainActivity$Attachment");
             Object file = ReflectionHelpers.callConstructor(type, ReflectionHelpers.ClassParameter.from(String.class, "note.txt"),
                     ReflectionHelpers.ClassParameter.from(String.class, "text/plain"), ReflectionHelpers.ClassParameter.from(byte[].class, new byte[] {65}));
             List<Object> files = ReflectionHelpers.getField(draft, "files"); files.add(file);
-            h.send("Local attachment task"); h.io.run();
-            List<String> request = MainActivityGoalTest.ShadowClient.calls.stream().filter(call -> call.get(0).equals("UPLOAD")).findFirst().orElseThrow();
-            JSONObject fields = new JSONObject(request.get(2)).getJSONObject("fields");
-            assertEquals("[\"spool_federation\"]", fields.getString("mcp_servers")); assertEquals("Local attachment task", fields.getString("message"));
+            h.send("Local attachment task"); drain(h);
+            List<String> upload = MainActivityGoalTest.ShadowClient.calls.stream().filter(call -> call.get(0).equals("UPLOAD")).findFirst().orElseThrow();
+            JSONObject fields = new JSONObject(upload.get(2)).getJSONObject("fields");
+            assertEquals("Local attachment task", fields.getString("message"));
+            assertFalse(fields.has("mcp_servers"));
+
+            h.set("chat", Fixture.chat("chat-one")); h.call("renderChat");
+            chooseProject(h, "Build project");
+            assertNotNull(description(h.composer(), "Remove remote target"));
         }
     }
 
-    @Test public void mcpCreatedCallsAppearWithoutSelectingARemoteTargetAndPauseInBackground() throws Exception {
+    @Test public void serverCreatedCallsAppearWithoutSelectingARemoteTargetAndPauseInBackground() throws Exception {
         try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
             Fixture fixture = new Fixture(); fixture.task = json("task_id", "mcp-task", "project_id", "project-b", "project_name", "Build project",
                     "conversation_id", "mcp-conversation", "agent", "codex", "status", "completed", "text", "MCP final answer");

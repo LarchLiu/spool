@@ -59,6 +59,7 @@ type ApprovalRequest struct {
 	ID          string             `json:"id"`
 	Title       string             `json:"title"`
 	Detail      string             `json:"detail,omitempty"`
+	DetailI18n  []ApprovalMessage  `json:"detail_i18n,omitempty"`
 	Reason      string             `json:"reason,omitempty"`
 	URL         string             `json:"url,omitempty"`
 	Fields      []ApprovalField    `json:"fields,omitempty"`
@@ -68,6 +69,13 @@ type ApprovalRequest struct {
 	JSONForm    bool               `json:"json_form,omitempty"`
 	Feedback    bool               `json:"feedback,omitempty"`
 	Unavailable string             `json:"unavailable,omitempty"`
+}
+
+// ApprovalMessage references server-owned UI copy in the shared locale catalog.
+// Arguments are displayed verbatim, not interpreted as translation keys.
+type ApprovalMessage struct {
+	Key  string            `json:"key"`
+	Args map[string]string `json:"args,omitempty"`
 }
 
 // IDs refer only to choices retained with the pending server request. Clients

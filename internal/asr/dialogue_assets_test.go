@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestDialogueOnlineInstallCapability(t *testing.T) {
@@ -124,6 +125,23 @@ func TestSpeakerEmbeddingRealProbeAndAcousticFingerprint(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertCapability(true) // adding the dependency invalidates the failed probe
+
+	// A busy native probe must not block settings or turn an already-validated
+	// installation into an apparent downgrade.
+	mgr.probeSlot <- struct{}{}
+	statusResult := make(chan Status, 1)
+	go func() { statusResult <- mgr.Status() }()
+	select {
+	case status := <-statusResult:
+		<-mgr.probeSlot
+		if !status.DialogueInstalled || !status.DialogueLongInstalled {
+			t.Fatalf("busy probe discarded current embedding capability: %+v", status)
+		}
+	case <-time.After(time.Second):
+		<-mgr.probeSlot
+		<-statusResult
+		t.Fatal("ordinary status waited for the embedding probe")
+	}
 
 	mgr.SetEnabled(false)
 	if mgr.SpeakerEmbeddingsAvailable() || !mgr.Status().DialogueLongInstalled {

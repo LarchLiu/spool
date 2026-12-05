@@ -75,9 +75,7 @@ const serviceChangeFields: Record<
 };
 type AutosaveArgs = [
   settings: ServerSettings,
-  save: (
-    settings: (latest?: ServerSettings) => ServerSettings,
-  ) => Promise<ServerSettings | undefined>,
+  save: (patch: Partial<ServerSettings>) => Promise<ServerSettings | undefined>,
   changed: () => void,
 ];
 
@@ -205,14 +203,11 @@ class SettingsAutosave<K extends keyof SettingsDraft> {
         return;
     }
     if (!this.pendingFields[key] && value === this.saved[key]) return;
-    // Build the full command when its turn arrives, so rapid edits to different
-    // fields merge with the preceding save instead of restoring stale values.
+    // The Desktop service merges the edit into its current settings. The last
+    // snapshot can be stale even when the command queue is empty.
     this.pendingFields[key] = (this.pendingFields[key] ?? 0) + 1;
     try {
-      const next = await this.save((latest) => ({
-        ...(latest ?? this.saved),
-        [key]: value,
-      }));
+      const next = await this.save({ [key]: value });
       if (next) this.sync(next, [key, edit]);
     } finally {
       this.pendingFields[key] = (this.pendingFields[key] ?? 1) - 1;

@@ -38,6 +38,21 @@ type Store struct {
 	ValidateExecution func(project string, spec Spec) error
 }
 
+// WriteAuthorization lets a scoped caller check its live permissions on the
+// same snapshot as the write and serialize the final commit with revocation.
+// Check must use tx, not acquire a second database connection.
+type WriteAuthorization struct {
+	Check  func(context.Context, *sql.Tx) error
+	Commit func(func() error) error
+}
+
+func (a WriteAuthorization) commit(tx *sql.Tx) error {
+	if a.Commit != nil {
+		return a.Commit(tx.Commit)
+	}
+	return tx.Commit()
+}
+
 func (s *Store) changed() {
 	if s.Changed != nil {
 		s.Changed()
@@ -470,7 +485,11 @@ func updateTask(tx *sql.Tx, t *Task, kind, actor string, data any) error {
 }
 
 func (s *Store) mutate(key string, version int, kind, actor string, change func(*sql.Tx, *Task) error) (Task, error) {
-	tx, err := s.DB.Begin()
+	return s.mutateContext(context.Background(), key, version, kind, actor, change)
+}
+
+func (s *Store) mutateContext(ctx context.Context, key string, version int, kind, actor string, change func(*sql.Tx, *Task) error) (Task, error) {
+	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return Task{}, err
 	}

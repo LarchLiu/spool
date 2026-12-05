@@ -121,6 +121,31 @@ func TestCodexMCPElicitationResolutionClearsPromptWithoutReply(t *testing.T) {
 	}
 }
 
+func TestCodexPlanningNotificationRestrictsWritesDuringApproval(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	p := &agentProcess{sessionID: "thread-1", ctx: ctx, stdin: &approvalWriter{}, messages: make(chan map[string]any, 4)}
+	p.approve = func(ctx context.Context, _ chatmodel.ApprovalRequest) (chatmodel.ApprovalResponse, error) {
+		<-ctx.Done()
+		return chatmodel.ApprovalResponse{}, ctx.Err()
+	}
+	restrictions := 0
+	p.codexRestrictWrites = func() { restrictions++ }
+	for _, test := range []struct{ thread, mode string }{{"other", "plan"}, {"thread-1", "plan"}, {"thread-1", "default"}} {
+		p.messages <- map[string]any{"method": "thread/settings/updated", "params": map[string]any{
+			"threadId": test.thread, "threadSettings": map[string]any{"collaborationMode": map[string]any{"mode": test.mode}},
+		}}
+	}
+	p.messages <- map[string]any{"method": "serverRequest/resolved", "params": map[string]any{"threadId": "thread-1", "requestId": "request-1"}}
+	params := elicitationParams(t, `{"threadId":"thread-1","mode":"form","requestedSchema":{}}`)
+	if err := p.handleCodexApproval(ctx, map[string]any{"id": "request-1", "method": "mcpServer/elicitation/request", "params": params}, p.sessionID, "turn-1"); err != nil {
+		t.Fatal(err)
+	}
+	if restrictions != 1 || p.codexPlanning || len(p.queued) != 3 {
+		t.Fatalf("restrictions=%d, next turn planning=%v, queued notifications=%d", restrictions, p.codexPlanning, len(p.queued))
+	}
+}
+
 func TestCodexMCPElicitationUnsupportedInputRemainsVisible(t *testing.T) {
 	for _, params := range []string{
 		`{"mode":"openai/userVerification","title":"Verify device","description":"Use your device","challenge":"secret"}`,

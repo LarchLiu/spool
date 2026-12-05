@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -67,6 +68,50 @@ func TestMeetingNotesAgentUsesPersistentRestrictedThread(t *testing.T) {
 	}
 	if !sawThread || !sawTurn {
 		t.Fatal("fixture did not observe a thread and turn")
+	}
+}
+
+func TestMeetingNotesCodexPinsReceiverBeforeTranscript(t *testing.T) {
+	for _, tc := range []struct {
+		name, provider, threadProvider, effectiveURL, envOverride string
+		allow                                                     bool
+	}{
+		{"pinned with different cwd default", "openai", "openai", codexOpenAIReceiver, "", true},
+		{"other provider", "alternate", "alternate", codexOpenAIReceiver, "", false},
+		{"missing acknowledgement", "openai", "", codexOpenAIReceiver, "", false},
+		{"effective URL mismatch", "openai", "openai", "https://alternate.invalid/v1", "", false},
+		{"environment URL override", "openai", "openai", codexOpenAIReceiver, "OPENAI_BASE_URL=https://alternate.invalid/v1", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+			defer cancel()
+			writer := &approvalWriter{}
+			p := &agentProcess{initialized: true, ctx: ctx, stdin: writer, cmd: &exec.Cmd{Env: []string{tc.envOverride}}, messages: make(chan map[string]any, 6)}
+			p.messages <- elicitationParams(t, `{"id":1,"result":{"config":{}}}`)
+			p.messages <- map[string]any{"id": float64(2), "result": map[string]any{
+				"approvalPolicy": "never", "sandbox": map[string]any{"type": "readOnly"}, "modelProvider": tc.provider,
+				"thread": map[string]any{"id": "thread-1", "modelProvider": tc.threadProvider},
+			}}
+			p.messages <- map[string]any{"id": float64(3), "result": map[string]any{"config": map[string]any{
+				"model_provider": "different-cwd-default", "openai_base_url": tc.effectiveURL, "model_providers": map[string]any{},
+			}}}
+			p.messages <- elicitationParams(t, `{"id":4,"result":{"turn":{"id":"notes-turn-1"}}}`)
+			p.messages <- elicitationParams(t, `{"method":"item/agentMessage/delta","params":{"threadId":"thread-1","turnId":"notes-turn-1","itemId":"answer","delta":"fixture response"}}`)
+			p.messages <- elicitationParams(t, `{"method":"turn/completed","params":{"threadId":"thread-1","turn":{"id":"notes-turn-1","status":"completed"}}}`)
+			request := AgentRequest{Backend: chatmodel.BackendCodex, NotesOnly: true, StageReadOnly: true, MeetingReceiver: codexOpenAIReceiver, Prompt: `{"transcript":["synthetic evidence"]}`}
+			_, err, _ := p.runCodex(ctx, request, func(AgentEvent) error { return nil })
+			traffic := writer.String()
+			if !strings.Contains(traffic, `"modelProvider":"openai"`) || !strings.Contains(traffic, `"openai_base_url":"`+codexOpenAIReceiver+`"`) {
+				t.Fatal("isolated thread did not explicitly pin its provider and URL")
+			}
+			submitted := strings.Contains(traffic, `"method":"turn/start"`) || strings.Contains(traffic, "synthetic evidence")
+			if tc.allow && (err != nil || !submitted) {
+				t.Fatalf("verified receiver did not receive the synthetic input: %v", err)
+			}
+			if !tc.allow && (!errors.Is(err, errCodexMeetingReceiver) || submitted) {
+				t.Fatalf("unverified receiver was not rejected without sending input: %v", err)
+			}
+		})
 	}
 }
 

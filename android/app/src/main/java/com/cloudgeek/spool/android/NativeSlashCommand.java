@@ -33,7 +33,9 @@ final class NativeSlashCommand {
         List<NativeSlashCommand> commands = new ArrayList<>();
         if (values != null) for (int i = 0; i < values.length(); i++) {
             JSONObject value = values.optJSONObject(i);
-            if (value != null && !value.optString("name").isEmpty()) commands.add(new NativeSlashCommand(value));
+            if (value == null) continue;
+            String name = value.optString("name");
+            if (!name.isEmpty() && !name.equalsIgnoreCase("mcp")) commands.add(new NativeSlashCommand(value));
         }
         return commands;
     }

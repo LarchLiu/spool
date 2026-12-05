@@ -537,6 +537,34 @@ func TestReadOnlyNonGitReportRequiresHumanConfirmation(t *testing.T) {
 	}
 }
 
+func TestApprovedReadOnlyReportDoesNotRunInNewGitRepository(t *testing.T) {
+	f := newFixture(t)
+	card, err := f.s.SaveItem("owner", "project", Item{Title: "Summarize", Description: "Investigate the project", Acceptance: "Write a report"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	config, err := f.s.Config("project")
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth := WriteAuthorization{Check: func(context.Context, *sql.Tx) error { return nil }}
+	task, err := f.s.CreateFromPlanningItem(t.Context(), "owner", "project", CreateTask{
+		RequestID: id(), Item: card.ID, ConfigVersion: config.Version, Delivery: "worktree_output", Completion: "manual", Execute: true,
+	}, card.Version, WorkspaceReadOnly, auth)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The host now sees a Git repository at the path of the previously
+	// approved read-only report. Do not create a writable worktree or run a Bot.
+	engine := NewEngine(f.s, readOnlyHost{f: f})
+	engine.run(t.Context(), task.ID)
+	task = readTask(t, f, task.ID)
+	run, err := f.s.run(task.Run)
+	if err != nil || run.Status != "failed" || run.Workspace != "" || run.Report != nil || !strings.Contains(task.Error, "approved task delivery") {
+		t.Fatalf("changed repository mode was not blocked: %+v (%v), task %+v", run, err, task)
+	}
+}
+
 func TestRunDeadlineUsesOnlyPositiveProjectAndBotLimits(t *testing.T) {
 	f := newFixture(t)
 	f.repo.Path = t.TempDir() // A read-only report does not need a Git worktree.

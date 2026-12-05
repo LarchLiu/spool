@@ -4254,7 +4254,12 @@ public final class MainActivity extends Activity {
         NativeTurnError.State error = activityState(page, value.turn).error;
         error.update(value.error, value.turn.optLong("finished_at"));
         if (!value.error.isEmpty()) children.use(key + "/error", new JSONArray().put(value.error).put(error.finishedAt), () -> new NativeTurnError(ui, error));
-        if (value.running) children.use(key + "/working", "", () -> new NativeChatStatus(ui));
+        if (value.turn.optBoolean("approval_waiting")) children.use(key + "/approval-waiting", "", () -> {
+            TextView waiting = ui.text(ui.t("Waiting for the person who started this turn"), 12, ui.muted);
+            waiting.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            return waiting;
+        });
+        else if (value.running) children.use(key + "/working", "", () -> new NativeChatStatus(ui));
     }
 
     private List<NativeAttachmentCards.Item> userFiles(JSONObject page, JSONObject turn, NativeUserRow row, JSONArray parts, int start, int end, boolean first) {
@@ -4329,6 +4334,29 @@ public final class MainActivity extends Activity {
         };
     }
 
+    private String approvalDetail(JSONObject approval) {
+        String fallback = approval.optString("detail");
+        JSONArray messages = approval.optJSONArray("detail_i18n");
+        if (messages == null || messages.length() == 0) return fallback;
+        List<String> lines = new ArrayList<>();
+        for (int i = 0; i < messages.length(); i++) {
+            JSONObject message = messages.optJSONObject(i);
+            if (message == null) return fallback;
+            String key = message.optString("key"), template = ui.t(key);
+            if (template.equals(key)) return fallback;
+            JSONObject args = message.optJSONObject("args");
+            if (args == null) {
+                lines.add(template);
+                continue;
+            }
+            java.util.regex.Matcher matcher = java.util.regex.Pattern.compile("\\{([^}]+)\\}").matcher(template);
+            StringBuffer line = new StringBuffer();
+            while (matcher.find()) matcher.appendReplacement(line, java.util.regex.Matcher.quoteReplacement(args.optString(matcher.group(1), matcher.group())));
+            lines.add(matcher.appendTail(line).toString());
+        }
+        return String.join("\n", lines);
+    }
+
     private View approvalCard(String ownerChat, String turnID, JSONObject approval) {
         final int session = authEpoch, selection = selectionEpoch;
         final String approvalID = approval.optString("id");
@@ -4344,8 +4372,9 @@ public final class MainActivity extends Activity {
         heading.addView(caption, captionParams); card.addView(heading); gap(card, 12);
         card.addView(ui.text(ui.t(approval.optString("title")), 12, ui.text)); gap(card, 12);
         if (!approval.optString("reason").isEmpty()) { card.addView(ui.text(approval.optString("reason"), 12, ui.text)); gap(card, 12); }
-        if (!approval.optString("detail").isEmpty()) {
-            TextView detail = ui.text(approval.optString("detail"), 11, ui.text);
+        String detailText = approvalDetail(approval);
+        if (!detailText.isEmpty()) {
+            TextView detail = ui.text(detailText, 11, ui.text);
             detail.setTypeface(android.graphics.Typeface.MONOSPACE); detail.setTextIsSelectable(true);
             detail.setPadding(dp(12), dp(12), dp(12), dp(12));
             detail.setBackground(ui.shape(ui.elevated, 7, 0));
@@ -4762,7 +4791,6 @@ public final class MainActivity extends Activity {
         localDeliveries.add(local);
         final JSONObject payload = object("message", message, "backend", chat.optString("backend", backend), "model", model,
                 "reasoning_effort", effort, "permission_mode", permission, "delivery", steer ? "steer" : "queue", "client_message_id", local.id);
-        if (remoteAgents != null) remoteAgents.attachMCPs(payload);
         beginDelivery(true); goalError = "";
         submitted.text = ""; submitted.files.clear(); composer.setText("");
         renderFiles(); renderChat();
@@ -4775,7 +4803,7 @@ public final class MainActivity extends Activity {
                     JSONArray upload = new JSONArray();
                     for (Attachment file : files)
                         upload.put(object("name", file.name, "data", android.util.Base64.encodeToString(file.data, android.util.Base64.NO_WRAP)));
-                    value = decodeResponse(captured.upload(target, object("fields", uploadFields(payload), "files", upload).toString(), auth, loc));
+                    value = decodeResponse(captured.upload(target, object("fields", payload, "files", upload).toString(), auth, loc));
                 }
                 final JSONObject result = (JSONObject) value;
                 post(token, () -> {
@@ -5027,7 +5055,6 @@ public final class MainActivity extends Activity {
         JSONObject payload = object("message", voice.message, "backend", options.backend(), "model", options.model(),
                 "reasoning_effort", options.effort(), "permission_mode", options.permission(), "client_message_id", voice.id,
                 "voice_duration_ms", String.valueOf(recorded.durationMs), "voice_waveform", waveform.toString());
-        if (remoteAgents != null) remoteAgents.attachMCPs(payload);
         String server = serverProfiles.selected;
         NativeSubmission<Attachment> submission = active == null
                 ? new NativeSubmission<>(session, destination, chatID, voice.message, voice.files) : null;
@@ -5071,7 +5098,7 @@ public final class MainActivity extends Activity {
                 JSONObject audio = object("name", "voice.wav", "data",
                         android.util.Base64.encodeToString(recorded.wavBytes, android.util.Base64.NO_WRAP));
                 JSONObject result = (JSONObject) decodeResponse(captured.upload(target,
-                        object("fields", uploadFields(payload), "files", files, "voice", audio).toString(), auth, loc));
+                        object("fields", payload, "files", files, "voice", audio).toString(), auth, loc));
                 if (result.optString("id").isEmpty()) throw new IOException(invalidResponse);
                 postVoiceResult(sending, token, session, () -> completeVoiceSend(sending, result));
             } catch (Exception error) {
@@ -5493,7 +5520,6 @@ public final class MainActivity extends Activity {
                         effort,
                         "permission_mode",
                         permission);
-        if (remoteAgents != null) remoteAgents.attachMCPs(payload);
         final List<Attachment> files = sending.files;
         final String agent = backend;
         pendingSend = optimisticSend = sending;
@@ -5567,7 +5593,7 @@ public final class MainActivity extends Activity {
                                     decodeResponse(
                                             captured.upload(
                                                     id,
-                                                    object("fields", uploadFields(payload), "files", upload)
+                                                    object("fields", payload, "files", upload)
                                                             .toString(),
                                                     auth,
                                                     loc));
@@ -5679,13 +5705,6 @@ public final class MainActivity extends Activity {
 
     private void commandFailed(Exception failure) {
         goalError = failure.getMessage() == null ? failure.toString() : failure.getMessage(); updateComposer();
-    }
-
-    private JSONObject uploadFields(JSONObject payload) throws org.json.JSONException {
-        JSONObject fields = new JSONObject(payload.toString());
-        JSONArray mcp = fields.optJSONArray("mcp_servers");
-        if (mcp != null) fields.put("mcp_servers", mcp.toString());
-        return fields;
     }
 
     private void runAgentControl(String command, Draft submitted) {

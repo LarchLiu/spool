@@ -1,6 +1,7 @@
 package taskflow
 
 import (
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
@@ -31,60 +32,99 @@ type CreateTask struct {
 }
 
 func (s *Store) Create(user, project string, input CreateTask) (Task, error) {
+	return s.create(context.Background(), user, project, input, nil)
+}
+
+// CreateFromPlanningItem queues the exact approved card and never treats an
+// existing source link as a new enrollment. Ordinary Task forms may edit the
+// copy of the requirements; this path always freezes the stored card.
+func (s *Store) CreateFromPlanningItem(ctx context.Context, user, project string, input CreateTask, version int, mode WorkspaceMode, auth WriteAuthorization) (Task, error) {
+	if !model.ValidID(input.Item) || version < 1 || !input.Execute || input.ConfigVersion < 1 || auth.Check == nil ||
+		mode != WorkspaceGit && (mode != WorkspaceReadOnly || input.Delivery != "worktree_output" || input.Completion != "manual") {
+		return Task{}, ErrConflict
+	}
+	return s.create(ctx, user, project, input, &planningTaskCreation{version, mode, auth})
+}
+
+type planningTaskCreation struct {
+	version int
+	mode    WorkspaceMode
+	auth    WriteAuthorization
+}
+
+func (s *Store) create(ctx context.Context, user, project string, input CreateTask, planning *planningTaskCreation) (Task, error) {
 	if !s.Access.CanCreateChat(user, project) {
 		return Task{}, ErrPermission
 	}
 	if !model.ValidID(input.RequestID) {
 		return Task{}, fmt.Errorf("A stable request_id is required")
 	}
-	if input.Item != "" {
+	if input.Item != "" && planning == nil {
 		var existing string
-		if s.DB.QueryRow(`SELECT task_id FROM project_task_sources WHERE project_id=? AND item_id=?`, project, input.Item).Scan(&existing) == nil {
+		if s.DB.QueryRowContext(ctx, `SELECT task_id FROM project_task_sources WHERE project_id=? AND item_id=?`, project, input.Item).Scan(&existing) == nil {
 			return s.Task(user, project, existing)
 		}
 	}
 	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(marshal(input))))
 	var oldDigest, result string
-	err := s.DB.QueryRow(`SELECT digest,result FROM project_task_requests WHERE user_id=? AND request_id=? AND scope=?`, user, input.RequestID, project).Scan(&oldDigest, &result)
-	if err == nil {
-		if oldDigest != digest {
-			return Task{}, ErrConflict
+	if planning == nil {
+		err := s.DB.QueryRowContext(ctx, `SELECT digest,result FROM project_task_requests WHERE user_id=? AND request_id=? AND scope=?`, user, input.RequestID, project).Scan(&oldDigest, &result)
+		if err == nil {
+			if oldDigest != digest {
+				return Task{}, ErrConflict
+			}
+			return s.Task(user, project, result)
 		}
-		return s.Task(user, project, result)
+		if err != sql.ErrNoRows {
+			return Task{}, err
+		}
 	}
-	if err != sql.ErrNoRows {
-		return Task{}, err
-	}
-	if !validText(input.Title, 640) || len(input.Description)+len(input.Acceptance) > 65536 {
+	if planning == nil && (!validText(input.Title, 640) || len(input.Description)+len(input.Acceptance) > 65536) {
 		return Task{}, fmt.Errorf("Invalid task requirements")
 	}
-	c, spec, err := s.prepareExecution(user, project, ExecutionOptions{ConfigVersion: input.ConfigVersion, Delivery: input.Delivery,
-		Completion: input.Completion, ReviewPolicy: input.ReviewPolicy, StageBots: input.StageBots, AutoMerge: &input.AutoMerge})
+	options := ExecutionOptions{ConfigVersion: input.ConfigVersion, Delivery: input.Delivery,
+		Completion: input.Completion, ReviewPolicy: input.ReviewPolicy, StageBots: input.StageBots, AutoMerge: &input.AutoMerge}
+	if planning != nil {
+		options.WorkspaceMode = planning.mode
+	}
+	c, spec, err := s.prepareExecution(user, project, options)
 	if err != nil {
 		return Task{}, err
+	}
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return Task{}, err
+	}
+	defer tx.Rollback()
+	if planning != nil {
+		if err := planning.auth.Check(ctx, tx); err != nil {
+			return Task{}, err
+		}
+		if err := checkTaskCreationVersions(ctx, tx, project, c, spec); err != nil {
+			return Task{}, err
+		}
+	}
+	if input.Item != "" {
+		item, err := readPlanningItem(ctx, tx, project, input.Item)
+		if err != nil {
+			return Task{}, err
+		}
+		if !c.allows(user, "edit", "") {
+			return Task{}, ErrPermission
+		}
+		if planning != nil {
+			if err := CheckPlanningTaskCandidate(item, planning.version); err != nil {
+				return Task{}, err
+			}
+			input.SourceVersion = item.ContentVersion
+			input.Title, input.Description, input.Acceptance = item.Title, item.Description, item.Acceptance
+		} else if item.ContentVersion != input.SourceVersion || item.Task != "" {
+			return Task{}, ErrConflict
+		}
 	}
 	spec.Title, spec.Description, spec.Acceptance = input.Title, input.Description, input.Acceptance
 	input.Delivery, input.Completion, input.ReviewPolicy = spec.Delivery, spec.Completion, spec.ReviewPolicy
 	t := Task{ID: id(), Project: project, Owner: user, Version: 1, Status: "todo", Kind: "work", Spec: spec, Item: input.Item, SourceVersion: input.SourceVersion, Created: now(), Updated: now()}
-	tx, err := s.DB.Begin()
-	if err != nil {
-		return t, err
-	}
-	defer tx.Rollback()
-	if input.Item != "" {
-		var body string
-		var item Item
-		e := tx.QueryRow(`SELECT body FROM taskflow_objects WHERE kind='item' AND id=? AND project_id=?`, input.Item, project).Scan(&body)
-		if e = decode(body, &item, e); e != nil {
-			return t, e
-		}
-		if item.ContentVersion != input.SourceVersion || item.Deleted || item.Task != "" {
-			return t, ErrConflict
-		}
-		if !c.allows(user, "edit", "") {
-			return t, ErrPermission
-		}
-	}
 	if _, err = tx.Exec(`INSERT INTO project_tasks VALUES(?,?,?,?,?,?)`, t.ID, t.Project, t.Owner, t.Status, t.Version, marshal(t)); err != nil {
 		return t, err
 	}
@@ -108,12 +148,29 @@ func (s *Store) Create(user, project string, input CreateTask) (Task, error) {
 		}
 	}
 	if _, err = tx.Exec(`INSERT INTO project_task_requests VALUES(?,?,?,?,?)`, user, input.RequestID, project, digest, t.ID); err == nil {
-		err = tx.Commit()
+		if planning != nil {
+			err = planning.auth.commit(tx)
+		} else {
+			err = tx.Commit()
+		}
 	}
 	if err == nil {
 		s.changed()
 	}
 	return t, err
+}
+
+func checkTaskCreationVersions(ctx context.Context, tx *sql.Tx, project string, config ProjectConfig, spec Spec) error {
+	var version int
+	if err := tx.QueryRowContext(ctx, `SELECT version FROM taskflow_objects WHERE kind='project_config' AND id=?`, project).Scan(&version); err != nil || version != config.Version {
+		return ErrConflict
+	}
+	for _, bot := range spec.StageBots {
+		if err := tx.QueryRowContext(ctx, `SELECT version FROM taskflow_objects WHERE kind='bot' AND id=?`, bot.ID).Scan(&version); err != nil || version != bot.Version {
+			return ErrConflict
+		}
+	}
+	return nil
 }
 
 func queueRun(tx *sql.Tx, t *Task, kind string) error {

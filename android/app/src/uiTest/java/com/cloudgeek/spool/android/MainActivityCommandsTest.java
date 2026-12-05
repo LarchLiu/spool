@@ -36,12 +36,11 @@ public class MainActivityCommandsTest {
     private String emptyMessage(MainActivityGoalTest.Harness h) {
         assertTrue(h.composer().commands.menu.isShowing());
         assertTrue(agentOptions(h).isEmpty());
-        assertTrue(h.composer().commands.options.stream().anyMatch(row -> row.title.getText().toString().equals("mcp")));
         return ((android.widget.TextView) h.composer().commands.menu.content.getChildAt(0)).getText().toString();
     }
 
     private List<NativeSlashCommandMenu> agentOptions(MainActivityGoalTest.Harness h) {
-        return h.composer().commands.options.stream().filter(row -> !row.title.getText().toString().equals("mcp") && !row.title.getText().toString().equals("Wiki")).toList();
+        return h.composer().commands.options.stream().filter(row -> !row.title.getText().toString().equals("Wiki")).toList();
     }
 
     @Test public void wikiExpandsLocallyAndUsesTheMessageRouteOnlyAfterExplicitSend() throws Exception {

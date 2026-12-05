@@ -5,6 +5,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"spool/internal/i18n"
+	"spool/internal/workspace"
 )
 
 func (p *panel) tr(key string, values ...string) string {
@@ -86,9 +87,9 @@ func (p *panel) appearanceView(c *ui.Context) {
 	if previous != selected && !p.busy {
 		for i, label := range themes {
 			if selected == label {
-				next := p.preferences
-				next.Theme = values[i]
-				p.action(func() error { return p.service.Store.SaveUIPreferences("", next) })
+				p.action(func() error {
+					return p.service.Store.UpdateDesktopUIPreferences(func(prefs *workspace.UIPreferences) error { prefs.Theme = values[i]; return nil })
+				})
 				break
 			}
 		}
@@ -107,9 +108,9 @@ func (p *panel) appearanceView(c *ui.Context) {
 	if previous != selected && !p.busy {
 		for i, label := range languages {
 			if selected == label {
-				next := p.preferences
-				next.Language = locales[i]
-				p.action(func() error { return p.service.Store.SaveUIPreferences("", next) })
+				p.action(func() error {
+					return p.service.Store.UpdateDesktopUIPreferences(func(prefs *workspace.UIPreferences) error { prefs.Language = locales[i]; return nil })
+				})
 				break
 			}
 		}

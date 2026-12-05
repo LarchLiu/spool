@@ -1291,7 +1291,7 @@ try {
           if(method === "DesktopSettings.BotVersions") return structuredClone(history.get(command) || []);
           if(method === "DesktopSettings.TaskRepository") return structuredClone({ ...repository, remote: "upstream-repo", remotes: ["upstream-repo"], defaults: { ...repository.defaults, remote: "upstream-repo" } });
           if(method !== "DesktopSettings.Execute") throw new Error(`Unexpected bridge method: ${method}`);
-          if(command.kind === "save-appearance") { data.preferences=command.preferences; return structuredClone(data); }
+          if(command.kind === "save-appearance") { data.preferences={...data.preferences,...command.preferences_patch}; return structuredClone(data); }
           if(command.kind === "save-task-config") {
             const input=command.task_config;
             window.taskConfigWrites.push(structuredClone(input));

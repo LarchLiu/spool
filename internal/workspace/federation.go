@@ -203,6 +203,10 @@ func (a *App) federationCall(ctx context.Context, peer FederationPeer, action, v
 }
 
 func (a *App) federationSend(ctx context.Context, peer FederationPeer, m federationMessage) (federationMessage, error) {
+	return a.federationSendAuthorized(ctx, peer, m, nil)
+}
+
+func (a *App) federationSendAuthorized(ctx context.Context, peer FederationPeer, m federationMessage, authorize func() error) (federationMessage, error) {
 	var answer federationMessage
 	local, err := a.store.federationKey()
 	if err != nil {
@@ -218,6 +222,14 @@ func (a *App) federationSend(ctx context.Context, peer FederationPeer, m federat
 	}
 	ctx, cancel := context.WithTimeout(ctx, m.timeout())
 	defer cancel()
+	if authorize != nil {
+		if err := authorize(); err != nil {
+			return answer, err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return answer, err
+	}
 	data, err := a.federationDial(ctx, peer, body)
 	if err != nil {
 		return answer, err

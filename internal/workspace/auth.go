@@ -25,10 +25,11 @@ import (
 const authCookie = "spool_session"
 
 type authIdentity struct {
-	User      User
-	CSRF      string
-	TokenHash string
-	adbEpoch  uint64
+	User                  User
+	CSRF                  string
+	TokenHash             string
+	adbEpoch              uint64
+	privateDesktopIngress bool
 }
 
 func randomToken() string {
@@ -115,7 +116,13 @@ func (a *App) identity(r *http.Request) (authIdentity, error) {
 	if err != nil || len(c.Value) > 128 {
 		return authIdentity{}, fmt.Errorf("请先登录")
 	}
-	return a.store.authenticate(c.Value)
+	id, err := a.store.authenticate(c.Value)
+	if err == nil {
+		private, _ := r.Context().Value(privateDesktopIngressKey{}).(bool)
+		_, relay := r.Context().Value(webRequestKey{}).(webRequest)
+		id.privateDesktopIngress = private && !relay && directLoopbackRequest(r)
+	}
+	return id, err
 }
 func (a *App) secureCookie(r *http.Request) bool {
 	return !directLoopbackRequest(r) || r.Header.Get("Origin") != "http://"+r.Host

@@ -163,6 +163,24 @@ func IsControlCommand(backend chatmodel.Backend, name string) bool {
 	return ok && command.Kind == "control"
 }
 
+// RestrictHostWritesForCommand recognizes the standard provider commands before
+// startup. Native Claude aliases discovered at initialize are checked again at dispatch.
+func RestrictHostWritesForCommand(backend chatmodel.Backend, prompt string) bool {
+	command := chatmodel.ParseSlashCommand(prompt)
+	return command != nil && restrictHostWritesForCommandName(backend, command.Name)
+}
+
+func restrictHostWritesForCommandName(backend chatmodel.Backend, name string) bool {
+	switch backend {
+	case chatmodel.BackendCodex:
+		return name == "plan" || name == "review"
+	case chatmodel.BackendClaude:
+		return name == "plan" || name == "code-review" || name == "review"
+	default:
+		return false
+	}
+}
+
 func publicCommandName(name string) bool {
 	return name != "" && name != "workflow-launch-exec" && len(name) <= 200 && !strings.HasPrefix(name, "__") && strings.IndexFunc(name, func(ch rune) bool {
 		return unicode.IsSpace(ch) || unicode.IsControl(ch) || ch == '/' || ch == '\\'

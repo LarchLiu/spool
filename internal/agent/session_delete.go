@@ -50,7 +50,7 @@ func deleteClaudeSession(ctx context.Context, id, path string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	rootPath, err := sessionTranscriptRoot(chatmodel.BackendClaude)
+	rootPath, err := SessionTranscriptRoot(chatmodel.BackendClaude)
 	if err != nil {
 		return err
 	}

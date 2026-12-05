@@ -105,9 +105,8 @@ export function useRemoteAgents({
   onDraft: (value: string) => void;
   onError: (error: unknown) => void;
 }) {
-  // The list belongs to the account that loaded it. It is kept while the
-  // composer is briefly not writable or a refresh fails, so a passing state
-  // does not look like "no trusted servers" to the MCP selection.
+  // The list belongs to the account that loaded it. Keep it during a brief
+  // loss of composer access or a failed refresh so known server names remain available.
   const [directory, setDirectory] = useState<{
     account: string;
     servers: Server[];
@@ -464,7 +463,6 @@ export function useRemoteAgents({
   return {
     contextKey: JSON.stringify([account, originChat, scope]),
     servers,
-    serversLoaded,
     target,
     clearTarget: () => setTarget(undefined),
     newConversation: () =>

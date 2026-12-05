@@ -49,9 +49,10 @@ func (m *queuedMessage) hasVoice() bool {
 // A message handed to the provider for the running turn. Until the model
 // takes it in, it is shown after everything the turn has produced so far.
 type steeringMessage struct {
-	id    string
-	entry *queuedMessage
-	parts []chatmodel.Part
+	id        string
+	entry     *queuedMessage
+	parts     []chatmodel.Part
+	senderKey string // empty when there is no authenticated sender
 	// asking is set until the provider answers. A turn that ends meanwhile
 	// sets ended, and leaves the message to the request that is asking.
 	asking, ended, requeue bool
@@ -157,7 +158,7 @@ func (a *App) removeQueuedLocked(chatID string, index int) {
 
 // editQueued either moves a text message into the client's composer or updates
 // a voice transcript in place, leaving the recording, files and order intact.
-func (a *App) editQueued(chatID, id string, transcript *string, voice bool) error {
+func (a *App) editQueued(chatID, id string, transcript *string, voice bool, identity authIdentity) error {
 	if id == "" {
 		return errQueueMissing
 	}
@@ -185,6 +186,9 @@ func (a *App) editQueued(chatID, id string, transcript *string, voice bool) erro
 			return err
 		}
 		entry.input.Message = *transcript
+		if source := entry.input.agentIdentity; source != nil && agentMCPGrantKey(*source, chatID) != agentMCPGrantKey(identity, chatID) {
+			entry.input.agentIdentity = nil
+		}
 		return nil
 	}
 	return errQueueMissing
@@ -279,7 +283,7 @@ func (a *App) startQueued(chatID, id string) error {
 // steerTurn hands a message to the running turn through the provider's own
 // steering input. The provider accepting it is not yet the model seeing it:
 // the message waits after the turn's output until the provider says which.
-func (a *App) steerTurn(ctx context.Context, chat chatmodel.Session, entry *queuedMessage) error {
+func (a *App) steerTurn(ctx context.Context, chat chatmodel.Session, entry *queuedMessage, sender *authIdentity) error {
 	if entry.hasVoice() || entry.input.voiceReceipt != nil {
 		// A request can still be settling or unbinding an accepted steer after
 		// its turn exits. Keep shutdown from reclaiming the recording or receipt.
@@ -307,6 +311,9 @@ func (a *App) steerTurn(ctx context.Context, chat chatmodel.Session, entry *queu
 		return err
 	}
 	steer := &steeringMessage{id: agent.NewSteerID(), entry: entry, asking: true, parts: steeringParts(entry.input, files, time.Now().UnixMilli())}
+	if sender != nil {
+		steer.senderKey = agentMCPGrantKey(*sender, chat.ID)
+	}
 	a.liveMu.Lock()
 	current, live := a.live[chat.ID]
 	if !live || current.Status != chatmodel.StatusRunning {
@@ -350,9 +357,13 @@ func (a *App) steerTurn(ctx context.Context, chat chatmodel.Session, entry *queu
 	// Registered first: the turn may report the message taken before the
 	// provider's answer to this request is read.
 	state.pending = append(state.pending, steer)
+	a.suspendAgentMCPForSteer(chat.ID, current.ID, steer.id, entry.input.agentIdentity, sender)
 	a.liveMu.Unlock()
-	err = steerer.Steer(ctx, agent.SteerRequest{ID: steer.id, ChatID: chat.ID, Prompt: entry.input.Message, Attachments: files, Files: files})
+	err = steerer.Steer(ctx, agent.SteerRequest{ID: steer.id, ChatID: chat.ID, TurnID: current.ID, Prompt: entry.input.Message, Attachments: files, Files: files})
 	a.liveMu.Lock()
+	if !errors.Is(err, agent.ErrSteerPending) {
+		a.settleAgentMCPForSteer(chat.ID, current.ID, steer.id, err == nil)
+	}
 	steer.asking = false
 	requeued := false
 	if errors.Is(err, agent.ErrSteerPending) {
@@ -467,6 +478,7 @@ func (a *App) settleSteeringLocked(chatID string, turn *chatmodel.Turn, id, nati
 		return false, nil
 	}
 	steer := state.pending[at]
+	a.settleAgentMCPForSteer(chatID, turn.ID, id, taken)
 	occ := inputOccurrence(steer.parts, turn.Parts)
 	if err := a.store.settleInputActor(chatID, id, nativeID, taken, occ); err != nil {
 		return false, err
@@ -553,7 +565,7 @@ func (a *App) deliverWhileRunning(ctx context.Context, chat chatmodel.Session, i
 	}
 	front := false
 	if input.Delivery == "steer" && a.turnRunning(chat.ID) {
-		err := a.steerTurn(ctx, chat, &queuedMessage{id: chatmodel.NewID(), input: input, options: options, createdAt: time.Now().UnixMilli()})
+		err := a.steerTurn(ctx, chat, &queuedMessage{id: chatmodel.NewID(), input: input, options: options, createdAt: time.Now().UnixMilli()}, input.agentIdentity)
 		if err == nil {
 			return true, nil
 		}
@@ -571,7 +583,7 @@ func (a *App) deliverWhileRunning(ctx context.Context, chat chatmodel.Session, i
 }
 
 // queueResponse edits, moves, steers or removes one queued message.
-func (a *App) queueResponse(w http.ResponseWriter, r *http.Request, chat chatmodel.Session, user string) {
+func (a *App) queueResponse(w http.ResponseWriter, r *http.Request, chat chatmodel.Session, identity authIdentity) {
 	var input struct {
 		ID       string  `json:"id"`
 		Action   string  `json:"action"`
@@ -594,8 +606,8 @@ func (a *App) queueResponse(w http.ResponseWriter, r *http.Request, chat chatmod
 	}
 	respond := func() {
 		latest, _ := a.store.Get(chat.ID)
-		a.store.setChatCapabilities(&latest, user)
-		apiJSON(w, 200, transportWindow(r, a.snapshot(latest)))
+		a.store.setChatCapabilities(&latest, identity.User.ID)
+		apiJSON(w, 200, transportWindow(r, a.snapshotForViewer(latest, identity.User.ID)))
 	}
 	switch input.Action {
 	case "draft":
@@ -606,7 +618,7 @@ func (a *App) queueResponse(w http.ResponseWriter, r *http.Request, chat chatmod
 		}
 		apiJSON(w, 200, draft)
 	case "edit", "edit_voice":
-		if err := a.editQueued(chat.ID, input.ID, input.Message, input.Action == "edit_voice"); err != nil {
+		if err := a.editQueued(chat.ID, input.ID, input.Message, input.Action == "edit_voice", identity); err != nil {
 			status := http.StatusBadRequest
 			if errors.Is(err, errQueueMissing) || errors.Is(err, errQueueEditVoice) {
 				status = http.StatusConflict
@@ -640,9 +652,13 @@ func (a *App) queueResponse(w http.ResponseWriter, r *http.Request, chat chatmod
 		}
 		var err error
 		if a.turnRunning(chat.ID) {
-			err = a.steerTurn(r.Context(), chat, entry)
+			err = a.steerTurn(r.Context(), chat, entry, &identity)
 		} else {
-			err = a.startTurnWithInput(chat, entry.input, entry.options)
+			input := entry.input
+			if input.agentIdentity != nil && agentMCPGrantKey(*input.agentIdentity, chat.ID) != agentMCPGrantKey(identity, chat.ID) {
+				input.agentIdentity = nil
+			}
+			err = a.startTurnWithInput(chat, input, entry.options)
 		}
 		if err != nil {
 			a.restoreQueued(chat.ID, entry)

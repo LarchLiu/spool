@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"spool/internal/agent"
@@ -23,50 +24,57 @@ func (a *App) taskStore() *taskflow.Store {
 	return &taskflow.Store{DB: a.store.db, Access: a.store, Changed: func() { a.store.changes.publish(changeNavigation) }}
 }
 
-func (a *App) validateTaskExecution(ctx context.Context, project string, spec taskflow.Spec, checkRefs bool) error {
+func (a *App) validateTaskExecution(ctx context.Context, project string, spec taskflow.Spec, checkRefs bool) (taskflow.WorkspaceMode, error) {
 	p, err := a.store.Project(project)
 	if err != nil {
-		return err
+		return "", err
 	}
 	directory, err := agent.WorkingDirectory(p.Path)
 	if err != nil || p.Path == "" {
-		return fmt.Errorf("project directory is unavailable")
+		return "", fmt.Errorf("project directory is unavailable")
 	}
 	root, _ := gitWorkspace(directory)
 	_, gitErr := readWorkspaceGit(ctx, directory, 4096, "rev-parse", "--git-common-dir")
 	if err := ctx.Err(); err != nil {
-		return err
+		return "", err
 	}
-	readOnly := gitErr != nil
+	mode := taskflow.WorkspaceGit
+	if gitErr != nil {
+		mode = taskflow.WorkspaceReadOnly
+	}
+	if spec.WorkspaceMode != "" && spec.WorkspaceMode != mode {
+		return "", taskflow.ErrConflict
+	}
+	readOnly := mode == taskflow.WorkspaceReadOnly
 	if readOnly {
 		if root != "" || spec.Delivery == "merge_branch" {
-			return fmt.Errorf("Task requires a Git repository with a configured remote")
+			return "", fmt.Errorf("Task requires a Git repository with a configured remote")
 		}
 		if spec.Completion == "auto" {
-			return fmt.Errorf("Non-Git reports require human confirmation")
+			return "", fmt.Errorf("Non-Git reports require human confirmation")
 		}
 	} else {
 		if err := spec.ValidateRepositoryConfig(); err != nil {
-			return err
+			return "", err
 		}
 		// The broad capability hint avoids a separate probe for every ref.
 		// Preflight and creation verify the selected local repository settings
 		// without fetching or contacting the remote.
 		if checkRefs {
 			if _, err := readWorkspaceGit(ctx, directory, 4096, "remote", "get-url", "--", spec.Remote); err != nil {
-				return fmt.Errorf("Configured remote is unavailable")
+				return "", fmt.Errorf("Configured remote is unavailable")
 			}
 			if _, err := readWorkspaceGit(ctx, directory, 4096, "check-ref-format", spec.Upstream); err != nil {
-				return fmt.Errorf("Configure remote, full upstream and target branch references")
+				return "", fmt.Errorf("Configure remote, full upstream and target branch references")
 			}
 			if _, err := readWorkspaceGit(ctx, directory, 4096, "show-ref", "--verify", "--quiet", "--", spec.Target); err != nil {
-				return fmt.Errorf("Local target branch is unavailable")
+				return "", fmt.Errorf("Local target branch is unavailable")
 			}
 		}
 	}
 	agents, err := a.store.Agents()
 	if err != nil {
-		return err
+		return "", err
 	}
 	for _, role := range []string{"work", "review", "merge"} {
 		bot, ok := spec.StageBots[role]
@@ -74,10 +82,10 @@ func (a *App) validateTaskExecution(ctx context.Context, project string, spec ta
 			continue
 		}
 		if err := validateTaskBackend(agents, bot, readOnly || role == "review"); err != nil {
-			return err
+			return "", err
 		}
 	}
-	return ctx.Err()
+	return mode, ctx.Err()
 }
 
 func (s *Store) ConfigureProjectTasks(c taskflow.ProjectConfig) (taskflow.ProjectConfig, error) {
@@ -293,10 +301,19 @@ func (h projectTaskHost) Execute(ctx context.Context, t taskflow.Task, r taskflo
 		}
 	}
 	turnCtx, cancelTurn := context.WithCancel(ctx)
-	defer cancelTurn()
+	reports := &taskRunCodeModeUpload{run: r.ID}
+	defer func() {
+		cancelTurn()
+		reports.mu.Lock()
+		reports.closed = true
+		reports.chunks = nil
+		reports.mu.Unlock()
+	}()
+	turnCtx = context.WithValue(turnCtx, taskRunCodeModeUploadKey{}, reports)
 	done := make(chan error, 1)
 	var bindErr error
 	input := messageInput{userID: t.Owner, agentIdentity: &identity, Message: taskflow.Prompt(t, r), PermissionMode: mode, agentStarted: func(turn string) {
+		reports.turn = turn
 		bindErr = bind(chat.ID, turn)
 		if bindErr == nil {
 			bindErr = a.taskStore().RecordExecution(r.ID, snapshot)
@@ -505,7 +522,8 @@ func (a *App) taskFlowRoute(w http.ResponseWriter, r *http.Request, identity aut
 		}
 	}
 	s.ValidateExecution = func(project string, spec taskflow.Spec) error {
-		return a.validateTaskExecution(r.Context(), project, spec, parts[1] != "capabilities")
+		_, err := a.validateTaskExecution(r.Context(), project, spec, parts[1] != "capabilities")
+		return err
 	}
 	if len(parts) == 3 && parts[1] == "bots" && parts[2] == "resolve" && r.Method == "GET" {
 		q := r.URL.Query()
@@ -607,7 +625,7 @@ func (a *App) taskFlowRoute(w http.ResponseWriter, r *http.Request, identity aut
 				}
 				if run.Session != "" {
 					if chat, ok := a.accessibleChat(user, run.Session); ok {
-						taskResponse(w, map[string]any{"session": transportWindow(r, a.snapshot(chat))}, nil)
+						taskResponse(w, map[string]any{"session": transportWindow(r, a.snapshotForViewer(chat, user))}, nil)
 						return
 					}
 				}
@@ -977,59 +995,218 @@ func (a *App) filterProjectTasks(tasks []taskflow.Task, r *http.Request, user st
 	return out
 }
 
-func projectTaskTools() []mcpTool {
-	tools := []mcpTool{
-		{Name: "spool_project_task_question", Description: "Ask the task owner a question about the current requirements. Wait for the answer in this Run; answering does not revise acceptance criteria or authorize merge. Use only when a business choice or missing information blocks progress.", InputSchema: map[string]any{"type": "object", "properties": map[string]any{"question": map[string]string{"type": "string"}}, "required": []string{"question"}, "additionalProperties": false}},
-		{Name: "spool_project_task_context", Description: "Read the active project task's frozen requirements, current stage, fixed review and previous feedback. No other task or remote delegation is accessible.", InputSchema: map[string]any{"type": "object", "properties": map[string]any{}, "required": []string{}, "additionalProperties": false}},
-		{Name: "spool_project_task_report", Description: "Submit this active stage's structured result. A successful submission is provisional; the host verifies the final committed output after the process ends. Review decisions require review_id; development and merge require commit SHA. Reuse report_id only for identical retries.", InputSchema: map[string]any{"type": "object", "properties": map[string]any{"report_id": map[string]string{"type": "string"}, "summary": map[string]string{"type": "string"}, "commit": map[string]string{"type": "string"}, "review_id": map[string]string{"type": "string"}, "decision": map[string]string{"type": "string"}, "feedback": map[string]string{"type": "string"}}, "required": []string{"report_id", "summary"}, "additionalProperties": false}},
-	}
-	for i := range tools {
-		if tools[i].Name == "spool_project_task_report" {
-			properties := tools[i].InputSchema["properties"].(map[string]any)
-			properties["acceptance_results"] = map[string]any{"type": "array", "maxItems": 100, "items": map[string]any{"type": "object", "properties": map[string]any{"criterion": map[string]string{"type": "string"}, "status": map[string]any{"type": "string", "enum": []string{"passed", "partial", "unmet"}}, "detail": map[string]string{"type": "string"}}, "required": []string{"criterion", "status", "detail"}, "additionalProperties": false}}
-			properties["findings"] = map[string]any{"type": "array", "maxItems": 100, "items": map[string]any{"type": "object", "properties": map[string]any{"severity": map[string]any{"type": "string", "enum": []string{"critical", "major", "minor", "info"}}, "file": map[string]string{"type": "string"}, "line": map[string]string{"type": "integer"}, "reason": map[string]string{"type": "string"}, "suggestion": map[string]string{"type": "string"}}, "required": []string{"severity", "reason"}, "additionalProperties": false}}
-			review := tools[i]
-			review.Name = "spool_project_task_review_report"
-			review.Description = "Submit the current independent review Run's decision and fixed-version findings. This capability cannot act for a development or merge Run."
-			tools = append(tools, review)
-			break
-		}
-	}
-	return tools
+const (
+	maxTaskReportChunks     = 16
+	maxTaskReportChunkBytes = 30 << 10
+	maxTaskAnswerJSONBytes  = 64 << 10 // Code Mode's host-to-guest JSON frame.
+)
+
+// One private buffer per task invocation, shared by independent execute calls
+// from the same bound turn. It is not persisted as a Run result or audit action.
+type taskRunCodeModeUploadKey struct{}
+
+type taskRunCodeModeUpload struct {
+	run, turn string
+	mu        sync.Mutex // also protects against cleanup when the host turn exits
+	closed    bool
+	id        string
+	chunks    []string
+	bytes     int
 }
 
-func (a *App) projectTaskTool(grant agentMCPGrant, name string, arguments json.RawMessage) (any, error) {
-	t, run, err := a.taskStore().SessionTask(grant.chat)
-	if err != nil || run.Turn != grant.turn || t.Run != run.ID || run.Status != "running" || t.Phase == "stopping" || !a.store.CanCreateChat(grant.identity.User.ID, t.Project) {
+func (u *taskRunCodeModeUpload) append(ctx context.Context, id string, index int, data string) (int, error) {
+	if len(data) == 0 || len(data) > maxTaskReportChunkBytes {
+		return 0, errors.New("Report chunks must contain 1 to 30 KiB of UTF-8 text")
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.closed {
+		return 0, context.Canceled
+	}
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	if id != u.id {
+		if index != 0 {
+			return 0, errors.New("Start a report upload at chunk index 0")
+		}
+		u.id, u.chunks, u.bytes = id, nil, 0
+	}
+	if index >= 0 && index < len(u.chunks) && u.chunks[index] == data {
+		return len(u.chunks), nil
+	}
+	if index != len(u.chunks) || index >= maxTaskReportChunks {
+		return 0, errors.New("Append chunks in order or start over with a new upload ID")
+	}
+	if u.bytes+len(data) > taskflow.MaxReportBytes {
+		return 0, errors.New("Report upload exceeds 256 KiB")
+	}
+	u.chunks = append(u.chunks, data)
+	u.bytes += len(data)
+	return len(u.chunks), nil
+}
+
+func (u *taskRunCodeModeUpload) assemble(id string, count int) (json.RawMessage, error) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if id != u.id || count < 1 || count != len(u.chunks) {
+		return nil, errors.New("Report upload is missing or does not match the specified chunk count")
+	}
+	return json.RawMessage(strings.Join(u.chunks, "")), nil
+}
+
+func taskRunReportSchema() map[string]any {
+	str := map[string]string{"type": "string"}
+	return codeModeSchema(map[string]any{
+		"report_id": str, "summary": str, "commit": str, "review_id": str, "decision": str, "feedback": str,
+		"acceptance_results": map[string]any{"type": []string{"array", "null"}, "maxItems": 100, "items": codeModeSchema(map[string]any{
+			"criterion": str, "status": map[string]any{"type": "string", "enum": []string{"passed", "partial", "unmet"}}, "detail": str,
+		}, "criterion", "status", "detail")},
+		"findings": map[string]any{"type": []string{"array", "null"}, "maxItems": 100, "items": codeModeSchema(map[string]any{
+			"severity": map[string]any{"type": "string", "enum": []string{"critical", "major", "minor", "info"}},
+			"file":     str, "line": map[string]string{"type": "integer"}, "reason": str, "suggestion": str,
+		}, "severity", "reason")},
+	}, "report_id", "summary")
+}
+
+func (a *App) taskRunCodeModeCapabilities(grant agentMCPGrant, role string) []codeModeCapability {
+	const menu = "task_run / 任务执行"
+	str := map[string]string{"type": "string"}
+	uploadID := map[string]any{"type": "string", "pattern": "^[a-zA-Z0-9_][a-zA-Z0-9_-]{7,127}$"}
+	report := taskRunReportSchema()
+	finalize := codeModeSchema(map[string]any{
+		"upload_id": uploadID, "chunk_count": map[string]any{"type": "integer", "minimum": 1, "maximum": maxTaskReportChunks},
+	}, "upload_id", "chunk_count")
+	reportName := "report"
+	reportSummary := "Submit this Run's structured result; the host still verifies the final output. Include the committed HEAD for Git work or merge. Reuse report_id only for identical retries."
+	if role == "review" {
+		reportName = "review_report"
+		reportSummary = "Submit this independent review Run's decision, review_id and fixed-version findings. Reuse report_id only for identical retries."
+	}
+	capabilities := []codeModeCapability{
+		{ID: "task_run.context", Menu: menu, Access: "read", Signature: "{}", InputSchema: codeModeSchema(nil),
+			Summary: "Read this Run's frozen requirements, stage, fixed review and previous feedback."},
+		{ID: "task_run.question", Menu: menu, Access: "write", Signature: "{question: string}", InputSchema: codeModeSchema(map[string]any{"question": str}, "question"),
+			Summary: "Ask the task owner only when a business choice or missing information blocks progress. Answers do not change the requirements or authorize merge."},
+		{ID: "task_run." + reportName, Menu: menu, Access: "write", Signature: codeModeObjectSignature(report) + " | " + codeModeObjectSignature(finalize), InputSchema: map[string]any{"oneOf": []any{report, finalize}}, AllowSchemaNull: true,
+			Summary: reportSummary + " For large reports stage compact JSON through task_run.report_chunk, then submit {upload_id, chunk_count} here."},
+		{ID: "task_run.report_chunk", Menu: menu, Access: "write", Signature: "{upload_id: string; index: integer; data: string}", InputSchema: codeModeSchema(map[string]any{
+			"upload_id": uploadID, "index": map[string]any{"type": "integer", "minimum": 0, "maximum": maxTaskReportChunks - 1},
+			"data": map[string]any{"type": "string", "minLength": 1, "maxLength": maxTaskReportChunkBytes},
+		}, "upload_id", "index", "data"),
+			Summary: "Stage compact report JSON as ordered UTF-8 text chunks (index starts at 0, up to 16 chunks of 30 KiB each, 256 KiB total). Do not split Unicode characters. A new upload_id at index 0 replaces the unsubmitted upload for this Run. Chunks may span execute calls. Finish with the stage's report capability."},
+	}
+	for i := range capabilities {
+		name := strings.TrimPrefix(capabilities[i].ID, "task_run.")
+		capabilities[i].Call = func(ctx context.Context, raw json.RawMessage) (any, error) {
+			return a.projectTaskTool(ctx, grant, name, raw)
+		}
+	}
+	return capabilities
+}
+
+func (a *App) projectTaskTool(ctx context.Context, grant agentMCPGrant, name string, arguments json.RawMessage) (any, error) {
+	store := a.taskStore()
+	t, run, err := store.SessionTask(grant.chat)
+	if err != nil || t.Owner != grant.identity.User.ID || run.Turn != grant.turn || t.Run != run.ID || t.Status != "running" || run.Status != "running" || t.Phase == "stopping" || !a.store.CanCreateChat(grant.identity.User.ID, t.Project) {
 		return nil, taskflow.ErrPermission
 	}
-	if name == "spool_project_task_context" {
-		return map[string]any{"task": a.taskStore().Redact(t, ""), "run_id": run.ID, "role": run.Kind}, nil
+	if name == "context" {
+		// 需求完整内容已在宿主提供的初始任务中。此处只返回有界状态，
+		// 避免检查日志、其他 Bot 配置和过往产物挤占桥接空间。
+		truncated := false
+		clip := func(value string, budget int) string {
+			text, clipped := clipCodeModeJSONText(value, budget)
+			truncated = truncated || clipped
+			return text
+		}
+		t.Spec.StageBots = nil
+		t.Spec.Checks = nil
+		t.Spec.Description = clip(t.Spec.Description, 16<<10)
+		t.Spec.Acceptance = clip(t.Spec.Acceptance, 16<<10)
+		t.Feedback, t.Error, t.Result = clip(t.Feedback, 4<<10), "", ""
+		if t.Review != nil {
+			view := *t.Review
+			view.Summary, view.Feedback = clip(view.Summary, 4<<10), clip(view.Feedback, 4<<10)
+			view.Checks, view.Findings, view.Acceptance = nil, nil, nil
+			t.Review = &view
+		}
+		if t.Merge != nil {
+			view := *t.Merge
+			view.Checks = nil
+			t.Merge = &view
+		}
+		return map[string]any{"task": t, "run_id": run.ID, "role": run.Kind, "text_truncated": truncated}, nil
 	}
-	if name == "spool_project_task_question" {
+	if name == "question" {
 		var input struct {
 			Question string `json:"question"`
 		}
-		if err = json.Unmarshal(arguments, &input); err != nil || strings.TrimSpace(input.Question) == "" || len(input.Question) > 8192 {
+		if err = decodeCodeModeArgs(arguments, &input); err != nil || strings.TrimSpace(input.Question) == "" || len(input.Question) > 8192 {
 			return nil, fmt.Errorf("Invalid question")
 		}
-		if err = a.taskStore().ExecutionPhase(grant.chat, grant.turn, "waiting_input"); err != nil {
+		if err = store.ExecutionPhase(grant.chat, grant.turn, "waiting_input"); err != nil {
 			return nil, err
 		}
-		defer a.taskStore().ExecutionPhase(grant.chat, grant.turn, "executing")
-		response, err := a.requestApproval(grant.ctx, grant.chat, grant.turn, chatmodel.ApprovalRequest{Kind: "input", Title: "Task question", Reason: input.Question, Fields: []chatmodel.ApprovalField{{Name: "answer", Label: "Answer", Type: "string", Required: true}}, Decisions: []chatmodel.ApprovalDecision{{ID: "submit", Label: "Answer", Kind: "submit"}, {ID: "cancel", Label: "Cancel", Kind: "cancel"}}})
-		return response, err
+		defer store.ExecutionPhase(grant.chat, grant.turn, "executing")
+		request := chatmodel.ApprovalRequest{
+			Kind: "input", Title: "Task question", Reason: input.Question,
+			Fields:    []chatmodel.ApprovalField{{Name: "answer", Label: "Answer", Type: "string", Required: true}},
+			Decisions: []chatmodel.ApprovalDecision{{ID: "submit", Label: "Answer", Kind: "submit"}, {ID: "cancel", Label: "Cancel", Kind: "cancel"}},
+		}
+		return a.requestValidatedScopedApproval(ctx, grant.chat, grant.turn, t.Owner, request, func(response chatmodel.ApprovalResponse) error {
+			encoded, err := json.Marshal(response)
+			if err != nil || len(encoded) > maxTaskAnswerJSONBytes {
+				return errors.New("Answer exceeds 64 KiB when JSON-encoded; shorten it and try again")
+			}
+			return nil
+		})
 	}
-	if name == "spool_project_task_report" || name == "spool_project_task_review_report" {
-		if name == "spool_project_task_review_report" && run.Kind != "review" {
+	upload, _ := grant.ctx.Value(taskRunCodeModeUploadKey{}).(*taskRunCodeModeUpload)
+	if upload != nil && (upload.run != run.ID || upload.turn != grant.turn) {
+		upload = nil
+	}
+	if name == "report_chunk" {
+		if upload == nil {
 			return nil, taskflow.ErrPermission
 		}
-		var report taskflow.Report
-		if err = json.Unmarshal(arguments, &report); err != nil {
+		var input struct {
+			ID    string `json:"upload_id"`
+			Index int    `json:"index"`
+			Data  string `json:"data"`
+		}
+		if err := decodeCodeModeArgs(arguments, &input); err != nil {
 			return nil, err
 		}
-		err = a.taskStore().BindReport(grant.chat, grant.turn, report)
-		return map[string]bool{"accepted": err == nil}, err
+		next, err := upload.append(ctx, input.ID, input.Index, input.Data)
+		return map[string]int{"next_index": next}, err
 	}
-	return nil, taskflow.ErrPermission
+	if name != "report" && name != "review_report" || (name == "review_report") != (run.Kind == "review") {
+		return nil, taskflow.ErrPermission
+	}
+	var finalize struct {
+		ID    string `json:"upload_id"`
+		Count int    `json:"chunk_count"`
+	}
+	if err := json.Unmarshal(arguments, &finalize); err != nil {
+		return nil, err
+	}
+	if finalize.ID != "" {
+		if upload == nil {
+			return nil, taskflow.ErrPermission
+		}
+		arguments, err = upload.assemble(finalize.ID, finalize.Count)
+		if err != nil {
+			return nil, err
+		}
+		if err = validateCodeModeSchema(arguments, taskRunReportSchema(), true); err != nil {
+			return nil, err
+		}
+	}
+	var report taskflow.Report
+	if err := decodeCodeModeArgs(arguments, &report); err != nil {
+		return nil, err
+	}
+	err = store.BindRunReport(ctx, run.ID, grant.chat, grant.turn, report)
+	return map[string]bool{"accepted": err == nil}, err
 }

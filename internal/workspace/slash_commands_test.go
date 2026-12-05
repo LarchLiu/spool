@@ -57,6 +57,71 @@ func TestNativeCommandEndpointIsAuthorizedAndDoesNotCreateTurns(t *testing.T) {
 	}
 }
 
+func TestCodexFirstMessageReusesThreadAndMCPAfterNativePlanCommand(t *testing.T) {
+	localSessionHomes(t)
+	s := testStore(t)
+	u := testUser(t, s, "alice")
+	fixture := newAgentFixture(t, chatmodel.BackendCodex)
+	p, err := s.SaveProject(Project{Name: "Example", Path: fixture.WorkingDirectory, Members: []string{u.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.saveAgent(AgentInfo{Backend: chatmodel.BackendCodex, Enabled: true, Installed: true, Executable: fixture.Binary, Catalog: fixtureCatalog()}); err != nil {
+		t.Fatal(err)
+	}
+	runner := newTestRunner(t)
+	runner.ConfigureBinaries(agentBinaries(mustAgents(t, s)))
+	a := NewApp(s, runner, "", "")
+	t.Cleanup(func() { _ = a.Close() })
+	chat, err := s.CreateChat(u.ID, p.ID, chatmodel.BackendCodex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cookie, csrf := loginRequest(t, a, "alice")
+	path := "/api/chats/" + chat.ID
+	if w := apiRequest(a, "POST", path+"/commands", `{"command":"/plan"}`, cookie, csrf); w.Code != 200 {
+		t.Fatalf("plan command: %d %s", w.Code, w.Body.String())
+	}
+	if w := apiRequest(a, "POST", path+"/messages", `{"message":"Plan the test changes"}`, cookie, csrf); w.Code != 202 {
+		t.Fatalf("first message: %d %s", w.Code, w.Body.String())
+	}
+	a.turns.Wait()
+	turn, ok := s.runtimeTurn(chat.ID)
+	if !ok || turn.Status != chatmodel.StatusCompleted {
+		t.Fatalf("first message did not finish: %+v", turn)
+	}
+	var threadID string
+	var threadStarts, turnStarts, resumes int
+	var planConfigured bool
+	for _, entry := range fixtureLog(t, fixture) {
+		value, _ := entry["value"].(map[string]any)
+		params, _ := value["params"].(map[string]any)
+		switch entry["method"] {
+		case "thread/start":
+			threadStarts++
+			config, _ := params["config"].(map[string]any)
+			if url, _ := config["mcp_servers.spool.url"].(string); !strings.HasPrefix(url, "http://127.0.0.1:") {
+				t.Fatal("native thread did not start with Spool MCP")
+			}
+		case "thread/resume":
+			resumes++
+		case "thread/settings/update":
+			if mode, _ := params["collaborationMode"].(map[string]any); mode["mode"] == "plan" {
+				threadID, _ = params["threadId"].(string)
+				planConfigured = true
+			}
+		case "turn/start":
+			turnStarts++
+			if !planConfigured || threadID == "" || params["threadId"] != threadID {
+				t.Fatal("first message did not start in the planned native thread")
+			}
+		}
+	}
+	if threadStarts != 1 || turnStarts != 1 || resumes != 0 {
+		t.Fatalf("unexpected protocol calls: thread/start=%d turn/start=%d thread/resume=%d", threadStarts, turnStarts, resumes)
+	}
+}
+
 func TestNativeCommandBlocksTurnsAndShutdownCancelsCommand(t *testing.T) {
 	s := testStore(t)
 	u := testUser(t, s, "alice")

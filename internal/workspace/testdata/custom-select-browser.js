@@ -45,8 +45,17 @@ async function checkCustomSelects(report) {
   try {
     await waitFor(() => frame.contentDocument?.querySelector('[data-page="Appearance"] .custom-select-trigger'), "settings UI fixture");
     const doc = frame.contentDocument;
+    const settings = frame.contentWindow.smokeSettings;
+    // Simulate a native write after the renderer loaded its initial snapshot.
+    settings.holdNextCommand = "save-appearance";
     await select(doc, "Language", "en");
-    await waitFor(() => frame.contentWindow.smokeSettings.snapshot.preferences.language === "en" && !doc.querySelector('.settings-content').disabled, "settings language saved");
+    await waitFor(() => settings.releaseCommand, "settings language request");
+    settings.snapshot.preferences.theme = "dark";
+    settings.releaseCommand();
+    settings.releaseCommand = undefined;
+    await waitFor(() => settings.snapshot.preferences.language === "en" && !doc.querySelector('.settings-content').disabled, "settings language saved");
+    const appearance = settings.commands.findLast(command => command.kind === "save-appearance");
+    if (settings.snapshot.preferences.theme !== "dark" || Object.keys(appearance.preferences_patch).join() !== "language" || appearance.preferences) throw new Error("Language save overwrote the newer desktop theme");
     report.selectSettingsLanguage = !doc.querySelector("select");
 
     doc.querySelector('[data-section="Projects"]').click();

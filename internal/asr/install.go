@@ -51,20 +51,33 @@ func defaultRuntimeArchiveURL(goos, goarch string) (string, error) {
 }
 
 func (m *Manager) beginMutation(installing bool) error {
+	return m.reserveMutation(installing, nil)
+}
+
+func (m *Manager) reserveMutation(installing bool, guard func(func() error) error) error {
 	m.mu.Lock()
 	if m.mutating || m.status.DialogueInstalling || (!installing && (m.active > 0 || m.diarizationDone != nil)) {
 		m.mu.Unlock()
 		return ErrBusy
 	}
-	m.mutating = true
-	if installing {
-		m.status.Installing = true
-		m.status.InstallStep = "Preparing ASR directory"
-		m.status.Error = ""
+	reserve := func() error {
+		m.mutating = true
+		if installing {
+			m.status.Installing = true
+			m.status.InstallStep = "Preparing ASR directory"
+			m.status.Error = ""
+		}
+		return nil
 	}
+	if guard == nil {
+		guard = func(commit func() error) error { return commit() }
+	}
+	err := guard(reserve)
 	m.mu.Unlock()
-	m.notify()
-	return nil
+	if err == nil {
+		m.notify()
+	}
+	return err
 }
 
 func (m *Manager) endMutation(opErr error) {
@@ -103,7 +116,14 @@ func (m *Manager) Install(ctx context.Context, opts InstallOptions) error {
 // BeginInstall reserves installation synchronously and installs in the
 // background. If accepted, done is called after the final status is published.
 func (m *Manager) BeginInstall(ctx context.Context, opts InstallOptions, done func()) error {
-	if err := m.beginMutation(true); err != nil {
+	return m.BeginInstallGuarded(ctx, opts, done, nil)
+}
+
+// BeginInstallGuarded runs the synchronous reservation inside guard. The guard
+// must invoke its callback synchronously exactly once to accept, or return an
+// error without calling it. Notification and background work run outside it.
+func (m *Manager) BeginInstallGuarded(ctx context.Context, opts InstallOptions, done func(), guard func(func() error) error) error {
+	if err := m.reserveMutation(true, guard); err != nil {
 		return err
 	}
 	go func() {

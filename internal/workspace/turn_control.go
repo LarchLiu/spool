@@ -79,6 +79,7 @@ func (a *App) stopTurn(chat chatmodel.Session, turnID string, user string) (chat
 		finishLiveTasks(&live, "stopped")
 		live.Status = chatmodel.StatusStopped
 		live.Compacting = false
+		live.PendingApproval = nil
 		if len(latest.Turns) > 0 {
 			finished := latest.Turns[len(latest.Turns)-1]
 			live.FinishedAt = finished.FinishedAt
@@ -147,7 +148,7 @@ func (a *App) stopTurnResponse(w http.ResponseWriter, r *http.Request, chat chat
 		if ok && len(latest.Turns) > 0 {
 			last := latest.Turns[len(latest.Turns)-1]
 			if last.ID == input.TurnID && last.Status != chatmodel.StatusRunning {
-				apiJSON(w, 200, transportWindow(r, a.snapshot(latest)))
+				apiJSON(w, 200, transportWindow(r, a.snapshotForViewer(latest, user)))
 				return
 			}
 			// The process may have disappeared while the server was still alive

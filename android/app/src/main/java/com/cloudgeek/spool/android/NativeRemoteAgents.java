@@ -7,7 +7,6 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.LinkedHashSet;
 import java.util.Locale;
 import java.util.UUID;
 import java.util.function.Consumer;
@@ -16,7 +15,7 @@ import java.util.regex.Pattern;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-/** Composer-only routing and opt-in MCP metadata. Remote history remains on the server. */
+/** Composer routing to trusted servers. Remote history remains on the server. */
 final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
     interface Host {
         void request(JSONObject input, Consumer<Object> done, Consumer<Exception> failed);
@@ -26,19 +25,6 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
         void open(String url);
     }
     private static final Pattern MENTION = Pattern.compile("(?:^|\\s)@([^\\s]*)$");
-    static final String MCP = "spool_federation";
-    static final class MCPEntry {
-        final String id, name, description, unavailable, removeLabel, keywords;
-        final boolean requiresTrust;
-        MCPEntry(String id, String name, String description, String unavailable, String removeLabel, String keywords, boolean requiresTrust) {
-            this.id = id; this.name = name; this.description = description; this.unavailable = unavailable;
-            this.removeLabel = removeLabel; this.keywords = keywords; this.requiresTrust = requiresTrust;
-        }
-    }
-    static final List<MCPEntry> BUILTIN_MCPS = java.util.Collections.singletonList(new MCPEntry(MCP, "Remote agents",
-            "Delegate to agents on trusted servers", "No trusted servers available", "Remove remote agent MCP", "跨服 Agent", true));
-    private final List<MCPEntry> mcpCatalog;
-    private final java.util.Set<String> selectedMCPs = new LinkedHashSet<>();
     private final Host host;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Runnable poll = this::refreshCalls;
@@ -57,10 +43,7 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
     private NativeDialog dialog;
     private String displayedTask = "", displayedState = "";
 
-    NativeRemoteAgents(Host host) { this(host, BUILTIN_MCPS); }
-    NativeRemoteAgents(Host host, List<MCPEntry> mcpCatalog) {
-        this.host = host; this.mcpCatalog = new ArrayList<>(mcpCatalog);
-    }
+    NativeRemoteAgents(Host host) { this.host = host; }
 
     void attach(NativeUi ui, NativeUi.Composer composer) {
         closeDialog();
@@ -77,8 +60,7 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
         }
         this.enabled = enabled; this.active = active; this.writable = writable;
         this.posting = posting; this.running = running;
-        // A missing list (signed out for a moment, a route still being checked)
-        // says nothing about trust: the known servers and chosen MCPs are kept.
+        // A temporarily missing list is not an answer about trust; keep the known servers.
         if (enabled && targets != null) {
             String key = targets.toString();
             if (!targetsKey.equals(key)) {
@@ -86,7 +68,6 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
                 targetsKey = key; servers = targets;
                 serversLoaded = false;
             }
-            retainAvailableMCPs();
         }
         if (targeted() && find(servers, targetServer.optString("id")) == null) {
             targetServer = targetProject = null; conversation = ""; agents = new JSONArray();
@@ -99,7 +80,6 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
     void reset() {
         modelSelectionMemory.clear();
         ++epoch; ++projectRequest; ++agentRequest; ++serverRequest; main.removeCallbacks(poll); closeDialog();
-        selectedMCPs.clear();
         busy = serversLoading = serversLoaded = polling = projectsLoading = scheduled = false;
         menuServer = targetServer = targetProject = null;
         conversation = retryKey = retryID = projectError = targetsKey = controlsKey = "";
@@ -111,20 +91,6 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
     void adoptChat(String id) { chat = id; }
     boolean targeted() { return targetServer != null && targetProject != null; }
     boolean busy() { return busy; }
-    private boolean mcpAvailable(MCPEntry item) { return enabled && (!item.requiresTrust || servers.length() > 0); }
-    private void retainAvailableMCPs() {
-        selectedMCPs.removeIf(id -> mcpCatalog.stream().noneMatch(item -> item.id.equals(id) && mcpAvailable(item)));
-    }
-    JSONArray mcpServers() {
-        JSONArray values = new JSONArray();
-        for (MCPEntry item : mcpCatalog) if (selectedMCPs.contains(item.id) && mcpAvailable(item)) values.put(item.id);
-        return values;
-    }
-    /** Adds the chosen MCPs to a message. Servers that predate the field reject it, so none chosen sends nothing. */
-    void attachMCPs(JSONObject payload) {
-        JSONArray chosen = mcpServers();
-        if (chosen.length() > 0) put(payload, "mcp_servers", chosen);
-    }
     boolean ready() {
         if (!targeted() || busy || !writable || running) return false;
         boolean available = false;
@@ -133,10 +99,6 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
             if (agent.optString("backend").equals(selection.backend)) available = agent.optBoolean("enabled") && agent.optBoolean("installed");
         }
         return available && targetProject.optBoolean("can_create");
-    }
-
-    @Override public NativeSlashCommand root() {
-        return option("mcp", "mcp", ui.t("Choose MCP tools for this chat"), "plug", true, true);
     }
 
     static String mention(String value) {
@@ -152,22 +114,8 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
     private void draft(String value) {
         composer.input.setText(value); composer.input.setSelection(composer.input.length()); composer.input.requestFocus();
     }
-    private boolean mcpMenu(String text) { return text.matches("(?i)^/mcp(?:\\s+.*)?$"); }
 
     @Override public List<NativeSlashCommand> suggestions(String text) {
-        if (!targeted() && mcpMenu(text)) {
-            if (enabled) loadServers();
-            List<NativeSlashCommand> rows = new ArrayList<>();
-            String query = text.substring(4).trim().toLowerCase(Locale.ROOT);
-            for (MCPEntry item : mcpCatalog) {
-                if (!(item.id + " " + item.name + " " + ui.t(item.name) + " " + item.description + " " + item.keywords).toLowerCase(Locale.ROOT).contains(query)) continue;
-                rows.add(option("mcp:" + item.id, ui.t(item.name), ui.t(mcpAvailable(item) ? item.description : item.unavailable),
-                        selectedMCPs.contains(item.id) ? "check" : "plug", mcpAvailable(item), false));
-            }
-            if (rows.isEmpty()) rows.add(option("empty", ui.t("No matching MCP tools"), "", "info", false, false));
-            rows.add(option("mcp-back", ui.t("Back"), "mcp", "back", true, false));
-            return rows;
-        }
         if (!enabled) return null;
         String query = mention(text);
         if (query == null) { menuServer = null; return null; }
@@ -195,14 +143,7 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
     @Override public void select(NativeSlashCommand command) {
         if (!command.enabled || busy || posting || running || !writable) return;
         String name = command.name;
-        if (name.equals("mcp")) draft("/mcp ");
-        else if (name.startsWith("mcp:")) {
-            String id = name.substring(4);
-            if (mcpCatalog.stream().noneMatch(item -> item.id.equals(id) && mcpAvailable(item))) return;
-            if (!selectedMCPs.remove(id)) selectedMCPs.add(id);
-            draft(""); changed();
-        }
-        else if (name.equals("mcp-back") || name.equals("remote-back")) back();
+        if (name.equals("remote-back")) back();
         else if (name.startsWith("server:")) {
             menuServer = find(servers, name.substring(7));
             projects = new JSONArray(); projectError = ""; projectsLoading = true;
@@ -221,17 +162,15 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
         }
     }
 
-    @Override public boolean canBack() { return mcpMenu(draft()) || menuServer != null; }
+    @Override public boolean canBack() { return menuServer != null; }
     @Override public boolean commandsEnabled() { return !targeted(); }
 
     @Override public boolean back() {
-        if (mcpMenu(draft())) { draft("/"); return true; }
         if (menuServer != null) { ++projectRequest; menuServer = null; draft(draft().replaceFirst("@[^\\s]*$", "@")); return true; }
         return false;
     }
 
     boolean menuSubmission() {
-        if (!targeted() && mcpMenu(draft())) { composer.commands.select(); return true; }
         // Only the open target list takes the send. A mention that matched no
         // server, or a list the user dismissed, leaves the text to be sent.
         if (mention(draft()) != null && composer.commands.clientMenuShowing()) { composer.commands.select(); return true; }
@@ -245,7 +184,6 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
         request("servers", new JSONObject(), value -> {
             if (version != serverRequest) return;
             serversLoading = false; serversLoaded = true; servers = (JSONArray) value;
-            retainAvailableMCPs();
             changed();
         }, error -> {
             if (version != serverRequest) return;
@@ -352,10 +290,10 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
 
     private void renderControls() {
         if (controls == null) return;
-        String key = targeted() + "|" + targetServer + "|" + targetProject + "|" + conversation + "|" + selectedMCPs + "|" + busy + "|" + posting + "|" + running + "|" + writable + "|" + calls;
+        String key = targeted() + "|" + targetServer + "|" + targetProject + "|" + conversation + "|" + busy + "|" + posting + "|" + running + "|" + writable + "|" + calls;
         if (controlsKey.equals(key)) return;
         controlsKey = key; controls.removeAllViews();
-        controls.setVisibility(!targeted() && selectedMCPs.isEmpty() && calls.length() == 0 ? View.GONE : View.VISIBLE);
+        controls.setVisibility(!targeted() && calls.length() == 0 ? View.GONE : View.VISIBLE);
         controls.setPadding(ui.dp(12), ui.dp(8), ui.dp(12), 0);
         if (targeted()) {
             control("@" + targetServer.optString("name") + "/" + targetProject.optString("name"), "Remove remote target", () -> {
@@ -365,8 +303,6 @@ final class NativeRemoteAgents implements NativeComposerCommands.ClientMenu {
                 android.widget.Button fresh = ui.button(ui.t("New remote conversation"), false, () -> { conversation = ""; changed(); });
                 fresh.setEnabled(!busy && !posting && !running && writable); controls.addView(fresh);
             }
-        } else for (MCPEntry item : mcpCatalog) {
-            if (selectedMCPs.contains(item.id)) control("MCP · " + ui.t(item.name), item.removeLabel, () -> selectedMCPs.remove(item.id));
         }
         if (calls.length() > 0) {
             JSONObject latest = task(at(calls, 0));

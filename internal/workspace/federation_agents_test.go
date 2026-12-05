@@ -550,64 +550,48 @@ func TestRemoteAgentUserRoutingAndOldTaskCannotCancelFollowup(t *testing.T) {
 
 func TestAgentMCPToolsCapabilitiesAndLifecycle(t *testing.T) {
 	f := remoteFixtureForTest(t, &fakeRunner{text: "MCP result"})
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	config, release, err := f.a.agentMCPGrant(ctx, f.identity, f.origin, "parent-turn")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer release()
-	call := func(token, method string, args any) *http.Response {
-		t.Helper()
-		body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": method, "params": args})
-		req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, config.URL, bytes.NewReader(body))
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Authorization", "Bearer "+token)
-		response, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { response.Body.Close() })
-		return response
-	}
-	if response := call("invalid", "tools/list", nil); response.StatusCode != 401 {
+	m := newFederationCodeModeFixture(t, f)
+	if response := m.rpc(t.Context(), "invalid", "tools/list", nil); response.Code != http.StatusUnauthorized {
 		t.Fatal("MCP accepted invalid capability")
 	}
-	response := call(config.Token, "tools/list", nil)
+	response := m.rpc(t.Context(), m.config.Token, "tools/list", nil)
 	var listed struct {
 		Result struct {
 			Tools []mcpTool `json:"tools"`
 		} `json:"result"`
 	}
-	if json.NewDecoder(response.Body).Decode(&listed) != nil || len(listed.Result.Tools) != 10 {
-		t.Fatal("incomplete MCP tool catalog")
+	if response.Code != http.StatusOK || json.NewDecoder(response.Body).Decode(&listed) != nil || len(listed.Result.Tools) != 2 || listed.Result.Tools[0].Name != "search" || listed.Result.Tools[1].Name != "execute" {
+		t.Fatalf("unexpected MCP tool catalog: %+v", listed.Result.Tools)
 	}
-	for _, input := range []map[string]any{
-		{"name": "spool_approve", "arguments": map[string]any{}},
-		{"name": "spool_projects", "arguments": map[string]any{"server": f.peer, "origin_chat": "forged-parent"}},
-		{"name": "spool_delegate", "arguments": map[string]any{"server": f.peer, "approval": map[string]any{"allow": true}}},
-	} {
-		response = call(config.Token, "tools/call", input)
-		var refused map[string]any
-		if json.NewDecoder(response.Body).Decode(&refused) != nil || refused["error"] == nil {
-			t.Fatal("MCP accepted approval or scope injection", refused)
+	projects := m.execute(t, "projects", map[string]string{"server": f.peer}, nil).data(t)
+	if !bytes.Contains(projects, []byte(f.project)) || bytes.Contains(projects, []byte(`"path"`)) {
+		t.Fatal("MCP did not return a projected list of authorized projects", string(projects))
+	}
+	input := map[string]any{"server": f.peer, "project": f.project, "agent": "codex", "message": "Summarize the project outline", "request_id": chatmodel.NewID(), "wait_seconds": 2}
+	denied := m.execute(t, "delegate", input, func(request chatmodel.ApprovalRequest) bool {
+		if !strings.Contains(request.Detail, f.project) || !strings.Contains(request.Detail, input["message"].(string)) {
+			t.Fatalf("confirmation omitted the project or outgoing message: %s", request.Detail)
 		}
+		return false
+	})
+	if !denied.Result.IsError || !strings.Contains(denied.Result.Content[0].Text, "declined") {
+		t.Fatal("MCP delegation did not honor a denied approval", denied)
 	}
-	response = call(config.Token, "tools/call", map[string]any{"name": "spool_projects", "arguments": map[string]any{"server": f.peer}})
-	var result map[string]any
-	_ = json.NewDecoder(response.Body).Decode(&result)
-	encoded, _ := json.Marshal(result)
-	if !bytes.Contains(encoded, []byte(f.project)) {
-		t.Fatal("MCP did not return authorized projects", string(encoded))
+	calls := m.execute(t, "calls", map[string]any{}, nil).data(t)
+	var receipts []json.RawMessage
+	if err := json.Unmarshal(calls, &receipts); err != nil || len(receipts) != 0 {
+		t.Fatalf("denied operation created a receipt: %s (%v)", calls, err)
 	}
-	response = call(config.Token, "tools/call", map[string]any{"name": "spool_delegate", "arguments": map[string]any{"server": f.peer, "project": f.project, "agent": "codex", "message": "Do work", "request_id": chatmodel.NewID(), "wait_seconds": 2}})
-	_ = json.NewDecoder(response.Body).Decode(&result)
-	encoded, _ = json.Marshal(result)
-	if !bytes.Contains(encoded, []byte("MCP result")) {
-		t.Fatal("MCP result not available as context", string(encoded))
+	result := m.execute(t, "delegate", input, allowFederationCodeMode).data(t)
+	var task remoteAgentTask
+	if json.Unmarshal(result, &task) != nil || task.ID == "" || task.Text != "MCP result" {
+		t.Fatal("MCP result not available as context", string(result))
 	}
-	release()
-	if response := call(config.Token, "tools/list", nil); response.StatusCode != 401 {
+	if calls := m.execute(t, "calls", map[string]any{}, nil).data(t); !bytes.Contains(calls, []byte(task.ID)) || !bytes.Contains(calls, []byte("MCP result")) {
+		t.Fatal("approved task receipt missing", string(calls))
+	}
+	m.release()
+	if response := m.rpc(t.Context(), m.config.Token, "tools/list", nil); response.Code != http.StatusUnauthorized {
 		t.Fatal("completed turn retained MCP capability")
 	}
 }
@@ -635,34 +619,7 @@ func TestRemoteAgentReadOnlyProjectsRejectUserAndMCPDelegation(t *testing.T) {
 		t.Fatal("remote project", projects, err)
 	}
 	project := projects[0]
-	config, release, err := f.a.agentMCPGrant(t.Context(), f.identity, f.origin, "parent-turn")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer release()
-	type mcpResult struct {
-		IsError bool            `json:"isError"`
-		Data    json.RawMessage `json:"structuredContent"`
-		Content []struct {
-			Text string `json:"text"`
-		} `json:"content"`
-	}
-	mcpCall := func(t *testing.T, name string, arguments any) mcpResult {
-		t.Helper()
-		body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": name, "arguments": arguments}})
-		req := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader(body))
-		req.Header.Set("Authorization", "Bearer "+config.Token)
-		response := httptest.NewRecorder()
-		f.a.serveAgentMCP(response, req)
-		var message struct {
-			Result mcpResult       `json:"result"`
-			Error  json.RawMessage `json:"error"`
-		}
-		if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &message) != nil || len(message.Error) != 0 {
-			t.Fatal("MCP response", response.Code, response.Body.String())
-		}
-		return message.Result
-	}
+	m := newFederationCodeModeFixture(t, f)
 	cookie, csrf := loginRequest(t, f.a, f.identity.User.Username)
 	for _, sharedAccess := range []string{"control", "read-only"} {
 		t.Run(sharedAccess, func(t *testing.T) {
@@ -671,12 +628,10 @@ func TestRemoteAgentReadOnlyProjectsRejectUserAndMCPDelegation(t *testing.T) {
 			if _, err := f.b.store.SaveProject(project); err != nil {
 				t.Fatal(err)
 			}
-			discovery := mcpCall(t, "spool_projects", map[string]any{"server": f.peer})
-			var listed struct {
-				Projects []Project `json:"result"`
-			}
-			if discovery.IsError || json.Unmarshal(discovery.Data, &listed) != nil || len(listed.Projects) != 1 || listed.Projects[0].ID != f.project || listed.Projects[0].CanCreate == nil || *listed.Projects[0].CanCreate {
-				t.Fatal("MCP must advertise read-only projects as ineligible", string(discovery.Data))
+			discovery := m.execute(t, "projects", map[string]any{"server": f.peer}, nil).data(t)
+			listed, next := federationTestPage[Project](t, discovery)
+			if next != "" || len(listed) != 1 || listed[0].ID != f.project || listed[0].CanCreate == nil || *listed[0].CanCreate {
+				t.Fatal("MCP must advertise read-only projects as ineligible", string(discovery))
 			}
 			for _, mode := range []string{"new", "continue", "retry"} {
 				t.Run(mode, func(t *testing.T) {
@@ -691,8 +646,8 @@ func TestRemoteAgentReadOnlyProjectsRejectUserAndMCPDelegation(t *testing.T) {
 					var arguments map[string]any
 					_ = json.Unmarshal(body, &arguments)
 					delete(arguments, "operation")
-					if result := mcpCall(t, "spool_delegate", arguments); !result.IsError || len(result.Content) != 1 || result.Content[0].Text != "Project does not allow creating agent conversations" {
-						t.Fatal("MCP must reject read-only delegation", result)
+					if result := m.execute(t, "delegate", arguments, allowFederationCodeMode); !result.Result.IsError || !strings.Contains(result.Result.Content[0].Text, "Project does not allow creating agent conversations") {
+						t.Fatal("MCP must reject read-only delegation after approval", result)
 					}
 					input.OriginChat = f.origin
 					body, _ = json.Marshal(remoteAgentOperation{Server: f.peer, federationAgentPayload: input})

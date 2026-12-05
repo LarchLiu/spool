@@ -30,12 +30,32 @@ func (s *Service) SaveSettings(settings Settings) error {
 	return s.saveSettingsLocked(settings)
 }
 
-func (s *Service) saveSettingsLocked(settings Settings) error {
-	if err := settings.Validate(); err != nil {
-		return err
-	}
+// UpdateSettings applies an explicit edit to the current settings while holding
+// the same service lock used by other runtime, network, and Desktop writes.
+func (s *Service) UpdateSettings(edit func(*Settings) error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	previous, err := s.Store.Settings()
 	if err != nil {
+		return err
+	}
+	next := previous
+	if err := edit(&next); err != nil {
+		return err
+	}
+	return s.saveSettingsAgainstLocked(next, previous)
+}
+
+func (s *Service) saveSettingsLocked(settings Settings) error {
+	previous, err := s.Store.Settings()
+	if err != nil {
+		return err
+	}
+	return s.saveSettingsAgainstLocked(settings, previous)
+}
+
+func (s *Service) saveSettingsAgainstLocked(settings, previous Settings) error {
+	if err := settings.Validate(); err != nil {
 		return err
 	}
 	// Detection owns its verified peer independently of manual CIDRs. A stale
@@ -59,7 +79,7 @@ func (s *Service) saveSettingsLocked(settings Settings) error {
 	}
 	// Probe exactly what was persisted, including Store normalization such as
 	// removing a trailing slash from the public origin.
-	settings, err = s.Store.Settings()
+	settings, err := s.Store.Settings()
 	if err != nil {
 		return err
 	}

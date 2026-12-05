@@ -32,7 +32,9 @@ CREATE TABLE IF NOT EXISTS project_meeting_dialogue (
  review_pending INTEGER NOT NULL DEFAULT 0,
  detected_speaker_count INTEGER NOT NULL DEFAULT 0,
  stalled_since INTEGER NOT NULL DEFAULT 0,
- request_names TEXT NOT NULL DEFAULT ''
+ request_names TEXT NOT NULL DEFAULT '',
+ from_chat INTEGER NOT NULL DEFAULT 0,
+ meeting_receiver TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS project_meeting_dialogue_lines (
  meeting_id TEXT NOT NULL REFERENCES project_meeting_dialogue(meeting_id) ON DELETE CASCADE,
@@ -72,6 +74,8 @@ func migrateMeetingDialogueSchema(db *sql.DB) error {
 		{"detected_speaker_count", "INTEGER NOT NULL DEFAULT 0"},
 		{"request_names", "TEXT NOT NULL DEFAULT ''"},
 		{"stalled_since", "INTEGER NOT NULL DEFAULT 0"},
+		{"from_chat", "INTEGER NOT NULL DEFAULT 0"},
+		{"meeting_receiver", "TEXT NOT NULL DEFAULT ''"},
 	} {
 		var exists bool
 		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('project_meeting_dialogue') WHERE name=?)`, column.name).Scan(&exists); err != nil {
@@ -156,6 +160,7 @@ type meetingDialogueRequest struct {
 	Backend         chatmodel.Backend `json:"backend"`
 	Model           string            `json:"model"`
 	ReasoningEffort string            `json:"reasoning_effort"`
+	approval        *meetingChatApproval
 }
 
 func canGenerateMeetingDialogue(m meetingRow) bool {
@@ -165,11 +170,11 @@ func canGenerateMeetingDialogue(m meetingRow) bool {
 
 // Compute the capability outside database transactions: the initial check can
 // start the local ASR helper to probe its runtime.
-func (a *App) meetingDialogueCapability() (available bool, durationLimit int) {
+func (a *App) meetingDialogueCapability(ctx context.Context) (available bool, durationLimit int) {
 	durationLimit = asr.DialogueMaxDurationMs
 	if a.asr != nil {
 		var long bool
-		available, long = a.asr.DialogueCapabilities()
+		available, long = a.asr.DialogueCapabilitiesContext(ctx)
 		if long {
 			durationLimit = asr.LongDialogueMaxDurationMs
 		}
@@ -190,7 +195,7 @@ func (a *App) meetingDialogue(w http.ResponseWriter, r *http.Request, user, proj
 				return
 			}
 		}
-		available, limit := a.meetingDialogueCapability()
+		available, limit := a.meetingDialogueCapability(ctx)
 		result, err := meetingPage(ctx, a.store, user, projectID, id, func(tx *sql.Tx, m meetingRow) (meetingDialogueView, error) {
 			out := meetingDialogueView{Status: "idle", CanGenerate: canGenerateMeetingDialogue(m) && m.DurationMs <= limit && available,
 				MaxSpeakers: asr.DialogueMaxSpeakers, MaxDurationMs: limit, Segments: []meetingDialogueLine{}}
@@ -334,7 +339,7 @@ func (s *Store) renameMeetingDialogueSpeakers(ctx context.Context, user, project
 }
 
 func (a *App) queueMeetingDialogue(ctx context.Context, user, projectID, id string, body meetingDialogueRequest) (string, error) {
-	available, limit := a.meetingDialogueCapability()
+	available, limit := a.meetingDialogueCapability(ctx)
 	tx, err := a.store.db.BeginTx(ctx, nil)
 	if err != nil {
 		return "", err
@@ -342,6 +347,9 @@ func (a *App) queueMeetingDialogue(ctx context.Context, user, projectID, id stri
 	defer tx.Rollback()
 	m, err := readManagedMeeting(ctx, tx, user, projectID, id)
 	if err != nil {
+		return "", err
+	}
+	if err := body.approval.check(ctx, tx, projectID, m); err != nil {
 		return "", err
 	}
 	names, err := meetingDialogueNames(body.SpeakerNames, body.SpeakerCount)
@@ -352,9 +360,32 @@ func (a *App) queueMeetingDialogue(ctx context.Context, user, projectID, id stri
 	if err != nil {
 		return "", err
 	}
+	status, err := meetingDialogueRequestState(ctx, tx, m, user, body, names)
+	if err != nil || status != "" {
+		return status, err
+	}
+	fromChat := body.approval != nil
+	if err := a.checkMeetingDialogueReady(ctx, tx, m, body, available, limit, fromChat); err != nil {
+		return "", err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO project_meeting_dialogue(meeting_id,speaker_count,status,request_user,backend,model,reasoning_effort,request_names,from_chat,meeting_receiver)
+	 VALUES(?,?,'pending',?,?,?,?,?,?,?) ON CONFLICT(meeting_id) DO UPDATE SET speaker_count=excluded.speaker_count,status='pending',lease='',ready_at=0,attempts=0,
+	 request_user=excluded.request_user,backend=excluded.backend,model=excluded.model,reasoning_effort=excluded.reasoning_effort,
+	 review_pending=0,detected_speaker_count=0,stalled_since=0,request_names=excluded.request_names,from_chat=excluded.from_chat,meeting_receiver=excluded.meeting_receiver`,
+		id, body.SpeakerCount, user, body.Backend, body.Model, body.ReasoningEffort, string(encodedNames), fromChat, body.approval.receiver())
+	if err != nil {
+		return "", err
+	}
+	if err := saveMeetingDialogueNames(ctx, tx, id, names); err != nil {
+		return "", err
+	}
+	return "pending", body.approval.commit(ctx, tx)
+}
+
+func meetingDialogueRequestState(ctx context.Context, tx *sql.Tx, m meetingRow, user string, body meetingDialogueRequest, names []string) (string, error) {
 	var status, existingUser, backend, model, effort, existingNames string
 	var count int
-	err = tx.QueryRowContext(ctx, `SELECT status,speaker_count,request_user,backend,model,reasoning_effort,request_names FROM project_meeting_dialogue WHERE meeting_id=?`, id).
+	err := tx.QueryRowContext(ctx, `SELECT status,speaker_count,request_user,backend,model,reasoning_effort,request_names FROM project_meeting_dialogue WHERE meeting_id=?`, m.ID).
 		Scan(&status, &count, &existingUser, &backend, &model, &effort, &existingNames)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return "", err
@@ -370,39 +401,29 @@ func (a *App) queueMeetingDialogue(ctx context.Context, user, projectID, id stri
 			requestedNames = make([]string, count)
 		}
 		if count == body.SpeakerCount && existingUser == user && backend == string(body.Backend) && model == body.Model && effort == body.ReasoningEffort && slices.Equal(names, requestedNames) {
-			return status, tx.Commit()
+			return status, nil
 		}
 		return "", errMeetingDialogueConflict
 	}
+	return "", nil
+}
+
+func (a *App) checkMeetingDialogueReady(ctx context.Context, tx *sql.Tx, m meetingRow, body meetingDialogueRequest, available bool, limit int, fromChat bool) error {
 	if !canGenerateMeetingDialogue(m) || m.DurationMs > limit || !available {
-		return "", errMeetingDialogueUnavailable
+		return errMeetingDialogueUnavailable
 	}
 	ready, err := meetingDialogueRecordingReady(ctx, tx, m)
 	if err != nil {
-		return "", err
+		return err
 	}
 	if !ready {
-		return "", errMeetingDialogueUnavailable
+		return errMeetingDialogueUnavailable
 	}
 	info, _, err := a.meetingNotesAgent(ctx, tx, body.Backend)
 	if err != nil {
-		return "", err
+		return err
 	}
-	if err := validateMeetingNotesSelection(info, chatmodel.CodexOptions{Model: body.Model, ReasoningEffort: body.ReasoningEffort}); err != nil {
-		return "", err
-	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO project_meeting_dialogue(meeting_id,speaker_count,status,request_user,backend,model,reasoning_effort,request_names)
-	 VALUES(?,?,'pending',?,?,?,?,?) ON CONFLICT(meeting_id) DO UPDATE SET speaker_count=excluded.speaker_count,status='pending',lease='',ready_at=0,attempts=0,
-	 request_user=excluded.request_user,backend=excluded.backend,model=excluded.model,reasoning_effort=excluded.reasoning_effort,
-	 review_pending=0,detected_speaker_count=0,stalled_since=0,request_names=excluded.request_names`,
-		id, body.SpeakerCount, user, body.Backend, body.Model, body.ReasoningEffort, string(encodedNames))
-	if err != nil {
-		return "", err
-	}
-	if err := saveMeetingDialogueNames(ctx, tx, id, names); err != nil {
-		return "", err
-	}
-	return "pending", tx.Commit()
+	return validateMeetingSelection(info, chatmodel.CodexOptions{Model: body.Model, ReasoningEffort: body.ReasoningEffort}, fromChat)
 }
 
 func readMeetingDialoguePage(ctx context.Context, tx *sql.Tx, id string, after int) ([]meetingDialogueLine, int, error) {

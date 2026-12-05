@@ -39,9 +39,13 @@ func uiPreferenceKey(user string) string {
 // The empty user selects local desktop preferences; Web callers can only use
 // their authenticated user ID, never the desktop or another user's settings.
 func (s *Store) UIPreferences(user string) (UIPreferences, error) {
+	return readUIPreferences(s.db.QueryRow, user)
+}
+
+func readUIPreferences(query func(string, ...any) *sql.Row, user string) (UIPreferences, error) {
 	p := DefaultUIPreferences()
 	var body string
-	err := s.db.QueryRow(`SELECT value FROM settings WHERE key=?`, uiPreferenceKey(user)).Scan(&body)
+	err := query(`SELECT value FROM settings WHERE key=?`, uiPreferenceKey(user)).Scan(&body)
 	if errors.Is(err, sql.ErrNoRows) {
 		return p, nil
 	}
@@ -54,7 +58,30 @@ func (s *Store) UIPreferences(user string) (UIPreferences, error) {
 	return p, p.Validate()
 }
 
+// UpdateDesktopUIPreferences merges edits against the current native Desktop
+// preferences, not an account's Web preferences or the rendered snapshot.
+func (s *Store) UpdateDesktopUIPreferences(edit func(*UIPreferences) error) error {
+	s.settingsMu.Lock()
+	defer s.settingsMu.Unlock()
+	p, err := s.UIPreferences("")
+	if err != nil {
+		return err
+	}
+	if err := edit(&p); err != nil {
+		return err
+	}
+	return s.saveUIPreferences("", p)
+}
+
 func (s *Store) SaveUIPreferences(user string, p UIPreferences) error {
+	if user == "" {
+		s.settingsMu.Lock()
+		defer s.settingsMu.Unlock()
+	}
+	return s.saveUIPreferences(user, p)
+}
+
+func (s *Store) saveUIPreferences(user string, p UIPreferences) error {
 	if err := p.Validate(); err != nil {
 		return err
 	}

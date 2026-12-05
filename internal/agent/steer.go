@@ -29,6 +29,7 @@ type SteerRequest struct {
 	// to see it. It must be a UUID; one is made when it is empty.
 	ID          string
 	ChatID      string
+	TurnID      string // expected application turn, checked at provider delivery
 	Prompt      string
 	Attachments []chatmodel.AgentAttachment
 	Files       []chatmodel.AgentAttachment
@@ -75,9 +76,14 @@ func (r *CLIRunner) Steer(ctx context.Context, request SteerRequest) error {
 	if process == nil {
 		return ErrNoActiveTurn
 	}
-	input := AgentRequest{Prompt: request.Prompt, Attachments: request.Attachments, Files: request.Files}
+	input := AgentRequest{TurnID: request.TurnID, Prompt: request.Prompt, Attachments: request.Attachments, Files: request.Files}
 	if backend == chatmodel.BackendClaude {
-		return process.steerClaude(request.ID, input)
+		if err := process.steerClaude(request.ID, input); err != nil {
+			return err
+		}
+		// A successful pipe write does not mean Claude accepted the message.
+		// The turn reader settles it on the CLI lifecycle or input echo.
+		return ErrSteerPending
 	}
 	return process.steerCodex(ctx, request.ID, input)
 }
@@ -118,15 +124,16 @@ func newUUID() string {
 }
 
 // beginSteering opens the window in which the running turn takes messages.
-func (p *agentProcess) beginSteering(turnID string) {
+func (p *agentProcess) beginSteering(appTurnID, nativeTurnID string) {
 	p.steerMu.Lock()
-	p.steerActive, p.steerTurn, p.steerThread, p.steerPending, p.steerRejected = true, turnID, p.sessionID, nil, nil
+	p.steerActive, p.steerAppTurn, p.steerTurn, p.steerThread = true, appTurnID, nativeTurnID, p.sessionID
+	p.steerPending, p.steerRejected = nil, nil
 	p.steerMu.Unlock()
 }
 
 func (p *agentProcess) endSteering() {
 	p.steerMu.Lock()
-	p.steerActive, p.steerTurn, p.steerPending = false, "", nil
+	p.steerActive, p.steerAppTurn, p.steerTurn, p.steerPending = false, "", "", nil
 	for id, waiter := range p.steerWaiters {
 		select {
 		case waiter.reply <- map[string]any{"error": map[string]any{"message": ErrNoActiveTurn.Error()}}:
@@ -139,7 +146,7 @@ func (p *agentProcess) endSteering() {
 
 func (p *agentProcess) steerCodex(ctx context.Context, steerID string, request AgentRequest) error {
 	p.steerMu.Lock()
-	if !p.steerActive || p.steerTurn == "" {
+	if !p.steerActive || p.steerTurn == "" || p.steerAppTurn != request.TurnID {
 		p.steerMu.Unlock()
 		return ErrNoActiveTurn
 	}
@@ -283,7 +290,7 @@ func (p *agentProcess) steerClaude(steerID string, request AgentRequest) error {
 	// on its result, that nothing more is coming.
 	p.steerMu.Lock()
 	defer p.steerMu.Unlock()
-	if !p.steerActive {
+	if !p.steerActive || p.steerAppTurn != request.TurnID {
 		return ErrNoActiveTurn
 	}
 	if err := p.write(map[string]any{"type": "user", "session_id": p.steerThread, "uuid": steerID, "priority": "next",

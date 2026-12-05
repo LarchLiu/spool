@@ -39,7 +39,7 @@ public class MainActivityApprovalTest {
         long now = System.currentTimeMillis();
         JSONObject turn = new JSONObject().put("id", "turn-one").put("user_id", "alice").put("backend", "codex")
                 .put("status", "running").put("started_at", now - 5000).put("part_start", 0).put("input_end", 1).put("part_end", 1)
-                .put("pending_approval", approval);
+                .put("pending_approval", approval).put("approval_waiting", approval == null);
         JSONObject chat = h.chat("chat-one").put("title", "Computer Use 授权").put("project_id", "project-one").put("status", "running")
                 .put("turns", new JSONArray().put(turn)).put("transcript", new JSONObject().put("parts", new JSONArray()
                         .put(new JSONObject().put("role", "user").put("kind", "text").put("text", "请用计算器检查一下结果。"))));
@@ -107,6 +107,50 @@ public class MainActivityApprovalTest {
                 assertEquals("approval-one", body.getString("id")); assertEquals("turn-one", body.getString("turn_id"));
                 assertFalse(body.getBoolean("allow"));
             }
+        }
+    }
+
+    @Test public void scopedApprovalWaitingDoesNotRenderAnAction() throws Exception {
+        for (boolean recycler : new boolean[] {false, true}) {
+            try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true, recycler)) {
+                show(h, null, false);
+                View root = h.get("root");
+                assertNotNull(text(root, "等待本轮发起者回应"));
+                assertNull(text(root, "仅允许一次"));
+                assertNull(text(root, "拒绝"));
+            }
+        }
+    }
+
+    @Test public void meetingApprovalLocalizesDisclosureButPreservesMeetingTitle() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            String title = "Budget {date}";
+            JSONObject approval = request().put("title", "meetings.generateNotes").put("detail", "English fallback")
+                    .put("detail_i18n", new JSONArray()
+                            .put(new JSONObject().put("key", "meetings.approvalMeeting").put("args", new JSONObject().put("title", title).put("date", "10:00 UTC")))
+                            .put(new JSONObject().put("key", "meetings.approvalNotesDisclosure")));
+            show(h, approval, false);
+            View root = h.get("root");
+            String localizedDetail = "会议：Budget {date}（10:00 UTC）\n" + NativeText.translate("meetings.approvalNotesDisclosure", "zh-CN");
+            assertNotNull(text(root, "生成纪要和待办"));
+            assertNotNull(text(root, localizedDetail));
+            assertNull(text(root, "English fallback"));
+        }
+    }
+
+    @Test public void taskStartApprovalShowsLocalizedReadOnlyDelivery() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            JSONObject approval = request().put("title", "Create and execute").put("detail", "English fallback")
+                    .put("detail_i18n", new JSONArray()
+                            .put(new JSONObject().put("key", "tasks.approvalProject")
+                                    .put("args", new JSONObject().put("name", "\"Project {id}\"").put("id", "project-one")))
+                            .put(new JSONObject().put("key", "tasks.approvalReadOnlyReport"))
+                            .put(new JSONObject().put("key", "tasks.approvalHumanConfirmation")));
+            show(h, approval, false);
+            View root = h.get("root");
+            assertNotNull(text(root, "创建并执行"));
+            assertNotNull(text(root, "项目：\"Project {id}\"（project-one）\n交付方式：只读报告（不修改文件，不合入）\n完成方式：人类确认"));
+            assertNull(text(root, "English fallback"));
         }
     }
 

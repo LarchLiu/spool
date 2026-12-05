@@ -135,6 +135,17 @@ func (p *agentProcess) handleClaudeApproval(ctx context.Context, value map[strin
 
 const claudeNotesPermissionMode = "dontAsk"
 
+func claudePermissionMode(value any) string {
+	mode := stringValue(value)
+	if mode == "default" {
+		return "manual"
+	}
+	if chatmodel.ValidatePermissionMode(chatmodel.BackendClaude, mode) != nil {
+		return ""
+	}
+	return mode
+}
+
 func claudeNotesToolBlock(kind string) bool {
 	return kind == "tool_use" || strings.HasSuffix(kind, "_tool_use")
 }
@@ -168,6 +179,41 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 	p.approve = request.Approve
 	defer func() { p.approve = nil }()
 	result := AgentResult{SessionID: p.sessionID, Model: p.model}
+	hostWritesRestricted := false
+	restrictHostWrites := func() {
+		if !hostWritesRestricted {
+			request.restrictHostWrites()
+			hostWritesRestricted = true
+		}
+	}
+	started := false
+	setPermissionMode := func(mode string) {
+		if mode == "" {
+			return
+		}
+		p.permissionMode = mode
+		if started {
+			result.PermissionMode = mode
+			if mode == "plan" {
+				restrictHostWrites()
+			}
+		}
+	}
+	observePermissionMode := func(value map[string]any) {
+		if value["type"] != "system" || (value["subtype"] != "init" && value["subtype"] != "status") {
+			return
+		}
+		id := stringValue(value["session_id"])
+		if stringValue(value["parent_tool_use_id"]) == "" && (p.sessionID == "" || id == "" || id == p.sessionID) {
+			setPermissionMode(claudePermissionMode(value["permissionMode"]))
+		}
+	}
+	control := func(body map[string]any) (map[string]any, error) {
+		return p.claudeControlWithProgress(ctx, body, func(value map[string]any) (bool, error) {
+			observePermissionMode(value)
+			return false, nil
+		})
+	}
 	resuming := !p.initialized && request.NativeSessionID != ""
 	if request.NotesOnly {
 		if err := p.initializeClaudeNotes(ctx); err != nil {
@@ -175,10 +221,11 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 		}
 		request.PermissionMode = claudeNotesPermissionMode
 	} else if !p.initialized {
-		response, err := p.claudeControl(ctx, claudeInitializeRequest())
+		response, err := control(claudeInitializeRequest())
 		if err != nil {
 			return result, err, false
 		}
+		setPermissionMode(claudePermissionMode(response["current_permission_mode"]))
 		commands, _ := response["commands"].([]any)
 		p.claudeCommands = claudeCommands(response)
 		for _, entry := range commands {
@@ -193,6 +240,7 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 		return result, fmt.Errorf("Installed Claude Code does not advertise native /goal support; update the CLI or check its policy (no prompt fallback)"), true
 	}
 	slash := chatmodel.ParseSlashCommand(request.Prompt)
+	localPlan := false
 	if slash != nil {
 		command, supported := chatmodel.FindSlashCommand(p.claudeCommands, slash.Name)
 		if !supported {
@@ -201,9 +249,13 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 		if command.Kind == "client" {
 			return result, fmt.Errorf("Use the Spool session command endpoint for /%s", slash.Name), true
 		}
+		if restrictHostWritesForCommandName(chatmodel.BackendClaude, command.Name) {
+			restrictHostWrites()
+		}
 		if command.Name == "plan" {
 			request.PermissionMode = "plan"
-			if slash.Arguments != "" {
+			localPlan = slash.Arguments == ""
+			if !localPlan {
 				request.Prompt, slash = slash.Arguments, nil
 			}
 		}
@@ -219,7 +271,7 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 		if request.Model != "" {
 			model = request.Model
 		}
-		if _, err := p.claudeControl(ctx, map[string]any{"subtype": "set_model", "model": model}); err != nil {
+		if _, err := control(map[string]any{"subtype": "set_model", "model": model}); err != nil {
 			return result, fmt.Errorf("Claude model selection failed: %w", err), false
 		}
 		p.selectedModel, p.model = request.Model, request.Model
@@ -229,14 +281,14 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 		mode = chatmodel.DefaultPermissionMode(chatmodel.BackendClaude)
 	}
 	if mode != p.permissionMode || modelChanged {
-		response, err := p.claudeControl(ctx, map[string]any{"subtype": "set_permission_mode", "mode": mode})
+		response, err := control(map[string]any{"subtype": "set_permission_mode", "mode": mode})
 		if err != nil {
 			return result, fmt.Errorf("Claude permission mode selection failed: %w", err), false
 		}
-		if applied := stringValue(response["mode"]); applied != "" && applied != mode && !(mode == "manual" && applied == "default") {
+		if applied := stringValue(response["mode"]); applied != "" && claudePermissionMode(applied) != mode {
 			return result, fmt.Errorf("Claude did not apply the selected permission mode; no message was sent"), false
 		}
-		p.permissionMode = mode
+		setPermissionMode(mode)
 	}
 	if request.ReasoningEffort != p.effort || (modelChanged && request.ReasoningEffort != "") {
 		var effort any
@@ -244,13 +296,13 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 			effort = request.ReasoningEffort
 		}
 		// The flag layer is session-local; it never writes Claude settings files.
-		if _, err := p.claudeControl(ctx, map[string]any{"subtype": "apply_flag_settings", "settings": map[string]any{"effortLevel": effort}}); err != nil {
+		if _, err := control(map[string]any{"subtype": "apply_flag_settings", "settings": map[string]any{"effortLevel": effort}}); err != nil {
 			return result, fmt.Errorf("Claude reasoning level selection failed; update Claude Code if unsupported: %w", err), false
 		}
 		p.effort = request.ReasoningEffort
 	}
 	if request.ReasoningEffort != "" {
-		settings, err := p.claudeControl(ctx, map[string]any{"subtype": "get_settings"})
+		settings, err := control(map[string]any{"subtype": "get_settings"})
 		if err != nil {
 			return result, fmt.Errorf("Claude reasoning level confirmation failed: %w", err), false
 		}
@@ -260,8 +312,9 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 	}
 	result.Model = p.model
 	result.ReasoningEffort = p.effort
-	result.PermissionMode = p.permissionMode
-	if slash != nil && slash.Name == "plan" {
+	started = true
+	setPermissionMode(p.permissionMode)
+	if localPlan {
 		result.Text = "Plan mode enabled."
 		return result, nil, true
 	}
@@ -278,7 +331,7 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 		return result, err, false
 	}
 	result.SessionID = p.sessionID
-	p.beginSteering("")
+	p.beginSteering(request.TurnID, "")
 	defer p.endSteering()
 	turns := claudeTurns{mainID: inputID, resumePreamble: resuming, steering: map[string]bool{}}
 	if result.Model != "" {
@@ -398,6 +451,8 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 		silence, grace = p.taskWait, p.taskWait
 	}
 	consumeTask := func(value map[string]any) (bool, error) {
+		// This also runs while approvals or command-settings responses are pending.
+		observePermissionMode(value)
 		if value["type"] == claudeTaskStepEvent {
 			event, ok := value["event"].(claudeStepEvent)
 			if !ok {
@@ -459,9 +514,7 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 				if effort, ok := applied["effort"].(string); ok {
 					p.effort, result.ReasoningEffort = effort, effort
 				}
-				if mode, ok := applied["permissionMode"].(string); ok && chatmodel.ValidatePermissionMode(chatmodel.BackendClaude, mode) == nil {
-					p.permissionMode, result.PermissionMode = mode, mode
-				}
+				setPermissionMode(claudePermissionMode(applied["permissionMode"]))
 				if result.Text == "" {
 					result.Text = "Command completed."
 				}
@@ -602,6 +655,11 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 				continue
 			}
 			if value["subtype"] == "status" || value["subtype"] == "compact_boundary" {
+				// A status frame reporting only a permission change is not a
+				// compaction status update.
+				if value["subtype"] == "status" && value["status"] == nil && value["permissionMode"] != nil {
+					continue
+				}
 				if err := emit(AgentEvent{Type: "compaction", Compacting: value["subtype"] == "status" && value["status"] == "compacting"}); err != nil {
 					return result, err, false
 				}

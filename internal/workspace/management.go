@@ -158,9 +158,13 @@ func validateHistoryCacheMiB(size int) error {
 	return nil
 }
 func (s *Store) Settings() (Settings, error) {
+	return readSettings(s.db.QueryRow)
+}
+
+func readSettings(query func(string, ...any) *sql.Row) (Settings, error) {
 	v := DefaultSettings()
 	var body string
-	err := s.db.QueryRow(`SELECT value FROM settings WHERE key='server'`).Scan(&body)
+	err := query(`SELECT value FROM settings WHERE key='server'`).Scan(&body)
 	if errors.Is(err, sql.ErrNoRows) {
 		return v, nil
 	}
@@ -197,11 +201,16 @@ func (s *Store) saveSettingsLocked(v Settings) error {
 	b, _ := json.Marshal(v)
 	_, err := s.db.Exec(`INSERT INTO settings VALUES('server',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, string(b))
 	if err == nil {
-		s.historyCache.setMaxBytes(v.HistoryCacheMiB * 1024 * 1024)
-		s.codexHistory.setMaxBytes(v.HistoryCacheMiB * 1024 * 1024)
+		s.setHistoryCacheMiB(v.HistoryCacheMiB)
 	}
 	return s.notify(err, changeServer)
 }
+
+func (s *Store) setHistoryCacheMiB(size int) {
+	s.historyCache.setMaxBytes(size * 1024 * 1024)
+	s.codexHistory.setMaxBytes(size * 1024 * 1024)
+}
+
 func (s *Store) Users() ([]User, error) {
 	rows, err := s.db.Query(`SELECT u.id,u.username,u.nickname,u.disabled,u.created_at,COALESCE(a.style,?),COALESCE(a.seed,''),COALESCE(rd.enabled,0),COALESCE(ab.enabled,0),COALESCE(fu.peer_id,''),COALESCE(json_extract(fp.config,'$.name'),''),COALESCE(fu.subject,'') FROM users u LEFT JOIN user_avatars a ON a.user_id=u.id LEFT JOIN user_remote_desktop rd ON rd.user_id=u.id LEFT JOIN user_adb_bridge ab ON ab.user_id=u.id LEFT JOIN federation_users fu ON fu.user_id=u.id LEFT JOIN federation_peers fp ON fp.id=fu.peer_id WHERE NOT EXISTS(SELECT 1 FROM deleted_users WHERE user_id=u.id) ORDER BY u.username`, DefaultAvatar().Style)
 	if err != nil {

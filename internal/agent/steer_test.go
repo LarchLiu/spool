@@ -22,7 +22,7 @@ func detachedCodexSteer(t *testing.T) (*agentProcess, string, string) {
 	reader, writer := io.Pipe()
 	t.Cleanup(func() { _ = reader.Close(); _ = writer.Close() })
 	p := &agentProcess{stdin: writer, done: make(chan struct{}), sessionID: "thread"}
-	p.beginSteering("turn")
+	p.beginSteering("", "turn")
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	id := NewSteerID()
@@ -87,7 +87,7 @@ func TestCodexSteerAcknowledgementTimeout(t *testing.T) {
 				defer reader.Close()
 				defer writer.Close()
 				p := &agentProcess{stdin: writer, done: make(chan struct{}), sessionID: "thread"}
-				p.beginSteering("turn")
+				p.beginSteering("", "turn")
 				id := NewSteerID()
 				finished := make(chan error, 1)
 				start := time.Now()
@@ -136,7 +136,7 @@ type steeredTurn struct {
 func steerDuringTurn(t *testing.T, backend chatmodel.Backend, prompt string) steeredTurn {
 	t.Helper()
 	turn := steeredTurn{id: NewSteerID(), request: newAgentFixture(t, backend)}
-	turn.request.Prompt = prompt
+	turn.request.Prompt, turn.request.TurnID = prompt, "current-turn"
 	runner := newTestRunner(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
@@ -149,9 +149,12 @@ func steerDuringTurn(t *testing.T, backend chatmodel.Backend, prompt string) ste
 			return nil
 		}
 		sent = true
+		if err := runner.Steer(ctx, SteerRequest{ChatID: turn.request.ChatID, TurnID: "previous-turn", Prompt: "stale steering"}); !errors.Is(err, ErrNoActiveTurn) {
+			return errors.New("the running provider accepted steering for a different application turn")
+		}
 		// The turn's own reader delivers the provider's reply to this call.
 		go func() {
-			steered <- runner.Steer(ctx, SteerRequest{ID: turn.id, ChatID: turn.request.ChatID, Prompt: "change course"})
+			steered <- runner.Steer(ctx, SteerRequest{ID: turn.id, ChatID: turn.request.ChatID, TurnID: turn.request.TurnID, Prompt: "change course"})
 		}()
 		return nil
 	})
@@ -161,8 +164,12 @@ func steerDuringTurn(t *testing.T, backend chatmodel.Backend, prompt string) ste
 	if !sent {
 		t.Fatal("turn finished before it could be steered")
 	}
-	if err := <-steered; err != nil {
-		t.Fatalf("steer failed: %v", err)
+	want := error(nil)
+	if backend == chatmodel.BackendClaude {
+		want = ErrSteerPending
+	}
+	if err := <-steered; !errors.Is(err, want) {
+		t.Fatalf("steer acknowledgement = %v, want %v", err, want)
 	}
 	if err := runner.Steer(ctx, SteerRequest{ChatID: turn.request.ChatID, Prompt: "too late"}); !errors.Is(err, ErrNoActiveTurn) {
 		t.Fatalf("steering a finished turn = %v, want ErrNoActiveTurn", err)

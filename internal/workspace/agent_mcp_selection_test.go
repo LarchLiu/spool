@@ -10,7 +10,7 @@ import (
 	chatmodel "spool/internal/model"
 )
 
-func TestAgentMCPRequiresExplicitSelectionOnEachWebMessage(t *testing.T) {
+func TestAgentMCPDefaultInjectionAcceptsOlderComposerMetadata(t *testing.T) {
 	f := remoteFixtureForTest(t, &fakeRunner{text: "remote"})
 	testAgent(t, f.a.store)
 	cookie, csrf := loginRequest(t, f.a, f.identity.User.Username)
@@ -33,8 +33,11 @@ func TestAgentMCPRequiresExplicitSelectionOnEachWebMessage(t *testing.T) {
 		runner.mu.Lock()
 		requests := append([]agent.AgentRequest(nil), runner.requests...)
 		runner.mu.Unlock()
-		if len(requests) != index+1 || (requests[index].MCP != nil) != (index == 1) {
-			t.Fatalf("MCP selection leaked between messages/chats at step %d: %+v", index, requests)
+		if len(requests) != index+1 || requests[index].MCP == nil {
+			t.Fatalf("MCP was not injected by default at step %d", index)
+		}
+		if (requests[index].MCP.Token == requests[0].MCP.Token) != (index < 3) {
+			t.Fatalf("MCP credentials were not scoped to the chat at step %d", index)
 		}
 		if requests[index].Prompt != "Use remote tools if selected" {
 			t.Fatal("MCP selector changed the message body")

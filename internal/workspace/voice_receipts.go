@@ -75,7 +75,7 @@ func (a *App) acceptedMessage(w http.ResponseWriter, r *http.Request, user, targ
 		apiError(w, http.StatusNotFound, "聊天不存在")
 		return
 	}
-	apiJSON(w, http.StatusAccepted, transportWindow(r, a.snapshot(chat)))
+	apiJSON(w, http.StatusAccepted, transportWindow(r, a.snapshotForViewer(chat, user)))
 }
 
 // Provider adapters can interpret leading slash text as an instruction to the

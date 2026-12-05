@@ -8,7 +8,6 @@ import {
   ScanSearch,
   Terminal,
   ChevronRight,
-  Plug,
   BookOpen,
   ArrowLeft,
 } from "lucide-react";
@@ -81,8 +80,6 @@ export function SlashCommandMenu({
           >
             {command.name === "wiki" || wiki ? (
               <BookOpen size={18} aria-hidden="true" />
-            ) : command.name === "mcp" ? (
-              <Plug size={18} aria-hidden="true" />
             ) : command.kind === "skill" ? (
               <Package size={18} aria-hidden="true" />
             ) : command.name === "goal" ? (
@@ -102,42 +99,38 @@ export function SlashCommandMenu({
               <strong>
                 {command.name === "wiki" || wiki
                   ? t((command.displayName || "Wiki") as MessageKey)
-                  : command.name === "mcp"
-                    ? "mcp"
-                    : command.kind === "skill"
-                      ? command.displayName || command.name
-                      : command.name === "goal"
-                        ? t("Goal")
-                        : command.name === "plan"
-                          ? t("Plan mode")
-                          : command.name === "review" ||
-                              command.name === "code-review"
-                            ? t("Code review")
-                            : command.name === "loop"
-                              ? t("Loop")
-                              : command.name === "deep-research"
-                                ? t("Deep research")
-                                : `/${command.name}`}
+                  : command.kind === "skill"
+                    ? command.displayName || command.name
+                    : command.name === "goal"
+                      ? t("Goal")
+                      : command.name === "plan"
+                        ? t("Plan mode")
+                        : command.name === "review" ||
+                            command.name === "code-review"
+                          ? t("Code review")
+                          : command.name === "loop"
+                            ? t("Loop")
+                            : command.name === "deep-research"
+                              ? t("Deep research")
+                              : `/${command.name}`}
               </strong>
               <small title={command.description}>
                 {command.name === "wiki" || wiki
                   ? t(command.description as MessageKey)
-                  : command.name === "mcp"
-                    ? t("Choose MCP tools for this chat")
-                    : command.name === "goal" && command.kind !== "skill"
-                      ? t("Set a goal to keep pursuing")
-                      : command.kind !== "skill" &&
-                          (command.name === "review" ||
-                            command.name === "code-review")
-                        ? t(
-                            "Review uncommitted changes or compare against a branch",
-                          )
-                        : command.kind !== "skill" && command.name === "plan"
-                          ? t("Turn plan mode on")
-                          : command.description}
+                  : command.name === "goal" && command.kind !== "skill"
+                    ? t("Set a goal to keep pursuing")
+                    : command.kind !== "skill" &&
+                        (command.name === "review" ||
+                          command.name === "code-review")
+                      ? t(
+                          "Review uncommitted changes or compare against a branch",
+                        )
+                      : command.kind !== "skill" && command.name === "plan"
+                        ? t("Turn plan mode on")
+                        : command.description}
               </small>
             </span>
-            {(command.name === "mcp" || command.name === "wiki") && (
+            {command.name === "wiki" && (
               <ChevronRight
                 className="slash-command-next"
                 size={15}

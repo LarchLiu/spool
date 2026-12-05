@@ -194,9 +194,11 @@ func TestNativeCodexControlCommandsDoNotStartModelTurns(t *testing.T) {
 func TestNativeCodexReviewStartsReviewInsteadOfPrompt(t *testing.T) {
 	request := newAgentFixture(t, chatmodel.BackendCodex)
 	request.Prompt = "/review main"
+	restricted := false
+	request.RestrictHostWrites = func() { restricted = true }
 	runFixture(t, newTestRunner(t), request)
-	if fixtureCount(t, request, "review/start") != 1 || fixtureCount(t, request, "turn/start") != 0 {
-		t.Fatal("review was sent as prompt")
+	if fixtureCount(t, request, "review/start") != 1 || fixtureCount(t, request, "turn/start") != 0 || !restricted {
+		t.Fatal("review did not use its native transport and host write policy")
 	}
 }
 
@@ -368,12 +370,17 @@ func TestClaudeNativeCommandsAndSkillsUseAdvertisedTransport(t *testing.T) {
 func TestClaudePrimaryCommandsAndSkillsExecuteInTheNativeSession(t *testing.T) {
 	request := newAgentFixture(t, chatmodel.BackendClaude)
 	runner := newTestRunner(t)
-	for _, prompt := range []string{"/code-review main", "/loop 5m check tests", "/deep-research investigate streaming", "/tidy tests", "/project:check target"} {
+	for _, prompt := range []string{"/code-review main", "/review main", "/loop 5m check tests", "/deep-research investigate streaming", "/tidy tests", "/project:check target"} {
 		request.Prompt = prompt
+		restricted := false
+		request.RestrictHostWrites = func() { restricted = true }
 		result, _ := runFixture(t, runner, request)
+		if want := prompt == "/code-review main" || prompt == "/review main"; restricted != want {
+			t.Fatalf("%s restricted=%v, want %v", prompt, restricted, want)
+		}
 		request.NativeSessionID = result.SessionID
 	}
-	if fixtureCount(t, request, "user") != 5 || fixtureCount(t, request, "spawn") != 1 {
+	if fixtureCount(t, request, "user") != 6 || fixtureCount(t, request, "spawn") != 1 {
 		t.Fatal("commands and skills did not use the native session")
 	}
 }
@@ -390,6 +397,71 @@ func TestUnknownSlashCommandNeverFallsBackToModel(t *testing.T) {
 				t.Fatal("unknown command reached model")
 			}
 		})
+	}
+}
+
+func TestClaudeNativePermissionStatusUpdatesHostAndResult(t *testing.T) {
+	for _, tc := range []struct {
+		name, frame, wantMode string
+		wantRestriction       bool
+	}{
+		{"enter plan", `{"type":"system","subtype":"status","status":null,"permissionMode":"plan"}`, "plan", true},
+		{"leave plan", `{"type":"system","subtype":"status","status":null,"permissionMode":"plan"}
+			{"type":"system","subtype":"status","status":null,"permissionMode":"default"}`, "manual", true},
+		{"subagent ignored", `{"type":"system","subtype":"status","permissionMode":"plan","parent_tool_use_id":"child"}`, "acceptEdits", false},
+		{"different session ignored", `{"type":"system","subtype":"status","permissionMode":"plan","session_id":"other"}`, "acceptEdits", false},
+		{"intent is not a mode change", `{"type":"assistant","message":{"content":[{"type":"tool_use","name":"EnterPlanMode","id":"plan-request","input":{}}]}}
+			{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"plan-request","is_error":true,"content":"Declined"}]}}`, "acceptEdits", false},
+		{"ordinary message", `{"type":"system","subtype":"status","status":null}`, "acceptEdits", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := &agentProcess{initialized: true, sessionID: "session", permissionMode: "acceptEdits", ctx: t.Context(), stdin: &approvalWriter{}}
+			frames := json.NewDecoder(strings.NewReader(tc.frame))
+			for frames.More() {
+				var frame map[string]any
+				if err := frames.Decode(&frame); err != nil {
+					t.Fatal(err)
+				}
+				p.queued = append(p.queued, frame)
+			}
+			p.queued = append(p.queued, map[string]any{"type": "result", "subtype": "success", "result": "Checked the tests."})
+			wantCallbacks := 0
+			if tc.wantRestriction {
+				wantCallbacks = 1
+			}
+			restrictions := 0
+			result, err, reusable := p.runClaude(t.Context(), AgentRequest{Backend: chatmodel.BackendClaude, Prompt: "Check the tests", RestrictHostWrites: func() { restrictions++ }}, func(event AgentEvent) error {
+				if event.Type == "delta" && restrictions != wantCallbacks {
+					t.Errorf("unexpected host notifications before output: %d, want %d", restrictions, wantCallbacks)
+				}
+				return nil
+			})
+			if err != nil || !reusable || restrictions != wantCallbacks || result.PermissionMode != tc.wantMode || p.permissionMode != tc.wantMode {
+				t.Fatalf("result=%+v native mode=%s restrictions=%d reusable=%v err=%v", result, p.permissionMode, restrictions, reusable, err)
+			}
+		})
+	}
+}
+
+func TestProviderPlanningAndReviewCommandNames(t *testing.T) {
+	for _, tc := range []struct {
+		backend chatmodel.Backend
+		prompt  string
+		want    bool
+	}{
+		{chatmodel.BackendCodex, "/plan inspect tests", true},
+		{chatmodel.BackendCodex, "/review main", true},
+		{chatmodel.BackendCodex, "/code-review main", false},
+		{chatmodel.BackendClaude, "/plan inspect tests", true},
+		{chatmodel.BackendClaude, "/code-review main", true},
+		{chatmodel.BackendClaude, "/review main", true},
+		{chatmodel.BackendClaude, "describe /plan", false},
+		{chatmodel.BackendClaude, "/review/check", false},
+		{chatmodel.BackendClaude, "/goal /review", false},
+	} {
+		if got := RestrictHostWritesForCommand(tc.backend, tc.prompt); got != tc.want {
+			t.Errorf("%s %q restricted=%v, want %v", tc.backend, tc.prompt, got, tc.want)
+		}
 	}
 }
 

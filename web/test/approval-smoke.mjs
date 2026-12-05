@@ -66,7 +66,23 @@ const approvals = [
       {id: "cancel", label: "Cancel request", kind: "cancel"},
     ],
   }),
-  approval("revoked"),
+  approval("revoked", {
+    title: "meetings.generateNotes",
+    detail: "English fallback",
+    detail_i18n: [
+      { key: "meetings.approvalMeeting", args: { title: "Budget {date}", date: "10:00 UTC" } },
+      { key: "meetings.approvalNotesDisclosure" },
+    ],
+  }),
+  approval("task-start", {
+    title: "Create and execute",
+    detail: "English fallback",
+    detail_i18n: [
+      { key: "tasks.approvalProject", args: { name: '"Project {id}"', id: "project-one" } },
+      { key: "tasks.approvalReadOnlyReport" },
+      { key: "tasks.approvalHumanConfirmation" },
+    ],
+  }),
 ];
 const now = Date.now();
 const chat = {
@@ -105,6 +121,7 @@ function update(next) {
   stage = next;
   chat.updated_at++;
   chat.turns[0].pending_approval = approvals[stage];
+  chat.turns[0].approval_waiting = stage === -2 || undefined;
 }
 const probe = `
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -113,6 +130,11 @@ async function until(check) {
   throw new Error('Timed out: ' + check.toString());
 }
 const errors = [];
+const logError = console.error.bind(console);
+console.error = (...args) => {
+  if (args[0] === 'Spool rendering failed') errors.push(String(args[1]) + String(args[2] ?? ''));
+  logError(...args);
+};
 window.addEventListener('error', event => errors.push(event.message));
 window.addEventListener('unhandledrejection', event => errors.push(String(event.reason)));
 (async () => {
@@ -157,9 +179,26 @@ window.addEventListener('unhandledrejection', event => errors.push(String(event.
     report.denialStaysSeparate = card().querySelector('.quiet').textContent === 'Deny';
     card().querySelector('.primary').click();
     await until(() => card() && !card().querySelector('.custom-select-icon-only') && !card().querySelector('.primary').disabled);
+    const meetingDetail = card().querySelector('pre')?.textContent ?? '';
+    report.meetingDisclosureRenders = meetingDetail.includes('Meeting: Budget {date} (10:00 UTC)')
+      && meetingDetail.includes('names manually assigned to speakers there may be sent')
+      && !meetingDetail.includes('English fallback');
+    await fetch('/smoke/task-start', { method: 'POST' });
+    const taskDetail = await until(() => {
+      const detail = card()?.querySelector('pre')?.textContent;
+      return detail?.includes('Read-only report') && detail;
+    });
+    report.taskStartDisclosureRenders = taskDetail.includes('Project: "Project {id}" (project-one)')
+      && taskDetail.includes('Delivery: Read-only report (no file changes or merge)')
+      && taskDetail.includes('Completion: Human confirmation')
+      && !taskDetail.includes('English fallback');
     await fetch('/smoke/revoke', { method: 'POST' });
     await until(() => !card());
     report.cancelledRequestCleared = true;
+    await fetch('/smoke/waiting', { method: 'POST' });
+    const waiting = await until(() => [...document.querySelectorAll('[role="status"]')]
+      .find(node => node.textContent === 'Waiting for the person who started this turn'));
+    report.scopedApprovalWaitingShowsNoForm = !!waiting && !card();
     report.noPageOverflow = document.documentElement.scrollWidth <= innerWidth;
     report.noJavascriptErrors = errors.length === 0;
     await fetch('/smoke/restore', { method: 'POST' });
@@ -195,8 +234,16 @@ const server = createServer(async (req, res) => {
     return json({ ok: true });
   }
   if (path === "/smoke/count") return json({count: requests.length});
+  if (path === "/smoke/task-start") {
+    update(approvals.findIndex(({ id }) => id === "task-start"));
+    return json({ ok: true });
+  }
   if (path === "/smoke/revoke") {
     update(-1);
+    return json({ ok: true });
+  }
+  if (path === "/smoke/waiting") {
+    update(-2);
     return json({ ok: true });
   }
   if (path === "/smoke/restore") {
@@ -224,6 +271,7 @@ const server = createServer(async (req, res) => {
       preferences: { language: "en", theme },
     });
   if (path === "/api/version") return json({ version: "fixture" });
+  if (path === "/api/federation/agents") return json([]);
   if (path === "/api/profiles")
     return json({ revision: 1, people: [{ id: "owner", nickname: "Owner" }] });
   if (path === "/api/navigation")

@@ -1,0 +1,93 @@
+package workspace
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	chatmodel "spool/internal/model"
+)
+
+func (a *App) federationCodeModeCapabilities(grant agentMCPGrant) []codeModeCapability {
+	targets, _ := a.federationCodeModeServers(grant.identity)
+	var localCalls bool
+	if len(targets) == 0 {
+		_ = a.store.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM federation_agent_calls WHERE user_id=? AND origin_chat=?)`, grant.identity.User.ID, grant.chat).Scan(&localCalls)
+	}
+	var capabilities []codeModeCapability
+	for _, tool := range remoteAgentTools() {
+		op := strings.TrimPrefix(tool.Name, "spool_")
+		if len(targets) == 0 && (op != "calls" || !localCalls) {
+			continue
+		}
+		access := "read"
+		summary := tool.Description
+		if federationCodeModeWrite(op) {
+			access = "write"
+			summary += " Requires confirmation in the parent conversation."
+		}
+		if op == "delegate" {
+			summary += " Message and explicit context together are limited to 4 KiB."
+		}
+		capabilities = append(capabilities, codeModeCapability{
+			ID: "federation." + op, Menu: "Federation / 跨服 Agent", Summary: summary, Access: access, InputSchema: tool.InputSchema,
+			Signature: codeModeObjectSignature(tool.InputSchema),
+			Call: func(ctx context.Context, raw json.RawMessage) (any, error) {
+				var operation remoteAgentOperation
+				if err := json.Unmarshal(raw, &operation); err != nil {
+					return nil, errors.New("Invalid federation arguments")
+				}
+				operation.Operation = op
+				if federationCodeModeWrite(op) {
+					if err := a.confirmCodeModeFederation(ctx, grant, operation); err != nil {
+						return nil, err
+					}
+				}
+				ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
+				defer cancel()
+				return a.callFederationCodeMode(ctx, grant, operation)
+			},
+		})
+	}
+	return capabilities
+}
+
+func (a *App) confirmCodeModeFederation(ctx context.Context, grant agentMCPGrant, operation remoteAgentOperation) error {
+	peer, err := federationPeer(a.store.db, operation.Server)
+	if err != nil || !a.federationCodeModeRoute(peer, grant.identity.User.ID) {
+		return errFederationDenied
+	}
+	// 确认界面显示完整的外发消息和上下文，不截断已授权内容。
+	// 保留用户通过 @ 直接发送时的原有限额。
+	if len(operation.Message)+len(operation.Context) > 4096 {
+		return errors.New("Federation message and context together must fit in 4 KiB for confirmation")
+	}
+	var title, detail string
+	if operation.Operation == "delegate" {
+		if !chatmodel.ValidID(operation.Project) || !chatmodel.ValidID(operation.RequestID) || (operation.Conversation != "" && !chatmodel.ValidID(operation.Conversation)) || strings.TrimSpace(operation.Message) == "" {
+			return errors.New("A valid project, request ID and non-empty delegation message are required")
+		}
+		if len(operation.Model) > 256 || len(operation.Effort) > 80 {
+			return errors.New("Remote model or reasoning setting is too long")
+		}
+		title = "Delegate to a remote agent"
+		detail = fmt.Sprintf("Server: %q (%s)\nProject: %s\nConversation: %s\nAgent: %s\nModel: %q\nReasoning effort: %q\nRequest: %s\n\nMessage:\n%q\n\nContext:\n%q", chatmodel.Clip(peer.Name, 256), peer.ID, operation.Project, operation.Conversation, operation.Backend, operation.Model, operation.Effort, operation.RequestID, operation.Message, operation.Context)
+	} else {
+		if !chatmodel.ValidID(operation.TaskID) {
+			return errors.New("A valid remote task ID is required")
+		}
+		title = "Stop a remote agent task"
+		detail = fmt.Sprintf("Server: %q (%s)\nTask: %s", chatmodel.Clip(peer.Name, 256), peer.ID, operation.TaskID)
+	}
+	answer, err := a.requestScopedApproval(ctx, grant.chat, grant.turn, grant.identity.User.ID, chatmodel.ApprovalRequest{Kind: "permission", Title: title, Detail: detail})
+	if err != nil {
+		return err
+	}
+	if !answer.Allow {
+		return errors.New("The user declined the federation operation")
+	}
+	return ctx.Err()
+}

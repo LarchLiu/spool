@@ -118,10 +118,11 @@ export type ApprovalRequest = {
   id: string;
   title: string;
   detail?: string;
+  detail_i18n?: { key: string; args?: Record<string, string> }[];
   reason?: string;
   url?: string;
   fields?: ApprovalField[];
-  kind?: "input";
+  kind?: "input" | "permission";
   decisions?: ApprovalDecision[];
   schema?: Record<string, unknown>;
   json_form?: boolean;
@@ -295,6 +296,7 @@ export type Turn = {
   permission_mode?: string;
   attachments?: Attachment[];
   pending_approval?: ApprovalRequest;
+  approval_waiting?: boolean;
 };
 export type TurnAction = {
   id: string;

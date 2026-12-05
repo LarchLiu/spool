@@ -35,7 +35,9 @@ CREATE INDEX IF NOT EXISTS project_meetings_by_project ON project_meetings(proje
 CREATE INDEX IF NOT EXISTS project_meetings_notes ON project_meetings(notes_chat_id) WHERE notes_chat_id IS NOT NULL;
 CREATE TABLE IF NOT EXISTS project_meeting_notes_inputs (
  chat_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
- source TEXT NOT NULL CHECK(source IN ('dialogue','transcript','transcript_fallback'))
+ source TEXT NOT NULL CHECK(source IN ('dialogue','transcript','transcript_fallback')),
+ from_chat INTEGER NOT NULL DEFAULT 0,
+ meeting_receiver TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS project_meeting_chunks (
  meeting_id TEXT NOT NULL REFERENCES project_meetings(id) ON DELETE CASCADE,

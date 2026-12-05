@@ -110,6 +110,10 @@ func (s *Service) BeginASRDialogueInstall(opts asr.InstallOptions) error {
 func (s *Service) beginASRInstall(opts asr.InstallOptions, begin func(context.Context, asr.InstallOptions, func()) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.beginASRInstallLocked(opts, begin)
+}
+
+func (s *Service) beginASRInstallLocked(opts asr.InstallOptions, begin func(context.Context, asr.InstallOptions, func()) error) error {
 	if s.closed {
 		return fmt.Errorf("service is closed")
 	}

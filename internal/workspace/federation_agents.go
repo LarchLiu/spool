@@ -150,30 +150,65 @@ func (a *App) receiveFederationAgent(ctx context.Context, peer FederationPeer, t
 			return fail(errFederationDenied)
 		}
 	}
+	// A write may have waited for a prior request, CLI discovery, or the turn
+	// lock since the original ticket was redeemed. Recheck target-side trust
+	// and the same federated account at the mutation boundary.
+	authorizeWrite := func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		current, err := federationPeer(a.store.db, peer.ID)
+		if err != nil || current.generation != peer.generation || !current.Accept {
+			return errFederationDenied
+		}
+		var active bool
+		err = a.store.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM federation_users f JOIN users u ON u.id=f.user_id
+			WHERE f.peer_id=? AND f.subject=? AND u.id=? AND u.disabled=0
+			AND NOT EXISTS(SELECT 1 FROM federation_revocations WHERE peer_id=f.peer_id AND source_ref=?)
+			AND NOT EXISTS(SELECT 1 FROM federation_user_access_revocations WHERE peer_id=f.peer_id AND subject=f.subject AND revoked_at>=?))`,
+			peer.ID, verified.Subject.ID, identity.User.ID, verified.Subject.SourceRef, checked.UnixMilli()).Scan(&active)
+		if err != nil || !active || time.Since(checked).Milliseconds() >= verified.Subject.Remaining {
+			return errFederationDenied
+		}
+		return nil
+	}
 	var result any
 	switch request.Operation {
-	case "projects":
-		result, err = a.store.UserProjects(identity.User.ID)
-	case "agents":
+	case "projects", federationProjectsPage:
+		var projects []Project
+		projects, err = a.store.UserProjects(identity.User.ID)
+		result = projects
+		if err == nil && request.Operation == federationProjectsPage {
+			result, err = federationCodeModeProjects(projects, request)
+		}
+	case "agents", federationAgentsPage:
 		if !a.store.CanAccessProject(identity.User.ID, request.Project) {
 			return fail(errors.New("Project access denied"))
 		}
-		result, err = a.store.Agents()
+		var agents []AgentInfo
+		agents, err = a.store.Agents()
+		result = agents
+		if err == nil && request.Operation == federationAgentsPage {
+			result, err = federationCodeModeAgents(agents, request)
+		}
 	case "permissions":
 		if !a.store.CanAccessProject(identity.User.ID, request.Project) || !a.enabled(request.Backend) {
 			return fail(errors.New("Project or agent access denied"))
 		}
 		result, err = a.permissionCatalog(ctx, chatmodel.Session{ID: chatmodel.NewID(), ProjectID: request.Project, Backend: request.Backend})
 	case "delegate":
-		result, err = a.delegateFederationAgent(ctx, peer, identity, request)
+		result, err = a.delegateFederationAgent(ctx, peer, identity, request, authorizeWrite)
 	case "task", "cancel":
-		result, err = a.awaitFederationAgentTask(ctx, peer.ID, verified.Subject.ID, identity.User.ID, request)
+		result, err = a.awaitFederationAgentTask(ctx, peer.ID, verified.Subject.ID, identity.User.ID, request, authorizeWrite)
 	case "approve":
 		var task remoteAgentTask
 		request.Operation = "task"
-		task, err = a.federationAgentTask(peer.ID, verified.Subject.ID, identity.User.ID, request)
+		task, err = a.federationAgentTask(peer.ID, verified.Subject.ID, identity.User.ID, request, nil)
 		if err == nil {
-			chat, ok := a.store.Get(task.Conversation)
+			err = authorizeWrite()
+		}
+		if err == nil {
+			chat, ok := a.store.getSession(task.Conversation)
 			if !ok || request.Approval == nil {
 				err = errors.New("Invalid remote approval")
 			} else {
@@ -186,19 +221,19 @@ func (a *App) receiveFederationAgent(ctx context.Context, peer FederationPeer, t
 	case "history":
 		result, err = a.federationAgentHistory(ctx, peer.ID, verified.Subject.ID, identity.User.ID, request)
 	default:
-		err = errors.New("Unknown remote agent operation")
+		err = errors.New(federationUnknownOperation)
 	}
 	if err != nil {
 		return fail(err)
 	}
 	answer.Result, err = json.Marshal(result)
 	if err != nil || len(answer.Result) > 640<<10 {
-		return fail(errors.New("Remote result is too large; request a smaller page"))
+		return fail(errors.New(federationResultTooLarge))
 	}
 	return answer
 }
 
-func (a *App) delegateFederationAgent(ctx context.Context, peer FederationPeer, identity authIdentity, request federationAgentPayload) (remoteAgentTask, error) {
+func (a *App) delegateFederationAgent(ctx context.Context, peer FederationPeer, identity authIdentity, request federationAgentPayload, authorizeWrite func() error) (remoteAgentTask, error) {
 	var empty remoteAgentTask
 	if !chatmodel.ValidID(request.RequestID) || !request.Backend.Valid() || len(request.Context) > 64<<10 {
 		return empty, errors.New("Invalid remote agent request")
@@ -206,6 +241,9 @@ func (a *App) delegateFederationAgent(ctx context.Context, peer FederationPeer, 
 	// Only retries of one request must not race each other. Permission
 	// discovery below can take many seconds; other callers do not wait for it.
 	defer a.federationAgentLocks.lock(peer.ID + "\n" + identity.User.SourceUserID + "\n" + request.RequestID)()
+	if err := authorizeWrite(); err != nil {
+		return empty, err
+	}
 	if err := validateMessage(request.Message, 0); err != nil {
 		return empty, err
 	}
@@ -243,7 +281,7 @@ func (a *App) delegateFederationAgent(ctx context.Context, peer FederationPeer, 
 		}
 		query := request
 		query.TaskID, query.Operation = priorID, "task"
-		prior, err := a.federationAgentTask(peer.ID, identity.User.SourceUserID, identity.User.ID, query)
+		prior, err := a.federationAgentTask(peer.ID, identity.User.SourceUserID, identity.User.ID, query, nil)
 		if err != nil || prior.Status != "failed" || prior.TurnID != "" {
 			return prior, err
 		}
@@ -324,6 +362,24 @@ func (a *App) delegateFederationAgent(ctx context.Context, peer FederationPeer, 
 	if err := a.turnStartRefusal(); err != nil {
 		return empty, err
 	}
+	authorizeStart := func() error {
+		if err := authorizeWrite(); err != nil {
+			return err
+		}
+		if !a.store.CanCreateChat(identity.User.ID, request.Project) {
+			return errors.New("Project does not allow creating agent conversations")
+		}
+		if !a.enabled(request.Backend) {
+			return errors.New("Selected agent is unavailable")
+		}
+		if (request.Conversation != "" || unstarted != nil) && !a.store.CanControlChat(identity.User.ID, chat.ID) {
+			return errors.New("Remote conversation is read-only")
+		}
+		return nil
+	}
+	if err := authorizeStart(); err != nil {
+		return empty, err
+	}
 	if request.Conversation == "" && unstarted == nil {
 		chat, err = a.store.CreateChat(identity.User.ID, request.Project, request.Backend)
 		if err != nil {
@@ -373,7 +429,10 @@ func (a *App) delegateFederationAgent(ctx context.Context, peer FederationPeer, 
 		_, _ = a.store.db.Exec(`UPDATE federation_agent_tasks SET state=?,body=? WHERE id=?`, task.Status, string(body), task.ID)
 		a.store.changes.publish(changeNavigation)
 	}
-	err = a.startTurnWithCallback(chat, messageInput{userID: identity.User.ID, Message: prompt, PermissionMode: permission, allowGoalControl: true, agentStarted: started, agentFinished: completed}, chatmodel.CodexOptions{Model: request.Model, ReasoningEffort: request.Effort}, nil)
+	err = authorizeStart()
+	if err == nil {
+		err = a.startTurnWithCallback(chat, messageInput{userID: identity.User.ID, Message: prompt, PermissionMode: permission, allowGoalControl: true, agentStarted: started, agentFinished: completed}, chatmodel.CodexOptions{Model: request.Model, ReasoningEffort: request.Effort}, nil)
+	}
 	if err != nil {
 		// No turn began: the receipt keeps an empty turn_id, which lets the
 		// same request_id run again instead of replaying this refusal forever.
@@ -399,10 +458,10 @@ func (a *App) turnStartRefusal() error {
 
 // awaitFederationAgentTask answers a task query, holding it open while the
 // task runs for as long as the caller asked. Access is checked on every look.
-func (a *App) awaitFederationAgentTask(ctx context.Context, peer, subject, user string, request federationAgentPayload) (remoteAgentTask, error) {
+func (a *App) awaitFederationAgentTask(ctx context.Context, peer, subject, user string, request federationAgentPayload, authorizeWrite func() error) (remoteAgentTask, error) {
 	deadline := time.Now().Add(time.Duration(min(max(request.Wait, 0), federationAgentWaitSeconds)) * time.Second)
 	for {
-		task, err := a.federationAgentTask(peer, subject, user, request)
+		task, err := a.federationAgentTask(peer, subject, user, request, authorizeWrite)
 		if err != nil || task.Status != "running" || !time.Now().Before(deadline) {
 			return task, err
 		}
@@ -468,7 +527,7 @@ func (a *App) remoteConversationAllowed(peer, subject, user, origin, chat string
 	return err == nil && found && a.store.CanAccessChat(user, chat)
 }
 
-func (a *App) federationAgentTask(peer, subject, user string, request federationAgentPayload) (remoteAgentTask, error) {
+func (a *App) federationAgentTask(peer, subject, user string, request federationAgentPayload, authorizeWrite func() error) (remoteAgentTask, error) {
 	var task remoteAgentTask
 	var body string
 	err := a.store.db.QueryRow(`SELECT body FROM federation_agent_tasks WHERE id=? AND peer_id=? AND subject=? AND origin_chat=?`, request.TaskID, peer, subject, request.OriginChat).Scan(&body)
@@ -478,20 +537,28 @@ func (a *App) federationAgentTask(peer, subject, user string, request federation
 	if task.Status != "running" {
 		return task, nil
 	}
-	chat, ok := a.store.Get(task.Conversation)
+	chat, ok := a.store.getSession(task.Conversation)
 	if !ok {
 		return task, errors.New("Remote conversation unavailable")
 	}
 	if request.Operation == "cancel" {
-		if !a.store.CanControlChat(user, chat.ID) {
-			return task, errors.New("Remote task is read-only")
+		err := func() error {
+			a.turnMu.Lock()
+			defer a.turnMu.Unlock()
+			if err := authorizeWrite(); err != nil {
+				return err
+			}
+			if !a.store.CanControlChat(user, chat.ID) {
+				return errors.New("Remote task is read-only")
+			}
+			if control := a.activeTurns[chat.ID]; control != nil && control.id == task.TurnID {
+				control.cancel()
+			}
+			return nil
+		}()
+		if err != nil {
+			return task, err
 		}
-		a.turnMu.Lock()
-		control := a.activeTurns[chat.ID]
-		if control != nil && control.id == task.TurnID {
-			control.cancel()
-		}
-		a.turnMu.Unlock()
 	}
 	a.liveMu.Lock()
 	turn, running := a.live[chat.ID]
@@ -636,17 +703,39 @@ func (a *App) federationAgentHistory(ctx context.Context, peer, subject, user st
 	return map[string]any{"conversation_id": chat.ID, "turns": items, "next": next}, nil
 }
 
-func (a *App) remoteAgent(ctx context.Context, identity authIdentity, originChat, originTurn string, operation remoteAgentOperation) (json.RawMessage, error) {
+func (a *App) authorizeRemoteAgentSource(ctx context.Context, identity authIdentity, originChat string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if identity.User.SourceServerID != "" {
-		return nil, errors.New("Transitive remote agent delegation is not permitted")
+		return errors.New("Transitive remote agent delegation is not permitted")
 	}
 	// Recheck the original source login rather than trusting a captured User.
-	var active bool
-	if err := a.store.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM auth_sessions a JOIN users u ON u.id=a.user_id WHERE a.token_hash=? AND a.user_id=? AND a.expires_at>? AND u.disabled=0)`, identity.TokenHash, identity.User.ID, time.Now().UnixMilli()).Scan(&active); err != nil || !active {
-		return nil, errors.New("Source login is no longer active")
+	current, err := a.store.authenticateHash(identity.TokenHash)
+	if err != nil || current.User.ID != identity.User.ID || current.User.SourceServerID != "" {
+		return errors.New("Source login is no longer active")
 	}
 	if originChat != "" && !a.store.CanControlChat(identity.User.ID, originChat) {
-		return nil, errors.New("Parent conversation access denied")
+		return errors.New("Parent conversation access denied")
+	}
+	return nil
+}
+
+func (a *App) remoteAgent(ctx context.Context, identity authIdentity, originChat, originTurn string, operation remoteAgentOperation) (json.RawMessage, error) {
+	return a.remoteAgentAuthorized(ctx, identity, originChat, originTurn, operation, nil)
+}
+
+// The optional turn authorization is host-supplied, never part of the user
+// API or signed wire payload. It is checked with the actual operation, since
+// a delegation (write) can turn into a task query (read) while waiting.
+func (a *App) remoteAgentAuthorized(ctx context.Context, identity authIdentity, originChat, originTurn string, operation remoteAgentOperation, authorizeTurn func(string) error) (json.RawMessage, error) {
+	if err := a.authorizeRemoteAgentSource(ctx, identity, originChat); err != nil {
+		return nil, err
+	}
+	if authorizeTurn != nil {
+		if err := authorizeTurn(operation.Operation); err != nil {
+			return nil, err
+		}
 	}
 	if originChat == "" && operation.Operation != "servers" && operation.Operation != "projects" && operation.Operation != "agents" && operation.Operation != "permissions" && operation.Operation != "calls" {
 		return nil, errors.New("Select a parent conversation before calling a remote agent")
@@ -662,13 +751,6 @@ func (a *App) remoteAgent(ctx context.Context, identity authIdentity, originChat
 	if operation.Operation == "calls" {
 		return a.remoteAgentCalls(identity.User.ID, originChat, originTurn == "")
 	}
-	peer, err := federationPeer(a.store.db, operation.Server)
-	if err != nil || !peer.allows(identity.User.ID) {
-		return nil, errFederationDenied
-	}
-	if peer.Transport == "" {
-		return nil, errors.New("Configure a server control route before delegating agents")
-	}
 	request := operation.federationAgentPayload
 	request.OriginChat, request.OriginTurn, request.Result, request.Error, request.Wait = originChat, originTurn, nil, "", 0
 	if request.Operation == "delegate" && request.RequestID == "" {
@@ -677,23 +759,45 @@ func (a *App) remoteAgent(ctx context.Context, identity authIdentity, originChat
 	delegated := request
 	deadline := time.Now().Add(time.Duration(min(max(operation.WaitSeconds, 0), 25)) * time.Second)
 	var known json.RawMessage
+	failed := func(err error) (json.RawMessage, error) {
+		if known != nil {
+			// The task is recorded. A failed refresh must not lose its reference.
+			return known, nil
+		}
+		return nil, err
+	}
 	for retried := false; ; {
 		if request.Operation == "task" {
 			// The target holds the query open. Rounding up never polls in a spin.
 			request.Wait = min(federationAgentWaitSeconds, int((max(time.Until(deadline), 0)+time.Second-1)/time.Second))
 		}
+		peer, err := federationPeer(a.store.db, operation.Server)
+		if err != nil || !peer.allows(identity.User.ID) {
+			return failed(errFederationDenied)
+		}
+		if peer.Transport == "" {
+			return failed(errors.New("Configure a server control route before delegating agents"))
+		}
 		ticket, err := a.store.federationIssue(identity, peer.ID)
 		if err != nil {
-			return nil, err
+			return failed(err)
 		}
-		answer, err := a.federationSend(ctx, peer, federationMessage{Action: federationAgentAction, Value: ticket, Agent: &request})
-		if err != nil {
-			if known != nil {
-				// The task is recorded. A failed refresh must not lose its reference.
-				return known, nil
+		var authorizationErr error
+		answer, err := a.federationSendAuthorized(ctx, peer, federationMessage{Action: federationAgentAction, Value: ticket, Agent: &request}, func() error {
+			current, err := federationPeer(a.store.db, peer.ID)
+			if err != nil || current.generation != peer.generation || !current.allows(identity.User.ID) || authorizeTurn != nil && !a.federationCodeModeRoute(current, identity.User.ID) {
+				authorizationErr = errFederationDenied
+			} else if authorizeTurn != nil {
+				// Code Mode checks its grant and source authorization together.
+				authorizationErr = authorizeTurn(request.Operation)
+			} else {
+				authorizationErr = a.authorizeRemoteAgentSource(ctx, identity, originChat)
 			}
-			if request.Operation != "delegate" || errors.Is(err, errFederationDenied) {
-				return nil, err
+			return authorizationErr
+		})
+		if err != nil {
+			if known != nil || authorizationErr != nil || request.Operation != "delegate" || errors.Is(err, errFederationDenied) {
+				return failed(err)
 			}
 			// The target may have started the task without its answer arriving.
 			// The same request_id returns that task instead of running it again.
@@ -711,7 +815,9 @@ func (a *App) remoteAgent(ctx context.Context, identity authIdentity, originChat
 		}
 		var task remoteAgentTask
 		if request.Operation == "delegate" || request.Operation == "task" || request.Operation == "cancel" {
-			if err := json.Unmarshal(answer.Agent.Result, &task); err != nil || !chatmodel.ValidID(task.ID) || !chatmodel.ValidID(task.Conversation) {
+			if err := json.Unmarshal(answer.Agent.Result, &task); err != nil || !chatmodel.ValidID(task.ID) || !chatmodel.ValidID(task.Conversation) ||
+				request.Operation == "delegate" && (task.RequestID != request.RequestID || task.Project != request.Project || task.Backend != request.Backend || request.Conversation != "" && task.Conversation != request.Conversation) ||
+				request.Operation != "delegate" && task.ID != request.TaskID {
 				return nil, errors.New("Invalid remote task response")
 			}
 			if request.Operation == "delegate" {
@@ -720,6 +826,9 @@ func (a *App) remoteAgent(ctx context.Context, identity authIdentity, originChat
 				}
 			} else {
 				a.updateRemoteAgentCall(identity.User.ID, peer.ID, task)
+			}
+			if authorizeTurn != nil {
+				a.saveFederationCodeModeSnapshot(ctx, originChat, originTurn, peer.ID, task)
 			}
 		}
 		if task.Status != "running" || !time.Now().Before(deadline) || ctx.Err() != nil {

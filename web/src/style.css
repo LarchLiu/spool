@@ -3480,6 +3480,10 @@ a.attachment-open {
 .permission-popover .bypass-confirmation .quiet {
   font-size: 10px;
 }
+.approval-waiting {
+  color: var(--muted);
+  font-size: 12px;
+}
 .approval-card {
   margin: 16px 0;
   padding: 18px;
@@ -5650,8 +5654,6 @@ option {
   flex-shrink: 0;
 }
 .slash-command-next { margin-left: auto; }
-.composer-mcp-chips { display: flex; flex-wrap: wrap; padding: 4px 12px; gap: 6px; }
-.composer-mcp-chip { display: inline-flex; align-items: center; gap: 5px; padding: 3px 7px; border-radius: 8px; background: var(--soft); font-size: 12px; }
 .remote-calls-dialog p, .remote-calls-dialog small {
   font-size: 12px;
   line-height: 1.6;

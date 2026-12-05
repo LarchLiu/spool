@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -233,25 +234,7 @@ func TestRemoteAgentSlowDiscoveryDoesNotBlockOtherDelegations(t *testing.T) {
 func TestAgentMCPKeepsPermissionChoiceAndRequestSizeOutOfTheModelsHands(t *testing.T) {
 	runner := &fakeRunner{text: "MCP result"}
 	f := remoteFixtureForTest(t, runner)
-	config, release, err := f.a.agentMCPGrant(t.Context(), f.identity, f.origin, "parent-turn")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer release()
-	call := func(arguments map[string]any) (int, string) {
-		t.Helper()
-		body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": "spool_delegate", "arguments": arguments}})
-		request, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, config.URL, bytes.NewReader(body))
-		request.Header.Set("Authorization", "Bearer "+config.Token)
-		response, err := http.DefaultClient.Do(request)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer response.Body.Close()
-		var answer bytes.Buffer
-		_, _ = answer.ReadFrom(response.Body)
-		return response.StatusCode, answer.String()
-	}
+	m := newFederationCodeModeFixture(t, f)
 	arguments := func(message string) map[string]any {
 		return map[string]any{"server": f.peer, "project": f.project, "agent": "codex", "message": message, "request_id": chatmodel.NewID(), "wait_seconds": 2}
 	}
@@ -262,8 +245,8 @@ func TestAgentMCPKeepsPermissionChoiceAndRequestSizeOutOfTheModelsHands(t *testi
 	}
 	unsafe := arguments("Do work")
 	unsafe["permission_mode"] = "danger-full-access"
-	if _, answer := call(unsafe); !strings.Contains(answer, "Unknown tool argument: permission_mode") {
-		t.Fatal("model chose the remote permission mode", answer)
+	if result := m.execute(t, "delegate", unsafe, nil); !result.Result.IsError || !strings.Contains(result.Result.Content[0].Text, "permission_mode") {
+		t.Fatal("model chose the remote permission mode", result)
 	}
 	runner.mu.Lock()
 	ran := len(runner.requests)
@@ -271,13 +254,21 @@ func TestAgentMCPKeepsPermissionChoiceAndRequestSizeOutOfTheModelsHands(t *testi
 	if ran != 0 {
 		t.Fatal("refused delegation ran")
 	}
-	// A message near its documented limit is a valid request, with JSON escaping.
-	large := strings.Repeat("line \"quoted\"\n", chatmodel.MaxMessageBytes/14-1)
-	if status, answer := call(arguments(large)); status != http.StatusOK || !strings.Contains(answer, "MCP result") {
-		t.Fatal("documented message size was refused", status, chatmodel.Clip(answer, 300))
+	// Content within the confirmation limit is shown whole, even with escaping.
+	large := strings.Repeat("line \"quoted\"\n", 4096/14)
+	if result := m.execute(t, "delegate", arguments(large), func(request chatmodel.ApprovalRequest) bool {
+		if !strings.Contains(request.Detail, strconv.Quote(large)) {
+			t.Fatal("confirmation did not cover the whole message")
+		}
+		return true
+	}).data(t); !bytes.Contains(result, []byte("MCP result")) {
+		t.Fatal("documented message size was refused", string(result))
 	}
-	status, answer := call(arguments(strings.Repeat("x", remoteAgentMaxBody)))
-	if status != http.StatusRequestEntityTooLarge || !strings.Contains(answer, "too large") || strings.Contains(answer, "Invalid JSON-RPC") {
-		t.Fatal("oversized request was reported as malformed JSON", status, answer)
+	if result := m.execute(t, "delegate", arguments(strings.Repeat("x", 4097)), nil); !result.Result.IsError || !strings.Contains(result.Result.Content[0].Text, "4 KiB") {
+		t.Fatal("oversized message reached user confirmation", result)
+	}
+	response := m.rpc(t.Context(), m.config.Token, "tools/call", map[string]any{"name": "execute", "arguments": map[string]string{"code": strings.Repeat("x", remoteAgentMaxBody)}})
+	if answer := response.Body.String(); response.Code != http.StatusRequestEntityTooLarge || !strings.Contains(answer, "too large") || strings.Contains(answer, "Invalid JSON-RPC") {
+		t.Fatal("oversized request was reported as malformed JSON", response.Code, answer)
 	}
 }

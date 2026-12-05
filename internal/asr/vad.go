@@ -103,16 +103,14 @@ func (m *Manager) vadResourcesInstalledLocked(files speechFiles) bool {
 	return err == nil && (!sameDialogueAssets(assets, m.vadProbe.assets) || m.vadProbe.ok)
 }
 
-// 只在本地设置和 CLI 状态检查中验证旧资源，不在客户端能力广播中加载模型。
-func (m *Manager) checkInstalledVAD() {
-	select {
-	case m.vadProbeSlot <- struct{}{}:
-		defer func() { <-m.vadProbeSlot }()
-	default:
+// Validate existing resources only on explicit status checks, not capability broadcasts.
+func (m *Manager) checkInstalledVAD(ctx context.Context, wait bool) {
+	if !takeProbeSlot(ctx, m.vadProbeSlot, wait) {
 		return
 	}
+	defer func() { <-m.vadProbeSlot }()
 	m.mu.Lock()
-	if m.transcriber != nil || !m.installedOnDisk() || m.mutating {
+	if ctx.Err() != nil || m.transcriber != nil || !m.installedOnDisk() || m.mutating {
 		m.mu.Unlock()
 		return
 	}
@@ -125,10 +123,13 @@ func (m *Manager) checkInstalledVAD() {
 	m.active++ // 发布、卸载必须等当前探测释放运行库。
 	m.mu.Unlock()
 
-	ok := files.probeVAD(context.Background()) == nil
+	ok := files.probeVAD(ctx) == nil
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	defer m.finishInferenceLocked()
+	if ctx.Err() != nil {
+		return // A canceled caller does not make known files unusable.
+	}
 	if after, err := files.vadAssets(); err == nil && sameDialogueAssets(assets, after) {
 		m.vadProbe = vadProbe{assets: assets, checked: time.Now(), ok: ok}
 	}

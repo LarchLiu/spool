@@ -189,6 +189,9 @@ func OpenStore(root string) (*Store, error) {
 	if err = migrateWebPushSchema(db); err != nil {
 		return fail(fmt.Errorf("migrate web push: %w", err))
 	}
+	if err = migrateMeetingNotesChatSelection(db); err != nil {
+		return fail(fmt.Errorf("migrate meeting notes selection: %w", err))
+	}
 	if err = migrateMeetingDialogueSchema(db); err != nil {
 		return fail(fmt.Errorf("migrate meeting dialogue: %w", err))
 	}

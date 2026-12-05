@@ -95,8 +95,9 @@ const run = async operation => {
     render(); return data;
   }
   if (command.kind !== 'save-settings') throw new Error('unexpected command');
-  const registered = registrations.has(command.settings.relay_url);
-  data = { ...data, settings: command.settings, status: { ...data.status, Relay: { ...data.status.Relay, Registered: registered, RegistrationTokenSet: registered, State: command.settings.relay_enabled ? 'connected' : 'disabled', ServerID: pairing.server_id, WebURL: command.settings.relay_enabled && command.settings.relay_web_enabled ? pairing.relay_url + '/web/' + pairing.server_id + '/' : '' } } };
+  const settings = { ...data.settings, ...command.settings_patch };
+  const registered = registrations.has(settings.relay_url);
+  data = { ...data, settings, status: { ...data.status, Relay: { ...data.status.Relay, Registered: registered, RegistrationTokenSet: registered, State: settings.relay_enabled ? 'connected' : 'disabled', ServerID: pairing.server_id, WebURL: settings.relay_enabled && settings.relay_web_enabled ? pairing.relay_url + '/web/' + pairing.server_id + '/' : '' } } };
   render(); return data;
 };
 const render = () => root.render(<ServicePage data={data} run={run} t={t} />);

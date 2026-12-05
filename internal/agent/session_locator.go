@@ -33,7 +33,7 @@ func FindSessionTranscript(backend chatmodel.Backend, nativeID, workingDirectory
 	if !nativeSessionName(nativeID) {
 		return "", os.ErrNotExist
 	}
-	root, err := sessionTranscriptRoot(backend)
+	root, err := SessionTranscriptRoot(backend)
 	if err != nil {
 		return "", err
 	}
@@ -43,7 +43,8 @@ func FindSessionTranscript(backend chatmodel.Backend, nativeID, workingDirectory
 	return "", os.ErrNotExist
 }
 
-func sessionTranscriptRoot(backend chatmodel.Backend) (string, error) {
+// SessionTranscriptRoot returns the configured provider's native history directory.
+func SessionTranscriptRoot(backend chatmodel.Backend) (string, error) {
 	if !backend.Valid() {
 		return "", errNativeSessionAddress
 	}
@@ -103,7 +104,7 @@ func findNativeFile(root, nativeID string, backend chatmodel.Backend, workingDir
 // FindStandardSessionTranscript searches only for standard filenames. Unlike
 // FindSessionTranscript, it never samples other transcripts for a renamed copy.
 func FindStandardSessionTranscript(backend chatmodel.Backend, nativeID, workingDirectory string) (string, error) {
-	root, err := sessionTranscriptRoot(backend)
+	root, err := SessionTranscriptRoot(backend)
 	if err != nil {
 		return "", err
 	}
@@ -133,7 +134,7 @@ func FindStandardSessionTranscript(backend chatmodel.Backend, nativeID, workingD
 // the provider's session root, in directory order, without reading their contents.
 // A filename match alone establishes neither transcript identity nor project ownership.
 func ListStandardSessionTranscripts(backend chatmodel.Backend, nativeID string) ([]string, error) {
-	root, err := sessionTranscriptRoot(backend)
+	root, err := SessionTranscriptRoot(backend)
 	if err != nil {
 		return nil, err
 	}
@@ -211,7 +212,7 @@ func walkSessionTranscripts(root string, backend chatmodel.Backend, match func(s
 // reported project's encoded directory (or its hashed candidates). Because the
 // encoding is lossy, the transcript must independently record the same cwd.
 func FindClaudeSessionTranscriptInDirectory(nativeID, directory string) (string, error) {
-	root, err := sessionTranscriptRoot(chatmodel.BackendClaude)
+	root, err := SessionTranscriptRoot(chatmodel.BackendClaude)
 	if err != nil {
 		return "", err
 	}

@@ -15,5 +15,8 @@ func (p *agentProcess) codexPlan(ctx context.Context, request AgentRequest) erro
 		},
 	}
 	_, err := p.codexRPC(ctx, "thread/settings/update", settings)
+	if err == nil {
+		p.codexPlanning = true
+	}
 	return err
 }

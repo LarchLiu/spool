@@ -453,6 +453,7 @@ type ExecutionOptions struct {
 	Delivery      string
 	Completion    string
 	ReviewPolicy  string
+	WorkspaceMode WorkspaceMode
 	StageBots     map[string]BotSelection
 	// Nil permits legacy preflight callers to ask about a potential agent
 	// review. Creation always supplies the user's explicit choice.
@@ -507,7 +508,7 @@ func (s *Store) prepareExecution(user, project string, options ExecutionOptions)
 	if options.ReviewPolicy == "" {
 		options.ReviewPolicy = c.ReviewPolicy
 	}
-	spec := Spec{Version: 1, Delivery: options.Delivery, Completion: options.Completion, Remote: c.Remote,
+	spec := Spec{Version: 1, Delivery: options.Delivery, Completion: options.Completion, WorkspaceMode: options.WorkspaceMode, Remote: c.Remote,
 		Upstream: c.Upstream, Target: c.Target, ReviewPolicy: options.ReviewPolicy, MaxReviewCycles: c.MaxReviewCycles,
 		Checks: c.Checks, RunTimeoutSeconds: c.RunTimeoutSeconds, StageBots: map[string]Bot{}}
 	if (spec.Delivery != "merge_branch" && spec.Delivery != "worktree_output") || (spec.ReviewPolicy != "human" && spec.ReviewPolicy != "agent") || (spec.Completion != "auto" && spec.Completion != "manual") {

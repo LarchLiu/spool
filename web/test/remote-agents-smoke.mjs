@@ -30,9 +30,6 @@ const plugin = {
     import {createRoot} from "react-dom/client";
     import {translator} from "/src/i18n.ts";
     import {RemoteCalls, RemoteTargetChip, RemoteTargetMenu, useRemoteAgents} from "/src/remote-agents.tsx";
-    import {MCPChips, MCPMenu, mcpCommand, builtinMCPs, useComposerMCP} from "/src/composer-mcp.tsx";
-    import {SlashCommandMenu} from "/src/slash-command-menu.tsx";
-    import {commandSuggestions} from "/src/slash-commands.ts";
     import {api} from "/src/api.ts";
     import {AgentModelMenu} from "/src/agent-model-menu.tsx";
     import "/src/style.css";
@@ -42,31 +39,22 @@ const plugin = {
       const [error, setError] = useState("");
       const [picker, setPicker] = useState(false);
       const [scope, setScope] = useState("first");
-      const [localChat, setLocalChat] = useState("");
-      const [catalog, setCatalog] = useState(builtinMCPs);
       const [writable, setWritable] = useState(true);
       const remote = useRemoteAgents({account: "user", originChat: "parent-chat", scope, enabled: writable, draft, focused, disabled: false, onDraft: setDraft, onError: e => {window.remoteErrors = (window.remoteErrors || 0) + 1; setError(String(e));}});
-      const mcp = useComposerMCP({scope, chatID: localChat, draft, focused, enabled: !remote.target, disabled: false, available: remote.serversLoaded ? !!remote.servers.length : undefined, onDraft: setDraft, catalog});
-      const commands = commandSuggestions(draft, [mcpCommand]);
-      const commandOpen = focused && !remote.target && !mcp.open && commands !== null;
-      const send = async () => { try { setError(""); if(mcp.open) {mcp.choose();return;} if(remote.open) {remote.select();return;} if(remote.target) await remote.send(draft); else await api("/chats/parent-chat/messages", {message: draft, mcp_servers: mcp.selected}); setDraft(""); } catch(e) {setError(String(e));} };
+      const send = async () => { try { setError(""); if(remote.open) {remote.select();return;} if(remote.target) await remote.send(draft); else await api("/chats/parent-chat/messages", {message: draft}); setDraft(""); } catch(e) {setError(String(e));} };
       return <main style={{maxWidth: 700, margin: "auto", padding: 16}}>
         <div style={{minHeight: 350}} />
         {error && <p role="alert">{error}</p>}
         <form className="composer" onSubmit={e => {e.preventDefault(); void send();}}>
           {remote.open && <RemoteTargetMenu remote={remote} t={translator("en")} />}
-          {mcp.open && <MCPMenu mcp={mcp} t={translator("en")} />}
-          {commandOpen && <SlashCommandMenu commands={commands} t={translator("en")} activeIndex={0} onActiveIndex={() => {}} onSelect={() => mcp.show()} />}
           <RemoteTargetChip remote={remote} t={translator("en")} />
-          {!remote.target && <MCPChips mcp={mcp} t={translator("en")} />}
           <RemoteCalls remote={remote} t={translator("en")} onError={e => setError(String(e))} onContext={text => {remote.clearTarget();setDraft(text);}} />
-          <textarea id="chat-message" aria-label="Message" value={draft} disabled={remote.busy} onChange={e => setDraft(e.target.value)} onFocus={() => setFocused(true)} onBlur={e => {if(!e.relatedTarget?.closest(".slash-command-menu")) setFocused(false);}} onKeyDown={e => {if(mcp.onKeyDown(e)) return; if(commandOpen && ["Enter","ArrowRight","Tab"].includes(e.key)) {e.preventDefault();mcp.show();return;} if(remote.onKeyDown(e)) return; if(e.key === "Enter" && !e.shiftKey) {e.preventDefault(); void send();}}} />
+          <textarea id="chat-message" aria-label="Message" value={draft} disabled={remote.busy} onChange={e => setDraft(e.target.value)} onFocus={() => setFocused(true)} onBlur={e => {if(!e.relatedTarget?.closest(".slash-command-menu")) setFocused(false);}} onKeyDown={e => {if(remote.onKeyDown(e)) return; if(e.key === "Enter" && !e.shiftKey) {e.preventDefault(); void send();}}} />
           <div className="composer-bottom"><div className="model-picker"><button type="button" onClick={() => setPicker(!picker)}>Choose agent and model</button>
             {picker && <AgentModelMenu agents={remote.agents} selection={remote.selection} t={translator("en")} onChange={remote.setSelection} />}</div>
           <button type="submit" disabled={(remote.target && !remote.ready) || remote.busy || !draft.trim()}>Send message</button></div>
-        </form><button onClick={() => setScope("second")}>Switch local chat</button><button onClick={() => {mcp.adoptChat("created-chat");setLocalChat("created-chat");}}>Adopt created chat</button>
+        </form><button onClick={() => setScope("second")}>Switch local chat</button>
         <button onClick={() => setWritable(!writable)}>Toggle composer</button>
-        <button onClick={() => setCatalog([...builtinMCPs, {id: "fixture_search", name: "Fixture search", description: "Second MCP fixture", removeLabel: "Remove fixture MCP"}])}>Add fixture MCP</button>
       </main>;
     }
     createRoot(document.getElementById("root")).render(<StrictMode><Fixture /></StrictMode>);
@@ -295,83 +283,6 @@ try {
       ),
       send.click(),
     ]);
-  const removeMCP = page.getByRole("button", {
-    name: "Remove remote agent MCP",
-    exact: true,
-  });
-  assert.equal(await removeMCP.count(), 0);
-  await draft.fill("Local task without MCP");
-  await sendLocal();
-  assert.deepEqual(localMessages.at(-1), {
-    message: "Local task without MCP",
-    mcp_servers: [],
-  });
-  await draft.focus();
-  await draft.fill("/");
-  const mcpRow = page.getByRole("option", {
-    name: "mcp Choose MCP tools for this chat",
-    exact: true,
-  });
-  await mcpRow.waitFor();
-  assert.equal(
-    await mcpRow.locator(".slash-command-next").count(),
-    1,
-    "mcp row has a right chevron",
-  );
-  await page.setViewportSize({ width: 390, height: 900 });
-  await mkdir(output, { recursive: true });
-  await page.screenshot({ path: join(output, "mcp-root-390.png") });
-  await draft.press("ArrowRight");
-  const mcpList = page.getByRole("listbox", { name: "MCP tools", exact: true });
-  await mcpList.waitFor();
-  await page.screenshot({ path: join(output, "mcp-list-390.png") });
-  await draft.press("ArrowLeft");
-  await mcpRow.waitFor();
-  await mcpRow.click();
-  await mcpList.waitFor();
-  await draft.press("Enter");
-  await removeMCP.waitFor();
-  assert.equal(
-    await draft.inputValue(),
-    "",
-    "MCP selector is not part of the message",
-  );
-  assert.equal(
-    localMessages.length,
-    1,
-    "Selecting MCP must not start an agent",
-  );
-  await page
-    .getByRole("button", { name: "Adopt created chat", exact: true })
-    .click();
-  await removeMCP.waitFor();
-  await draft.fill("Task with selected tools");
-  await sendLocal();
-  assert.deepEqual(localMessages.at(-1), {
-    message: "Task with selected tools",
-    mcp_servers: ["spool_federation"],
-  });
-  await removeMCP.click();
-  await draft.fill("Next task without tools");
-  await sendLocal();
-  assert.deepEqual(localMessages.at(-1).mcp_servers, []);
-  await draft.focus();
-  await draft.fill("/mcp");
-  await mcpList.waitFor();
-  await page
-    .getByRole("option", {
-      name: "Remote agents Delegate to agents on trusted servers",
-      exact: true,
-    })
-    .click();
-  await removeMCP.waitFor();
-  await page.reload();
-  assert.equal(
-    await removeMCP.count(),
-    0,
-    "MCP selection has no account-wide or persisted default",
-  );
-  await page.setViewportSize({ width: 960, height: 900 });
   await draft.focus();
   await draft.fill("@");
   const serverRow = page.getByRole("option", {
@@ -463,11 +374,6 @@ try {
   assert.equal(submitted[1].reasoning_effort, "high");
   assert.equal(submitted[1].message, "Analyze the remote project");
   assert.equal(submitted[1].context, undefined);
-  assert.equal(
-    await removeMCP.count(),
-    0,
-    "Direct @ calls do not require selecting MCP",
-  );
   assert.ok(
     !JSON.stringify(submitted[1]).includes("@Trusted server/"),
     "Routing label must stay out of request message",
@@ -741,14 +647,7 @@ try {
     "Keep this text",
     "Writable selection preserves the task body",
   );
-  await page
-    .getByRole("button", { name: "Remove remote target", exact: true })
-    .click();
-  await draft.fill("/mcp");
-  await draft.focus();
-  await mcpList.waitFor();
-  await draft.press("Enter");
-  await removeMCP.waitFor();
+  await page.getByRole("button", { name: "Remove remote target", exact: true }).waitFor();
   await openTask();
   await page
     .getByRole("button", {
@@ -764,56 +663,6 @@ try {
       .count(),
     0,
     "Target must not leak into another local chat",
-  );
-  assert.equal(
-    await removeMCP.count(),
-    0,
-    "MCP selection must not leak into another local chat",
-  );
-  // An injected fixture entry exercises list navigation and independent
-  // selection. The production catalog still contains only spool_federation.
-  await page
-    .getByRole("button", { name: "Add fixture MCP", exact: true })
-    .click();
-  await draft.fill("/mcp");
-  await draft.focus();
-  await mcpList.waitFor();
-  assert.equal(await mcpList.getByRole("option").count(), 2);
-  await draft.press("Enter");
-  await removeMCP.waitFor();
-  await draft.fill("/mcp");
-  await mcpList.waitFor();
-  await draft.press("ArrowDown");
-  assert.equal(
-    await mcpList.getByRole("option", { selected: true }).innerText(),
-    "Fixture search\nSecond MCP fixture",
-  );
-  await draft.press("Enter");
-  const removeFixture = page.getByRole("button", {
-    name: "Remove fixture MCP",
-    exact: true,
-  });
-  await removeFixture.waitFor();
-  assert.equal(await page.locator(".composer-mcp-chip").count(), 2);
-  await draft.fill("Task with two MCPs");
-  await sendLocal();
-  assert.deepEqual(localMessages.at(-1).mcp_servers, [
-    "spool_federation",
-    "fixture_search",
-  ]);
-  await removeMCP.click();
-  assert.equal(await page.locator(".composer-mcp-chip").count(), 1);
-  await removeFixture.waitFor();
-  await draft.fill("/mcp fixture");
-  await draft.focus();
-  await mcpList.waitFor();
-  assert.equal(await mcpList.getByRole("option").count(), 1);
-  assert.equal(await mcpList.locator(".lucide-check").count(), 1);
-  await draft.press("Tab");
-  assert.equal(
-    await removeFixture.count(),
-    0,
-    "Toggling one MCP removes only that selection",
   );
   // Text ending in "@word" that names no server is a message, not a menu.
   await draft.fill("Ask @nobody");
@@ -839,13 +688,7 @@ try {
     "The server list leaves the caret keys to the text",
   );
   await draft.press("Escape");
-  // A composer that is briefly not writable, or a failed refresh of the server
-  // list, says nothing about trust and must keep the chosen MCP.
-  await draft.fill("/mcp remote");
-  await draft.focus();
-  await mcpList.waitFor();
-  await draft.press("Enter");
-  await removeMCP.waitFor();
+  // A temporary failure of remote discovery must not stop local messages.
   const toggle = page.getByRole("button", {
     name: "Toggle composer",
     exact: true,
@@ -860,11 +703,7 @@ try {
   serversDown = false;
   await draft.fill("Task after an interruption");
   await sendLocal();
-  assert.deepEqual(
-    localMessages.at(-1).mcp_servers,
-    ["spool_federation"],
-    "A passing interruption cleared the selected MCP",
-  );
+  assert.deepEqual(localMessages.at(-1), { message: "Task after an interruption" });
   // An unreachable server is reported once and asked less often, not every
   // 1.5 seconds; its task still updates when the server returns.
   const reportedBefore = await page.evaluate(() => window.remoteErrors || 0);
@@ -1002,9 +841,113 @@ try {
       ),
     "Historical records must not trigger remote control or polling requests",
   );
+  // Exercise the real composer on both direct and relay paths without an MCP capability flag.
+  const workspace = await browser.newPage();
+  workspace.setDefaultTimeout(10000);
+  const workspaceErrors = [];
+  workspace.on("pageerror", (error) => workspaceErrors.push(String(error)));
+  workspace.on("console", (message) => {
+    if (message.text().startsWith("Spool rendering failed")) workspaceErrors.push(message.text());
+  });
+  const origin = `http://127.0.0.1:${server.httpServer.address().port}`;
+  const relayPath = `/web/${"a".repeat(52)}/`;
+  await workspace.route(origin + relayPath, async (route) => {
+    await route.fulfill({ response: await route.fetch({ url: origin + "/" }) });
+  });
+  const workspaceChat = {
+    id: "chat-one", title: "Workspace chat", project_id: "project-one",
+    backend: "codex", status: "completed", can_control: true,
+    updated_at: 1, turns: [], transcript: { parts: [] },
+  };
+  const workspaceMessages = [];
+  await workspace.route("**/api/**", async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    const json = (value) => route.fulfill({ json: value });
+    if (path.endsWith("/api/me")) return json({
+      user: { id: "owner", nickname: "Owner" }, csrf: "fixture",
+    });
+    if (path.endsWith("/api/version")) return json({ version: "fixture" });
+    if (path.endsWith("/api/navigation")) return json({
+      projects: [{ id: "project-one", name: "Workspace", can_create: true }],
+      chats: [workspaceChat],
+    });
+    if (path.endsWith("/api/agents")) return json([{
+      backend: "codex", enabled: true, installed: true,
+      catalog: { models: [model("local")], defaultModel: "local" },
+    }]);
+    if (path.endsWith("/api/permissions")) return json({
+      backend: "codex", default: "ask", modes: [{ id: "ask", available: true }],
+      commands: [
+        { name: "MCP", description: "Legacy provider command", builtin: true, kind: "control" },
+        { name: "review", description: "Review code", builtin: true, kind: "prompt" },
+      ],
+    });
+    if (path.endsWith("/api/federation/agents")) return json(
+      request.postDataJSON().operation === "servers"
+        ? [{ id: "remote-server", name: "Trusted server" }] : [],
+    );
+    if (path.endsWith("/api/profiles")) return json({ revision: 1, people: [] });
+    if (path.endsWith("/chats/chat-one/workspace")) return json({ path: "/work/project", kind: "directory", available: true });
+    if (path.endsWith("/files")) return json({ path: ".", entries: [], truncated: false });
+    if (path.endsWith("/chats/chat-one/events")) return route.fulfill({
+      contentType: "text/event-stream",
+      body: `event: snapshot\ndata: ${JSON.stringify(workspaceChat)}\n\n`,
+    });
+    if (path.endsWith("/messages")) {
+      const multipart = request.headers()["content-type"]?.startsWith("multipart/");
+      workspaceMessages.push(multipart ? await new Response(request.postDataBuffer(), {
+        headers: { "content-type": request.headers()["content-type"] },
+      }).formData() : request.postDataJSON());
+      return json(workspaceChat);
+    }
+    if (path.endsWith("/chats/chat-one")) return json(workspaceChat);
+    return json({});
+  });
+  const workspaceDraft = workspace.locator("#chat-message");
+  const sendFromWorkspace = async () => {
+    const response = workspace.waitForResponse((response) => new URL(response.url()).pathname.endsWith("/messages"));
+    await workspace.getByRole("button", { name: "Send message", exact: true }).click();
+    await response;
+  };
+  const openWorkspace = async (url) => {
+    await workspace.goto(url);
+    await workspaceDraft.fill("/").catch(async (error) => {
+      throw new Error(`${url}: ${workspaceErrors.join("; ")}\n${(await workspace.locator("body").innerText()).slice(0, 1500)}`, { cause: error });
+    });
+  };
+  for (const url of [origin, origin + relayPath]) {
+    await openWorkspace(url);
+    await workspace.getByRole("option", { name: /Code review/ }).waitFor();
+    assert.equal(await workspace.getByRole("option", { name: /mcp/i }).count(), 0);
+    await workspaceDraft.fill("/MCP");
+    await workspace.getByRole("status").filter({ hasText: "No matching agent commands" }).waitFor();
+    assert.equal(await workspace.getByRole("listbox", { name: "MCP tools" }).count(), 0);
+    const before = workspaceMessages.length;
+    await workspace.getByRole("button", { name: "Send message", exact: true }).click();
+    await workspace.getByRole("alert").filter({ hasText: "No matching agent commands" }).waitFor();
+    assert.equal(workspaceMessages.length, before);
+
+    await workspaceDraft.fill("Work @Trust");
+    await workspace.getByRole("option", { name: "Trusted server" }).waitFor();
+    await workspaceDraft.fill("Use tools automatically");
+    await sendFromWorkspace();
+    assert.equal(workspaceMessages.at(-1).message, "Use tools automatically");
+    assert.equal(Object.hasOwn(workspaceMessages.at(-1), "mcp_servers"), false);
+    await workspaceDraft.fill("Use attached context");
+    await workspace.locator('input[aria-label="Add files or images"]').setInputFiles({
+      name: "note.txt", mimeType: "text/plain", buffer: Buffer.from("context"),
+    });
+    await sendFromWorkspace();
+    assert.equal(workspaceMessages.at(-1).get("files")?.name, "note.txt");
+    assert.equal(workspaceMessages.at(-1).has("mcp_servers"), false);
+  }
+  assert.deepEqual(workspaceErrors, []);
+  await workspace.close();
+
   assert.deepEqual(errors, []);
   console.log(
-    "Android-style remote calls entry, list and live details, Markdown history, approvals outside the composer form, close/back navigation, late history isolation, MCP routing, read-only project denial, chat isolation, quiet polling failures and narrow layouts passed",
+    "Android-style remote calls entry, list and live details, Markdown history, approvals outside the composer form, close/back navigation, late history isolation, no legacy MCP entry, read-only project denial, chat isolation, quiet polling failures and narrow layouts passed",
   );
 } finally {
   await browser?.close();

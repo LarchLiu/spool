@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strings"
 )
 
 func (s *Store) CanEditPlanning(user, project string) bool {
@@ -189,11 +190,7 @@ func (s *Store) Board(user, project string) (Board, error) {
 			continue
 		}
 		if t, ok := byItem[item.ID]; ok {
-			item.Task = t.ID
-			item.Status = ItemStatus(t)
-			if t.SourceVersion != item.ContentVersion {
-				item.Status = "ready"
-			}
+			item = projectPlanningItem(item, t)
 		}
 		b.Items = append(b.Items, item)
 	}
@@ -206,6 +203,109 @@ func (s *Store) Board(user, project string) (Board, error) {
 	b.Collections = collections
 	b.CanEdit = s.CanEditPlanning(user, project)
 	return b, nil
+}
+
+// PlanningItemsPage returns only visible board cards, without loading saved
+// views, collections, or execution details. IDs give a stable paging order.
+func (s *Store) PlanningItemsPage(ctx context.Context, user, project, after, status string, limit int) (Page[Item], error) {
+	if !s.Access.CanAccessProject(user, project) {
+		return Page[Item]{}, ErrNotFound
+	}
+	if limit < 1 || limit > 100 {
+		return Page[Item]{}, fmt.Errorf("Invalid page size")
+	}
+	rows, err := s.DB.QueryContext(ctx, `SELECT i.body, COALESCE(t.id,''), COALESCE(t.status,''),
+		COALESCE(json_extract(t.body,'$.execution_kind'),''), COALESCE(json_extract(t.body,'$.source_version'),0)
+		FROM taskflow_objects i
+		LEFT JOIN project_task_sources src ON src.project_id=i.project_id AND src.item_id=i.id
+		LEFT JOIN project_tasks t ON t.project_id=i.project_id AND t.id=src.task_id
+		WHERE i.kind='item' AND i.project_id=? AND COALESCE(json_extract(i.body,'$.deleted'),0)=0
+		AND (?='' OR (src.task_id IS NULL AND COALESCE(json_extract(i.body,'$.archived'),0)=0 AND json_extract(i.body,'$.status')=?))
+		AND (?='' OR EXISTS (SELECT 1 FROM taskflow_objects cursor
+			WHERE cursor.kind='item' AND cursor.project_id=i.project_id AND cursor.id=?))
+		AND i.id>? ORDER BY i.id LIMIT ?`, project, status, status, after, after, after, limit+1)
+	if err != nil {
+		return Page[Item]{}, err
+	}
+	defer rows.Close()
+	items := make([]Item, 0, limit+1)
+	for rows.Next() {
+		var body string
+		var t Task
+		if err := rows.Scan(&body, &t.ID, &t.Status, &t.Kind, &t.SourceVersion); err != nil {
+			return Page[Item]{}, err
+		}
+		var item Item
+		if err := json.Unmarshal([]byte(body), &item); err != nil {
+			return Page[Item]{}, err
+		}
+		if t.ID != "" {
+			item = projectPlanningItem(item, t)
+		}
+		items = append(items, item)
+	}
+	return Paginate(items, "", limit, func(i Item) string { return i.ID }), rows.Err()
+}
+
+// PlanningItem reads one card and its current execution link without loading the board.
+func (s *Store) PlanningItem(ctx context.Context, user, project, key string) (Item, error) {
+	if !s.Access.CanAccessProject(user, project) {
+		return Item{}, ErrNotFound
+	}
+	return readPlanningItem(ctx, s.DB, project, key)
+}
+
+func readPlanningItem(ctx context.Context, db interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, project, key string) (Item, error) {
+	var body, linked string
+	var item Item
+	err := db.QueryRowContext(ctx, `SELECT i.body,COALESCE(src.task_id,'') FROM taskflow_objects i
+		LEFT JOIN project_task_sources src ON src.project_id=i.project_id AND src.item_id=i.id
+		WHERE i.kind='item' AND i.project_id=? AND i.id=?`, project, key).Scan(&body, &linked)
+	if err := decode(body, &item, err); err != nil {
+		return Item{}, err
+	}
+	if item.Deleted {
+		return Item{}, ErrNotFound
+	}
+	if linked != "" {
+		item.Task = linked
+	}
+	return item, nil
+}
+
+var (
+	ErrPlanningTaskLinked       = errors.New("The card already has a linked task")
+	ErrPlanningTaskIneligible   = errors.New("Only active draft or ready cards can be started")
+	ErrPlanningTaskRequirements = errors.New("The card needs a description and acceptance criteria")
+)
+
+// CheckPlanningTaskCandidate is applied for the preview and again at admission.
+func CheckPlanningTaskCandidate(item Item, version int) error {
+	switch {
+	case item.Deleted:
+		return ErrNotFound
+	case item.Task != "":
+		return ErrPlanningTaskLinked
+	case item.Version != version:
+		return ErrConflict
+	case item.Archived || item.Status != "draft" && item.Status != "ready":
+		return ErrPlanningTaskIneligible
+	case !validText(item.Title, 640) || len(item.Description)+len(item.Acceptance) > 65536 || strings.TrimSpace(item.Description) == "" || strings.TrimSpace(item.Acceptance) == "":
+		return ErrPlanningTaskRequirements
+	default:
+		return nil
+	}
+}
+
+func projectPlanningItem(item Item, t Task) Item {
+	item.Task = t.ID
+	item.Status = ItemStatus(t)
+	if t.SourceVersion != item.ContentVersion {
+		item.Status = "ready"
+	}
+	return item
 }
 
 func ItemStatus(t Task) string {
@@ -224,9 +324,76 @@ func ItemStatus(t Task) string {
 	return "ready"
 }
 
+// PlanningItemPatch edits only card fields, preserving the other stored metadata.
+type PlanningItemPatch struct {
+	Title, Description, Acceptance, Status, Priority *string
+}
+
+func (s *Store) PatchPlanningItem(ctx context.Context, user, project, id string, version int, patch PlanningItemPatch, auth WriteAuthorization) (Item, error) {
+	if auth.Check == nil || !s.CanEditPlanning(user, project) {
+		return Item{}, ErrPermission
+	}
+	var body string
+	var item Item
+	err := s.DB.QueryRowContext(ctx, `SELECT body FROM taskflow_objects WHERE kind='item' AND project_id=? AND id=?`, project, id).Scan(&body)
+	if err = decode(body, &item, err); err != nil {
+		return Item{}, err
+	}
+	if item.Deleted {
+		return Item{}, ErrNotFound
+	}
+	if item.Version != version {
+		return Item{}, ErrConflict
+	}
+	if patch.Title != nil {
+		item.Title = *patch.Title
+	}
+	if patch.Description != nil {
+		item.Description = *patch.Description
+	}
+	if patch.Acceptance != nil {
+		item.Acceptance = *patch.Acceptance
+	}
+	if patch.Priority != nil {
+		item.Priority = *patch.Priority
+	}
+	if patch.Status != nil {
+		item.Status = *patch.Status
+	}
+	return s.saveItem(ctx, user, project, item, patch.Status != nil, auth)
+}
+
 func (s *Store) SaveItem(user, project string, item Item) (Item, error) {
-	if !s.CanEditPlanning(user, project) {
+	return s.saveItem(context.Background(), user, project, item, false, WriteAuthorization{})
+}
+
+func (s *Store) SaveItemContext(ctx context.Context, user, project string, item Item, auth WriteAuthorization) (Item, error) {
+	if auth.Check == nil {
 		return item, ErrPermission
+	}
+	return s.saveItem(ctx, user, project, item, false, auth)
+}
+
+func (s *Store) saveItem(ctx context.Context, user, project string, item Item, rejectLinkedStatus bool, auth WriteAuthorization) (Item, error) {
+	var canCreate bool
+	if auth.Check == nil {
+		if !s.Access.CanAccessProject(user, project) {
+			return item, ErrPermission
+		}
+		canCreate = s.Access.CanCreateChat(user, project)
+	}
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return item, err
+	}
+	defer tx.Rollback()
+	if auth.Check != nil {
+		err = auth.Check(ctx, tx)
+	} else {
+		err = CheckPlanningDraftAccess(ctx, tx, user, project, canCreate)
+	}
+	if err != nil {
+		return item, err
 	}
 	if !validText(item.Title, 640) || len(item.Description)+len(item.Acceptance) > 65536 || len(item.Labels) > 30 || len(item.Collections) > 50 {
 		return item, fmt.Errorf("Invalid item or size limit exceeded")
@@ -236,7 +403,12 @@ func (s *Store) SaveItem(user, project string, item Item) (Item, error) {
 	}
 	for _, key := range item.Collections {
 		var c Collection
-		if err := s.object("collection", key, &c); err != nil || c.Project != project || c.Deleted {
+		var body string
+		err := tx.QueryRowContext(ctx, `SELECT body FROM taskflow_objects WHERE kind='collection' AND project_id=? AND id=?`, project, key).Scan(&body)
+		if err := decode(body, &c, err); err != nil {
+			return item, err
+		}
+		if c.Deleted {
 			return item, ErrNotFound
 		}
 	}
@@ -246,20 +418,25 @@ func (s *Store) SaveItem(user, project string, item Item) (Item, error) {
 		if item.Status != "" && item.Status != "draft" && item.Status != "ready" {
 			return item, fmt.Errorf("New items must start as draft or ready")
 		}
-		items, err := listObjects[Item](s, "item", project)
-		if err != nil {
+		var count int
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM taskflow_objects WHERE kind='item' AND project_id=?`, project).Scan(&count); err != nil {
 			return item, err
 		}
-		if len(items) >= maxPlanningItems {
-			return item, fmt.Errorf("Project item limit reached")
+		if count >= maxPlanningItems {
+			return item, ErrPlanningItemLimit
 		}
 		item.ID = id()
 		item.Version = 0
 		item.ContentVersion = 1
 	} else {
 		var old Item
-		if err := s.object("item", item.ID, &old); err != nil || old.Project != project {
-			return item, ErrNotFound
+		var body string
+		var linked bool
+		err := tx.QueryRowContext(ctx, `SELECT i.body, EXISTS(SELECT 1 FROM project_task_sources src
+			WHERE src.project_id=i.project_id AND src.item_id=i.id)
+			FROM taskflow_objects i WHERE i.kind='item' AND i.project_id=? AND i.id=?`, project, item.ID).Scan(&body, &linked)
+		if err := decode(body, &old, err); err != nil {
+			return item, err
 		}
 		if old.Version != item.Version {
 			return item, ErrConflict
@@ -268,8 +445,10 @@ func (s *Store) SaveItem(user, project string, item Item) (Item, error) {
 		if old.Title != item.Title || old.Description != item.Description || old.Acceptance != item.Acceptance {
 			item.ContentVersion++
 		}
-		var taskID string
-		if s.DB.QueryRow(`SELECT task_id FROM project_task_sources WHERE project_id=? AND item_id=?`, project, item.ID).Scan(&taskID) == nil {
+		if linked {
+			if rejectLinkedStatus {
+				return item, fmt.Errorf("Use task actions to change execution status")
+			}
 			item.Status = old.Status
 		}
 	}
@@ -281,14 +460,9 @@ func (s *Store) SaveItem(user, project string, item Item) (Item, error) {
 	}
 	item.Version++
 	item.Updated = now()
-	tx, err := s.DB.Begin()
-	if err != nil {
-		return item, err
-	}
-	defer tx.Rollback()
 	err = saveObject(tx, "item", item.ID, project, "", item.Version, item)
 	if err == nil {
-		err = tx.Commit()
+		err = auth.commit(tx)
 	}
 	if err == nil {
 		s.changed()

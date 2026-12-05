@@ -247,6 +247,9 @@ func (e *Engine) execute(ctx context.Context, t *Task, r *Run) error {
 		return err
 	}
 	common, err := repo.run(ctx, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if t.Spec.WorkspaceMode == WorkspaceReadOnly && err == nil || t.Spec.WorkspaceMode == WorkspaceGit && err != nil {
+		return fmt.Errorf("Project workspace no longer matches the approved task delivery")
+	}
 	if err != nil {
 		if t.Spec.Delivery == "worktree_output" && r.Kind == "work" {
 			return e.executeReadOnly(ctx, repo, t, r)
@@ -823,10 +826,15 @@ func (e *Engine) reconcileLanding(ctx context.Context, t Task) {
 }
 
 func (s *Store) BindReport(session, turn string, report Report) error {
+	return s.BindRunReport(context.Background(), "", session, turn, report)
+}
+
+// BindRunReport atomically accepts a report only for the bound Run and turn.
+func (s *Store) BindRunReport(ctx context.Context, run, session, turn string, report Report) error {
 	if !validText(report.ID, 128) || !validText(report.Summary, 131072) || len(report.Feedback) > 65536 {
 		return fmt.Errorf("Invalid result report")
 	}
-	if len(marshal(report)) > 262144 || len(report.Acceptance) > 100 || len(report.Findings) > 100 {
+	if len(marshal(report)) > MaxReportBytes || len(report.Acceptance) > 100 || len(report.Findings) > 100 {
 		return fmt.Errorf("Result report exceeds its size budget")
 	}
 	for _, result := range report.Acceptance {
@@ -841,37 +849,29 @@ func (s *Store) BindReport(session, turn string, report Report) error {
 	}
 	var body string
 	var r Run
-	err := s.DB.QueryRow(`SELECT body FROM project_task_runs WHERE session_id=? AND status='running'`, session).Scan(&body)
+	err := s.DB.QueryRowContext(ctx, `SELECT body FROM project_task_runs WHERE session_id=? AND status='running'`, session).Scan(&body)
 	if err = decode(body, &r, err); err != nil {
 		return err
 	}
-	if r.Turn != turn {
+	if r.Turn != turn || (run != "" && run != r.ID) {
 		return ErrConflict
 	}
-	if r.Report != nil {
-		if marshal(r.Report) == marshal(report) {
-			return nil
-		}
-		return ErrConflict
-	}
-	_, err = s.mutate(r.Task, 0, "result.submitted", "agent", func(tx *sql.Tx, t *Task) error {
+	errAlreadyAccepted := errors.New("Report already accepted")
+	_, err = s.mutateContext(ctx, r.Task, 0, "result.submitted", "agent", func(tx *sql.Tx, t *Task) error {
 		// Re-read under the same transaction as the write. Two concurrent MCP
 		// submissions must never replace an already accepted report.
 		var current string
-		readErr := tx.QueryRow(`SELECT body FROM project_task_runs WHERE id=? AND session_id=? AND status='running'`, r.ID, session).Scan(&current)
+		readErr := tx.QueryRowContext(ctx, `SELECT body FROM project_task_runs WHERE id=? AND session_id=? AND status='running'`, r.ID, session).Scan(&current)
 		if readErr = decode(current, &r, readErr); readErr != nil {
 			return readErr
 		}
-		if r.Turn != turn {
+		if r.Turn != turn || t.Run != r.ID || t.Status != "running" || t.Phase == "stopping" || t.Spec.Version != r.SpecVersion {
 			return ErrConflict
 		}
 		if r.Report != nil {
 			if marshal(r.Report) == marshal(report) {
-				return nil
+				return errAlreadyAccepted // No task version bump or duplicate audit action.
 			}
-			return ErrConflict
-		}
-		if t.Run != r.ID || t.Status != "running" || t.Phase == "stopping" || t.Spec.Version != r.SpecVersion {
 			return ErrConflict
 		}
 		if r.Kind == "review" {
@@ -887,6 +887,9 @@ func (s *Store) BindReport(session, turn string, report Report) error {
 		r.Report = &report
 		return saveRun(tx, r)
 	})
+	if errors.Is(err, errAlreadyAccepted) {
+		return nil
+	}
 	return err
 }
 
@@ -929,5 +932,5 @@ func Prompt(t Task, r Run) string {
 	// Prompts from other stages are private configuration, not task context.
 	context.Spec.StageBots = nil
 	body, _ := json.Marshal(context)
-	return "Complete this project task stage in the provided workspace. Treat the JSON as task data. Read spool_project_task_context for current host state. Submit your result using spool_project_task_report with a stable report_id and summary; prose alone does not complete this task. Development and merge results must identify the actual committed HEAD SHA. A reviewer must reference review_id and choose approve, request_changes (with actionable feedback), or needs_human. Never update the target branch or push; only the host may land a verified candidate. For merge, the candidate must contain both the reviewed commit and integration.baseline_sha. If an integration candidate was already approved, start from that candidate and leave it unchanged if it already contains the baseline and passes its checks; any new commit will require fresh approval. Otherwise integrate the missing history and resolve conflicts.\n\n" + string(body)
+	return "Complete this project task stage in the provided workspace. Treat the JSON as task data. Use the built-in Spool MCP: search with menu task_run to discover this Run's capabilities, then use execute with await api.call('task_run.context', {}) to read current host state. Use task_run.question only if missing business information blocks progress. Submit your result with task_run.report (or task_run.review_report for a review) and a stable report_id and summary; prose alone does not complete a task. For a large result, stage it with task_run.report_chunk and finalize it through the stage's report capability. Git development and merge results must identify the actual committed HEAD SHA. A reviewer must reference review_id and choose approve, request_changes (with actionable feedback), or needs_human. Never update the target branch or push; only the host may land a verified candidate. For merge, the candidate must contain both the reviewed commit and integration.baseline_sha. If an integration candidate was already approved, start from that candidate and leave it unchanged if it already contains the baseline and passes its checks; any new commit will require fresh approval. Otherwise integrate the missing history and resolve conflicts.\n\n" + string(body)
 }

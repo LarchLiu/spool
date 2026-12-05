@@ -60,14 +60,9 @@ func readMeetingNotesEvidence(ctx context.Context, tx *sql.Tx, m meetingRow) (me
 	if !complete {
 		return meetingNotesEvidence{}, "", errMeetingNotesIncomplete
 	}
-	var dialogueStatus string
-	var reviewPending bool
-	err = tx.QueryRowContext(ctx, `SELECT status,review_pending FROM project_meeting_dialogue WHERE meeting_id=?`, m.ID).Scan(&dialogueStatus, &reviewPending)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	dialogueStatus, err := readyMeetingNotesDialogue(ctx, tx, m.ID)
+	if err != nil {
 		return meetingNotesEvidence{}, "", err
-	}
-	if dialogueStatus == "pending" || dialogueStatus == "running" || reviewPending {
-		return meetingNotesEvidence{}, "", errMeetingNotesDialogueBusy
 	}
 	input := meetingNotesTranscript
 	if dialogueStatus == "complete" {
@@ -87,6 +82,19 @@ func readMeetingNotesEvidence(ctx context.Context, tx *sql.Tx, m meetingRow) (me
 		WHERE s.meeting_id=? ORDER BY s.start_ms,s.end_ms,s.seq,s.id`
 	evidence, err := renderMeetingNotesBatches(ctx, tx, m, meetingNotesTranscript, transcript)
 	return evidence, input, err
+}
+
+func readyMeetingNotesDialogue(ctx context.Context, tx *sql.Tx, meetingID string) (string, error) {
+	var status string
+	var reviewPending bool
+	err := tx.QueryRowContext(ctx, `SELECT status,review_pending FROM project_meeting_dialogue WHERE meeting_id=?`, meetingID).Scan(&status, &reviewPending)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", err
+	}
+	if status == "pending" || status == "running" || reviewPending {
+		return "", errMeetingNotesDialogueBusy
+	}
+	return status, nil
 }
 
 type meetingNotesSegment struct {

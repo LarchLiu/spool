@@ -10,7 +10,6 @@ import android.widget.TextView;
 /** Owns native slash completion without taking the EditText's focus or replacing its document. */
 final class NativeComposerCommands {
     interface ClientMenu {
-        NativeSlashCommand root();
         java.util.List<NativeSlashCommand> suggestions(String text);
         void select(NativeSlashCommand command);
         boolean canBack();
@@ -110,16 +109,11 @@ final class NativeComposerCommands {
 
     void refresh() {
         String text = composer.input.getText().toString();
-        java.util.List<NativeSlashCommand> commands = catalog;
-        if (clientMenu != null) {
-            commands = new java.util.ArrayList<>(); commands.add(clientMenu.root());
-            for (NativeSlashCommand item : catalog) if (!item.name.equals("mcp")) commands.add(item);
-        }
         suggestions = clientMenu == null ? null : clientMenu.suggestions(text);
         localMenu = suggestions != null;
         wikiMenu = !localMenu && NativeSlashCommand.find(catalog, "wiki") != null && NativeWikiCommands.submenu(text);
         if (wikiMenu) suggestions = NativeWikiCommands.suggestions(text);
-        if (suggestions == null) suggestions = NativeSlashCommand.suggestions(text, commands);
+        if (suggestions == null) suggestions = NativeSlashCommand.suggestions(text, catalog);
         if (!localMenu && clientMenu != null && !clientMenu.commandsEnabled()) suggestions = null;
         StringBuilder state = new StringBuilder();
         if (suggestions != null) for (NativeSlashCommand item : suggestions)

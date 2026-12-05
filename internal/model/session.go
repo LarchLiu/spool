@@ -50,11 +50,13 @@ type Turn struct {
 	Compacting      bool             `json:"compacting,omitempty"`
 	Model           string           `json:"model,omitempty"`
 	RequestedModel  string           `json:"requested_model,omitempty"`
+	MeetingReceiver string           `json:"-"` // verified live Codex inference endpoint; not a chat preference
 	ReasoningEffort string           `json:"reasoning_effort,omitempty"`
 	Error           string           `json:"error,omitempty"`
 	PermissionMode  string           `json:"permission_mode,omitempty"`
 	Attachments     []Attachment     `json:"attachments,omitempty"`
 	PendingApproval *ApprovalRequest `json:"pending_approval,omitempty"`
+	ApprovalWaiting bool             `json:"approval_waiting,omitempty"`
 	Prompt          string           `json:"-"`
 	Reply           string           `json:"-"`
 	Activities      []string         `json:"-"`

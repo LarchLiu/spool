@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"spool/internal/asr"
+	chatmodel "spool/internal/model"
 )
 
 func TestMeetingDialogueLongClustersAcrossDistantWindows(t *testing.T) {
@@ -161,6 +162,42 @@ func TestMeetingDialogueAcousticMigrationDiscardsOnlyUnversionedWindows(t *testi
 	p, err := s.readMeetingDialogueProgress(t.Context(), id)
 	if err != nil || p.nextWindow != 1 || p.lineCount != 1 || len(p.clusters) != 1 {
 		t.Fatalf("migration changed completed grouping checkpoint: %+v, %v", p, err)
+	}
+}
+
+func TestMeetingChatSelectionMigrationPreservesExistingRequests(t *testing.T) {
+	s := testStore(t)
+	owner := testUser(t, s, "meeting-selection-migration-owner")
+	project := testProject(t, s, owner)
+	id := seedMeetingForNotes(t, s, owner.ID, project.ID, meetingComplete, "done", "Speech")
+	chat, err := s.createProjectPluginChat(owner.ID, project.ID, chatmodel.BackendCodex, meetingNotesPlugin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`ALTER TABLE project_meeting_notes_inputs DROP COLUMN from_chat;
+		ALTER TABLE project_meeting_dialogue DROP COLUMN from_chat`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`INSERT INTO project_meeting_notes_inputs(chat_id,source) VALUES(?,'transcript')`, chat.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`INSERT INTO project_meeting_dialogue(meeting_id,speaker_count,status,request_user,backend,model,reasoning_effort)
+		VALUES(?,2,'pending',?,'codex','test-model','high')`, id, owner.ID); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := OpenStore(s.Root())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = reopened.Close() })
+	var fromChat bool
+	var source meetingNotesInput
+	if err := reopened.db.QueryRow(`SELECT source,from_chat FROM project_meeting_notes_inputs WHERE chat_id=?`, chat.ID).Scan(&source, &fromChat); err != nil || fromChat || source != meetingNotesTranscript {
+		t.Fatalf("existing notes selection changed: %q, from chat %t, %v", source, fromChat, err)
+	}
+	var status, model, effort string
+	if err := reopened.db.QueryRow(`SELECT status,model,reasoning_effort,from_chat FROM project_meeting_dialogue WHERE meeting_id=?`, id).Scan(&status, &model, &effort, &fromChat); err != nil || fromChat || status != "pending" || model != "test-model" || effort != "high" {
+		t.Fatalf("existing dialogue selection changed: %q %q %q, from chat %t, %v", status, model, effort, fromChat, err)
 	}
 }
 

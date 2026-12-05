@@ -1,11 +1,18 @@
 package workspace
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
+	"spool/internal/agent"
 	chatmodel "spool/internal/model"
 )
 
@@ -23,9 +30,246 @@ func (s *Store) remoteAgentHistory(chat chatmodel.Session) ([]remoteAgentCall, e
 			chat.Transcript.Parts = append(chat.Transcript.Parts, transcript.Parts...)
 		}
 		calls = remoteCallsFromHistory(chat)
+		if snapshots := sharedFederationSnapshots(chat, file); len(snapshots) > 0 {
+			// Keep the most recently observed tasks from either format. On
+			// equal timestamps, prefer host-generated snapshots over legacy data.
+			snapshots = append(snapshots, calls...)
+			slices.SortStableFunc(snapshots, func(a, b remoteAgentCall) int { return cmp.Compare(b.Task.UpdatedAt, a.Task.UpdatedAt) })
+			calls = mergeFederationSnapshots(snapshots, nil)
+		}
+		for i := range calls {
+			calls[i].HistoryOnly, calls[i].OriginChat = true, chat.ID
+		}
 		return nil
 	})
-	return calls, err
+	if err != nil {
+		return nil, err
+	}
+	return calls, nil
+}
+
+const federationHistoryDir = ".spool-federation"
+
+// Use the native transcript's initial bytes to distinguish recycled paths and
+// native IDs. The same prefix survives normal append and Codex compression.
+func federationHistoryAnchor(ctx context.Context, file *agent.SessionTranscript) (string, error) {
+	const prefix = 512
+	return file.BoundaryAnchor(ctx, prefix)
+}
+
+func sharedFederationSnapshots(chat chatmodel.Session, file *nativeHistory) []remoteAgentCall {
+	directory, name, err := federationHistoryLocation(chat, file.path, false)
+	if err != nil {
+		return nil
+	}
+	defer directory.Close()
+	source, err := agent.OpenSessionTranscript(chat.Backend, file.path)
+	if err != nil {
+		return nil
+	}
+	defer source.Close()
+	if !sameHistoryFile(source.Info(), file.info) {
+		return nil
+	}
+	anchor, err := federationHistoryAnchor(context.Background(), source)
+	if err != nil {
+		return nil
+	}
+	calls, _ := readFederationSnapshots(directory, name+"-"+anchor+".json")
+	return calls
+}
+
+// The native OS profile is the trust boundary. A sidecar is associated only
+// with a validated standard provider transcript, not a native ID by itself.
+func federationHistoryLocation(chat chatmodel.Session, path string, create bool) (*os.Root, string, error) {
+	if runtime.GOOS == "windows" || !agent.IsStandardSessionTranscript(chat.Backend, chat.NativeSessionID, path) {
+		return nil, "", os.ErrNotExist
+	}
+	base, err := agent.SessionTranscriptRoot(chat.Backend)
+	if err != nil {
+		return nil, "", err
+	}
+	base, err = filepath.EvalSymlinks(base)
+	if err != nil {
+		return nil, "", err
+	}
+	parent, err := filepath.EvalSymlinks(filepath.Dir(path))
+	if err != nil {
+		return nil, "", err
+	}
+	rel, err := filepath.Rel(base, parent)
+	if err != nil || !filepath.IsLocal(rel) || rel == "." {
+		return nil, "", os.ErrNotExist
+	}
+	root, err := os.OpenRoot(base)
+	if err != nil {
+		return nil, "", err
+	}
+	defer root.Close()
+	folder, err := root.OpenRoot(rel)
+	if err != nil {
+		return nil, "", err
+	}
+	defer folder.Close()
+	directory, err := openMeetingAudioDir(folder, federationHistoryDir, create) // private, same-UID, no links
+	if err == nil && create {
+		if err = syncMeetingAudioDir(folder); err != nil {
+			directory.Close()
+			return nil, "", err
+		}
+	}
+	name := tokenHash(filepath.Base(agent.LogicalSessionTranscriptPath(chat.Backend, path)))
+	return directory, name, err
+}
+
+func readFederationSnapshots(directory *os.Root, name string) ([]remoteAgentCall, error) {
+	file, err := openMeetingAudioFile(directory, name) // no links or blocking special files
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || info.Size() > federationCodeModeMaxResult {
+		return nil, errors.New("Invalid federation history file")
+	}
+	data, err := io.ReadAll(io.LimitReader(file, federationCodeModeMaxResult+1))
+	if err != nil || len(data) > federationCodeModeMaxResult {
+		return nil, errors.New("Invalid federation history content")
+	}
+	var calls []remoteAgentCall
+	reader := json.NewDecoder(strings.NewReader(string(data)))
+	reader.DisallowUnknownFields()
+	if !json.Valid(data) || reader.Decode(&calls) != nil || len(calls) > 20 {
+		return nil, errors.New("Invalid federation history content")
+	}
+	for _, call := range calls {
+		if call.Message != "" || call.Task.Progress != "" || call.Task.Approval != nil || call.Task.Status != "completed" && call.Task.Text != "" {
+			return nil, errors.New("Invalid federation history content")
+		}
+	}
+	return calls, nil
+}
+
+func mergeFederationSnapshots(newer, older []remoteAgentCall) []remoteAgentCall {
+	items := make([]remoteAgentCall, 0, min(20, len(newer)+len(older)))
+	known := map[[2]string]bool{}
+	for _, group := range [][]remoteAgentCall{newer, older} {
+		for _, call := range group {
+			key := [2]string{call.Server, call.Task.ID}
+			if len(items) >= 20 {
+				return items
+			}
+			if !known[key] {
+				known[key] = true
+				items = append(items, call)
+			}
+		}
+	}
+	return items
+}
+
+// Record only data from an authenticated federation response, after its local
+// receipt is recorded. Code Mode's JS, including its return value, is not input.
+// Failure to write optional display history does not roll back a remote task.
+func (a *App) saveFederationCodeModeSnapshot(ctx context.Context, chat, turn, peer string, task remoteAgentTask) {
+	if runtime.GOOS == "windows" || !chatmodel.ValidID(task.Project) || !task.Backend.Valid() {
+		return
+	}
+	switch task.Status {
+	case "running", "awaiting_approval", "completed", "failed", "stopped", "interrupted":
+	default:
+		return
+	}
+	parent, ok := a.store.getSession(chat)
+	if !ok || !chatmodel.ValidID(parent.NativeSessionID) {
+		return
+	}
+	var native string
+	if err := a.store.db.QueryRowContext(ctx, `SELECT native_session_id FROM turn_actors WHERE session_id=? AND turn_id=?`, chat, turn).Scan(&native); err != nil || native != parent.NativeSessionID {
+		return
+	}
+	file, err := a.store.openNativeTranscript(ctx, parent, false)
+	if err != nil {
+		return
+	}
+	defer file.Close()
+	want, err := a.store.sessionDirectory(parent)
+	if err != nil {
+		return
+	}
+	if cwd, err := file.Inspect(ctx, native); err != nil || cwd == "" || canonicalDirectory(cwd) != canonicalDirectory(want) {
+		return
+	}
+	anchor, err := federationHistoryAnchor(ctx, file)
+	if err != nil {
+		return
+	}
+	directory, name, err := federationHistoryLocation(parent, file.Path(), true)
+	if err != nil {
+		return
+	}
+	defer directory.Close()
+	name += "-" + anchor + ".json"
+	guard, err := directory.OpenFile(".writer.lock", os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+	if errors.Is(err, os.ErrExist) {
+		guard, err = openMeetingAudioFile(directory, ".writer.lock")
+	}
+	if err != nil {
+		return
+	}
+	defer guard.Close()
+	if info, err := guard.Stat(); err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
+		return
+	}
+	if err := lockMeetingAudio(guard); err != nil {
+		return // never wait for another instance's optional history write
+	}
+	calls, err := readFederationSnapshots(directory, name)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return
+	}
+	result := remoteAgentTaskContext(task, 1024, 512)
+	snapshot := remoteAgentCall{Server: peer, RequestID: result.RequestID, Task: remoteAgentTask{
+		ID: result.ID, RequestID: result.RequestID, Conversation: result.Conversation, Project: result.Project,
+		Backend: task.Backend, Model: result.Model, Effort: result.Effort, Status: result.Status,
+		Text: result.Text, Truncated: result.Truncated, Error: result.Error, UpdatedAt: task.UpdatedAt,
+	}}
+	if !chatmodel.ValidID(result.RequestID) {
+		snapshot.RequestID, snapshot.Task.RequestID = "", ""
+	}
+	// Give host-produced metadata the same per-item budgets as local calls;
+	// leave room for all references even when every text field needs escaping.
+	calls = mergeFederationSnapshots([]remoteAgentCall{snapshot}, calls)
+	body, err := marshalFederationCodeMode(calls)
+	if err != nil {
+		for i := range calls {
+			t := &calls[i].Task
+			var clipped bool
+			t.Text, clipped = clipCodeModeJSONText(t.Text, 512)
+			t.Truncated = t.Truncated || clipped
+			t.Error, _ = clipCodeModeJSONText(t.Error, 256)
+		}
+		body, err = marshalFederationCodeMode(calls)
+	}
+	if err != nil {
+		return
+	}
+	tmp := ".pending-" + chatmodel.NewID()
+	out, err := directory.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return
+	}
+	defer directory.Remove(tmp)
+	_, err = out.Write(body)
+	if err == nil {
+		err = out.Sync()
+	}
+	if err := errors.Join(err, out.Close()); err != nil {
+		return
+	}
+	if err := directory.Rename(tmp, name); err == nil {
+		_ = syncMeetingAudioDir(directory)
+	}
 }
 
 // remoteHistoryResult accepts the native MCP result envelopes, including the

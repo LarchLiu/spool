@@ -53,7 +53,8 @@ window.mygo = {callWith(method, args, { signal } = {}) { signal?.throwIfAborted(
   if(method !== 'DesktopSettings.Execute') throw new Error('Unexpected bridge method: '+method);
   const command = args[0]; commands.push(command);
   if(command.kind === 'save-settings') {
-    data = {...data,settings:{...command.settings,public_url:command.settings.public_url.replace(/\\/$/,'')},status:{...data.status,RestartRequired:true,PendingChanges:['web']}};
+    const settings = {...data.settings,...command.settings_patch};
+    data = {...data,settings:{...settings,public_url:settings.public_url.replace(/\\/$/,'')},status:{...data.status,RestartRequired:true,PendingChanges:['web']}};
     startCheck(true);
   } else if(command.kind === 'detect-web-proxy') {
     startCheck(data.status.PendingChanges.includes('web'));

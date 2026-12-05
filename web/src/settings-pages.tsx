@@ -72,13 +72,9 @@ function useSettingsAutosave<
     () =>
       new Autosave(
         data.settings,
-        async (settings) =>
-          (
-            await runRef.current((latest) => ({
-              kind: "save-settings",
-              settings: settings(latest?.settings),
-            }))
-          )?.settings,
+        async (settings_patch) =>
+          (await runRef.current({ kind: "save-settings", settings_patch }))
+            ?.settings,
         () => redraw((value) => value + 1),
       ),
   );
@@ -1408,11 +1404,8 @@ export function OnlinePage({ data, t }: PageProps) {
   );
 }
 export function AppearancePage({ data, run, t }: PageProps) {
-  const save = (change: Partial<UIPreferences>) =>
-    void run((latest) => ({
-      kind: "save-appearance",
-      preferences: { ...(latest ?? data).preferences, ...change },
-    }));
+  const save = (preferences_patch: Partial<UIPreferences>) =>
+    void run({ kind: "save-appearance", preferences_patch });
   return (
     <>
       <Card title={t("Appearance and language")}>

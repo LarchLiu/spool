@@ -1,9 +1,12 @@
 package workspace
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -698,26 +701,69 @@ func TestProjectTasksHTTPPaginationFiltersAndHiddenProjects(t *testing.T) {
 
 type taskQuestionRunner struct {
 	fakeRunner
-	app      *App
-	owner    User
 	observed chan agent.AgentRequest
+}
+
+func callProjectTaskCodeMode(ctx context.Context, request agent.AgentRequest, name string, arguments any, dst any) error {
+	if request.MCP == nil {
+		return errors.New("Task Run did not receive Spool MCP")
+	}
+	body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": name, "arguments": arguments}})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, request.MCP.URL, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+request.MCP.Token)
+	response, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer response.Body.Close()
+	var result federationCodeModeResponse
+	raw, err := io.ReadAll(response.Body)
+	if err != nil || response.StatusCode != 200 || json.Unmarshal(raw, &result) != nil || result.Result.IsError || len(result.Error) > 0 {
+		return fmt.Errorf("task Run %s failed: %s (%v)", name, raw, err)
+	}
+	return json.Unmarshal(result.Result.Structured.Result, dst)
 }
 
 func (r *taskQuestionRunner) Run(ctx context.Context, request agent.AgentRequest, emit func(agent.AgentEvent) error) (agent.AgentResult, error) {
 	r.observed <- request
-	_, run, err := r.app.taskStore().SessionTask(request.ChatID)
-	if err != nil {
+	call := func(name string, arguments any, dst any) error {
+		return callProjectTaskCodeMode(ctx, request, name, arguments, dst)
+	}
+	var directory codeModeSearchResult
+	if err := call("search", map[string]any{}, &directory); err != nil {
 		return agent.AgentResult{}, err
 	}
-	grant := agentMCPGrant{identity: authIdentity{User: r.owner}, chat: request.ChatID, turn: run.Turn, ctx: ctx}
-	if _, err = r.app.projectTaskTool(grant, "spool_project_task_question", json.RawMessage(`{"question":"Which behavior should the report explain?"}`)); err != nil {
-		return agent.AgentResult{}, err
+	if directory.Total != 4 || len(directory.Capabilities) != 4 || directory.Capabilities[0].ID != "task_run.context" || directory.Capabilities[1].ID != "task_run.question" || directory.Capabilities[2].ID != "task_run.report" || directory.Capabilities[3].ID != "task_run.report_chunk" {
+		return agent.AgentResult{}, fmt.Errorf("unexpected Run capability directory: %+v", directory)
 	}
-	if _, err = r.app.projectTaskTool(grant, "spool_project_task_report", json.RawMessage(`{"report_id":"report-one","summary":"Answer incorporated"}`)); err != nil {
-		return agent.AgentResult{}, err
+	var accepted bool
+	if err := call("execute", map[string]string{"code": `
+		const context = await api.call('task_run.context');
+		if (context.role !== 'work' || context.task.spec.version !== 1) throw Error('incorrect frozen context');
+		for (const id of ['asr.status', 'tasks.create', 'wiki.search', 'federation.servers', 'task_run.review_report']) {
+			let denied = false;
+			try { await api.call(id); } catch (_) { denied = true; }
+			if (!denied) throw Error('unexpected capability ' + id);
+		}
+		const response = await api.call('task_run.question', {question:'Which behavior should the report explain?'});
+		if (response.content.answer !== 'Explain the cancellation behavior') throw Error('wrong answer');
+		const base = {report_id:'report-one', summary:'Answer incorporated'};
+		for (const invalid of [{summary:null}, {feedback:null}, {acceptance_results:[null]}, {findings:{}}]) {
+			let rejected = false;
+			try { await api.call('task_run.report', {...base, ...invalid}); } catch (_) { rejected = true; }
+			if (!rejected) throw Error('invalid report accepted');
+		}
+		const report = await api.call('task_run.report', {...base, acceptance_results:null, findings:null});
+		const retry = await api.call('task_run.report', base);
+		return report.accepted && retry.accepted;
+	`}, &accepted); err != nil || !accepted {
+		return agent.AgentResult{}, fmt.Errorf("task Run report not accepted: %v", err)
 	}
 	if emit != nil {
-		if err = emit(agent.AgentEvent{Type: "model", Model: "fixture-model", ReasoningEffort: "high"}); err != nil {
+		if err := emit(agent.AgentEvent{Type: "model", Model: "fixture-model", ReasoningEffort: "high"}); err != nil {
 			return agent.AgentResult{}, err
 		}
 	}
@@ -783,9 +829,8 @@ func TestProjectTaskHostBindsSessionAndQuestionKeepsRequirementVersion(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	runner := &taskQuestionRunner{owner: owner, observed: make(chan agent.AgentRequest, 1)}
+	runner := &taskQuestionRunner{observed: make(chan agent.AgentRequest, 1)}
 	a := NewApp(s, runner, "", "")
-	runner.app = a
 	t.Cleanup(func() { a.Close() })
 	task, run, bind := prepareRunningProjectTask(t, a, owner, project)
 	cookie, csrf := loginRequest(t, a, owner.Username)
@@ -850,16 +895,36 @@ polling:
 	}{{cookie, true}, {viewerCookie, false}} {
 		response = apiRequest(a, "GET", "/api/tasks/"+task.ID+"/execution", "", viewer.cookie, "")
 		var execution struct{ Session model.Session }
-		if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &execution) != nil || !strings.Contains(response.Body.String(), turn.PendingApproval.ID) || execution.Session.CanControl == nil || *execution.Session.CanControl != viewer.canControl {
+		if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &execution) != nil || strings.Contains(response.Body.String(), turn.PendingApproval.ID) != viewer.canControl || execution.Session.CanControl == nil || *execution.Session.CanControl != viewer.canControl {
 			t.Fatalf("execution (want control %v): %d %s", viewer.canControl, response.Code, response.Body.String())
 		}
 	}
-	answer, _ := json.Marshal(map[string]any{"id": turn.PendingApproval.ID, "turn_id": turn.ID, "decision": "submit", "content": map[string]any{"answer": "Explain the cancellation behavior"}})
+	answerBody := func(text string) string {
+		body, _ := json.Marshal(map[string]any{"id": turn.PendingApproval.ID, "turn_id": turn.ID, "decision": "submit", "content": map[string]any{"answer": text}})
+		return string(body)
+	}
+	answer := answerBody("Explain the cancellation behavior")
 	answerPath := "/api/chats/" + chatID + "/approvals"
-	if denied := apiRequest(a, "POST", answerPath, string(answer), viewerCookie, viewerCSRF); denied.Code != http.StatusNotFound {
+	if denied := apiRequest(a, "POST", answerPath, answer, viewerCookie, viewerCSRF); denied.Code != http.StatusNotFound {
 		t.Fatalf("read-only viewer answered: %d %s", denied.Code, denied.Body.String())
 	}
-	response = apiRequest(a, "POST", answerPath, string(answer), cookie, csrf)
+	// The plain answer fits, but the normalized response with JSON escaping does not.
+	tooLong := strings.Repeat("<", 12<<10)
+	response = apiRequest(a, "POST", answerPath, answerBody(tooLong), cookie, csrf)
+	if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), "JSON-encoded") {
+		t.Fatalf("expected a retryable response validation error: %d %s", response.Code, response.Body.String())
+	}
+	chat, _ := s.Get(chatID)
+	var stillPending bool
+	for _, after := range a.snapshot(chat).Turns {
+		if after.ID == turn.ID && after.PendingApproval != nil && after.PendingApproval.ID == turn.PendingApproval.ID && len(after.Actions) == len(turn.Actions) {
+			stillPending = true
+		}
+	}
+	if !stillPending {
+		t.Fatal("invalid answer consumed or audited the pending question")
+	}
+	response = apiRequest(a, "POST", answerPath, answer, cookie, csrf)
 	if response.Code != 200 {
 		t.Fatal(response.Code, response.Body.String())
 	}
@@ -881,6 +946,136 @@ polling:
 	current, _ = store.Task(owner.ID, project.ID, task.ID)
 	if current.Spec.Version != 1 || current.Spec.AutoMergeBy != "" {
 		t.Fatal("answer changed approval scope")
+	}
+}
+
+type taskReportRunner struct {
+	fakeRunner
+	body   []byte
+	staged func() error
+}
+
+func encodeTaskReportFixtureChunk(text string) string {
+	const block = 128
+	for _, char := range []string{"s", "f", "r"} {
+		pattern := strings.Repeat(char, block)
+		for i := strings.Index(text, pattern); i >= 0; i = strings.Index(text, pattern) {
+			end := i + block
+			for end < len(text) && text[end] == char[0] {
+				end++
+			}
+			text = text[:i] + fmt.Sprintf("~%s%d~", char, end-i) + text[end:]
+		}
+	}
+	return text
+}
+
+func (r *taskReportRunner) Run(ctx context.Context, request agent.AgentRequest, _ func(agent.AgentEvent) error) (agent.AgentResult, error) {
+	execute := func(code string, dst any) error {
+		return callProjectTaskCodeMode(ctx, request, "execute", map[string]string{"code": code}, dst)
+	}
+	const size = 24 << 10
+	count := 0
+	for start := 0; start < len(r.body); start += size {
+		// Generate the fixture's repeated text in the guest rather than parsing
+		// a large source literal. The expanded data still crosses the bridge.
+		args, _ := json.Marshal(map[string]any{"upload_id": "result-upload", "index": count,
+			"data": encodeTaskReportFixtureChunk(string(r.body[start:min(start+size, len(r.body))]))})
+		code := `const args = ` + string(args) + `;
+			args.data = args.data.replace(/~([sfr])(\d+)~/g, (_, char, count) => char.repeat(Number(count)));
+			return (await api.call('task_run.report_chunk', args)).next_index;`
+		count++
+		var next int
+		if err := execute(code, &next); err != nil || next != count {
+			return agent.AgentResult{}, fmt.Errorf("report chunks not staged: index %d, %v", next, err)
+		}
+	}
+	if err := r.staged(); err != nil {
+		return agent.AgentResult{}, err
+	}
+	var accepted bool
+	if err := execute(fmt.Sprintf(`
+		const upload_id = 'result-upload';
+		const chunk_count = %d;
+		for (const [name, args] of [
+			['report_chunk', {upload_id, index:chunk_count, data:' '}],
+			['report', {upload_id, chunk_count:chunk_count-1}],
+		]) {
+			let rejected = false;
+			try { await api.call('task_run.' + name, args); } catch (_) { rejected = true; }
+			if (!rejected) throw Error('invalid ' + name + ' accepted');
+		}
+		for (let i = 0; i < 2; i++) {
+			const result = await api.call('task_run.report', {upload_id, chunk_count});
+			if (!result.accepted) return false;
+		}
+		try {
+			await api.call('task_run.report', {report_id:'other-result', summary:'Different result'});
+		} catch (_) {
+			return true;
+		}
+		return false;
+	`, count), &accepted); err != nil || !accepted {
+		return agent.AgentResult{}, fmt.Errorf("report upload not finalized: %v", err)
+	}
+	return agent.AgentResult{Text: "Report ready"}, nil
+}
+
+func TestProjectTaskCodeModeChunkedReportPreservesStorageLimit(t *testing.T) {
+	s := testStore(t)
+	owner := testUser(t, s, "task-chunk-owner")
+	project := testProject(t, s, owner)
+	report := taskflow.Report{
+		ID: "result-one", Summary: strings.Repeat("s", 128<<10), Feedback: strings.Repeat("f", 64<<10),
+		Findings: make([]taskflow.Finding, 8), // Nil acceptance results marshal as null, even for a large report.
+	}
+	for i := range report.Findings {
+		report.Findings[i] = taskflow.Finding{Severity: "info", Reason: strings.Repeat("r", 8192)}
+	}
+	body, _ := json.Marshal(report)
+	last := &report.Findings[len(report.Findings)-1]
+	last.Reason = last.Reason[:len(last.Reason)-(len(body)-taskflow.MaxReportBytes)]
+	body, _ = json.Marshal(report)
+	if len(body) != taskflow.MaxReportBytes {
+		t.Fatalf("fixture does not exercise storage limit: %d bytes", len(body))
+	}
+	runner := &taskReportRunner{body: body}
+	a := NewApp(s, runner, "", "")
+	t.Cleanup(func() { a.Close() })
+	task, run, bind := prepareRunningProjectTask(t, a, owner, project)
+	store := a.taskStore()
+	runner.staged = func() error {
+		runs, err := store.Runs(owner.ID, project.ID, task.ID)
+		if err != nil || len(runs) != 1 || runs[0].Report != nil {
+			return fmt.Errorf("staging chunks wrote a Run report before finalization: %v", err)
+		}
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	if err := (projectTaskHost{a}).Execute(ctx, task, run, bind); err != nil {
+		t.Fatal(err)
+	}
+	runs, err := store.Runs(owner.ID, project.ID, task.ID)
+	if err != nil || len(runs) != 1 || runs[0].ID != run.ID || runs[0].Report == nil {
+		t.Fatalf("missing bound report: %v", err)
+	}
+	stored, _ := json.Marshal(runs[0].Report)
+	if !bytes.Equal(stored, body) {
+		t.Fatalf("stored report differs from %d-byte submission (got %d bytes)", len(body), len(stored))
+	}
+	actions, err := store.Actions(owner.ID, project.ID, task.ID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var submits int
+	for _, action := range actions {
+		if action.Kind == "result.submitted" {
+			submits++
+		}
+	}
+	if submits != 1 {
+		t.Fatalf("expected one submission action across staging and retry, got %d", submits)
 	}
 }
 

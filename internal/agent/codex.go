@@ -73,6 +73,7 @@ func (p *agentProcess) codexRPC(ctx context.Context, method string, params map[s
 		if err != nil {
 			return nil, err
 		}
+		p.observeCodexPlanning(value)
 		if p.codexNotesOnly && !codexNotesEventAllowed(value) {
 			return nil, errCodexNotesTool
 		}
@@ -102,6 +103,24 @@ func (p *agentProcess) codexRPC(ctx context.Context, method string, params map[s
 			}
 			p.queued = append(p.queued, value)
 		}
+	}
+}
+
+// A settings notification may arrive during RPC or while an approval is open.
+// Track the native mode for future turns, but never reopen host writes in the
+// current turn once the provider has reported plan mode.
+func (p *agentProcess) observeCodexPlanning(value map[string]any) {
+	if value["method"] != "thread/settings/updated" || p.sessionID == "" || nestedString(value, "params", "threadId") != p.sessionID {
+		return
+	}
+	switch nestedString(value, "params", "threadSettings", "collaborationMode", "mode") {
+	case "plan":
+		p.codexPlanning = true
+		if p.codexRestrictWrites != nil {
+			p.codexRestrictWrites()
+		}
+	case "default":
+		p.codexPlanning = false
 	}
 }
 
@@ -171,6 +190,9 @@ func (p *agentProcess) handleCodexApproval(ctx context.Context, value map[string
 	}, func(event map[string]any) bool {
 		params, _ := event["params"].(map[string]any)
 		return event["method"] == "turn/completed" && stringValue(params["threadId"]) == threadID && nestedString(params, "turn", "id") == turnID
+	}, func(value map[string]any) (bool, error) {
+		p.observeCodexPlanning(value)
+		return false, nil // keep the settings event for model/effort updates
 	})
 	if errors.Is(err, errApprovalResolved) {
 		return nil
@@ -237,8 +259,8 @@ func (p *agentProcess) runCodex(ctx context.Context, request AgentRequest, emit 
 		return AgentResult{}, fmt.Errorf("meeting notes cannot reuse a native thread; no message was sent"), false
 	}
 	emit = compactionEvents(emit)
-	p.approve, p.codexNotesOnly = request.Approve, request.NotesOnly
-	defer func() { p.approve, p.codexNotesOnly = nil, false }()
+	p.approve, p.codexNotesOnly, p.codexRestrictWrites = request.Approve, request.NotesOnly, request.RestrictHostWrites
+	defer func() { p.approve, p.codexNotesOnly, p.codexRestrictWrites = nil, false, nil }()
 	permissions := codexPermissionMode(request.PermissionMode)
 	if request.SummaryOnly || request.StageReadOnly {
 		permissions.policy, permissions.sandbox = "never", "read-only"
@@ -248,6 +270,7 @@ func (p *agentProcess) runCodex(ctx context.Context, request AgentRequest, emit 
 		return result, err, false
 	}
 	if p.sessionID == "" {
+		var sourceReceiver string
 		params := map[string]any{
 			"cwd": request.WorkingDirectory, "approvalPolicy": permissions.policy, "approvalsReviewer": permissions.reviewer,
 			"sandbox": permissions.sandbox,
@@ -298,16 +321,35 @@ func (p *agentProcess) runCodex(ctx context.Context, request AgentRequest, emit 
 			params["sandbox"], params["approvalPolicy"], params["ephemeral"] = "read-only", "never", request.SummaryOnly || request.ephemeralMeetingSession()
 			params["baseInstructions"] = request.SystemPrompt
 		}
-		if request.MCP != nil && !request.SummaryOnly {
-			params["config"] = map[string]any{
-				"mcp_servers.spool_federation.url":              request.MCP.URL,
-				"mcp_servers.spool_federation.env_http_headers": map[string]string{"Authorization": "SPOOL_AGENT_MCP_AUTHORIZATION"},
-				"mcp_servers.spool_federation.enabled":          true,
-				"mcp_servers.spool_federation.tool_timeout_sec": 45,
+		if mcp := requestMCP(request); mcp != (MCPServer{}) {
+			name, err := p.codexApplicationMCPName(ctx, request.WorkingDirectory)
+			if err != nil {
+				return result, err, false
 			}
+			prefix := "mcp_servers." + name + "."
+			overrides := map[string]any{
+				prefix + "url":              mcp.URL,
+				prefix + "env_http_headers": map[string]string{"Authorization": "SPOOL_AGENT_MCP_AUTHORIZATION"},
+				prefix + "enabled":          true,
+				prefix + "tool_timeout_sec": 250,
+			}
+			// Preserve the source's already explicit URL while opening the thread,
+			// not a URL inferred after it opens or from the model name. Binding is
+			// kept only if the opened thread also acknowledges built-in OpenAI.
+			sourceReceiver = p.codexMeetingReceiver(ctx, request.WorkingDirectory, codexOpenAIProvider)
+			if sourceReceiver != "" {
+				overrides["openai_base_url"] = sourceReceiver
+			}
+			params["config"] = overrides
 		}
 		if request.Model != "" {
 			params["model"] = request.Model
+		}
+		if request.MeetingReceiver != "" {
+			params["modelProvider"] = codexOpenAIProvider
+			// Pin the confirmed endpoint into the new thread's effective config,
+			// independent of account changes or the empty workspace's defaults.
+			params["config"].(map[string]any)["openai_base_url"] = request.MeetingReceiver
 		}
 		method := "thread/start"
 		if request.NativeSessionID != "" {
@@ -338,14 +380,22 @@ func (p *agentProcess) runCodex(ctx context.Context, request AgentRequest, emit 
 		if !chatmodel.ValidID(id) || (request.NativeSessionID != "" && id != request.NativeSessionID) {
 			return result, fmt.Errorf("Codex returned an invalid or different thread ID; no message was sent"), false
 		}
+		provider := codexThreadModelProvider(response)
+		if request.MeetingReceiver != "" && (provider != codexOpenAIProvider || p.codexMeetingReceiver(ctx, request.WorkingDirectory, provider) != request.MeetingReceiver) {
+			return result, errCodexMeetingReceiver, false
+		}
+		if provider == codexOpenAIProvider {
+			p.codexModelReceiver = sourceReceiver
+		}
 		p.sessionID = id
+		p.codexPlanning = nestedString(response, "collaborationMode", "mode") == "plan" || nestedString(response, "thread", "collaborationMode", "mode") == "plan"
 		p.model = stringValue(response["model"])
 		p.effort = stringValue(response["reasoningEffort"])
 	} else if request.NativeSessionID != "" && request.NativeSessionID != p.sessionID {
 		return result, fmt.Errorf("Codex session ID changed unexpectedly; no message was sent"), false
 	}
 	result.SessionID, result.Model = p.sessionID, p.model
-	if err := emit(AgentEvent{Type: "session", SessionID: p.sessionID}); err != nil {
+	if err := emit(AgentEvent{Type: "session", SessionID: p.sessionID, MeetingReceiver: p.codexModelReceiver}); err != nil {
 		return result, err, false
 	}
 	p.queued = nil
@@ -439,6 +489,9 @@ func (p *agentProcess) runCodex(ctx context.Context, request AgentRequest, emit 
 			request.Prompt = slash.Arguments
 		}
 	}
+	if p.codexPlanning || reviewTarget != nil {
+		request.restrictHostWrites()
+	}
 	input := codexUserInput(request)
 	if selectedSkill != nil {
 		input = append(input, map[string]any{"type": "skill", "name": selectedSkill.name, "path": selectedSkill.path})
@@ -488,7 +541,7 @@ func (p *agentProcess) runCodex(ctx context.Context, request AgentRequest, emit 
 		return result, fmt.Errorf("Codex returned an invalid turn ID"), false
 	}
 	result.TurnID = turnID
-	p.beginSteering(turnID)
+	p.beginSteering(request.TurnID, turnID)
 	defer p.endSteering()
 	if err := emit(AgentEvent{Type: "turn", TurnID: turnID}); err != nil {
 		return result, err, false
@@ -542,6 +595,7 @@ func (p *agentProcess) runCodex(ctx context.Context, request AgentRequest, emit 
 			if value, err = p.read(ctx); err != nil {
 				return result, err, false
 			}
+			p.observeCodexPlanning(value)
 		} else {
 			readCtx, cancel := context.WithTimeout(ctx, time.Second)
 			value, err = p.read(readCtx)
@@ -552,6 +606,7 @@ func (p *agentProcess) runCodex(ctx context.Context, request AgentRequest, emit 
 			if err != nil {
 				return result, err, false
 			}
+			p.observeCodexPlanning(value)
 		}
 		if request.NotesOnly && !codexNotesEventAllowed(value) {
 			return result, errCodexNotesTool, false

@@ -58,37 +58,40 @@ type App struct {
 	// liveBase keeps the hydrated provider transcript that existed before the
 	// current turn. SQLite intentionally omits transcript bodies, so a running
 	// resumed chat needs this base while its provider is streaming new parts.
-	liveBase     map[string]chatmodel.Transcript
-	liveBasePath map[string]string
-	liveTurns    map[string][]chatmodel.Turn
-	liveHistory  map[string]*chatmodel.HistoryState
-	completed    map[string]completedTurn
-	steering     map[string]*turnSteering
-	presence     *Presence
-	limiter      loginLimiter
-	assets       http.Handler
-	filesMu      sync.Mutex
-	gitMu        sync.Mutex
-	gitBusy      map[string]*workspaceGitLock
-	filesRoot    string
-	uploads      map[string]temporaryAttachment
-	approvals    map[string]*pendingApproval
-	shutdown     chan struct{}
-	closeOnce    sync.Once
-	automation   *issueScheduler
-	push         pushDispatcher
-	pushClient   *http.Client
-	avatars      *avatar.Renderer
-	desktop      *voxl.Manager
-	desktopMu    sync.Mutex
-	desktopViews map[string]*remoteDesktopView
-	asr          *asr.Manager
-	meetingStop  context.CancelFunc
-	meetingDone  chan struct{}
-	adb          *adbbridge.Manager
-	adbEpoch     uint64 // guarded by configMu
-	adbPairingMu sync.Mutex
-	adbPairings  map[adbPairingDevice]adbPairing
+	liveBase             map[string]chatmodel.Transcript
+	liveBasePath         map[string]string
+	liveTurns            map[string][]chatmodel.Turn
+	liveHistory          map[string]*chatmodel.HistoryState
+	completed            map[string]completedTurn
+	steering             map[string]*turnSteering
+	presence             *Presence
+	limiter              loginLimiter
+	assets               http.Handler
+	filesMu              sync.Mutex
+	gitMu                sync.Mutex
+	gitBusy              map[string]*workspaceGitLock
+	filesRoot            string
+	uploads              map[string]temporaryAttachment
+	approvals            map[string]*pendingApproval
+	shutdown             chan struct{}
+	closeOnce            sync.Once
+	automation           *issueScheduler
+	push                 pushDispatcher
+	pushClient           *http.Client
+	avatars              *avatar.Renderer
+	desktop              *voxl.Manager
+	desktopMu            sync.Mutex
+	desktopViews         map[string]*remoteDesktopView
+	asr                  *asr.Manager
+	desktopCodeMode      *desktopCodeModeHost
+	beginASRRepair       func(context.Context, *App, authIdentity, desktopCodeModeCommit) error
+	applyDesktopSettings func(context.Context, *App, authIdentity, DesktopCodeModeChange, desktopCodeModeCommit) error
+	meetingStop          context.CancelFunc
+	meetingDone          chan struct{}
+	adb                  *adbbridge.Manager
+	adbEpoch             uint64 // guarded by configMu
+	adbPairingMu         sync.Mutex
+	adbPairings          map[adbPairingDevice]adbPairing
 
 	voiceStorageUnavailable bool // immutable after the App starts serving
 
@@ -617,6 +620,14 @@ func (a *App) snapshotWithTool(ctx context.Context, chat chatmodel.Session, ref 
 }
 
 func (a *App) snapshot(chat chatmodel.Session) chatmodel.Session {
+	return a.chatSnapshot(chat, "", false)
+}
+
+func (a *App) snapshotForViewer(chat chatmodel.Session, viewer string) chatmodel.Session {
+	return a.chatSnapshot(chat, viewer, true)
+}
+
+func (a *App) chatSnapshot(chat chatmodel.Session, viewer string, projectApprovals bool) chatmodel.Session {
 	a.liveMu.Lock()
 	defer a.liveMu.Unlock()
 	if t, ok := a.live[chat.ID]; ok && chat.Status == chatmodel.StatusRunning {
@@ -638,6 +649,11 @@ func (a *App) snapshot(chat chatmodel.Session) chatmodel.Session {
 		chat, used = mergeCompletedTurn(chat, finished)
 		if !used {
 			delete(a.completed, chat.ID)
+		}
+	}
+	if projectApprovals {
+		for i, turn := range chat.Turns {
+			chat.Turns[i] = a.projectApprovalLocked(chat.ID, viewer, turn)
 		}
 	}
 	chat.NativeSessionID = ""
@@ -804,7 +820,7 @@ func (a *App) chatAction(w http.ResponseWriter, r *http.Request, id authIdentity
 		return
 	}
 	if action == "" && r.Method == "GET" {
-		apiJSON(w, 200, transportWindow(r, a.snapshot(chat)))
+		apiJSON(w, 200, transportWindow(r, a.snapshotForViewer(chat, id.User.ID)))
 		return
 	}
 	if action == "upload" && r.Method == http.MethodPost {
@@ -845,7 +861,7 @@ func (a *App) chatAction(w http.ResponseWriter, r *http.Request, id authIdentity
 			}
 			return
 		}
-		current := a.snapshot(chat)
+		current := a.snapshotForViewer(chat, id.User.ID)
 		if current.History != nil && current.History.Error != "" {
 			apiError(w, 503, "Native session history is unavailable")
 			return
@@ -946,15 +962,15 @@ func (a *App) chatAction(w http.ResponseWriter, r *http.Request, id authIdentity
 		return
 	}
 	if action == "queue" && r.Method == "POST" {
-		a.queueResponse(w, r, chat, id.User.ID)
+		a.queueResponse(w, r, chat, id)
 		return
 	}
 	if action == "goal" && r.Method == "POST" {
-		a.goalCommandResponse(w, r, chat)
+		a.goalCommandResponse(w, r, chat, id)
 		return
 	}
 	if action == "commands" && r.Method == "POST" {
-		a.agentCommandResponse(w, r, chat)
+		a.agentCommandResponse(w, r, chat, id)
 		return
 	}
 	if action != "messages" || r.Method != "POST" {
@@ -1255,7 +1271,6 @@ func (a *App) startTurnWithContext(parent context.Context, chat chatmodel.Sessio
 	if input.agentIdentity != nil {
 		ctx = context.WithValue(ctx, agentIdentityKey{}, *input.agentIdentity)
 	}
-	ctx = context.WithValue(ctx, agentMCPSelectionKey{}, len(input.MCPServers) != 0)
 	a.turns.Add(1)
 	go func() {
 		defer a.turns.Done()
@@ -1381,6 +1396,7 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 			}
 			terminal.Status = statusForAgentError(runErr)
 			terminal.Compacting = false
+			terminal.PendingApproval = nil
 			terminal.FinishedAt = time.Now().UnixMilli()
 			if saved, ok := a.store.runtimeTurn(id); ok && saved.ID == turn.ID {
 				terminal.Status, terminal.FinishedAt, terminal.Error = saved.Status, saved.FinishedAt, saved.Error
@@ -1458,7 +1474,7 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 	if err != nil {
 		return finish(agent.AgentResult{}, err)
 	}
-	request := agent.AgentRequest{ChatID: id, Backend: chat.Backend, Binary: binary, WorkingDirectory: directory, NativeSessionID: chat.NativeSessionID, Prompt: prompt, Model: turn.RequestedModel, ReasoningEffort: turn.ReasoningEffort}
+	request := agent.AgentRequest{ChatID: id, TurnID: turn.ID, Backend: chat.Backend, Binary: binary, WorkingDirectory: directory, NativeSessionID: chat.NativeSessionID, Prompt: prompt, Model: turn.RequestedModel, ReasoningEffort: turn.ReasoningEffort}
 	request.NativeSessionPath = chat.NativeSessionPath
 	request.PermissionMode = turn.PermissionMode
 	isTask := chat.OriginKind == "project_task"
@@ -1500,14 +1516,18 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 		}
 		return a.requestApproval(ctx, id, turn.ID, request)
 	}
-	selectedMCP, _ := ctx.Value(agentMCPSelectionKey{}).(bool)
-	if identity, ok := ctx.Value(agentIdentityKey{}).(authIdentity); ok && (isTask || selectedMCP && identity.User.SourceServerID == "") {
+	releaseMCP := func() {}
+	if identity, ok := ctx.Value(agentIdentityKey{}).(authIdentity); ok && allowsAgentCodeMode(chat) {
 		mcp, release, err := a.agentMCPGrant(ctx, identity, id, turn.ID)
 		if err != nil {
 			return finish(agent.AgentResult{}, err)
 		}
-		defer release()
+		releaseMCP = release
+		defer releaseMCP()
 		request.MCP = mcp
+		if mcp != nil && !isTask {
+			request.RestrictHostWrites = func() { a.restrictAgentMCPWrites(mcp, turn.ID) }
+		}
 	}
 	if isNotes {
 		if err := a.configureMeetingNotesTurn(ctx, chat, &request); err != nil {
@@ -1550,6 +1570,8 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 				a.liveMu.Unlock()
 				return err
 			}
+		case "session":
+			current.MeetingReceiver = event.MeetingReceiver
 		case "compaction":
 			current.Compacting = event.Compacting
 		case "turn":
@@ -1633,6 +1655,7 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 		}
 		return nil
 	})
+	releaseMCP()
 	return finish(result, runErr)
 }
 func (a *App) Close() error {
@@ -1729,7 +1752,7 @@ func (a *App) chatStream(w http.ResponseWriter, r *http.Request, user, id string
 	if !startSSE(w) {
 		return
 	}
-	chat = a.snapshot(chat)
+	chat = a.snapshotForViewer(chat, user)
 	initial := transportWindow(r, chat)
 	if err := writeSSE(w, "snapshot", initial); err != nil {
 		return
@@ -1800,7 +1823,7 @@ func (a *App) chatStream(w http.ResponseWriter, r *http.Request, user, id string
 			if !ok {
 				return
 			}
-			latest = a.snapshot(latest)
+			latest = a.snapshotForViewer(latest, user)
 			capabilities = sessionCapabilities(latest, user, allowed)
 			capabilities.apply(&latest)
 			sourceChanged := transcriptSnapshot.SourceID != latest.Transcript.SourceID
@@ -1843,6 +1866,7 @@ func (a *App) chatStream(w http.ResponseWriter, r *http.Request, user, id string
 			// rebased the live turn since the previous streaming frame.
 			current.Parts = ownedParts(current.Parts)
 			current = a.withSteeringLocked(id, current)
+			current = a.projectApprovalLocked(id, user, current)
 			baseTranscript = a.liveBase[id]
 			streamHistory = a.liveHistory[id]
 			streamTurns = append(append([]chatmodel.Turn(nil), a.liveTurns[id]...), current)

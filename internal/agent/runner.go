@@ -20,6 +20,7 @@ const maxStderrBytes = 8 * 1024
 
 type AgentRequest struct {
 	ChatID              string
+	TurnID              string // application turn ID, distinct from the provider's turn ID
 	Backend             chatmodel.Backend
 	Binary              string
 	WorkingDirectory    string
@@ -46,13 +47,25 @@ type AgentRequest struct {
 	// BeforeTranscript is required for NotesOnly. It rechecks authorization
 	// after CLI initialization, immediately before submitting input.
 	BeforeTranscript func(context.Context) error
-	SystemPrompt     string
+	// MeetingReceiver is the confirmed Codex inference endpoint for an isolated
+	// meeting turn. It is never inferred from a model ID or sent to a client.
+	MeetingReceiver string
+	SystemPrompt    string
 	// StageReadOnly is an enforced provider policy for independent task review.
 	// Adapters that cannot implement it must reject the request before execution.
 	StageReadOnly bool
 	// ReapAfterTurn makes Run wait for provider cleanup even on success.
 	ReapAfterTurn bool
 	MCP           *MCPServer
+	// RestrictHostWrites limits application capabilities for the rest of this
+	// turn when the provider plans or reviews. It never enables writes.
+	RestrictHostWrites func()
+}
+
+func (request AgentRequest) restrictHostWrites() {
+	if request.RestrictHostWrites != nil {
+		request.RestrictHostWrites()
+	}
 }
 
 func (request AgentRequest) ephemeralMeetingSession() bool {
@@ -62,6 +75,9 @@ func (request AgentRequest) ephemeralMeetingSession() bool {
 // validateMeetingNotesRequest also runs before choosing a provider process.
 func validateMeetingNotesRequest(request AgentRequest) error {
 	ephemeral := request.ephemeralMeetingSession()
+	if request.MeetingReceiver != "" && (!request.NotesOnly || request.Backend != chatmodel.BackendCodex || !ValidCodexMeetingReceiver(request.MeetingReceiver)) {
+		return errCodexMeetingReceiver
+	}
 	if request.DialogueReview && request.EphemeralNotes || ephemeral && !request.NotesOnly || request.NotesOnly != (request.BeforeTranscript != nil) {
 		return fmt.Errorf("meeting processing requires notes-only isolation and a transcript authorization check; no message was sent")
 	}
@@ -108,6 +124,8 @@ type AgentEvent struct {
 	// WorkingDirectory is an internal locator hint on session events, not a
 	// change to the directory or permissions used to launch the agent.
 	WorkingDirectory string `json:"-"`
+	// Verified Codex receiver carried on the session event for this live turn.
+	MeetingReceiver string `json:"-"`
 }
 
 type AgentResult struct {

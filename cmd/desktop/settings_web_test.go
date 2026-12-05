@@ -27,6 +27,30 @@ func TestDesktopVersionPrefersPackageAndFallsBackToBuildMetadata(t *testing.T) {
 	}
 }
 
+func TestSettingsCommandPatchesOnlyExplicitFields(t *testing.T) {
+	var command settingsCommand
+	if err := json.Unmarshal([]byte(`{"kind":"save-settings","settings_patch":{"auto_start":false,"no_proxy":""}}`), &command); err != nil {
+		t.Fatal(err)
+	}
+	settings := workspace.DefaultSettings()
+	settings.HistoryCacheMiB, settings.IdleMinutes, settings.NoProxy = 128, 23, "internal.example"
+	settings.ASREnabled = true
+	expected := settings
+	expected.AutoStart, expected.NoProxy = false, ""
+	if err := applySettingsPatch(command.SettingsPatch, &settings, editableServiceSetting); err != nil || settings != expected {
+		t.Fatalf("explicit false and empty values did not merge: %+v, %v", settings, err)
+	}
+	for _, patch := range []string{`null`, `{}`, `[]`, `{"port":null}`, `{"port":"9000"}`, `{"asr_enabled":false}`, `{"web_detected_proxy":"192.0.2.3"}`, `{"PORT":9000}`} {
+		if err := applySettingsPatch(json.RawMessage(patch), &settings, editableServiceSetting); err == nil {
+			t.Errorf("accepted invalid patch: %s", patch)
+		}
+	}
+	var legacy settingsCommand
+	if err := json.Unmarshal([]byte(`{"kind":"save-settings","settings":{"port":9000}}`), &legacy); err != nil || len(legacy.SettingsPatch) != 0 || legacy.Settings.Port != 9000 {
+		t.Fatalf("could not decode legacy full settings: %+v, %v", legacy, err)
+	}
+}
+
 func TestSettingsOnlyAllowsExactPrivateDocument(t *testing.T) {
 	for _, address := range []string{settingsPageURL, "http://mygo.localhost/desktop.html"} {
 		if !settingsDocumentAllowed(address) {

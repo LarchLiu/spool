@@ -110,7 +110,17 @@ type CheckCommand struct {
 	Required bool     `json:"required"`
 }
 
+type WorkspaceMode string
+
+const (
+	WorkspaceGit      WorkspaceMode = "git"
+	WorkspaceReadOnly WorkspaceMode = "read_only"
+)
+
 type Spec struct {
+	// WorkspaceMode is pinned by the Code Mode start approval. Older tasks and
+	// tasks created directly in the UI still resolve it at execution time.
+	WorkspaceMode     WorkspaceMode  `json:"workspace_mode,omitempty"`
 	RunTimeoutSeconds int            `json:"run_timeout_seconds,omitempty"`
 	Version           int            `json:"version"`
 	Title             string         `json:"title"`
@@ -233,6 +243,9 @@ type ExecutionSnapshot struct {
 	ReadOnly   bool   `json:"read_only"`
 	Reason     string `json:"policy_reason,omitempty"`
 }
+
+// MaxReportBytes is the storage limit of a JSON-encoded Report.
+const MaxReportBytes = 256 << 10
 
 // Report is accepted only through an active Run capability; text in a chat is
 // never parsed as a task completion or review decision.

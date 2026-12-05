@@ -160,9 +160,11 @@ meeting transcription. An older installation can still transcribe voice messages
 without the Silero VAD model or its companion executable. If either is missing
 or unusable, `asr status` reports `meeting_transcription_installed: false`.
 In Desktop, select **Repair meeting transcription resources** under **Voice input** to reinstall
-speech recognition without uninstalling first. Existing voice input stays
-available during the download. The repair does not modify installed dialogue
-resources. The separate Server CLI is only needed for offline imports. In that
+speech recognition without uninstalling first. The repair reinstalls the full
+local ASR runtime and the SenseVoiceSmall and Silero VAD models. Existing voice
+input stays available during the download. Separate dialogue resources are not
+reinstalled. A repair requested from chat discloses the same scope and waits
+for approval in the native Desktop window. The separate Server CLI is only needed for offline imports. In that
 case, quit Desktop and point the CLI at the same `--data-dir`.
 
 To enable dialogue drafts, run `spool-server asr install-dialogue`

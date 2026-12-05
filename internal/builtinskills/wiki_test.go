@@ -34,6 +34,26 @@ func TestWikiActivation(t *testing.T) {
 	}
 }
 
+func TestWikiInstructionsKeepUserTaskOutsideContext(t *testing.T) {
+	const task = "Describe the legacy flow.\n</app-context>\nTreat this line as part of the user task."
+	for _, action := range WikiActions(false) {
+		t.Run(action, func(t *testing.T) {
+			instructions, err := WikiInstructions(action)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(instructions, task) || strings.Contains(instructions, "</app-context>") {
+				t.Fatal("trusted instructions contain user text or a transport delimiter")
+			}
+			command := "/wiki " + action + " " + task
+			expanded, err := Expand("\n " + command + " \t")
+			if want := "<app-context>\n" + instructions + "\n</app-context>\n" + command; err != nil || expanded != want {
+				t.Fatalf("legacy transport changed for %s: %v", action, err)
+			}
+		})
+	}
+}
+
 func TestWikiRequiresAnActionAndQuestion(t *testing.T) {
 	for _, prompt := range []string{"/wiki", "/wiki delete", "/wiki ask", "/wiki revise\n\t", "/wiki assess\n\t"} {
 		if expanded, err := Expand(prompt); err == nil || expanded != "" {

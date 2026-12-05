@@ -71,6 +71,7 @@ final class NativeText {
             case "Analyze the features, flows, states and clients affected by a requirement": return "分析需求涉及的功能、流程、状态及客户端";
             case "Analyze this project for the first time and generate documents and a graph": return "首次分析当前项目，生成文档与图谱";
             case "Android could not keep phone sharing running. Try again from Spool.": return "Android 无法保持手机共享运行，请回到 Spool 重试。";
+            case "Answer": return "回答";
             case "Answered by {name}": return "{name} 提交了回答";
             case "App updates are available in release builds.": return "正式版 APK 支持应用更新。";
             case "Appearance and language": return "外观与语言";
@@ -145,7 +146,6 @@ final class NativeText {
             case "Checklist extraction creates planning items. It does not start tasks.": return "提取仅创建规划事项。执行任务需要明确启动。";
             case "Checks": return "检查记录";
             case "Choose 1-31 other people. Groups support up to 32 members.": return "请选择 1 至 31 位其他成员，每个群最多 32 人。";
-            case "Choose MCP tools for this chat": return "选择当前聊天使用的 MCP";
             case "Choose a Wiki action": return "请选择 Wiki 操作";
             case "Choose a default assistant for each stage.": return "为开发、审核和合并分别指定默认助手。";
             case "Choose a model for this conversation": return "选择本会话使用的模型";
@@ -264,7 +264,7 @@ final class NativeText {
             case "Declined": return "已拒绝";
             case "Deep research": return "深度研究";
             case "Default": return "默认";
-            case "Delegate to agents on trusted servers": return "调用互信服务器上的 Agent";
+            case "Delegate to a remote agent": return "委托给远端 Agent";
             case "Delete": return "删除";
             case "Delete chat": return "删除对话";
             case "Delete files": return "删除文件";
@@ -527,7 +527,6 @@ final class NativeText {
             case "No conversations yet.": return "还没有聊天记录。";
             case "No goal set.": return "尚未设置目标。";
             case "No linked documents": return "没有关联文档";
-            case "No matching MCP tools": return "没有匹配的 MCP 工具";
             case "No matching agent commands": return "没有匹配的 Agent 命令";
             case "No matching documents": return "没有匹配的文档";
             case "No other people online.": return "暂无其他在线成员。";
@@ -538,7 +537,6 @@ final class NativeText {
             case "No servers yet.": return "尚未添加服务器。";
             case "No tasks yet": return "暂无任务";
             case "No textual changes.": return "没有文本变更。";
-            case "No trusted servers available": return "没有可用的互信服务器";
             case "No validation checks configured.": return "暂未配置验证检查，可按需添加。";
             case "None": return "无";
             case "Not applied": return "未采纳";
@@ -631,14 +629,14 @@ final class NativeText {
             case "Queued messages": return "排队中的消息";
             case "Ran command": return "运行命令";
             case "Ran commands": return "运行命令";
+            case "Raw input": return "原始输入";
+            case "Raw output": return "原始输出";
             default: return null;
         }
     }
 
     private static String chinese3(String key) {
         switch (key) {
-            case "Raw input": return "原始输入";
-            case "Raw output": return "原始输出";
             case "Read": return "阅读";
             case "Read files": return "读取文件";
             case "Read the documents and check source code when needed to answer": return "读取文档，必要时回查源码回答问题";
@@ -671,7 +669,6 @@ final class NativeText {
             case "Remote desktop": return "远程桌面";
             case "Remote history": return "远端历史";
             case "Remove": return "移除";
-            case "Remove remote agent MCP": return "移除跨服 Agent MCP";
             case "Remove remote target": return "移除远端目标";
             case "Remove {name}": return "移除 {name}";
             case "Removed": return "删除";
@@ -808,6 +805,7 @@ final class NativeText {
             case "Stay here": return "留在当前会话";
             case "Steer": return "引导";
             case "Stop": return "停止";
+            case "Stop a remote agent task": return "停止远端 Agent 任务";
             case "Stop response": return "停止回复";
             case "Stop sharing": return "停止共享";
             case "Stop turn": return "停止本轮";
@@ -827,6 +825,7 @@ final class NativeText {
             case "Take over review": return "接管审核";
             case "Target branch": return "目标分支";
             case "Task permissions": return "任务权限";
+            case "Task question": return "任务提问";
             case "Task sessions; switch to human sessions": return "当前为任务会话，切换到人类会话";
             case "Task settings": return "任务设置";
             case "Tasks": return "任务";
@@ -837,13 +836,13 @@ final class NativeText {
             case "The connection to the server was interrupted. Reconnecting…": return "与服务器的连接中断，正在重新连接…";
             case "The connection to the server was interrupted. Try pairing again.": return "与服务器的连接已中断，请重新配对。";
             case "The first Wiki is being generated. Refresh after it is published.": return "首个 Wiki 正在生成，发布后刷新即可阅读。";
+            case "The last sequence does not match the uploaded meeting chunks": return "最后一个序号与已上传的会议录音片段不符。";
             default: return null;
         }
     }
 
     private static String chinese4(String key) {
         switch (key) {
-            case "The last sequence does not match the uploaded meeting chunks": return "最后一个序号与已上传的会议录音片段不符。";
             case "The meeting needs a complete transcript before notes can be generated": return "生成纪要前需要完整的会议转写。";
             case "The meeting notes changed; review the current suggestions": return "会议纪要已变更，请查看当前的待办建议。";
             case "The next message creates a new chat with the selected agent and converted context.": return "下一条消息将在新聊天中由所选 Agent 继续，并携带转换后的上下文。";
@@ -953,6 +952,7 @@ final class NativeText {
             case "Wait for the running response before using agent commands": return "请等待当前回复结束后再使用 Agent 命令";
             case "Waiting for MCP authorization": return "等待 MCP 授权";
             case "Waiting for project access": return "等待项目授权";
+            case "Waiting for the person who started this turn": return "等待本轮发起者回应";
             case "Web address": return "网页地址";
             case "Web page": return "网页";
             case "Web panel": return "Web";
@@ -996,6 +996,17 @@ final class NativeText {
             case "connecting": return "正在连接";
             case "disabled": return "未启用";
             case "meetings.allSpeakers": return "全部说话人";
+            case "meetings.approvalAgent": return "Agent：{value}";
+            case "meetings.approvalDialogueDisclosure": return "服务器在本地处理音频。校对说话人时，所选模型会收到对话正文、分段编号、时间戳、数字说话人标签及说话人数。正文仍可能包含姓名或其他可识别身份的信息。校对不会发送录音、会议标题或填写的显示名称。";
+            case "meetings.approvalEffort": return "推理强度：{value}";
+            case "meetings.approvalEffortDefault": return "推理强度：CLI 默认";
+            case "meetings.approvalMeeting": return "会议：{title}（{date}）";
+            case "meetings.approvalMeetingID": return "会议 ID：{value}";
+            case "meetings.approvalModel": return "模型：{value}";
+            case "meetings.approvalModelDefault": return "模型：CLI 默认";
+            case "meetings.approvalNotesDisclosure": return "所选模型会收到会议标题、对话稿或原始转录正文、时间戳及说话人标签。对话稿使用数字标签；若使用原始转录，可能会发送在其中手动标注的说话人姓名。正文仍可能含有可识别身份的信息。不会发送录音或对话稿显示名称，也不会将建议待办保存到看板。";
+            case "meetings.approvalSpeakerCount": return "请求的说话人数：{value}";
+            case "meetings.approvalSpeakerNames": return "显示名称（按首次发言顺序）：{value}";
             case "meetings.archive": return "会议档案";
             case "meetings.asrUnavailable": return "开始录音需要服务器语音识别可用。";
             case "meetings.audioError": return "无法播放该录音。";
@@ -1007,7 +1018,7 @@ final class NativeText {
             case "meetings.details": return "会议资料";
             case "meetings.device": return "设备";
             case "meetings.dialogue": return "对话稿";
-            case "meetings.dialogueConfirm": return "对话稿文字将发送给所选模型提供方以校对说话人归属，不会发送音频或在此填写的姓名。校对可能修改对话稿的说话人归属，但不会修改原始转录，也不会修改对话稿的文字和时间戳。";
+            case "meetings.dialogueConfirm": return "校对说话人时，所选模型提供方会收到对话正文、分段编号、时间戳、数字说话人标签和说话人数。正文可能含有可识别身份的信息。校对不会发送录音、会议标题或此处填写的显示名称，也只会修改对话稿中的说话人归属。";
             case "meetings.dialogueDurationLimit": return "录音时长不超过 {minutes} 分钟才能生成对话稿。";
             case "meetings.dialogueEditSpeakerNames": return "编辑对话稿人物姓名";
             case "meetings.dialogueEmpty": return "未生成对话片段。";
@@ -1024,7 +1035,7 @@ final class NativeText {
             case "meetings.dialogueReviewRunning": return "正在校对说话人归属…";
             case "meetings.dialogueReviewUpdated": return "说话人校对已完成。已更新归属的片段数：{count}。";
             case "meetings.dialogueRunning": return "正在生成对话稿…";
-            case "meetings.dialogueSendTo": return "对话稿文字将发送给 {agent} 及其模型提供方以校对说话人归属，不会发送音频或在此填写的姓名。校对可能修改对话稿的说话人归属，但不会修改原始转录，也不会修改对话稿的文字和时间戳。";
+            case "meetings.dialogueSendTo": return "校对说话人时，{agent} 及其模型提供方会收到对话正文、分段编号、时间戳、数字说话人标签和说话人数。正文可能含有可识别身份的信息。校对不会发送录音、会议标题或此处填写的显示名称，也只会修改对话稿中的说话人归属。";
             case "meetings.dialogueSpeaker": return "说话人 {speaker}";
             case "meetings.dialogueSpeakerCount": return "说话人数";
             case "meetings.dialogueSpeakerNameControl": return "请删除姓名中的制表符或其他控制字符。";
@@ -1032,6 +1043,12 @@ final class NativeText {
             case "meetings.dialogueSpeakerNameTooLong": return "每个姓名最多 {count} 个字符。";
             case "meetings.dialogueSpeakerNames": return "人物姓名（选填）";
             case "meetings.dialogueSpeakerShortfall": return "请求识别 {requested} 位说话人，实际检测到 {detected} 位。对话稿按实际检测人数生成。";
+            default: return null;
+        }
+    }
+
+    private static String chinese5(String key) {
+        switch (key) {
             case "meetings.dialogueUnavailable": return "此录音暂不能生成对话稿。";
             case "meetings.discardLocalRecording": return "丢弃本地录音";
             case "meetings.discardLocalRecordingConfirm": return "尚未同步的音频将从此设备永久删除，已上传到服务器的音频不会删除。";
@@ -1043,12 +1060,6 @@ final class NativeText {
             case "meetings.loadNotesAgentsFailed": return "无法加载可用的 Agent。";
             case "meetings.localAccessLost": return "当前无权上传此录音。";
             case "meetings.localActionFailed": return "无法更新本地录音。请重试。";
-            default: return null;
-        }
-    }
-
-    private static String chinese5(String key) {
-        switch (key) {
             case "meetings.localChunkMissing": return "本地录音分片缺失，无法继续上传。";
             case "meetings.localDiscardPending": return "无法完成本地清理。请再次丢弃。";
             case "meetings.localRecordings": return "本地录音";
@@ -1057,7 +1068,6 @@ final class NativeText {
             case "meetings.meeting": return "会议";
             case "meetings.microphoneLevel": return "麦克风音量";
             case "meetings.missingAudio": return "录音中有缺失的片段。";
-            case "meetings.unavailableAudio": return "录音中有片段缺失或损坏，无法播放。";
             case "meetings.noAudio": return "暂无可用录音。";
             case "meetings.noMatches": return "未找到匹配的段落。";
             case "meetings.noNotes": return "暂无纪要。";
@@ -1066,14 +1076,14 @@ final class NativeText {
             case "meetings.noTasks": return "暂无待办建议。";
             case "meetings.noTranscript": return "暂无转录。";
             case "meetings.notes": return "纪要";
-            case "meetings.notesConfirm": return "所选 Agent 会优先使用对话稿生成纪要和待办建议，长文会分批处理。如果没有对话稿，或对话稿超出处理上限，则使用符合上限的原始转录。不会发送录音或在对话稿表单中填写的姓名。";
+            case "meetings.notesConfirm": return "为生成纪要和建议待办，会议标题、正文、时间戳和说话人标签将发送给所选 Agent 及其模型提供方，必要时分批发送。没有可用的对话稿时，会改用符合长度限制的原始转录，其中可能包含手工标注的说话人姓名。正文也可能含有可识别身份的信息。不会发送录音或对话稿显示名称。";
             case "meetings.notesFailed": return "未能生成会议纪要和待办。";
             case "meetings.notesGeneratedBy": return "由 {agent} 生成";
             case "meetings.notesInputDialogue": return "输入来源：对话稿";
             case "meetings.notesInputTranscript": return "输入来源：原始转录";
             case "meetings.notesInputTranscriptFallback": return "输入来源：原始转录（对话稿超出处理上限）";
             case "meetings.notesRunning": return "正在生成纪要和待办…";
-            case "meetings.notesSendTo": return "将优先向 {agent} 及其模型提供方发送对话稿，长文会分批发送。如果没有对话稿，或对话稿超出处理上限，则发送符合上限的原始转录。不会发送录音或在对话稿表单中填写的姓名。";
+            case "meetings.notesSendTo": return "为生成纪要和建议待办，会议标题、正文、时间戳和说话人标签将发送给{agent} 及其模型提供方，必要时分批发送。没有可用的对话稿时，会改用符合长度限制的原始转录，其中可能包含手工标注的说话人姓名。正文也可能含有可识别身份的信息。不会发送录音或对话稿显示名称。";
             case "meetings.notificationsRequired": return "请先允许通知，再录制会议。";
             case "meetings.openNotesChat": return "打开纪要会话";
             case "meetings.openProject": return "打开 {project} 的会议";
@@ -1113,10 +1123,23 @@ final class NativeText {
             case "meetings.tasks": return "待确认待办";
             case "meetings.title": return "会议";
             case "meetings.transcript": return "转录";
+            case "meetings.unavailableAudio": return "录音中有片段缺失或损坏，无法播放。";
             case "meetings.unknownSpeaker": return "未标注说话人";
             case "meetings.updateFailed": return "无法更新会议。";
             case "meetings.uploaded": return "已上传";
             case "stopped": return "已停止";
+            case "tasks.approvalAgentReview": return "审核策略：Agent 审核";
+            case "tasks.approvalHumanConfirmation": return "完成方式：人类确认";
+            case "tasks.approvalHumanReview": return "审核策略：人类审核";
+            case "tasks.approvalMerge": return "交付方式：审核后合入分支";
+            case "tasks.approvalMergeBot": return "合并助手：{name} v{version}（{backend}，模型 {model}，权限 {permissions}）";
+            case "tasks.approvalProject": return "项目：{name}（{id}）";
+            case "tasks.approvalReadOnlyReport": return "交付方式：只读报告（不修改文件，不合入）";
+            case "tasks.approvalRemote": return "远程仓库：{remote} · {upstream}";
+            case "tasks.approvalReviewBot": return "审核助手：{name} v{version}（{backend}，模型 {model}，权限 {permissions}）";
+            case "tasks.approvalTarget": return "目标分支：{target}";
+            case "tasks.approvalWorkBot": return "开发助手：{name} v{version}（{backend}，模型 {model}，权限 {permissions}）";
+            case "tasks.approvalWorktreeOutput": return "交付方式：在 Git 工作树中生成报告或产物（不合入）";
             case "{count} changed documents": return "{count} 篇文档有变更";
             case "{count} failed": return "{count} 项失败";
             case "{count} graph changes": return "{count} 项图谱变更";
@@ -1198,6 +1221,7 @@ final class NativeText {
             case "Analyze the features, flows, states and clients affected by a requirement": return "要件に関わる機能・フロー・状態・クライアントを分析";
             case "Analyze this project for the first time and generate documents and a graph": return "プロジェクトを初めて分析し、文書とグラフを生成";
             case "Android could not keep phone sharing running. Try again from Spool.": return "Android がスマートフォンの共有を維持できませんでした。Spool を開いて、もう一度お試しください。";
+            case "Answer": return "回答";
             case "Answered by {name}": return "{name} が回答しました";
             case "App updates are available in release builds.": return "アプリの更新は正式版 APK で利用できます。";
             case "Appearance and language": return "外観と言語";
@@ -1272,7 +1296,6 @@ final class NativeText {
             case "Checklist extraction creates planning items. It does not start tasks.": return "チェックリストから計画事項を作成します。タスクは開始しません。";
             case "Checks": return "チェック";
             case "Choose 1-31 other people. Groups support up to 32 members.": return "他のメンバーを 1〜31 人選択してください。グループは最大 32 人です。";
-            case "Choose MCP tools for this chat": return "このチャットで使用する MCP を選択";
             case "Choose a Wiki action": return "Wiki の操作を選んでください";
             case "Choose a default assistant for each stage.": return "各ステージの既定のアシスタントを選択します。";
             case "Choose a model for this conversation": return "この会話のモデルを選択";
@@ -1391,7 +1414,7 @@ final class NativeText {
             case "Declined": return "拒否";
             case "Deep research": return "詳細調査";
             case "Default": return "既定";
-            case "Delegate to agents on trusted servers": return "信頼済みサーバーの Agent を呼び出す";
+            case "Delegate to a remote agent": return "リモートエージェントに委任";
             case "Delete": return "削除";
             case "Delete chat": return "チャットを削除";
             case "Delete files": return "ファイルを削除";
@@ -1654,7 +1677,6 @@ final class NativeText {
             case "No conversations yet.": return "チャットはまだありません。";
             case "No goal set.": return "目標は設定されていません。";
             case "No linked documents": return "関連ドキュメントはありません";
-            case "No matching MCP tools": return "一致する MCP ツールがありません";
             case "No matching agent commands": return "一致するエージェントコマンドはありません";
             case "No matching documents": return "一致するドキュメントはありません";
             case "No other people online.": return "他にオンラインのメンバーはいません。";
@@ -1665,7 +1687,6 @@ final class NativeText {
             case "No servers yet.": return "サーバーがまだありません。";
             case "No tasks yet": return "タスクはありません";
             case "No textual changes.": return "テキストの変更はありません。";
-            case "No trusted servers available": return "利用可能な信頼済みサーバーがありません";
             case "No validation checks configured.": return "検証チェックはまだ設定されていません。";
             case "None": return "なし";
             case "Not applied": return "未反映";
@@ -1758,14 +1779,14 @@ final class NativeText {
             case "Queued messages": return "待機中のメッセージ";
             case "Ran command": return "コマンドを実行";
             case "Ran commands": return "コマンドを実行";
+            case "Raw input": return "元の入力";
+            case "Raw output": return "元の出力";
             default: return null;
         }
     }
 
     private static String japanese3(String key) {
         switch (key) {
-            case "Raw input": return "元の入力";
-            case "Raw output": return "元の出力";
             case "Read": return "読む";
             case "Read files": return "ファイルを読み取り";
             case "Read the documents and check source code when needed to answer": return "文書を読み、必要に応じてソースを確認して回答";
@@ -1798,7 +1819,6 @@ final class NativeText {
             case "Remote desktop": return "リモートデスクトップ";
             case "Remote history": return "リモート履歴";
             case "Remove": return "削除";
-            case "Remove remote agent MCP": return "リモート Agent MCP を削除";
             case "Remove remote target": return "リモート送信先を解除";
             case "Remove {name}": return "{name}を削除";
             case "Removed": return "削除";
@@ -1935,6 +1955,7 @@ final class NativeText {
             case "Stay here": return "ここに留まる";
             case "Steer": return "ステア";
             case "Stop": return "停止";
+            case "Stop a remote agent task": return "リモートエージェントのタスクを停止";
             case "Stop response": return "応答を停止";
             case "Stop sharing": return "共有を停止";
             case "Stop turn": return "ターンを停止";
@@ -1954,6 +1975,7 @@ final class NativeText {
             case "Take over review": return "レビューを引き継ぐ";
             case "Target branch": return "対象ブランチ";
             case "Task permissions": return "タスクの権限";
+            case "Task question": return "タスクについての質問";
             case "Task sessions; switch to human sessions": return "タスクセッション。人間のセッションに切り替え";
             case "Task settings": return "タスク設定";
             case "Tasks": return "タスク";
@@ -1964,13 +1986,13 @@ final class NativeText {
             case "The connection to the server was interrupted. Reconnecting…": return "サーバーとの接続が中断されました。再接続中…";
             case "The connection to the server was interrupted. Try pairing again.": return "サーバーとの接続が中断されました。もう一度ペア設定してください。";
             case "The first Wiki is being generated. Refresh after it is published.": return "最初の Wiki を生成中です。公開後に更新してください。";
+            case "The last sequence does not match the uploaded meeting chunks": return "最後の連番がアップロード済みの会議録音チャンクと一致しません。";
             default: return null;
         }
     }
 
     private static String japanese4(String key) {
         switch (key) {
-            case "The last sequence does not match the uploaded meeting chunks": return "最後の連番がアップロード済みの会議録音チャンクと一致しません。";
             case "The meeting needs a complete transcript before notes can be generated": return "議事録を作成するには、会議の文字起こしが完了している必要があります。";
             case "The meeting notes changed; review the current suggestions": return "議事録が変更されました。現在のタスク候補を確認してください。";
             case "The next message creates a new chat with the selected agent and converted context.": return "次のメッセージで、変換したコンテキストを引き継ぐ新しいチャットを作成します。";
@@ -2080,6 +2102,7 @@ final class NativeText {
             case "Wait for the running response before using agent commands": return "現在の応答が完了してからエージェントコマンドを使用してください";
             case "Waiting for MCP authorization": return "MCP の承認を待機中";
             case "Waiting for project access": return "プロジェクトへのアクセスを待機中";
+            case "Waiting for the person who started this turn": return "このターンを開始したユーザーの応答待ち";
             case "Web address": return "Web アドレス";
             case "Web page": return "Web ページ";
             case "Web panel": return "Web";
@@ -2123,6 +2146,17 @@ final class NativeText {
             case "connecting": return "connecting";
             case "disabled": return "disabled";
             case "meetings.allSpeakers": return "すべての話者";
+            case "meetings.approvalAgent": return "エージェント：{value}";
+            case "meetings.approvalDialogueDisclosure": return "音声はサーバー上で処理されます。話者の確認では、選択したモデルに対話本文、区間 ID、タイムスタンプ、番号による話者ラベル、話者数が送られます。本文には氏名など個人を識別できる情報が含まれる場合があります。録音、会議のタイトル、入力した表示名は話者の確認には送られません。";
+            case "meetings.approvalEffort": return "推論強度：{value}";
+            case "meetings.approvalEffortDefault": return "推論強度：CLI の既定値";
+            case "meetings.approvalMeeting": return "会議：{title}（{date}）";
+            case "meetings.approvalMeetingID": return "会議 ID：{value}";
+            case "meetings.approvalModel": return "モデル：{value}";
+            case "meetings.approvalModelDefault": return "モデル：CLI の既定値";
+            case "meetings.approvalNotesDisclosure": return "選択したモデルに会議のタイトル、対話稿または元の文字起こしの本文、タイムスタンプ、話者ラベルが送られます。対話稿では番号が使われますが、元の文字起こしを使う場合は手動で設定した話者名が送られることがあります。本文には個人を識別できる情報が含まれる場合があります。録音や対話稿の表示名は送られず、提案されたタスクはボードに保存されません。";
+            case "meetings.approvalSpeakerCount": return "指定した話者数：{value}";
+            case "meetings.approvalSpeakerNames": return "表示名（最初に発言した順）：{value}";
             case "meetings.archive": return "会議アーカイブ";
             case "meetings.asrUnavailable": return "録音の開始にはサーバーの文字起こし機能が必要です。";
             case "meetings.audioError": return "録音を再生できませんでした。";
@@ -2134,7 +2168,7 @@ final class NativeText {
             case "meetings.details": return "会議の詳細";
             case "meetings.device": return "端末";
             case "meetings.dialogue": return "対話稿";
-            case "meetings.dialogueConfirm": return "話者の割り当てを校正するため、対話稿のテキストを選択したモデル提供元に送信します。音声やここで入力した名前は送信されません。対話稿の話者の割り当ては変更されることがありますが、元の文字起こしや対話稿のテキスト、タイムスタンプは変更されません。";
+            case "meetings.dialogueConfirm": return "話者の確認では、選択したモデルの提供元に対話本文、区間 ID、タイムスタンプ、番号による話者ラベル、話者数が送られます。本文には個人を識別できる情報が含まれる場合があります。録音、会議のタイトル、ここで入力した表示名は送られません。確認によって変わるのは対話稿の話者の割り当てだけです。";
             case "meetings.dialogueDurationLimit": return "対話稿は {minutes} 分以内の録音で生成できます。";
             case "meetings.dialogueEditSpeakerNames": return "対話稿の話者名を編集";
             case "meetings.dialogueEmpty": return "対話の区間は生成されませんでした。";
@@ -2151,7 +2185,7 @@ final class NativeText {
             case "meetings.dialogueReviewRunning": return "話者の割り当てを校正しています…";
             case "meetings.dialogueReviewUpdated": return "話者の校正が完了しました。割り当てを更新した区間数: {count}。";
             case "meetings.dialogueRunning": return "対話稿を生成しています…";
-            case "meetings.dialogueSendTo": return "話者の割り当てを校正するため、対話稿のテキストを {agent} とそのモデル提供元に送信します。音声やここで入力した名前は送信されません。対話稿の話者の割り当ては変更されることがありますが、元の文字起こしや対話稿のテキスト、タイムスタンプは変更されません。";
+            case "meetings.dialogueSendTo": return "話者の確認では、{agent} とそのモデルの提供元に対話本文、区間 ID、タイムスタンプ、番号による話者ラベル、話者数が送られます。本文には個人を識別できる情報が含まれる場合があります。録音、会議のタイトル、ここで入力した表示名は送られません。確認によって変わるのは対話稿の話者の割り当てだけです。";
             case "meetings.dialogueSpeaker": return "話者 {speaker}";
             case "meetings.dialogueSpeakerCount": return "話者の人数";
             case "meetings.dialogueSpeakerNameControl": return "名前からタブなどの制御文字を取り除いてください。";
@@ -2159,6 +2193,12 @@ final class NativeText {
             case "meetings.dialogueSpeakerNameTooLong": return "各話者名は {count} 文字以内で入力してください。";
             case "meetings.dialogueSpeakerNames": return "話者名（任意）";
             case "meetings.dialogueSpeakerShortfall": return "指定した話者数は {requested} 人ですが、検出されたのは {detected} 人です。対話稿には検出された人数が使われます。";
+            default: return null;
+        }
+    }
+
+    private static String japanese5(String key) {
+        switch (key) {
             case "meetings.dialogueUnavailable": return "この録音では対話稿を生成できません。";
             case "meetings.discardLocalRecording": return "ローカル録音を破棄";
             case "meetings.discardLocalRecordingConfirm": return "未同期の音声はこの端末から完全に削除されます。サーバーにアップロード済みの音声は保持されます。";
@@ -2170,12 +2210,6 @@ final class NativeText {
             case "meetings.loadNotesAgentsFailed": return "利用可能なエージェントを読み込めませんでした。";
             case "meetings.localAccessLost": return "この録音をアップロードする権限がありません。";
             case "meetings.localActionFailed": return "ローカル録音を更新できませんでした。もう一度お試しください。";
-            default: return null;
-        }
-    }
-
-    private static String japanese5(String key) {
-        switch (key) {
             case "meetings.localChunkMissing": return "ローカル録音の一部が見つからないため、アップロードを続行できません。";
             case "meetings.localDiscardPending": return "端末から削除できませんでした。もう一度破棄してください。";
             case "meetings.localRecordings": return "ローカル録音";
@@ -2184,7 +2218,6 @@ final class NativeText {
             case "meetings.meeting": return "会議";
             case "meetings.microphoneLevel": return "マイク入力レベル";
             case "meetings.missingAudio": return "録音に欠けている区間があります。";
-            case "meetings.unavailableAudio": return "録音の一部が欠落または破損しているため、再生できません。";
             case "meetings.noAudio": return "利用できる録音はまだありません。";
             case "meetings.noMatches": return "一致する区間がありません。";
             case "meetings.noNotes": return "議事録はまだありません。";
@@ -2193,14 +2226,14 @@ final class NativeText {
             case "meetings.noTasks": return "タスク候補はまだありません。";
             case "meetings.noTranscript": return "文字起こしはまだありません。";
             case "meetings.notes": return "議事録";
-            case "meetings.notesConfirm": return "選択したエージェントは対話稿を使って議事録とタスク候補を作成し、長いテキストは分割して処理します。対話稿がないか、処理上限を超える場合は、上限内であれば元の文字起こしを使います。録音や対話稿のフォームに入力した名前は送信されません。";
+            case "meetings.notesConfirm": return "議事録とタスク案の作成では、選択したエージェントとそのモデルの提供元に会議のタイトル、本文、タイムスタンプ、話者ラベルが送られます。必要に応じて分割して送信します。使用できる対話稿がない場合は、上限内であれば元の文字起こしを使います。手動で設定した話者名が含まれる場合があります。本文には個人を識別できる情報が含まれる場合があります。録音や対話稿の表示名は送られません。";
             case "meetings.notesFailed": return "議事録とタスクを作成できませんでした。";
             case "meetings.notesGeneratedBy": return "{agent} が作成";
             case "meetings.notesInputDialogue": return "入力元：対話稿";
             case "meetings.notesInputTranscript": return "入力元：元の文字起こし";
             case "meetings.notesInputTranscriptFallback": return "入力元：元の文字起こし（対話稿が処理上限を超過）";
             case "meetings.notesRunning": return "議事録とタスクを作成しています…";
-            case "meetings.notesSendTo": return "対話稿を {agent} とそのモデル提供元に送信し、長いテキストは分割して送ります。対話稿がないか、処理上限を超える場合は、上限内であれば元の文字起こしを送信します。録音や対話稿のフォームに入力した名前は送信されません。";
+            case "meetings.notesSendTo": return "議事録とタスク案の作成では、{agent} とそのモデルの提供元に会議のタイトル、本文、タイムスタンプ、話者ラベルが送られます。必要に応じて分割して送信します。使用できる対話稿がない場合は、上限内であれば元の文字起こしを使います。手動で設定した話者名が含まれる場合があります。本文には個人を識別できる情報が含まれる場合があります。録音や対話稿の表示名は送られません。";
             case "meetings.notificationsRequired": return "会議を録音する前に通知を許可してください。";
             case "meetings.openNotesChat": return "議事録のチャットを開く";
             case "meetings.openProject": return "{project} の会議を開く";
@@ -2240,10 +2273,23 @@ final class NativeText {
             case "meetings.tasks": return "タスク候補";
             case "meetings.title": return "会議";
             case "meetings.transcript": return "文字起こし";
+            case "meetings.unavailableAudio": return "録音の一部が欠落または破損しているため、再生できません。";
             case "meetings.unknownSpeaker": return "未割り当ての話者";
             case "meetings.updateFailed": return "会議を更新できませんでした。";
             case "meetings.uploaded": return "アップロード済み";
             case "stopped": return "stopped";
+            case "tasks.approvalAgentReview": return "レビュー方針：Agent によるレビュー";
+            case "tasks.approvalHumanConfirmation": return "完了条件：人による確認";
+            case "tasks.approvalHumanReview": return "レビュー方針：人によるレビュー";
+            case "tasks.approvalMerge": return "納品方法：ブランチへマージ";
+            case "tasks.approvalMergeBot": return "マージ Bot：{name} v{version}（{backend}、モデル {model}、権限 {permissions}）";
+            case "tasks.approvalProject": return "プロジェクト：{name}（{id}）";
+            case "tasks.approvalReadOnlyReport": return "納品方法：読み取り専用レポート（ファイルの変更・マージなし）";
+            case "tasks.approvalRemote": return "リモート：{remote} · {upstream}";
+            case "tasks.approvalReviewBot": return "レビュー Bot：{name} v{version}（{backend}、モデル {model}、権限 {permissions}）";
+            case "tasks.approvalTarget": return "対象ブランチ：{target}";
+            case "tasks.approvalWorkBot": return "開発 Bot：{name} v{version}（{backend}、モデル {model}、権限 {permissions}）";
+            case "tasks.approvalWorktreeOutput": return "納品方法：Git ワークツリーで作成するレポートまたは成果物（マージなし）";
             case "{count} changed documents": return "{count} 件のドキュメントに変更";
             case "{count} failed": return "{count} 件失敗";
             case "{count} graph changes": return "{count} 件のグラフ変更";
@@ -2272,6 +2318,17 @@ final class NativeText {
             case "The server rejected this meeting recording": return "The server rejected this meeting recording.";
             case "Web panel": return "Web";
             case "meetings.allSpeakers": return "All speakers";
+            case "meetings.approvalAgent": return "Agent: {value}";
+            case "meetings.approvalDialogueDisclosure": return "The server processes the audio locally. For speaker review, the selected model receives dialogue text, segment IDs, timestamps, numeric speaker labels and the speaker count. The text can still contain names or other identifying details. The recording, meeting title and entered display names are not sent for speaker review.";
+            case "meetings.approvalEffort": return "Reasoning effort: {value}";
+            case "meetings.approvalEffortDefault": return "Reasoning effort: CLI default";
+            case "meetings.approvalMeeting": return "Meeting: {title} ({date})";
+            case "meetings.approvalMeetingID": return "Meeting ID: {value}";
+            case "meetings.approvalModel": return "Model: {value}";
+            case "meetings.approvalModelDefault": return "Model: CLI default";
+            case "meetings.approvalNotesDisclosure": return "The selected model receives the meeting title, dialogue or original transcript text, timestamps and speaker labels. Dialogue uses numbered labels; if the original transcript is used, names manually assigned to speakers there may be sent. The text can still contain identifying details. The recording and dialogue display names are not sent, and suggested tasks are not saved to the board.";
+            case "meetings.approvalSpeakerCount": return "Requested speaker count: {value}";
+            case "meetings.approvalSpeakerNames": return "Display names (in first-speaking order): {value}";
             case "meetings.archive": return "Meeting archive";
             case "meetings.asrUnavailable": return "New recording requires server transcription to be available.";
             case "meetings.audioError": return "Could not play this audio.";
@@ -2283,7 +2340,7 @@ final class NativeText {
             case "meetings.details": return "Meeting details";
             case "meetings.device": return "Device";
             case "meetings.dialogue": return "Dialogue draft";
-            case "meetings.dialogueConfirm": return "The dialogue draft text will be sent to the selected model provider for speaker review. No audio or names entered here will be sent. The review may change speaker assignments in the dialogue draft, but will not change the original transcript or the dialogue draft’s text and timestamps.";
+            case "meetings.dialogueConfirm": return "For speaker review, dialogue text, segment IDs, timestamps, numeric speaker labels and the speaker count are sent to the selected model provider. The text may contain identifying details. No recording, meeting title or names entered here are sent for review. The review only changes speaker assignments in the dialogue draft.";
             case "meetings.dialogueDurationLimit": return "Dialogue drafts are available for recordings up to {minutes} minutes long.";
             case "meetings.dialogueEditSpeakerNames": return "Edit dialogue speaker names";
             case "meetings.dialogueEmpty": return "No dialogue segments were generated.";
@@ -2300,7 +2357,7 @@ final class NativeText {
             case "meetings.dialogueReviewRunning": return "Reviewing speaker assignments…";
             case "meetings.dialogueReviewUpdated": return "Speaker review complete. Assignments updated: {count}.";
             case "meetings.dialogueRunning": return "Generating the dialogue draft…";
-            case "meetings.dialogueSendTo": return "The dialogue draft text will be sent to {agent} and its model provider for speaker review. No audio or names entered here will be sent. The review may change speaker assignments in the dialogue draft, but will not change the original transcript or the dialogue draft’s text and timestamps.";
+            case "meetings.dialogueSendTo": return "For speaker review, dialogue text, segment IDs, timestamps, numeric speaker labels and the speaker count are sent to {agent} and its model provider. The text may contain identifying details. No recording, meeting title or names entered here are sent for review. The review only changes speaker assignments in the dialogue draft.";
             case "meetings.dialogueSpeaker": return "Speaker {speaker}";
             case "meetings.dialogueSpeakerCount": return "Number of speakers";
             case "meetings.dialogueSpeakerNameControl": return "Remove tabs and other control characters from the name.";
@@ -2327,7 +2384,6 @@ final class NativeText {
             case "meetings.meeting": return "Meeting";
             case "meetings.microphoneLevel": return "Microphone level";
             case "meetings.missingAudio": return "Some parts of the recording are missing.";
-            case "meetings.unavailableAudio": return "Part of the recording is missing or damaged and cannot be played.";
             case "meetings.noAudio": return "No audio is available yet.";
             case "meetings.noMatches": return "No matching segments.";
             case "meetings.noNotes": return "No notes yet.";
@@ -2336,14 +2392,14 @@ final class NativeText {
             case "meetings.noTasks": return "No suggested tasks yet.";
             case "meetings.noTranscript": return "No transcript yet.";
             case "meetings.notes": return "Notes";
-            case "meetings.notesConfirm": return "The selected Agent will use the dialogue draft to generate notes and suggested tasks, splitting long text into batches. If the draft is missing or exceeds the processing limit, the original transcript will be used if it fits. No audio or names entered in the dialogue form will be sent.";
+            case "meetings.notesConfirm": return "For notes and suggested tasks, the meeting title, text, timestamps and speaker labels are sent to the selected Agent and its model provider, in batches if needed. If there is no usable dialogue draft, the original transcript is used if it fits, and may include manually assigned speaker names. The text may contain identifying details. No recording or dialogue display names are sent.";
             case "meetings.notesFailed": return "Could not generate meeting notes and tasks.";
             case "meetings.notesGeneratedBy": return "Generated by {agent}";
             case "meetings.notesInputDialogue": return "Input: Dialogue draft";
             case "meetings.notesInputTranscript": return "Input: Original transcript";
             case "meetings.notesInputTranscriptFallback": return "Input: Original transcript (the dialogue draft exceeded the processing limit)";
             case "meetings.notesRunning": return "Generating notes and tasks…";
-            case "meetings.notesSendTo": return "The dialogue draft will be sent to {agent} and its model provider, in batches if needed. If the draft is missing or exceeds the processing limit, the original transcript will be sent if it fits. No audio or names entered in the dialogue form will be sent.";
+            case "meetings.notesSendTo": return "For notes and suggested tasks, the meeting title, text, timestamps and speaker labels are sent to {agent} and its model provider, in batches if needed. If there is no usable dialogue draft, the original transcript is used if it fits, and may include manually assigned speaker names. The text may contain identifying details. No recording or dialogue display names are sent.";
             case "meetings.notificationsRequired": return "Allow notifications before recording a meeting.";
             case "meetings.openNotesChat": return "Open notes chat";
             case "meetings.openProject": return "Open meetings for {project}";
@@ -2383,9 +2439,22 @@ final class NativeText {
             case "meetings.tasks": return "Suggested tasks";
             case "meetings.title": return "Meetings";
             case "meetings.transcript": return "Transcript";
+            case "meetings.unavailableAudio": return "Part of the recording is missing or damaged and cannot be played.";
             case "meetings.unknownSpeaker": return "Unassigned speaker";
             case "meetings.updateFailed": return "Could not update the meeting.";
             case "meetings.uploaded": return "Uploaded";
+            case "tasks.approvalAgentReview": return "Review policy: Agent review";
+            case "tasks.approvalHumanConfirmation": return "Completion: Human confirmation";
+            case "tasks.approvalHumanReview": return "Review policy: Human review";
+            case "tasks.approvalMerge": return "Delivery: Merge into branch";
+            case "tasks.approvalMergeBot": return "Merge Bot: {name} v{version} ({backend}, model {model}, permissions {permissions})";
+            case "tasks.approvalProject": return "Project: {name} ({id})";
+            case "tasks.approvalReadOnlyReport": return "Delivery: Read-only report (no file changes or merge)";
+            case "tasks.approvalRemote": return "Remote: {remote} · {upstream}";
+            case "tasks.approvalReviewBot": return "Review Bot: {name} v{version} ({backend}, model {model}, permissions {permissions})";
+            case "tasks.approvalTarget": return "Target branch: {target}";
+            case "tasks.approvalWorkBot": return "Development Bot: {name} v{version} ({backend}, model {model}, permissions {permissions})";
+            case "tasks.approvalWorktreeOutput": return "Delivery: Report or artifact in a Git worktree (no merge)";
             default: return null;
         }
     }

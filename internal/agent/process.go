@@ -404,6 +404,9 @@ type agentProcess struct {
 	initialized         bool
 	claudeGoalSupported bool
 	codexNotesOnly      bool
+	codexModelReceiver  string // verified once when this native thread is opened
+	codexPlanning       bool
+	codexRestrictWrites func()
 	claudeCommands      []chatmodel.SlashCommand
 	sessionID           string
 	model               string
@@ -419,6 +422,7 @@ type agentProcess struct {
 	writeMu       sync.Mutex
 	steerMu       sync.Mutex
 	steerActive   bool
+	steerAppTurn  string
 	steerTurn     string
 	steerThread   string
 	steerSeq      int
@@ -435,10 +439,14 @@ func startAgentProcess(ctx context.Context, request AgentRequest) (*agentProcess
 		return nil, fmt.Errorf("unsupported_bot_policy: this backend has no verified read-only review policy")
 	}
 	cleanupMCP := func() {}
-	if err := validateMCP(requestMCP(request)); err != nil {
+	mcp := requestMCP(request)
+	if err := validateMCP(mcp); err != nil {
 		return nil, err
 	}
 	args := []string{"app-server", "--listen", "stdio://", "--config", "sandbox_workspace_write.network_access=false"}
+	if request.MeetingReceiver != "" {
+		args = append(args, "--config", `openai_base_url="`+request.MeetingReceiver+`"`)
+	}
 	if request.Backend == chatmodel.BackendClaude {
 		args = []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages"}
 		if request.NotesOnly {
@@ -464,8 +472,8 @@ func startAgentProcess(ctx context.Context, request AgentRequest) (*agentProcess
 		if !request.SummaryOnly && !request.NotesOnly && request.SystemPrompt != "" {
 			args = append(args, "--append-system-prompt", request.SystemPrompt)
 		}
-		if request.MCP != nil && !request.SummaryOnly {
-			path, cleanup, err := claudeMCPConfig(*request.MCP)
+		if mcp != (MCPServer{}) {
+			path, cleanup, err := claudeMCPConfig(mcp)
 			if err != nil {
 				return nil, err
 			}
@@ -481,10 +489,13 @@ func startAgentProcess(ctx context.Context, request AgentRequest) (*agentProcess
 		cleanupMCP()
 		return nil, err
 	}
-	cmd.Env = env
-	if request.MCP != nil && !request.SummaryOnly {
-		cmd.Env = slices.DeleteFunc(cmd.Env, func(value string) bool { return strings.HasPrefix(value, "SPOOL_AGENT_MCP_AUTHORIZATION=") })
-		cmd.Env = append(cmd.Env, "SPOOL_AGENT_MCP_AUTHORIZATION=Bearer "+request.MCP.Token)
+	cmd.Env = slices.DeleteFunc(env, func(value string) bool { return strings.HasPrefix(value, "SPOOL_AGENT_MCP_AUTHORIZATION=") })
+	if mcp != (MCPServer{}) {
+		if request.Backend == chatmodel.BackendCodex {
+			cmd.Env = append(cmd.Env, "SPOOL_AGENT_MCP_AUTHORIZATION=Bearer "+mcp.Token)
+		} else if !slices.ContainsFunc(cmd.Env, func(value string) bool { return strings.HasPrefix(value, "MCP_TOOL_TIMEOUT=") }) {
+			cmd.Env = append(cmd.Env, "MCP_TOOL_TIMEOUT=250000")
+		}
 	}
 	cmd.WaitDelay = agentExitGracePeriod
 	stdin, err := cmd.StdinPipe()

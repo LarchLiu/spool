@@ -28,7 +28,7 @@ func validateGoalInput(input messageInput) error {
 	return nil
 }
 
-func (a *App) goalCommandResponse(w http.ResponseWriter, r *http.Request, chat chatmodel.Session) {
+func (a *App) goalCommandResponse(w http.ResponseWriter, r *http.Request, chat chatmodel.Session, identity authIdentity) {
 	var input struct {
 		Action string `json:"action"`
 	}
@@ -82,10 +82,16 @@ func (a *App) goalCommandResponse(w http.ResponseWriter, r *http.Request, chat c
 	if input.Action == "clear" {
 		prompt += " clear"
 	}
+	mcp, err := a.prepareInactiveAgentMCP(identity, chat.ID)
+	if err != nil {
+		apiError(w, 500, "Could not prepare agent tools")
+		return
+	}
 	result, err := a.runner.Run(ctx, agent.AgentRequest{
 		ChatID: chat.ID, Backend: chat.Backend, Binary: binary, WorkingDirectory: directory,
 		NativeSessionID: chat.NativeSessionID, NativeSessionPath: chat.NativeSessionPath,
 		Prompt: prompt, Model: chat.Model, ReasoningEffort: chat.ReasoningEffort, PermissionMode: chat.PermissionMode,
+		MCP: mcp,
 	}, nil)
 	if err != nil {
 		apiError(w, 409, err.Error())

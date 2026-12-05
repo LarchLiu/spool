@@ -33,10 +33,10 @@ type pushSubscription struct {
 }
 
 type pushJob struct {
-	chatID, turnID, approvalID, kind string
-	messageFrom, messageTo           string
-	recipients                       []string
-	queuedAt                         time.Time
+	chatID, turnID, approvalID, kind      string
+	approvalActor, messageFrom, messageTo string
+	recipients                            []string
+	queuedAt                              time.Time
 }
 
 func (a *App) enqueueMessagePush(message directMessage, recipients []string) {
@@ -321,7 +321,8 @@ func (a *App) pushJobCurrent(job pushJob) bool {
 	a.liveMu.Lock()
 	defer a.liveMu.Unlock()
 	pending := a.approvals[job.approvalID]
-	return pending != nil && !pending.decided && pending.chatID == job.chatID && pending.turnID == job.turnID
+	return pending != nil && !pending.decided && (pending.ctx == nil || pending.ctx.Err() == nil) &&
+		pending.chatID == job.chatID && pending.turnID == job.turnID && pending.actor == job.approvalActor
 }
 
 func (a *App) deliverPushJob(ctx context.Context, job pushJob) {
@@ -385,7 +386,10 @@ func (a *App) canReceivePush(user string, job pushJob) bool {
 	if job.kind == "group_message" {
 		return a.directMessages.canNotifyGroup(job.messageFrom, user, job.messageTo)
 	}
-	return a.store.CanAccessChat(user, job.chatID) && (job.kind != "approval" || a.store.CanControlChat(user, job.chatID))
+	if job.kind == "approval" && ((job.approvalActor != "" && job.approvalActor != user) || !a.store.CanControlChat(user, job.chatID)) {
+		return false
+	}
+	return a.store.CanAccessChat(user, job.chatID)
 }
 
 func pushDisplayName(value string) string {

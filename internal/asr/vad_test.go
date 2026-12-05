@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestVADRepairRejectsAndReportsBrokenResources(t *testing.T) {
@@ -63,6 +64,74 @@ done
 	}
 	if !m.Status().MeetingTranscriptionInstalled || !m.SegmentsAvailable() {
 		t.Fatal("repair did not restore meeting transcription")
+	}
+}
+
+func TestMeetingTranscriptionStatusCancelsProbeWithoutCachingFailure(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires a POSIX transcription fixture")
+	}
+	root := t.TempDir()
+	m := New(root, nil)
+	files := m.speechFiles()
+	started := filepath.Join(root, "probe-started")
+	t.Setenv("SPOOL_TEST_VAD_STARTED", started)
+	writeASRTestFiles(t, root, map[string]string{
+		"bin/" + filepath.Base(files.offlineBinary()): "offline",
+		"bin/" + filepath.Base(files.vadOfflineBinary()): `#!/bin/sh
+			if [ ! -f "$SPOOL_TEST_VAD_STARTED" ]; then
+				: > "$SPOOL_TEST_VAD_STARTED"
+				exec sleep 60
+			fi
+		`,
+		"models/sensevoice-small-int8/model.int8.onnx": "model",
+		"models/sensevoice-small-int8/tokens.txt":      "tokens",
+		"models/silero_vad.onnx":                       "vad",
+	})
+	if err := os.Chmod(files.vadOfflineBinary(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	result := make(chan error, 1)
+	go func() { _, err := m.MeetingTranscriptionStatus(ctx); result <- err }()
+	for deadline := time.Now().Add(5 * time.Second); !isRegularFile(started); {
+		if time.Now().After(deadline) {
+			cancel()
+			t.Fatalf("VAD probe never ran: %v", <-result)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	statusResult := make(chan Status, 1)
+	go func() { statusResult <- m.Status() }()
+	select {
+	case status := <-statusResult:
+		if !status.Installed || !status.Running {
+			t.Fatalf("ordinary status did not return the current snapshot: %+v", status)
+		}
+	case <-time.After(time.Second):
+		cancel()
+		<-statusResult
+		t.Fatal("ordinary status blocked behind a busy VAD probe")
+	}
+	// An explicit check waits for the current probe, but still honors its own
+	// deadline without interfering with the caller that owns the probe.
+	queued, stopQueued := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer stopQueued()
+	if _, err := m.MeetingTranscriptionStatus(queued); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("queued VAD probe returned %v, want context.DeadlineExceeded", err)
+	}
+	cancel()
+	select {
+	case err := <-result:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("probe returned %v, want context.Canceled", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("canceled VAD probe did not stop")
+	}
+	if status, err := m.MeetingTranscriptionStatus(t.Context()); err != nil || !status.MeetingTranscriptionInstalled || status.Running {
+		t.Fatalf("canceled probe poisoned the next check: %+v, %v", status, err)
 	}
 }
 

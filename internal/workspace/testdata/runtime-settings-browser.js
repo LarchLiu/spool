@@ -26,7 +26,7 @@
  }
  await commit('历史缓存大小（MiB）', '128', 'history_cache_mib');
  const commands = fixture.commands.slice(initialCommands);
- if (commands.length !== 4 || commands.some(command => command.kind !== 'save-settings')) throw new Error('Runtime edits requested another action');
+ if (commands.length !== 4 || commands.some((command, i) => command.kind !== 'save-settings' || command.settings || Object.keys(command.settings_patch).join() !== (i < 3 ? 'idle_minutes' : 'history_cache_mib'))) throw new Error('Runtime edits did not send individual field patches');
  if (fixture.snapshot.settings.port !== original.port || fixture.snapshot.settings.auto_start !== original.auto_start) throw new Error('Runtime edits changed unrelated settings');
  if (!about().textContent.includes('修改立即生效，无需重启服务，也不会中断正在执行的任务。')) throw new Error('Runtime settings do not explain immediate application');
  document.querySelector('[data-section="Service"]').click();

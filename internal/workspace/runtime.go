@@ -58,6 +58,7 @@ type Service struct {
 	asr                 *asr.Manager
 	voiceStorageErr     error
 	voiceReclaimPending bool
+	desktopCodeModeHost desktopCodeModeHost
 	adb                 *adbbridge.Manager
 	relay               *relayRuntime
 	relayRegistering    bool
@@ -190,12 +191,9 @@ func (s *Service) applyRuntimeSettingsLocked(settings Settings) {
 	if s.runner == nil {
 		return
 	}
-	if s.activeSettings.IdleMinutes != settings.IdleMinutes {
-		s.runner.SetIdleTimeout(time.Duration(settings.IdleMinutes) * time.Minute)
-	}
-	s.activeSettings.IdleMinutes, s.activeSettings.ADBBridgeEnabled, s.activeSettings.ASREnabled = settings.IdleMinutes, settings.ADBBridgeEnabled, settings.ASREnabled
+	s.applyAgentIdleMinutesLocked(settings.IdleMinutes)
+	s.activeSettings.ADBBridgeEnabled, s.activeSettings.ASREnabled = settings.ADBBridgeEnabled, settings.ASREnabled
 	s.app.configMu.Lock()
-	s.app.settings.IdleMinutes = settings.IdleMinutes
 	s.app.settings.ASREnabled = settings.ASREnabled
 	s.app.configMu.Unlock()
 	s.app.setADBBridgeEnabled(settings.ADBBridgeEnabled)
@@ -203,6 +201,16 @@ func (s *Service) applyRuntimeSettingsLocked(settings Settings) {
 		s.asr.SetEnabled(settings.ASREnabled)
 		s.Store.changes.publish(changeASR)
 	}
+}
+
+func (s *Service) applyAgentIdleMinutesLocked(minutes int) {
+	if s.activeSettings.IdleMinutes != minutes {
+		s.runner.SetIdleTimeout(time.Duration(minutes) * time.Minute)
+	}
+	s.activeSettings.IdleMinutes = minutes
+	s.app.configMu.Lock()
+	s.app.settings.IdleMinutes = minutes
+	s.app.configMu.Unlock()
 }
 
 func (s *Service) Start() error {
@@ -268,7 +276,12 @@ func (s *Service) startWithSettingsLocked(settings Settings) error {
 	app.startProjectTasks()
 	app.startMeetingWorker()
 	app.startFederation()
-	server := &http.Server{Handler: app, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 1 << 20}
+	app.desktopCodeMode = &s.desktopCodeModeHost
+	app.beginASRRepair = s.beginCodeModeASRRepair
+	app.applyDesktopSettings = s.applyDesktopCodeModeSettings
+	server := &http.Server{Handler: app, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 1 << 20,
+		BaseContext: privateDesktopBaseContext(localListener),
+	}
 	s.server = server
 	s.app = app
 	s.runner = runner

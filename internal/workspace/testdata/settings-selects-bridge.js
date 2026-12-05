@@ -135,7 +135,9 @@ window.mygo = {
         snapshot.status.ASR.meeting_transcription_installed = true;
       };
     }
-    if (command.kind === "save-appearance") snapshot.preferences = command.preferences;
+    if (command.kind === "save-appearance") {
+      snapshot.preferences = command.preferences_patch ? { ...snapshot.preferences, ...command.preferences_patch } : command.preferences;
+    }
     if (command.kind === "navigate") snapshot.section = command.section;
     if (command.kind === "save-project") {
       const project = { ...command.project, id: command.project.id || "new-project" };
@@ -154,7 +156,7 @@ window.mygo = {
     }
     if (command.kind === "save-github") snapshot.github_path = command.path;
     if (command.kind === "save-settings") {
-      snapshot.settings = command.settings;
+      snapshot.settings = command.settings_patch ? { ...snapshot.settings, ...command.settings_patch } : command.settings;
       refreshPending();
     }
     if (command.kind === "save-tsnet-auth-key") {

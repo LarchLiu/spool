@@ -103,21 +103,30 @@ func sameDialogueAssets(a, b []dialogueAsset) bool {
 }
 
 func (m *Manager) embeddingCapabilities(ctx context.Context, install embeddingInstallation) embeddingProbe {
+	return m.probeEmbeddingCapabilities(ctx, install, true)
+}
+
+func (m *Manager) probeEmbeddingCapabilities(ctx context.Context, install embeddingInstallation, wait bool) embeddingProbe {
 	probeCtx, cancel := context.WithTimeout(ctx, embeddingProbeTimeout)
 	defer cancel()
-	select {
-	case m.probeSlot <- struct{}{}:
+	acquired := takeProbeSlot(probeCtx, m.probeSlot, wait)
+	if acquired {
 		defer func() { <-m.probeSlot }()
-	case <-probeCtx.Done():
+	}
+	cached := m.embeddingProbe.Load()
+	if !acquired {
+		// dialogueStatus checks that this snapshot is for the current assets.
+		if !wait && cached != nil && cached.install == install {
+			return *cached
+		}
 		return embeddingProbe{}
 	}
 	assets, err := install.assets()
 	if err != nil || probeCtx.Err() != nil {
 		return embeddingProbe{}
 	}
-	cached := m.embeddingProbe
-	if install == cached.install && time.Since(cached.checked) < embeddingProbeTTL && sameDialogueAssets(assets, cached.assets) {
-		return cached
+	if cached != nil && install == cached.install && time.Since(cached.checked) < embeddingProbeTTL && sameDialogueAssets(assets, cached.assets) {
+		return *cached
 	}
 	data, err := runSpeakerEmbeddingProcess(probeCtx, install, "probe", asrwire.Request{Library: install.library})
 	ok := err == nil && string(data) == asrwire.ProbeOK
@@ -129,8 +138,9 @@ func (m *Manager) embeddingCapabilities(ctx context.Context, install embeddingIn
 	if err != nil || !sameDialogueAssets(assets, after) {
 		return embeddingProbe{}
 	}
-	m.embeddingProbe = embeddingProbe{install, assets, time.Now(), ok}
-	return m.embeddingProbe
+	result := embeddingProbe{install, assets, time.Now(), ok}
+	m.embeddingProbe.Store(&result)
+	return result
 }
 
 // DialogueAcousticFingerprint identifies the content of the selected acoustic

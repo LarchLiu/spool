@@ -245,10 +245,10 @@ export type SettingsCommand =
       target: ServiceChangeTarget;
     }
   | { kind: "navigate"; section: SettingsSection }
-  | { kind: "save-settings"; settings: ServerSettings }
+  | { kind: "save-settings"; settings_patch: Partial<ServerSettings> }
   | { kind: "detect-web-proxy"; address: string }
   | { kind: "save-tsnet-auth-key"; auth_key: string }
-  | { kind: "save-appearance"; preferences: UIPreferences }
+  | { kind: "save-appearance"; preferences_patch: Partial<UIPreferences> }
   | { kind: "save-notifications"; enabled: boolean }
   | { kind: "set-remote-desktop"; enabled: boolean }
   | { kind: "set-asr"; enabled: boolean }

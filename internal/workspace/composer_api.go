@@ -27,7 +27,7 @@ type messageInput struct {
 	Effort           string            `json:"reasoning_effort"`
 	Backend          chatmodel.Backend `json:"backend"`
 	PermissionMode   string            `json:"permission_mode"`
-	// Selected explicitly in the composer, never inferred from trusted peers.
+	// 兼容旧版客户端；这些字段不决定 Code Mode 的接入或授权。
 	MCPServers []string `json:"mcp_servers,omitempty"`
 	// While a turn is running: "queue" waits for it to end, "steer" joins it.
 	Delivery        string `json:"delivery"`
@@ -263,29 +263,78 @@ func (a *App) permissionResponse(w http.ResponseWriter, r *http.Request, user, p
 type pendingApproval struct {
 	chatID   string
 	turnID   string
+	actor    string
+	ctx      context.Context
+	grant    agentMCPGrant
 	request  chatmodel.ApprovalRequest
 	decision chan chatmodel.ApprovalResponse
+	finished chan struct{}
+	validate func(chatmodel.ApprovalResponse) error
 	decided  bool
 }
 
+// projectApprovalLocked changes only the outgoing copy of a turn. Provider
+// approvals without an actor keep the existing shared-chat behavior.
+func (a *App) projectApprovalLocked(chatID, viewer string, turn chatmodel.Turn) chatmodel.Turn {
+	if turn.PendingApproval == nil {
+		return turn
+	}
+	pending := a.approvals[turn.PendingApproval.ID]
+	if pending == nil || pending.chatID != chatID || pending.turnID != turn.ID {
+		turn.PendingApproval = nil
+		return turn
+	}
+	if pending.decided || (pending.ctx != nil && pending.ctx.Err() != nil) {
+		turn.PendingApproval = nil
+	} else if pending.actor != "" && pending.actor != viewer {
+		turn.PendingApproval = nil
+		turn.ApprovalWaiting = true
+	}
+	return turn
+}
+
 func (a *App) requestApproval(ctx context.Context, chatID, turnID string, request chatmodel.ApprovalRequest) (chatmodel.ApprovalResponse, error) {
-	if err := ctx.Err(); err != nil {
-		return chatmodel.ApprovalResponse{}, err
-	}
+	return a.requestScopedApproval(ctx, chatID, turnID, "", request)
+}
+
+func (a *App) requestScopedApproval(ctx context.Context, chatID, turnID, actor string, request chatmodel.ApprovalRequest) (chatmodel.ApprovalResponse, error) {
+	return a.requestValidatedScopedApproval(ctx, chatID, turnID, actor, request, nil)
+}
+
+// validate checks the normalized response before the approval is consumed. It
+// must not block or acquire liveMu: a rejected response leaves the form open.
+func (a *App) requestValidatedScopedApproval(ctx context.Context, chatID, turnID, actor string, request chatmodel.ApprovalRequest, validate func(chatmodel.ApprovalResponse) error) (chatmodel.ApprovalResponse, error) {
+	grant, _ := ctx.Value(codeModeApprovalGrantKey{}).(agentMCPGrant)
 	request.ID = chatmodel.NewID()
-	pending := &pendingApproval{chatID: chatID, turnID: turnID, request: request, decision: make(chan chatmodel.ApprovalResponse, 1)}
-	a.liveMu.Lock()
-	current, exists := a.live[chatID]
-	if !exists || current.ID != turnID || current.Status != chatmodel.StatusRunning || ctx.Err() != nil {
+	pending := &pendingApproval{chatID: chatID, turnID: turnID, actor: actor, ctx: ctx, grant: grant, request: request, decision: make(chan chatmodel.ApprovalResponse, 1), finished: make(chan struct{}), validate: validate}
+	for {
+		a.liveMu.Lock()
+		current, exists := a.live[chatID]
+		if !exists || current.ID != turnID || current.Status != chatmodel.StatusRunning || ctx.Err() != nil {
+			a.liveMu.Unlock()
+			return chatmodel.ApprovalResponse{}, context.Canceled
+		}
+		if current.PendingApproval == nil {
+			a.approvals[request.ID] = pending
+			current.PendingApproval = &request
+			a.live[chatID] = current
+			a.liveMu.Unlock()
+			break
+		}
+		previous := a.approvals[current.PendingApproval.ID]
 		a.liveMu.Unlock()
-		return chatmodel.ApprovalResponse{}, context.Canceled
+		if previous == nil {
+			return chatmodel.ApprovalResponse{Decision: "deny"}, nil
+		}
+		select {
+		case <-previous.finished:
+		case <-ctx.Done():
+			return chatmodel.ApprovalResponse{}, ctx.Err()
+		case <-a.shutdown:
+			return chatmodel.ApprovalResponse{}, context.Canceled
+		}
 	}
-	a.approvals[request.ID] = pending
-	turn := a.live[chatID]
-	turn.PendingApproval = &request
-	a.live[chatID] = turn
-	a.liveMu.Unlock()
-	a.enqueuePush(pushJob{chatID: chatID, turnID: turnID, approvalID: request.ID, kind: "approval"})
+	a.enqueuePush(pushJob{chatID: chatID, turnID: turnID, approvalID: request.ID, approvalActor: actor, kind: "approval"})
 	defer func() {
 		a.liveMu.Lock()
 		delete(a.approvals, request.ID)
@@ -294,6 +343,7 @@ func (a *App) requestApproval(ctx context.Context, chatID, turnID string, reques
 			turn.PendingApproval = nil
 			a.live[chatID] = turn
 		}
+		close(pending.finished)
 		a.liveMu.Unlock()
 	}()
 	select {
@@ -335,16 +385,35 @@ func (a *App) resolveChatApproval(chat chatmodel.Session, user string, input app
 	a.liveMu.Lock()
 	pending, ok := a.approvals[input.ID]
 	current, running := a.live[chat.ID]
-	if !ok || pending.chatID != chat.ID || pending.turnID != input.TurnID || pending.decided || chat.Status != chatmodel.StatusRunning || !running || current.ID != input.TurnID || current.Status != chatmodel.StatusRunning {
+	if !ok || pending.chatID != chat.ID || pending.turnID != input.TurnID || pending.decided || (pending.ctx != nil && pending.ctx.Err() != nil) || chat.Status != chatmodel.StatusRunning || !running || current.ID != input.TurnID || current.Status != chatmodel.StatusRunning {
 		a.liveMu.Unlock()
 		return 409, fmt.Errorf("This approval request is no longer pending")
 	}
+	if pending.actor != "" && pending.actor != user {
+		a.liveMu.Unlock()
+		return 403, fmt.Errorf("Only the actor who started this turn can answer this request")
+	}
 	response, err := pending.request.NormalizeResponse(chatmodel.ApprovalResponse{Allow: input.Allow, Decision: input.Decision, Content: input.Content, Feedback: input.Feedback})
+	if err == nil && response.Allow && pending.grant.token != "" {
+		grant, grantErr := a.agentMCP.currentGrant(pending.grant)
+		if grantErr != nil || (!grant.task && grant.plan) {
+			a.liveMu.Unlock()
+			return 409, fmt.Errorf("Code Mode is not authorized for this operation in the current turn")
+		}
+	}
+	if err == nil && pending.validate != nil {
+		err = pending.validate(response)
+	}
 	if err != nil {
 		a.liveMu.Unlock()
 		return 400, err
 	}
 	kind, summary := pending.request.ResponseAudit(response)
+	if pending.actor != "" {
+		// The audit trail is shared. Never copy a scoped form's private preview
+		// into it, even after the originating actor has responded.
+		summary = chatmodel.ApprovalRequest{Title: pending.request.Title}.AuditSummary()
+	}
 	action, err := a.store.recordTurnAction(chat.ID, input.TurnID, user, kind, input.ID, summary)
 	if err != nil {
 		a.liveMu.Unlock()

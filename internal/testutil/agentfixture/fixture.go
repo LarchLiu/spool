@@ -744,6 +744,14 @@ func Run(t *testing.T) {
 				} else if strings.Contains(prompt, "steer-cancelled") {
 					// The message leaves the queue without any turn taking it.
 					send(map[string]any{"type": "command_lifecycle", "command_uuid": steer["uuid"], "state": "cancelled"})
+					if strings.Contains(prompt, "steer-finish-gate") {
+						for {
+							if _, err := os.Stat("fixture-steer-finish"); err == nil {
+								break
+							}
+							time.Sleep(5 * time.Millisecond)
+						}
+					}
 				} else if !hold {
 					send(map[string]any{"type": "command_lifecycle", "command_uuid": steer["uuid"], "state": "started"})
 				}

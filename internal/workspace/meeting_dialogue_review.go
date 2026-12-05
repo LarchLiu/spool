@@ -96,15 +96,9 @@ func (a *App) meetingDialogueReview(w http.ResponseWriter, r *http.Request, user
 		if err != nil {
 			return out, err
 		}
-		switch {
-		case pending && status == "running" && leaseUntil > time.Now().UnixMilli():
-			out.Status = "running"
-		case pending:
-			out.Status = "pending"
-		case status == "complete":
-			out.Status, out.UpdatedCount = status, &updated
-		case status == "failed":
-			out.Status = status
+		out.Status = meetingDialogueReviewStatus(pending, status, leaseUntil)
+		if out.Status == "complete" {
+			out.UpdatedCount = &updated
 		}
 		if out.Status != "idle" {
 			out.Backend, out.Model = backend, model
@@ -114,12 +108,27 @@ func (a *App) meetingDialogueReview(w http.ResponseWriter, r *http.Request, user
 	meetingResponse(w, out, http.StatusOK, err)
 }
 
+func meetingDialogueReviewStatus(pending bool, status string, leaseUntil int64) string {
+	switch {
+	case pending && status == "running" && leaseUntil > time.Now().UnixMilli():
+		return "running"
+	case pending:
+		return "pending"
+	case status == "complete" || status == "failed":
+		return status
+	default:
+		return "idle"
+	}
+}
+
 type meetingDialogueReviewJob struct {
 	id, project, user, lease string
 	revision                 int64
 	speakers                 int
 	backend                  chatmodel.Backend
 	options                  chatmodel.CodexOptions
+	fromChat                 bool
+	receiver                 string
 }
 
 func (s *Store) claimMeetingDialogueReview(ctx context.Context) (meetingDialogueReviewJob, error) {
@@ -130,13 +139,13 @@ func (s *Store) claimMeetingDialogueReview(ctx context.Context) (meetingDialogue
 	defer tx.Rollback()
 	var job meetingDialogueReviewJob
 	now := time.Now()
-	err = tx.QueryRowContext(ctx, `SELECT d.meeting_id,m.project_id,d.request_user,d.revision,`+meetingDialogueReviewSpeakerCount+`,d.backend,d.model,d.reasoning_effort
+	err = tx.QueryRowContext(ctx, `SELECT d.meeting_id,m.project_id,d.request_user,d.revision,`+meetingDialogueReviewSpeakerCount+`,d.backend,d.model,d.reasoning_effort,d.from_chat,d.meeting_receiver
 		FROM project_meeting_dialogue d JOIN project_meetings m ON m.id=d.meeting_id
 		LEFT JOIN project_meeting_dialogue_review r ON r.meeting_id=d.meeting_id AND r.revision=d.revision
 		WHERE d.status='complete' AND d.review_pending=1
 		AND (r.lease_until IS NULL OR r.lease_until<=?)
 		ORDER BY m.created_at,m.id LIMIT 1`, now.UnixMilli()).Scan(&job.id, &job.project, &job.user, &job.revision,
-		&job.speakers, &job.backend, &job.options.Model, &job.options.ReasoningEffort)
+		&job.speakers, &job.backend, &job.options.Model, &job.options.ReasoningEffort, &job.fromChat, &job.receiver)
 	if err != nil {
 		return job, err
 	}
@@ -174,8 +183,8 @@ func (job meetingDialogueReviewJob) ownsRequest(ctx context.Context, tx *sql.Tx)
 	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM project_meeting_dialogue d
 		JOIN project_meeting_dialogue_review r ON r.meeting_id=d.meeting_id AND r.revision=d.revision
 		WHERE d.meeting_id=? AND d.status='complete' AND d.review_pending=1 AND d.revision=? AND r.status='running'
-		AND r.lease=? AND r.lease_until>? AND d.request_user=? AND `+meetingDialogueReviewSpeakerCount+`=? AND d.backend=? AND d.model=? AND d.reasoning_effort=?)`,
-		job.id, job.revision, job.lease, time.Now().UnixMilli(), job.user, job.speakers, job.backend, job.options.Model, job.options.ReasoningEffort).Scan(&live)
+		AND r.lease=? AND r.lease_until>? AND d.request_user=? AND `+meetingDialogueReviewSpeakerCount+`=? AND d.backend=? AND d.model=? AND d.reasoning_effort=? AND d.from_chat=? AND d.meeting_receiver=?)`,
+		job.id, job.revision, job.lease, time.Now().UnixMilli(), job.user, job.speakers, job.backend, job.options.Model, job.options.ReasoningEffort, job.fromChat, job.receiver).Scan(&live)
 	return live, err
 }
 
@@ -190,7 +199,7 @@ func (a *App) meetingDialogueReviewBinary(ctx context.Context, job meetingDialog
 	}
 	info, binary, err := a.meetingNotesAgent(ctx, tx, job.backend)
 	if err == nil {
-		err = validateMeetingNotesSelection(info, job.options)
+		err = validateMeetingSelection(info, job.options, job.fromChat)
 	}
 	return binary, err
 }
@@ -278,6 +287,9 @@ func meetingDialogueReviewFingerprint(job meetingDialogueReviewJob, batches []me
 	hash := sha256.New()
 	fmt.Fprintf(hash, "meeting-dialogue-review-v1\n%q\n%q\n%q\n%q\n%q\n%q\n",
 		job.project, job.user, job.backend, job.options.Model, job.options.ReasoningEffort, meetingDialogueReviewInstructions)
+	if job.receiver != "" {
+		fmt.Fprintf(hash, "receiver=%q\n", job.receiver)
+	}
 	for _, batch := range batches {
 		io.WriteString(hash, batch.prompt)
 		io.WriteString(hash, "\n")
@@ -457,6 +469,9 @@ func (a *App) runPendingMeetingDialogueReview(ctx context.Context) (bool, error)
 }
 
 func (a *App) runMeetingDialogueReview(ctx context.Context, job meetingDialogueReviewJob) error {
+	if job.fromChat && job.backend == chatmodel.BackendCodex && !agent.ValidCodexMeetingReceiver(job.receiver) {
+		return errCodeModeMeetingReceiver
+	}
 	batches, fingerprint, completed, err := a.store.prepareMeetingDialogueReview(ctx, job)
 	if err != nil {
 		return err
@@ -479,7 +494,7 @@ func (a *App) runMeetingDialogueReview(ctx context.Context, job meetingDialogueR
 		}
 		request := agent.AgentRequest{
 			ChatID: chatmodel.NewID(), Backend: job.backend, Binary: binary, WorkingDirectory: directory,
-			Prompt: batch.prompt, Model: job.options.Model, ReasoningEffort: job.options.ReasoningEffort,
+			Prompt: batch.prompt, Model: job.options.Model, ReasoningEffort: job.options.ReasoningEffort, MeetingReceiver: job.receiver,
 			PermissionMode: meetingNotesPermissionMode(job.backend), SystemPrompt: meetingDialogueReviewInstructions,
 			NotesOnly: true, DialogueReview: true, StageReadOnly: true, ReapAfterTurn: true,
 			BeforeTranscript: func(ctx context.Context) error {

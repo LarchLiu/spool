@@ -359,6 +359,7 @@ func runDesktop() (runErr error) {
 		opts := mygo.WindowOptions{Title: p.windowTitle(), Width: 1280, Height: 860, MinWidth: 480, MinHeight: 580, StateKey: "main", Content: ui.View(p.view)}
 		configureWindowChrome(&opts, runtime.GOOS)
 		p.window = mygo.NewWindow(opts)
+		p.service.ConfigureDesktopCodeMode(desktopVersion(), p.confirmDesktopCodeMode(p.window), p.refreshDesktopCodeModeSettings)
 		p.window.OnFileDrop(p.receiveAttachmentDrop)
 		p.notificationsSupported = mygo.NotificationsSupported()
 		if runtime.GOOS == "darwin" && p.notificationsSupported {
@@ -853,13 +854,7 @@ func (p *panel) pendingServiceChanges(c *ui.Context) {
 func (p *panel) saveServiceSetting(update func(*workspace.Settings) error) {
 	// This local write must not disable the next field or reload other drafts
 	// when focus moves between inputs in the native fallback.
-	settings, err := p.service.Store.Settings()
-	if err == nil {
-		err = update(&settings)
-	}
-	if err == nil {
-		err = p.service.SaveSettings(settings)
-	}
+	err := p.service.UpdateSettings(update)
 	if err != nil {
 		p.message = err.Error()
 		return

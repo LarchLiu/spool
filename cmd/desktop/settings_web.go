@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -105,7 +107,9 @@ type settingsCommand struct {
 	Kind              string                      `json:"kind"`
 	Section           string                      `json:"section"`
 	Settings          workspace.Settings          `json:"settings"`
+	SettingsPatch     json.RawMessage             `json:"settings_patch,omitempty"`
 	Preferences       workspace.UIPreferences     `json:"preferences"`
+	PreferencesPatch  json.RawMessage             `json:"preferences_patch,omitempty"`
 	UpdatePreferences workspace.UpdatePreferences `json:"update_preferences"`
 	Person            settingsPerson              `json:"person"`
 	Project           settingsProject             `json:"project"`
@@ -119,6 +123,33 @@ type settingsCommand struct {
 	Descriptions      workspace.DescriptionUpdate `json:"descriptions"`
 	TaskConfig        taskflow.ProjectConfig      `json:"task_config"`
 	Bot               taskflow.Bot                `json:"bot"`
+}
+
+// A Desktop autosave submits only the edited fields. Merge them into a current
+// value under the persistence lock, keeping false, zero and empty strings as
+// explicit values while rejecting null and misspelled or non-editable fields.
+func applySettingsPatch(patch json.RawMessage, current any, editable func(string) bool) error {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(patch, &fields); err != nil || len(fields) == 0 {
+		return errors.New("Expected a non-empty settings patch")
+	}
+	for key, value := range fields {
+		if !editable(key) || bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
+			return fmt.Errorf("Invalid settings patch field %q", key)
+		}
+	}
+	return json.Unmarshal(patch, current)
+}
+
+func editableServiceSetting(key string) bool {
+	switch key {
+	case "server_name", "web_enabled", "host", "port", "public_url", "web_trusted_proxies",
+		"idle_minutes", "history_cache_mib", "auto_start", "tsnet_enabled", "tsnet_hostname", "tsnet_port",
+		"relay_enabled", "relay_web_enabled", "relay_url", "relay_lan_port",
+		"proxy_enabled", "use_system_proxy", "proxy_url", "no_proxy":
+		return true
+	}
+	return false
 }
 
 func settingsDocumentAllowed(address string) bool {
@@ -711,7 +742,13 @@ func (s *desktopSettings) Execute(ctx context.Context, command settingsCommand) 
 	case "cancel-service-changes":
 		err = p.service.CancelServiceChanges(command.Target)
 	case "save-settings":
-		err = p.service.SaveSettings(command.Settings)
+		if len(command.SettingsPatch) != 0 {
+			err = p.service.UpdateSettings(func(current *workspace.Settings) error {
+				return applySettingsPatch(command.SettingsPatch, current, editableServiceSetting)
+			})
+		} else {
+			err = p.service.SaveSettings(command.Settings) // legacy full replacement
+		}
 	case "detect-web-proxy":
 		err = p.service.BeginWebProxyDetection(command.Address)
 	case "unregister-relay":
@@ -719,7 +756,13 @@ func (s *desktopSettings) Execute(ctx context.Context, command settingsCommand) 
 	case "save-tsnet-auth-key":
 		err = p.service.SetTSNetAuthKey(command.AuthKey)
 	case "save-appearance":
-		err = store.SaveUIPreferences("", command.Preferences)
+		if len(command.PreferencesPatch) != 0 {
+			err = store.UpdateDesktopUIPreferences(func(current *workspace.UIPreferences) error {
+				return applySettingsPatch(command.PreferencesPatch, current, func(key string) bool { return key == "theme" || key == "language" })
+			})
+		} else {
+			err = store.SaveUIPreferences("", command.Preferences) // legacy full replacement
+		}
 	case "save-notifications":
 		if command.Enabled {
 			err = p.testSystemNotification(ctx)
