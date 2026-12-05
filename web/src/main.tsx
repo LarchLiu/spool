@@ -67,7 +67,7 @@ import { RemoteCalls, RemoteTargetChip, RemoteTargetMenu, useRemoteAgents } from
 import { mcpCommand, MCPChips, MCPMenu, useComposerMCP } from "./composer-mcp";
 import { DeliveryStatus, deliveryReceipt, type LocalDelivery } from "./message-delivery";
 import { QueuedMessages } from "./queued-messages";
-import { subscribeChatEvents } from "./chat-stream";
+import { subscribeChatEvents, watchChatSnapshots } from "./chat-stream";
 import {
   mergeNavigationChats,
   subscribeWorkspaceEvents,
@@ -190,9 +190,8 @@ import { TurnActions, TurnOperatorAvatar } from "./turn-identity";
 import { ErrorNotice, TurnError } from "./turn-error";
 import { TurnResponse } from "./tool-activity";
 import { exchangeFiles, turnExchanges } from "./turn-exchanges";
-import { turnWorkLabel } from "./turn-presentation";
+import { TurnWorkSummary } from "./turn-work-summary";
 import { chatSelection, chooseModel, ModelSelectionMemory } from "./model-selection";
-import { effortLabel as formatEffort } from "./i18n";
 import type { Translator } from "./i18n";
 import { parsePreferences, preferencesStorageKey, type UIPreferences } from "./preferences";
 import { usePresentation } from "./use-presentation";
@@ -271,7 +270,6 @@ function App() {
     document.title = `Spool · ${serverName}`;
   }, [serverName]);
   const { t, theme, locale } = usePresentation(preferences);
-  const effortLabel = (value: string) => formatEffort(value, t);
   const [user, setUser] = useState<User | null>(null),
     [ready, setReady] = useState(false),
     [error, setError] = useState("");
@@ -682,7 +680,6 @@ function App() {
     window.addEventListener("keydown", closePanels);
     return () => window.removeEventListener("keydown", closePanels);
   }, []);
-  const [clock, setClock] = useState(() => Date.now());
   const [asr, setASR] = useState<ASRCapability>({
     enabled: false,
     installed: false,
@@ -707,6 +704,7 @@ function App() {
   const composerURLs = useRef(new Set<string>());
   const latestComposerNavigation = useRef(new Set<string>());
   const composerSession = useRef(0);
+  const stopChatWatchdog = useRef<() => void>(undefined);
   const pendingComposer = useRef<PendingComposerSend | null>(null);
   const pendingVoice = useRef<PendingVoiceSend | null>(null);
   const voiceSessionRequests = useRef(new AbortController());
@@ -1027,6 +1025,7 @@ function App() {
       setReady(true);
     });
     const expire = () => {
+      stopChatWatchdog.current?.();
       // An authentication rejection still confirms the server is reachable.
       setServerAvailable(true);
       // 冷启动点击可能在登录前遇到 /me 返回 401。
@@ -1621,7 +1620,7 @@ function App() {
           });
           setChats((old) =>
             old.map((c) =>
-              c.id === chatID
+              c.id === chatID && c.updated_at <= v.updated_at
                 ? {
                     ...c,
                     title: v.title,
@@ -1832,38 +1831,30 @@ function App() {
     );
     historyAnchor.current = null;
   }, [chat?.turns]);
-  const turnRunning = hasRunningTurn(chat);
-  useEffect(() => {
-    if (!turnRunning) return;
-    setClock(Date.now());
-    const timer = window.setInterval(() => setClock(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [turnRunning]);
-  useEffect(() => {
-    if (!user || !chatID || !turnRunning) return;
-    let cancelled = false;
-    const syncStatus = () => {
-      api<Chat>("/chats/" + chatID)
-        .then((next) => {
-          if (cancelled || activeID.current !== chatID) return;
-          setChat((old) => (old?.id === chatID ? reconcile(old, next) : old));
-          setChats((old) =>
-            old.map((item) =>
-              item.id === chatID ? reconcile(item, next) : item,
-            ),
-          );
-        })
-        .catch(() => {});
-    };
-    // SSE is still the primary realtime path. This lightweight status
-    // refresh closes the turn if a proxy/browser drops the terminal frame.
-    syncStatus();
-    const timer = window.setInterval(syncStatus, 1000);
+  const navigationChat = chats.find(item => item.id === chatID);
+  const loadedChat = chat?.id === chatID ? chat : null;
+  const pollRunning = hasRunningTurn(loadedChat) ||
+    (navigationChat?.status === "running" && (!loadedChat || navigationChat.updated_at > loadedChat.updated_at));
+  useLayoutEffect(() => {
+    if (!user || !chatID || !pollRunning) return;
+    // 导航能先于会话流看到一个新轮次；完整快照也能补回同一轮漏掉的审批和进度。
+    const stop = watchChatSnapshots(chatID, next => {
+      if (activeID.current !== chatID) return;
+      setChat(old => reconcile(old?.id === chatID ? old : null, next));
+      setChats(old => {
+        const index = old.findIndex(item => item.id === chatID);
+        if (index < 0) return old;
+        const updated = reconcile(old[index], next);
+        if (updated === old[index]) return old;
+        return old.map((item, i) => i === index ? updated : item);
+      });
+    }, signal => api("/chats/" + encodeURIComponent(chatID), undefined, signal));
+    stopChatWatchdog.current = stop;
     return () => {
-      cancelled = true;
-      window.clearInterval(timer);
+      stop();
+      stopChatWatchdog.current = undefined;
     };
-  }, [user?.id, chatID, turnRunning]);
+  }, [user?.id, chatID, project, draftVersion, desktopSelection, pollRunning]);
   async function login(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -3547,25 +3538,18 @@ function App() {
                           resolve={resolveProfile}
                         />
                       }
-                      summary={workSummary(
-                        turn,
-                        t,
-                        clock,
-                        effortLabel,
-                        response
-                          .slice(
-                            response
-                              .map((part) => part.role)
-                              .lastIndexOf("user") + 1,
-                          )
-                          .some(
-                            (part) =>
-                              part.phase === "final_answer" &&
-                              part.role === "assistant" &&
-                              part.kind === "text" &&
-                              !!part.text.trim(),
-                          ),
-                      )}
+                      summary={<TurnWorkSummary
+                        turn={turn}
+                        t={t}
+                        answered={response
+                          .slice(response.map((part) => part.role).lastIndexOf("user") + 1)
+                          .some((part) =>
+                            part.phase === "final_answer" &&
+                            part.role === "assistant" &&
+                            part.kind === "text" &&
+                            !!part.text.trim(),
+                          )}
+                      />}
                     />
                     {turn.pending_approval && (
                       <ApprovalCard
@@ -4050,33 +4034,6 @@ function App() {
     </WebPanelNavigationContext.Provider>
   );
 }
-function workSummary(
-  turn: Turn,
-  t: Translator,
-  now: number,
-  effortLabel: (value: string) => string,
-  answered = false,
-) {
-  const duration = turnWorkLabel(turn, t, now, answered);
-  const metadata = [
-    turn.backend === "codex"
-      ? "Codex"
-      : turn.backend === "claude"
-        ? "Claude"
-        : "",
-    turn.model,
-    turn.reasoning_effort ? effortLabel(turn.reasoning_effort) : "",
-  ].filter(Boolean);
-  return (
-    <>
-      <span>{duration}</span>
-      {!!metadata.length && (
-        <span className="work-metadata"> · {metadata.join(" · ")}</span>
-      )}
-    </>
-  );
-}
-
 function makeInputTranscriptParts(
   message: string,
   attachments: Attachment[],

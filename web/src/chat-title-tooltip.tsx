@@ -9,7 +9,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { AgentIcon } from "./agent-icon";
-import { messageTime } from "./message-footer";
+import { useMessageTime } from "./message-footer";
 import type { Locale } from "./preferences";
 import type { Backend } from "./types";
 
@@ -37,8 +37,10 @@ export function useChatTitleTooltip(
     maxHeight?: number;
   }>();
   const visible = open && !disabled;
-  const time =
-    visible && session ? messageTime(session.updatedAt, session.locale) : null;
+  const time = useMessageTime(
+    visible ? session?.updatedAt : undefined,
+    session?.locale ?? "en",
+  );
 
   function hide() {
     clearTimeout(timer.current);
@@ -116,8 +118,7 @@ export function useChatTitleTooltip(
     trigger,
     side,
     session?.backend,
-    session?.updatedAt,
-    session?.locale,
+    time?.label,
   ]);
   useEffect(() => {
     if (!visible) return;

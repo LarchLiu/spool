@@ -13,13 +13,14 @@ const {createServer} = await import(require.resolve('vite'));
 const {default:reactPlugin} = await import(require.resolve('@vitejs/plugin-react'));
 const {chromium} = createRequire(path.join(process.env.SPOOL_NODE_MODULES || path.join(root,'web/node_modules'),'__transcript__.cjs'))('playwright');
 const output = path.join(root,'build/artifacts/android-native');
+const artifactsOnly = process.argv.includes('--artifacts-only');
 const main = await fs.readFile(path.join(root,'web/src/main.tsx'),'utf8');
 const section = (start,end) => { const at=main.indexOf(start), stop=main.indexOf(end,at); assert.ok(at>=0&&stop>at,`Inspect moved Web source: ${start}`);return main.slice(at,stop); };
 const turns = section('chat.turns.map((turn) => {','\n              })') + '\n              })';
 const latest = section('  function latest() {','  function fail(');
 const scroll = section('          onScroll={() => {','\n        >');
 const button = section('          {showLatest && (','          {error && (');
-const summary = section('function worked(','function makeInputTranscriptParts(');
+const fixtureTime = Date.UTC(2026,0,2,3,4,5);
 const fonts = path.join(root,'build/cache/android-ui-fonts');
 const manifest = JSON.parse(await fs.readFile(path.join(fonts,'manifest.json'),'utf8'));
 const fontFiles = new Set([...manifest.faces,...manifest.cjk].map(face=>face.file));
@@ -32,27 +33,32 @@ import {createRoot} from 'react-dom/client';
 import {flushSync} from 'react-dom';
 import {ArrowDown} from 'lucide-react';
 import {TurnResponse} from '/src/tool-activity.tsx';
+import {TurnWorkSummary} from '/src/turn-work-summary.tsx';
 import {turnExchanges,exchangeFiles} from '/src/turn-exchanges.ts';
-import {UserMessage} from '/src/user-message.tsx';
+import {UserMessage,hasUserMessage} from '/src/user-message.tsx';
 import {MessageFooter} from '/src/message-footer.tsx';
 import {TurnOperatorAvatar,TurnActions} from '/src/turn-identity.tsx';
 import {turnOperator} from '/src/chat-state.ts';
+import {userName} from '/src/user-name.ts';
 import {AttachmentCards} from '/src/attachments.tsx';
+import {VoiceMessageBubble} from '/src/voice-message.tsx';
+import {DeliveryStatus,deliveryReceipt} from '/src/message-delivery.tsx';
 import {ApprovalCard} from '/src/permission-picker.tsx';
+import {TurnError} from '/src/turn-error.tsx';
+import {ChatStatusIndicator} from '/src/chat-status-indicator.tsx';
 import {translator} from '/src/i18n.ts';
 import '/src/style.css';
-${summary}
-const params=new URL(location.href).searchParams,locale=params.get('locale')||'en',t=translator(locale),clock=21000,effortLabel=v=>v;
+const params=new URL(location.href).searchParams,locale=params.get('locale')||'en',t=translator(locale);
 document.documentElement.lang=locale; document.documentElement.dataset.theme=params.get('theme')||'light';
 const initial={id:'chat-one',user_id:'alice',can_control:true,transcript:{parts:[
  {role:'user',kind:'text',text:'Long prompt\\n'.repeat(16)},
  {role:'assistant',kind:'text',phase:'final_answer',text:'Selectable answer 0'},
  {role:'user',kind:'text',text:'Next prompt'},
  {role:'assistant',kind:'text',phase:'final_answer',text:'Selectable answer 1'}]},turns:[
- {id:'turn-0',user_id:'alice',backend:'codex',status:'completed',started_at:1000,finished_at:2000,part_start:0,input_end:1,part_end:2},
- {id:'turn-1',user_id:'alice',backend:'codex',status:'running',started_at:1000,part_start:2,input_end:3,part_end:4}]};
+ {id:'turn-0',user_id:'alice',backend:'codex',status:'completed',started_at:${fixtureTime - 20_000},finished_at:${fixtureTime - 19_000},part_start:0,input_end:1,part_end:2},
+ {id:'turn-1',user_id:'alice',backend:'codex',status:'running',started_at:${fixtureTime - 20_000},part_start:2,input_end:3,part_end:4}]};
 let displayUser={id:'alice',nickname:'Original',avatar:{style:'clay',seed:'one'}},resolveProfile=()=>displayUser;
-const setPreview=()=>{},fail=()=>{};
+const visibleDeliveries=[],editLocalDelivery=()=>{},setPreview=()=>{},fail=()=>{};
 function Scene(){
  const [chat,setChat]=useState(initial),[showLatest,setShowLatest]=useState(false),history=useRef(null),follow=useRef(true);
  ${latest}
@@ -71,13 +77,15 @@ const plugin={name:'transcript-reference',resolveId(id){if(id==='/__transcript.t
   next();
 });}};
 try {
+  await fs.mkdir(output,{recursive:true});
   server=await createServer({cacheDir:path.join(requireRunTemp(),"vite-cache"),configFile:false,root:path.join(root,'web'),plugins:[plugin,reactPlugin()],server:{host:'127.0.0.1',port:0,fs:{allow:[root]}},logLevel:'error'});
   await server.listen(); browser=await chromium.launch({channel:'chrome',headless:true});
   const base=`http://127.0.0.1:${server.httpServer.address().port}/__transcript`,scenes=[];
   for(const density of [1,2.625,3])for(const locale of ['en','zh-CN','ja'])for(const theme of ['light','dark']){
-    const context=await browser.newContext({viewport:{width:360,height:800},deviceScaleFactor:density,isMobile:true});
+    const context=await browser.newContext({viewport:{width:360,height:800},deviceScaleFactor:density,isMobile:true,timezoneId:'UTC'});
     try{
       const page=await context.newPage();const errors=[];page.on('pageerror',e=>errors.push(String(e)));
+      await page.clock.setFixedTime(fixtureTime);
       await page.goto(base+`?locale=${locale}&theme=${theme}`);await page.waitForFunction(()=>window.fixture);await page.addStyleTag({content:fontCSS});await page.evaluate(()=>document.fonts.ready);
       for(const width of [320,360,412])for(const size of [{height:800,footer:108},{height:600,footer:180}]){
         await page.setViewportSize({width,height:size.height});
@@ -90,7 +98,10 @@ try {
       assert.deepEqual(errors,[]);
     }finally{await context.close();}
   }
-  const page=await browser.newPage({viewport:{width:360,height:800}});await page.goto(base);await page.waitForFunction(()=>window.fixture);await page.addStyleTag({content:fontCSS});await page.evaluate(()=>document.fonts.ready);
+  const page=await browser.newPage({viewport:{width:360,height:800},timezoneId:'UTC'});const errors=[];page.on('pageerror',e=>errors.push(String(e)));
+  await page.clock.setFixedTime(fixtureTime);
+  await page.goto(base);await page.waitForFunction(()=>window.fixture);await page.addStyleTag({content:fontCSS});await page.evaluate(()=>document.fonts.ready);
+  assert.deepEqual(await page.locator('.turn .work-label').allTextContents(),['Worked for 1s · Codex','Worked for 20s · Codex']);
   await page.evaluate(()=>{Object.defineProperty(navigator,'clipboard',{value:{writeText:async()=>{}}});});
   await page.locator('.turn').first().getByRole('button',{name:'Show more',exact:true}).click();
   await page.locator('.turn').first().locator('.message-footer-user button').click();
@@ -123,9 +134,11 @@ try {
   assert.equal(latestTrace.following,true);assert.equal(latestTrace.calls[0].behavior,'smooth');
   await page.evaluate(()=>{document.querySelector('footer').style.height='108px';window.fixture.show();});
   await page.screenshot({path:path.join(output,'web-transcript-latest-light.png')});
+  assert.deepEqual(errors,[]);
   assert.equal(apiRequests,0);
   const result={scope:'Original main.tsx keyed JSX/scroll callback/latest button and original React components, synthetic local Chrome. Not real server/device/IME or raster/compositor equality.',browser:browser.version(),scenes,reuse,latestTrace,thresholds,apiRequests};
-  await fs.writeFile(path.join(root,'android/app/src/test/resources/web-transcript.json'),JSON.stringify(result,null,2)+'\n');
-  await fs.writeFile(path.join(output,'web-transcript-reference.json'),JSON.stringify(result,null,2)+'\n');
+  const contents=JSON.stringify(result,null,2)+'\n';
+  if(!artifactsOnly) await fs.writeFile(path.join(root,'android/app/src/test/resources/web-transcript.json'),contents);
+  await fs.writeFile(path.join(output,'web-transcript-reference.json'),contents);
   console.log(`Actual Web: ${scenes.length} latest-button scenes, keyed streaming/history/profile reuse, smooth-scroll call; zero API requests.`);
 }finally{await browser?.close();await server?.close();}

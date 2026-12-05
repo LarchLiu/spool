@@ -3853,6 +3853,7 @@ public final class MainActivity extends Activity {
                     } catch (Exception ignored) {
                     }
                 }
+        updateChatRefresh();
         renderNavigation();
         if (chat != null && !canCreateInProject() && !backend.equals(chat.optString("backend"))) {
             NativeModelSelection selection = NativeModelSelection.chat(agents, chat);
@@ -6116,15 +6117,20 @@ public final class MainActivity extends Activity {
     }
 
     private void receiveChatEvent(String kind, JSONObject data) throws Exception {
+        reconcileChatUpdate(kind, data, true);
+    }
+
+    private void reconcileChatUpdate(String kind, JSONObject data, boolean streamed) {
         JSONObject previous = chat;
         double previousRevision = previous == null ? -1 : previous.optDouble("updated_at", 0);
         boolean initial = previous == null;
         NativeChatState.Merge merge = NativeChatState.eventTracked(chat, kind, data);
-        // An unchanged frame keeps the current state object, like an unchanged poll.
+        // 快照不变时保留聊天记录视图和原生文本选区。
         chat = merge.unchanged ? chat : merge.chat;
         if (fileBrowser != null && chat != null && previousRevision != chat.optDouble("updated_at", 0)) fileBrowser.refreshWorkspace();
-        chats = NativeChatState.eventList(chats, chatID, kind, data);
-        if (chat == null) { renderNavigation(); return; }
+        if (streamed) chats = NativeChatState.eventList(chats, chatID, kind, data);
+        else chats = NativeChatState.reconcileList(chats, data);
+        if (chat == null) { updateChatRefresh(); renderNavigation(); return; }
         if (initial) {
             projectID = chat.optString("project_id"); sidebarState.expanded.add(projectID);
             NativeModelSelection selection = NativeModelSelection.chat(agents, chat);
@@ -6137,9 +6143,22 @@ public final class MainActivity extends Activity {
         renderNavigation();
     }
 
+    private boolean needsChatRefresh() {
+        JSONObject loaded = chat != null && chatID.equals(chat.optString("id")) ? chat : null;
+        if (NativeChatState.hasRunningTurn(loaded)) return true;
+        // 导航数据可能早于当前会话的事件流得知新一轮已开始。
+        for (int i = 0; i < chats.length(); i++) {
+            JSONObject summary = at(chats, i);
+            if (chatID.equals(summary.optString("id")))
+                return summary.optString("status").equals("running") &&
+                        (loaded == null || summary.optDouble("updated_at", 0) > loaded.optDouble("updated_at", 0));
+        }
+        return false;
+    }
+
     private void updateChatRefresh() {
-        if (sidebarPageDeferred || !foreground || destroyed || client == null || user == null || chatID.isEmpty()
-                || chat == null || !chatID.equals(chat.optString("id")) || !NativeChatState.hasRunningTurn(chat)) {
+        if (sidebarPageDeferred || routeLoginRequired || !foreground || destroyed || client == null || user == null
+                || chatID.isEmpty() || !needsChatRefresh()) {
             if (chatRefresh != null) chatRefresh.stop();
             return;
         }
@@ -6157,12 +6176,8 @@ public final class MainActivity extends Activity {
             return value;
         }, new NativeChatRefresh.Listener<JSONObject>() {
             public void received(JSONObject next) {
-                if (chat == null || !id.equals(chatID) || !id.equals(chat.optString("id"))) return;
-                NativeChatState.Merge merge = NativeChatState.reconcileTracked(chat, next);
-                chats = NativeChatState.reconcileList(chats, next);
-                // React retains keyed transcript nodes for an unchanged poll; do not rebuild native selection/Views either.
-                if (!merge.unchanged) { chat = merge.chat; pendingRebinds = merge.changedTurns; renderChat(); }
-                else { updateChatRefresh(); renderNavigation(); }
+                if (!id.equals(chatID) || (chat != null && !id.equals(chat.optString("id")))) return;
+                reconcileChatUpdate("snapshot", next, false);
             }
             public void failed(Exception error) {
                 if (error instanceof ApiFailure && ((ApiFailure) error).status == 401) expire();

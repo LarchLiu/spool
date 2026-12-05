@@ -137,12 +137,14 @@ final class NativeSidebar extends LinearLayout {
     private BiConsumer<JSONObject, View> chatOptions = (value, anchor) -> {};
     private NativeSessionNotifications notifications = new NativeSessionNotifications();
     private final Runnable refreshTimes = this::refreshTimes;
+    private final NativeCalendarClock.Label calendar = (now, zone) -> {
+        for (NativeChatLink row : chatRows) row.refreshTime(now, zone);
+    };
 
     private void refreshTimes() {
         removeCallbacks(refreshTimes);
         if (!active || !isAttachedToWindow() || !isShown() || getWindowVisibility() != VISIBLE) return;
-        long now = System.currentTimeMillis();
-        for (NativeChatLink row : chatRows) row.refreshTime(now);
+        calendar.refresh(System.currentTimeMillis(), java.util.TimeZone.getDefault());
         postDelayed(refreshTimes, 60_000);
     }
 
@@ -418,7 +420,11 @@ final class NativeSidebar extends LinearLayout {
         if (active) footer();
     }
     private void cancelScrollRestore() { if (restoreScroll != null) scroll.removeCallbacks(restoreScroll); restoreScroll = null; }
-    void deactivate() { active = false; epoch++; cancelScrollRestore(); removeCallbacks(refreshTimes);removeCallbacks(refreshTasks); for (NativeChatLink row : chatRows) if (row.operators != null) row.operators.deactivate(); }
+    void deactivate() { active = false; epoch++; cancelScrollRestore(); removeCallbacks(refreshTimes);removeCallbacks(refreshTasks); NativeCalendarClock.watch(getContext(), calendar, false); for (NativeChatLink row : chatRows) if (row.operators != null) row.operators.deactivate(); }
+    @Override public void onVisibilityAggregated(boolean visible) {
+        super.onVisibilityAggregated(visible);
+        NativeCalendarClock.watch(getContext(), calendar, active && visible && isAttachedToWindow());
+    }
     @Override protected void onAttachedToWindow() { super.onAttachedToWindow(); refreshTimes(); removeCallbacks(refreshTasks);postDelayed(refreshTasks,3000); }
     @Override protected void onVisibilityChanged(View changed, int visibility) { super.onVisibilityChanged(changed, visibility); refreshTimes(); }
     @Override protected void onWindowVisibilityChanged(int visibility) { super.onWindowVisibilityChanged(visibility); refreshTimes(); }

@@ -57,37 +57,38 @@ final class NativeToolDetail extends LinearLayout {
     private LinearLayout steps;
     private View stepsViewport;
     private String stepsSource;
-    private NativeActivityModel.Activity task;
+    private NativeActivityModel.TaskFacts taskFacts;
 
     NativeToolDetail(NativeUi ui, NativeActivityModel.Activity activity, Consumer<String> open) {
         super(ui.context); this.ui = ui; this.open = open;
         setOrientation(VERTICAL); setPadding(ui.dp(13), ui.dp(11), ui.dp(13), ui.dp(11));
         setBackground(ui.shape(ui.input, 9, ui.borderStrong));
         between = ui.space(10);
-        // A working child sends nothing during one long step: its time is counted here.
-        tick = new Runnable() {
-            @Override public void run() {
-                removeCallbacks(this);
-                if (task == null || facts == null) return;
-                String value = NativeActivityModel.taskMetadata(ui, task, true, System.currentTimeMillis());
-                if (!value.contentEquals(facts.getText())) facts.setText(value);
-                facts.setVisibility(value.isEmpty() ? GONE : VISIBLE);
-                if (isAttachedToWindow() && getWindowVisibility() == VISIBLE && NativeActivityModel.taskStartedAt(task) > 0) postDelayed(this, 1000);
-            }
+        // 子任务执行较长的步骤且没有新输出时，只更新耗时。
+        tick = () -> {
+            if (taskFacts == null || facts == null) return;
+            String value = taskFacts.label(ui, System.currentTimeMillis());
+            if (!value.contentEquals(facts.getText())) facts.setText(value);
         };
         bind(activity);
     }
 
-    @Override protected void onAttachedToWindow() { super.onAttachedToWindow(); tick.run(); }
+    private void refreshClock() {
+        tick.run();
+        NativeDurationClock.watch(tick, taskFacts != null && taskFacts.startedAt > 0 &&
+                isAttachedToWindow() && getWindowVisibility() == VISIBLE);
+    }
 
-    @Override protected void onDetachedFromWindow() { removeCallbacks(tick); super.onDetachedFromWindow(); }
+    @Override protected void onAttachedToWindow() { super.onAttachedToWindow(); refreshClock(); }
+
+    @Override protected void onDetachedFromWindow() { NativeDurationClock.watch(tick, false); super.onDetachedFromWindow(); }
 
     @Override protected void onWindowVisibilityChanged(int visibility) {
         super.onWindowVisibilityChanged(visibility);
         // The superclass constructor reports visibility before this view has its fields.
         if (tick != null) {
-            if (visibility == VISIBLE) tick.run();
-            else removeCallbacks(tick);
+            if (visibility == VISIBLE) refreshClock();
+            else NativeDurationClock.watch(tick, false);
         }
     }
 
@@ -97,9 +98,8 @@ final class NativeToolDetail extends LinearLayout {
         if (progress == null) return false;
         String status = NativeActivityModel.status(activity), prompt = progress.optString("prompt"), summary = progress.optString("summary");
         org.json.JSONArray list = progress.optJSONArray("steps");
-        task = activity;
-        String told = NativeActivityModel.taskMetadata(ui, activity, true, System.currentTimeMillis());
-        boolean showFacts = !told.isEmpty() || NativeActivityModel.taskStartedAt(activity) > 0;
+        taskFacts = NativeActivityModel.taskFacts(ui, activity, true);
+        boolean showFacts = !taskFacts.base.isEmpty() || taskFacts.startedAt > 0 || taskFacts.durationMs > 0;
         if (prompt.isEmpty() && summary.isEmpty() && !showFacts && (list == null || list.length() == 0)) return false;
         List<View> views = new ArrayList<>();
         if (!prompt.isEmpty()) {
@@ -156,7 +156,7 @@ final class NativeToolDetail extends LinearLayout {
             views.add(facts);
         } else facts = null;
         NativeKeyedViews.sync(this, views);
-        tick.run();
+        refreshClock();
         return true;
     }
 
@@ -167,8 +167,8 @@ final class NativeToolDetail extends LinearLayout {
 
     void bind(NativeActivityModel.Activity activity) {
         if (bindTask(activity)) return;
-        task = null; steps = null; stepsLabel = null; stepsViewport = null; stepsSource = null; facts = null;
-        removeCallbacks(tick);
+        taskFacts = null; steps = null; stepsLabel = null; stepsViewport = null; stepsSource = null; facts = null;
+        NativeDurationClock.watch(tick, false);
         String command = activity.use == null ? "" : activity.use.optString("text");
         // Task progress is inline, never loaded as an ordinary tool call or result.
         if (activity.kind.equals("task")) {

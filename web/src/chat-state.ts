@@ -178,13 +178,30 @@ function mergeTurn(previous: Turn | undefined, next: Turn): Turn {
   return next;
 }
 
+// 快照由 JSON 解码而来，键的顺序不重要；可选字段缺失和 undefined 等价。
+function sameSnapshotValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+  if (Array.isArray(a)) {
+    return Array.isArray(b) && a.length === b.length && a.every((item, i) => sameSnapshotValue(item, b[i]));
+  }
+  if (Array.isArray(b)) return false;
+  const left = a as Record<string, unknown>, right = b as Record<string, unknown>;
+  return Object.keys(left).every(key => sameSnapshotValue(left[key], Object.hasOwn(right, key) ? right[key] : undefined)) &&
+    Object.keys(right).every(key => Object.hasOwn(left, key) || right[key] === undefined);
+}
+
 // REST replies and SSE snapshots can arrive out of order. Never let an older
 // response erase a submitted message or put a completed turn back into Working.
 export function reconcile(previous: Chat | null, next: Chat): Chat {
   if (previous?.id !== next.id) return next;
   if (previous.updated_at > next.updated_at) return previous;
+  const sameRevision = previous.updated_at === next.updated_at;
+  if (sameRevision && sameSnapshotValue(previous, next)) return previous;
   if (transcriptSourceChanged(previous, next)) return next;
-  return reconcileTurns(previous, next);
+  const merged = reconcileTurns(previous, next);
+  // 保留补载的历史和较长的流式内容；若归并后没变化，不触发视图更新。
+  return sameRevision && sameSnapshotValue(previous, merged) ? previous : merged;
 }
 
 function transcriptSourceChanged(previous: Chat, next: Chat): boolean {

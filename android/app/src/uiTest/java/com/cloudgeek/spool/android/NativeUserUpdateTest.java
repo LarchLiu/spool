@@ -44,14 +44,40 @@ public class NativeUserUpdateTest {
             assertNotNull("Run user-update-reference.mjs",input);return new JSONObject(new String(input.readAllBytes(),StandardCharsets.UTF_8));
         }
     }
-    private List<NativeAttachmentCards.Item> items(JSONArray files,Bitmap bitmap) {
+    private String imageKey(JSONObject file) {return file.optString("preview_url",file.optString("id"));}
+    private String imageKey(JSONArray files,String id) {
+        for(int i=0;i<files.length();i++){
+            JSONObject file=files.optJSONObject(i);
+            if(file.optString("id").equals(id)&&NativeFileData.image(file.optString("media_type")))return imageKey(file);
+        }
+        return null;
+    }
+    private List<NativeAttachmentCards.Item> items(JSONArray files,Bitmap bitmap,Map<ImageView,List<String>> imageLoads) {
         List<NativeAttachmentCards.Item> values=new ArrayList<>();
         for(int i=0;i<files.length();i++){
-            JSONObject f=files.optJSONObject(i);values.add(new NativeAttachmentCards.Item(f.optString("id"),f.optString("name"),f.optString("media_type"),f.optString("excerpt"),f.optString("preview_url",f.optString("id")),()->{},image->image.setImageBitmap(bitmap)));
+            JSONObject f=files.optJSONObject(i);String key=imageKey(f);
+            values.add(new NativeAttachmentCards.Item(f.optString("id"),f.optString("name"),f.optString("media_type"),f.optString("excerpt"),key,()->{},image->{
+                if(imageLoads!=null)imageLoads.computeIfAbsent(image,ignored->new ArrayList<>()).add(key);
+                image.setImageBitmap(bitmap);
+            }));
         }
         return values;
     }
+    private void bindRow(NativeKeyedViews rows,NativeUi ui,JSONObject operator,String text,long timestamp,JSONArray files,Bitmap bitmap,Map<ImageView,List<String>> imageLoads) {
+        rows.begin();
+        // 这些首轮输入夹具只含文本和轮次附件，没有内联片段。
+        if(NativeUserRow.hasContent(text,files,new JSONArray(),0,0)){
+            NativeUserRow row=(NativeUserRow)rows.use("user","user",()->{
+                NativeUserRow created=new NativeUserRow(ui,operator,text,timestamp,null,value->{});
+                created.setLayoutParams(new FrameLayout.LayoutParams(-1,-2));
+                return created;
+            });
+            row.bind(operator,text,timestamp,items(files,bitmap,imageLoads));
+        }
+        rows.end();
+    }
     private View node(NativeUserRow row,JSONArray files,String key) {
+        if(row==null)return null;
         String[] parts=key.split(":");String role=parts[0];NativeMessage message=row.message;
         switch(role){
             case "row":return row;
@@ -85,7 +111,7 @@ public class NativeUserUpdateTest {
     }
 
     @Test public void originalWebTextAttachmentAndFooterIdentityConditionalMountsAndSelectionMatchAcrossDensitiesAndThemes() throws Exception {
-        JSONObject reference=reference();JSONArray fixtures=reference.getJSONArray("cases"),targets=reference.getJSONArray("targets"),samples=new JSONArray();int comparisons=0,retained=0,selectionCases=0;
+        JSONObject reference=reference();JSONArray fixtures=reference.getJSONArray("cases"),targets=reference.getJSONArray("targets"),samples=new JSONArray();int comparisons=0,retained=0,selectionCases=0,freshFrames=0;
         TimeZone saved=TimeZone.getDefault();TimeZone.setDefault(TimeZone.getTimeZone("UTC"));
         Bitmap pixel=Bitmap.createBitmap(1,1,Bitmap.Config.ARGB_8888);pixel.eraseColor(0xffffffff);
         try{
@@ -93,18 +119,37 @@ public class NativeUserUpdateTest {
                 RuntimeEnvironment.setQualifiers("w360dp-h1000dp-"+density);JSONObject fixture=fixtures.getJSONObject(f);
                 try(ActivityController<Activity> controller=Robolectric.buildActivity(Activity.class).setup()){
                     NativeUi ui=new NativeUi(controller.get(),dark,"en");ui.cjkFonts=NativeCjkFallbackTest.runtimeFonts();FrameLayout root=new FrameLayout(ui.context);root.setPadding(ui.dp(18),ui.dp(25),ui.dp(18),0);root.setBackgroundColor(ui.elevated);controller.get().setContentView(root);
-                    NativeUserRow row=null;String text="";JSONArray files=new JSONArray();JSONObject operator=new JSONObject("{id:'alice',nickname:'Original',avatar:{style:'clay',seed:'one'}}");long timestamp=0;TextView owner=null;Map<String,View> previous=new HashMap<>();JSONArray steps=fixture.getJSONArray("steps"),snapshots=fixture.getJSONArray("snapshots");
+                    NativeKeyedViews rows=new NativeKeyedViews(root);String text="";JSONArray files=new JSONArray();JSONObject operator=new JSONObject("{id:'alice',nickname:'Original',avatar:{style:'clay',seed:'one'}}");long timestamp=0;TextView owner=null;Map<String,View> previous=new HashMap<>();JSONArray steps=fixture.getJSONArray("steps"),snapshots=fixture.getJSONArray("snapshots");
                     for(int step=0;step<steps.length();step++){
+                        JSONArray previousFiles=files;Map<ImageView,List<String>> imageLoads=new HashMap<>();
                         JSONObject action=steps.getJSONObject(step),expected=snapshots.getJSONObject(step);if(action.has("text"))text=action.getString("text");if(action.has("files"))files=action.getJSONArray("files");if(action.has("operator"))operator=action.getJSONObject("operator");if(action.has("timestamp"))timestamp=action.getLong("timestamp");
-                        if(row==null){row=new NativeUserRow(ui,operator,text,timestamp,null,value->{});root.addView(row,new FrameLayout.LayoutParams(-1,-2));}
-                        row.bind(operator,text,timestamp,items(files,pixel));layout(root,ui.dp(360),ui.dp(1000));
+                        bindRow(rows,ui,operator,text,timestamp,files,pixel,imageLoads);layout(root,ui.dp(360),ui.dp(1000));
+                        NativeUserRow row=(NativeUserRow)root.getChildAt(0);
+                        if(row==null)owner=null;
                         if(action.has("click")){View clicked=node(row,files,action.getString("click"));assertNotNull(clicked);assertTrue(clicked.performClick());layout(root,ui.dp(360),ui.dp(1000));
                             if(action.getString("click").equals("copy")){android.content.ClipboardManager clipboard=(android.content.ClipboardManager)ui.context.getSystemService(android.content.Context.CLIPBOARD_SERVICE);assertEquals(expected.getString("copied"),clipboard.getPrimaryClip().getItemAt(0).getText().toString());}
                         }
                         if(action.has("select")){owner=(TextView)node(row,files,action.getString("select"));assertNotNull(owner);Selection.setSelection((Spannable)owner.getText(),1,6);}
                         for(int n=0;n<targets.length();n++){
                             String key=targets.getString(n),role=key.split(":")[0],label=fixture.getString("id")+"/"+density+"/"+dark+"/"+step+"/"+key;View current=node(row,files,key);JSONObject web=expected.getJSONObject("nodes").getJSONObject(key);
-                            assertEquals(label+" presence",web.getBoolean("present"),current!=null);assertEquals(label+" identity",web.getBoolean("retained"),current!=null&&previous.get(key)==current);comparisons++;if(current!=null&&previous.get(key)==current)retained++;
+                            assertEquals(label+" presence",web.getBoolean("present"),current!=null);
+                            boolean sameView=current!=null&&previous.get(key)==current;
+                            boolean imageSourceChanged=false;
+                            if(role.equals("image")&&current!=null&&previous.get(key)!=null){
+                                String id=key.substring("image:".length());
+                                String before=imageKey(previousFiles,id),after=imageKey(files,id);
+                                imageSourceChanged=before!=null&&after!=null&&!before.equals(after);
+                                if(imageSourceChanged){
+                                    // Web 替换 img；Android 在同一个 ImageView 中重新加载。
+                                    assertFalse(label+" Web image remounts",web.getBoolean("retained"));
+                                    assertSame(label+" Android keeps the ImageView",previous.get(key),current);
+                                    assertEquals(label+" reloads exactly once with the new source",List.of(after),imageLoads.get(current));
+                                    assertSame(label+" card retained",previous.get("card:"+id),node(row,files,"card:"+id));
+                                    assertSame(label+" open control retained",previous.get("open:"+id),node(row,files,"open:"+id));
+                                }
+                            }
+                            if(!imageSourceChanged)assertEquals(label+" identity",web.getBoolean("retained"),sameView);
+                            comparisons++;if(sameView)retained++;
                             if(current!=null&&web.has("text"))assertEquals(label+" text",web.getString("text"),((TextView)current).getText().toString());
                             if(current!=null&&role.equals("clip"))assertEquals(label+" expansion",web.getBoolean("expanded"),row.message.content.expanded);
                             if(current!=null&&role.equals("copy")){assertEquals(label+" copy",web.getString("label"),current.getContentDescription());assertEquals(web.getBoolean("disabled"),!current.isEnabled());}
@@ -116,23 +161,26 @@ public class NativeUserUpdateTest {
                             JSONObject e=expected.getJSONObject("selection");TextView selected=(TextView)node(row,files,e.getString("path"));assertEquals(e.getBoolean("present"),selected!=null);boolean inside=selected!=null&&selected==owner&&selected.getSelectionStart()>=0;
                             assertEquals(fixture.getString("id")+"/"+step+" selection",e.getBoolean("inside"),inside);if(inside){assertEquals(e.getInt("start"),selected.getSelectionStart());assertEquals(e.getInt("end"),selected.getSelectionEnd());}selectionCases++;
                         }
-                        NativeUserRow fresh=new NativeUserRow(ui,operator,text,timestamp,null,value->{});fresh.bind(operator,text,timestamp,items(files,pixel));fresh.message.content.expanded=row.message.content.expanded;root.addView(fresh,new FrameLayout.LayoutParams(-1,-2));layout(root,ui.dp(360),ui.dp(1000));
-                        if(row.message.footer.copy.getContentDescription().equals(ui.t("Message copied")))fresh.message.footer.copy.performClick();
-                        if(row.message.content.expanded&&fresh.message.toggle.getParent()!=null){fresh.message.content.expanded=false;fresh.message.toggle.performClick();layout(root,ui.dp(360),ui.dp(1000));}
-                        Map<TextView,int[]> selected=new HashMap<>();selections(row,false,selected);selections(fresh,false,new HashMap<>());Bitmap actual=image(row),control=image(fresh);
-                        try{
-                            assertEquals(fixture.getString("id")+"/"+step+" fresh height",fresh.getHeight(),row.getHeight());
-                            if(!actual.sameAs(control)){
-                                Path out=Path.of(System.getProperty("spool.ui.artifacts"));try(java.io.OutputStream stream=Files.newOutputStream(out.resolve("user-update-mismatch-native.png"))){actual.compress(Bitmap.CompressFormat.PNG,100,stream);}try(java.io.OutputStream stream=Files.newOutputStream(out.resolve("user-update-mismatch-fresh.png"))){control.compress(Bitmap.CompressFormat.PNG,100,stream);}fail(fixture.getString("id")+"/"+density+"/"+dark+"/"+step+": complete incremental/fresh user frames differ");
-                            }
-                        }finally{actual.recycle();control.recycle();selections(row,true,selected);root.removeView(fresh);}
+                        if(row!=null){
+                            NativeUserRow fresh=new NativeUserRow(ui,operator,text,timestamp,null,value->{});fresh.bind(operator,text,timestamp,items(files,pixel,null));fresh.message.content.expanded=row.message.content.expanded;root.addView(fresh,new FrameLayout.LayoutParams(-1,-2));layout(root,ui.dp(360),ui.dp(1000));
+                            if(row.message.footer.copy.getContentDescription().equals(ui.t("Message copied")))fresh.message.footer.copy.performClick();
+                            if(row.message.content.expanded&&fresh.message.toggle.getParent()!=null){fresh.message.content.expanded=false;fresh.message.toggle.performClick();layout(root,ui.dp(360),ui.dp(1000));}
+                            Map<TextView,int[]> selected=new HashMap<>();selections(row,false,selected);selections(fresh,false,new HashMap<>());Bitmap actual=image(row),control=image(fresh);
+                            try{
+                                assertEquals(fixture.getString("id")+"/"+step+" fresh height",fresh.getHeight(),row.getHeight());
+                                if(!actual.sameAs(control)){
+                                    Path out=Path.of(System.getProperty("spool.ui.artifacts"));try(java.io.OutputStream stream=Files.newOutputStream(out.resolve("user-update-mismatch-native.png"))){actual.compress(Bitmap.CompressFormat.PNG,100,stream);}try(java.io.OutputStream stream=Files.newOutputStream(out.resolve("user-update-mismatch-fresh.png"))){control.compress(Bitmap.CompressFormat.PNG,100,stream);}fail(fixture.getString("id")+"/"+density+"/"+dark+"/"+step+": complete incremental/fresh user frames differ");
+                                }
+                                freshFrames++;
+                            }finally{actual.recycle();control.recycle();selections(row,true,selected);root.removeView(fresh);}
+                        }
                         if(density.equals("mdpi")&&step==steps.length()-1&&(fixture.getString("id").equals("keyed-files")||fixture.getString("id").equals("overflow-lifetime"))){Bitmap b=image(root);try(java.io.OutputStream stream=Files.newOutputStream(Path.of(System.getProperty("spool.ui.artifacts"),"native-user-update-"+fixture.getString("id")+"-api"+android.os.Build.VERSION.SDK_INT+"-"+(dark?"dark":"light")+".png"))){b.compress(Bitmap.CompressFormat.PNG,100,stream);}finally{b.recycle();}}
                         samples.put(new JSONObject().put("id",fixture.getString("id")).put("density",ui.context.getResources().getDisplayMetrics().density).put("dark",dark).put("step",step));
                     }
                 }
             }
         }finally{pixel.recycle();TimeZone.setDefault(saved);}
-        Files.writeString(Path.of(System.getProperty("spool.ui.artifacts"),"native-user-updates-api"+android.os.Build.VERSION.SDK_INT+".json"),new JSONObject().put("snapshots",samples.length()).put("nodeComparisons",comparisons).put("retainedNodes",retained).put("selectionCases",selectionCases).put("freshNativeFrames",samples.length()).put("cases",samples).toString(2));
+        Files.writeString(Path.of(System.getProperty("spool.ui.artifacts"),"native-user-updates-api"+android.os.Build.VERSION.SDK_INT+".json"),new JSONObject().put("snapshots",samples.length()).put("nodeComparisons",comparisons).put("retainedNodes",retained).put("selectionCases",selectionCases).put("freshNativeFrames",freshFrames).put("cases",samples).toString(2));
     }
 
     @Test public void unchangedImageIsNotReloadedAndCallbacksAlwaysTargetLatestMountedAttachment() {

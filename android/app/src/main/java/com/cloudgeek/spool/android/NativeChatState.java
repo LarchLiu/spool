@@ -167,7 +167,8 @@ final class NativeChatState {
                 next = shallow(previous);
                 for (String key : new String[] {"title", "participants"}) nullable(next, data, key);
                 copyCapabilities(next, data);
-            } else if (kind.equals("turn") && previous.optString("id").equals(chatID)) {
+            } else if (kind.equals("turn") && previous.optString("id").equals(chatID)
+                    && previous.optDouble("updated_at", 0) <= data.optDouble("updated_at", 0)) {
                 next = shallow(previous);
                 for (String key : new String[] {"title", "backend", "model", "reasoning_effort", "status", "updated_at"}) nullable(next, data, key);
             }

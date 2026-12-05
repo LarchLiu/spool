@@ -1,6 +1,63 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { subscribeChatEvents } from "../.test-build/chat-stream.js";
+import { subscribeChatEvents, watchChatSnapshots } from "../.test-build/chat-stream.js";
+
+function watchFixture(t) {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  const seen = [], requests = [];
+  const stop = watchChatSnapshots("chat-1", value => seen.push(value), signal =>
+    new Promise(resolve => requests.push({ signal, resolve })));
+  t.after(stop);
+  return { seen, requests, stop, tick: ms => t.mock.timers.tick(ms) };
+}
+
+function snapshot(title, updated_at = 10) {
+  return { id: "chat-1", project_id: "project-1", title, status: "running", updated_at, turns: [], transcript: { parts: [] } };
+}
+
+test("snapshot recovery bypasses a stall, bounds outstanding requests and cancels them on teardown", async t => {
+  const f = watchFixture(t);
+  assert.equal(f.requests.length, 1);
+  f.tick(1000);
+  assert.equal(f.requests.length, 2);
+  f.tick(2000);
+  assert.equal(f.requests.length, 2);
+  assert.equal(f.requests[0].signal.aborted, false);
+
+  f.tick(1000);
+  assert.equal(f.requests[0].signal.aborted, true);
+  assert.equal(f.requests.length, 3);
+  f.requests[2].resolve(snapshot("Recovered"));
+  await settle();
+  f.stop();
+  assert.equal(f.requests[1].signal.aborted, true);
+  f.requests[0].resolve(snapshot("Timed out", 11));
+  f.requests[1].resolve(snapshot("Old scope", 12));
+  await settle();
+  f.tick(10_000);
+  assert.deepEqual(f.seen.map(v => v.title), ["Recovered"]);
+  assert.equal(f.requests.length, 3);
+});
+
+test("snapshot recovery ignores malformed and superseded replies without discarding same-revision changes", async t => {
+  const f = watchFixture(t);
+  f.requests[0].resolve({ ...snapshot("Wrong chat"), id: "other" });
+  await settle();
+  f.tick(1000);
+  f.requests[1].resolve({ ...snapshot("Malformed"), transcript: null });
+  await settle();
+  assert.deepEqual(f.seen, []);
+  f.tick(1000);
+  f.requests[2].resolve(snapshot("Initial"));
+  await settle();
+  f.tick(1000);
+  f.tick(1000);
+  f.requests[4].resolve(snapshot("Newer same-revision progress"));
+  await settle();
+  f.requests[3].resolve(snapshot("Delayed earlier request"));
+  await settle();
+  assert.deepEqual(f.seen.map(v => v.title), ["Initial", "Newer same-revision progress"]);
+});
 
 function fixture() {
   const listeners = new Map();

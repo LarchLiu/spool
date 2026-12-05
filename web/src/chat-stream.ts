@@ -15,6 +15,71 @@ export type ChatTurnEvent = {
   queued_messages?: Chat["queued_messages"];
 };
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+function isChatSnapshot(value: unknown, id: string): value is Chat {
+  if (!isRecord(value) || value.id !== id || !Number.isFinite(value.updated_at) ||
+      typeof value.title !== "string" || typeof value.project_id !== "string" ||
+      typeof value.status !== "string" || !Array.isArray(value.turns) ||
+      !isRecord(value.transcript) || !Array.isArray(value.transcript.parts)) return false;
+  const { parts } = value.transcript;
+  return parts.every(part => isRecord(part) && typeof part.text === "string" &&
+    typeof part.role === "string" && typeof part.kind === "string") &&
+    value.turns.every(turn => isRecord(turn) && typeof turn.id === "string" &&
+      typeof turn.status === "string" && typeof turn.part_start === "number" &&
+      typeof turn.input_end === "number" && typeof turn.part_end === "number" &&
+      [turn.part_start, turn.input_end, turn.part_end].every(Number.isSafeInteger) &&
+      turn.part_start >= 0 && turn.part_start <= turn.input_end &&
+      turn.input_end <= turn.part_end && turn.part_end <= parts.length);
+}
+
+export function watchChatSnapshots(
+  chatID: string,
+  receive: (chat: Chat) => void,
+  request: (signal: AbortSignal) => Promise<unknown>,
+): () => void {
+  const requests = new Map<AbortController, ReturnType<typeof setTimeout>>();
+  let stopped = false;
+  let sequence = 0, accepted = 0, revision = -Infinity;
+  async function poll() {
+    // 允许后一轮绕过单个卡住的请求，但不能占满连接池。
+    if (stopped || requests.size >= 2) return;
+    const controller = new AbortController(), started = ++sequence;
+    const expiry = setTimeout(() => {
+      requests.delete(controller);
+      controller.abort();
+    }, 4_000);
+    requests.set(controller, expiry);
+    try {
+      const snapshot = await request(controller.signal);
+      if (controller.signal.aborted || !isChatSnapshot(snapshot, chatID)) return;
+      // 同版本也可能包含审批或进度；仅丢弃已经被更新请求超越的结果。
+      if (snapshot.updated_at < revision || (snapshot.updated_at === revision && started < accepted)) return;
+      revision = snapshot.updated_at;
+      accepted = started;
+      receive(snapshot);
+    } catch {
+      // SSE 仍是主通道，瞬时轮询失败由后续请求恢复。
+    } finally {
+      clearTimeout(expiry);
+      requests.delete(controller);
+    }
+  }
+  void poll();
+  const timer = setInterval(poll, 1_000);
+  return () => {
+    stopped = true;
+    clearInterval(timer);
+    for (const [controller, expiry] of requests) {
+      clearTimeout(expiry);
+      controller.abort();
+    }
+    requests.clear();
+  };
+}
+
 export function subscribeChatEvents(
   chatID: string,
   handlers: {

@@ -123,6 +123,21 @@ test("message date labels follow the local day when formatting again after midni
   assert.equal(messageTime(date.getTime(), "zh-CN").title, time.title);
 });
 
+test("message date style and displayed timestamps use the same time zone", () => {
+  const now = Date.parse("2027-01-01T00:30:00Z");
+  const timestamp = Date.parse("2026-12-31T23:00:00Z");
+  for (const [zone, includeYear] of [["UTC", true], ["America/Los_Angeles", false]]) {
+    const time = messageTime(timestamp, "en", now, zone);
+    const full = { year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric" };
+    const date = includeYear ? { year: "numeric", month: "2-digit", day: "2-digit" } : {};
+    assert.equal(time.label, new Intl.DateTimeFormat("en", {
+      ...date, hour: "2-digit", minute: "2-digit", hour12: false, timeZone: zone,
+    }).format(timestamp));
+    assert.equal(time.title, new Intl.DateTimeFormat("en", { ...full, hour12: false, timeZone: zone }).format(timestamp));
+    assert.equal(time.dateTime, new Date(timestamp).toISOString());
+  }
+});
+
 test("attachment-only messages disable copy without losing their send time", () => {
   const html = renderFooter("user", "");
   assert.match(html, /<time/);

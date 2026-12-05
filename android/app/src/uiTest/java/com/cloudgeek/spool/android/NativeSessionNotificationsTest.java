@@ -2,17 +2,21 @@ package com.cloudgeek.spool.android;
 
 import static org.junit.Assert.*;
 import android.app.Activity;
+import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.os.Looper;
 import android.view.MotionEvent;
 import android.view.View;
 import java.io.File;
+import java.util.TimeZone;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
 import org.robolectric.RuntimeEnvironment;
+import org.robolectric.Shadows;
 import org.robolectric.android.controller.ActivityController;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.GraphicsMode;
@@ -87,6 +91,33 @@ public class NativeSessionNotificationsTest {
             org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMinutes(1));
             assertEquals("Disposed sidebars cancel their timer", "3m", original.age.getText().toString());
         }
+    }
+
+    @Test public void sidebarTimezoneChangeRefreshesTheAbsoluteTooltipButNotRelativeAge() throws Exception {
+        TimeZone previous = TimeZone.getDefault();
+        TimeZone.setDefault(TimeZone.getTimeZone("UTC"));
+        try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
+            Activity activity = controller.get();
+            NativeUi ui = new NativeUi(activity, false, "en");
+            NativeSidebar sidebar = new NativeSidebar(ui, new NativeSidebarState(), id -> new JSONObject(),
+                    () -> {}, id -> {}, id -> {}, () -> {}, () -> {}, () -> {});
+            activity.setContentView(sidebar);
+            JSONObject first = chat("chat-one", "project-one", "idle").put("updated_at", 1735787045000L);
+            JSONArray projects = new JSONArray().put(new JSONObject().put("id", "project-one").put("name", "Project"));
+            sidebar.bind(new JSONObject().put("id", "alice"), projects, new JSONArray().put(first), "project-one", "chat-one", "codex", false);
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            NativeChatLink row = sidebar.chatRows.get(0);
+            String age = row.age.getText().toString();
+            assertEquals("1/2/2025, 03:04:05", row.age.getTooltipText());
+
+            TimeZone.setDefault(TimeZone.getTimeZone("Asia/Tokyo"));
+            activity.sendBroadcast(new Intent(Intent.ACTION_TIMEZONE_CHANGED));
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertSame(row, sidebar.chatRows.get(0));
+            assertEquals(age, row.age.getText().toString());
+            assertEquals("1/2/2025, 12:04:05", row.age.getTooltipText());
+            assertTrue(row.open.getContentDescription().toString().endsWith("1/2/2025, 12:04:05"));
+        } finally { TimeZone.setDefault(previous); }
     }
 
     @Test public void collapsedProjectsShowUniqueStatusesFromAllTheirChatsAndExpandedProjectsHideThem() throws Exception {

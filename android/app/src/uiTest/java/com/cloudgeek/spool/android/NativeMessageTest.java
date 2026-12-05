@@ -3,7 +3,9 @@ package com.cloudgeek.spool.android;
 import static org.junit.Assert.*;
 
 import android.app.Activity;
+import android.content.Intent;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.view.View;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
@@ -17,6 +19,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.Locale;
 import java.util.TimeZone;
 import java.util.concurrent.atomic.AtomicReference;
@@ -259,6 +262,49 @@ public class NativeMessageTest {
                 assertFalse(assistant.time.getContentDescription().toString().isEmpty());
             }
         }
+    }
+
+    @Test
+    @Config(instrumentedPackages = {"com.cloudgeek.spool.android"})
+    public void mountedFooterRefreshesOnNewYearAndTimezoneChangeWithoutRebinding() {
+        TimeZone previous = TimeZone.getDefault();
+        TimeZone.setDefault(TimeZone.getTimeZone("UTC"));
+        long messageAt = Instant.parse("2024-12-31T23:55:42Z").toEpochMilli();
+        assertTrue(SystemClock.setCurrentTimeMillis(Instant.parse("2024-12-31T23:56:00Z").toEpochMilli()));
+        try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
+            Activity activity = controller.get();
+            NativeUi ui = new NativeUi(activity, false, "en");
+            LinearLayout parent = new LinearLayout(activity);
+            NativeMessageFooter footer = new NativeMessageFooter(ui, false, "", "Reply", messageAt);
+            parent.addView(footer);
+            activity.setContentView(parent);
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertTrue(footer.isAttachedToWindow());
+            assertEquals("23:55", footer.time.getText().toString());
+            assertEquals("12/31/2024, 23:55:42", footer.time.getContentDescription());
+
+            assertTrue(SystemClock.setCurrentTimeMillis(Instant.parse("2025-01-01T00:01:00Z").toEpochMilli()));
+            activity.sendBroadcast(new Intent(Intent.ACTION_DATE_CHANGED));
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertEquals("12/31/2024, 23:55", footer.time.getText().toString());
+            assertEquals("12/31/2024, 23:55:42", footer.time.getContentDescription());
+
+            TimeZone.setDefault(TimeZone.getTimeZone("Asia/Tokyo"));
+            activity.sendBroadcast(new Intent(Intent.ACTION_TIMEZONE_CHANGED));
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertEquals("08:55", footer.time.getText().toString());
+            assertEquals("1/1/2025, 08:55:42", footer.time.getContentDescription());
+            assertSame(footer.time, footer.getChildAt(1));
+
+            parent.removeView(footer);
+            TimeZone.setDefault(TimeZone.getTimeZone("UTC"));
+            activity.sendBroadcast(new Intent(Intent.ACTION_TIMEZONE_CHANGED));
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertEquals("08:55", footer.time.getText().toString());
+            parent.addView(footer);
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertEquals("12/31/2024, 23:55", footer.time.getText().toString());
+        } finally { TimeZone.setDefault(previous); }
     }
 
     @Test public void copyFeedbackIsLocalizedAndResetsWithoutChangingTheIconSize() {

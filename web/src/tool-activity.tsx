@@ -32,6 +32,7 @@ import { LocalFileContext } from "./local-file-context.js";
 import { UserMessage } from "./user-message.js";
 import { localFileTarget } from "./local-file-links.js";
 import { toolNameKind, toolCommand, shellCommandKind, shellOperations, shellTarget, type ActivityKind } from "./tool-kind.js";
+import { secondClock, useClockLabel } from "./ui-clock.js";
 
 export { toolResultDiffs } from "./tool-diff.js";
 
@@ -716,51 +717,57 @@ export function taskStepLabel(step: TaskStep, t: Translator) {
   return step.text ? `${label} · ${oneLine(step.text)}` : label;
 }
 
-// A running child is timed from when it was first seen, by a clock of its own:
-// its row gets no event while it works on one long step. A finished child took
-// as long as its provider, or the server, says it did.
-function useTaskFacts(activity: Activity, t: Translator) {
+// 只订阅耗时文字。工具调用没有新输出时，无需重绘任务预览、最近步骤或 Markdown。
+function LiveTaskDuration({ startedAt, prefix, t }: { startedAt: number; prefix: string; t: Translator }) {
+  return useClockLabel(secondClock, now => prefix + durationLabel(now - startedAt, t));
+}
+
+function taskFacts(activity: Activity, t: Translator) {
   const tool = activity.use?.tool, task = tool?.task;
   const running = activityOutcome(activity).status === "running";
-  const startedAt = running ? task?.started_at : undefined;
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!startedAt) return;
-    setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [startedAt]);
-  const duration = startedAt ? Math.max(0, now - startedAt) : tool?.duration_ms || 0;
   const calls = task?.tool_uses || 0;
   return {
     running,
+    startedAt: running ? task?.started_at : undefined,
+    duration: tool?.duration_ms || 0,
     calls: calls === 1 ? t("1 tool use") : calls ? t("{count} tool uses", { count: calls }) : "",
     tokens: task?.tokens ? t("{count} tokens", { count: compactCount(task.tokens) }) : "",
-    duration: duration ? durationLabel(duration, t) : "",
   };
+}
+
+function taskMetadata(items: (string | false | undefined)[], facts: ReturnType<typeof taskFacts>, t: Translator) {
+  const base = items.filter(Boolean).join(" · ");
+  if (facts.startedAt) return <>{base}<LiveTaskDuration startedAt={facts.startedAt} prefix={base ? " · " : ""} t={t} /></>;
+  return facts.duration ? [base, durationLabel(facts.duration, t)].filter(Boolean).join(" · ") : base;
 }
 
 function TaskLabel({ activity, t }: { activity: Activity; t: Translator }) {
   const task = activity.use!.tool!.task!;
-  const facts = useTaskFacts(activity, t);
+  const facts = taskFacts(activity, t);
   // What a working child is doing now is its latest call, by name if no more is known.
-  const call = facts.running ? task.steps?.filter(step => step.kind !== "message").at(-1) : undefined;
-  const doing = call ? taskStepLabel(call, t) : facts.running ? task.last_tool : "";
-  const meta = [task.agent_type, doing, facts.calls, facts.duration].filter(Boolean);
+  let doing = facts.running ? task.last_tool : "";
+  if (facts.running && task.steps) {
+    for (let i = task.steps.length - 1; i >= 0; i--) {
+      if (task.steps[i].kind === "message") continue;
+      doing = taskStepLabel(task.steps[i], t);
+      break;
+    }
+  }
+  const meta = taskMetadata([task.agent_type, doing, facts.calls], facts, t);
   return <span className="tool-task-label">
     <span className="tool-task-title">{activity.label}</span>
     {task.summary && <span className="tool-task-progress">{oneLine(task.summary, 240)}</span>}
-    {meta.length > 0 && <span className="tool-task-progress tool-task-meta">{meta.join(" · ")}</span>}
+    {meta && <span className="tool-task-progress tool-task-meta">{meta}</span>}
   </span>;
 }
 
 function TaskDetail({ activity, t }: { activity: Activity; t: Translator }) {
   const task = activity.use!.tool!.task!;
-  const facts = useTaskFacts(activity, t);
+  const facts = taskFacts(activity, t);
   const status = activityOutcome(activity).status;
   const steps = task.steps || [];
-  const meta = [task.agent_type, task.background && t("Background"), facts.calls, facts.tokens, facts.duration].filter(Boolean);
-  if (!task.prompt && !steps.length && !task.summary && !meta.length) return <div className="tool-detail"><pre>{activity.use?.text}</pre></div>;
+  const meta = taskMetadata([task.agent_type, task.background && t("Background"), facts.calls, facts.tokens], facts, t);
+  if (!task.prompt && !steps.length && !task.summary && !meta) return <div className="tool-detail"><pre>{activity.use?.text}</pre></div>;
   return <div className="tool-detail tool-task-detail">
     {task.prompt && <div className="tool-detail-block">
       <span className="tool-detail-label">{t("Prompt")}</span>
@@ -784,7 +791,7 @@ function TaskDetail({ activity, t }: { activity: Activity; t: Translator }) {
       <span className="tool-detail-label">{status === "completed" || status === "failed" ? t("Result") : t("Latest update")}</span>
       <MarkdownMessage t={t}>{task.summary}</MarkdownMessage>
     </div>}
-    {meta.length > 0 && <div className="tool-detail-block tool-task-facts">{meta.join(" · ")}</div>}
+    {meta && <div className="tool-detail-block tool-task-facts">{meta}</div>}
   </div>;
 }
 

@@ -12,7 +12,7 @@ import { createPortal } from "react-dom";
 import type { AvatarIdentity } from "./avatar.js";
 import { AvatarStack, UserAvatar } from "./user-avatar.js";
 import { turnOperator } from "./chat-state.js";
-import { messageTime } from "./message-footer.js";
+import { MessageTimestamp } from "./message-footer.js";
 import type { Chat, Turn } from "./types.js";
 import type { Translator } from "./i18n.js";
 import type { Locale } from "./preferences.js";
@@ -207,7 +207,6 @@ export function TurnActions({
           null,
           resolve,
         );
-        const time = messageTime(action.created_at, locale);
         const label =
           action.kind === "stop"
             ? t("Stopped by {name}", {
@@ -234,11 +233,7 @@ export function TurnActions({
             <span className="turn-action-description">
               {label}
               {action.summary && <> · {action.summary}</>}
-              {time && (
-                <time dateTime={time.dateTime} title={time.title}>
-                  {time.label}
-                </time>
-              )}
+              <MessageTimestamp timestamp={action.created_at} locale={locale} />
             </span>
           </li>
         );

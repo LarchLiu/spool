@@ -14,7 +14,11 @@ import org.json.JSONObject;
 /** The same operator, request summary and decision time shown by Web TurnActions. */
 final class NativeTurnActions extends LinearLayout {
     private final NativeUi ui;
+    private final NativeCalendarClock.Label calendar = (now, zone) -> {
+        for (int i = 0; i < getChildCount(); i++) ((Row) getChildAt(i)).refreshTimestamp(now, zone);
+    };
     private Object bound;
+    private boolean visible;
     // Footer holders move between turns, including turns without any audit records.
     // Keep only a few detached rows; never retain a whole previous turn's view tree.
     private final ArrayDeque<Row> recycled = new ArrayDeque<>();
@@ -55,11 +59,30 @@ final class NativeTurnActions extends LinearLayout {
         }
         int visibility = count == 0 ? GONE : VISIBLE;
         if (getVisibility() != visibility) setVisibility(visibility);
+        watchCalendar();
+    }
+
+    private void watchCalendar() {
+        NativeCalendarClock.watch(getContext(), calendar, visible && getChildCount() > 0);
+    }
+
+    @Override public void onVisibilityAggregated(boolean isVisible) {
+        super.onVisibilityAggregated(isVisible);
+        visible = isVisible && isAttachedToWindow();
+        watchCalendar();
+    }
+
+    @Override protected void onDetachedFromWindow() {
+        visible = false;
+        watchCalendar();
+        super.onDetachedFromWindow();
     }
 
     private final class Row extends LinearLayout {
         final ImageView avatar;
         final TextView text;
+        String description;
+        long timestamp;
         Row() {
             super(ui.context); setGravity(Gravity.CENTER_VERTICAL);
             avatar = NativeAvatars.placeholder(ui, 18);
@@ -80,8 +103,13 @@ final class NativeTurnActions extends LinearLayout {
                 // Invalidate any asynchronous decode belonging to the previous operator.
                 avatar.setTag(null); avatar.setImageDrawable(null);
             }
-            String description = label + (summary.isEmpty() ? "" : " · " + summary);
-            NativeMessageTime formatted = NativeMessageTime.format(action.optLong("created_at"), ui.locale, System.currentTimeMillis(), TimeZone.getDefault());
+            description = label + (summary.isEmpty() ? "" : " · " + summary);
+            timestamp = action.optLong("created_at");
+            refreshTimestamp(System.currentTimeMillis(), TimeZone.getDefault());
+        }
+
+        void refreshTimestamp(long now, TimeZone zone) {
+            NativeMessageTime formatted = NativeMessageTime.format(timestamp, ui.locale, now, zone);
             String value = description + (formatted == null ? "" : "  " + formatted.label.replace(' ', '\u00a0'));
             if (!value.contentEquals(text.getText())) text.setText(value);
             String accessible = description + (formatted == null ? "" : " " + formatted.title);

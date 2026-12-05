@@ -17,7 +17,9 @@ final class NativeMessageFooter extends LinearLayout {
     private final NativeUi ui;
     private final boolean mine;
     private final Runnable reset;
+    private final NativeCalendarClock.Label calendar = this::refreshTimestamp;
     private long timestamp;
+    private boolean visible;
     private String text;
     private String copyState = "idle";
     private NativeDeliveryStatus delivery;
@@ -86,12 +88,31 @@ final class NativeMessageFooter extends LinearLayout {
     void bindTimestamp(long value) {
         if (timestamp == value) return;
         timestamp = value;
-        NativeMessageTime formatted = NativeMessageTime.format(value, ui.locale, System.currentTimeMillis(), TimeZone.getDefault());
-        time.setText(formatted == null ? "" : formatted.label);
-        time.setContentDescription(formatted == null ? "" : formatted.title);
-        if (formatted == null) removeView(time);
-        else if (time.getParent() == null) addView(time, mine ? indexOfChild(copy) : getChildCount(), new LayoutParams(-2, -2));
+        refreshTimestamp(System.currentTimeMillis(), TimeZone.getDefault());
+        watchCalendar();
+    }
+
+    private void refreshTimestamp(long now, TimeZone zone) {
+        NativeMessageTime formatted = NativeMessageTime.format(timestamp, ui.locale, now, zone);
+        String label = formatted == null ? "" : formatted.label;
+        String title = formatted == null ? "" : formatted.title;
+        if (!label.contentEquals(time.getText())) time.setText(label);
+        if (!title.equals(time.getContentDescription())) time.setContentDescription(title);
+        boolean shown = time.getParent() == this;
+        if (shown == (formatted != null)) return;
+        if (shown) removeView(time);
+        else addView(time, mine ? indexOfChild(copy) : getChildCount(), new LayoutParams(-2, -2));
         metadataMargins();
+    }
+
+    private void watchCalendar() {
+        NativeCalendarClock.watch(getContext(), calendar, visible && time.getParent() == this);
+    }
+
+    @Override public void onVisibilityAggregated(boolean isVisible) {
+        super.onVisibilityAggregated(isVisible);
+        visible = isVisible && isAttachedToWindow();
+        watchCalendar();
     }
 
     private void metadataMargins() {
@@ -148,6 +169,8 @@ final class NativeMessageFooter extends LinearLayout {
     }
 
     @Override protected void onDetachedFromWindow() {
+        visible = false;
+        watchCalendar();
         resetFeedback();
         super.onDetachedFromWindow();
     }

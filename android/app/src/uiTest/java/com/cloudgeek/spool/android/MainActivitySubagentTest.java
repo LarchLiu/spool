@@ -73,7 +73,7 @@ public class MainActivitySubagentTest {
             NativeActivityModel.Activity activity = NativeActivityModel.fromParts(ui, parts, "claude").get(0);
             assertEquals("Inspect parser", activity.label);
             assertEquals("Explore · Ran command · go test ./... · 3 tool uses · 1m 5s",
-                    NativeActivityModel.taskMetadata(ui, activity, false, progress.getLong("started_at") + 65_000));
+                    NativeActivityModel.taskFacts(ui, activity, false).label(ui, progress.getLong("started_at") + 65_000));
             NativeToolDetail detail = new NativeToolDetail(ui, activity, link -> {});
             for (String text : new String[] {"PROMPT", "Check the grammar", "RECENT STEPS", "Reading the grammar", "Read grammar.go",
                     "Searched for TODO in src", "Failed", "Ran command · go test ./...", "Running"})
@@ -141,6 +141,39 @@ public class MainActivitySubagentTest {
             assertSame(row, views(list, NativeDisclosureRow.class).get(0));
             assertEquals("Read grammar.go", row.getContentDescription());
             for (TextView extra : List.of(summary, metadata, badge)) assertEquals(View.GONE, extra.getVisibility());
+        }
+    }
+
+    private int measureRowHeight(NativeDisclosureRow row) {
+        row.measure(View.MeasureSpec.makeMeasureSpec(360, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        return row.getMeasuredHeight();
+    }
+
+    @Test public void collapsedSubagentOnlyReservesMetadataHeightWhileFactsAreVisible() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true, false)) {
+            NativeUi ui = h.get("ui");
+            NativeDisclosureRow row = new NativeDisclosureRow(ui, "", "bot", "", false, false, false, () -> {});
+            JSONObject part = task("first", "Inspect parser", "");
+            JSONObject facts = part.getJSONObject("tool").getJSONObject("task");
+            h.activity.setContentView(row);
+            row.bindTask(NativeActivityModel.fromParts(ui, List.of(part), "claude").get(0), true);
+            int heightWithoutMetadata = measureRowHeight(row);
+            assertEquals("Inspect parser · Running", row.getContentDescription());
+            assertTrue(views(row, TextView.class).stream().noneMatch(view -> view.getVisibility() == View.VISIBLE && view.getText().length() == 0));
+
+            facts.put("agent_type", "Explore");
+            row.bindTask(NativeActivityModel.fromParts(ui, List.of(part), "claude").get(0), true);
+            TextView metadata = views(row, TextView.class).stream().filter(view -> "Explore".contentEquals(view.getText())).findFirst().orElseThrow();
+            assertEquals(View.VISIBLE, metadata.getVisibility());
+            assertTrue(measureRowHeight(row) > heightWithoutMetadata);
+            assertEquals("Inspect parser · Explore · Running", row.getContentDescription());
+
+            facts.remove("agent_type");
+            row.bindTask(NativeActivityModel.fromParts(ui, List.of(part), "claude").get(0), true);
+            assertEquals(View.GONE, metadata.getVisibility());
+            assertEquals(heightWithoutMetadata, measureRowHeight(row));
+            assertEquals("Inspect parser · Running", row.getContentDescription());
         }
     }
 

@@ -66,17 +66,19 @@ export function sortedSidebarChats(chats: Chat[]): Chat[] {
     .sort((a, b) => b.updated_at - a.updated_at);
 }
 
+const chatAgeUnits = [
+  [525_600, "y"],
+  [43_200, "mo"],
+  [1_440, "d"],
+  [60, "h"],
+  [1, "m"],
+] as const;
+
 export function sidebarChatAge(timestamp: number, now: number): string | null {
   if (timestamp <= 0 || !Number.isFinite(timestamp) || !Number.isFinite(now))
     return null;
   const minutes = Math.max(0, Math.floor((now - timestamp) / 60_000));
-  for (const [size, unit] of [
-    [525_600, "y"],
-    [43_200, "mo"],
-    [1_440, "d"],
-    [60, "h"],
-    [1, "m"],
-  ] as const) {
+  for (const [size, unit] of chatAgeUnits) {
     if (minutes >= size) return `${Math.floor(minutes / size)}${unit}`;
   }
   return "now";

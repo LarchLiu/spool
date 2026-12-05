@@ -26,6 +26,7 @@ final class NativeChatLink extends LinearLayout {
     private final String description;
     private final long updatedAt;
     private String updatedTitle = "", notificationLabel = "";
+    private java.util.TimeZone timestampZone;
     private boolean pointerHovered;
     ImageView notification;
     private String notificationKind = "";
@@ -57,13 +58,19 @@ final class NativeChatLink extends LinearLayout {
         open.setAccessibilityDelegate(new View.AccessibilityDelegate() { @Override public void onInitializeAccessibilityNodeInfo(View view, android.view.accessibility.AccessibilityNodeInfo info) { super.onInitializeAccessibilityNodeInfo(view, info); info.setClassName("android.widget.Button"); info.setSelected(selected); } });
     }
 
-    void refreshTime(long now) {
+    void refreshTime(long now) { refreshTime(now, java.util.TimeZone.getDefault()); }
+
+    void refreshTime(long now, java.util.TimeZone zone) {
         if (age != null) {
             String label = NativeMessageTime.sidebarAge(updatedAt, now);
             if (!age.getText().toString().equals(label)) age.setText(label);
-            NativeMessageTime time = NativeMessageTime.format(updatedAt, ui.locale, now, java.util.TimeZone.getDefault());
-            updatedTitle = time == null ? "" : time.title;
-            age.setTooltipText(updatedTitle);
+            // 相对时间按已过时长计算，只有提示中的绝对时间取决于时区。
+            if (!zone.equals(timestampZone)) {
+                timestampZone = zone;
+                NativeMessageTime time = NativeMessageTime.format(updatedAt, ui.locale, now, zone);
+                updatedTitle = time == null ? "" : time.title;
+                age.setTooltipText(updatedTitle);
+            }
         }
         updateAgeVisibility();
     }

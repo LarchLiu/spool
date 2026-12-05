@@ -38,13 +38,12 @@ test("conversation ages use now, minutes, hours, days, months and years at each 
   }
 });
 
-test("conversation age labels keep the full localized timestamp accessible and omit invalid times", () => {
+test("conversation age labels keep the full localized timestamp accessible and omit invalid times", (context) => {
   const now = Date.UTC(2026, 10, 26, 12);
+  context.mock.timers.enable({ apis: ["Date"], now });
   const timestamp = now - 2 * 60_000;
-  const render = (timestamp, locale = "en", current = now) =>
-    renderToStaticMarkup(
-      createElement(SidebarChatTime, { timestamp, now: current, locale }),
-    );
+  const render = (timestamp, locale = "en") =>
+    renderToStaticMarkup(createElement(SidebarChatTime, { timestamp, locale }));
   for (const locale of ["en", "zh-CN", "ja"]) {
     const html = render(timestamp, locale);
     const title = new Date(timestamp).toLocaleString(locale, { hour12: false });
@@ -55,7 +54,7 @@ test("conversation age labels keep the full localized timestamp accessible and o
   }
   for (const timestamp of [undefined, 0, -1, NaN, Infinity, 1e20])
     assert.equal(render(timestamp), "");
-  assert.equal(render(timestamp, "en", NaN), "");
+  assert.equal(sidebarChatAge(timestamp, NaN), null);
 });
 
 test("sidebar preferences validate stored pins and restore each section independently", () => {

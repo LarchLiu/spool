@@ -151,6 +151,29 @@ function chat(turns, updated_at = 10, transcript = { parts: [] }) {
   };
 }
 
+test("equivalent snapshot revisions keep detail and history references without hiding live updates", () => {
+  const current = chat([running], 10, helloTranscript);
+  const duplicate = JSON.parse(JSON.stringify(current));
+  duplicate.transcript.parts[1] = { text: "Hi", kind: "text", role: "assistant" };
+  assert.equal(reconcile(current, duplicate), current);
+
+  const priorTurn = { ...running, id: "older", status: "completed", part_end: 1 };
+  const loaded = {
+    ...current,
+    history: { before: "previous-page", has_more: true },
+    turns: [priorTurn, { ...running, part_start: 1, input_end: 2, part_end: 3 }],
+    transcript: { parts: [userPart, ...helloTranscript.parts] },
+  };
+  const window = { ...duplicate, history: { before: "older", has_more: true } };
+  assert.equal(reconcile(loaded, window), loaded);
+
+  window.turns[0].pending_approval = { id: "approval", title: "Confirm change" };
+  window.transcript.parts[1].text = "Hi, the draft is ready";
+  const changed = reconcile(loaded, window);
+  assert.equal(changed.turns.at(-1).pending_approval.id, "approval");
+  assert.equal(changed.transcript.parts.at(-1).text, "Hi, the draft is ready");
+});
+
 test("a new native source replaces a paged fallback and rejects its in-flight pages", () => {
   const stale = { ...running, id: "fallback-turn", status: "completed", part_end: 1 };
   const real = { ...stale, id: "worktree-turn" };

@@ -34,11 +34,11 @@ const server = await createTestViteServer(
 );
 const longTitle = "完整标题中文 English ".repeat(100) + "末尾✅";
 const titles = [longTitle, "Wide title ".repeat(17) + "end", "Short title"];
-const now = new Date(2026, 10, 26, 12, 34);
+const now = new Date("2026-11-26T12:34:00Z");
 const updatedAt = [
   now,
-  new Date(2026, 9, 29, 10, 12),
-  new Date(2025, 9, 29, 10, 12),
+  new Date("2026-10-29T10:12:00Z"),
+  new Date("2025-10-29T10:12:00Z"),
 ];
 const chats = titles.map((title, index) => ({
   id: `title-${index}`,
@@ -49,8 +49,13 @@ const chats = titles.map((title, index) => ({
   can_control: true,
   status: "completed",
   updated_at: updatedAt[index].getTime(),
-  turns: [],
-  transcript: { parts: [] },
+  turns: index === 0 ? [{
+    id: "audited-turn", user_id: "owner", backend: "codex", status: "completed",
+    started_at: now.getTime(), finished_at: now.getTime(),
+    part_start: 0, input_end: 1, part_end: 1,
+    actions: [{ id: "approval-audit", kind: "approve", user_id: "owner", created_at: now.getTime() }],
+  }] : [],
+  transcript: { parts: index === 0 ? [{ role: "user", kind: "text", text: "Original prompt" }] : [] },
 }));
 let browser;
 try {
@@ -67,10 +72,13 @@ try {
         const context = await browser.newContext({
           viewport: { width, height: 820 },
           serviceWorkers: "block",
+          timezoneId: engine === "webkit" ? "UTC" : undefined,
         });
         const page = await context.newPage();
         const errors = [];
         try {
+          const cdp = engine === "chromium" ? await context.newCDPSession(page) : null;
+          if (cdp) await cdp.send("Emulation.setTimezoneOverride", { timezoneId: "UTC" });
           await page.clock.setFixedTime(now);
           page.setDefaultTimeout(8000);
           page.on("pageerror", (error) =>
@@ -263,6 +271,24 @@ try {
           await trigger.focus();
           await assertFullTooltip();
           await page.keyboard.press("Escape");
+
+          const audit = page.locator(".turn-actions time");
+          const promptTime = page.locator(".message-footer-user time");
+          await audit.waitFor();
+          await promptTime.waitFor();
+          const originalTime = await audit.textContent();
+          assert.equal(await promptTime.textContent(), originalTime);
+          const midnight = Date.parse("2026-11-27T00:00:00Z");
+          await page.clock.setFixedTime(midnight);
+          await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+          await page.waitForFunction(original => {
+            const auditTime = document.querySelector(".turn-actions time")?.textContent;
+            const footerTime = document.querySelector(".message-footer-user time")?.textContent;
+            return auditTime && auditTime !== original && auditTime === footerTime;
+          }, originalTime);
+          await page.clock.setFixedTime(now);
+          await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+
           await trigger.click();
           await page.getByRole("menu", { name: "Chat options" }).waitFor();
           assert.equal(
@@ -410,6 +436,55 @@ try {
             ),
             "Header stays within the viewport",
           );
+          // 消息页脚仍在计时；侧栏重开要立即读到新年龄，不等下一分钟。
+          await select(titles[0]);
+          await promptTime.waitFor();
+          if (width < 500)
+            await page.getByRole("button", { name: "Open sidebar", exact: true }).click();
+          const age = row.locator("..").locator(".nav-chat-time");
+          assert.equal(await age.textContent(), "now");
+          await page.getByRole("button", { name: width < 500 ? "Close sidebar" : "Collapse sidebar", exact: true }).click();
+          await page.clock.setFixedTime(now.getTime() + 70_000);
+          await page.getByRole("button", { name: "Open sidebar", exact: true }).click();
+          assert.equal(await age.textContent(), "1m");
+
+          // 提示框保持打开时，跨午夜更新日期格式。
+          await page.clock.setFixedTime(midnight - 30_000);
+          await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+          await row.hover();
+          await tooltip.waitFor();
+          const tooltipId = await tooltip.getAttribute("id");
+          const time = tooltip.locator("time");
+          const expectedTime = (withDate, zone) => page.evaluate(({ timestamp, withDate, zone }) => {
+            return new Intl.DateTimeFormat("en", {
+              ...(withDate ? { month: "2-digit", day: "2-digit" } : {}),
+              hour: "2-digit", minute: "2-digit", hour12: false, timeZone: zone,
+            }).format(timestamp);
+          }, { timestamp: chats[0].updated_at, withDate, zone });
+          const expectLabel = label => page.waitForFunction(({ id, label }) =>
+            document.getElementById(id)?.querySelector("time")?.textContent === label,
+          { id: tooltipId, label });
+          await expectLabel(await expectedTime(false));
+          const originalTitle = await time.getAttribute("title");
+          await page.clock.setFixedTime(midnight + 30_000);
+          await page.clock.runFor(60_000);
+          await expectLabel(await expectedTime(true));
+          assert.equal(await time.getAttribute("title"), originalTitle);
+          assert.equal(await time.getAttribute("datetime"), updatedAt[0].toISOString());
+
+          if (cdp && width >= 500) {
+            const nextZone = "Pacific/Honolulu";
+            await cdp.send("Emulation.setTimezoneOverride", { timezoneId: nextZone });
+            await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+            await expectLabel(await expectedTime(false, nextZone));
+            const zoneTitle = await time.getAttribute("title");
+            assert.notEqual(zoneTitle, originalTitle);
+            await cdp.send("Emulation.setTimezoneOverride", { timezoneId: "UTC" });
+            await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+            await expectLabel(await expectedTime(true));
+            assert.equal(await time.getAttribute("title"), originalTitle);
+            await cdp.detach();
+          }
           assert.deepEqual(errors, []);
           reports.push({
             engine,
@@ -421,6 +496,8 @@ try {
             headerLayout: true,
             shortSidebarTooltip: true,
             sessionMetadata: true,
+            openTooltipUpdatesAtMidnight: true,
+            ...(engine === "chromium" && width >= 500 && { openTooltipUpdatesAfterTimeZoneChange: true }),
             rowTopAlignment: true,
           });
         } catch (error) {

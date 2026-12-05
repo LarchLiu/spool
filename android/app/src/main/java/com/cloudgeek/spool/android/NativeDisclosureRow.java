@@ -34,6 +34,7 @@ final class NativeDisclosureRow extends FrameLayout {
         final TextView metadata = secondaryLabel();
         final TextView badge = secondaryLabel();
         NativeActivityModel.Activity activity;
+        NativeActivityModel.TaskFacts facts;
 
         TaskPreview() { metadata.setFontFeatureSettings("tnum"); }
 
@@ -43,37 +44,43 @@ final class NativeDisclosureRow extends FrameLayout {
             text.setSingleLine(true);
             text.setEllipsize(TextUtils.TruncateAt.END);
             text.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+            text.setVisibility(GONE);
             addView(text);
             return text;
         }
 
         void bind(NativeActivityModel.Activity next) {
             activity = next;
+            facts = NativeActivityModel.taskFacts(ui, next, false);
             org.json.JSONObject task = NativeActivityModel.task(next);
             update(summary, task == null ? "" : NativeActivityModel.taskSummary(task));
             update(badge, task != null && task.optBoolean("background") ? ui.t("Background") : "");
-            run();
+            refreshClock();
         }
 
         void clear() {
             if (activity == null) return;
-            activity = null;
-            removeCallbacks(this);
+            activity = null; facts = null;
+            NativeDurationClock.watch(this, false);
             update(summary, ""); update(metadata, ""); update(badge, "");
             setContentDescription(boundTitle);
         }
 
+        void refreshClock() {
+            run();
+            NativeDurationClock.watch(this, facts != null && facts.startedAt > 0 &&
+                    isAttachedToWindow() && getWindowVisibility() == VISIBLE);
+        }
+
         @Override public void run() {
-            removeCallbacks(this);
-            if (activity == null) return;
-            update(metadata, NativeActivityModel.taskMetadata(ui, activity, false, now.getAsLong()));
+            if (facts == null) return;
+            String value = facts.label(ui, now.getAsLong());
+            if (!value.contentEquals(metadata.getText())) update(metadata, value);
             StringBuilder description = new StringBuilder(activity.label);
-            for (CharSequence value : new CharSequence[] {summary.getText(), metadata.getText(), badge.getText(), activity.outcome})
-                if (value.length() != 0) description.append(" · ").append(value);
+            for (CharSequence item : new CharSequence[] {summary.getText(), value, badge.getText(), activity.outcome})
+                if (item.length() != 0) description.append(" · ").append(item);
             String text = description.toString();
             if (!TextUtils.equals(getContentDescription(), text)) setContentDescription(text);
-            if (isAttachedToWindow() && getWindowVisibility() == VISIBLE && NativeActivityModel.taskStartedAt(activity) > 0)
-                postDelayed(this, 1000);
         }
 
         private void update(TextView view, String text) {
@@ -254,19 +261,19 @@ final class NativeDisclosureRow extends FrameLayout {
 
     @Override protected void onAttachedToWindow() {
         super.onAttachedToWindow();
-        if (taskPreview != null) taskPreview.run();
+        if (taskPreview != null) taskPreview.refreshClock();
     }
 
     @Override protected void onDetachedFromWindow() {
-        if (taskPreview != null) removeCallbacks(taskPreview);
+        if (taskPreview != null) NativeDurationClock.watch(taskPreview, false);
         super.onDetachedFromWindow();
     }
 
     @Override protected void onWindowVisibilityChanged(int visibility) {
         super.onWindowVisibilityChanged(visibility);
         if (taskPreview != null) {
-            if (visibility == VISIBLE) taskPreview.run();
-            else removeCallbacks(taskPreview);
+            if (visibility == VISIBLE) taskPreview.refreshClock();
+            else NativeDurationClock.watch(taskPreview, false);
         }
     }
 

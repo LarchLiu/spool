@@ -349,9 +349,23 @@ final class NativeActivityModel {
         return task != null && status(activity).equals("running") ? task.optLong("started_at") : 0;
     }
 
-    static String taskMetadata(NativeUi ui, Activity activity, boolean detail, long now) {
+    static final class TaskFacts {
+        final String base;
+        final long startedAt, durationMs;
+
+        TaskFacts(String base, long startedAt, long durationMs) {
+            this.base = base; this.startedAt = startedAt; this.durationMs = durationMs;
+        }
+
+        String label(NativeUi ui, long now) {
+            long elapsed = startedAt > 0 ? Math.max(0, now - startedAt) : durationMs;
+            return startedAt > 0 || elapsed > 0 ? (base.isEmpty() ? "" : base + " · ") + duration(ui, elapsed) : base;
+        }
+    }
+
+    static TaskFacts taskFacts(NativeUi ui, Activity activity, boolean detail) {
         JSONObject task = task(activity);
-        if (task == null) return "";
+        if (task == null) return new TaskFacts("", 0, 0);
         List<String> facts = new ArrayList<>();
         String type = task.optString("agent_type");
         if (!type.isEmpty()) facts.add(type);
@@ -364,9 +378,7 @@ final class NativeActivityModel {
         if (calls == 1) facts.add(ui.t("1 tool use")); else if (calls > 1) facts.add(ui.t("{count} tool uses", "count", calls));
         long tokens = task.optLong("tokens"), started = taskStartedAt(activity);
         if (detail && tokens > 0) facts.add(ui.t("{count} tokens", "count", compactCount(tokens)));
-        long duration = started > 0 ? Math.max(0, now - started) : activity.use.optJSONObject("tool").optLong("duration_ms");
-        if (duration > 0) facts.add(duration(ui, duration));
-        return String.join(" · ", facts);
+        return new TaskFacts(String.join(" · ", facts), started, activity.use.optJSONObject("tool").optLong("duration_ms"));
     }
 
     static String duration(NativeUi ui, long milliseconds) {

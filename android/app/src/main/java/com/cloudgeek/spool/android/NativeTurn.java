@@ -1,7 +1,5 @@
 package com.cloudgeek.spool.android;
 
-import android.os.Handler;
-import android.os.Looper;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.text.style.ForegroundColorSpan;
@@ -15,7 +13,6 @@ import java.util.function.Consumer;
 /** Native TurnResponse follows Web turnPresentation and preserves live activity disclosure state. */
 final class NativeTurn extends LinearLayout {
     NativeActivityList activity;
-    private final Handler main = new Handler(Looper.getMainLooper());
     private boolean running, answered;
     private final Runnable tick;
     private final NativeUi ui;
@@ -57,13 +54,7 @@ final class NativeTurn extends LinearLayout {
         this.renderAnswer = renderAnswer; this.activityRowsChanged = activityRowsChanged;
         setOrientation(VERTICAL);
         children = new NativeKeyedViews(this);
-        tick = new Runnable() {
-            @Override public void run() {
-                main.removeCallbacks(this);
-                activity.setSummary(summary(ui, current, answered, System.currentTimeMillis()));
-                if (isAttachedToWindow() && getWindowVisibility() == VISIBLE && running) main.postDelayed(this, 1000);
-            }
-        };
+        tick = () -> activity.setSummary(summary(ui, current, answered, System.currentTimeMillis()));
         bind(presentation);
     }
 
@@ -117,8 +108,7 @@ final class NativeTurn extends LinearLayout {
             audit.bind(value.actions);
         }
         children.end();
-        main.removeCallbacks(tick);
-        if (running && isAttachedToWindow() && getWindowVisibility() == VISIBLE) tick.run();
+        watchClock();
     }
 
     static String answer(JSONArray parts, int start, int end, JSONObject turn) {
@@ -133,26 +123,31 @@ final class NativeTurn extends LinearLayout {
 
     void rebindForTurn(NativeActivityList.State next, NativeTranscriptImages nextImages) {
         if (state == next) return;
-        main.removeCallbacks(tick); running = answered = false; current = null; bound = null; presentation = null;
+        NativeDurationClock.watch(tick, false); running = answered = false; current = null; bound = null; presentation = null;
         taskState = new NativeActivityList.State();
         state = next; images = nextImages; activity.rebindForTurn(next, nextImages);
     }
 
+    private void watchClock() {
+        boolean active = running && !current.optBoolean("compacting") &&
+                isAttachedToWindow() && getWindowVisibility() == VISIBLE;
+        if (active) tick.run();
+        NativeDurationClock.watch(tick, active);
+    }
+
     @Override protected void onAttachedToWindow() {
         super.onAttachedToWindow();
-        if (running) tick.run();
+        watchClock();
     }
 
     @Override protected void onDetachedFromWindow() {
-        main.removeCallbacks(tick);
+        NativeDurationClock.watch(tick, false);
         super.onDetachedFromWindow();
     }
 
     @Override protected void onWindowVisibilityChanged(int visibility) {
         super.onWindowVisibilityChanged(visibility);
-        if (tick == null) return;
-        main.removeCallbacks(tick);
-        if (visibility == VISIBLE && running && isAttachedToWindow()) tick.run();
+        if (tick != null) watchClock();
     }
 
     static CharSequence summary(NativeUi ui, JSONObject turn, boolean answered, long now) {

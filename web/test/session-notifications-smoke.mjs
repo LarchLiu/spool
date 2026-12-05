@@ -52,7 +52,7 @@ const server = await createTestViteServer(
         },
       },
     ],
-    server: { host: "127.0.0.1", port: 0, strictPort: true, hmr: false },
+    server: { host: "127.0.0.1", port: 0, hmr: false },
   },
 );
 const user = "user-12345678";
@@ -148,6 +148,15 @@ try {
                 };
                 if (mode === "local") window.spoolViewedChat = chat;
               }
+              const BrowserEventSource = window.EventSource;
+              window.EventSource = function (url) {
+                const snapshot = window.fixtureWatchdogSnapshot;
+                if (!snapshot || !String(url).includes(`/chats/${snapshot.id}/events`)) return new BrowserEventSource(url);
+                const source = new EventTarget();
+                source.close = () => {};
+                queueMicrotask(() => source.dispatchEvent(new MessageEvent("snapshot", { data: JSON.stringify(snapshot) })));
+                return source;
+              };
               window.fixtureSockets = [];
               window.fixtureSent = [];
               window.fixtureDesktopViews = [];
@@ -201,8 +210,10 @@ try {
             },
             { mode, user, chat: chats[0].id },
           );
-          await page.route("**/api/**", (route) => {
-            const endpoint = new URL(route.request().url()).pathname.replace(
+          let fallback;
+          await page.route("**/api/**", async (route) => {
+            const url = new URL(route.request().url());
+            const endpoint = url.pathname.replace(
               /^\/web\/[a-z2-7]{52}/,
               "",
             );
@@ -248,6 +259,15 @@ try {
             const chat = chats.find((chat) =>
               endpoint.startsWith("/api/chats/" + chat.id),
             );
+            if (fallback && endpoint === "/api/chats/" + chats[0].id) {
+              const { snapshot, stall } = fallback;
+              fallback.requests++;
+              if (fallback.requests === 1) {
+                stall.arrived.resolve();
+                await stall.release.promise;
+              }
+              return json(snapshot);
+            }
             if (chat && endpoint.endsWith("/events"))
               return route.fulfill({
                 contentType: "text/event-stream",
@@ -711,6 +731,71 @@ try {
           await page.clock.fastForward(60_000);
           await expectAge("current", "1m");
           await expectAge("running", "2m");
+          if (mode === "web") {
+            const pauseAt = await page.evaluate(() => Date.now() + 60_000);
+            await page.clock.pauseAt(pauseAt);
+            // 模拟时钟跨过了工作区心跳超时时间，连接到最新的 fixture socket。
+            await page.evaluate(() => {
+              const socket = window.fixtureSocket = window.fixtureSockets.at(-1);
+              if (socket.readyState === 0) {
+                socket.readyState = 1;
+                socket.onopen();
+                socket.onmessage({ data: JSON.stringify({ type: "ready", data: true }) });
+              }
+            });
+            const turn = { id: "watchdog-turn", backend: "codex", started_at: pauseAt, status: "running", part_start: 0, input_end: 0, part_end: 0 };
+            const snapshot = { ...chats[0], updated_at: pauseAt, status: "running", turns: [turn] };
+            const stall = { arrived: Promise.withResolvers(), release: Promise.withResolvers() };
+            fallback = { snapshot, requests: 0, stall };
+            await page.evaluate(value => { window.fixtureWatchdogSnapshot = value; }, chats[0]);
+            const workLabel = page.locator(".work-label");
+            try {
+              await row("current").getByRole("button", { name: /current/ }).first().click();
+              await page.getByRole("heading", { name: "What shall we build today?" }).waitFor();
+              assert.equal(fallback.requests, 0, "Idle SSE snapshot does not start the watchdog");
+              // 只有导航见到新轮次；会话 SSE 不发送启动、审批、进度或结束事件。
+              await Promise.all([
+                page.waitForRequest(request => new URL(request.url()).pathname === "/api/chats/" + snapshot.id),
+                page.evaluate(({ projects, chats, snapshot }) => {
+                  window.fixtureSocket.onmessage({ data: JSON.stringify({ type: "navigation", data: {
+                    projects, chats: chats.map(chat => chat.id === snapshot.id
+                      ? { ...chat, status: snapshot.status, updated_at: snapshot.updated_at } : chat),
+                  } }) });
+                }, { projects, chats, snapshot }),
+              ]);
+              await stall.arrived.promise;
+              await row("current").getByRole("status", { name: "Working" }).waitFor();
+
+              // 第一个 REST 请求一直挂起，第二个仍能恢复完整快照。
+              const parts = [{ role: "assistant", kind: "text", text: "Recovered live progress" }];
+              fallback.snapshot = {
+                ...snapshot,
+                updated_at: pauseAt + 1000,
+                turns: [{ ...turn, part_end: parts.length, pending_approval: { id: "approval-1", title: "Recovered approval" } }],
+                transcript: { parts },
+              };
+              await page.clock.runFor(1000);
+              const approval = page.getByRole("form", { name: "Approval required" });
+              await approval.getByText("Recovered approval").waitFor();
+              await page.getByText("Recovered live progress", { exact: true }).waitFor();
+
+              fallback.snapshot = {
+                ...fallback.snapshot,
+                status: "completed",
+                updated_at: pauseAt + 2000,
+                turns: [{ ...turn, part_end: parts.length, status: "completed", finished_at: pauseAt + 2000 }],
+              };
+              await page.clock.runFor(1000);
+              await workLabel.getByText("Worked for 2s").waitFor();
+              await approval.waitFor({ state: "detached" });
+            } finally {
+              stall.release.resolve();
+            }
+            const requestCount = fallback.requests;
+            await page.clock.runFor(2000);
+            await workLabel.getByText("Worked for 2s").waitFor();
+            assert.equal(fallback.requests, requestCount, "The fallback stops polling after the turn ends");
+          }
           if (mode === "remote") {
             assert.equal(await page.evaluate(({ chat, user }) => {
               const target = { url: "/?chat=" + chat, user };

@@ -3,6 +3,7 @@ package com.cloudgeek.spool.android;
 import static org.junit.Assert.*;
 
 import android.app.Activity;
+import android.content.Intent;
 import android.os.Looper;
 import android.view.View;
 import android.view.ViewGroup;
@@ -12,6 +13,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TimeZone;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.Test;
@@ -96,6 +98,31 @@ public class NativeTurnActionsTest {
                 fresh = new NativeTurnActions(ui); fresh.bind(new JSONArray().put(first)); layout(fresh); sameRows(fresh, audit);
             }
         }
+    }
+
+    @Test public void mountedAuditRefreshesTimestampWithoutRebindingItsRow() throws Exception {
+        TimeZone previous = TimeZone.getDefault();
+        TimeZone.setDefault(TimeZone.getTimeZone("UTC"));
+        try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
+            Activity activity = controller.get();
+            NativeTurnActions audit = new NativeTurnActions(new NativeUi(activity, false, "en"));
+            audit.bind(new JSONArray().put(action("one", "alice", "approve", "Request", 1735787045000L)));
+            activity.setContentView(audit);
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            TextView label = text(audit, 0);
+            assertTrue(label.getText().toString().endsWith("03:04"));
+            assertEquals("Approved by alice · Request 1/2/2025, 03:04:05", label.getContentDescription());
+
+            audit.setVisibility(View.GONE);
+            TimeZone.setDefault(TimeZone.getTimeZone("Asia/Tokyo"));
+            activity.sendBroadcast(new Intent(Intent.ACTION_TIMEZONE_CHANGED));
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertTrue(label.getText().toString().endsWith("03:04"));
+            audit.setVisibility(View.VISIBLE);
+            assertSame(label, text(audit, 0));
+            assertTrue(label.getText().toString().endsWith("12:04"));
+            assertEquals("Approved by alice · Request 1/2/2025, 12:04:05", label.getContentDescription());
+        } finally { TimeZone.setDefault(previous); }
     }
 
     @Test public void reusedAvatarRejectsLateDecodesFromPreviousOperatorAndMissingPeople() throws Exception {

@@ -1,8 +1,9 @@
-import type { ReactNode } from "react";
+import { memo, useMemo, type ReactNode } from "react";
 import type { Translator } from "./i18n";
 import type { Locale } from "./preferences";
 import type { Chat } from "./types";
-import { messageTime } from "./message-footer";
+import { absoluteMessageTime } from "./message-footer";
+import { localTimeZone, minuteClock, useClockLabel } from "./ui-clock.js";
 import {
   INITIAL_CHAT_LIMIT,
   nextSidebarChatLimit,
@@ -10,17 +11,18 @@ import {
 } from "./sidebar-state.js";
 export { INITIAL_CHAT_LIMIT } from "./sidebar-state.js";
 
-export function SidebarChatTime({
+export const SidebarChatTime = memo(function SidebarChatTime({
   timestamp,
-  now,
+  active = true,
   locale,
 }: {
   timestamp: number;
-  now: number;
+  active?: boolean;
   locale: Locale;
 }) {
-  const age = sidebarChatAge(timestamp, now);
-  const time = messageTime(timestamp, locale);
+  const zone = useClockLabel(minuteClock, localTimeZone, active && !!timestamp);
+  const time = useMemo(() => absoluteMessageTime(timestamp, locale, zone), [timestamp, locale, zone]);
+  const age = useClockLabel(minuteClock, now => sidebarChatAge(timestamp, now), active && !!time);
   if (!age || !time) return null;
   return (
     <time
@@ -32,7 +34,7 @@ export function SidebarChatTime({
       {age}
     </time>
   );
-}
+});
 
 type Props = {
   chats: Chat[];

@@ -12,8 +12,10 @@ const require=createRequire(path.join(root,'web/package.json'));
 const {createServer}=await import(require.resolve('vite')),{default:react}=await import(require.resolve('@vitejs/plugin-react'));
 const {chromium}=createRequire(path.join(process.env.SPOOL_NODE_MODULES||path.join(root,'web/node_modules'),'__user_updates__.cjs'))('playwright');
 const out=path.join(root,'build/artifacts/android-native'),main=await fs.readFile(path.join(root,'web/src/main.tsx'),'utf8');
+const artifactsOnly=process.argv.includes('--artifacts-only');
 const section=(start,end)=>{const a=main.indexOf(start),b=main.indexOf(end,a);assert.ok(a>=0&&b>a,'Inspect moved Web source '+start);return main.slice(a,b);};
-const turns=section('chat.turns.map((turn) => {','\n              })')+'\n              })',summary=section('function worked(','function makeInputTranscriptParts(');
+const turns=section('chat.turns.map((turn) => {','\n              })')+'\n              })';
+const fixtureTime=Date.UTC(2026,0,2,3,4,5);
 const pixel='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=';
 const file=(id,name,excerpt='')=>({id,name,media_type:'text/plain',size:12,excerpt});
 const photo=(id,name='pixel.png')=>({id,name,media_type:'image/png',size:68,preview_url:pixel});
@@ -40,11 +42,15 @@ const fonts=path.join(root,'build/cache/android-ui-fonts'),manifest=JSON.parse(a
 const fontFiles=new Set([...manifest.faces,...manifest.cjk].map(face=>face.file));
 const fontCSS=manifest.faces.map(face=>`@font-face{font-family:AndroidRoboto;src:url(/__fonts/${face.file});font-weight:${face.weight};font-style:${face.italic?'italic':'normal'}}`).join('')+manifest.cjk.map(face=>`@font-face{font-family:${face.family};src:url(/__fonts/${face.file});font-weight:400}`).join('')+':root{font-family:AndroidRoboto,AndroidCjkSC,sans-serif}';
 const script=`import React,{useState} from 'react';import {createRoot} from 'react-dom/client';import {flushSync} from 'react-dom';
-import {TurnResponse} from '/src/tool-activity.tsx';import {UserMessage} from '/src/user-message.tsx';import {MessageFooter} from '/src/message-footer.tsx';
+import {TurnResponse} from '/src/tool-activity.tsx';import {TurnWorkSummary} from '/src/turn-work-summary.tsx';
+import {UserMessage,hasUserMessage} from '/src/user-message.tsx';import {MessageFooter} from '/src/message-footer.tsx';
 import {turnExchanges,exchangeFiles} from '/src/turn-exchanges.ts';
-import {TurnOperatorAvatar,TurnActions} from '/src/turn-identity.tsx';import {turnOperator} from '/src/chat-state.ts';import {AttachmentCards} from '/src/attachments.tsx';import {ApprovalCard} from '/src/permission-picker.tsx';import {translator} from '/src/i18n.ts';import '/src/style.css';
-${summary}
-const t=translator('en'),locale='en',clock=21000,effortLabel=v=>v,fail=()=>{},setPreview=()=>{};
+import {TurnOperatorAvatar,TurnActions} from '/src/turn-identity.tsx';import {turnOperator} from '/src/chat-state.ts';import {userName} from '/src/user-name.ts';
+import {AttachmentCards} from '/src/attachments.tsx';import {VoiceMessageBubble} from '/src/voice-message.tsx';
+import {DeliveryStatus,deliveryReceipt} from '/src/message-delivery.tsx';import {ApprovalCard} from '/src/permission-picker.tsx';
+import {TurnError} from '/src/turn-error.tsx';import {ChatStatusIndicator} from '/src/chat-status-indicator.tsx';
+import {translator} from '/src/i18n.ts';import '/src/style.css';
+const t=translator('en'),locale='en',visibleDeliveries=[],editLocalDelivery=()=>{},fail=()=>{},setPreview=()=>{};
 function Scene(){const [value,setValue]=useState({text:'',files:[],operator:null,timestamp:0}),[epoch,setEpoch]=useState(0);
 window.bind=next=>flushSync(()=>setValue(next));window.reset=()=>flushSync(()=>setEpoch(v=>v+1));
 const displayUser=value.operator,resolveProfile=()=>displayUser,chat={id:'chat-one',can_control:true,user_id:'alice',transcript:{parts:[{role:'user',kind:'text',text:value.text}]},turns:[{id:'turn-one',user_id:'alice',backend:'codex',status:'completed',started_at:value.timestamp,part_start:0,input_end:1,part_end:1,attachments:value.files}]};
@@ -57,8 +63,10 @@ const plugin={name:'user-update-reference',resolveId:id=>id==='/__user-updates.t
  if(req.url==='/__user-updates'){res.setHeader('Content-Type','text/html; charset=utf-8');res.end(await instance.transformIndexHtml(req.url,'<!doctype html><html lang="en" data-theme="light"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><div id="root"></div><script type="module" src="/__user-updates.tsx"></script>'));return;}next();
 });}};
 try{
+ await fs.mkdir(out,{recursive:true});
  server=await createServer({ cacheDir: path.join(requireRunTemp(), "vite-cache"),configFile:false,root:path.join(root,'web'),plugins:[plugin,react()],server:{host:'127.0.0.1',port:0},logLevel:'error'});await server.listen();browser=await chromium.launch({channel:'chrome',headless:true});
  const page=await browser.newPage({viewport:{width:360,height:1000},timezoneId:'UTC'});const errors=[];page.on('pageerror',e=>errors.push(String(e)));
+ await page.clock.setFixedTime(fixtureTime);
  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/__user-updates`);await page.waitForFunction(()=>window.bind);await page.addStyleTag({content:fontCSS});await page.evaluate(()=>document.fonts.ready);
  await page.evaluate(()=>{window.copied=[];Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>window.copied.push(text)}});});
  const cases=[];
@@ -92,9 +100,13 @@ try{
   if(['keyed-files','overflow-lifetime'].includes(fixture.id))for(const theme of ['light','dark']){await page.evaluate(theme=>{document.documentElement.dataset.theme=theme;},theme);await page.screenshot({path:path.join(out,`web-user-update-${fixture.id}-${theme}.png`)});}
  }
  assert.deepEqual(errors,[]);assert.equal(apiRequests,0);
- const growth=cases[0].snapshots;assert.equal(growth[4].nodes.bubble.retained,true);assert.equal(growth[4].nodes.footer.retained,true);assert.equal(growth[6].nodes.bubble.present,false);assert.equal(growth[7].nodes.clip.expanded,false);assert.equal(growth[8].copied,long);
- const files=cases[2].snapshots;assert.equal(files[3].nodes['card:a'].retained,true);assert.equal(files[4].nodes['card:a'].retained,true);assert.equal(files[4].nodes['open:a'].retained,false);assert.equal(files[5].nodes['image:a'].retained,true);
+ const growth=cases[0].snapshots;assert.equal(growth[4].nodes.bubble.retained,true,'The growing prompt reuses the bubble');assert.equal(growth[4].nodes.footer.retained,true,'The growing prompt reuses the footer');assert.equal(growth[6].nodes.bubble.present,false,'The empty prompt removes the bubble');assert.equal(growth[7].nodes.clip.expanded,false,'The restored prompt starts collapsed');assert.equal(growth[8].copied,long);
+ const files=cases[2].snapshots;assert.equal(files[3].nodes['card:a'].retained,true,'Reordering keeps the keyed card');assert.equal(files[4].nodes['card:a'].retained,true,'Switching from file to image keeps the keyed card');assert.equal(files[4].nodes['open:a'].retained,false,'Switching from link to button replaces the open control');
+ assert.equal(files[5].nodes['open:a'].retained,true,'Changing the image URL keeps the open control');
+ assert.deepEqual(files[5].nodes['image:a'],{present:true,retained:false},'Changing the image URL remounts the image');
  const report={scope:'Actual original main.tsx user JSX/UserMessage/AttachmentCards DOM identity and conditional state; synthetic local Chrome, not Android/device/IME/tsnet/raster parity.',browser:browser.version(),apiRequests,targets,cases};
- await fs.writeFile(path.join(root,'android/app/src/test/resources/web-user-updates.json'),JSON.stringify(report,null,2)+'\n');await fs.writeFile(path.join(out,'web-user-updates.json'),JSON.stringify(report,null,2)+'\n');
+ const contents=JSON.stringify(report,null,2)+'\n';
+ if(!artifactsOnly) await fs.writeFile(path.join(root,'android/app/src/test/resources/web-user-updates.json'),contents);
+ await fs.writeFile(path.join(out,'web-user-updates.json'),contents);
  console.log(`Recorded ${cases.length} original Web user/attachment sequences, ${cases.reduce((n,c)=>n+c.steps.length,0)} snapshots and ${targets.length} node roles each; zero API requests.`);
 }finally{await browser?.close();await server?.close();}

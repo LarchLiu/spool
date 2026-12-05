@@ -3,7 +3,8 @@ import type { LocalMeetingState } from "./meetings-model";
 import { DesktopRecordingQueue } from "./desktop-recording-queue";
 import { userName } from "./user-name";
 import { appURL } from "./app-path";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { minuteClock } from "./ui-clock.js";
 import {
   Archive,
   Folder,
@@ -111,22 +112,11 @@ export function Sidebar(props: Props) {
   const [projectLimit, setProjectLimit] = useState(5);
   const [recentLimit, setRecentLimit] = useState(INITIAL_CHAT_LIMIT);
   const [chatLimits, setChatLimits] = useState<Record<string, number>>({});
-  const [now, setNow] = useState(Date.now);
+  useLayoutEffect(() => {
+    if (props.active) minuteClock.refresh();
+  }, [props.active]);
   const taskPreferenceScope = (props.user?.id || "") + ":" + (props.taskPreferenceScope || "");
   const [taskModes, setTaskModes] = useTaskNavigationPreference<Record<string, boolean>>(taskPreferenceScope, "modes", {});
-  useEffect(() => {
-    if (!props.active) return;
-    const refresh = () => setNow(Date.now());
-    refresh();
-    const timer = window.setInterval(refresh, 60_000);
-    window.addEventListener("focus", refresh);
-    document.addEventListener("visibilitychange", refresh);
-    return () => {
-      window.clearInterval(timer);
-      window.removeEventListener("focus", refresh);
-      document.removeEventListener("visibilitychange", refresh);
-    };
-  }, [props.active]);
   const byProject = useMemo(() => {
     const groups = new Map<string, Chat[]>();
     for (const chat of chats) {
@@ -271,7 +261,7 @@ export function Sidebar(props: Props) {
             ) : chat.status !== "running" ? (
               <SidebarChatTime
                 timestamp={chat.updated_at}
-                now={now}
+                active={props.active}
                 locale={props.locale}
               />
             ) : null}

@@ -1,6 +1,6 @@
 {
   "scope": "Actual original main.tsx user JSX/UserMessage/AttachmentCards DOM identity and conditional state; synthetic local Chrome, not Android/device/IME/tsnet/raster parity.",
-  "browser": "156.0.8078.74",
+  "browser": "158.0.8127.108",
   "apiRequests": 0,
   "targets": [
     "row",
@@ -985,12 +985,12 @@
         {
           "nodes": {
             "row": {
-              "present": true,
-              "retained": true
+              "present": false,
+              "retained": false
             },
             "message": {
-              "present": true,
-              "retained": true
+              "present": false,
+              "retained": false
             },
             "bubble": {
               "present": false,
@@ -1013,27 +1013,24 @@
               "retained": false
             },
             "footer": {
-              "present": true,
-              "retained": true
+              "present": false,
+              "retained": false
             },
             "copy": {
-              "present": true,
-              "retained": true,
-              "label": "Message copied",
-              "disabled": true
+              "present": false,
+              "retained": false
             },
             "author": {
-              "present": true,
-              "retained": true,
-              "text": "Original"
+              "present": false,
+              "retained": false
             },
             "time": {
               "present": false,
               "retained": false
             },
             "avatar": {
-              "present": true,
-              "retained": true
+              "present": false,
+              "retained": false
             },
             "attachments": {
               "present": false,
@@ -1137,11 +1134,11 @@
           "nodes": {
             "row": {
               "present": true,
-              "retained": true
+              "retained": false
             },
             "message": {
               "present": true,
-              "retained": true
+              "retained": false
             },
             "bubble": {
               "present": true,
@@ -1168,17 +1165,17 @@
             },
             "footer": {
               "present": true,
-              "retained": true
+              "retained": false
             },
             "copy": {
               "present": true,
-              "retained": true,
-              "label": "Message copied",
+              "retained": false,
+              "label": "Copy message",
               "disabled": false
             },
             "author": {
               "present": true,
-              "retained": true,
+              "retained": false,
               "text": "Original"
             },
             "time": {
@@ -1187,7 +1184,7 @@
             },
             "avatar": {
               "present": true,
-              "retained": true
+              "retained": false
             },
             "attachments": {
               "present": false,
@@ -2217,25 +2214,24 @@
         {
           "nodes": {
             "row": {
-              "present": true,
-              "retained": true
+              "present": false,
+              "retained": false
             },
             "message": {
-              "present": true,
-              "retained": true
+              "present": false,
+              "retained": false
             },
             "bubble": {
-              "present": true,
-              "retained": true
+              "present": false,
+              "retained": false
             },
             "clip": {
-              "present": true,
-              "retained": true,
-              "expanded": false
+              "present": false,
+              "retained": false
             },
             "markdown": {
-              "present": true,
-              "retained": true
+              "present": false,
+              "retained": false
             },
             "paragraph": {
               "present": false,
@@ -2246,27 +2242,24 @@
               "retained": false
             },
             "footer": {
-              "present": true,
-              "retained": true
+              "present": false,
+              "retained": false
             },
             "copy": {
-              "present": true,
-              "retained": true,
-              "label": "Copy message",
-              "disabled": false
+              "present": false,
+              "retained": false
             },
             "author": {
-              "present": true,
-              "retained": true,
-              "text": "Original"
+              "present": false,
+              "retained": false
             },
             "time": {
               "present": false,
               "retained": false
             },
             "avatar": {
-              "present": true,
-              "retained": true
+              "present": false,
+              "retained": false
             },
             "attachments": {
               "present": false,
@@ -2364,304 +2357,11 @@
           "nodes": {
             "row": {
               "present": true,
-              "retained": true
+              "retained": false
             },
             "message": {
               "present": true,
-              "retained": true
-            },
-            "bubble": {
-              "present": true,
-              "retained": true
-            },
-            "clip": {
-              "present": true,
-              "retained": true,
-              "expanded": false
-            },
-            "markdown": {
-              "present": true,
-              "retained": true
-            },
-            "paragraph": {
-              "present": true,
-              "retained": false,
-              "text": "Stable selectable introduction."
-            },
-            "toggle": {
-              "present": true,
-              "retained": false,
-              "text": "Show more"
-            },
-            "footer": {
-              "present": true,
-              "retained": true
-            },
-            "copy": {
-              "present": true,
-              "retained": true,
-              "label": "Copy message",
-              "disabled": false
-            },
-            "author": {
-              "present": true,
-              "retained": true,
-              "text": "Original"
-            },
-            "time": {
-              "present": false,
               "retained": false
-            },
-            "avatar": {
-              "present": true,
-              "retained": true
-            },
-            "attachments": {
-              "present": false,
-              "retained": false
-            },
-            "card:a": {
-              "present": false,
-              "retained": false
-            },
-            "open:a": {
-              "present": false,
-              "retained": false
-            },
-            "image:a": {
-              "present": false,
-              "retained": false
-            },
-            "placeholder:a": {
-              "present": false,
-              "retained": false
-            },
-            "excerpt:a": {
-              "present": false,
-              "retained": false
-            },
-            "filename:a": {
-              "present": false,
-              "retained": false
-            },
-            "symbol:a": {
-              "present": false,
-              "retained": false
-            },
-            "card:b": {
-              "present": false,
-              "retained": false
-            },
-            "open:b": {
-              "present": false,
-              "retained": false
-            },
-            "image:b": {
-              "present": false,
-              "retained": false
-            },
-            "placeholder:b": {
-              "present": false,
-              "retained": false
-            },
-            "excerpt:b": {
-              "present": false,
-              "retained": false
-            },
-            "filename:b": {
-              "present": false,
-              "retained": false
-            },
-            "symbol:b": {
-              "present": false,
-              "retained": false
-            },
-            "card:c": {
-              "present": false,
-              "retained": false
-            },
-            "open:c": {
-              "present": false,
-              "retained": false
-            },
-            "image:c": {
-              "present": false,
-              "retained": false
-            },
-            "placeholder:c": {
-              "present": false,
-              "retained": false
-            },
-            "excerpt:c": {
-              "present": false,
-              "retained": false
-            },
-            "filename:c": {
-              "present": false,
-              "retained": false
-            },
-            "symbol:c": {
-              "present": false,
-              "retained": false
-            }
-          },
-          "selection": null,
-          "copied": "Stable selectable introduction.\n\nLong prompt line.\nLong prompt line.\nLong prompt line.\nLong prompt line.\nLong prompt line.\nLong prompt line.\nLong prompt line.\nLong prompt line.\nLong prompt line.\nLong prompt line.\nLong prompt line.\nLong prompt line.\nLong prompt line.\nLong prompt line.\nLong prompt line.\nLong prompt line.\n"
-        },
-        {
-          "nodes": {
-            "row": {
-              "present": true,
-              "retained": true
-            },
-            "message": {
-              "present": true,
-              "retained": true
-            },
-            "bubble": {
-              "present": false,
-              "retained": false
-            },
-            "clip": {
-              "present": false,
-              "retained": false
-            },
-            "markdown": {
-              "present": false,
-              "retained": false
-            },
-            "paragraph": {
-              "present": false,
-              "retained": false
-            },
-            "toggle": {
-              "present": false,
-              "retained": false
-            },
-            "footer": {
-              "present": true,
-              "retained": true
-            },
-            "copy": {
-              "present": true,
-              "retained": true,
-              "label": "Copy message",
-              "disabled": true
-            },
-            "author": {
-              "present": true,
-              "retained": true,
-              "text": "Original"
-            },
-            "time": {
-              "present": false,
-              "retained": false
-            },
-            "avatar": {
-              "present": true,
-              "retained": true
-            },
-            "attachments": {
-              "present": false,
-              "retained": false
-            },
-            "card:a": {
-              "present": false,
-              "retained": false
-            },
-            "open:a": {
-              "present": false,
-              "retained": false
-            },
-            "image:a": {
-              "present": false,
-              "retained": false
-            },
-            "placeholder:a": {
-              "present": false,
-              "retained": false
-            },
-            "excerpt:a": {
-              "present": false,
-              "retained": false
-            },
-            "filename:a": {
-              "present": false,
-              "retained": false
-            },
-            "symbol:a": {
-              "present": false,
-              "retained": false
-            },
-            "card:b": {
-              "present": false,
-              "retained": false
-            },
-            "open:b": {
-              "present": false,
-              "retained": false
-            },
-            "image:b": {
-              "present": false,
-              "retained": false
-            },
-            "placeholder:b": {
-              "present": false,
-              "retained": false
-            },
-            "excerpt:b": {
-              "present": false,
-              "retained": false
-            },
-            "filename:b": {
-              "present": false,
-              "retained": false
-            },
-            "symbol:b": {
-              "present": false,
-              "retained": false
-            },
-            "card:c": {
-              "present": false,
-              "retained": false
-            },
-            "open:c": {
-              "present": false,
-              "retained": false
-            },
-            "image:c": {
-              "present": false,
-              "retained": false
-            },
-            "placeholder:c": {
-              "present": false,
-              "retained": false
-            },
-            "excerpt:c": {
-              "present": false,
-              "retained": false
-            },
-            "filename:c": {
-              "present": false,
-              "retained": false
-            },
-            "symbol:c": {
-              "present": false,
-              "retained": false
-            }
-          },
-          "selection": null,
-          "copied": "Stable selectable introduction.\n\nLong prompt line.\nLong prompt line.\nLong prompt line.\nLong prompt line.\nLong prompt line.\nLong prompt line.\nLong prompt line.\nLong prompt line.\nLong prompt line.\nLong prompt line.\nLong prompt line.\nLong prompt line.\nLong prompt line.\nLong prompt line.\nLong prompt line.\nLong prompt line.\n"
-        },
-        {
-          "nodes": {
-            "row": {
-              "present": true,
-              "retained": true
-            },
-            "message": {
-              "present": true,
-              "retained": true
             },
             "bubble": {
               "present": true,
@@ -2688,17 +2388,17 @@
             },
             "footer": {
               "present": true,
-              "retained": true
+              "retained": false
             },
             "copy": {
               "present": true,
-              "retained": true,
+              "retained": false,
               "label": "Copy message",
               "disabled": false
             },
             "author": {
               "present": true,
-              "retained": true,
+              "retained": false,
               "text": "Original"
             },
             "time": {
@@ -2707,7 +2407,297 @@
             },
             "avatar": {
               "present": true,
-              "retained": true
+              "retained": false
+            },
+            "attachments": {
+              "present": false,
+              "retained": false
+            },
+            "card:a": {
+              "present": false,
+              "retained": false
+            },
+            "open:a": {
+              "present": false,
+              "retained": false
+            },
+            "image:a": {
+              "present": false,
+              "retained": false
+            },
+            "placeholder:a": {
+              "present": false,
+              "retained": false
+            },
+            "excerpt:a": {
+              "present": false,
+              "retained": false
+            },
+            "filename:a": {
+              "present": false,
+              "retained": false
+            },
+            "symbol:a": {
+              "present": false,
+              "retained": false
+            },
+            "card:b": {
+              "present": false,
+              "retained": false
+            },
+            "open:b": {
+              "present": false,
+              "retained": false
+            },
+            "image:b": {
+              "present": false,
+              "retained": false
+            },
+            "placeholder:b": {
+              "present": false,
+              "retained": false
+            },
+            "excerpt:b": {
+              "present": false,
+              "retained": false
+            },
+            "filename:b": {
+              "present": false,
+              "retained": false
+            },
+            "symbol:b": {
+              "present": false,
+              "retained": false
+            },
+            "card:c": {
+              "present": false,
+              "retained": false
+            },
+            "open:c": {
+              "present": false,
+              "retained": false
+            },
+            "image:c": {
+              "present": false,
+              "retained": false
+            },
+            "placeholder:c": {
+              "present": false,
+              "retained": false
+            },
+            "excerpt:c": {
+              "present": false,
+              "retained": false
+            },
+            "filename:c": {
+              "present": false,
+              "retained": false
+            },
+            "symbol:c": {
+              "present": false,
+              "retained": false
+            }
+          },
+          "selection": null,
+          "copied": "Stable selectable introduction.\n\nLong prompt line.\nLong prompt line.\nLong prompt line.\nLong prompt line.\nLong prompt line.\nLong prompt line.\nLong prompt line.\nLong prompt line.\nLong prompt line.\nLong prompt line.\nLong prompt line.\nLong prompt line.\nLong prompt line.\nLong prompt line.\nLong prompt line.\nLong prompt line.\n"
+        },
+        {
+          "nodes": {
+            "row": {
+              "present": false,
+              "retained": false
+            },
+            "message": {
+              "present": false,
+              "retained": false
+            },
+            "bubble": {
+              "present": false,
+              "retained": false
+            },
+            "clip": {
+              "present": false,
+              "retained": false
+            },
+            "markdown": {
+              "present": false,
+              "retained": false
+            },
+            "paragraph": {
+              "present": false,
+              "retained": false
+            },
+            "toggle": {
+              "present": false,
+              "retained": false
+            },
+            "footer": {
+              "present": false,
+              "retained": false
+            },
+            "copy": {
+              "present": false,
+              "retained": false
+            },
+            "author": {
+              "present": false,
+              "retained": false
+            },
+            "time": {
+              "present": false,
+              "retained": false
+            },
+            "avatar": {
+              "present": false,
+              "retained": false
+            },
+            "attachments": {
+              "present": false,
+              "retained": false
+            },
+            "card:a": {
+              "present": false,
+              "retained": false
+            },
+            "open:a": {
+              "present": false,
+              "retained": false
+            },
+            "image:a": {
+              "present": false,
+              "retained": false
+            },
+            "placeholder:a": {
+              "present": false,
+              "retained": false
+            },
+            "excerpt:a": {
+              "present": false,
+              "retained": false
+            },
+            "filename:a": {
+              "present": false,
+              "retained": false
+            },
+            "symbol:a": {
+              "present": false,
+              "retained": false
+            },
+            "card:b": {
+              "present": false,
+              "retained": false
+            },
+            "open:b": {
+              "present": false,
+              "retained": false
+            },
+            "image:b": {
+              "present": false,
+              "retained": false
+            },
+            "placeholder:b": {
+              "present": false,
+              "retained": false
+            },
+            "excerpt:b": {
+              "present": false,
+              "retained": false
+            },
+            "filename:b": {
+              "present": false,
+              "retained": false
+            },
+            "symbol:b": {
+              "present": false,
+              "retained": false
+            },
+            "card:c": {
+              "present": false,
+              "retained": false
+            },
+            "open:c": {
+              "present": false,
+              "retained": false
+            },
+            "image:c": {
+              "present": false,
+              "retained": false
+            },
+            "placeholder:c": {
+              "present": false,
+              "retained": false
+            },
+            "excerpt:c": {
+              "present": false,
+              "retained": false
+            },
+            "filename:c": {
+              "present": false,
+              "retained": false
+            },
+            "symbol:c": {
+              "present": false,
+              "retained": false
+            }
+          },
+          "selection": null,
+          "copied": "Stable selectable introduction.\n\nLong prompt line.\nLong prompt line.\nLong prompt line.\nLong prompt line.\nLong prompt line.\nLong prompt line.\nLong prompt line.\nLong prompt line.\nLong prompt line.\nLong prompt line.\nLong prompt line.\nLong prompt line.\nLong prompt line.\nLong prompt line.\nLong prompt line.\nLong prompt line.\n"
+        },
+        {
+          "nodes": {
+            "row": {
+              "present": true,
+              "retained": false
+            },
+            "message": {
+              "present": true,
+              "retained": false
+            },
+            "bubble": {
+              "present": true,
+              "retained": false
+            },
+            "clip": {
+              "present": true,
+              "retained": false,
+              "expanded": false
+            },
+            "markdown": {
+              "present": true,
+              "retained": false
+            },
+            "paragraph": {
+              "present": true,
+              "retained": false,
+              "text": "Stable selectable introduction."
+            },
+            "toggle": {
+              "present": true,
+              "retained": false,
+              "text": "Show more"
+            },
+            "footer": {
+              "present": true,
+              "retained": false
+            },
+            "copy": {
+              "present": true,
+              "retained": false,
+              "label": "Copy message",
+              "disabled": false
+            },
+            "author": {
+              "present": true,
+              "retained": false,
+              "text": "Original"
+            },
+            "time": {
+              "present": false,
+              "retained": false
+            },
+            "avatar": {
+              "present": true,
+              "retained": false
             },
             "attachments": {
               "present": false,
@@ -3825,7 +3815,7 @@
             },
             "image:a": {
               "present": true,
-              "retained": true
+              "retained": false
             },
             "placeholder:a": {
               "present": false,
