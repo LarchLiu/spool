@@ -277,27 +277,16 @@ public class NativeMeetingReviewTest {
         }
     }
 
-    @Test public void ownerCanCreateTheFirstSpeaker() throws Exception {
+    @Test public void transcriptSpeakerLabelsAreReadOnlyEvenForTheOwner() throws Exception {
         try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
             NativeMeetingWindow window = window(controller.get(), true);
             try {
-                View control = find(window.getWindow().getDecorView(), view -> {
-                    CharSequence label = view.getContentDescription();
-                    return label != null && label.toString().contains("00:01");
-                });
-                assertNotNull(control);
-                assertTrue(control.performClick());
-                AlertDialog chooser = ShadowAlertDialog.getLatestAlertDialog();
-                assertEquals(2, chooser.getListView().getAdapter().getCount());
-                assertEquals("New speaker…", chooser.getListView().getAdapter().getItem(1));
-                chooser.getListView().performItemClick(null, 1, 1);
-                AlertDialog editor = ShadowAlertDialog.getLatestAlertDialog();
-                assertNotSame(chooser, editor);
-                assertTrue(editor.isShowing());
-                assertNotNull(editor.getButton(AlertDialog.BUTTON_POSITIVE));
-            } finally {
-                window.dismiss();
-            }
+                View root = window.getWindow().getDecorView();
+                View label = find(root, text("Unassigned speaker"));
+                assertNotNull(label);
+                assertFalse(label.isClickable());
+                assertNull(find(root, description("Change speaker at 00:01: Unassigned speaker")));
+            } finally { window.dismiss(); }
         }
     }
 

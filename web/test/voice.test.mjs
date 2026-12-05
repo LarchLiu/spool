@@ -278,6 +278,55 @@ test("QueuedMessages displays voice duration badge for queued voice messages", (
   assert.match(html, /Run tests/);
 });
 
+test("ASRSettings shows dialogue installation state independently of voice input", () => {
+  const render = (resourceState) =>
+    renderToStaticMarkup(
+      createElement(ASRSettings, {
+        data: {
+          settings: { asr_enabled: true },
+          status: {
+            ASR: { installed: true, installing: false, ...resourceState },
+          },
+        },
+        run: async () => {},
+        t,
+      }),
+    );
+  const installing = render({
+    dialogue_installing: true,
+    dialogue_install_step: "Downloading speaker embedding model",
+  });
+  assert.match(installing, /role="status">Ready</);
+  assert.match(
+    installing,
+    /role="status">Downloading speaker embedding model</,
+  );
+  assert.match(
+    installing,
+    /<button[^>]*disabled[^>]*>Install dialogue resources</,
+  );
+  assert.doesNotMatch(
+    installing,
+    /<button[^>]*disabled[^>]*aria-label="Enable voice input"/,
+  );
+
+  const failed = render({ dialogue_error: "Speaker model download failed" });
+  assert.match(failed, /role="status">Ready</);
+  assert.match(failed, /role="status">Not installed</);
+  assert.match(failed, /role="alert"[^>]*>.*Speaker model download failed/);
+  assert.match(
+    failed,
+    /<button type="button">Retry dialogue resource installation</,
+  );
+
+  const ready = render({ dialogue_installed: true });
+  assert.equal(ready.match(/role="status">Ready</g)?.length, 2);
+  assert.doesNotMatch(
+    ready,
+    /Install dialogue resources|Retry dialogue resource installation/,
+  );
+});
+
 test("ASRSettings renders install, uninstall, toggle, and upstream license links", () => {
   const baseData = {
     settings: { asr_enabled: false },
@@ -299,7 +348,10 @@ test("ASRSettings renders install, uninstall, toggle, and upstream license links
   assert.match(notInstalled, /Install speech recognition/);
   assert.match(notInstalled, /sherpa-onnx 2\.0\.3/);
   assert.match(notInstalled, /SenseVoiceSmall INT8/);
-  assert.match(notInstalled, /FunASR Model Open Source License Agreement v1\.1/);
+  assert.match(
+    notInstalled,
+    /FunASR Model Open Source License Agreement v1\.1/,
+  );
   assert.match(notInstalled, /https:\/\/github\.com\/k2-fsa\/sherpa-onnx/);
 
   const ready = renderToStaticMarkup(
@@ -316,21 +368,39 @@ test("ASRSettings renders install, uninstall, toggle, and upstream license links
   );
   assert.match(ready, /Uninstall/);
   assert.match(ready, />Ready</);
+  assert.match(ready, /Install dialogue resources/);
+  assert.doesNotMatch(notInstalled, /Install dialogue resources/);
 
-  const unavailable = renderToStaticMarkup(createElement(ASRSettings, {
-    data: {
-      settings: { asr_enabled: true },
-      status: { ASR: { ...baseData.status.ASR, installed: true, storage_unavailable: true, error: "Voice storage is unavailable" } },
-    },
-    run: async () => {},
-    t,
-  }));
+  const unavailable = renderToStaticMarkup(
+    createElement(ASRSettings, {
+      data: {
+        settings: { asr_enabled: true },
+        status: {
+          ASR: {
+            ...baseData.status.ASR,
+            installed: true,
+            storage_unavailable: true,
+            error: "Voice storage is unavailable",
+          },
+        },
+      },
+      run: async () => {},
+      t,
+    }),
+  );
   assert.match(unavailable, /role="status">Unavailable</);
   assert.match(unavailable, /Voice storage is unavailable/);
 
   assert.equal(settingsCommandScope({ kind: "install-asr" }), "Service");
+  assert.equal(
+    settingsCommandScope({ kind: "install-asr-dialogue" }),
+    "Service",
+  );
   assert.equal(settingsCommandScope({ kind: "uninstall-asr" }), "Service");
-  assert.equal(settingsCommandScope({ kind: "set-asr", enabled: true }), "Service");
+  assert.equal(
+    settingsCommandScope({ kind: "set-asr", enabled: true }),
+    "Service",
+  );
   assert.equal(
     settingsPageDataEqual(
       "Service",

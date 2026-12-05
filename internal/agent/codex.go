@@ -212,6 +212,14 @@ func codexMeetingNotesSchema() map[string]any {
 		"properties": map[string]any{"notes": text, "task_suggestions": map[string]any{"type": "array", "items": item}}}
 }
 
+func codexMeetingDialogueReviewSchema() map[string]any {
+	integer := map[string]string{"type": "integer"}
+	item := map[string]any{"type": "object", "additionalProperties": false, "required": []string{"id", "speaker"},
+		"properties": map[string]any{"id": integer, "speaker": integer}}
+	return map[string]any{"type": "object", "additionalProperties": false, "required": []string{"corrections"},
+		"properties": map[string]any{"corrections": map[string]any{"type": "array", "items": item}}}
+}
+
 func validNotesMCPName(name string) bool {
 	if name == "" {
 		return false
@@ -275,8 +283,19 @@ func (p *agentProcess) runCodex(ctx context.Context, request AgentRequest, emit 
 					overrides["features."+feature] = false
 				}
 			}
+			if request.DialogueReview {
+				for _, feature := range []string{"apply_patch_freeform", "code_mode", "standalone_web_search"} {
+					overrides["features."+feature] = false
+				}
+				overrides["project_doc_max_bytes"] = 0
+				overrides["skills.include_instructions"] = false
+				overrides["tools.experimental_request_user_input.enabled"] = false
+				overrides["tools.update_plan.enabled"] = false
+				params["dynamicTools"] = []any{}
+				params["allowProviderModelFallback"] = false
+			}
 			params["config"] = overrides
-			params["sandbox"], params["approvalPolicy"], params["ephemeral"] = "read-only", "never", request.SummaryOnly
+			params["sandbox"], params["approvalPolicy"], params["ephemeral"] = "read-only", "never", request.SummaryOnly || request.DialogueReview
 			params["baseInstructions"] = request.SystemPrompt
 		}
 		if request.MCP != nil && !request.SummaryOnly {
@@ -434,7 +453,9 @@ func (p *agentProcess) runCodex(ctx context.Context, request AgentRequest, emit 
 		params["approvalPolicy"] = "never"
 		params["sandboxPolicy"] = map[string]any{"type": "readOnly"}
 	}
-	if request.NotesOnly {
+	if request.DialogueReview {
+		params["outputSchema"] = codexMeetingDialogueReviewSchema()
+	} else if request.NotesOnly {
 		params["outputSchema"] = codexMeetingNotesSchema()
 	}
 	if request.Model != "" {
@@ -447,6 +468,16 @@ func (p *agentProcess) runCodex(ctx context.Context, request AgentRequest, emit 
 	if reviewTarget != nil {
 		method = "review/start"
 		params = map[string]any{"threadId": p.sessionID, "target": reviewTarget, "delivery": "inline"}
+	}
+	if request.DialogueReview {
+		mcp, err := p.codexRPC(ctx, "mcpServerStatus/list", map[string]any{"threadId": p.sessionID})
+		servers, ok := mcp["data"].([]any)
+		if err != nil || !ok || len(servers) != 0 || mcp["nextCursor"] != nil {
+			return result, errors.New("could not verify that Codex MCP is disabled; no message was sent"), false
+		}
+		if err := request.BeforeTranscript(ctx); err != nil {
+			return result, err, false
+		}
 	}
 	response, err := p.codexRPC(ctx, method, params)
 	if err != nil {

@@ -24,7 +24,13 @@ const (
 	installPublishMarker   = ".publishing"
 )
 
-var installEntries = [...]string{"bin", "lib", "models", "manifest.json"}
+var asrRelease = installRelease{backupDir: installBackupDir, entries: []string{"bin", "lib", "models", "manifest.json"}, label: "ASR"}
+
+type installRelease struct {
+	backupDir string
+	entries   []string
+	label     string
+}
 
 func defaultRuntimeArchiveURL(goos, goarch string) (string, error) {
 	base := "https://github.com/k2-fsa/sherpa-onnx/releases/download/v" + Version + "/"
@@ -46,7 +52,7 @@ func defaultRuntimeArchiveURL(goos, goarch string) (string, error) {
 
 func (m *Manager) beginMutation(installing bool) error {
 	m.mu.Lock()
-	if m.active > 0 || m.mutating {
+	if m.active > 0 || m.mutating || m.diarizationDone != nil || m.status.DialogueInstalling {
 		m.mu.Unlock()
 		return ErrBusy
 	}
@@ -85,7 +91,7 @@ func (m *Manager) setInstallStep(step string) {
 }
 
 // Install downloads (or imports from local paths) the sherpa-onnx runtime,
-// SenseVoiceSmall INT8 model, and Silero VAD model under m.root.
+// SenseVoiceSmall INT8 and Silero VAD under m.root. Dialogue resources have a separate installer.
 // It returns ErrBusy while transcription or another mutation is in progress.
 func (m *Manager) Install(ctx context.Context, opts InstallOptions) error {
 	if err := m.beginMutation(true); err != nil {
@@ -109,14 +115,18 @@ func (m *Manager) BeginInstall(ctx context.Context, opts InstallOptions, done fu
 	return nil
 }
 
-func (m *Manager) install(ctx context.Context, opts InstallOptions) (retErr error) {
+func (m *Manager) install(ctx context.Context, opts InstallOptions) error {
+	return m.installWithClient(ctx, opts, &http.Client{Timeout: 15 * time.Minute})
+}
+
+func (m *Manager) installWithClient(ctx context.Context, opts InstallOptions, client *http.Client) (retErr error) {
 	defer func() { m.endMutation(retErr) }()
 
 	if err := os.MkdirAll(m.root, 0o700); err != nil {
 		return fmt.Errorf("create ASR directory: %w", err)
 	}
 	m.mu.Lock()
-	err := rollbackInstallation(m.root)
+	err := asrRelease.rollback(m.root)
 	m.mu.Unlock()
 	if err != nil {
 		return fmt.Errorf("recover previous ASR installation: %w", err)
@@ -137,30 +147,8 @@ func (m *Manager) install(ctx context.Context, opts InstallOptions) (retErr erro
 		}
 	}
 
-	// 1. Install runtime binaries and shared libraries.
-	if opts.BinaryDir != "" {
-		m.setInstallStep("Importing local sherpa-onnx binaries")
-		if err := importLocalBinaries(opts.BinaryDir, stageBin, stageLib); err != nil {
-			return err
-		}
-	} else {
-		runtimeURL := m.runtimeURL
-		if runtimeURL == "" {
-			var err error
-			runtimeURL, err = defaultRuntimeArchiveURL(runtime.GOOS, runtime.GOARCH)
-			if err != nil {
-				return err
-			}
-		}
-		m.setInstallStep("Downloading sherpa-onnx runtime")
-		archivePath := filepath.Join(stage, "runtime.tar.bz2")
-		if err := downloadFile(ctx, runtimeURL, archivePath); err != nil {
-			return fmt.Errorf("download sherpa-onnx runtime: %w", err)
-		}
-		m.setInstallStep("Extracting sherpa-onnx runtime")
-		if err := extractRuntimeArchive(archivePath, stageBin, stageLib); err != nil {
-			return fmt.Errorf("extract sherpa-onnx runtime: %w", err)
-		}
+	if err := m.stageRuntime(ctx, client, stage, stageBin, stageLib, opts.BinaryDir, isASRBinary, m.setInstallStep); err != nil {
+		return err
 	}
 
 	offlineName := filepath.Base(m.offlineBinary())
@@ -181,7 +169,7 @@ func (m *Manager) install(ctx context.Context, opts InstallOptions) (retErr erro
 		}
 		m.setInstallStep("Downloading SenseVoiceSmall model")
 		modelArchive := filepath.Join(stage, "sensevoice.tar.bz2")
-		if err := downloadFile(ctx, modelURL, modelArchive); err != nil {
+		if err := downloadFile(ctx, client, modelURL, modelArchive, 0); err != nil {
 			return fmt.Errorf("download SenseVoiceSmall model: %w", err)
 		}
 		m.setInstallStep("Extracting SenseVoiceSmall model")
@@ -194,7 +182,7 @@ func (m *Manager) install(ctx context.Context, opts InstallOptions) (retErr erro
 			vadURL = defaultVADModelURL
 		}
 		m.setInstallStep("Downloading Silero VAD model")
-		if err := downloadFile(ctx, vadURL, filepath.Join(stageModels, "silero_vad.onnx")); err != nil {
+		if err := downloadFile(ctx, client, vadURL, filepath.Join(stageModels, "silero_vad.onnx"), 0); err != nil {
 			return fmt.Errorf("download Silero VAD model: %w", err)
 		}
 	}
@@ -224,10 +212,38 @@ func (m *Manager) install(ctx context.Context, opts InstallOptions) (retErr erro
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return publishInstallation(stage, m.root)
+	return asrRelease.publish(stage, m.root)
 }
 
-// Uninstall removes locally installed ASR binaries and models.
+func (m *Manager) stageRuntime(ctx context.Context, client *http.Client, stage, binDir, libDir, binaryDir string, matchBinary func(string) bool, setStep func(string)) error {
+	if binaryDir != "" {
+		setStep("Importing local sherpa-onnx binaries")
+		if err := importLocalBinaries(binaryDir, binDir, libDir, matchBinary); err != nil {
+			return err
+		}
+	} else {
+		runtimeURL := m.runtimeURL
+		if runtimeURL == "" {
+			var err error
+			runtimeURL, err = defaultRuntimeArchiveURL(runtime.GOOS, runtime.GOARCH)
+			if err != nil {
+				return err
+			}
+		}
+		setStep("Downloading sherpa-onnx runtime")
+		archivePath := filepath.Join(stage, "runtime.tar.bz2")
+		if err := downloadFile(ctx, client, runtimeURL, archivePath, 0); err != nil {
+			return fmt.Errorf("download sherpa-onnx runtime: %w", err)
+		}
+		setStep("Extracting sherpa-onnx runtime")
+		if err := extractRuntimeArchive(archivePath, binDir, libDir, matchBinary); err != nil {
+			return fmt.Errorf("extract sherpa-onnx runtime: %w", err)
+		}
+	}
+	return nil
+}
+
+// Uninstall removes managed ASR and dialogue resources.
 // It returns ErrBusy while transcription or another mutation is in progress.
 func (m *Manager) Uninstall(_ context.Context) (retErr error) {
 	if err := m.beginMutation(false); err != nil {
@@ -237,49 +253,52 @@ func (m *Manager) Uninstall(_ context.Context) (retErr error) {
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	var firstErr error
-	for _, rel := range installEntries {
-		if err := os.RemoveAll(filepath.Join(m.root, rel)); err != nil && firstErr == nil {
-			firstErr = err
-		}
-	}
-	if firstErr != nil {
-		return firstErr
-	}
-	return os.RemoveAll(filepath.Join(m.root, installBackupDir))
+	m.status.DialogueError = ""
+	return errors.Join(asrRelease.remove(m.root), dialogueRelease.remove(m.root))
 }
 
-func publishInstallation(stage, root string) (retErr error) {
-	backup := filepath.Join(root, installBackupDir)
+func (release installRelease) remove(root string) error {
+	var removeErr error
+	for _, rel := range release.entries {
+		removeErr = errors.Join(removeErr, os.RemoveAll(filepath.Join(root, rel)))
+	}
+	if removeErr != nil {
+		return removeErr
+	}
+	return os.RemoveAll(filepath.Join(root, release.backupDir))
+}
+
+func (release installRelease) publish(stage, root string) (retErr error) {
+	backup := filepath.Join(root, release.backupDir)
 	if err := os.Mkdir(backup, 0o700); err != nil {
-		return fmt.Errorf("create ASR rollback directory: %w", err)
+		return fmt.Errorf("create %s rollback directory: %w", release.label, err)
 	}
 	defer func() {
 		if retErr != nil {
-			retErr = errors.Join(retErr, rollbackInstallation(root))
+			retErr = errors.Join(retErr, release.rollback(root))
 		}
 	}()
 
 	// Move all previous entries out of the way before placing any new ones.
 	// Lstat also preserves legacy symlinks, even if their targets are missing.
-	for _, rel := range installEntries {
+	for _, rel := range release.entries {
 		current := filepath.Join(root, rel)
 		if _, err := os.Lstat(current); os.IsNotExist(err) {
 			continue
 		} else if err != nil {
-			return fmt.Errorf("inspect current ASR %s: %w", rel, err)
+			return fmt.Errorf("inspect current %s %s: %w", release.label, rel, err)
 		}
 		if err := os.Rename(current, filepath.Join(backup, rel)); err != nil {
-			return fmt.Errorf("back up current ASR %s: %w", rel, err)
+			return fmt.Errorf("back up current %s %s: %w", release.label, rel, err)
 		}
 	}
 	marker := filepath.Join(backup, installPublishMarker)
 	if err := os.Mkdir(marker, 0o700); err != nil {
-		return fmt.Errorf("begin ASR publication: %w", err)
+		return fmt.Errorf("begin %s publication: %w", release.label, err)
 	}
-	for _, rel := range installEntries {
+	for _, rel := range release.entries {
 		if err := os.Rename(filepath.Join(stage, rel), filepath.Join(root, rel)); err != nil {
-			return fmt.Errorf("publish ASR %s: %w", rel, err)
+			return fmt.Errorf("publish %s %s: %w", release.label, rel, err)
 		}
 	}
 
@@ -287,13 +306,13 @@ func publishInstallation(stage, root string) (retErr error) {
 	// then clean up the previous release along with the staging files.
 	retired := filepath.Join(stage, "previous")
 	if err := os.Rename(backup, retired); err != nil {
-		return fmt.Errorf("commit ASR installation: %w", err)
+		return fmt.Errorf("commit %s installation: %w", release.label, err)
 	}
 	return nil
 }
 
-func rollbackInstallation(root string) error {
-	backup := filepath.Join(root, installBackupDir)
+func (release installRelease) rollback(root string) error {
+	backup := filepath.Join(root, release.backupDir)
 	info, err := os.Lstat(backup)
 	if os.IsNotExist(err) {
 		return nil
@@ -302,48 +321,47 @@ func rollbackInstallation(root string) error {
 		return err
 	}
 	if !info.IsDir() {
-		return fmt.Errorf("ASR rollback path is not a directory: %s", backup)
+		return fmt.Errorf("%s rollback path is not a directory: %s", release.label, backup)
 	}
 	marker := filepath.Join(backup, installPublishMarker)
 	if _, err := os.Lstat(marker); err == nil {
 		// A publication may have put new entries at any of the final paths.
 		// Remove them all before restoring anything, then clear the marker so
 		// a retry cannot delete entries that have already been restored.
-		for _, rel := range installEntries {
+		for _, rel := range release.entries {
 			if err := os.RemoveAll(filepath.Join(root, rel)); err != nil {
-				return fmt.Errorf("remove unpublished ASR %s: %w", rel, err)
+				return fmt.Errorf("remove unpublished %s %s: %w", release.label, rel, err)
 			}
 		}
 		if err := os.Remove(marker); err != nil {
-			return fmt.Errorf("clear ASR publication marker: %w", err)
+			return fmt.Errorf("clear %s publication marker: %w", release.label, err)
 		}
 	} else if !os.IsNotExist(err) {
-		return fmt.Errorf("inspect ASR publication marker: %w", err)
+		return fmt.Errorf("inspect %s publication marker: %w", release.label, err)
 	}
 	var restoreErr error
-	for _, rel := range installEntries {
+	for _, rel := range release.entries {
 		old := filepath.Join(backup, rel)
 		if _, err := os.Lstat(old); os.IsNotExist(err) {
 			continue
 		} else if err != nil {
-			restoreErr = errors.Join(restoreErr, fmt.Errorf("inspect backed-up ASR %s: %w", rel, err))
+			restoreErr = errors.Join(restoreErr, fmt.Errorf("inspect backed-up %s %s: %w", release.label, rel, err))
 			continue
 		}
 		if err := os.Rename(old, filepath.Join(root, rel)); err != nil {
-			restoreErr = errors.Join(restoreErr, fmt.Errorf("restore previous ASR %s: %w", rel, err))
+			restoreErr = errors.Join(restoreErr, fmt.Errorf("restore previous %s %s: %w", release.label, rel, err))
 		}
 	}
 	if restoreErr != nil {
-		return fmt.Errorf("recover ASR installation from %s: %w", backup, restoreErr)
+		return fmt.Errorf("recover %s installation from %s: %w", release.label, backup, restoreErr)
 	}
 	if err := os.Remove(backup); err != nil {
-		return fmt.Errorf("remove ASR rollback directory: %w", err)
+		return fmt.Errorf("remove %s rollback directory: %w", release.label, err)
 	}
 	return nil
 }
 
-func downloadFile(ctx context.Context, url, dst string) error {
-	client := &http.Client{Timeout: 15 * time.Minute}
+func downloadFile(ctx context.Context, client *http.Client, url, dst string, maxBytes int64) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
@@ -357,20 +375,17 @@ func downloadFile(ctx context.Context, url, dst string) error {
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("HTTP %d from %s", resp.StatusCode, url)
 	}
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
-	if err != nil {
-		return err
+	if maxBytes > 0 {
+		if resp.ContentLength > maxBytes {
+			return fmt.Errorf("download exceeds %d bytes", maxBytes)
+		}
+		return writeBoundedDiarizationFile(dst, resp.Body, maxBytes)
 	}
-	_, copyErr := io.Copy(out, resp.Body)
-	closeErr := out.Close()
-	if copyErr != nil {
-		return copyErr
-	}
-	return closeErr
+	return writeExtractedFile(dst, resp.Body, 0o600)
 }
 
-func isWantedRuntimeBinary(name string) bool {
-	base := strings.ToLower(strings.TrimSuffix(name, ".exe"))
+func isASRBinary(name string) bool {
+	base := strings.TrimSuffix(strings.ToLower(name), ".exe")
 	return base == "sherpa-onnx-offline" || base == "sherpa-onnx-vad-with-offline-asr"
 }
 
@@ -381,7 +396,7 @@ func isSharedLibrary(name string) bool {
 		strings.Contains(lower, ".so")
 }
 
-func extractRuntimeArchive(archivePath, binDir, libDir string) error {
+func extractRuntimeArchive(archivePath, binDir, libDir string, matchBinary func(string) bool) error {
 	f, err := os.Open(archivePath)
 	if err != nil {
 		return err
@@ -412,7 +427,7 @@ func extractRuntimeArchive(archivePath, binDir, libDir string) error {
 		var dst string
 		var mode os.FileMode
 		switch {
-		case parent == "bin" && isWantedRuntimeBinary(base):
+		case parent == "bin" && matchBinary(base):
 			dst, mode = filepath.Join(binDir, base), 0o755
 		case (parent == "lib" || parent == "bin") && isSharedLibrary(base):
 			targetDir := libDir
@@ -487,7 +502,7 @@ func writeExtractedFile(dst string, r io.Reader, mode os.FileMode) error {
 	return closeErr
 }
 
-func importLocalBinaries(srcRoot, binDir, libDir string) error {
+func importLocalBinaries(srcRoot, binDir, libDir string, matchBinary func(string) bool) error {
 	info, err := os.Stat(srcRoot)
 	if err != nil || !info.IsDir() {
 		return fmt.Errorf("binary directory not found: %s", srcRoot)
@@ -533,7 +548,7 @@ func importLocalBinaries(srcRoot, binDir, libDir string) error {
 	// Accept either a root containing bin/ and lib/, or a flat directory.
 	if sub, err := os.Stat(filepath.Join(srcRoot, "bin")); err == nil && sub.IsDir() {
 		if err := copyDir(filepath.Join(srcRoot, "bin"), binDir, func(n string) bool {
-			return isWantedRuntimeBinary(n) || isSharedLibrary(n)
+			return matchBinary(n) || isSharedLibrary(n)
 		}); err != nil {
 			return err
 		}
@@ -544,7 +559,7 @@ func importLocalBinaries(srcRoot, binDir, libDir string) error {
 		}
 		return nil
 	}
-	if err := copyDir(srcRoot, binDir, isWantedRuntimeBinary); err != nil {
+	if err := copyDir(srcRoot, binDir, matchBinary); err != nil {
 		return err
 	}
 	return copyDir(srcRoot, libDir, isSharedLibrary)

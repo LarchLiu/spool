@@ -3,7 +3,6 @@ package com.cloudgeek.spool.android;
 import static org.junit.Assert.*;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
@@ -24,6 +23,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.file.Files;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -789,14 +789,9 @@ public class NativeMeetingTest {
                 assertTrue(assertText(drawer, "示例项目").isShown());
                 assertTrue(assertText(drawer, "00:43").isShown());
                 assertTrue(assertText(drawer, "00:30").isShown());
-                View rename = find(drawer, v -> ui.t("meetings.renameSpeaker", "speaker", "说话人 1").equals(v.getContentDescription()));
-                assertNotNull(rename);
+                assertFalse(assertText(drawer, "说话人 1").isClickable());
+                assertNull(find(drawer, v -> ui.t("meetings.renameSpeaker", "speaker", "说话人 1").equals(v.getContentDescription())));
                 ProjectPluginScreenshots.capture(root, "meetings-recording", "android-inspector-360");
-                assertTrue(rename.performClick());
-                AlertDialog editor = org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
-                assertTrue(editor.isShowing());
-                assertEquals("说话人 1", ((android.widget.EditText) find(editor.getWindow().getDecorView(), v -> v instanceof android.widget.EditText)).getText().toString());
-                editor.getButton(AlertDialog.BUTTON_NEGATIVE).performClick();
                 idle(3_750);
                 assertEquals(2, reads.get());
                 assertEquals(before, capture.snapshot());
@@ -1031,6 +1026,8 @@ public class NativeMeetingTest {
                 assertNull(find(dialog.body, v -> ui.t("CLI default").equals(v.getContentDescription())));
                 assertTrue(claude.performClick());
                 assertText(dialog.body, ui.t("meetings.notesSendTo", "agent", "Claude Code"));
+                assertNotNull(find(dialog.body, v -> v instanceof TextView text
+                        && text.getText().toString().contains("original transcript will be sent if it fits")));
                 NativeReasoningSlider slider = (NativeReasoningSlider) find(dialog.body, v -> v instanceof NativeReasoningSlider);
                 assertNotNull(slider);
                 assertTrue(slider.onKeyDown(KeyEvent.KEYCODE_DPAD_RIGHT, new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT)));
@@ -1044,6 +1041,8 @@ public class NativeMeetingTest {
                 assertEquals("claude-model", api.model);
                 assertEquals("low", api.effort);
                 String credit = ui.t("meetings.notesGeneratedBy", "agent", "Claude Code · claude-model · " + ui.t("Low"));
+                String inputLabel = "Input: Original transcript (the dialogue draft exceeded the 128 KiB limit)";
+                assertText(root, inputLabel);
                 assertText(root, "Review milestones");
                 assertText(root, "Confirm the release dates.");
                 assertTrue(assertText(root, ui.t("meetings.reviewDraft")).isEnabled());
@@ -1055,6 +1054,7 @@ public class NativeMeetingTest {
                 assertText(root, ui.t("meetings.notes")).performClick(); idle(0);
                 assertText(root, "The team agreed on milestones.");
                 assertNull(find(root, v -> v instanceof TextView text && "Review milestones".contentEquals(text.getText())));
+                assertText(root, inputLabel);
                 assertText(root, credit);
                 assertText(root, ui.t("meetings.openNotesChat"));
                 layoutMeeting(root, 360); idle(250);
@@ -1174,6 +1174,271 @@ public class NativeMeetingTest {
         }
     }
 
+    @Test @Config(qualifiers = "w360dp-h800dp-mdpi")
+    public void dialogueRequiresExplicitGenerationAndKeepsTranscriptAndSpeakerNamesSeparate() throws Exception {
+        try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+            var ui = new NativeUi(controller.get(), false, "en");
+            var api = new DialogueApi();
+            var auth = new NativeMeetingNetwork.Login(project.server(), project.origin(), project.account(), null, "mock-token", "en");
+            var window = new NativeMeetingWindow(ui, project, NativeMeetingCapture.get(controller.get()), "Project", () -> auth,
+                    Runnable::run, (title, failed) -> fail("Unexpected capture start"), id -> fail("Unexpected chat"), "meeting",
+                    (login, scope) -> api);
+            window.show();
+            try {
+                idle(0);
+                View root = window.getWindow().getDecorView();
+                NativeTabs tabs = (NativeTabs) find(root, v -> v instanceof NativeTabs);
+                assertEquals(List.of("transcript", "dialogue", "notes", "tasks"), java.util.stream.IntStream.range(0, tabs.tabs.getChildCount())
+                        .mapToObj(i -> tabs.tabs.getChildAt(i).getTag()).toList());
+                assertText(root, "Original transcript");
+                assertEquals(0, api.reads.size());
+                assertText(root, ui.t("meetings.dialogue")).performClick(); idle(0);
+                String generate = ui.t("meetings.dialogueGenerate");
+                assertText(root, generate).performClick(); idle(0);
+                NativeDialog picker = latestNotesDialog();
+                View confirm = assertText(picker.actions, generate);
+                assertFalse(confirm.isEnabled());
+                NativeSelect count = (NativeSelect) find(picker.body, v -> v instanceof NativeSelect);
+                assertEquals("2", count.value());
+                selectDialogueCount(ui, count, "4");
+                View toggle = assertText(picker.body, ui.t("meetings.dialogueSpeakerNames"));
+                toggle.performClick();
+                assertText(picker.body, ui.t("meetings.dialogueSpeakerNameHint"));
+                var name = dialogueNameField(picker, "Speaker 1");
+                var second = dialogueNameField(picker, "Speaker 2");
+                var third = dialogueNameField(picker, "Speaker 3");
+                var fourth = dialogueNameField(picker, "Speaker 4");
+                String longName = ui.t("meetings.dialogueSpeakerNameTooLong", "count", 80);
+                String controlError = ui.t("meetings.dialogueSpeakerNameControl");
+                fourth.setText("𠮷".repeat(81));
+                modelOption(picker, "Codex model").performClick();
+                assertFalse(confirm.isEnabled());
+                assertText((View) fourth.getParent(), longName);
+                assertNull(find((View) name.getParent(), v -> v instanceof TextView t && longName.contentEquals(t.getText())));
+                toggle.performClick();
+                assertText(picker.error, "Speaker 4 — " + longName);
+                toggle.performClick();
+                selectDialogueCount(ui, count, "3");
+                assertTrue(confirm.isEnabled());
+                selectDialogueCount(ui, count, "4");
+                assertEquals("𠮷".repeat(81), dialogueNameField(picker, "Speaker 4").getText().toString());
+                assertFalse(confirm.isEnabled());
+                fourth.setText("\u0085" + "𠮷".repeat(80) + " ");
+                assertTrue(confirm.isEnabled());
+                selectDialogueCount(ui, count, "3");
+                var clipboard = controller.get().getSystemService(android.content.ClipboardManager.class);
+                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Speaker name", "Al\tice"));
+                assertTrue(second.onTextContextMenuItem(android.R.id.pasteAsPlainText));
+                assertEquals("Al\tice", second.getText().toString());
+                assertFalse(confirm.isEnabled());
+                assertText((View) second.getParent(), controlError);
+                confirm.performClick();
+                second.setText("\u0085 ");
+                third.setText("\t Carol 　");
+                name.setText("\u0085Alice ");
+                assertText(picker.body, ui.t("meetings.dialogueSendTo", "agent", "Codex"));
+                assertNull(api.generation);
+                confirm.performClick(); confirm.performClick(); idle(0);
+                assertText(root, ui.t("meetings.dialoguePending"));
+                assertEquals(1, api.generations);
+                assertEquals(3, api.generation.getInt("speaker_count"));
+                assertEquals("codex", api.generation.getString("backend"));
+                assertEquals("codex-model", api.generation.getString("model"));
+                assertTrue(api.generation.has("reasoning_effort"));
+                assertEquals(List.of("Alice", "", "Carol"), NativeMeetingNetwork.dialogueNames(api.generation));
+
+                api.status = "running";
+                idle(4_001);
+                assertText(root, ui.t("meetings.dialogueRunning"));
+                api.status = "complete"; api.review = "running";
+                idle(4_001);
+                assertText(root, "Alice");
+                assertText(root, ui.t("meetings.unknownSpeaker"));
+                assertText(root, ui.t("meetings.dialogueReviewRunning"));
+                assertNull(find(root, v -> v instanceof TextView t && "Original transcript".contentEquals(t.getText())));
+                assertText(root, ui.t("meetings.dialogueLoadMore")).performClick(); idle(0);
+                assertText(root, ui.t("meetings.dialogueOverlap"));
+                assertTrue(api.reads.contains(2L));
+                assertText(root, "00:04").performClick();
+                assertEquals(4_000, ((SeekBar) find(root, v -> v instanceof SeekBar)).getProgress());
+                assertEquals(List.of(2L), api.audio);
+                idle(0);
+
+                api.review = "failed";
+                idle(4_001);
+                assertText(root, ui.t("meetings.dialogueReviewFailed"));
+                assertText(root, "Second page");
+                assertNull(find(root, v -> v instanceof TextView t && ui.t("meetings.dialogueRetry").contentEquals(t.getText())));
+                api.reviewUnavailable = true;
+                idle(4_001);
+                assertText(root, ui.t("meetings.connectionLost"));
+                assertText(root, "Second page");
+                api.reviewUnavailable = false;
+                api.review = "complete"; api.revision++;
+                idle(4_001);
+                assertText(root, ui.t("meetings.dialogueReviewUpdated", "count", 2));
+                assertText(root, "Speaker 2");
+                assertText(root, "Alice"); // Revised speaker from page two, not the stale overlap label.
+                assertNull(find(root, v -> v instanceof TextView t && ui.t("meetings.dialogueOverlap").contentEquals(t.getText())));
+                assertText(root, ui.t("meetings.dialogueEditSpeakerNames")).performClick();
+                var editor = latestNotesDialog();
+                var edit = dialogueNameField(editor, "Speaker 1");
+                assertEquals("Alice", edit.getText().toString());
+                View saveNames = assertText(editor.actions, ui.t("Save"));
+                edit.setText("Ali\tcia");
+                assertFalse(saveNames.isEnabled());
+                assertText((View) edit.getParent(), controlError);
+                saveNames.performClick(); idle(0);
+                assertEquals(0, api.nameEdits);
+                edit.setText("　Alicia\u0085");
+                assertTrue(saveNames.isEnabled());
+                saveNames.performClick(); idle(0);
+                assertEquals(1, api.nameEdits);
+                assertEquals("Alicia", api.names.getString(0));
+                assertText(root, "Alicia");
+                assertText(root, "Second page");
+                api.names = new JSONArray().put("New name from another client").put("").put("");
+                idle(4_001);
+                assertText(root, "New name from another client"); // Names refresh without a revision bump.
+                assertText(root, ui.t("meetings.transcript")).performClick();
+                assertText(root, "Original transcript");
+                assertText(root, "Historic name");
+                assertNull(find(root, v -> v instanceof TextView t && "Second page".contentEquals(t.getText())));
+                assertEquals(1, api.generations);
+            } finally { window.dismiss(); }
+        }
+    }
+
+    @Test
+    public void completedDialogueShowsSpeakerShortfallAndEditsOnlyDetectedSpeakers() throws Exception {
+        try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+            var ui = new NativeUi(controller.get(), false, "en");
+            var api = new DialogueApi();
+            api.status = "complete";
+            api.review = "complete";
+            api.names = new JSONArray().put("Alice").put("Casey").put("");
+            var auth = new NativeMeetingNetwork.Login(project.server(), project.origin(), project.account(), null, "mock-token", "en");
+            var window = new NativeMeetingWindow(ui, project, NativeMeetingCapture.get(controller.get()), "Project", () -> auth,
+                    Runnable::run, (title, failed) -> fail("Unexpected capture start"), id -> fail("Unexpected chat"), "meeting",
+                    (login, scope) -> api);
+            window.show();
+            try {
+                idle(0);
+                View root = window.getWindow().getDecorView();
+                assertText(root, ui.t("meetings.dialogue")).performClick(); idle(0);
+                assertText(root, "Alice");
+                assertNull(find(root, v -> v instanceof TextView text && text.getText().toString().contains("detected speaker count")));
+
+                api.detectedSpeakerCount = 2;
+                api.names = new JSONArray().put("Alice").put("Casey");
+                api.revision++;
+                idle(4_001);
+                String notice = "The dialogue draft uses the detected speaker count (2), which is lower than requested (3).";
+                assertText(root, notice);
+                assertText(root, ui.t("meetings.dialogueReviewUpdated", "count", 2));
+                assertText(root, ui.t("meetings.dialogueLoadMore")).performClick(); idle(0);
+                assertText(root, "Second page");
+                assertText(root, notice);
+
+                assertText(root, ui.t("meetings.dialogueEditSpeakerNames")).performClick();
+                var editor = latestNotesDialog();
+                assertText(editor.body, ui.t("meetings.dialogueSpeaker", "speaker", 2));
+                assertNull(find(editor.body, v -> v instanceof TextView text && "Speaker 3".contentEquals(text.getText())));
+                var name = (android.widget.EditText) find(editor.body, v -> v instanceof android.widget.EditText);
+                name.setText("Alicia");
+                assertText(editor.actions, ui.t("Save")).performClick(); idle(0);
+                assertEquals(1, api.nameEdits);
+                assertEquals(2, api.names.length());
+                assertEquals("Alicia", api.names.getString(0));
+                assertEquals("Casey", api.names.getString(1));
+                assertText(root, "Alicia");
+                assertText(root, notice);
+            } finally { window.dismiss(); }
+        }
+    }
+
+    private static final class DialogueApi implements NativeMeetingApi {
+        String status = "idle", review = "idle";
+        int revision = 1, generations, nameEdits, detectedSpeakerCount;
+        boolean reviewUnavailable;
+        JSONObject generation;
+        JSONArray names = new JSONArray();
+        final List<Long> reads = new ArrayList<>(), audio = new ArrayList<>();
+        @Override public void verify() {}
+        @Override public void close() {}
+        @Override public void audio(String id, long seq, java.io.File path) throws Exception {
+            audio.add(seq);
+            throw new java.io.IOException("No fixture audio needed to assert seeking");
+        }
+        @Override public JSONObject request(String id, String action, JSONObject body) throws Exception {
+            assertEquals("meeting", id);
+            return switch (action) {
+                case "read" -> new JSONObject().put("status", "complete").put("can_manage", true).put("duration_ms", 6_000)
+                        .put("chunks", new JSONArray().put(new JSONObject().put("seq", 1).put("offset_ms", 0).put("duration_ms", 3_000))
+                                .put(new JSONObject().put("seq", 2).put("offset_ms", 3_000).put("duration_ms", 3_000)))
+                        .put("speakers", new JSONObject().put("historic", "Historic name"))
+                        .put("segments", new JSONArray().put(new JSONObject().put("id", "original").put("speaker", "historic")
+                                .put("text", "Original transcript").put("start_ms", 0).put("end_ms", 1_000)));
+                case "notes-agents" -> new NotesApi("codex").request(id, action, body);
+                case "generate-dialogue" -> {
+                    generation = body; generations++; names = body.getJSONArray("speaker_names"); status = "pending";
+                    yield new JSONObject().put("status", status);
+                }
+                case "dialogue" -> {
+                    long after = body == null ? 0 : body.getLong("after");
+                    reads.add(after);
+                    var page = new JSONObject().put("status", status).put("can_generate", status.equals("idle") || status.equals("failed"))
+                            .put("max_speakers", 4).put("speaker_count", names.length()).put("speaker_names", names)
+                            .put("can_edit_speaker_names", status.equals("complete")).put("revision", revision);
+                    if (detectedSpeakerCount > 0) {
+                        page.put("requested_speaker_count", 3).put("detected_speaker_count", detectedSpeakerCount)
+                                .put("speaker_count", status.equals("complete") ? detectedSpeakerCount : 3);
+                    }
+                    var segments = new JSONArray();
+                    if (status.equals("complete")) {
+                        if (after == 0) {
+                            segments.put(line(1, 1_000, "First page", revision > 1 ? 2 : 1, 1));
+                            segments.put(line(2, 2_000, "Unknown voice", 0, 0));
+                            page.put("next", 2);
+                        } else {
+                            assertEquals(2L, after);
+                            segments.put(line(3, 4_000, "Second page", revision > 1 ? 1 : -1, -1));
+                        }
+                    }
+                    yield page.put("segments", segments);
+                }
+                case "dialogue-review" -> {
+                    if (reviewUnavailable) throw new java.io.IOException("Synthetic review connection failure");
+                    yield new JSONObject().put("status", review).put("updated_count", 2);
+                }
+                case "edit-dialogue-speakers" -> {
+                    assertEquals(1, body.length());
+                    nameEdits++; names = body.getJSONArray("speaker_names");
+                    yield new JSONObject().put("speaker_names", names);
+                }
+                default -> throw new AssertionError("Unexpected request: " + action);
+            };
+        }
+        private static JSONObject line(int id, int start, String text, int speaker, int original) throws Exception {
+            return new JSONObject().put("id", id).put("start_ms", start).put("end_ms", start + 1_000)
+                    .put("text", text).put("speaker", speaker).put("original_speaker", original);
+        }
+    }
+
+    private static void selectDialogueCount(NativeUi ui, NativeSelect count, String value) {
+        count.performClick(); idle(0);
+        assertNotNull(ui.activePopover);
+        View option = find(ui.activePopover.content, v -> value.equals(v.getContentDescription()));
+        assertNotNull(option);
+        assertTrue(option.performClick()); idle(0);
+        assertEquals(value, count.value());
+    }
+
+    private static android.widget.EditText dialogueNameField(NativeDialog dialog, String label) {
+        int inputId = assertText(dialog.body, label).getLabelFor();
+        return dialog.body.findViewById(inputId);
+    }
+
     private static NativeDialog latestNotesDialog() {
         return (NativeDialog) org.robolectric.shadows.ShadowDialog.getLatestDialog();
     }
@@ -1260,6 +1525,7 @@ public class NativeMeetingTest {
                 }
                 case "review" -> retry && posts == 0 ? new JSONObject().put("notes_chat_id", "old-notes-chat").put("status", "failed")
                         : new JSONObject().put("notes_chat_id", "notes-chat").put("status", "completed").put("backend", backend)
+                                .put("input_source", "transcript_fallback")
                                 .put("model", model).put("reasoning_effort", effort).put("notes", "The team agreed on milestones.").put("can_edit", true)
                                 .put("task_suggestions", new JSONArray().put(new JSONObject().put("title", "Review milestones")
                                         .put("description", "Confirm the release dates.")));

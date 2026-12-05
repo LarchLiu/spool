@@ -4,6 +4,8 @@ import type {
   MeetingChunkPage,
   MeetingCollection,
   MeetingDetail,
+  MeetingDialoguePage,
+  MeetingDialogueReview,
   MeetingSegmentPage,
   MeetingNotes,
   MeetingNotesAgent,
@@ -38,10 +40,6 @@ export async function meetingIdentity(account: string, signal?: AbortSignal) {
 
 export type MeetingPatch = {
   title?: string;
-  speaker_id?: string;
-  speaker_name?: string;
-  segment_id?: string;
-  segment_speaker?: string;
 };
 
 type DetailRequest = <T>(
@@ -208,6 +206,45 @@ function compareSegmentCursors(a: string, b: string) {
   );
 }
 
+export async function meetingDialoguePages(
+  read: (after?: number) => Promise<MeetingDialoguePage>,
+  head: MeetingDialoguePage,
+  count: number,
+  previous: MeetingDialoguePage[] | undefined,
+  signal: AbortSignal,
+): Promise<MeetingDialoguePage[]> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    signal.throwIfAborted();
+    const pages = [head];
+    if (head.status !== "complete") return pages;
+    if (previous?.[0].status === "complete" && previous[0].revision === head.revision)
+      pages.push(...previous.slice(1, count));
+    while (pages.length < count) {
+      const last = pages[pages.length - 1];
+      if (last.next === undefined) return pages;
+      const priorCursor = pages[pages.length - 2]?.next;
+      if (!Number.isSafeInteger(last.next) || (priorCursor !== undefined && last.next <= priorCursor))
+        throw new Error("meetings.connectionLost");
+      signal.throwIfAborted();
+      const page = await read(last.next);
+      signal.throwIfAborted();
+      if (page.status !== "complete" || page.revision !== head.revision) break;
+      pages.push(page);
+    }
+    if (pages.length === count) return pages;
+    signal.throwIfAborted();
+    // The review may finish while a continuation is being read. Never combine
+    // assignments from two revisions; start over from a fresh first page.
+    head = await read();
+    signal.throwIfAborted();
+  }
+  throw new Error("meetings.connectionLost");
+}
+
+function meetingModelRequest({ backend, model, effort }: ModelSelection) {
+  return { backend, model, reasoning_effort: effort };
+}
+
 export function meetingsAPI(project: string, account: string) {
   const base = `/project-plugins/${encodeURIComponent(project)}/meetings`;
   function path(id = "", suffix = "") {
@@ -221,6 +258,32 @@ export function meetingsAPI(project: string, account: string) {
     ),
     audio: (id: string, seq: number) =>
       appURL(`/api${path(id, `/audio/${seq}`)}`),
+    dialogue: (id: string, signal: AbortSignal, after?: number) =>
+      api<MeetingDialoguePage>(
+        path(id, "/dialogue") + (after === undefined ? "" : `&${new URLSearchParams({ after: String(after) })}`),
+        undefined,
+        signal,
+      ),
+    async generateDialogue(
+      id: string,
+      speakerCount: number,
+      speakerNames: string[],
+      selection: ModelSelection,
+      signal: AbortSignal,
+    ) {
+      await meetingIdentity(account, signal);
+      return api<unknown>(
+        path(id, "/dialogue"),
+        { speaker_count: speakerCount, ...(speakerNames.some(Boolean) && { speaker_names: speakerNames }), ...meetingModelRequest(selection) },
+        signal,
+      );
+    },
+    async renameDialogueSpeakers(id: string, speakerNames: string[], signal: AbortSignal) {
+      await meetingIdentity(account, signal);
+      return api<{ speaker_names: string[] }>(path(id, "/dialogue"), { speaker_names: speakerNames }, signal, "PATCH");
+    },
+    dialogueReview: (id: string, signal: AbortSignal) =>
+      api<MeetingDialogueReview>(path(id, "/dialogue-review"), undefined, signal),
     notesResult: (id: string, signal: AbortSignal) =>
       api<MeetingNotes>(path(id, "/notes"), undefined, signal),
     async notesAgents(id: string, signal: AbortSignal) {
@@ -257,14 +320,14 @@ export function meetingsAPI(project: string, account: string) {
     },
     async notes(
       id: string,
-      { backend, model, effort }: ModelSelection,
+      selection: ModelSelection,
       signal: AbortSignal,
       retryChatID?: string,
     ) {
       await meetingIdentity(account, signal);
       return api<MeetingNotesLink>(
         path(id, "/notes"),
-        { backend, model, reasoning_effort: effort, ...(retryChatID && { retry_chat_id: retryChatID }) },
+        { ...meetingModelRequest(selection), ...(retryChatID && { retry_chat_id: retryChatID }) },
         signal,
       );
     },

@@ -38,8 +38,13 @@ type AgentRequest struct {
 	// NotesOnly summarizes an untrusted transcript in a fresh, restricted
 	// session. Native history remains available for the read-only review chat.
 	// It requires StageReadOnly and ReapAfterTurn, with no grants or attachments.
-	NotesOnly    bool
-	SystemPrompt string
+	NotesOnly bool
+	// DialogueReview uses NotesOnly isolation with a server-owned correction
+	// schema and no native history. BeforeTranscript is a final authorization
+	// check after CLI initialization, immediately before sending private data.
+	DialogueReview   bool
+	BeforeTranscript func(context.Context) error
+	SystemPrompt     string
 	// StageReadOnly is an enforced provider policy for independent task review.
 	// Adapters that cannot implement it must reject the request before execution.
 	StageReadOnly bool
@@ -50,6 +55,9 @@ type AgentRequest struct {
 
 // validateMeetingNotesRequest also runs before choosing a provider process.
 func validateMeetingNotesRequest(request AgentRequest) error {
+	if request.DialogueReview && (!request.NotesOnly || request.BeforeTranscript == nil) || !request.DialogueReview && request.BeforeTranscript != nil {
+		return fmt.Errorf("dialogue review requires notes-only isolation and a transcript authorization check; no message was sent")
+	}
 	if request.NotesOnly && (!request.Backend.Valid() || !request.StageReadOnly || !request.ReapAfterTurn ||
 		request.SummaryOnly || request.SystemPrompt == "" || request.NativeSessionID != "" || request.NativeSessionPath != "" ||
 		request.MCP != nil || len(request.WritableDirectories) != 0 || len(request.Attachments) != 0 || len(request.Files) != 0 ||

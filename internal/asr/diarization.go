@@ -20,7 +20,11 @@ const (
 	// DiarizationMaxDurationMs bounds the entire input timeline, including gaps.
 	DiarizationMaxDurationMs = 30 * 60 * 1000
 	DiarizationTimeout       = 10 * time.Minute
-	diarizationMaxWAVBytes   = 44 + DiarizationMaxDurationMs*RequiredSampleRate/1000*(RequiredBitsPerSample/8)
+	// Dialogue keeps one cluster space for the complete recording.
+	DialogueMaxDurationMs    = 60 * 60 * 1000
+	DialogueMaxSpeakers      = 16
+	DialogueTimeout          = 25 * time.Minute
+	diarizationMaxWAVBytes   = 44 + DialogueMaxDurationMs*RequiredSampleRate/1000*(RequiredBitsPerSample/8)
 	diarizationMaxModelBytes = 256 << 20
 	diarizationMaxStdout     = 1 << 20
 	diarizationMaxClusters   = 64
@@ -37,18 +41,30 @@ type diarizationFiles struct {
 	bin, lib, segmentation, embedding string
 }
 
-func (m *Manager) diarizationFiles() diarizationFiles {
-	root := filepath.Join(m.root, "diarization")
-	name := "sherpa-onnx-offline-speaker-diarization"
-	if runtime.GOOS == "windows" {
-		name += ".exe"
-	}
+func standaloneDiarizationFiles(root string) diarizationFiles {
 	return diarizationFiles{
-		bin:          filepath.Join(root, "bin", name),
+		bin:          filepath.Join(root, "bin", diarizerExecutableName()),
 		lib:          filepath.Join(root, "lib"),
 		segmentation: filepath.Join(root, "segmentation.onnx"),
 		embedding:    filepath.Join(root, "embedding.onnx"),
 	}
+}
+
+func (m *Manager) diarizationFiles() diarizationFiles {
+	if _, err := os.Lstat(filepath.Join(m.root, dialogueRelease.backupDir)); os.IsNotExist(err) {
+		managed := standaloneDiarizationFiles(filepath.Join(m.root, dialogueInstallDir))
+		if managed.available() {
+			return managed
+		}
+	}
+	// Keep installations from the original bundled and manual layouts working.
+	models := filepath.Join(m.root, "models", "diarization")
+	bundled := diarizationFiles{filepath.Join(m.root, "bin", diarizerExecutableName()), filepath.Join(m.root, "lib"),
+		filepath.Join(models, "segmentation.onnx"), filepath.Join(models, "embedding.onnx")}
+	if bundled.available() {
+		return bundled
+	}
+	return standaloneDiarizationFiles(filepath.Join(m.root, "diarization"))
 }
 
 func (files diarizationFiles) available() bool {
@@ -64,10 +80,11 @@ func (files diarizationFiles) available() bool {
 	return true
 }
 
-// DiarizationAvailable reports whether the opt-in local diarization files are
-// present and ASR is enabled. This does not load the models or use the network.
+// DiarizationAvailable 检查本地分离资源及 ASR 开关，不加载模型。
 func (m *Manager) DiarizationAvailable() bool {
-	return m.Available() && m.diarizationFiles().available()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.availableLocked() && m.transcriber == nil && m.diarizationFiles().available()
 }
 
 // Diarize classifies a local 16 kHz mono PCM WAV using the same inference
@@ -76,6 +93,18 @@ func (m *Manager) Diarize(ctx context.Context, wavPath string, durationMs int) (
 	if durationMs <= 0 || durationMs > DiarizationMaxDurationMs {
 		return nil, errors.New("speaker diarization requires audio up to 30 minutes")
 	}
+	return m.diarize(ctx, wavPath, durationMs, 0, DiarizationTimeout)
+}
+
+// DiarizeDialogue classifies the complete saved recording with a known headcount.
+func (m *Manager) DiarizeDialogue(ctx context.Context, wavPath string, durationMs, speakers int) ([]SpeakerTurn, error) {
+	if durationMs <= 0 || durationMs > DialogueMaxDurationMs || speakers < 1 || speakers > DialogueMaxSpeakers {
+		return nil, errors.New("invalid dialogue duration or speaker count")
+	}
+	return m.diarize(ctx, wavPath, durationMs, speakers, DialogueTimeout)
+}
+
+func (m *Manager) diarize(ctx context.Context, wavPath string, durationMs, speakers int, timeout time.Duration) (turns []SpeakerTurn, err error) {
 	path, err := filepath.Abs(wavPath)
 	if err != nil {
 		return nil, fmt.Errorf("%w: resolve diarization input: %w", ErrInputPreparation, err)
@@ -84,7 +113,7 @@ func (m *Manager) Diarize(ctx context.Context, wavPath string, durationMs int) (
 	if err != nil {
 		return nil, fmt.Errorf("%w: stat diarization input: %w", ErrInputPreparation, err)
 	}
-	if !info.Mode().IsRegular() || info.Size() <= 44 || info.Size() > diarizationMaxWAVBytes {
+	if !info.Mode().IsRegular() || info.Size() <= 44 || info.Size() > diarizationMaxWAVBytes || info.Size() > int64(44+durationMs*RequiredSampleRate/1000*(RequiredBitsPerSample/8)) {
 		return nil, errors.New("invalid diarization WAV size")
 	}
 	ctx, finish, err := m.beginDiarization(ctx)
@@ -96,18 +125,21 @@ func (m *Manager) Diarize(ctx context.Context, wavPath string, durationMs int) (
 			turns, err = nil, ErrDiarizationDeferred
 		}
 	}()
-	return withInference(ctx, m, DiarizationTimeout, func(ctx context.Context, _ inference) ([]SpeakerTurn, error) {
+	return withInference(ctx, m, timeout, func(ctx context.Context, _ inference) ([]SpeakerTurn, error) {
 		files := m.diarizationFiles()
 		if !files.available() {
 			return nil, ErrUnavailable
 		}
-		cmd := exec.CommandContext(ctx, files.bin,
-			"--segmentation.pyannote-model="+files.segmentation,
-			"--embedding.model="+files.embedding,
+		args := []string{
+			"--segmentation.pyannote-model=" + files.segmentation,
+			"--embedding.model=" + files.embedding,
 			"--segmentation.provider=cpu", "--embedding.provider=cpu",
-			"--segmentation.num-threads=2", "--embedding.num-threads=2",
-			"--min-duration-off=0", path,
-		)
+			"--segmentation.num-threads=2", "--embedding.num-threads=2", "--min-duration-off=0",
+		}
+		if speakers > 0 {
+			args = append(args, fmt.Sprintf("--clustering.num-clusters=%d", speakers))
+		}
+		cmd := exec.CommandContext(ctx, files.bin, append(args, path)...)
 		cmd.Env = files.runtimeEnv()
 		cmd.WaitDelay = 2 * time.Second
 		var stdout diarizationOutput

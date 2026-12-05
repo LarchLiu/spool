@@ -34,8 +34,22 @@ func (a *App) startMeetingWorker() {
 			ticker := time.NewTicker(meetingDiarizationPollInterval)
 			defer ticker.Stop()
 			for ctx.Err() == nil {
-				if err := a.RunMeetingDiarization(ctx); err != nil && ctx.Err() == nil {
-					log.Print("event=meeting_diarization_failed")
+				if _, err := a.runMeetingDialogue(ctx); err != nil && ctx.Err() == nil {
+					log.Print("event=meeting_dialogue_failed")
+				}
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+				}
+			}
+		})
+		workers.Go(func() {
+			ticker := time.NewTicker(meetingDiarizationPollInterval)
+			defer ticker.Stop()
+			for ctx.Err() == nil {
+				if _, err := a.runPendingMeetingDialogueReview(ctx); err != nil && ctx.Err() == nil {
+					log.Print("event=meeting_dialogue_review_failed")
 				}
 				select {
 				case <-ctx.Done():

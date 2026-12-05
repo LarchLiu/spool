@@ -350,6 +350,20 @@ try {
         projectProbe,
         notesRevoked = false;
       const savedDrafts = new Map();
+      const dialogueWrites = [];
+      const dialogueCursors = [];
+      const dialogueReviewCalls = [];
+      let dialogueEligible = false, dialogueStatus = "idle", reviewStatus = "idle", dialogueRevision = 0;
+      let detectedSpeakerCount;
+      let dialogueNames = [], canEditDialogueNames = true;
+      const dialogueLine = (id, start_ms, speaker, text) => ({
+        id, start_ms, end_ms: start_ms + 500, speaker, original_speaker: speaker, text,
+      });
+      const dialogueLines = [
+        dialogueLine(1, 0, 0, "Dialogue without a known speaker"),
+        dialogueLine(2, 1000, -1, "Overlapping talk in the dialogue"),
+        dialogueLine(3, 3000, 1, "Dialogue line on the second page"),
+      ];
       let segments = [
         {
           id: "segment-a",
@@ -535,6 +549,44 @@ try {
           savedDrafts.set(notesID, { 0: "kanban-item-123" });
           return json({ id: "kanban-item-123" });
         }
+        if (endpoint.pathname === `${base}/${meeting}/dialogue`) {
+          if (request.method() !== "GET") {
+            assert.equal(request.headers()["x-csrf-token"], "fixture");
+            const input = request.postDataJSON();
+            dialogueWrites.push([request.method(), input]);
+            if (request.method() === "PATCH") {
+              assert.equal(dialogueStatus, "complete");
+              dialogueNames = input.speaker_names;
+              return json({ speaker_names: dialogueNames });
+            }
+            assert.equal(request.method(), "POST");
+            assert.equal(dialogueEligible, true);
+            dialogueStatus = "pending";
+            dialogueNames = input.speaker_names;
+            return json({ status: dialogueStatus }, 202);
+          }
+          const after = endpoint.searchParams.get("after");
+          if (dialogueStatus === "complete") dialogueCursors.push([dialogueRevision, after]);
+          const rows = dialogueStatus !== "complete" ? [] : after === null
+            ? dialogueLines.slice(0, 2) : dialogueLines.slice(2).map((line) => ({
+                ...line, speaker: detectedSpeakerCount ?? (dialogueRevision === 2 ? 3 : line.speaker),
+              }));
+          return json({
+            status: dialogueStatus, can_generate: dialogueEligible && dialogueStatus === "idle", max_speakers: 4,
+            speaker_count: dialogueStatus === "complete" ? detectedSpeakerCount ?? 3 : dialogueStatus === "idle" ? undefined : 3,
+            requested_speaker_count: detectedSpeakerCount === undefined ? undefined : 3,
+            detected_speaker_count: detectedSpeakerCount, max_duration_ms: 3_600_000,
+            can_edit_speaker_names: dialogueStatus === "complete" && canEditDialogueNames,
+            speaker_names: dialogueNames, revision: dialogueRevision, segments: rows,
+            ...(dialogueStatus === "complete" && after === null && { next: 2 }),
+          });
+        }
+        if (endpoint.pathname === `${base}/${meeting}/dialogue-review`) {
+          assert.equal(request.method(), "GET");
+          assert.equal(dialogueStatus, "complete");
+          dialogueReviewCalls.push(reviewStatus);
+          return json({ status: reviewStatus, ...(reviewStatus === "complete" && { updated_count: 1 }) });
+        }
         if (endpoint.pathname === `${base}/${meeting}/notes/agents`) {
           assert.equal(request.method(), "GET");
           if (agentsError)
@@ -573,7 +625,7 @@ try {
               notesStatus = "running";
             }
             const { backend, model, reasoning_effort } = input;
-            notesMetadata = { backend, model, reasoning_effort };
+            notesMetadata = { backend, model, reasoning_effort, input_source: "transcript_fallback" };
             return json({ notes_chat_id: notesID, ...notesMetadata }, 202);
           }
           assert.ok(notesMetadata);
@@ -762,6 +814,152 @@ try {
         await reasoning.press("End");
         assert.equal(await reasoning.getAttribute("aria-valuetext"), "High");
       };
+      const transcriptTab = page.getByRole("button", { name: "Transcript", exact: true });
+      const dialogueTab = page.getByRole("button", { name: "Dialogue draft", exact: true });
+      const dialoguePane = page.getByRole("region", { name: "Dialogue draft", exact: true });
+      const focus = () => page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      const checkDialogue = async () => {
+        assert.deepEqual(await page.getByRole("navigation", { name: "Meeting details" }).getByRole("button").allTextContents(),
+          ["Transcript", "Dialogue draft", "Notes", "Suggested tasks"]);
+        const action = "Generate dialogue draft";
+        const generateDialogue = dialoguePane.getByRole("button", { name: action, exact: true });
+        await dialogueTab.click();
+        await dialoguePane.getByText("Dialogue draft generation is not available for this recording.").waitFor();
+        assert.equal(await generateDialogue.count(), 0);
+        dialogueEligible = true;
+        const originalAgents = availableAgents;
+        const originalAgentsError = agentsError;
+        availableAgents = [];
+        agentsError = 0;
+        await focus();
+        await generateDialogue.click();
+        const dialog = page.getByRole("dialog", { name: action });
+        await dialog.getByText("No agents available.", { exact: true }).waitFor();
+        availableAgents = ["codex"];
+        await dialog.getByRole("button", { name: "Retry" }).click();
+        const count = dialog.getByRole("spinbutton", { name: "Number of speakers" });
+        const submitDialogue = dialog.getByRole("button", { name: action, exact: true });
+        assert.equal(await count.inputValue(), "2");
+        assert.equal(await count.getAttribute("max"), "4");
+        assert.equal(await submitDialogue.isEnabled(), false);
+        await chooseHigh(dialog, dialog.getByRole("button", { name: "Codex fixture model" }));
+        await dialog.getByText(/sent to Codex and its model provider.*No audio.*may change speaker assignments.*text and timestamps/).waitFor();
+        await count.fill("5");
+        await submitDialogue.click();
+        assert.deepEqual(dialogueWrites, []);
+        await count.fill("4");
+        const toggleNames = dialog.getByText(/Speaker names.*optional/i).first();
+        await toggleNames.click();
+        const firstName = dialog.getByRole("textbox", { name: "Speaker 1", exact: true });
+        const secondName = dialog.getByRole("textbox", { name: "Speaker 2", exact: true });
+        const thirdName = dialog.getByRole("textbox", { name: "Speaker 3", exact: true });
+        const fourthName = dialog.getByRole("textbox", { name: "Speaker 4", exact: true });
+        await firstName.fill("\u0085Riley ");
+        await thirdName.fill("\tJordan　");
+        await fourthName.fill("𠮷".repeat(81));
+        assert.equal(await fourthName.getAttribute("aria-invalid"), "true");
+        assert.equal(await thirdName.getAttribute("aria-invalid"), null);
+        await dialog.getByRole("alert").filter({ hasText: /80/ }).waitFor();
+        await count.fill("3");
+        assert.equal(await fourthName.count(), 0);
+        await count.fill("");
+        assert.equal(await firstName.count(), 0);
+        await count.fill("4");
+        assert.equal(await fourthName.inputValue(), "𠮷".repeat(81));
+        assert.equal(await thirdName.inputValue(), "\tJordan　");
+        assert.equal(await firstName.inputValue(), "\u0085Riley ");
+        await count.fill("3");
+        await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: url });
+        await page.evaluate(() => navigator.clipboard.writeText("Jo\trdan"));
+        await secondName.press("ControlOrMeta+V");
+        assert.equal(await secondName.inputValue(), "Jo\trdan");
+        assert.equal(await secondName.getAttribute("aria-invalid"), "true");
+        const nameError = dialog.getByRole("alert").filter({ hasText: /control characters/ });
+        assert.equal(await secondName.getAttribute("aria-describedby"), await nameError.getAttribute("id"));
+        await toggleNames.click();
+        await submitDialogue.click();
+        assert.equal(await secondName.evaluate((field) => field === document.activeElement), true);
+        assert.deepEqual(dialogueWrites, []);
+        await secondName.fill("\u0085 ");
+        assert.equal(await secondName.getAttribute("aria-invalid"), null);
+        await submitDialogue.click();
+        await dialoguePane.getByText("Dialogue draft generation is queued.").waitFor();
+        assert.deepEqual(dialogueWrites, [["POST", { speaker_count: 3, speaker_names: ["Riley", "", "Jordan"], ...notesSelection("codex") }]]);
+        assert.deepEqual(dialogueReviewCalls, []);
+        dialogueStatus = "running";
+        await focus();
+        await dialoguePane.getByText("Generating the dialogue draft…").waitFor();
+        dialogueStatus = "complete";
+        dialogueRevision = 1;
+        reviewStatus = "running";
+        await focus();
+        await dialoguePane.getByText("Reviewing speaker assignments…").waitFor();
+        await dialoguePane.getByText("Unassigned speaker").waitFor();
+        await dialoguePane.getByText("Overlapping speech").waitFor();
+        const more = dialoguePane.getByRole("button", { name: "Load more dialogue segments" });
+        await more.click();
+        const later = dialoguePane.getByRole("listitem").filter({ hasText: "Dialogue line on the second page" });
+        await later.getByText("Riley", { exact: true }).waitFor();
+        await later.getByRole("button", { name: "00:03" }).click();
+        await page.waitForFunction(() => document.querySelector('input[aria-label="Seek recording"]').value === "3000");
+        assert.equal(await later.getAttribute("aria-current"), "true");
+        reviewStatus = "failed";
+        await focus();
+        await dialoguePane.getByText("Speaker review failed. The generated dialogue draft is still available.").waitFor();
+        assert.ok(await later.isVisible());
+        reviewStatus = "complete";
+        dialogueRevision = 2;
+        await focus();
+        await dialoguePane.getByText(/Speaker review complete.*1/).waitFor();
+        await later.getByText("Jordan", { exact: true }).waitFor();
+        assert.ok(dialogueCursors.some(([revision, after]) => revision === 2 && after === "2"));
+        assert.equal(await later.getByRole("button", { name: "00:03" }).count(), 1);
+        const editNames = dialoguePane.getByRole("button", { name: /Edit dialogue speaker names/i });
+        await editNames.click();
+        const edit = page.getByRole("dialog", { name: /Edit dialogue speaker names/i });
+        const editFirst = edit.getByRole("textbox", { name: "Speaker 1", exact: true });
+        const editThird = edit.getByRole("textbox", { name: "Speaker 3", exact: true });
+        const saveNames = edit.getByRole("button", { name: "Save", exact: true });
+        await editFirst.fill("\u0085Jordan　");
+        await editThird.fill("Ri\nley");
+        await saveNames.click();
+        assert.equal(await editThird.getAttribute("aria-invalid"), "true");
+        assert.equal(await editThird.evaluate((field) => field === document.activeElement), true);
+        assert.equal(dialogueWrites.length, 1);
+        await editThird.fill(" Riley\u0085");
+        await saveNames.click();
+        await later.getByText("Riley", { exact: true }).waitFor();
+        assert.deepEqual(dialogueWrites.at(-1), ["PATCH", { speaker_names: ["Jordan", "", "Riley"] }]);
+        dialogueNames = ["Jordan", "", "Kelly"];
+        canEditDialogueNames = false;
+        await focus();
+        await later.getByText("Kelly", { exact: true }).waitFor();
+        assert.equal(await editNames.count(), 0);
+        const shortfall = dialoguePane.getByRole("status").filter({ hasText: /detected speaker count/ });
+        assert.equal(await shortfall.count(), 0); // Older completed drafts omit the new count fields.
+        detectedSpeakerCount = 2;
+        dialogueRevision++;
+        dialogueNames = ["Jordan", "Casey"];
+        canEditDialogueNames = true;
+        await focus();
+        await shortfall.waitFor();
+        assert.equal(await shortfall.innerText(), "The dialogue draft uses the detected speaker count (2), which is lower than requested (3).");
+        await later.getByText("Casey", { exact: true }).waitFor();
+        await dialoguePane.getByText(/Speaker review complete.*1/).waitFor();
+        await editNames.click();
+        assert.equal(await edit.getByRole("textbox").count(), 2);
+        await edit.getByRole("textbox", { name: "Speaker 2", exact: true }).fill("Taylor");
+        await edit.getByRole("button", { name: "Save", exact: true }).click();
+        await later.getByText("Taylor", { exact: true }).waitFor();
+        assert.deepEqual(dialogueWrites.at(-1), ["PATCH", { speaker_names: ["Jordan", "Taylor"] }]);
+        assert.ok(await shortfall.isVisible());
+        await transcriptTab.click();
+        await page.getByText("The meeting is ready", { exact: true }).waitFor();
+        assert.equal(await later.count(), 0);
+        assert.equal(await page.getByText("Taylor", { exact: true }).count(), 0);
+        availableAgents = originalAgents;
+        agentsError = originalAgentsError;
+      };
       const tasksTab = page.getByRole("button", { name: "Suggested tasks" });
       const notesTab = page.getByRole("button", { name: "Notes", exact: true });
       const noteRequests = () => writes.filter(([kind]) => kind === "notes");
@@ -770,10 +968,8 @@ try {
         await toggle.click();
         const { inspector } = await assertInspector(page, true);
         await captureMeeting(page, "web-inspector-390");
-        await inspector.getByRole("button", { name: "Rename Ada" }).click();
-        const rename = page.getByRole("dialog");
-        assert.equal(await rename.getByRole("textbox").inputValue(), "Ada");
-        await rename.getByRole("button", { name: "Cancel" }).click();
+        assert.ok(await inspector.getByText("Ada", { exact: true }).isVisible());
+        assert.equal(await inspector.getByRole("button", { name: "Rename Ada" }).count(), 0);
         await inspector.getByRole("button", { name: "Close sidebar" }).press("Escape");
         await assertInspector(page, false);
         assert.equal(await toggle.evaluate((button) => button === document.activeElement), true);
@@ -882,6 +1078,10 @@ try {
           "resume",
           "stop",
         ]);
+        await page.evaluate(() => { window.spoolMeetingStatus = undefined; });
+        await focus();
+        await page.getByRole("button", { name: "Record", exact: true }).waitFor();
+        await checkDialogue();
         await notesTab.click();
         await generate.click();
         await codex.waitFor();
@@ -889,6 +1089,7 @@ try {
         assert.equal(await codex.getAttribute("aria-pressed"), "false");
         assert.equal(await submit.isEnabled(), false);
         await chooseHigh(confirm, codex);
+        await confirm.getByText(/sent to Codex and its model provider.*exceeds the 128 KiB request limit.*original transcript will be sent if it fits/).waitFor();
         assert.equal(await confirm.getByText(/Context is preserved/).count(), 0);
         assert.deepEqual(noteRequests(), []);
         await submit.click();
@@ -1155,35 +1356,19 @@ try {
         await page
           .getByRole("heading", { name: "Renamed meeting", exact: true })
           .waitFor();
-        await page
-          .getByRole("combobox", { name: "Change speaker at 00:00" })
-          .selectOption(":new");
-        const speakerDialog = page.getByRole("dialog", { name: "Speakers" });
-        const speakerName = speakerDialog.getByRole("textbox");
-        const speakerSave = speakerDialog.getByRole("button", {
-          name: "Save",
-          exact: true,
-        });
-        await speakerName.fill("会".repeat(43));
-        await speakerDialog
-          .getByRole("alert")
-          .filter({ hasText: "Enter up to 128 UTF-8 bytes." })
-          .waitFor();
-        assert.equal(await speakerSave.isEnabled(), false);
+        const transcript = page.getByRole("region", { name: "Transcript", exact: true });
+        await transcript.getByText("Ada", { exact: true }).last().waitFor();
+        assert.equal(await transcript.getByRole("combobox", { name: "Change speaker at 00:00" }).count(), 0);
         rejectPatch = true;
-        await speakerName.fill("会".repeat(42) + "ab");
-        await speakerSave.click();
-        await speakerDialog
-          .getByRole("alert")
-          .filter({ hasText: "Invalid meeting edit" })
-          .waitFor();
-        await speakerDialog.getByRole("button", { name: "Cancel" }).click();
-        assert.equal(await page.getByText("Invalid meeting edit").count(), 0);
         await page.getByRole("button", { name: "Edit title" }).click();
         const titleDialog = page.getByRole("dialog", { name: "Edit title" });
-        assert.equal(await titleDialog.getByRole("alert").count(), 0);
+        await titleDialog.getByRole("textbox").fill("Invalid title");
+        await titleDialog.getByRole("button", { name: "Save", exact: true }).click();
+        await titleDialog.getByRole("alert").filter({ hasText: "Invalid meeting edit" }).waitFor();
         await titleDialog.getByRole("button", { name: "Cancel" }).click();
+        assert.equal(await page.getByText("Invalid meeting edit").count(), 0);
         rejectPatch = false;
+        await checkDialogue();
         await notesTab.click();
         await generate.click();
         await confirm
@@ -1274,11 +1459,14 @@ try {
         await chooseHigh(confirm, claude);
         await submit.click();
         await page.getByText("Review uploads", { exact: true }).waitFor();
+        const fallbackInput = page.getByText("Input: Original transcript (the dialogue draft exceeded the 128 KiB limit)", { exact: true });
+        await fallbackInput.waitFor();
         await page
           .getByText(`Generated by Claude Code · ${claudeModel} · High`, { exact: true })
           .waitFor();
         await notesTab.click();
         await page.getByText("Keep the transcript unchanged.").waitFor();
+        await fallbackInput.waitFor();
         await page
           .getByText(`Generated by Claude Code · ${claudeModel} · High`, { exact: true })
           .waitFor();
@@ -1362,7 +1550,7 @@ try {
     }
   }
   if (!uiScreenshots) console.log(
-    "Meetings browser: playback, reconnect, edits, Agent selection and consent, notes and drafts, account invalidation, and Desktop recording scope passed.",
+    "Meetings browser: playback, reconnect, dialogue generation/review/names, Agent selection and consent, notes and drafts, account invalidation, and Desktop recording scope passed.",
   );
 } finally {
   await browser?.close();

@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -149,6 +150,57 @@ func newVoiceTestHarness(t *testing.T, runner agent.AgentRunner, transcriber asr
 	app.asr = mgr
 	cookie, csrf := loginRequest(t, app, owner.Username)
 	return store, app, owner, other, chat, cookie, csrf
+}
+
+func TestASRReportsDialogueCapabilitySeparately(t *testing.T) {
+	_, app, _, _, _, cookie, _ := newVoiceTestHarness(t, nil, nil)
+	binaries, models := t.TempDir(), t.TempDir()
+	for _, name := range []string{"sherpa-onnx-offline", "sherpa-onnx-offline-speaker-diarization"} {
+		if runtime.GOOS == "windows" {
+			name += ".exe"
+		}
+		if err := os.WriteFile(filepath.Join(binaries, name), []byte("fixture binary"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"model.int8.onnx", "tokens.txt", "segmentation.onnx", "embedding.onnx"} {
+		if err := os.WriteFile(filepath.Join(models, name), []byte("fixture model"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	capability := func() ASRCapability {
+		t.Helper()
+		req := localRequest(http.MethodGet, "/api/asr", nil)
+		req.AddCookie(cookie)
+		res := httptest.NewRecorder()
+		app.ServeHTTP(res, req)
+		var cap ASRCapability
+		if res.Code != http.StatusOK {
+			t.Fatalf("GET /api/asr = %d: %s", res.Code, res.Body.String())
+		}
+		if err := json.Unmarshal(res.Body.Bytes(), &cap); err != nil {
+			t.Fatal(err)
+		}
+		return cap
+	}
+	opts := asr.InstallOptions{BinaryDir: binaries, ModelDir: models}
+	if err := app.asr.Install(t.Context(), opts); err != nil {
+		t.Fatal(err)
+	}
+	app.asr.SetEnabled(true)
+	if cap := capability(); !cap.Ready || !cap.Installed || cap.DialogueInstalled || cap.DialogueReady {
+		t.Fatalf("unexpected basic capability: %+v", cap)
+	}
+	if err := app.asr.InstallDialogue(t.Context(), opts); err != nil {
+		t.Fatal(err)
+	}
+	if cap := capability(); !cap.Ready || !cap.DialogueInstalled || !cap.DialogueReady {
+		t.Fatalf("unexpected optional capability: %+v", cap)
+	}
+	app.asr.SetEnabled(false)
+	if cap := capability(); cap.Ready || !cap.DialogueInstalled || cap.DialogueReady {
+		t.Fatalf("unexpected disabled capability: %+v", cap)
+	}
 }
 
 func TestVoiceMessagePureAndWithImageAndPlaybackAndReload(t *testing.T) {

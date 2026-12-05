@@ -8,6 +8,15 @@ export function ASRSettings({ data, run, t }: PageProps) {
   if (!asr) return null;
   const enabled = !!data.settings.asr_enabled;
   const working = pending || asr.installing;
+  const dialogueWorking =
+    working || asr.dialogue_installing || asr.storage_unavailable;
+  const dialogueState = asr.dialogue_installing
+    ? asr.dialogue_install_step || "Installing dialogue resources…"
+    : asr.dialogue_installed
+      ? enabled
+        ? "Ready"
+        : "Installed"
+      : "Not installed";
   const state = asr.installing
     ? asr.install_step || "Installing speech recognition…"
     : asr.storage_unavailable
@@ -37,22 +46,25 @@ export function ASRSettings({ data, run, t }: PageProps) {
         }
       >
         <span role="status">{knownMessage(state, t)}</span>
-        {!asr.installed ? (
+        {!asr.installed && (
           <button
             type="button"
-            disabled={working}
+            disabled={working || asr.storage_unavailable}
             onClick={() => {
               setPending(true);
-              void run({ kind: "install-asr" }).finally(() => setPending(false));
+              void run({ kind: "install-asr" }).finally(() =>
+                setPending(false),
+              );
             }}
           >
             {t("Install speech recognition")}
           </button>
-        ) : (
+        )}
+        {asr.installed && (
           <button
             type="button"
             className="settings-destructive"
-            disabled={working}
+            disabled={working || asr.dialogue_installing}
             onClick={() => {
               setPending(true);
               void run({ kind: "uninstall-asr" }).finally(() =>
@@ -88,6 +100,33 @@ export function ASRSettings({ data, run, t }: PageProps) {
           }}
         />
       </Row>
+      <Row
+        title={t("Meeting dialogue resources")}
+        help={t(
+          "Optional speaker separation models for meeting dialogue drafts.",
+        )}
+      >
+        <span role="status">{knownMessage(dialogueState, t)}</span>
+        {asr.installed && (!asr.dialogue_installed || asr.dialogue_error) && (
+          <button
+            type="button"
+            disabled={dialogueWorking}
+            onClick={() => {
+              setPending(true);
+              void run({ kind: "install-asr-dialogue" }).finally(() =>
+                setPending(false),
+              );
+            }}
+          >
+            {t(
+              asr.dialogue_error
+                ? "Retry dialogue resource installation"
+                : "Install dialogue resources",
+            )}
+          </button>
+        )}
+      </Row>
+      <SettingsError message={asr.dialogue_error} t={t} />
       <Row
         title={t("Local installation only")}
         help={

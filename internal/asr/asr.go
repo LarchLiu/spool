@@ -38,15 +38,19 @@ var (
 )
 
 type Status struct {
-	Installed      bool   `json:"installed"`
-	Installing     bool   `json:"installing"`
-	Running        bool   `json:"running"`
-	Directory      string `json:"directory"`
-	Runtime        string `json:"runtime,omitempty"`
-	RuntimeVersion string `json:"runtime_version,omitempty"`
-	Model          string `json:"model,omitempty"`
-	Error          string `json:"error,omitempty"`
-	InstallStep    string `json:"install_step,omitempty"`
+	Installed           bool   `json:"installed"`
+	Installing          bool   `json:"installing"`
+	Running             bool   `json:"running"`
+	Directory           string `json:"directory"`
+	Runtime             string `json:"runtime,omitempty"`
+	RuntimeVersion      string `json:"runtime_version,omitempty"`
+	Model               string `json:"model,omitempty"`
+	Error               string `json:"error,omitempty"`
+	InstallStep         string `json:"install_step,omitempty"`
+	DialogueInstalled   bool   `json:"dialogue_installed"`
+	DialogueInstalling  bool   `json:"dialogue_installing"`
+	DialogueInstallStep string `json:"dialogue_install_step,omitempty"`
+	DialogueError       string `json:"dialogue_error,omitempty"`
 	// StorageUnavailable is set by the host when voice files cannot be managed.
 	StorageUnavailable bool `json:"storage_unavailable,omitempty"`
 }
@@ -170,6 +174,7 @@ func (m *Manager) Status() Status {
 	v.Model = ModelName
 	v.Running = m.active > 0
 	v.Installed = m.transcriber != nil || m.installedOnDisk()
+	v.DialogueInstalled = m.transcriber == nil && v.Installed && m.diarizationFiles().available()
 	return v
 }
 

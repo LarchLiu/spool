@@ -3,8 +3,9 @@ import test from "node:test";
 
 const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");
 Object.defineProperty(globalThis, "navigator", { configurable: true, value: { languages: ["en"] } });
-const { meetingDetailReader } = await import("../src/meetings-api.ts");
+const { meetingDetailReader, meetingDialoguePages } = await import("../src/meetings-api.ts");
 const { APIError } = await import("../src/api.ts");
+const { meetingDialogueSpeakerName } = await import("../src/meetings-model.ts");
 if (originalNavigator) Object.defineProperty(globalThis, "navigator", originalNavigator);
 else delete globalThis.navigator;
 
@@ -17,6 +18,18 @@ const head = {
   next_chunk_seq: 1, next_segment_cursor: "1000.2000.s1",
 };
 const emptyPages = { chunks: [], segments: [] };
+
+test("dialogue speaker names match the server's Unicode whitespace, control and length rules", () => {
+  const name = "𠮷".repeat(80);
+  assert.deepEqual(meetingDialogueSpeakerName(`\u0085 ${name}\t　`), { name, error: undefined });
+  assert.deepEqual(meetingDialogueSpeakerName("\u0085 "), { name: "", error: undefined });
+  const withBOM = "\uFEFFAda";
+  assert.deepEqual(meetingDialogueSpeakerName(withBOM), { name: withBOM, error: undefined });
+  assert.equal(meetingDialogueSpeakerName(`${name}𠮷`).error, "tooLong");
+  for (const control of ["\t", "\n", "\u001f", "\u007f", "\u0085"]) {
+    assert.equal(meetingDialogueSpeakerName(`A${control}da`).error, "control");
+  }
+});
 
 function deferred() {
   let resolve;
@@ -108,6 +121,46 @@ test("bounds delta tails to the advertised revision and drops the previous detai
   restored = true;
   await poll();
   assert.deepEqual(current.detail.segments.map((row) => row.id), ["new"]);
+});
+
+const dialoguePage = (revision, id, speaker, next) => ({
+  status: "complete", can_generate: false, max_speakers: 16, speaker_count: 3, revision,
+  segments: [{ id, text: `Line ${id}`, start_ms: id * 1000, end_ms: id * 1000 + 1000, speaker, original_speaker: 0 }],
+  next,
+});
+
+test("dialogue pagination never blends assignments across review revisions", async () => {
+  const requests = [];
+  const freshHead = dialoguePage(2, 1, 2, 1);
+  const freshTail = dialoguePage(2, 2, 3);
+  const read = async (after) => {
+    requests.push(after);
+    return after === undefined ? freshHead : freshTail;
+  };
+  const signal = new AbortController().signal;
+  const result = await meetingDialoguePages(read, dialoguePage(1, 1, 1, 1), 2, undefined, signal);
+  assert.deepEqual(requests, [1, undefined, 1]);
+  assert.deepEqual(result, [freshHead, freshTail]);
+  requests.length = 0;
+  assert.deepEqual(await meetingDialoguePages(read, freshHead, 2, result, signal), result);
+  assert.deepEqual(requests, [], "steady polls do not download previously opened tail pages");
+});
+
+test("dialogue pagination stops on repeated cursors and aborts late pages", async () => {
+  const head = dialoguePage(1, 1, 1, 1);
+  const controller = new AbortController();
+  let requests = 0;
+  await assert.rejects(meetingDialoguePages(async () => {
+    requests++;
+    return dialoguePage(1, 2, 2, 1);
+  }, head, 3, undefined, controller.signal), /meetings.connectionLost/);
+  assert.equal(requests, 1);
+
+  const wait = deferred();
+  const read = meetingDialoguePages(() => wait.promise, head, 2, undefined, controller.signal);
+  controller.abort();
+  wait.resolve(dialoguePage(1, 2, 2));
+  await assert.rejects(read, { name: "AbortError" });
 });
 
 test("navigation cancellation prevents late pages from publishing", async () => {

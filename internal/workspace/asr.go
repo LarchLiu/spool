@@ -11,11 +11,13 @@ import (
 )
 
 type ASRCapability struct {
-	Enabled       bool `json:"enabled"`
-	Installed     bool `json:"installed"`
-	Ready         bool `json:"ready"`
-	MaxDurationMs int  `json:"max_duration_ms"`
-	MaxBytes      int  `json:"max_bytes"`
+	Enabled           bool `json:"enabled"`
+	Installed         bool `json:"installed"`
+	Ready             bool `json:"ready"`
+	DialogueInstalled bool `json:"dialogue_installed"`
+	DialogueReady     bool `json:"dialogue_ready"`
+	MaxDurationMs     int  `json:"max_duration_ms"`
+	MaxBytes          int  `json:"max_bytes"`
 }
 
 func (a *App) asrCapability() ASRCapability {
@@ -30,6 +32,8 @@ func (a *App) asrCapability() ASRCapability {
 	cap.Enabled = a.asr.Enabled()
 	cap.Installed = status.Installed
 	cap.Ready = a.asrAvailable()
+	cap.DialogueInstalled = status.DialogueInstalled
+	cap.DialogueReady = a.asr.DiarizationAvailable()
 	return cap
 }
 
@@ -66,12 +70,19 @@ func (s *Service) asrStatusLocked() asr.Status {
 }
 
 func (s *Service) InstallASR(ctx context.Context, opts asr.InstallOptions) error {
+	return s.installASR(ctx, opts, s.asr.Install)
+}
+
+func (s *Service) InstallASRDialogue(ctx context.Context, opts asr.InstallOptions) error {
+	return s.installASR(ctx, opts, s.asr.InstallDialogue)
+}
+
+func (s *Service) installASR(ctx context.Context, opts asr.InstallOptions, install func(context.Context, asr.InstallOptions) error) error {
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
 		return fmt.Errorf("service is closed")
 	}
-	manager := s.asr
 	s.workers.Add(1)
 	s.mu.Unlock()
 	defer s.workers.Done()
@@ -79,17 +90,25 @@ func (s *Service) InstallASR(ctx context.Context, opts asr.InstallOptions) error
 	defer cancel()
 	stop := context.AfterFunc(ctx, cancel)
 	defer stop()
-	return manager.Install(installCtx, opts)
+	return install(installCtx, opts)
 }
 
 func (s *Service) BeginASRInstall(opts asr.InstallOptions) error {
+	return s.beginASRInstall(opts, s.asr.BeginInstall)
+}
+
+func (s *Service) BeginASRDialogueInstall(opts asr.InstallOptions) error {
+	return s.beginASRInstall(opts, s.asr.BeginInstallDialogue)
+}
+
+func (s *Service) beginASRInstall(opts asr.InstallOptions, begin func(context.Context, asr.InstallOptions, func()) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
 		return fmt.Errorf("service is closed")
 	}
 	s.workers.Add(1)
-	if err := s.asr.BeginInstall(s.ctx, opts, s.workers.Done); err != nil {
+	if err := begin(s.ctx, opts, s.workers.Done); err != nil {
 		s.workers.Done()
 		return err
 	}

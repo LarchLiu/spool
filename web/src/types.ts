@@ -167,6 +167,8 @@ export type ASRCapability = {
   enabled: boolean;
   installed: boolean;
   ready: boolean;
+  dialogue_installed?: boolean;
+  dialogue_ready?: boolean;
   max_duration_ms: number;
   max_bytes: number;
 };

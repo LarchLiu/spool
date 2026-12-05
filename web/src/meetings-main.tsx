@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -32,6 +33,7 @@ import { controlDesktopMeeting, useDesktopMeeting } from "./desktop-meetings";
 import { effortLabel, type MessageKey, type Translator } from "./i18n";
 import {
   MeetingAccountChanged,
+  meetingDialoguePages,
   meetingIdentity,
   meetingRead,
   meetingsAPI,
@@ -41,10 +43,15 @@ import {
 import {
   localMeetingForProject,
   matchingSegments,
+  meetingDialogueSpeakerName,
+  meetingDialogueSpeakerNameLimit,
   meetingSelection,
   meetingTime,
   type LocalMeetingState,
   type MeetingCollection,
+  type MeetingDetail,
+  type MeetingDialoguePage,
+  type MeetingDialogueReview,
   type MeetingNotes,
   type MeetingNotesAgent,
   type MeetingNotesLink,
@@ -100,10 +107,12 @@ function usePoll<T>(
   failure: (error: unknown) => void,
   ms: number,
   refresh: number,
+  enabled = true,
 ) {
   const delay = useRef(ms);
   useEffect(() => { delay.current = ms; }, [ms]);
   useEffect(() => {
+    if (!enabled) return;
     const controller = new AbortController();
     let running = false;
     let timer: ReturnType<typeof setTimeout>;
@@ -135,7 +144,7 @@ function usePoll<T>(
       window.removeEventListener("online", wake);
       document.removeEventListener("visibilitychange", wake);
     };
-  }, [load, success, failure, refresh]);
+  }, [load, success, failure, refresh, enabled]);
 }
 
 function Page() {
@@ -919,7 +928,7 @@ function Detail({
   }, [monitoring]);
   const [search, setSearch] = useState("");
   const [speaker, setSpeaker] = useState("");
-  const [tab, setTab] = useState<"transcript" | "notes" | "tasks">(
+  const [tab, setTab] = useState<"transcript" | "dialogue" | "notes" | "tasks">(
     "transcript",
   );
   const [editor, setEditor] = useState<{
@@ -1137,6 +1146,14 @@ function Detail({
   const notesBackend = notes?.backend ?? pendingLink?.backend;
   const notesModel = notes?.model ?? pendingLink?.model;
   const notesEffort = notes?.reasoning_effort ?? pendingLink?.reasoning_effort;
+  const notesInput = notes?.input_source;
+  const notesInputLabel = notesInput === "dialogue"
+    ? "meetings.notesInputDialogue"
+    : notesInput === "transcript"
+      ? "meetings.notesInputTranscript"
+      : notesInput === "transcript_fallback"
+        ? "meetings.notesInputTranscriptFallback"
+        : undefined;
   const notesStatus =
     notesError ||
     (notesPending
@@ -1148,6 +1165,7 @@ function Detail({
     notesChoice && notesChoice.chatID === chatID && canGenerate;
   const notesFooter = (
     <>
+      {notesInputLabel && <p className="meeting-muted">{t(notesInputLabel)}</p>}
       {notesBackend &&
         notesAgentNames[notesBackend] &&
         notes?.status === "completed" && (
@@ -1187,7 +1205,6 @@ function Detail({
       </div>
     </>
   );
-  const NEW_SPEAKER = ":new";
   return (
     <>
       <div className="meeting-title-row" inert={floatingInspector || undefined}>
@@ -1247,7 +1264,7 @@ function Detail({
             />
           )}
           <nav className="meeting-tabs" aria-label={t("meetings.details")}>
-            {(["transcript", "notes", "tasks"] as const).map((name) => (
+            {(["transcript", "dialogue", "notes", "tasks"] as const).map((name) => (
               <button
                 type="button"
                 key={name}
@@ -1291,70 +1308,14 @@ function Detail({
                       active?.id === segment.id ? "true" : undefined
                     }
                   >
-                    {monitoring ? (
-                      <time className="meeting-timestamp meeting-timestamp-static">
-                        {meetingTime(segment.start_ms)}
-                      </time>
-                    ) : (
-                      <button
-                        type="button"
-                        className="meeting-timestamp"
-                        onClick={() => setSeek({ at: segment.start_ms })}
-                      >
-                        <time>{meetingTime(segment.start_ms)}</time>
-                      </button>
-                    )}
+                    <MeetingTimestamp
+                      at={segment.start_ms}
+                      seek={!monitoring ? (at) => setSeek({ at }) : undefined}
+                    />
                     <div>
-                      {detail.can_manage ? (
-                        <select
-                          aria-label={t("meetings.changeSpeaker", {
-                            time: meetingTime(segment.start_ms),
-                          })}
-                          disabled={busy}
-                          value={segment.speaker || ""}
-                          onChange={(event) => {
-                            const key = event.currentTarget.value;
-                            if (key === NEW_SPEAKER) {
-                              const speakerID = Array.from(
-                                crypto.getRandomValues(new Uint8Array(16)),
-                                (n) => n.toString(16).padStart(2, "0"),
-                              ).join("");
-                              openEditor({
-                                label: t("meetings.speakers"),
-                                value: "",
-                                maxBytes: 128,
-                                patch: (value) => ({
-                                  speaker_id: speakerID,
-                                  speaker_name: value,
-                                  segment_id: segment.id,
-                                  segment_speaker: speakerID,
-                                }),
-                              });
-                            } else
-                              void patch({
-                                segment_id: segment.id,
-                                segment_speaker: key,
-                              });
-                          }}
-                        >
-                          <option value="">
-                            {t("meetings.unknownSpeaker")}
-                          </option>
-                          {knownSpeakers.map(([key, name]) => (
-                            <option key={key} value={key}>
-                              {name}
-                            </option>
-                          ))}
-                          <option value={NEW_SPEAKER}>
-                            {t("meetings.newSpeaker")}
-                          </option>
-                        </select>
-                      ) : (
-                        <strong>
-                          {(segment.speaker && speakers[segment.speaker]) ||
-                            t("meetings.unknownSpeaker")}
-                        </strong>
-                      )}
+                      <strong>
+                        {(segment.speaker && speakers[segment.speaker]) || t("meetings.unknownSpeaker")}
+                      </strong>
                       <p>{segment.text}</p>
                     </div>
                   </li>
@@ -1373,6 +1334,21 @@ function Detail({
                 </p>
               )}
             </section>
+          )}
+          {tab === "dialogue" && (
+            <DialoguePane
+              id={id}
+              detail={detail}
+              ready={!capture && detail.status === "complete"}
+              host={host}
+              position={position}
+              seek={(at) => setSeek({ at })}
+              refresh={refresh}
+              loadAgents={loadNotesAgents}
+              handleAgentsFailure={handleNotesAgentsFailure}
+              t={t}
+              invalidate={invalidate}
+            />
           )}
           {tab === "notes" && (
             <section aria-label={t("meetings.notes")} className="meeting-pane">
@@ -1445,34 +1421,7 @@ function Detail({
             {knownSpeakers.length ? (
               <ul>
                 {knownSpeakers.map(([key, name]) => (
-                  <li key={key}>
-                    {name}
-                    {detail.can_manage && (
-                      <button
-                        type="button"
-                        aria-label={t("meetings.renameSpeaker", {
-                          speaker: name,
-                        })}
-                        title={t("meetings.renameSpeaker", { speaker: name })}
-                        disabled={busy}
-                        onClick={() =>
-                          openEditor({
-                            label: t("meetings.renameSpeaker", {
-                              speaker: name,
-                            }),
-                            value: name,
-                            maxBytes: 128,
-                            patch: (value) => ({
-                              speaker_id: key,
-                              speaker_name: value,
-                            }),
-                          })
-                        }
-                      >
-                        <Pencil size={13} aria-hidden="true" />
-                      </button>
-                    )}
-                  </li>
+                  <li key={key}>{name}</li>
                 ))}
               </ul>
             ) : (
@@ -1512,7 +1461,7 @@ function Detail({
         />
       )}
       {showNotesChooser && (
-        <NotesAgentDialog
+        <MeetingAgentDialog
           label={notesAction}
           load={loadNotesAgents}
           invalidate={handleNotesAgentsFailure}
@@ -1567,6 +1516,347 @@ function Detail({
           </label>
         </ReviewDialog>
       )}
+    </>
+  );
+}
+
+function MeetingTimestamp({ at, seek }: { at: number; seek?(at: number): void }) {
+  return seek ? (
+    <button type="button" className="meeting-timestamp" onClick={() => seek(at)}>
+      <time>{meetingTime(at)}</time>
+    </button>
+  ) : (
+    <time className="meeting-timestamp meeting-timestamp-static">{meetingTime(at)}</time>
+  );
+}
+
+function DialoguePane({
+  id, detail, ready, host, position, seek, refresh, loadAgents, handleAgentsFailure,
+  t, invalidate,
+}: Pick<SharedProps, "t" | "invalidate"> & {
+  id: string;
+  detail: MeetingDetail;
+  ready: boolean;
+  host: ReturnType<typeof meetingsAPI>;
+  position: number;
+  seek(at: number): void;
+  refresh: number;
+  loadAgents(signal: AbortSignal): Promise<{ agents: MeetingNotesAgent[] }>;
+  handleAgentsFailure(error: unknown): boolean;
+}) {
+  type Snapshot = { pages: MeetingDialoguePage[]; review?: MeetingDialogueReview; reviewError: boolean };
+  const snapshot = useRef<Snapshot>(null);
+  const [view, setView] = useState<Snapshot>();
+  const [pageCount, setPageCount] = useState(1);
+  const [retry, setRetry] = useState(0);
+  const [loadError, setLoadError] = useState("");
+  const [dialog, setDialog] = useState<"generate" | "names">();
+  const [sending, setSending] = useState(false);
+  const [sendError, setSendError] = useState("");
+  const mutation = useRef<AbortController>(null);
+  useEffect(() => () => mutation.current?.abort(), []);
+
+  const load = useCallback(async (signal: AbortSignal): Promise<Snapshot | undefined> => {
+    if (!ready) return undefined;
+    const read = (after?: number) => meetingRead(signal, (s) => host.dialogue(id, s, after));
+    let head = await read();
+    const previous = snapshot.current;
+    let review: MeetingDialogueReview | undefined;
+    let reviewError = false;
+    if (head.status === "complete") {
+      try {
+        review = await meetingRead(signal, (s) => host.dialogueReview(id, s));
+      } catch (error) {
+        signal.throwIfAborted();
+        if (error instanceof APIError && error.status === 401) throw error;
+        reviewError = true;
+        if (!(error instanceof APIError && [403, 404].includes(error.status))) review = previous?.review;
+      }
+      // The first page may predate a newly completed review. Fetch it again
+      // before publishing the completed status and refreshed assignments.
+      if (review?.status === "complete" && previous?.review?.status !== "complete") head = await read();
+      if (head.status !== "complete") review = undefined;
+    }
+    const pages = await meetingDialoguePages(read, head, pageCount, previous?.pages, signal);
+    return { pages, review, reviewError };
+  }, [ready, host, id, pageCount]);
+  const accept = useCallback((result: Snapshot | undefined) => {
+    snapshot.current = result ?? null;
+    setView(result);
+    setLoadError("");
+  }, []);
+  const fail = useCallback((error: unknown) => {
+    if (error instanceof APIError && error.status === 401 && invalidate(error)) return;
+    if (error instanceof APIError && [403, 404].includes(error.status)) {
+      accept(undefined);
+      setDialog(undefined);
+      setLoadError(t("meetings.dialogueUnavailable"));
+    } else setLoadError(t("meetings.connectionLost"));
+  }, [accept, invalidate, t]);
+  const head = ready ? view?.pages[0] : undefined;
+  const status = head?.status;
+  const review = head?.status === "complete" ? view?.review : undefined;
+  const pending = status === "pending" || status === "running";
+  const reviewing = review?.status === "pending" || review?.status === "running";
+  usePoll(load, accept, fail, pending || reviewing ? 2_200 : 6_000, refresh + retry, !sending);
+
+  const max = head?.max_speakers ?? 0;
+  const canGenerate = ready && detail.can_manage && head?.can_generate === true &&
+    Number.isSafeInteger(max) && max >= 1 && (status === "idle" || status === "failed");
+  const speakerCount = head?.speaker_count ?? 0;
+  const initial = Number.isSafeInteger(speakerCount) && speakerCount >= 1 && speakerCount <= max
+    ? speakerCount : Math.min(2, max);
+  const canEditNames = status === "complete" && head?.can_edit_speaker_names === true &&
+    Number.isSafeInteger(speakerCount) && speakerCount >= 1 && speakerCount <= max;
+  const action = t(status === "failed" ? "meetings.dialogueRetry" : "meetings.dialogueGenerate");
+  const editNamesAction = t("meetings.dialogueEditSpeakerNames");
+  const limit = head?.max_duration_ms;
+  const exceedsLimit = limit && detail.duration_ms > limit;
+  const count = view?.pages.length ?? 0;
+  const hasMore = status === "complete" && view?.pages[count - 1]?.next !== undefined;
+  const segments = useMemo(() => view?.pages.flatMap((page) => page.segments) ?? [], [view]);
+  const reviewTextKey = review?.status === "pending" ? "meetings.dialogueReviewPending"
+    : review?.status === "running" ? "meetings.dialogueReviewRunning"
+    : review?.status === "failed" ? "meetings.dialogueReviewFailed"
+    : review?.status === "complete" ? "meetings.dialogueReviewComplete" : undefined;
+  const reviewStatus = review?.status === "complete" && review.updated_count !== undefined
+    ? t("meetings.dialogueReviewUpdated", { count: review.updated_count })
+    : reviewTextKey && t(reviewTextKey);
+  const statusKey = status === "pending" ? "meetings.dialoguePending"
+    : status === "running" ? "meetings.dialogueRunning"
+    : status === "failed" ? "meetings.dialogueFailed"
+    : status === "idle" && canGenerate ? "meetings.dialogueIdle"
+    : status === "idle" || !ready ? "meetings.dialogueUnavailable" : undefined;
+  const detected = head?.detected_speaker_count ?? 0;
+  const requested = head?.requested_speaker_count ?? 0;
+  const hasSpeakerShortfall = status === "complete" && Number.isSafeInteger(detected) &&
+    Number.isSafeInteger(requested) && detected > 0 && detected < requested;
+
+  function openDialog(kind: "generate" | "names") {
+    setSendError("");
+    setDialog(kind);
+  }
+
+  function submit(selection: ModelSelection, form: FormData, element: HTMLFormElement) {
+    const speakers = Number(form.get("speakerCount"));
+    if (!head || !canGenerate || !Number.isSafeInteger(speakers) || speakers < 1 || speakers > max)
+      return Promise.resolve(false);
+    return saveSpeakerNames(form, element, speakers, async (names, signal) => {
+      await host.generateDialogue(id, speakers, names, selection, signal);
+      if (!signal.aborted) accept({
+        pages: [{
+          ...head, status: "pending", can_generate: false, speaker_count: speakers,
+          requested_speaker_count: speakers, detected_speaker_count: undefined, segments: [], next: undefined,
+        }],
+        reviewError: false,
+      });
+    });
+  }
+
+  async function saveSpeakerNames(
+    form: FormData,
+    element: HTMLFormElement,
+    speakers: number,
+    save: (names: string[], signal: AbortSignal) => Promise<void>,
+  ) {
+    if (mutation.current) return;
+    const fields = Array.from({ length: speakers }, (_, slot) => meetingDialogueSpeakerName(String(form.get(`speaker-${slot}`) ?? "")));
+    const invalid = fields.findIndex(({ error }) => error);
+    if (invalid >= 0) {
+      const field = element.elements.namedItem(`speaker-${invalid}`);
+      if (field instanceof HTMLTextAreaElement) {
+        const disclosure = field.closest("details");
+        if (disclosure) disclosure.open = true;
+        field.focus();
+      }
+      return;
+    }
+    const names = fields.map(({ name }) => name);
+    const controller = new AbortController();
+    mutation.current = controller;
+    setSending(true);
+    setSendError("");
+    try {
+      await save(names, controller.signal);
+      if (controller.signal.aborted) return false;
+      setDialog(undefined);
+      return true;
+    } catch (error) {
+      if (!controller.signal.aborted &&
+          !((error instanceof MeetingAccountChanged || error instanceof APIError && error.status === 401) && invalidate(error)))
+        setSendError(message(t, error));
+      return false;
+    } finally {
+      mutation.current = null;
+      if (!controller.signal.aborted) {
+        setSending(false);
+        setRetry((n) => n + 1);
+      }
+    }
+  }
+
+  return (
+    <section className="meeting-pane meeting-dialogue" aria-label={t("meetings.dialogue")}>
+      {!head && ready && !loadError && <p role="status">{t("Loading…")}</p>}
+      {statusKey && <p className="meeting-muted" role="status">{t(statusKey)}</p>}
+      {status === "idle" && !canGenerate && exceedsLimit ? (
+        <p className="meeting-muted">{t("meetings.dialogueDurationLimit", { minutes: limit / 60_000 })}</p>
+      ) : null}
+      {(loadError || (head && view?.reviewError)) && (
+        <div className="meeting-actions">
+          <p role="alert">{loadError || t("meetings.connectionLost")}</p>
+          <button type="button" onClick={() => setRetry((n) => n + 1)}>{t("Retry")}</button>
+        </div>
+      )}
+      {canGenerate && (
+        <div className="meeting-actions">
+          <button type="button" disabled={sending} onClick={() => openDialog("generate")}>{action}</button>
+        </div>
+      )}
+      {hasSpeakerShortfall && (
+        <p className="meeting-muted" role="status">{t("meetings.dialogueSpeakerShortfall", { detected, requested })}</p>
+      )}
+      {reviewStatus && <p className="meeting-muted" role="status">{reviewStatus}</p>}
+      {canEditNames && (
+        <div className="meeting-actions">
+          <button type="button" disabled={sending} onClick={() => openDialog("names")}>{editNamesAction}</button>
+        </div>
+      )}
+      {status === "complete" && (segments.length ? (
+        <ol className="meeting-transcript">
+          {segments.map((segment) => (
+            <li key={segment.id} aria-current={position >= segment.start_ms && position < segment.end_ms ? "true" : undefined}>
+              <MeetingTimestamp at={segment.start_ms} seek={seek} />
+              <div>
+                <strong>{segment.speaker === -1 ? t("meetings.dialogueOverlap")
+                  : segment.speaker > 0 ? head?.speaker_names?.[segment.speaker - 1] || t("meetings.dialogueSpeaker", { speaker: segment.speaker })
+                  : t("meetings.unknownSpeaker")}</strong>
+                <p>{segment.text}</p>
+              </div>
+            </li>
+          ))}
+        </ol>
+      ) : <p className="meeting-muted">{t("meetings.dialogueEmpty")}</p>)}
+      {hasMore && (
+        <div className="meeting-actions">
+          <button type="button" disabled={pageCount > count && !loadError} onClick={() => {
+            if (pageCount > count) setRetry((n) => n + 1);
+            else setPageCount(count + 1);
+          }}>{t("meetings.dialogueLoadMore")}</button>
+        </div>
+      )}
+      {dialog === "generate" && canGenerate && (
+        <MeetingAgentDialog
+          disclosure="dialogue"
+          label={action}
+          load={loadAgents}
+          invalidate={handleAgentsFailure}
+          busy={sending}
+          error={sendError}
+          t={t}
+          close={() => setDialog(undefined)}
+          submit={submit}
+        >
+          <DialogueGenerationFields max={max} initial={initial} names={head.speaker_names} busy={sending} t={t} />
+        </MeetingAgentDialog>
+      )}
+      {dialog === "names" && canEditNames && (
+        <ReviewDialog
+          title={editNamesAction}
+          action={t("Save")}
+          busy={sending}
+          error={sendError}
+          t={t}
+          close={() => setDialog(undefined)}
+          submit={(form, element) => void saveSpeakerNames(form, element, speakerCount, async (names, signal) => {
+            const result = await host.renameDialogueSpeakers(id, names, signal);
+            const current = snapshot.current;
+            if (!signal.aborted && current) accept({
+              ...current,
+              pages: [{ ...current.pages[0], speaker_names: result.speaker_names }, ...current.pages.slice(1)],
+            });
+          })}
+        >
+          <DialogueSpeakerFields count={speakerCount} initial={head.speaker_names} busy={sending} t={t} />
+        </ReviewDialog>
+      )}
+    </section>
+  );
+}
+
+function DialogueSpeakerFields({ count, initial, busy, t }: {
+  count: number;
+  initial?: string[];
+  busy: boolean;
+  t: Translator;
+}) {
+  const id = useId();
+  const [draft, setDraft] = useState(() => initial?.slice() ?? []);
+  return (
+    <fieldset className="meeting-dialogue-names" disabled={busy}>
+      <legend>{t("meetings.dialogueSpeakerNames")}</legend>
+      <p className="meeting-muted">{t("meetings.dialogueSpeakerNameHint")}</p>
+      {Array.from({ length: count }, (_, slot) => {
+        const value = draft[slot] ?? "";
+        const { error } = meetingDialogueSpeakerName(value);
+        const errorId = `${id}-${slot}-error`;
+        return (
+          <div key={slot}>
+            <label>
+              {t("meetings.dialogueSpeaker", { speaker: slot + 1 })}
+              {/* A text input silently removes pasted line breaks before validation. */}
+              <textarea rows={1} name={`speaker-${slot}`} value={value}
+                aria-invalid={error ? true : undefined}
+                aria-describedby={error ? errorId : undefined}
+                onChange={(event) => {
+                  const value = event.currentTarget.value;
+                  setDraft((current) => {
+                    const next = current.slice();
+                    next[slot] = value;
+                    return next;
+                  });
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                    event.preventDefault();
+                    event.currentTarget.form?.requestSubmit();
+                  }
+                }} />
+            </label>
+            {error && (
+              <p id={errorId} role="alert" className="meeting-dialogue-name-error">
+                {error === "tooLong" ? t("meetings.dialogueSpeakerNameTooLong", { count: meetingDialogueSpeakerNameLimit })
+                  : t("meetings.dialogueSpeakerNameControl")}
+              </p>
+            )}
+          </div>
+        );
+      })}
+    </fieldset>
+  );
+}
+
+function DialogueGenerationFields({ initial, max, names, busy, t }: {
+  initial: number;
+  max: number;
+  names?: string[];
+  busy: boolean;
+  t: Translator;
+}) {
+  const [count, setCount] = useState(initial);
+  const valid = Number.isSafeInteger(count) && count >= 1 && count <= max;
+  return (
+    <>
+      <label>
+        {t("meetings.dialogueSpeakerCount")}
+        <input type="number" name="speakerCount" min={1} max={max} step={1}
+          value={Number.isNaN(count) ? "" : count} disabled={busy} required
+          onChange={(event) => setCount(event.currentTarget.valueAsNumber)} />
+      </label>
+      <details className="meeting-dialogue-name-options" hidden={!valid}>
+        <summary>{t("meetings.dialogueSpeakerNames")}</summary>
+        <DialogueSpeakerFields count={valid ? count : 0} initial={names} busy={busy} t={t} />
+      </details>
     </>
   );
 }
@@ -1647,7 +1937,7 @@ function Editor({
   );
 }
 
-function NotesAgentDialog({
+function MeetingAgentDialog({
   label,
   load,
   invalidate,
@@ -1656,6 +1946,8 @@ function NotesAgentDialog({
   t,
   close,
   submit,
+  disclosure = "notes",
+  children,
 }: {
   label: string;
   load(signal: AbortSignal): Promise<{ agents: MeetingNotesAgent[] }>;
@@ -1664,7 +1956,9 @@ function NotesAgentDialog({
   error: string;
   t: Translator;
   close(): void;
-  submit(selection: ModelSelection): Promise<boolean>;
+  submit(selection: ModelSelection, form: FormData, element: HTMLFormElement): Promise<boolean | undefined>;
+  disclosure?: "notes" | "dialogue";
+  children?: ReactNode;
 }) {
   const [choice, setChoice] = useState<ModelSelection>();
   const [available, setAvailable] = useState<MeetingNotesAgent[]>();
@@ -1711,25 +2005,27 @@ function NotesAgentDialog({
     return () => request.abort();
   }, [load, invalidate, retry]);
 
+  const description = `meeting-${disclosure}-disclosure`;
   return (
     <ReviewDialog
       title={label}
       action={label}
-      description="meeting-notes-disclosure"
+      description={description}
       canSubmit={!!choice}
       busy={busy}
       error={error}
       t={t}
       close={close}
-      submit={async () => {
-        if (choice && !(await submit(choice))) reload();
+      submit={async (form, element) => {
+        if (choice && (await submit(choice, form, element)) === false) reload();
       }}
     >
-      <p id="meeting-notes-disclosure" aria-live="polite">
+      <p id={description} aria-live="polite">
         {choice
-          ? t("meetings.notesSendTo", { agent: notesAgentNames[choice.backend] })
-          : t("meetings.notesConfirm")}
+          ? t(`meetings.${disclosure}SendTo`, { agent: notesAgentNames[choice.backend] })
+          : t(`meetings.${disclosure}Confirm`)}
       </p>
+      {children}
       {available?.length ? (
         <fieldset className="meeting-notes-agents" disabled={busy}>
           <legend>{t("Choose agent and model")}</legend>
@@ -1747,7 +2043,7 @@ function NotesAgentDialog({
             {t(
               failed
                 ? "meetings.loadNotesAgentsFailed"
-                : "meetings.noNotesAgents",
+                : disclosure === "dialogue" ? "No agents available." : "meetings.noNotesAgents",
             )}
           </p>
           <button type="button" onClick={reload}>
@@ -1782,7 +2078,7 @@ function ReviewDialog({
   error: string;
   t: Translator;
   close(): void;
-  submit(form: FormData): void;
+  submit(form: FormData, element: HTMLFormElement): void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -1802,7 +2098,7 @@ function ReviewDialog({
       <form
         onSubmit={(event) => {
           event.preventDefault();
-          if (!busy && canSubmit) submit(new FormData(event.currentTarget));
+          if (!busy && canSubmit) submit(new FormData(event.currentTarget), event.currentTarget);
         }}
       >
         <h2 id="meeting-review-title">{title}</h2>

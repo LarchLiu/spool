@@ -445,6 +445,9 @@ func startAgentProcess(ctx context.Context, request AgentRequest) (*agentProcess
 			args = append(args, "--tools", "", "--strict-mcp-config", "--mcp-config", `{"mcpServers":{}}`, "--disable-slash-commands", "--no-session-persistence")
 			args = append(args, "--system-prompt", request.SystemPrompt)
 		}
+		if request.DialogueReview {
+			args = append(args, "--no-session-persistence")
+		}
 		if !request.SummaryOnly && !request.NotesOnly && request.SystemPrompt != "" {
 			args = append(args, "--append-system-prompt", request.SystemPrompt)
 		}

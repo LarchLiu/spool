@@ -173,7 +173,7 @@ func OpenStore(root string) (*Store, error) {
 	if _, err = db.Exec(`PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;`); err != nil {
 		return fail(err)
 	}
-	if _, err = db.Exec(schema + federationSchema + taskflow.Schema + meetingSchema + meetingDiarizationSchema + meetingDraftSchema); err != nil {
+	if _, err = db.Exec(schema + federationSchema + taskflow.Schema + meetingSchema + meetingDraftSchema + meetingDialogueSchema + meetingDialogueReviewSchema); err != nil {
 		return fail(err)
 	}
 	if err = (&taskflow.Store{DB: db}).InitializeDefaultBots(); err != nil {
@@ -187,6 +187,12 @@ func OpenStore(root string) (*Store, error) {
 	}
 	if err = migrateWebPushSchema(db); err != nil {
 		return fail(fmt.Errorf("migrate web push: %w", err))
+	}
+	if err = migrateMeetingDialogueSchema(db); err != nil {
+		return fail(fmt.Errorf("migrate meeting dialogue: %w", err))
+	}
+	if err = migrateMeetingDialogueReviewLeases(db); err != nil {
+		return fail(fmt.Errorf("migrate meeting dialogue review leases: %w", err))
 	}
 	// Retain every known Spool origin, even after a chat adopts another ID.
 	if _, err = db.Exec(`INSERT OR IGNORE INTO spool_native_sessions SELECT backend,native_session_id FROM sessions WHERE native_session_id<>'' AND NOT EXISTS(SELECT 1 FROM local_sessions WHERE session_id=sessions.id);

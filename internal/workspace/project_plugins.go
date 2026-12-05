@@ -49,6 +49,16 @@ func (a *App) projectPluginRoute(w http.ResponseWriter, r *http.Request, identit
 				return
 			}
 		}
+		if len(parts) == 4 && chatmodel.ValidID(parts[2]) {
+			switch parts[3] {
+			case "dialogue":
+				a.meetingDialogue(w, r, user, project.ID, parts[2])
+				return
+			case "dialogue-review":
+				a.meetingDialogueReview(w, r, user, project.ID, parts[2])
+				return
+			}
+		}
 		a.handleProjectMeetings(w, r, identity, project, parts[2:])
 		return
 	}

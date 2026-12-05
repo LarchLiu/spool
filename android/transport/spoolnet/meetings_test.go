@@ -106,6 +106,29 @@ func TestMeetingTransport(t *testing.T) {
 			io.WriteString(w, `{"error":"Selected Agent is unavailable"}`)
 		case r.URL.Path == base+"/m1/notes" && r.Method == http.MethodGet:
 			io.WriteString(w, `{"status":"completed","backend":"claude","notes":"Ready","task_suggestions":[{"title":"Follow up"}]}`)
+		case r.URL.Path == base+"/m1/dialogue" && r.Method == http.MethodGet:
+			if b, err := io.ReadAll(r.Body); err != nil || len(b) != 0 || r.URL.Query().Get("after") != "100" {
+				t.Errorf("wrong dialogue cursor: %s (body %q, error %v)", r.URL, b, err)
+			}
+			io.WriteString(w, `{"status":"complete","revision":2,"segments":[{"id":101,"speaker":-1,"original_speaker":0}]}`)
+		case r.URL.Path == base+"/m1/dialogue" && r.Method == http.MethodPost:
+			b, err := io.ReadAll(r.Body)
+			if err != nil || string(b) != `{"speaker_count":2,"backend":"codex","model":"example","reasoning_effort":"low","speaker_names":["A",""]}` || r.Header.Get("Content-Type") != "application/json" {
+				t.Errorf("wrong dialogue generation input: %s (%v)", b, err)
+			}
+			w.WriteHeader(http.StatusAccepted)
+			io.WriteString(w, `{"status":"pending"}`)
+		case r.URL.Path == base+"/m1/dialogue" && r.Method == http.MethodPatch:
+			b, err := io.ReadAll(r.Body)
+			if err != nil || string(b) != `{"speaker_names":["B",""]}` || r.Header.Get("Content-Type") != "application/json" {
+				t.Errorf("wrong dialogue name update input: %s (%v)", b, err)
+			}
+			io.WriteString(w, `{"speaker_names":["B",""]}`)
+		case r.URL.Path == base+"/m1/dialogue-review" && r.Method == http.MethodGet:
+			if b, err := io.ReadAll(r.Body); err != nil || len(b) != 0 || r.URL.Query().Has("after") {
+				t.Errorf("wrong dialogue review request: %s (body %q, error %v)", r.URL, b, err)
+			}
+			io.WriteString(w, `{"status":"complete","backend":"codex","model":"example","updated_count":1}`)
 		case r.URL.Path == base+"/m1/notes/drafts" && r.Method == http.MethodPost:
 			body, err := io.ReadAll(r.Body)
 			if err != nil || string(body) != `{"notes_chat_id":"notes-1","suggestion_index":0,"title":"Review"}` {
@@ -169,6 +192,27 @@ func TestMeetingTransport(t *testing.T) {
 	}
 	if got, err := session.Request("p-1", "m1", "draft", `{"notes_chat_id":"notes-1","suggestion_index":0,"title":"Review"}`); err != nil || !strings.Contains(got, `\"id\":\"draft-1\"`) {
 		t.Fatalf("meeting draft: %s (%v)", got, err)
+	}
+	for _, call := range []struct{ action, body, want string }{
+		{"dialogue", `{"after":100}`, `\"original_speaker\":0`},
+		{"generate-dialogue", `{"speaker_count":2,"backend":"codex","model":"example","reasoning_effort":"low","speaker_names":["A",""]}`, `"status":202`},
+		{"edit-dialogue-speakers", `{"speaker_names":["B",""]}`, `\"speaker_names\":[\"B\",\"\"]`},
+		{"dialogue-review", "", `\"updated_count\":1`},
+	} {
+		if got, err := session.Request("p-1", "m1", call.action, call.body); err != nil || !strings.Contains(got, call.want) {
+			t.Fatalf("%s: %s (%v)", call.action, got, err)
+		}
+		if _, err := session.Request("p-1", "", call.action, call.body); err == nil {
+			t.Errorf("accepted missing meeting ID for %s", call.action)
+		}
+	}
+	for _, body := range []string{`{}`, `{"after":null}`, `{"after":"100"}`, `{"after":-1}`, `{"after":1.5}`, `{"after":9007199254740992}`} {
+		if _, err := session.Request("p-1", "m1", "dialogue", body); err == nil {
+			t.Errorf("accepted malformed dialogue cursor %s", body)
+		}
+	}
+	if _, err := session.Request("p-1", "m1", "dialogue-review", `{}`); err == nil {
+		t.Error("accepted mutation to dialogue review endpoint")
 	}
 	for _, project := range []string{"..", "p%2f1", "p1/other", "p1?x=1", "https://example.com"} {
 		if _, err := session.Request(project, "m1", "read", ""); err == nil {

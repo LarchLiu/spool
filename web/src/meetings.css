@@ -330,6 +330,11 @@
 .meeting-transcript:empty {
   display: none;
 }
+.meeting-dialogue .meeting-transcript {
+  background: none;
+  border: 0;
+  padding: 0;
+}
 .meeting-transcript li {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
@@ -493,6 +498,28 @@
   gap: 8px;
   margin-top: 10px;
 }
+.meeting-dialogue-name-options {
+  margin-block: 12px;
+}
+.meeting-dialogue-name-options summary {
+  cursor: pointer;
+}
+.meeting-dialogue-name-options legend {
+  position: absolute;
+  clip-path: inset(50%);
+}
+.meeting-dialogue-names textarea {
+  resize: none;
+}
+.meeting-dialogue-names textarea[aria-invalid="true"] {
+  border-color: var(--error-border);
+}
+.meeting-dialogue-name-error {
+  margin: 4px 0 0;
+  color: var(--error-text);
+  font-size: 13px;
+}
+.meeting-dialogue-names,
 .meeting-notes-agents {
   min-inline-size: 0;
   margin: 0;

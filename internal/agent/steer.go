@@ -68,7 +68,7 @@ func (r *CLIRunner) Steer(ctx context.Context, request SteerRequest) error {
 	chat := r.chats[request.ChatID]
 	var process *agentProcess
 	var backend chatmodel.Backend
-	if chat != nil && chat.busy && chat.ctx.Err() == nil {
+	if chat != nil && chat.busy && chat.ctx.Err() == nil && !chat.notesOnly {
 		process, backend = chat.process, chat.backend
 	}
 	r.mu.Unlock()

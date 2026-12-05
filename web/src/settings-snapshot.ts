@@ -146,6 +146,7 @@ export function settingsCommandScope(
     case "install-voxl":
     case "set-remote-desktop":
     case "install-asr":
+    case "install-asr-dialogue":
     case "uninstall-asr":
     case "set-asr":
     case "set-adb-bridge":

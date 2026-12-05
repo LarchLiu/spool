@@ -187,6 +187,10 @@ export type SettingsSnapshot = {
     };
     ASR?: {
       installed: boolean;
+      dialogue_installed?: boolean;
+      dialogue_installing?: boolean;
+      dialogue_install_step?: string;
+      dialogue_error?: string;
       installing: boolean;
       running?: boolean;
       storage_unavailable?: boolean;
@@ -291,6 +295,7 @@ export type SettingsCommand =
         | "restart-service"
         | "install-voxl"
         | "install-asr"
+        | "install-asr-dialogue"
         | "uninstall-asr"
         | "refresh-agents"
         | "check-github"

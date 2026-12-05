@@ -51,6 +51,44 @@ export type MeetingDetail = MeetingSummary &
     segment_revision?: number;
   };
 
+export const meetingDialogueSpeakerNameLimit = 80;
+
+export function meetingDialogueSpeakerName(draft: string) {
+  // Match Go's strings.TrimSpace and unicode.IsControl, including NEL and excluding BOM from trim.
+  const name = draft.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, "");
+  const error = [...name].length > meetingDialogueSpeakerNameLimit ? "tooLong"
+    : /\p{Cc}/u.test(name) ? "control" : undefined;
+  return { name, error };
+}
+
+export type MeetingDialogueStatus = "idle" | "pending" | "running" | "complete" | "failed";
+export type MeetingDialogueSegment = Omit<MeetingSegment, "id" | "speaker"> & {
+  id: number;
+  speaker: number;
+  original_speaker: number;
+};
+export type MeetingDialoguePage = {
+  status: MeetingDialogueStatus;
+  can_generate: boolean;
+  max_speakers: number;
+  max_duration_ms?: number;
+  /** Detected count for completed drafts, requested count while generating or on failure. */
+  speaker_count?: number;
+  requested_speaker_count?: number;
+  detected_speaker_count?: number;
+  speaker_names?: string[];
+  can_edit_speaker_names: boolean;
+  revision: number;
+  segments: MeetingDialogueSegment[];
+  next?: number;
+};
+export type MeetingDialogueReview = {
+  status: MeetingDialogueStatus;
+  backend?: Backend;
+  model?: string;
+  updated_count?: number;
+};
+
 export type MeetingSuggestion = { title: string; description?: string };
 export type MeetingNotesAgent = Pick<Agent, "backend" | "catalog" | "enabled" | "installed">;
 export type MeetingNotesLink = {
@@ -58,6 +96,7 @@ export type MeetingNotesLink = {
   backend?: Backend;
   model?: string;
   reasoning_effort?: string;
+  input_source?: "dialogue" | "transcript" | "transcript_fallback";
 };
 export type MeetingNotes = MeetingNotesLink & {
   status: string;

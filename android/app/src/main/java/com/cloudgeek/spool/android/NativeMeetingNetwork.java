@@ -6,7 +6,10 @@ import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
+import java.util.Set;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -71,6 +74,105 @@ final class NativeMeetingNetwork implements NativeMeetingApi {
     }
     @Override public JSONObject request(String id, String action, JSONObject body) throws Exception {
         return decode(session.request(project, id, action, body == null ? "" : body.toString()));
+    }
+
+    private static final Set<String> DIALOGUE_STATES = Set.of("idle", "pending", "running", "complete", "failed");
+
+    record DialogueLine(long id, long start, long end, String text, int speaker, int originalSpeaker) {}
+
+    record Dialogue(String status, boolean canGenerate, int maxSpeakers, int speakerCount,
+                    int requestedSpeakerCount, int detectedSpeakerCount, long maxDuration,
+                    boolean canEditNames, List<String> names, long revision, List<DialogueLine> lines, long next) {
+        Dialogue queued(int count, List<String> names) {
+            return new Dialogue("pending", false, maxSpeakers, count, count, 0, maxDuration,
+                    false, names, revision, List.of(), 0);
+        }
+        Dialogue withLines(List<DialogueLine> lines, long next) {
+            return new Dialogue(status, canGenerate, maxSpeakers, speakerCount, requestedSpeakerCount, detectedSpeakerCount,
+                    maxDuration, canEditNames, names, revision, lines, next);
+        }
+        Dialogue withNames(List<String> names) {
+            return new Dialogue(status, canGenerate, maxSpeakers, speakerCount, requestedSpeakerCount, detectedSpeakerCount,
+                    maxDuration, canEditNames, names, revision, lines, next);
+        }
+    }
+
+    record DialogueReview(String status, String backend, String model, int updatedCount) {}
+
+    static Dialogue readDialogue(NativeMeetingApi wire, String id, Dialogue previous, boolean more) throws Exception {
+        if (more && previous != null && previous.next() > 0) {
+            Dialogue page = dialoguePage(wire, id, previous.next());
+            if (sameDialogueRevision(previous, page)) return appendDialogue(previous, page);
+            // A review landed between pages. Start at the head rather than mixing revisions.
+        }
+        Dialogue head = dialoguePage(wire, id, 0);
+        if (previous == null || !head.status().equals("complete")) return head;
+        if (!more && sameDialogueRevision(previous, head)) {
+            // Review assignments never change without a revision bump.
+            return head.withLines(previous.lines(), previous.next());
+        }
+        long through = previous.lines().isEmpty() ? 0 : previous.lines().get(previous.lines().size() - 1).id();
+        if (more) through = Math.max(through, previous.next() + 1);
+        Dialogue current = head;
+        while (current.next() > 0 && current.next() < through) {
+            Dialogue page = dialoguePage(wire, id, current.next());
+            if (!sameDialogueRevision(head, page)) throw new IOException("Meeting dialogue changed while paging");
+            current = appendDialogue(current, page);
+        }
+        return current;
+    }
+
+    static DialogueReview readDialogueReview(NativeMeetingApi wire, String id) throws Exception {
+        JSONObject response = wire.request(id, "dialogue-review", null);
+        return new DialogueReview(dialogueStatus(response), response.optString("backend", ""),
+                response.optString("model", ""), response.optInt("updated_count", -1));
+    }
+
+    private static String dialogueStatus(JSONObject value) throws Exception {
+        String status = value.getString("status");
+        if (!DIALOGUE_STATES.contains(status)) throw new IOException("Invalid meeting dialogue status");
+        return status;
+    }
+
+    private static boolean sameDialogueRevision(Dialogue a, Dialogue b) {
+        return a.status().equals("complete") && b.status().equals("complete") && a.revision() == b.revision();
+    }
+
+    private static Dialogue dialoguePage(NativeMeetingApi wire, String id, long after) throws Exception {
+        JSONObject query = after == 0 ? null : new JSONObject().put("after", after);
+        JSONObject response = wire.request(id, "dialogue", query);
+        JSONArray rows = response.getJSONArray("segments");
+        List<DialogueLine> lines = new ArrayList<>(rows.length());
+        long last = after;
+        for (int i = 0; i < rows.length(); i++) {
+            JSONObject line = rows.getJSONObject(i);
+            long lineID = line.getLong("id");
+            if (lineID <= last) throw new IOException("Invalid meeting dialogue order");
+            lines.add(new DialogueLine(lineID, line.getLong("start_ms"), line.getLong("end_ms"), line.getString("text"),
+                    line.getInt("speaker"), line.getInt("original_speaker")));
+            last = lineID;
+        }
+        long next = response.optLong("next", 0);
+        if (next != 0 && (next <= after || next != last)) throw new IOException("Invalid meeting dialogue cursor");
+        return new Dialogue(dialogueStatus(response), response.getBoolean("can_generate"), response.getInt("max_speakers"),
+                response.optInt("speaker_count", 0), response.optInt("requested_speaker_count", 0),
+                response.optInt("detected_speaker_count", 0), response.optLong("max_duration_ms", 60 * 60_000L),
+                response.optBoolean("can_edit_speaker_names"), dialogueNames(response),
+                response.getLong("revision"), List.copyOf(lines), next);
+    }
+
+    static List<String> dialogueNames(JSONObject response) throws JSONException {
+        JSONArray values = response.optJSONArray("speaker_names");
+        if (values == null) return List.of();
+        List<String> names = new ArrayList<>(values.length());
+        for (int i = 0; i < values.length(); i++) names.add(values.getString(i));
+        return List.copyOf(names);
+    }
+
+    private static Dialogue appendDialogue(Dialogue current, Dialogue page) {
+        var lines = new ArrayList<>(current.lines());
+        lines.addAll(page.lines());
+        return page.withLines(List.copyOf(lines), page.next());
     }
     void upload(String id, NativeMeetingSpool.Chunk chunk) throws Exception {
         try (FileInputStream input = new FileInputStream(chunk.file())) {

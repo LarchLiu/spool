@@ -270,6 +270,11 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 		return result, err, false
 	}
 	inputID := newUUID()
+	if request.DialogueReview {
+		if err := request.BeforeTranscript(ctx); err != nil {
+			return result, err, false
+		}
+	}
 	if err := p.write(map[string]any{"type": "user", "session_id": p.sessionID, "uuid": inputID,
 		"message": map[string]any{"role": "user", "content": content}, "parent_tool_use_id": nil}); err != nil {
 		return result, err, false

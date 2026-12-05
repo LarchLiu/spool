@@ -38,8 +38,29 @@ func TestCLIASRInstallConfigAndUninstall(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &st); err != nil {
 		t.Fatalf("decode asr install output: %v\n%s", err, out)
 	}
-	if !st.Installed || !st.Enabled {
-		t.Fatalf("expected installed & enabled, got %+v", st)
+	if !st.Installed || !st.Enabled || st.DialogueInstalled {
+		t.Fatalf("expected only basic ASR installed & enabled, got %+v", st)
+	}
+
+	// The optional installer accepts a model directory without SenseVoice files.
+	dialogueModels := t.TempDir()
+	if err := os.WriteFile(filepath.Join(srcBin, "sherpa-onnx-offline-speaker-diarization"), []byte("diarizer"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := invoke(t, root, "asr", "install-dialogue", "--binary-dir", srcBin, "--model-dir", dialogueModels); err == nil {
+		t.Fatal("expected incomplete optional install to fail")
+	}
+	for _, model := range []string{"segmentation.onnx", "embedding.onnx"} {
+		if err := os.WriteFile(filepath.Join(dialogueModels, model), []byte("model"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dOut := cliOK(t, root, "asr", "install-dialogue", "--binary-dir", srcBin, "--model-dir", dialogueModels)
+	if err := json.Unmarshal([]byte(dOut), &st); err != nil {
+		t.Fatal(err)
+	}
+	if !st.Installed || !st.Enabled || !st.DialogueInstalled {
+		t.Fatalf("expected basic ASR and dialogue resources after retry, got %+v", st)
 	}
 
 	// Config set --asr=false persists.
@@ -58,7 +79,7 @@ func TestCLIASRInstallConfigAndUninstall(t *testing.T) {
 	if err := json.Unmarshal([]byte(uOut), &uSt); err != nil {
 		t.Fatal(err)
 	}
-	if uSt.Installed || uSt.Enabled {
+	if uSt.Installed || uSt.Enabled || uSt.DialogueInstalled {
 		t.Fatalf("expected uninstalled & disabled, got %+v", uSt)
 	}
 }

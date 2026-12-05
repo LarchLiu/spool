@@ -688,6 +688,8 @@ func (s *desktopSettings) Execute(ctx context.Context, command settingsCommand) 
 		err = p.service.SetRemoteDesktopEnabled(command.Enabled)
 	case "install-asr":
 		err = p.service.BeginASRInstall(asr.InstallOptions{})
+	case "install-asr-dialogue":
+		err = p.service.BeginASRDialogueInstall(asr.InstallOptions{})
 	case "uninstall-asr":
 		err = p.service.UninstallASR(ctx)
 	case "set-asr":

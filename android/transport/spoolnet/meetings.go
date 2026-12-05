@@ -146,6 +146,24 @@ func (s *MeetingSession) Request(project, id, action, body string) (string, erro
 		}
 		path += "/" + action
 		body = ""
+	case action == "dialogue" && id != "":
+		path += "/dialogue"
+		if body != "" {
+			var page struct {
+				After *int64 `json:"after"`
+			}
+			if json.Unmarshal([]byte(body), &page) != nil || !validMeetingRevision(page.After) {
+				return "", errors.New("invalid meeting dialogue cursor")
+			}
+			query.Set("after", strconv.FormatInt(*page.After, 10))
+			body = ""
+		}
+	case action == "generate-dialogue" && id != "" && body != "":
+		method, path = http.MethodPost, path+"/dialogue"
+	case action == "edit-dialogue-speakers" && id != "" && body != "":
+		method, path = http.MethodPatch, path+"/dialogue"
+	case action == "dialogue-review" && id != "" && body == "":
+		path += "/dialogue-review"
 	case action == "review" && id != "" && body == "":
 		path += "/notes"
 	case action == "notes-agents" && id != "" && body == "":
