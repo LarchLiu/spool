@@ -121,12 +121,22 @@ window.mygo = {
       window.smokeSettings.holdNextCommand = "";
       await new Promise(resolve => { window.smokeSettings.releaseCommand = resolve; });
     }
-    if (command.kind === "save-appearance") snapshot.preferences = command.preferences;
-    if (command.kind === "navigate") snapshot.section = command.section;
     if (window.smokeSettings.failNextCommand === command.kind) {
       window.smokeSettings.failNextCommand = "";
       throw new Error("Fixture save failed");
     }
+    if (command.kind === "install-asr") {
+      snapshot.status.ASR.installing = true;
+      snapshot.status.ASR.install_step = "Downloading Silero VAD model";
+      window.smokeSettings.finishASRInstall = () => {
+        snapshot.status.ASR.installing = false;
+        snapshot.status.ASR.install_step = "";
+        snapshot.status.ASR.installed = true;
+        snapshot.status.ASR.meeting_transcription_installed = true;
+      };
+    }
+    if (command.kind === "save-appearance") snapshot.preferences = command.preferences;
+    if (command.kind === "navigate") snapshot.section = command.section;
     if (command.kind === "save-project") {
       const project = { ...command.project, id: command.project.id || "new-project" };
       snapshot.projects = [...snapshot.projects.filter(item => item.id !== project.id), project];

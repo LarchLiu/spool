@@ -52,7 +52,7 @@ func defaultRuntimeArchiveURL(goos, goarch string) (string, error) {
 
 func (m *Manager) beginMutation(installing bool) error {
 	m.mu.Lock()
-	if m.active > 0 || m.mutating || m.diarizationDone != nil || m.status.DialogueInstalling {
+	if m.mutating || m.status.DialogueInstalling || (!installing && (m.active > 0 || m.diarizationDone != nil)) {
 		m.mu.Unlock()
 		return ErrBusy
 	}
@@ -92,7 +92,7 @@ func (m *Manager) setInstallStep(step string) {
 
 // Install downloads (or imports from local paths) the sherpa-onnx runtime,
 // SenseVoiceSmall INT8 and Silero VAD under m.root. Dialogue resources have a separate installer.
-// It returns ErrBusy while transcription or another mutation is in progress.
+// Existing inference continues while the installer stages and validates the release.
 func (m *Manager) Install(ctx context.Context, opts InstallOptions) error {
 	if err := m.beginMutation(true); err != nil {
 		return err
@@ -122,14 +122,16 @@ func (m *Manager) install(ctx context.Context, opts InstallOptions) error {
 func (m *Manager) installWithClient(ctx context.Context, opts InstallOptions, client *http.Client) (retErr error) {
 	defer func() { m.endMutation(retErr) }()
 
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(m.root, 0o700); err != nil {
 		return fmt.Errorf("create ASR directory: %w", err)
 	}
-	m.mu.Lock()
-	err := asrRelease.rollback(m.root)
-	m.mu.Unlock()
-	if err != nil {
-		return fmt.Errorf("recover previous ASR installation: %w", err)
+	if _, err := os.Lstat(filepath.Join(m.root, installBackupDir)); !os.IsNotExist(err) {
+		if err := m.withIdleInference(ctx, func() error { return asrRelease.rollback(m.root) }); err != nil {
+			return fmt.Errorf("recover previous ASR installation: %w", err)
+		}
 	}
 	stage, err := os.MkdirTemp(m.root, ".install-*")
 	if err != nil {
@@ -137,10 +139,10 @@ func (m *Manager) installWithClient(ctx context.Context, opts InstallOptions, cl
 	}
 	defer os.RemoveAll(stage)
 
-	stageBin := filepath.Join(stage, "bin")
+	files := speechFiles(stage)
+	stageBin := filepath.Dir(files.offlineBinary())
 	stageLib := filepath.Join(stage, "lib")
-	stageModels := filepath.Join(stage, "models")
-	stageSenseVoice := filepath.Join(stageModels, "sensevoice-small-int8")
+	stageSenseVoice := files.modelDir()
 	for _, dir := range []string{stageBin, stageLib, stageSenseVoice} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return err
@@ -151,15 +153,14 @@ func (m *Manager) installWithClient(ctx context.Context, opts InstallOptions, cl
 		return err
 	}
 
-	offlineName := filepath.Base(m.offlineBinary())
-	if !isRegularFile(filepath.Join(stageBin, offlineName)) {
-		return fmt.Errorf("installed sherpa-onnx runtime is missing %s", offlineName)
+	if !isRegularFile(files.offlineBinary()) {
+		return fmt.Errorf("installed sherpa-onnx runtime is missing %s", filepath.Base(files.offlineBinary()))
 	}
 
 	// 2. Install SenseVoiceSmall INT8 and Silero VAD models.
 	if opts.ModelDir != "" {
 		m.setInstallStep("Importing local SenseVoiceSmall model")
-		if err := importLocalModels(opts.ModelDir, stageSenseVoice, filepath.Join(stageModels, "silero_vad.onnx")); err != nil {
+		if err := importLocalModels(opts.ModelDir, stageSenseVoice, files.vadModelPath()); err != nil {
 			return err
 		}
 	} else {
@@ -182,13 +183,16 @@ func (m *Manager) installWithClient(ctx context.Context, opts InstallOptions, cl
 			vadURL = defaultVADModelURL
 		}
 		m.setInstallStep("Downloading Silero VAD model")
-		if err := downloadFile(ctx, client, vadURL, filepath.Join(stageModels, "silero_vad.onnx"), 0); err != nil {
+		if err := downloadFile(ctx, client, vadURL, files.vadModelPath(), 0); err != nil {
 			return fmt.Errorf("download Silero VAD model: %w", err)
 		}
 	}
 
-	if !isRegularFile(filepath.Join(stageSenseVoice, "model.int8.onnx")) || !isRegularFile(filepath.Join(stageSenseVoice, "tokens.txt")) {
+	if !isRegularFile(files.modelPath()) || !isRegularFile(files.tokensPath()) {
 		return fmt.Errorf("SenseVoiceSmall model directory must contain model.int8.onnx and tokens.txt")
+	}
+	if err := validateStagedVAD(ctx, files, opts); err != nil {
+		return err
 	}
 
 	manifest, err := json.MarshalIndent(map[string]string{
@@ -207,12 +211,37 @@ func (m *Manager) installWithClient(ctx context.Context, opts InstallOptions, cl
 
 	// 3. Publish the release and its manifest as one transaction.
 	m.setInstallStep("Finalizing ASR installation")
+	return m.withIdleInference(ctx, func() error {
+		if err := asrRelease.publish(stage, m.root); err != nil {
+			return err
+		}
+		// 已在暂存目录验证过；切换目录后重新记录已发布文件的身份。
+		assets, err := m.speechFiles().vadAssets()
+		m.vadProbe = vadProbe{assets: assets, checked: time.Now(), ok: err == nil}
+		return nil
+	})
+}
+
+// 等待旧发布空闲，然后在锁内切换。等待期间仍可推理，只有已经空闲、
+// 即将切换时才短暂阻止新推理，也不把忙碌状态广播为资源不可用。
+func (m *Manager) withIdleInference(ctx context.Context, publish func() error) error {
 	m.mu.Lock()
+	if m.active > 0 && ctx.Err() == nil {
+		idle := make(chan struct{})
+		m.inferenceIdle = idle
+		m.mu.Unlock()
+		select {
+		case <-idle:
+		case <-ctx.Done():
+		}
+		m.mu.Lock()
+		m.inferenceIdle = nil
+	}
 	defer m.mu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return asrRelease.publish(stage, m.root)
+	return publish()
 }
 
 // DialogueOnlineInstallAvailable is the shared installer archive capability.

@@ -55,9 +55,8 @@ func TestSpeakerEmbeddingsOfflineCapability(t *testing.T) {
 			mgr.embeddingHelper = helper
 			binDir, modelDir := t.TempDir(), t.TempDir()
 			writeASRTestFiles(t, binDir, map[string]string{
-				filepath.Base(mgr.offlineBinary()):    "offline",
-				filepath.Base(mgr.vadOfflineBinary()): "vad offline",
-				diarizerExecutableName():              "diarizer",
+				filepath.Base(mgr.speechFiles().offlineBinary()): "offline",
+				diarizerExecutableName():                         "diarizer",
 			})
 			writeASRTestFiles(t, modelDir, map[string]string{
 				"model.int8.onnx": "asr", "tokens.txt": "tokens", "silero_vad.onnx": "vad",
@@ -93,30 +92,18 @@ func TestSpeakerEmbeddingsOfflineCapability(t *testing.T) {
 	}
 }
 
-func TestSpeakerEmbeddingsOnlyUseActiveDiarizationLayout(t *testing.T) {
+func TestSpeakerEmbeddingsUseManagedDialogueRuntime(t *testing.T) {
 	mgr := New(t.TempDir(), nil)
 	mgr.embeddingHelper = writeEmbeddingProbeFixture(t, "")
 	count := filepath.Join(t.TempDir(), "probe-count")
 	t.Setenv("SPOOL_TEST_EMBEDDING_PROBES", count)
 	writeASRTestFiles(t, mgr.root, map[string]string{
-		"bin/" + filepath.Base(mgr.offlineBinary()):    "offline",
-		"bin/" + diarizerExecutableName():              "legacy diarizer",
-		"lib/" + speakerEmbeddingLibraryName():         "legacy library",
-		"models/sensevoice-small-int8/model.int8.onnx": "asr",
-		"models/sensevoice-small-int8/tokens.txt":      "tokens",
-		"models/diarization/segmentation.onnx":         "legacy segmentation",
-		"models/diarization/embedding.onnx":            "legacy embedding",
+		"bin/" + filepath.Base(mgr.speechFiles().offlineBinary()): "offline",
+		"lib/" + speakerEmbeddingLibraryName():                    "ASR library",
+		"models/sensevoice-small-int8/model.int8.onnx":            "asr",
+		"models/sensevoice-small-int8/tokens.txt":                 "tokens",
 	})
 	mgr.SetEnabled(true)
-	if !mgr.BaseStatus().DialogueInstalled || isRegularFile(count) {
-		t.Fatal("base status must report short support without probing")
-	}
-	if !mgr.SpeakerEmbeddingsAvailable() || !mgr.Status().DialogueLongInstalled {
-		t.Fatal("legacy bundled resources have an extractor")
-	}
-	if got, err := os.ReadFile(count); err != nil || string(got) != "x" {
-		t.Fatalf("status and inference availability must share one probe, got %q, %v", got, err)
-	}
 	writeASRTestFiles(t, filepath.Join(mgr.root, dialogueInstallDir), map[string]string{
 		"bin/" + diarizerExecutableName(): "managed diarizer",
 		"segmentation.onnx":               "managed segmentation",
@@ -130,8 +117,14 @@ func TestSpeakerEmbeddingsOnlyUseActiveDiarizationLayout(t *testing.T) {
 	}
 	// Local Windows-style installs can put the library next to the executable.
 	writeASRTestFiles(t, filepath.Join(mgr.root, dialogueInstallDir, "bin"), map[string]string{speakerEmbeddingLibraryName(): "managed library"})
+	if !mgr.BaseStatus().DialogueInstalled || isRegularFile(count) {
+		t.Fatal("base status must report short support without probing")
+	}
 	if !mgr.SpeakerEmbeddingsAvailable() || !mgr.Status().DialogueLongInstalled {
 		t.Fatal("managed bin/ layouts should also support embeddings")
+	}
+	if got, err := os.ReadFile(count); err != nil || string(got) != "x" {
+		t.Fatalf("status and inference availability must share one probe, got %q, %v", got, err)
 	}
 	if vectors, err := mgr.SpeakerEmbeddings(t.Context(), []string{"unused.wav"}); !errors.Is(err, ErrUnavailable) || vectors != nil {
 		t.Fatalf("got %v, %v for a helper that cannot extract", vectors, err)
@@ -176,12 +169,15 @@ func TestSpeakerEmbeddingsDecode(t *testing.T) {
 func TestSpeakerEmbeddingsYieldToMeeting(t *testing.T) {
 	mgr := New(t.TempDir(), nil)
 	writeASRTestFiles(t, mgr.root, map[string]string{
-		"bin/" + filepath.Base(mgr.offlineBinary()):    "offline",
-		"bin/" + filepath.Base(mgr.vadOfflineBinary()): "vad",
-		"models/sensevoice-small-int8/model.int8.onnx": "model",
-		"models/sensevoice-small-int8/tokens.txt":      "tokens",
-		"models/silero_vad.onnx":                       "vad model",
+		"bin/" + filepath.Base(mgr.speechFiles().offlineBinary()):    "offline",
+		"bin/" + filepath.Base(mgr.speechFiles().vadOfflineBinary()): "#!/bin/sh\nexit 0\n",
+		"models/sensevoice-small-int8/model.int8.onnx":               "model",
+		"models/sensevoice-small-int8/tokens.txt":                    "tokens",
+		"models/silero_vad.onnx":                                     "vad model",
 	})
+	if err := os.Chmod(mgr.speechFiles().vadOfflineBinary(), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	writeASRTestFiles(t, filepath.Join(mgr.root, dialogueInstallDir), map[string]string{
 		"bin/" + diarizerExecutableName():      "diarizer",
 		"lib/" + speakerEmbeddingLibraryName(): "fixture library",

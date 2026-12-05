@@ -82,7 +82,7 @@ func TestDiarizationLocalCommand(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, path := range []string{m.offlineBinary(), m.modelPath(), m.tokensPath()} {
+	for _, path := range []string{m.speechFiles().offlineBinary(), m.speechFiles().modelPath(), m.speechFiles().tokensPath()} {
 		write(path, nil, 0o600)
 	}
 	m.SetEnabled(true)

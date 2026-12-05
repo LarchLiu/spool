@@ -53,20 +53,10 @@ func standaloneDiarizationFiles(root string) diarizationFiles {
 }
 
 func (m *Manager) diarizationFiles() diarizationFiles {
-	if _, err := os.Lstat(filepath.Join(m.root, dialogueRelease.backupDir)); os.IsNotExist(err) {
-		managed := standaloneDiarizationFiles(filepath.Join(m.root, dialogueInstallDir))
-		if managed.available() {
-			return managed
-		}
+	if _, err := os.Lstat(filepath.Join(m.root, dialogueRelease.backupDir)); !os.IsNotExist(err) {
+		return diarizationFiles{}
 	}
-	// Keep installations from the original bundled and manual layouts working.
-	models := filepath.Join(m.root, "models", "diarization")
-	bundled := diarizationFiles{filepath.Join(m.root, "bin", diarizerExecutableName()), filepath.Join(m.root, "lib"),
-		filepath.Join(models, "segmentation.onnx"), filepath.Join(models, "embedding.onnx")}
-	if bundled.available() {
-		return bundled
-	}
-	return standaloneDiarizationFiles(filepath.Join(m.root, "diarization"))
+	return standaloneDiarizationFiles(filepath.Join(m.root, dialogueInstallDir))
 }
 
 func (files diarizationFiles) available() bool {

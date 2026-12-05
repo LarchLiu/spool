@@ -188,6 +188,50 @@ printf '%s\n' '0.000 -- 12.000: 第一段' '118.500 -- 120.000: 第二段'
 	}
 }
 
+func TestMeetingTranscriptionResourcesCanBeRepairedInPlace(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("使用 POSIX 转写替身")
+	}
+	for _, missing := range []string{"model", "program"} {
+		t.Run(missing, func(t *testing.T) {
+			root, binDir, modelDir := t.TempDir(), t.TempDir(), t.TempDir()
+			mgr := New(root, nil)
+			offlineName := filepath.Base(mgr.speechFiles().offlineBinary())
+			vadName := filepath.Base(mgr.speechFiles().vadOfflineBinary())
+			binaries := map[string]string{offlineName: "offline", vadName: "#!/bin/sh\nexit 0\n"}
+			models := map[string]string{"model.int8.onnx": "model", "tokens.txt": "tokens", "silero_vad.onnx": "vad model"}
+			if missing == "model" {
+				delete(models, "silero_vad.onnx")
+			} else {
+				delete(binaries, vadName)
+			}
+			writeASRTestFiles(t, binDir, binaries)
+			writeASRTestFiles(t, modelDir, models)
+			opts := InstallOptions{BinaryDir: binDir, ModelDir: modelDir}
+			if err := mgr.Install(t.Context(), opts); err != nil {
+				t.Fatal(err)
+			}
+			mgr.SetEnabled(true)
+			if status := mgr.BaseStatus(); !status.Installed || status.MeetingTranscriptionInstalled || !mgr.Available() || mgr.SegmentsAvailable() {
+				t.Fatalf("incomplete meeting resources should not prevent voice input: %+v", status)
+			}
+
+			writeASRTestFiles(t, binDir, map[string]string{vadName: "#!/bin/sh\nexit 0\n"})
+			writeASRTestFiles(t, modelDir, map[string]string{"silero_vad.onnx": "vad model"})
+			if err := mgr.Install(t.Context(), opts); err != nil {
+				t.Fatal(err)
+			}
+			if status := mgr.BaseStatus(); !status.Installed || !status.MeetingTranscriptionInstalled || !mgr.SegmentsAvailable() {
+				t.Fatalf("reinstall should restore meeting transcription and preserve enablement: %+v", status)
+			}
+			mgr.SetEnabled(false)
+			if status := mgr.BaseStatus(); !status.MeetingTranscriptionInstalled || mgr.SegmentsAvailable() {
+				t.Fatalf("disabling ASR should not change which resources are installed: %+v", status)
+			}
+		})
+	}
+}
+
 func TestWriteExtractedFileReplacesExistingSymlink(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("symlink test is POSIX-only")
@@ -263,7 +307,7 @@ func TestInstallRollsBackAllEntriesOnLatePublishFailure(t *testing.T) {
 				}
 			})
 			mgr.SetEnabled(true)
-			binName := filepath.Base(mgr.offlineBinary())
+			binName := filepath.Base(mgr.speechFiles().offlineBinary())
 			old := map[string]string{
 				"bin/" + binName: "old binary",
 				"lib/runtime.so": "old library",
@@ -312,7 +356,7 @@ func TestInstallRollsBackAllEntriesOnLatePublishFailure(t *testing.T) {
 				"models/sensevoice-small-int8/tokens.txt":      "new tokens",
 				"local-note": "preserve me",
 			})
-			if _, err := os.Stat(mgr.vadModelPath()); !os.IsNotExist(err) {
+			if _, err := os.Stat(mgr.speechFiles().vadModelPath()); !os.IsNotExist(err) {
 				t.Errorf("optional VAD from previous release was retained: %v", err)
 			}
 			if manifest, err := os.ReadFile(filepath.Join(root, "manifest.json")); err != nil || !bytes.Contains(manifest, []byte(Version)) {
@@ -326,7 +370,7 @@ func TestInstallRestoresBackupOnNextAttempt(t *testing.T) {
 	root := t.TempDir()
 	mgr := New(root, nil)
 	backup := filepath.Join(root, installBackupDir)
-	binName := filepath.Base(mgr.offlineBinary())
+	binName := filepath.Base(mgr.speechFiles().offlineBinary())
 	old := map[string]string{
 		"bin/" + binName: "old binary",
 		"lib/runtime.so": "old library",
@@ -397,12 +441,6 @@ func TestTranscribeBusyAndEmpty(t *testing.T) {
 	}()
 	<-bt.started
 
-	if err := mgr.Install(t.Context(), InstallOptions{}); !errors.Is(err, ErrBusy) {
-		t.Fatalf("Install while transcribing = %v, want ErrBusy", err)
-	}
-	if err := mgr.BeginInstall(t.Context(), InstallOptions{}, nil); !errors.Is(err, ErrBusy) {
-		t.Fatalf("BeginInstall while transcribing = %v, want ErrBusy", err)
-	}
 	if err := mgr.Uninstall(t.Context()); !errors.Is(err, ErrBusy) {
 		t.Fatalf("Uninstall while transcribing = %v, want ErrBusy", err)
 	}
@@ -431,7 +469,7 @@ func TestTranscribeBusyAndEmpty(t *testing.T) {
 }
 
 func TestWaitingTranscriptionRechecksAvailability(t *testing.T) {
-	for _, change := range []string{"disable", "install", "uninstall", "cancel"} {
+	for _, change := range []string{"disable", "uninstall", "cancel"} {
 		t.Run(change, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				var mgr *Manager
@@ -474,26 +512,16 @@ func TestWaitingTranscriptionRechecksAvailability(t *testing.T) {
 				case "cancel":
 					cancel()
 					want = context.Canceled
-				case "install", "uninstall":
-					accepted := make(chan error, 1)
-					done := make(chan struct{})
-					go func() {
-						if change == "install" {
-							accepted <- mgr.BeginInstall(t.Context(), InstallOptions{BinaryDir: "nonexistent"}, func() { close(done) })
-						} else {
-							accepted <- mgr.Uninstall(t.Context())
-							close(done)
-						}
-					}()
+				case "uninstall":
+					done := make(chan error, 1)
+					go func() { done <- mgr.Uninstall(t.Context()) }()
 					defer func() {
 						close(resume)
-						if err := <-accepted; err != nil {
+						if err := <-done; err != nil {
 							t.Fatal(err)
 						}
-						<-done
-						status := mgr.Status()
-						if status.Installing || (change == "install" && status.Error == "") || !mgr.Available() {
-							t.Errorf("mutation did not publish its completed status: %+v", status)
+						if !mgr.Available() {
+							t.Error("uninstall did not release its mutation reservation")
 						}
 					}()
 					// Wait until mutation's notification locks out inference. Fail

@@ -32,14 +32,15 @@ func (m *Manager) SegmentsAvailable() bool {
 }
 
 func (m *Manager) segmentsAvailableLocked() bool {
-	if !m.availableLocked() {
-		return false
-	}
+	return m.availableLocked() && m.segmentResourcesInstalledLocked()
+}
+
+func (m *Manager) segmentResourcesInstalledLocked() bool {
 	if m.transcriber != nil {
 		_, ok := m.transcriber.(SegmentTranscriber)
 		return ok
 	}
-	return isRegularFile(m.vadOfflineBinary()) && isRegularFile(m.vadModelPath())
+	return m.vadResourcesInstalledLocked(m.speechFiles())
 }
 
 // TranscribeSegments uses VAD even for short audio. Silence is a successful result.
@@ -64,10 +65,14 @@ func (m *Manager) TranscribeSegments(ctx context.Context, wavPath string, durati
 			}
 			return segments, err
 		}
-		if !isRegularFile(m.vadOfflineBinary()) || !isRegularFile(m.vadModelPath()) {
+		m.mu.Lock()
+		files := m.speechFiles()
+		available := m.vadResourcesInstalledLocked(files)
+		m.mu.Unlock()
+		if !available {
 			return nil, ErrUnavailable
 		}
-		raw, err := m.runSherpa(ctx, wavPath, true)
+		raw, err := files.runSherpa(ctx, wavPath, true)
 		if err != nil {
 			return nil, err
 		}

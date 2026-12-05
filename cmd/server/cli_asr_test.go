@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"spool/internal/workspace"
@@ -40,6 +41,30 @@ func TestCLIASRInstallConfigAndUninstall(t *testing.T) {
 	}
 	if !st.Installed || !st.Enabled || st.DialogueInstalled {
 		t.Fatalf("expected only basic ASR installed & enabled, got %+v", st)
+	}
+	var meetingStatus struct {
+		Installed *bool `json:"meeting_transcription_installed"`
+	}
+	if err := json.Unmarshal([]byte(out), &meetingStatus); err != nil || meetingStatus.Installed == nil || *meetingStatus.Installed {
+		t.Fatalf("expected explicit false for missing meeting transcription resources, got %s (%v)", out, err)
+	}
+	strict := []string{"asr", "install", "--require-meeting-transcription", "--binary-dir", srcBin, "--model-dir", srcModel}
+	if _, err := invoke(t, root, strict...); err == nil || !strings.Contains(err.Error(), "sherpa-onnx-vad-with-offline-asr") {
+		t.Fatalf("strict install did not reject missing VAD executable: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(srcBin, "sherpa-onnx-vad-with-offline-asr"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := invoke(t, root, strict...); err == nil || !strings.Contains(err.Error(), "silero_vad.onnx") {
+		t.Fatalf("strict install did not reject missing VAD model: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(srcModel, "silero_vad.onnx"), []byte("vad model"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cliOK(t, root, strict...)
+	out = cliOK(t, root, "asr", "status")
+	if err := json.Unmarshal([]byte(out), &st); err != nil || !st.MeetingTranscriptionInstalled || !st.Enabled {
+		t.Fatalf("expected complete meeting resources and unchanged enablement, got %s (%v)", out, err)
 	}
 
 	// The optional installer accepts a model directory without SenseVoice files.

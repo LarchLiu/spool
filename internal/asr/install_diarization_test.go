@@ -17,7 +17,7 @@ import (
 
 // Tiny tar.bz2 archives containing dummy files, not upstream resources. Go's
 // standard library only decompresses bzip2, so keep the compressed bytes here.
-const testRuntimeArchive = `QlpoOTFBWSZTWSfoeFUAA0T/kNOAAMBgI/+CKQAEQHfv3/AEAAMYQAHOLGKhJJQD1AAAyPUHqaAAGCKSYIoepoBoNAAAAAxoaGgAyGgAAAAAUqhJpqb0TTRMQ0eoBkaPUNMggkeUifbybqx054ljFoTGBIsAVzh7e4piEOuEqux2b95vZcVnBhhTOmumQphBgp56ctMKcdGNkN9PRZmtqcS2OR0/Vhdy0OfJg69Oh9MsaY41uHIU5WApmokSGBQhhqRjGM0w9IrCQyRbDKyewSJDsyTk47oBNTqJNKWUwS0XgnKRipPcpjHWaykrKVqZKTiclLAXmjSoFVMmSl2YOThSIupjSMAKAywyCDGgtMMhD0H4D3U9TjpjTgev0u3xaHcMGr4MMGl5Pje8eBbWvZhreDtW2n5uFOWnAYjdyP2u81G7QXeMhi8m0zZ9ONOq82wbC0sAwrx8pdVaNNyErYkOjZtmN3MzUglXGtAoOn61/w/T+iMHH0Lr5mT+06KcymXQ2li06ucv9TNoN1Fhhilw6EQP8XckU4UJAn6HhVA=`
+const testRuntimeArchive = `QlpoOTFBWSZTWdE0+iYAARX9kdMQgMBoA/+EACh3b9/wBAAABAMIMAEYKDUgAAAAAADQAYAaaNBpiAAABkAFUSnpommUnqGyR6aPVNDaQaYjynTQ9Dl+fr+NxtMDO1tQj12RBEceHdTWGBiWIhMI8aQbTvJO8ajz0NjTXx/vwz39U+MVp5U08uB1mQTnQHvGhJu+/LlU3XihrKazgUIu+nYUsVdpN04E5VmGF5wKlxjJQvvqiy0LGJh4KlTCI849e433FDUT5dna5+fHixK6kDptbnAnQGxQFgCgGgdvmE0CRDsyhT9c/kxh0+fXkb+qRJ03m3svlaY25Rc45k1opHupmc8NXMzNmInO7LoYMi6JmtngQf8XckU4UJDRNPom`
 const testSenseVoiceArchive = `QlpoOTFBWSZTWRPn3cYAAPp/kNOAAcBAAf/AAQgCAG8vn0AEAAgIMADYUMqPVMNJoYJphMANMQxo0aAZMhoxGmgaYCKhMKajZR6mmNTT0gxPUD+0fwNcMd0MWp7QFdb1Ed28oDq2ZqJBCC4N7BokZG9y433deW3FwNoIUHgwfXTnJmMGj3ujch4ucZTYk+eVnyayoxZEsm8ubFHZFrUJ7OVm6xcxiGfcMGLB6Br0Dr2OAGb7vZqG7wvQ6IgPla2AfApRgDVvOQBhcWpQDDNI4zEw+uKIf4u5IpwoSAnz7uMA`
 const testSegmentationArchive = `QlpoOTFBWSZTWdXQkqcAAR7/kNOAQMBAA/+QCiUIAG/n3mAEAAEIMAD40GMhkNBoNGgDQANDCNUyGmQJowADQjTTEwIqCmTTTU9J6mg8o0Gmho9TZT1NPZyC+3cdtrScYCvPYojRR4UoTg4upkIkEILY0MG9IyO9uw1Twdrxbnc87G0qiDgwAdg3sAjXwkyGDS8N7Q6kKmd9DNkQpbq2PYzCQ2CSSDHCiaCTnCGx5ZcCCOKTESrl34V2LQPw3CnNiuPTKTAMccgyfV+3k+4a2dQSm/2Yb7AmwD6aEgG20MuTNxYutpZ1zekdM3RuGkOp2Bo1swwfFEP8XckU4UJDV0JKnA==`
 
@@ -26,12 +26,15 @@ type asrInstallTransportFunc func(*http.Request) (*http.Response, error)
 func (f asrInstallTransportFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
 
 func TestInstallPublishesASRBeforeOptionalDialogue(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("使用 POSIX 转写替身")
+	}
 	root := t.TempDir()
 	mgr := New(root, nil)
 	mgr.runtimeURL = "https://example.test/runtime.tar.bz2"
 	mgr.SetEnabled(true)
 	var requests []string
-	failEmbedding := true
+	failEmbedding, emptyVAD := true, false
 	client := &http.Client{Transport: asrInstallTransportFunc(func(req *http.Request) (*http.Response, error) {
 		var encoded, body string
 		statusCode := http.StatusOK
@@ -43,7 +46,12 @@ func TestInstallPublishesASRBeforeOptionalDialogue(t *testing.T) {
 		case defaultModelArchiveURL:
 			encoded = testSenseVoiceArchive
 		case defaultVADModelURL:
-			body = "vad model"
+			if !emptyVAD {
+				body = "vad model"
+			}
+			if status := mgr.BaseStatus(); status.Installed && !mgr.Available() {
+				t.Fatalf("repair download interrupted voice input: %+v", status)
+			}
 		case defaultSegmentationArchiveURL:
 			if status := mgr.Status(); !status.Installed || status.Installing || !status.DialogueInstalling || status.DialogueInstallStep == "" || !mgr.Available() || !mgr.SegmentsAvailable() {
 				t.Fatalf("basic ASR interrupted during optional download: %+v", status)
@@ -89,8 +97,8 @@ func TestInstallPublishesASRBeforeOptionalDialogue(t *testing.T) {
 		t.Fatal(err)
 	}
 	baseFiles := map[string]string{
-		"bin/" + filepath.Base(mgr.offlineBinary()):    "offline",
-		"bin/" + filepath.Base(mgr.vadOfflineBinary()): "vad",
+		"bin/" + filepath.Base(mgr.speechFiles().offlineBinary()):    "offline",
+		"bin/" + filepath.Base(mgr.speechFiles().vadOfflineBinary()): "#!/bin/sh\nexit 0\n",
 		"lib/libonnxruntime.so":                        "library",
 		"models/sensevoice-small-int8/model.int8.onnx": "sensevoice",
 		"models/sensevoice-small-int8/tokens.txt":      "tokens",
@@ -142,20 +150,41 @@ func TestInstallPublishesASRBeforeOptionalDialogue(t *testing.T) {
 	}
 	assertASRTestFiles(t, managed, dialogueFiles)
 
-	// Updating the base installation independently must preserve a complete dialogue release.
+	emptyVAD = true
+	if err := mgr.beginMutation(true); err != nil {
+		t.Fatal(err)
+	}
+	if err := mgr.installWithClient(t.Context(), InstallOptions{}, client); err == nil || !strings.Contains(err.Error(), "silero_vad.onnx must be a non-empty") {
+		t.Fatalf("empty HTTP 200 VAD download should fail: %v", err)
+	}
+	assertASRTestFiles(t, root, baseFiles)
+	assertASRTestFiles(t, managed, dialogueFiles)
+	emptyVAD = false
+
+	// 补齐会议转写时，不重新下载或替换独立的对话稿资源。
+	if err := os.Remove(mgr.speechFiles().vadModelPath()); err != nil {
+		t.Fatal(err)
+	}
+	if status := mgr.BaseStatus(); !status.Installed || status.MeetingTranscriptionInstalled || !status.DialogueInstalled {
+		t.Fatalf("unexpected status with a missing VAD model: %+v", status)
+	}
+	requests = nil
 	if err := mgr.beginMutation(true); err != nil {
 		t.Fatal(err)
 	}
 	if err := mgr.installWithClient(t.Context(), InstallOptions{}, client); err != nil {
 		t.Fatal(err)
 	}
+	if len(requests) != 3 || statusDialogueRequested(requests) {
+		t.Fatalf("unexpected repair downloads: %v", requests)
+	}
+	if status := mgr.BaseStatus(); !status.MeetingTranscriptionInstalled || !status.DialogueInstalled || !mgr.SegmentsAvailable() {
+		t.Fatalf("unexpected status after repair: %+v", status)
+	}
 	assertASRTestFiles(t, managed, dialogueFiles)
-	manual := map[string]string{"diarization/segmentation.onnx": "manual segmentation"}
-	writeASRTestFiles(t, root, manual)
 	if err := mgr.Uninstall(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	assertASRTestFiles(t, root, manual)
 	if _, err := os.Stat(managed); !os.IsNotExist(err) {
 		t.Errorf("uninstall left managed dialogue resources: %v", err)
 	}
@@ -187,7 +216,7 @@ func TestInstallLocalDiarization(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			root, binDir, modelDir := t.TempDir(), t.TempDir(), t.TempDir()
 			mgr := New(root, nil)
-			binFiles := map[string]string{filepath.Base(mgr.offlineBinary()): "local offline", diarizerExecutableName(): "local diarizer"}
+			binFiles := map[string]string{filepath.Base(mgr.speechFiles().offlineBinary()): "local offline", diarizerExecutableName(): "local diarizer"}
 			baseModels := map[string]string{"model.int8.onnx": "local ASR", "tokens.txt": "local tokens"}
 			writeASRTestFiles(t, binDir, binFiles)
 			writeASRTestFiles(t, modelDir, baseModels)

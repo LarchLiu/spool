@@ -29,6 +29,7 @@ func addASR(root *command, out io.Writer) {
 
 	install := c.add("install", "Install basic speech recognition locally, then exit", "Installs the sherpa-onnx ASR runtime, SenseVoiceSmall INT8, and Silero VAD.\nUse --binary-dir and/or --model-dir to import local files offline.")
 	baseOptions := addASRInstallFlags(install, "Absolute path to local model directory containing model.int8.onnx, tokens.txt, and optional silero_vad.onnx")
+	install.flags.BoolVar(&baseOptions.RequireMeetingTranscription, "require-meeting-transcription", false, "Reject installation unless the Silero VAD model and its companion executable both work")
 	enable := install.flags.Bool("enable", false, "Enable voice input after installation completes")
 	install.run = func(ctx context.Context, s *workspace.Service) error {
 		if err := s.InstallASR(ctx, *baseOptions); err != nil {

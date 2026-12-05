@@ -8,16 +8,29 @@ export function ASRSettings({ data, run, t }: PageProps) {
   if (!asr) return null;
   const enabled = !!data.settings.asr_enabled;
   const working = pending || asr.installing;
-  const dialogueWorking =
-    working || asr.dialogue_installing || asr.storage_unavailable;
+  const installBlocked = working || asr.dialogue_installing;
+  const meetingTranscriptionNeedsRepair =
+    asr.installed && asr.meeting_transcription_installed === false;
+  const offlineOnly = asr.dialogue_online_install_available === false;
+  const offlineASRHelp = offlineOnly
+    ? t(
+        "Online installation is unavailable on this host. Quit Desktop and use the separate Spool Server CLI with the same data directory: {command}. Include sherpa-onnx-vad-with-offline-asr (.exe on Windows) in the runtime and silero_vad.onnx in the model directory.",
+        {
+          command: 'spool-server --data-dir "…" asr install --require-meeting-transcription --binary-dir "…" --model-dir "…"',
+        },
+      )
+    : undefined;
+  const installASR = () => {
+    setPending(true);
+    void run({ kind: "install-asr" }).finally(() => setPending(false));
+  };
   const dialogueNeedsInstall =
     asr.installed &&
     (!asr.dialogue_installed ||
       !!asr.dialogue_error ||
       asr.dialogue_long_installed === false);
-  const dialogueOfflineOnly = asr.dialogue_online_install_available === false;
-  const showOfflineInstructions =
-    dialogueNeedsInstall && dialogueOfflineOnly && !asr.dialogue_installing;
+  const showDialogueOfflineInstructions =
+    dialogueNeedsInstall && offlineOnly && !asr.dialogue_installing;
   const dialogueState = asr.dialogue_installing
     ? asr.dialogue_install_step || "Installing dialogue resources…"
     : asr.dialogue_installed
@@ -50,21 +63,18 @@ export function ASRSettings({ data, run, t }: PageProps) {
                 {asr.directory}
               </>
             ) : null}
+            {!asr.installed && offlineASRHelp && (
+              <>
+                <br />
+                {offlineASRHelp}
+              </>
+            )}
           </>
         }
       >
         <span role="status">{knownMessage(state, t)}</span>
-        {!asr.installed && (
-          <button
-            type="button"
-            disabled={working || asr.storage_unavailable}
-            onClick={() => {
-              setPending(true);
-              void run({ kind: "install-asr" }).finally(() =>
-                setPending(false),
-              );
-            }}
-          >
+        {!asr.installed && !offlineOnly && (
+          <button type="button" disabled={installBlocked} onClick={installASR}>
             {t("Install speech recognition")}
           </button>
         )}
@@ -108,6 +118,27 @@ export function ASRSettings({ data, run, t }: PageProps) {
           }}
         />
       </Row>
+      {meetingTranscriptionNeedsRepair && (
+        <Row
+          title={t("Meeting transcription resources")}
+          help={
+            offlineASRHelp ??
+            t(
+              "The Silero VAD model or its companion program is missing or unusable. Reinstall speech recognition to restore meeting transcription without uninstalling first.",
+            )
+          }
+        >
+          {!offlineOnly && (
+            <button
+              type="button"
+              disabled={installBlocked}
+              onClick={installASR}
+            >
+              {t("Repair meeting transcription resources")}
+            </button>
+          )}
+        </Row>
+      )}
       <Row
         title={t("Meeting dialogue resources")}
         help={
@@ -115,7 +146,7 @@ export function ASRSettings({ data, run, t }: PageProps) {
             {t(
               "Optional speaker separation models for meeting dialogue drafts.",
             )}
-            {showOfflineInstructions && (
+            {showDialogueOfflineInstructions && (
               <>
                 <br />
                 {t(
@@ -130,10 +161,10 @@ export function ASRSettings({ data, run, t }: PageProps) {
         }
       >
         <span role="status">{knownMessage(dialogueState, t)}</span>
-        {dialogueNeedsInstall && !dialogueOfflineOnly && (
+        {dialogueNeedsInstall && !offlineOnly && (
           <button
             type="button"
-            disabled={dialogueWorking}
+            disabled={installBlocked}
             onClick={() => {
               setPending(true);
               void run({ kind: "install-asr-dialogue" }).finally(() =>

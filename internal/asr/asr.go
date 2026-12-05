@@ -47,6 +47,7 @@ type Status struct {
 	Model                          string `json:"model,omitempty"`
 	Error                          string `json:"error,omitempty"`
 	InstallStep                    string `json:"install_step,omitempty"`
+	MeetingTranscriptionInstalled  bool   `json:"meeting_transcription_installed"`
 	DialogueInstalled              bool   `json:"dialogue_installed"`
 	DialogueLongInstalled          bool   `json:"dialogue_long_installed"`
 	DialogueOnlineInstallAvailable bool   `json:"dialogue_online_install_available"`
@@ -74,6 +75,8 @@ type InstallOptions struct {
 	// ModelDir optionally imports pre-existing model.int8.onnx, tokens.txt, and
 	// optional silero_vad.onnx from a local directory instead of downloading.
 	ModelDir string
+	// RequireMeetingTranscription rejects an offline install without a working VAD pair.
+	RequireMeetingTranscription bool
 }
 
 type Manager struct {
@@ -83,7 +86,10 @@ type Manager struct {
 	status            Status
 	enabled           bool
 	mutating          bool
+	inferenceIdle     chan struct{}
 	active            int
+	vadProbe          vadProbe
+	vadProbeSlot      chan struct{}
 	sem               chan struct{}
 	meetingActive     bool
 	diarizationCancel context.CancelCauseFunc
@@ -107,6 +113,7 @@ func New(root string, changed func()) *Manager {
 		root:              root,
 		changed:           changed,
 		sem:               make(chan struct{}, 2),
+		vadProbeSlot:      make(chan struct{}, 1),
 		transcribeTimeout: 45 * time.Second,
 		vadThresholdMs:    vadThresholdMs,
 		embeddingHelper:   installedSpeakerEmbeddingHelper(),
@@ -128,36 +135,39 @@ func (m *Manager) notify() {
 	}
 }
 
-func (m *Manager) offlineBinary() string {
-	name := "sherpa-onnx-offline"
+type speechFiles string
+
+func (m *Manager) speechFiles() speechFiles { return speechFiles(m.root) }
+
+func (files speechFiles) offlineBinary() string {
+	return files.binary("sherpa-onnx-offline")
+}
+
+func (files speechFiles) vadOfflineBinary() string {
+	return files.binary("sherpa-onnx-vad-with-offline-asr")
+}
+
+func (files speechFiles) binary(name string) string {
 	if runtime.GOOS == "windows" {
 		name += ".exe"
 	}
-	return filepath.Join(m.root, "bin", name)
+	return filepath.Join(string(files), "bin", name)
 }
 
-func (m *Manager) vadOfflineBinary() string {
-	name := "sherpa-onnx-vad-with-offline-asr"
-	if runtime.GOOS == "windows" {
-		name += ".exe"
-	}
-	return filepath.Join(m.root, "bin", name)
+func (files speechFiles) modelDir() string {
+	return filepath.Join(string(files), "models", "sensevoice-small-int8")
 }
 
-func (m *Manager) modelDir() string {
-	return filepath.Join(m.root, "models", "sensevoice-small-int8")
+func (files speechFiles) modelPath() string {
+	return filepath.Join(files.modelDir(), "model.int8.onnx")
 }
 
-func (m *Manager) modelPath() string {
-	return filepath.Join(m.modelDir(), "model.int8.onnx")
+func (files speechFiles) tokensPath() string {
+	return filepath.Join(files.modelDir(), "tokens.txt")
 }
 
-func (m *Manager) tokensPath() string {
-	return filepath.Join(m.modelDir(), "tokens.txt")
-}
-
-func (m *Manager) vadModelPath() string {
-	return filepath.Join(m.root, "models", "silero_vad.onnx")
+func (files speechFiles) vadModelPath() string {
+	return filepath.Join(string(files), "models", "silero_vad.onnx")
 }
 
 func isRegularFile(path string) bool {
@@ -166,12 +176,12 @@ func isRegularFile(path string) bool {
 }
 
 func (m *Manager) installedOnDisk() bool {
-	// A failed or interrupted publication must not appear installed until
-	// all previous entries have been restored or the new release is committed.
+	// 回滚尚未完成时，不能使用只发布了一部分的文件。
 	if _, err := os.Lstat(filepath.Join(m.root, installBackupDir)); !os.IsNotExist(err) {
 		return false
 	}
-	return isRegularFile(m.offlineBinary()) && isRegularFile(m.modelPath()) && isRegularFile(m.tokensPath())
+	files := m.speechFiles()
+	return isRegularFile(files.offlineBinary()) && isRegularFile(files.modelPath()) && isRegularFile(files.tokensPath())
 }
 
 // BaseStatus reports installed speech recognition and short-dialogue
@@ -184,6 +194,7 @@ func (m *Manager) BaseStatus() Status {
 }
 
 func (m *Manager) Status() Status {
+	m.checkInstalledVAD()
 	v, _ := m.dialogueStatus(false)
 	return v
 }
@@ -198,7 +209,7 @@ func (m *Manager) DialogueCapabilities() (available, longAvailable bool) {
 func (m *Manager) dialogueStatus(requireEnabled bool) (Status, bool) {
 	m.mu.Lock()
 	status, files := m.statusLocked()
-	usable := m.enabled && !m.mutating
+	usable := m.inferenceEnabledLocked()
 	if !status.DialogueInstalled || (requireEnabled && !usable) {
 		m.mu.Unlock()
 		return status, usable
@@ -214,7 +225,7 @@ func (m *Manager) dialogueStatus(requireEnabled bool) (Status, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	status, files = m.statusLocked()
-	usable = m.enabled && !m.mutating
+	usable = m.inferenceEnabledLocked()
 	if status.DialogueInstalled && probe.ok {
 		if latest, ok := m.embeddingInstallation(files); ok && latest == install {
 			assets, err := latest.assets()
@@ -232,6 +243,7 @@ func (m *Manager) statusLocked() (Status, diarizationFiles) {
 	v.Model = ModelName
 	v.Running = m.active > 0
 	v.Installed = m.transcriber != nil || m.installedOnDisk()
+	v.MeetingTranscriptionInstalled = v.Installed && m.segmentResourcesInstalledLocked()
 	v.DialogueOnlineInstallAvailable = m.DialogueOnlineInstallAvailable()
 	var files diarizationFiles
 	if m.transcriber == nil && v.Installed {
@@ -264,7 +276,18 @@ func (m *Manager) Available() bool {
 }
 
 func (m *Manager) availableLocked() bool {
-	return m.enabled && !m.mutating && (m.transcriber != nil || m.installedOnDisk())
+	return m.inferenceEnabledLocked() && (m.transcriber != nil || m.installedOnDisk())
+}
+
+func (m *Manager) inferenceEnabledLocked() bool {
+	return m.enabled && (!m.mutating || m.status.Installing)
+}
+
+func (m *Manager) finishInferenceLocked() {
+	m.active--
+	if m.active == 0 && m.inferenceIdle != nil {
+		close(m.inferenceIdle)
+	}
 }
 
 type inference struct {
@@ -296,6 +319,11 @@ func withInference[T any](ctx context.Context, m *Manager, timeout time.Duration
 		m.mu.Unlock()
 		return zero, err
 	}
+	if m.inferenceIdle != nil && m.active == 0 {
+		// 已等到旧发布空闲，给安装器优先完成切换。
+		m.mu.Unlock()
+		return zero, ErrBusy
+	}
 	m.active++
 	config := inference{custom: m.transcriber, threshold: m.vadThresholdMs}
 	if timeout == 0 {
@@ -305,7 +333,7 @@ func withInference[T any](ctx context.Context, m *Manager, timeout time.Duration
 	m.notify()
 	defer func() {
 		m.mu.Lock()
-		m.active--
+		m.finishInferenceLocked()
 		m.mu.Unlock()
 		m.notify()
 	}()
@@ -324,8 +352,11 @@ func (m *Manager) Transcribe(ctx context.Context, wavPath string, durationMs int
 		if config.custom != nil {
 			return config.custom.Transcribe(ctx, wavPath, durationMs)
 		}
-		useVAD := durationMs > config.threshold && isRegularFile(m.vadOfflineBinary()) && isRegularFile(m.vadModelPath())
-		raw, err := m.runSherpa(ctx, wavPath, useVAD)
+		m.mu.Lock()
+		files := m.speechFiles()
+		useVAD := durationMs > config.threshold && m.vadResourcesInstalledLocked(files)
+		m.mu.Unlock()
+		raw, err := files.runSherpa(ctx, wavPath, useVAD)
 		if err != nil {
 			return Result{}, err
 		}
@@ -345,18 +376,7 @@ func (m *Manager) Transcribe(ctx context.Context, wavPath string, durationMs int
 	return res, nil
 }
 
-func (m *Manager) runSherpa(ctx context.Context, wavPath string, useVAD bool) (string, error) {
-	threads := min(4, max(1, runtime.NumCPU()))
-
-	bin := m.offlineBinary()
-	args := []string{
-		"--sense-voice-model=" + m.modelPath(),
-		"--sense-voice-language=auto",
-		"--sense-voice-use-itn=true",
-		"--tokens=" + m.tokensPath(),
-		fmt.Sprintf("--num-threads=%d", threads),
-		"--debug=false",
-	}
+func (files speechFiles) runSherpa(ctx context.Context, wavPath string, useVAD bool) (string, error) {
 	if useVAD {
 		paddedPath, err := writeVADInput(wavPath)
 		if err != nil {
@@ -364,12 +384,8 @@ func (m *Manager) runSherpa(ctx context.Context, wavPath string, useVAD bool) (s
 		}
 		defer os.Remove(paddedPath)
 		wavPath = paddedPath
-		bin = m.vadOfflineBinary()
-		args = append(args, "--silero-vad-model="+m.vadModelPath())
 	}
-
-	cmd := exec.CommandContext(ctx, bin, append(args, wavPath)...)
-	cmd.Env = m.runtimeEnv(os.Environ())
+	cmd := files.sherpaCommand(ctx, wavPath, useVAD, min(4, max(1, runtime.NumCPU())))
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -392,9 +408,28 @@ func (m *Manager) runSherpa(ctx context.Context, wavPath string, useVAD bool) (s
 	return stdout.String(), nil
 }
 
-func (m *Manager) runtimeEnv(base []string) []string {
-	libDir := filepath.Join(m.root, "lib")
-	binDir := filepath.Join(m.root, "bin")
+func (files speechFiles) sherpaCommand(ctx context.Context, wavPath string, useVAD bool, threads int) *exec.Cmd {
+	bin := files.offlineBinary()
+	args := []string{
+		"--sense-voice-model=" + files.modelPath(),
+		"--sense-voice-language=auto",
+		"--sense-voice-use-itn=true",
+		"--tokens=" + files.tokensPath(),
+		fmt.Sprintf("--num-threads=%d", threads),
+		"--debug=false",
+	}
+	if useVAD {
+		bin = files.vadOfflineBinary()
+		args = append(args, "--silero-vad-model="+files.vadModelPath())
+	}
+	cmd := exec.CommandContext(ctx, bin, append(args, wavPath)...)
+	cmd.Env = files.runtimeEnv(os.Environ())
+	return cmd
+}
+
+func (files speechFiles) runtimeEnv(base []string) []string {
+	libDir := filepath.Join(string(files), "lib")
+	binDir := filepath.Join(string(files), "bin")
 	switch runtime.GOOS {
 	case "darwin":
 		return prependEnvPath(base, "DYLD_LIBRARY_PATH", libDir+string(os.PathListSeparator)+binDir)

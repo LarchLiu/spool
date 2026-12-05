@@ -187,6 +187,7 @@ export type SettingsSnapshot = {
     };
     ASR?: {
       installed: boolean;
+      meeting_transcription_installed?: boolean;
       dialogue_installed?: boolean;
       dialogue_long_installed?: boolean;
       dialogue_online_install_available?: boolean;

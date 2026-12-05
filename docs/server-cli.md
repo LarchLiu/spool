@@ -156,7 +156,16 @@ snapshot for use with a compatible version; do not edit the format marker.
 
 Install ASR on the Spool host (`spool-server asr install --enable`, or **Voice input** in
 Desktop settings). This installs SenseVoice and Silero VAD for voice input and
-meeting transcription. To enable dialogue drafts, run `spool-server asr install-dialogue`
+meeting transcription. An older installation can still transcribe voice messages
+without the Silero VAD model or its companion executable. If either is missing
+or unusable, `asr status` reports `meeting_transcription_installed: false`.
+In Desktop, select **Repair meeting transcription resources** under **Voice input** to reinstall
+speech recognition without uninstalling first. Existing voice input stays
+available during the download. The repair does not modify installed dialogue
+resources. The separate Server CLI is only needed for offline imports. In that
+case, quit Desktop and point the CLI at the same `--data-dir`.
+
+To enable dialogue drafts, run `spool-server asr install-dialogue`
 or select **Install dialogue resources** in Desktop settings. Retry the same
 command or select **Retry dialogue resource installation** if the optional install
 fails. Voice input and meeting transcription can continue during the dialogue
@@ -181,10 +190,21 @@ plus Pyannote 3.0 segmentation and 3D-Speaker ERes2Net embeddings. Desktop, Web/
 and Android use the resources on the connected Spool host.
 
 For an offline install, pass local `--binary-dir` and `--model-dir` to each
-install command. Add `silero_vad.onnx` to the SenseVoice model directory for
-meeting transcription. For `asr install-dialogue`, supply the matching
-command-line package with `sherpa-onnx-offline-speaker-diarization` (`.exe` on
-Windows) and the following model files.
+install command. To require a working meeting transcription installation, run:
+
+```sh
+spool-server --data-dir /absolute/data-dir asr install --require-meeting-transcription \
+  --binary-dir /absolute/runtime-dir --model-dir /absolute/model-dir
+```
+
+Include `sherpa-onnx-vad-with-offline-asr` (`.exe` on Windows) in the runtime
+package and `silero_vad.onnx` in the SenseVoice model directory. With the flag,
+missing or unusable resources are rejected before replacing the current release.
+Without it, offline imports can omit the VAD resources for voice input only.
+For `asr install-dialogue`,
+supply the matching command-line package with
+`sherpa-onnx-offline-speaker-diarization` (`.exe` on Windows) and the following
+model files.
 
 | Path relative to `--model-dir` | Source |
 | --- | --- |
@@ -215,7 +235,6 @@ if it fits. A failed batch ends the attempt. A manual retry starts with the firs
 batch. Generating notes waits for an in-progress draft or review to finish.
 Existing notes and suggestions are not automatically regenerated.
 
-Existing manual resources under `<data-dir>/asr/diarization/` are still honored.
 Speaker separation runs only when an owner requests a dialogue draft. Previously
 saved speaker labels remain visible in the transcript, but clients no longer
 label speakers there. Spool does not identify speakers by name or match them

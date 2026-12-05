@@ -232,6 +232,44 @@
  fixture.releaseLogin();
  await waitFor(() => fixture.snapshot.status.TSNet.AuthURL && signIn() && !signIn().disabled, 'disabled login completed');
  if (fixture.snapshot.settings.tsnet_enabled || fixture.snapshot.status.TSNet.URL || document.querySelector('[data-service-change="tsnet"]')) throw new Error('Login enabled Tailscale or lost the off state');
+ Object.assign(fixture.snapshot.status.ASR, {
+  installed: true,
+  meeting_transcription_installed: false,
+  dialogue_installed: true,
+  dialogue_long_installed: true,
+  dialogue_online_install_available: true,
+  storage_unavailable: true,
+ });
+ fixture.snapshot.settings.asr_enabled = true;
+ refresh();
+ await selectTab('asr');
+ const repair = () => [...panel('asr').querySelectorAll('button')].find(button => button.textContent.trim() === '补齐会议转写资源');
+ await waitFor(() => repair() && !repair().disabled, 'meeting transcription repair');
+ repair().scrollIntoView({block: 'center', behavior: 'instant'});
+ const repairBounds = repair().getBoundingClientRect();
+ if (repairBounds.left < 0 || repairBounds.right > innerWidth) throw new Error('ASR repair overflows the settings panel');
+ const beforeRejected = fixture.commands.length;
+ fixture.failNextCommand = 'install-asr';
+ await pointerClick(repair());
+ await waitFor(() => fixture.commands.length > beforeRejected && repair() && !repair().disabled && !fixture.snapshot.status.ASR.installing, 'repair request rejected without starting installation');
+ const beforeRepair = fixture.commands.length;
+ await pointerClick(repair());
+ await waitFor(() => repair()?.disabled && panel('asr').querySelector('[role="status"]')?.textContent === '正在下载 Silero VAD 模型', 'repair progress');
+ if (fixture.commands.slice(beforeRepair).map(command => command.kind).join() !== 'install-asr') throw new Error('Repair must use the Desktop ASR installer');
+ fixture.finishASRInstall();
+ refresh();
+ await waitFor(() => !repair() && field('启用语音输入')?.getAttribute('aria-checked') === 'true', 'repaired resources with unchanged voice input');
+ Object.assign(fixture.snapshot.status.ASR, {installed: false, meeting_transcription_installed: false, storage_unavailable: false});
+ fixture.snapshot.settings.asr_enabled = false;
+ refresh();
+ const firstInstall = () => [...panel('asr').querySelectorAll('button')].find(button => button.textContent.trim() === '安装语音识别组件');
+ await waitFor(() => firstInstall() && !firstInstall().disabled, 'first ASR install');
+ firstInstall().scrollIntoView({block: 'center', behavior: 'instant'});
+ await pointerClick(firstInstall());
+ await waitFor(() => firstInstall()?.disabled && fixture.snapshot.status.ASR.installing, 'first ASR install progress');
+ fixture.finishASRInstall();
+ refresh();
+ await waitFor(() => !firstInstall() && !repair() && field('启用语音输入')?.disabled === false, 'new installation can be enabled');
  const service = document.querySelector('[data-page="Service"]');
  const about = document.querySelector('[data-page="About"]');
  const startup = field('应用启动时开启 Spool 服务');

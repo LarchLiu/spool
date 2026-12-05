@@ -278,21 +278,49 @@ test("QueuedMessages displays voice duration badge for queued voice messages", (
   assert.match(html, /Run tests/);
 });
 
-test("ASRSettings shows dialogue installation state independently of voice input", () => {
-  const render = (resourceState) =>
-    renderToStaticMarkup(
-      createElement(ASRSettings, {
-        data: {
-          settings: { asr_enabled: true },
-          status: {
-            ASR: { installed: true, installing: false, ...resourceState },
-          },
+function renderASRSettings(resourceState) {
+  return renderToStaticMarkup(
+    createElement(ASRSettings, {
+      data: {
+        settings: { asr_enabled: true },
+        status: {
+          ASR: { installed: true, installing: false, ...resourceState },
         },
-        run: async () => {},
-        t: (text, values) => text.replace(/\{(\w+)\}/g, (match, key) => values?.[key] ?? match),
-      }),
-    );
-  const installing = render({
+      },
+      run: async () => {},
+      t: (text, values) => text.replace(/\{(\w+)\}/g, (match, key) => values?.[key] ?? match),
+    }),
+  );
+}
+
+test("ASRSettings offers meeting transcription repair only for an incomplete install", () => {
+  const missing = { meeting_transcription_installed: false };
+  const repair = /<button[^>]*>Repair meeting transcription resources</;
+  const ready = renderASRSettings(missing);
+  assert.match(ready, /role="status">Ready</);
+  assert.match(ready, repair);
+  assert.doesNotMatch(ready, /<button[^>]*disabled[^>]*>Repair meeting transcription resources</);
+  for (const state of [{}, { meeting_transcription_installed: true }, { ...missing, installed: false }]) {
+    assert.doesNotMatch(renderASRSettings(state), repair);
+  }
+  for (const busy of [{ installing: true }, { dialogue_installing: true }]) {
+    assert.match(renderASRSettings({ ...missing, ...busy }), /<button[^>]*disabled[^>]*>Repair meeting transcription resources</);
+  }
+  for (const state of [{ running: true }, { storage_unavailable: true }]) {
+    assert.match(renderASRSettings({ ...missing, ...state }), /<button type="button">Repair meeting transcription resources</);
+  }
+  for (const installed of [true, false]) {
+    const offline = renderASRSettings({ ...missing, installed, dialogue_online_install_available: false });
+    assert.match(offline, /spool-server --data-dir .* asr install --require-meeting-transcription --binary-dir .* --model-dir /);
+    assert.match(offline, /silero_vad\.onnx/);
+    assert.match(offline, /sherpa-onnx-vad-with-offline-asr/);
+    assert.doesNotMatch(offline, repair);
+    assert.doesNotMatch(offline, /<button[^>]*>Install speech recognition</);
+  }
+});
+
+test("ASRSettings shows dialogue installation state independently of voice input", () => {
+  const installing = renderASRSettings({
     dialogue_installing: true,
     dialogue_install_step: "Downloading speaker embedding model",
   });
@@ -310,7 +338,7 @@ test("ASRSettings shows dialogue installation state independently of voice input
     /<button[^>]*disabled[^>]*aria-label="Enable voice input"/,
   );
 
-  const failed = render({ dialogue_error: "Speaker model download failed" });
+  const failed = renderASRSettings({ dialogue_error: "Speaker model download failed" });
   assert.match(failed, /role="status">Ready</);
   assert.match(failed, /role="status">Not installed</);
   assert.match(failed, /role="alert"[^>]*>.*Speaker model download failed/);
@@ -323,14 +351,14 @@ test("ASRSettings shows dialogue installation state independently of voice input
     { dialogue_installed: true },
     { dialogue_installed: true, dialogue_long_installed: true },
   ]) {
-    const ready = render(resourceState);
+    const ready = renderASRSettings(resourceState);
     assert.equal(ready.match(/role="status">Ready</g)?.length, 2);
     assert.doesNotMatch(
       ready,
       /Install dialogue resources|Retry dialogue resource installation|Update dialogue resources/,
     );
   }
-  const shortOnly = render({
+  const shortOnly = renderASRSettings({
     dialogue_installed: true,
     dialogue_long_installed: false,
     dialogue_online_install_available: true,
@@ -341,11 +369,11 @@ test("ASRSettings shows dialogue installation state independently of voice input
     { dialogue_installed: true, dialogue_long_installed: false },
     { dialogue_error: "Speaker model download failed" },
   ]) {
-    const offline = render({ ...resourceState, dialogue_online_install_available: false });
+    const offline = renderASRSettings({ ...resourceState, dialogue_online_install_available: false });
     assert.match(offline, /spool-server asr install-dialogue --binary-dir … --model-dir …/);
     assert.doesNotMatch(offline, /<button[^>]*>(Install|Update) dialogue resources|<button[^>]*>Retry dialogue resource installation/);
   }
-  const offlineReady = render({
+  const offlineReady = renderASRSettings({
     dialogue_installed: true,
     dialogue_long_installed: true,
     dialogue_online_install_available: false,

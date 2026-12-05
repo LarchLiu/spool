@@ -128,9 +128,9 @@ func TestMeetingDialogueSpeakerNamesHTTP(t *testing.T) {
 		exe = ".exe"
 	}
 	for _, name := range []string{
-		"bin/sherpa-onnx-offline" + exe, "bin/sherpa-onnx-offline-speaker-diarization" + exe,
+		"bin/sherpa-onnx-offline" + exe, "dialogue/bin/sherpa-onnx-offline-speaker-diarization" + exe,
 		"models/sensevoice-small-int8/model.int8.onnx", "models/sensevoice-small-int8/tokens.txt",
-		"models/diarization/segmentation.onnx", "models/diarization/embedding.onnx",
+		"dialogue/segmentation.onnx", "dialogue/embedding.onnx",
 	} {
 		file := filepath.Join(root, name)
 		if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {

@@ -63,9 +63,9 @@ func TestSpeakerEmbeddingRealProbeAndAcousticFingerprint(t *testing.T) {
 	helper := buildEmbeddingHelper(t)
 	mgr := New(t.TempDir(), nil)
 	writeASRTestFiles(t, mgr.root, map[string]string{
-		"bin/" + filepath.Base(mgr.offlineBinary()):    "offline",
-		"models/sensevoice-small-int8/model.int8.onnx": "asr",
-		"models/sensevoice-small-int8/tokens.txt":      "tokens",
+		"bin/" + filepath.Base(mgr.speechFiles().offlineBinary()): "offline",
+		"models/sensevoice-small-int8/model.int8.onnx":            "asr",
+		"models/sensevoice-small-int8/tokens.txt":                 "tokens",
 	})
 	root := filepath.Join(mgr.root, dialogueInstallDir)
 	writeASRTestFiles(t, root, map[string]string{

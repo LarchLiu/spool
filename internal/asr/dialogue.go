@@ -41,10 +41,7 @@ func (m *Manager) TranscribeDialogueBatch(ctx context.Context, windows []Dialogu
 	if len(windows) == 0 || len(windows) > DialogueBatchSize {
 		return nil, errors.New("invalid dialogue transcription batch")
 	}
-	args := []string{
-		"--sense-voice-model=" + m.modelPath(), "--tokens=" + m.tokensPath(),
-		"--sense-voice-language=auto", "--sense-voice-use-itn=true", "--num-threads=2", "--debug=false",
-	}
+	var paths []string
 	for _, w := range windows {
 		if w.DurationMs <= 0 || w.DurationMs > 60_000 {
 			return nil, errors.New("invalid dialogue transcription window")
@@ -53,7 +50,7 @@ func (m *Manager) TranscribeDialogueBatch(ctx context.Context, windows []Dialogu
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrInputPreparation, err)
 		}
-		args = append(args, path)
+		paths = append(paths, path)
 	}
 	ctx, finish, err := m.beginDiarization(ctx)
 	if err != nil {
@@ -68,8 +65,13 @@ func (m *Manager) TranscribeDialogueBatch(ctx context.Context, windows []Dialogu
 		if config.custom != nil {
 			return nil, ErrUnavailable
 		}
-		cmd := exec.CommandContext(ctx, m.offlineBinary(), args...)
-		cmd.Env = m.runtimeEnv(os.Environ())
+		files := m.speechFiles()
+		args := []string{
+			"--sense-voice-model=" + files.modelPath(), "--tokens=" + files.tokensPath(),
+			"--sense-voice-language=auto", "--sense-voice-use-itn=true", "--num-threads=2", "--debug=false",
+		}
+		cmd := exec.CommandContext(ctx, files.offlineBinary(), append(args, paths...)...)
+		cmd.Env = files.runtimeEnv(os.Environ())
 		cmd.WaitDelay = 2 * time.Second
 		var output diarizationOutput
 		cmd.Stdout, cmd.Stderr = &output, io.Discard
