@@ -17,17 +17,19 @@ import (
 )
 
 const (
+	DialogueAcousticWindowMs = 10 * 60 * 1000
 	// DiarizationMaxDurationMs bounds the entire input timeline, including gaps.
 	DiarizationMaxDurationMs = 30 * 60 * 1000
 	DiarizationTimeout       = 10 * time.Minute
 	// Dialogue keeps one cluster space for the complete recording.
-	DialogueMaxDurationMs    = 60 * 60 * 1000
-	DialogueMaxSpeakers      = 16
-	DialogueTimeout          = 25 * time.Minute
-	diarizationMaxWAVBytes   = 44 + DialogueMaxDurationMs*RequiredSampleRate/1000*(RequiredBitsPerSample/8)
-	diarizationMaxModelBytes = 256 << 20
-	diarizationMaxStdout     = 1 << 20
-	diarizationMaxClusters   = 64
+	DialogueMaxDurationMs     = 60 * 60 * 1000
+	LongDialogueMaxDurationMs = 3 * 60 * 60 * 1000
+	DialogueMaxSpeakers       = 16
+	DialogueTimeout           = 25 * time.Minute
+	diarizationMaxWAVBytes    = 44 + DialogueMaxDurationMs*RequiredSampleRate/1000*(RequiredBitsPerSample/8)
+	diarizationMaxModelBytes  = 256 << 20
+	diarizationMaxStdout      = 1 << 20
+	diarizationMaxClusters    = 64
 )
 
 // SpeakerTurn is a time span emitted by the diarizer. Cluster has meaning only
@@ -98,7 +100,8 @@ func (m *Manager) Diarize(ctx context.Context, wavPath string, durationMs int) (
 
 // DiarizeDialogue classifies the complete saved recording with a known headcount.
 func (m *Manager) DiarizeDialogue(ctx context.Context, wavPath string, durationMs, speakers int) ([]SpeakerTurn, error) {
-	if durationMs <= 0 || durationMs > DialogueMaxDurationMs || speakers < 1 || speakers > DialogueMaxSpeakers {
+	// Long recordings use local speaker counts before matching clusters across windows.
+	if durationMs <= 0 || durationMs > DialogueMaxDurationMs || speakers < 0 || speakers > DialogueMaxSpeakers || (speakers == 0 && durationMs > DialogueAcousticWindowMs) {
 		return nil, errors.New("invalid dialogue duration or speaker count")
 	}
 	return m.diarize(ctx, wavPath, durationMs, speakers, DialogueTimeout)

@@ -188,6 +188,8 @@ export type SettingsSnapshot = {
     ASR?: {
       installed: boolean;
       dialogue_installed?: boolean;
+      dialogue_long_installed?: boolean;
+      dialogue_online_install_available?: boolean;
       dialogue_installing?: boolean;
       dialogue_install_step?: string;
       dialogue_error?: string;

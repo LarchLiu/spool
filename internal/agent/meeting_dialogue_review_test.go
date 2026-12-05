@@ -11,14 +11,15 @@ import (
 	chatmodel "spool/internal/model"
 )
 
-func TestMeetingDialogueReviewCodexChecksBeforeSending(t *testing.T) {
+func TestEphemeralMeetingCodexChecksBeforeSending(t *testing.T) {
 	for _, tc := range []struct {
-		name, mcp string
-		allowed   bool
+		name, mcp, required string
+		allowed, notes      bool
 	}{
-		{"allowed", `{"data":[],"nextCursor":null}`, true},
-		{"MCP remains enabled", `{"data":[{"name":"fixture"}],"nextCursor":null}`, false},
-		{"MCP cannot be verified", `{}`, false},
+		{"dialogue review", `{"data":[],"nextCursor":null}`, `"required":["corrections"]`, true, false},
+		{"notes section", `{"data":[],"nextCursor":null}`, `"required":["notes","task_suggestions"]`, true, true},
+		{"MCP remains enabled", `{"data":[{"name":"fixture"}],"nextCursor":null}`, "", false, false},
+		{"MCP cannot be verified", `{}`, "", false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
@@ -32,7 +33,7 @@ func TestMeetingDialogueReviewCodexChecksBeforeSending(t *testing.T) {
 				p.messages <- elicitationParams(t, raw)
 			}
 			authorized := false
-			req := AgentRequest{Backend: chatmodel.BackendCodex, NotesOnly: true, StageReadOnly: true, DialogueReview: true, Prompt: `{"segments":["fixture data"]}`,
+			req := AgentRequest{Backend: chatmodel.BackendCodex, NotesOnly: true, StageReadOnly: true, DialogueReview: !tc.notes, EphemeralNotes: tc.notes, Prompt: `{"segments":["fixture data"]}`,
 				BeforeTranscript: func(context.Context) error {
 					authorized = true
 					if !strings.Contains(writer.String(), `"method":"mcpServerStatus/list"`) || strings.Contains(writer.String(), "fixture data") {
@@ -45,7 +46,7 @@ func TestMeetingDialogueReviewCodexChecksBeforeSending(t *testing.T) {
 			if authorized != tc.allowed || (err == nil) != tc.allowed || strings.Contains(wire, "fixture data") != tc.allowed {
 				t.Fatalf("authorization=%t, error=%v, wire=%s", authorized, err, wire)
 			}
-			if tc.allowed && (!strings.Contains(wire, `"ephemeral":true`) || !strings.Contains(wire, `"required":["corrections"]`) || !strings.Contains(wire, `"tools.experimental_request_user_input.enabled":false`)) {
+			if tc.allowed && (!strings.Contains(wire, `"ephemeral":true`) || !strings.Contains(wire, tc.required) || !strings.Contains(wire, `"tools.experimental_request_user_input.enabled":false`) || !strings.Contains(wire, `"allowProviderModelFallback":false`)) {
 				t.Fatalf("native isolation or schema not applied: %s", wire)
 			}
 		})

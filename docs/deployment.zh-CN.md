@@ -9,6 +9,8 @@
 
 Apple Silicon 和 Intel 机型的 Desktop 发布版均要求 macOS 13 或更高版本。
 从源码构建 macOS Desktop 应用还需要 Xcode 命令行工具来编译麦克风采集代码。
+本机打包使用 `make package`。如直接使用 `mygo build -platform <os/arch>` 跨平台打包，
+请先执行 `bun tools/build-asr-helper.mjs <os/arch>`，将目标平台的可选长对话稿 helper 一并打包。
 
 ## Linux 发布版安装
 
@@ -86,8 +88,8 @@ X11/Wayland 桌面启动和硬件 GPU 仍需实机检查。
 
 Release 还会单独提供 `spool-server-VERSION-OS-ARCH.tar.gz`，覆盖 Linux、macOS、
 Windows 的 amd64/arm64。包内已有 Web/PWA 资源，不需要 GUI、GTK/WebKit 或 voxl，
-Linux 包附带 systemd 用户服务示例。安装与全部命令分组见
-[Server CLI 使用说明](server-cli.md)。
+Linux 包附带 systemd 用户服务示例。可选的 `spool-asr-helper` 有独立的运行时依赖，
+不影响主程序启动。安装与全部命令分组见 [Server CLI 使用说明](server-cli.md)。
 
 使用 `spool-server --help`、`spool-server help project` 或
 `spool-server project member set --help` 查看逐级帮助。无参数时显示帮助，启动服务

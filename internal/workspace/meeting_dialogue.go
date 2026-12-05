@@ -53,6 +53,13 @@ CREATE TABLE IF NOT EXISTS project_meeting_dialogue_progress (
  clusters TEXT NOT NULL,
  next_window INTEGER NOT NULL DEFAULT 0,
  line_count INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS project_meeting_dialogue_acoustics (
+ meeting_id TEXT NOT NULL REFERENCES project_meeting_dialogue(meeting_id) ON DELETE CASCADE,
+ window_idx INTEGER NOT NULL,
+ fingerprint TEXT NOT NULL DEFAULT '',
+ payload TEXT NOT NULL,
+ PRIMARY KEY(meeting_id,window_idx)
 );`
 
 func migrateMeetingDialogueSchema(db *sql.DB) error {
@@ -86,6 +93,17 @@ func migrateMeetingDialogueSchema(db *sql.DB) error {
 			if _, err := tx.Exec(`UPDATE project_meeting_dialogue SET status='pending',lease='',ready_at=0 WHERE status='running'`); err != nil {
 				return err
 			}
+		}
+	}
+	var hasFingerprint bool
+	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('project_meeting_dialogue_acoustics') WHERE name='fingerprint')`).Scan(&hasFingerprint); err != nil {
+		return err
+	}
+	if !hasFingerprint {
+		// Old acoustic vectors have no provenance; they cannot be compared with new ones.
+		if _, err := tx.Exec(`ALTER TABLE project_meeting_dialogue_acoustics ADD COLUMN fingerprint TEXT NOT NULL DEFAULT '';
+		 DELETE FROM project_meeting_dialogue_acoustics`); err != nil {
+			return err
 		}
 	}
 	return tx.Commit()
@@ -142,11 +160,21 @@ type meetingDialogueRequest struct {
 
 func canGenerateMeetingDialogue(m meetingRow) bool {
 	return m.CanManage && m.Status == meetingComplete && !m.Interrupted && m.LastSeq.Valid &&
-		m.LastSeq.Int64 > 0 && m.DurationMs > 0 && m.DurationMs <= asr.DialogueMaxDurationMs
+		m.LastSeq.Int64 > 0 && m.DurationMs > 0 && m.DurationMs <= asr.LongDialogueMaxDurationMs
 }
 
-func (a *App) meetingDialogueAvailable() bool {
-	return a.asr != nil && a.asr.DiarizationAvailable()
+// Compute the capability outside database transactions: the initial check can
+// start the local ASR helper to probe its runtime.
+func (a *App) meetingDialogueCapability() (available bool, durationLimit int) {
+	durationLimit = asr.DialogueMaxDurationMs
+	if a.asr != nil {
+		var long bool
+		available, long = a.asr.DialogueCapabilities()
+		if long {
+			durationLimit = asr.LongDialogueMaxDurationMs
+		}
+	}
+	return available, durationLimit
 }
 
 func (a *App) meetingDialogue(w http.ResponseWriter, r *http.Request, user, projectID, id string) {
@@ -162,9 +190,10 @@ func (a *App) meetingDialogue(w http.ResponseWriter, r *http.Request, user, proj
 				return
 			}
 		}
+		available, limit := a.meetingDialogueCapability()
 		result, err := meetingPage(ctx, a.store, user, projectID, id, func(tx *sql.Tx, m meetingRow) (meetingDialogueView, error) {
-			out := meetingDialogueView{Status: "idle", CanGenerate: canGenerateMeetingDialogue(m) && a.meetingDialogueAvailable(),
-				MaxSpeakers: asr.DialogueMaxSpeakers, MaxDurationMs: asr.DialogueMaxDurationMs, Segments: []meetingDialogueLine{}}
+			out := meetingDialogueView{Status: "idle", CanGenerate: canGenerateMeetingDialogue(m) && m.DurationMs <= limit && available,
+				MaxSpeakers: asr.DialogueMaxSpeakers, MaxDurationMs: limit, Segments: []meetingDialogueLine{}}
 			var names string
 			err := tx.QueryRowContext(ctx, `SELECT d.status,d.speaker_count,d.detected_speaker_count,d.revision,COALESCE(n.names,'[]') FROM project_meeting_dialogue d
 			 LEFT JOIN project_meeting_dialogue_names n ON n.meeting_id=d.meeting_id WHERE d.meeting_id=?`, id).
@@ -305,6 +334,7 @@ func (s *Store) renameMeetingDialogueSpeakers(ctx context.Context, user, project
 }
 
 func (a *App) queueMeetingDialogue(ctx context.Context, user, projectID, id string, body meetingDialogueRequest) (string, error) {
+	available, limit := a.meetingDialogueCapability()
 	tx, err := a.store.db.BeginTx(ctx, nil)
 	if err != nil {
 		return "", err
@@ -344,7 +374,7 @@ func (a *App) queueMeetingDialogue(ctx context.Context, user, projectID, id stri
 		}
 		return "", errMeetingDialogueConflict
 	}
-	if !canGenerateMeetingDialogue(m) || !a.meetingDialogueAvailable() {
+	if !canGenerateMeetingDialogue(m) || m.DurationMs > limit || !available {
 		return "", errMeetingDialogueUnavailable
 	}
 	ready, err := meetingDialogueRecordingReady(ctx, tx, m)

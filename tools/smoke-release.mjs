@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 import { releaseVersion } from "./prepare-release.mjs";
 import { extractSmokeArchive } from "./smoke-archive.mjs";
 import { createScratch, removeScratch } from "./test-scratch.mjs";
+import { asrHelperName } from "./build-asr-helper.mjs";
 
 export function verifySmokeReport(result, version, target) {
   assert.deepEqual(result, { version, target, native: true, web: true, chat_webview: true, single_window: true, full_window_chat: true, shared_presentation: true, settings_webview: true, management_bridge: true });
@@ -26,7 +27,10 @@ export async function smokeRelease(directory, target, env = process.env) {
     extractSmokeArchive(directory, `spool-${version}-${target}.tar.gz`, app);
     const executable = join(app, target.startsWith("darwin-") ? "Spool.app/Contents/MacOS/Spool" : target.startsWith("windows-") ? "Spool.exe" : "spool");
     if (!target.startsWith("windows-")) await chmod(executable, 0o755);
-    if (target.startsWith("darwin-")) execFileSync("codesign", ["--verify", "--deep", "--strict", join(app, "Spool.app")]);
+    const platform = target.split("-")[0];
+    const helper = join(app, platform === "darwin" ? "Spool.app/Contents/Resources" : "", asrHelperName(platform));
+    if (platform === "darwin") execFileSync("codesign", ["--verify", "--deep", "--strict", join(app, "Spool.app")]);
+    assert.match(execFileSync(helper, ["--version"], { env, encoding: "utf8", timeout: 10_000 }), /^spool-asr-helper\/\d+\s*$/);
     const child = spawn(executable, ["--release-smoke", report], { env, windowsHide: false, stdio: ["ignore", "pipe", "pipe"] });
     child.stdout.on("data", (data) => { output = (output + data).slice(-256 * 1024); });
     child.stderr.on("data", (data) => { output = (output + data).slice(-256 * 1024); });

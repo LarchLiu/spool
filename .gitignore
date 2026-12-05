@@ -7,6 +7,8 @@
 *.sqlite-wal
 *.sqlite-shm
 /mygo.ts
+/resources/*/spool-asr-helper
+/resources/*/spool-asr-helper.exe
 /.mygo/
 /smoke-results/
 .DS_Store

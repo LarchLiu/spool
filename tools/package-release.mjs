@@ -1,9 +1,10 @@
 import { execFileSync } from "node:child_process";
-import { readdir } from "node:fs/promises";
+import { readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { releaseVersion } from "./prepare-release.mjs";
 import { releaseTargets, installerName, serverArchiveName } from "./release-assets.mjs";
+import { asrHelperName } from "./build-asr-helper.mjs";
 
 function verifyMacOSMinimum(directory) {
   const contents = join(directory, "Spool.app", "Contents");
@@ -28,7 +29,11 @@ export async function packageRelease(target, env = process.env) {
   if (!entries.includes(target.startsWith("darwin-") ? "Spool.app" : target.startsWith("windows-") ? "Spool.exe" : "spool")) {
     throw new Error(`Missing application payload for ${target}`);
   }
-  if (target.startsWith("darwin-")) verifyMacOSMinimum(directory);
+  const platform = target.split("-")[0];
+  const helper = join(directory, platform === "darwin" ? "Spool.app/Contents/Resources" : "", asrHelperName(platform));
+  const info = await stat(helper).catch(() => null);
+  if (!info?.isFile() || (platform !== "windows" && (info.mode & 0o111) === 0)) throw new Error(`Missing executable ASR helper for ${target}`);
+  if (platform === "darwin") verifyMacOSMinimum(directory);
   // MyGo omits non-Linux archives without a private key. Package the same
   // installed payload here, leaving all long-lived signing keys out of builds.
   execFileSync("tar", ["-czf", archive, "--", ...entries], {

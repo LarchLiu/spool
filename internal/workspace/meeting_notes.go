@@ -358,7 +358,7 @@ func (a *App) startMeetingNotes(ctx context.Context, user, projectID, meetingID 
 	if a.updating {
 		return link, false, ErrUpdateInProgress
 	}
-	prompt, input, err := readMeetingNotesPrompt(ctx, tx, m)
+	evidence, input, err := readMeetingNotesEvidence(ctx, tx, m)
 	if err != nil {
 		return link, false, err
 	}
@@ -385,6 +385,7 @@ func (a *App) startMeetingNotes(ctx context.Context, user, projectID, meetingID 
 		Backend: backend, PermissionMode: meetingNotesPermissionMode(backend), Model: options.Model, ReasoningEffort: options.ReasoningEffort,
 		CreatedAt: now, UpdatedAt: now, Status: chatmodel.StatusRunning, ProjectPlugin: meetingNotesPlugin, OriginKind: "project_plugin",
 	}
+	prompt := evidence.initialPrompt()
 	turn := chatmodel.Turn{
 		ID: chatmodel.NewID(), UserID: user, Backend: chat.Backend, Prompt: prompt, PermissionMode: chat.PermissionMode,
 		RequestedModel: chat.Model, ReasoningEffort: chat.ReasoningEffort,
@@ -426,7 +427,14 @@ func (a *App) startMeetingNotes(ctx context.Context, user, projectID, meetingID 
 	go func() {
 		defer a.turns.Done()
 		defer a.releaseTurn(chat.ID, control)
-		if _, err := a.executeTurn(turnCtx, chat.ID, prompt, turn, nil, nil, nil); err != nil && !errors.Is(err, context.Canceled) {
+		ctx := turnCtx
+		if len(evidence.batches) > 1 {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, meetingNotesLongTimeout(len(evidence.batches)))
+			defer cancel()
+			ctx = context.WithValue(ctx, meetingNotesEvidenceKey{}, evidence)
+		}
+		if _, err := a.executeTurn(ctx, chat.ID, prompt, turn, nil, nil, nil); err != nil && !errors.Is(err, context.Canceled) {
 			// Provider failures can quote the prompt; never log their contents here.
 			log.Printf("event=meeting_notes_failed chat=%s", chat.ID)
 		}
@@ -467,134 +475,26 @@ func meetingHasCompleteRecording(ctx context.Context, tx *sql.Tx, m meetingRow) 
 	return !incomplete && count == m.LastSeq.Int64 && last == count, nil
 }
 
-func readMeetingNotesPrompt(ctx context.Context, tx *sql.Tx, m meetingRow) (string, meetingNotesInput, error) {
-	complete, err := meetingHasCompleteRecording(ctx, tx, m)
-	if err != nil {
-		return "", "", err
-	}
-	if !complete {
-		return "", "", errMeetingNotesIncomplete
-	}
-	var dialogueStatus string
-	var reviewPending bool
-	err = tx.QueryRowContext(ctx, `SELECT status,review_pending FROM project_meeting_dialogue WHERE meeting_id=?`, m.ID).Scan(&dialogueStatus, &reviewPending)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return "", "", err
-	}
-	if dialogueStatus == "pending" || dialogueStatus == "running" || reviewPending {
-		return "", "", errMeetingNotesDialogueBusy
-	}
-	input := meetingNotesTranscript
-	if dialogueStatus == "complete" {
-		// 用户填写的姓名仅用于对话稿显示。纪要证据采用最新归属及匿名编号。
-		const dialogue = `SELECT start_ms,end_ms,text,CASE COALESCE(corrected_speaker,speaker)
-			WHEN -1 THEN 'Overlapping speech' WHEN 0 THEN '' ELSE 'Speaker ' || COALESCE(corrected_speaker,speaker) END
-			FROM project_meeting_dialogue_lines WHERE meeting_id=? ORDER BY idx`
-		prompt, err := renderMeetingNotesPrompt(ctx, tx, m, meetingNotesDialogue, dialogue)
-		if !errors.Is(err, errMeetingNotesTooLong) {
-			return prompt, meetingNotesDialogue, err
-		}
-		input = meetingNotesTranscriptFallback
-	}
-	const transcript = `SELECT s.start_ms,s.end_ms,s.text,COALESCE(p.name,'') FROM project_meeting_segments s
-		LEFT JOIN project_meeting_speakers p ON p.meeting_id=s.meeting_id AND p.id=s.speaker
-		WHERE s.meeting_id=? ORDER BY s.start_ms,s.end_ms,s.seq,s.id`
-	prompt, err := renderMeetingNotesPrompt(ctx, tx, m, meetingNotesTranscript, transcript)
-	return prompt, input, err
-}
-
-func renderMeetingNotesPrompt(ctx context.Context, tx *sql.Tx, m meetingRow, field meetingNotesInput, query string) (string, error) {
-	title, err := json.Marshal(m.Title)
-	if err != nil {
-		return "", err
-	}
-	var rendered strings.Builder
-	rendered.WriteString(`{"title":`)
-	rendered.Write(title)
-	rendered.WriteString(`,"` + string(field) + `":[`)
-	rows, err := tx.QueryContext(ctx, query, m.ID)
-	if err != nil {
-		return "", err
-	}
-	defer rows.Close()
-	hasSpeech := false
-	for rows.Next() {
-		var segment struct {
-			StartMs int    `json:"start_ms"`
-			EndMs   int    `json:"end_ms"`
-			Text    string `json:"text"`
-			Speaker string `json:"speaker,omitempty"`
-		}
-		if err := rows.Scan(&segment.StartMs, &segment.EndMs, &segment.Text, &segment.Speaker); err != nil {
-			return "", err
-		}
-		if strings.TrimSpace(segment.Text) == "" {
-			continue
-		}
-		encoded, err := json.Marshal(segment)
-		if err != nil {
-			return "", err
-		}
-		if hasSpeech {
-			rendered.WriteByte(',')
-		}
-		if rendered.Len()+len(encoded)+len(`]}`) > chatmodel.MaxMessageBytes {
-			return "", errMeetingNotesTooLong
-		}
-		rendered.Write(encoded)
-		hasSpeech = true
-	}
-	if err := rows.Err(); err != nil {
-		return "", err
-	}
-	if !hasSpeech {
-		return "", errMeetingNotesEmpty
-	}
-	rendered.WriteString(`]}`)
-	return rendered.String(), nil
-}
-
 func (a *App) configureMeetingNotesTurn(ctx context.Context, chat chatmodel.Session, request *agent.AgentRequest) error {
-	// Recheck the original invocation immediately before handing its private
-	// transcript to the provider; project membership may have changed after
-	// the atomic admission.
-	if request.Backend != chat.Backend || request.WorkingDirectory != filepath.Join(a.store.Root(), "meeting-notes") {
+	if request.Backend != chat.Backend || request.Model != chat.Model || request.ReasoningEffort != chat.ReasoningEffort ||
+		request.WorkingDirectory != filepath.Join(a.store.Root(), "meeting-notes") {
 		return errMeetingNotesAgent
 	}
 	if _, err := meetingNotesDirectory(a.store.Root()); err != nil {
 		return err
 	}
-	tx, err := a.store.db.BeginTx(ctx, nil)
+	binary, err := a.authorizeMeetingNotesTurn(ctx, chat)
 	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	var allowed bool
-	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM project_meetings m
-		JOIN projects p ON p.id=m.project_id JOIN users u ON u.id=m.owner_id
-		JOIN project_members member ON member.project_id=p.id AND member.user_id=u.id
-		LEFT JOIN project_member_own_access own ON own.project_id=p.id AND own.user_id=u.id
-		WHERE m.notes_chat_id=? AND p.id=? AND u.id=? AND m.status=? AND m.is_interrupted=0 AND p.archived=0 AND u.disabled=0
-		AND COALESCE(own.access,'create')='create')`, chat.ID, chat.ProjectID, chat.UserID, meetingComplete).Scan(&allowed)
-	if err != nil {
-		return err
-	}
-	if !allowed {
-		return errMeetingForbidden
-	}
-	info, binary, err := a.meetingNotesAgent(ctx, tx, chat.Backend)
-	if err != nil {
-		return err
-	}
-	if request.Model != "" || request.ReasoningEffort != "" {
-		if err := validateMeetingNotesSelection(info, chatmodel.CodexOptions{Model: request.Model, ReasoningEffort: request.ReasoningEffort}); err != nil {
-			return err
-		}
-	}
-	if err := tx.Commit(); err != nil {
 		return err
 	}
 	request.Binary = binary
+	request.BeforeTranscript = func(ctx context.Context) error {
+		current, err := a.authorizeMeetingNotesTurn(ctx, chat)
+		if err == nil && current != binary {
+			return errMeetingNotesAgent
+		}
+		return err
+	}
 	request.PermissionMode = meetingNotesPermissionMode(chat.Backend)
 	request.SystemPrompt = meetingNotesInstructions
 	request.NotesOnly, request.StageReadOnly, request.ReapAfterTurn = true, true, true
@@ -603,6 +503,40 @@ func (a *App) configureMeetingNotesTurn(ctx context.Context, chat chatmodel.Sess
 		return chatmodel.ApprovalResponse{Allow: false}, nil
 	}
 	return nil
+}
+
+// Recheck owner access and the reserved selection before sending any evidence.
+func (a *App) authorizeMeetingNotesTurn(ctx context.Context, chat chatmodel.Session) (string, error) {
+	tx, err := a.store.db.BeginTx(ctx, nil)
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback()
+	var allowed bool
+	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM project_meetings m
+		JOIN projects p ON p.id=m.project_id JOIN users u ON u.id=m.owner_id
+		JOIN project_members member ON member.project_id=p.id AND member.user_id=u.id
+		JOIN sessions s ON s.id=m.notes_chat_id AND s.project_id=p.id AND s.user_id=u.id
+		LEFT JOIN project_member_own_access own ON own.project_id=p.id AND own.user_id=u.id
+		WHERE s.id=? AND p.id=? AND u.id=? AND m.status=? AND m.is_interrupted=0 AND p.archived=0 AND u.disabled=0
+		AND COALESCE(own.access,'create')='create' AND s.status=? AND s.backend=? AND s.model=? AND s.reasoning_effort=?)`,
+		chat.ID, chat.ProjectID, chat.UserID, meetingComplete, chatmodel.StatusRunning, chat.Backend, chat.Model, chat.ReasoningEffort).Scan(&allowed)
+	if err != nil {
+		return "", err
+	}
+	if !allowed {
+		return "", errMeetingForbidden
+	}
+	info, binary, err := a.meetingNotesAgent(ctx, tx, chat.Backend)
+	if err != nil {
+		return "", err
+	}
+	if chat.Model != "" || chat.ReasoningEffort != "" {
+		if err := validateMeetingNotesSelection(info, chatmodel.CodexOptions{Model: chat.Model, ReasoningEffort: chat.ReasoningEffort}); err != nil {
+			return "", err
+		}
+	}
+	return binary, tx.Commit()
 }
 
 // 在会议详情事务之外调用，聊天权限查询会使用同一个数据库连接。
@@ -655,47 +589,108 @@ func (a *App) meetingNotesReview(w http.ResponseWriter, r *http.Request, user, p
 }
 
 func (s *Store) readMeetingNotesResult(ctx context.Context, chat chatmodel.Session) (string, []meetingTaskSuggestion, error) {
+	return s.readMeetingNotesHistory(ctx, chat, false)
+}
+
+// Validate what the meeting will actually read, not the live chat overlay or
+// AgentResult.Text, which can contain commentary not present in the final answer.
+func (s *Store) validateMeetingNotesSynthesis(ctx context.Context, id string, result agent.AgentResult) error {
+	chat, ok := s.getSession(id)
+	if !ok {
+		return errMeetingNotesHistory
+	}
+	if chatmodel.ValidID(result.SessionID) {
+		if chat.NativeSessionID != result.SessionID {
+			chat.NativeSessionPath = ""
+		}
+		chat.NativeSessionID = result.SessionID
+	}
+	notes, _, err := s.readMeetingNotesHistory(ctx, chat, true)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err == nil && notes == "" {
+		return errors.New("invalid synthesized meeting notes result")
+	}
+	return err
+}
+
+func (s *Store) readMeetingNotesHistory(ctx context.Context, chat chatmodel.Session, requireSynthesis bool) (string, []meetingTaskSuggestion, error) {
 	// 原生文件是纪要结果的依据。普通聊天的分页窗口和运行时覆盖可能还没有同步到最终结果。
 	history, err := s.readNativeHistory(ctx, chat, false)
 	if err != nil {
 		return "", nil, errMeetingNotesHistory
 	}
-	notes, suggestions := meetingNotesOutput(remoteAgentFinalText(agent.AgentResult{Parts: history.Transcript.Parts}))
-	if notes == "" {
+	synthesized := len(history.Turns) == 1 && strings.HasPrefix(history.Turns[0].Prompt, meetingNotesSynthesisPrefix)
+	complete := !history.Transcript.Cut && len(history.Turns) == 1 && history.Turns[0].Prompt != "" && history.Turns[0].Status == chatmodel.StatusCompleted
+	if requireSynthesis && !synthesized || synthesized && !complete {
+		return "", nil, errMeetingNotesHistory
+	}
+	// Keep legacy single-request parsing, but reject invalid synthesized results
+	// as a whole so the review never silently drops an out-of-contract task.
+	notes, suggestions := parseMeetingNotesOutput(remoteAgentFinalText(agent.AgentResult{Parts: history.Transcript.Parts}), synthesized)
+	if notes == "" && !complete {
 		// 只有原生历史中唯一的纪要回合已结束，才能确认没有有效输出并允许重新生成。
-		if history.Transcript.Cut || len(history.Turns) != 1 || history.Turns[0].Prompt == "" || history.Turns[0].Status != chatmodel.StatusCompleted {
-			return "", nil, errMeetingNotesHistory
-		}
+		return "", nil, errMeetingNotesHistory
 	}
 	return notes, suggestions, nil
 }
 
-func meetingNotesOutput(raw string) (string, []meetingTaskSuggestion) {
+func parseMeetingNotesOutput(raw string, strict bool) (string, []meetingTaskSuggestion) {
 	suggestions := []meetingTaskSuggestion{}
 	text := strings.TrimSpace(raw)
-	if len(text) > chatmodel.MaxMessageBytes {
+	if len(text) > chatmodel.MaxMessageBytes || strict && len(raw) > chatmodel.MaxMessageBytes {
 		return "", suggestions
 	}
 	structured := text
 	if strings.HasPrefix(structured, "```json\n") && strings.HasSuffix(structured, "\n```") {
 		structured = strings.TrimSuffix(strings.TrimPrefix(structured, "```json\n"), "\n```")
 	}
+	type rawSuggestion struct {
+		Title       string  `json:"title"`
+		Description *string `json:"description"`
+	}
 	var out struct {
-		Notes           string                  `json:"notes"`
-		TaskSuggestions []meetingTaskSuggestion `json:"task_suggestions"`
+		Notes           string          `json:"notes"`
+		TaskSuggestions []rawSuggestion `json:"task_suggestions"`
 	}
 	decoder := json.NewDecoder(strings.NewReader(structured))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&out); err != nil || strings.TrimSpace(out.Notes) == "" || out.TaskSuggestions == nil || !errors.Is(decoder.Decode(new(any)), io.EOF) {
 		return "", suggestions
 	}
-	for _, item := range out.TaskSuggestions {
-		item.Title, item.Description = strings.TrimSpace(item.Title), strings.TrimSpace(item.Description)
+	const maxSuggestions = 12
+	if strict && len(out.TaskSuggestions) > maxSuggestions {
+		return "", suggestions
+	}
+	seen := make(map[meetingTaskSuggestion]bool)
+	for _, raw := range out.TaskSuggestions {
+		item := meetingTaskSuggestion{Title: strings.TrimSpace(raw.Title)}
+		if raw.Description != nil {
+			item.Description = strings.TrimSpace(*raw.Description)
+		} else if strict {
+			return "", []meetingTaskSuggestion{}
+		}
 		if item.Title == "" || len(item.Title) > 640 || strings.ContainsAny(item.Title, "\x00\r\n") || len(item.Description) > 65536 || strings.ContainsRune(item.Description, '\x00') {
+			if strict {
+				return "", []meetingTaskSuggestion{}
+			}
 			continue
 		}
+		if strict {
+			// The synthesis handles semantic duplicates. Also collapse identical
+			// drafts deterministically without conflating different commitments.
+			key := meetingTaskSuggestion{
+				Title:       strings.ToLower(strings.Join(strings.Fields(item.Title), " ")),
+				Description: strings.ToLower(strings.Join(strings.Fields(item.Description), " ")),
+			}
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+		}
 		suggestions = append(suggestions, item)
-		if len(suggestions) == 12 {
+		if len(suggestions) == maxSuggestions {
 			break
 		}
 	}

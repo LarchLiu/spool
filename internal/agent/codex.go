@@ -279,11 +279,12 @@ func (p *agentProcess) runCodex(ctx context.Context, request AgentRequest, emit 
 				overrides["mcp_servers."+name+".enabled"] = false
 			}
 			if request.NotesOnly {
+				params["allowProviderModelFallback"] = false
 				for _, feature := range []string{"apps", "browser_use", "computer_use", "default_mode_request_user_input", "goals", "image_generation", "hooks", "memories", "multi_agent_v2", "plugins", "request_permissions_tool", "shell_tool", "skill_mcp_dependency_install", "skill_search", "unified_exec", "view_image"} {
 					overrides["features."+feature] = false
 				}
 			}
-			if request.DialogueReview {
+			if request.ephemeralMeetingSession() {
 				for _, feature := range []string{"apply_patch_freeform", "code_mode", "standalone_web_search"} {
 					overrides["features."+feature] = false
 				}
@@ -292,10 +293,9 @@ func (p *agentProcess) runCodex(ctx context.Context, request AgentRequest, emit 
 				overrides["tools.experimental_request_user_input.enabled"] = false
 				overrides["tools.update_plan.enabled"] = false
 				params["dynamicTools"] = []any{}
-				params["allowProviderModelFallback"] = false
 			}
 			params["config"] = overrides
-			params["sandbox"], params["approvalPolicy"], params["ephemeral"] = "read-only", "never", request.SummaryOnly || request.DialogueReview
+			params["sandbox"], params["approvalPolicy"], params["ephemeral"] = "read-only", "never", request.SummaryOnly || request.ephemeralMeetingSession()
 			params["baseInstructions"] = request.SystemPrompt
 		}
 		if request.MCP != nil && !request.SummaryOnly {
@@ -469,15 +469,15 @@ func (p *agentProcess) runCodex(ctx context.Context, request AgentRequest, emit 
 		method = "review/start"
 		params = map[string]any{"threadId": p.sessionID, "target": reviewTarget, "delivery": "inline"}
 	}
-	if request.DialogueReview {
+	if request.ephemeralMeetingSession() {
 		mcp, err := p.codexRPC(ctx, "mcpServerStatus/list", map[string]any{"threadId": p.sessionID})
 		servers, ok := mcp["data"].([]any)
 		if err != nil || !ok || len(servers) != 0 || mcp["nextCursor"] != nil {
 			return result, errors.New("could not verify that Codex MCP is disabled; no message was sent"), false
 		}
-		if err := request.BeforeTranscript(ctx); err != nil {
-			return result, err, false
-		}
+	}
+	if err := request.checkBeforeTranscript(ctx); err != nil {
+		return result, err, false
 	}
 	response, err := p.codexRPC(ctx, method, params)
 	if err != nil {

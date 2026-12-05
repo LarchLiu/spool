@@ -38,19 +38,21 @@ var (
 )
 
 type Status struct {
-	Installed           bool   `json:"installed"`
-	Installing          bool   `json:"installing"`
-	Running             bool   `json:"running"`
-	Directory           string `json:"directory"`
-	Runtime             string `json:"runtime,omitempty"`
-	RuntimeVersion      string `json:"runtime_version,omitempty"`
-	Model               string `json:"model,omitempty"`
-	Error               string `json:"error,omitempty"`
-	InstallStep         string `json:"install_step,omitempty"`
-	DialogueInstalled   bool   `json:"dialogue_installed"`
-	DialogueInstalling  bool   `json:"dialogue_installing"`
-	DialogueInstallStep string `json:"dialogue_install_step,omitempty"`
-	DialogueError       string `json:"dialogue_error,omitempty"`
+	Installed                      bool   `json:"installed"`
+	Installing                     bool   `json:"installing"`
+	Running                        bool   `json:"running"`
+	Directory                      string `json:"directory"`
+	Runtime                        string `json:"runtime,omitempty"`
+	RuntimeVersion                 string `json:"runtime_version,omitempty"`
+	Model                          string `json:"model,omitempty"`
+	Error                          string `json:"error,omitempty"`
+	InstallStep                    string `json:"install_step,omitempty"`
+	DialogueInstalled              bool   `json:"dialogue_installed"`
+	DialogueLongInstalled          bool   `json:"dialogue_long_installed"`
+	DialogueOnlineInstallAvailable bool   `json:"dialogue_online_install_available"`
+	DialogueInstalling             bool   `json:"dialogue_installing"`
+	DialogueInstallStep            string `json:"dialogue_install_step,omitempty"`
+	DialogueError                  string `json:"dialogue_error,omitempty"`
 	// StorageUnavailable is set by the host when voice files cannot be managed.
 	StorageUnavailable bool `json:"storage_unavailable,omitempty"`
 }
@@ -92,6 +94,12 @@ type Manager struct {
 	runtimeURL        string
 	modelURL          string
 	vadURL            string
+
+	embeddingHelper     string
+	probeSlot           chan struct{}
+	embeddingProbe      embeddingProbe
+	fingerprintMu       sync.Mutex
+	acousticFingerprint acousticFingerprint
 }
 
 func New(root string, changed func()) *Manager {
@@ -101,6 +109,8 @@ func New(root string, changed func()) *Manager {
 		sem:               make(chan struct{}, 2),
 		transcribeTimeout: 45 * time.Second,
 		vadThresholdMs:    vadThresholdMs,
+		embeddingHelper:   installedSpeakerEmbeddingHelper(),
+		probeSlot:         make(chan struct{}, 1),
 	}
 }
 
@@ -164,9 +174,57 @@ func (m *Manager) installedOnDisk() bool {
 	return isRegularFile(m.offlineBinary()) && isRegularFile(m.modelPath()) && isRegularFile(m.tokensPath())
 }
 
-func (m *Manager) Status() Status {
+// BaseStatus reports installed speech recognition and short-dialogue
+// resources without starting the optional native embedding helper.
+func (m *Manager) BaseStatus() Status {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	v, _ := m.statusLocked()
+	return v
+}
+
+func (m *Manager) Status() Status {
+	v, _ := m.dialogueStatus(false)
+	return v
+}
+
+// DialogueCapabilities returns enabled short- and long-dialogue support from
+// the same snapshot and native capability check used by local settings.
+func (m *Manager) DialogueCapabilities() (available, longAvailable bool) {
+	status, usable := m.dialogueStatus(true)
+	return usable && status.DialogueInstalled, usable && status.DialogueLongInstalled
+}
+
+func (m *Manager) dialogueStatus(requireEnabled bool) (Status, bool) {
+	m.mu.Lock()
+	status, files := m.statusLocked()
+	usable := m.enabled && !m.mutating
+	if !status.DialogueInstalled || (requireEnabled && !usable) {
+		m.mu.Unlock()
+		return status, usable
+	}
+	install, ok := m.embeddingInstallation(files)
+	m.mu.Unlock()
+	if !ok {
+		return status, usable
+	}
+	probe := m.embeddingCapabilities(context.Background(), install)
+	// Do not hold the manager lock across a child process, or combine an
+	// old result with a different layout published while the probe ran.
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	status, files = m.statusLocked()
+	usable = m.enabled && !m.mutating
+	if status.DialogueInstalled && probe.ok {
+		if latest, ok := m.embeddingInstallation(files); ok && latest == install {
+			assets, err := latest.assets()
+			status.DialogueLongInstalled = err == nil && sameDialogueAssets(assets, probe.assets)
+		}
+	}
+	return status, usable
+}
+
+func (m *Manager) statusLocked() (Status, diarizationFiles) {
 	v := m.status
 	v.Directory = m.root
 	v.Runtime = RuntimeName
@@ -174,8 +232,13 @@ func (m *Manager) Status() Status {
 	v.Model = ModelName
 	v.Running = m.active > 0
 	v.Installed = m.transcriber != nil || m.installedOnDisk()
-	v.DialogueInstalled = m.transcriber == nil && v.Installed && m.diarizationFiles().available()
-	return v
+	v.DialogueOnlineInstallAvailable = m.DialogueOnlineInstallAvailable()
+	var files diarizationFiles
+	if m.transcriber == nil && v.Installed {
+		files = m.diarizationFiles()
+		v.DialogueInstalled = files.available()
+	}
+	return v, files
 }
 
 func (m *Manager) SetEnabled(enabled bool) {

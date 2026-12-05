@@ -215,6 +215,20 @@ func (m *Manager) installWithClient(ctx context.Context, opts InstallOptions, cl
 	return asrRelease.publish(stage, m.root)
 }
 
+// DialogueOnlineInstallAvailable is the shared installer archive capability.
+// Offline imports remain supported even when no downloadable runtime exists.
+func (m *Manager) DialogueOnlineInstallAvailable() bool {
+	_, err := m.runtimeArchiveURL()
+	return err == nil
+}
+
+func (m *Manager) runtimeArchiveURL() (string, error) {
+	if m.runtimeURL != "" {
+		return m.runtimeURL, nil
+	}
+	return defaultRuntimeArchiveURL(runtime.GOOS, runtime.GOARCH)
+}
+
 func (m *Manager) stageRuntime(ctx context.Context, client *http.Client, stage, binDir, libDir, binaryDir string, matchBinary func(string) bool, setStep func(string)) error {
 	if binaryDir != "" {
 		setStep("Importing local sherpa-onnx binaries")
@@ -222,13 +236,9 @@ func (m *Manager) stageRuntime(ctx context.Context, client *http.Client, stage, 
 			return err
 		}
 	} else {
-		runtimeURL := m.runtimeURL
-		if runtimeURL == "" {
-			var err error
-			runtimeURL, err = defaultRuntimeArchiveURL(runtime.GOOS, runtime.GOARCH)
-			if err != nil {
-				return err
-			}
+		runtimeURL, err := m.runtimeArchiveURL()
+		if err != nil {
+			return err
 		}
 		setStep("Downloading sherpa-onnx runtime")
 		archivePath := filepath.Join(stage, "runtime.tar.bz2")

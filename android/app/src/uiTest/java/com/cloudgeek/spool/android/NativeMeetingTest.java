@@ -1041,7 +1041,7 @@ public class NativeMeetingTest {
                 assertEquals("claude-model", api.model);
                 assertEquals("low", api.effort);
                 String credit = ui.t("meetings.notesGeneratedBy", "agent", "Claude Code · claude-model · " + ui.t("Low"));
-                String inputLabel = "Input: Original transcript (the dialogue draft exceeded the 128 KiB limit)";
+                String inputLabel = "Input: Original transcript (the dialogue draft exceeded the processing limit)";
                 assertText(root, inputLabel);
                 assertText(root, "Review milestones");
                 assertText(root, "Confirm the release dates.");
@@ -1192,8 +1192,19 @@ public class NativeMeetingTest {
                         .mapToObj(i -> tabs.tabs.getChildAt(i).getTag()).toList());
                 assertText(root, "Original transcript");
                 assertEquals(0, api.reads.size());
+                api.duration = 90 * 60_000L;
+                idle(4_001);
                 assertText(root, ui.t("meetings.dialogue")).performClick(); idle(0);
                 String generate = ui.t("meetings.dialogueGenerate");
+                String limit = ui.t("meetings.dialogueDurationLimit", "minutes", 60);
+                assertText(root, limit);
+                assertNull(find(root, v -> v instanceof TextView t && generate.contentEquals(t.getText())));
+                api.maxDuration = 180 * 60_000L;
+                idle(4_001);
+                assertNull(find(root, v -> v instanceof TextView t && limit.contentEquals(t.getText())));
+                assertTrue(assertText(root, generate).isEnabled());
+                api.duration = 6_000;
+                idle(4_001);
                 assertText(root, generate).performClick(); idle(0);
                 NativeDialog picker = latestNotesDialog();
                 View confirm = assertText(picker.actions, generate);
@@ -1360,6 +1371,7 @@ public class NativeMeetingTest {
     private static final class DialogueApi implements NativeMeetingApi {
         String status = "idle", review = "idle";
         int revision = 1, generations, nameEdits, detectedSpeakerCount;
+        long duration = 6_000, maxDuration = 60 * 60_000L;
         boolean reviewUnavailable;
         JSONObject generation;
         JSONArray names = new JSONArray();
@@ -1373,7 +1385,7 @@ public class NativeMeetingTest {
         @Override public JSONObject request(String id, String action, JSONObject body) throws Exception {
             assertEquals("meeting", id);
             return switch (action) {
-                case "read" -> new JSONObject().put("status", "complete").put("can_manage", true).put("duration_ms", 6_000)
+                case "read" -> new JSONObject().put("status", "complete").put("can_manage", true).put("duration_ms", duration)
                         .put("chunks", new JSONArray().put(new JSONObject().put("seq", 1).put("offset_ms", 0).put("duration_ms", 3_000))
                                 .put(new JSONObject().put("seq", 2).put("offset_ms", 3_000).put("duration_ms", 3_000)))
                         .put("speakers", new JSONObject().put("historic", "Historic name"))
@@ -1387,8 +1399,8 @@ public class NativeMeetingTest {
                 case "dialogue" -> {
                     long after = body == null ? 0 : body.getLong("after");
                     reads.add(after);
-                    var page = new JSONObject().put("status", status).put("can_generate", status.equals("idle") || status.equals("failed"))
-                            .put("max_speakers", 4).put("speaker_count", names.length()).put("speaker_names", names)
+                    var page = new JSONObject().put("status", status).put("can_generate", duration <= maxDuration && (status.equals("idle") || status.equals("failed")))
+                            .put("max_duration_ms", maxDuration).put("max_speakers", 4).put("speaker_count", names.length()).put("speaker_names", names)
                             .put("can_edit_speaker_names", status.equals("complete")).put("revision", revision);
                     if (detectedSpeakerCount > 0) {
                         page.put("requested_speaker_count", 3).put("detected_speaker_count", detectedSpeakerCount)

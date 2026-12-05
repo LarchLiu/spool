@@ -39,10 +39,12 @@ type AgentRequest struct {
 	// session. Native history remains available for the read-only review chat.
 	// It requires StageReadOnly and ReapAfterTurn, with no grants or attachments.
 	NotesOnly bool
-	// DialogueReview uses NotesOnly isolation with a server-owned correction
-	// schema and no native history. BeforeTranscript is a final authorization
-	// check after CLI initialization, immediately before sending private data.
-	DialogueReview   bool
+	// DialogueReview and EphemeralNotes use NotesOnly isolation without native
+	// history. DialogueReview uses a separate correction schema.
+	DialogueReview bool
+	EphemeralNotes bool
+	// BeforeTranscript is required for NotesOnly. It rechecks authorization
+	// after CLI initialization, immediately before submitting input.
 	BeforeTranscript func(context.Context) error
 	SystemPrompt     string
 	// StageReadOnly is an enforced provider policy for independent task review.
@@ -53,10 +55,15 @@ type AgentRequest struct {
 	MCP           *MCPServer
 }
 
+func (request AgentRequest) ephemeralMeetingSession() bool {
+	return request.DialogueReview || request.EphemeralNotes
+}
+
 // validateMeetingNotesRequest also runs before choosing a provider process.
 func validateMeetingNotesRequest(request AgentRequest) error {
-	if request.DialogueReview && (!request.NotesOnly || request.BeforeTranscript == nil) || !request.DialogueReview && request.BeforeTranscript != nil {
-		return fmt.Errorf("dialogue review requires notes-only isolation and a transcript authorization check; no message was sent")
+	ephemeral := request.ephemeralMeetingSession()
+	if request.DialogueReview && request.EphemeralNotes || ephemeral && !request.NotesOnly || request.NotesOnly != (request.BeforeTranscript != nil) {
+		return fmt.Errorf("meeting processing requires notes-only isolation and a transcript authorization check; no message was sent")
 	}
 	if request.NotesOnly && (!request.Backend.Valid() || !request.StageReadOnly || !request.ReapAfterTurn ||
 		request.SummaryOnly || request.SystemPrompt == "" || request.NativeSessionID != "" || request.NativeSessionPath != "" ||
@@ -65,6 +72,15 @@ func validateMeetingNotesRequest(request AgentRequest) error {
 		return fmt.Errorf("meeting notes require a fresh, isolated agent session and transcript JSON; no message was sent")
 	}
 	return nil
+}
+
+func (request AgentRequest) checkBeforeTranscript(ctx context.Context) error {
+	if request.BeforeTranscript != nil {
+		if err := request.BeforeTranscript(ctx); err != nil {
+			return err
+		}
+	}
+	return ctx.Err()
 }
 
 // MCPServer is an application-owned local capability. Its token stays the same

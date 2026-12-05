@@ -150,6 +150,9 @@ jobs:
             -X spool/internal/appupdate.releaseRepository=${{ github.repository }}
             -X spool/internal/appupdate.releasePublicKey=${{ vars.MYGO_UPDATER_PUBLIC_KEY }}
         run: |
+          if [ -f tools/build-asr-helper.mjs ]; then
+            bun tools/build-asr-helper.mjs "$TARGET_PLATFORM"
+          fi
           set -- go run github.com/egoist/mygo/cmd/mygo@v0.10.0 build -platform "$TARGET_PLATFORM" -skip-build-command -sign - -skip-notarize
           # Older source commits do not contain the desktop environment helper.
           if [ -f tools/desktop-build-env.sh ]; then

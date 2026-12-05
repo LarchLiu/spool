@@ -8,6 +8,8 @@ import { releaseVersion } from "./prepare-release.mjs";
 import { serverArchiveName } from "./release-assets.mjs";
 import { extractSmokeArchive } from "./smoke-archive.mjs";
 import { createScratch, removeScratch } from "./test-scratch.mjs";
+import { asrHelperName } from "./build-asr-helper.mjs";
+import { checkStaticELF } from "./check-static-elf.mjs";
 
 export async function smokeServer(directory, target, env = process.env) {
   const native = `${process.platform === "win32" ? "windows" : process.platform}-${process.arch === "x64" ? "amd64" : process.arch}`;
@@ -22,7 +24,9 @@ export async function smokeServer(directory, target, env = process.env) {
     await Promise.all(["tmp", "app", "home", "project"].map((name) => mkdir(join(run, name))));
     const app = join(run, "app");
     extractSmokeArchive(directory, serverArchiveName(version, target), app);
-    const binary = join(app, target.startsWith("windows-") ? "spool-server.exe" : "spool-server");
+    const platform = target.split("-")[0];
+    const binary = join(app, platform === "windows" ? "spool-server.exe" : "spool-server");
+    if (platform === "linux") checkStaticELF(binary);
     const isolated = {
       ...env, DISPLAY: "", WAYLAND_DISPLAY: "", HOME: join(run, "home"), USERPROFILE: join(run, "home"),
       SPOOL_HOME: join(run, "data"), CODEX_HOME: join(run, "home/codex"), CLAUDE_CONFIG_DIR: join(run, "home/claude"),
@@ -30,6 +34,7 @@ export async function smokeServer(directory, target, env = process.env) {
       SPOOL_RELAY_REGISTRATION_TOKEN: "", TMPDIR: join(run, "tmp"), TMP: join(run, "tmp"), TEMP: join(run, "tmp"),
     };
     const command = (...args) => execFileSync(binary, args, { env: isolated, encoding: "utf8", timeout: 30_000 });
+    assert.match(execFileSync(join(app, asrHelperName(platform)), ["--version"], { env: isolated, encoding: "utf8", timeout: 10_000 }), /^spool-asr-helper\/\d+\s*$/);
     assert.match(command("--help"), /Spool server/);
     assert.match(command("help", "project", "member", "set"), /--?own-access/);
     assert.match(command("help", "voxl", "install"), /--?binary/);

@@ -402,6 +402,7 @@ func (s *Service) reclaimVoiceLocked() error {
 }
 
 func (s *Service) Status() ServiceStatus {
+	asrStatus := s.localASRStatus()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	settings, err := s.Store.Settings()
@@ -437,7 +438,7 @@ func (s *Service) Status() ServiceStatus {
 	if s.desktop != nil {
 		desktopStatus = s.desktop.Status()
 	}
-	asrStatus := s.asrStatusLocked()
+	asrStatus = s.withVoiceStorageStatusLocked(asrStatus)
 	relayStatus := RelayStatus{State: "disabled"}
 	if settings.RelayEnabled {
 		relayStatus.State = "stopped"

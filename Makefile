@@ -14,16 +14,19 @@ web: branding
 	bun run --bun --cwd web build
 
 dev: web
+	bun tools/build-asr-helper.mjs native
 	$(DESKTOP_BUILD) go run github.com/egoist/mygo/cmd/mygo@v0.10.0 dev
 
 branding:
 	go run ./tools/branding.go
 
 desktop: web
+	bun tools/build-asr-helper.mjs native build
 	$(DESKTOP_BUILD) go build -ldflags "-X github.com/egoist/mygo.production=1" -o build/spool-desktop ./cmd/desktop
 
 server: web
-	go build -ldflags "-X main.production=1" -o build/spool-server ./cmd/server
+	bun tools/build-asr-helper.mjs native build
+	CGO_ENABLED=0 go build -ldflags "-X main.production=1" -o build/spool-server ./cmd/server
 
 # Full ordinary checks are explicit; use the scoped targets during development.
 test: test-tools test-web test-go vet-go

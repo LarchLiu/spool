@@ -28,6 +28,14 @@ type DialogueToken struct {
 
 const DialogueBatchSize = 8
 
+// DialogueRecognitionAvailable reports whether native SenseVoice token
+// recognition can run, independently of the optional speaker diarizer.
+func (m *Manager) DialogueRecognitionAvailable() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.transcriber == nil && m.availableLocked()
+}
+
 // TranscribeDialogueBatch 保留 SenseVoice 离线输出的 token 时间戳。和会后分离一样让位于实时转录。
 func (m *Manager) TranscribeDialogueBatch(ctx context.Context, windows []DialogueWindow) (result [][]DialogueToken, err error) {
 	if len(windows) == 0 || len(windows) > DialogueBatchSize {

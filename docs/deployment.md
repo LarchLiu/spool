@@ -10,7 +10,10 @@ For signed Desktop updates and compatibility between releases, see
 
 The packaged Desktop app requires macOS 13 or later on Apple Silicon and Intel.
 Source builds of the macOS Desktop app also need Xcode Command Line Tools for
-microphone capture.
+microphone capture. Use `make package` for a native Desktop package. When calling
+`mygo build -platform <os/arch>` directly for a different target, first run
+`bun tools/build-asr-helper.mjs <os/arch>` so the package includes the target's
+optional long-dialogue helper.
 
 ## Linux release installation
 
@@ -110,8 +113,10 @@ Desktop or server instance can own a data directory at a time.
 Releases also include separate `spool-server-VERSION-OS-ARCH.tar.gz` archives for
 all six desktop OS/architecture targets. These contain the headless CLI and
 embedded Web/PWA assets; no GUI, GTK/WebKit or voxl is needed. Linux archives
-include a systemd user service example. See the [Server CLI guide](server-cli.md)
-for installation, local administration, all command groups and service setup.
+include a systemd user service example. The optional `spool-asr-helper` binary
+has separate runtime dependencies and is not needed to start the server. See
+the [Server CLI guide](server-cli.md) for installation, local administration,
+all command groups and service setup.
 
 Use `spool-server --help`, `spool-server help project`, or
 `spool-server project member set --help` for nested help. Run `serve` explicitly;

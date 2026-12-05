@@ -1341,6 +1341,9 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 		if isNotes {
 			// Restricted runs never change the normal project chat permission preference.
 			result.PermissionMode = ""
+			if runErr == nil && strings.HasPrefix(turn.Prompt, meetingNotesSynthesisPrefix) {
+				runErr = a.store.validateMeetingNotesSynthesis(ctx, id, result)
+			}
 			if runErr != nil && !errors.Is(runErr, context.Canceled) {
 				runErr = errors.New("Meeting notes generation failed. Check the configured Agent.")
 			}
@@ -1508,6 +1511,9 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 	}
 	if isNotes {
 		if err := a.configureMeetingNotesTurn(ctx, chat, &request); err != nil {
+			return finish(agent.AgentResult{}, err)
+		}
+		if err := a.runMeetingNotesBatches(ctx, chat, &turn, &request); err != nil {
 			return finish(agent.AgentResult{}, err)
 		}
 	}

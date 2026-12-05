@@ -39,6 +39,9 @@ var dialogueRelease = installRelease{backupDir: ".dialogue-install-rollback", en
 // InstallDialogue installs the optional speaker diarization runtime and models.
 // Basic ASR remains available while the new resources are staged.
 func (m *Manager) InstallDialogue(ctx context.Context, opts InstallOptions) error {
+	if err := m.checkDialogueInstallOptions(opts); err != nil {
+		return err
+	}
 	if err := m.beginDialogueInstall(); err != nil {
 		return err
 	}
@@ -47,6 +50,9 @@ func (m *Manager) InstallDialogue(ctx context.Context, opts InstallOptions) erro
 
 // BeginInstallDialogue reserves the installer and runs it in the background.
 func (m *Manager) BeginInstallDialogue(ctx context.Context, opts InstallOptions, done func()) error {
+	if err := m.checkDialogueInstallOptions(opts); err != nil {
+		return err
+	}
 	if err := m.beginDialogueInstall(); err != nil {
 		return err
 	}
@@ -57,6 +63,14 @@ func (m *Manager) BeginInstallDialogue(ctx context.Context, opts InstallOptions,
 		_ = m.installDialogue(ctx, opts, &http.Client{Timeout: 15 * time.Minute})
 	}()
 	return nil
+}
+
+func (m *Manager) checkDialogueInstallOptions(opts InstallOptions) error {
+	if opts.BinaryDir != "" {
+		return nil
+	}
+	_, err := m.runtimeArchiveURL()
+	return err
 }
 
 func (m *Manager) beginDialogueInstall() error {

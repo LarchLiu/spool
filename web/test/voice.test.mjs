@@ -289,7 +289,7 @@ test("ASRSettings shows dialogue installation state independently of voice input
           },
         },
         run: async () => {},
-        t,
+        t: (text, values) => text.replace(/\{(\w+)\}/g, (match, key) => values?.[key] ?? match),
       }),
     );
   const installing = render({
@@ -319,12 +319,38 @@ test("ASRSettings shows dialogue installation state independently of voice input
     /<button type="button">Retry dialogue resource installation</,
   );
 
-  const ready = render({ dialogue_installed: true });
-  assert.equal(ready.match(/role="status">Ready</g)?.length, 2);
-  assert.doesNotMatch(
-    ready,
-    /Install dialogue resources|Retry dialogue resource installation/,
-  );
+  for (const resourceState of [
+    { dialogue_installed: true },
+    { dialogue_installed: true, dialogue_long_installed: true },
+  ]) {
+    const ready = render(resourceState);
+    assert.equal(ready.match(/role="status">Ready</g)?.length, 2);
+    assert.doesNotMatch(
+      ready,
+      /Install dialogue resources|Retry dialogue resource installation|Update dialogue resources/,
+    );
+  }
+  const shortOnly = render({
+    dialogue_installed: true,
+    dialogue_long_installed: false,
+    dialogue_online_install_available: true,
+  });
+  assert.match(shortOnly, /<button type="button">Update dialogue resources</);
+  for (const resourceState of [
+    { dialogue_installed: false },
+    { dialogue_installed: true, dialogue_long_installed: false },
+    { dialogue_error: "Speaker model download failed" },
+  ]) {
+    const offline = render({ ...resourceState, dialogue_online_install_available: false });
+    assert.match(offline, /spool-server asr install-dialogue --binary-dir … --model-dir …/);
+    assert.doesNotMatch(offline, /<button[^>]*>(Install|Update) dialogue resources|<button[^>]*>Retry dialogue resource installation/);
+  }
+  const offlineReady = render({
+    dialogue_installed: true,
+    dialogue_long_installed: true,
+    dialogue_online_install_available: false,
+  });
+  assert.doesNotMatch(offlineReady, /spool-server asr install-dialogue/);
 });
 
 test("ASRSettings renders install, uninstall, toggle, and upstream license links", () => {

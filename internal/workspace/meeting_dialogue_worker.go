@@ -75,53 +75,52 @@ func (s *Store) renewMeetingDialogue(ctx context.Context, job meetingDialogueJob
 		now.Add(meetingDialogueLeaseTTL).UnixMilli(), job.id, job.lease, now.UnixMilli()))
 }
 
+var (
+	errMeetingDialogueAcousticsUnavailable   = errors.New("meeting dialogue acoustic resources are unavailable")
+	errMeetingDialogueRecognitionUnavailable = errors.New("meeting dialogue recognition resources are temporarily unavailable")
+)
+
+type meetingDialogueInference struct {
+	split                dialogueSplitter
+	recognize            func(context.Context, []asr.DialogueWindow) ([][]asr.DialogueToken, error)
+	embed                dialogueEmbedder
+	acousticFingerprint  func(context.Context) (string, error)
+	checkAcoustics       func(long bool) error
+	recognitionAvailable func() bool
+}
+
 func (a *App) runMeetingDialogue(ctx context.Context) (bool, error) {
 	if a.asr == nil {
 		return false, nil
 	}
-	if !a.meetingDialogueAvailable() {
-		status := a.asr.Status()
-		if status.Installing || status.DialogueInstalling || (a.asr.Enabled() && status.DialogueInstalled) {
-			return false, nil
-		}
-		return a.store.failUnavailableMeetingDialogues(ctx)
-	}
-	return a.store.runMeetingDialogue(ctx, a.asr.DiarizeDialogue, a.asr.TranscribeDialogueBatch)
+	return a.store.runMeetingDialoguePass(ctx, meetingDialogueInference{
+		split:                a.asr.DiarizeDialogue,
+		recognize:            a.asr.TranscribeDialogueBatch,
+		embed:                a.asr.SpeakerEmbeddings,
+		acousticFingerprint:  a.asr.DialogueAcousticFingerprint,
+		recognitionAvailable: a.asr.DialogueRecognitionAvailable,
+		checkAcoustics: func(long bool) error {
+			if long {
+				if a.asr.SpeakerEmbeddingsAvailable() {
+					return nil
+				}
+			} else if a.asr.DiarizationAvailable() {
+				return nil
+			}
+			status := a.asr.BaseStatus()
+			if status.Installing || status.DialogueInstalling {
+				return asr.ErrUnavailable
+			}
+			return errMeetingDialogueAcousticsUnavailable
+		},
+	})
 }
 
-func (s *Store) failUnavailableMeetingDialogues(ctx context.Context) (bool, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return false, err
-	}
-	defer tx.Rollback()
-	// 禁用或卸载后释放等待中的纪要，清理尚未发布的文本。
-	rows, err := tx.QueryContext(ctx, `UPDATE project_meeting_dialogue SET status='failed',lease='',ready_at=0
-	 WHERE status='pending' OR (status='running' AND ready_at<=?) RETURNING meeting_id`, time.Now().UnixMilli())
-	if err != nil {
-		return false, err
-	}
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return false, err
-		}
-		ids = append(ids, id)
-	}
-	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
-		return false, err
-	}
-	for _, id := range ids {
-		if err := clearMeetingDialogueProgress(ctx, tx, id); err != nil {
-			return false, err
-		}
-	}
-	return len(ids) != 0, tx.Commit()
+func (s *Store) runMeetingDialogue(ctx context.Context, split dialogueSplitter, recognize func(context.Context, []asr.DialogueWindow) ([][]asr.DialogueToken, error)) (bool, error) {
+	return s.runMeetingDialoguePass(ctx, meetingDialogueInference{split: split, recognize: recognize})
 }
 
-func (s *Store) runMeetingDialogue(ctx context.Context, split func(context.Context, string, int, int) ([]asr.SpeakerTurn, error), recognize func(context.Context, []asr.DialogueWindow) ([][]asr.DialogueToken, error)) (bool, error) {
+func (s *Store) runMeetingDialoguePass(ctx context.Context, inference meetingDialogueInference) (bool, error) {
 	job, err := s.claimMeetingDialogue(ctx)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
@@ -129,7 +128,11 @@ func (s *Store) runMeetingDialogue(ctx context.Context, split func(context.Conte
 	if err != nil {
 		return false, err
 	}
-	pass, cancel := context.WithTimeout(ctx, meetingDialoguePassTimeout)
+	timeout := meetingDialoguePassTimeout
+	if job.durationMs > asr.DialogueMaxDurationMs {
+		timeout = 2 * time.Hour
+	}
+	pass, cancel := context.WithTimeout(ctx, timeout)
 	done := make(chan error, 1)
 	go func() {
 		ticker := time.NewTicker(meetingDialogueLeaseRenewal)
@@ -151,7 +154,7 @@ func (s *Store) runMeetingDialogue(ctx context.Context, split func(context.Conte
 			}
 		}
 	}()
-	detected, err := s.buildMeetingDialogue(pass, job, split, recognize)
+	detected, err := s.buildMeetingDialogue(pass, job, inference)
 	if err == nil {
 		err = s.saveMeetingDialogue(pass, job, detected)
 	}
@@ -163,7 +166,8 @@ func (s *Store) runMeetingDialogue(ctx context.Context, split func(context.Conte
 	cleanup, stop := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer stop()
 	releaseErr := s.releaseMeetingDialogue(cleanup, job, err, ctx.Err() != nil || leaseErr != nil)
-	if ctx.Err() != nil || errors.Is(err, asr.ErrDiarizationDeferred) || errors.Is(err, asr.ErrBusy) || errors.Is(err, asr.ErrUnavailable) {
+	if ctx.Err() != nil || errors.Is(err, asr.ErrDiarizationDeferred) || errors.Is(err, asr.ErrBusy) || errors.Is(err, asr.ErrUnavailable) ||
+		errors.Is(err, errMeetingDialogueAcousticsUnavailable) || errors.Is(err, errMeetingDialogueRecognitionUnavailable) {
 		err = nil
 	}
 	return true, errors.Join(err, leaseErr, releaseErr)
@@ -187,6 +191,12 @@ func (s *Store) releaseMeetingDialogue(ctx context.Context, job meetingDialogueJ
 	switch {
 	case stopping, errors.Is(failure, errMeetingDialogueLease):
 		delay = 0
+	case errors.Is(failure, errMeetingDialogueAcousticsUnavailable):
+		status, delay = "failed", 0
+	case errors.Is(failure, errMeetingDialogueRecognitionUnavailable):
+		// Keep the final speaker groups and any recognized batches. Resource
+		// downtime is not contention and must not consume the stall budget.
+		stalled, delay = 0, meetingDiarizationPollInterval
 	case errors.Is(failure, asr.ErrDiarizationDeferred), errors.Is(failure, asr.ErrBusy), errors.Is(failure, asr.ErrUnavailable):
 		delay = meetingDiarizationPollInterval
 		if stalled == 0 {
@@ -213,6 +223,9 @@ func (s *Store) releaseMeetingDialogue(ctx context.Context, job meetingDialogueJ
 }
 
 func clearMeetingDialogueProgress(ctx context.Context, tx *sql.Tx, id string) error {
+	if err := clearMeetingAcousticProgress(ctx, tx, id); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM project_meeting_dialogue_progress WHERE meeting_id=?`, id); err != nil {
 		return err
 	}
@@ -271,6 +284,9 @@ func (s *Store) saveMeetingDialogueClusters(ctx context.Context, job meetingDial
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO project_meeting_dialogue_progress(meeting_id,clusters) VALUES(?,?)`, job.id, string(encoded)); err != nil {
+		return err
+	}
+	if err := clearMeetingAcousticProgress(ctx, tx, job.id); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -339,12 +355,19 @@ func (s *Store) meetingDialogueWindows(ctx context.Context, job meetingDialogueJ
 	return spans, rows.Err()
 }
 
-func (s *Store) buildMeetingDialogue(ctx context.Context, job meetingDialogueJob, split func(context.Context, string, int, int) ([]asr.SpeakerTurn, error), recognize func(context.Context, []asr.DialogueWindow) ([][]asr.DialogueToken, error)) (int, error) {
-	spans, err := s.meetingDialogueWindows(ctx, job)
+func (s *Store) buildMeetingDialogue(ctx context.Context, job meetingDialogueJob, inference meetingDialogueInference) (int, error) {
+	p, err := s.readMeetingDialogueProgress(ctx, job.id)
 	if err != nil {
 		return 0, err
 	}
-	p, err := s.readMeetingDialogueProgress(ctx, job.id)
+	needsAcoustics := len(p.clusters) == 0
+	long := job.durationMs > asr.DialogueMaxDurationMs
+	if needsAcoustics && inference.checkAcoustics != nil {
+		if err := inference.checkAcoustics(long); err != nil {
+			return 0, err
+		}
+	}
+	spans, err := s.meetingDialogueWindows(ctx, job)
 	if err != nil {
 		return 0, err
 	}
@@ -354,26 +377,37 @@ func (s *Store) buildMeetingDialogue(ctx context.Context, job meetingDialogueJob
 	if p.nextWindow == len(spans) {
 		return len(p.clusters), nil
 	}
+	if inference.recognitionAvailable != nil && !inference.recognitionAvailable() {
+		return 0, errMeetingDialogueRecognitionUnavailable
+	}
 	dir, err := os.MkdirTemp("", "spool-meeting-dialogue-*")
 	if err != nil {
 		return 0, err
 	}
 	defer os.RemoveAll(dir)
-	wav, err := os.Create(filepath.Join(dir, "meeting.wav"))
-	if err != nil {
-		return 0, err
-	}
-	defer wav.Close()
-	coverage, err := s.writeMeetingDiarizationWAV(ctx, job.id, job.durationMs, wav)
-	if err != nil {
-		return 0, err
-	}
-	if len(p.clusters) == 0 {
-		turns, err := split(ctx, wav.Name(), job.durationMs, job.speakers)
+	var wav *os.File
+	if needsAcoustics {
+		if long {
+			p.clusters, err = s.buildMeetingLongClusters(ctx, job, dir, inference)
+		} else {
+			wav, err = os.Create(filepath.Join(dir, "meeting.wav"))
+			if err != nil {
+				return 0, err
+			}
+			defer wav.Close()
+			coverage, err := s.writeMeetingDiarizationWAV(ctx, job.id, job.durationMs, wav)
+			if err != nil {
+				return 0, err
+			}
+			turns, err := inference.split(ctx, wav.Name(), job.durationMs, job.speakers)
+			if err != nil {
+				return 0, err
+			}
+			p.clusters = meetingDiarizationClusters(turns, coverage)
+		}
 		if err != nil {
 			return 0, err
 		}
-		p.clusters = meetingDiarizationClusters(turns, coverage)
 		if len(p.clusters) == 0 || len(p.clusters) > job.speakers {
 			return 0, errors.New("invalid dialogue speaker clusters")
 		}
@@ -395,12 +429,17 @@ func (s *Store) buildMeetingDialogue(ctx context.Context, job meetingDialogueJob
 			end++
 		}
 		batch := spans[p.nextWindow:end]
-		windows, err := writeMeetingDialogueWindows(dir, wav, batch)
+		windows, err := s.writeMeetingDialogueWindows(ctx, job.id, dir, wav, batch)
 		if err != nil {
 			return 0, err
 		}
-		output, err := recognize(ctx, windows)
+		output, err := inference.recognize(ctx, windows)
 		if err != nil {
+			// An operator can remove the executable or model after inference
+			// starts; a subprocess failure in that case is still an outage.
+			if errors.Is(err, asr.ErrUnavailable) || (inference.recognitionAvailable != nil && !inference.recognitionAvailable()) {
+				return 0, errMeetingDialogueRecognitionUnavailable
+			}
 			return 0, err
 		}
 		lines, err := dialogueLinesFromBatch(batch, output, p.clusters)
@@ -418,23 +457,38 @@ func (s *Store) buildMeetingDialogue(ctx context.Context, job meetingDialogueJob
 	return len(p.clusters), nil
 }
 
-func writeMeetingDialogueWindows(dir string, wav *os.File, spans []meetingDiarizationSpan) ([]asr.DialogueWindow, error) {
+func (s *Store) writeMeetingDialogueWindows(ctx context.Context, id, dir string, wav *os.File, spans []meetingDiarizationSpan) ([]asr.DialogueWindow, error) {
 	windows := make([]asr.DialogueWindow, 0, len(spans))
 	for i, span := range spans {
 		duration := span.end - span.start
-		pcm := make([]byte, duration*meetingDiarizationPCMBytesMs)
-		if _, err := wav.ReadAt(pcm, int64(44+span.start*meetingDiarizationPCMBytesMs)); err != nil {
-			return nil, err
-		}
 		file := filepath.Join(dir, fmt.Sprintf("window-%d.wav", i))
-		header := asr.EncodePCM16WAV(nil, asr.RequiredSampleRate)
-		setMeetingWAVSize(header, len(pcm))
-		if err := os.WriteFile(file, append(header, pcm...), 0o600); err != nil {
-			return nil, err
+		if wav == nil {
+			if err := s.writeMeetingDialogueWindow(ctx, id, file, span); err != nil {
+				return nil, err
+			}
+		} else {
+			pcm := make([]byte, duration*meetingDiarizationPCMBytesMs)
+			if _, err := wav.ReadAt(pcm, int64(44+span.start*meetingDiarizationPCMBytesMs)); err != nil {
+				return nil, err
+			}
+			header := asr.EncodePCM16WAV(nil, asr.RequiredSampleRate)
+			setMeetingWAVSize(header, len(pcm))
+			if err := os.WriteFile(file, append(header, pcm...), 0o600); err != nil {
+				return nil, err
+			}
 		}
 		windows = append(windows, asr.DialogueWindow{Path: file, DurationMs: duration})
 	}
 	return windows, nil
+}
+
+func (s *Store) writeMeetingDialogueWindow(ctx context.Context, id, path string, span meetingDiarizationSpan) error {
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = s.writeMeetingAudioRange(ctx, id, span, file)
+	return errors.Join(err, file.Close())
 }
 
 func dialogueLinesFromBatch(batch []meetingDiarizationSpan, output [][]asr.DialogueToken, clusters [][]meetingDiarizationSpan) ([]meetingDialogueLine, error) {

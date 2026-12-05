@@ -10,6 +10,14 @@ export function ASRSettings({ data, run, t }: PageProps) {
   const working = pending || asr.installing;
   const dialogueWorking =
     working || asr.dialogue_installing || asr.storage_unavailable;
+  const dialogueNeedsInstall =
+    asr.installed &&
+    (!asr.dialogue_installed ||
+      !!asr.dialogue_error ||
+      asr.dialogue_long_installed === false);
+  const dialogueOfflineOnly = asr.dialogue_online_install_available === false;
+  const showOfflineInstructions =
+    dialogueNeedsInstall && dialogueOfflineOnly && !asr.dialogue_installing;
   const dialogueState = asr.dialogue_installing
     ? asr.dialogue_install_step || "Installing dialogue resources…"
     : asr.dialogue_installed
@@ -102,12 +110,27 @@ export function ASRSettings({ data, run, t }: PageProps) {
       </Row>
       <Row
         title={t("Meeting dialogue resources")}
-        help={t(
-          "Optional speaker separation models for meeting dialogue drafts.",
-        )}
+        help={
+          <>
+            {t(
+              "Optional speaker separation models for meeting dialogue drafts.",
+            )}
+            {showOfflineInstructions && (
+              <>
+                <br />
+                {t(
+                  "Online installation is unavailable on this host. Install or update dialogue resources offline using {command}.",
+                  {
+                    command: "spool-server asr install-dialogue --binary-dir … --model-dir …",
+                  },
+                )}
+              </>
+            )}
+          </>
+        }
       >
         <span role="status">{knownMessage(dialogueState, t)}</span>
-        {asr.installed && (!asr.dialogue_installed || asr.dialogue_error) && (
+        {dialogueNeedsInstall && !dialogueOfflineOnly && (
           <button
             type="button"
             disabled={dialogueWorking}
@@ -121,7 +144,9 @@ export function ASRSettings({ data, run, t }: PageProps) {
             {t(
               asr.dialogue_error
                 ? "Retry dialogue resource installation"
-                : "Install dialogue resources",
+                : asr.dialogue_installed
+                  ? "Update dialogue resources"
+                  : "Install dialogue resources",
             )}
           </button>
         )}

@@ -833,7 +833,7 @@ final class NativeText {
             case "Text preview unavailable": return "无法预览文本";
             case "The ADB bridge is turned off on the server.": return "服务器未启用 ADB 桥接。";
             case "The agent reviews approval requests automatically.": return "由 agent 的原生自动审批机制评估请求。";
-            case "The complete meeting transcript is too long for one notes request; no transcript was sent": return "完整的会议转写超出单次纪要请求的长度上限，未发送转写。";
+            case "The complete meeting transcript is too long for one notes request; no transcript was sent": return "完整转录超出纪要处理上限，未发送转录。";
             case "The connection to the server was interrupted. Reconnecting…": return "与服务器的连接中断，正在重新连接…";
             case "The connection to the server was interrupted. Try pairing again.": return "与服务器的连接已中断，请重新配对。";
             case "The first Wiki is being generated. Refresh after it is published.": return "首个 Wiki 正在生成，发布后刷新即可阅读。";
@@ -1065,14 +1065,14 @@ final class NativeText {
             case "meetings.noTasks": return "暂无待办建议。";
             case "meetings.noTranscript": return "暂无转录。";
             case "meetings.notes": return "纪要";
-            case "meetings.notesConfirm": return "所选 Agent 会优先使用对话稿生成纪要和待办建议。如果没有对话稿，或对话稿超出 128 KiB 的请求上限，则使用符合上限的原始转录。不会发送录音或在对话稿表单中填写的姓名。";
+            case "meetings.notesConfirm": return "所选 Agent 会优先使用对话稿生成纪要和待办建议，长文会分批处理。如果没有对话稿，或对话稿超出处理上限，则使用符合上限的原始转录。不会发送录音或在对话稿表单中填写的姓名。";
             case "meetings.notesFailed": return "未能生成会议纪要和待办。";
             case "meetings.notesGeneratedBy": return "由 {agent} 生成";
             case "meetings.notesInputDialogue": return "输入来源：对话稿";
             case "meetings.notesInputTranscript": return "输入来源：原始转录";
-            case "meetings.notesInputTranscriptFallback": return "输入来源：原始转录（对话稿超出 128 KiB 上限）";
+            case "meetings.notesInputTranscriptFallback": return "输入来源：原始转录（对话稿超出处理上限）";
             case "meetings.notesRunning": return "正在生成纪要和待办…";
-            case "meetings.notesSendTo": return "将优先向 {agent} 及其模型提供方发送对话稿。如果没有对话稿，或对话稿超出 128 KiB 的请求上限，则发送符合上限的原始转录。不会发送录音或在对话稿表单中填写的姓名。";
+            case "meetings.notesSendTo": return "将优先向 {agent} 及其模型提供方发送对话稿，长文会分批发送。如果没有对话稿，或对话稿超出处理上限，则发送符合上限的原始转录。不会发送录音或在对话稿表单中填写的姓名。";
             case "meetings.notificationsRequired": return "请先允许通知，再录制会议。";
             case "meetings.openNotesChat": return "打开纪要会话";
             case "meetings.openProject": return "打开 {project} 的会议";
@@ -1959,7 +1959,7 @@ final class NativeText {
             case "Text preview unavailable": return "テキストをプレビューできません";
             case "The ADB bridge is turned off on the server.": return "サーバーで ADB ブリッジが無効になっています。";
             case "The agent reviews approval requests automatically.": return "エージェントの自動承認機能でリクエストを審査します。";
-            case "The complete meeting transcript is too long for one notes request; no transcript was sent": return "会議の文字起こし全体は 1 回の議事録作成リクエストには長すぎるため、送信されませんでした。";
+            case "The complete meeting transcript is too long for one notes request; no transcript was sent": return "文字起こし全体が議事録作成の処理上限を超えたため、送信されませんでした。";
             case "The connection to the server was interrupted. Reconnecting…": return "サーバーとの接続が中断されました。再接続中…";
             case "The connection to the server was interrupted. Try pairing again.": return "サーバーとの接続が中断されました。もう一度ペア設定してください。";
             case "The first Wiki is being generated. Refresh after it is published.": return "最初の Wiki を生成中です。公開後に更新してください。";
@@ -2191,14 +2191,14 @@ final class NativeText {
             case "meetings.noTasks": return "タスク候補はまだありません。";
             case "meetings.noTranscript": return "文字起こしはまだありません。";
             case "meetings.notes": return "議事録";
-            case "meetings.notesConfirm": return "選択したエージェントは、対話稿を使って議事録とタスク候補を作成します。対話稿がないか、リクエストの上限（128 KiB）を超える場合は、上限内であれば元の文字起こしを使います。録音や対話稿のフォームに入力した名前は送信されません。";
+            case "meetings.notesConfirm": return "選択したエージェントは対話稿を使って議事録とタスク候補を作成し、長いテキストは分割して処理します。対話稿がないか、処理上限を超える場合は、上限内であれば元の文字起こしを使います。録音や対話稿のフォームに入力した名前は送信されません。";
             case "meetings.notesFailed": return "議事録とタスクを作成できませんでした。";
             case "meetings.notesGeneratedBy": return "{agent} が作成";
             case "meetings.notesInputDialogue": return "入力元：対話稿";
             case "meetings.notesInputTranscript": return "入力元：元の文字起こし";
-            case "meetings.notesInputTranscriptFallback": return "入力元：元の文字起こし（対話稿が 128 KiB の上限を超過）";
+            case "meetings.notesInputTranscriptFallback": return "入力元：元の文字起こし（対話稿が処理上限を超過）";
             case "meetings.notesRunning": return "議事録とタスクを作成しています…";
-            case "meetings.notesSendTo": return "対話稿を {agent} とそのモデル提供元に送信します。対話稿がないか、リクエストの上限（128 KiB）を超える場合は、上限内であれば元の文字起こしを送信します。録音や対話稿のフォームに入力した名前は送信されません。";
+            case "meetings.notesSendTo": return "対話稿を {agent} とそのモデル提供元に送信し、長いテキストは分割して送ります。対話稿がないか、処理上限を超える場合は、上限内であれば元の文字起こしを送信します。録音や対話稿のフォームに入力した名前は送信されません。";
             case "meetings.notificationsRequired": return "会議を録音する前に通知を許可してください。";
             case "meetings.openNotesChat": return "議事録のチャットを開く";
             case "meetings.openProject": return "{project} の会議を開く";
@@ -2266,6 +2266,7 @@ final class NativeText {
     }
     private static String english0(String key) {
         switch (key) {
+            case "The complete meeting transcript is too long for one notes request; no transcript was sent": return "The complete transcript exceeded the notes processing limit and was not sent";
             case "The server rejected this meeting recording": return "The server rejected this meeting recording.";
             case "Web panel": return "Web";
             case "meetings.allSpeakers": return "All speakers";
@@ -2332,14 +2333,14 @@ final class NativeText {
             case "meetings.noTasks": return "No suggested tasks yet.";
             case "meetings.noTranscript": return "No transcript yet.";
             case "meetings.notes": return "Notes";
-            case "meetings.notesConfirm": return "The selected Agent will use the dialogue draft to generate notes and suggested tasks. If the draft is missing or exceeds the 128 KiB request limit, the original transcript will be used if it fits. No audio or names entered in the dialogue form will be sent.";
+            case "meetings.notesConfirm": return "The selected Agent will use the dialogue draft to generate notes and suggested tasks, splitting long text into batches. If the draft is missing or exceeds the processing limit, the original transcript will be used if it fits. No audio or names entered in the dialogue form will be sent.";
             case "meetings.notesFailed": return "Could not generate meeting notes and tasks.";
             case "meetings.notesGeneratedBy": return "Generated by {agent}";
             case "meetings.notesInputDialogue": return "Input: Dialogue draft";
             case "meetings.notesInputTranscript": return "Input: Original transcript";
-            case "meetings.notesInputTranscriptFallback": return "Input: Original transcript (the dialogue draft exceeded the 128 KiB limit)";
+            case "meetings.notesInputTranscriptFallback": return "Input: Original transcript (the dialogue draft exceeded the processing limit)";
             case "meetings.notesRunning": return "Generating notes and tasks…";
-            case "meetings.notesSendTo": return "The dialogue draft will be sent to {agent} and its model provider. If the draft is missing or exceeds the 128 KiB request limit, the original transcript will be sent if it fits. No audio or names entered in the dialogue form will be sent.";
+            case "meetings.notesSendTo": return "The dialogue draft will be sent to {agent} and its model provider, in batches if needed. If the draft is missing or exceeds the processing limit, the original transcript will be sent if it fits. No audio or names entered in the dialogue form will be sent.";
             case "meetings.notificationsRequired": return "Allow notifications before recording a meeting.";
             case "meetings.openNotesChat": return "Open notes chat";
             case "meetings.openProject": return "Open meetings for {project}";

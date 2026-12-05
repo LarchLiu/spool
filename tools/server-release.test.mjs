@@ -6,6 +6,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { smokeServer } from "./smoke-server.mjs";
+import { asrHelperName } from "./build-asr-helper.mjs";
+import { checkStaticELF } from "./check-static-elf.mjs";
 
 test("desktop repackaging excludes server packages, installers and generated installation scripts", async (t) => {
   for (const target of ["linux-amd64", "windows-amd64"]) await t.test(target, async (t) => {
@@ -19,13 +21,38 @@ test("desktop repackaging excludes server packages, installers and generated ins
       await writeFile(join(directory, name), name);
     }
     const script = fileURLToPath(new URL("./package-release.mjs", import.meta.url));
-    const result = spawnSync(process.execPath, [script, target], {
+    const packageDesktop = () => spawnSync(process.execPath, [script, target], {
       cwd: root, env: { ...process.env, RELEASE_TAG: "v1.2.3" }, encoding: "utf8",
     });
+    assert.match(packageDesktop().stderr, /Missing executable ASR helper/);
+    const helper = asrHelperName(target.split("-")[0]);
+    await writeFile(join(directory, helper), "helper", { mode: 0o755 });
+    const result = packageDesktop();
     assert.equal(result.status, 0, result.stdout + result.stderr);
     const entries = execFileSync("tar", ["-tzf", join(directory, `spool-1.2.3-${target}.tar.gz`)], { encoding: "utf8" });
-    assert.equal(entries.trim(), executable);
+    assert.deepEqual(entries.trim().split("\n").sort(), [executable, helper].sort());
   });
+});
+
+test("Linux server ELF guard rejects interpreter or dynamic dependencies", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "spool-static-elf-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const file = join(root, "spool-server");
+  const elf = Buffer.alloc(64 + 2 * 56);
+  elf.writeUInt32BE(0x7f454c46, 0);
+  elf[4] = 2;
+  elf[5] = 1;
+  elf.writeBigUInt64LE(64n, 32);
+  elf.writeUInt16LE(56, 54);
+  elf.writeUInt16LE(2, 56);
+  elf.writeUInt32LE(1, 64); // PT_LOAD
+  await writeFile(file, elf);
+  assert.doesNotThrow(() => checkStaticELF(file));
+  for (const type of [2, 3]) {
+    elf.writeUInt32LE(type, 64 + 56);
+    await writeFile(file, elf);
+    assert.throws(() => checkStaticELF(file), /server must be static/);
+  }
 });
 
 test("server packaging rejects a mismatched embedded version before building", async (t) => {

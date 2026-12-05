@@ -176,6 +176,16 @@ func TestMeetingDialogueSpeakerNamesHTTP(t *testing.T) {
 	expectMeetingHTTP(t, request("PATCH", `{"speaker_names":["A","B"]}`), 409)
 	expectMeetingHTTP(t, request("POST", `{"speaker_count":2,"backend":"codex","speaker_names":["仅一个"]}`), 400)
 	const originalRequest = `{"speaker_count":2,"backend":"codex","speaker_names":[" 主持人 ","嘉宾"]}`
+	if _, err := s.db.Exec(`UPDATE project_meetings SET duration_ms=? WHERE id=?`, 90*60*1000, id); err != nil {
+		t.Fatal(err)
+	}
+	if long := decodeMeetingHTTP[meetingDialogueView](t, request("GET", ""), 200); long.CanGenerate || long.MaxDurationMs != asr.DialogueMaxDurationMs {
+		t.Fatalf("long dialogue advertised without a usable helper: %+v", long)
+	}
+	expectMeetingHTTP(t, request("POST", originalRequest), 409)
+	if _, err := s.db.Exec(`UPDATE project_meetings SET duration_ms=62002 WHERE id=?`, id); err != nil {
+		t.Fatal(err)
+	}
 	expectMeetingHTTP(t, request("POST", originalRequest), 202)
 	expectMeetingHTTP(t, request("POST", `{"speaker_count":2,"backend":"codex","speaker_names":["主持人","嘉宾"]}`), 202)
 	expectMeetingHTTP(t, request("POST", `{"speaker_count":2,"backend":"codex","speaker_names":["嘉宾","主持人"]}`), 409)
@@ -242,6 +252,101 @@ func TestMeetingDialogueStopsQueuedGenerationWhenASRIsUnavailable(t *testing.T) 
 	failed := decodeMeetingHTTP[meetingDialogueView](t, apiRequest(a, "GET", path, "", cookie, csrf), 200)
 	if failed.Status != "failed" || failed.CanGenerate {
 		t.Fatalf("unavailable generation should be marked failed without advertising retry: %+v", failed)
+	}
+}
+
+func TestMeetingDialogueLongRecognitionSurvivesUnavailableResources(t *testing.T) {
+	s := testStore(t)
+	owner := testUser(t, s, "dialogue-recognition-owner")
+	project := testProject(t, s, owner)
+	id := seedMeetingForNotes(t, s, owner.ID, project.ID, meetingComplete, "done", "First", "Second")
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := s.db.Exec(query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`UPDATE project_meetings SET duration_ms=? WHERE id=?`, asr.DialogueMaxDurationMs+1000, id)
+	exec(`INSERT INTO project_meeting_audio(meeting_id,seq,wav) VALUES(?,1,?)`, id, asr.EncodePCM16WAV(make([]int16, 3000*16), asr.RequiredSampleRate))
+	exec(`INSERT INTO project_meeting_dialogue(meeting_id,speaker_count,status) VALUES(?,2,'pending')`, id)
+	ctx := t.Context()
+	job, err := s.claimMeetingDialogue(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.saveMeetingDialogueClusters(ctx, job, [][]meetingDiarizationSpan{{{0, 3000}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.saveMeetingDialogueBatch(ctx, job, meetingDialogueProgress{}, 1, []meetingDialogueLine{{StartMs: 1000, EndMs: 1400, Text: "Already recognized", Speaker: 1}}); err != nil {
+		t.Fatal(err)
+	}
+	exec(`UPDATE project_meeting_dialogue SET ready_at=0,stalled_since=? WHERE meeting_id=?`, time.Now().Add(-meetingDialogueMaxStall-time.Minute).UnixMilli(), id)
+	a := NewApp(s, nil, "", "")
+	t.Cleanup(func() { a.Close() })
+	a.asr = asr.New(t.TempDir(), nil)
+	a.asr.SetEnabled(true)
+	if worked, err := a.runMeetingDialogue(ctx); !worked || err != nil {
+		t.Fatalf("outage pass: worked=%t, err=%v", worked, err)
+	}
+
+	assertPendingCheckpoint := func() {
+		t.Helper()
+		p, err := s.readMeetingDialogueProgress(ctx, id)
+		if err != nil || len(p.clusters) != 1 || p.nextWindow != 1 || p.lineCount != 1 {
+			t.Fatalf("recognition checkpoint after outage: %+v, %v", p, err)
+		}
+		var status, lease, first string
+		var attempts int
+		if err := s.db.QueryRow(`SELECT status,lease,attempts,(SELECT text FROM project_meeting_dialogue_lines WHERE meeting_id=? AND idx=1)
+		 FROM project_meeting_dialogue WHERE meeting_id=?`, id, id).Scan(&status, &lease, &attempts, &first); err != nil ||
+			status != "pending" || lease != "" || attempts != 0 || first != "Already recognized" {
+			t.Fatalf("outage state: %s %q %d %q, %v", status, lease, attempts, first, err)
+		}
+	}
+	assertPendingCheckpoint()
+
+	// The restored recognizer can proceed without either acoustic resource.
+	// An in-flight loss and worker shutdown must also preserve the same checkpoint.
+	for _, mode := range []string{"disappeared", "subprocess failure during outage", "shutdown", "restored"} {
+		exec(`UPDATE project_meeting_dialogue SET ready_at=0 WHERE meeting_id=?`, id)
+		run, cancel := context.WithCancel(ctx)
+		available := true
+		worked, err := s.runMeetingDialoguePass(run, meetingDialogueInference{
+			recognitionAvailable: func() bool { return available },
+			checkAcoustics: func(bool) error {
+				t.Fatal("recognition-only pass checked acoustic capability")
+				return errMeetingDialogueAcousticsUnavailable
+			},
+			recognize: func(_ context.Context, windows []asr.DialogueWindow) ([][]asr.DialogueToken, error) {
+				if len(windows) != 1 {
+					t.Fatalf("recognition-only pass requested %d windows", len(windows))
+				}
+				switch mode {
+				case "disappeared":
+					return nil, asr.ErrUnavailable
+				case "subprocess failure during outage":
+					available = false
+					return nil, errors.New("recognizer could not open its model")
+				case "shutdown":
+					cancel()
+					return nil, run.Err()
+				default:
+					return [][]asr.DialogueToken{{{EndMs: 400, Text: "Recovered"}}}, nil
+				}
+			},
+		})
+		cancel()
+		if !worked || err != nil {
+			t.Fatalf("%s pass: worked=%t, err=%v", mode, worked, err)
+		}
+		if mode != "restored" {
+			assertPendingCheckpoint()
+		}
+	}
+	var status, text string
+	if err := s.db.QueryRow(`SELECT status,(SELECT text FROM project_meeting_dialogue_lines WHERE meeting_id=? AND idx=2)
+	 FROM project_meeting_dialogue WHERE meeting_id=?`, id, id).Scan(&status, &text); err != nil || status != "complete" || text != "Recovered" {
+		t.Fatalf("restored recognition: %s %q, %v", status, text, err)
 	}
 }
 
@@ -399,7 +504,7 @@ func TestMeetingDialogueDurationLimitIsIndependentOfLegacyLabels(t *testing.T) {
 		t.Fatal("30:38 recording does not qualify")
 	}
 	for _, change := range []func(*meetingRow){
-		func(m *meetingRow) { m.DurationMs = asr.DialogueMaxDurationMs + 1 },
+		func(m *meetingRow) { m.DurationMs = asr.LongDialogueMaxDurationMs + 1 },
 		func(m *meetingRow) { m.Interrupted = true },
 		func(m *meetingRow) { m.CanManage = false },
 	} {

@@ -21,9 +21,17 @@ func setMeetingWAVSize(header []byte, pcmBytes int) {
 }
 
 func (s *Store) writeMeetingDiarizationWAV(ctx context.Context, id string, durationMs int, file *os.File) ([]meetingDiarizationSpan, error) {
-	// Terminal audio is immutable. Read only the chunk index first, then one
-	// BLOB at a time so no transaction (or whole meeting) is kept in memory.
-	rows, err := s.db.QueryContext(ctx, `SELECT seq,offset_ms FROM project_meeting_chunks WHERE meeting_id=? ORDER BY seq`, id)
+	return s.writeMeetingAudioRange(ctx, id, meetingDiarizationSpan{0, durationMs}, file)
+}
+
+// 返回相对于窗口起点的覆盖区间，每次只从数据库读取一块音频。
+func (s *Store) writeMeetingAudioRange(ctx context.Context, id string, window meetingDiarizationSpan, file *os.File) ([]meetingDiarizationSpan, error) {
+	durationMs := window.end - window.start
+	if window.start < 0 || durationMs <= 0 || durationMs > asr.DialogueMaxDurationMs {
+		return nil, errors.New("invalid meeting audio window")
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT seq,offset_ms FROM project_meeting_chunks
+	 WHERE meeting_id=? AND offset_ms>=? AND offset_ms<? ORDER BY seq`, id, max(0, window.start-meetingMaxChunkMs-meetingRoundingMs), window.end)
 	if err != nil {
 		return nil, err
 	}
@@ -39,9 +47,6 @@ func (s *Store) writeMeetingDiarizationWAV(ctx context.Context, id string, durat
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return nil, err
 	}
-	if durationMs <= 0 || durationMs > asr.DialogueMaxDurationMs {
-		return nil, errors.New("invalid meeting diarization duration")
-	}
 	header := asr.EncodePCM16WAV(nil, asr.RequiredSampleRate)
 	pcmBytes := durationMs * meetingDiarizationPCMBytesMs
 	setMeetingWAVSize(header, pcmBytes)
@@ -56,7 +61,7 @@ func (s *Store) writeMeetingDiarizationWAV(ctx context.Context, id string, durat
 	var coverage []meetingDiarizationSpan
 	writtenEnd := 0
 	for _, chunk := range chunks {
-		if chunk.OffsetMs < 0 || chunk.OffsetMs >= durationMs {
+		if chunk.OffsetMs < 0 || chunk.OffsetMs >= window.end {
 			return nil, errors.New("invalid diarization chunk offset")
 		}
 		var wav []byte
@@ -68,7 +73,7 @@ func (s *Store) writeMeetingDiarizationWAV(ctx context.Context, id string, durat
 		if err != nil {
 			return nil, err
 		}
-		offset := chunk.OffsetMs * meetingDiarizationPCMBytesMs
+		offset := (chunk.OffsetMs - window.start) * meetingDiarizationPCMBytesMs
 		// Independently rounded chunk boundaries may overlap by a sample or
 		// millisecond. Keep earlier audio and trim only the overlap.
 		start, end := max(writtenEnd, offset), min(pcmBytes, offset+info.DataSize)

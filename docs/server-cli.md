@@ -24,6 +24,8 @@ openssl pkeyutl -verify -pubin -inkey trusted-release-public-key.pem -rawin \
 tar -xzf spool-server-VERSION-linux-amd64.tar.gz
 mkdir -p ~/.local/bin
 install -m 755 spool-server ~/.local/bin/spool-server
+# Optional: required only for dialogue drafts longer than 60 minutes.
+install -m 755 spool-asr-helper ~/.local/bin/spool-asr-helper
 ```
 
 No Go, Bun or separate frontend directory is needed at runtime. To build from
@@ -131,6 +133,18 @@ command or select **Retry dialogue resource installation** if the optional insta
 fails. Voice input and meeting transcription can continue during the dialogue
 resource download. `asr status` reports `dialogue_installed`, `dialogue_installing`,
 and, when applicable, `dialogue_install_step` or `dialogue_error`.
+`dialogue_long_installed` indicates that Spool's optional ASR helper can load the
+installed sherpa-onnx C API and resolve the symbols used to match speakers across
+windows. Keep `spool-asr-helper` (`spool-asr-helper.exe` on Windows) beside the
+Spool executable when copying a standalone distribution manually. For macOS
+Desktop, keep the whole app bundle intact. The helper is not part of the
+sherpa-onnx package imported via `--binary-dir`.
+
+If the library is missing or cannot load and `dialogue_online_install_available`
+is true, run `spool-server asr install-dialogue` or select **Update dialogue
+resources** in Desktop settings. This uses the same segmentation and embedding
+models. Hosts without a default download (for example, Windows ARM64) require an
+offline install; Desktop shows the offline command instead of an update button.
 
 The optional host installation uses a separate copy of the speaker separation
 command and its libraries from [sherpa-onnx v2.0.3](https://github.com/k2-fsa/sherpa-onnx/releases/tag/v2.0.3),
@@ -152,15 +166,25 @@ In the **Dialogue** tab, the recording owner selects the speaker count and an
 Agent using the same model picker as meeting notes. Names are optional and mapped
 to each speaker number in order of first appearance. The owner can change the
 names later without rerunning generation. Spool processes complete recordings
-up to 60 minutes locally. The selected Agent receives timestamped dialogue text
+up to 3 hours when the sherpa-onnx C API is usable. Recordings over 60 minutes
+use acoustic windows of up to 10 minutes with overlapping context and share
+speaker numbers across the recording. The 60-minute limit applies to new drafts
+when the C API is unavailable. After an interruption, Spool reuses acoustic
+windows only if the acoustic resources and algorithm still match. Once grouping
+is complete, transcription can resume with SenseVoice alone. The selected Agent
+receives timestamped dialogue text
 and anonymous speaker labels, not audio, embeddings, or the names entered in the
 form. It may correct dialogue speaker assignments, but not the source transcript,
 dialogue text, or timestamps. If review fails, the locally generated dialogue
 stays available for playback and inspection. When the owner generates notes and
 suggested tasks, Spool uses the finished dialogue draft if available, including
 any reviewed speaker assignments, and otherwise uses the original transcript.
-Generating notes waits for an in-progress draft or review to finish. Existing
-notes and suggestions are not automatically regenerated.
+Long inputs are sent in chronological batches to the selected Agent and combined
+into one set of notes and tasks. The limit is 32 batches of up to 128 KiB each.
+If the dialogue exceeds this limit, Spool can use the complete original transcript
+if it fits. A failed batch ends the attempt. A manual retry starts with the first
+batch. Generating notes waits for an in-progress draft or review to finish.
+Existing notes and suggestions are not automatically regenerated.
 
 Existing manual resources under `<data-dir>/asr/diarization/` are still honored.
 Speaker separation runs only when an owner requests a dialogue draft. Previously

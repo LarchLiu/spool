@@ -28,7 +28,7 @@ func (a *App) asrCapability() ASRCapability {
 	if a.asr == nil {
 		return cap
 	}
-	status := a.asr.Status()
+	status := a.asr.BaseStatus()
 	cap.Enabled = a.asr.Enabled()
 	cap.Installed = status.Installed
 	cap.Ready = a.asrAvailable()
@@ -48,16 +48,22 @@ func (a *App) asrStatusResponse(w http.ResponseWriter, _ *http.Request) {
 // Local host management operations, analogous to voxl in remote_desktop.go.
 // Never exposed as remote HTTP endpoints.
 func (s *Service) ASRStatus() asr.Status {
+	status := s.localASRStatus()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.asrStatusLocked()
+	return s.withVoiceStorageStatusLocked(status)
 }
 
-func (s *Service) asrStatusLocked() asr.Status {
-	var status asr.Status
+func (s *Service) localASRStatus() asr.Status {
+	// A cold capability check may launch the helper. Do not hold the service
+	// lock while waiting for it, so stop and settings operations can proceed.
 	if s.asr != nil {
-		status = s.asr.Status()
+		return s.asr.Status()
 	}
+	return asr.Status{}
+}
+
+func (s *Service) withVoiceStorageStatusLocked(status asr.Status) asr.Status {
 	if s.voiceStorageErr != nil {
 		status.StorageUnavailable = true
 		warning := fmt.Errorf("Voice input is unavailable: could not clean up voice storage: %w", s.voiceStorageErr)
@@ -152,7 +158,7 @@ func (s *Service) SetASREnabled(enabled bool) error {
 	if s.closed {
 		return fmt.Errorf("service is closed")
 	}
-	if enabled && !s.asr.Status().Installed {
+	if enabled && !s.asr.BaseStatus().Installed {
 		return fmt.Errorf("Install ASR locally before enabling voice input.")
 	}
 	settings, err := s.Store.Settings()

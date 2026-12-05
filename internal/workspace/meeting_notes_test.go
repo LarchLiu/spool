@@ -50,11 +50,18 @@ func (r *meetingNotesRunner) Run(ctx context.Context, request agent.AgentRequest
 	if r.runErr != nil {
 		return agent.AgentResult{}, r.runErr
 	}
-	// Write only provider-native history so reopened reviews exercise both readers.
+	if err := request.BeforeTranscript(ctx); err != nil {
+		return agent.AgentResult{}, err
+	}
 	reply := r.reply
 	if reply == "" {
 		reply = fixtureMeetingNotesReply
 	}
+	return writeMeetingNotesNativeResult(request, reply, emit)
+}
+
+// Write only provider-native history so reopened reviews exercise both readers.
+func writeMeetingNotesNativeResult(request agent.AgentRequest, reply string, emit func(agent.AgentEvent) error) (agent.AgentResult, error) {
 	native, turn := chatmodel.NewID(), chatmodel.NewID()
 	now := time.Now()
 	stamp := now.Format(time.RFC3339Nano)
@@ -157,12 +164,10 @@ func checkMeetingNotesGeneration(t *testing.T, backend, other chatmodel.Backend,
 		if _, err := s.db.Exec(`INSERT INTO project_meeting_dialogue(meeting_id,status,speaker_count) VALUES(?,'complete',2)`, id); err != nil {
 			t.Fatal(err)
 		}
-		// The text alone fits, but the complete JSON draft exceeds the limit.
-		line := strings.Repeat("界", 615)
-		for i := 1; i <= 70; i++ {
-			if _, err := s.db.Exec(`INSERT INTO project_meeting_dialogue_lines(meeting_id,idx,start_ms,end_ms,text,speaker) VALUES(?,?,?,?,?,1)`, id, i, i*500, i*500+400, line); err != nil {
-				t.Fatal(err)
-			}
+		// A single utterance that will not fit intact still uses the original transcript.
+		line := strings.Repeat("界", 44_000)
+		if _, err := s.db.Exec(`INSERT INTO project_meeting_dialogue_lines(meeting_id,idx,start_ms,end_ms,text,speaker) VALUES(?,1,500,900,?,1)`, id, line); err != nil {
+			t.Fatal(err)
 		}
 		input = meetingNotesTranscriptFallback
 	}
@@ -615,6 +620,33 @@ func TestMeetingNotesHistoryUnavailableDoesNotReplaceCompletedChat(t *testing.T)
 	}
 }
 
+func TestMeetingNotesStrictSuggestionsRequireDescriptionString(t *testing.T) {
+	for _, tc := range []struct {
+		name, description string
+		strict, legacy    bool
+	}{
+		{"absent", "", false, true},
+		{"null", `,"description":null`, false, true},
+		{"not a string", `,"description":42`, false, false},
+		{"empty string", `,"description":""`, true, true},
+		{"string", `,"description":"Follow-up details"`, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := `{"notes":"Meeting notes","task_suggestions":[{"title":"Follow up"` + tc.description + `}]}`
+			for _, strict := range []bool{false, true} {
+				want := tc.legacy
+				if strict {
+					want = tc.strict
+				}
+				notes, tasks := parseMeetingNotesOutput(raw, strict)
+				if (notes != "") != want || (len(tasks) == 1) != want {
+					t.Fatalf("strict=%t: got %q and %+v, want valid=%t", strict, notes, tasks, want)
+				}
+			}
+		})
+	}
+}
+
 func TestMeetingNotesRetryReplacesOnlyAnUnusableAttempt(t *testing.T) {
 	localSessionHomes(t)
 	for _, tc := range []struct {
@@ -697,7 +729,7 @@ func TestMeetingNotesRechecksManagementAndSelectedBackend(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	chat := chatmodel.Session{ID: chatmodel.NewID(), UserID: owner.ID, ProjectID: project.ID, Backend: chatmodel.BackendClaude, ProjectPlugin: meetingNotesPlugin}
+	chat := chatmodel.Session{ID: chatmodel.NewID(), UserID: owner.ID, ProjectID: project.ID, Backend: chatmodel.BackendClaude, ProjectPlugin: meetingNotesPlugin, Status: chatmodel.StatusRunning}
 	// Install the same reserved link the admission transaction would publish,
 	// then change the authorization and agent state before preparing to run it.
 	tx, err := s.db.BeginTx(t.Context(), nil)
@@ -809,18 +841,21 @@ func TestMeetingNotesChooseDialogueOrOriginalTranscript(t *testing.T) {
 			}
 			ctx := t.Context()
 			var input meetingNotesInput
-			prompt, err := meetingPage(ctx, s, owner.ID, project.ID, id, func(tx *sql.Tx, m meetingRow) (string, error) {
-				prompt, source, err := readMeetingNotesPrompt(ctx, tx, m)
+			evidence, err := meetingPage(ctx, s, owner.ID, project.ID, id, func(tx *sql.Tx, m meetingRow) (meetingNotesEvidence, error) {
+				evidence, source, err := readMeetingNotesEvidence(ctx, tx, m)
 				input = source
-				return prompt, err
+				return evidence, err
 			})
-			if !errors.Is(err, tc.wantErr) || (tc.wantErr != nil && prompt != "") {
+			if !errors.Is(err, tc.wantErr) || tc.wantErr != nil && len(evidence.batches) != 0 {
 				t.Fatalf("expected %v, got %v", tc.wantErr, err)
 			}
-			if tc.wantErr == nil && (input != tc.wantInput || !strings.Contains(prompt, tc.want) ||
-				strings.Contains(prompt, "Display name not for the provider") ||
-				input == meetingNotesDialogue && strings.Contains(prompt, "Original transcript")) {
-				t.Fatalf("unexpected %q evidence (%d bytes)", input, len(prompt))
+			if tc.wantErr == nil {
+				prompt := evidence.initialPrompt()
+				if input != tc.wantInput || !strings.Contains(prompt, tc.want) ||
+					strings.Contains(prompt, "Display name not for the provider") ||
+					input == meetingNotesDialogue && strings.Contains(prompt, "Original transcript") {
+					t.Fatalf("unexpected %q evidence (%d bytes)", input, len(prompt))
+				}
 			}
 		})
 	}

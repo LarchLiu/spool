@@ -59,8 +59,14 @@ func TestCLIASRInstallConfigAndUninstall(t *testing.T) {
 	if err := json.Unmarshal([]byte(dOut), &st); err != nil {
 		t.Fatal(err)
 	}
-	if !st.Installed || !st.Enabled || !st.DialogueInstalled {
-		t.Fatalf("expected basic ASR and dialogue resources after retry, got %+v", st)
+	if !st.Installed || !st.Enabled || !st.DialogueInstalled || st.DialogueLongInstalled {
+		t.Fatalf("expected basic ASR and short dialogue resources after retry, got %+v", st)
+	}
+	var capabilities struct {
+		DialogueOnlineInstallAvailable *bool `json:"dialogue_online_install_available"`
+	}
+	if err := json.Unmarshal([]byte(dOut), &capabilities); err != nil || capabilities.DialogueOnlineInstallAvailable == nil {
+		t.Fatalf("expected explicit online dialogue installer capability, got %s (%v)", dOut, err)
 	}
 
 	// Config set --asr=false persists.

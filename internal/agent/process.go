@@ -321,6 +321,19 @@ func (r *CLIRunner) Run(ctx context.Context, request AgentRequest, emit func(Age
 	} else {
 		result, err, reusable = chat.process.runCodex(ctx, request, emit)
 	}
+	if err == nil && request.NotesOnly && !request.ephemeralMeetingSession() && ctx.Err() == nil {
+		// A successful protocol result can precede flushing the native transcript.
+		// The persistent notes result is read from that file; let the CLI exit
+		// normally on EOF before release enforces process-group cleanup.
+		_ = chat.process.stdin.Close()
+		flush := time.NewTimer(time.Second)
+		defer flush.Stop()
+		select {
+		case <-chat.process.done:
+		case <-flush.C:
+		case <-ctx.Done():
+		}
+	}
 	if ctx.Err() != nil {
 		return result, contextError(ctx)
 	}
@@ -445,7 +458,7 @@ func startAgentProcess(ctx context.Context, request AgentRequest) (*agentProcess
 			args = append(args, "--tools", "", "--strict-mcp-config", "--mcp-config", `{"mcpServers":{}}`, "--disable-slash-commands", "--no-session-persistence")
 			args = append(args, "--system-prompt", request.SystemPrompt)
 		}
-		if request.DialogueReview {
+		if request.ephemeralMeetingSession() {
 			args = append(args, "--no-session-persistence")
 		}
 		if !request.SummaryOnly && !request.NotesOnly && request.SystemPrompt != "" {

@@ -86,8 +86,9 @@ test(`installer uses ${runtime} to verify signatures, extract safely, and preser
   const payload = join(root, "payload");
   await mkdir(payload);
   await writeFile(join(payload, "spool"), "#!/bin/sh\necho new-app\n", { mode: 0o755 });
+  await writeFile(join(payload, "spool-asr-helper"), "#!/bin/sh\necho spool-asr-helper/1\n", { mode: 0o755 });
   const archive = join(directory, "spool-1.2.3-linux-amd64.tar.gz");
-  execFileSync("tar", ["-czf", archive, "-C", payload, "spool"]);
+  execFileSync("tar", ["-czf", archive, "-C", payload, "spool", "spool-asr-helper"]);
   await signRelease(directory, env);
   const home = join(root, "home");
   const app = join(home, ".local", "spool.app");
@@ -169,6 +170,7 @@ test(`installer uses ${runtime} to verify signatures, extract safely, and preser
   result = run();
   assert.equal(result.status, 0, result.stderr + result.stdout);
   assert.match(await readFile(join(app, "spool"), "utf8"), /new-app/);
+  assert.equal(execFileSync(join(app, "spool-asr-helper"), { encoding: "utf8" }).trim(), "spool-asr-helper/1");
   assert.equal(await readFile(join(home, ".spool", "settings"), "utf8"), "keep-data");
 
   // The generated desktop entry launches the verified application directly.
