@@ -163,10 +163,7 @@ func (c *adbLaunchd) run(ctx context.Context, cmd *exec.Cmd) (runErr error) {
 	}
 	c.free(response)
 	defer func() {
-		response, err := c.request("RemoveJob", c.newString(label))
-		if err == nil {
-			c.free(response)
-		} else if !errors.Is(err, syscall.ESRCH) {
+		if err := c.removeJob(label); err != nil {
 			runErr = errors.Join(runErr, fmt.Errorf("remove transient ADB startup job %s: %w", label, err))
 		}
 	}()
@@ -191,6 +188,40 @@ func (c *adbLaunchd) run(ctx context.Context, cmd *exec.Cmd) (runErr error) {
 			}
 			return nil
 		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+		}
+	}
+}
+
+func (c *adbLaunchd) removeJob(label string) error {
+	response, err := c.request("RemoveJob", c.newString(label))
+	if errors.Is(err, syscall.ESRCH) {
+		return nil
+	}
+	if err != nil && !errors.Is(err, syscall.EINPROGRESS) {
+		return err
+	}
+	if err == nil {
+		c.free(response)
+	}
+	// RemoveJob may acknowledge the request while launchd is still stopping
+	// the process. Wait for the job to disappear even after the caller canceled.
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	ticker := time.NewTicker(15 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		response, err := c.request("GetJob", c.newString(label))
+		if errors.Is(err, syscall.ESRCH) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		c.free(response)
 		select {
 		case <-ctx.Done():
 			return ctx.Err()

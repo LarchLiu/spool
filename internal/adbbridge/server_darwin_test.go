@@ -103,7 +103,7 @@ func TestDarwinADBStartupCancelsAndRemovesItsJob(t *testing.T) {
 	cancel()
 	select {
 	case <-done:
-		if !errors.Is(commandErr, context.Canceled) {
+		if commandErr != context.Canceled {
 			t.Errorf("canceled startup: %v", commandErr)
 		}
 	case <-time.After(3 * time.Second):
@@ -113,8 +113,82 @@ func TestDarwinADBStartupCancelsAndRemovesItsJob(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(output), "com.cloudgeek.spool.adb-start."+strconv.Itoa(os.Getpid())+".") {
-		t.Error("startup left a transient launchd job behind")
+	for _, line := range strings.Split(string(output), "\n") {
+		if strings.Contains(line, "com.cloudgeek.spool.adb-start."+strconv.Itoa(os.Getpid())+".") {
+			t.Errorf("startup left a transient launchd job behind: %s (canceled PID %d)", line, pid)
+		}
+	}
+}
+
+func TestDarwinADBStartupWaitsForJobRemoval(t *testing.T) {
+	client, err := loadADBLaunchd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	pidFile, stopping, release := filepath.Join(root, "startup.pid"), filepath.Join(root, "stopping"), filepath.Join(root, "release")
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	var commandErr error
+	go func() {
+		commandErr = client.run(ctx, exec.Command("/bin/sh", "-c", `
+trap 'printf stopping > "$2"; while [ ! -e "$3" ]; do /bin/sleep 0.01; done; exit 0' TERM
+printf '%s' "$$" > "$1"
+while :; do /bin/sleep 0.01; done
+`, "adb-test", pidFile, stopping, release))
+		close(done)
+	}()
+	var pid int
+	t.Cleanup(func() {
+		cancel()
+		_ = os.WriteFile(release, nil, 0600)
+		<-done
+		deadline := time.Now().Add(3 * time.Second)
+		for pid > 0 && syscall.Kill(pid, 0) == nil && time.Now().Before(deadline) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		if pid > 0 && syscall.Kill(pid, 0) == nil {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+			t.Error("canceled startup process did not exit")
+		}
+	})
+	deadline := time.Now().Add(3 * time.Second)
+	for pid == 0 && time.Now().Before(deadline) {
+		data, _ := os.ReadFile(pidFile)
+		pid, _ = strconv.Atoi(string(data))
+		if pid == 0 {
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	if pid == 0 {
+		t.Fatal("startup process did not start")
+	}
+	cancel()
+	deadline = time.Now().Add(3 * time.Second)
+	for {
+		if _, err := os.Stat(stopping); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("startup did not receive SIGTERM")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	select {
+	case <-done:
+		t.Fatalf("startup returned before its job finished stopping: %v", commandErr)
+	default:
+	}
+	if err := os.WriteFile(release, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+		if commandErr != context.Canceled {
+			t.Errorf("canceled startup: %v", commandErr)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("startup did not finish after its job exited")
 	}
 }
 
