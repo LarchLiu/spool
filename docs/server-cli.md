@@ -123,6 +123,35 @@ automatically verified trust is managed separately and bound to its public URL.
 `serve` accepts the same network, runtime and remote desktop options as
 `config set`. Explicit options persist; omitted options keep their saved values.
 
+## Meeting audio storage and backups
+
+On macOS and Linux hosts running Desktop or `spool-server`, WAV chunks are
+stored as-is at `<data-dir>/meeting-audio/<meeting-id>/<seq>.wav`; no compression
+is added. SQLite still holds the chunk index, timeline, transcripts and meeting
+summaries. Windows hosts keep new audio and existing BLOBs in SQLite because
+Spool cannot verify that newly created directory entries survive power loss
+there. Desktop, Web/PWA and Android use the same meeting API and access checks;
+the audio directory is excluded from project file access.
+
+On macOS and Linux, the running service migrates existing SQLite audio BLOBs one
+chunk at a time in the background, whether ASR is enabled or not. It deletes a
+legacy BLOB only after verifying the WAV and syncing it and its directories.
+A failed migration leaves the BLOB in SQLite and retries later. Maintenance logs
+include failure categories and counts, not paths or audio. Allow space for both
+copies during migration. Removing migrated BLOBs frees SQLite pages for reuse
+but does not automatically shrink `spool.sqlite`.
+
+Stop any Desktop or `spool-server` process using the data directory before
+backing up or restoring. Prefer copying the entire data directory and preserve
+its private permissions (including Windows ACLs). Always back up and restore the
+SQLite database (`<data-dir>/db/`, including any SQLite sidecar files) and
+`<data-dir>/meeting-audio/` together from the same point in time, not from
+separate snapshots. The first file-only chunk commits database format version 3,
+which older Spool versions refuse to open. To roll back, restore a complete
+pre-upgrade backup into a separate data directory and point the older version at
+that copy. It will not contain changes made after the backup. Keep the newer
+snapshot for use with a compatible version; do not edit the format marker.
+
 ## Meeting speaker diarization
 
 Install ASR on the Spool host (`spool-server asr install --enable`, or **Voice input** in

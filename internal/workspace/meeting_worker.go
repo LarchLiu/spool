@@ -17,11 +17,12 @@ const (
 	meetingSpeechLookaheadMs       = 20_000
 	meetingASRFailureLimit         = 4
 	meetingChunkRetryDelay         = 5 * time.Second
+	meetingAudioRetryDelay         = 30 * time.Second
 	meetingDiarizationPollInterval = 15 * time.Second
 )
 
 func (a *App) startMeetingWorker() {
-	if a.asr == nil {
+	if !externalMeetingAudio && a.asr == nil {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -29,6 +30,13 @@ func (a *App) startMeetingWorker() {
 	go func() {
 		defer close(a.meetingDone)
 		var workers sync.WaitGroup
+		if externalMeetingAudio {
+			workers.Go(func() { a.store.maintainMeetingAudio(ctx) })
+		}
+		if a.asr == nil {
+			workers.Wait()
+			return
+		}
 		workers.Go(func() { a.runMeetingTranscription(ctx) })
 		workers.Go(func() {
 			ticker := time.NewTicker(meetingDiarizationPollInterval)
@@ -84,7 +92,11 @@ func (a *App) runMeetingTranscription(ctx context.Context) {
 }
 
 func (a *App) transcribeMeetingChunk(ctx context.Context, job meetingChunkJob) {
-	segments, err := meetingTranscription(ctx, job, a.asr.TranscribeSegments)
+	var segments []meetingSegmentInput
+	err := job.audioErr
+	if err == nil {
+		segments, err = meetingTranscription(ctx, job, a.asr.TranscribeSegments)
+	}
 	inferenceFailed, invalidAudio := false, false
 	switch {
 	case err == nil:
@@ -98,6 +110,10 @@ func (a *App) transcribeMeetingChunk(ctx context.Context, job meetingChunkJob) {
 		}
 	case errors.Is(err, errMeetingInvalidAudio):
 		invalidAudio = true
+	case errors.Is(err, errMeetingAudioUnavailable):
+		if ctx.Err() == nil {
+			log.Printf("event=meeting_transcription_audio_unavailable reason=%s", meetingAudioFailureKind(err))
+		}
 	case errors.Is(err, asr.ErrBusy), errors.Is(err, asr.ErrUnavailable):
 	case errors.Is(err, asr.ErrInputPreparation):
 		if ctx.Err() == nil {
@@ -109,6 +125,8 @@ func (a *App) transcribeMeetingChunk(ctx context.Context, job meetingChunkJob) {
 	delay := meetingChunkRetryDelay
 	if ctx.Err() != nil {
 		inferenceFailed, delay = false, 0
+	} else if errors.Is(job.audioErr, errMeetingAudioUnavailable) {
+		delay = meetingAudioRetryDelay
 	} else if inferenceFailed {
 		delay = time.Duration(1<<min(job.Attempts+1, 6)) * time.Second
 	}

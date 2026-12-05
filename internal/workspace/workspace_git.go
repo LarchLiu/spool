@@ -218,6 +218,19 @@ func workspaceGitPath(directory, path string, allowed func(string) bool) bool {
 
 func (a *App) serveWorkspaceGit(w http.ResponseWriter, r *http.Request, directory string, writable bool, allowed func(string) bool) {
 	w.Header().Set("Cache-Control", "no-store")
+	if canonical := canonicalDirectory(directory); canonical != "" {
+		directory = canonical
+	}
+	if a.store.protectedServicePath(directory) {
+		projectFileError(w, os.ErrPermission)
+		return
+	}
+	// workspaceGitPath checks each existing directory component before a path
+	// is exposed in status/diff or accepted by a mutation.
+	projectAllowed := allowed
+	allowed = func(path string) bool {
+		return !a.store.protectedServicePath(path) && (projectAllowed == nil || projectAllowed(path))
+	}
 	if r.Method == http.MethodPost {
 		if !writable {
 			apiError(w, 403, "Project is read-only")
@@ -333,7 +346,11 @@ func (a *App) serveWorkspaceGit(w http.ResponseWriter, r *http.Request, director
 				// Continue to the status entry for the requested side.
 				continue
 			}
-			patch, truncated, binary, err := workspaceGitDiffSide(ctx, directory, file, commit, headErr == nil, side)
+			patch, truncated, binary, err := a.store.workspaceGitDiffSide(ctx, directory, file, commit, headErr == nil, side)
+			if errors.Is(err, os.ErrPermission) {
+				projectFileError(w, err)
+				return
+			}
 			if err != nil {
 				apiError(w, 500, "Git diff is unavailable")
 				return
@@ -389,13 +406,9 @@ func (a *App) serveWorkspaceGit(w http.ResponseWriter, r *http.Request, director
 	apiJSON(w, 200, view)
 }
 
-func workspaceGitDiff(ctx context.Context, directory string, file workspaceGitFile, commit string, hasHead bool) (string, bool, bool, error) {
-	return workspaceGitDiffSide(ctx, directory, file, commit, hasHead, "")
-}
-
-func workspaceGitDiffSide(ctx context.Context, directory string, file workspaceGitFile, commit string, hasHead bool, side string) (string, bool, bool, error) {
+func (s *Store) workspaceGitDiffSide(ctx context.Context, directory string, file workspaceGitFile, commit string, hasHead bool, side string) (string, bool, bool, error) {
 	if file.Untracked {
-		root, err := os.OpenRoot(directory)
+		root, err := s.openProjectRoot(directory)
 		if err != nil {
 			return "", false, false, err
 		}
@@ -408,6 +421,9 @@ func workspaceGitDiffSide(ctx context.Context, directory string, file workspaceG
 		info, err := f.Stat()
 		if err != nil || !info.Mode().IsRegular() {
 			return "", false, false, os.ErrPermission
+		}
+		if err := s.checkOpenProjectPath(filepath.Join(root.Name(), filepath.FromSlash(file.Path)), info); err != nil {
+			return "", false, false, err
 		}
 		body, err := io.ReadAll(io.LimitReader(f, maxFilePreviewBytes+1))
 		if err != nil {

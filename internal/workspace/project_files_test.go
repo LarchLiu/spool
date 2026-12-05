@@ -9,6 +9,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	chatmodel "spool/internal/model"
+	"spool/internal/wiki"
 )
 
 func TestProjectFilesRequireMembershipAndStayInsideProject(t *testing.T) {
@@ -163,5 +166,145 @@ func TestProjectFilesRequireMembershipAndStayInsideProject(t *testing.T) {
 	w = apiRequest(a, "GET", endpoint("files", ""), "", cookie, "")
 	if w.Code != 404 {
 		t.Fatal("archived project still readable")
+	}
+}
+
+func TestExistingSharedProjectKeepsCustomServiceDataPrivate(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	const data = "runtime files"
+	storePath := filepath.Join(dir, data)
+	if err := os.Mkdir(storePath, 0700); err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(t.TempDir(), "configured-data")
+	if err := os.Symlink(storePath, configPath); err != nil {
+		t.Fatal(err)
+	}
+	s, err := openTestStore(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := testUser(t, s, "shared-reader")
+	p, err := s.SaveProject(Project{Name: "Shared project", Path: dir, Members: []string{u.ID}, SharedChats: true, MemberUpload: map[string]bool{u.ID: true}})
+	if err != nil {
+		s.Close()
+		t.Fatal(err)
+	}
+	// Projects provisioned before the guard remain registered and usable.
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = OpenStore(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	if s.Root() != canonicalDirectory(storePath) {
+		t.Fatalf("configured data path resolved to %q", s.Root())
+	}
+	private := filepath.Join(data, "meeting-audio", "fixture.wav")
+	writeSessionFile(t, p.Path, private, "private fixture\n")
+	public := filepath.Join(data+"-examples", "meeting-audio", "fixture.wav")
+	writeSessionFile(t, p.Path, public, "shareable example\n")
+	if err := os.Symlink(data, filepath.Join(p.Path, "data-alias")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(data+"-examples", "meeting-audio"), filepath.Join(p.Path, "public-alias")); err != nil {
+		t.Fatal(err)
+	}
+	chat, err := s.CreateChat(u.ID, p.ID, chatmodel.BackendCodex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := NewApp(s, &fakeRunner{}, "", "")
+	cookie, csrf := loginRequest(t, a, u.Username)
+	project := "/api/projects/" + p.ID
+	session := "/api/chats/" + chat.ID
+	wikiSource := "/api/project-plugins/" + p.ID + "/wiki/source"
+	query := func(path string) string { return "?" + url.Values{"path": {filepath.ToSlash(path)}}.Encode() }
+	assertResponse := func(w *httptest.ResponseRecorder, status int, body string) {
+		t.Helper()
+		if w.Code != status || !strings.Contains(w.Body.String(), body) || strings.Contains(w.Body.String(), "private fixture") {
+			t.Fatalf("response %d: %s, wanted status %d and %q", w.Code, w.Body.String(), status, body)
+		}
+	}
+	for uploadName, base := range map[string]string{"project.txt": project, "session.txt": session} {
+		w := apiRequest(a, http.MethodGet, base+"/files", "", cookie, "")
+		assertResponse(w, 200, `"name":"runtime files-examples"`)
+		if strings.Contains(w.Body.String(), `"name":"runtime files"`) || strings.Contains(w.Body.String(), `"name":"data-alias"`) {
+			t.Fatalf("private directory in listing: %s", w.Body.String())
+		}
+		for _, path := range []string{data, "data-alias", filepath.Join(data, "meeting-audio")} {
+			assertResponse(apiRequest(a, http.MethodGet, base+"/files"+query(path), "", cookie, ""), 403, "protected")
+			assertResponse(projectUploadRequest(t, a, base+"/upload"+query(path), "blocked.txt", "upload", cookie, csrf), 403, "protected")
+		}
+		assertResponse(apiRequest(a, http.MethodGet, base+"/file"+query(public)+"&download=1", "", cookie, ""), 200, "shareable example")
+		assertResponse(apiRequest(a, http.MethodGet, base+"/file"+query(filepath.Join("public-alias", "fixture.wav")), "", cookie, ""), 200, "shareable example")
+		assertResponse(projectUploadRequest(t, a, base+"/upload"+query(data+"-examples"), uploadName, "upload", cookie, csrf), 201, data+"-examples")
+	}
+	for _, endpoint := range []string{project + "/file", session + "/file", wikiSource} {
+		for _, path := range []string{private, filepath.Join("data-alias", "meeting-audio", "fixture.wav"), filepath.Join(p.Path, private), filepath.Join(configPath, "meeting-audio", "fixture.wav")} {
+			assertResponse(apiRequest(a, http.MethodGet, endpoint+query(path)+"&download=1", "", cookie, ""), 403, "protected")
+		}
+	}
+	variant := filepath.Join(strings.ToUpper(storePath), "meeting-audio", "fixture.wav")
+	if _, err := os.Stat(variant); err == nil {
+		assertResponse(apiRequest(a, http.MethodGet, project+"/file"+query(variant)+"&download=1", "", cookie, ""), 403, "protected")
+	}
+
+	body, _, err := s.descriptionContext(DescriptionTarget{Kind: "project", Target: p.ID})
+	if err != nil || strings.Contains(string(body), `"runtime files"`) || strings.Contains(string(body), `"data-alias"`) || !strings.Contains(string(body), data+"-examples") {
+		t.Fatalf("project evidence: %s (%v)", body, err)
+	}
+
+	// Git can read untracked files and mutate them; it shares the same boundary.
+	sessionFileGit(t, p.Path, "init", "-b", "dev")
+	for _, base := range []string{project, session} {
+		w := apiRequest(a, http.MethodGet, base+"/git", "", cookie, "")
+		assertResponse(w, 200, filepath.ToSlash(public))
+		if strings.Contains(w.Body.String(), filepath.ToSlash(private)) {
+			t.Fatalf("private recording in Git listing: %s", w.Body.String())
+		}
+		assertResponse(apiRequest(a, http.MethodGet, base+"/git"+query(private)+"&view=diff", "", cookie, ""), 403, "protected")
+		op, err := json.Marshal(workspaceGitOperation{Action: "stage", Paths: []string{filepath.ToSlash(private)}, Branch: "dev"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertResponse(apiRequest(a, http.MethodPost, base+"/git", string(op), cookie, csrf), 403, "accessible changed file")
+	}
+	if staged := sessionFileGit(t, p.Path, "ls-files", "--cached"); staged != "" {
+		t.Fatalf("Git staged private files: %q", staged)
+	}
+
+	inside, err := s.SaveProject(Project{Name: "Existing nested project", Path: filepath.Join(s.Root(), "meeting-audio"), Members: []string{u.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, route := range []string{"/files", "/git", "/file" + query("fixture.wav")} {
+		assertResponse(apiRequest(a, http.MethodGet, "/api/projects/"+inside.ID+route, "", cookie, ""), 403, "protected")
+	}
+}
+
+func TestProjectWikiOmitsCustomServiceDataWithinArtifactDirectory(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeSessionFile(t, dir, wiki.Directory+"/public.md", "# Published document")
+	writeSessionFile(t, dir, wiki.Directory+"/domains/private.md", "# Private service data")
+	s, err := openTestStore(filepath.Join(dir, wiki.Directory, "domains"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	user := testUser(t, s, "wiki-reader")
+	project, err := s.SaveProject(Project{Name: "Project Wiki", Path: dir, Members: []string{user.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := NewApp(s, &fakeRunner{}, "", "")
+	cookie, _ := loginRequest(t, a, user.Username)
+	w := apiRequest(a, http.MethodGet, "/api/project-plugins/"+project.ID+"/wiki", "", cookie, "")
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "Published document") || strings.Contains(w.Body.String(), "Private service data") || strings.Contains(w.Body.String(), "private.md") {
+		t.Fatalf("Wiki response %d: %s", w.Code, w.Body.String())
 	}
 }

@@ -12,11 +12,11 @@ func migrateHistorySchema(db *sql.DB) error {
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	if version != "" && version != "1" && version != "2" {
-		return fmt.Errorf("unsupported database schema %s", version)
-	}
-	if version == "2" {
+	if version == "2" || version == externalMeetingAudioSchema {
 		return nil
+	}
+	if version != "" && version != "1" {
+		return fmt.Errorf("unsupported database schema %s", version)
 	}
 	rows, err := db.Query(`PRAGMA table_info(sessions)`)
 	if err != nil {

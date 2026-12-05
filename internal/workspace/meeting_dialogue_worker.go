@@ -193,9 +193,8 @@ func (s *Store) releaseMeetingDialogue(ctx context.Context, job meetingDialogueJ
 		delay = 0
 	case errors.Is(failure, errMeetingDialogueAcousticsUnavailable):
 		status, delay = "failed", 0
-	case errors.Is(failure, errMeetingDialogueRecognitionUnavailable):
-		// Keep the final speaker groups and any recognized batches. Resource
-		// downtime is not contention and must not consume the stall budget.
+	case errors.Is(failure, errMeetingDialogueRecognitionUnavailable), errors.Is(failure, errMeetingAudioUnavailable):
+		// 资源或音频存储暂时不可用时保留已完成的进度，不消耗失败额度。
 		stalled, delay = 0, meetingDiarizationPollInterval
 	case errors.Is(failure, asr.ErrDiarizationDeferred), errors.Is(failure, asr.ErrBusy), errors.Is(failure, asr.ErrUnavailable):
 		delay = meetingDiarizationPollInterval

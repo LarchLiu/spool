@@ -1794,6 +1794,7 @@
   "meetings.audio": "Recording playback",
   "meetings.noAudio": "No audio is available yet.",
   "meetings.missingAudio": "Some parts of the recording are missing.",
+  "meetings.unavailableAudio": "Part of the recording is missing or damaged and cannot be played.",
   "meetings.audioError": "Could not play this audio.",
   "meetings.seek": "Seek recording",
   "meetings.search": "Search transcript",

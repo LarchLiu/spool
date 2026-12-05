@@ -197,7 +197,7 @@ func testMeetingDialogueLongAcousticCheckpoints(t *testing.T, change string) {
 		for i := range pcm {
 			pcm[i] = sample
 		}
-		exec(`INSERT INTO project_meeting_audio(meeting_id,seq,wav) VALUES(?,?,?)`, id, seq+1, asr.EncodePCM16WAV(pcm, asr.RequiredSampleRate))
+		meetingAudioFixture(t, s, id, seq+1, asr.EncodePCM16WAV(pcm, asr.RequiredSampleRate), seq == 0)
 	}
 	exec(`UPDATE project_meeting_segments SET seq=2,start_ms=?,end_ms=? WHERE meeting_id=? AND text='Last'`, last, last+500, id)
 	exec(`INSERT INTO project_meeting_dialogue(meeting_id,speaker_count,status) VALUES(?,2,'pending')`, id)

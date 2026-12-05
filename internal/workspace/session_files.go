@@ -121,9 +121,13 @@ func registeredWorktrees(ctx context.Context, project string) []string {
 	return roots
 }
 
-func describeSessionWorkspace(directory string) sessionWorkspace {
+func (s *Store) describeSessionWorkspace(directory string) sessionWorkspace {
 	workspace := sessionWorkspace{Path: filepath.Clean(directory), Kind: "directory"}
 	if path := canonicalDirectory(directory); path != "" {
+		if s.protectedServicePath(path) {
+			workspace.Path = path
+			return workspace
+		}
 		if info, err := os.Stat(path); err == nil && info.IsDir() {
 			workspace.Path, workspace.Available = path, true
 			workspace.Kind, workspace.Branch, workspace.Commit = workspaceGitState(path)
@@ -193,27 +197,33 @@ func (a *App) sessionFilesResponse(w http.ResponseWriter, r *http.Request, chat 
 		}
 		return false
 	}
-	workspace := describeSessionWorkspace(directory)
-	if workspace.Available && !allowed(workspace.Path) && kind != "file" {
+	workspace := a.store.describeSessionWorkspace(directory)
+	if kind != "file" && (a.store.protectedServicePath(workspace.Path) || workspace.Available && !allowed(workspace.Path)) {
 		projectFileError(w, os.ErrPermission)
 		return
 	}
 	options := []sessionWorkspace{workspace}
 	seen := map[string]bool{workspace.Path: true}
 	projectRoot, _ := gitWorkspace(project.Path)
-	currentRoot, _ := gitWorkspace(workspace.Path)
+	currentRoot := ""
+	if workspace.Available {
+		currentRoot, _ = gitWorkspace(workspace.Path)
+	}
 	relative, _ := filepath.Rel(projectRoot, projectPath)
 	for _, path := range append([]string{project.Path}, roots...) {
 		if path != project.Path && relative != "" && relative != "." {
 			path = filepath.Join(path, relative)
 		}
-		option := describeSessionWorkspace(path)
+		option := a.store.describeSessionWorkspace(path)
+		if !option.Available {
+			continue
+		}
 		root, _ := gitWorkspace(option.Path)
 		// A cwd inside one checkout is not another worktree choice.
 		if workspace.Available && (currentRoot != "" && root == currentRoot || len(roots) == 0) {
 			continue
 		}
-		if !seen[option.Path] && option.Available && allowed(option.Path) {
+		if !seen[option.Path] && allowed(option.Path) {
 			seen[option.Path] = true
 			options = append(options, option)
 		}
@@ -242,7 +252,7 @@ func (a *App) sessionFilesResponse(w http.ResponseWriter, r *http.Request, chat 
 	if kind == "file" && a.externalSessionFile(w, r, chat, directory) {
 		return
 	}
-	if workspace.Available && !allowed(directory) {
+	if a.store.protectedServicePath(directory) || workspace.Available && !allowed(directory) {
 		projectFileError(w, os.ErrPermission)
 		return
 	}
@@ -276,15 +286,11 @@ func (a *App) sessionFilesResponse(w http.ResponseWriter, r *http.Request, chat 
 		return
 	}
 	a.serveProjectFiles(w, r, directory, kind, func(path string) bool {
-		resolved, err := filepath.EvalSymlinks(path)
-		if err != nil {
-			return false
-		}
-		if info, err := os.Stat(resolved); err != nil {
+		if info, err := os.Stat(path); err != nil {
 			return false
 		} else if !info.IsDir() {
-			resolved = filepath.Dir(resolved)
+			path = filepath.Dir(path)
 		}
-		return matchLocalSessionProject(resolved, mappings).ID == chat.ProjectID
+		return matchLocalSessionProject(path, mappings).ID == chat.ProjectID
 	})
 }

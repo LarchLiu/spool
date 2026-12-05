@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Pause, Play, Volume2 } from "lucide-react";
 import type { Translator } from "./i18n";
+import { meetingRead } from "./meetings-api";
 import {
   meetingChunkAt,
   meetingTime,
@@ -11,6 +12,14 @@ import {
 } from "./meetings-model";
 
 export type MeetingSeek = { at: number };
+
+type AudioSource = {
+  chunk: MeetingChunk;
+  url: string;
+  pendingSeek: number | null;
+  probe?: AbortController;
+  play?: Promise<void>;
+};
 
 export function MeetingPlayer({
   detail,
@@ -29,21 +38,25 @@ export function MeetingPlayer({
 }) {
   const timeline = useMemo(() => meetingTimeline(detail), [detail]);
   const audio = useRef<HTMLAudioElement>(null);
-  const chunk = useRef<MeetingChunk>(null);
-  const pendingSeek = useRef<number>(null);
+  const source = useRef<AudioSource>(null);
+  const latestTimeline = useRef(timeline);
   const requestedPlay = useRef(false);
   const [at, setAt] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [error, setError] = useState(false);
+  const [unavailableAudio, setUnavailableAudio] = useState(false);
+
+  useLayoutEffect(() => {
+    latestTimeline.current = timeline;
+  }, [timeline]);
 
   useLayoutEffect(() => {
     const node = audio.current;
     return () => {
       requestedPlay.current = false;
-      if (!node) return;
-      node.pause();
-      node.removeAttribute("src");
-      node.load();
+      source.current?.probe?.abort();
+      source.current = null;
+      if (node) unloadAudio(node);
     };
   }, []);
 
@@ -51,11 +64,70 @@ export function MeetingPlayer({
     setAt(value);
     onPosition(value);
   }
-  function play(node: HTMLAudioElement) {
-    void node.play().catch((error: DOMException) => {
-      if (error.name === "AbortError" || node !== audio.current) return;
-      requestedPlay.current = false;
-      setError(true);
+  function playbackIntent(value: boolean) {
+    requestedPlay.current = value;
+    setPlaying(value);
+  }
+  function failPlayback() {
+    playbackIntent(false);
+    setError(true);
+  }
+  function followingChunk(current: MeetingChunk) {
+    const chunks = latestTimeline.current.chunks;
+    return chunks.find(
+      (item) =>
+        item.offset_ms > current.offset_ms ||
+        (item.offset_ms === current.offset_ms && item.seq > current.seq),
+    );
+  }
+  function mediaFailed(current: AudioSource) {
+    if (current.probe) return;
+    const probe = new AbortController();
+    current.probe = probe;
+    // MediaError exposes no HTTP status. Probe only a failed source and leave
+    // actual WAV transfers (including Range requests) to the media element.
+    void meetingRead(probe.signal, (signal) =>
+      fetch(current.url, {
+        method: "HEAD",
+        credentials: "same-origin",
+        cache: "no-store",
+        redirect: "error",
+        signal,
+      }),
+    )
+      .then(
+        (response) => response.status === 410,
+        () => false,
+      )
+      .then((gone) => {
+        if (source.current !== current || probe.signal.aborted) return;
+        current.probe = undefined;
+        if (!gone) {
+          failPlayback();
+          return;
+        }
+        setUnavailableAudio(true);
+        if (requestedPlay.current) {
+          const end = current.chunk.offset_ms + current.chunk.duration_ms;
+          const next = followingChunk(current.chunk);
+          loadChunk(next, end, !!next);
+        } else playbackIntent(false);
+      });
+  }
+  function play(node: HTMLAudioElement, current: AudioSource) {
+    const play = node.play();
+    current.play = play;
+    void play.catch((error: DOMException) => {
+      if (
+        source.current !== current ||
+        current.play !== play ||
+        !requestedPlay.current ||
+        error.name === "AbortError"
+      )
+        return;
+      if (node.error || error.name === "NotSupportedError")
+        mediaFailed(current);
+      else failPlayback();
     });
   }
   function go(value: number, shouldPlay: boolean) {
@@ -72,27 +144,30 @@ export function MeetingPlayer({
     const node = audio.current;
     if (!node) return;
     setError(false);
-    requestedPlay.current = shouldPlay && !!next;
+    playbackIntent(shouldPlay && !!next);
+    let current = source.current;
     if (!next) {
-      node.pause();
-      chunk.current = null;
-      pendingSeek.current = null;
+      current?.probe?.abort();
+      source.current = null;
+      unloadAudio(node);
       position(value);
       return;
     }
     const target = Math.max(value, next.offset_ms);
     const relative = (target - next.offset_ms) / 1000;
     position(target);
-    if (chunk.current?.seq !== next.seq || node.error) {
-      chunk.current = next;
-      pendingSeek.current = relative;
-      node.src = audioURL(next.seq);
+    const url = audioURL(next.seq);
+    if (!current || current.url !== url || (node.error && !current.probe)) {
+      current?.probe?.abort();
+      current = { chunk: next, url, pendingSeek: relative };
+      source.current = current;
+      node.src = url;
     } else if (node.readyState >= HTMLMediaElement.HAVE_METADATA) {
       node.currentTime = relative;
     } else {
-      pendingSeek.current = relative;
+      current.pendingSeek = relative;
     }
-    if (shouldPlay) play(node);
+    if (shouldPlay && !current.probe) play(node, current);
   }
   // Handle parent requests in an effect (timestamp buttons, not ordinary seeks).
   // The instance is keyed by meeting, so a snapshot refresh cannot reset playback.
@@ -106,59 +181,60 @@ export function MeetingPlayer({
         ref={audio}
         preload="metadata"
         onLoadedMetadata={(event) => {
-          if (pendingSeek.current !== null) {
-            event.currentTarget.currentTime = Math.min(
-              event.currentTarget.duration,
-              pendingSeek.current,
-            );
-            pendingSeek.current = null;
-          }
-        }}
-        onPlaying={(event) => {
-          if (!event.currentTarget.paused) {
-            requestedPlay.current = true;
-            setPlaying(true);
+          const current = source.current;
+          const node = event.currentTarget;
+          if (
+            current &&
+            current.pendingSeek !== null &&
+            node.readyState >= HTMLMediaElement.HAVE_METADATA
+          ) {
+            node.currentTime = Math.min(node.duration, current.pendingSeek);
+            current.pendingSeek = null;
           }
         }}
         onPause={(event) => {
           const node = event.currentTarget;
-          // 源切换可能派发旧分片的异步暂停事件；自然结束则由 onEnded 接续。
-          if (node.paused && !node.ended) {
-            requestedPlay.current = false;
-            setPlaying(false);
-          }
+          // Ignore source resets and media failures; the error handler checks
+          // whether the current chunk may be skipped. ended handles completion.
+          if (
+            node.paused &&
+            !node.ended &&
+            !node.error &&
+            !source.current?.probe &&
+            node.readyState >= HTMLMediaElement.HAVE_METADATA
+          )
+            playbackIntent(false);
         }}
         onTimeUpdate={(event) => {
-          if (chunk.current && pendingSeek.current === null) {
+          const current = source.current;
+          if (
+            current &&
+            current.pendingSeek === null &&
+            !event.currentTarget.error
+          ) {
             position(
-              chunk.current.offset_ms +
+              current.chunk.offset_ms +
                 Math.min(
-                  chunk.current.duration_ms,
+                  current.chunk.duration_ms,
                   event.currentTarget.currentTime * 1000,
                 ),
             );
           }
         }}
-        onEnded={() => {
-          const current = chunk.current;
-          if (!current) return;
-          const index = timeline.chunks.findIndex(
-            (item) => item.seq === current.seq,
-          );
-          const next = index >= 0 ? timeline.chunks[index + 1] : undefined;
+        onEnded={(event) => {
+          const current = source.current?.chunk;
+          if (!current || !event.currentTarget.ended) return;
+          const next = followingChunk(current);
           const end = current.offset_ms + current.duration_ms;
           if (requestedPlay.current && next) loadChunk(next, end, true);
           else {
-            requestedPlay.current = false;
-            setPlaying(false);
+            playbackIntent(false);
             position(end);
           }
         }}
-        onError={() => {
-          if (!chunk.current) return;
-          requestedPlay.current = false;
-          setPlaying(false);
-          setError(true);
+        onError={(event) => {
+          if (source.current && event.currentTarget.error)
+            mediaFailed(source.current);
         }}
       />
       <div className="meeting-player-controls">
@@ -169,8 +245,10 @@ export function MeetingPlayer({
           aria-label={t(playing ? "meetings.pausePlayback" : "meetings.play")}
           onClick={() => {
             if (requestedPlay.current) {
-              requestedPlay.current = false;
+              playbackIntent(false);
               audio.current?.pause();
+            } else if (source.current?.probe) {
+              playbackIntent(true);
             } else {
               const initial = nextMeetingChunk(timeline.chunks, at) ? at : 0;
               go(initial, true);
@@ -216,12 +294,22 @@ export function MeetingPlayer({
       </div>
       {moreChunks && <small role="status">{t("Loading…")}</small>}
       {!moreChunks && !available && <small>{t("meetings.noAudio")}</small>}
-      {!moreChunks && (timeline.hasGap || (finished && timeline.trailingGap)) && (
-        <small>{t("meetings.missingAudio")}</small>
+      {!moreChunks &&
+        (timeline.hasGap || (finished && timeline.trailingGap)) && (
+          <small>{t("meetings.missingAudio")}</small>
+        )}
+      {unavailableAudio && (
+        <small role="status">{t("meetings.unavailableAudio")}</small>
       )}
       {error && <small role="alert">{t("meetings.audioError")}</small>}
     </section>
   );
+}
+
+function unloadAudio(node: HTMLAudioElement) {
+  node.pause();
+  node.removeAttribute("src");
+  node.load();
 }
 
 function useMeetingSeek(

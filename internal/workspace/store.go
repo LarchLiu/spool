@@ -23,12 +23,13 @@ var errSessionConversion = errors.New("Could not convert this chat to another ag
 var errTurnChanged = errors.New("turn changed while agent was running")
 
 type Store struct {
-	changes       changeHub
-	notifications notificationHub
-	updateEvents  chan struct{}
-	historyCache  nativeHistoryCache
-	codexHistory  codexWindows
-	settingsMu    sync.Mutex
+	changes                               changeHub
+	notifications                         notificationHub
+	updateEvents                          chan struct{}
+	historyCache                          nativeHistoryCache
+	codexHistory                          codexWindows
+	settingsMu                            sync.Mutex
+	meetingAudioReads, meetingAudioWrites chan struct{}
 	// pinMu guards short pin state/SQLite changes, never provider I/O.
 	pinMu        sync.Mutex
 	pinSection   chan struct{}
@@ -203,7 +204,10 @@ func OpenStore(root string) (*Store, error) {
 	if _, err = db.Exec(`UPDATE user_avatars SET style=? WHERE style IN ('bottts-neutral','shapes','initials')`, DefaultAvatar().Style); err != nil {
 		return fail(err)
 	}
-	store := &Store{root: root, db: db, runtimeTurns: make(map[string]chatmodel.Turn), updateEvents: make(chan struct{}, 1), localClaude: agent.NewClaudeSessionLister()}
+	store := &Store{
+		root: root, db: db, runtimeTurns: make(map[string]chatmodel.Turn), updateEvents: make(chan struct{}, 1), localClaude: agent.NewClaudeSessionLister(),
+		meetingAudioReads: make(chan struct{}, 8), meetingAudioWrites: make(chan struct{}, 1),
+	}
 	store.localContext, store.localCancel = context.WithCancel(context.Background())
 	settings, err := store.Settings()
 	if err != nil {

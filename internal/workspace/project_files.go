@@ -57,25 +57,100 @@ func fileReadPath(path string) string {
 	return path
 }
 
-// os.Root confines every actual open, including symlink resolution, to the
-// authorized project. Absolute Markdown paths are converted, never served as URLs.
-func projectFilePath(root, path string) (string, error) {
-	if strings.ContainsAny(path, "\x00\r\n") {
-		return "", os.ErrPermission
+// protectedServicePath accepts an absolute path (resolve symlinks separately).
+// Compare ancestor directory identities as well as path spelling: EvalSymlinks
+// need not normalize case or Unicode on case-insensitive filesystems.
+func (s *Store) protectedServicePath(path string) bool {
+	root := s.Root() // Absolute and symlink-resolved by OpenStore.
+	if !filepath.IsAbs(root) || !filepath.IsAbs(path) {
+		return false
 	}
-	canonicalRoot, err := filepath.EvalSymlinks(root)
+	path = filepath.Clean(path)
+	sep := string(filepath.Separator)
+	if path == root || strings.HasPrefix(path, strings.TrimSuffix(root, sep)+sep) {
+		return true
+	}
+	rootInfo, err := os.Stat(root)
 	if err != nil {
-		return "", err
+		return false
+	}
+	for dir := path; ; dir = filepath.Dir(dir) {
+		if info, err := os.Lstat(dir); err == nil && os.SameFile(rootInfo, info) {
+			return true
+		}
+		if dir == filepath.Dir(dir) {
+			return false
+		}
+	}
+}
+
+func (s *Store) openProjectRoot(directory string) (*os.Root, error) {
+	if s.protectedServicePath(directory) {
+		return nil, os.ErrPermission
+	}
+	resolved, err := filepath.EvalSymlinks(directory)
+	if err != nil {
+		return nil, err
+	}
+	if resolved != directory && s.protectedServicePath(resolved) {
+		return nil, os.ErrPermission
+	}
+	root, err := os.OpenRoot(resolved)
+	if err != nil {
+		return nil, err
+	}
+	opened, err := root.Stat(".")
+	if err != nil {
+		root.Close()
+		return nil, err
+	}
+	if err = s.checkOpenProjectPath(resolved, opened); err != nil {
+		root.Close()
+		return nil, err
+	}
+	return root, nil
+}
+
+// Check the pinned object before reading or writing. os.Root prevents escapes
+// from the project, but its boundary alone does not exclude an in-project data
+// directory if a symlink changes between validation and the open.
+func (s *Store) checkOpenProjectPath(path string, opened os.FileInfo) error {
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(info, opened) {
+		return os.ErrPermission
+	}
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return err
+	}
+	if resolved != path || s.protectedServicePath(resolved) {
+		return os.ErrPermission
+	}
+	return nil
+}
+
+// Absolute Markdown paths are converted, never served as URLs. Keep the
+// requested relative name for UI links and return the resolved target for checks.
+func (s *Store) projectFilePath(root, path string) (name, target string, err error) {
+	var resolved string
+	if strings.ContainsAny(path, "\x00\r\n") {
+		return "", "", os.ErrPermission
 	}
 	if filepath.IsAbs(path) {
-		// macOS commonly records /var or /tmp while the project uses /private/.
-		resolved, err := filepath.EvalSymlinks(path)
-		if err != nil {
-			return "", err
+		if s.protectedServicePath(path) {
+			return "", "", os.ErrPermission
 		}
-		path, err = filepath.Rel(canonicalRoot, resolved)
+		// macOS commonly records /var or /tmp while the project uses /private/.
+		resolved, err = filepath.EvalSymlinks(path)
 		if err != nil {
-			return "", os.ErrPermission
+			return "", "", err
+		}
+		path, err = filepath.Rel(root, resolved)
+		if err != nil {
+			return "", "", os.ErrPermission
 		}
 	}
 	if path == "" {
@@ -83,19 +158,26 @@ func projectFilePath(root, path string) (string, error) {
 	}
 	path = filepath.Clean(path)
 	if !filepath.IsLocal(path) || protectedProjectPath(path) {
-		return "", os.ErrPermission
+		return "", "", os.ErrPermission
 	}
-	// Check the resolved name as well so an in-project alias cannot expose
-	// protected configuration or application/session databases.
-	resolved, err := filepath.EvalSymlinks(filepath.Join(canonicalRoot, path))
-	if err != nil {
-		return "", err
+	if resolved == "" {
+		requested := filepath.Join(root, path)
+		resolved, err = filepath.EvalSymlinks(requested)
+		if err != nil {
+			if s.protectedServicePath(requested) {
+				return "", "", os.ErrPermission
+			}
+			return "", "", err
+		}
+		if requested != resolved && s.protectedServicePath(requested) {
+			return "", "", os.ErrPermission
+		}
 	}
-	relative, err := filepath.Rel(canonicalRoot, resolved)
-	if err != nil || !filepath.IsLocal(relative) || protectedProjectPath(relative) {
-		return "", os.ErrPermission
+	relative, err := filepath.Rel(root, resolved)
+	if err != nil || !filepath.IsLocal(relative) || protectedProjectPath(relative) || s.protectedServicePath(resolved) {
+		return "", "", os.ErrPermission
 	}
-	return path, nil
+	return path, relative, nil
 }
 
 func (a *App) projectFileRoute(w http.ResponseWriter, r *http.Request, user, route string) {
@@ -151,22 +233,23 @@ func (a *App) projectFileRoute(w http.ResponseWriter, r *http.Request, user, rou
 }
 
 func (a *App) serveProjectFiles(w http.ResponseWriter, r *http.Request, directory, operation string, allowed func(string) bool) {
-	path, err := projectFilePath(directory, fileReadPath(r.URL.Query().Get("path")))
+	root, err := a.store.openProjectRoot(directory)
 	if err != nil {
 		projectFileError(w, err)
 		return
 	}
-	if allowed != nil && !allowed(filepath.Join(directory, path)) {
+	defer root.Close()
+	path, target, err := a.store.projectFilePath(root.Name(), fileReadPath(r.URL.Query().Get("path")))
+	if err != nil {
+		projectFileError(w, err)
+		return
+	}
+	resolved := filepath.Join(root.Name(), target)
+	if allowed != nil && !allowed(resolved) {
 		projectFileError(w, os.ErrPermission)
 		return
 	}
-	root, err := os.OpenRoot(directory)
-	if err != nil {
-		apiError(w, 404, "Project files are unavailable")
-		return
-	}
-	defer root.Close()
-	initial, err := root.Stat(path)
+	initial, err := root.Stat(target)
 	if err != nil {
 		projectFileError(w, err)
 		return
@@ -175,7 +258,7 @@ func (a *App) serveProjectFiles(w http.ResponseWriter, r *http.Request, director
 		apiError(w, 400, "Choose a regular file")
 		return
 	}
-	f, err := root.Open(path)
+	f, err := root.Open(target)
 	if err != nil {
 		projectFileError(w, err)
 		return
@@ -183,6 +266,10 @@ func (a *App) serveProjectFiles(w http.ResponseWriter, r *http.Request, director
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil {
+		projectFileError(w, err)
+		return
+	}
+	if err = a.store.checkOpenProjectPath(resolved, info); err != nil {
 		projectFileError(w, err)
 		return
 	}
@@ -201,17 +288,19 @@ func (a *App) serveProjectFiles(w http.ResponseWriter, r *http.Request, director
 		if truncated {
 			entries = entries[:maxDirectoryEntries]
 		}
+		// The parent was checked above and symlink entries are never listed,
+		// so only a direct child with the data directory's identity is private.
+		dataDir, _ := os.Stat(a.store.Root())
 		files := make([]projectFileEntry, 0, len(entries))
 		for _, entry := range entries {
 			relative := filepath.Join(path, entry.Name())
-			if protectedProjectPath(relative) || entry.Type()&os.ModeSymlink != 0 {
-				continue
-			}
-			if allowed != nil && !allowed(filepath.Join(directory, relative)) {
+			actual := filepath.Join(resolved, entry.Name())
+			if protectedProjectPath(relative) || entry.Type()&os.ModeSymlink != 0 ||
+				allowed != nil && !allowed(actual) {
 				continue
 			}
 			stat, err := entry.Info()
-			if err != nil || (!stat.IsDir() && !stat.Mode().IsRegular()) {
+			if err != nil || (!stat.IsDir() && !stat.Mode().IsRegular()) || dataDir != nil && os.SameFile(dataDir, stat) {
 				continue
 			}
 			kind := "file"

@@ -170,17 +170,29 @@ func TestMeetingWorkerTranscribesAroundMissingAndCorruptAudio(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			path := filepath.Join(s.Root(), meetingAudioDir, id, "2.wav")
+			damage := func(wav []byte) {
+				t.Helper()
+				if !externalMeetingAudio {
+					exec(`UPDATE project_meeting_audio SET wav=? WHERE meeting_id=? AND seq=2`, wav, id)
+				} else if err := os.WriteFile(path, wav, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
 			switch cause {
 			case "missing":
-				exec(`DELETE FROM project_meeting_audio WHERE meeting_id=? AND seq=2`, id)
+				requireExternalMeetingAudio(t)
+				if err := os.Remove(path); err != nil {
+					t.Fatal(err)
+				}
 			case "checksum mismatch":
 				wav := asr.EncodePCM16WAV(make([]int16, asr.RequiredSampleRate), asr.RequiredSampleRate)
-				wav[len(wav)-1] = 1 // still parses but differs from the accepted upload
-				exec(`UPDATE project_meeting_audio SET wav=? WHERE meeting_id=? AND seq=2`, wav, id)
+				wav[len(wav)-1] = 1 // WAV 仍然有效，但与收到的上传不同。
+				damage(wav)
 			case "invalid WAV":
 				wav := []byte("malformed WAV")
 				digest := sha256.Sum256(wav)
-				exec(`UPDATE project_meeting_audio SET wav=? WHERE meeting_id=? AND seq=2`, wav, id)
+				damage(wav)
 				exec(`UPDATE project_meeting_chunks SET digest=? WHERE meeting_id=? AND seq=2`, digest[:], id)
 			}
 			ctx := t.Context()
@@ -208,6 +220,62 @@ func TestMeetingWorkerTranscribesAroundMissingAndCorruptAudio(t *testing.T) {
 				t.Fatalf("damaged lookahead extended or shifted the transcript: %+v", detail.Segments)
 			}
 		})
+	}
+}
+
+func TestMeetingWorkerBacksOffUnavailableAudioAndProcessesOtherMeetings(t *testing.T) {
+	requireExternalMeetingAudio(t)
+	s := testStore(t)
+	owner := testUser(t, s, "meeting-storage-unavailable")
+	project := testProject(t, s, owner)
+	a := NewApp(s, nil, "", "")
+	t.Cleanup(func() { _ = a.Close() })
+	a.asr = asr.New(t.TempDir(), nil)
+	a.asr.SetTranscriber(meetingTimedRecognizer{})
+	a.asr.SetEnabled(true)
+	blocked := seedMeetingWorkerChunks(t, s, owner.ID, project.ID, 1)
+	otherProject := testProject(t, s, owner)
+	unblocked := seedMeetingWorkerChunks(t, s, owner.ID, otherProject.ID, 1)
+	if _, err := s.db.Exec(`UPDATE project_meetings SET created_at=0 WHERE id=?`, blocked); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(s.Root(), meetingAudioDir, blocked)
+	if err := os.Rename(dir, dir+".offline"); err != nil {
+		t.Fatal(err)
+	}
+	cookie, csrf := loginRequest(t, a, owner.Username)
+	url := "/api/project-plugins/" + project.ID + "/meetings/" + blocked + "/audio/1"
+	expectMeetingHTTP(t, apiRequest(a, http.MethodHead, url, "", cookie, csrf), http.StatusServiceUnavailable)
+	ctx := t.Context()
+	job, err := s.claimMeetingChunk(ctx)
+	if err != nil || job.MeetingID != blocked || !errors.Is(job.audioErr, errMeetingAudioUnavailable) {
+		t.Fatalf("unavailable directory should yield a leased, retryable job: %+v, %v", job, err)
+	}
+	a.transcribeMeetingChunk(ctx, job)
+	var state string
+	var readyAt int64
+	var attempts int
+	if err := s.db.QueryRow(`SELECT state,ready_at,attempts FROM project_meeting_chunks WHERE meeting_id=?`, blocked).Scan(&state, &readyAt, &attempts); err != nil || state != "pending" || readyAt <= time.Now().UnixMilli() || attempts != 0 {
+		t.Fatalf("storage failure consumed a retry or failed a chunk: state=%s ready=%d attempts=%d err=%v", state, readyAt, attempts, err)
+	}
+	job, err = s.claimMeetingChunk(ctx)
+	if err != nil || job.MeetingID != unblocked || job.audioErr != nil {
+		t.Fatalf("retrying storage starved another meeting: id=%s audioErr=%v claimErr=%v", job.MeetingID, job.audioErr, err)
+	}
+	a.transcribeMeetingChunk(ctx, job)
+	if err := os.Rename(dir+".offline", dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`UPDATE project_meeting_chunks SET ready_at=0 WHERE meeting_id=?`, blocked); err != nil {
+		t.Fatal(err)
+	}
+	job, err = s.claimMeetingChunk(ctx)
+	if err != nil || job.MeetingID != blocked || job.audioErr != nil {
+		t.Fatalf("could not resume after storage became available: id=%s audioErr=%v claimErr=%v", job.MeetingID, job.audioErr, err)
+	}
+	a.transcribeMeetingChunk(ctx, job)
+	if detail, err := s.getMeeting(ctx, owner.ID, project.ID, blocked); err != nil || detail.Status != meetingComplete {
+		t.Fatalf("restored recording did not complete: status=%s, err=%v", detail.Status, err)
 	}
 }
 

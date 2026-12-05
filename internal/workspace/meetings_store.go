@@ -12,8 +12,7 @@ import (
 	chatmodel "spool/internal/model"
 )
 
-// Keep audio and its index in the same transaction. The payloads are kept
-// separately from chunk metadata so polling and job selection never read BLOBs.
+// 支持持久化目录的主机将新音频写入文件；BLOB 表供旧数据迁移及 Windows 使用。
 const meetingSchema = `
 CREATE TABLE IF NOT EXISTS project_meetings (
  id TEXT PRIMARY KEY,
@@ -365,64 +364,109 @@ func (s *Store) checkMeetingUpload(ctx context.Context, user, projectID, id stri
 
 func (s *Store) addMeetingChunk(ctx context.Context, user, projectID, id string, chunk meetingChunk, wav []byte) error {
 	digest := sha256.Sum256(wav)
-	tx, err := s.db.BeginTx(ctx, nil)
+	return s.mutateMeetingAudio(ctx, func(ctx context.Context) error {
+		preflight, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		existing, err := checkMeetingChunkUpload(ctx, preflight, user, projectID, id, chunk, digest[:])
+		if err != nil {
+			preflight.Rollback()
+			return err
+		}
+		if existing && externalMeetingAudio {
+			var ref meetingAudioRef
+			ref, err = readMeetingAudioRef(ctx, preflight, id, chunk.Seq)
+			if err == nil && ref.legacy {
+				// 旧 BLOB 仍是权威副本；重传可在不触碰文件系统的情况下修复它。
+				defer preflight.Rollback()
+				if validStoredMeetingAudio(ref.wav, ref.digest) {
+					return nil
+				}
+				if _, err := preflight.ExecContext(ctx, `UPDATE project_meeting_audio SET wav=? WHERE meeting_id=? AND seq=?`, wav, id, chunk.Seq); err != nil {
+					return err
+				}
+				return preflight.Commit()
+			}
+		}
+		preflight.Rollback()
+		if err != nil {
+			return err
+		}
+		if externalMeetingAudio {
+			if err := s.ensureMeetingAudioFile(ctx, id, chunk.Seq, wav, digest[:]); err != nil {
+				return err
+			}
+		}
+
+		// 授权、归档、结束录音可能在文件落盘期间发生变化，提交前重新校验。
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		existing, err = checkMeetingChunkUpload(ctx, tx, user, projectID, id, chunk, digest[:])
+		if err != nil {
+			return err
+		}
+		if !existing {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO project_meeting_chunks(meeting_id,seq,offset_ms,duration_ms,digest) VALUES(?,?,?,?,?)`, id, chunk.Seq, chunk.OffsetMs, chunk.DurationMs, digest[:]); err != nil {
+				return err
+			}
+			endMs := chunk.OffsetMs + chunk.DurationMs
+			if _, err := tx.ExecContext(ctx, `UPDATE project_meetings SET duration_ms=MAX(duration_ms,?),uploaded_ms=uploaded_ms+?,activity_at=? WHERE id=?`, endMs, chunk.DurationMs, time.Now().UnixMilli(), id); err != nil {
+				return err
+			}
+		}
+		if !externalMeetingAudio {
+			// Windows 的权威副本在 SQLite。重传也可修复从其他平台恢复的外置分片。
+			if _, err := tx.ExecContext(ctx, `INSERT INTO project_meeting_audio(meeting_id,seq,wav) VALUES(?,?,?)
+				 ON CONFLICT(meeting_id,seq) DO UPDATE SET wav=excluded.wav WHERE wav<>excluded.wav`, id, chunk.Seq, wav); err != nil {
+				return err
+			}
+		} else if !existing {
+			if err := markExternalMeetingAudio(ctx, tx); err != nil {
+				return err
+			}
+		}
+		return tx.Commit()
+	})
+}
+
+func checkMeetingChunkUpload(ctx context.Context, tx *sql.Tx, user, projectID, id string, chunk meetingChunk, digest []byte) (bool, error) {
+	m, err := readManagedMeeting(ctx, tx, user, projectID, id)
 	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	access, err := readMeetingAccess(ctx, tx, user, projectID)
-	if err != nil {
-		return err
-	}
-	m, err := readMeetingRow(ctx, tx, access, projectID, id)
-	if err != nil {
-		return err
-	}
-	if !m.CanManage {
-		return errMeetingForbidden
+		return false, err
 	}
 	var prior meetingChunk
 	var oldDigest []byte
 	err = tx.QueryRowContext(ctx, `SELECT seq,offset_ms,duration_ms,digest FROM project_meeting_chunks WHERE meeting_id=? AND seq=?`, id, chunk.Seq).Scan(&prior.Seq, &prior.OffsetMs, &prior.DurationMs, &oldDigest)
 	if err == nil {
-		if prior != chunk || !bytes.Equal(digest[:], oldDigest) {
-			return errMeetingChunk
+		if prior != chunk || !bytes.Equal(digest, oldDigest) {
+			return false, errMeetingChunk
 		}
-		return nil // even after finish, retrying the same upload is a no-op
+		return true, nil // 结束后也允许确认或修复同一分片。
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
-		return err
+		return false, err
 	}
 	if m.LastSeq.Valid {
-		return errMeetingClosed
+		return false, errMeetingClosed
 	}
 	endMs := chunk.OffsetMs + chunk.DurationMs
 	if m.UploadedMs+chunk.DurationMs > meetingMaxDurationMs {
-		return errMeetingChunk
+		return false, errMeetingChunk
 	}
-	// Allow out-of-order uploads, but keep seq and time in the same order. A
-	// one-millisecond overlap is permitted only between consecutive chunks.
+	// 允许乱序上传；只有相邻分片允许 1 毫秒的取整误差。
 	var conflicts bool
 	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM project_meeting_chunks WHERE meeting_id=? AND (
 		(seq<? AND (offset_ms>? OR offset_ms+duration_ms>?+CASE WHEN seq=? THEN 1 ELSE 0 END)) OR
 		(seq>? AND (offset_ms<? OR offset_ms<?-CASE WHEN seq=? THEN 1 ELSE 0 END))))`,
 		id, chunk.Seq, chunk.OffsetMs, chunk.OffsetMs, chunk.Seq-1, chunk.Seq, chunk.OffsetMs, endMs, chunk.Seq+1).Scan(&conflicts)
-	if err != nil {
-		return err
+	if err == nil && conflicts {
+		err = errMeetingChunk
 	}
-	if conflicts {
-		return errMeetingChunk
-	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO project_meeting_chunks(meeting_id,seq,offset_ms,duration_ms,digest) VALUES(?,?,?,?,?)`, id, chunk.Seq, chunk.OffsetMs, chunk.DurationMs, digest[:]); err != nil {
-		return err
-	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO project_meeting_audio(meeting_id,seq,wav) VALUES(?,?,?)`, id, chunk.Seq, wav); err != nil {
-		return err
-	}
-	if _, err = tx.ExecContext(ctx, `UPDATE project_meetings SET duration_ms=MAX(duration_ms,?),uploaded_ms=uploaded_ms+?,activity_at=? WHERE id=?`, endMs, chunk.DurationMs, time.Now().UnixMilli(), id); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return false, err
 }
 
 func (s *Store) finishMeeting(ctx context.Context, user, projectID, id string, input meetingFinish) (meetingSummary, error) {
@@ -486,13 +530,12 @@ func (s *Store) meetingAudio(ctx context.Context, user, projectID, id string, se
 	if _, err = readMeetingRow(ctx, tx, access, projectID, id); err != nil {
 		return nil, err
 	}
-	return readMeetingWAV(ctx, tx, id, seq)
-}
-
-func readMeetingWAV(ctx context.Context, tx *sql.Tx, id string, seq int) ([]byte, error) {
-	var wav []byte
-	err := tx.QueryRowContext(ctx, `SELECT wav FROM project_meeting_audio WHERE meeting_id=? AND seq=?`, id, seq).Scan(&wav)
-	return wav, err
+	ref, err := readMeetingAudioRef(ctx, tx, id, seq)
+	if err != nil {
+		return nil, err
+	}
+	tx.Rollback()
+	return s.loadMeetingAudio(ctx, id, seq, ref)
 }
 
 func (s *Store) patchMeeting(ctx context.Context, user, projectID, id string, input meetingPatch) (meetingDetail, error) {

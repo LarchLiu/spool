@@ -72,9 +72,13 @@ func (a *App) externalSessionFile(w http.ResponseWriter, r *http.Request, chat c
 	if !filepath.IsAbs(path) || strings.ContainsAny(path, "\x00\r\n") {
 		return false
 	}
+	resolved := canonicalDirectory(path)
+	if a.store.protectedServicePath(path) || a.store.protectedServicePath(resolved) {
+		projectFileError(w, os.ErrPermission)
+		return true
+	}
 	snapshot := a.snapshot(chat)
 	attached := sessionUserAttachment(snapshot, path)
-	resolved := canonicalDirectory(path)
 	if root := canonicalDirectory(directory); !attached && root != "" && resolved != "" && directoryWithin(resolved, root) {
 		return false
 	}
@@ -109,10 +113,6 @@ func (a *App) externalSessionFile(w http.ResponseWriter, r *http.Request, chat c
 		return false
 	}
 	if protectedProjectPath(path) || protectedProjectPath(resolved) || !referenced {
-		projectFileError(w, os.ErrPermission)
-		return true
-	}
-	if directoryWithin(resolved, a.store.Root()) {
 		projectFileError(w, os.ErrPermission)
 		return true
 	}

@@ -1057,6 +1057,7 @@ final class NativeText {
             case "meetings.meeting": return "会议";
             case "meetings.microphoneLevel": return "麦克风音量";
             case "meetings.missingAudio": return "录音中有缺失的片段。";
+            case "meetings.unavailableAudio": return "录音中有片段缺失或损坏，无法播放。";
             case "meetings.noAudio": return "暂无可用录音。";
             case "meetings.noMatches": return "未找到匹配的段落。";
             case "meetings.noNotes": return "暂无纪要。";
@@ -2183,6 +2184,7 @@ final class NativeText {
             case "meetings.meeting": return "会議";
             case "meetings.microphoneLevel": return "マイク入力レベル";
             case "meetings.missingAudio": return "録音に欠けている区間があります。";
+            case "meetings.unavailableAudio": return "録音の一部が欠落または破損しているため、再生できません。";
             case "meetings.noAudio": return "利用できる録音はまだありません。";
             case "meetings.noMatches": return "一致する区間がありません。";
             case "meetings.noNotes": return "議事録はまだありません。";
@@ -2325,6 +2327,7 @@ final class NativeText {
             case "meetings.meeting": return "Meeting";
             case "meetings.microphoneLevel": return "Microphone level";
             case "meetings.missingAudio": return "Some parts of the recording are missing.";
+            case "meetings.unavailableAudio": return "Part of the recording is missing or damaged and cannot be played.";
             case "meetings.noAudio": return "No audio is available yet.";
             case "meetings.noMatches": return "No matching segments.";
             case "meetings.noNotes": return "No notes yet.";

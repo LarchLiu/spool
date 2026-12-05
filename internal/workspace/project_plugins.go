@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"path/filepath"
 	"strings"
 
 	"spool/internal/i18n"
@@ -16,7 +17,7 @@ import (
 // routes and payloads; the host supplies only an authorized project and identity.
 type projectPlugin struct {
 	id     string
-	read   func(http.ResponseWriter, *http.Request, Project, string)
+	read   func(*App, http.ResponseWriter, *http.Request, Project, string)
 	source bool
 }
 
@@ -95,7 +96,7 @@ func (a *App) projectPluginRoute(w http.ResponseWriter, r *http.Request, identit
 				if len(parts) != 2 {
 					break
 				}
-				module.read(w, r, project, user)
+				module.read(a, w, r, project, user)
 				return
 			}
 		}
@@ -103,8 +104,19 @@ func (a *App) projectPluginRoute(w http.ResponseWriter, r *http.Request, identit
 	apiError(w, 404, "Project plugin is unavailable")
 }
 
-func readWikiPlugin(w http.ResponseWriter, r *http.Request, project Project, user string) {
-	bundle, err := wiki.Load(project.Path, r.URL.Query().Get("revision"))
+func (s *Store) loadProjectWiki(project Project, revision string) (wiki.Bundle, error) {
+	root, err := s.openProjectRoot(project.Path)
+	if err != nil {
+		return wiki.Bundle{}, wiki.ErrInvalid
+	}
+	defer root.Close()
+	return wiki.LoadFromRoot(root, revision, func(path string) bool {
+		return !s.protectedServicePath(filepath.Join(root.Name(), wiki.Directory, filepath.FromSlash(path)))
+	})
+}
+
+func readWikiPlugin(a *App, w http.ResponseWriter, r *http.Request, project Project, user string) {
+	bundle, err := a.store.loadProjectWiki(project, r.URL.Query().Get("revision"))
 	if err != nil {
 		status := http.StatusConflict
 		switch {

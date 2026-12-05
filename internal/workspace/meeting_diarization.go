@@ -64,8 +64,7 @@ func (s *Store) writeMeetingAudioRange(ctx context.Context, id string, window me
 		if chunk.OffsetMs < 0 || chunk.OffsetMs >= window.end {
 			return nil, errors.New("invalid diarization chunk offset")
 		}
-		var wav []byte
-		err := s.db.QueryRowContext(ctx, `SELECT wav FROM project_meeting_audio WHERE meeting_id=? AND seq=?`, id, chunk.Seq).Scan(&wav)
+		wav, err := s.readMeetingWAV(ctx, id, chunk.Seq)
 		if err != nil {
 			return nil, err
 		}

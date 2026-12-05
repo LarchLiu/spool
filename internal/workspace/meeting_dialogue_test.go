@@ -267,7 +267,7 @@ func TestMeetingDialogueLongRecognitionSurvivesUnavailableResources(t *testing.T
 		}
 	}
 	exec(`UPDATE project_meetings SET duration_ms=? WHERE id=?`, asr.DialogueMaxDurationMs+1000, id)
-	exec(`INSERT INTO project_meeting_audio(meeting_id,seq,wav) VALUES(?,1,?)`, id, asr.EncodePCM16WAV(make([]int16, 3000*16), asr.RequiredSampleRate))
+	meetingAudioFixture(t, s, id, 1, asr.EncodePCM16WAV(make([]int16, 3000*16), asr.RequiredSampleRate), false)
 	exec(`INSERT INTO project_meeting_dialogue(meeting_id,speaker_count,status) VALUES(?,2,'pending')`, id)
 	ctx := t.Context()
 	job, err := s.claimMeetingDialogue(ctx)
@@ -378,7 +378,7 @@ func TestMeetingDialogueResumesCompletedBatchesAndKeepsWindowBoundaries(t *testi
 	exec(`UPDATE project_meetings SET duration_ms=?,uploaded_ms=? WHERE id=?`, duration, duration, id)
 	exec(`UPDATE project_meeting_chunks SET duration_ms=? WHERE meeting_id=?`, duration, id)
 	exec(`UPDATE project_meeting_segments SET start_ms=start_ms-1000,end_ms=end_ms-1000 WHERE meeting_id=?`, id)
-	exec(`INSERT INTO project_meeting_audio(meeting_id,seq,wav) VALUES(?,1,?)`, id, asr.EncodePCM16WAV(make([]int16, duration*16), asr.RequiredSampleRate))
+	meetingAudioFixture(t, s, id, 1, asr.EncodePCM16WAV(make([]int16, duration*16), asr.RequiredSampleRate), false)
 	exec(`INSERT INTO project_meeting_dialogue(meeting_id,speaker_count,status) VALUES(?,2,'pending')`, id)
 	splits, calls := 0, 0
 	split := func(context.Context, string, int, int) ([]asr.SpeakerTurn, error) {

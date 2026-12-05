@@ -1794,6 +1794,7 @@
   "meetings.audio": "录音回放",
   "meetings.noAudio": "暂无可用录音。",
   "meetings.missingAudio": "录音中有缺失的片段。",
+  "meetings.unavailableAudio": "录音中有片段缺失或损坏，无法播放。",
   "meetings.audioError": "无法播放该录音。",
   "meetings.seek": "定位录音",
   "meetings.search": "搜索转录",

@@ -16,18 +16,19 @@ const maxProjectUploadBytes = 64 << 20
 // Stage inside the destination, then publish without replacing existing files.
 // The pinned Root confines writes even if a symlink is changed during upload.
 func (a *App) serveProjectUpload(w http.ResponseWriter, r *http.Request, directory string, allowed func(string) bool) {
-	path, err := projectFilePath(directory, r.URL.Query().Get("path"))
-	if err != nil {
-		projectFileError(w, err)
-		return
-	}
-	root, err := os.OpenRoot(directory)
+	root, err := a.store.openProjectRoot(directory)
 	if err != nil {
 		projectFileError(w, err)
 		return
 	}
 	defer root.Close()
-	info, err := root.Stat(path)
+	path, target, err := a.store.projectFilePath(root.Name(), r.URL.Query().Get("path"))
+	if err != nil {
+		projectFileError(w, err)
+		return
+	}
+	resolved := filepath.Join(root.Name(), target)
+	info, err := root.Stat(target)
 	if err != nil {
 		projectFileError(w, err)
 		return
@@ -36,17 +37,25 @@ func (a *App) serveProjectUpload(w http.ResponseWriter, r *http.Request, directo
 		apiError(w, 400, "Choose a directory")
 		return
 	}
-	resolved, err := filepath.EvalSymlinks(filepath.Join(directory, path))
-	if err != nil || allowed != nil && !allowed(resolved) {
+	if allowed != nil && !allowed(resolved) {
 		projectFileError(w, os.ErrPermission)
 		return
 	}
-	destination, err := root.OpenRoot(path)
+	destination, err := root.OpenRoot(target)
 	if err != nil {
 		projectFileError(w, err)
 		return
 	}
 	defer destination.Close()
+	info, err = destination.Stat(".")
+	if err != nil {
+		projectFileError(w, err)
+		return
+	}
+	if err = a.store.checkOpenProjectPath(resolved, info); err != nil {
+		projectFileError(w, err)
+		return
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxProjectUploadBytes+65536)
 	reader, err := r.MultipartReader()
 	if err != nil {

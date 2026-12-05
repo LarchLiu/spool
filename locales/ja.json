@@ -1794,6 +1794,7 @@
   "meetings.audio": "録音の再生",
   "meetings.noAudio": "利用できる録音はまだありません。",
   "meetings.missingAudio": "録音に欠けている区間があります。",
+  "meetings.unavailableAudio": "録音の一部が欠落または破損しているため、再生できません。",
   "meetings.audioError": "録音を再生できませんでした。",
   "meetings.seek": "再生位置",
   "meetings.search": "文字起こしを検索",

@@ -1,9 +1,7 @@
 package workspace
 
 import (
-	"bytes"
 	"context"
-	"crypto/sha256"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -27,6 +25,7 @@ type meetingChunkJob struct {
 	DurationMs, Attempts   int
 	PreviousSpeechEndMs    int // absolute end of the latest segment from the contiguous previous chunk
 	WAV, NextWAV           []byte
+	audioErr               error
 	lease                  string
 	nextStartMs, nextEndMs int // relative to this chunk start; zero without contiguous next audio
 }
@@ -69,15 +68,7 @@ func (s *Store) claimMeetingChunk(ctx context.Context) (meetingChunkJob, error) 
 		job.lease, now.Add(meetingChunkLease).UnixMilli(), job.MeetingID, job.Seq); err != nil {
 		return meetingChunkJob{}, err
 	}
-	job.WAV, err = readMeetingJobWAV(ctx, tx, job.MeetingID, job.Seq)
-	if errors.Is(err, errMeetingInvalidAudio) {
-		// Commit the lease so the worker can mark this chunk failed, rather
-		// than repeatedly picking it and starving the queue.
-		if err := tx.Commit(); err != nil {
-			return meetingChunkJob{}, err
-		}
-		return job, nil
-	}
+	ref, err := readMeetingAudioRef(ctx, tx, job.MeetingID, job.Seq)
 	if err != nil {
 		return meetingChunkJob{}, err
 	}
@@ -94,40 +85,25 @@ func (s *Store) claimMeetingChunk(ctx context.Context) (meetingChunkJob, error) 
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return meetingChunkJob{}, err
 	}
-	if err == nil && meetingCloseEnough(job.OffsetMs+job.DurationMs, next.OffsetMs) {
-		job.NextWAV, err = readMeetingJobWAV(ctx, tx, job.MeetingID, next.Seq)
-		if err != nil && !errors.Is(err, errMeetingInvalidAudio) {
-			return meetingChunkJob{}, err
-		}
-		if err == nil {
-			job.nextStartMs = next.OffsetMs - job.OffsetMs
-			job.nextEndMs = job.nextStartMs + next.DurationMs
-		}
+	var nextRef meetingAudioRef
+	lookahead := err == nil && meetingCloseEnough(job.OffsetMs+job.DurationMs, next.OffsetMs)
+	if lookahead {
+		nextRef, err = readMeetingAudioRef(ctx, tx, job.MeetingID, next.Seq)
+		lookahead = err == nil
 	}
 	if err := tx.Commit(); err != nil {
 		return meetingChunkJob{}, err
 	}
+	// 可阻塞的音频 I/O 不持有数据库连接。只有当前分片读取失败会影响此任务。
+	job.WAV, job.audioErr = s.loadMeetingAudio(ctx, job.MeetingID, job.Seq, ref)
+	if job.audioErr == nil && lookahead {
+		job.NextWAV, _ = s.loadMeetingAudio(ctx, job.MeetingID, next.Seq, nextRef)
+		if len(job.NextWAV) != 0 {
+			job.nextStartMs = next.OffsetMs - job.OffsetMs
+			job.nextEndMs = job.nextStartMs + next.DurationMs
+		}
+	}
 	return job, nil
-}
-
-func readMeetingJobWAV(ctx context.Context, tx *sql.Tx, id string, seq int) ([]byte, error) {
-	var wav, digest []byte
-	err := tx.QueryRowContext(ctx, `SELECT a.wav,c.digest FROM project_meeting_audio a
-		JOIN project_meeting_chunks c ON c.meeting_id=a.meeting_id AND c.seq=a.seq WHERE a.meeting_id=? AND a.seq=?`, id, seq).Scan(&wav, &digest)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, errMeetingInvalidAudio
-	}
-	if err != nil {
-		return nil, err
-	}
-	if len(wav) == 0 || len(wav) > meetingMaxChunkBytes {
-		return nil, errMeetingInvalidAudio
-	}
-	sum := sha256.Sum256(wav)
-	if !bytes.Equal(sum[:], digest) {
-		return nil, errMeetingInvalidAudio
-	}
-	return wav, nil
 }
 
 func readMeetingNeighbor(ctx context.Context, tx *sql.Tx, id string, seq int) (meetingChunk, error) {

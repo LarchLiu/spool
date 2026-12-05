@@ -11,6 +11,7 @@ import android.view.ViewGroup;
 import android.widget.SeekBar;
 import android.widget.TextView;
 import java.io.File;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.time.Duration;
 import java.util.ArrayDeque;
@@ -437,6 +438,113 @@ public class NativeMeetingReviewTest {
                 window.dismiss();
                 ShadowMediaPlayer.resetStaticState();
             }
+        }
+    }
+
+    @Test public void playbackSkipsOnlyAudioEndpointGoneAndKeepsTheWarningVisible() throws Exception {
+        try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+            var worker = new ArrayDeque<Runnable>();
+            var api = new PlaybackApi();
+            var window = playbackWindow(controller.get(), worker, api);
+            View root = window.getWindow().getDecorView();
+            String warning = "Part of the recording is missing or damaged and cannot be played.";
+            ShadowMediaPlayer.setMediaInfoProvider(source -> new ShadowMediaPlayer.MediaInfo(3_000, 100));
+            try {
+                drain(worker);
+                for (int status : new int[]{404, 401, 403, 503, -1}) {
+                    api.firstStatus = status;
+                    api.downloads.clear();
+                    click(root, "Play recording");
+                    drain(worker);
+                    assertEquals(List.of(1L), api.downloads);
+                    assertNotNull(find(root, text("Could not play this audio.")));
+                    assertNull(find(root, view -> view.getVisibility() == View.VISIBLE && text(warning).test(view)));
+                }
+                api.profileStatus = 410;
+                api.downloads.clear();
+                click(root, "Play recording");
+                drain(worker);
+                assertTrue(api.downloads.isEmpty());
+                assertNotNull(find(root, text("Could not play this audio.")));
+                assertNull(find(root, view -> view.getVisibility() == View.VISIBLE && text(warning).test(view)));
+                api.profileStatus = 0;
+
+                api.firstStatus = 410;
+                click(root, "Play recording");
+                drain(worker); idle(150);
+                assertEquals(List.of(1L, 2L, 3L), api.downloads);
+                assertEquals(9_000, ((SeekBar) find(root, view -> view instanceof SeekBar)).getProgress());
+                assertNotNull(find(root, view -> view.getVisibility() == View.VISIBLE && text(warning).test(view)));
+                assertNull(find(root, text("Could not play this audio.")));
+                assertTrue(ReflectionHelpers.<MediaPlayer>getField(window, "player").isPlaying());
+            } finally {
+                window.dismiss();
+                ShadowMediaPlayer.resetStaticState();
+            }
+        }
+    }
+
+    @Test public void pendingGoneRespectsPauseAndCannotOverrideANewerSeek() throws Exception {
+        try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+            var worker = new ArrayDeque<Runnable>();
+            var api = new PlaybackApi();
+            api.firstStatus = 410;
+            var window = playbackWindow(controller.get(), worker, api);
+            View root = window.getWindow().getDecorView();
+            String warning = "Part of the recording is missing or damaged and cannot be played.";
+            ShadowMediaPlayer.setMediaInfoProvider(source -> new ShadowMediaPlayer.MediaInfo(3_000, 100));
+            try {
+                drain(worker);
+                click(root, "Play recording");
+                click(root, "00:10");
+                drain(worker); idle(150);
+                assertEquals(List.of(1L, 3L), api.downloads);
+                assertNull(find(root, view -> view.getVisibility() == View.VISIBLE && text(warning).test(view)));
+                assertTrue(ReflectionHelpers.<MediaPlayer>getField(window, "player").isPlaying());
+
+                click(root, "00:01");
+                click(root, "Pause playback");
+                drain(worker);
+                assertEquals(List.of(1L, 3L, 1L), api.downloads);
+                assertNotNull(find(root, text("Play recording")));
+                assertNotNull(find(root, view -> view.getVisibility() == View.VISIBLE && text(warning).test(view)));
+            } finally {
+                window.dismiss();
+                ShadowMediaPlayer.resetStaticState();
+            }
+        }
+    }
+
+    private NativeMeetingWindow playbackWindow(Activity activity, ArrayDeque<Runnable> worker, PlaybackApi api) {
+        var window = new NativeMeetingWindow(new NativeUi(activity, false, "en"), scope, NativeMeetingCapture.get(activity),
+                "Project", this::login, worker::add, (title, failed) -> fail("Unexpected capture start"), id -> {},
+                "meeting-1", (auth, project) -> api);
+        window.show();
+        return window;
+    }
+
+    private static final class PlaybackApi implements NativeMeetingApi {
+        final List<Long> downloads = new ArrayList<>();
+        int firstStatus, profileStatus;
+        @Override public void close() {}
+        @Override public void verify() throws Exception {
+            if (profileStatus != 0) throw new NativeMeetingNetwork.Failure(profileStatus, "Profile error");
+        }
+        @Override public JSONObject request(String id, String action, JSONObject body) throws Exception {
+            return new JSONObject().put("status", "complete").put("duration_ms", 12_000)
+                    .put("chunks", new JSONArray()
+                            .put(new JSONObject().put("seq", 1).put("offset_ms", 0).put("duration_ms", 3_000))
+                            .put(new JSONObject().put("seq", 2).put("offset_ms", 2_999).put("duration_ms", 3_000))
+                            .put(new JSONObject().put("seq", 3).put("offset_ms", 9_000).put("duration_ms", 3_000)))
+                    .put("segments", new JSONArray().put(segment(1_000, "First chunk"))
+                            .put(segment(10_000, "Third chunk")));
+        }
+        @Override public void audio(String id, long seq, File path) throws Exception {
+            downloads.add(seq);
+            if (seq == 1 && firstStatus == -1) throw new IOException("Offline");
+            int status = seq == 1 ? firstStatus : seq == 2 ? 410 : 0;
+            if (status != 0) throw new NativeMeetingNetwork.Failure(status, "Download error");
+            Files.write(path.toPath(), NativeMeetingSpool.wav(new short[48_000], 48_000));
         }
     }
 

@@ -134,12 +134,12 @@ func read(root *os.Root, name string) ([]byte, error) {
 	return b, nil
 }
 
-func revision(root *os.Root, id string) (Revision, error) {
+func revision(readFile func(string) ([]byte, error), id string) (Revision, error) {
 	var r Revision
 	if !identifier.MatchString(id) {
 		return r, ErrInvalid
 	}
-	b, err := read(root, ".wiki-history/revisions/"+id+"/revision.json")
+	b, err := readFile(".wiki-history/revisions/" + id + "/revision.json")
 	if err != nil || json.Unmarshal(b, &r) != nil || r.ID != id || len(r.Files) == 0 || len(r.Files) > maxFiles ||
 		(r.ParentID != "" && !identifier.MatchString(r.ParentID)) ||
 		(r.Validation != "passed" && !(r.Kind == "import" && r.Validation == "unverified")) {
@@ -176,12 +176,26 @@ func revision(root *os.Root, id string) (Revision, error) {
 // Load returns one coherent snapshot. A nonempty requested version must belong
 // to the published parent chain. Unpublished staging directories are never read.
 func Load(projectDirectory, requested string) (Bundle, error) {
-	bundle := Bundle{Status: "missing", Documents: []Document{}, Revisions: []Revision{}, Graph: json.RawMessage("null")}
+	bundle := emptyBundle()
 	project, err := os.OpenRoot(projectDirectory)
 	if err != nil {
 		return bundle, ErrInvalid
 	}
 	defer project.Close()
+	return LoadFromRoot(project, requested, nil)
+}
+
+func emptyBundle() Bundle {
+	return Bundle{Status: "missing", Documents: []Document{}, Revisions: []Revision{}, Graph: json.RawMessage("null")}
+}
+
+// LoadFromRoot also lets the project host exclude a private subtree that lies
+// within the published Wiki directory. Checks use Wiki-relative paths.
+func LoadFromRoot(project *os.Root, requested string, allowed func(string) bool) (Bundle, error) {
+	bundle := emptyBundle()
+	if allowed != nil && !allowed(".") {
+		return bundle, ErrInvalid
+	}
 	for _, p := range []string{"docs", Directory} {
 		info, err := project.Lstat(p)
 		if errors.Is(err, os.ErrNotExist) && requested == "" {
@@ -196,8 +210,14 @@ func Load(projectDirectory, requested string) (Bundle, error) {
 		return bundle, ErrInvalid
 	}
 	defer root.Close()
+	readFile := func(name string) ([]byte, error) {
+		if allowed != nil && !allowed(name) {
+			return nil, ErrInvalid
+		}
+		return read(root, name)
+	}
 	var state State
-	b, stateErr := read(root, ".business-wiki-state.json")
+	b, stateErr := readFile(".business-wiki-state.json")
 	if stateErr == nil {
 		if json.Unmarshal(b, &state) != nil {
 			return bundle, ErrInvalid
@@ -213,7 +233,7 @@ func Load(projectDirectory, requested string) (Bundle, error) {
 		seen := map[string]bool{}
 		for id := state.RevisionID; id != "" && len(seen) < 100; {
 			seen[id] = true
-			r, err := revision(root, id)
+			r, err := revision(readFile, id)
 			if err != nil || seen[r.ParentID] {
 				if id == state.RevisionID || id == requested {
 					return bundle, ErrInvalid
@@ -234,7 +254,7 @@ func Load(projectDirectory, requested string) (Bundle, error) {
 		}
 		prefix = ".wiki-history/revisions/" + selected.ID + "/"
 		state = State{} // The snapshot state never inherits fields from the live pointer.
-		b, err = read(root, prefix+"state.json")
+		b, err = readFile(prefix + "state.json")
 		if err != nil || json.Unmarshal(b, &state) != nil {
 			return bundle, ErrInvalid
 		}
@@ -258,7 +278,7 @@ func Load(projectDirectory, requested string) (Bundle, error) {
 				seenFiles[p] = true
 			}
 		}
-		b, err = read(root, prefix+"changes.md")
+		b, err = readFile(prefix + "changes.md")
 		if err != nil {
 			return bundle, ErrInvalid
 		}
@@ -275,7 +295,7 @@ func Load(projectDirectory, requested string) (Bundle, error) {
 		}
 		bundle.Status = "unversioned"
 		if len(files) == 0 {
-			files, err = legacyFiles(root)
+			files, err = legacyFiles(root, allowed)
 			if err != nil {
 				return bundle, ErrInvalid
 			}
@@ -293,7 +313,7 @@ func Load(projectDirectory, requested string) (Bundle, error) {
 			}
 			return bundle, ErrInvalid
 		}
-		b, err := read(root, prefix+p)
+		b, err := readFile(prefix + p)
 		if err != nil {
 			return bundle, ErrInvalid
 		}
@@ -334,9 +354,12 @@ func Load(projectDirectory, requested string) (Bundle, error) {
 	return bundle, nil
 }
 
-func legacyFiles(root *os.Root) ([]string, error) {
+func legacyFiles(root *os.Root, allowed func(string) bool) ([]string, error) {
 	var files []string
 	for _, dir := range []string{".", "domains", "flows", "diagrams"} {
+		if allowed != nil && !allowed(dir) {
+			continue
+		}
 		info, err := root.Lstat(dir)
 		if errors.Is(err, os.ErrNotExist) {
 			continue

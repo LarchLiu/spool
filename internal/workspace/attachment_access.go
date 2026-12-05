@@ -21,7 +21,8 @@ func (s *Service) UserAttachmentPath(token, chatID, path string) (string, error)
 		return "", os.ErrPermission
 	}
 	resolved := canonicalDirectory(path)
-	if resolved == "" || protectedProjectPath(resolved) || directoryWithin(resolved, s.Store.Root()) || chat.NativeSessionPath != "" && resolved == canonicalDirectory(chat.NativeSessionPath) {
+	if resolved == "" || protectedProjectPath(resolved) || s.Store.protectedServicePath(path) ||
+		s.Store.protectedServicePath(resolved) || chat.NativeSessionPath != "" && resolved == canonicalDirectory(chat.NativeSessionPath) {
 		return "", os.ErrPermission
 	}
 	for _, variable := range []string{"CODEX_HOME", "CLAUDE_CONFIG_DIR"} {

@@ -148,7 +148,7 @@ func (s *Store) descriptionContext(target DescriptionTarget) ([]byte, []Descript
 		if err != nil {
 			return nil, nil, err
 		}
-		root, err := os.OpenRoot(project.Path)
+		root, err := s.openProjectRoot(project.Path)
 		if err != nil {
 			return nil, nil, errors.New("Project directory is unavailable")
 		}
@@ -161,6 +161,10 @@ func (s *Store) descriptionContext(target DescriptionTarget) ([]byte, []Descript
 			}
 			file, err := root.Open(name)
 			if err != nil {
+				continue
+			}
+			if opened, err := file.Stat(); err != nil || !os.SameFile(info, opened) || s.checkOpenProjectPath(filepath.Join(root.Name(), name), opened) != nil {
+				file.Close()
 				continue
 			}
 			body, err := io.ReadAll(io.LimitReader(file, 8192))
@@ -184,9 +188,17 @@ func (s *Store) descriptionContext(target DescriptionTarget) ([]byte, []Descript
 		}
 		var names []string
 		for _, entry := range entries {
-			if !strings.HasPrefix(entry.Name(), ".") && entry.Name() != "node_modules" && entry.Name() != "build" {
-				names = append(names, entry.Name())
+			name := entry.Name()
+			if strings.HasPrefix(name, ".") || name == "node_modules" || name == "build" {
+				continue
 			}
+			if entry.IsDir() || entry.Type()&os.ModeSymlink != 0 {
+				path := canonicalDirectory(filepath.Join(root.Name(), name))
+				if s.protectedServicePath(path) {
+					continue
+				}
+			}
+			names = append(names, name)
 		}
 		sort.Strings(names)
 		add("project", project.Summary)

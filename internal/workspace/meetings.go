@@ -144,7 +144,13 @@ func (a *App) handleProjectMeetings(w http.ResponseWriter, r *http.Request, iden
 		}
 		wav, err := a.store.meetingAudio(ctx, user, project.ID, id, seq)
 		if err != nil {
-			meetingError(w, err)
+			if errors.Is(err, errMeetingInvalidAudio) {
+				// 客户端只跳过明确损坏或已丢失的单片。重传可能修好它，不缓存 410。
+				w.Header().Set("Cache-Control", "no-store")
+				apiError(w, http.StatusGone, errMeetingInvalidAudio.Error())
+			} else {
+				meetingError(w, err)
+			}
 			return
 		}
 		w.Header().Set("Content-Type", "audio/wav")
@@ -293,6 +299,10 @@ func meetingError(w http.ResponseWriter, err error) {
 		apiError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, errMeetingSpeaker):
 		apiError(w, http.StatusBadRequest, err.Error())
+	case errors.Is(err, errMeetingAudioUnavailable):
+		w.Header().Set("Cache-Control", "no-store")
+		log.Printf("event=meeting_audio_unavailable reason=%s", meetingAudioFailureKind(err))
+		apiError(w, http.StatusServiceUnavailable, errMeetingAudioUnavailable.Error())
 	case errors.Is(err, errMeetingASR):
 		apiError(w, http.StatusServiceUnavailable, err.Error())
 	default:

@@ -177,6 +177,102 @@ async function assertCompactToolbar(page, desktop = false) {
   }
 }
 
+async function assertUnavailableAudio(page, audioPath) {
+  const player = page.getByRole("region", { name: "Recording playback" });
+  const play = player.getByRole("button", { name: "Play recording" });
+  const pause = player.getByRole("button", { name: "Pause playback" });
+  const warning = player.getByRole("status").filter({ hasText: "Part of the recording is missing or damaged" });
+  const error = player.getByRole("alert").filter({ hasText: "Could not play this audio." });
+  const audio = player.locator("audio");
+  await page.getByRole("button", { name: "Transcript", exact: true }).click();
+  if (await pause.isVisible()) await pause.click();
+  await player.getByRole("slider", { name: "Seek recording" }).press("End");
+  const requests = [];
+  const largeWav = Buffer.alloc(44 + 32_000 * 60);
+  wav.copy(largeWav, 0, 0, 44);
+  largeWav.writeUInt32LE(largeWav.length - 8, 4);
+  largeWav.writeUInt32LE(largeWav.length - 44, 40);
+  let failures = new Map();
+  let holdProbe;
+  const matcher = (target) => target.pathname.startsWith(audioPath);
+  const respond = async (route) => {
+    const request = route.request(), target = new URL(request.url());
+    assert.equal(target.searchParams.get("account"), account);
+    assert.match((await request.allHeaders()).cookie ?? "", /playback_session=fixture/);
+    const seq = Number(target.pathname.slice(audioPath.length));
+    requests.push([request.method(), seq]);
+    const status = failures.get(seq);
+    if (status === 0) return route.abort();
+    if (request.method() === "HEAD" && holdProbe) await holdProbe.promise;
+    if (status) return route.fulfill({ status }).catch((error) => {
+      // The held probe may have been canceled by a seek.
+      if (!holdProbe) throw error;
+    });
+    assert.equal(request.method(), "GET");
+    const [, first, last] = /^bytes=(\d+)-(\d*)$/.exec(request.headers().range) ?? [];
+    assert.ok(first, "The browser should request the WAV as media with a byte range");
+    const start = Number(first), end = last ? Number(last) : largeWav.length - 1;
+    return route.fulfill({
+      status: 206,
+      contentType: "audio/wav",
+      headers: { "Content-Range": `bytes ${start}-${end}/${largeWav.length}`, "Accept-Ranges": "bytes" },
+      body: largeWav.subarray(start, end + 1),
+    });
+  };
+  await page.context().addCookies([{ name: "playback_session", value: "fixture", url: new URL(page.url()).origin }]);
+  await page.route(matcher, respond);
+  try {
+    // Generic not found, no access, a transient storage error, and a transport
+    // failure must all leave the playhead on the failed chunk and allow retries.
+    for (const status of [404, 401, 403, 503, 0]) {
+      failures = new Map([[1, status]]);
+      requests.length = 0;
+      await play.click();
+      await error.waitFor();
+      assert.deepEqual(requests, [["GET", 1], ["HEAD", 1]]);
+      assert.equal(await warning.count(), 0);
+    }
+    // A delayed 410 for the old source must not affect the newly sought chunk.
+    failures = new Map([[1, 410]]);
+    holdProbe = Promise.withResolvers();
+    const probing = page.waitForRequest((req) => req.method() === "HEAD" && new URL(req.url()).pathname === audioPath + "1");
+    await play.click();
+    await probing;
+    await page.getByRole("button", { name: "00:03", exact: true }).click();
+    await audio.evaluate((node) => {
+      if (!node.src.includes("/audio/4?")) throw new Error("Seek did not change the audio source");
+    });
+    holdProbe.resolve();
+    await pause.click();
+    assert.equal(await warning.count(), 0);
+    assert.equal(await error.count(), 0);
+
+    // Paused seek stays paused; a later Play skips consecutive 410s and the gap.
+    await page.getByRole("button", { name: "00:00", exact: true }).click();
+    await warning.waitFor();
+    assert.ok(await play.isVisible());
+    assert.ok((await audio.getAttribute("src")).includes("/audio/1?"));
+    holdProbe = undefined;
+    failures.set(2, 410);
+    requests.length = 0;
+    const following = page.waitForRequest((req) => new URL(req.url()).pathname === audioPath + "4");
+    await play.click();
+    await following;
+    await page.waitForFunction(() => {
+      const node = document.querySelector(".meeting-player audio");
+      return node.currentSrc.includes("/audio/4?") && !node.paused && node.currentTime > 0;
+    });
+    assert.deepEqual(requests, [["GET", 1], ["HEAD", 1], ["GET", 2], ["HEAD", 2], ["GET", 4]]);
+    assert.equal(await error.count(), 0);
+    assert.ok(await warning.isVisible());
+    await pause.click();
+    await player.getByRole("slider", { name: "Seek recording" }).press("End");
+  } finally {
+    holdProbe?.resolve();
+    await page.unroute(matcher, respond);
+  }
+}
+
 let browser;
 try {
   await server.listen();
@@ -1170,6 +1266,7 @@ try {
         assert.ok(titleBox.x + titleBox.width <= projectBox.x, "Project name follows Meetings on wide screens");
         assert.equal(await record.innerText(), "Record");
         await assertArchiveAligned(page);
+        await assertUnavailableAudio(page, `${base}/${meeting}/audio/`);
         await captureMeeting(toolbar, "desktop-wide");
         await page.setViewportSize({ width: 480, height: 850 });
         await assertCompactToolbar(page, true);
@@ -1362,6 +1459,7 @@ try {
         );
         await page.getByRole("button", { name: "Meeting archive" }).click();
         await page.getByRole("button", { name: /Design review/ }).click();
+        await assertUnavailableAudio(page, `${base}/${meeting}/audio/`);
         await page.getByRole("button", { name: "Edit title" }).click();
         await page
           .getByRole("textbox", { name: "Edit title" })

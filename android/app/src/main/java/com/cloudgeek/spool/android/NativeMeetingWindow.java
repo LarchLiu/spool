@@ -102,7 +102,7 @@ final class NativeMeetingWindow extends Dialog {
     private OnBackInvokedCallback backCallback;
     private EditText search;
     private int navigation, audioEpoch, transcriptPage;
-    private TextView timer, captureStatus, uploaded, playbackTime;
+    private TextView timer, captureStatus, uploaded, playbackTime, unavailableAudioNotice;
     private final View controlDivider;
     private NativeMeetingWaveform waveform;
     private Button playButton;
@@ -112,7 +112,7 @@ final class NativeMeetingWindow extends Dialog {
     private NativeMeetingApi playbackWire, apiWire, notesEligibilityWire;
     private File audioFile;
     private long playOffset, playPosition, playEnd, playSeq, pendingPlayPosition;
-    private boolean audioLoading, audioSeeking, playing;
+    private boolean audioLoading, audioSeeking, playing, unavailableAudio;
 
     NativeMeetingWindow(NativeUi ui, NativeMeetingSpool.Scope scope, NativeMeetingCapture capture, String name,
                         Supplier<NativeMeetingNetwork.Login> login, Executor io, Record record, Consumer<String> openChat, String initialID) {
@@ -388,6 +388,7 @@ final class NativeMeetingWindow extends Dialog {
         inspectorOpen = null;
         closeArchive();
         ++navigation; closeAPI(); closeAudio(); playing = false; playPosition = playEnd = 0; selected = id; localToken = token;
+        unavailableAudio = false;
         detail = null; detailState = null; transcriptPage = 0; clearDialogue(); clearNotes(); forgetPendingNotes(); deniedNotesChat = "";
         if (child != null) child.dismiss();
         tab = "transcript"; filter = speaker = "";
@@ -638,7 +639,7 @@ final class NativeMeetingWindow extends Dialog {
     }
     private void clearRemoteMeetings() {
         meetings = new JSONArray(); loadedArchive = canRecord = false;
-        closeAudio(); playing = false; playPosition = playEnd = 0;
+        closeAudio(); playing = unavailableAudio = false; playPosition = playEnd = 0;
         detail = null; detailState = null; transcriptPage = 0;
         clearDialogue(); clearNotes(); forgetPendingNotes(); deniedNotesChat = "";
         if (child != null) child.dismiss();
@@ -646,7 +647,9 @@ final class NativeMeetingWindow extends Dialog {
         render();
     }
     private boolean currentRequest(int epoch, NativeMeetingApi wire, NativeMeetingNetwork.Login auth) {
-        if (closed || navigation != epoch || apiWire != wire) return false;
+        return !closed && navigation == epoch && apiWire == wire && currentLogin(auth);
+    }
+    private boolean currentLogin(NativeMeetingNetwork.Login auth) {
         NativeMeetingNetwork.Login current = login.get();
         if (current != null && current.matches(scope) && current.client() == auth.client() && current.csrf().equals(auth.csrf())) return true;
         dismiss(); return false;
@@ -706,7 +709,7 @@ final class NativeMeetingWindow extends Dialog {
         body.removeAllViews(); controls.removeAllViews(); timestamps.clear();
         captureCard = null;
         controls.setVisibility(View.GONE); positionRecordingControls();
-        timer = captureStatus = uploaded = playbackTime = null; playButton = null; seek = null;
+        timer = captureStatus = uploaded = playbackTime = unavailableAudioNotice = null; playButton = null; seek = null;
         waveform = null;
         renderedRejected = visibleRejected();
         if (isDetail()) renderDetail(); else {
@@ -1743,6 +1746,10 @@ final class NativeMeetingWindow extends Dialog {
         body.addView(seek);
         if (detailState != null && detailState.moreChunks()) body.addView(ui.text(ui.t("Loading…"), 12, ui.muted));
         else if (missingAudio()) body.addView(ui.text(ui.t("meetings.missingAudio"), 12, ui.muted));
+        unavailableAudioNotice = ui.text(ui.t("meetings.unavailableAudio"), 12, ui.muted);
+        unavailableAudioNotice.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        unavailableAudioNotice.setVisibility(unavailableAudio ? View.VISIBLE : View.GONE);
+        body.addView(unavailableAudioNotice);
     }
     private long playbackDuration() {
         long end = detail == null ? 0 : detail.optLong("duration_ms");
@@ -1785,9 +1792,32 @@ final class NativeMeetingWindow extends Dialog {
         seekTo(chunkAt(playPosition, true) == null ? 0 : playPosition, true);
     }
     private void seekTo(long position, boolean shouldPlay) {
-        if (hasRecordingControls(currentTake())) return;
         long at = Math.max(0, Math.min(position, playbackDuration()));
-        JSONObject chunk = chunkAt(at, shouldPlay);
+        loadChunk(chunkAt(at, shouldPlay), at, shouldPlay);
+    }
+    private JSONObject followingChunk(long seq) {
+        JSONArray chunks = array(detail, "chunks");
+        // Detail chunks are ordered by sequence, including paginated updates.
+        for (int i = 0; i < chunks.length(); i++) {
+            JSONObject candidate = chunks.optJSONObject(i);
+            if (candidate != null && candidate.optLong("seq") > seq) return candidate;
+        }
+        return null;
+    }
+    private enum AudioDownload { READY, GONE, ERROR }
+    private static AudioDownload downloadAudio(NativeMeetingApi wire, String id, long seq, File target) {
+        try (wire) {
+            wire.verify();
+            try { wire.audio(id, seq, target); }
+            catch (NativeMeetingNetwork.Failure ex) {
+                // 410 means permanently unavailable only on the audio endpoint.
+                return ex.status == 410 ? AudioDownload.GONE : AudioDownload.ERROR;
+            }
+            return AudioDownload.READY;
+        } catch (Exception ex) { return AudioDownload.ERROR; }
+    }
+    private void loadChunk(JSONObject chunk, long at, boolean shouldPlay) {
+        if (hasRecordingControls(currentTake())) return;
         if (chunk == null) {
             closeAudio(); playing = false; playPosition = at; updateTimers();
             return;
@@ -1818,20 +1848,28 @@ final class NativeMeetingWindow extends Dialog {
         String id = selected;
         updateTimers();
         io.execute(() -> {
-            boolean good;
-            try (wire) { wire.verify(); wire.audio(id, seq, target); good = true; } catch (Exception ex) { good = false; }
-            boolean loaded = good;
+            AudioDownload result = downloadAudio(wire, id, seq, target);
             main.post(() -> {
-                if (closed || audioEpoch != epoch) { target.delete(); return; }
+                if (closed || audioEpoch != epoch || !currentLogin(auth)) { target.delete(); return; }
                 playbackWire = null;
-                if (!loaded) { audioError(); return; }
+                if (result == AudioDownload.ERROR) { audioError(); return; }
+                if (result == AudioDownload.GONE) {
+                    unavailableAudio = true;
+                    if (unavailableAudioNotice != null) unavailableAudioNotice.setVisibility(View.VISIBLE);
+                    if (error.equals(ui.t("meetings.audioError"))) { error = ""; refreshChrome(); }
+                    if (playing) {
+                        JSONObject next = followingChunk(seq);
+                        loadChunk(next, end, next != null);
+                    } else closeAudio();
+                    return;
+                }
                 try {
                     MediaPlayer media = new MediaPlayer(); player = media;
                     media.setDataSource(target.getAbsolutePath());
                     media.setOnErrorListener((m, what, extra) -> { if (m == player) audioError(); return true; });
                     media.setOnSeekCompleteListener(m -> { if (m == player) audioSeeking = false; });
                     media.setOnPreparedListener(m -> {
-                        if (m != player || closed) return;
+                        if (m != player || closed || !currentLogin(auth)) return;
                         audioLoading = false; playOffset = start; playEnd = end; playPosition = pendingPlayPosition;
                         error = ""; refreshChrome();
                         if (playPosition != start) seekPrepared(m, playPosition);
@@ -1839,9 +1877,9 @@ final class NativeMeetingWindow extends Dialog {
                         updateTimers();
                     });
                     media.setOnCompletionListener(m -> {
-                        if (m != player || !playing) return;
-                        long next = playEnd; closeAudio();
-                        seekTo(next, true);
+                        if (m != player || !playing || !currentLogin(auth)) return;
+                        JSONObject next = followingChunk(seq);
+                        loadChunk(next, end, next != null);
                     });
                     media.prepareAsync();
                 } catch (Exception ex) { audioError(); }

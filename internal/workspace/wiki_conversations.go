@@ -9,7 +9,6 @@ import (
 	"unicode/utf16"
 
 	chatmodel "spool/internal/model"
-	"spool/internal/wiki"
 )
 
 const maxWikiQuestionCodeUnits = 16000
@@ -104,7 +103,7 @@ func (a *App) wikiQuestionResponse(w http.ResponseWriter, r *http.Request, ident
 		apiError(w, 400, "Enter a question of up to 16000 UTF-16 code units.")
 		return
 	}
-	bundle, err := wiki.Load(project.Path, revision)
+	bundle, err := a.store.loadProjectWiki(project, revision)
 	if err != nil {
 		apiError(w, 409, err.Error())
 		return
