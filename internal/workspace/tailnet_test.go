@@ -59,6 +59,9 @@ func waitTailnet(t *testing.T, service *Service, match func(ServiceStatus) bool)
 
 func enableTestTailnet(t *testing.T, service *Service, settings Settings, open tailnetOpener) Settings {
 	t.Helper()
+	// Reserve a fresh Web listener before Stop releases the current port.
+	// Tailnet setup must not race other listeners for that port on restart.
+	settings.Port = reserveServicePort(t, service, settings.Host)
 	if err := service.Stop(); err != nil {
 		t.Fatal(err)
 	}
