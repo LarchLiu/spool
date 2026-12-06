@@ -198,6 +198,9 @@ jobs:
         env:
           CGO_ENABLED: '0'
         run: bun tools/run.mjs windows-meetings go test -v -run '^Test(DesktopMeeting|WindowsMeeting)' ./cmd/desktop
+      - name: Test Windows ASR background commands
+        if: runner.os == 'Windows'
+        run: bun tools/run.mjs windows-asr go test -v -run '^TestWindowsASRBackgroundCommands$' ./internal/asr
       - name: Run headless server without a display
         run: bun tools/smoke-server.mjs smoke-assets "${{ matrix.target }}"
       - name: Resolve Linux native runtime cache

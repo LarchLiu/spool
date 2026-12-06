@@ -8,7 +8,6 @@ import (
 	"io"
 	"math"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -70,7 +69,7 @@ func (m *Manager) TranscribeDialogueBatch(ctx context.Context, windows []Dialogu
 			"--sense-voice-model=" + files.modelPath(), "--tokens=" + files.tokensPath(),
 			"--sense-voice-language=auto", "--sense-voice-use-itn=true", "--num-threads=2", "--debug=false",
 		}
-		cmd := exec.CommandContext(ctx, files.offlineBinary(), append(args, paths...)...)
+		cmd := backgroundCommand(ctx, files.offlineBinary(), append(args, paths...)...)
 		cmd.Env = files.runtimeEnv(os.Environ())
 		cmd.WaitDelay = 2 * time.Second
 		var output diarizationOutput

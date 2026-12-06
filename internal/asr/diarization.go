@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -132,7 +131,7 @@ func (m *Manager) diarize(ctx context.Context, wavPath string, durationMs, speak
 		if speakers > 0 {
 			args = append(args, fmt.Sprintf("--clustering.num-clusters=%d", speakers))
 		}
-		cmd := exec.CommandContext(ctx, files.bin, append(args, path)...)
+		cmd := backgroundCommand(ctx, files.bin, append(args, path)...)
 		cmd.Env = files.runtimeEnv()
 		cmd.WaitDelay = 2 * time.Second
 		var stdout diarizationOutput

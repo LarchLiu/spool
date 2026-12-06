@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"spool/internal/asr/asrwire"
-	"spool/internal/executil"
 )
 
 const (
@@ -187,8 +186,7 @@ func runSpeakerEmbeddingProcess(ctx context.Context, install embeddingInstallati
 	if err != nil || len(input) > asrwire.MaxInput {
 		return nil, ErrInputPreparation
 	}
-	cmd := exec.CommandContext(ctx, install.helper, mode)
-	executil.HideWindow(cmd)
+	cmd := backgroundCommand(ctx, install.helper, mode)
 	cmd.Env = install.environment()
 	cmd.WaitDelay = 2 * time.Second
 	cmd.Stdin = bytes.NewReader(input)

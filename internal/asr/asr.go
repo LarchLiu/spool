@@ -453,7 +453,7 @@ func (files speechFiles) sherpaCommand(ctx context.Context, wavPath string, useV
 		bin = files.vadOfflineBinary()
 		args = append(args, "--silero-vad-model="+files.vadModelPath())
 	}
-	cmd := exec.CommandContext(ctx, bin, append(args, wavPath)...)
+	cmd := backgroundCommand(ctx, bin, append(args, wavPath)...)
 	cmd.Env = files.runtimeEnv(os.Environ())
 	return cmd
 }
