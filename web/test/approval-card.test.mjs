@@ -134,6 +134,22 @@ test("multiple confirm options use one main action and an adjacent dropdown", ()
   assert.doesNotMatch(html, /No permanent rules are saved/);
 });
 
+test("a human review defaults to a non-approving action", () => {
+  const html = render({
+    default_to_no: true,
+    detail: '{"query":"settings.get"}',
+    decisions: [
+      { id: "deny", label: "Deny", kind: "deny" },
+      { id: "cancel", label: "Deny and stop", kind: "cancel" },
+      { id: "allow", label: "Allow once", kind: "approve" },
+    ],
+  });
+  assert.match(html, /settings\.get/);
+  assert.match(html, /type="button" class="primary">Deny and stop/);
+  assert.match(html, /aria-label="Choose an approval option"/);
+  assert.doesNotMatch(html, /type="submit"|name="input"/);
+});
+
 test("interactive forms expose secret input, other answers and schema fallback", () => {
   const html = render({kind: "input", json_form: true, schema: {type:"object", properties:{nested:{type:"object"}}}, fields: [
     {name:"token",label:"Token",type:"string",secret:true},

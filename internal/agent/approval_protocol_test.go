@@ -111,6 +111,51 @@ func TestClaudePermissionSuggestionsInputEditsAndDenialFeedback(t *testing.T) {
 	}
 }
 
+func TestClaudeClassifierHandoffRequiresAnExplicitOneTimeDecision(t *testing.T) {
+	body := elicitationParams(t, `{"subtype":"can_use_tool","tool_name":"mcp__fixture__search","tool_use_id":"review-1","input":{"query":"settings.get"},"decision_reason_type":"classifier","decision_reason":"Needs human review","requires_user_interaction":true,"default_to_no":true,"suppress_always_allow_rule":true,"permission_suggestions":[{"type":"addRules","rules":[{"toolName":"mcp__fixture__search"}],"behavior":"allow","destination":"session"},{"type":"addRules","rules":[{"toolName":"mcp__fixture__search"}],"behavior":"allow","destination":"projectSettings"}]}`)
+	protocol, ok := claudeApproval(body)
+	if !ok || protocol.request.Unavailable != "" || !protocol.request.DefaultToNo || len(protocol.request.Fields) != 0 ||
+		!strings.Contains(protocol.request.Detail, "settings.get") || !strings.Contains(protocol.request.Reason, "Needs human review") {
+		t.Fatalf("wrong human review prompt: %#v", protocol.request)
+	}
+	protocolResult(t, protocol, chatmodel.ApprovalResponse{Decision: "allow"}, `{"behavior":"allow","toolUseID":"review-1","updatedInput":{"query":"settings.get"}}`)
+	protocolResult(t, protocol, chatmodel.ApprovalResponse{Decision: "deny", Feedback: "No"}, `{"behavior":"deny","toolUseID":"review-1","message":"No"}`)
+	for _, response := range []chatmodel.ApprovalResponse{
+		{Decision: "allow", Content: map[string]any{"input": map[string]any{"query": "other"}}},
+		{Decision: "suggestion-0"},
+		{Decision: "suggestion-1"},
+	} {
+		if protocol.request.ValidateResponse(response) == nil {
+			t.Fatalf("one-time review accepted a different input or permission rule: %#v", response)
+		}
+	}
+}
+
+func TestClaudeNativeInteractionDoesNotOfferGenericApproval(t *testing.T) {
+	for _, test := range []struct {
+		name, extra string
+	}{
+		{"unknown-interaction", `"decision_reason_type":"other"`},
+		{"classifier-without-handoff", `"decision_reason_type":"classifier"`},
+		{"browser", `"decision_reason_type":"classifier","default_to_no":true,"suppress_always_allow_rule":true,"tool_kind":"browser"`},
+		{"mcp-skill", `"decision_reason_type":"classifier","default_to_no":true,"suppress_always_allow_rule":true,"tool_kind":"mcp_skill"`},
+		{"server-prompt", `"decision_reason_type":"classifier","default_to_no":true,"suppress_always_allow_rule":true,"server_prompt":"verification"`},
+		{"truncated-input", `"decision_reason_type":"classifier","default_to_no":true,"suppress_always_allow_rule":true`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			body := elicitationParams(t, `{"subtype":"can_use_tool","tool_name":"mcp__fixture__tool","tool_use_id":"native-1","input":{},"requires_user_interaction":true,`+test.extra+`}`)
+			if test.name == "truncated-input" {
+				body["input"] = map[string]any{"query": strings.Repeat("a", 16*1024)}
+			}
+			protocol, ok := claudeApproval(body)
+			if !ok || protocol.request.Unavailable == "" || protocol.request.ValidateResponse(chatmodel.ApprovalResponse{Decision: "allow"}) == nil {
+				t.Fatalf("native interaction appeared actionable: %#v", protocol.request)
+			}
+			protocolResult(t, protocol, chatmodel.ApprovalResponse{Decision: "deny"}, `{"behavior":"deny","toolUseID":"native-1","message":"The user declined this operation."}`)
+		})
+	}
+}
+
 func TestClaudeQuestionsAndElicitation(t *testing.T) {
 	protocol, _ := claudeApproval(elicitationParams(t, `{"subtype":"can_use_tool","tool_name":"AskUserQuestion","tool_use_id":"q1","input":{"questions":[{"question":"Features?","multiSelect":true,"options":[{"label":"A"},{"label":"B"}]},{"question":"Count?","kind":"number","min":1,"max":5}]}}`))
 	protocolResult(t, protocol, chatmodel.ApprovalResponse{Decision: "allow", Content: map[string]any{"Features?": []any{"A", "custom"}, "Count?": float64(3)}}, `{"behavior":"allow","toolUseID":"q1","updatedInput":{"questions":[{"question":"Features?","multiSelect":true,"options":[{"label":"A"},{"label":"B"}]},{"question":"Count?","kind":"number","min":1,"max":5}],"answers":{"Features?":"A, custom","Count?":"3"}}}`)

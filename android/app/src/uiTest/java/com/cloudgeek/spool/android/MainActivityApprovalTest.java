@@ -277,6 +277,34 @@ public class MainActivityApprovalTest {
         }
     }
 
+    @Test public void humanReviewRequiresChoosingAllowOnceBeforeSubmitting() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            JSONObject approval = request().put("default_to_no", true).put("decisions", new JSONArray()
+                    .put(NativeApprovalActions.choice("deny", "Deny", "deny"))
+                    .put(NativeApprovalActions.choice("cancel", "Deny and stop", "cancel"))
+                    .put(NativeApprovalActions.choice("allow", "Allow once", "approve")));
+            show(h, approval, false);
+            View root = h.get("root");
+            assertNotNull(text(root, "拒绝"));
+            assertNotNull(text(root, "拒绝并停止"));
+            assertNull(text(root, "仅允许一次"));
+            assertTrue(description(root, "选择审批选项").performClick());
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            NativeUi ui = h.get("ui");
+            assertNotNull(ui.activePopover);
+            View allow = description(ui.activePopover.content, "仅允许一次");
+            assertNotNull(allow);
+            assertTrue(allow.performClick());
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty());
+            assertTrue(text(root, "仅允许一次").performClick());
+            JSONObject body = submitApproval(h);
+            assertEquals("allow", body.getString("decision"));
+            assertTrue(body.getBoolean("allow"));
+            assertEquals(0, body.getJSONObject("content").length());
+        }
+    }
+
     @Test public void computerUseDropdownShowsClickableChoicesInsideTheViewport() throws Exception {
         for (boolean dark : new boolean[] {false, true}) {
             try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {

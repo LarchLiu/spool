@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -35,6 +36,48 @@ func TestClaudeMCPTimeoutPreservesExplicitEnvironment(t *testing.T) {
 			defer func() { cancel(); <-p.done }()
 			if !slices.Contains(p.cmd.Env, test.want) {
 				t.Fatalf("Claude process did not receive %q", test.want)
+			}
+		})
+	}
+}
+
+func TestClaudeMCPApprovalRoundTrip(t *testing.T) {
+	for _, test := range []struct {
+		name, mode, decision, reply string
+	}{
+		{"manual-allow", "manual", "allow", `{"behavior":"allow","toolUseID":"mcp-search","updatedInput":{"query":"settings.get"}}`},
+		{"manual-deny", "manual", "deny", `{"behavior":"deny","toolUseID":"mcp-search","message":"The user declined this operation."}`},
+		{"dont-ask", "dontAsk", "", ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			request := newAgentFixture(t, chatmodel.BackendClaude)
+			request.Prompt, request.PermissionMode = "mcp-approval-test", test.mode
+			request.MCP = &MCPServer{URL: "http://127.0.0.1:12345/mcp", Token: strings.Repeat("s", 43)}
+			request.Approve = func(_ context.Context, approval chatmodel.ApprovalRequest) (chatmodel.ApprovalResponse, error) {
+				if test.reply == "" || approval.Title != "mcp__spool_code_mode_fixture__search" || !strings.Contains(approval.Detail, "settings.get") {
+					t.Errorf("unexpected approval request: %#v", approval)
+				}
+				return chatmodel.ApprovalResponse{Decision: test.decision}, nil
+			}
+			result, _ := runFixture(t, newTestRunner(t), request)
+			if result.PermissionMode != test.mode {
+				t.Fatalf("permission mode changed from %q to %q", test.mode, result.PermissionMode)
+			}
+			var replies []any
+			for _, entry := range fixtureLog(t, request) {
+				if entry["method"] == "permission-reply" {
+					replies = append(replies, entry["value"])
+				}
+			}
+			if test.reply == "" {
+				if len(replies) != 0 {
+					t.Fatalf("unexpected MCP permission reply: %#v", replies)
+				}
+				return
+			}
+			want := elicitationParams(t, `{"type":"control_response","response":{"subtype":"success","request_id":"permission-1","response":`+test.reply+`}}`)
+			if !reflect.DeepEqual(replies, []any{want}) {
+				t.Fatalf("wrong MCP permission reply: got %#v, want %#v", replies, want)
 			}
 		})
 	}

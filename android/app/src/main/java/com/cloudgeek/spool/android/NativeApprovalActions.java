@@ -43,9 +43,13 @@ final class NativeApprovalActions extends ViewGroup {
             deny.setBackground(ui.states(fill, 9, ui.borderStrong, androidx.core.graphics.ColorUtils.blendARGB(ui.soft, ui.text, .24f), fill));
             size(deny); addView(deny);
         }
-        selected = options.isEmpty() ? null : options.get(0);
-        for (JSONObject option : options) if (contentRequired(option)) { selected = option; break; }
-        for (JSONObject option : options) if (option.optString("id").equals("allow")) { selected = option; break; }
+        if (request.optBoolean("default_to_no")) {
+            for (JSONObject option : options) if (!contentRequired(option)) { selected = option; break; }
+        } else {
+            selected = options.isEmpty() ? null : options.get(0);
+            for (JSONObject option : options) if (contentRequired(option)) { selected = option; break; }
+            for (JSONObject option : options) if (option.optString("id").equals("allow")) { selected = option; break; }
+        }
         confirm = selected == null ? null : ui.button("", true, () -> { if (selected != null && isEnabled()) submit.accept(selected); });
         dropdown = options.size() <= 1 ? null : ui.button("", true, this::open);
         if (confirm == null) main = null;

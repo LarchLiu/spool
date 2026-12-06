@@ -193,17 +193,16 @@ export function ApprovalCard({
       (choice) => choice.kind === "deny" || choice.kind === "cancel",
     );
   const options = decisions.filter((choice) => choice !== deny);
-  const [choiceID, setChoiceID] = useState(
-    options.find((choice) => choice.id === "allow")?.id ??
-      options.find(
-        (choice) => choice.kind === "approve" || choice.kind === "submit",
-      )?.id ??
-      options[0]?.id,
-  );
-  const selected =
-    options.find((choice) => choice.id === choiceID) ?? options[0];
   const needsContent = (choice: ApprovalDecision) =>
     choice.kind === "approve" || choice.kind === "submit";
+  const defaultOption = request.default_to_no
+    ? options.find((choice) => !needsContent(choice))
+    : (options.find((choice) => choice.id === "allow") ??
+      options.find(needsContent) ??
+      options[0]);
+  const [choiceID, setChoiceID] = useState(defaultOption?.id);
+  const selected =
+    options.find((choice) => choice.id === choiceID) ?? defaultOption;
   const translate = (value: string) => t(value as MessageKey) || value;
   const localizedDetail = request.detail_i18n?.map(({ key, args }) => {
     const line = t(key as MessageKey, args);

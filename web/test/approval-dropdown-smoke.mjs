@@ -92,11 +92,11 @@ try {
           try {
             await page.goto(origin + "/__approval-dropdown");
             await page.waitForFunction(() => typeof window.renderApproval === "function");
-            const render = async (decisions, bottom = false) => {
+            const render = async (decisions, bottom = false, extra = {}) => {
               await page.evaluate(scene => {
                 document.documentElement.dataset.theme = scene.theme;
                 window.renderApproval(scene);
-              }, { request: request(decisions), bottom, theme });
+              }, { request: { ...request(decisions), ...extra }, bottom, theme });
             };
             const trigger = page.getByRole("button", { name: "选择审批选项", exact: true });
             const visibleMenu = async () => {
@@ -150,10 +150,26 @@ try {
             await page.locator(".approval-actions > .quiet").click();
             await page.waitForFunction(() => document.querySelector('.approval-actions > .quiet').disabled);
             assert.equal(submissions.at(-1)?.decision, "deny");
+
+            await render([deny, { ...cancel, label: "Deny and stop" }, allow], false, {
+              default_to_no: true,
+              detail: '{"query":"settings.get"}',
+            });
+            const primary = page.locator(".approval-split > .primary");
+            assert.equal(await primary.textContent(), "拒绝并停止");
+            await trigger.click();
+            menu = await visibleMenu();
+            await menu.getByRole("option", { name: "仅允许一次", exact: true }).click();
+            assert.equal(submissions.length, 3);
+            assert.equal(await primary.textContent(), "仅允许一次");
+            await primary.click();
+            await page.waitForFunction(() => document.querySelector('.approval-split > .primary').disabled);
+            assert.equal(submissions.at(-1)?.decision, "allow");
+            assert.deepEqual(submissions.at(-1)?.content, {});
             assert.deepEqual(errors, []);
             reports[name] = { menuVisibleAndClickable: true, noImplicitSubmission: true,
               viewportConstrained: true, flipsAbove: true, keyboardSelection: true,
-              loneOptionHasNoDropdown: true, denyStaysSeparate: true };
+              loneOptionHasNoDropdown: true, denyStaysSeparate: true, humanReviewDefaultsToNo: true };
           } catch (error) {
             reports[name] = { error: String(error), errors };
             await page.screenshot({ path: path.join(output, name + ".png") });

@@ -136,7 +136,7 @@ func TestMeetingNotesClaudeUsesIsolatedTextSession(t *testing.T) {
 					t.Fatalf("missing %s", flag)
 				}
 			}
-			for _, flag := range []string{"--resume", "--add-dir", "--allow-dangerously-skip-permissions", "--no-session-persistence"} {
+			for _, flag := range []string{"--resume", "--add-dir", "--allow-dangerously-skip-permissions", "--no-session-persistence", "--permission-prompt-tool"} {
 				if slices.Contains(args, flag) {
 					t.Fatalf("unexpected %s", flag)
 				}

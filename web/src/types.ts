@@ -127,6 +127,7 @@ export type ApprovalRequest = {
   schema?: Record<string, unknown>;
   json_form?: boolean;
   feedback?: boolean;
+  default_to_no?: boolean;
   unavailable?: string;
 };
 export type ApprovalDecision = {

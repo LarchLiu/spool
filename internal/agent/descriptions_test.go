@@ -56,6 +56,9 @@ func TestDescriptionSummaryNativeParameters(t *testing.T) {
 							t.Fatalf("missing %s: %#v", flag, args)
 						}
 					}
+					if slices.Contains(args, "--permission-prompt-tool") {
+						t.Fatal("summary must not enable the interactive approval channel")
+					}
 					for flag, expected := range map[string]string{"--tools": "", "--mcp-config": `{"mcpServers":{}}`, "--system-prompt": request.SystemPrompt} {
 						i := slices.Index(args, flag)
 						if i < 0 || i+1 >= len(args) || args[i+1] != expected {

@@ -15,7 +15,8 @@ func claudeApproval(body map[string]any) (approvalProtocol, bool) {
 	switch body["subtype"] {
 	case "can_use_tool":
 		input, _ := body["input"].(map[string]any)
-		if body["tool_name"] == "AskUserQuestion" {
+		tool := stringValue(body["tool_name"])
+		if tool == "AskUserQuestion" {
 			r := userInputRequest(input, true)
 			return approvalProtocol{r, func(response chatmodel.ApprovalResponse) map[string]any {
 				if !response.Allow {
@@ -42,26 +43,38 @@ func claudeApproval(body map[string]any) (approvalProtocol, bool) {
 				return map[string]any{"behavior": "allow", "updatedInput": updated, "toolUseID": body["tool_use_id"]}
 			}}, true
 		}
-		r := chatmodel.ApprovalRequest{Title: chatmodel.Clip(stringValue(body["tool_name"]), 240), Detail: approvalDetail(input),
+		r := chatmodel.ApprovalRequest{Title: chatmodel.Clip(tool, 240), Detail: approvalDetail(input),
 			Reason: chatmodel.Clip(approvalANSI.ReplaceAllString(stringValue(body["decision_reason"]), ""), 8192), Feedback: true,
-			Decisions: []chatmodel.ApprovalDecision{{ID: "deny", Label: "Deny", Kind: "deny"}, {ID: "cancel", Label: "Deny and stop", Kind: "cancel"}, {ID: "allow", Label: "Allow once", Kind: "approve"}}}
+			Decisions: []chatmodel.ApprovalDecision{{ID: "deny", Label: "Deny", Kind: "deny"}, {ID: "cancel", Label: "Deny and stop", Kind: "cancel"}}}
 		if title := stringValue(body["title"]); title != "" {
 			r.Title = chatmodel.Clip(title, 240)
 		}
 		if description := stringValue(body["description"]); description != "" {
 			r.Reason = chatmodel.Clip(description+"\n"+r.Reason, 8192)
 		}
+		// requires_user_interaction 也可能要求专用界面。只接收同时标记了
+		// 默认拒绝和不保留授权规则、且能完整展示工具参数的自动审查移交。
+		classifierReview := body["decision_reason_type"] == "classifier"
+		planTransition := tool == "EnterPlanMode" || tool == "ExitPlanMode"
+		chatReview := classifierReview && body["default_to_no"] == true && body["suppress_always_allow_rule"] == true &&
+			tool != "" && stringValue(body["tool_use_id"]) != "" && input != nil && json.Valid([]byte(r.Detail)) &&
+			body["tool_kind"] == nil && body["server_prompt"] == nil
 		if path := stringValue(body["blocked_path"]); path != "" {
 			r.Detail = chatmodel.AppendBounded(r.Detail, "\nblocked_path: "+path, 24*1024)
 		}
-		// Editing is explicit and optional; old clients still approve the exact
-		// original input. Submitted input must remain a JSON object.
-		r.Fields = []chatmodel.ApprovalField{{Name: "input", Label: "Tool input", Description: "Review or edit the tool input before approving.", Type: "json", Default: input}}
-		if body["requires_user_interaction"] == true && body["tool_name"] != "EnterPlanMode" && body["tool_name"] != "ExitPlanMode" {
+		if body["requires_user_interaction"] == true && !planTransition && !chatReview {
 			r.Unavailable = "This tool requires an interaction in its native application."
+		} else {
+			r.DefaultToNo = body["default_to_no"] == true
+			r.Decisions = append(r.Decisions, chatmodel.ApprovalDecision{ID: "allow", Label: "Allow once", Kind: "approve"})
+		}
+		// 自动审查请求只允许批准原始调用，不修改参数或授权规则。
+		editable := r.Unavailable == "" && !classifierReview
+		if editable {
+			r.Fields = []chatmodel.ApprovalField{{Name: "input", Label: "Tool input", Description: "Review or edit the tool input before approving.", Type: "json", Default: input}}
 		}
 		suggestions := map[string]any{}
-		if entries, ok := body["permission_suggestions"].([]any); ok {
+		if entries, ok := body["permission_suggestions"].([]any); ok && editable {
 			for i, entry := range entries {
 				update, ok := entry.(map[string]any)
 				if !ok || !validClaudePermissionUpdate(update) {

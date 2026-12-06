@@ -455,6 +455,10 @@ func startAgentProcess(ctx context.Context, request AgentRequest) (*agentProcess
 				"--disable-slash-commands", "--settings", `{"disableAllHooks":true}`, "--system-prompt", request.SystemPrompt)
 		} else {
 			args = append(args, "--permission-mode", "acceptEdits", "--permission-prompts", "host", "--allow-dangerously-skip-permissions")
+			if !request.SummaryOnly {
+				// 仅选择 host 不会建立审批通道；显式使用 stdio 才会收到 can_use_tool。
+				args = append(args, "--permission-prompt-tool", "stdio")
+			}
 		}
 		for _, directory := range request.WritableDirectories {
 			args = append(args, "--add-dir", directory)

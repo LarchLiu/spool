@@ -68,6 +68,7 @@ type ApprovalRequest struct {
 	Schema      map[string]any     `json:"schema,omitempty"`
 	JSONForm    bool               `json:"json_form,omitempty"`
 	Feedback    bool               `json:"feedback,omitempty"`
+	DefaultToNo bool               `json:"default_to_no,omitempty"`
 	Unavailable string             `json:"unavailable,omitempty"`
 }
 

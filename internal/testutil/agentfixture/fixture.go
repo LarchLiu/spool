@@ -119,11 +119,16 @@ func Run(t *testing.T) {
 	claudeModel := "test-model"
 	claudeEffort := "high"
 	claudeMode := "acceptEdits"
+	var permissionPrompts, permissionPromptTool string
 	hooksDisabled := false
 	for i, arg := range os.Args[:len(os.Args)-1] {
 		switch arg {
 		case "--permission-mode":
 			claudeMode = os.Args[i+1]
+		case "--permission-prompts":
+			permissionPrompts = os.Args[i+1]
+		case "--permission-prompt-tool":
+			permissionPromptTool = os.Args[i+1]
 		case "--settings":
 			var settings struct{ DisableAllHooks bool }
 			if json.Unmarshal([]byte(os.Args[i+1]), &settings) == nil {
@@ -688,11 +693,20 @@ func Run(t *testing.T) {
 		if strings.Contains(prompt, "block-task") {
 			time.Sleep(time.Hour)
 		}
-		if strings.Contains(prompt, "permission-test") {
+		// 模拟没有预先授权的 MCP 调用，使用收到本回合消息时的有效权限模式。
+		mcpApproval := !codex && strings.Contains(prompt, "mcp-approval-test") &&
+			permissionPrompts == "host" && permissionPromptTool == "stdio" &&
+			(claudeMode == "manual" || claudeMode == "default" || claudeMode == "acceptEdits")
+		if strings.Contains(prompt, "permission-test") || mcpApproval {
 			if codex {
 				send(map[string]any{"id": "permission-1", "method": "item/commandExecution/requestApproval", "params": map[string]any{"threadId": thread, "turnId": turnID, "command": "echo permission-check", "reason": "Fixture permission check"}})
 			} else {
-				send(map[string]any{"type": "control_request", "request_id": "permission-1", "request": map[string]any{"subtype": "can_use_tool", "tool_name": "Bash", "input": map[string]any{"command": "echo permission-check"}}})
+				request := map[string]any{"subtype": "can_use_tool", "tool_name": "Bash", "input": map[string]any{"command": "echo permission-check"}}
+				if mcpApproval {
+					request["tool_name"], request["tool_use_id"] = "mcp__spool_code_mode_fixture__search", "mcp-search"
+					request["input"] = map[string]any{"query": "settings.get"}
+				}
+				send(map[string]any{"type": "control_request", "request_id": "permission-1", "request": request})
 			}
 			if !scanner.Scan() {
 				os.Exit(8)
