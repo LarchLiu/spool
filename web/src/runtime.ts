@@ -642,6 +642,7 @@ export type DesktopNotificationTarget = { url: string; user: string };
 export type SessionNotificationKind = "completed" | "failed" | "approval";
 export type SessionNotification = {
   id?: string;
+  sent_at?: number;
   chat: string;
   user: string;
   kind: SessionNotificationKind;
@@ -662,6 +663,8 @@ export function isSessionNotification(
     typeof value.user === "string" &&
     validID.test(value.user) &&
     (!("id" in value) || (typeof value.id === "string" && validID.test(value.id))) &&
+    (!("sent_at" in value) ||
+      (typeof value.sent_at === "number" && Number.isSafeInteger(value.sent_at) && value.sent_at >= 0)) &&
     "kind" in value &&
     (value.kind === "completed" ||
       value.kind === "failed" ||

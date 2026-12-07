@@ -27,9 +27,10 @@ type notificationTarget struct {
 var desktopNotificationOpen = mygo.NewEvent[notificationTarget]("spool:notification-open")
 
 type sessionNotification struct {
-	Chat string `json:"chat"`
-	User string `json:"user"`
-	Kind string `json:"kind"`
+	Chat   string `json:"chat"`
+	User   string `json:"user"`
+	Kind   string `json:"kind"`
+	SentAt int64  `json:"sent_at,omitempty"`
 }
 
 var desktopSessionNotification = mygo.NewEvent[sessionNotification]("spool:session-notification")
@@ -477,7 +478,7 @@ func (p *panel) applyDesktopNotificationSession(identity desktopNotificationSess
 				continue
 			}
 			if note.ChatID != "" {
-				p.sessionNotifications = append(p.sessionNotifications, sessionNotification{note.ChatID, note.UserID, note.Kind})
+				p.sessionNotifications = append(p.sessionNotifications, sessionNotification{note.ChatID, note.UserID, note.Kind, note.SentAt})
 				if len(p.sessionNotifications) > 128 {
 					p.sessionNotifications = p.sessionNotifications[len(p.sessionNotifications)-128:]
 				}

@@ -44,7 +44,7 @@ public class MainActivitySessionNotificationsTest {
             NativeProjectRow collapsedProject = initialSidebar.projectRows.get(0);
             for (String kind : new String[] {"completed", "failed", "approval"}) {
                 event("chat-one", kind, "alice"); event("chat-two", kind, "alice");
-                assertEquals("", states.kind("chat-one")); assertEquals(kind, states.kind("chat-two"));
+                assertEquals(kind, states.kind("chat-one")); assertEquals(kind, states.kind("chat-two"));
                 NativeSidebar sidebar = h.get("sidebar");
                 assertTrue(sidebar.chatRows.stream().filter(row -> row.chatID.equals("chat-two")).allMatch(row -> row.notification != null));
                 assertSame(collapsedProject, sidebar.projectRows.get(0));
@@ -59,7 +59,11 @@ public class MainActivitySessionNotificationsTest {
             MainActivityWorkspaceEventsTest.ShadowStream stream = MainActivityWorkspaceEventsTest.ShadowStream.streams.get(h.<EventStream>get("workspaceStream"));
             assertTrue(stream.sent.stream().anyMatch(message -> message.optString("read_chat").equals("chat-two")
                     && message.optString("read_event").equals("event-chat-two-approval")));
-            h.call("openSidebar"); for (NativeChatLink row : h.<NativeSidebar>get("sidebar").chatRows) assertNull(row.notification);
+            assertEquals("approval", states.kind("chat-one"));
+            h.call("openSidebar");
+            h.<NativeSidebar>get("sidebar").chatRows.stream().filter(row -> row.chatID.equals("chat-one")).findFirst().get().open.performClick();
+            h.call("openSidebar");
+            for (NativeChatLink row : h.<NativeSidebar>get("sidebar").chatRows) assertNull(row.notification);
             assertEquals(android.view.View.GONE, h.<NativeSidebar>get("sidebar").projectRows.get(0).status.getVisibility());
             h.call("clearWorkspace"); assertEquals("", states.kind("chat-one")); assertEquals("", states.kind("chat-two"));
         }
@@ -73,7 +77,7 @@ public class MainActivitySessionNotificationsTest {
             assertEquals("completed", states.kind("chat-two"));
             MainActivityWorkspaceEventsTest.event("transport_error", "{}");
             assertFalse(h.<Boolean>get("workspaceReady"));
-            org.robolectric.util.ReflectionHelpers.callInstanceMethod(h.activity, "selectChat",
+            org.robolectric.util.ReflectionHelpers.callInstanceMethod(h.activity, "openChat",
                     org.robolectric.util.ReflectionHelpers.ClassParameter.from(String.class, "chat-two"));
             assertEquals("", states.kind("chat-two"));
             drain(h);

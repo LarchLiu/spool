@@ -32,6 +32,7 @@ type RelayStatus struct {
 	Registered, Registering                     bool
 }
 type relayRuntime struct {
+	app     *App
 	cancel  context.CancelFunc
 	host    *relay.Host
 	lan     net.Listener
@@ -43,6 +44,7 @@ type relayRuntime struct {
 
 func (r *relayRuntime) snapshot() RelayStatus { r.mu.Lock(); defer r.mu.Unlock(); return r.status }
 func (r *relayRuntime) close() {
+	r.app.androidPushHost.CompareAndSwap(r.host, nil)
 	r.cancel()
 	r.host.Close()
 	r.lan.Close()
@@ -92,7 +94,7 @@ func (s *Service) startRelayLocked(settings Settings) error {
 	ingress := s.newIngressLocked()
 	federation := s.Store.federationRelayAdmission()
 	ingress.server.Handler = devices.HandlerWithFederation(s.app, id.ID(), webAllowed, federation)
-	runtime := &relayRuntime{ingress: ingress, cancel: cancel, host: host, lan: listener, devices: devices, status: RelayStatus{State: "connecting", ServerID: id.ID(), LANAddress: listener.Addr().String(), RegistrationTokenSet: token != ""}}
+	runtime := &relayRuntime{app: s.app, ingress: ingress, cancel: cancel, host: host, lan: listener, devices: devices, status: RelayStatus{State: "connecting", ServerID: id.ID(), LANAddress: listener.Addr().String(), RegistrationTokenSet: token != ""}}
 	host.WebEnabled = settings.RelayWebEnabled
 	host.FederationEnabled = true
 	host.OnWebURL = func(address string) {
@@ -130,6 +132,7 @@ func (s *Service) startRelayLocked(settings Settings) error {
 		}
 	}
 	s.relay = runtime
+	s.app.androidPushHost.Store(host)
 	// Paired devices collect a rotated admission token over their pinned
 	// device connection, and the last confirmation ends the grace period.
 	devices.SetAdmission(host.AccessToken, func() { s.settleRelayAdmission() })

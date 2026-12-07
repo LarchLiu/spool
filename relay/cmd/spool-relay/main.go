@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -29,12 +30,18 @@ func main() {
 	connections := flag.Int("max-connections", 4096, "maximum active data connections")
 	perHost := flag.Int("max-connections-per-host", 128, "maximum data connections per Spool server")
 	automatic := flag.Int("automatic-registrations-per-hour", 5, "new servers one client network may enroll per hour without a token")
+	fcmClientConfig := flag.String("fcm-client-config", os.Getenv("SPOOL_RELAY_FCM_CLIENT_CONFIG"), "path to the Firebase Android google-services.json file (defaults to SPOOL_RELAY_FCM_CLIENT_CONFIG)")
 	flag.Parse()
 	requireToken, err := registrationTokenRequired(flag.CommandLine, *requireTokenFlag, os.Getenv("RELAY_REQUIRE_REGISTRATION_TOKEN"))
 	if err != nil {
 		log.Fatal(err)
 	}
+	push, err := loadPushSender(os.Getenv("SPOOL_RELAY_FCM_CREDENTIALS"), *fcmClientConfig)
+	if err != nil {
+		log.Fatal(err)
+	}
 	broker, err := relay.NewServer(relay.ServerOptions{
+		PushSender: push,
 		AdminToken: os.Getenv("SPOOL_RELAY_ADMIN_TOKEN"), DataDir: *dataDir,
 		AllowUnregisteredHosts: !requireToken, MaxHosts: *hosts,
 		MaxConnections: *connections, MaxConnectionsPerHost: *perHost,
@@ -99,6 +106,27 @@ func main() {
 	if err != nil && err != http.ErrServerClosed {
 		log.Fatal(err)
 	}
+}
+
+func loadPushSender(credentialsPath, clientConfigPath string) (relay.PushSender, error) {
+	if credentialsPath == "" {
+		if clientConfigPath != "" {
+			return nil, errors.New("SPOOL_RELAY_FCM_CLIENT_CONFIG requires SPOOL_RELAY_FCM_CREDENTIALS")
+		}
+		return nil, nil
+	}
+	credentials, err := os.ReadFile(credentialsPath)
+	if err != nil {
+		return nil, errors.New("could not read Firebase credentials")
+	}
+	if clientConfigPath == "" {
+		return relay.NewFCMSender(context.Background(), credentials)
+	}
+	clientConfig, err := os.ReadFile(clientConfigPath)
+	if err != nil {
+		return nil, errors.New("could not read Firebase Android client configuration")
+	}
+	return relay.NewFCMSenderWithClientConfig(context.Background(), credentials, clientConfig)
 }
 
 func registrationTokenRequired(flags *flag.FlagSet, required bool, environment string) (bool, error) {

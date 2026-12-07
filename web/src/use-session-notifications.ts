@@ -22,7 +22,11 @@ export function receiveSessionNotifications(
   for (const notification of pending) {
     if (notification.user !== user) continue;
     if (notification.chat === viewedChat) delete next[notification.chat];
-    else next[notification.chat] = notification;
+    else {
+      const previousTime = next[notification.chat]?.sent_at ?? 0;
+      if (notification.sent_at && previousTime > notification.sent_at) continue;
+      next[notification.chat] = notification;
+    }
   }
   return next;
 }

@@ -1,6 +1,10 @@
 /build/*
 !/build/go.mod
 /frontend/
+/android/app/google-services.json
+/android/app/src/*/google-services.json
+/relay/google-services.json
+/relay/firebase-service-account.json
 /web/node_modules/
 /web/.test-build/
 *.sqlite

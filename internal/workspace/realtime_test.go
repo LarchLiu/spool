@@ -520,8 +520,11 @@ func TestRealtimeSessionNotificationsWithoutPushOptIn(t *testing.T) {
 	check := func(chat, kind string) {
 		t.Helper()
 		message := realtimeUntil(t, conn, func(m realtimeMessage) bool { return m.Type == "session_notification" })
-		var note struct{ Chat, User, Kind string }
-		if err := json.Unmarshal(message.Data, &note); err != nil || note.Chat != chat || note.User != alice.ID || note.Kind != kind {
+		var note struct {
+			Chat, User, Kind string
+			SentAt           int64 `json:"sent_at"`
+		}
+		if err := json.Unmarshal(message.Data, &note); err != nil || note.Chat != chat || note.User != alice.ID || note.Kind != kind || note.SentAt <= 0 {
 			t.Fatalf("session notification = %s (%v)", message.Data, err)
 		}
 	}

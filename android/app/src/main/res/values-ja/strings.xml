@@ -4,4 +4,16 @@
     <string name="connection_direct_note">PWAに設定した公開HTTPSオリジンをパスなしで入力してください。プロキシはWebSocketとSSEに対応する必要があります。アプリがフォアグラウンドにある間はHTTPSを確認し、ネットワーク障害後は自動的に再接続します。</string>
     <string name="connection_direct_summary">接続方式：公開HTTPS\nHTTPS：%1$s%2$s</string>
     <string name="connection_summary">Tailnet：%1$s\nノード経路：%2$s\n往復遅延：%3$s\n対象ノード：%4$s\nHTTPS：%5$s\n測定時刻：%6$s%7$s</string>
+    <string name="push_settings">通知</string>
+    <string name="push_results">タスクの結果</string>
+    <string name="push_approvals">承認待ち</string>
+    <string name="push_messages">チャットメッセージ</string>
+    <string name="push_enable">通知を有効にする</string>
+    <string name="push_system">通知チャンネルとサウンド</string>
+    <string name="push_denied">通知を受け取るには Android の設定で通知を許可してください。</string>
+    <string name="push_pending">サーバーへの接続を待っています。</string>
+    <string name="push_ready">通知が有効です</string>
+    <string name="push_unavailable">通知を利用できません。Relay のプッシュ設定を確認してください。</string>
+    <string name="push_disable">通知を無効にする</string>
+    <string name="push_disabled">通知は無効です</string>
 </resources>

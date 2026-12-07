@@ -38,6 +38,8 @@ test("Compose profiles select optional Caddy and keep DNS secrets out of Relay",
         RELAY_IMAGE_TAG: "1.2.3",
         SPOOL_RELAY_ADMIN_TOKEN: "synthetic-administrator-token-000000",
         CLOUDFLARE_API_TOKEN: "synthetic-dns-token",
+        SPOOL_RELAY_FCM_CREDENTIALS: "/run/secrets/firebase-service-account.json",
+        SPOOL_RELAY_FCM_CLIENT_CONFIG: "/run/secrets/google-services.json",
         RELAY_TRAEFIK_RESOLVER: "spooldns",
         CADDY_CERTIFICATE_MODE: "wildcard",
         RELAY_BIND_ADDRESS: "0.0.0.0",
@@ -45,6 +47,12 @@ test("Compose profiles select optional Caddy and keep DNS secrets out of Relay",
         RELAY_WEB_DOMAIN: "custom.example.com",
       });
       expect(config.services.relay).toBeDefined();
+      expect(config.services.relay.environment.SPOOL_RELAY_FCM_CREDENTIALS).toBe(
+        "/run/secrets/firebase-service-account.json",
+      );
+      expect(config.services.relay.environment.SPOOL_RELAY_FCM_CLIENT_CONFIG).toBe(
+        "/run/secrets/google-services.json",
+      );
       expect(!!config.services.caddy).toBe(enabled);
       expect(
         config.services.relay.environment.CLOUDFLARE_API_TOKEN,

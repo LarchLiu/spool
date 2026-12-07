@@ -23,6 +23,7 @@ import (
 	webpush "github.com/SherClockHolmes/webpush-go"
 
 	"spool/internal/i18n"
+	chatmodel "spool/internal/model"
 )
 
 type pushKeys struct{ public, private string }
@@ -33,6 +34,7 @@ type pushSubscription struct {
 }
 
 type pushJob struct {
+	eventID                               string
 	chatID, turnID, approvalID, kind      string
 	approvalActor, messageFrom, messageTo string
 	recipients                            []string
@@ -40,7 +42,7 @@ type pushJob struct {
 }
 
 func (a *App) enqueueMessagePush(message directMessage, recipients []string) {
-	a.enqueuePush(pushJob{kind: message.eventType(), messageFrom: message.From, messageTo: message.To, recipients: recipients})
+	a.enqueuePush(pushJob{eventID: message.ID, kind: message.eventType(), messageFrom: message.From, messageTo: message.To, recipients: recipients})
 }
 
 func (job pushJob) isMessage() bool {
@@ -256,6 +258,9 @@ func (a *App) pushRoute(w http.ResponseWriter, r *http.Request, id authIdentity,
 }
 
 func (a *App) enqueuePush(job pushJob) {
+	if job.eventID == "" {
+		job.eventID = chatmodel.NewID()
+	}
 	job.queuedAt = time.Now()
 	select {
 	case <-a.shutdown:
@@ -263,6 +268,7 @@ func (a *App) enqueuePush(job pushJob) {
 	default:
 	}
 	a.store.notifications.publish(a, job)
+	a.enqueueAndroidPush(job)
 	var subscribed bool
 	if err := a.store.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM web_push_subscriptions)`).Scan(&subscribed); err != nil || !subscribed {
 		return
@@ -299,6 +305,16 @@ func (a *App) enqueuePush(job pushJob) {
 }
 
 func (a *App) closePush() {
+	a.androidPush.mu.Lock()
+	a.androidPush.closed = true
+	if a.androidPush.cancel != nil {
+		a.androidPush.cancel()
+	}
+	androidDone := a.androidPush.done
+	a.androidPush.mu.Unlock()
+	if androidDone != nil {
+		<-androidDone
+	}
 	a.push.mu.Lock()
 	a.push.closed = true
 	if a.push.cancel != nil {

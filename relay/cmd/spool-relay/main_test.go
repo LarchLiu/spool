@@ -2,8 +2,31 @@ package main
 
 import (
 	"flag"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 )
+
+func TestPushConfigurationPaths(t *testing.T) {
+	if sender, err := loadPushSender("", ""); err != nil || sender != nil {
+		t.Fatalf("omitting both paths must disable push: %v", err)
+	}
+	if _, err := loadPushSender("", "client.json"); err == nil || !strings.Contains(err.Error(), "SPOOL_RELAY_FCM_CREDENTIALS") {
+		t.Fatalf("client configuration alone must not enable push: %v", err)
+	}
+	dir := t.TempDir()
+	credentials := filepath.Join(dir, "credentials.json")
+	if err := os.WriteFile(credentials, []byte(`{"project_id":"spool-example","private_key":"not-a-key"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadPushSender(credentials, ""); err == nil || err.Error() != "invalid Firebase credentials" {
+		t.Fatalf("service-account-only path must still load credentials: %v", err)
+	}
+	if _, err := loadPushSender(credentials, filepath.Join(dir, "missing-client.json")); err == nil || err.Error() != "could not read Firebase Android client configuration" {
+		t.Fatalf("unreadable client config must prevent startup without disclosing its path: %v", err)
+	}
+}
 
 func TestRegistrationTokenConfiguration(t *testing.T) {
 	for _, tc := range []struct {

@@ -53,3 +53,11 @@ test("foreground current-session events clear its indicator while other and back
     { current: note("current", "completed"), other: note("other", "failed") },
   );
 });
+
+test("late events retain a newer session status while legacy events remain compatible", () => {
+  const current = { ...note("first", "approval"), sent_at: 2000 };
+  const late = { ...note("first", "completed"), sent_at: 1000 };
+  assert.deepEqual({ ...receiveSessionNotifications({ first: current }, [late], user) }, { first: current });
+  assert.deepEqual({ ...receiveSessionNotifications({ first: current }, [note("first", "failed")], user) }, { first: note("first", "failed") });
+  assert.deepEqual({ ...receiveSessionNotifications({ first: current }, [late], user, "first") }, {});
+});

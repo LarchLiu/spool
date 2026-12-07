@@ -1,5 +1,7 @@
 # Spool Relay
 
+Android cross-server FCM setup: [推送配置与部署](../docs/android-push.zh-CN.md).
+
 An independent Go relay for Spool servers behind a home router or CGNAT. Deploy
 this directory on a VPS. It does not run Spool, agents, a database, or voxl.
 Both the home server and Android make outbound connections to the VPS; there
@@ -264,6 +266,9 @@ explicit `systemctl stop` remains stopped. The loopback relay port is intended
 for the TLS reverse proxy described above; the management port stays private.
 
 Use `sudo systemctl restart spool-relay` for deployment/configuration changes.
+For Android push, use the [systemd credential drop-in](../docs/android-push.zh-CN.md#systemd)
+so the dynamic service user can read both the Firebase client configuration and
+FCM credentials without opening `/etc/spool-relay`.
 To enable automatic registration, run `sudo systemctl edit spool-relay` and add:
 
 ```ini

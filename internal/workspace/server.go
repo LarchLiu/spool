@@ -77,6 +77,8 @@ type App struct {
 	closeOnce            sync.Once
 	automation           *issueScheduler
 	push                 pushDispatcher
+	androidPushHost      atomic.Pointer[relay.Host]
+	androidPush          pushDispatcher
 	pushClient           *http.Client
 	avatars              *avatar.Renderer
 	desktop              *voxl.Manager
@@ -375,7 +377,11 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 	case path == "/api/avatars.svg" && (r.Method == http.MethodGet || r.Method == http.MethodHead):
 		a.avatarImage(w, r)
 	case strings.HasPrefix(path, "/api/push/"):
-		a.pushRoute(w, r, id, path)
+		if strings.HasPrefix(path, "/api/push/android/") {
+			a.androidPushRoute(w, r, id, path)
+		} else {
+			a.pushRoute(w, r, id, path)
+		}
 	case path == "/api/events" && r.Method == "GET":
 		a.realtimeStream(w, r, id)
 	case path == "/api/session-notifications" && r.Method == http.MethodGet:

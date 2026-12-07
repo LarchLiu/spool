@@ -143,18 +143,22 @@ public class NativeArchitectureTest {
         String activity = source();
         int start = activity.indexOf("private void openFiles(");
         assertTrue("Missing project file panel entry point", start >= 0);
-        int end = activity.indexOf("private NativeFileData loadBinary(", start);
-        assertTrue("Missing binary transport boundary after project file methods", end > start);
-        String files = activity.substring(start, end);
-        assertTrue(files.contains("new NativeFileBrowser("));
-        assertTrue(files.contains("fileState.project.equals(projectID)"));
+        int panelEnd = activity.indexOf("private NativeMeetingNetwork.Login meetingLogin(", start);
+        assertTrue("Missing boundary after project file panel", panelEnd > start);
+        String panel = activity.substring(start, panelEnd);
+        assertTrue(panel.contains("new NativeFileBrowser("));
+        assertTrue(panel.contains("fileState.project.equals(projectID)"));
+        assertFalse(panel.contains("AlertDialog"));
+        int reads = activity.indexOf("private void readProjectFile(", panelEnd);
+        int end = activity.indexOf("private NativeFileData loadBinary(", reads);
+        assertTrue("Missing project file reads or binary transport boundary", reads > panelEnd && end > reads);
+        String files = activity.substring(reads, end);
         assertTrue(files.contains("Client captured = client"));
         assertTrue(files.contains("token != generation || session != authEpoch"));
         assertTrue(files.contains("requestProjectFile(path, null, completion)"));
         assertTrue(files.contains("request(captured, path.substring(4), body, auth, loc)"));
         assertTrue(files.contains("completion.done(null, error)"));
         assertTrue(files.contains("fileBrowser.select(target)"));
-        assertFalse(files.contains("AlertDialog"));
         for (String name : new String[] {"NativeFileBrowser", "NativeFilePreview", "NativeFileSource", "NativeFileSplit"}) {
             String component = Files.readString(root().resolve("android/app/src/main/java/com/cloudgeek/spool/android/" + name + ".java"));
             for (String forbidden : new String[] {"import android.webkit", "new WebView", "java.net.URL", "HttpURLConnection", "openConnection("})

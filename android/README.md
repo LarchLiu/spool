@@ -1,5 +1,7 @@
 # Spool Android Native Workspace
 
+Android cross-server FCM setup: [推送配置与部署](../docs/android-push.zh-CN.md).
+
 Android 8.0+ native views following the Web client's mobile layout and palette.
 The phone does not run Spool Server or local agents. The workspace uses native
 views; user-selected websites open in a separate system WebView without bundling
@@ -2188,7 +2190,9 @@ performance dump is unavailable.
 The Release workflow builds and lints the ARM64 APK alongside the desktop
 installers. Publication waits for the Android build, then aligns, signs and
 verifies the APK before uploading `spool-<version>-android-arm64.apk` with the
-other Release attachments and including it in `SHA256SUMS`.
+other Release attachments and including it in `SHA256SUMS`. The APK is not tied
+to a Firebase project; Android gets its push configuration at runtime as
+described in the [Android push setup guide](../docs/android-push.zh-CN.md).
 
 For a standalone unsigned ARM64 APK, run the shared
 [Android workflow](../.github/workflows/android.yml) from **Actions → Android →

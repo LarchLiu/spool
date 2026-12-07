@@ -1,0 +1,15 @@
+{
+  "route": "34c32ea1-647f-4ef0-a3a3-e5acc169d093",
+  "key": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+  "payload": "AwMDAwMDAwMDAwMDXtzKZ3gSfCcMJS0oxmbNP9kJ1tiMt7hSWq3iw8HfYs3Cwg8PqsmWdPu-fD2v4sUmT0Vn5rOgXh9NXAOSDB-8XcHUA1qDhB94J4KVvfb0q16NxqwBbwdsAc4lvaMfZQM455FAyMMPAKn8WQbt0Vj4Ljtwx-OZHFcrhbmF9wk1PNqZ-p2jTzeyV-puf8VPKOsLthm19fGxlCN_lBeBhiWxvV0ApD5uWbVHZ_DZ8dbl0KXhaj3GXlOBGqScLA",
+  "note": {
+    "id": "event-12345678",
+    "user": "user-12345678",
+    "chat": "chat-12345678",
+    "kind": "completed",
+    "title": "Spool — 任务完成",
+    "body": "Open Spool",
+    "peer": "",
+    "sent_at": 123456789
+  }
+}

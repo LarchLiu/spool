@@ -1,0 +1,173 @@
+package com.cloudgeek.spool.android;
+
+import static org.junit.Assert.*;
+import android.app.NotificationManager;
+import android.content.Context;
+import android.content.Intent;
+import android.os.Build;
+import android.util.Base64;
+import java.nio.charset.StandardCharsets;
+import java.util.Map;
+import javax.crypto.Cipher;
+import javax.crypto.spec.GCMParameterSpec;
+import javax.crypto.spec.SecretKeySpec;
+import org.json.JSONObject;
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.Shadows;
+import org.robolectric.annotation.Config;
+
+@RunWith(org.robolectric.RobolectricTestRunner.class)
+@Config(sdk = {26, 35})
+public class NativePushTest {
+    private final Context context = RuntimeEnvironment.getApplication();
+    private static final int B64 = Base64.URL_SAFE | Base64.NO_PADDING | Base64.NO_WRAP;
+    @Before public void setup() {
+        NativePush.prefs(context).edit().clear().putBoolean("enabled", true).commit();
+        NativePush.listener = null; NativePush.view(NativePush.Viewed.NONE);
+        context.getSystemService(NotificationManager.class).cancelAll();
+        Shadows.shadowOf(context.getSystemService(NotificationManager.class)).setNotificationsEnabled(true);
+        if (Build.VERSION.SDK_INT >= 33) Shadows.shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS);
+    }
+    @After public void cleanup() {
+        NativePush.listener = null; NativePush.view(NativePush.Viewed.NONE);
+        NativePush.prefs(context).edit().clear().commit(); context.getSystemService(NotificationManager.class).cancelAll();
+    }
+    JSONObject note(String id, String kind, String user) throws Exception {
+        return new JSONObject().put("id", id).put("user", user).put("chat", "chat-12345678").put("peer", "")
+                .put("kind", kind).put("title", "Task result").put("body", "Open Spool").put("sent_at", System.currentTimeMillis());
+    }
+    Map<String, String> encrypt(JSONObject route, JSONObject note) throws Exception {
+        byte[] iv = new byte[12]; new java.security.SecureRandom().nextBytes(iv);
+        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(Base64.decode(route.getString("key"), B64), "AES"), new GCMParameterSpec(128, iv));
+        cipher.updateAAD(route.getString("route").getBytes(StandardCharsets.UTF_8));
+        byte[] encrypted = cipher.doFinal(note.toString().getBytes(StandardCharsets.UTF_8)), all = new byte[12 + encrypted.length];
+        System.arraycopy(iv, 0, all, 0, 12); System.arraycopy(encrypted, 0, all, 12, encrypted.length);
+        return Map.of("route", route.getString("route"), "payload", Base64.encodeToString(all, B64));
+    }
+    @Test public void persistedDataMessagesReachTheServiceWithNoFirebaseApp() throws Exception {
+        assertTrue(com.google.firebase.FirebaseApp.getApps(context).isEmpty());
+        JSONObject first = NativePush.route(context, "server-a", "user-alice", "Home", "https://home.example");
+        JSONObject second = NativePush.route(context, "server-b", "user-bobbb", "Work", "https://work.example");
+        var legacy = encrypt(first, note("event-legacy", "completed", "user-alice"));
+        first = NativePush.bindProject(context, "server-a", first.getString("route"), "project-one");
+        second = NativePush.bindProject(context, "server-b", second.getString("route"), "project-two");
+        assertFalse(NativePush.receive(context, legacy));
+        var controller = org.robolectric.Robolectric.buildService(SpoolMessagingService.class).create();
+        try {
+            controller.get().onMessageReceived(new com.google.firebase.messaging.RemoteMessage.Builder("device-token-one")
+                    .setData(encrypt(first, note("event-cold-one", "completed", "user-alice"))).build());
+            controller.get().onMessageReceived(new com.google.firebase.messaging.RemoteMessage.Builder("device-token-two")
+                    .setData(encrypt(second, note("event-cold-two", "failed", "user-bobbb"))).build());
+            assertEquals(2, context.getSystemService(NotificationManager.class).getActiveNotifications().length);
+            assertTrue(com.google.firebase.FirebaseApp.getApps(context).isEmpty());
+        } finally { controller.destroy(); }
+    }
+    @Test public void routesTwoServersAndUsesThreeChannels() throws Exception {
+        JSONObject a = NativePush.route(context, "server-a", "user-alice", "Home", "https://home.example"), b = NativePush.route(context, "server-b", "user-bobbb", "Work", "https://work.example");
+        assertTrue(NativePush.receive(context, encrypt(a, note("event-success", "completed", "user-alice"))));
+        assertTrue(NativePush.receive(context, encrypt(b, note("event-failure", "failed", "user-bobbb"))));
+        NotificationManager manager = context.getSystemService(NotificationManager.class);
+        assertEquals(2, manager.getActiveNotifications().length);
+        for (android.service.notification.StatusBarNotification shown : manager.getActiveNotifications()) assertEquals(NativePush.RESULTS, shown.getNotification().getChannelId());
+        assertTrue(NativePush.receive(context, encrypt(a, note("event-approval", "approval", "user-alice").put("sent_at", System.currentTimeMillis() + 1))));
+        JSONObject message = note("event-message", "direct_message", "user-bobbb").put("chat", "").put("peer", "user-charlie");
+        assertTrue(NativePush.receive(context, encrypt(b, message)));
+        assertEquals(3, manager.getActiveNotifications().length);
+        assertNotNull(manager.getNotificationChannel(NativePush.APPROVALS)); assertNotNull(manager.getNotificationChannel(NativePush.MESSAGES));
+        JSONObject target = NativePush.target(context, new Intent().setAction(NativePush.OPEN).putExtra("notice", NativePush.tag(new JSONObject(message.toString()).put("server", "server-b"))));
+        assertEquals("server-b", target.getString("server")); assertEquals("user-charlie", target.getString("peer"));
+    }
+    @Test public void deduplicatesAndSuppressesOnlyTheViewedServerAndConversation() throws Exception {
+        JSONObject a = NativePush.route(context, "server-a", "user-alice", "Home", "https://home.example"), b = NativePush.route(context, "server-b", "user-alice", "Work", "https://work.example");
+        NativePush.view(new NativePush.Viewed("server-a", "user-alice", "chat-12345678", ""));
+        Map<String,String> event = encrypt(a, note("event-viewed", "completed", "user-alice"));
+        assertFalse(NativePush.receive(context, event));
+        NativePush.view(NativePush.Viewed.NONE); assertFalse("Blur must not replay a viewed event", NativePush.receive(context, event));
+        Map<String,String> other = encrypt(b, note("event-other", "failed", "user-alice"));
+        assertTrue(NativePush.receive(context, other)); assertFalse(NativePush.receive(context, other));
+        NativePush.clear(context, "server-b", "chat-12345678", ""); assertFalse(NativePush.receive(context, other));
+        assertEquals(0, context.getSystemService(NotificationManager.class).getActiveNotifications().length);
+    }
+    @Test public void rejectsTamperingOldAccountsExpiryAndOlderStates() throws Exception {
+        JSONObject a = NativePush.route(context, "server-a", "user-alice", "Home", "https://home.example");
+        assertFalse(NativePush.receive(context, encrypt(a, note("event-foreign", "completed", "user-bobbb"))));
+        assertFalse(NativePush.receive(context, encrypt(a, note("event-expired", "completed", "user-alice").put("sent_at", System.currentTimeMillis() - 301000))));
+        Map<String,String> valid = encrypt(a, note("event-tamper", "completed", "user-alice"));
+        byte[] bytes = Base64.decode(valid.get("payload"), B64); bytes[20] ^= 1;
+        assertFalse(NativePush.receive(context, Map.of("route", valid.get("route"), "payload", Base64.encodeToString(bytes, B64))));
+        assertTrue(NativePush.receive(context, encrypt(a, note("event-newer", "approval", "user-alice"))));
+        assertFalse(NativePush.receive(context, encrypt(a, note("event-older", "completed", "user-alice").put("sent_at", System.currentTimeMillis() - 10000))));
+        NativePush.revoke(context, "server-a", "user-alice", "https://home.example"); assertFalse(NativePush.receive(context, valid));
+        NativePush.route(context, "server-a", "user-bobbb", "Home", "https://home.example"); assertFalse(NativePush.receive(context, valid));
+    }
+    @Test public void decryptsSharedWireFixtureAndBindsTheRoute() throws Exception {
+        JSONObject fixture;
+        try (java.io.InputStream input = new java.io.FileInputStream(new java.io.File("src/test/resources/push-notification.json"))) {
+            fixture = new JSONObject(new String(input.readAllBytes(), StandardCharsets.UTF_8));
+        }
+        JSONObject plain = NativePush.decode(fixture.getString("route"), fixture.getString("key"), fixture.getString("payload"));
+        assertEquals(fixture.getJSONObject("note").getString("title"), plain.getString("title"));
+        try { NativePush.decode("wrong-route", fixture.getString("key"), fixture.getString("payload")); fail("Route substitution accepted"); }
+        catch (javax.crypto.AEADBadTagException expected) {}
+    }
+    @Test public void deniedSystemPermissionKeepsStatusAndOptOutRejectsFurtherEvents() throws Exception {
+        JSONObject route = NativePush.route(context, "server-a", "user-alice", "Home", "https://home.example");
+        NotificationManager manager = context.getSystemService(NotificationManager.class);
+        Shadows.shadowOf(manager).setNotificationsEnabled(false);
+        final int[] delivered = {0}; NativePush.listener = (server, value) -> delivered[0]++;
+        assertFalse(NativePush.receive(context, encrypt(route, note("event-denied", "completed", "user-alice"))));
+        assertEquals(1, delivered[0]); assertEquals(1, NativePush.pending(context, "server-a").size());
+        assertEquals(0, manager.getActiveNotifications().length);
+        NativePush.prefs(context).edit().putBoolean("enabled", false).commit();
+        assertFalse(NativePush.receive(context, encrypt(route, note("event-optout", "failed", "user-alice"))));
+        assertEquals(1, delivered[0]);
+    }
+    @Test public void reenableReusesTheRevokingSlotWithADifferentKey() throws Exception {
+        JSONObject route = NativePush.route(context, "server-a", "user-alice", "Home", "https://home.example");
+        String id = route.getString("route");
+        Map<String, String> old = encrypt(route, note("event-old", "completed", "user-alice"));
+        NativePush.revoke(context, "server-a", "user-alice", "https://home.example");
+        assertTrue(NativePush.revoking(context, id));
+        assertFalse(NativePush.receive(context, old));
+        JSONObject changed = NativePush.route(context, "server-a", "user-bobbb", "Home", "https://home.example");
+        assertNotEquals(id, changed.getString("route"));
+        assertTrue(NativePush.revoking(context, id));
+        JSONObject reenabled = NativePush.route(context, "server-a", "user-alice", "Home", "https://home.example");
+        assertEquals(id, reenabled.getString("route"));
+        assertNotEquals(route.getString("key"), reenabled.getString("key"));
+        assertFalse(NativePush.revoking(context, id));
+        assertFalse(NativePush.receive(context, old));
+        assertTrue(NativePush.receive(context, encrypt(reenabled, note("event-current", "completed", "user-alice"))));
+    }
+    @Test public void newerWorkspaceEventCancelsOnlyStalePlatformNotification() throws Exception {
+        JSONObject a = NativePush.route(context, "server-a", "user-alice", "Home", "https://home.example");
+        JSONObject b = NativePush.route(context, "server-b", "user-alice", "Work", "https://work.example");
+        JSONObject old = note("event-old", "approval", "user-alice");
+        assertTrue(NativePush.receive(context, encrypt(a, old)));
+        assertTrue(NativePush.receive(context, encrypt(b, old)));
+        NativePush.observed(context, "server-a", old); // The same WS event is not a replacement.
+        assertEquals(1, NativePush.pending(context, "server-a").size());
+        JSONObject newer = note("event-new", "completed", "user-alice").put("sent_at", old.getLong("sent_at") + 1);
+        NativePush.observed(context, "server-a", newer);
+        assertTrue(NativePush.pending(context, "server-a").isEmpty());
+        assertEquals(1, context.getSystemService(NotificationManager.class).getActiveNotifications().length);
+        assertTrue(NativePush.receive(context, encrypt(a, newer)));
+        assertEquals("completed", NativePush.pending(context, "server-a").get(0).getString("kind"));
+    }
+    @Test public void latePushCannotReplaceANewerWorkspaceEvent() throws Exception {
+        JSONObject route = NativePush.route(context, "server-a", "user-alice", "Home", "https://home.example");
+        JSONObject latest = note("event-workspace", "approval", "user-alice");
+        NativePush.observed(context, "server-a", latest);
+        JSONObject delayed = note("event-delayed", "completed", "user-alice").put("sent_at", latest.getLong("sent_at") - 1000);
+        assertFalse(NativePush.receive(context, encrypt(route, delayed)));
+        NativeSessionNotifications states = new NativeSessionNotifications();
+        assertTrue(states.receive(latest, "user-alice", ""));
+        assertFalse(states.receive(delayed, "user-alice", ""));
+        assertEquals("approval", states.kind("chat-12345678"));
+    }
+}

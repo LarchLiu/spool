@@ -69,6 +69,27 @@ public final class MainActivity extends Activity {
     private final Handler main = new Handler(Looper.getMainLooper());
     private AdbDiscovery.Resolver adbResolver;
     private final ExecutorService io = Executors.newFixedThreadPool(3);
+    private static final long PUSH_RETRY_MILLIS = 60_000, PUSH_REVALIDATE_MILLIS = 15 * 60_000;
+    private final ExecutorService pushWorker = NativePush.requests;
+    private record PushLogin(String server, String account, String origin, Client client, String csrf) {}
+    private final NativePush.Tokens pushTokens = NativePush.tokens;
+    private record PushSubscription(PushLogin login, String route, String language) {}
+    private static final class PushAttempt {
+        final PushSubscription subscription;
+        long retryAt = Long.MAX_VALUE;
+        int status = R.string.push_pending;
+        volatile boolean cancelled;
+        PushAttempt(PushSubscription subscription) { this.subscription = subscription; }
+    }
+    private record PushRevocationAttempt(PushLogin login, long retryAt, java.util.concurrent.CompletableFuture<Void> done) {}
+    private final Map<String, PushAttempt> pushAttempts = new HashMap<>();
+    private final Map<String, PushRevocationAttempt> pushRevocationAttempts = new HashMap<>();
+    private JSONObject pushReturn;
+    private int pushNavigationEpoch = -1;
+    private TextView pushSettingsStatusView;
+    private NativeDialog pushSettingsDialog;
+    private final Runnable pushRefresh = this::syncPushSubscriptions;
+    private final NativePush.Listener pushListener = (server, note) -> main.post(() -> acceptPush(server, note));
     private final ExecutorService workspaceWorker = Executors.newFixedThreadPool(3);
     private final ExecutorService workspaceSocketWorker = Executors.newFixedThreadPool(2);
     private final ExecutorService workspaceProbeWorker = Executors.newFixedThreadPool(3);
@@ -498,6 +519,7 @@ public final class MainActivity extends Activity {
         Seq.setContext(getApplicationContext());
         meetingCapture = NativeMeetingCapture.get(this);
         captureMeetingReturn(getIntent());
+        pushReturn = NativePush.target(this, getIntent());
         appUpdates = new NativeAppUpdate(this, this::bindAppUpdates);
         theme = getPreferences(MODE_PRIVATE).getString("theme", "system");
         language = getPreferences(MODE_PRIVATE).getString("language", "system");
@@ -1017,8 +1039,9 @@ public final class MainActivity extends Activity {
         else if (reopenFiles && user != null) openFiles(".", true, retainedUpload);
         if (retainedUpload != null && retainedUpload != projectUpload) retainedUpload.close();
         if (settingsOpen) settingsPage();
-        if (appearanceDialog != null) { appearanceDialog.bind(ui, theme, language, body -> {}); bindAppUpdates(); }
+        if (appearanceDialog != null) { appearanceDialog.bind(ui, theme, language, this::bindPushSettings); bindAppUpdates(); }
         if (!settingsOpen && !routeLoginRequired && user != null && !inbox.active.isEmpty()) openPeople(inbox.active);
+        updatePushView();
         monitor.setActive(foreground && settingsOpen);
         if (routeLoginRequired) return;
         if (workspaceData != null) bindWorkspaceData(false);
@@ -1050,8 +1073,9 @@ public final class MainActivity extends Activity {
         closeVoiceQueueEditor();
         captureDraft();
         ui.dismissMenus();
-        closePeople();
+        closePeople(false);
         settingsOpen = true;
+        updatePushView();
         settingsPage();
         monitor.setActive(foreground);
     }
@@ -1068,6 +1092,7 @@ public final class MainActivity extends Activity {
         if (appearanceDialog != null) return;
         captureDraft(); closePeople();
         appearanceDialog = new NativeSettings(ui, theme, language, appVersion(), this::updatePreferences, this::closeAppearance);
+        bindPushSettings(appearanceDialog.content.additions);
         bindAppUpdates();
         appearanceDialog.show();
     }
@@ -1106,6 +1131,8 @@ public final class MainActivity extends Activity {
         connectionText = null;
         connectionHint = null;
         monitor.setActive(false);
+        updatePushView();
+        readSessionNotification();
         updateComposer();
     }
 
@@ -1630,6 +1657,7 @@ public final class MainActivity extends Activity {
             runtime.candidate = new ConnectionRouter.Candidate<>(previous.endpoint, captured, value, previous.session, previous.sessionChecked);
         }
         boolean recovered = !connected && available;
+        if (recovered) revalidatePushOnReconnect(serverProfiles.selected);
         connected = available;
         connecting = !value.healthy() && !value.problem.equals("endpoint");
         tailnetState = value.state;
@@ -1882,6 +1910,7 @@ public final class MainActivity extends Activity {
 
     private void disconnect() {
         if (serverProfiles.active() == null) return;
+        unsubscribePush(serverProfiles.active());
         meetingCapture.disconnect(serverProfiles.selected);
         rememberAccount();
         saveServerWorkspace(true);
@@ -2020,6 +2049,7 @@ public final class MainActivity extends Activity {
         if (!workspaceCached && projects.length() == 0 && chats.length() == 0) return;
         stopStreams();
         projects = new JSONArray(); chats = new JSONArray(); workspaceCached = false;
+        pushNavigationEpoch = -1;
         navigation.reset();
         ServerWorkspace state = serverWorkspaces.get(serverProfiles.selected);
         if (state != null) { state.projects = projects; state.chats = chats; state.cached = false; state.navigation.reset(); }
@@ -2186,14 +2216,16 @@ public final class MainActivity extends Activity {
     private void deleteServer() {
         ServerProfiles.Server removed = serverProfiles.active();
         if (removed == null) return;
+        List<java.util.concurrent.CompletableFuture<Void>> closing = new ArrayList<>();
+        closing.add(unsubscribePush(removed));
         if (newServer == removed) newServer = null;
         closeSettings();
         List<ServerProfiles.Server> dependents = new ArrayList<>();
-        List<java.util.concurrent.CompletableFuture<Void>> closing = new ArrayList<>();
         for (ServerProfiles.Server server : serverProfiles.entries) {
             if (server == removed || !server.trusted()) continue;
             if (!server.federationSource.equals(removed.id) && !server.connectionID().equals(removed.id)) continue;
             dependents.add(server);
+            closing.add(unsubscribePush(server));
             meetingCapture.revoke(server.id, "");
             removeAdbSession(server);
             ServerRuntime runtime = serverRuntimes.remove(server.id);
@@ -2318,6 +2350,7 @@ public final class MainActivity extends Activity {
 
     private void forgetAccount(ServerProfiles.Server server) {
         if (server == null) return;
+        unsubscribePush(server);
         meetingCapture.revoke(server.id, "");
         AdbSession sharing = adbSessions.get(server.id);
         if (sharing != null) sharing.share.stop();
@@ -2666,16 +2699,29 @@ public final class MainActivity extends Activity {
         return owner != null && owner.accountKey().equals(server.federationAccount) && owner.offers(server.federationTarget);
     }
 
+    private boolean trustedProfileRevoked(ServerProfiles.Server server) {
+        ServerProfiles.Server source = serverProfiles.entries.stream().filter(saved -> saved.id.equals(server.federationSource)).findFirst().orElse(null);
+        if (source == null || !source.enabled || source.trusted()) return true;
+        AutomaticFederationSource owner = federationSource(source);
+        if (owner != null) return !owner.accountKey().equals(server.federationAccount) || !owner.offers(server.federationTarget);
+        ServerRuntime runtime = serverRuntimes.get(source.id);
+        ConnectionRouter.Candidate<Client> candidate = runtime == null ? null : runtime.candidate;
+        // A missing runtime/candidate, a failed /me or an old endpoint doesn't prove revocation.
+        return candidate != null && candidate.sessionChecked && candidate.health.healthy()
+                && source.plan.origin(candidate.endpoint.mode).equals(candidate.endpoint.origin);
+    }
+
     private boolean pruneTrustedSessions() {
         ServerProfiles.Server selected = serverProfiles.active();
         for (ServerProfiles.Server server : serverProfiles.entries) {
-            if (!server.trusted() || trustedProfileCurrent(server)) continue;
+            if (!server.trusted() || !trustedProfileRevoked(server)) continue;
+            unsubscribePush(server);
             removeAdbSession(server);
             ServerRuntime runtime = serverRuntimes.remove(server.id);
             if (runtime != null) { stopServerFeed(runtime); if (runtime.router != null) runtime.router.stop(); }
             discardServerWorkspace(server.id);
         }
-        if (selected == null || !selected.trusted() || trustedProfileCurrent(selected)) return false;
+        if (selected == null || !selected.trusted() || !trustedProfileRevoked(selected)) return false;
         String source = selected.federationSource;
         String next = serverProfiles.entries.stream().filter(server -> server.id.equals(source) && !server.trusted()).map(server -> server.id)
                 .findFirst().orElseGet(() -> serverProfiles.entries.stream().filter(server -> !server.trusted()).map(server -> server.id).findFirst().orElse(""));
@@ -2727,6 +2773,7 @@ public final class MainActivity extends Activity {
 
     private void enableServer(String id, boolean enabled) {
         for (ServerProfiles.Server server : serverProfiles.entries) if (server.id.equals(id)) {
+            if (!enabled) unsubscribePush(server);
             server.enabled = enabled; saveServers();
             if (!enabled) {
                 AdbSession sharing = adbSessions.get(id);
@@ -2950,7 +2997,10 @@ public final class MainActivity extends Activity {
                 if (kind.equals("federation_targets")) renderNavigation();
             } catch (Exception ignored) { /* 保留上一次有效的会话快照。 */ }
         }
-        else if (kind.equals("session_notification") && value instanceof JSONObject) feed.cache.notifications.receive((JSONObject) value, feed.userID, "");
+        else if (kind.equals("session_notification") && value instanceof JSONObject) {
+            NativePush.observed(this, server.id, (JSONObject) value);
+            feed.cache.notifications.receive((JSONObject) value, feed.userID, "");
+        }
     }
 
     private void acceptServerNavigation(String server, ServerWorkspace cache, JSONObject value) {
@@ -3023,6 +3073,8 @@ public final class MainActivity extends Activity {
                 boolean freshSessionCheck = currentSession && sample.sessionChecked;
                 ConnectionRouter.Candidate<Client> candidate = runtime.recordSample(sample, currentSession);
                 boolean selected = server.id.equals(serverProfiles.selected);
+                if (!selected && candidate.health.healthy() && (current == null || !current.health.healthy()))
+                    revalidatePushOnReconnect(server.id);
                 if (freshSessionCheck && candidate.session != null) try {
                     JSONObject value = new JSONObject(candidate.session.json);
                     rememberServerName(server, value);
@@ -3637,9 +3689,10 @@ public final class MainActivity extends Activity {
         scheduleSidebarPreparation();
         if (sidebarPageDeferred && showPage) {
             sidebarPageDeferred = false;
-            readSessionNotification();
             render();
         }
+        updatePushView();
+        if (previous != null && showPage) readSessionNotification();
     }
 
     private Map<String, String> serverConnectionStates() {
@@ -3684,6 +3737,9 @@ public final class MainActivity extends Activity {
     }
 
     private void renderNavigation() {
+        updatePushView();
+        syncPushSubscriptions();
+        if (pushReturn != null) main.post(this::openPushReturn);
         bindMeetingLogin();
         updateMeetingIndicators();
         if (!restoringTrustedServer.isEmpty()) {
@@ -3796,6 +3852,7 @@ public final class MainActivity extends Activity {
     private void acceptNavigation(JSONObject value) { acceptNavigation(value, ""); }
 
     private void acceptNavigation(JSONObject value, String removedChat) {
+        if (user != null && !routeLoginRequired && !restoringSession) pushNavigationEpoch = authEpoch;
         restoreSidebarPreferences();
         sidebarState.acceptPreferences(value.optJSONObject("sidebar"));
         workspaceCached = true;
@@ -4018,13 +4075,12 @@ public final class MainActivity extends Activity {
         boolean deferred = sidebarPageDeferred;
         closeDrawer(false); sidebarPageDeferred = false;
         if (deferred && id.equals(chatID)) { render(); startChat(); return; }
-        if (id.equals(chatID)) return;
+        if (id.equals(chatID)) { updatePushView(); return; }
         selectChat(id);
     }
 
     /** Restoring a selection from workspace data must preserve the user's open sidebar. */
     private void selectChat(String id) {
-        dismissSessionNotification(id);
         if (id.equals(chatID)) return;
         goalNotice = goalError = "";
         leaveComposer();
@@ -6336,14 +6392,16 @@ public final class MainActivity extends Activity {
     }
 
     private void applyWorkspaceEvent(String kind, Object value, int epoch) throws Exception {
-        if (destroyed || workspaceEpoch != epoch || user == null) return;
+        if (destroyed || workspaceEpoch != epoch || user == null || routeLoginRequired) return;
         switch (kind) {
             case "session_notification": {
                 if (!(value instanceof JSONObject)) break;
                 JSONObject notification = (JSONObject) value;
+                NativePush.observed(this, serverProfiles.selected, notification);
                 String account = user.optString("id"), viewed = viewedNotificationChat();
                 if (sessionNotifications.receive(notification, account, viewed)) renderNavigation();
                 String read = sessionNotifications.lastRead(notification);
+                if (!read.isEmpty()) NativePush.handled(this, serverProfiles.selected, read);
                 if (!read.isEmpty() && account.equals(notification.optString("user")))
                     sendSessionNotificationReads(java.util.Collections.singletonMap(read, notification.optString("chat")));
                 break;
@@ -6396,7 +6454,10 @@ public final class MainActivity extends Activity {
             case "group_message": {
                 JSONObject message = (JSONObject) value;
                 inbox.acknowledge(message);
-                inbox.receive(message, user.optString("id"), foreground && peoplePanel != null, profiles);
+                String peer = NativePeopleModel.peer(message, user.optString("id"));
+                boolean viewing = !peer.isEmpty() && peer.equals(pushView().peer());
+                inbox.receive(message, user.optString("id"), viewing, profiles);
+                if (viewing) NativePush.handled(this, serverProfiles.selected, message.optString("id"));
                 updateHeaderPeople();
                 renderPeople();
                 break;
@@ -6430,7 +6491,7 @@ public final class MainActivity extends Activity {
     }
 
     private String viewedNotificationChat() {
-        return foreground && hasWindowFocus() && !sidebarPageDeferred ? chatID : "";
+        return pushView().chat();
     }
 
     private void readSessionNotification() {
@@ -6438,7 +6499,9 @@ public final class MainActivity extends Activity {
     }
 
     private boolean dismissSessionNotification(String chat) {
+        if (!chat.isEmpty()) NativePush.clear(this, serverProfiles.selected, chat, "");
         String id = sessionNotifications.eventID(chat);
+        if (!id.isEmpty()) NativePush.handled(this, serverProfiles.selected, id);
         if (!sessionNotifications.dismiss(chat)) return false;
         if (!id.isEmpty()) sendSessionNotificationReads(java.util.Collections.singletonMap(id, chat));
         return true;
@@ -6545,8 +6608,12 @@ public final class MainActivity extends Activity {
 
     private void openPeople(String id) {
         if (user == null) return;
+        if (id.isEmpty()) return;
+        NativePush.clear(this, serverProfiles.selected, "", id);
         ui.dismissMenus();
-        closeDrawer();
+        boolean deferred = sidebarPageDeferred;
+        closeDrawer(false);
+        if (deferred) { sidebarPageDeferred = false; render(); }
         inbox.open(id, profiles);
         if (peoplePanel == null) {
             peoplePanel = new NativePeoplePanel(ui, inbox, this::peopleIdentity, peopleBounds, value -> peopleBounds = value,
@@ -6578,12 +6645,18 @@ public final class MainActivity extends Activity {
         groupPicker = null;
     }
 
-    private void closePeople() {
+    private void closePeople() { closePeople(true); }
+
+    private void closePeople(boolean revealChat) {
+        boolean wasOpen = peoplePanel != null;
         inbox.close();
         detachPeople();
+        updatePushView();
+        if (wasOpen && revealChat) readSessionNotification();
     }
 
     private void renderPeople() {
+        updatePushView();
         if (user == null) return;
         inbox.profiles(profiles);
         if (peopleMenu != null && peopleMenu.isShowing()) peopleMenu.bind(user.optString("id"), presence, inbox, this::peopleIdentity);
@@ -6727,6 +6800,7 @@ public final class MainActivity extends Activity {
         fileBrowser.uploadScopeChanged = ownerUpload::cancel;
         overlay.sheet.addView(fileBrowser, new LinearLayout.LayoutParams(-1, -1));
         root.addView(overlay, new FrameLayout.LayoutParams(-1, -1));
+        updatePushView();
         overlay.show(animate);
         if (!webURL.isEmpty()) fileBrowser.openWeb(webURL);
         fileBrowser.start();
@@ -6797,8 +6871,300 @@ public final class MainActivity extends Activity {
 
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        JSONObject target = NativePush.target(this, intent);
+        if (target != null) { pushReturn = target; openPushReturn(); }
         captureMeetingReturn(intent);
         openNotificationMeeting();
+    }
+
+    private void openPushSettings() {
+        if (pushSettingsDialog != null) return;
+        NativePush.prefs(this).edit().putString("language", locale()).apply();
+        NativePush.channels(this);
+        NativeDialog dialog = new NativeDialog(ui, pushString(R.string.push_settings), ui.t("Close"));
+        pushSettingsDialog = dialog;
+        android.widget.Switch toggle = new android.widget.Switch(this);
+        toggle.setText(pushString(R.string.push_enable)); toggle.setChecked(NativePush.enabled(this));
+        dialog.body.addView(toggle);
+        TextView status = ui.text(pushSettingsStatus(), 13, ui.muted);
+        pushSettingsStatusView = status;
+        dialog.body.addView(status);
+        toggle.setOnCheckedChangeListener((button, enabled) -> {
+            NativePush.prefs(this).edit().putBoolean("enabled", enabled).apply();
+            if (enabled && Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+                requestPermissions(new String[] {android.Manifest.permission.POST_NOTIFICATIONS}, NativePush.PERMISSION);
+            syncPushSubscriptions();
+        });
+        dialog.actions.addView(ui.quietButton(pushString(R.string.push_system), () -> startActivity(
+                new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, getPackageName()))));
+        dialog.actions.addView(ui.quietButton(ui.t("Close"), dialog::dismiss));
+        dialog.setOnDismissListener(ignored -> { pushSettingsStatusView = null; pushSettingsDialog = null; });
+        dialog.show();
+    }
+
+    private void bindPushSettings(LinearLayout body) {
+        body.addView(ui.quietButton(pushString(R.string.push_settings), this::openPushSettings));
+    }
+
+    private String pushString(int id) { return NativePush.text(this, locale(), id); }
+
+    private String pushSettingsStatus() {
+        if (!NativePush.enabled(this)) return pushString(R.string.push_disabled);
+        if (!NativePush.permitted(this)) return pushString(R.string.push_denied);
+        StringBuilder text = new StringBuilder();
+        for (ServerProfiles.Server server : serverProfiles.entries) if (server.enabled && (server.account.length() != 0 || pushLogin(server) != null)) {
+            if (text.length() > 0) text.append('\n');
+            PushAttempt attempt = pushAttempts.get(server.id);
+            text.append(server.displayName()).append(": ").append(pushString(attempt == null ? R.string.push_pending : attempt.status));
+        }
+        return text.toString();
+    }
+
+    private PushLogin pushLogin(ServerProfiles.Server server) {
+        Client source;
+        String account, auth;
+        if (server.id.equals(serverProfiles.selected)) {
+            if (user == null || routeLoginRequired || restoringSession) return null;
+            source = client; account = user.optString("id"); auth = csrf;
+        } else {
+            ServerRuntime runtime = serverRuntimes.get(server.id);
+            ConnectionRouter.Candidate<Client> candidate = runtime == null ? null : runtime.candidate;
+            if (candidate == null || candidate.session == null || !server.plan.origin(candidate.endpoint.mode).equals(candidate.endpoint.origin)) return null;
+            source = candidate.client; account = candidate.session.userID;
+            auth = NativePush.object(candidate.session.json).optString("csrf");
+        }
+        return source == null || account.isEmpty() || auth.isEmpty() ? null : new PushLogin(server.id, account, source.serverURL(), source, auth);
+    }
+
+    private java.util.concurrent.CompletableFuture<Void> unsubscribePush(ServerProfiles.Server server) {
+        PushLogin login = pushLogin(server);
+        cancelPushAttempt(server.id);
+        NativePush.revoke(this, server.id, login == null ? "" : login.account, login == null ? "" : login.origin);
+        return login == null ? java.util.concurrent.CompletableFuture.completedFuture(null)
+                : flushPushRevocations(login, NativePush.revocations(this));
+    }
+
+    private java.util.concurrent.CompletableFuture<Void> flushPushRevocations(PushLogin login, List<NativePush.Revocation> revocations) {
+        if (destroyed) return java.util.concurrent.CompletableFuture.completedFuture(null);
+        List<java.util.concurrent.CompletableFuture<Void>> requests = new ArrayList<>();
+        long now = android.os.SystemClock.elapsedRealtime();
+        String loc = locale();
+        for (NativePush.Revocation pending : revocations) {
+            if (!pending.matches(login.server, login.account, login.origin)) continue;
+            PushRevocationAttempt previous = pushRevocationAttempts.get(pending.route());
+            if (previous != null && !previous.done.isDone()) { requests.add(previous.done); continue; }
+            if (previous != null && previous.login.equals(login) && now < previous.retryAt) continue;
+            java.util.concurrent.CompletableFuture<Void> done = new java.util.concurrent.CompletableFuture<>();
+            PushRevocationAttempt attempt = new PushRevocationAttempt(login, now + PUSH_RETRY_MILLIS, done);
+            pushRevocationAttempts.put(pending.route(), attempt);
+            // Hold the transport through a concurrent router stop on disable/delete.
+            boolean retained = serverConnections.retain(login.client);
+            requests.add(done);
+            pushWorker.execute(() -> {
+                try {
+                    if (NativePush.revoking(this, pending.route())) {
+                        try {
+                            request(login.client, "/push/android/unsubscribe", object("route", pending.route()), login.csrf, loc);
+                            NativePush.revoked(this, pending.route());
+                        } catch (ApiFailure failure) {
+                            if (failure.status == 404 || failure.status == 410) NativePush.revoked(this, pending.route());
+                        } catch (Exception ignored) { /* Retry when the matching login is available. */ }
+                    }
+                } finally {
+                    if (retained) serverConnections.close(login.client);
+                    done.complete(null);
+                    main.post(() -> {
+                        if (destroyed || NativePush.revoking(this, pending.route())) return;
+                        pushRevocationAttempts.remove(pending.route(), attempt);
+                        syncPushSubscriptions();
+                    });
+                }
+            });
+        }
+        return java.util.concurrent.CompletableFuture.allOf(requests.toArray(new java.util.concurrent.CompletableFuture<?>[0]));
+    }
+
+    private void syncPushSubscriptions() {
+        main.removeCallbacks(pushRefresh);
+        if (destroyed || !foreground) return;
+        boolean enabled = NativePush.enabled(this);
+        for (ServerProfiles.Server server : serverProfiles.entries) {
+            if (!enabled || !server.enabled || server.trusted() && trustedProfileRevoked(server)) unsubscribePush(server);
+        }
+        List<NativePush.Revocation> pending = NativePush.revocations(this);
+        boolean subscribe = enabled && NativePush.permitted(this);
+        if (enabled || !pending.isEmpty()) main.postDelayed(pushRefresh, PUSH_RETRY_MILLIS);
+        String loc = locale();
+        if (subscribe) NativePush.prefs(this).edit().putString("language", loc).apply();
+        for (ServerProfiles.Server server : serverProfiles.entries) {
+            if (!server.enabled) continue;
+            PushLogin login = pushLogin(server);
+            if (login != null) flushPushRevocations(login, pending);
+            if (!subscribe || login == null || server.trusted() && !trustedProfileCurrent(server)) {
+                cancelPushAttempt(server.id);
+                continue;
+            }
+            JSONObject route = NativePush.route(this, server.id, login.account, server.displayName(), login.origin);
+            if (route == null) continue;
+            boolean changed = false;
+            for (JSONObject note : NativePush.pending(this, server.id)) changed |= acceptPushNote(server.id, note);
+            if (changed) main.post(this::renderNavigation);
+            // Re-enabling may reuse a revoking route with a new local key. The
+            // process request lane orders the replacement after any in-flight delete.
+            String id = route.optString("route");
+            pushRevocationAttempts.remove(id);
+            PushSubscription subscription = new PushSubscription(login, id, loc);
+            long now = android.os.SystemClock.elapsedRealtime();
+            PushAttempt previous = pushAttempts.get(server.id);
+            if (previous != null && previous.subscription.equals(subscription) && now < previous.retryAt) continue;
+            cancelPushAttempt(server.id);
+            PushAttempt attempt = new PushAttempt(subscription);
+            pushAttempts.put(server.id, attempt);
+            pushWorker.execute(() -> {
+                if (!pushActive(attempt)) return;
+                try {
+                    NativePush.FirebaseConfig config = NativePush.FirebaseConfig.parse(pushRequest(subscription, "config", object("package", getPackageName())));
+                    main.post(() -> fetchPushToken(server, attempt, config));
+                } catch (Exception ignored) {
+                    main.post(() -> finishPushAttempt(server, attempt, false));
+                }
+            });
+        }
+        if (pushSettingsStatusView != null) pushSettingsStatusView.setText(pushSettingsStatus());
+    }
+
+    private void cancelPushAttempt(String server) {
+        PushAttempt attempt = pushAttempts.remove(server);
+        if (attempt != null) attempt.cancelled = true;
+    }
+
+    private void revalidatePushOnReconnect(String server) {
+        PushAttempt attempt = pushAttempts.get(server);
+        if (attempt != null && attempt.retryAt != Long.MAX_VALUE) attempt.retryAt = 0;
+    }
+
+    private boolean pushActive(PushAttempt attempt) {
+        return !destroyed && !attempt.cancelled;
+    }
+
+    private boolean pushCurrent(ServerProfiles.Server server, PushAttempt attempt) {
+        return pushActive(attempt) && pushAttempts.get(server.id) == attempt && server.enabled
+                && (!server.trusted() || trustedProfileCurrent(server)) && attempt.subscription.login.equals(pushLogin(server));
+    }
+
+    private Object pushRequest(PushSubscription subscription, String action, JSONObject input) throws Exception {
+        PushLogin login = subscription.login;
+        // Relay configuration or FCM can be unavailable while the workspace is
+        // healthy. These errors retry here without initiating a transport handoff.
+        return decodeResponse(login.client.request("POST", "/api/push/android/" + action, input.toString(), login.csrf, subscription.language));
+    }
+
+    private void fetchPushToken(ServerProfiles.Server server, PushAttempt attempt, NativePush.FirebaseConfig config) {
+        if (!pushCurrent(server, attempt)) return;
+        if (!NativePush.enabled(this) || !NativePush.permitted(this)) { finishPushAttempt(server, attempt, false); return; }
+        String id = attempt.subscription.route;
+        JSONObject route = NativePush.bindProject(this, server.id, id, config.projectID());
+        if (route == null) { finishPushAttempt(server, attempt, false); return; }
+        try {
+            // Named apps do not emit onNewToken. Explicitly recheck during each
+            // successful discovery, independently of the other projects.
+            pushTokens.get(getApplicationContext(), config).addOnCompleteListener(task -> {
+                if (!pushCurrent(server, attempt)) return;
+                if (task.isSuccessful()) subscribePush(server, attempt, route, task.getResult());
+                else finishPushAttempt(server, attempt, false);
+            });
+        } catch (RuntimeException ignored) { finishPushAttempt(server, attempt, false); }
+    }
+
+    private void subscribePush(ServerProfiles.Server server, PushAttempt attempt, JSONObject route, NativePush.Registration registration) {
+        String id = attempt.subscription.route, key = route.optString("key"), project = registration.config().projectID();
+        JSONObject input = object("route", id, "key", key, "token", registration.token(), "language", attempt.subscription.language, "project_id", project);
+        pushWorker.execute(() -> {
+            boolean success = false, expired = false;
+            try {
+                if (pushActive(attempt) && pushTokens.current(registration) && NativePush.currentSubscription(this, server.id, id, key, project)) {
+                    pushRequest(attempt.subscription, "subscribe", input);
+                    success = true;
+                }
+            } catch (ApiFailure failure) { expired = failure.status == 410; }
+            catch (Exception ignored) { /* Revalidate on reconnect or at the next interval. */ }
+            boolean accepted = success, tokenExpired = expired;
+            main.post(() -> {
+                if (!pushCurrent(server, attempt)) return;
+                finishPushAttempt(server, attempt, accepted);
+                if (tokenExpired && NativePush.currentSubscription(this, server.id, id, key, project))
+                    pushTokens.renew(getApplicationContext(), registration);
+            });
+        });
+    }
+
+    private void finishPushAttempt(ServerProfiles.Server server, PushAttempt attempt, boolean accepted) {
+        if (!pushCurrent(server, attempt)) return;
+        attempt.status = accepted ? R.string.push_ready : R.string.push_unavailable;
+        attempt.retryAt = android.os.SystemClock.elapsedRealtime() + (accepted ? PUSH_REVALIDATE_MILLIS : PUSH_RETRY_MILLIS);
+        if (pushSettingsStatusView != null) pushSettingsStatusView.setText(pushSettingsStatus());
+    }
+
+    private NativePush.Viewed pushView() {
+        String account = user == null ? "" : user.optString("id");
+        if (!foreground || destroyed || !hasWindowFocus() || settingsOpen || sidebarPageDeferred || drawer != null
+                || routeLoginRequired || restoringSession || account.isEmpty()) return NativePush.Viewed.NONE;
+        return new NativePush.Viewed(serverProfiles.selected, account, peoplePanel == null ? chatID : "",
+                peoplePanel == null ? "" : inbox.active);
+    }
+
+    private void updatePushView() { NativePush.view(pushView()); }
+
+    private void acceptPush(String server, JSONObject note) {
+        if (acceptPushNote(server, note)) renderNavigation();
+    }
+
+    private boolean acceptPushNote(String server, JSONObject note) {
+        if (destroyed || !NativeSessionNotifications.validKind(note.optString("kind")) || !NativePush.currentNotice(this, note)) return false;
+        if (server.equals(serverProfiles.selected) && user != null && !routeLoginRequired && !restoringSession)
+            return sessionNotifications.receive(note, user.optString("id"), viewedNotificationChat());
+        ServerWorkspace cache = serverWorkspaces.get(server);
+        if (cache != null) cache.notifications.receive(note, cache.userID, "");
+        return false;
+    }
+
+    private void openPushReturn() {
+        JSONObject note = pushReturn;
+        if (note == null || !foreground || ui == null || destroyed) return;
+        String id = note.optString("server"), account = note.optString("user");
+        ServerProfiles.Server server = serverProfiles.entries.stream().filter(saved -> saved.id.equals(id) && saved.enabled).findFirst().orElse(null);
+        if (server == null || !NativePush.currentRoute(this, id, note.optString("route"))
+                || server.trusted() && trustedProfileRevoked(server)) { pushReturn = null; return; }
+        if (server.trusted() && !trustedProfileCurrent(server)) return;
+        if (!id.equals(serverProfiles.selected)) {
+            selectServer(id, null, server.trusted() ? NativeFederation.tabKey(server.federationSource, server.federationTarget) : "");
+            return;
+        }
+        if (user == null || routeLoginRequired || restoringSession) return;
+        if (!account.equals(user.optString("id"))) { pushReturn = null; return; }
+        String targetChat = note.optString("chat"), peer = note.optString("peer");
+        if (!targetChat.isEmpty()) {
+            // A parked workspace is not authority for this login; let the first
+            // current snapshot settle its default selection before opening ours.
+            if (pushNavigationEpoch != authEpoch) return;
+            pushReturn = null;
+            for (int i = 0; i < chats.length(); i++) {
+                JSONObject target = at(chats, i);
+                if (!targetChat.equals(target.optString("id"))) continue;
+                String project = target.optString("project_id");
+                for (int p = 0; !project.isEmpty() && p < projects.length(); p++) {
+                    if (!project.equals(at(projects, p).optString("id"))) continue;
+                    closePeople(false);
+                    closeProjectPlugin();
+                    openChat(targetChat);
+                    return;
+                }
+                break;
+            }
+        } else {
+            pushReturn = null;
+            if (!peer.isEmpty()) openPeople(peer);
+        }
     }
 
     private void openNotificationMeeting() {
@@ -7428,6 +7794,11 @@ public final class MainActivity extends Activity {
 
     @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == NativePush.PERMISSION) {
+            if (!NativePush.permitted(this)) Toast.makeText(this, pushString(R.string.push_denied), Toast.LENGTH_LONG).show();
+            syncPushSubscriptions();
+            return;
+        }
         if (requestCode == MEETING_PERMISSION) {
             Runnable attempt = meetingPermission; meetingPermission = null;
             if (attempt != null) attempt.run();
@@ -7531,6 +7902,9 @@ public final class MainActivity extends Activity {
     protected void onStart() {
         super.onStart();
         foreground = true;
+        NativePush.listener = pushListener;
+        syncPushSubscriptions();
+        openPushReturn();
         meetingCapture.observe(meetingListener);
         if (projectPluginWindow instanceof NativeMeetingWindow window) window.foreground();
         bindMeetingLogin();
@@ -7556,7 +7930,8 @@ public final class MainActivity extends Activity {
 
     @Override public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
-        if (focused) { readSessionNotification(); resumeWorkspace(); openNotificationMeeting(); }
+        updatePushView();
+        if (focused) { readSessionNotification(); resumeWorkspace(); openPushReturn(); openNotificationMeeting(); }
         else if (voiceRecorder != null) {
             stopVoiceCapture();
             updateComposer();
@@ -7567,6 +7942,8 @@ public final class MainActivity extends Activity {
     protected void onStop() {
         if (remoteAgents != null) remoteAgents.suspend();
         foreground = false;
+        updatePushView();
+        main.removeCallbacks(pushRefresh);
         meetingCapture.remove(meetingListener);
         closeLocalRecordings();
         if (projectPluginWindow instanceof NativeMeetingWindow window) window.background();
@@ -7620,6 +7997,8 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (NativePush.listener == pushListener) NativePush.listener = null;
+        if (pushSettingsDialog != null) pushSettingsDialog.dismiss();
         closeProjectPlugin();
         if (remoteAgents != null) remoteAgents.reset();
         resetVoiceInput();

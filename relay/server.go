@@ -17,6 +17,7 @@ import (
 )
 
 type ServerOptions struct {
+	PushSender             PushSender
 	AdminToken             string
 	DataDir                string
 	AllowUnregisteredHosts bool
@@ -32,6 +33,7 @@ type ServerOptions struct {
 // Server forwards opaque native streams and optional public Web requests.
 // It has no Spool database, user accounts or home-server private keys.
 type Server struct {
+	push           pushGate
 	opts           ServerOptions
 	mu             sync.Mutex
 	hosts          map[string]*registeredHost
@@ -151,6 +153,10 @@ func admitted(r *http.Request, tokens []string) bool {
 }
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	if r.URL.Path == "/v1/push" {
+		s.servePush(w, r)
+		return
+	}
 	if s.serveTenant(w, r) {
 		return
 	}
@@ -380,6 +386,9 @@ func (s *Server) Close() error {
 	s.closeOnce.Do(func() {
 		s.mu.Lock()
 		s.closed = true
+		for tokenHash := range s.push.inFlight {
+			s.cancelRegistrationPushLocked(tokenHash)
+		}
 		if s.proxyJob != nil {
 			s.proxyJob.cancel()
 		}

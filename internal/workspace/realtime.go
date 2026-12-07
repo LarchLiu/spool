@@ -228,11 +228,12 @@ func (a *App) realtimeStream(w http.ResponseWriter, r *http.Request, identity au
 			return true
 		}
 		return send("session_notification", struct {
-			ID   string `json:"id"`
-			Chat string `json:"chat"`
-			User string `json:"user"`
-			Kind string `json:"kind"`
-		}{event.id, event.job.chatID, identity.User.ID, event.job.kind}) == nil
+			ID     string `json:"id"`
+			Chat   string `json:"chat"`
+			User   string `json:"user"`
+			Kind   string `json:"kind"`
+			SentAt int64  `json:"sent_at"`
+		}{event.id, event.job.chatID, identity.User.ID, event.job.kind, event.job.queuedAt.UnixMilli()}) == nil
 	}
 	const initialChanges = changeNavigation | changeAgents | changePresence | changeRemoteDesktop | changeServer | changeFederationTargets | changeASR | changeADBBridge
 	if !syncState(initialChanges) || !syncGroups() || send("ready", true) != nil {

@@ -120,6 +120,8 @@ CREATE TABLE IF NOT EXISTS turn_actions(session_id TEXT NOT NULL,turn_id TEXT NO
 CREATE TABLE IF NOT EXISTS turn_input_actors(session_id TEXT NOT NULL,turn_id TEXT NOT NULL,input_id TEXT NOT NULL,native_input_id TEXT NOT NULL DEFAULT '',user_id TEXT NOT NULL REFERENCES users(id),digest TEXT NOT NULL,occurrence INTEGER NOT NULL,consumed INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(session_id,input_id),FOREIGN KEY(session_id,turn_id) REFERENCES turn_actors(session_id,turn_id) ON DELETE CASCADE);
 CREATE TABLE IF NOT EXISTS auth_sessions(token_hash TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id),csrf TEXT NOT NULL,expires_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS web_push_keys(id INTEGER PRIMARY KEY CHECK(id=1),public_key TEXT NOT NULL,private_key TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS android_push_subscriptions(route TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,token_hash TEXT NOT NULL REFERENCES auth_sessions(token_hash) ON DELETE CASCADE,fcm_token TEXT NOT NULL,secret TEXT NOT NULL,language TEXT NOT NULL,updated_at INTEGER NOT NULL,project_id TEXT NOT NULL DEFAULT '');
+CREATE INDEX IF NOT EXISTS android_push_session ON android_push_subscriptions(token_hash);
 CREATE TABLE IF NOT EXISTS web_push_subscriptions(endpoint TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id),token_hash TEXT REFERENCES auth_sessions(token_hash) ON DELETE SET NULL,p256dh TEXT NOT NULL,auth TEXT NOT NULL,language TEXT NOT NULL,updated_at INTEGER NOT NULL,last_test_at INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS web_push_session ON web_push_subscriptions(token_hash);
 CREATE TABLE IF NOT EXISTS voice_messages(id TEXT PRIMARY KEY,session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,turn_id TEXT NOT NULL DEFAULT '',input_id TEXT NOT NULL DEFAULT '',native_input_id TEXT NOT NULL DEFAULT '',user_id TEXT NOT NULL DEFAULT '',media_type TEXT NOT NULL,size_bytes INTEGER NOT NULL,duration_ms INTEGER NOT NULL,waveform TEXT NOT NULL,transcript TEXT NOT NULL,language TEXT NOT NULL DEFAULT '',digest TEXT NOT NULL,occurrence INTEGER NOT NULL DEFAULT 0,created_at INTEGER NOT NULL);
@@ -188,6 +190,9 @@ func OpenStore(root string) (*Store, error) {
 	}
 	if err = migrateWebPushSchema(db); err != nil {
 		return fail(fmt.Errorf("migrate web push: %w", err))
+	}
+	if err = migrateAndroidPushSchema(db); err != nil {
+		return fail(fmt.Errorf("migrate Android push: %w", err))
 	}
 	if err = migrateMeetingNotesChatSelection(db); err != nil {
 		return fail(fmt.Errorf("migrate meeting notes selection: %w", err))

@@ -10,7 +10,8 @@ final class NativeSessionNotifications {
     private static final java.util.regex.Pattern ID = java.util.regex.Pattern.compile("[a-zA-Z0-9_][a-zA-Z0-9_-]{7,127}");
     private static final class Status {
         final String id, kind;
-        Status(String id, String kind) { this.id = id; this.kind = kind; }
+        final long at;
+        Status(String id, String kind, long at) { this.id = id; this.kind = kind; this.at = at; }
     }
     private final Map<String, Status> statuses = new HashMap<>();
     private final Map<String, String> reads = new LinkedHashMap<>(); // event ID → chat ID
@@ -21,7 +22,10 @@ final class NativeSessionNotifications {
         if (!ID.matcher(chat).matches() || !validKind(kind) || (!id.isEmpty() && !ID.matcher(id).matches())
                 || reads.containsKey(id)) return false;
         if (chat.equals(viewedChat)) return dismiss(chat, id);
-        Status previous = statuses.put(chat, new Status(id, kind));
+        long at = value.optLong("sent_at");
+        Status current = statuses.get(chat);
+        if (at > 0 && current != null && current.at > at) return false;
+        Status previous = statuses.put(chat, new Status(id, kind, at));
         return previous == null || !kind.equals(previous.kind);
     }
 

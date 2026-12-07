@@ -4,4 +4,16 @@
     <string name="connection_direct_note">填写为 PWA 配置的公网 HTTPS 地址，不包含路径。反向代理需支持 WebSocket 和 SSE。应用在前台时持续检查 HTTPS，网络故障后自动恢复连接。</string>
     <string name="connection_direct_summary">连接方式：公网 HTTPS\nHTTPS：%1$s%2$s</string>
     <string name="connection_summary">Tailnet：%1$s\n节点路径：%2$s\n往返延迟：%3$s\n目标节点：%4$s\nHTTPS：%5$s\n采样时间：%6$s%7$s</string>
+    <string name="push_settings">通知</string>
+    <string name="push_results">任务结果</string>
+    <string name="push_approvals">待审批</string>
+    <string name="push_messages">聊天消息</string>
+    <string name="push_enable">开启通知</string>
+    <string name="push_system">通知频道与声音</string>
+    <string name="push_denied">请在 Android 设置中允许通知，以接收提醒。</string>
+    <string name="push_pending">等待服务器连接。</string>
+    <string name="push_ready">已开启通知</string>
+    <string name="push_unavailable">通知暂不可用，请检查 Relay 是否已开启推送。</string>
+    <string name="push_disable">关闭通知</string>
+    <string name="push_disabled">通知已关闭</string>
 </resources>

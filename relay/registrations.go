@@ -344,6 +344,7 @@ func (s *Server) claimRegistrationLocked(record registrationRecord, serverID str
 	}
 	s.registrations = next
 	for _, previous := range replaced {
+		s.cancelRegistrationPushLocked(previous.TokenHash)
 		s.disconnectRegistrationLocked(previous)
 	}
 	return nil
@@ -397,6 +398,8 @@ func (s *Server) claimIdentityLocked(serverID string, metadata registrationMetad
 	s.tokenIndex[record.TokenHash] = record.ID
 	if created {
 		s.enrollments.add(metadata.ip, now)
+	} else {
+		s.cancelRegistrationPushLocked(oldHash)
 	}
 	return record, token, nil
 }
@@ -428,13 +431,14 @@ func (s *Server) PurgeRegistrations(ids []string) (int, error) {
 	s.registrations = next
 	for _, record := range removed {
 		delete(s.tokenIndex, record.TokenHash)
+		s.cancelRegistrationPushLocked(record.TokenHash)
 		s.disconnectRegistrationLocked(record)
 	}
 	return len(removed), nil
 }
 
 // RevokeRegistration persists a tombstone and cancels only this registration's
-// control and data connections. Registration handshakes recheck under the same
+// connections and pending pushes. Registration handshakes recheck under the same
 // lock, so an in-progress handshake cannot reconnect with the revoked token.
 func (s *Server) RevokeRegistration(id string) error {
 	s.mu.Lock()
@@ -457,6 +461,7 @@ func (s *Server) RevokeRegistration(id string) error {
 		return fmt.Errorf("save relay revocation: %w", err)
 	}
 	s.registrations = next
+	s.cancelRegistrationPushLocked(record.TokenHash)
 	s.disconnectRegistrationLocked(record)
 	return nil
 }
@@ -484,6 +489,7 @@ func (s *Server) unregisterLocked(record registrationRecord) error {
 		return err
 	}
 	s.registrations = next
+	s.cancelRegistrationPushLocked(record.TokenHash)
 	s.disconnectRegistrationLocked(record)
 	return nil
 }

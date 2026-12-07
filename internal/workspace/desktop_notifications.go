@@ -23,6 +23,7 @@ type DesktopNotification struct {
 	UserID string `json:"user"`
 	ChatID string `json:"chat"`
 	Kind   string `json:"kind"`
+	SentAt int64  `json:"sent_at,omitempty"`
 }
 
 type DesktopNotificationEvent struct {
@@ -259,7 +260,10 @@ func (h *notificationHub) publish(a *App, job pushJob) {
 	event := DesktopNotificationEvent{app: a, job: job}
 	var retained *retainedSessionNotification
 	if job.chatID != "" && (job.kind == "completed" || job.kind == "failed" || job.kind == "approval") {
-		event.id = chatmodel.NewID()
+		event.id = job.eventID
+		if event.id == "" {
+			event.id = chatmodel.NewID()
+		}
 		retained = &retainedSessionNotification{event: event}
 		h.retained = append(h.retained, retained)
 		h.pruneSessions()
@@ -527,7 +531,7 @@ func (event DesktopNotificationEvent) notificationWithText(user, title, body str
 		}
 		target = "/?" + url.Values{"inbox": {peer}, "recipient": {user}}.Encode()
 	}
-	note := DesktopNotification{Title: title, Body: body, URL: target, UserID: user}
+	note := DesktopNotification{Title: title, Body: body, URL: target, UserID: user, SentAt: job.queuedAt.UnixMilli()}
 	if !job.isMessage() {
 		note.ChatID, note.Kind = job.chatID, job.kind
 	}

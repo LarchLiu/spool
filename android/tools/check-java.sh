@@ -41,7 +41,7 @@ fetch tm4e-core-0.14.1.jar \
     d78182d6362657a745236d1a085ac2ee11a958f9c3354d8faa87e36563e16174
 bun android/tools/prepare-textmate.mjs "$CACHE/tm4e-core-0.14.1.jar" "$TMPDIR/textmate.jar"
 bun android/tools/build-syntax-native.mjs --host
-sh android/gradlew :app:writeHostJavaClasspath "-PspoolHostJavaClasspath=$TMPDIR/dependencies.json"
+sh android/tools/gradle.sh :app:writeHostJavaClasspath "-PspoolHostJavaClasspath=$TMPDIR/dependencies.json"
 APP_CP=$(bun android/tools/check-java.mjs classpath "$TMPDIR/dependencies.json" "$TMPDIR")
 (
     cd android/transport

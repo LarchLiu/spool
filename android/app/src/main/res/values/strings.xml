@@ -4,4 +4,16 @@
     <string name="connection_direct_note">Use the public HTTPS origin configured for the PWA, without a path. The proxy must support WebSocket and SSE. HTTPS is checked in the foreground and reconnects automatically after network failures.</string>
     <string name="connection_direct_summary">Connection: Public HTTPS\nHTTPS: %1$s%2$s</string>
     <string name="connection_summary">Tailnet: %1$s\nNode path: %2$s\nRound-trip time: %3$s\nTarget node: %4$s\nHTTPS: %5$s\nSampled: %6$s%7$s</string>
+    <string name="push_settings">Notifications</string>
+    <string name="push_results">Task results</string>
+    <string name="push_approvals">Approval required</string>
+    <string name="push_messages">Chat messages</string>
+    <string name="push_enable">Enable notifications</string>
+    <string name="push_system">Notification channels and sounds</string>
+    <string name="push_denied">Allow notifications in Android settings to receive alerts.</string>
+    <string name="push_pending">Waiting for a server connection.</string>
+    <string name="push_ready">Notifications enabled</string>
+    <string name="push_unavailable">Notifications unavailable. Check that Relay push is enabled.</string>
+    <string name="push_disable">Disable notifications</string>
+    <string name="push_disabled">Notifications disabled</string>
 </resources>
