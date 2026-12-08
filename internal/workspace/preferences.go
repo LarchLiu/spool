@@ -140,7 +140,7 @@ func (s *Store) UserNavigation(user string) (Navigation, error) {
 	return Navigation{Projects: projects, Chats: chats, Sidebar: sidebar}, err
 }
 
-const qualifiedSessionColumns = `s.id,COALESCE(s.user_id,''),COALESCE(s.project_id,''),s.title,s.backend,s.native_session_id,s.native_session_path,s.model,s.reasoning_effort,s.permission_mode,s.status,s.created_at,s.updated_at,EXISTS(SELECT 1 FROM local_sessions WHERE session_id=s.id),COALESCE((SELECT plugin_id FROM project_plugin_chats WHERE session_id=s.id),''),COALESCE((SELECT task_id FROM project_task_runs WHERE session_id=s.id),''),COALESCE((SELECT kind FROM project_task_runs WHERE session_id=s.id),''),EXISTS(SELECT 1 FROM local_delegation_chats WHERE chat_id=s.id)`
+const qualifiedSessionColumns = `s.id,COALESCE(s.user_id,''),COALESCE(s.project_id,''),s.title,s.backend,s.native_session_id,s.native_session_path,s.model,s.reasoning_effort,s.permission_mode,s.status,s.created_at,s.updated_at,EXISTS(SELECT 1 FROM local_sessions WHERE session_id=s.id),COALESCE((SELECT plugin_id FROM project_plugin_chats WHERE session_id=s.id),''),EXISTS(SELECT 1 FROM local_delegation_chats WHERE chat_id=s.id)`
 
 // Plugin and delegated conversations remain addressable by their host without
 // joining the main workspace's chat lists, recents or automatic selection.

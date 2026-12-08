@@ -16,8 +16,8 @@ import (
 	"time"
 
 	"spool/internal/agent"
+	"spool/internal/kanban"
 	chatmodel "spool/internal/model"
-	"spool/internal/taskflow"
 )
 
 const fixtureMeetingNotesReply = `{"notes":"The team agreed to review the milestone at 00:01.","task_suggestions":[{"title":"Review milestone","description":"Review next week's milestone."}]}`
@@ -309,7 +309,7 @@ func checkMeetingNotesGeneration(t *testing.T, backend, other chatmodel.Backend,
 	if got := decodeMeetingHTTP[meetingDetail](t, apiRequest(fresh, http.MethodGet, detailRoute, "", cookie, csrf), 200); got.NotesChatID != chatID {
 		t.Fatalf("owner cannot open notes chat: %q", got.NotesChatID)
 	}
-	if board, err := fresh.taskStore().Board(owner.ID, project.ID); err != nil || len(board.Items) != 0 || len(board.Tasks) != 0 {
+	if board, err := fresh.kanbanStore().Board(owner.ID, project.ID); err != nil || len(board.Items) != 0 {
 		t.Fatalf("agent created items or tasks: %#v, %v", board, err)
 	}
 	drafts := route + "/drafts"
@@ -332,15 +332,18 @@ func checkMeetingNotesGeneration(t *testing.T, backend, other chatmodel.Backend,
 			t.Fatalf("concurrent saves did not reuse %q: %+v", savedID, got)
 		}
 	}
-	if board, err := fresh.taskStore().Board(owner.ID, project.ID); err != nil || len(board.Items) != 1 || len(board.Tasks) != 0 ||
-		board.Items[0].ID != savedID || board.Items[0].Status != "draft" || board.Items[0].Title != "Reviewed milestone" || board.Items[0].Description != "Owner-edited description" {
-		t.Fatalf("explicit confirmation did not create exactly one edited draft: %#v, %v", board, err)
+	boardRoute := "/api/project-plugins/" + project.ID + "/kanban"
+	board := decodeMeetingHTTP[kanban.Board](t, apiRequest(fresh, http.MethodGet, boardRoute, "", cookie, csrf), http.StatusOK)
+	if len(board.Items) != 1 || board.Items[0].ID != savedID || board.Items[0].Status != "draft" ||
+		board.Items[0].Title != "Reviewed milestone" || board.Items[0].Description != "Owner-edited description" ||
+		board.Items[0].Labels == nil || board.Items[0].Collections == nil {
+		t.Fatalf("explicit confirmation did not return exactly one edited draft with empty metadata arrays: %#v", board)
 	}
 	if got := decodeMeetingHTTP[meetingNotesView](t, apiRequest(a, http.MethodGet, route, "", cookie, csrf), http.StatusOK); got.SavedDrafts[0] != savedID {
 		t.Fatalf("a separate store cannot see the saved draft: %+v", got.SavedDrafts)
 	}
 
-	// 配置看板后，会议所有权和创建聊天权限都不能替代看板授权。
+	// 看板编辑使用项目创建权限，会议所有权不会绕过此授权。
 	project.SharedChats = true
 	if _, err := reopened.SaveProject(project); err != nil {
 		t.Fatal(err)
@@ -348,7 +351,8 @@ func checkMeetingNotesGeneration(t *testing.T, backend, other chatmodel.Backend,
 	if got := decodeMeetingHTTP[meetingDetail](t, apiRequest(fresh, http.MethodGet, detailRoute, "", otherCookie, otherCSRF), 200); got.NotesChatID != chatID {
 		t.Fatalf("member cannot open shared notes chat: %q", got.NotesChatID)
 	}
-	if _, err := fresh.taskStore().Configure(taskflow.ProjectConfig{Project: project.ID, Owner: member.ID}); err != nil {
+	project.MemberOwnAccess = map[string]string{owner.ID: "read-only"}
+	if _, err := reopened.SaveProject(project); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {

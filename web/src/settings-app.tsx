@@ -1,7 +1,6 @@
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
-  Bot,
   Check,
   ChevronRight,
   FolderOpen,
@@ -22,6 +21,7 @@ import {
   hasSettingsBridge,
   settingsCall,
   settingsCallWith,
+  settingsSectionGroups,
   settingsSections,
   subscribeSettingsSection,
   subscribeSettingsVisibility,
@@ -47,7 +47,6 @@ import {
 import { SettingsChanges } from "./settings-changes";
 import { PendingSettingsProvider } from "./settings-pending";
 import { ProjectsPage } from "./settings-projects";
-import { AssistantsPage } from "./settings-bots";
 import { ServerTrustPage } from "./settings-federation";
 import { createSettingsCommandQueue } from "./settings-autosave";
 import { UpdateIndicator } from "./update-controls";
@@ -63,7 +62,6 @@ const pages = {
   People: PeoplePage,
   Projects: ProjectsPage,
   Agents: AgentsPage,
-  Assistants: AssistantsPage,
   Online: OnlinePage,
   Network: NetworkPage,
   Appearance: AppearancePage,
@@ -90,7 +88,6 @@ const icons = {
   People: Users,
   Projects: FolderOpen,
   Agents: Workflow,
-  Assistants: Bot,
   Online: Radio,
   Network,
   Appearance: SlidersHorizontal,
@@ -103,7 +100,6 @@ const descriptions: Record<SettingsSection, MessageKey> = {
     "Accounts are created here. Web clients cannot register or administer users.",
   Projects: "Local directories, project access and scheduled tasks.",
   Agents: "Your local coding tools, connected to Spool.",
-  Assistants: "Manage assistants for this server and share them with projects.",
   Online: "See who is connected to your workspace.",
   Network: "Manage Spool's built-in network connections.",
   Appearance: "Make this workspace feel like yours.",
@@ -231,8 +227,6 @@ export function SettingsApp() {
           if (command.kind.startsWith("save-")) setSaved(true);
           return shared;
         } catch (e) {
-          // The task settings editor owns conflict recovery and its feedback.
-          if (command.kind === "save-task-config") throw e;
           const message = String(e instanceof Error ? e.message : e);
           if (command.kind === "save-settings") setSaveError(message);
           else setError(message);
@@ -274,33 +268,31 @@ export function SettingsApp() {
         <div className="settings-sidebar-content">
           <h1>{t("Settings")}</h1>
           <nav aria-label={t("Settings")}>
-            {[settingsSections.slice(0, 7), settingsSections.slice(7)].map(
-              (group, index) => (
-                <div className="settings-nav-group" key={index}>
-                  <p>{t(index ? "Application" : "Workspace")}</p>
-                  {group.map((key) => {
-                    const Icon = icons[key];
-                    return (
-                      <button
-                        key={key}
-                        type="button"
-                        className={section === key ? "selected" : ""}
-                        aria-current={section === key ? "page" : undefined}
-                        onClick={() => navigate(key)}
-                        data-section={key}
-                      >
-                        <Icon size={17} />
-                        <span>{t(key)}</span>
-                        {key === "About" &&
-                          data?.updates.Enabled &&
-                          data.updates.Version && <UpdateIndicator t={t} />}
-                        {section === key && <ChevronRight size={14} />}
-                      </button>
-                    );
-                  })}
-                </div>
-              ),
-            )}
+            {settingsSectionGroups.map(({ label, sections }) => (
+              <div className="settings-nav-group" key={label}>
+                <p>{t(label)}</p>
+                {sections.map((key) => {
+                  const Icon = icons[key];
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      className={section === key ? "selected" : ""}
+                      aria-current={section === key ? "page" : undefined}
+                      onClick={() => navigate(key)}
+                      data-section={key}
+                    >
+                      <Icon size={17} />
+                      <span>{t(key)}</span>
+                      {key === "About" &&
+                        data?.updates.Enabled &&
+                        data.updates.Version && <UpdateIndicator t={t} />}
+                      {section === key && <ChevronRight size={14} />}
+                    </button>
+                  );
+                })}
+              </div>
+            ))}
           </nav>
         </div>
         <div className="settings-sidebar-bottom">

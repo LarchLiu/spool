@@ -409,7 +409,7 @@ func (a *App) resolveChatApproval(chat chatmodel.Session, user string, input app
 	response, err := pending.request.NormalizeResponse(chatmodel.ApprovalResponse{Allow: input.Allow, Decision: input.Decision, Content: input.Content, Feedback: input.Feedback})
 	if err == nil && response.Allow && pending.grant.token != "" {
 		grant, grantErr := a.agentMCP.currentGrant(pending.grant)
-		if grantErr != nil || (!grant.task && grant.plan) {
+		if grantErr != nil || (grant.plan) {
 			a.liveMu.Unlock()
 			return 409, fmt.Errorf("Code Mode is not authorized for this operation in the current turn")
 		}

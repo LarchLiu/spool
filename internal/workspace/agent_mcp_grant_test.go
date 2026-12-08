@@ -3,47 +3,14 @@ package workspace
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
-	"spool/internal/agent"
 	chatmodel "spool/internal/model"
 )
-
-func TestCodeModeFederationMemberCanSubmitAssignedTaskReport(t *testing.T) {
-	s := testStore(t)
-	owner := testUser(t, s, "assigned-member")
-	project := testProject(t, s, owner)
-	if _, err := s.db.Exec(`INSERT INTO federation_users VALUES(?,?,?)`, "fixture-peer", "fixture-remote-owner", owner.ID); err != nil {
-		t.Fatal(err)
-	}
-	a := NewApp(s, &federatedTaskReportRunner{}, "", "")
-	t.Cleanup(func() { _ = a.Close() })
-	task, run, bind := prepareRunningProjectTask(t, a, owner, project)
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
-	if err := (projectTaskHost{a}).Execute(ctx, task, run, bind); err != nil {
-		t.Fatal(err)
-	}
-	runs, err := a.taskStore().Runs(owner.ID, project.ID, task.ID)
-	if err != nil || len(runs) != 1 || runs[0].Report == nil || runs[0].Report.Summary != "Report from assigned member" {
-		t.Fatalf("assigned Task Run did not retain its report: %+v, %v", runs, err)
-	}
-}
-
-type federatedTaskReportRunner struct{ fakeRunner }
-
-func (*federatedTaskReportRunner) Run(ctx context.Context, request agent.AgentRequest, _ func(agent.AgentEvent) error) (agent.AgentResult, error) {
-	var accepted bool
-	if err := callProjectTaskCodeMode(ctx, request, "execute", map[string]string{"code": `return (await api.call("task_run.report", {report_id:"assigned-report", summary:"Report from assigned member"})).accepted;`}, &accepted); err != nil || !accepted {
-		return agent.AgentResult{}, fmt.Errorf("could not submit assigned Run report: %v", err)
-	}
-	return agent.AgentResult{Text: "Report ready"}, nil
-}
 
 func TestCodeModeCommitRequiresCurrentWriteGrant(t *testing.T) {
 	f := remoteFixtureForTest(t, &fakeRunner{})

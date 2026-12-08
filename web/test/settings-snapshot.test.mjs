@@ -20,7 +20,6 @@ function snapshot() {
     users: [{ id: "person", nickname: "Person" }],
     projects: [{ id: "project", members: ["person"] }],
     agents: [{ backend: "codex", catalog: { models: [{ model: "test" }] } }],
-    bots: [{ id: "bot", version: 1 }],
     description_prompts: {
       project: { value: "Project prompt" },
       agent: { value: "Agent prompt" },
@@ -80,7 +79,7 @@ test("page dependencies distinguish presence, membership, settings and appearanc
           text: "Project description",
           version: "v1",
         }),
-      ["Projects", "Assistants"],
+      ["Projects"],
     ],
     [
       (next) =>
@@ -88,7 +87,7 @@ test("page dependencies distinguish presence, membership, settings and appearanc
           text: "Model description",
           version: "v1",
         }),
-      ["Projects", "Agents", "Assistants"],
+      ["Projects", "Agents"],
     ],
     [(next) => next.status.Online.push({ id: "person" }), ["Online"]],
     [
@@ -97,7 +96,7 @@ test("page dependencies distinguish presence, membership, settings and appearanc
     ],
     [
       (next) => (next.users[0].nickname = "Updated"),
-      ["Service", "People", "Projects", "Assistants"],
+      ["Service", "People", "Projects"],
     ],
     [
       (next) =>
@@ -142,9 +141,8 @@ test("page dependencies distinguish presence, membership, settings and appearanc
     ],
     [
       (next) => next.agents[0].catalog.models.push({ model: "new" }),
-      ["Agents", "Projects", "Assistants"],
+      ["Agents", "Projects"],
     ],
-    [(next) => next.bots[0].version++, ["Projects", "Assistants"]],
   ];
   for (const [edit, changed] of cases) {
     const previous = snapshot();
@@ -216,8 +214,6 @@ test("clipboard, navigation and reveal actions bypass mutation scope while saves
     ["disconnect-remote-desktop", "People"],
     ["save-project", "Projects"],
     ["refresh-agents", "Agents"],
-    ["save-bot", "Assistants"],
-    ["import-bot", "Assistants"],
     ["test-notification", "Appearance"],
     ["restart-update", "About"],
   ]) {

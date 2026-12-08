@@ -53,7 +53,6 @@ public class MainActivityNavigationTest {
         int pending = h.io.jobs.size();
         h.call("openSidebar"); NativeSidebar sidebar = h.get("sidebar");
         // Task badges load independently; keep this queue scoped to chat navigation.
-        sidebar.taskRead(null);
         // Android 11+ refreshes the ADB availability indicator when the sidebar opens.
         // Complete that unrelated read before exercising the chat-navigation queue below.
         if (android.os.Build.VERSION.SDK_INT >= 30 && h.io.jobs.size() > pending) run(h, pending);

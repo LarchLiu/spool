@@ -181,10 +181,7 @@ for (const key of [
  'This request requires device verification in the Codex app.',
  'Delegate to a remote agent',
  'Stop a remote agent task',
- 'Task question',
  'Answer',
- 'Authorize automatic merge after agent approval',
- ...Object.keys(english).filter(key=>key.startsWith('tasks.approval')),
 ]) textKeys.add(key);
 // Wiki API errors also arrive dynamically from the server.
 for (const key of [

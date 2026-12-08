@@ -67,10 +67,7 @@ test("meeting notes retain stop-only controls through detail and metadata update
   const ordinary = { ...legacy, project_plugin: undefined, user_id: "bob", can_control: true };
   assert.equal(canEditChat(ordinary, "alice"), true);
   assert.equal(canStopChat(ordinary, "alice"), true);
-  const task = { ...ordinary, origin_kind: "project_task" };
-  assert.equal(canControlChat(task, "alice"), true);
-  assert.equal(canEditChat(task, "alice"), false);
-  assert.equal(canStopChat(task, "alice"), false);
+
 });
 
 test("permission metadata revokes controls without replacing history at the same revision", () => {

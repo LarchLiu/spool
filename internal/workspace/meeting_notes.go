@@ -643,7 +643,7 @@ func (a *App) meetingNotesReview(w http.ResponseWriter, r *http.Request, user, p
 		meetingNotesError(w, err)
 		return
 	}
-	view.CanEdit = a.taskStore().CanEditPlanning(user, projectID)
+	view.CanEdit = a.kanbanStore().CanEditPlanning(user, projectID)
 	if len(view.TaskSuggestions) > 0 {
 		view.SavedDrafts, err = a.store.savedMeetingDrafts(r.Context(), meetingID, chat.ID)
 		if err != nil {

@@ -1,5 +1,4 @@
 import { userName } from "./user-name";
-import { ProjectTaskSettings } from "./settings-task-config";
 import { useRef, useState } from "react";
 import {
   FolderCog,
@@ -392,15 +391,6 @@ export function ProjectsPage({ data, run, t }: PageProps) {
             />
           </Row>
         </Card>
-        {live && (
-          <ProjectTaskSettings
-            key={live.id}
-            project={live}
-            data={data}
-            run={run}
-            t={t}
-          />
-        )}
         <Card title={t("Scheduled GitHub issues")}>
           <Row title={t("Enable issue automation")}>
             <Toggle

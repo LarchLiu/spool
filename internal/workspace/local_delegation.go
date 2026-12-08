@@ -299,7 +299,7 @@ func (a *App) checkDelegationParentTx(ctx context.Context, tx *sql.Tx, grant age
 		AND s.status=? AND s.permission_mode<>'plan'
 		AND NOT EXISTS(SELECT 1 FROM federation_users WHERE user_id=u.id)
 		AND NOT EXISTS(SELECT 1 FROM automation_chats WHERE session_id=s.id)
-		AND NOT EXISTS(SELECT 1 FROM project_task_runs WHERE session_id=s.id) AND `+mainSessionSQL+`
+		 AND `+mainSessionSQL+`
 		AND ((s.project_id IS NULL AND s.user_id=u.id AND NOT EXISTS(SELECT 1 FROM local_sessions WHERE session_id=s.id))
 		 OR (p.archived=0 AND EXISTS(SELECT 1 FROM project_members WHERE project_id=p.id AND user_id=u.id)
 		  AND (owner.disabled=0 OR EXISTS(SELECT 1 FROM local_sessions WHERE session_id=s.id))

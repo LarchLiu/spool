@@ -88,7 +88,7 @@ func (a *App) authorizeDesktopCodeMode(ctx context.Context, grant agentMCPGrant)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if grant.task || grant.ctx == nil || grant.ctx.Err() != nil || !a.canUseDesktopCodeMode(grant.identity) {
+	if grant.ctx == nil || grant.ctx.Err() != nil || !a.canUseDesktopCodeMode(grant.identity) {
 		return errDesktopCodeModeDenied
 	}
 	chat, err := a.codeModeSession(grant)

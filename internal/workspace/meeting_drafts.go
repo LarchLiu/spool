@@ -10,7 +10,7 @@ import (
 	"strings"
 
 	chatmodel "spool/internal/model"
-	"spool/internal/taskflow"
+	"spool/internal/kanban"
 )
 
 const meetingDraftSchema = `
@@ -65,10 +65,10 @@ func (a *App) meetingDraft(w http.ResponseWriter, r *http.Request, user, project
 		apiError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, errMeetingDraftSuggestion):
 		apiError(w, http.StatusNotFound, err.Error())
-	case errors.Is(err, taskflow.ErrPlanningItemLimit):
+	case errors.Is(err, kanban.ErrPlanningItemLimit):
 		apiError(w, http.StatusUnprocessableEntity, "Project item limit reached")
-	case errors.Is(err, taskflow.ErrPermission):
-		taskResponse(w, nil, err)
+	case errors.Is(err, kanban.ErrPermission):
+		kanbanResponse(w, nil, err)
 	case errors.Is(err, errMeetingNotesHistory):
 		meetingNotesError(w, err)
 	default:
@@ -134,7 +134,7 @@ func (s *Store) commitMeetingDraft(ctx context.Context, user, projectID, meeting
 	if !visible {
 		return "", sql.ErrNoRows
 	}
-	if err := taskflow.CheckPlanningDraftAccess(ctx, tx, user, projectID, access.canRecord); err != nil {
+	if err := kanban.CheckPlanningDraftAccess(ctx, tx, user, projectID, access.canRecord); err != nil {
 		return "", err
 	}
 	var itemID string
@@ -149,7 +149,7 @@ func (s *Store) commitMeetingDraft(ctx context.Context, user, projectID, meeting
 	if !checkedSuggestion {
 		return "", errMeetingDraftUnchecked
 	}
-	itemID, err = taskflow.InsertPlanningDraft(ctx, tx, projectID, input.Title, input.Description)
+	itemID, err = kanban.InsertPlanningDraft(ctx, tx, projectID, input.Title, input.Description)
 	if err != nil {
 		return "", err
 	}

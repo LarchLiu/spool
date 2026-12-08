@@ -21,7 +21,6 @@ import (
 	"spool/internal/issues"
 	chatmodel "spool/internal/model"
 	"spool/internal/tailnet"
-	"spool/internal/taskflow"
 	"spool/internal/workspace"
 	"spool/relay"
 )
@@ -56,7 +55,6 @@ type settingsProject struct {
 	NextRun         int64                      `json:"next_run"`
 	LastError       string                     `json:"last_error"`
 	LastChat        string                     `json:"last_chat"`
-	TaskConfig      *taskflow.ProjectConfig    `json:"task_config,omitempty"`
 }
 
 type settingsAgent struct {
@@ -87,7 +85,6 @@ type settingsSnapshot struct {
 	Users                  []workspace.User                       `json:"users"`
 	Projects               []settingsProject                      `json:"projects"`
 	Agents                 []settingsAgent                        `json:"agents"`
-	Bots                   []taskflow.Bot                         `json:"bots"`
 	Updates                appupdate.State                        `json:"updates"`
 	Version                string                                 `json:"version"`
 	Database               string                                 `json:"database"`
@@ -121,8 +118,6 @@ type settingsCommand struct {
 	Text              string                      `json:"text,omitempty"`
 	Address           string                      `json:"address,omitempty"`
 	Descriptions      workspace.DescriptionUpdate `json:"descriptions"`
-	TaskConfig        taskflow.ProjectConfig      `json:"task_config"`
-	Bot               taskflow.Bot                `json:"bot"`
 }
 
 // A Desktop autosave submits only the edited fields. Merge them into a current
@@ -295,9 +290,6 @@ func (s *desktopSettings) Snapshot(ctx context.Context) (settingsSnapshot, error
 	if v.Users, err = store.Users(); err != nil {
 		return v, err
 	}
-	if v.Bots, err = store.ManagedBots(); err != nil {
-		return v, err
-	}
 	projects, err := store.Projects()
 	if err != nil {
 		return v, err
@@ -305,9 +297,6 @@ func (s *desktopSettings) Snapshot(ctx context.Context) (settingsSnapshot, error
 	v.Projects = []settingsProject{}
 	for _, project := range projects {
 		v.Projects = append(v.Projects, settingsProject{Project: project, Path: project.Path, Members: project.Members, MemberAccess: project.MemberAccess, MemberOwnAccess: project.MemberOwnAccess, MemberUpload: project.MemberUpload, Issues: project.Issues, NextRun: project.Issues.NextRunAt, LastError: project.Issues.LastError, LastChat: project.Issues.LastChatID})
-		if config, e := store.ProjectTaskConfig(project.ID); e == nil {
-			v.Projects[len(v.Projects)-1].TaskConfig = &config
-		}
 	}
 	agents, err := store.Agents()
 	if err != nil {
@@ -323,20 +312,6 @@ func (s *desktopSettings) Snapshot(ctx context.Context) (settingsSnapshot, error
 	v.GitHubPath, err = store.GitHubCLIPath()
 	v.Status, v.Database = p.service.Status(), store.DatabasePath()
 	return v, err
-}
-
-func (s *desktopSettings) BotVersions(ctx context.Context, id string) ([]taskflow.Bot, error) {
-	if _, err := settingsUI(ctx, s.panel, func() (bool, error) { return true, nil }); err != nil {
-		return nil, err
-	}
-	return s.panel.service.Store.ManagedBotVersions(id)
-}
-
-func (s *desktopSettings) TaskRepository(ctx context.Context, project, remote string) (workspace.TaskRepositoryInfo, error) {
-	if _, err := settingsUI(ctx, s.panel, func() (bool, error) { return true, nil }); err != nil {
-		return workspace.TaskRepositoryInfo{}, err
-	}
-	return s.panel.service.Store.ProjectTaskRepository(ctx, project, remote)
 }
 
 // FederationTrust 只管理本机服务，远端聊天页不能调用此绑定。
@@ -437,7 +412,7 @@ func (s *desktopSettings) FederationTrust(ctx context.Context, action, value str
 
 func settingsTabAllowed(tab string) bool {
 	switch tab {
-	case "Service", "Server trust", "People", "Projects", "Agents", "Assistants", "Online", "Network", "Appearance", "About":
+	case "Service", "Server trust", "People", "Projects", "Agents", "Online", "Network", "Appearance", "About":
 		return true
 	}
 	return false
@@ -810,12 +785,6 @@ func (s *desktopSettings) Execute(ctx context.Context, command settingsCommand) 
 		savedID = saved.ID
 	case "save-agent":
 		err = p.service.SaveAgent(command.Backend, command.Enabled, command.Path)
-	case "save-task-config":
-		_, err = store.ConfigureProjectTasks(command.TaskConfig)
-	case "save-bot", "import-bot":
-		var bot taskflow.Bot
-		bot, err = store.SaveManagedBot(command.Bot, command.Kind == "import-bot")
-		savedID = bot.ID
 	case "save-descriptions":
 		err = store.SaveDescriptions(command.Descriptions)
 	case "save-description-prompt":
@@ -848,8 +817,6 @@ func (s *desktopSettings) Execute(ctx context.Context, command settingsCommand) 
 		switch command.Kind {
 		case "start-service", "restart-service":
 			p.refreshDesktopNotificationSession()
-		case "save-project":
-			p.refreshDesktopTaskProject(savedID)
 		}
 		return true, nil
 	})

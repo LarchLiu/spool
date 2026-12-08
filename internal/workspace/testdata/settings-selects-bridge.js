@@ -12,7 +12,6 @@ const snapshot = {
   status: { Running: true, RestartRequired: false, PendingChanges: [], Address: "127.0.0.1:8787", Error: "", Online: [], TSNet: { State: "Disabled", AuthURL: "", URL: "", Error: "" }, TSNetAuthKeySet: false, Voxl: { installed: true, installing: false, running: false, directory: "/fixture/voxl" }, ASR: { installed: false, installing: false, directory: "/fixture/asr" } },
   updates: { Enabled: false, Checking: false, Installing: false, Installed: false, Version: "", Notes: "", Error: "", ErrorPhase: "", LastCheck: "", Downloaded: 0, Total: 0 },
   users: [],
-  bots: [],
   projects: [{
     id: "select-fixture", name: "Select fixture", path: "/fixture", members: [], member_access: {}, member_own_access: {}, archived: false, shared_chats: false, shared_local_chats: false,
     issues: { enabled: true, interval_minutes: 60, labels: [], repository: "fixture/test", user_id: "", assignee_ids: [], backend: "codex", model: "codex-a", effort: "high", permission: "ask" },

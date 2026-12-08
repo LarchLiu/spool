@@ -308,9 +308,7 @@ export type TurnAction = {
   created_at: number;
 };
 export type Chat = {
-  origin_kind?: "user" | "local" | "project_plugin" | "project_task" | "agent_delegation";
-  task_id?: string;
-  session_role?: string;
+  origin_kind?: "user" | "local" | "project_plugin" | "agent_delegation";
   local_session?: boolean;
   can_control?: boolean;
   can_edit?: boolean;
@@ -353,8 +351,6 @@ export type ChatMetadata = Pick<
   | "automation_chat"
   | "project_plugin"
   | "origin_kind"
-  | "task_id"
-  | "session_role"
   | "collaborator_ids"
   | "artifacts"
   | "participants"

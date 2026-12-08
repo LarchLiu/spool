@@ -35,11 +35,11 @@ export function canControlChat(chat: Chat | null, userID: string): boolean {
 }
 
 export function canEditChat(chat: Chat, userID: string): boolean {
-  return chat.can_edit ?? (chat.origin_kind !== "project_task" && canControlChat(chat, userID));
+  return chat.can_edit ?? canControlChat(chat, userID);
 }
 
 export function canStopChat(chat: Chat, userID: string): boolean {
-  return chat.can_stop ?? (chat.origin_kind !== "project_task" && canControlChat(chat, userID));
+  return chat.can_stop ?? canControlChat(chat, userID);
 }
 
 export function canDeleteChat(chat: Chat, userID: string): boolean {
@@ -63,8 +63,6 @@ export function reconcileMetadata(
     automation_chat: next.automation_chat ?? false,
     project_plugin: next.project_plugin ?? previous.project_plugin,
     origin_kind: next.origin_kind ?? previous.origin_kind,
-    task_id: next.task_id ?? previous.task_id,
-    session_role: next.session_role ?? previous.session_role,
     collaborator_ids: next.collaborator_ids ?? [],
     artifacts: next.artifacts ?? [],
     participants: next.participants ?? previous.participants,

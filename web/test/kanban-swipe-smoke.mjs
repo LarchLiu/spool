@@ -70,7 +70,7 @@ try {
         if (pathname === "/api/me") return json({ user: { id: "owner" }, csrf: "fixture" });
         if (pathname === "/api/projects") return json([{ id: "project", name: "Planning" }]);
         if (pathname === "/api/profiles") return json({ people: [] });
-        if (pathname === "/api/project-plugins/project/kanban") return json({ items, collections: [], views: [], tasks: [], can_edit: true });
+        if (pathname === "/api/project-plugins/project/kanban") return json({ items, collections: [], views: [], can_edit: true });
         throw new Error(`Unexpected request: ${pathname}`);
       });
       await page.goto(server.resolvedUrls.local[0] + "kanban.html?project=project&account=owner");

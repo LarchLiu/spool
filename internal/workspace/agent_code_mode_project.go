@@ -8,29 +8,29 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"spool/internal/kanban"
 	chatmodel "spool/internal/model"
-	"spool/internal/taskflow"
 	"spool/internal/wiki"
 )
 
 const (
 	codeModeWikiPathLimit  = 4096
 	codeModeWikiChunkBytes = 4096
-	codeModeTaskTextLimit  = 8 << 10
-	codeModeTaskPreview    = 256
+	codeModeCardTextLimit  = 8 << 10
+	codeModeCardPreview    = 256
 	codeModeWikiMenu       = "wiki/Wiki"
-	codeModeTasksMenu      = "tasks/看板"
+	codeModeCardsMenu      = "kanban/看板"
 )
 
 // The project always comes from the current chat, never from tool arguments.
 func (a *App) codeModeChatProject(grant agentMCPGrant) (string, error) {
 	user := grant.identity.User
 	if user.SourceServerID != "" || !a.store.CanControlChat(user.ID, grant.chat) {
-		return "", taskflow.ErrPermission
+		return "", kanban.ErrPermission
 	}
 	chat, ok := a.store.getSession(grant.chat)
-	if !ok || !allowsAgentCodeMode(chat) || chat.OriginKind == "project_task" || chat.ProjectID == "" {
-		return "", taskflow.ErrPermission
+	if !ok || !allowsAgentCodeMode(chat) || chat.ProjectID == "" {
+		return "", kanban.ErrPermission
 	}
 	return chat.ProjectID, nil
 }
@@ -55,17 +55,17 @@ func (a *App) projectCodeModeCapabilities(grant agentMCPGrant) []codeModeCapabil
 				}
 				current, err := a.codeModeChatProject(grant)
 				if err != nil || current != project {
-					return nil, taskflow.ErrPermission
+					return nil, kanban.ErrPermission
 				}
 				if access != "read" && !a.agentMCP.writesAllowed(grant) {
-					return nil, taskflow.ErrPermission
+					return nil, kanban.ErrPermission
 				}
 				return call(ctx, current, args)
 			},
 		}
 	}
 	user := grant.identity.User.ID
-	tasks := a.taskStore()
+	board := a.kanbanStore()
 	caps := []codeModeCapability{
 		capability("wiki.search", codeModeWikiMenu, "Find Wiki documents in this project's published or legacy snapshot. If has_more is true, use the last hit's path as after and pass the returned revision to stay on the same snapshot.", "read",
 			"wiki.search({query, revision?, after?})", []string{"query"},
@@ -74,42 +74,39 @@ func (a *App) projectCodeModeCapabilities(grant agentMCPGrant) []codeModeCapabil
 			"wiki.read({path, revision?, offset?})", []string{"path"},
 			map[string]any{"path": text(codeModeWikiPathLimit), "revision": text(96), "offset": integer(0, 2<<20)}, a.codeModeWikiRead),
 		a.wikiSkillCodeModeCapability(grant),
-		capability("tasks.list", codeModeTasksMenu, "List this project's Kanban cards with requirements previews, status and version. Filter by draft or ready to see only unlinked, unarchived cards in that state. Use next_cursor as after to continue.", "read",
-			"tasks.list({after?, limit?, status?})", []string{}, map[string]any{"after": text(128), "limit": integer(1, 10), "status": enum("draft", "ready")},
+		capability("kanban.list", codeModeCardsMenu, "List this project's Kanban cards with requirements previews, status and version. Filter by draft or ready to see only unarchived cards in that state. Use next_cursor as after to continue.", "read",
+			"kanban.list({after?, limit?, status?})", []string{}, map[string]any{"after": text(128), "limit": integer(1, 10), "status": enum("draft", "ready")},
 			func(ctx context.Context, project string, raw json.RawMessage) (any, error) {
-				return listCodeModeTasks(ctx, tasks, user, project, raw)
+				return listCodeModeCards(ctx, board, user, project, raw)
 			}),
-		capability("tasks.read", codeModeTasksMenu, "Read a Kanban card's requirements and acceptance criteria before deciding whether it can be implemented. Use next_offset (UTF-8 bytes) with the same field and version to read more.", "read",
-			"tasks.read({id, field?, offset?, version?})", []string{"id"}, map[string]any{"id": text(128), "field": enum("description", "acceptance"), "offset": integer(0, 65536), "version": map[string]any{"type": "integer", "minimum": 1}},
+		capability("kanban.read", codeModeCardsMenu, "Read a Kanban card's requirements and acceptance criteria before deciding whether it can be implemented. Use next_offset (UTF-8 bytes) with the same field and version to read more.", "read",
+			"kanban.read({id, field?, offset?, version?})", []string{"id"}, map[string]any{"id": text(128), "field": enum("description", "acceptance"), "offset": integer(0, 65536), "version": map[string]any{"type": "integer", "minimum": 1}},
 			func(ctx context.Context, project string, raw json.RawMessage) (any, error) {
-				return readCodeModeTask(ctx, tasks, user, project, raw)
+				return readCodeModeCard(ctx, board, user, project, raw)
 			}),
 	}
-	if tasks.CanEditPlanning(user, project) {
-		description := text(codeModeTaskTextLimit)
+	if board.CanEditPlanning(user, project) {
+		description := text(codeModeCardTextLimit)
 		description["description"] = "Feature or task requirements, up to 8 KiB of UTF-8 text."
-		acceptance := text(codeModeTaskTextLimit)
+		acceptance := text(codeModeCardTextLimit)
 		acceptance["description"] = "Acceptance criteria, up to 8 KiB of UTF-8 text."
 		initialStatus := enum("draft", "ready")
 		initialStatus["default"] = "draft"
 		caps = append(caps,
-			capability("tasks.create", codeModeTasksMenu, "Create a feature draft or another Kanban planning card with a title, description, and acceptance criteria. Status defaults to draft; creating a draft or ready card never starts a run.", "write",
-				"tasks.create({title, description?, acceptance?, status?, priority?})", []string{"title"},
+			capability("kanban.create", codeModeCardsMenu, "Create a feature draft or another Kanban planning card with a title, description, and acceptance criteria. Status defaults to draft.", "write",
+				"kanban.create({title, description?, acceptance?, status?, priority?})", []string{"title"},
 				map[string]any{"title": text(640), "description": description, "acceptance": acceptance, "status": initialStatus, "priority": enum("P1", "P2", "P3")},
 				func(ctx context.Context, project string, raw json.RawMessage) (any, error) {
-					return createCodeModeTask(ctx, tasks, user, project, raw, a.codeModeTaskWriteAuthorization(ctx, grant, project, nil))
+					return createCodeModeCard(ctx, board, user, project, raw, a.codeModeCardWriteAuthorization(ctx, grant, project))
 				}),
-			capability("tasks.update", codeModeTasksMenu, "Edit a Kanban card using its current version. Omitted fields are preserved; pass an empty string to clear description or acceptance criteria. Status can change only without a linked execution. Editing never starts a run.", "write",
-				"tasks.update({id, version, title?, description?, acceptance?, status?, priority?})", []string{"id", "version"},
+			capability("kanban.update", codeModeCardsMenu, "Edit a Kanban card using its current version. Omitted fields are preserved; pass an empty string to clear description or acceptance criteria. Editing updates the planning card.", "write",
+				"kanban.update({id, version, title?, description?, acceptance?, status?, priority?})", []string{"id", "version"},
 				map[string]any{"id": text(128), "version": map[string]any{"type": "integer", "minimum": 1}, "title": text(640),
-					"description": description, "acceptance": acceptance, "status": enum("draft", "ready", "done"), "priority": enum("P1", "P2", "P3")},
+					"description": description, "acceptance": acceptance, "status": enum("draft", "ready", "running", "review", "done", "canceled"), "priority": enum("P1", "P2", "P3")},
 				func(ctx context.Context, project string, raw json.RawMessage) (any, error) {
-					return updateCodeModeTask(ctx, tasks, user, project, raw, a.codeModeTaskWriteAuthorization(ctx, grant, project, nil))
+					return updateCodeModeCard(ctx, board, user, project, raw, a.codeModeCardWriteAuthorization(ctx, grant, project))
 				}),
 		)
-		if a.projectTasks != nil && a.store.CanCreateChat(user, project) {
-			caps = append(caps, a.startTasksCodeModeCapability(grant, project))
-		}
 	}
 	return caps
 }
@@ -120,7 +117,7 @@ func (a *App) codeModeWikiBundle(ctx context.Context, project, revision string) 
 	}
 	p, err := a.store.Project(project)
 	if err != nil {
-		return wiki.Bundle{}, taskflow.ErrNotFound
+		return wiki.Bundle{}, kanban.ErrNotFound
 	}
 	requested := revision
 	if strings.HasPrefix(revision, "legacy:") {
@@ -256,13 +253,13 @@ func codeModeTextPrefix(value string, limit int) string {
 	return value[:limit]
 }
 
-type codeModeTaskRef struct {
+type codeModeCardRef struct {
 	ID      string `json:"id"`
 	Version int    `json:"version"`
 }
 
-type codeModeTaskCard struct {
-	codeModeTaskRef
+type codeModeCardCard struct {
+	codeModeCardRef
 	Title                string `json:"title"`
 	Description          string `json:"description"`
 	DescriptionTruncated bool   `json:"description_truncated,omitempty"`
@@ -270,11 +267,10 @@ type codeModeTaskCard struct {
 	AcceptanceTruncated  bool   `json:"acceptance_truncated,omitempty"`
 	Status               string `json:"status"`
 	Priority             string `json:"priority"`
-	LinkedExecution      bool   `json:"linked_execution"`
 	Archived             bool   `json:"archived"`
 }
 
-func listCodeModeTasks(ctx context.Context, store *taskflow.Store, user, project string, raw json.RawMessage) (any, error) {
+func listCodeModeCards(ctx context.Context, store *kanban.Store, user, project string, raw json.RawMessage) (any, error) {
 	var input struct {
 		After  string `json:"after"`
 		Limit  *int   `json:"limit"`
@@ -294,19 +290,19 @@ func listCodeModeTasks(ctx context.Context, store *taskflow.Store, user, project
 	if err != nil {
 		return nil, err
 	}
-	result := taskflow.Page[codeModeTaskCard]{Items: make([]codeModeTaskCard, 0, len(page.Items)), Next: page.Next}
+	result := kanban.Page[codeModeCardCard]{Items: make([]codeModeCardCard, 0, len(page.Items)), Next: page.Next}
 	// Escaping user text in JSON can expand it. Leave room for the page and
 	// cursor outside the cards, under the 64 KiB Code Mode response limit.
 	const cardBudget = 60 << 10
 	used := 0
 	for _, item := range page.Items {
-		description := codeModeTextPrefix(item.Description, codeModeTaskPreview)
-		acceptance := codeModeTextPrefix(item.Acceptance, codeModeTaskPreview)
-		card := codeModeTaskCard{
-			codeModeTaskRef: codeModeTaskRef{item.ID, item.Version}, Title: item.Title, Status: item.Status,
+		description := codeModeTextPrefix(item.Description, codeModeCardPreview)
+		acceptance := codeModeTextPrefix(item.Acceptance, codeModeCardPreview)
+		card := codeModeCardCard{
+			codeModeCardRef: codeModeCardRef{item.ID, item.Version}, Title: item.Title, Status: item.Status,
 			Description: description, DescriptionTruncated: description != item.Description,
 			Acceptance: acceptance, AcceptanceTruncated: acceptance != item.Acceptance,
-			Priority: item.Priority, LinkedExecution: item.Task != "", Archived: item.Archived,
+			Priority: item.Priority, Archived: item.Archived,
 		}
 		encoded, err := json.Marshal(card)
 		if err != nil {
@@ -325,7 +321,7 @@ func listCodeModeTasks(ctx context.Context, store *taskflow.Store, user, project
 	return result, nil
 }
 
-func readCodeModeTask(ctx context.Context, store *taskflow.Store, user, project string, raw json.RawMessage) (any, error) {
+func readCodeModeCard(ctx context.Context, store *kanban.Store, user, project string, raw json.RawMessage) (any, error) {
 	var input struct {
 		ID      string `json:"id"`
 		Field   string `json:"field"`
@@ -336,21 +332,21 @@ func readCodeModeTask(ctx context.Context, store *taskflow.Store, user, project 
 		return nil, err
 	}
 	if !chatmodel.ValidID(input.ID) {
-		return nil, taskflow.ErrNotFound
+		return nil, kanban.ErrNotFound
 	}
 	item, err := store.PlanningItem(ctx, user, project, input.ID)
 	if err != nil {
 		return nil, err
 	}
 	if input.Version != 0 && input.Version != item.Version || input.Offset > 0 && input.Version != item.Version {
-		return nil, taskflow.ErrConflict
+		return nil, kanban.ErrConflict
 	}
 	field, text := "description", item.Description
 	if input.Field == "acceptance" {
 		field, text = input.Field, item.Acceptance
 	}
 	if input.Offset > len(text) || input.Offset < len(text) && !utf8.RuneStart(text[input.Offset]) {
-		return nil, fmt.Errorf("Use a UTF-8 byte offset returned by tasks.read")
+		return nil, fmt.Errorf("Use a UTF-8 byte offset returned by kanban.read")
 	}
 	chunk := codeModeTextPrefix(text[input.Offset:], 4096)
 	out := map[string]any{"id": item.ID, "version": item.Version, "title": item.Title, "field": field, "text": chunk}
@@ -360,7 +356,7 @@ func readCodeModeTask(ctx context.Context, store *taskflow.Store, user, project 
 	return out, nil
 }
 
-func createCodeModeTask(ctx context.Context, store *taskflow.Store, user, project string, raw json.RawMessage, auth taskflow.WriteAuthorization) (any, error) {
+func createCodeModeCard(ctx context.Context, store *kanban.Store, user, project string, raw json.RawMessage, auth kanban.WriteAuthorization) (any, error) {
 	var input struct {
 		Title       string  `json:"title"`
 		Description string  `json:"description"`
@@ -371,13 +367,13 @@ func createCodeModeTask(ctx context.Context, store *taskflow.Store, user, projec
 	if err := decodeCodeModeArgs(raw, &input); err != nil {
 		return nil, err
 	}
-	if len(input.Description) > codeModeTaskTextLimit || len(input.Acceptance) > codeModeTaskTextLimit {
+	if len(input.Description) > codeModeCardTextLimit || len(input.Acceptance) > codeModeCardTextLimit {
 		return nil, fmt.Errorf("Description and acceptance criteria must each be at most 8 KiB")
 	}
 	if input.Status != nil && *input.Status == "" || input.Priority != nil && *input.Priority == "" {
 		return nil, fmt.Errorf("Invalid task fields")
 	}
-	item := taskflow.Item{Title: input.Title, Description: input.Description, Acceptance: input.Acceptance, Priority: "P2"}
+	item := kanban.Item{Title: input.Title, Description: input.Description, Acceptance: input.Acceptance, Priority: "P2"}
 	if input.Status != nil {
 		item.Status = *input.Status
 	}
@@ -388,10 +384,10 @@ func createCodeModeTask(ctx context.Context, store *taskflow.Store, user, projec
 	if err != nil {
 		return nil, err
 	}
-	return codeModeTaskRef{item.ID, item.Version}, nil
+	return codeModeCardRef{item.ID, item.Version}, nil
 }
 
-func updateCodeModeTask(ctx context.Context, store *taskflow.Store, user, project string, raw json.RawMessage, auth taskflow.WriteAuthorization) (any, error) {
+func updateCodeModeCard(ctx context.Context, store *kanban.Store, user, project string, raw json.RawMessage, auth kanban.WriteAuthorization) (any, error) {
 	var input struct {
 		ID          string  `json:"id"`
 		Version     int     `json:"version"`
@@ -410,17 +406,17 @@ func updateCodeModeTask(ctx context.Context, store *taskflow.Store, user, projec
 	if input.Title == nil && input.Description == nil && input.Acceptance == nil && input.Status == nil && input.Priority == nil {
 		return nil, fmt.Errorf("Provide at least one field to update")
 	}
-	if input.Description != nil && len(*input.Description) > codeModeTaskTextLimit || input.Acceptance != nil && len(*input.Acceptance) > codeModeTaskTextLimit {
+	if input.Description != nil && len(*input.Description) > codeModeCardTextLimit || input.Acceptance != nil && len(*input.Acceptance) > codeModeCardTextLimit {
 		return nil, fmt.Errorf("Description and acceptance criteria must each be at most 8 KiB")
 	}
 	if input.Status != nil && *input.Status == "" || input.Priority != nil && *input.Priority == "" {
 		return nil, fmt.Errorf("Invalid task fields")
 	}
-	item, err := store.PatchPlanningItem(ctx, user, project, input.ID, input.Version, taskflow.PlanningItemPatch{
+	item, err := store.PatchPlanningItem(ctx, user, project, input.ID, input.Version, kanban.PlanningItemPatch{
 		Title: input.Title, Description: input.Description, Acceptance: input.Acceptance, Status: input.Status, Priority: input.Priority,
 	}, auth)
 	if err != nil {
 		return nil, err
 	}
-	return codeModeTaskRef{item.ID, item.Version}, nil
+	return codeModeCardRef{item.ID, item.Version}, nil
 }

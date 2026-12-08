@@ -33,9 +33,6 @@ func (a *App) wikiSkillCodeModeCapability(grant agentMCPGrant) codeModeCapabilit
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
-			if grant.task {
-				return nil, errors.New("Wiki skill is available only in normal project chats")
-			}
 			if _, err := a.codeModeChatProject(grant); err != nil {
 				return nil, err
 			}

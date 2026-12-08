@@ -108,7 +108,6 @@ public class MainActivityChatManagementTest {
         int requests = MainActivityGoalTest.ShadowClient.calls.size();
         h.call("openSidebar");
         // Task badges load independently; keep this queue scoped to chat management.
-        h.<NativeSidebar>get("sidebar").taskRead(null);
         // Android 11+ checks wireless ADB availability independently of chat actions.
         boolean wirelessAdb = android.os.Build.VERSION.SDK_INT >= 30;
         assertEquals("Only the supported sidebar availability check should be queued", wirelessAdb ? 1 : 0, h.io.jobs.size());

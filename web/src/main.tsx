@@ -138,8 +138,6 @@ import {
   type ProfileSnapshot,
 } from "./user-profiles";
 import { Sidebar } from "./sidebar";
-import { TaskWorkspace } from "./taskflow/workspace";
-import type { TaskNavigation } from "./taskflow/sidebar";
 import {
   desktopProjectPluginURL,
   MeetingIndicator,
@@ -244,12 +242,6 @@ const voicePreview = (id: string, voice: RecordedVoice): VoiceMessage => ({
 });
 const hasComposerContent = ({ text, files }: ComposerContent) => !!text || !!files.length;
 
-function taskNavigationFromURL(): TaskNavigation | null {
-  const q = new URLSearchParams(location.search), screen = q.get("view");
-  if (screen !== "tasks") return null;
-  return {screen, project: q.get("project") || undefined, task: q.get("task") || undefined, session: q.get("session") || undefined, run: q.get("run") || undefined, turn: q.get("turn") || undefined, action: q.get("action") || undefined};
-}
-
 function App() {
   const [preferences, setPreferences] = useState<UIPreferences>(() => {
     try { return parsePreferences(localStorage.getItem((appBasePath() === "/" ? "" : appBasePath()) + preferencesStorageKey)); }
@@ -273,34 +265,6 @@ function App() {
   const [user, setUser] = useState<User | null>(null),
     [ready, setReady] = useState(false),
     [error, setError] = useState("");
-  const [taskNavigation, setTaskNavigation] = useState<TaskNavigation | null>(taskNavigationFromURL);
-  const viewingTasks = useRef(!!taskNavigation);
-  function selectTaskView(target: TaskNavigation | null) {
-    viewingTasks.current = !!target;
-    setTaskNavigation(target);
-  }
-  function leaveTasks() {
-    selectTaskView(null);
-    const params=new URLSearchParams(location.search);
-    for(const key of ["view","project","task","session","run","turn","action"])params.delete(key);
-    window.history.replaceState({},"",location.pathname+(params.size?"?"+params:"")+location.hash);
-  }
-  function navigateTask(target:TaskNavigation) {
-    if (!taskNavigation && !target.project && !target.task && retainedTasks.current?.scope === taskWorkspaceScope && retainedTasks.current.target.screen === target.screen) target = retainedTasks.current.target;
-    selectTaskView(target);setSidebar(false);
-    const query=new URLSearchParams({view:target.screen});
-    if(target.project)query.set("project",target.project);
-    if(target.task)query.set("task",target.task);
-    for (const key of ["session","run","turn","action"] as const) if (target[key]) query.set(key,target[key]!);
-    window.history.pushState({},"",location.pathname+"?"+query);
-  }
-  async function openTaskSession(session:string, turn?:string) {
-    try { const found=chats.find(c=>c.id===session)||await api<Chat>("/chats/"+encodeURIComponent(session));openChat(found);if(turn)setTaskTurnTarget({session,turn}); } catch(e){fail(e);}
-  }
-  useEffect(() => {
-    const restore = () => selectTaskView(taskNavigationFromURL());
-    window.addEventListener("popstate", restore); return () => window.removeEventListener("popstate", restore);
-  }, []);
   const [federationDisplay, setFederationDisplay] = useState<{ account: string; targets: FederationTarget[] }>();
   const [desktopLoginOpen, setDesktopLoginOpen] = useState(false);
   const [serverSelection, setServerSelection] = useState(0);
@@ -320,27 +284,12 @@ function App() {
   const desktopServerName = desktopServer?.name || serverName;
   const remoteDesktop = useRemoteDesktopWindow(user?.id, t, fail, desktopServerName);
   const desktopSelection = servers.selection || `${servers.selected}:${servers.transition?.started_at || 0}`;
-  const retainedTasks = useRef<{scope: string; target: TaskNavigation} | null>(null);
-  const taskWorkspaceScope = user ? user.id + ":" + desktopSelection : "";
-  if (taskNavigation && taskWorkspaceScope) retainedTasks.current = {scope: taskWorkspaceScope, target: taskNavigation};
-  const taskWorkspaceTarget = taskNavigation || (retainedTasks.current?.scope === taskWorkspaceScope ? retainedTasks.current.target : null);
-  const taskAccountScope=useRef("");
-  useEffect(()=>{const scope=user?user.id+":"+desktopSelection:"";if(taskAccountScope.current&&scope!==taskAccountScope.current)leaveTasks();if(scope)taskAccountScope.current=scope;},[user?.id,desktopSelection]);
   const [projects, setProjects] = useState<Project[]>([]),
     [agents, setAgents] = useState<Agent[]>([]),
     [project, setProject] = useState(""),
     [chats, setChats] = useState<Chat[]>([]),
     [chatID, setChatID] = useState(""),
     [chat, setChat] = useState<Chat | null>(null);
-  const [taskTurnTarget, setTaskTurnTarget] = useState<{session:string; turn:string} | null>(null);
-  useEffect(() => {
-    if (!taskTurnTarget || chat?.id !== taskTurnTarget.session || taskNavigation) return;
-    const element = Array.from(document.querySelectorAll<HTMLElement>("[data-turn-id]")).find(item => item.dataset.turnId === taskTurnTarget.turn);
-    if (!element) return;
-    follow.current = false;
-    element.scrollIntoView({block: "start"});
-    setTaskTurnTarget(null);
-  }, [taskTurnTarget, chat?.turns, taskNavigation]);
   const selectedChat = !user
     ? undefined
     : !chatID || chat?.id === chatID
@@ -352,8 +301,7 @@ function App() {
   // before the chat's event stream supplies the selected chat.
   const meetingNotes = !!chatID &&
     (openedMeetingNotesID === chatID || selectedChat?.project_plugin === "meetings");
-  // 任务页保留所选会话，但不显示它。
-  const viewedChatID = user && !taskNavigation ? chatID : "";
+  const viewedChatID = user ? chatID : "";
   const viewedChat = useRef(viewedChatID);
   useLayoutEffect(() => {
     viewedChat.current = viewedChatID;
@@ -1114,10 +1062,6 @@ function App() {
     setDesktopNotification(null);
     if (desktopNotification.user !== user.id) return;
     const url = new URL(desktopNotification.url, window.location.origin);
-    if(url.searchParams.get("view")==="tasks") {
-      navigateTask({screen:"tasks",project:url.searchParams.get("project")||undefined,task:url.searchParams.get("task")||undefined});
-      return;
-    }
     const inbox = notificationInboxFromURL(url.href);
     if (inbox && inbox.user === user.id) {
       setNotificationInbox(inbox);
@@ -1881,7 +1825,6 @@ function App() {
     profileCache.acceptSaved(updated.profiles, owner);
   }
   function newChat(projectID = project) {
-    leaveTasks();
     if (
       !projects.some(
         (item) => item.id === projectID && item.can_create !== false,
@@ -2438,7 +2381,7 @@ function App() {
       setDelivering(false);
     }
   }
-  const voiceAvailable = asr.ready && composerWritable && !remote.target && !taskNavigation;
+  const voiceAvailable = asr.ready && composerWritable && !remote.target;
   const voiceSendReady = voiceAvailable && !preparingFiles && !delivering &&
     (!!activeTurn || (!posting && selectedAvailable && permissions.ready));
   const chatSnapshot = useRef(chat);
@@ -2486,7 +2429,7 @@ function App() {
     const ownsEditor = () => sameSession() && !destination.removed &&
       activeID.current === editorChatID && selection.current.project === projectID &&
       (!!editorChatID || selection.current.draftVersion === originVersion);
-    const isCurrent = () => ownsEditor() && !viewingTasks.current;
+    const isCurrent = () => ownsEditor();
     const clearOutgoing = (current: ComposerDraft) => retry
       ? { ...current, failed: current.failed.filter(item => item !== retry) }
       : { ...emptyComposer, failed: current.failed };
@@ -2919,9 +2862,7 @@ function App() {
     setPreferences(next);
   }
   function openChat(chat: Chat) {
-    leaveTasks();
     if (!autoFocusComposer) document.getElementById("chat-message")?.blur();
-    setTaskTurnTarget(null);
     const notificationID = sessionNotifications.eventID(chat.id);
     sessionNotifications.dismiss(chat.id);
     if (isRemoteDesktopChat() && notificationID)
@@ -3119,7 +3060,7 @@ function App() {
     );
   const workspace = (
     <div
-      className={`app ${serverStart ? "desktop-server-start" : ""} ${visiblePanels.leftOpen ? "" : "left-collapsed"} ${visiblePanels.rightOpen && !taskNavigation ? "" : "right-collapsed"}`}
+      className={`app ${serverStart ? "desktop-server-start" : ""} ${visiblePanels.leftOpen ? "" : "left-collapsed"} ${visiblePanels.rightOpen ? "" : "right-collapsed"}`}
       style={
         {
           "--left-panel-width": `${visiblePanels.leftWidth}px`,
@@ -3129,10 +3070,6 @@ function App() {
       }
     >
       <Sidebar
-        taskScope={desktopSelection+":"+serverSelection}
-        taskPreferenceScope={servers.selected || location.host}
-        taskScreen={taskNavigation?.screen}
-        onTaskNavigate={navigateTask}
         user={displayUser}
         account={rememberedAccount}
         federationTargets={federationTargets}
@@ -3151,7 +3088,7 @@ function App() {
         collapsed={sidebarPreferences.collapsed}
         onToggleSection={sidebarPreferences.toggleSection}
         project={project}
-        chatID={taskNavigation ? "" : chatID}
+        chatID={chatID}
         activeBackend={chat?.turns.length === 0 ? backend : undefined}
         open={narrowLayout && sidebar}
         active={narrowLayout ? sidebar : visiblePanels.leftOpen}
@@ -3183,9 +3120,7 @@ function App() {
         onAvatar={() => setAvatarOpen(true)}
         onLogout={logout}
       />
-      {user && taskWorkspaceTarget && <TaskWorkspace active={!!taskNavigation} key={taskWorkspaceScope} account={user.id} projects={projects} project={taskWorkspaceTarget.project} initialTask={taskWorkspaceTarget.task} initialAction={taskWorkspaceTarget.action} initialRun={taskWorkspaceTarget.run} initialSession={taskWorkspaceTarget.session} initialTurn={taskWorkspaceTarget.turn} screen={taskWorkspaceTarget.screen} t={t} onNavigate={navigateTask} onClose={leaveTasks} onChat={(session,turn)=>void openTaskSession(session,turn)} />}
-      <main className="workspace" style={taskNavigation ? { display: "none" } : undefined}>
-        {selectedChat?.task_id && <div className="tf-toolbar tf-task-context"><ListTodo size={16}/><span>{t("Task session")}: {selectedChat.session_role}</span><button onClick={()=>navigateTask({screen:"tasks",project:selectedChat.project_id,task:selectedChat.task_id})}>{t("View task")}</button></div>}
+      <main className="workspace">
         <header>
           <div className="heading">
             {!(narrowLayout ? sidebar : visiblePanels.leftOpen) && (
@@ -3812,7 +3747,7 @@ function App() {
             )}
             <ChatComposerControls
               tools={<>
-                {asr.ready && !remote.target && !taskNavigation && composerWritable && (
+                {asr.ready && !remote.target && composerWritable && (
                   <ComposerInputModeButton voice={voiceMode} onClick={toggleVoiceMode} t={t} />
                 )}
                 <ComposerAttachmentTools
@@ -3948,7 +3883,7 @@ function App() {
           }}
         />
       )}
-      {user && !taskNavigation && !meetingNotes && <FileSidebar
+      {user && !meetingNotes && <FileSidebar
         project={fileProject}
         chatID={fileChatID}
         readOnly={fileWorkspaceReadOnly}

@@ -24,7 +24,6 @@ import (
 	"spool/internal/i18n"
 	"spool/internal/issues"
 	chatmodel "spool/internal/model"
-	"spool/internal/taskflow"
 	"spool/internal/voxl"
 	"spool/internal/websecurity"
 	"spool/relay"
@@ -107,9 +106,6 @@ type App struct {
 	federationTailnet      atomic.Pointer[tailnetRuntime]
 	federationAgentLocks   keyedMutex
 	agentMCP               agentMCPRuntime
-	projectTasks           *taskflow.Engine
-	projectTaskStop        context.CancelFunc
-	projectTaskDone        chan struct{}
 }
 
 type completedTurn struct {
@@ -133,8 +129,6 @@ type chatMetadata struct {
 	CollaboratorIDs []string                    `json:"collaborator_ids,omitempty"`
 	Artifacts       []chatmodel.Artifact        `json:"artifacts,omitempty"`
 	OriginKind      string                      `json:"origin_kind,omitempty"`
-	TaskID          string                      `json:"task_id,omitempty"`
-	SessionRole     string                      `json:"session_role,omitempty"`
 }
 
 func sessionMetadata(chat chatmodel.Session) chatMetadata {
@@ -142,7 +136,7 @@ func sessionMetadata(chat chatmodel.Session) chatMetadata {
 		CanControl: chat.CanControl, CanEdit: chat.CanEdit, CanStop: chat.CanStop, CanDelete: chat.CanDelete,
 		Participants: chat.Participants, ID: chat.ID, Title: chat.Title, UpdatedAt: chat.UpdatedAt,
 		AutomationChat: chat.AutomationChat, ProjectPlugin: chat.ProjectPlugin, CollaboratorIDs: chat.CollaboratorIDs,
-		Artifacts: chat.Artifacts, OriginKind: chat.OriginKind, TaskID: chat.TaskID, SessionRole: chat.SessionRole,
+		Artifacts: chat.Artifacts, OriginKind: chat.OriginKind,
 	}
 }
 
@@ -156,8 +150,6 @@ func sessionCapabilities(chat chatmodel.Session, user string, allowed bool) chat
 	switch {
 	case isMeetingNotesChat(chat):
 		return chatCapabilities{stop: allowed && chat.UserID == user}
-	case chat.OriginKind == "project_task":
-		return chatCapabilities{control: allowed}
 	case chat.OriginKind == localAgentOrigin:
 		return chatCapabilities{control: allowed, stop: allowed, delete: allowed && chat.UserID == user}
 	default:
@@ -490,8 +482,6 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		apiJSON(w, 200, projects)
-	case path == "/api/tasks" || strings.HasPrefix(path, "/api/tasks/") || strings.HasPrefix(path, "/api/bots") || projectTaskRoute(path):
-		a.taskFlowRoute(w, r, id, path)
 	case strings.HasPrefix(path, "/api/project-plugins/"):
 		a.projectPluginRoute(w, r, id, path)
 	case strings.HasPrefix(path, "/api/projects/"):
@@ -826,10 +816,6 @@ func (a *App) chatAction(w http.ResponseWriter, r *http.Request, id authIdentity
 	}
 	if chat.OriginKind == localAgentOrigin && r.Method != http.MethodGet && r.Method != http.MethodHead && action != "approvals" && action != "stop" && action != "delete" {
 		apiError(w, http.StatusConflict, "Continue a child agent through its parent conversation")
-		return
-	}
-	if chat.OriginKind == "project_task" && r.Method != http.MethodGet && r.Method != http.MethodHead && action != "approvals" {
-		apiError(w, http.StatusConflict, "Use task controls to change or continue this task session")
 		return
 	}
 	if action == "" && r.Method == "GET" {
@@ -1505,19 +1491,6 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 	}
 	request.NativeSessionPath = chat.NativeSessionPath
 	request.PermissionMode = turn.PermissionMode
-	isTask := chat.OriginKind == "project_task"
-	if isTask {
-		task, run, err := a.taskStore().SessionTask(id)
-		if err != nil {
-			return finish(agent.AgentResult{}, err)
-		}
-		if task.Run != run.ID || run.Turn != turn.ID || !a.store.CanCreateChat(task.Owner, task.Project) {
-			return finish(agent.AgentResult{}, taskflow.ErrPermission)
-		}
-		request.SystemPrompt = run.Bot.Prompt
-		request.StageReadOnly = run.Kind == "review" || task.ReadOnly
-		request.ReapAfterTurn = true
-	}
 	request.WritableDirectories = writableDirectories
 	scope, hasMessageScope := ctx.Value(agentTaskMessagesKey{}).(agentTaskMessageScope)
 	if chat.OriginKind == localAgentOrigin {
@@ -1572,16 +1545,6 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 		if chat.OriginKind == localAgentOrigin {
 			return a.requestScopedApproval(ctx, id, turn.ID, scope.user, request)
 		}
-		if isTask {
-			phase := "waiting_approval"
-			if request.Kind == "input" {
-				phase = "waiting_input"
-			}
-			if err := a.taskStore().ExecutionPhase(id, turn.ID, phase); err != nil {
-				return chatmodel.ApprovalResponse{}, err
-			}
-			defer a.taskStore().ExecutionPhase(id, turn.ID, "executing")
-		}
 		return a.requestApproval(ctx, id, turn.ID, request)
 	}
 	releaseMCP := func() {}
@@ -1601,7 +1564,7 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 		releaseMCP = release
 		defer releaseMCP()
 		request.MCP = mcp
-		if mcp != nil && !isTask {
+		if mcp != nil {
 			request.RestrictHostWrites = func() { a.restrictAgentMCPWrites(mcp, turn.ID) }
 		}
 	}
@@ -1744,10 +1707,6 @@ func (a *App) Close() error {
 	if a.meetingStop != nil {
 		a.meetingStop()
 		<-a.meetingDone
-	}
-	if a.projectTaskStop != nil {
-		a.projectTaskStop()
-		<-a.projectTaskDone
 	}
 	if a.federationStop != nil {
 		a.federationStop()

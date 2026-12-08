@@ -1,18 +1,23 @@
 import type { UIPreferences } from "./preferences";
 import type { Online, User, Agent, EntitySummary } from "./types";
 
-export const settingsSections = [
-  "Service",
-  "Server trust",
-  "People",
-  "Projects",
-  "Agents",
-  "Assistants",
-  "Online",
-  "Appearance",
-  "Network",
-  "About",
+export const settingsSectionGroups = [
+  {
+    label: "Workspace",
+    sections: [
+      "Service",
+      "Server trust",
+      "People",
+      "Projects",
+      "Agents",
+      "Online",
+    ],
+  },
+  { label: "Application", sections: ["Appearance", "Network", "About"] },
 ] as const;
+export const settingsSections = settingsSectionGroups.flatMap(
+  ({ sections }) => [...sections],
+);
 export type SettingsSection = (typeof settingsSections)[number];
 export type Backend = "codex" | "claude";
 export type ServerSettings = {
@@ -62,7 +67,6 @@ export type Automation = {
   permission?: string;
 };
 export type ManagedProject = {
-  task_config?: import("./taskflow/types").TaskConfig;
   id: string;
   name: string;
   summary?: EntitySummary;
@@ -213,7 +217,6 @@ export type SettingsSnapshot = {
   users: Person[];
   projects: ManagedProject[];
   agents: ManagedAgent[];
-  bots: import("./taskflow/types").Bot[];
   updates: {
     Enabled: boolean;
     Checking: boolean;
@@ -265,11 +268,6 @@ export type SettingsCommand =
         | Pick<Person, "id" | "disabled" | "remote_desktop" | "adb_bridge">;
     }
   | { kind: "save-project"; project: ManagedProject }
-  | {
-      kind: "save-task-config";
-      task_config: import("./taskflow/types").TaskConfig;
-    }
-  | { kind: "save-bot" | "import-bot"; bot: import("./taskflow/types").Bot }
   | {
       kind: "save-descriptions";
       descriptions: DescriptionTarget & { items: DescriptionEdit[] };
@@ -335,8 +333,6 @@ export function hasSettingsBridge(surface: unknown = globalThis) {
 type SettingsMethod =
   | "Action"
   | "Snapshot"
-  | "BotVersions"
-  | "TaskRepository"
   | "Execute"
   | "ChoosePath"
   | "ReleaseNotes"

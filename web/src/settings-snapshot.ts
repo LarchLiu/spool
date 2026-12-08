@@ -39,13 +39,6 @@ export function settingsPageDataEqual(
   switch (section) {
     case "Server trust":
       return true;
-    case "Assistants":
-      return (
-        a.bots === b.bots &&
-        a.agents === b.agents &&
-        a.projects === b.projects &&
-        a.users === b.users
-      );
     case "Service":
       return (
         a.settings === b.settings &&
@@ -81,7 +74,6 @@ export function settingsPageDataEqual(
     case "Projects":
       return (
         a.projects === b.projects &&
-        a.bots === b.bots &&
         a.users === b.users &&
         a.agents === b.agents &&
         a.description_prompts === b.description_prompts &&
@@ -163,9 +155,6 @@ export function settingsCommandScope(
     case "save-agent":
     case "refresh-agents":
       return "Agents";
-    case "save-bot":
-    case "import-bot":
-      return "Assistants";
     case "test-notification":
       return "Appearance";
     case "restart-update":

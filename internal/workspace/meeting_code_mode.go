@@ -312,7 +312,7 @@ func (a *App) checkMeetingSource(ctx context.Context, tx *sql.Tx, grant agentMCP
 		AND (owner.disabled=0 OR EXISTS(SELECT 1 FROM local_sessions WHERE session_id=s.id))
 		AND (s.user_id=u.id OR p.shared_chats=1 OR EXISTS(SELECT 1 FROM chat_collaborators WHERE session_id=s.id AND user_id=u.id))
 		AND NOT EXISTS(SELECT 1 FROM automation_chats WHERE session_id=s.id)
-		AND NOT EXISTS(SELECT 1 FROM project_task_runs WHERE session_id=s.id)
+
 		AND `+mainSessionSQL+`
 		AND NOT EXISTS(SELECT 1 FROM federation_users fu WHERE fu.user_id=u.id)
 		AND EXISTS(SELECT 1 FROM turn_actors t WHERE t.session_id=s.id AND t.turn_id=? AND t.user_id=u.id)`,

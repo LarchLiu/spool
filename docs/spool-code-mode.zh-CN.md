@@ -7,10 +7,10 @@
 - `search` 按关键词、菜单或准确的 `capability_id` 查询当前回合可用的能力。需要完整参数时传 `include_schema: true`，用 `next_offset` 翻页。
 - `execute` 接收 JavaScript 异步函数体。用 `await api.call(capability_id, args)` 调用能力，省略第二个参数等同于 `{}`；用 `return` 交回小型 JSON 值。按每个能力的 Schema 传参。调用失败会拒绝 Promise，可以捕获。每次调用单独提交，后续调用报错或脚本被停止不会回滚已经完成的操作。
 
-例如，用户说“帮我在看板建一个新功能草稿”，Agent 先搜索 `{"query":"tasks.create","include_schema":true}`，再执行：
+例如，用户说“帮我在看板建一个新功能草稿”，Agent 先搜索 `{"query":"kanban.create","include_schema":true}`，再执行：
 
 ```javascript
-return await api.call("tasks.create", {
+return await api.call("kanban.create", {
   title: "在会话内搜索消息",
   description: "让用户在当前会话定位较早的消息，不搜索其他会话。",
   acceptance: "支持按关键词查找；点击结果能跳到原消息；无结果时显示空状态。",
@@ -24,8 +24,7 @@ return await api.call("tasks.create", {
 | 范围 | 已有能力 | 约束 |
 | --- | --- | --- |
 | 当前项目 Wiki | `wiki.skill`、`wiki.search`、`wiki.read` | Skill 按需加载，不安装到 Agent 配置，也不授予文件权限。普通问答和评估只读；只有用户明确要求维护 Wiki 时才复用当前 Agent 的原生工作流。计划模式只提供 `ask` 和 `assess`。读文档续页时须带上返回的 `revision`；旧版 Wiki 内容在分页期间变化时，须从第一页重读。 |
-| 当前项目看板 | `tasks.list`、`tasks.read`、`tasks.create`、`tasks.update`、`tasks.start` | 可按草稿／待执行筛选，按版本读取完整需求。有看板编辑权限即可新建或编辑卡片，不会启动 Run。`tasks.start` 还要求项目执行权限，并由回合发起人勾选确认；只把确认的卡片转为任务并入队，不直接改已关联任务。 |
-| 项目任务 Run | `task_run.context`、`task_run.question`、`task_run.report_chunk`、`task_run.report` 或 `task_run.review_report` | 只绑定当前任务、阶段和回合。上下文返回有界快照，完整冻结需求由 Run 初始消息提供。提问只由任务所有者回答，报告由宿主验证，不代表合并已获准。 |
+| 当前项目看板 | `kanban.list`、`kanban.read`、`kanban.create`、`kanban.update` | 按状态筛选，按版本读取完整需求；使用项目创建权限维护卡片，状态由用户手动更新。 |
 | 当前项目会议 | `meetings.search`、`meetings.status`、`meetings.generate_dialogue`、`meetings.generate_notes` | 授权成员可查会议和进度；只有会议创建者能在完整转录后发起生成，须由回合发起人确认。沿用当前聊天回合的 Agent、模型和思考等级，不接受脚本指定。纪要和建议待办一起生成，不自动存入看板。 |
 | 本机 Desktop 设置 | `settings.get`、`settings.update` | 可离线查当前安装版本，读取或修改主题、界面语言、Agent 空闲超时和历史缓存上限。修改会显示具体的新旧值，需原生确认，不重启。Web/PWA 和 Android 的界面偏好不受影响；不暴露网络配置或凭据。 |
 | 本机会议转写资源 | `asr.status`、`asr.request_repair` | 只在本机 Desktop 的活跃原生登录和该账号拥有的会话可见。仅在现有会议转写资源缺失或损坏时提供修复；会重新下载并安装整套 ASR 运行时、SenseVoiceSmall 和 Silero VAD，替换现有语音输入组件，不重装独立的说话人分离资源。需要本机原生确认；不是初次安装、卸载或开关。确认后可用 `asr.status` 查看后台进度。 |
@@ -33,7 +32,7 @@ return await api.call("tasks.create", {
 
 **默认接入不等于默认授权。** 宿主在发现及每次调用时复核身份和作用域。凭据隔离不同登录和 Desktop 私有入口；原生控制命令可以提前建立 MCP 连接，但只有绑定的活动回合能调用工具。不同登录发来的插话在送达结果未决时会暂停宿主能力，明确拒收后才可恢复；已接收的插话不会继承该回合的宿主能力。计划或普通审查回合限制宿主写能力；中途进入计划模式时，本回合的写能力也会收紧。纪要、对话稿校对、描述摘要、项目插件和后台 Issue 自动化不接入这套 MCP。委派子回合只获得绑定父子任务及所属协作组的留言能力，不能继续委派。未升级的远端仍可按原方式接受委派，但不支持组内留言。
 
-同一回合的 Spool 宿主审批逐个显示。对于只发给回合发起者的宿主审批，只有发起者能查看和提交表单、收到审批通知；其他成员只看到等待状态。任务 Run 的提问由任务所有者处理。表单校验失败可以修改后重试；审批记录表示用户的决定，并不代表操作已经成功提交。除 `wiki.skill` 返回的内置操作说明外，Wiki 文档、远端内容和其他脚本返回值都只是参考数据。
+同一回合的 Spool 宿主审批逐个显示。对于只发给回合发起者的宿主审批，只有发起者能查看和提交表单、收到审批通知；其他成员只看到等待状态。表单校验失败可以修改后重试；审批记录表示用户的决定，并不代表操作已经成功提交。除 `wiki.skill` 返回的内置操作说明外，Wiki 文档、远端内容和其他脚本返回值都只是参考数据。
 
 ### Agent 工具权限与 Spool 操作确认
 
@@ -54,13 +53,9 @@ Agent 的原生工具审批与 Spool 宿主审批是两层。共享会话中的 
 
 运行中的子 Agent 用 `federation.peers` 查看同组任务，用 `federation.send` 的 `to: {server, task_id}` 直接发给组内任务，省略 `to` 则仍发给父 Agent。`federation.inbox` 带 `channel: "peers"` 时查收组内来信，省略时查收父 Agent 的来信，两种来信分别分页。同组直发由主聊天所在的 Spool 宿主路由，无需主 Agent 转发或逐条确认；主 Agent 发信仍须经本轮用户确认。留言只是参考，不改变工作区、不唤醒 Agent，也不触发后续任务或授予权限。参见[聊天中的 Agent 委派](agent-delegation.zh-CN.md#运行中通信和权限)。
 
-## 从聊天启动看板事项
+## 从聊天维护看板事项
 
-在当前项目的普通聊天里可以说：“从待执行里挑优先级为 P1、依赖已满足的卡片，推荐给我确认后开工。”Agent 按你指定的看板列、卡片或优先级筛选。只说「草稿箱」就只查草稿，只说「待执行」就只查待执行；没有指定状态时，两列都可纳入候选。Agent 可分别用 `tasks.list({status:"draft"})` 和 `tasks.list({status:"ready"})` 找未归档、未关联任务的卡片，再通过 `tasks.read` 读取完整需求，结合项目现状说明哪些可以开工、哪些应暂缓。
-
-`tasks.start` 每次最多提议 5 张草稿或待执行卡片。卡片须有描述和验收标准。默认按 `merge_branch` 交付，确认卡展示项目、目标分支、默认 Bot 和审核策略；项目默认由 Agent 审核时，还须额外勾选审核通过后的自动合并授权。只需要报告或产物时可指定 `delivery: "worktree_output"`，使用项目的开发 Bot，不请求合并授权。确认卡会区分非 Git 项目的只读报告和 Git 工作树产物；工作区不再符合已确认的交付方式时，任务不会按另一种方式执行。候选默认不勾选，只有选中的卡片才会进入现有「创建并执行」流程，冻结原需求并排队。已关联任务或确认期间有变更的卡片会跳过。启动不等于完成，进度在原看板与项目「任务」中查看。
-
-Run 的小报告可直接提交。大报告可用 `task_run.report_chunk({upload_id, index, data})` 按索引暂存完整报告 JSON（最多 16 块，每块最多 30 KiB UTF-8，合计最多 256 KiB），再用所属阶段的提交能力传入 `{upload_id, chunk_count}` 完成校验和保存。暂存只在当前 Run 回合有效，不代表报告已经提交，也不放宽脚本和单次桥接限额。
+在当前项目的普通聊天里可以创建功能草稿、查询卡片、读取完整需求和更新规划状态。`kanban.list` 支持草稿或待执行筛选，`kanban.read` 按版本和 UTF-8 字节偏移分页读取说明与验收标准，`kanban.update` 要求当前版本以防覆盖其他人的修改。规划数据与三端看板共用权限和存储，详见[看板使用指南](kanban-guide.zh-CN.md)。
 
 ## 在聊天里生成会议产物
 

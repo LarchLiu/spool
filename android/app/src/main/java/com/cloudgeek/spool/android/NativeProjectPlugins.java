@@ -6,11 +6,11 @@ import java.util.function.Consumer;
 /** Static registration of bundled project plugins; the host owns their lifetime. */
 final class NativeProjectPlugins {
     static final String WIKI = "wiki";
-    static final String KANBAN = "kanban", TASKS = "tasks", MEETINGS = "meetings";
+    static final String KANBAN = "kanban", MEETINGS = "meetings";
     static Dialog open(String id, NativeUi ui, String project, String account, String name, String server,
                        NativeFileBrowser.Read read, NativeFileBrowser.Write write, Consumer<String> external) {
-        if (id.equals(KANBAN) || id.equals(TASKS)) {
-            NativeTaskWorkspace tasks = new NativeTaskWorkspace(ui, project, account, name, id, read, write);
+        if (id.equals(KANBAN)) {
+            NativeKanbanWorkspace tasks = new NativeKanbanWorkspace(ui, project, account, name, read, write);
             tasks.openExternal = external;
             return tasks;
         }

@@ -107,21 +107,11 @@ public class MainActivityConnectionTest {
     }
 
     private void finishSidebarAvailability(MainActivityGoalTest.Harness h) {
-        stubTaskSummary(h);
         if (h.io.jobs.isEmpty()) return;
         h.io.run();
         assertEquals("/api/adb", MainActivityGoalTest.ShadowClient.calls.get(MainActivityGoalTest.ShadowClient.calls.size() - 1).get(1));
     }
 
-    // Task summary polling is independent of connection/session recovery. Keep
-    // these tests' ordered IO queue focused on the transport operation under test.
-    private void stubTaskSummary(MainActivityGoalTest.Harness h) {
-        NativeSidebar sidebar = h.get("sidebar");
-        if (sidebar != null) sidebar.taskRead((path, completion) -> {
-            assertEquals("/api/tasks/summary", path);
-            completion.done(new JSONObject(), null);
-        });
-    }
 
     @Test @Config(sdk = 26)
     public void unsupportedAndroidDoesNotPollOrOfferPhoneSharing() throws Exception {
@@ -1005,7 +995,6 @@ public class MainActivityConnectionTest {
     }
 
     private void health(MainActivityGoalTest.Harness h, String problem, boolean available) {
-        stubTaskSummary(h);
         ConnectionRecovery.Snapshot value = new ConnectionRecovery.Snapshot("Running",
                 problem.isEmpty() ? "Verified" : "Failed", problem, "", problem.isEmpty() ? "" : "Fixture failure");
         ReflectionHelpers.callInstanceMethod(h.activity, "acceptConnectionHealth",

@@ -122,35 +122,6 @@ func TestDesktopNotificationReadCompletionDoesNothingAfterQuit(t *testing.T) {
 	}
 }
 
-func TestDesktopTaskProjectRefreshPreservesNotificationsUntilSessionChanges(t *testing.T) {
-	identity := desktopNotificationSession{"old-token", "old-account"}
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	store, err := workspace.OpenStore(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer store.Close()
-	events := (&workspace.Service{Store: store}).SubscribeDesktopNotifications()
-	defer events.Close()
-	clears := 0
-	p := &panel{
-		notificationEvents: events, notificationSession: sha256.Sum256([]byte(identity.token)),
-		notificationReader: desktopNotificationReader{pending: true}, notificationRemove: func(string) { clears++ },
-		localNotificationIDs: desktopNotificationIDs{"local-note"},
-		taskProjectContext:   ctx, taskProjectCancel: cancel,
-	}
-	p.refreshDesktopTaskProject("saved-project")
-	p.applyDesktopNotificationSession(identity)
-	if clears != 0 || ctx.Err() != nil || len(p.taskProjectRefresh) != 1 {
-		t.Fatal("saving a project changed the current notification or task session")
-	}
-	p.refreshDesktopNotificationSession()
-	if clears != 1 || !errors.Is(ctx.Err(), context.Canceled) || p.taskProjectContext != nil {
-		t.Fatal("a session refresh did not cancel previous task initialization")
-	}
-}
-
 func TestLocalDesktopNotificationRefreshPreservesRemotePopups(t *testing.T) {
 	store, err := workspace.OpenStore(t.TempDir())
 	if err != nil {

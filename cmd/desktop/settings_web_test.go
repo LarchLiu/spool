@@ -75,13 +75,7 @@ func TestSettingsBridgeRejectsCallsWithoutDesktopPage(t *testing.T) {
 		if _, err := bridge.Snapshot(context.Background()); err == nil {
 			t.Fatal("snapshot allowed without calling page")
 		}
-		if _, err := bridge.BotVersions(context.Background(), "bot"); err == nil {
-			t.Fatal("bot configuration exposed without private desktop page")
-		}
-		if _, err := bridge.TaskRepository(context.Background(), "project", "origin"); err == nil {
-			t.Fatal("repository exposed without private desktop page")
-		}
-		for _, kind := range []string{"stop-service", "save-tsnet-auth-key", "tsnet-login", "copy-tsnet-url", "install-voxl", "set-remote-desktop", "install-asr", "install-asr-dialogue", "uninstall-asr", "set-asr", "disconnect-remote-desktop", "set-adb-bridge", "unregister-relay", "detect-web-proxy", "delete-person", "save-descriptions", "save-description-prompt", "save-bot", "import-bot"} {
+		for _, kind := range []string{"stop-service", "save-tsnet-auth-key", "tsnet-login", "copy-tsnet-url", "install-voxl", "set-remote-desktop", "install-asr", "install-asr-dialogue", "uninstall-asr", "set-asr", "disconnect-remote-desktop", "set-adb-bridge", "unregister-relay", "detect-web-proxy", "delete-person", "save-descriptions", "save-description-prompt"} {
 			if _, err := bridge.Execute(context.Background(), settingsCommand{Kind: kind}); err == nil {
 				t.Fatal("mutation allowed without calling page", kind)
 			}
@@ -239,7 +233,7 @@ func TestSettingsAssetsForbidRemoteContentAndHTTPAdminFallback(t *testing.T) {
 }
 
 func TestSettingsSectionsAreAllowlisted(t *testing.T) {
-	for _, section := range []string{"Service", "Server trust", "People", "Projects", "Agents", "Assistants", "Online", "Network", "Appearance", "About"} {
+	for _, section := range []string{"Service", "Server trust", "People", "Projects", "Agents", "Online", "Network", "Appearance", "About"} {
 		if !settingsTabAllowed(section) {
 			t.Fatal(section)
 		}

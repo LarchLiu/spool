@@ -13,8 +13,8 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"spool/internal/kanban"
 	"spool/internal/model"
-	"spool/internal/taskflow"
 	"spool/internal/wiki"
 )
 
@@ -219,84 +219,84 @@ func TestProjectCodeModeWikiLegacyContinuationPinsContent(t *testing.T) {
 	}
 }
 
-func TestProjectCodeModeKanbanTasks(t *testing.T) {
+func TestProjectCodeModeKanbanCards(t *testing.T) {
 	s := testStore(t)
 	u := testUser(t, s, "code-mode-board")
 	p, other := testProject(t, s, u), testProject(t, s, u)
 	grant := codeModeProjectTestGrant(t, s, u, p)
 	a := &App{store: s}
 	grant = activateCodeModeProjectTestGrant(t, a, grant)
-	store := a.taskStore()
+	store := a.kanbanStore()
 	caps := projectCapabilityMap(a, grant)
-	if caps["tasks.list"].Access != "read" || caps["tasks.create"].Access != "write" || caps["tasks.update"].Access != "write" {
+	if caps["kanban.list"].Access != "read" || caps["kanban.create"].Access != "write" || caps["kanban.update"].Access != "write" {
 		t.Fatalf("Kanban discovery contains unexpected capabilities: %v", caps)
 	}
 	call := func(id, args string) (any, error) {
 		t.Helper()
 		return caps[id].Call(t.Context(), json.RawMessage(args))
 	}
-	created, err := call("tasks.create", `{"title":"Review outline"}`)
+	created, err := call("kanban.create", `{"title":"Review outline"}`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ref := created.(codeModeTaskRef)
+	ref := created.(codeModeCardRef)
 	if !model.ValidID(ref.ID) || ref.Version != 1 {
 		t.Fatalf("unexpected new card ref: %+v", ref)
 	}
 	// Simulate the existing Kanban editor modifying fields omitted from the
 	// Code Mode contract, then make a partial update from Code Mode.
-	item, err := store.SaveItem(u.ID, p.ID, taskflow.Item{ID: ref.ID, Version: ref.Version, Title: "Review outline", Acceptance: "Use the newest draft", Assignee: u.ID, Labels: []string{"docs"}, Priority: "P2"})
+	item, err := store.SaveItem(u.ID, p.ID, kanban.Item{ID: ref.ID, Version: ref.Version, Title: "Review outline", Acceptance: "Use the newest draft", Assignee: u.ID, Labels: []string{"docs"}, Priority: "P2"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	update := func(id string, version int, fields string) (any, error) {
-		return call("tasks.update", fmt.Sprintf(`{"id":%q,"version":%d,%s}`, id, version, fields))
+		return call("kanban.update", fmt.Sprintf(`{"id":%q,"version":%d,%s}`, id, version, fields))
 	}
 	updated, err := update(ref.ID, item.Version, `"status":"ready","description":"From code mode"`)
-	if err != nil || updated.(codeModeTaskRef).Version != item.Version+1 {
+	if err != nil || updated.(codeModeCardRef).Version != item.Version+1 {
 		t.Fatalf("updating card: %+v, %v", updated, err)
 	}
-	if _, err := update(ref.ID, item.Version, `"title":"Stale update"`); !errors.Is(err, taskflow.ErrConflict) {
+	if _, err := update(ref.ID, item.Version, `"title":"Stale update"`); !errors.Is(err, kanban.ErrConflict) {
 		t.Fatalf("stale update should conflict, got %v", err)
 	}
-	if _, err := update(ref.ID, item.Version+1, `"status":"running"`); err == nil {
+	if _, err := update(ref.ID, item.Version+1, `"status":"queued"`); err == nil {
 		t.Fatal("planning update allowed an execution transition")
 	}
-	if _, err := call("tasks.create", `{"title":"Attempt execution","execute":true}`); err == nil {
+	if _, err := call("kanban.create", `{"title":"Attempt execution","execute":true}`); err == nil {
 		t.Fatal("creation accepted execution fields")
 	}
-	if _, err := call("tasks.create", `{"title":"Already completed","status":"done"}`); err == nil {
+	if _, err := call("kanban.create", `{"title":"Already completed","status":"done"}`); err == nil {
 		t.Fatal("creation accepted an invalid initial status")
 	}
-	if _, err := call("tasks.create", `{"status":"draft"}`); err == nil {
+	if _, err := call("kanban.create", `{"status":"draft"}`); err == nil {
 		t.Fatal("creation accepted a missing title")
 	}
-	foreign, err := store.SaveItem(u.ID, other.ID, taskflow.Item{Title: "Other project"})
+	foreign, err := store.SaveItem(u.ID, other.ID, kanban.Item{Title: "Other project"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := update(foreign.ID, foreign.Version, `"title":"Cross-project update"`); !errors.Is(err, taskflow.ErrNotFound) {
+	if _, err := update(foreign.ID, foreign.Version, `"title":"Cross-project update"`); !errors.Is(err, kanban.ErrNotFound) {
 		t.Fatalf("cross-project write should be unavailable, got %v", err)
 	}
-	if _, err := call("tasks.create", `{"title":"A second card","status":"ready"}`); err != nil {
+	if _, err := call("kanban.create", `{"title":"A second card","status":"ready"}`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.SaveItem(u.ID, p.ID, taskflow.Item{Title: "Deleted card", Deleted: true}); err != nil {
+	if _, err := store.SaveItem(u.ID, p.ID, kanban.Item{Title: "Deleted card", Deleted: true}); err != nil {
 		t.Fatal(err)
 	}
-	v, err := call("tasks.list", `{"limit":1}`)
+	v, err := call("kanban.list", `{"limit":1}`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	page := v.(taskflow.Page[codeModeTaskCard])
+	page := v.(kanban.Page[codeModeCardCard])
 	if len(page.Items) != 1 || page.Next != page.Items[0].ID {
 		t.Fatalf("first page is not bounded: %+v", page)
 	}
-	v, err = call("tasks.list", fmt.Sprintf(`{"limit":1,"after":%q}`, page.Next))
+	v, err = call("kanban.list", fmt.Sprintf(`{"limit":1,"after":%q}`, page.Next))
 	if err != nil {
 		t.Fatal(err)
 	}
-	next := v.(taskflow.Page[codeModeTaskCard])
+	next := v.(kanban.Page[codeModeCardCard])
 	if len(next.Items) != 1 || next.Next != "" || next.Items[0].ID == page.Items[0].ID {
 		t.Fatalf("incorrect next page: %+v", next)
 	}
@@ -309,52 +309,13 @@ func TestProjectCodeModeKanbanTasks(t *testing.T) {
 			item = card
 		}
 	}
-	if len(board.Tasks) != 0 || len(board.Items) != 2 || item.Version != ref.Version+2 || item.Status != "ready" || item.Description != "From code mode" || item.Assignee != u.ID || len(item.Labels) != 1 || item.Acceptance != "Use the newest draft" {
+	if len(board.Items) != 2 || item.Version != ref.Version+2 || item.Status != "ready" || item.Description != "From code mode" || item.Assignee != u.ID || len(item.Labels) != 1 || item.Acceptance != "Use the newest draft" {
 		t.Fatalf("board item update changed unrelated data: %+v (%+v)", item, board)
 	}
 
-	if _, err := s.ConfigureProjectTasks(taskflow.ProjectConfig{Project: p.ID, Owner: u.ID}); err != nil {
-		t.Fatal(err)
-	}
-	task, err := store.Create(u.ID, p.ID, taskflow.CreateTask{RequestID: model.NewID(), Title: item.Title, Acceptance: item.Acceptance, Delivery: "worktree_output", Item: item.ID, SourceVersion: item.ContentVersion, Execute: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	v, err = call("tasks.list", `{}`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	page = v.(taskflow.Page[codeModeTaskCard])
-	var linked codeModeTaskCard
-	for _, card := range page.Items {
-		if card.ID == item.ID {
-			linked = card
-		}
-	}
-	if linked.Status != "running" || !linked.LinkedExecution {
-		t.Fatalf("linked board status not projected: %+v", linked)
-	}
-	if _, err := update(item.ID, item.Version, `"status":"done"`); err == nil {
-		t.Fatal("Code Mode changed the status of a linked execution")
-	}
-	if _, err := update(item.ID, item.Version, `"acceptance":"Review the updated outline"`); err != nil {
-		t.Fatalf("Code Mode could not update linked card acceptance: %v", err)
-	}
-	v, err = call("tasks.list", `{}`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, card := range v.(taskflow.Page[codeModeTaskCard]).Items {
-		if card.ID == item.ID && (card.Status != "ready" || !card.LinkedExecution || card.Version != item.Version+1 || card.Acceptance != "Review the updated outline") {
-			t.Fatalf("updated card did not preserve the pending source-change state: %+v", card)
-		}
-	}
-	if persisted, err := store.Task(u.ID, p.ID, task.ID); err != nil || persisted.Status != "queued" || persisted.Spec.Title != item.Title || persisted.Spec.Acceptance != item.Acceptance {
-		t.Fatalf("planning update changed frozen execution: %+v, %v", persisted, err)
-	}
 }
 
-func TestProjectCodeModeTaskEditsRecheckPermissionsInsideWriteTransaction(t *testing.T) {
+func TestProjectCodeModeCardEditsRecheckPermissionsInsideWriteTransaction(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		revoke func(context.Context, *sql.Tx, Project, agentMCPGrant) error
@@ -364,7 +325,7 @@ func TestProjectCodeModeTaskEditsRecheckPermissionsInsideWriteTransaction(t *tes
 			return err
 		}},
 		{"board ACL", func(ctx context.Context, tx *sql.Tx, p Project, grant agentMCPGrant) error {
-			_, err := tx.ExecContext(ctx, `INSERT INTO taskflow_objects(kind,id,project_id,version,body) VALUES('project_config',?,?,1,'{}')`, p.ID, p.ID)
+			_, err := tx.ExecContext(ctx, `INSERT INTO project_member_own_access(project_id,user_id,access) VALUES(?,?,'read-only') ON CONFLICT(project_id,user_id) DO UPDATE SET access='read-only'`, p.ID, grant.identity.User.ID)
 			return err
 		}},
 		{"source login", func(ctx context.Context, tx *sql.Tx, p Project, grant agentMCPGrant) error {
@@ -378,12 +339,12 @@ func TestProjectCodeModeTaskEditsRecheckPermissionsInsideWriteTransaction(t *tes
 			project := testProject(t, s, user)
 			a := &App{store: s}
 			grant := activateCodeModeProjectTestGrant(t, a, codeModeProjectTestGrant(t, s, user, project))
-			store := a.taskStore()
-			card, err := store.SaveItem(user.ID, project.ID, taskflow.Item{Title: "Unchanged draft"})
+			store := a.kanbanStore()
+			card, err := store.SaveItem(user.ID, project.ID, kanban.Item{Title: "Unchanged draft"})
 			if err != nil {
 				t.Fatal(err)
 			}
-			auth := a.codeModeTaskWriteAuthorization(t.Context(), grant, project.ID, nil)
+			auth := a.codeModeCardWriteAuthorization(t.Context(), grant, project.ID)
 			check := auth.Check
 			// Inject the authoritative change after any preflight and confirm the
 			// write consults the board state in its own transaction.
@@ -396,11 +357,11 @@ func TestProjectCodeModeTaskEditsRecheckPermissionsInsideWriteTransaction(t *tes
 				}
 				return check(ctx, tx)
 			}
-			if _, err := createCodeModeTask(t.Context(), store, user.ID, project.ID, json.RawMessage(`{"title":"New draft"}`), auth); !errors.Is(err, taskflow.ErrPermission) {
+			if _, err := createCodeModeCard(t.Context(), store, user.ID, project.ID, json.RawMessage(`{"title":"New draft"}`), auth); !errors.Is(err, kanban.ErrPermission) {
 				t.Fatalf("create ignored the updated permission: %v", err)
 			}
 			patch := json.RawMessage(fmt.Sprintf(`{"id":%q,"version":%d,"title":"Patched"}`, card.ID, card.Version))
-			if _, err := updateCodeModeTask(t.Context(), store, user.ID, project.ID, patch, auth); !errors.Is(err, taskflow.ErrPermission) {
+			if _, err := updateCodeModeCard(t.Context(), store, user.ID, project.ID, patch, auth); !errors.Is(err, kanban.ErrPermission) {
 				t.Fatalf("update ignored the updated permission: %v", err)
 			}
 			board, err := store.Board(user.ID, project.ID)
@@ -418,9 +379,6 @@ func TestProjectCodeModeFeatureDraftContract(t *testing.T) {
 	grant := codeModeProjectTestGrant(t, s, u, p)
 	a := &App{store: s}
 	grant = activateCodeModeProjectTestGrant(t, a, grant)
-	if _, err := s.ConfigureProjectTasks(taskflow.ProjectConfig{Project: p.ID, Owner: u.ID}); err != nil {
-		t.Fatal(err)
-	}
 	execute := func(script string, dst any) {
 		t.Helper()
 		code, err := json.Marshal(map[string]string{"code": script})
@@ -436,11 +394,11 @@ func TestProjectCodeModeFeatureDraftContract(t *testing.T) {
 		}
 	}
 	var actual struct {
-		Rejected int                             `json:"rejected"`
-		Created  codeModeTaskRef                 `json:"created"`
-		Edited   codeModeTaskRef                 `json:"edited"`
-		Before   taskflow.Page[codeModeTaskCard] `json:"before"`
-		After    taskflow.Page[codeModeTaskCard] `json:"after"`
+		Rejected int                           `json:"rejected"`
+		Created  codeModeCardRef               `json:"created"`
+		Edited   codeModeCardRef               `json:"edited"`
+		Before   kanban.Page[codeModeCardCard] `json:"before"`
+		After    kanban.Page[codeModeCardCard] `json:"after"`
 	}
 	execute(`
 		let rejected = 0;
@@ -451,18 +409,18 @@ func TestProjectCodeModeFeatureDraftContract(t *testing.T) {
 		for (const args of [{Title: "Wrong casing"}, {title: "Unknown field", project_id: "other"}, {title: null},
 			{title: "Wrong type", acceptance: 1}, {title: "Too many characters", acceptance: "a".repeat(8193)},
 			{title: "Too many bytes", acceptance: tooManyBytes}, {title: "Attempt execution", execute: true}]) {
-			await checkRejected("tasks.create", args);
+			await checkRejected("kanban.create", args);
 		}
-		const created = await api.call("tasks.create", {
+		const created = await api.call("kanban.create", {
 			title: "Export selected cards", description: "Export only the selected cards as CSV.",
 			acceptance: "- The CSV contains the selected cards.", priority: "P1"
 		});
-		const before = await api.call("tasks.list", {limit: 1});
-		await checkRejected("tasks.update", {...created, acceptance: null});
-		await checkRejected("tasks.update", {...created, acceptance: tooManyBytes});
-		const updated = await api.call("tasks.update", {...created, acceptance: "- " + "a".repeat(253) + "果".repeat(2645) + "bb"});
-		const edited = await api.call("tasks.update", {...updated, title: "Export selected cards as CSV"});
-		const after = await api.call("tasks.list", {limit: 1});
+		const before = await api.call("kanban.list", {limit: 1});
+		await checkRejected("kanban.update", {...created, acceptance: null});
+		await checkRejected("kanban.update", {...created, acceptance: tooManyBytes});
+		const updated = await api.call("kanban.update", {...created, acceptance: "- " + "a".repeat(253) + "果".repeat(2645) + "bb"});
+		const edited = await api.call("kanban.update", {...updated, title: "Export selected cards as CSV"});
+		const after = await api.call("kanban.list", {limit: 1});
 		return {rejected, created, edited, before, after};`, &actual)
 	if actual.Rejected != 9 || actual.Created.Version != 1 || actual.Edited.ID != actual.Created.ID || actual.Edited.Version != 3 {
 		t.Fatalf("invalid schema or update results: %+v", actual)
@@ -472,8 +430,8 @@ func TestProjectCodeModeFeatureDraftContract(t *testing.T) {
 	}
 	before := actual.Before.Items[0]
 	description := "Export only the selected cards as CSV."
-	if before.codeModeTaskRef != actual.Created || before.Status != "draft" || before.Title != "Export selected cards" || before.Description != description ||
-		before.Priority != "P1" || before.Acceptance != "- The CSV contains the selected cards." || before.AcceptanceTruncated || before.LinkedExecution {
+	if before.codeModeCardRef != actual.Created || before.Status != "draft" || before.Title != "Export selected cards" || before.Description != description ||
+		before.Priority != "P1" || before.Acceptance != "- The CSV contains the selected cards." || before.AcceptanceTruncated {
 		t.Fatalf("unexpected new feature draft: %+v", before)
 	}
 	if len(actual.After.Items) != 1 || actual.After.Next != "" {
@@ -481,34 +439,34 @@ func TestProjectCodeModeFeatureDraftContract(t *testing.T) {
 	}
 	after := actual.After.Items[0]
 	prefix := "- " + strings.Repeat("a", 253)
-	if after.codeModeTaskRef != actual.Edited || after.Acceptance != prefix || !after.AcceptanceTruncated || !utf8.ValidString(after.Acceptance) {
+	if after.codeModeCardRef != actual.Edited || after.Acceptance != prefix || !after.AcceptanceTruncated || !utf8.ValidString(after.Acceptance) {
 		t.Fatalf("invalid acceptance preview after edit: %+v", after)
 	}
 	checkBoard := func(version int, wantAcceptance string) {
 		t.Helper()
-		board, err := a.taskStore().Board(u.ID, p.ID)
+		board, err := a.kanbanStore().Board(u.ID, p.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(board.Items) != 1 || len(board.Tasks) != 0 {
-			t.Fatalf("expected exactly one planning item and no executions, got %d items and %d tasks", len(board.Items), len(board.Tasks))
+		if len(board.Items) != 1 {
+			t.Fatalf("expected exactly one planning item, got %d", len(board.Items))
 		}
 		item := board.Items[0]
 		if item.ID != actual.Created.ID || item.Version != version || item.ContentVersion != version || item.Title != "Export selected cards as CSV" ||
-			item.Description != description || item.Priority != "P1" || item.Status != "draft" || item.Task != "" || item.Acceptance != wantAcceptance {
+			item.Description != description || item.Priority != "P1" || item.Status != "draft" || item.Acceptance != wantAcceptance {
 			t.Fatalf("unexpected saved draft at version %d: %+v", version, item)
 		}
 	}
 	checkBoard(3, prefix+strings.Repeat("果", 2645)+"bb")
-	var cleared codeModeTaskRef
-	execute(fmt.Sprintf(`return await api.call("tasks.update", {id: %q, version: %d, acceptance: ""});`, actual.Edited.ID, actual.Edited.Version), &cleared)
+	var cleared codeModeCardRef
+	execute(fmt.Sprintf(`return await api.call("kanban.update", {id: %q, version: %d, acceptance: ""});`, actual.Edited.ID, actual.Edited.Version), &cleared)
 	if cleared.ID != actual.Created.ID || cleared.Version != 4 {
 		t.Fatalf("unexpected cleared card ref: %+v", cleared)
 	}
 	checkBoard(4, "")
 }
 
-func TestProjectCodeModeTaskListBoundsEscapedText(t *testing.T) {
+func TestProjectCodeModeCardListBoundsEscapedText(t *testing.T) {
 	s := testStore(t)
 	u := testUser(t, s, "code-mode-large-page")
 	p := testProject(t, s, u)
@@ -516,20 +474,20 @@ func TestProjectCodeModeTaskListBoundsEscapedText(t *testing.T) {
 	a := &App{store: s}
 	preview := strings.Repeat("<", 256)
 	for range 10 {
-		if _, err := a.taskStore().SaveItem(u.ID, p.ID, taskflow.Item{
+		if _, err := a.kanbanStore().SaveItem(u.ID, p.ID, kanban.Item{
 			Title: strings.Repeat("<", 640), Description: preview, Acceptance: preview,
 		}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	list := projectCapabilityMap(a, grant)["tasks.list"].Call
+	list := projectCapabilityMap(a, grant)["kanban.list"].Call
 	seen := map[string]bool{}
 	for cursor := ""; ; {
 		v, err := list(t.Context(), json.RawMessage(fmt.Sprintf(`{"after":%q}`, cursor)))
 		if err != nil {
 			t.Fatal(err)
 		}
-		page := v.(taskflow.Page[codeModeTaskCard])
+		page := v.(kanban.Page[codeModeCardCard])
 		encoded, err := json.Marshal(page)
 		if err != nil || len(encoded) > 64<<10 || len(page.Items) == 0 {
 			t.Fatalf("invalid list page: %d cards, %d JSON bytes, %v", len(page.Items), len(encoded), err)
@@ -560,8 +518,8 @@ func TestProjectCodeModeFiltersCardsAndReadsVersionedRequirements(t *testing.T) 
 	other := testProject(t, s, u)
 	grant := codeModeProjectTestGrant(t, s, u, p)
 	a := &App{store: s}
-	store := a.taskStore()
-	cards := []taskflow.Item{{Title: "Draft", Description: strings.Repeat("需求。", 800), Acceptance: "验证。"},
+	store := a.kanbanStore()
+	cards := []kanban.Item{{Title: "Draft", Description: strings.Repeat("需求。", 800), Acceptance: "验证。"},
 		{Title: "Ready", Status: "ready"}, {Title: "Archived", Archived: true}, {Title: "Deleted", Deleted: true}}
 	for i, card := range cards {
 		var err error
@@ -570,28 +528,28 @@ func TestProjectCodeModeFiltersCardsAndReadsVersionedRequirements(t *testing.T) 
 			t.Fatal(err)
 		}
 	}
-	foreign, err := store.SaveItem(u.ID, other.ID, taskflow.Item{Title: "Foreign draft"})
+	foreign, err := store.SaveItem(u.ID, other.ID, kanban.Item{Title: "Foreign draft"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	caps := projectCapabilityMap(a, grant)
 	for _, filter := range []struct {
 		status    string
-		card      taskflow.Item
+		card      kanban.Item
 		truncated bool
 	}{{"draft", cards[0], true}, {"ready", cards[1], false}} {
-		value, err := caps["tasks.list"].Call(t.Context(), json.RawMessage(fmt.Sprintf(`{"status":%q,"limit":1}`, filter.status)))
+		value, err := caps["kanban.list"].Call(t.Context(), json.RawMessage(fmt.Sprintf(`{"status":%q,"limit":1}`, filter.status)))
 		if err != nil {
 			t.Fatal(err)
 		}
-		page := value.(taskflow.Page[codeModeTaskCard])
+		page := value.(kanban.Page[codeModeCardCard])
 		if len(page.Items) != 1 || page.Items[0].ID != filter.card.ID || page.Next != "" || page.Items[0].DescriptionTruncated != filter.truncated {
 			t.Fatalf("unexpected %s page: %+v", filter.status, page)
 		}
 	}
 	card := cards[0]
-	read := caps["tasks.read"].Call
-	if _, err := read(t.Context(), json.RawMessage(fmt.Sprintf(`{"id":%q}`, foreign.ID))); !errors.Is(err, taskflow.ErrNotFound) {
+	read := caps["kanban.read"].Call
+	if _, err := read(t.Context(), json.RawMessage(fmt.Sprintf(`{"id":%q}`, foreign.ID))); !errors.Is(err, kanban.ErrNotFound) {
 		t.Fatalf("cross-project read returned %v", err)
 	}
 	value, err := read(t.Context(), json.RawMessage(fmt.Sprintf(`{"id":%q,"version":%d}`, card.ID, card.Version)))
@@ -609,7 +567,7 @@ func TestProjectCodeModeFiltersCardsAndReadsVersionedRequirements(t *testing.T) 
 	if _, err := store.SaveItem(u.ID, p.ID, card); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := read(t.Context(), json.RawMessage(more)); !errors.Is(err, taskflow.ErrConflict) {
+	if _, err := read(t.Context(), json.RawMessage(more)); !errors.Is(err, kanban.ErrConflict) {
 		t.Fatalf("stale read cursor returned %v", err)
 	}
 }
@@ -622,14 +580,14 @@ func TestProjectCodeModeChecksCurrentProjectPermissions(t *testing.T) {
 	grant := codeModeProjectTestGrant(t, s, member, p)
 	a := &App{store: s}
 	caps := projectCapabilityMap(a, grant)
-	if caps["tasks.create"].Call == nil {
+	if caps["kanban.create"].Call == nil {
 		t.Fatal("member should initially be able to edit unconfigured planning")
 	}
 	if result, err := a.searchCodeMode(grant, json.RawMessage(`{"query":"看板"}`)); err != nil || result.Total != 4 {
 		t.Fatalf("could not discover Kanban with Chinese search: %+v, %v", result, err)
 	}
 	feature, err := a.searchCodeMode(grant, json.RawMessage(`{"query":"feature draft","limit":1,"include_schema":true}`))
-	if err != nil || len(feature.Capabilities) != 1 || feature.Capabilities[0].ID != "tasks.create" {
+	if err != nil || len(feature.Capabilities) != 1 || feature.Capabilities[0].ID != "kanban.create" {
 		t.Fatalf("could not discover feature draft creation: %+v, %v", feature, err)
 	}
 	fields := feature.Capabilities[0].InputSchema["properties"].(map[string]any)
@@ -638,20 +596,21 @@ func TestProjectCodeModeChecksCurrentProjectPermissions(t *testing.T) {
 	}
 	plan := grant
 	plan.plan = true
-	if result, err := a.searchCodeMode(plan, json.RawMessage(`{"query":"看板"}`)); err != nil || result.Total != 2 || result.Capabilities[0].ID != "tasks.list" || result.Capabilities[1].ID != "tasks.read" {
+	if result, err := a.searchCodeMode(plan, json.RawMessage(`{"query":"看板"}`)); err != nil || result.Total != 2 || result.Capabilities[0].ID != "kanban.list" || result.Capabilities[1].ID != "kanban.read" {
 		t.Fatalf("Plan mode should discover only Kanban reads: %+v, %v", result, err)
 	}
-	if _, err := s.ConfigureProjectTasks(taskflow.ProjectConfig{Project: p.ID, Owner: owner.ID}); err != nil {
+	p.MemberOwnAccess = map[string]string{member.ID: "read-only"}
+	if _, err := s.SaveProject(p); err != nil {
 		t.Fatal(err)
 	}
 	restricted := projectCapabilityMap(a, grant)
-	if restricted["tasks.create"].Call != nil || restricted["tasks.update"].Call != nil || restricted["tasks.list"].Call == nil || restricted["wiki.read"].Call == nil {
+	if len(restricted) != 0 {
 		t.Fatalf("discovery ignored the new board ACL: %v", restricted)
 	}
-	if _, err := caps["tasks.create"].Call(t.Context(), json.RawMessage(`{"title":"No longer allowed"}`)); !errors.Is(err, taskflow.ErrPermission) {
+	if _, err := caps["kanban.create"].Call(t.Context(), json.RawMessage(`{"title":"No longer allowed"}`)); !errors.Is(err, kanban.ErrPermission) {
 		t.Fatalf("stale capability ignored the new board ACL: %v", err)
 	}
-	plugin, err := s.createProjectPluginChat(member.ID, p.ID, model.BackendCodex, "wiki")
+	plugin, err := s.createProjectPluginChat(owner.ID, p.ID, model.BackendCodex, "wiki")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -667,8 +626,8 @@ func TestProjectCodeModeChecksCurrentProjectPermissions(t *testing.T) {
 	if len(a.projectCodeModeCapabilities(grant)) != 0 {
 		t.Fatal("removed project member still has capabilities")
 	}
-	for id, args := range map[string]string{"wiki.read": `{"path":"guide.md"}`, "tasks.list": `{}`} {
-		if _, err := restricted[id].Call(t.Context(), json.RawMessage(args)); !errors.Is(err, taskflow.ErrPermission) {
+	for id, args := range map[string]string{"wiki.read": `{"path":"guide.md"}`, "kanban.list": `{}`} {
+		if _, err := caps[id].Call(t.Context(), json.RawMessage(args)); !errors.Is(err, kanban.ErrPermission) {
 			t.Fatalf("%s stale capability ignored revoked membership: %v", id, err)
 		}
 	}

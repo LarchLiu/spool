@@ -109,7 +109,7 @@ final class NativeChatState {
 
     private static boolean capability(JSONObject chat, String key) {
         return chat != null && chat.optBoolean(key, !"meetings".equals(chat.optString("project_plugin"))
-                && !"project_task".equals(chat.optString("origin_kind")) && chat.optBoolean("can_control"));
+                && chat.optBoolean("can_control"));
     }
 
     static void copyCapabilities(JSONObject target, JSONObject source) {
@@ -123,7 +123,7 @@ final class NativeChatState {
         nullable(result, next, "updated_at");
         put(result, "automation_chat", coalesce(next, "automation_chat", false));
         put(result, "project_plugin", coalesce(next, "project_plugin", previous.opt("project_plugin")));
-        for(String key:new String[]{"origin_kind","task_id","session_role"})put(result,key,coalesce(next,key,previous.opt(key)));
+        put(result, "origin_kind", coalesce(next, "origin_kind", previous.opt("origin_kind")));
         for (String key : new String[] {"collaborator_ids", "artifacts"}) put(result, key, coalesce(next, key, new JSONArray()));
         return result;
     }

@@ -6,9 +6,9 @@ import { ApplicationBoundary } from "./application-boundary";
 import { parsePreferences, preferencesStorageKey } from "./preferences";
 import { usePresentation } from "./use-presentation";
 import type { Project } from "./types";
-import { KanbanBoard } from "./taskflow/board";
+import { KanbanBoard } from "./kanban/board";
 import "./style.css";
-import "./taskflow/workspace.css";
+import "./kanban/common.css";
 import {
   isDesktopChat,
   subscribeDesktopNotifications,
@@ -45,7 +45,6 @@ function Page() {
     id: query.get("item") || "",
     request: 0,
   });
-  const [taskLink, setTaskLink] = useState("");
   useEffect(() => {
     let active = true;
     const controller = new AbortController();
@@ -125,25 +124,6 @@ function Page() {
       account={data.account}
       project={data.project}
       t={t}
-      workspaceLink={taskLink}
-      openTask={(task) => {
-        const params = new URLSearchParams({
-          view: "tasks",
-          project: task.project_id,
-        });
-        if (task.id) params.set("task", task.id);
-        const href = appURL("/") + "?" + params;
-        const opened = window.open(href, "spool-workspace-" + data.account);
-        // The desktop host opens the task in the main window and cancels the
-        // popup, so a null result there does not mean popups were blocked.
-        if (isDesktopChat()) {
-          setTaskLink("");
-        } else if (opened) {
-          opened.opener = null;
-          opened.focus();
-          setTaskLink("");
-        } else setTaskLink(href);
-      }}
     />
   ) : (
     <main className="loading">

@@ -183,11 +183,10 @@ func decodeCodeModeArgs(raw json.RawMessage, dst any) error {
 }
 
 func allowsAgentCodeMode(chat chatmodel.Session) bool {
-	return !chat.AutomationChat && (chat.OriginKind == "user" || chat.OriginKind == "local" || chat.OriginKind == "project_task")
+	return !chat.AutomationChat && (chat.OriginKind == "user" || chat.OriginKind == "local")
 }
 
-// 发现和每次调用都复核登录与会话权限。看板 Run 没有登录凭证，
-// 用当前任务、回合和所有者的项目权限绑定。
+// 发现和每次调用都复核登录与会话权限。
 func (a *App) codeModeSession(grant agentMCPGrant) (chatmodel.Session, error) {
 	if grant.messageTask != nil {
 		return a.agentTaskMessageSession(grant)
@@ -207,20 +206,9 @@ func (a *App) codeModeSession(grant agentMCPGrant) (chatmodel.Session, error) {
 			return chatmodel.Session{}, errors.New("The originating turn has ended")
 		}
 	}
-	switch {
-	case grant.task:
-		task, run, err := a.taskStore().SessionTask(grant.chat)
-		if err != nil || task.Owner != grant.identity.User.ID || task.Run != run.ID || run.Turn != grant.turn || run.Status != "running" || task.Phase == "stopping" || !a.store.CanCreateChat(task.Owner, task.Project) {
-			return chatmodel.Session{}, errors.New("Task run access denied")
-		}
-	default:
-		if chat.OriginKind == "project_task" {
-			return chatmodel.Session{}, errors.New("Conversation does not allow these tools")
-		}
-		id, err := a.store.authenticateHash(grant.identity.TokenHash)
-		if err != nil || id.User.ID != grant.identity.User.ID || id.User.SourceServerID != "" {
-			return chatmodel.Session{}, errors.New("Source login is no longer active")
-		}
+	id, err := a.store.authenticateHash(grant.identity.TokenHash)
+	if err != nil || id.User.ID != grant.identity.User.ID || id.User.SourceServerID != "" {
+		return chatmodel.Session{}, errors.New("Source login is no longer active")
 	}
 	return chat, nil
 }
@@ -236,9 +224,6 @@ func (a *App) codeModeCapabilities(grant agentMCPGrant) ([]codeModeCapability, e
 	}
 	if grant.messageTask != nil {
 		return a.childAgentMessageCapabilities(grant), nil
-	}
-	if grant.task {
-		return a.taskRunCodeModeCapabilities(grant, chat.SessionRole), nil
 	}
 	capabilities := a.projectCodeModeCapabilities(grant)
 	capabilities = append(capabilities, a.meetingCodeModeCapabilities(grant, chat.ProjectID)...)
@@ -402,7 +387,7 @@ func (a *App) executeCodeMode(ctx context.Context, grant agentMCPGrant, raw json
 				if err != nil {
 					return nil, err
 				}
-				if !current.task && current.messageTask == nil && current.plan && cap.Access != "read" {
+				if current.messageTask == nil && current.plan && cap.Access != "read" {
 					return nil, errors.New("This turn is read-only")
 				}
 				return cap.Call(ctx, args)

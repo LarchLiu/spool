@@ -294,7 +294,7 @@ func (a *App) callParentAgentMessage(ctx context.Context, grant agentMCPGrant, o
 		return nil, err
 	}
 	authorize := func(operation string) error {
-		if grant.token == "" || grant.task || grant.messageTask != nil {
+		if grant.token == "" || grant.messageTask != nil {
 			return errAgentTaskMessageAccess
 		}
 		return a.authorizeFederationCodeMode(grant, operation)

@@ -72,6 +72,8 @@ const address=()=>document.querySelector('input[aria-label="公网地址"]') || 
 createRoot(document.getElementById('root')).render(<SettingsApp/>);
 (async()=>{
   await until(detect);
+  const appearanceGroup = document.querySelector('[data-section="Appearance"]').closest('.settings-nav-group');
+  check(appearanceGroup.querySelector('p').textContent === '应用', 'Appearance is an application setting');
   check(detect().textContent==='检测' && detect().disabled,'Detect label and empty-address disabled state');
   check(!document.querySelector('.settings-advanced').open,'Advanced configuration starts collapsed');
   const input=address();input.focus();
@@ -123,7 +125,7 @@ createRoot(document.getElementById('root')).render(<SettingsApp/>);
   await until(()=>!data.status.WebDetecting);
   oldRelease();
   check(data.settings.public_url==='https://spool.example.test' && !data.status.WebProxyCheck,'An edit cancels old detection without changing the saved input');
-  await fetch('/report',{method:'POST',body:JSON.stringify({ok:true,checks:21})});
+  await fetch('/report',{method:'POST',body:JSON.stringify({ok:true,checks:22})});
 })().catch(async error=>{await fetch('/report',{method:'POST',body:JSON.stringify({error:String(error)})})});
 `;
 let javascript, css;

@@ -273,7 +273,6 @@ func (s *Service) startWithSettingsLocked(settings Settings) error {
 	app.adb = s.adb
 	app.startLocalSessionSync()
 	app.startIssueScheduler(s.lease)
-	app.startProjectTasks()
 	app.startMeetingWorker()
 	app.startFederation()
 	app.desktopCodeMode = &s.desktopCodeModeHost

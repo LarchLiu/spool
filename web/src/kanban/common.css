@@ -1,0 +1,140 @@
+.tf-modal :where(button:not(.custom-select-trigger):not(.segmented-tab)),
+.tf-board :where(button:not(.custom-select-trigger):not(.segmented-tab)) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 6px 11px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--elevated);
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.tf-modal button:hover:not(:disabled):where(:not(.segmented-tab)),
+.tf-board button:hover:not(:disabled):where(:not(.segmented-tab)) {
+  background: var(--hover);
+}
+.tf-modal .tf-primary,
+.tf-board .tf-primary {
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+  border-color: transparent;
+}
+:is(.tf-modal, .tf-board) .tf-primary:hover:not(:disabled) {
+  background: var(--color-primary-hover);
+}
+.tf-modal button:disabled,
+.tf-board button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.tf-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex-wrap: wrap;
+}
+.tf-toolbar h2,
+.tf-toolbar strong {
+  margin-right: auto;
+}
+.tf-toolbar .icon {
+  padding: 6px;
+  border-color: transparent;
+}
+:is(.tf-modal, .tf-board)
+  :is(input:where(:not([type="checkbox"])), select, textarea) {
+  font: inherit;
+  color: inherit;
+  background: var(--input);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 6px 10px;
+  min-height: 32px;
+  min-width: 0;
+  max-width: 100%;
+}
+.tf-modal label,
+.tf-board label {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  font-size: 12px;
+  margin-bottom: 14px;
+}
+.tf-modal label:has(input[type="checkbox"]) {
+  flex-direction: row;
+  align-items: center;
+}
+.tf-status {
+  font-size: 10px;
+  padding: 3px 6px;
+  border-radius: 5px;
+  background: light-dark(#edf1f7, #2c3542);
+  color: light-dark(#4f6e9b, #9eb9de);
+}
+.tf-status[data-status="done"] {
+  background: light-dark(#edf5ee, #28392d);
+  color: light-dark(#34704b, #91c99e);
+}
+.tf-status[data-status="review"],
+.tf-status[data-status="blocked"] {
+  background: light-dark(#faf2e4, #3d3527);
+  color: light-dark(#986727, #dfba7a);
+}
+.tf-error {
+  color: var(--error-text);
+  padding: 10px 15px;
+  white-space: pre-wrap;
+}
+.tf-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: #0005;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  padding: 20px;
+}
+.tf-modal {
+  background: var(--surface);
+  color: var(--text);
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  padding: 24px;
+  max-width: 660px;
+  width: 100%;
+  max-height: 90dvh;
+  overflow: auto;
+  box-shadow: 0 15px 50px #0002;
+}
+.tf-modal textarea {
+  min-height: 80px;
+  resize: vertical;
+}
+.tf-modal > .tf-toolbar {
+  margin-bottom: 20px;
+}
+.tf-modal > .tf-toolbar:first-child {
+  margin-bottom: 16px;
+}
+.tf-modal > .tf-toolbar > h2 {
+  margin-block: 0;
+}
+.tf-modal h2 {
+  font-size: 18px;
+}
+
+@media (max-width: 900px) {
+  .tf-modal-backdrop {
+    padding: 8px;
+  }
+  .tf-modal {
+    max-height: 96dvh;
+    padding: 17px;
+  }
+}

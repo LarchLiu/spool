@@ -12,7 +12,7 @@ import (
 
 	"spool/internal/builtinskills"
 	"spool/internal/model"
-	"spool/internal/taskflow"
+	"spool/internal/kanban"
 )
 
 func TestWikiSkillCodeModeReturnsBundledInstructionsOnly(t *testing.T) {
@@ -142,7 +142,7 @@ func TestWikiSkillCodeModePlanAndProjectScope(t *testing.T) {
 	if got, err := a.searchCodeMode(grant, json.RawMessage(query)); err == nil || got.Total != 0 {
 		t.Fatalf("removed project member discovered the capability: %+v, %v", got, err)
 	}
-	if _, err := stale.Call(t.Context(), json.RawMessage(`{"action":"ask"}`)); !errors.Is(err, taskflow.ErrPermission) {
+	if _, err := stale.Call(t.Context(), json.RawMessage(`{"action":"ask"}`)); !errors.Is(err, kanban.ErrPermission) {
 		t.Fatalf("stale capability ignored project revocation: %v", err)
 	}
 }

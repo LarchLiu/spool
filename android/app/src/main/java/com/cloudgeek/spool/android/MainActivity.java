@@ -270,8 +270,8 @@ public final class MainActivity extends Activity {
     private final Runnable meetingListener = this::updateMeetingIndicators;
     private Runnable meetingPermission;
     private String meetingReturnToken = "";
-    private final java.util.Map<String,JSONObject> taskNavigationStates=new java.util.HashMap<>();
-    private String taskNavigationKey="";
+    private final java.util.Map<String,JSONObject> kanbanNavigationStates=new java.util.HashMap<>();
+    private String kanbanNavigationKey="";
     private NativeChatAttachments wikiAttachments;
     private NativeProjectUpload projectUpload;
     private NativeFileModel fileState;
@@ -3019,7 +3019,7 @@ public final class MainActivity extends Activity {
             JSONObject metadata = at(incoming, i);
             if (!cache.chatID.equals(metadata.optString("id"))) continue;
             cache.chat = NativeChatState.copy(cache.chat);
-            for (String field : new String[] {"title", "participants", "origin_kind", "task_id", "session_role"}) NativeChatState.put(cache.chat, field, metadata.opt(field));
+            for (String field : new String[] {"title", "participants", "origin_kind"}) NativeChatState.put(cache.chat, field, metadata.opt(field));
             NativeChatState.copyCapabilities(cache.chat, metadata);
             break;
         }
@@ -3644,8 +3644,6 @@ public final class MainActivity extends Activity {
         next.chatOptions((value, anchor) -> openChatOptions(value, anchor, false));
         next.projectPlugins(this::openProjectPlugin);
         next.localRecordingsAction(this::openLocalRecordings);
-        next.taskRead(this::readProjectFile);
-        next.taskNavigate((project,task)->{openProjectPlugin(NativeProjectPlugins.TASKS,project);if(projectPluginWindow instanceof NativeTaskWorkspace)((NativeTaskWorkspace)projectPluginWindow).selectTask(task);});
         return next;
     }
 
@@ -4943,8 +4941,7 @@ public final class MainActivity extends Activity {
             stopVoiceCapture();
         } else {
             if (meetingCapture.busyOnDevice() || !asrReady || !foreground || settingsOpen || routeLoginRequired || !writable()
-                    || remoteAgents != null && remoteAgents.targeted()
-                    || chat != null && "project_task".equals(chat.optString("origin_kind"))) return;
+                    || remoteAgents != null && remoteAgents.targeted()) return;
             voiceMode = true;
             voiceInputScope = new NativeGoalRequest(authEpoch, selectionEpoch, selectionKey(), "");
         }
@@ -4955,7 +4952,6 @@ public final class MainActivity extends Activity {
         if (meetingCapture.busyOnDevice() || !asrReady || !foreground || destroyed || settingsOpen || routeLoginRequired || client == null || composer == null
                 || !writable() || busy || delivering() || voiceSend != null || voiceRecorder != null || projectID.isEmpty()) return false;
         if (remoteAgents != null && remoteAgents.targeted()) return false;
-        if (chat != null && "project_task".equals(chat.optString("origin_kind"))) return false;
         JSONObject active = NativeChatState.runningTurn(chat);
         return active != null ? !chatID.isEmpty() && pendingSend == null && !active.optString("id").startsWith("pending-")
                 : (chat == null || !"running".equals(chat.optString("status"))) && selectedAgentAvailable() && permissionReady();
@@ -7302,19 +7298,17 @@ public final class MainActivity extends Activity {
             return;
         }
         closeDrawer(); closeProjectPlugin();
-        if (NativeProjectPlugins.TASKS.equals(plugin) && voicePlayer != null) voicePlayer.stopAll();
         String name = project;
         for (int i=0;i<projects.length();i++) if (projects.optJSONObject(i).optString("id").equals(project)) name = projects.optJSONObject(i).optString("name");
         projectPluginWindow = NativeProjectPlugins.open(plugin, ui, project, user.optString("id"), name, serverProfiles.active() == null ? "Spool" : serverProfiles.active().displayName(), this::readProjectFile, this::requestProjectFile, this::openExternalLink);
-        if (projectPluginWindow instanceof NativeTaskWorkspace) {
-            NativeTaskWorkspace taskWindow=(NativeTaskWorkspace)projectPluginWindow;
-            taskNavigationKey=new JSONArray().put(serverProfiles.selected).put(user.optString("id")).put(plugin).put(project).toString();
-            taskWindow.restoreNavigation(taskNavigationStates.get(taskNavigationKey));
-            taskWindow.openSession=this::openChat;
+        if (projectPluginWindow instanceof NativeKanbanWorkspace) {
+            NativeKanbanWorkspace kanbanWindow=(NativeKanbanWorkspace)projectPluginWindow;
+            kanbanNavigationKey=new JSONArray().put(serverProfiles.selected).put(user.optString("id")).put(plugin).put(project).toString();
+            kanbanWindow.restoreNavigation(kanbanNavigationStates.get(kanbanNavigationKey));
             wikiAttachments=new NativeChatAttachments(this,io);
-            taskWindow.attachmentPicker=wikiAttachments::pick;
-            int taskAccountEpoch=authEpoch;
-            taskWindow.exportFile=(data,fileName)->{if(projectPluginWindow==taskWindow&&taskWindow.isShowing()&&taskAccountEpoch==authEpoch)chooseDownload(data,fileName,taskAccountEpoch);};
+            kanbanWindow.attachmentPicker=wikiAttachments::pick;
+            int kanbanAccountEpoch=authEpoch;
+            kanbanWindow.exportFile=(data,fileName)->{if(projectPluginWindow==kanbanWindow&&kanbanWindow.isShowing()&&kanbanAccountEpoch==authEpoch)chooseDownload(data,fileName,kanbanAccountEpoch);};
         }
         if (projectPluginWindow instanceof NativeWikiReader) {
             wikiAttachments = new NativeChatAttachments(this, io);
@@ -7340,8 +7334,8 @@ public final class MainActivity extends Activity {
 
     private void closeProjectPlugin() {
         android.app.Dialog previous = projectPluginWindow; projectPluginWindow = null;
-        if(previous instanceof NativeTaskWorkspace&&!taskNavigationKey.isEmpty())taskNavigationStates.put(taskNavigationKey,((NativeTaskWorkspace)previous).navigationState());
-        taskNavigationKey="";
+        if(previous instanceof NativeKanbanWorkspace&&!kanbanNavigationKey.isEmpty())kanbanNavigationStates.put(kanbanNavigationKey,((NativeKanbanWorkspace)previous).navigationState());
+        kanbanNavigationKey="";
         if (wikiAttachments != null) { wikiAttachments.close(); wikiAttachments = null; }
         if (previous != null && previous.isShowing()) previous.dismiss();
     }

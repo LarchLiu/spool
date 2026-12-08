@@ -55,14 +55,8 @@ import { SessionNotificationIcon } from "./session-notification-icon";
 import { ProjectChatStatus } from "./project-chat-status";
 import type { SessionNotifications } from "./use-session-notifications";
 import type { Locale } from "./preferences";
-import { TaskNavigationButtons, TaskSessionToggle, TaskSessionTree, type TaskNavigation } from "./taskflow/sidebar";
-import { useTaskNavigationPreference } from "./taskflow/navigation-preferences";
 
 type Props = SidebarPins & {
-  taskScope?:string;
-  taskPreferenceScope?:string;
-  taskScreen?: "tasks";
-  onTaskNavigate?: (target: TaskNavigation) => void;
   user: User | null;
   account?: User | null;
   federationTargets?: FederationTarget[];
@@ -115,12 +109,9 @@ export function Sidebar(props: Props) {
   useLayoutEffect(() => {
     if (props.active) minuteClock.refresh();
   }, [props.active]);
-  const taskPreferenceScope = (props.user?.id || "") + ":" + (props.taskPreferenceScope || "");
-  const [taskModes, setTaskModes] = useTaskNavigationPreference<Record<string, boolean>>(taskPreferenceScope, "modes", {});
   const byProject = useMemo(() => {
     const groups = new Map<string, Chat[]>();
     for (const chat of chats) {
-      if (chat.origin_kind === "project_task") continue;
       const list = groups.get(chat.project_id) || [];
       list.push(chat);
       groups.set(chat.project_id, list);
@@ -129,10 +120,10 @@ export function Sidebar(props: Props) {
     return groups;
   }, [chats]);
   const pinned = useMemo(
-    () => pinnedSidebarChats(chats.filter(chat => chat.origin_kind !== "project_task"), props.pinned),
+    () => pinnedSidebarChats(chats, props.pinned),
     [chats, props.pinned],
   );
-  const recents = useMemo(() => sortedSidebarChats(chats.filter(chat => chat.origin_kind !== "project_task")), [chats]);
+  const recents = useMemo(() => sortedSidebarChats(chats), [chats]);
   useEffect(() => {
     if (!project) return;
     setExpanded((old) => new Set([...old, project]));
@@ -305,7 +296,6 @@ export function Sidebar(props: Props) {
             onDiscard={props.onDiscardLocalMeeting}
           />
         )}
-        {props.user && props.onTaskNavigate && <TaskNavigationButtons account={props.user.id+":"+(props.taskScope||"")} activeScreen={props.taskScreen} t={t} onNavigate={props.onTaskNavigate} />}
         {!props.user ? (
           <p className="nav-empty">
             {t(
@@ -387,7 +377,6 @@ export function Sidebar(props: Props) {
                         t={t}
                       />
                       <div className="project-actions">
-                        {props.onTaskNavigate && <TaskSessionToggle active={!!taskModes[p.id]} t={t} onClick={() => setTaskModes(old => ({ ...old, [p.id]: !old[p.id] }))} />}
                         <ProjectPluginActions
                           project={p.id}
                           name={p.name}
@@ -417,7 +406,7 @@ export function Sidebar(props: Props) {
                         id={"project-chats-" + p.id}
                         className="project-chats"
                       >
-                        {taskModes[p.id] && props.onTaskNavigate ? <TaskSessionTree account={(props.user?.id || "")+":"+(props.taskScope||"")} preferenceScope={taskPreferenceScope} project={p.id} chats={chats} t={t} onNavigate={props.onTaskNavigate} /> : <SidebarChatList
+                        {<SidebarChatList
                           chats={list}
                           limit={limit}
                           nested

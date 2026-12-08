@@ -104,22 +104,6 @@ func projectPluginPageBound(address, current string) bool {
 	return query.Encode() == entry.Query().Encode()
 }
 
-func projectPluginTaskNavigation(address, target string, request projectPluginRequest) (notificationTarget, bool) {
-	if request.ID != "kanban" || !chatNavigationAllowed(address, target) {
-		return notificationTarget{}, false
-	}
-	u, err := url.Parse(target)
-	entry, _ := url.Parse(address)
-	// LocalWebURL returns a bare origin; browsers serialize its root as "/".
-	if entry.Path == "" {
-		entry.Path = "/"
-	}
-	if err != nil || u.Path != entry.Path || u.Query().Get("view") != "tasks" || u.Query().Get("project") != request.Project || (u.Query().Get("task") != "" && !chatmodel.ValidID(u.Query().Get("task"))) {
-		return notificationTarget{}, false
-	}
-	return notificationTarget{URL: u.RequestURI(), User: request.Account}, true
-}
-
 func projectPluginMeetingChatNavigation(address, target string, request projectPluginRequest) (notificationTarget, bool) {
 	if request.ID != "meetings" || !chatNavigationAllowed(address, target) {
 		return notificationTarget{}, false
@@ -230,8 +214,8 @@ func (p *panel) openProjectPlugin(id string, chat *desktopServerChat, request pr
 		}
 	})
 	page.SetWindowOpenHandler(func(open mygo.WindowOpenRequest) *mygo.WindowOptions {
-		target, ok := projectPluginTaskNavigation(chat.address, open.URL, request)
-		if !ok && desktopMeetingPageAllowed(chat.address, page.URL(), request.Project, request.Account, true) {
+		target, ok := notificationTarget{}, false
+		if desktopMeetingPageAllowed(chat.address, page.URL(), request.Project, request.Account, true) {
 			target, ok = projectPluginMeetingChatNavigation(chat.address, open.URL, request)
 		}
 		if ok && chat.view != nil && chat.authenticated && p.serverChats[id] == chat {

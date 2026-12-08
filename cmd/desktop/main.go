@@ -112,9 +112,6 @@ type panel struct {
 	notificationReader     desktopNotificationReader
 	notificationRevision   uint64
 	notificationRefresh    bool
-	taskProjectRefresh     map[string]struct{}
-	taskProjectContext     context.Context
-	taskProjectCancel      context.CancelFunc
 	pendingNotification    *notificationTarget
 	localNotificationIDs   desktopNotificationIDs
 	sessionNotifications   []sessionNotification
@@ -595,7 +592,7 @@ func (p *panel) mainContent(c *ui.Context) {
 			}
 			ui.Text(c, "Spool").Bold().FontSize(16)
 			ui.Text(c, p.tr("Control Center")).FontSize(12)
-			for _, tab := range []string{"Chat", "Service", "Server trust", "People", "Projects", "Agents", "Assistants", "Online", "Appearance", "Network", "About"} {
+			for _, tab := range []string{"Chat", "Service", "Server trust", "People", "Projects", "Agents", "Online", "Appearance", "Network", "About"} {
 				c.Key("tab-" + tab)
 				button := ui.Button
 				if p.tab == tab {

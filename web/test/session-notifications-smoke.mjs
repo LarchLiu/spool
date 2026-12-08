@@ -240,7 +240,6 @@ try {
                 chats,
                 sidebar: { revision: 1, pinned: [chats[0].id] },
               });
-            if (endpoint === "/api/tasks/summary") return json({});
             if (endpoint === "/api/agents")
               return json([
                 {
