@@ -404,6 +404,9 @@ func (p *panel) probeEmbeddedChat(ctx context.Context) error {
 	if err := p.probeChatPresentation(ctx, page); err != nil {
 		return err
 	}
+	if err := p.probeDesktopFocus(ctx, view); err != nil {
+		return err
+	}
 	// Click the real login settings link. The native navigation guard
 	// must cancel it without unloading the page or creating another window.
 	if _, err := page.EvalContext(ctx, `document.querySelector('a.desktop-settings').click();`); err != nil {

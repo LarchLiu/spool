@@ -34,6 +34,7 @@ var desktopWebPanelChanged = mygo.NewEvent[desktopWebPanelStatus]("spool:web-pan
 
 type desktopWebPanel struct {
 	view         *mygo.WebView
+	focused      bool
 	request      desktopWebPanelRequest
 	command      string
 	status       desktopWebPanelStatus
@@ -296,6 +297,9 @@ func (p *panel) webPanelContent(c *ui.Context) {
 	width, height := c.Size()
 	b := chat.webPanel.request.Bounds
 	c.Key("web-panel-" + p.selectedDesktopServer())
-	ui.WebView(c, chat.webPanel.view).Absolute().Left(float32(b[0])*width).Top(float32(b[1])*height).
+	view := ui.WebView(c, chat.webPanel.view).Absolute().Left(float32(b[0])*width).Top(float32(b[1])*height).
 		Size(float32(b[2])*width, float32(b[3])*height)
+	// FocusWithin retains the native UI's logical focus while the application
+	// is inactive, so returning to Windows also restores this separate page.
+	chat.webPanel.focused = view.FocusWithin()
 }

@@ -370,7 +370,10 @@ func runDesktop() (runErr error) {
 		p.notificationEvents = service.SubscribeDesktopNotifications()
 		p.watchDesktopNotifications(done)
 		p.setDesktopNotificationFocused(p.window.IsFocused())
-		p.window.OnFocus(func() { p.setDesktopNotificationFocused(true) })
+		p.window.OnFocus(func() {
+			p.setDesktopNotificationFocused(true)
+			p.restoreDesktopFocus()
+		})
 		p.window.OnBlur(func() {
 			p.clearAttachmentDrag()
 			p.setDesktopNotificationFocused(false)
