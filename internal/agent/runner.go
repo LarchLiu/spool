@@ -44,8 +44,8 @@ type AgentRequest struct {
 	// history. DialogueReview uses a separate correction schema.
 	DialogueReview bool
 	EphemeralNotes bool
-	// BeforeTranscript is required for NotesOnly. It rechecks authorization
-	// after CLI initialization, immediately before submitting input.
+	// BeforeTranscript optionally rechecks authorization immediately before
+	// submitting input after CLI initialization. It is required for NotesOnly.
 	BeforeTranscript func(context.Context) error
 	// MeetingReceiver is the confirmed Codex inference endpoint for an isolated
 	// meeting turn. It is never inferred from a model ID or sent to a client.
@@ -78,7 +78,7 @@ func validateMeetingNotesRequest(request AgentRequest) error {
 	if request.MeetingReceiver != "" && (!request.NotesOnly || request.Backend != chatmodel.BackendCodex || !ValidCodexMeetingReceiver(request.MeetingReceiver)) {
 		return errCodexMeetingReceiver
 	}
-	if request.DialogueReview && request.EphemeralNotes || ephemeral && !request.NotesOnly || request.NotesOnly != (request.BeforeTranscript != nil) {
+	if request.DialogueReview && request.EphemeralNotes || ephemeral && !request.NotesOnly || request.NotesOnly && request.BeforeTranscript == nil {
 		return fmt.Errorf("meeting processing requires notes-only isolation and a transcript authorization check; no message was sent")
 	}
 	if request.NotesOnly && (!request.Backend.Valid() || !request.StageReadOnly || !request.ReapAfterTurn ||
