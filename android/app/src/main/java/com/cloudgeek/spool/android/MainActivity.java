@@ -85,6 +85,8 @@ public final class MainActivity extends Activity {
     private final Map<String, PushAttempt> pushAttempts = new HashMap<>();
     private final Map<String, PushRevocationAttempt> pushRevocationAttempts = new HashMap<>();
     private JSONObject pushReturn;
+    private record PushChatLookup(JSONObject note, int connection, int login) {}
+    private PushChatLookup pushChatLookup;
     private int pushNavigationEpoch = -1;
     private TextView pushSettingsStatusView;
     private NativeDialog pushSettingsDialog;
@@ -4079,24 +4081,29 @@ public final class MainActivity extends Activity {
         });
     }
 
-    private void openChat(String id) {
+    private void openChat(String id) { openChat(id, ""); }
+
+    private void openChat(String id, String authorizedProject) {
         dismissSessionNotification(id);
         boolean deferred = sidebarPageDeferred;
         closeDrawer(false); sidebarPageDeferred = false;
         if (deferred && id.equals(chatID)) { render(); startChat(); return; }
         if (id.equals(chatID)) { updatePushView(); return; }
-        selectChat(id);
+        selectChat(id, authorizedProject);
     }
 
     /** Restoring a selection from workspace data must preserve the user's open sidebar. */
-    private void selectChat(String id) {
+    private void selectChat(String id) { selectChat(id, ""); }
+
+    private void selectChat(String id, String authorizedProject) {
         if (id.equals(chatID)) return;
         goalNotice = goalError = "";
         leaveComposer();
         ++selectionEpoch;
         stopChat();
         chatID = id;
-        for (int i = 0; i < chats.length(); i++)
+        if (!authorizedProject.isEmpty()) projectID = authorizedProject;
+        else for (int i = 0; i < chats.length(); i++)
             if (at(chats, i).optString("id").equals(id)) projectID = at(chats, i).optString("project_id");
         stopHistory();
         chat = null;
@@ -7156,24 +7163,39 @@ public final class MainActivity extends Activity {
             // A parked workspace is not authority for this login; let the first
             // current snapshot settle its default selection before opening ours.
             if (pushNavigationEpoch != authEpoch) return;
-            pushReturn = null;
-            for (int i = 0; i < chats.length(); i++) {
-                JSONObject target = at(chats, i);
-                if (!targetChat.equals(target.optString("id"))) continue;
+            if (client == null) return;
+            PushChatLookup lookup = new PushChatLookup(note, generation, authEpoch);
+            if (lookup.equals(pushChatLookup)) return;
+            pushChatLookup = lookup;
+            int selection = selectionEpoch;
+            // 侧栏不包含委派子会话；由当前登录直接验证目标会话的访问权限。
+            api("/chats/" + Uri.encode(targetChat), null, value -> {
+                if (!finishPushChatLookup(lookup, true) || selection != selectionEpoch) return;
+                if (!NativePush.currentRoute(this, id, note.optString("route")) || !server.enabled
+                        || server.trusted() && !trustedProfileCurrent(server)) return;
+                if (!(value instanceof JSONObject target) || !targetChat.equals(target.optString("id"))) return;
                 String project = target.optString("project_id");
-                for (int p = 0; !project.isEmpty() && p < projects.length(); p++) {
-                    if (!project.equals(at(projects, p).optString("id"))) continue;
-                    closePeople(false);
-                    closeProjectPlugin();
-                    openChat(targetChat);
-                    return;
-                }
-                break;
-            }
+                if (project.isEmpty()) return;
+                closePeople(false);
+                closeProjectPlugin();
+                openChat(targetChat, project);
+            }, error -> finishPushChatLookup(lookup,
+                    error instanceof ApiFailure failure && (failure.status == 403 || failure.status == 404 || failure.status == 410)));
         } else {
             pushReturn = null;
             if (!peer.isEmpty()) openPeople(peer);
         }
+    }
+
+    private boolean finishPushChatLookup(PushChatLookup lookup, boolean consume) {
+        if (pushChatLookup != lookup) return false;
+        pushChatLookup = null;
+        JSONObject note = lookup.note();
+        if (pushReturn != note || !foreground || destroyed || routeLoginRequired || restoringSession
+                || pushNavigationEpoch != authEpoch || user == null || !note.optString("user").equals(user.optString("id"))
+                || !note.optString("server").equals(serverProfiles.selected)) return false;
+        if (consume) pushReturn = null;
+        return true;
     }
 
     private void openNotificationMeeting() {

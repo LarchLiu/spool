@@ -57,8 +57,10 @@ public class MainActivityPushTest {
                 ReflectionHelpers.callInstanceMethod(h.activity, "openPeople", ReflectionHelpers.ClassParameter.from(String.class, "user-bob"));
                 assertNotNull(h.get("peoplePanel"));
                 String server = h.<ServerProfiles>get("serverProfiles").selected;
+                MainActivityGoalTest.ShadowClient.responder = call -> readTarget(h, call, false);
                 JSONObject note = notice(h, server, "alice");
                 click(h, note);
+                h.io.run();
                 assertEquals("chat-two", h.<String>get("chatID"));
                 assertEquals("project-two", h.<String>get("projectID"));
                 assertNull(h.get("peoplePanel"));
@@ -78,25 +80,64 @@ public class MainActivityPushTest {
                 assertEquals(other.id, profiles.selected);
                 assertNotNull("The target remains pending until its login is restored", h.get("pushReturn"));
                 h.set("user", new JSONObject().put("id", "other-user"));
+                h.set("client", new spoolnet.Client("unused", "https://fixture.invalid"));
                 h.set("routeLoginRequired", false); h.set("restoringSession", false);
+                MainActivityGoalTest.ShadowClient.responder = call -> readTarget(h, call, true);
                 h.call("openPushReturn");
                 assertNotNull("Login alone cannot authorize a chat", h.get("pushReturn"));
-                navigation(h, true);
+                navigation(h, false);
                 Shadows.shadowOf(Looper.getMainLooper()).idle();
+                drain(h.io);
                 assertEquals("chat-two", h.<String>get("chatID"));
                 assertEquals("project-two", h.<String>get("projectID"));
                 assertNull(h.get("pushReturn"));
             } finally { NativePush.prefs(h.activity).edit().clear().commit(); }
         }
     }
-    @Test public void anAuthoritativeSnapshotCanRejectAnUnknownChat() throws Exception {
+    private String readTarget(MainActivityGoalTest.Harness h, java.util.List<String> call, boolean hidden) {
+        try {
+            if (!call.get(1).equals("/api/chats/chat-two")) return result(200);
+            assertEquals("GET", call.get(0));
+            JSONObject chat = h.chat("chat-two").put("project_id", "project-two");
+            if (hidden) chat.put("origin_kind", "agent_delegation").put("can_edit", false);
+            return result(200, chat);
+        } catch (Exception error) { throw new AssertionError(error); }
+    }
+    @Test public void hiddenDelegationOpensOnlyAfterTheChatReadAuthorizesIt() throws Exception {
+        for (int status : new int[] {200, 403, 404}) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            try {
+                String server = h.<ServerProfiles>get("serverProfiles").selected;
+                MainActivityGoalTest.ShadowClient.responder = call -> status == 200 ? readTarget(h, call, true) : result(status);
+                click(h, notice(h, server, "alice"));
+                assertNotNull(h.get("pushReturn"));
+                navigation(h, status == 403);
+                Shadows.shadowOf(Looper.getMainLooper()).idle();
+                h.call("openPushReturn");
+                assertEquals("chat-one", h.<String>get("chatID"));
+                assertNull(MainActivityGoalTest.ShadowClient.chatListener);
+                h.io.run();
+                assertEquals(1, MainActivityGoalTest.ShadowClient.calls.stream().filter(call -> call.get(1).equals("/api/chats/chat-two")).count());
+                assertEquals(status == 200 ? "chat-two" : "chat-one", h.<String>get("chatID"));
+                if (status == 200) {
+                    assertEquals("project-two", h.<String>get("projectID"));
+                    assertEquals(1, h.<JSONArray>get("chats").length());
+                }
+                assertNull(h.get("pushReturn"));
+            } finally { NativePush.prefs(h.activity).edit().clear().commit(); }
+        }
+    }
+    @Test public void anInFlightChatReadCannotOpenAfterItsNotificationRouteIsRevoked() throws Exception {
         try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
             try {
                 String server = h.<ServerProfiles>get("serverProfiles").selected;
-                click(h, notice(h, server, "alice"));
-                assertNotNull(h.get("pushReturn"));
                 navigation(h, false);
-                Shadows.shadowOf(Looper.getMainLooper()).idle();
+                MainActivityGoalTest.ShadowClient.responder = call -> {
+                    String response = readTarget(h, call, true);
+                    NativePush.prefs(h.activity).edit().clear().commit();
+                    return response;
+                };
+                click(h, notice(h, server, "alice"));
+                h.io.run();
                 assertEquals("chat-one", h.<String>get("chatID"));
                 assertNull(h.get("pushReturn"));
             } finally { NativePush.prefs(h.activity).edit().clear().commit(); }
