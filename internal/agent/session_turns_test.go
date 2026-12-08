@@ -50,6 +50,33 @@ func TestCodexUserEventAndResponseEchoesKeepRepeatedInputs(t *testing.T) {
 	}
 }
 
+func TestCodexUserEchoDoesNotTransferIdentityAcrossRecords(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rollout.jsonl")
+	response := func(id, role, text string) map[string]any {
+		return map[string]any{"type": "response_item", "payload": map[string]any{"type": "message", "id": id, "role": role, "content": []any{map[string]any{"type": "text", "text": text}}}}
+	}
+	event := func(id string) map[string]any {
+		return map[string]any{"type": "event_msg", "payload": map[string]any{"type": "item_completed", "item": map[string]any{
+			"type": "UserMessage", "id": "native-" + id, "client_id": id, "content": []any{map[string]any{"type": "text", "text": "same request"}},
+		}}}
+	}
+	writeTitleRecords(t, path, response("ordinary", "user", "same request"), response("reply", "assistant", "hello"), event("unpaired"),
+		response("response-id", "user", "same request"), event("steer"))
+	transcript, err := ParseSessionTranscript("codex", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, part := range transcript.Parts {
+		if part.Role == "user" {
+			ids = append(ids, part.NativeInputID)
+		}
+	}
+	if !slices.Equal(ids, []string{"ordinary", "steer"}) {
+		t.Fatalf("duplicate prose took an unrelated input's identity: %q", ids)
+	}
+}
+
 func TestCodexUserImageIsShownOnceWhateverRecordNamesIt(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "rollout.jsonl")
 	// The response item carries what the model was sent; the event names the

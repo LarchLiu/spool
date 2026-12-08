@@ -25,6 +25,7 @@ import { userName } from "../user-name";
 import type { ProfileSnapshot } from "../user-profiles";
 import type { Project } from "../types";
 import type { Translator } from "../i18n";
+import { RelatedChats } from "./related-chats";
 import { boardPath } from "./client";
 import type { Board, BoardItem, Collection, Item, SavedView } from "./types";
 import { MarkdownMessage } from "../markdown-message";
@@ -274,6 +275,7 @@ export function KanbanBoard({
   };
   const fresh = (): Item => ({
     id: "",
+    number: 0,
     project_id: project.id,
     version: 0,
     content_version: 0,
@@ -491,7 +493,9 @@ export function KanbanBoard({
       }
     >
       <button className="tf-card-open" onClick={() => openItem({ ...item })}>
-        <strong>{item.title}</strong>
+        <strong>
+          #{item.number} {item.title}
+        </strong>
         <span className="tf-card-meta">
           <span className="tf-card-priority" data-priority={item.priority}>
             {item.priority}
@@ -1047,7 +1051,9 @@ export function KanbanBoard({
                       {columns.map((column) => (
                         <td key={column}>
                           {column === "title" ? (
-                            <button>{item.title}</button>
+                            <button>
+                              #{item.number} {item.title}
+                            </button>
                           ) : column === "status" ? (
                             <span
                               className="tf-status"
@@ -1088,7 +1094,10 @@ export function KanbanBoard({
               }}
             >
               <div className="tf-toolbar">
-                <h2>{t("Item details")}</h2>
+                <h2>
+                  {draft.number ? `#${draft.number} ` : ""}
+                  {t("Item details")}
+                </h2>
                 <button
                   type="button"
                   className="icon"
@@ -1227,6 +1236,7 @@ export function KanbanBoard({
                         openItem({
                           ...draft,
                           id: "",
+                          number: 0,
                           version: 0,
                           content_version: 0,
                           status: "draft",
@@ -1248,6 +1258,16 @@ export function KanbanBoard({
                 </div>
               </fieldset>
             </form>
+            {draft.id && (
+              <RelatedChats
+                key={account + ":" + draft.id}
+                project={project.id}
+                item={draft}
+                account={account}
+                canCreate={project.can_create !== false}
+                t={t}
+              />
+            )}
           </aside>
         )}
       </div>

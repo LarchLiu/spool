@@ -124,6 +124,7 @@ final class NativeChatState {
         put(result, "automation_chat", coalesce(next, "automation_chat", false));
         put(result, "project_plugin", coalesce(next, "project_plugin", previous.opt("project_plugin")));
         put(result, "origin_kind", coalesce(next, "origin_kind", previous.opt("origin_kind")));
+        put(result, "kanban_item_ids", coalesce(next, "kanban_item_ids", previous.opt("kanban_item_ids")));
         for (String key : new String[] {"collaborator_ids", "artifacts"}) put(result, key, coalesce(next, key, new JSONArray()));
         return result;
     }
@@ -168,7 +169,7 @@ final class NativeChatState {
             if (kind.equals("metadata")) next = metadata(previous, data);
             else if (kind.equals("snapshot") && previous.optString("id").equals(data.optString("id")) && previous.optDouble("updated_at") <= data.optDouble("updated_at")) {
                 next = shallow(previous);
-                for (String key : new String[] {"title", "participants"}) nullable(next, data, key);
+                for (String key : new String[] {"title", "participants", "kanban_item_ids"}) nullable(next, data, key);
                 copyCapabilities(next, data);
             } else if (kind.equals("turn") && previous.optString("id").equals(chatID)
                     && previous.optDouble("updated_at", 0) <= data.optDouble("updated_at", 0)) {

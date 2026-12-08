@@ -21,6 +21,9 @@ func migrateTurnActorSchema(db *sql.DB) error {
 		{"turn_actors", "source_path", "TEXT NOT NULL DEFAULT ''"},
 		{"turn_actors", "source_anchor", "TEXT NOT NULL DEFAULT ''"},
 		{"turn_actions", "summary", "TEXT NOT NULL DEFAULT ''"},
+		{"kanban_steer_contexts", "inherited", "INTEGER NOT NULL DEFAULT 0"},
+		{"kanban_steer_contexts", "alias_input_id", "TEXT NOT NULL DEFAULT ''"},
+		{"kanban_steer_contexts", "alias_turn_id", "TEXT NOT NULL DEFAULT ''"},
 	} {
 		rows, err := tx.Query(`PRAGMA table_info(` + column.table + `)`)
 		if err != nil {
@@ -188,6 +191,9 @@ func (s *Store) attributeTurnsContext(ctx context.Context, chat *chatmodel.Sessi
 			turn.UserID = v.user
 			turn.Actions = append([]chatmodel.TurnAction(nil), byTurn[v.id]...)
 		}
+	}
+	if err := s.stripKanbanSteeringContext(chat); err != nil {
+		return err
 	}
 	if err := s.attributeInputs(chat); err != nil {
 		return err

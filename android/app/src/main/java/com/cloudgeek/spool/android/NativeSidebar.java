@@ -27,6 +27,22 @@ final class NativeSidebar extends LinearLayout {
     final NativeSidebarState state;
     private final NativeUi ui;
     private final Consumer<String> select, create;
+    private NativeKanbanNavigation kanban;
+    private BiConsumer<String,JSONObject> newItemChat = (project,item) -> {};
+    void kanban(NativeFileBrowser.Read read, BiConsumer<String,JSONObject> create) {
+        newItemChat=create; kanban=new NativeKanbanNavigation(read,()->post(()->{ if(active){signature=""; render();} }));
+    }
+    private final Runnable refreshKanban = this::refreshKanban;
+    private void refreshKanban() {
+        if(!this.active||kanban==null||!isAttachedToWindow()||!isShown())return;
+        for(String id:state.itemProjects)if(state.expanded.contains(id)) {
+            kanban.load(NativeKanbanNavigation.path(id),false);
+            JSONObject page=kanban.page(NativeKanbanNavigation.path(id)); JSONArray items=page==null?null:page.optJSONArray("items");
+            if(items!=null)for(int i=0;i<items.length();i++){String item=items.optJSONObject(i).optString("id");if(state.expandedItems.contains(id+":"+item))kanban.load(NativeKanbanNavigation.chats(id,item),false);}
+        }
+        postDelayed(refreshKanban,5000);
+    }
+    private void scheduleKanban(){removeCallbacks(refreshKanban);if(active&&kanban!=null&&isAttachedToWindow()&&isShown())postDelayed(refreshKanban,5000);}
     private BiConsumer<String,String> projectPlugins = (plugin, project) -> {};
     void projectPlugins(BiConsumer<String,String> action) { projectPlugins = action; }
     private NativeMeetingCapture.Snapshot meetingRecording;
@@ -116,6 +132,7 @@ final class NativeSidebar extends LinearLayout {
     }
 
     void bind(JSONObject user, JSONArray projects, JSONArray chats, String project, String chat, String backend, boolean posting, boolean cached) {
+        if(kanban!=null)kanban.scope(serverID+"\n"+user.optString("id"));
         this.user = user; this.projects = projects; this.chats = chats; this.project = project; this.chat = chat; this.backend = backend; this.posting = posting; this.cached = cached;
         state.select(project, chat, projects, chats);
         render();
@@ -194,9 +211,34 @@ final class NativeSidebar extends LinearLayout {
         if (ordered.isEmpty()) empty("No conversations yet.", nested);
         if (ordered.size() > 5) more(ordered.size() > limit ? "Show more" : "Show less", nested, "more:" + (project == null ? "recents" : project), () -> { state.moreChats(project, ordered.size()); render(); });
     }
+    private void itemList(String project, boolean canCreate) {
+        if(kanban==null)return;
+        String path=NativeKanbanNavigation.path(project); JSONObject page=kanban.page(path);
+        scheduleKanban();
+        if(page==null){String failure=kanban.error(path);if(failure.isEmpty()){empty("Loading…",true);kanban.load(path,false);}else{navigation.addView(ui.text(failure,12,ui.error));more("Retry",true,"retry:"+project,()->kanban.load(path,false));}return;}
+        String error=kanban.error(path); if(!error.isEmpty()) { TextView warning=ui.text(error,12,ui.error); navigation.addView(warning); }
+        JSONArray items=page.optJSONArray("items");
+        if(items==null||items.length()==0)empty("No active Kanban items",true);
+        if(items!=null)for(int i=0;i<items.length();i++) {
+            JSONObject item=items.optJSONObject(i); String id=item.optString("id"), key=project+":"+id; boolean open=state.expandedItems.contains(key);
+            NativeKanbanItemRow row=new NativeKanbanItemRow(ui,"#"+item.optInt("number")+" "+item.optString("title"),ui.t("New chat for {item}","item","#"+item.optInt("number")),open,!cached&&!posting&&canCreate,
+                ()->{if(!active)return;if(!state.expandedItems.add(key))state.expandedItems.remove(key);signature="";render();},
+                ()->{if(active&&!cached&&!posting)newItemChat.accept(project,item);});
+            row.toggle.setTag("kanban:"+key);
+            LayoutParams itemPosition=new LayoutParams(-1,-2);itemPosition.setMarginStart(ui.dp(24));navigation.addView(row,itemPosition);
+            if(open) {
+                String chatPath=NativeKanbanNavigation.chats(project,id);JSONObject linked=kanban.page(chatPath);
+                if(linked==null){String failure=kanban.error(chatPath);if(failure.isEmpty()){empty("Loading…",true);kanban.load(chatPath,false);}else{navigation.addView(ui.text(failure,12,ui.error));more("Retry",true,"retry:"+key,()->kanban.load(chatPath,false));}}
+                else {JSONArray related=linked.optJSONArray("items");if(related==null||related.length()==0)empty("No related chats",true);else for(int j=0;j<related.length();j++)chatRow(related.optJSONObject(j),true,"kanban-chat:"+id+":");if(!linked.optString("next_cursor").isEmpty())more("Show more",true,"more:"+key,()->kanban.load(chatPath,true));}
+            }
+        }
+        if(!page.optString("next_cursor").isEmpty())more("Show more",true,"more:kanban:"+project,()->kanban.load(path,true));
+        scheduleKanban();
+    }
     private void chatRow(JSONObject value, boolean nested, String prefix) {
         String id = value.optString("id");
         NativeChatLink row = new NativeChatLink(ui, value, nested, chat.equals(id), backend, person, () -> { if (!active || cached) return; state.expanded.add(value.optString("project_id")); select.accept(id); }); row.open.setEnabled(!cached); row.open.setTag(prefix + id); navigation.addView(row, new LayoutParams(-1, ui.dp(31))); chatRows.add(row);
+        if(prefix.startsWith("kanban-chat:"))row.setPadding(ui.dp(56),row.getPaddingTop(),row.getPaddingRight(),row.getPaddingBottom());
         row.notification(notifications.kind(id));
         View.OnLongClickListener options = view -> {
             if (!active || cached) return false;
@@ -209,6 +251,7 @@ final class NativeSidebar extends LinearLayout {
     private void render() {
         if (!active) return;
         StringBuilder next = new StringBuilder().append(serverID).append(serverLabel).append('\0').append(serverName).append(ServerProfiles.displayAccount(user)).append(project).append('\0').append(chat).append('\0').append(backend).append(posting).append(cached).append(state.projectLimit).append(state.recentLimit).append(state.expanded).append(state.chatLimits);
+        next.append(state.itemProjects).append(state.expandedItems);
         next.append(state.pinned).append(state.collapsed).append(localRecordingsAvailable);
         if (user.optString("id").isEmpty() && !cached) next.append(connectionAction);
         // Metadata signatures must never serialize transcript payloads or hidden agent catalogs.
@@ -256,6 +299,9 @@ final class NativeSidebar extends LinearLayout {
                 NativeProjectRow row = new NativeProjectRow(ui, () -> { if (!active) return; state.toggle(id); render(); }, () -> { if (active && !cached) create.accept(id); }, () -> { if (active && !cached) projectPlugins.accept(NativeProjectPlugins.WIKI, id); }); row.bind(value, open, posting || cached); row.toggle.setTag("project:" + id); row.create.setTag("new:" + id); row.wiki.setTag("wiki:" + id); row.wiki.setEnabled(!cached); row.wiki.setAlpha(cached ? .45f : 1f);
                 row.status(chats, notifications);
                 NativeUi.IconButton kanban=ui.icon("columns",14,ui.t("Kanban"),()->projectPlugins.accept(NativeProjectPlugins.KANBAN,id));
+                NativeUi.IconButton mode=ui.icon(state.itemProjects.contains(id)?"messages_square":"hash",14,ui.t(state.itemProjects.contains(id)?"Show project chats":"Show Kanban items"),()->{if(active){state.toggleItems(id);render();}});
+                mode.setTag("kanban-mode:"+id);
+                row.actions.addView(mode,new LayoutParams(ui.dp(27),ui.dp(27)));
                 NativeUi.IconButton meetings = ui.icon("audio_lines", 14, ui.t("meetings.openProject", "project", value.optString("name")),
                         () -> { if (active) projectPlugins.accept(NativeProjectPlugins.MEETINGS, id); });
                 meetings.setTag("meetings:" + id);
@@ -267,7 +313,7 @@ final class NativeSidebar extends LinearLayout {
                     action.setPadding(inset, inset, endInset, endInset);
                 row.actions.addView(kanban,new LayoutParams(actionSize,actionSize));
                 row.actions.addView(meetings,new LayoutParams(actionSize,actionSize));
-                navigation.addView(row, new LayoutParams(-1, ui.dp(31))); projectRows.add(row); if (open) {list(id,true);} navigation.addView(ui.space(5));
+                navigation.addView(row, new LayoutParams(-1, ui.dp(31))); projectRows.add(row); if (open) {if(state.itemProjects.contains(id))itemList(id,value.optBoolean("can_create",true));else list(id,true);} navigation.addView(ui.space(5));
             }
             if (projects.length() == 0) empty("No authorized projects", false);
             if (projects.length() > state.projectLimit) more("Show more", false, "more:projects", () -> { state.moreProjects(); render(); });
@@ -342,12 +388,12 @@ final class NativeSidebar extends LinearLayout {
         if (active) footer();
     }
     private void cancelScrollRestore() { if (restoreScroll != null) scroll.removeCallbacks(restoreScroll); restoreScroll = null; }
-    void deactivate() { active = false; epoch++; cancelScrollRestore(); removeCallbacks(refreshTimes); NativeCalendarClock.watch(getContext(), calendar, false); for (NativeChatLink row : chatRows) if (row.operators != null) row.operators.deactivate(); }
+    void deactivate() { active = false; removeCallbacks(refreshKanban); if(kanban!=null)kanban.close(); epoch++; cancelScrollRestore(); removeCallbacks(refreshTimes); NativeCalendarClock.watch(getContext(), calendar, false); for (NativeChatLink row : chatRows) if (row.operators != null) row.operators.deactivate(); }
     @Override public void onVisibilityAggregated(boolean visible) {
-        super.onVisibilityAggregated(visible);
+        super.onVisibilityAggregated(visible); scheduleKanban();
         NativeCalendarClock.watch(getContext(), calendar, active && visible && isAttachedToWindow());
     }
-    @Override protected void onAttachedToWindow() { super.onAttachedToWindow(); refreshTimes();  }
+    @Override protected void onAttachedToWindow() { super.onAttachedToWindow(); refreshTimes(); scheduleKanban();  }
     @Override protected void onVisibilityChanged(View changed, int visibility) { super.onVisibilityChanged(changed, visibility); refreshTimes(); }
     @Override protected void onWindowVisibilityChanged(int visibility) { super.onWindowVisibilityChanged(visibility); refreshTimes(); }
     @Override public void onWindowFocusChanged(boolean focused) { super.onWindowFocusChanged(focused); if (focused) refreshTimes(); }

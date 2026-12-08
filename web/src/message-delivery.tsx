@@ -2,6 +2,7 @@ import { CircleAlert, LoaderCircle } from "lucide-react";
 import type { Translator } from "./i18n";
 import type { Chat, VoiceMessage } from "./types";
 import type { DraftAttachment } from "./attachment-selection";
+import type { Item } from "./kanban/types";
 
 export type LocalDelivery = {
   id: string;
@@ -12,6 +13,7 @@ export type LocalDelivery = {
   delivery: "queue" | "steer";
   message: string;
   files: DraftAttachment[];
+  kanbanItems?: Item[];
   voice?: VoiceMessage;
   createdAt: number;
   status: "sending" | "failed";
@@ -36,13 +38,15 @@ export function DeliveryStatus({
   status,
   t,
   onEdit,
+  reason,
 }: {
   status: "sending" | "failed";
   t: Translator;
   onEdit?: () => void;
+  reason?: string;
 }) {
   return (
-    <span className={"message-delivery-status " + status} role="status">
+    <span className={"message-delivery-status " + status} role="status" title={reason}>
       {status === "sending" ? (
         <LoaderCircle size={12} aria-hidden="true" />
       ) : (

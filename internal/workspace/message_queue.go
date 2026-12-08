@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"spool/internal/agent"
+	"spool/internal/kanban"
 	chatmodel "spool/internal/model"
 )
 
@@ -40,6 +42,8 @@ type queuedMessage struct {
 	input     messageInput
 	options   chatmodel.CodexOptions
 	createdAt int64
+	// Reference failures require user intervention and never block the drain.
+	sendError string
 }
 
 func (m *queuedMessage) hasVoice() bool {
@@ -77,7 +81,7 @@ func (a *App) queuedMessages(chatID string) []chatmodel.QueuedMessage {
 	}
 	messages := make([]chatmodel.QueuedMessage, 0, len(queue))
 	for _, entry := range queue {
-		message := chatmodel.QueuedMessage{ID: entry.id, ClientMessageID: entry.input.ClientMessageID, UserID: entry.input.userID, Message: entry.input.Message, CreatedAt: entry.createdAt}
+		message := chatmodel.QueuedMessage{ID: entry.id, ClientMessageID: entry.input.ClientMessageID, UserID: entry.input.userID, Message: entry.input.Message, CreatedAt: entry.createdAt, SendError: entry.sendError, KanbanItemIDs: entry.input.KanbanItemIDs}
 		for _, file := range entry.input.files {
 			message.Attachments = append(message.Attachments, file.Name)
 		}
@@ -134,12 +138,12 @@ func (a *App) queueWhileRunning(chat chatmodel.Session, input messageInput, opti
 	return true, nil
 }
 
-// takeQueued removes one message, or the oldest when id is empty.
+// takeQueued removes one message by ID, or the oldest deliverable entry.
 func (a *App) takeQueued(chatID, id string) *queuedMessage {
 	a.queueMu.Lock()
 	defer a.queueMu.Unlock()
 	for i, entry := range a.queues[chatID] {
-		if id == "" || entry.id == id {
+		if id == "" && entry.sendError == "" || id != "" && entry.id == id {
 			a.removeQueuedLocked(chatID, i)
 			return entry
 		}
@@ -157,8 +161,10 @@ func (a *App) removeQueuedLocked(chatID string, index int) {
 }
 
 // editQueued either moves a text message into the client's composer or updates
-// a voice transcript in place, leaving the recording, files and order intact.
-func (a *App) editQueued(chatID, id string, transcript *string, voice bool, identity authIdentity) error {
+// a voice transcript and its explicit selections in place, leaving the recording,
+// files and order intact. A nil selection preserves the original IDs.
+func (a *App) editQueued(ctx context.Context, chat chatmodel.Session, id string, transcript *string, itemIDs []string, voice bool, identity authIdentity) error {
+	chatID := chat.ID
 	if id == "" {
 		return errQueueMissing
 	}
@@ -185,7 +191,21 @@ func (a *App) editQueued(chatID, id string, transcript *string, voice bool, iden
 		if err := validateVoicePrompt(*transcript); err != nil {
 			return err
 		}
+		selected := entry.input.KanbanItemIDs
+		if itemIDs != nil {
+			if !entry.input.kanbanReferences && len(itemIDs) != 0 {
+				return unavailableKanbanReference(0)
+			}
+			selected = itemIDs
+		}
+		if entry.input.kanbanReferences {
+			if err := a.store.validateKanbanReferences(ctx, chat.ProjectID, chatID, selected); err != nil {
+				return err
+			}
+		}
 		entry.input.Message = *transcript
+		entry.input.KanbanItemIDs = selected
+		entry.sendError = ""
 		if source := entry.input.agentIdentity; source != nil && agentMCPGrantKey(*source, chatID) != agentMCPGrantKey(identity, chatID) {
 			entry.input.agentIdentity = nil
 		}
@@ -229,8 +249,9 @@ type queuedDraftFile struct {
 }
 
 type queuedDraft struct {
-	Message string            `json:"message"`
-	Files   []queuedDraftFile `json:"files"`
+	Message     string            `json:"message"`
+	Files       []queuedDraftFile `json:"files"`
+	KanbanItems []kanban.Item     `json:"kanban_items,omitempty"`
 }
 
 func (a *App) queuedDraft(chatID, id string) (queuedDraft, bool) {
@@ -241,12 +262,69 @@ func (a *App) queuedDraft(chatID, id string) (queuedDraft, bool) {
 			continue
 		}
 		draft := queuedDraft{Message: entry.input.Message, Files: make([]queuedDraftFile, 0, len(entry.input.files))}
+		for _, id := range entry.input.KanbanItemIDs {
+			if item, ok := a.queuedKanbanItem(chatID, id); ok {
+				draft.KanbanItems = append(draft.KanbanItems, item)
+			}
+		}
 		for _, file := range entry.input.files {
 			draft.Files = append(draft.Files, queuedDraftFile{Name: file.Name, MediaType: file.MediaType, Data: file.Data})
 		}
 		return draft, true
 	}
 	return queuedDraft{}, false
+}
+
+// Voice editing only needs transcript and reference metadata, not the uploads.
+// Keep unavailable selections visible so they can be removed explicitly.
+type queuedVoiceReference struct {
+	ID          string `json:"id"`
+	Number      int    `json:"number,omitempty"`
+	Title       string `json:"title,omitempty"`
+	Unavailable bool   `json:"unavailable,omitempty"`
+}
+
+type queuedVoiceDraft struct {
+	Message   string                 `json:"message"`
+	Items     []queuedVoiceReference `json:"items"`
+	CanSelect bool                   `json:"can_select"`
+}
+
+func (a *App) voiceQueueDraft(chatID, id string) (queuedVoiceDraft, bool) {
+	a.queueMu.Lock()
+	defer a.queueMu.Unlock()
+	for _, entry := range a.queues[chatID] {
+		if entry.id != id || !entry.hasVoice() {
+			continue
+		}
+		draft := queuedVoiceDraft{Message: entry.input.Message, CanSelect: entry.input.kanbanReferences,
+			Items: make([]queuedVoiceReference, 0, len(entry.input.KanbanItemIDs))}
+		seen := make(map[string]bool)
+		for _, id := range entry.input.KanbanItemIDs {
+			if seen[id] {
+				continue
+			}
+			seen[id] = true
+			item, ok := a.queuedKanbanItem(chatID, id)
+			draft.Items = append(draft.Items, queuedVoiceReference{
+				ID: id, Number: item.Number, Title: item.Title, Unavailable: !ok || item.Deleted,
+			})
+		}
+		return draft, true
+	}
+	return queuedVoiceDraft{}, false
+}
+
+func (a *App) queuedKanbanItem(chatID, id string) (kanban.Item, bool) {
+	var body string
+	var item kanban.Item
+	if err := a.store.db.QueryRow(`SELECT body FROM kanban_objects WHERE kind='item' AND id=? AND project_id=(SELECT project_id FROM sessions WHERE id=?)`, id, chatID).Scan(&body); err != nil {
+		return kanban.Item{}, false
+	}
+	if json.Unmarshal([]byte(body), &item) != nil {
+		return kanban.Item{}, false
+	}
+	return item, true
 }
 
 // restoreQueued puts messages back at the head of the queue, in their order.
@@ -262,22 +340,32 @@ func (a *App) restoreQueued(chatID string, entries ...*queuedMessage) {
 	a.queueMu.Unlock()
 }
 
-// startQueued sends a queued message, the oldest when id is empty, as the
-// next turn. One that cannot start stays queued to be retried or removed.
-func (a *App) startQueued(chatID, id string) error {
-	entry := a.takeQueued(chatID, id)
-	if entry == nil {
-		return nil
-	}
-	chat, ok := a.store.Get(chatID)
-	if !ok {
-		return nil
-	}
-	if err := a.startTurnWithInput(chat, entry.input, entry.options); err != nil {
+// startQueued sends the oldest deliverable entry. Keep invalid references in
+// the queue for editing, but do not retry them on every completed turn.
+func (a *App) startQueued(chatID string) error {
+	for {
+		entry := a.takeQueued(chatID, "")
+		if entry == nil {
+			return nil
+		}
+		chat, ok := a.store.Get(chatID)
+		if !ok {
+			return nil
+		}
+		err := a.startTurnWithInput(chat, entry.input, entry.options)
+		if err == nil {
+			return nil
+		}
+		referenceFailed := isKanbanReferenceError(err)
+		if referenceFailed {
+			entry.sendError = err.Error()
+		}
 		a.restoreQueued(chatID, entry)
-		return err
+		a.queueChanged(chatID)
+		if !referenceFailed {
+			return err
+		}
 	}
-	return nil
 }
 
 // steerTurn hands a message to the running turn through the provider's own
@@ -338,7 +426,8 @@ func (a *App) steerTurn(ctx context.Context, chat chatmodel.Session, entry *queu
 	if user == "" {
 		user = current.UserID
 	}
-	if err := a.store.recordInputActor(chat.ID, current.ID, steer.id, user, steer.parts); err != nil {
+	referencePrompt, err := a.store.recordSteeringInput(ctx, chat, current.ID, steer.id, user, steer.parts, entry.input)
+	if err != nil {
 		a.liveMu.Unlock()
 		return err
 	}
@@ -359,7 +448,7 @@ func (a *App) steerTurn(ctx context.Context, chat chatmodel.Session, entry *queu
 	state.pending = append(state.pending, steer)
 	a.suspendAgentMCPForSteer(chat.ID, current.ID, steer.id, entry.input.agentIdentity, sender)
 	a.liveMu.Unlock()
-	err = steerer.Steer(ctx, agent.SteerRequest{ID: steer.id, ChatID: chat.ID, TurnID: current.ID, Prompt: entry.input.Message, Attachments: files, Files: files})
+	err = steerer.Steer(ctx, agent.SteerRequest{ID: steer.id, ChatID: chat.ID, TurnID: current.ID, Prompt: referencePrompt + entry.input.Message, Attachments: files, Files: files})
 	a.liveMu.Lock()
 	if !errors.Is(err, agent.ErrSteerPending) {
 		a.settleAgentMCPForSteer(chat.ID, current.ID, steer.id, err == nil)
@@ -585,17 +674,18 @@ func (a *App) deliverWhileRunning(ctx context.Context, chat chatmodel.Session, i
 // queueResponse edits, moves, steers or removes one queued message.
 func (a *App) queueResponse(w http.ResponseWriter, r *http.Request, chat chatmodel.Session, identity authIdentity) {
 	var input struct {
-		ID       string  `json:"id"`
-		Action   string  `json:"action"`
-		BeforeID string  `json:"before_id"`
-		Message  *string `json:"message"`
+		ID            string   `json:"id"`
+		Action        string   `json:"action"`
+		BeforeID      string   `json:"before_id"`
+		Message       *string  `json:"message"`
+		KanbanItemIDs []string `json:"kanban_item_ids"`
 	}
 	if !decodeJSON(w, r, &input) {
 		return
 	}
 	// Only the internal queue drain can select the oldest entry by empty ID.
 	switch input.Action {
-	case "draft", "edit", "edit_voice", "move", "delete", "steer":
+	case "draft", "voice_draft", "edit", "edit_voice", "move", "delete", "steer":
 		if input.ID == "" {
 			apiError(w, 409, errQueueMissing.Error())
 			return
@@ -617,8 +707,15 @@ func (a *App) queueResponse(w http.ResponseWriter, r *http.Request, chat chatmod
 			return
 		}
 		apiJSON(w, 200, draft)
+	case "voice_draft":
+		draft, ok := a.voiceQueueDraft(chat.ID, input.ID)
+		if !ok {
+			apiError(w, 409, errQueueMissing.Error())
+			return
+		}
+		apiJSON(w, 200, draft)
 	case "edit", "edit_voice":
-		if err := a.editQueued(chat.ID, input.ID, input.Message, input.Action == "edit_voice", identity); err != nil {
+		if err := a.editQueued(r.Context(), chat, input.ID, input.Message, input.KanbanItemIDs, input.Action == "edit_voice", identity); err != nil {
 			status := http.StatusBadRequest
 			if errors.Is(err, errQueueMissing) || errors.Is(err, errQueueEditVoice) {
 				status = http.StatusConflict
@@ -661,7 +758,11 @@ func (a *App) queueResponse(w http.ResponseWriter, r *http.Request, chat chatmod
 			err = a.startTurnWithInput(chat, input, entry.options)
 		}
 		if err != nil {
+			if isKanbanReferenceError(err) {
+				entry.sendError = err.Error()
+			}
 			a.restoreQueued(chat.ID, entry)
+			a.queueChanged(chat.ID)
 			if errors.Is(err, agent.ErrNoActiveTurn) {
 				apiError(w, 409, "The running turn cannot take this message yet")
 			} else {

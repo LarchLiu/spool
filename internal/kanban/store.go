@@ -11,6 +11,7 @@ import (
 const Schema = `
 CREATE TABLE IF NOT EXISTS kanban_objects(kind TEXT NOT NULL,id TEXT NOT NULL,project_id TEXT NOT NULL DEFAULT '',owner_id TEXT NOT NULL DEFAULT '',version INTEGER NOT NULL,body TEXT NOT NULL,PRIMARY KEY(kind,id));
 CREATE INDEX IF NOT EXISTS kanban_objects_project ON kanban_objects(kind,project_id,id);
+CREATE TABLE IF NOT EXISTS kanban_item_numbers(project_id TEXT NOT NULL,item_id TEXT NOT NULL,number INTEGER NOT NULL,PRIMARY KEY(project_id,item_id),UNIQUE(project_id,number));
 `
 
 type Access interface {

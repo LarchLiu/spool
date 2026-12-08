@@ -116,6 +116,8 @@ type completedTurn struct {
 }
 
 type chatMetadata struct {
+	// Always send the complete list so deleting the last item clears clients.
+	KanbanItemIDs   []string                    `json:"kanban_item_ids"`
 	CanControl      *bool                       `json:"can_control,omitempty"`
 	CanEdit         *bool                       `json:"can_edit,omitempty"`
 	CanStop         *bool                       `json:"can_stop,omitempty"`
@@ -136,7 +138,7 @@ func sessionMetadata(chat chatmodel.Session) chatMetadata {
 		CanControl: chat.CanControl, CanEdit: chat.CanEdit, CanStop: chat.CanStop, CanDelete: chat.CanDelete,
 		Participants: chat.Participants, ID: chat.ID, Title: chat.Title, UpdatedAt: chat.UpdatedAt,
 		AutomationChat: chat.AutomationChat, ProjectPlugin: chat.ProjectPlugin, CollaboratorIDs: chat.CollaboratorIDs,
-		Artifacts: chat.Artifacts, OriginKind: chat.OriginKind,
+		Artifacts: chat.Artifacts, OriginKind: chat.OriginKind, KanbanItemIDs: append([]string{}, chat.KanbanItemIDs...),
 	}
 }
 
@@ -528,8 +530,9 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 		apiJSON(w, 200, sessions)
 	case path == "/api/chats" && r.Method == "POST":
 		var input struct {
-			ProjectID string            `json:"project_id"`
-			Backend   chatmodel.Backend `json:"backend"`
+			ProjectID    string            `json:"project_id"`
+			KanbanItemID string            `json:"kanban_item_id"`
+			Backend      chatmodel.Backend `json:"backend"`
 		}
 		if !decodeJSON(w, r, &input) {
 			return
@@ -537,8 +540,12 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 		if input.Backend == "" {
 			input.Backend = chatmodel.BackendCodex
 		}
-		chat, err := a.store.CreateChat(id.User.ID, input.ProjectID, input.Backend)
+		chat, err := a.store.CreateKanbanChat(id.User.ID, input.ProjectID, input.Backend, input.KanbanItemID)
 		if err != nil {
+			if input.KanbanItemID != "" {
+				kanbanResponse(w, nil, err)
+				return
+			}
 			apiError(w, 403, "无权在该项目创建聊天")
 			return
 		}
@@ -796,6 +803,10 @@ func (a *App) chatRoute(w http.ResponseWriter, r *http.Request, id authIdentity,
 		apiError(w, 404, "聊天不存在")
 		return
 	}
+	if action == "kanban-items" && r.Method == http.MethodGet {
+		a.kanbanChatItemsResponse(w, r, id.User.ID, chatID)
+		return
+	}
 	chat, ok := a.accessibleChatContext(r.Context(), id.User.ID, chatID)
 	if !ok {
 		apiError(w, 404, "聊天不存在")
@@ -989,6 +1000,7 @@ func (a *App) submitChatMessage(w http.ResponseWriter, r *http.Request, id authI
 		apiError(w, http.StatusForbidden, "Chat is read-only")
 		return
 	}
+	input.kanbanReferences = chat.ProjectPlugin == "" && !chat.AutomationChat
 	input.userID = id.User.ID
 	input.agentIdentity = &id
 	if len(input.ClientMessageID) > 128 {
@@ -1101,6 +1113,12 @@ func (a *App) submitChatMessage(w http.ResponseWriter, r *http.Request, id authI
 		a.turns.Add(1)
 		a.turnMu.Unlock()
 		defer a.turns.Done()
+	}
+	if input.kanbanReferences {
+		if err := a.store.validateKanbanReferences(r.Context(), source.ProjectID, source.ID, input.KanbanItemIDs); err != nil {
+			kanbanResponse(w, nil, err)
+			return
+		}
 	}
 	cleanupVoice := func(targetChatID string) {
 		a.store.deleteVoiceReceipt(input.voiceReceipt, targetChatID)
@@ -1290,7 +1308,7 @@ func (a *App) startTurnWithContext(parent context.Context, chat chatmodel.Sessio
 			// A stopped or failed turn leaves its queue for the user to decide.
 			return
 		}
-		if err := a.startQueued(chat.ID, ""); err != nil {
+		if err := a.startQueued(chat.ID); err != nil {
 			log.Printf("chat %s: queued message: %v", chat.ID, err)
 		}
 	}()
@@ -1486,6 +1504,12 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 		_, request.ReapAfterTurn = ctx.Value(agentTaskMessagesKey{}).(agentTaskMessageScope)
 		request.BeforeTranscript = func(ctx context.Context) error { return guard(ctx, directory) }
 		if err := request.BeforeTranscript(ctx); err != nil {
+			return finish(agent.AgentResult{}, err)
+		}
+	}
+	if chat.ProjectPlugin == "" && !chat.AutomationChat {
+		request.SystemPrompt, err = a.store.kanbanSystemPrompt(ctx, chat)
+		if err != nil {
 			return finish(agent.AgentResult{}, err)
 		}
 	}

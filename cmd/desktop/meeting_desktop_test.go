@@ -38,10 +38,10 @@ func TestDesktopMeetingDocumentScope(t *testing.T) {
 		}
 	}
 	request := projectPluginRequest{ID: "meetings", Account: "account-1", Project: "project-1"}
-	if target, ok := projectPluginMeetingChatNavigation(base, base+"?chat=chat-id-1", request); !ok || target.User != "account-1" || target.URL != "/?chat=chat-id-1" {
+	if target, ok := projectPluginChatNavigation(base, base+"?chat=chat-id-1", request); !ok || target.User != "account-1" || target.URL != "/?chat=chat-id-1" {
 		t.Fatalf("chat link: %+v %v", target, ok)
 	}
-	if _, ok := projectPluginMeetingChatNavigation(base, "http://127.0.0.1:8787/web/other/?chat=chat-id-1", request); ok {
+	if _, ok := projectPluginChatNavigation(base, "http://127.0.0.1:8787/web/other/?chat=chat-id-1", request); ok {
 		t.Fatal("accepted another server's mount")
 	}
 }
@@ -296,5 +296,29 @@ func TestDesktopMeetingTransportKeepsAuthInScope(t *testing.T) {
 	cancel()
 	if err := transport.Finish(t.Context(), "meeting-1", 1, false); !errors.Is(err, errDesktopMeetingAuthorization) {
 		t.Fatalf("ended login: %v", err)
+	}
+}
+
+func TestDesktopKanbanChatNavigation(t *testing.T) {
+	const base = "http://127.0.0.1:8787/web/mount/"
+	request := projectPluginRequest{ID: "kanban", Account: "account-1", Project: "project-1"}
+	for _, tc := range []struct {
+		target  string
+		allowed bool
+	}{
+		{base + "?chat=chat-id-1", true},
+		{base + "?project=project-1&account=account-1&kanban_item=item-id-1", true},
+		{base + "?project=project-2&account=account-1&kanban_item=item-id-1", false},
+		{base + "?project=project-1&account=account-2&kanban_item=item-id-1", false},
+		{base + "?project=project-1&account=account-1&kanban_item=item-id-1&kanban_item=item-id-2", false},
+		{base + "?chat=chat-id-1&account=account-2", false},
+		{base + "?chat=chat-id-1&chat=chat-id-2", false},
+		{base + "?chat=../other", false},
+		{"http://example.com/?chat=chat-id-1", false},
+	} {
+		target, ok := projectPluginChatNavigation(base, tc.target, request)
+		if ok != tc.allowed || ok && target.User != "account-1" {
+			t.Errorf("%s: %+v %v", tc.target, target, ok)
+		}
 	}
 }

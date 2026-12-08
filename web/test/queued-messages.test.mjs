@@ -98,6 +98,18 @@ test("local queue entries expose sending or recovery actions before they get a s
   assert.match(failed, /aria-label="Delete queued message"/);
 });
 
+test("a failed server queue entry keeps its recovery actions and error reason", () => {
+  const reason = "Kanban item #12 is unavailable in this project";
+  const html = render({ messages: [
+    { id: "server", message: "Review #12", created_at: 1, send_error: reason },
+  ] });
+  assert.match(html, /role="status" title="Kanban item #12 is unavailable in this project"/);
+  assert.match(html, /Send failed/);
+  assert.match(html, /aria-label="Queued message actions"/);
+  assert.match(html, /aria-label="Delete queued message"/);
+  assert.doesNotMatch(html, />Steer</);
+});
+
 test("receipt identity distinguishes identical messages and provisional provider input", () => {
   const chat = { queued_messages: [{ message: "same", client_message_id: "other" }], transcript: { parts: [] } };
   assert.deepEqual(deliveryReceipt(chat, "local"), { present: false, accepted: false });

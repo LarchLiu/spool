@@ -146,14 +146,14 @@ func runDesktop() (runErr error) {
 	development := mygo.IsDev()
 	root := flag.String("data-dir", workspace.DefaultDataDir(development), "Data directory (database in db/spool.sqlite)")
 	smoke := flag.String("release-smoke", "", "Probe the packaged desktop using fresh temporary data; write a JSON report")
-	smokeProbe := flag.String("smoke-probe", "", "Run a specific native probe (notifications, servers, server-startup, server-recovery, settings-startup, renderer, attachments, web-panel, meetings; requires --release-smoke)")
+	smokeProbe := flag.String("smoke-probe", "", "Run a specific native probe (notifications, servers, server-startup, server-recovery, settings-startup, renderer, attachments, web-panel, meetings, kanban; requires --release-smoke)")
 	smokeHistoryPath := flag.String("smoke-release-history", "", "ReleaseHistory JSON fixture for --release-smoke screenshots only")
 	flag.Parse()
 	if *smokeProbe != "" && *smoke == "" {
 		return fmt.Errorf("--smoke-probe requires --release-smoke")
 	}
 	switch *smokeProbe {
-	case "", "notifications", "servers", "server-startup", "server-recovery", "settings-startup", "renderer", "attachments", "web-panel", "meetings":
+	case "", "notifications", "servers", "server-startup", "server-recovery", "settings-startup", "renderer", "attachments", "web-panel", "meetings", "kanban":
 	default:
 		return fmt.Errorf("unknown --smoke-probe: %s", *smokeProbe)
 	}
@@ -444,6 +444,8 @@ func runDesktop() (runErr error) {
 				go p.smokeWebPanelOnly(*smoke, smokeResult)
 			} else if *smokeProbe == "meetings" {
 				go p.smokeMeetingsOnly(*smoke, meetingProbe, smokeResult)
+			} else if *smokeProbe == "kanban" {
+				go p.smokeKanbanOnly(*smoke, smokeResult)
 			} else if *smokeProbe == "settings-startup" {
 				go p.smokeSettingsStartupOnly(*smoke, smokeResult)
 			} else if startupProbe != nil {

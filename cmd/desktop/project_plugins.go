@@ -104,15 +104,22 @@ func projectPluginPageBound(address, current string) bool {
 	return query.Encode() == entry.Query().Encode()
 }
 
-func projectPluginMeetingChatNavigation(address, target string, request projectPluginRequest) (notificationTarget, bool) {
-	if request.ID != "meetings" || !chatNavigationAllowed(address, target) {
+func projectPluginChatNavigation(address, target string, request projectPluginRequest) (notificationTarget, bool) {
+	if (request.ID != "meetings" && request.ID != "kanban") || !chatNavigationAllowed(address, target) {
 		return notificationTarget{}, false
 	}
 	base, _ := url.Parse(address)
 	u, _ := url.Parse(target)
 	query, err := url.ParseQuery(u.RawQuery)
-	if err != nil || u.Path != strings.TrimRight(base.Path, "/")+"/" || u.RawPath != "" || u.Fragment != "" ||
-		len(query) != 1 || len(query["chat"]) != 1 || !chatmodel.ValidID(query.Get("chat")) {
+	if err != nil || u.Path != strings.TrimRight(base.Path, "/")+"/" || u.RawPath != "" || u.Fragment != "" {
+		return notificationTarget{}, false
+	}
+	chat := len(query) == 1 && len(query["chat"]) == 1 && chatmodel.ValidID(query.Get("chat"))
+	draft := request.ID == "kanban" && len(query) == 3 && len(query["project"]) == 1 &&
+		len(query["account"]) == 1 && len(query["kanban_item"]) == 1 &&
+		query.Get("project") == request.Project && query.Get("account") == request.Account &&
+		chatmodel.ValidID(query.Get("kanban_item"))
+	if !chat && !draft {
 		return notificationTarget{}, false
 	}
 	return notificationTarget{URL: "/?" + query.Encode(), User: request.Account}, true
@@ -187,7 +194,24 @@ func (p *panel) openProjectPlugin(id string, chat *desktopServerChat, request pr
 		}
 	})
 	page := window.Page()
+	openWorkspace := func(target notificationTarget) {
+		if p.quitting || chat.view == nil || !chat.authenticated || p.serverChats[id] != chat {
+			return
+		}
+		if err := p.selectDesktopServer(id); err != nil {
+			p.chatError(err)
+			return
+		}
+		_ = desktopNotificationOpen.EmitPage(chat.view.Page(), target)
+	}
 	page.OnWillNavigate(func(event *mygo.NavigateEvent) {
+		if target, ok := projectPluginChatNavigation(chat.address, event.URL, request); ok && request.ID == "kanban" {
+			event.PreventDefault()
+			if projectPluginPageBound(address, page.URL()) {
+				p.window.Update(func() { openWorkspace(target) })
+			}
+			return
+		}
 		if request.ID == "meetings" && p.handleDesktopMeetingNavigation(pageCtx, chat.address, page, true, event) {
 			return
 		}
@@ -215,13 +239,11 @@ func (p *panel) openProjectPlugin(id string, chat *desktopServerChat, request pr
 	})
 	page.SetWindowOpenHandler(func(open mygo.WindowOpenRequest) *mygo.WindowOptions {
 		target, ok := notificationTarget{}, false
-		if desktopMeetingPageAllowed(chat.address, page.URL(), request.Project, request.Account, true) {
-			target, ok = projectPluginMeetingChatNavigation(chat.address, open.URL, request)
+		if (request.ID == "kanban" && projectPluginPageBound(address, page.URL())) || desktopMeetingPageAllowed(chat.address, page.URL(), request.Project, request.Account, true) {
+			target, ok = projectPluginChatNavigation(chat.address, open.URL, request)
 		}
 		if ok && chat.view != nil && chat.authenticated && p.serverChats[id] == chat {
-			_ = p.selectDesktopServer(id)
-			_ = desktopNotificationOpen.EmitPage(chat.view.Page(), target)
-			p.openChat()
+			p.window.Update(func() { openWorkspace(target) })
 			return nil
 		}
 		p.openChatLink(open.URL)

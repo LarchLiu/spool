@@ -1955,5 +1955,15 @@
   "Open the main Spool workspace on Desktop or Web, signed in to this server with the same account. On this phone, open Developer options → Wireless debugging → Pair device with QR code, then scan the code in the workspace.": "同じアカウントでこのサーバーにログインし、デスクトップ版または Web 版の Spool のメインワークスペースを開いてください。このスマートフォンで「開発者向けオプション → ワイヤレス デバッグ → QR コードによるデバイスのペア設定」を開き、ワークスペースのコードをスキャンしてください。",
   "Enter the six-digit pairing code shown in Wireless debugging.": "ワイヤレス デバッグに表示される 6 桁のペア設定コードを入力してください。",
   "The pairing invitation expired or was canceled. Start sharing again for a new QR code.": "ペア設定の招待は期限切れか、キャンセルされました。共有を開始し直して新しい QR コードを表示してください。",
-  "Checklist extraction creates planning items.": "チェックリストから計画カードを作成します。"
+  "Checklist extraction creates planning items.": "チェックリストから計画カードを作成します。",
+  "Kanban items": "看板の項目",
+  "No matching Kanban items": "一致する看板項目がありません",
+  "No active Kanban items": "未完了の看板項目はありません",
+  "Show project chats": "プロジェクトのチャットを表示",
+  "Show Kanban items": "看板項目を表示",
+  "New chat for {item}": "{item} の新規チャット",
+  "Related chats": "関連チャット",
+  "No related chats": "関連チャットはありません",
+  "Open chat": "チャットを開く",
+  "Remove reference to {item}": "{item} の参照を削除"
 }

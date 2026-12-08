@@ -8,6 +8,9 @@ import android.widget.EditText;
 
 /** Editable CSS line boxes, bounded like Web AutosizeTextarea without disturbing history scroll. */
 final class NativeAutosizeInput extends EditText {
+    Runnable selectionChanged;
+    @Override protected void onSelectionChanged(int start,int end) { super.onSelectionChanged(start,end); if(selectionChanged!=null)selectionChanged.run(); }
+
     private final float lineMultiplier;
     private NativeLineHeight lineSpan;
     private float spanHeight;

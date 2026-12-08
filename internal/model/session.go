@@ -78,6 +78,7 @@ type ChatParticipant struct {
 }
 
 type Session struct {
+	KanbanItemIDs     []string          `json:"kanban_item_ids,omitempty"`
 	OriginKind        string            `json:"origin_kind"`
 	Delegated         bool              `json:"-"`
 	LocalSession      bool              `json:"local_session,omitempty"`
@@ -111,6 +112,7 @@ type Session struct {
 }
 
 type QueuedMessage struct {
+	KanbanItemIDs   []string      `json:"kanban_item_ids,omitempty"`
 	ID              string        `json:"id"`
 	ClientMessageID string        `json:"client_message_id,omitempty"`
 	UserID          string        `json:"user_id,omitempty"`
@@ -118,6 +120,7 @@ type QueuedMessage struct {
 	Attachments     []string      `json:"attachments,omitempty"`
 	Voice           *VoiceMessage `json:"voice,omitempty"`
 	CreatedAt       int64         `json:"created_at"`
+	SendError       string        `json:"send_error,omitempty"`
 }
 
 type HistoryState struct {

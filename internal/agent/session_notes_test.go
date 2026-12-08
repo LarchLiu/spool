@@ -91,6 +91,7 @@ func TestConvertedHistoryRestoresToolsInFullAndTurnReads(t *testing.T) {
 					for i := range want {
 						if want[i].Role == "user" && want[i].Text == record.Message.Content {
 							want[i].InputID = record.UUID
+							want[i].NativeInputID = record.UUID
 						}
 					}
 				}

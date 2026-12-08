@@ -93,6 +93,9 @@ func (s *Store) Import(user, project string, input PlanningExport) (PlanningExpo
 			return out, fmt.Errorf("Invalid priority")
 		}
 		item.Assignee = ""
+		if err = AssignNumber(context.Background(), tx, &item); err != nil {
+			return out, err
+		}
 		if err = saveObject(tx, "item", item.ID, project, "", 1, item); err != nil {
 			return out, err
 		}

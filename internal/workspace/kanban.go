@@ -2,10 +2,12 @@ package workspace
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 
 	"spool/internal/kanban"
+	chatmodel "spool/internal/model"
 )
 
 func (a *App) kanbanStore() *kanban.Store {
@@ -32,6 +34,41 @@ func kanbanResponse(w http.ResponseWriter, value any, err error) {
 
 func (a *App) kanbanRoute(w http.ResponseWriter, r *http.Request, user, project string, parts []string) {
 	s := a.kanbanStore()
+	if len(parts) == 2 && parts[0] == "items" && r.Method == http.MethodGet {
+		item, err := s.PlanningItem(r.Context(), user, project, parts[1])
+		kanbanResponse(w, item, err)
+		return
+	}
+	if len(parts) == 3 && parts[0] == "items" && parts[2] == "chats" {
+		if r.Method == "GET" {
+			a.kanbanItemChats(w, r, user, project, parts[1])
+			return
+		}
+		if r.Method == "POST" {
+			var input struct {
+				Backend chatmodel.Backend `json:"backend"`
+			}
+			if !decodeJSON(w, r, &input) {
+				return
+			}
+			if input.Backend == "" {
+				input.Backend = chatmodel.BackendCodex
+				agents, _ := a.store.Agents()
+				for _, agent := range agents {
+					if agent.Enabled && agent.Installed {
+						input.Backend = agent.Backend
+						break
+					}
+				}
+			}
+			value, err := a.store.CreateKanbanChat(user, project, input.Backend, parts[1])
+			if err == nil {
+				a.store.setChatCapabilities(&value, user)
+			}
+			kanbanResponse(w, value, err)
+			return
+		}
+	}
 	if len(parts) == 1 && parts[0] == "export" && r.Method == "GET" {
 		value, err := s.Export(user, project)
 		if err == nil && r.URL.Query().Get("format") == "markdown" {
@@ -46,10 +83,13 @@ func (a *App) kanbanRoute(w http.ResponseWriter, r *http.Request, user, project 
 		filtered := []kanban.Item{}
 		q := r.URL.Query()
 		for _, item := range value.Items {
+			if q.Get("active") == "true" && (item.Archived || item.Status == "done" || item.Status == "canceled") {
+				continue
+			}
 			if q.Get("item") != "" && item.ID != q.Get("item") {
 				continue
 			}
-			if q.Get("search") != "" && !strings.Contains(strings.ToLower(item.Title+" "+item.Description), strings.ToLower(q.Get("search"))) {
+			if q.Get("search") != "" && !strings.Contains(strings.ToLower(fmt.Sprintf("#%d %s %s", item.Number, item.Title, item.Description)), strings.ToLower(q.Get("search"))) {
 				continue
 			}
 			if q.Get("priority") != "" && item.Priority != q.Get("priority") {

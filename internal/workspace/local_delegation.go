@@ -392,6 +392,9 @@ func (a *App) reserveLocalDelegation(ctx context.Context, grant agentMCPGrant, p
 		if err := insertSession(tx, child); err != nil {
 			return child, task, err
 		}
+		if err := copyKanbanLinks(tx, grant.chat, child.ID, child.ProjectID); err != nil {
+			return child, task, err
+		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO local_delegation_chats(chat_id,origin_chat,user_id) VALUES(?,?,?)`, child.ID, grant.chat, user); err != nil {
 			return child, task, err
 		}

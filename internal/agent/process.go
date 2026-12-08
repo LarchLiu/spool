@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -28,6 +30,7 @@ type CLIRunner struct {
 	IdleTimeout      time.Duration
 	mu               sync.Mutex
 	chats            map[string]*chatProcess
+	processSlots     map[string]chan struct{} // startup through exit/cleanup, independent of chats
 	closed           bool
 	runs             sync.WaitGroup
 	processes        sync.WaitGroup
@@ -54,7 +57,6 @@ type chatProcess struct {
 	stageReadOnly       bool
 	systemPrompt        string
 	mcp                 MCPServer
-	replacedMCPProcess  <-chan struct{}
 	ctx                 context.Context
 	cancel              context.CancelFunc
 	process             *agentProcess
@@ -121,35 +123,25 @@ func (r *CLIRunner) reserve(request AgentRequest) (*chatProcess, error) {
 		r.chats = make(map[string]*chatProcess)
 	}
 	chat := r.chats[request.ChatID]
-	var replacedMCPProcess <-chan struct{}
+	mcp := requestMCP(request)
 	if chat != nil {
-		if chat.busy {
-			// A stopped turn may still be unwinding its provider process. Detach
-			// it so a follow-up message can start immediately; the old release
-			// path will not remove the replacement from the map.
-			if chat.ctx.Err() == nil {
-				return nil, fmt.Errorf("chat already has a running turn")
-			}
-			if r.chats[request.ChatID] == chat {
-				delete(r.chats, request.ChatID)
-			}
-			chat = nil
+		if chat.busy && chat.ctx.Err() == nil {
+			return nil, fmt.Errorf("chat already has a running turn")
 		}
-		if chat != nil && chat.timer != nil {
+		if chat.timer != nil {
 			chat.timer.Stop()
 		}
 		dead := false
-		if chat != nil && chat.process != nil {
+		if chat.process != nil {
 			select {
 			case <-chat.process.done:
 				dead = true
 			default:
 			}
 		}
-		if chat != nil && (dead || chat.ctx.Err() != nil || chat.backend != request.Backend || chat.binary != request.Binary || chat.directory != request.WorkingDirectory || chat.summaryOnly != request.SummaryOnly || chat.notesOnly != request.NotesOnly || chat.stageReadOnly != request.StageReadOnly || chat.systemPrompt != request.SystemPrompt || chat.mcp != requestMCP(request) || !slices.Equal(chat.writableDirectories, request.WritableDirectories) || !slices.Equal(chat.proxyEnvironment, proxyEnvironment)) {
-			if chat.mcp != requestMCP(request) && chat.process != nil {
-				replacedMCPProcess = chat.process.done
-			}
+		if dead || chat.ctx.Err() != nil || chat.backend != request.Backend || chat.binary != request.Binary || chat.directory != request.WorkingDirectory || chat.summaryOnly != request.SummaryOnly || chat.notesOnly != request.NotesOnly || chat.stageReadOnly != request.StageReadOnly || chat.systemPrompt != request.SystemPrompt || chat.mcp != mcp || !slices.Equal(chat.writableDirectories, request.WritableDirectories) || !slices.Equal(chat.proxyEnvironment, proxyEnvironment) {
+			// A stopped or reconfigured chat can reserve a new turn immediately.
+			// Its CLI will still wait for the old process slot to be released.
 			chat.cancel()
 			chat = nil
 		}
@@ -159,8 +151,7 @@ func (r *CLIRunner) reserve(request AgentRequest) (*chatProcess, error) {
 		chat = &chatProcess{backend: request.Backend, binary: request.Binary, directory: request.WorkingDirectory, writableDirectories: slices.Clone(request.WritableDirectories), proxyEnvironment: proxyEnvironment, ctx: ctx, cancel: cancel}
 		chat.summaryOnly, chat.notesOnly = request.SummaryOnly, request.NotesOnly
 		chat.stageReadOnly, chat.systemPrompt = request.StageReadOnly, request.SystemPrompt
-		chat.mcp = requestMCP(request)
-		chat.replacedMCPProcess = replacedMCPProcess
+		chat.mcp = mcp
 		r.chats[request.ChatID] = chat
 	}
 	chat.busy = true
@@ -295,21 +286,7 @@ func (r *CLIRunner) Run(ctx context.Context, request AgentRequest, emit func(Age
 	// started. Detach successful reusable processes before releasing them.
 	stop := context.AfterFunc(ctx, chat.cancel)
 	defer stop()
-	if chat.replacedMCPProcess != nil {
-		// A new turn changes the capability. Let the old CLI release its native
-		// session writer and remove private configuration before resuming it.
-		select {
-		case <-chat.replacedMCPProcess:
-		case <-ctx.Done():
-			return AgentResult{}, contextError(ctx)
-		case <-chat.ctx.Done():
-			return AgentResult{}, context.Canceled
-		}
-	}
-	if ctx.Err() != nil {
-		return AgentResult{}, contextError(ctx)
-	}
-	if err := r.startReservedProcess(chat, request); err != nil {
+	if err := r.startReservedProcess(ctx, chat, request); err != nil {
 		if ctx.Err() != nil {
 			return AgentResult{}, contextError(ctx)
 		}
@@ -340,14 +317,30 @@ func (r *CLIRunner) Run(ctx context.Context, request AgentRequest, emit func(Age
 	return result, err
 }
 
-func (r *CLIRunner) startReservedProcess(chat *chatProcess, request AgentRequest) error {
+func (r *CLIRunner) startReservedProcess(ctx context.Context, chat *chatProcess, request AgentRequest) error {
 	if chat.process != nil {
-		return nil
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return chat.ctx.Err()
 	}
-	process, err := startAgentProcess(chat.ctx, request)
+	chatID := request.ChatID
+	slot, err := r.acquireProcessSlot(ctx, chat, chatID)
 	if err != nil {
 		return err
 	}
+	process, err := startAgentProcess(chat.ctx, request)
+	if err != nil {
+		r.mu.Lock()
+		r.releaseProcessSlotLocked(chatID, slot)
+		r.mu.Unlock()
+		return err
+	}
+	r.watchProcess(chatID, chat, slot, process)
+	return nil
+}
+
+func (r *CLIRunner) watchProcess(chatID string, chat *chatProcess, slot chan struct{}, process *agentProcess) {
 	r.mu.Lock()
 	chat.process = process
 	r.processes.Add(1)
@@ -357,15 +350,57 @@ func (r *CLIRunner) startReservedProcess(chat *chatProcess, request AgentRequest
 		<-process.done
 		r.mu.Lock()
 		defer r.mu.Unlock()
-		if r.chats[request.ChatID] == chat && !chat.busy {
+		r.releaseProcessSlotLocked(chatID, slot)
+		if r.chats[chatID] == chat && !chat.busy {
 			if chat.timer != nil {
 				chat.timer.Stop()
 			}
-			delete(r.chats, request.ChatID)
+			delete(r.chats, chatID)
 			chat.cancel()
 		}
 	}()
-	return nil
+}
+
+func (r *CLIRunner) acquireProcessSlot(ctx context.Context, chat *chatProcess, chatID string) (chan struct{}, error) {
+	for {
+		r.mu.Lock()
+		// Check cancellation and claim the slot under the same lock as reserve.
+		// A canceled, detached reservation must not start behind a newer turn.
+		if err := ctx.Err(); err != nil {
+			r.mu.Unlock()
+			return nil, err
+		}
+		if err := chat.ctx.Err(); err != nil {
+			r.mu.Unlock()
+			return nil, err
+		}
+		previous := r.processSlots[chatID]
+		if previous == nil {
+			if r.processSlots == nil {
+				r.processSlots = make(map[string]chan struct{})
+			}
+			slot := make(chan struct{})
+			r.processSlots[chatID] = slot
+			r.mu.Unlock()
+			return slot, nil
+		}
+		r.mu.Unlock()
+		// Same-chat replacements (including prompt and MCP changes) can resume
+		// the same native session. Wait for its writer and private files to be
+		// cleaned up. A canceled waiter never takes ownership of this barrier.
+		select {
+		case <-previous:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-chat.ctx.Done():
+			return nil, chat.ctx.Err()
+		}
+	}
+}
+
+func (r *CLIRunner) releaseProcessSlotLocked(chatID string, slot chan struct{}) {
+	delete(r.processSlots, chatID)
+	close(slot)
 }
 
 func (r *CLIRunner) Close() error {
@@ -431,6 +466,43 @@ type agentProcess struct {
 	steerRejected []string
 }
 
+// claudePromptTempBase uses the test runner's owned scratch space when present.
+// Outside that wrapper each provider process gets its own OS temp directory.
+func claudePromptTempBase() (base string, wrapped bool, err error) {
+	base, err = filepath.Abs(os.TempDir())
+	if err != nil {
+		return "", false, err
+	}
+	run := os.Getenv("SPOOL_RUN_ROOT")
+	return base, filepath.IsAbs(run) && base == filepath.Join(run, "tmp"), nil
+}
+
+func claudeAppendPromptFile(ctx context.Context, prompt string) (string, func(), error) {
+	if err := ctx.Err(); err != nil {
+		return "", nil, err
+	}
+	directory, err := claudePromptScratchDir()
+	if err != nil {
+		return "", nil, fmt.Errorf("create private Claude system prompt directory: %w", err)
+	}
+	cleanup := func() { _ = os.RemoveAll(directory) }
+	path := filepath.Join(directory, "append-system-prompt.txt")
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err == nil {
+		_, writeErr := file.WriteString(prompt)
+		err = errors.Join(writeErr, file.Close())
+	}
+	if err != nil {
+		cleanup()
+		return "", nil, fmt.Errorf("write Claude system prompt file: %w", err)
+	}
+	if err := ctx.Err(); err != nil {
+		cleanup()
+		return "", nil, err
+	}
+	return path, cleanup, nil
+}
+
 func startAgentProcess(ctx context.Context, request AgentRequest) (*agentProcess, error) {
 	if err := validateMeetingNotesRequest(request); err != nil {
 		return nil, err
@@ -438,7 +510,18 @@ func startAgentProcess(ctx context.Context, request AgentRequest) (*agentProcess
 	if request.StageReadOnly && request.Backend != chatmodel.BackendCodex && !request.NotesOnly {
 		return nil, fmt.Errorf("unsupported_bot_policy: this backend has no verified read-only review policy")
 	}
-	cleanupMCP := func() {}
+	var startupFiles []func()
+	cleanupStartupFiles := func() {
+		for _, cleanup := range startupFiles {
+			cleanup()
+		}
+	}
+	started := false
+	defer func() {
+		if !started {
+			cleanupStartupFiles()
+		}
+	}()
 	mcp := requestMCP(request)
 	if err := validateMCP(mcp); err != nil {
 		return nil, err
@@ -474,14 +557,19 @@ func startAgentProcess(ctx context.Context, request AgentRequest) (*agentProcess
 			args = append(args, "--no-session-persistence")
 		}
 		if !request.SummaryOnly && !request.NotesOnly && request.SystemPrompt != "" {
-			args = append(args, "--append-system-prompt", request.SystemPrompt)
+			path, cleanup, err := claudeAppendPromptFile(ctx, request.SystemPrompt)
+			if err != nil {
+				return nil, err
+			}
+			startupFiles = append(startupFiles, cleanup)
+			args = append(args, "--append-system-prompt-file", path)
 		}
 		if mcp != (MCPServer{}) {
 			path, cleanup, err := claudeMCPConfig(mcp)
 			if err != nil {
 				return nil, err
 			}
-			cleanupMCP = cleanup
+			startupFiles = append(startupFiles, cleanup)
 			args = append(args, "--mcp-config", path)
 		}
 	}
@@ -490,7 +578,6 @@ func startAgentProcess(ctx context.Context, request AgentRequest) (*agentProcess
 	configureAgentCommand(cmd)
 	env, err := netproxy.Environment(cmd.Environ())
 	if err != nil {
-		cleanupMCP()
 		return nil, err
 	}
 	cmd.Env = slices.DeleteFunc(env, func(value string) bool { return strings.HasPrefix(value, "SPOOL_AGENT_MCP_AUTHORIZATION=") })
@@ -504,7 +591,6 @@ func startAgentProcess(ctx context.Context, request AgentRequest) (*agentProcess
 	cmd.WaitDelay = agentExitGracePeriod
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
-		cleanupMCP()
 		return nil, err
 	}
 	reader, writer := io.Pipe()
@@ -518,12 +604,12 @@ func startAgentProcess(ctx context.Context, request AgentRequest) (*agentProcess
 	cmd.Stdout = writer
 	cmd.Stderr = &process.stderr
 	if err := cmd.Start(); err != nil {
-		cleanupMCP()
 		_ = stdin.Close()
 		_ = reader.Close()
 		_ = writer.Close()
 		return nil, fmt.Errorf("start %s CLI: %w", request.Backend.Label(), err)
 	}
+	started = true
 	readDone := make(chan error, 1)
 	go func() {
 		defer close(process.messages)
@@ -579,7 +665,9 @@ func startAgentProcess(ctx context.Context, request AgentRequest) (*agentProcess
 		}
 		_ = stdin.Close()
 		process.waitErr = errors.Join(waitErr, readErr)
-		cleanupMCP()
+		// The file-backed Claude arguments belong to the reusable process,
+		// not to an individual turn. Remove them before reporting process exit.
+		cleanupStartupFiles()
 		close(process.done)
 	}()
 	return process, nil

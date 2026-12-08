@@ -15,6 +15,7 @@ import (
 
 	"spool/internal/agent"
 	"spool/internal/asr"
+	"spool/internal/kanban"
 	chatmodel "spool/internal/model"
 )
 
@@ -92,7 +93,7 @@ func TestQueuedMessageEditRestoresOriginalInput(t *testing.T) {
 	for _, action := range []string{"draft", "edit", "move"} {
 		f.post(t, "queue", map[string]string{"id": "edit", "action": action}, 409)
 	}
-	for _, action := range []string{"draft", "edit", "edit_voice", "move", "delete", "steer"} {
+	for _, action := range []string{"draft", "voice_draft", "edit", "edit_voice", "move", "delete", "steer"} {
 		f.post(t, "queue", map[string]string{"action": action}, 409)
 		if got := queuedTexts(f.snapshot()); !slices.Equal(got, []string{"later"}) {
 			t.Fatalf("%s without a message ID changed the queue: %q", action, got)
@@ -201,6 +202,98 @@ func TestQueuedVoiceEditPreservesRecordingAndOrder(t *testing.T) {
 		t.Fatal("steering did not send the edited text with the original recording")
 	}
 	checkRecording()
+}
+
+func TestQueuedVoiceEditRepairsDeletedKanbanReference(t *testing.T) {
+	for _, replace := range []bool{false, true} {
+		name := "clear"
+		if replace {
+			name = "replace"
+		}
+		t.Run(name, func(t *testing.T) {
+			f := newQueueFixture(t, chatmodel.BackendCodex)
+			board := f.app.kanbanStore()
+			deleted, err := board.SaveItem(f.chat.UserID, f.chat.ProjectID, kanban.Item{Title: "Temporary card"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			replacement, err := board.SaveItem(f.chat.UserID, f.chat.ProjectID, kanban.Item{Title: "Replacement card"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.app.asr = asr.New(filepath.Join(f.store.Root(), "asr"), nil)
+			f.app.asr.SetTranscriber(&stubTranscriber{res: asr.Result{Text: "Use #1 and #2 as written"}})
+			f.app.asr.SetEnabled(true)
+			f.run(t, "steer-wait")
+			wav := sampleVoiceWAV(0.5)
+			upload := postMultipartMessage(t, f.app, f.chat.ID, f.cookie, f.csrf,
+				map[string]string{"delivery": "queue", "client_message_id": "queued-voice", "kanban_item_ids": `["` + deleted.ID + `"]`}, wav, nil)
+			var submitted chatmodel.Session
+			if upload.Code != 202 || json.Unmarshal(upload.Body.Bytes(), &submitted) != nil || len(submitted.Queued) != 1 {
+				t.Fatalf("queue upload: %d %s", upload.Code, upload.Body.String())
+			}
+			original := submitted.Queued[0]
+			if original.Voice == nil || !slices.Equal(original.KanbanItemIDs, []string{deleted.ID}) {
+				t.Fatalf("missing queued voice or selection: %+v", original)
+			}
+			// Transcript-only edits from older clients preserve a valid selection.
+			body := map[string]any{"id": original.ID, "action": "edit_voice", "message": original.Message}
+			updated := f.post(t, "queue", body, http.StatusOK)
+			if !slices.Equal(updated.Queued[0].KanbanItemIDs, original.KanbanItemIDs) {
+				t.Fatalf("omitting IDs changed the selection: %+v", updated.Queued)
+			}
+			deleted.Deleted = true
+			if _, err := board.SaveItem(f.chat.UserID, f.chat.ProjectID, deleted); err != nil {
+				t.Fatal(err)
+			}
+			f.post(t, "messages", map[string]string{"message": "Finish", "delivery": "steer"}, http.StatusAccepted)
+			f.settled(t, 1)
+			response := apiRequest(f.app, http.MethodPost, "/api/chats/"+f.chat.ID+"/queue",
+				`{"id":"`+original.ID+`","action":"voice_draft"}`, f.cookie, f.csrf)
+			var draft queuedVoiceDraft
+			if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &draft) != nil || !draft.CanSelect ||
+				len(draft.Items) != 1 || draft.Items[0].ID != deleted.ID || draft.Items[0].Number != deleted.Number || !draft.Items[0].Unavailable {
+				t.Fatalf("voice draft did not expose the unavailable selection: %d %s", response.Code, response.Body.String())
+			}
+			f.post(t, "queue", body, http.StatusBadRequest)
+			otherProject := testProject(t, f.store, User{ID: f.chat.UserID})
+			otherCard, err := board.SaveItem(f.chat.UserID, otherProject.ID, kanban.Item{Title: "Out-of-project card"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			body["message"] = "Do not commit this invalid edit"
+			for _, invalidID := range []string{"missing", otherCard.ID} {
+				body["kanban_item_ids"] = []string{invalidID}
+				f.post(t, "queue", body, http.StatusBadRequest)
+			}
+			failed := f.snapshot().Queued
+			if len(failed) != 1 || failed[0].SendError == "" || failed[0].Message != original.Message || !slices.Equal(failed[0].KanbanItemIDs, original.KanbanItemIDs) {
+				t.Fatalf("invalid edit mutated the failed entry: %+v", failed)
+			}
+			ids := []string{}
+			if replace {
+				ids = []string{replacement.ID}
+			}
+			body["message"] = original.Message
+			body["kanban_item_ids"] = ids
+			repaired := f.post(t, "queue", body, http.StatusOK)
+			if len(repaired.Queued) != 1 {
+				t.Fatalf("repair removed the queue entry: %+v", repaired.Queued)
+			}
+			voice := repaired.Queued[0]
+			if voice.ID != original.ID || voice.Voice == nil || voice.Voice.ID != original.Voice.ID || voice.SendError != "" ||
+				voice.Message != original.Message || !slices.Equal(voice.KanbanItemIDs, ids) {
+				t.Fatalf("repair did not preserve the recording or replace the explicit IDs: %+v", voice)
+			}
+			f.post(t, "queue", map[string]string{"id": original.ID, "action": "steer"}, http.StatusOK)
+			done := f.settled(t, 2)
+			if len(done.Queued) != 0 || !slices.Equal(done.KanbanItemIDs, ids) || !slices.ContainsFunc(done.Transcript.Parts, func(part chatmodel.Part) bool {
+				return part.Text == original.Message && part.Voice != nil && part.Voice.ID == original.Voice.ID
+			}) {
+				t.Fatalf("repaired voice did not send unchanged with only the explicit references: %+v", done)
+			}
+		})
+	}
 }
 
 // A written steer is owned by the server even after its HTTP wait expires.

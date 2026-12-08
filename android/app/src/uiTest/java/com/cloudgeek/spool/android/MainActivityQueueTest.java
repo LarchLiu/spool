@@ -334,12 +334,20 @@ public class MainActivityQueueTest {
             assertEquals("Queued message 0", input.getText().toString());
             input.setText("Cancelled edit");
             text(cancelled.actions, "Cancel").performClick();
+            // Reference metadata is read before editing; a late read after Cancel
+            // must not save a message or reopen the editor.
+            MainActivityGoalTest.ShadowClient.response = envelope(new JSONObject().put("message", "Queued message 0")
+                    .put("items", new JSONArray()).put("can_select", true));
+            h.io.run();
             assertTrue(h.io.jobs.isEmpty());
+            assertFalse(cancelled.isShowing());
+            assertEquals("voice_draft", new JSONObject(MainActivityGoalTest.ShadowClient.calls.get(0).get(2)).getString("action"));
             assertEquals(1, h.<NativeQueuedMessages>get("queuedView").rows());
             assertNotNull(text(h.get("queuedView"), "Queued message 0"));
 
             openQueueEdit(h);
             NativeDialog editor = h.get("voiceQueueEditor");
+            h.io.run();
             input = (android.widget.EditText) editor.body.getChildAt(1);
             assertEquals("Queued message 0", input.getText().toString());
             input.setText("Corrected\ntranscript");
@@ -350,8 +358,8 @@ public class MainActivityQueueTest {
             assertFalse(text(editor.actions, "Save").isEnabled());
             h.io.run();
             assertFalse(editor.isShowing());
-            assertEquals(1, MainActivityGoalTest.ShadowClient.calls.size());
-            List<String> request = MainActivityGoalTest.ShadowClient.calls.get(0);
+            assertEquals(3, MainActivityGoalTest.ShadowClient.calls.size());
+            List<String> request = MainActivityGoalTest.ShadowClient.calls.get(2);
             assertEquals("/api/chats/chat-one/queue", request.get(1));
             JSONObject payload = new JSONObject(request.get(2));
             assertEquals(3, payload.length());

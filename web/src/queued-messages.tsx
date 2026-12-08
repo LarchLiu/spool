@@ -5,13 +5,18 @@ import {
   Ellipsis,
   FileText,
   GripVertical,
+  Hash,
   Image,
   ListEnd,
   Mic,
   Pencil,
   Trash2,
+  X,
 } from "lucide-react";
 import type { Translator } from "./i18n";
+import { boardPath } from "./kanban/client";
+import { loadBoardPages } from "./kanban/data-pages";
+import type { Board } from "./kanban/types";
 import type { QueuedMessage } from "./types";
 import { DeliveryStatus } from "./message-delivery";
 import { formatVoiceDuration } from "./voice-recorder";
@@ -20,6 +25,7 @@ import { formatVoiceDuration } from "./voice-recorder";
 // running turn to end unless it is steered into that turn or removed.
 export function QueuedMessages({
   messages,
+  project,
   running,
   busy,
   t,
@@ -27,16 +33,21 @@ export function QueuedMessages({
   onDelete,
   onEdit,
   onEditVoice,
+  loadVoiceDraft,
+  readBoard,
   onMove,
 }: {
   messages: readonly QueuedMessage[];
+  project?: string;
   running: boolean;
   busy: boolean;
   t: Translator;
   onSteer: (id: string) => void;
   onDelete: (id: string) => void;
   onEdit: (id: string) => void;
-  onEditVoice: (id: string, message: string) => Promise<void>;
+  onEditVoice: (id: string, message: string, kanbanItemIDs?: string[]) => Promise<void>;
+  loadVoiceDraft?: (id: string, signal: AbortSignal) => Promise<QueuedVoiceDraft>;
+  readBoard?: (path: string, body: undefined, signal: AbortSignal) => Promise<Board>;
   onMove: (id: string, beforeID: string) => void;
 }) {
   const list = useRef<HTMLUListElement>(null);
@@ -370,10 +381,10 @@ export function QueuedMessages({
               {message.message.trim() ||
                 (message.voice ? t("Voice message") : message.attachments?.join(", "))}
             </span>
-            {message.delivery_status && (
-              <DeliveryStatus status={message.delivery_status} t={t} />
+            {(message.delivery_status || message.send_error) && (
+              <DeliveryStatus status={message.delivery_status || "failed"} t={t} reason={message.send_error} />
             )}
-            {!message.delivery_status && (
+            {!message.delivery_status && !message.send_error && (
               <button
                 type="button"
                 className="queued-message-steer"
@@ -458,10 +469,13 @@ export function QueuedMessages({
       {voiceEdit && (
         <QueuedVoiceEditor
           key={voiceEdit.id}
-          message={voiceEdit.message}
+          message={voiceEdit}
+          project={project}
           busy={busy}
           t={t}
-          onSave={(message) => onEditVoice(voiceEdit.id, message)}
+          loadDraft={loadVoiceDraft && (signal => loadVoiceDraft(voiceEdit.id, signal))}
+          readBoard={readBoard}
+          onSave={(message, ids) => onEditVoice(voiceEdit.id, message, ids)}
           onClose={() => setVoiceEdit(null)}
         />
       )}
@@ -469,17 +483,32 @@ export function QueuedMessages({
   );
 }
 
-export function QueuedVoiceEditor({ message, busy, t, onSave, onClose }: {
-  message: string;
+type VoiceReference = { id: string; number?: number; title?: string; unavailable?: boolean };
+export type QueuedVoiceDraft = { message: string; items: VoiceReference[]; can_select: boolean };
+
+export function QueuedVoiceEditor({ message, project, busy, t, loadDraft, readBoard, onSave, onClose }: {
+  message: QueuedMessage;
+  project?: string;
   busy: boolean;
   t: Translator;
-  onSave: (message: string) => Promise<void>;
+  loadDraft?: (signal: AbortSignal) => Promise<QueuedVoiceDraft>;
+  readBoard?: (path: string, body: undefined, signal: AbortSignal) => Promise<Board>;
+  onSave: (message: string, kanbanItemIDs?: string[]) => Promise<void>;
   onClose: () => void;
 }) {
   const id = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
-  const [text, setText] = useState(message);
+  const [text, setText] = useState(message.message);
+  const [references, setReferences] = useState<VoiceReference[]>(() =>
+    [...new Set(message.kanban_item_ids || [])].map(id => ({ id })));
+  const [selectionEdited, setSelectionEdited] = useState(false);
+  const [canSelect, setCanSelect] = useState(false);
+  const [loadingDraft, setLoadingDraft] = useState(!!loadDraft);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [depth, setDepth] = useState(1);
+  const [results, setResults] = useState<{ items: VoiceReference[]; next: string; error: string }>();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   useLayoutEffect(() => {
@@ -488,16 +517,48 @@ export function QueuedVoiceEditor({ message, busy, t, onSave, onClose }: {
     input.current?.focus();
     return () => element.close();
   }, []);
+  useEffect(() => {
+    if (!loadDraft) return;
+    const controller = new AbortController();
+    // Use the current queued draft, not the snapshot that opened this menu.
+    void loadDraft(controller.signal).then(draft => {
+      if (controller.signal.aborted) return;
+      setText(old => old === message.message ? draft.message : old);
+      setReferences(draft.items);
+      setCanSelect(draft.can_select);
+    }).catch(e => {
+      if (!controller.signal.aborted) setError(e instanceof Error ? e.message : t("Request failed"));
+    }).finally(() => {
+      if (!controller.signal.aborted) setLoadingDraft(false);
+    });
+    return () => controller.abort();
+    // The keyed editor loads once on open; stream updates must not reset edits.
+  }, []);
+  useEffect(() => {
+    if (!searchOpen || !project || !readBoard) return;
+    const controller = new AbortController();
+    const path = boardPath(project) + "?active=true&search=" + encodeURIComponent(query.trim());
+    const timer = setTimeout(() => {
+      void loadBoardPages<Board>(path, depth, (url, signal) => readBoard(url, undefined, signal), controller.signal).then(({ data, next }) => {
+        if (!controller.signal.aborted) setResults({ items: data.items, next, error: "" });
+      }).catch(e => {
+        if (!controller.signal.aborted) setResults({ items: [], next: "", error: e instanceof Error ? e.message : t("Request failed") });
+      });
+    }, 180);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [searchOpen, project, readBoard, query, depth, t]);
+  const label = (item: VoiceReference) => item.number ? `#${item.number}` : item.id;
+  const title = (item: VoiceReference) => [label(item), item.title, item.unavailable && `(${t("Unavailable")})`].filter(Boolean).join(" ");
   return (
     <dialog className="rename-chat-dialog queued-voice-editor" ref={dialog} aria-labelledby={id}
       onCancel={event => { event.preventDefault(); if (!saving) onClose(); }}>
       <form onSubmit={async event => {
         event.preventDefault();
-        if (saving || busy) return;
+        if (saving || busy || loadingDraft) return;
         setSaving(true);
         setError("");
         try {
-          await onSave(text);
+          await onSave(text, selectionEdited ? references.map(item => item.id) : undefined);
           onClose();
         } catch (e) {
           setError(e instanceof Error ? e.message : t("Request failed"));
@@ -509,10 +570,37 @@ export function QueuedVoiceEditor({ message, busy, t, onSave, onClose }: {
         <label htmlFor={`${id}-message`}>{t("Message")}</label>
         <textarea ref={input} id={`${id}-message`} value={text} rows={4} maxLength={131072}
           disabled={saving} onChange={event => setText(event.target.value)} />
+        {(references.length > 0 || canSelect) && <div className="queued-voice-references" role="group" aria-label={t("Kanban items")}>
+          {references.map(item => <div key={item.id} className="kanban-reference-chip">
+            <Hash size={14} aria-hidden="true" />
+            <span title={title(item)}>{title(item)}</span>
+            <button type="button" className="icon" aria-label={t("Remove reference to {item}", { item: label(item) })}
+              disabled={saving || loadingDraft} onClick={() => {
+                setReferences(old => old.filter(other => other.id !== item.id));
+                setSelectionEdited(true);
+              }}><X size={12} aria-hidden="true" /></button>
+          </div>)}
+          {canSelect && project && readBoard && <button type="button" className="quiet" disabled={saving} aria-expanded={searchOpen}
+            onClick={() => setSearchOpen(!searchOpen)}>{t("Search items")}</button>}
+        </div>}
+        {searchOpen && <div className="queued-voice-card-picker">
+          <input type="search" aria-label={t("Search items")} placeholder={t("Search items")} autoFocus value={query} disabled={saving}
+            onChange={event => { setResults(undefined); setDepth(1); setQuery(event.target.value); }} />
+          {!results?.items.length && <p role="status">{results?.error || t(results ? "No matching Kanban items" : "Loading…")}</p>}
+          {results?.items.map(item => <button key={item.id} type="button" className="quiet"
+            disabled={saving || references.some(other => other.id === item.id)} onClick={() => {
+              setReferences(old => [...old, item]);
+              setSelectionEdited(true);
+              setSearchOpen(false);
+            }}><Hash size={14} aria-hidden="true" />{title(item)}</button>)}
+          {results?.next && <button type="button" className="quiet" disabled={saving} onClick={() => {
+            setResults(undefined); setDepth(old => old + 1);
+          }}>{t("Show more")}</button>}
+        </div>}
         {error && <p role="alert" className="error">{error}</p>}
         <div className="rename-chat-actions">
           <button type="button" className="quiet" disabled={saving} onClick={onClose}>{t("Cancel")}</button>
-          <button type="submit" className="primary" disabled={saving || busy}>{t("Save")}</button>
+          <button type="submit" className="primary" disabled={saving || busy || loadingDraft}>{t("Save")}</button>
         </div>
       </form>
     </dialog>

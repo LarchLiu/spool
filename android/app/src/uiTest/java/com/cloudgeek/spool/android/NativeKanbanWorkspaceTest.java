@@ -32,7 +32,7 @@ public class NativeKanbanWorkspaceTest {
     try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
       NativeUi ui = new NativeUi(controller.get(), false, "en");
       JSONObject item = new JSONObject()
-          .put("id", "item-one").put("title", "Review the output")
+          .put("id", "item-one").put("number",12).put("title", "Review the output")
           .put("status", "review").put("priority", "P1").put("assignee", "owner")
           .put("collections", new JSONArray()).put("labels", new JSONArray().put("delivery"));
       JSONObject saved = new JSONObject().put("id", "view-one").put("name", "Delivery table")
@@ -60,14 +60,14 @@ public class NativeKanbanWorkspaceTest {
       assertNull(description(toolbar, "Project tasks"));
       assertEquals("Table", ((Button) description(toolbar, "Table")).getText().toString());
       layout(root, 360, 800);
-      assertNotNull(text(root, "Review the output"));
+      assertNotNull(text(root, "#12 Review the output"));
       assertNull(text(root, "Export Markdown"));
       description(root, "Table").performClick();
-      assertNotNull(text(root, "Review the output"));
+      assertNotNull(text(root, "#12 Review the output"));
       assertNotNull(text(root, "Awaiting review"));
       assertNotNull(text(root, "Assigned to me"));
       assertNotNull(button(root, "Title"));
-      View originalItem = description(root, "Review the output");
+      View originalItem = description(root, "#12 Review the output");
       description(root, "Collections").performClick();
       View closeSidebar = description(root, "Close sidebar");
       assertNotNull(closeSidebar);
@@ -78,7 +78,7 @@ public class NativeKanbanWorkspaceTest {
       Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(250));
       assertNull(description(root, "Close sidebar"));
       assertTrue(window.isShowing());
-      assertSame(originalItem, description(root, "Review the output"));
+      assertSame(originalItem, description(root, "#12 Review the output"));
       description(root, "Collections").performClick();
       window.onBackPressed();
       Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(250));
@@ -86,7 +86,7 @@ public class NativeKanbanWorkspaceTest {
       assertTrue(window.isShowing());
       description(root, "Collections").performClick();
       button(root, "Delivery table").performClick();
-      assertNotNull(description(root, "Review the output"));
+      assertNotNull(description(root, "#12 Review the output"));
       description(root, "More").performClick();
       assertNotNull(ui.activePopover);
       assertNotNull(text(ui.activePopover.content, "Export Markdown"));

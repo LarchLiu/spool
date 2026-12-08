@@ -70,3 +70,5 @@ Agent 的原生工具审批与 Spool 宿主审批是两层。共享会话中的 
 每个脚本使用独立的 WASM 实例，限制为 32 MiB 线性内存（其中 QuickJS 堆上限 16 MiB）、256 KiB JavaScript 栈、累计 2 秒 guest 执行时间和最多 16 次 `api.call` 尝试。单份代码最多 32 KiB，桥接单次参数和响应最多 64 KiB，最终 JSON 最多 128 KiB。每个会话同时间只运行一个脚本，每个 Spool 服务实例最多四个；等待宿主（含人工确认）不计入 guest 时间，但仍占用一个名额，整个执行调用最多 4 分钟。
 
 开发者需要重建嵌入产物时，从仓库根目录执行 `sh tools/run.sh codemode-guest sh internal/codemode/guest/build.sh`。构建脚本固定并校验 QuickJS 源码和默认 WASI SDK；其他宿主可通过 `WASI_SDK_PATH` 指向自己的 WASI SDK 29.0。嵌入产物的 SHA-256 为 `3d37089c9cb045bd7d88e6f6433d964a3d0beb92a93f1d56b9655ff269aaf0de`。
+
+看板条目使用项目内的 `#编号`，与 GitHub Issues 区分。`kanban.list` 返回稳定的 `number` 及条目 ID，后续读取或更新仍使用条目 ID。基于条目创建的聊天，以及在 `#` 菜单明确选择条目并发送的普通聊天，都会由宿主注入关联条目的最新信息；单独出现在正文中的 `#编号` 只是字符串，不会自动关联。可直接处理关联条目，也可沿用现有委托能力。详见[条目编号与关联会话](kanban-guide.zh-CN.md#条目编号与关联会话)。

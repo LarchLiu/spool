@@ -3,6 +3,7 @@ package workspace
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -68,6 +69,9 @@ type Store struct {
 }
 
 const schema = `
+CREATE TABLE IF NOT EXISTS kanban_steer_contexts(session_id TEXT NOT NULL,input_id TEXT NOT NULL,prefix_hash TEXT NOT NULL,prefix_bytes INTEGER NOT NULL,inherited INTEGER NOT NULL DEFAULT 0,alias_input_id TEXT NOT NULL DEFAULT '',alias_turn_id TEXT NOT NULL DEFAULT '',PRIMARY KEY(session_id,input_id),FOREIGN KEY(session_id) REFERENCES sessions(id) ON DELETE CASCADE);
+CREATE TABLE IF NOT EXISTS kanban_item_chats(project_id TEXT NOT NULL,item_id TEXT NOT NULL,session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,PRIMARY KEY(project_id,item_id,session_id));
+CREATE INDEX IF NOT EXISTS kanban_item_chats_session ON kanban_item_chats(session_id);
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY,username TEXT NOT NULL UNIQUE COLLATE NOCASE,nickname TEXT NOT NULL,password_hash TEXT NOT NULL,disabled INTEGER NOT NULL DEFAULT 0,created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS deleted_users(user_id TEXT PRIMARY KEY REFERENCES users(id));
@@ -118,6 +122,7 @@ CREATE TABLE IF NOT EXISTS chat_collaborators(session_id TEXT NOT NULL REFERENCE
 CREATE TABLE IF NOT EXISTS turn_actors(session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,turn_id TEXT NOT NULL,user_id TEXT REFERENCES users(id),actor_kind TEXT NOT NULL DEFAULT 'user',native_session_id TEXT NOT NULL DEFAULT '',native_turn_id TEXT NOT NULL DEFAULT '',source_offset INTEGER NOT NULL DEFAULT -1,started_at INTEGER NOT NULL,PRIMARY KEY(session_id,turn_id));
 CREATE TABLE IF NOT EXISTS turn_actions(session_id TEXT NOT NULL,turn_id TEXT NOT NULL,id TEXT NOT NULL,kind TEXT NOT NULL,user_id TEXT NOT NULL REFERENCES users(id),approval_id TEXT NOT NULL DEFAULT '',summary TEXT NOT NULL DEFAULT '',created_at INTEGER NOT NULL,PRIMARY KEY(session_id,id),UNIQUE(session_id,turn_id,kind,approval_id),FOREIGN KEY(session_id,turn_id) REFERENCES turn_actors(session_id,turn_id) ON DELETE CASCADE);
 CREATE TABLE IF NOT EXISTS turn_input_actors(session_id TEXT NOT NULL,turn_id TEXT NOT NULL,input_id TEXT NOT NULL,native_input_id TEXT NOT NULL DEFAULT '',user_id TEXT NOT NULL REFERENCES users(id),digest TEXT NOT NULL,occurrence INTEGER NOT NULL,consumed INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(session_id,input_id),FOREIGN KEY(session_id,turn_id) REFERENCES turn_actors(session_id,turn_id) ON DELETE CASCADE);
+CREATE TABLE IF NOT EXISTS kanban_steer_items(session_id TEXT NOT NULL,input_id TEXT NOT NULL,project_id TEXT NOT NULL,item_id TEXT NOT NULL,PRIMARY KEY(session_id,input_id,project_id,item_id),FOREIGN KEY(session_id,input_id) REFERENCES turn_input_actors(session_id,input_id) ON DELETE CASCADE);
 CREATE TABLE IF NOT EXISTS auth_sessions(token_hash TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id),csrf TEXT NOT NULL,expires_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS web_push_keys(id INTEGER PRIMARY KEY CHECK(id=1),public_key TEXT NOT NULL,private_key TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS android_push_subscriptions(route TEXT PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,token_hash TEXT NOT NULL REFERENCES auth_sessions(token_hash) ON DELETE CASCADE,fcm_token TEXT NOT NULL,secret TEXT NOT NULL,language TEXT NOT NULL,updated_at INTEGER NOT NULL,project_id TEXT NOT NULL DEFAULT '');
@@ -177,6 +182,12 @@ func OpenStore(root string) (*Store, error) {
 		return fail(err)
 	}
 	if _, err = db.Exec(schema + federationSchema + kanban.Schema + meetingSchema + meetingDraftSchema + meetingDialogueSchema + meetingDialogueReviewSchema); err != nil {
+		return fail(err)
+	}
+	if err = kanban.InitializeNumbers(db); err != nil {
+		return fail(err)
+	}
+	if _, err = db.Exec(kanbanChatLinkSchema); err != nil {
 		return fail(err)
 	}
 	if err = migrateHistorySchema(db); err != nil {
@@ -265,11 +276,13 @@ func registerSpoolNative(tx *sql.Tx, id string) error {
 	return err
 }
 
-const sessionColumns = `id,COALESCE(user_id,''),COALESCE(project_id,''),title,backend,native_session_id,native_session_path,model,reasoning_effort,permission_mode,status,created_at,updated_at,EXISTS(SELECT 1 FROM local_sessions WHERE session_id=sessions.id),COALESCE((SELECT plugin_id FROM project_plugin_chats WHERE session_id=sessions.id),''),EXISTS(SELECT 1 FROM local_delegation_chats WHERE chat_id=sessions.id)`
+const sessionColumns = `id,COALESCE(user_id,''),COALESCE(project_id,''),title,backend,native_session_id,native_session_path,model,reasoning_effort,permission_mode,status,created_at,updated_at,EXISTS(SELECT 1 FROM local_sessions WHERE session_id=sessions.id),COALESCE((SELECT plugin_id FROM project_plugin_chats WHERE session_id=sessions.id),''),COALESCE((SELECT json_group_array(item_id) FROM kanban_item_chats WHERE session_id=sessions.id),'[]'),EXISTS(SELECT 1 FROM local_delegation_chats WHERE chat_id=sessions.id)`
 
 func scanSession(row interface{ Scan(...any) error }) (chatmodel.Session, error) {
 	var s chatmodel.Session
-	err := row.Scan(&s.ID, &s.UserID, &s.ProjectID, &s.Title, &s.Backend, &s.NativeSessionID, &s.NativeSessionPath, &s.Model, &s.ReasoningEffort, &s.PermissionMode, &s.Status, &s.CreatedAt, &s.UpdatedAt, &s.LocalSession, &s.ProjectPlugin, &s.Delegated)
+	var itemIDs string
+	err := row.Scan(&s.ID, &s.UserID, &s.ProjectID, &s.Title, &s.Backend, &s.NativeSessionID, &s.NativeSessionPath, &s.Model, &s.ReasoningEffort, &s.PermissionMode, &s.Status, &s.CreatedAt, &s.UpdatedAt, &s.LocalSession, &s.ProjectPlugin, &itemIDs, &s.Delegated)
+	_ = json.Unmarshal([]byte(itemIDs), &s.KanbanItemIDs)
 	s.OriginKind = "user"
 	if s.LocalSession {
 		s.OriginKind = "local"
@@ -374,7 +387,7 @@ func (s *Store) createSession(user, project string, backend chatmodel.Backend) (
 	return s.createSessionWithPlugin(user, project, backend, "")
 }
 
-func (s *Store) createSessionWithPlugin(user, project string, backend chatmodel.Backend, plugin string) (chatmodel.Session, error) {
+func (s *Store) createSessionWithPlugin(user, project string, backend chatmodel.Backend, plugin string, itemIDs ...string) (chatmodel.Session, error) {
 	if !backend.Valid() {
 		return chatmodel.Session{}, fmt.Errorf("unsupported agent backend")
 	}
@@ -391,6 +404,12 @@ func (s *Store) createSessionWithPlugin(user, project string, backend chatmodel.
 	defer tx.Rollback()
 	if err = insertSession(tx, v); err != nil {
 		return v, err
+	}
+	if len(itemIDs) > 0 {
+		if err := linkKanbanItems(context.Background(), tx, v.ProjectID, v.ID, itemIDs); err != nil {
+			return v, err
+		}
+		v.KanbanItemIDs = itemIDs
 	}
 	return v, s.notify(tx.Commit(), changeNavigation)
 }
@@ -567,6 +586,11 @@ func (s *Store) beginSubmittedTurn(ctx context.Context, id string, backend chatm
 	}
 	if err = saveVoiceReceipt(tx, message, id, t.ID); err != nil {
 		return chatmodel.Turn{}, err
+	}
+	if message.kanbanReferences && v.ProjectPlugin == "" && !v.AutomationChat {
+		if err := linkKanbanReferences(ctx, tx, v.ProjectID, id, message.KanbanItemIDs); err != nil {
+			return chatmodel.Turn{}, err
+		}
 	}
 	if message.checkTurnCommit != nil {
 		if err = message.checkTurnCommit(tx, t); err != nil {
@@ -1110,6 +1134,11 @@ func (s *Store) SetInterrupted() error {
 	if _, err := tx.Exec(`UPDATE sessions SET status=CASE WHEN status=?1 THEN ?2 ELSE status END,updated_at=MAX(updated_at+1,?3)
 		WHERE status=?1 OR id IN (SELECT session_id FROM turn_input_actors WHERE consumed=0)`,
 		chatmodel.StatusRunning, chatmodel.StatusInterrupted, time.Now().UnixMilli()); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM kanban_steer_contexts WHERE EXISTS (
+		SELECT 1 FROM turn_input_actors i WHERE i.session_id=kanban_steer_contexts.session_id AND i.input_id=kanban_steer_contexts.input_id AND i.consumed=0
+	)`); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(`DELETE FROM turn_input_actors WHERE consumed=0`); err != nil {

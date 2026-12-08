@@ -63,6 +63,7 @@ export function reconcileMetadata(
     automation_chat: next.automation_chat ?? false,
     project_plugin: next.project_plugin ?? previous.project_plugin,
     origin_kind: next.origin_kind ?? previous.origin_kind,
+    kanban_item_ids: next.kanban_item_ids ?? previous.kanban_item_ids,
     collaborator_ids: next.collaborator_ids ?? [],
     artifacts: next.artifacts ?? [],
     participants: next.participants ?? previous.participants,

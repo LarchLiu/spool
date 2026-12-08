@@ -77,18 +77,29 @@ func parseTranscriptReader(backend chatmodel.Backend, reader io.Reader, model st
 			if stringValue(record["type"]) == "turn_context" {
 				payload, _ := record["payload"].(map[string]any)
 				model = stringValue(payload["model"])
+				codex.lastUserResponse = codexUserResponse{}
 				return nil
 			}
 			switch stringValue(record["type"]) {
 			case "response_item":
 				payload, _ := record["payload"].(map[string]any)
 				parts = codex.addResponse(payload, model, &transcript)
+				codex.lastUserResponse = codexUserResponse{}
+				if len(parts) > 0 && parts[0].Role == "user" {
+					for i := range parts {
+						parts[i].InputID = codexUserInputID(payload)
+						parts[i].NativeInputID = parts[i].InputID
+					}
+					codex.lastUserResponse = codexUserResponse{len(transcript.Parts), codexUserEchoKey(parts)}
+				}
 			case "event_msg":
 				payload, _ := record["payload"].(map[string]any)
 				parts = codex.addEvent(payload, model, &transcript)
+				codex.lastUserResponse = codexUserResponse{}
 			case "compacted":
 				payload, _ := record["payload"].(map[string]any)
 				codex.hideCompaction(payload, &transcript)
+				codex.lastUserResponse = codexUserResponse{}
 			}
 		default:
 			return fmt.Errorf("unsupported session backend %q", backend)
@@ -101,9 +112,7 @@ func parseTranscriptReader(backend chatmodel.Backend, reader io.Reader, model st
 				part.Timestamp = nativeTimestamp(record["timestamp"])
 				if backend == chatmodel.BackendClaude {
 					part.InputID = stringValue(record["uuid"])
-				} else if part.InputID == "" {
-					payload, _ := record["payload"].(map[string]any)
-					part.InputID = stringValue(payload["id"])
+					part.NativeInputID = part.InputID
 				}
 			}
 			chatmodel.AppendPart(&transcript, part)
@@ -136,6 +145,7 @@ type codexHistory struct {
 	pendingAgentMessages map[string]int
 	userEvents           map[string]int
 	userResponses        map[string]int
+	lastUserResponse     codexUserResponse
 	eventCursor          int
 	compactionStart      int
 	compactionText       string
@@ -149,6 +159,11 @@ func newCodexHistory() *codexHistory {
 		userResponses:        make(map[string]int),
 		compactionStart:      -1,
 	}
+}
+
+type codexUserResponse struct {
+	start int
+	key   string
 }
 
 func (h *codexHistory) addResponse(item map[string]any, model string, transcript *chatmodel.Transcript) []chatmodel.Part {
@@ -272,6 +287,14 @@ func (h *codexHistory) addEvent(payload map[string]any, model string, transcript
 	if payload["type"] == "task_started" {
 		h.userEvents, h.userResponses = make(map[string]int), make(map[string]int)
 	}
+	if payload["type"] == "user_message" {
+		// Legacy rollouts use user_message rather than an item_completed
+		// record. Its client_id identifies the immediately preceding user item.
+		if id := codexClientInputID(payload); id != "" {
+			h.bindUserEcho(transcript, codexLegacyUserParts(payload), id)
+		}
+		return nil
+	}
 	if stringValue(payload["type"]) != "item_completed" {
 		return nil
 	}
@@ -286,6 +309,7 @@ func (h *codexHistory) addEvent(payload map[string]any, model string, transcript
 	case "usermessage":
 		parts := codexThreadParts([]any{item}, 0)
 		if h.userEcho(parts, true) {
+			h.bindUserEcho(transcript, parts, codexUserInputID(item))
 			return nil
 		}
 		return parts
@@ -350,14 +374,37 @@ func (h *codexHistory) addEvent(payload map[string]any, model string, transcript
 	return nil
 }
 
-// Native event and response IDs differ for the same input. Match each echo
-// once by its projected content, preserving repeated genuine user messages.
-// The two records name an image differently (a local path, or the data sent
-// to the model), so an image matches by its place in the message alone.
-func (h *codexHistory) userEcho(parts []chatmodel.Part, event bool) bool {
-	if len(parts) == 0 {
-		return false
+func codexLegacyUserParts(payload map[string]any) []chatmodel.Part {
+	var parts []chatmodel.Part
+	if text := stringValue(payload["message"]); text != "" {
+		parts = append(parts, chatmodel.Part{Role: "user", Kind: "text", Text: text})
 	}
+	for _, key := range []string{"images", "local_images", "file_ids"} {
+		images, _ := payload[key].([]any)
+		for range images {
+			parts = append(parts, chatmodel.Part{Role: "user", Kind: "image", Text: "[image]"})
+		}
+	}
+	return projectUserParts(parts)
+}
+
+// A persisted Codex user response is written just before its canonical display
+// event. Only bind an identity across that native pair, not any earlier or
+// later matching prose that the legacy de-duplication path might suppress.
+func (h *codexHistory) bindUserEcho(transcript *chatmodel.Transcript, event []chatmodel.Part, id string) {
+	last := h.lastUserResponse
+	if id == "" || len(event) == 0 || last.key != codexUserEchoKey(event) {
+		return
+	}
+	for i := last.start; i < len(transcript.Parts); i++ {
+		transcript.Parts[i].InputID = id
+		transcript.Parts[i].NativeInputID = id
+	}
+}
+
+// Native event and response IDs differ for the same input. The two records may
+// also name an image differently, so an image matches by its place alone.
+func codexUserEchoKey(parts []chatmodel.Part) string {
 	content := make([][4]string, len(parts))
 	for i, part := range parts {
 		content[i] = [4]string{part.Kind, part.Text, part.Name, part.FilePath}
@@ -366,7 +413,15 @@ func (h *codexHistory) userEcho(parts []chatmodel.Part, event bool) bool {
 		}
 	}
 	encoded, _ := json.Marshal(content)
-	key := string(encoded)
+	return string(encoded)
+}
+
+// Match each echo once by its projected content, preserving genuine repeats.
+func (h *codexHistory) userEcho(parts []chatmodel.Part, event bool) bool {
+	if len(parts) == 0 {
+		return false
+	}
+	key := codexUserEchoKey(parts)
 	previous, next := h.userEvents, h.userResponses
 	if event {
 		previous, next = next, previous

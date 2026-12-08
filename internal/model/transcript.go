@@ -11,19 +11,22 @@ type Part struct {
 	// assigned by Spool from its authenticated sender, never by the provider.
 	InputID string `json:"input_id,omitempty"`
 	UserID  string `json:"user_id,omitempty"`
+	// NativeInputID is the history record's input identity, before any Spool
+	// attribution overlay. Live parts already contain the original user text.
+	NativeInputID string `json:"-"`
 	// Correlates a client's optimistic message with its accepted input.
 	ClientMessageID string `json:"client_message_id,omitempty"`
 	// Pending marks a steering message its model has yet to take in. It is
 	// shown after the turn's output for now, and may still be withdrawn.
-	Pending  bool         `json:"pending,omitempty"`
-	Role     string       `json:"role"`
-	Kind     string       `json:"kind"`
-	Name     string       `json:"name,omitempty"`
-	Text     string       `json:"text"`
-	Cut      int          `json:"cut,omitempty"`
-	Model    string       `json:"model,omitempty"`
-	ImageURL string       `json:"image_url,omitempty"`
-	FilePath string       `json:"file_path,omitempty"`
+	Pending  bool          `json:"pending,omitempty"`
+	Role     string        `json:"role"`
+	Kind     string        `json:"kind"`
+	Name     string        `json:"name,omitempty"`
+	Text     string        `json:"text"`
+	Cut      int           `json:"cut,omitempty"`
+	Model    string        `json:"model,omitempty"`
+	ImageURL string        `json:"image_url,omitempty"`
+	FilePath string        `json:"file_path,omitempty"`
 	Images   []string      `json:"images,omitempty"`
 	Voice    *VoiceMessage `json:"voice,omitempty"`
 	Tool     *ToolSummary  `json:"tool,omitempty"`

@@ -271,6 +271,7 @@ final class NativeQueuedMessages extends ScrollView {
             JSONObject message = ordered.get(i);
             final String id = message.optString("id");
             String deliveryStatus = message.optString("delivery_status");
+            String sendError = message.optString("send_error");
             JSONObject voice = message.optJSONObject("voice");
             String body = message.optString("message").trim();
             JSONArray files = message.optJSONArray("attachments");
@@ -353,16 +354,21 @@ final class NativeQueuedMessages extends ScrollView {
             TextView text = ui.text(body, 13, ui.text);
             text.setSingleLine(true); text.setEllipsize(TextUtils.TruncateAt.END);
             row.addView(text, new LinearLayout.LayoutParams(0, -2, 1));
-            if (!deliveryStatus.isEmpty()) {
+            if (!deliveryStatus.isEmpty() || !sendError.isEmpty()) {
                 LinearLayout.LayoutParams statusParams = new LinearLayout.LayoutParams(-2, -2);
                 statusParams.leftMargin = ui.dp(8);
-                row.addView(new NativeDeliveryStatus(ui, deliveryStatus, null), statusParams);
+                NativeDeliveryStatus status = new NativeDeliveryStatus(ui, sendError.isEmpty() ? deliveryStatus : "failed", null);
+                if (!sendError.isEmpty()) {
+                    status.setTooltipText(sendError);
+                    status.setContentDescription(ui.t("Send failed") + ": " + sendError);
+                }
+                row.addView(status, statusParams);
             }
             if (deliveryStatus.equals("sending")) {
                 list.addView(row, new LinearLayout.LayoutParams(-1, -2));
                 continue;
             }
-            if (deliveryStatus.isEmpty()) {
+            if (deliveryStatus.isEmpty() && sendError.isEmpty()) {
                 TextView action = ui.text(ui.t(running ? "Steer" : "Send now"), 12, ui.muted);
                 action.setSingleLine(true); ui.cssNormalLabel(action);
                 ui.setButtonIcon(action, "corner_down_right", 14, false);

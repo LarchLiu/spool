@@ -1,5 +1,6 @@
 export type Item = {
   id: string;
+  number: number;
   project_id: string;
   version: number;
   content_version: number;

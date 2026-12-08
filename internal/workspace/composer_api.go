@@ -35,6 +35,9 @@ type messageInput struct {
 	Effort           string            `json:"reasoning_effort"`
 	Backend          chatmodel.Backend `json:"backend"`
 	PermissionMode   string            `json:"permission_mode"`
+	// Only explicit composer selections add project Kanban context. Message text
+	// (including #numbers) is never used to infer a selection.
+	KanbanItemIDs []string `json:"kanban_item_ids,omitempty"`
 	// 兼容旧版客户端；这些字段不决定 Code Mode 的接入或授权。
 	MCPServers []string `json:"mcp_servers,omitempty"`
 	// While a turn is running: "queue" waits for it to end, "steer" joins it.
@@ -45,6 +48,9 @@ type messageInput struct {
 	voiceReceipt    *voiceSubmissionKey
 	// Wiki fixes the assistant command and passes the user's question as its body.
 	wikiQuestion bool
+	// Only the ordinary chat composer opts in. Generated prompts, including
+	// delegation instructions and quoted context, are not project references.
+	kanbanReferences bool
 	// Only trusted server-side automation can grant additional writable roots.
 	writableDirectories []string
 }
@@ -70,10 +76,12 @@ func readMessageInput(w http.ResponseWriter, r *http.Request) (messageInput, boo
 	fields := map[string]*string{"message": &input.Message, "model": &input.Model, "reasoning_effort": &input.Effort, "permission_mode": &input.PermissionMode, "delivery": &input.Delivery, "client_message_id": &input.ClientMessageID}
 	var backend string
 	var selectedMCP string
+	var selectedKanban string
 	var voiceDurationRaw string
 	var voiceWaveformRaw string
 	fields["backend"] = &backend
 	fields["mcp_servers"] = &selectedMCP
+	fields["kanban_item_ids"] = &selectedKanban
 	fields["voice_duration_ms"] = &voiceDurationRaw
 	fields["voice_waveform"] = &voiceWaveformRaw
 	seen := map[string]bool{}
@@ -140,6 +148,10 @@ func readMessageInput(w http.ResponseWriter, r *http.Request) (messageInput, boo
 		}
 	}
 	input.Backend = chatmodel.Backend(backend)
+	if selectedKanban != "" && json.Unmarshal([]byte(selectedKanban), &input.KanbanItemIDs) != nil {
+		apiError(w, 400, "Invalid Kanban selection")
+		return input, false
+	}
 	if selectedMCP != "" && json.Unmarshal([]byte(selectedMCP), &input.MCPServers) != nil {
 		apiError(w, 400, "Invalid MCP selection")
 		return input, false

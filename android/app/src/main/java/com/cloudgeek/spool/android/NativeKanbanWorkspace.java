@@ -33,8 +33,10 @@ final class NativeKanbanWorkspace extends Dialog {
   private String listPath = "", nextPage = "", loadingPath = "";
   private int loadGeneration, loadingDepth, displayedDepth;
   private String lastValue = "";
+  Consumer<String> openSession = id -> {};
+  Consumer<JSONObject> newItemChat = item -> {};
   Consumer<String> openExternal = url -> {};
-  private int epoch;
+  private int epoch, detailsGeneration;
   private JSONObject board;
   private JSONObject savedView;
   private String groupBy = "status", sortBy = "manual";
@@ -213,7 +215,7 @@ final class NativeKanbanWorkspace extends Dialog {
     epoch++;
     handler.removeCallbacksAndMessages(null);
     board = null;
-    body.removeAllViews();
+    clearBody();
     super.dismiss();
   }
 
@@ -556,11 +558,16 @@ final class NativeKanbanWorkspace extends Dialog {
     toolbar.addView(bar, new LinearLayout.LayoutParams(-1, ui.dp(56)));
   }
 
+  private void clearBody() {
+    detailsGeneration++;
+    body.removeAllViews();
+  }
+
   private void render() {
     if (editing || closed) return;
     schedulePoll();
     epoch++;
-    body.removeAllViews();
+    clearBody();
     body.setPadding(ui.dp(16), 0, ui.dp(16), 0);
     notice.setVisibility(notice.getText().length() == 0 ? View.GONE : View.VISIBLE);
     if (restoreScroll >= 0 && listPath.equals(loadPath())) {
@@ -822,7 +829,7 @@ final class NativeKanbanWorkspace extends Dialog {
         String key = visibleColumns.optString(i);
         FrameLayout cell = new FrameLayout(ui.context);
         cell.setPadding(ui.dp(10), ui.dp(12), ui.dp(10), ui.dp(12));
-        TextView value = key.equals("status") ? planningBadge(item.optString("status")) : ui.text(planningValue(item, key), 12, ui.text);
+        TextView value = key.equals("status") ? planningBadge(item.optString("status")) : ui.text(key.equals("title")?itemLabel(item):planningValue(item, key), 12, ui.text);
         cell.addView(value, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_VERTICAL));
         row.addView(cell, new LinearLayout.LayoutParams(planningColumnWidth(key), -2));
       }
@@ -848,7 +855,7 @@ final class NativeKanbanWorkspace extends Dialog {
   private void planningCard(LinearLayout column, JSONObject item) {
     LinearLayout card = ui.padded(13, 13);
     card.setBackground(ui.shape(ui.surface, 7, ui.line));
-    TextView title = ui.text(item.optString("title"), 13, ui.text);
+    TextView title = ui.text(itemLabel(item), 13, ui.text);
     ui.typography(title, 13, ui.text, 500);
     ui.lineHeight(title, 1.6f);
     card.addView(title);
@@ -1116,16 +1123,18 @@ final class NativeKanbanWorkspace extends Dialog {
     return names;
   }
 
+  private String itemLabel(JSONObject item) { return (item.optInt("number")>0?"#"+item.optInt("number")+" ":"")+item.optString("title"); }
+
   private String itemSummary(JSONObject item) {
     if (!boardView.equals("table"))
-      return item.optString("title") + " · " + item.optString("priority");
+      return "#" + item.optInt("number") + " " + item.optString("title") + " · " + item.optString("priority");
     List<String> values = new ArrayList<>();
     for (int i = 0; i < visibleColumns.length(); i++) {
       String key = visibleColumns.optString(i);
       values.add(
           key.equals("status") ? ui.t(planningStatus(item.optString("status")))
               : key.equals("assignee") ? (item.optString(key).equals(account) ? ui.t("Assigned to me") : assigneeName(item.optString(key)))
-              : key.equals("labels") ? join(item.optJSONArray("labels")) : item.optString(key));
+              : key.equals("title") ? itemLabel(item) : key.equals("labels") ? join(item.optJSONArray("labels")) : item.optString(key));
     }
     return String.join(" · ", values);
   }
@@ -1143,7 +1152,7 @@ final class NativeKanbanWorkspace extends Dialog {
 
   private void extractItems() {
     editing = true;
-    body.removeAllViews();
+    clearBody();
     heading("Extract as items");
     EditText markdown = field("Markdown checklist", "", true);
     text(ui.t("Checklist extraction creates planning items."));
@@ -1176,7 +1185,7 @@ final class NativeKanbanWorkspace extends Dialog {
 
   private void planningFilters() {
     editing = true;
-    body.removeAllViews();
+    clearBody();
     heading("Filters");
     NativeSelect
         group =
@@ -1246,7 +1255,7 @@ final class NativeKanbanWorkspace extends Dialog {
   private void collectionForm(JSONObject current) {
     closePlanningNavigation();
     editing = true;
-    body.removeAllViews();
+    clearBody();
     heading("New collection");
     EditText name = field("Name", current.optString("name"), false),
         description = field("Description", current.optString("description"), true);
@@ -1302,8 +1311,20 @@ final class NativeKanbanWorkspace extends Dialog {
 
   private void itemForm(JSONObject item) {
     editing = true;
-    body.removeAllViews();
+    clearBody();
     heading("Item details");
+    if (!item.optString("id").isEmpty()) {
+      body.addView(ui.bold(itemLabel(item),14));
+      int details = detailsGeneration;
+      Button newChat=ui.button(ui.t("New chat for {item}","item","#"+item.optInt("number")),true,()->{});
+      newChat.setOnClickListener(view -> {
+        if (closed || !editing || busy || details != detailsGeneration || !newChat.isEnabled()) return;
+        newItemChat.accept(item);
+      });
+      newChat.setEnabled(board.optBoolean("can_create",board.optBoolean("can_edit")));body.addView(newChat);
+      LinearLayout related=ui.column();body.addView(related);related.addView(ui.bold(ui.t("Related chats"),13));
+      loadRelatedChats(item.optString("id"),related,"");
+    }
     if (board.optBoolean("can_edit") && !item.optString("id").isEmpty()) {
       button(
           "Copy item",
@@ -1409,6 +1430,16 @@ final class NativeKanbanWorkspace extends Dialog {
     }
   }
 
+  private void loadRelatedChats(String item,LinearLayout target,String cursor) {
+    read.read("/api/project-plugins/"+project+"/kanban/items/"+item+"/chats"+(cursor.isEmpty()?"":"?after="+android.net.Uri.encode(cursor)),(page,error)->{
+      if(closed||!target.isAttachedToWindow())return;
+      if(error!=null){target.addView(ui.text(error.getMessage(),12,ui.error));return;}
+      JSONArray chats=page==null?null:page.optJSONArray("items");
+      if(chats==null||chats.length()==0)target.addView(ui.text(ui.t("No related chats"),12,ui.muted));
+      if(chats!=null)for(int i=0;i<chats.length();i++){JSONObject chat=chats.optJSONObject(i);target.addView(ui.quietButton(chat.optString("title",ui.t("New chat")),()->openSession.accept(chat.optString("id"))));}
+      String next=page==null?"":page.optString("next_cursor");if(!next.isEmpty()){Button more=ui.quietButton(ui.t("Show more"),()->{});more.setOnClickListener(view->{target.removeView(more);loadRelatedChats(item,target,next);});target.addView(more);}
+    });
+  }
   private void moveItem(JSONObject item, int delta) {
     if (busy || board == null || !board.optBoolean("can_edit")) return;
     List<String> order = new ArrayList<>();
@@ -1496,7 +1527,7 @@ final class NativeKanbanWorkspace extends Dialog {
   private void saveView() {
     closePlanningNavigation();
     editing = true;
-    body.removeAllViews();
+    clearBody();
     heading("Save current view");
     EditText name = field("View name", savedView == null ? "" : savedView.optString("name"), false);
     button(

@@ -8,6 +8,7 @@ import android.graphics.Canvas;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import java.io.File;
@@ -130,6 +131,82 @@ public class NativeQueuedMessagesTest {
             }
         }
         @Override public void close() { controller.close(); }
+    }
+
+    private static View findEditorView(View view, java.util.function.Predicate<View> match) {
+        if (match.test(view)) return view;
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                View found = findEditorView(group.getChildAt(i), match);
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+
+    private static TextView editorButton(View view, String title) {
+        TextView button = (TextView) findEditorView(view, child -> child instanceof android.widget.Button
+                && title.contentEquals(((TextView) child).getText()));
+        assertNotNull(title, button);
+        return button;
+    }
+
+    @Test public void voiceEditClearsOrReplacesOnlyExplicitReferences() throws Exception {
+        try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
+            NativeUi ui = new NativeUi(controller.get(), false);
+            String transcript = "Keep #12 and #13 as literal text";
+            JSONObject queued = new JSONObject().put("message", transcript)
+                    .put("kanban_item_ids", new JSONArray().put("deleted"));
+            JSONObject draft = new JSONObject().put("message", transcript).put("can_select", true)
+                    .put("items", new JSONArray().put(new JSONObject().put("id", "deleted")
+                            .put("number", 12).put("title", "Deleted card").put("unavailable", true)));
+            JSONObject page = new JSONObject().put("items", new JSONArray().put(new JSONObject().put("id", "replacement")
+                    .put("number", 13).put("title", "Available card")));
+            java.util.List<JSONArray> saved = new java.util.ArrayList<>();
+            java.util.List<String> requests = new java.util.ArrayList<>();
+            NativeQueuedVoiceEditor editor = new NativeQueuedVoiceEditor(ui, "test project", queued,
+                    (path, complete) -> { requests.add(path); complete.done(page, null); },
+                    (message, ids) -> { assertEquals(transcript, message); saved.add(ids); });
+            editor.show();
+            try {
+                TextView save = editorButton(editor.actions, ui.t("Save"));
+                assertFalse(save.isEnabled());
+                editor.draft(draft, transcript);
+                assertNotNull(findEditorView(editor.body, view -> view instanceof TextView
+                        && ("#12 Deleted card (" + ui.t("Unavailable") + ")").contentEquals(((TextView) view).getText())));
+                save.performClick();
+                assertNull(saved.get(0)); // An untouched selection is not replaced.
+                View remove = findEditorView(editor.body, view -> ui.t("Remove reference to {item}", "item", "#12").equals(view.getContentDescription()));
+                assertNotNull(remove);
+                remove.performClick(); save.performClick();
+                assertEquals(0, saved.get(1).length());
+                editorButton(editor.body, ui.t("Search items")).performClick();
+                EditText search = (EditText) findEditorView(editor.body, view -> view instanceof EditText
+                        && ui.t("Search items").equals(view.getContentDescription()));
+                assertNotNull(search);
+                search.setText("#13"); advance(200);
+                assertEquals(java.util.List.of("/api/project-plugins/test%20project/kanban?active=true&search=%2313"), requests);
+                editorButton(editor.body, "#13 Available card").performClick(); save.performClick();
+                assertEquals(1, saved.get(2).length());
+                assertEquals("replacement", saved.get(2).getString(0));
+            } finally { editor.dismiss(); }
+        }
+    }
+
+    @Test public void failedServerQueueEntryShowsTheReasonAndKeepsEditActions() throws Exception {
+        try (DragFixture f = new DragFixture(1, false)) {
+            JSONArray data = messages(1);
+            String reason = "Kanban item #12 is unavailable in this project";
+            data.getJSONObject(0).put("send_error", reason);
+            f.queue.bind(data, false, false);
+            f.relayout();
+            ViewGroup row = (ViewGroup) f.row(0);
+            View alert = described(row, f.ui.t("Send failed") + ": " + reason);
+            assertEquals(reason, alert.getTooltipText());
+            assertTrue(described(row, f.ui.t("Queued message actions")).isEnabled());
+            assertTrue(described(row, f.ui.t("Delete queued message")).isEnabled());
+        }
     }
 
     @Test public void aHandleStartsAfterSmallVerticalMovementAndSwapsAtStableMidpoints() throws Exception {

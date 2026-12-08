@@ -34,7 +34,7 @@ func (c *Client) Upload(chatID, payload, csrf, language string) (string, error) 
 	writer := multipart.NewWriter(&body)
 	for key, value := range input.Fields {
 		switch key {
-		case "message", "backend", "model", "reasoning_effort", "permission_mode", "delivery", "client_message_id", "mcp_servers", "voice_duration_ms", "voice_waveform":
+		case "message", "backend", "model", "reasoning_effort", "permission_mode", "delivery", "client_message_id", "mcp_servers", "voice_duration_ms", "voice_waveform", "kanban_item_ids":
 		default:
 			return "", errors.New("invalid message field")
 		}

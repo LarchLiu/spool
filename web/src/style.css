@@ -1017,6 +1017,29 @@ input[type="checkbox"]:disabled {
   background: var(--input);
   font-size: 14px;
 }
+.queued-voice-references {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.queued-voice-card-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 180px;
+  overflow: auto;
+  margin-top: 8px;
+}
+.queued-voice-card-picker button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.queued-voice-card-picker svg { flex-shrink: 0; }
 .rename-chat-actions {
   display: flex;
   align-items: center;

@@ -308,6 +308,7 @@ export type TurnAction = {
   created_at: number;
 };
 export type Chat = {
+  kanban_item_ids?: string[];
   origin_kind?: "user" | "local" | "project_plugin" | "agent_delegation";
   local_session?: boolean;
   can_control?: boolean;
@@ -335,9 +336,11 @@ export type Chat = {
   queued_messages?: QueuedMessage[];
 };
 export type QueuedMessage = {
+  kanban_item_ids?: string[];
   id: string;
   client_message_id?: string;
   delivery_status?: "sending" | "failed";
+  send_error?: string;
   user_id?: string;
   message: string;
   attachments?: string[];
@@ -350,6 +353,7 @@ export type ChatMetadata = Pick<
   | "updated_at"
   | "automation_chat"
   | "project_plugin"
+  | "kanban_item_ids"
   | "origin_kind"
   | "collaborator_ids"
   | "artifacts"

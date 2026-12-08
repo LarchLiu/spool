@@ -1,11 +1,18 @@
 package agent
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	chatmodel "spool/internal/model"
@@ -174,6 +181,203 @@ func TestOneShotTurnReapsProviderBeforeReturning(t *testing.T) {
 			case <-process.done:
 			default:
 				t.Fatal("successful turn returned before its provider exited")
+			}
+		})
+	}
+}
+
+func TestClaudeAppendedPromptUsesPrivateFile(t *testing.T) {
+	request := newAgentFixture(t, chatmodel.BackendClaude)
+	request.SystemPrompt = " # Kanban context\r\n" + strings.Repeat("描述与验收要求\n", 16384) + "last line\n\n"
+	runner := newTestRunner(t)
+	runFixture(t, runner, request)
+	process := currentProcess(t, runner, request.ChatID)
+	args := process.cmd.Args
+	if slices.Contains(args, "--append-system-prompt") || slices.Contains(args, "--system-prompt") {
+		t.Fatal("Claude received system prompt text as a command argument")
+	}
+	i := slices.Index(args, "--append-system-prompt-file")
+	if i < 0 || i+1 >= len(args) {
+		t.Fatal("Claude did not receive an appended prompt file")
+	}
+	path := args[i+1]
+	digest, err := os.ReadFile(filepath.Join(request.WorkingDirectory, "fixture-append-prompt.sha256"))
+	want := sha256.Sum256([]byte(request.SystemPrompt))
+	if err != nil || !bytes.Equal(digest, want[:]) {
+		t.Fatalf("mock CLI did not receive the full appended prompt: %v", err)
+	}
+	if runtime.GOOS != "windows" {
+		for path, wantMode := range map[string]os.FileMode{path: 0600, filepath.Dir(path): 0700} {
+			fi, err := os.Stat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if fi.Mode().Perm() != wantMode {
+				t.Fatalf("prompt scratch path mode = %o, want %o", fi.Mode().Perm(), wantMode)
+			}
+		}
+	}
+	runner.Stop(request.ChatID)
+	waitProcessExit(t, process)
+	if _, err := os.Stat(filepath.Dir(path)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("prompt scratch directory survived provider cancellation: %v", err)
+	}
+}
+
+func TestClaudeAppendedPromptCleansUpOnStartFailure(t *testing.T) {
+	request := newAgentFixture(t, chatmodel.BackendClaude)
+	request.Binary = filepath.Join(request.WorkingDirectory, "missing-claude")
+	request.SystemPrompt = "card context"
+	request.MCP = &MCPServer{URL: "http://127.0.0.1:12345/mcp", Token: strings.Repeat("s", 43)}
+	run := t.TempDir()
+	temp := filepath.Join(run, "tmp")
+	if err := os.Mkdir(temp, 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SPOOL_RUN_ROOT", run)
+	for _, key := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(key, temp)
+	}
+	if _, err := startAgentProcess(t.Context(), request); !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), "start Claude") {
+		t.Fatalf("expected provider start error, got %v", err)
+	}
+	entries, err := os.ReadDir(temp)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("provider startup artifacts survived a failed start: %v, %v", entries, err)
+	}
+}
+
+// Hold the previous CLI's done signal open to exercise the entire replacement
+// wait without depending on the OS scheduler or how quickly a CLI exits.
+func TestReplacementWaitsForPreviousProcessCleanup(t *testing.T) {
+	for _, reason := range []string{"system prompt", "MCP", "idle expiry", "stopped during startup"} {
+		t.Run(reason, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				request := AgentRequest{
+					ChatID: chatmodel.NewID(), Backend: chatmodel.BackendClaude, Prompt: "Continue",
+					WorkingDirectory: t.TempDir(), NativeSessionID: "native-session-123", SystemPrompt: "original context",
+				}
+				// A missing binary makes any premature launch attempt observable.
+				request.Binary = filepath.Join(request.WorkingDirectory, "missing-cli")
+				runner := newTestRunner(t)
+				oldChat, err := runner.reserve(request)
+				if err != nil {
+					t.Fatal(err)
+				}
+				slot, err := runner.acquireProcessSlot(t.Context(), oldChat, request.ChatID)
+				if err != nil {
+					runner.release(request.ChatID, oldChat, false)
+					t.Fatal(err)
+				}
+				old := &agentProcess{done: make(chan struct{})}
+				reap := sync.OnceFunc(func() { close(old.done) })
+				defer reap()
+				publish := sync.OnceFunc(func() {
+					runner.watchProcess(request.ChatID, oldChat, slot, old)
+					// A stopped run waits for its process before returning.
+					go runner.release(request.ChatID, oldChat, oldChat.ctx.Err() == nil)
+					synctest.Wait()
+				})
+				defer publish()
+				if reason != "stopped during startup" {
+					publish()
+				}
+				switch reason {
+				case "system prompt":
+					request.SystemPrompt = "updated context"
+				case "MCP":
+					request.MCP = &MCPServer{URL: "http://127.0.0.1:12345/mcp", Token: strings.Repeat("s", 43)}
+				case "idle expiry":
+					runner.SetIdleTimeout(time.Millisecond)
+					time.Sleep(time.Millisecond)
+					<-oldChat.ctx.Done()
+				case "stopped during startup":
+					runner.Stop(request.ChatID)
+				}
+
+				start := func(ctx context.Context) <-chan error {
+					finished := make(chan error, 1)
+					go func() {
+						_, err := runner.Run(ctx, request, nil)
+						finished <- err
+					}()
+					synctest.Wait()
+					select {
+					case err := <-finished:
+						t.Fatalf("replacement returned before old CLI cleanup: %v", err)
+					default:
+					}
+					return finished
+				}
+				checkCanceled := func(finished <-chan error) {
+					t.Helper()
+					synctest.Wait()
+					select {
+					case err := <-finished:
+						if !errors.Is(err, context.Canceled) {
+							t.Fatalf("replacement did not return cancellation: %v", err)
+						}
+					default:
+						t.Fatal("canceled replacement remained blocked on old CLI cleanup")
+					}
+				}
+
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				first := start(ctx)
+				cancel()
+				checkCanceled(first)
+
+				second := start(t.Context())
+				runner.Stop(request.ChatID)
+				third := start(t.Context()) // May overlap with the stopped waiter's release.
+				checkCanceled(second)
+
+				publish()
+				reap()
+				if err := <-third; !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), "start Claude") {
+					t.Fatalf("replacement did not attempt to start after cleanup: %v", err)
+				}
+				// A failed start must relinquish its slot for the next attempt too.
+				if _, err := runner.Run(t.Context(), request, nil); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("replacement after failed start could not launch: %v", err)
+				}
+			})
+		})
+	}
+}
+
+func TestChangedSystemPromptResumesSessionWithNewProcess(t *testing.T) {
+	for _, backend := range []chatmodel.Backend{chatmodel.BackendCodex, chatmodel.BackendClaude} {
+		t.Run(string(backend), func(t *testing.T) {
+			request := newAgentFixture(t, backend)
+			request.SystemPrompt = "original context"
+			runner := newTestRunner(t)
+			first, _ := runFixture(t, runner, request)
+			old := currentProcess(t, runner, request.ChatID)
+			request.NativeSessionID, request.SystemPrompt = first.SessionID, "updated context"
+			second, _ := runFixture(t, runner, request)
+			if second.SessionID != first.SessionID || fixtureCount(t, request, "spawn") != 2 {
+				t.Fatalf("changed prompt did not resume the same session in a replacement CLI: %q -> %q", first.SessionID, second.SessionID)
+			}
+			select {
+			case <-old.done:
+			default:
+				t.Fatal("changed prompt resumed the session before old CLI cleanup")
+			}
+			if backend == chatmodel.BackendClaude {
+				digest, err := os.ReadFile(filepath.Join(request.WorkingDirectory, "fixture-append-prompt.sha256"))
+				want := sha256.Sum256([]byte(request.SystemPrompt))
+				if err != nil || !bytes.Equal(digest, want[:]) {
+					t.Fatalf("replacement did not receive the updated prompt file: %v", err)
+				}
+			} else {
+				for _, entry := range fixtureLog(t, request) {
+					if entry["method"] == "thread/resume" && nestedString(entry, "value", "params", "developerInstructions") == request.SystemPrompt {
+						return
+					}
+				}
+				t.Fatal("replacement did not resume Codex with updated instructions")
 			}
 		})
 	}

@@ -54,9 +54,10 @@ final class NativeComposerCommands {
         composer.input.setOnKeyListener((view, key, event) -> {
             if (event.getAction() == KeyEvent.ACTION_UP && handledKey == key) { handledKey = 0; return true; }
             if (event.getAction() != KeyEvent.ACTION_DOWN || composing()) return false;
+            boolean direct = event.isMetaPressed() || event.isCtrlPressed();
             boolean complete = menu.isShowing() && !options.isEmpty() && (key == KeyEvent.KEYCODE_DPAD_RIGHT && suggestions != null && (suggestions.get(activeIndex).local || suggestions.get(activeIndex).name.equals("wiki"))
                     || key == KeyEvent.KEYCODE_TAB || key == KeyEvent.KEYCODE_ENTER
-                    && !event.isMetaPressed() && !event.isAltPressed() && !event.isShiftPressed());
+                    && !direct && !event.isAltPressed() && !event.isShiftPressed());
             boolean navigation = menu.isShowing() && !options.isEmpty() && (key == KeyEvent.KEYCODE_DPAD_DOWN || key == KeyEvent.KEYCODE_DPAD_UP);
             boolean escape = menu.isShowing() && key == KeyEvent.KEYCODE_ESCAPE;
             boolean back = menu.isShowing() && key == KeyEvent.KEYCODE_DPAD_LEFT && (wikiMenu || clientMenu != null && clientMenu.canBack());
@@ -64,7 +65,6 @@ final class NativeComposerCommands {
             // Shift+Enter, so its Enter keeps the line break and the button sends.
             boolean hardware = (event.getFlags() & KeyEvent.FLAG_SOFT_KEYBOARD) == 0
                     && event.getDeviceId() != android.view.KeyCharacterMap.VIRTUAL_KEYBOARD;
-            boolean direct = event.isMetaPressed() || event.isCtrlPressed();
             boolean send = key == KeyEvent.KEYCODE_ENTER && !event.isShiftPressed()
                     && (direct || event.isAltPressed() || hardware);
             if (!complete && !navigation && !escape && !back && !send) return false;
@@ -122,7 +122,7 @@ final class NativeComposerCommands {
         if (!selectionKey.equals(key)) { selectionKey = key; activeIndex = 0; renderedKey = ""; }
         boolean textEntry = composer.input.getVisibility() == View.VISIBLE && !composer.hasVoiceClip;
         hint.setVisibility(!textEntry || NativeGoalCommand.parse(text) == null ? View.GONE : View.VISIBLE);
-        boolean show = textEntry && writable && composer.input.hasFocus() && !posting && !running && !dismissed && suggestions != null;
+        boolean show = textEntry && writable && composer.input.hasFocus() && !posting && (!running || kanbanSuggestions()) && !dismissed && suggestions != null;
         if (show && composer.box.isAttachedToWindow() && composer.box.getWidth() > 0) {
             if (!renderedKey.equals(key)) { renderedKey = key; renderOptions(); }
             if (!menu.isShowing()) menu.show(composer.box, true);
@@ -153,8 +153,12 @@ final class NativeComposerCommands {
         menu.reveal(options.isEmpty() ? menu.content : options.get(activeIndex));
     }
 
-    /** Whether the open list belongs to the client menu rather than the agent's slash commands. */
-    boolean clientMenuShowing() { return localMenu && menu.isShowing(); }
+    private boolean kanbanSuggestions() {
+        return localMenu && suggestions != null && !suggestions.isEmpty() && suggestions.get(0).name.startsWith("kanban");
+    }
+
+    /** The remote-agent target list can handle its own submission; Kanban never intercepts it. */
+    boolean clientMenuShowing() { return localMenu && menu.isShowing() && !kanbanSuggestions(); }
 
     void select() {
         if (suggestions != null && activeIndex < suggestions.size()) select(suggestions.get(activeIndex));

@@ -25,7 +25,7 @@ func (r *CLIRunner) ForkNativeSession(ctx context.Context, request AgentRequest)
 	defer r.release(request.ChatID, chat, false)
 	stop := context.AfterFunc(ctx, chat.cancel)
 	defer stop()
-	if err := r.startReservedProcess(chat, request); err != nil {
+	if err := r.startReservedProcess(ctx, chat, request); err != nil {
 		return "", err
 	}
 	p := chat.process

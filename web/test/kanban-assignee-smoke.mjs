@@ -62,10 +62,11 @@ try {
             .map((item) => ({ ...item, labels: null, collections: item.collections?.length ? item.collections : null }));
           return json({ items: matches, collections, views, can_edit: true, next_cursor: "" });
         }
+        if (pathname.endsWith("/chats")) return json({items:[],next_cursor:""});
         if (pathname === "/api/project-plugins/project-one/kanban/items") {
           const input = request.postDataJSON();
           writes.push(input);
-          const saved = { ...input, id: input.id || "item-one", version: input.version + 1 };
+          const saved = { ...input, id: input.id || "item-one", number: input.number || 12, version: input.version + 1 };
           const index = items.findIndex((item) => item.id === saved.id);
           if (index < 0) items.push(saved);
           else items[index] = saved;
@@ -106,6 +107,7 @@ try {
       await detail.getByRole("button", { name: "Save", exact: true }).click();
       await detail.waitFor({ state: "hidden" });
       assert.equal(writes.at(-1).assignee, colleague);
+      assert.equal(await page.locator(".tf-card-open strong").innerText(),"#12 Keep my draft");
       await page.locator(".tf-card-open").filter({ hasText: "Reviewer · Office" }).waitFor({ state: "attached" });
       await page.getByRole("button", { name: "Group by", exact: true }).click();
       await page.getByRole("option", { name: "Assignee", exact: true }).click();
@@ -113,6 +115,7 @@ try {
       await page.getByRole("tab", { name: "Table", exact: true }).click();
       const row = page.getByRole("row").filter({ hasText: "Keep my draft" });
       assert.ok((await row.innerText()).includes("Reviewer · Office"));
+      assert.equal(await row.getByRole("button").first().innerText(),"#12 Keep my draft");
       await row.click();
       assert.equal(await assignee.innerText(), "Reviewer · Office");
       assert.equal(await detail.getByRole("button", { name: "Convert to task", exact: true }).count(), 0);

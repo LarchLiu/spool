@@ -7,6 +7,8 @@ import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { minuteClock } from "./ui-clock.js";
 import {
   Archive,
+  Hash,
+  MessagesSquare,
   Folder,
   FolderOpen,
   LogOut,
@@ -56,7 +58,12 @@ import { ProjectChatStatus } from "./project-chat-status";
 import type { SessionNotifications } from "./use-session-notifications";
 import type { Locale } from "./preferences";
 
+import { ItemSessionTree, useItemNavigation } from "./kanban/sidebar";
+import type { Item } from "./kanban/types";
 type Props = SidebarPins & {
+  onItemChat: (project: string, item: Item) => void;
+  serverIdentity: string;
+  serverSelection: string;
   user: User | null;
   account?: User | null;
   federationTargets?: FederationTarget[];
@@ -102,6 +109,12 @@ export function Sidebar(props: Props) {
   const identity = props.user || props.account;
   const authenticated =
     !!props.user && (!isDesktopChat() || props.connectionState === "connected");
+  const userID = props.user?.id || "";
+  const [itemModes, toggleItemMode] = useItemNavigation(
+    JSON.stringify([props.serverIdentity, userID]),
+  );
+  // Keep request scope tied to the current selection, not the persisted mode.
+  const itemRequestScope = JSON.stringify([props.serverSelection, userID]);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [projectLimit, setProjectLimit] = useState(5);
   const [recentLimit, setRecentLimit] = useState(INITIAL_CHAT_LIMIT);
@@ -285,7 +298,11 @@ export function Sidebar(props: Props) {
           {props.open ? <X size={18} /> : <PanelLeftClose size={18} />}
         </button>
       </div>
-      <DesktopServerTabs t={t} account={props.user?.id} targets={props.federationTargets} />
+      <DesktopServerTabs
+        t={t}
+        account={props.user?.id}
+        targets={props.federationTargets}
+      />
       <nav className="sidebar-scroll" aria-label={t("Workspace")}>
         {authenticated && props.user && props.localMeeting?.local_id && (
           <DesktopRecordingQueue
@@ -377,6 +394,32 @@ export function Sidebar(props: Props) {
                         t={t}
                       />
                       <div className="project-actions">
+                        <button
+                          type="button"
+                          className="project-plugin icon"
+                          disabled={!authenticated}
+                          aria-pressed={itemModes.includes(p.id)}
+                          aria-label={t(
+                            itemModes.includes(p.id)
+                              ? "Show project chats"
+                              : "Show Kanban items",
+                          )}
+                          title={t(
+                            itemModes.includes(p.id)
+                              ? "Show project chats"
+                              : "Show Kanban items",
+                          )}
+                          onClick={() => {
+                            toggleItemMode(p.id);
+                            setExpanded((old) => new Set([...old, p.id]));
+                          }}
+                        >
+                          {itemModes.includes(p.id) ? (
+                            <MessagesSquare size={14} />
+                          ) : (
+                            <Hash size={14} />
+                          )}
+                        </button>
                         <ProjectPluginActions
                           project={p.id}
                           name={p.name}
@@ -406,19 +449,31 @@ export function Sidebar(props: Props) {
                         id={"project-chats-" + p.id}
                         className="project-chats"
                       >
-                        {<SidebarChatList
-                          chats={list}
-                          limit={limit}
-                          nested
-                          t={t}
-                          renderChat={(chat) => chatButton(chat, true)}
-                          onLimit={(nextLimit) =>
-                            setChatLimits((old) => ({
-                              ...old,
-                              [p.id]: nextLimit,
-                            }))
-                          }
-                        />}
+                        {itemModes.includes(p.id) ? (
+                          <ItemSessionTree
+                            key={itemRequestScope + ":" + p.id}
+                            project={p.id}
+                            account={itemRequestScope}
+                            canCreate={p.can_create !== false}
+                            t={t}
+                            onNew={(item) => props.onItemChat(p.id, item)}
+                            renderChat={(chat) => chatButton(chat, true)}
+                          />
+                        ) : (
+                          <SidebarChatList
+                            chats={list}
+                            limit={limit}
+                            nested
+                            t={t}
+                            renderChat={(chat) => chatButton(chat, true)}
+                            onLimit={(nextLimit) =>
+                              setChatLimits((old) => ({
+                                ...old,
+                                [p.id]: nextLimit,
+                              }))
+                            }
+                          />
+                        )}
                       </div>
                     )}
                   </div>

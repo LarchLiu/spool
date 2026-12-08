@@ -17,6 +17,7 @@ var (
 
 type Item struct {
 	ID             string   `json:"id"`
+	Number         int      `json:"number"`
 	Project        string   `json:"project_id"`
 	Version        int      `json:"version"`
 	ContentVersion int      `json:"content_version"`

@@ -79,8 +79,8 @@ func (a *App) projectCodeModeCapabilities(grant agentMCPGrant) []codeModeCapabil
 			func(ctx context.Context, project string, raw json.RawMessage) (any, error) {
 				return listCodeModeCards(ctx, board, user, project, raw)
 			}),
-		capability("kanban.read", codeModeCardsMenu, "Read a Kanban card's requirements and acceptance criteria before deciding whether it can be implemented. Use next_offset (UTF-8 bytes) with the same field and version to read more.", "read",
-			"kanban.read({id, field?, offset?, version?})", []string{"id"}, map[string]any{"id": text(128), "field": enum("description", "acceptance"), "offset": integer(0, 65536), "version": map[string]any{"type": "integer", "minimum": 1}},
+		capability("kanban.read", codeModeCardsMenu, kanbanReadSummary, "read",
+			kanbanReadSignature, []string{"id"}, kanbanReadFields(),
 			func(ctx context.Context, project string, raw json.RawMessage) (any, error) {
 				return readCodeModeCard(ctx, board, user, project, raw)
 			}),
@@ -260,6 +260,7 @@ type codeModeCardRef struct {
 
 type codeModeCardCard struct {
 	codeModeCardRef
+	Number               int    `json:"number"`
 	Title                string `json:"title"`
 	Description          string `json:"description"`
 	DescriptionTruncated bool   `json:"description_truncated,omitempty"`
@@ -284,7 +285,7 @@ func listCodeModeCards(ctx context.Context, store *kanban.Store, user, project s
 		limit = *input.Limit
 	}
 	if limit < 1 || limit > 10 || input.After != "" && !chatmodel.ValidID(input.After) {
-		return nil, fmt.Errorf("Invalid task list arguments")
+		return nil, fmt.Errorf("Invalid Kanban list arguments")
 	}
 	page, err := store.PlanningItemsPage(ctx, user, project, input.After, input.Status, limit)
 	if err != nil {
@@ -299,7 +300,7 @@ func listCodeModeCards(ctx context.Context, store *kanban.Store, user, project s
 		description := codeModeTextPrefix(item.Description, codeModeCardPreview)
 		acceptance := codeModeTextPrefix(item.Acceptance, codeModeCardPreview)
 		card := codeModeCardCard{
-			codeModeCardRef: codeModeCardRef{item.ID, item.Version}, Title: item.Title, Status: item.Status,
+			codeModeCardRef: codeModeCardRef{item.ID, item.Version}, Number: item.Number, Title: item.Title, Status: item.Status,
 			Description: description, DescriptionTruncated: description != item.Description,
 			Acceptance: acceptance, AcceptanceTruncated: acceptance != item.Acceptance,
 			Priority: item.Priority, Archived: item.Archived,
@@ -311,7 +312,7 @@ func listCodeModeCards(ctx context.Context, store *kanban.Store, user, project s
 		used += len(encoded) + 1 // Account for the comma between cards.
 		if used > cardBudget {
 			if len(result.Items) == 0 {
-				return nil, fmt.Errorf("Task card exceeds the list response size limit")
+				return nil, fmt.Errorf("Kanban card exceeds the list response size limit")
 			}
 			result.Next = result.Items[len(result.Items)-1].ID
 			break
@@ -321,13 +322,27 @@ func listCodeModeCards(ctx context.Context, store *kanban.Store, user, project s
 	return result, nil
 }
 
-func readCodeModeCard(ctx context.Context, store *kanban.Store, user, project string, raw json.RawMessage) (any, error) {
-	var input struct {
-		ID      string `json:"id"`
-		Field   string `json:"field"`
-		Offset  int    `json:"offset"`
-		Version int    `json:"version"`
+const kanbanReadSummary = "Read a Kanban card's requirements and acceptance criteria before deciding whether it can be implemented. Use next_offset (UTF-8 bytes) with the same field and version to read more."
+const kanbanReadSignature = "kanban.read({id, field?, offset?, version?})"
+
+func kanbanReadFields() map[string]any {
+	return map[string]any{
+		"id":      map[string]any{"type": "string", "maxLength": 128},
+		"field":   map[string]any{"type": "string", "enum": []string{"description", "acceptance"}},
+		"offset":  map[string]any{"type": "integer", "minimum": 0, "maximum": 65536},
+		"version": map[string]any{"type": "integer", "minimum": 1},
 	}
+}
+
+type kanbanReadInput struct {
+	ID      string `json:"id"`
+	Field   string `json:"field"`
+	Offset  int    `json:"offset"`
+	Version int    `json:"version"`
+}
+
+func readCodeModeCard(ctx context.Context, store *kanban.Store, user, project string, raw json.RawMessage) (any, error) {
+	var input kanbanReadInput
 	if err := decodeCodeModeArgs(raw, &input); err != nil {
 		return nil, err
 	}
@@ -338,6 +353,10 @@ func readCodeModeCard(ctx context.Context, store *kanban.Store, user, project st
 	if err != nil {
 		return nil, err
 	}
+	return kanbanReadPage(item, input)
+}
+
+func kanbanReadPage(item kanban.Item, input kanbanReadInput) (any, error) {
 	if input.Version != 0 && input.Version != item.Version || input.Offset > 0 && input.Version != item.Version {
 		return nil, kanban.ErrConflict
 	}

@@ -1955,5 +1955,15 @@
   "Open the main Spool workspace on Desktop or Web, signed in to this server with the same account. On this phone, open Developer options → Wireless debugging → Pair device with QR code, then scan the code in the workspace.": "请用同一账号登录此服务器，打开桌面端或 Web 端的 Spool 主工作区。在这部手机上打开「开发者选项 → 无线调试 → 使用二维码配对设备」，然后扫描主工作区里的二维码。",
   "Enter the six-digit pairing code shown in Wireless debugging.": "请输入无线调试中显示的六位配对码。",
   "The pairing invitation expired or was canceled. Start sharing again for a new QR code.": "配对邀请已过期或被撤销。请重新开始共享以获取新的二维码。",
-  "Checklist extraction creates planning items.": "从清单提取看板卡片。"
+  "Checklist extraction creates planning items.": "从清单提取看板卡片。",
+  "Kanban items": "看板事项",
+  "No matching Kanban items": "没有匹配的看板事项",
+  "No active Kanban items": "没有未完成的看板事项",
+  "Show project chats": "显示项目会话",
+  "Show Kanban items": "显示看板事项",
+  "New chat for {item}": "为 {item} 新建会话",
+  "Related chats": "关联会话",
+  "No related chats": "暂无关联会话",
+  "Open chat": "打开聊天",
+  "Remove reference to {item}": "移除对 {item} 的引用"
 }

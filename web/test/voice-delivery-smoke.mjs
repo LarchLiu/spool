@@ -112,6 +112,8 @@ try {
   const storedAudio = { ...audio, url: "/api/chats/chat-B/voice?id=voice-1", size: 160044, duration_ms: 5000 };
   chats["chat-B"].transcript.parts = [{ role: "user", kind: "text", text: "Saved transcript", voice: storedAudio }];
   chats["chat-B"].turns = [{ id: "saved-turn", status: "completed", started_at: 1, part_start: 0, input_end: 1, part_end: 1 }];
+  const deleted = { id: "deleted", number: 12, title: "Deleted card", unavailable: true };
+  const replacement = { id: "replacement", number: 13, title: "Available card" };
   const uploads = [], edits = [], creations = [];
   const holdRequest = () => {
     const gate = requestGate();
@@ -147,6 +149,10 @@ try {
     if (pathname === "/api/agents") return json(["codex", "claude"].map(backend => ({ backend, enabled: true, installed: true, catalog: { models: [] } })));
     if (pathname === "/api/permissions") return json({ backend: new URL(request.url()).searchParams.get("backend") || "codex", default: "ask", modes: [{ id: "ask", available: true }] });
     if (pathname === "/api/asr") return json({ enabled: true, installed: true, ready: true, max_duration_ms: 120000, max_bytes: 4194304 });
+    if (pathname === "/api/project-plugins/project/kanban") {
+      const query = new URL(request.url()).searchParams.get("search");
+      return json({ collections: [], items: query === "#13" ? [replacement] : [], next_cursor: "" });
+    }
     const match = /^\/api\/chats\/([^/]+)(?:\/([^/]+))?$/.exec(pathname);
     if (!match || !chats[match[1]]) return json({ path: ".", entries: [], truncated: false });
     const chat = chats[match[1]], action = match[2];
@@ -183,7 +189,9 @@ try {
       if (status === 503 || uploads.length === 1) return json({ error: "Voice transcription is busy; try again shortly", code: "asr_busy" }, 503);
       chat.updated_at++;
       if (!chat.id.startsWith("created-")) {
-        chat.queued_messages = [{ id: "queued", client_message_id: client, message: `${form.get("message")}\nOriginal transcript`, voice: audio, attachments: ["context.txt"], created_at: 2 }];
+        chat.queued_messages = [{ id: "queued", client_message_id: client, message: `${form.get("message")}\nOriginal transcript`,
+          voice: audio, attachments: ["context.txt"], created_at: 2, kanban_item_ids: [deleted.id],
+          send_error: "Kanban item #12 is unavailable in this project" }];
       } else {
         chat.transcript.parts = [{ role: "user", kind: "text", text: `${form.get("message")}\nNew chat transcript`, client_message_id: client,
           voice: { ...audio, url: `/api/chats/${chat.id}/voice?id=voice-1` } }];
@@ -193,9 +201,17 @@ try {
     }
     if (action === "queue" && request.method() === "POST") {
       const payload = request.postDataJSON();
+      if (payload.id !== "queued") return json({ error: "Unexpected queue request" }, 400);
+      const entry = chat.queued_messages[0];
+      if (payload.action === "voice_draft") return json({ message: entry.message, can_select: true,
+        items: entry.kanban_item_ids.map(id => id === deleted.id ? deleted : replacement) });
+      if (payload.action !== "edit_voice") return json({ error: "Unexpected queue request" }, 400);
       edits.push(payload);
-      if (payload.action !== "edit_voice" || payload.id !== "queued") return json({ error: "Unexpected queue request" }, 400);
-      chat.queued_messages[0].message = payload.message;
+      const ids = payload.kanban_item_ids ?? entry.kanban_item_ids;
+      if (ids.includes(deleted.id)) return json({ error: "Kanban item #12 is unavailable in this project" }, 400);
+      entry.message = payload.message;
+      entry.kanban_item_ids = ids;
+      delete entry.send_error;
       chat.updated_at++;
       return json(chat);
     }
@@ -324,11 +340,29 @@ try {
   assert.equal(edits.length, 0);
   assert.equal(await queue.count(), 1);
   await openEditor();
-  await editor.fill("Corrected transcript");
-  await dialog.getByRole("button", { name: "Save", exact: true }).click();
+  await dialog.getByText("#12 Deleted card (Unavailable)", { exact: true }).waitFor();
+  const corrected = "Corrected transcript references #12 and #13 as text";
+  await editor.fill(corrected);
+  const saveEditor = dialog.getByRole("button", { name: "Save", exact: true });
+  await saveEditor.click();
+  await dialog.getByRole("alert").getByText("Kanban item #12 is unavailable in this project").waitFor();
+  await dialog.getByRole("button", { name: "Remove reference to #12" }).click();
+  await saveEditor.click();
   await editor.waitFor({ state: "detached" });
-  await queue.getByText("Corrected transcript", { exact: true }).waitFor();
-  assert.deepEqual(edits, [{ id: "queued", action: "edit_voice", message: "Corrected transcript" }]);
+  await queue.getByText(corrected, { exact: true }).waitFor();
+  await queue.getByRole("button", { name: "Steer", exact: true }).waitFor();
+  await openEditor();
+  await dialog.getByRole("button", { name: "Search items", exact: true }).click();
+  await dialog.getByRole("searchbox", { name: "Search items" }).fill("#13");
+  await dialog.getByRole("button", { name: "#13 Available card" }).click();
+  await dialog.getByRole("button", { name: "Remove reference to #13" }).waitFor();
+  await saveEditor.click();
+  await editor.waitFor({ state: "detached" });
+  assert.deepEqual(edits, [
+    { id: "queued", action: "edit_voice", message: corrected },
+    { id: "queued", action: "edit_voice", message: corrected, kanban_item_ids: [] },
+    { id: "queued", action: "edit_voice", message: corrected, kanban_item_ids: [replacement.id] },
+  ]);
   assert.equal(await queue.getByTitle("Voice message", { exact: true }).count(), 1);
   assert.equal(await queue.getByRole("img", { name: "Attachments: context.txt" }).count(), 1);
   assert.equal(await composer.inputValue(), "New draft in A");
@@ -410,7 +444,9 @@ try {
   assert.ok(deniedPlayback > 0);
 
   const newChat = async () => {
-    await page.getByRole("button", { name: "New chat in Project", exact: true }).click();
+    const button = page.getByRole("button", { name: "New chat in Project", exact: true });
+    await page.locator(".project-row").filter({ has: button }).hover();
+    await button.click();
     await page.locator(".welcome").waitFor();
   };
   const recordVoice = async () => {

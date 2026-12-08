@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"spool/internal/agent"
+	"spool/internal/kanban"
 	chatmodel "spool/internal/model"
 )
 
@@ -184,8 +185,60 @@ func (a *App) parentAgentMessageCapabilities(grant agentMCPGrant) []codeModeCapa
 }
 
 func (a *App) childAgentMessageCapabilities(grant agentMCPGrant) []codeModeCapability {
-	return agentTaskMessageCapabilities(true, grant.messageTask.allowsPeerMessages(), func(ctx context.Context, op string, in agentTaskMessageToolInput) (any, error) {
+	caps := agentTaskMessageCapabilities(true, grant.messageTask.allowsPeerMessages(), func(ctx context.Context, op string, in agentTaskMessageToolInput) (any, error) {
 		return a.callChildAgentMessage(ctx, grant, op, in)
+	})
+	if grant.messageTask.peer != localAgentServer {
+		return caps
+	}
+	// Local children can read only cards inherited in their own chat, not the
+	// whole board. Do not advertise it to unrelated or remote child sessions.
+	var linked bool
+	if err := a.store.db.QueryRowContext(grant.ctx, `SELECT EXISTS(SELECT 1 FROM kanban_item_chats WHERE session_id=?)`, grant.chat).Scan(&linked); err != nil || !linked {
+		return caps
+	}
+	return append(caps, codeModeCapability{
+		ID: "kanban.read", Menu: codeModeCardsMenu, Access: "read",
+		Summary:   "Read a linked card inherited from the parent conversation. " + kanbanReadSummary,
+		Signature: kanbanReadSignature, InputSchema: codeModeSchema(kanbanReadFields(), "id"),
+		Call: func(ctx context.Context, raw json.RawMessage) (any, error) {
+			var input kanbanReadInput
+			if err := decodeCodeModeArgs(raw, &input); err != nil {
+				return nil, err
+			}
+			if !chatmodel.ValidID(input.ID) {
+				return nil, kanban.ErrNotFound
+			}
+			tx, err := a.store.db.BeginTx(ctx, nil)
+			if err != nil {
+				return nil, err
+			}
+			defer tx.Rollback()
+			if err := a.checkChildAgentMessageScope(ctx, tx, grant); err != nil {
+				return nil, err
+			}
+			var project string
+			err = tx.QueryRowContext(ctx, `SELECT l.project_id FROM kanban_item_chats l JOIN sessions s
+				ON s.id=l.session_id AND s.project_id=l.project_id WHERE s.id=? AND l.item_id=?`, grant.chat, input.ID).Scan(&project)
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil, kanban.ErrNotFound
+			}
+			if err != nil {
+				return nil, err
+			}
+			item, err := readKanbanItem(ctx, tx, project, input.ID)
+			if err != nil {
+				return nil, err
+			}
+			value, err := kanbanReadPage(item, input)
+			if err != nil {
+				return nil, err
+			}
+			if err := a.finishTaskMessageTransaction(ctx, tx, &grant, false); err != nil {
+				return nil, err
+			}
+			return value, nil
+		},
 	})
 }
 

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"spool/internal/agent"
+	"spool/internal/kanban"
 	chatmodel "spool/internal/model"
 )
 
@@ -147,6 +148,28 @@ func (m federationCodeModeFixture) delegationRPC(t *testing.T, code string, appr
 func TestLocalDelegationParallelThenReviewInSameParentTurn(t *testing.T) {
 	runner := &localDelegationTestRunner{started: make(chan agent.AgentRequest, 4), first: make(chan struct{}), second: make(chan struct{})}
 	m := newLocalDelegationFixture(t, runner)
+	board := m.a.kanbanStore()
+	item, err := board.SaveItem(m.identity.User.ID, m.project, kanban.Item{Title: "Shared requirement",
+		Description: "Preserve the Kanban context\n" + strings.Repeat("Details. ", 3500) + "End."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlinked, err := board.SaveItem(m.identity.User.ID, m.project, kanban.Item{Title: "Unrelated card"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := m.a.store.db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if err := linkKanbanItems(t.Context(), tx, m.project, m.origin, []string{item.ID}); err != nil {
+		tx.Rollback()
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
 	cookie, csrf := loginRequest(t, m.a, m.identity.User.Username)
 	project, _ := m.a.store.Project(m.project)
 	if err := os.WriteFile(filepath.Join(project.Path, "input.txt"), []byte("original"), 0600); err != nil {
@@ -176,8 +199,30 @@ func TestLocalDelegationParallelThenReviewInSameParentTurn(t *testing.T) {
 			t.Fatal("children did not overlap")
 		}
 	}
+	if !strings.Contains(impl.SystemPrompt, item.ID) || !strings.Contains(alt.SystemPrompt, "Preserve the Kanban context") {
+		t.Fatalf("delegated agents lost item context: %q %q", impl.SystemPrompt, alt.SystemPrompt)
+	}
 	if impl.MCP == nil || alt.MCP == nil || impl.WorkingDirectory != canonicalDirectory(project.Path) || alt.WorkingDirectory != impl.WorkingDirectory || impl.ChatID == alt.ChatID {
 		t.Fatalf("both independent children should run in the project directory: %+v %+v", impl, alt)
+	}
+	if !strings.Contains(impl.SystemPrompt, `"description_truncated":true`) {
+		t.Fatal("large inherited requirements must be previewed")
+	}
+	for _, config := range []*agent.MCPServer{impl.MCP, alt.MCP} {
+		if childTaskMessageSchemas(t, config)["kanban.read"] == nil {
+			t.Fatal("child cannot discover the linked-card reader")
+		}
+		for _, id := range []string{item.ID, unlinked.ID} {
+			code := fmt.Sprintf(`return await api.call("kanban.read", {id:%q, field:"description", offset:%d, version:%d});`, id, len(item.Description)-len("End."), item.Version)
+			status, body := childTaskMessageRPC(t, config, "execute", map[string]string{"code": code})
+			var reply federationCodeModeResponse
+			if status != http.StatusOK || json.Unmarshal(body, &reply) != nil || reply.Error != nil || reply.Result.IsError != (id == unlinked.ID) {
+				t.Fatalf("unexpected linked-card result: %d %s", status, body)
+			}
+			if id == item.ID && !strings.Contains(string(reply.data(t)), "End.") {
+				t.Fatal("child could not read beyond the inherited preview")
+			}
+		}
 	}
 	if again := m.delegationRPC(t, `return `+implement+`;`).data(t); !strings.Contains(string(again), tasks[0].ID) {
 		t.Fatalf("retry lost original child: %s", again)
@@ -264,12 +309,15 @@ func TestFederationCodeModeMixesLocalProjectsAndRemoteChildren(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := newFederationCodeModeFixture(t, f)
+	if _, err := f.a.kanbanStore().SaveItem(f.identity.User.ID, target.ID, kanban.Item{Title: "Unrelated target card #1"}); err != nil {
+		t.Fatal(err)
+	}
 	projects := m.execute(t, "projects", map[string]string{"server": localAgentServer}, nil).data(t)
 	if !strings.Contains(string(projects), target.ID) || strings.Contains(string(projects), hidden.ID) || strings.Contains(string(projects), target.Path) {
 		t.Fatalf("invalid local project discovery: %s", projects)
 	}
 	input := func(project, request string) map[string]any {
-		return map[string]any{"server": localAgentServer, "project": project, "agent": "codex", "message": "Check this project", "request_id": request, "wait_seconds": 3}
+		return map[string]any{"server": localAgentServer, "project": project, "agent": "codex", "message": "Check this project", "context": "The source discussion references #1.", "request_id": request, "wait_seconds": 3}
 	}
 	for _, project := range []Project{hidden, readOnly} {
 		denied := m.execute(t, "delegate", input(project.ID, "not-allowed"), nil)
@@ -283,8 +331,14 @@ func TestFederationCodeModeMixesLocalProjectsAndRemoteChildren(t *testing.T) {
 		t.Fatalf("cross-project local task: %s, %v", body, err)
 	}
 	body = m.execute(t, "delegate", input(other.ID, "mixed-other"), allowFederationCodeMode).data(t)
-	if err := json.Unmarshal(body, &second); err != nil || second.Project != other.ID {
+	if err := json.Unmarshal(body, &second); err != nil || second.Project != other.ID || second.Text != "Local answer" {
 		t.Fatalf("second project task: %s, %v", body, err)
+	}
+	for _, task := range []remoteAgentMCPTask{local, second} {
+		child, ok := f.a.store.getSession(task.Conversation)
+		if !ok || len(child.KanbanItemIDs) != 0 {
+			t.Fatalf("quoted source context was parsed against the target board: %+v", child.KanbanItemIDs)
+		}
 	}
 	invalid := input(other.ID, "invalid-handoff")
 	invalid["conversation_id"] = local.Conversation

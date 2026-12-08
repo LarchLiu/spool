@@ -49,6 +49,9 @@ func InsertPlanningDraft(ctx context.Context, tx *sql.Tx, project, title, descri
 		return "", err
 	}
 	item := Item{ID: id(), Project: project, Version: 1, ContentVersion: 1, Title: title, Description: description, Status: "draft", Updated: now()}
+	if err := AssignNumber(ctx, tx, &item); err != nil {
+		return "", err
+	}
 	if err := saveObject(tx, "item", item.ID, project, "", item.Version, item); err != nil {
 		return "", err
 	}
@@ -93,6 +96,11 @@ func (s *Store) ExtractItems(user, project string, input ExtractItems) ([]Item, 
 		if saved.Digest != digest {
 			return nil, ErrConflict
 		}
+		for i := range saved.Items {
+			if err := tx.QueryRowContext(ctx, `SELECT number FROM kanban_item_numbers WHERE project_id=? AND item_id=?`, project, saved.Items[i].ID).Scan(&saved.Items[i].Number); err != nil {
+				return nil, err
+			}
+		}
 		return saved.Items, nil
 	} else if !errors.Is(err, ErrNotFound) {
 		return nil, err
@@ -119,6 +127,9 @@ func (s *Store) ExtractItems(user, project string, input ExtractItems) ([]Item, 
 			refs = append(refs, input.Collection)
 		}
 		item := Item{ID: id(), Project: project, Version: 1, ContentVersion: 1, Title: match[1], Status: "draft", Priority: "P2", Collections: refs, Labels: []string{}, Updated: now()}
+		if err = AssignNumber(context.Background(), tx, &item); err != nil {
+			return nil, err
+		}
 		if err = saveObject(tx, "item", item.ID, project, "", 1, item); err != nil {
 			return nil, err
 		}
@@ -345,6 +356,7 @@ func (s *Store) saveItem(ctx context.Context, user, project string, item Item, a
 		if old.Version != item.Version {
 			return item, ErrConflict
 		}
+		item.Number = old.Number
 		item.ContentVersion = old.ContentVersion
 		if old.Title != item.Title || old.Description != item.Description || old.Acceptance != item.Acceptance {
 			item.ContentVersion++
@@ -359,6 +371,9 @@ func (s *Store) saveItem(ctx context.Context, user, project string, item Item, a
 		item.ID = id()
 		item.Version = 0
 		item.ContentVersion = 1
+		if err := AssignNumber(ctx, tx, &item); err != nil {
+			return item, err
+		}
 	}
 	if item.Status == "" {
 		item.Status = "draft"

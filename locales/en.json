@@ -1955,5 +1955,15 @@
   "Open the main Spool workspace on Desktop or Web, signed in to this server with the same account. On this phone, open Developer options → Wireless debugging → Pair device with QR code, then scan the code in the workspace.": "Open the main Spool workspace on Desktop or Web, signed in to this server with the same account. On this phone, open Developer options → Wireless debugging → Pair device with QR code, then scan the code in the workspace.",
   "Enter the six-digit pairing code shown in Wireless debugging.": "Enter the six-digit pairing code shown in Wireless debugging.",
   "The pairing invitation expired or was canceled. Start sharing again for a new QR code.": "The pairing invitation expired or was canceled. Start sharing again for a new QR code.",
-  "Checklist extraction creates planning items.": "Checklist extraction creates planning items."
+  "Checklist extraction creates planning items.": "Checklist extraction creates planning items.",
+  "Kanban items": "Kanban items",
+  "No matching Kanban items": "No matching Kanban items",
+  "No active Kanban items": "No active Kanban items",
+  "Show project chats": "Show project chats",
+  "Show Kanban items": "Show Kanban items",
+  "New chat for {item}": "New chat for {item}",
+  "Related chats": "Related chats",
+  "No related chats": "No related chats",
+  "Open chat": "Open chat",
+  "Remove reference to {item}": "Remove reference to {item}"
 }

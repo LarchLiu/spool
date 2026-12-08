@@ -323,6 +323,21 @@ func codexItemFromEntries(result map[string]any, turnID, itemID string) []chatmo
 	return nil
 }
 
+// The app-server uses camelCase, while the rollout's core event uses snake_case.
+func codexClientInputID(item map[string]any) string {
+	if id := stringValue(item["clientId"]); id != "" {
+		return id
+	}
+	return stringValue(item["client_id"])
+}
+
+func codexUserInputID(item map[string]any) string {
+	if id := codexClientInputID(item); id != "" {
+		return id
+	}
+	return stringValue(item["id"])
+}
+
 // codexThreadParts converts a turn's app-server items. User input keeps the
 // same projection as a rollout's, so both sources show the same message.
 func codexThreadParts(items []any, startedAt int64) []chatmodel.Part {
@@ -338,14 +353,14 @@ func codexThreadParts(items []any, startedAt int64) []chatmodel.Part {
 			var input []chatmodel.Part
 			for _, value := range content {
 				block, _ := value.(map[string]any)
-				switch stringValue(block["type"]) {
+				switch codexItemKind(block) {
 				case "text":
 					if text := stringValue(block["text"]); text != "" {
 						input = append(input, chatmodel.Part{Role: "user", Kind: "text", Text: text})
 					}
 				case "image":
 					input = append(input, chatmodel.Part{Role: "user", Kind: "image", Text: "[image]", ImageURL: nativeImageURL(stringValue(block["url"]))})
-				case "localImage":
+				case "localimage":
 					filePath := stringValue(block["path"])
 					name := path.Base(strings.ReplaceAll(filePath, "\\", "/"))
 					if validUserFile(name, filePath) {
@@ -359,10 +374,8 @@ func codexThreadParts(items []any, startedAt int64) []chatmodel.Part {
 			}
 			for _, part := range projectUserParts(input) {
 				part.Timestamp = stamp
-				part.InputID = stringValue(item["clientId"])
-				if part.InputID == "" {
-					part.InputID = stringValue(item["id"])
-				}
+				part.InputID = codexUserInputID(item)
+				part.NativeInputID = part.InputID
 				if part.Text != "" || part.ImageURL != "" {
 					parts = append(parts, part)
 				}

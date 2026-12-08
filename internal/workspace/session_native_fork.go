@@ -71,6 +71,12 @@ func (a *App) forkNativeChat(ctx context.Context, source chatmodel.Session, opti
 	if err := insertSession(tx, chat); err != nil {
 		return chat, err
 	}
+	if err := copyKanbanLinks(tx, source.ID, chat.ID, chat.ProjectID); err != nil {
+		return chat, err
+	}
+	if err := copyKanbanSteeringContexts(tx, source, chat); err != nil {
+		return chat, err
+	}
 	if _, err := tx.Exec(`INSERT INTO session_workspaces(session_id,directory) VALUES(?,?)`, chat.ID, directory); err != nil {
 		return chat, err
 	}

@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"fmt"
@@ -68,18 +69,30 @@ func inputOccurrence(parts, previous []chatmodel.Part) int {
 }
 
 func (s *Store) recordInputActor(chatID, turnID, inputID, user string, parts []chatmodel.Part) error {
+	_, err := s.recordSteeringInput(context.Background(), chatmodel.Session{ID: chatID}, turnID, inputID, user, parts, messageInput{})
+	return err
+}
+
+func (s *Store) recordSteeringInput(ctx context.Context, chat chatmodel.Session, turnID, inputID, user string, parts []chatmodel.Part, message messageInput) (string, error) {
 	if user == "" {
-		return nil
+		return "", nil
 	}
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec(`INSERT INTO turn_input_actors(session_id,turn_id,input_id,user_id,digest,occurrence) VALUES(?,?,?,?,?,0)`, chatID, turnID, inputID, user, inputDigest(parts)); err != nil {
-		return err
+	if _, err := tx.ExecContext(ctx, `INSERT INTO turn_input_actors(session_id,turn_id,input_id,user_id,digest,occurrence) VALUES(?,?,?,?,?,0)`, chat.ID, turnID, inputID, user, inputDigest(parts)); err != nil {
+		return "", err
 	}
-	return s.commitInputActorChange(tx, chatID)
+	var prefix string
+	if message.kanbanReferences && chat.ProjectPlugin == "" && !chat.AutomationChat && len(message.KanbanItemIDs) > 0 {
+		prefix, err = prepareKanbanSteering(ctx, tx, chat.ProjectID, chat.ID, inputID, message.Message, message.KanbanItemIDs)
+		if err != nil {
+			return "", err
+		}
+	}
+	return prefix, s.commitInputActorChange(tx, chat.ID)
 }
 
 // An input can add or remove a participant before its turn ends. Commit its
@@ -109,13 +122,36 @@ func (s *Store) settleInputActor(chatID, inputID, nativeID string, taken bool, o
 		if removed == 0 {
 			return tx.Commit()
 		}
+		if _, err := tx.Exec(`DELETE FROM kanban_steer_contexts WHERE session_id=? AND input_id=?`, chatID, inputID); err != nil {
+			return err
+		}
 		return s.commitInputActorChange(tx, chatID)
 	}
 	// Count only inputs the provider actually consumed, in consumption order.
 	// Pending inputs can be rejected or taken out of order. Without a consumption
 	// event, retain zero so an ID-less history cannot guess by duplicated text.
-	_, err := s.db.Exec(`UPDATE turn_input_actors SET occurrence=CASE WHEN consumed=0 THEN ? ELSE occurrence END,consumed=1,native_input_id=CASE WHEN ?<>'' THEN ? ELSE native_input_id END WHERE session_id=? AND input_id=?`, occurrence, nativeID, nativeID, chatID, inputID)
-	return err
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`UPDATE turn_input_actors SET occurrence=CASE WHEN consumed=0 THEN ? ELSE occurrence END,consumed=1,native_input_id=CASE WHEN ?<>'' THEN ? ELSE native_input_id END WHERE session_id=? AND input_id=?`, occurrence, nativeID, nativeID, chatID, inputID); err != nil {
+		return err
+	}
+	links, err := tx.Exec(`INSERT OR IGNORE INTO kanban_item_chats(project_id,item_id,session_id)
+		SELECT project_id,item_id,session_id FROM kanban_steer_items WHERE session_id=? AND input_id=?`, chatID, inputID)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM kanban_steer_items WHERE session_id=? AND input_id=?`, chatID, inputID); err != nil {
+		return err
+	}
+	if added, err := links.RowsAffected(); err != nil {
+		return err
+	} else if added > 0 {
+		return s.commitInputActorChange(tx, chatID)
+	}
+	return tx.Commit()
 }
 
 type inputActor struct {

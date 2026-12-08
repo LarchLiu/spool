@@ -163,6 +163,9 @@ import {
 import { AgentIcon } from "./agent-icon";
 import { ChatComposer, ChatComposerInput, ChatComposerControls, ComposerAttachmentTools, ComposerModelPicker } from "./chat-composer";
 import { useComposerHistory } from "./composer-history";
+import { useItemMentions, useConversationItems, ItemMentionMenu, ItemReferenceHeader } from "./kanban/item-menu";
+import { insertItemReference, selectedItemReferences, mergeItemReferences } from "./kanban/references";
+import type { Item as KanbanItem } from "./kanban/types";
 import { SlashCommandMenu } from "./slash-command-menu";
 import {
   commandSuggestions,
@@ -214,7 +217,7 @@ import {
 import type { MessageKey } from "./i18n";
 import "./style.css";
 
-type ComposerContent = { text: string; files: DraftAttachment[] };
+type ComposerContent = { text: string; files: DraftAttachment[]; kanbanItems?: KanbanItem[]; contextItems?: KanbanItem[] };
 type VoiceUploadOptions = {
   backend: Chat["backend"];
   model: string;
@@ -240,7 +243,7 @@ const voicePreview = (id: string, voice: RecordedVoice): VoiceMessage => ({
   duration_ms: voice.durationMs,
   waveform: voice.waveform,
 });
-const hasComposerContent = ({ text, files }: ComposerContent) => !!text || !!files.length;
+const hasComposerContent = ({ text, files, contextItems }: ComposerContent) => !!text || !!files.length || !!contextItems?.length;
 
 function App() {
   const [preferences, setPreferences] = useState<UIPreferences>(() => {
@@ -664,6 +667,7 @@ function App() {
   const draftKey = composerKey(project, chatID, user?.id);
   const { text: draft, files, failed: failedSends } = composerDrafts.current.get(draftKey) || emptyComposer;
   function updateComposerDraft(key: string, next: ComposerDraft, activeKey = draftKey) {
+    next = { ...next, kanbanItems: selectedItemReferences(next.text, next.kanbanItems) };
     const cache = composerDrafts.current;
     cache.delete(key);
     if (hasComposerContent(next) || next.failed.length) cache.set(key, next);
@@ -746,8 +750,8 @@ function App() {
     if (!composerWritable || value.status !== "failed" || value.retired) return;
     const issue = validateAttachments([...files, ...value.files]);
     if (issue) { setError(t(issue as MessageKey)); return; }
-    setDraft(current => [value.message, current].filter(Boolean).join("\n\n"));
-    setFiles(current => [...current, ...value.files]);
+    const current = composerDrafts.current.get(draftKey) || emptyComposer;
+    updateComposerDraft(draftKey, { ...current, text: [value.message, current.text].filter(Boolean).join("\n\n"), files: [...current.files, ...value.files], kanbanItems: mergeItemReferences(current.kanbanItems || [], value.kanbanItems || []) });
     retireDelivery(value);
     requestAnimationFrame(() => document.getElementById("chat-message")?.focus());
   }
@@ -773,7 +777,7 @@ function App() {
   const [preparingFiles, setPreparingFiles] = useState(false);
   const [editingQueue, setEditingQueue] = useState(false);
   const editedQueueDrafts = useRef(
-    new Map<string, { message: string; files: DraftAttachment[] }>(),
+    new Map<string, { message: string; files: DraftAttachment[]; kanbanItems?: KanbanItem[] }>(),
   );
   function restoreEditedQueueDraft(id: string) {
     const destination = composerKey(selection.current.project, id, activeUser.current);
@@ -784,6 +788,7 @@ function App() {
     trackComposerAttachments(restored.files);
     updateComposerDraft(destination, {
       ...current, text: [restored.message, current.text].filter(Boolean).join("\n\n"), files: [...current.files, ...restored.files],
+      kanbanItems: mergeItemReferences(current.kanbanItems || [], restored.kanbanItems || []),
     }, destination);
     requestAnimationFrame(() =>
       document.getElementById("chat-message")?.focus(),
@@ -1062,6 +1067,12 @@ function App() {
     setDesktopNotification(null);
     if (desktopNotification.user !== user.id) return;
     const url = new URL(desktopNotification.url, window.location.origin);
+    const item = url.searchParams.get("kanban_item");
+    const project = url.searchParams.get("project");
+    if (item && project && url.searchParams.get("account") === user.id) {
+      setRequestedItemDraft({ project, item, account: user.id });
+      return;
+    }
     const inbox = notificationInboxFromURL(url.href);
     if (inbox && inbox.user === user.id) {
       setNotificationInbox(inbox);
@@ -1271,7 +1282,7 @@ function App() {
         return {
           ...old,
           ...(next.updated_at >= old.updated_at
-            ? { title: next.title, participants: next.participants }
+            ? { title: next.title, participants: next.participants, kanban_item_ids: next.kanban_item_ids }
             : {}),
           ...chatCapabilities(next),
         };
@@ -1530,7 +1541,7 @@ function App() {
           setChats((old) =>
             old.map((item) =>
               item.id === v.id && item.updated_at <= v.updated_at
-                ? { ...item, title: v.title, participants: v.participants, ...chatCapabilities(v) }
+                ? { ...item, title: v.title, participants: v.participants, kanban_item_ids: v.kanban_item_ids, ...chatCapabilities(v) }
                 : item,
             ),
           );
@@ -1672,6 +1683,46 @@ function App() {
     onDraft: setDraft,
     onError: fail,
   });
+  const [itemCaret, setItemCaret] = useState(0);
+  const mentions = useItemMentions(
+    project,
+    (user?.id || "") + ":" + desktopSelection,
+    draft,
+    itemCaret,
+    composerWritable && !remote.target && !remote.open,
+    composerDrafts.current.get(draftKey)?.kanbanItems,
+  );
+  const itemMenuOpen =
+    mentions.open && commandFocused && !commandDismissed && !posting;
+  const conversationItems = useConversationItems(
+    chatID,
+    user ? user.id + ":" + desktopSelection : "",
+    selectedChat?.kanban_item_ids,
+  );
+  const conversationItemIDs = conversationItems.map(item => item.id);
+  const contextItems = composerDrafts.current.get(draftKey)?.contextItems || [];
+  const selectedDraftItems = mergeItemReferences(contextItems, mentions.selected);
+  const draftReferenceItems = selectedDraftItems.filter(item => !conversationItemIDs.includes(item.id));
+  function selectItem(item = mentions.items[mentions.index]) {
+    if (!item || !mentions.range) return;
+    const next = insertItemReference(draft, mentions.range, item.number);
+    const current = composerDrafts.current.get(draftKey) || emptyComposer;
+    updateComposerDraft(draftKey, { ...current, text: next.text, kanbanItems: mergeItemReferences(current.kanbanItems || [], [item]) });
+    setItemCaret(next.caret);
+    requestAnimationFrame(() => {
+      const input = document.getElementById(
+        "chat-message",
+      ) as HTMLTextAreaElement | null;
+      input?.focus();
+      input?.setSelectionRange(next.caret, next.caret);
+    });
+  }
+  function removeDraftItem(id: string) {
+    const current = composerDrafts.current.get(draftKey);
+    if (!current) return;
+    updateComposerDraft(draftKey, { ...current, kanbanItems: current.kanbanItems?.filter(item => item.id !== id), contextItems: current.contextItems?.filter(item => item.id !== id) });
+    requestAnimationFrame(() => document.getElementById("chat-message")?.focus());
+  }
   const draftGoal = parseGoalCommand(draft);
   const hasDraft = !!draft.trim() || !!files.length;
   const activeTurn = runningTurn(chat);
@@ -1824,7 +1875,10 @@ function App() {
     if (!owner || activeUser.current !== owner) return;
     profileCache.acceptSaved(updated.profiles, owner);
   }
-  function newChat(projectID = project) {
+  function newItemChat(projectID: string, item: KanbanItem) {
+    newChat(projectID, [item]);
+  }
+  function newChat(projectID = project, contextItems: KanbanItem[] = []) {
     if (
       !projects.some(
         (item) => item.id === projectID && item.can_create !== false,
@@ -1836,6 +1890,8 @@ function App() {
     // A new chat is a local draft. Persist it only when its first message is sent.
     activeID.current = "";
     adoptedChatID.current = "";
+    const key = composerKey(projectID, "", user?.id);
+    updateComposerDraft(key, { ...(composerDrafts.current.get(key) || emptyComposer), contextItems }, key);
     setProject(projectID);
     setChatID("");
     setChat(null);
@@ -1844,6 +1900,28 @@ function App() {
     setError("");
     setSidebar(false);
   }
+  const [requestedItemDraft, setRequestedItemDraft] = useState<{project: string; item: string; account: string} | null>(() => {
+    const query = new URL(location.href).searchParams;
+    return query.has("kanban_item") ? { project: query.get("project") || "", item: query.get("kanban_item") || "", account: query.get("account") || "" } : null;
+  });
+  useEffect(() => {
+    if (!user || !requestedItemDraft?.item || !projects.length || submission.current) return;
+    if (requestedItemDraft.account && requestedItemDraft.account !== user.id) return;
+    if (!projects.some(item => item.id === requestedItemDraft.project && item.can_create !== false)) return;
+    const controller = new AbortController();
+    const origin = selection.current;
+    void api<KanbanItem>(`/project-plugins/${encodeURIComponent(requestedItemDraft.project)}/kanban/items/${encodeURIComponent(requestedItemDraft.item)}`, undefined, controller.signal)
+      .then(item => {
+        if (controller.signal.aborted || selection.current.project !== origin.project || selection.current.chatID !== origin.chatID || selection.current.draftVersion !== origin.draftVersion || submission.current) return;
+        setRequestedItemDraft(null);
+        directInbox.close();
+        newItemChat(requestedItemDraft.project, item);
+        const url = new URL(location.href);
+        for (const key of ["project", "kanban_item", "account"]) url.searchParams.delete(key);
+        window.history.replaceState(null, "", url);
+      }).catch(error => { if (!controller.signal.aborted) fail(error); });
+    return () => controller.abort();
+  }, [requestedItemDraft, user?.id, projects.length, desktopSelection]);
   function selectCommand(command = suggestions?.[commandIndex]) {
     if (!command) return;
     setDraft(`/${command.name} `);
@@ -2182,7 +2260,8 @@ function App() {
       projectID = project,
       owner = user?.id,
       session = composerSession.current;
-    const attached = files;
+    const attached = files, kanbanItems = selectedDraftItems;
+    const submittedContextItems = contextItems;
     const inputParts = makeInputTranscriptParts(message, attached);
     const destination = { key: draftKey, removed: false, files: attached };
     pendingComposer.current = destination;
@@ -2247,6 +2326,7 @@ function App() {
       }
       const payload = {
         message,
+        kanban_item_ids: kanbanItems.map(item => item.id),
         backend,
         model,
         reasoning_effort: effort,
@@ -2283,12 +2363,12 @@ function App() {
         const activeKey = composerKey(selection.current.project, activeID.current, activeUser.current);
         const cached = composerDrafts.current.get(destination.key) || emptyComposer;
         const error = e instanceof Error ? e.message : t("Request failed");
-        const failed = { id: sending.turnID, text: message, files: attached, error };
+        const failed = { id: sending.turnID, text: message, files: attached, kanbanItems, contextItems: submittedContextItems, error };
         const occupied = hasComposerContent(cached);
         trackComposerAttachments(attached);
         updateComposerDraft(destination.key, occupied
           ? { ...cached, failed: [...cached.failed, failed] }
-          : { ...cached, text: message, files: attached }, activeKey);
+          : { ...cached, text: message, files: attached, kanbanItems, contextItems: submittedContextItems }, activeKey);
         if (activeKey === destination.key) {
           if (!occupied) setError(error);
           if (e instanceof APIError && e.code === "permission_discovery_unavailable") permissions.retry();
@@ -2336,6 +2416,7 @@ function App() {
     const local: LocalDelivery = {
       id: crypto.randomUUID(), owner, chatID: chat.id, first: first || undefined,
       turnID, delivery, message, files: attached, createdAt: Date.now(), status: "sending",
+      kanbanItems: selectedDraftItems,
     };
     setLocalDeliveries(current => [...current, local]);
     follow.current = true;
@@ -2352,6 +2433,7 @@ function App() {
       if (!id || id.startsWith("pending-")) throw new Error("message was not sent");
       const payload = {
         message,
+        kanban_item_ids: local.kanbanItems?.map(item => item.id) || [],
         backend: accepted.backend,
         model,
         reasoning_effort: effort,
@@ -2414,7 +2496,8 @@ function App() {
     const owner = user.id, session = composerSession.current;
     const signal = voiceSessionRequests.current.signal;
     const projectID = project, originVersion = draftVersion;
-    const { text: message, files: attached } = retry || cached;
+    const { text: message, files: attached, kanbanItems: tokenItems, contextItems: voiceContextItems } = retry || cached;
+    const kanbanItems = mergeItemReferences(voiceContextItems || [], tokenItems || []);
     const clientID = retry?.id || crypto.randomUUID();
     const optimisticVoice = voicePreview(clientID, recorded);
     let createdChat = retry?.createdChat;
@@ -2434,7 +2517,7 @@ function App() {
       ? { ...current, failed: current.failed.filter(item => item !== retry) }
       : { ...emptyComposer, failed: current.failed };
     const keepForRetry = (next: ComposerDraft, error: string) => ({
-      ...next, failed: [...next.failed, { id: clientID, text: message, files: attached, error, voice: recorded, createdChat }],
+      ...next, failed: [...next.failed, { id: clientID, text: message, files: attached, kanbanItems, contextItems: voiceContextItems, error, voice: recorded, createdChat }],
     });
     if (!voiceSendReady || pendingVoice.current || deliverRef.current || (!queue && submission.current)) {
       if (!retry) {
@@ -2453,6 +2536,7 @@ function App() {
     function upload(target: string, targetBackend: Chat["backend"]) {
       const body = new FormData();
       if (message) body.set("message", message);
+      body.set("kanban_item_ids", JSON.stringify((kanbanItems || []).map(item => item.id)));
       body.set("backend", targetBackend);
       body.set("model", options.model);
       body.set("reasoning_effort", options.reasoning_effort);
@@ -2701,14 +2785,14 @@ function App() {
       setDelivering(false);
     }
   }
-  async function editQueuedVoice(id: string, message: string) {
+  async function editQueuedVoice(id: string, message: string, kanbanItemIDs?: string[]) {
     if (!chat || !composerWritable || deliverRef.current || !chat.queued_messages?.some(entry => entry.id === id && entry.voice))
       throw new Error(t("Request failed"));
     const target = chat.id, owner = user?.id, session = composerSession.current;
     deliverRef.current = true;
     setDelivering(true);
     try {
-      const next = await api<Chat>("/chats/" + target + "/queue", { id, action: "edit_voice", message });
+      const next = await api<Chat>("/chats/" + target + "/queue", { id, action: "edit_voice", message, kanban_item_ids: kanbanItemIDs });
       if (composerSession.current === session && activeUser.current === owner && activeID.current === target)
         setChat(old => reconcile(old, next));
     } finally {
@@ -2756,6 +2840,7 @@ function App() {
           .filter(Boolean)
           .join("\n\n"),
         files: [...(earlier?.files || []), ...prepared],
+        kanbanItems: mergeItemReferences(earlier?.kanbanItems || [], restored.kanban_items || []),
       });
       retained = true;
       if (isCurrent()) {
@@ -3114,6 +3199,9 @@ function App() {
           if (activeUser.current === user!.id) fail(error);
         }}
         onNew={newChat}
+        onItemChat={(project, item) => void newItemChat(project, item)}
+        serverIdentity={isDesktopChat() ? servers.selected : appBasePath()}
+        serverSelection={desktopSelection}
         onSettings={() => setAppearanceOpen(true)}
         onRemoteConnect={remoteDesktop.open}
         remoteConnected={remoteDesktop.connected}
@@ -3531,7 +3619,7 @@ function App() {
               <button type="button" disabled={hasComposerContent({ text: draft, files })} onClick={() => {
                 const current = composerDrafts.current.get(draftKey);
                 if (!current || hasComposerContent(current)) return;
-                updateComposerDraft(draftKey, { text: failed.text, files: failed.files, failed: current.failed.filter(item => item !== failed) });
+                updateComposerDraft(draftKey, { text: failed.text, files: failed.files, kanbanItems: failed.kanbanItems, contextItems: failed.contextItems, failed: current.failed.filter(item => item !== failed) });
                 requestAnimationFrame(() => document.getElementById("chat-message")?.focus());
               }}>{t("Edit message")}</button>
               <button type="button" className="icon" aria-label={t("Dismiss")} title={t("Dismiss")}
@@ -3573,6 +3661,9 @@ function App() {
               onDelete={(id) => void queueAction(id, "delete")}
               onEdit={(id) => void editQueuedMessage(id)}
               onEditVoice={editQueuedVoice}
+              project={chat?.project_id}
+              loadVoiceDraft={(id, signal) => api("/chats/" + chat?.id + "/queue", { id, action: "voice_draft" }, signal)}
+              readBoard={api}
               onMove={(id, beforeID) => void queueAction(id, "move", beforeID)}
             />
           )}
@@ -3599,6 +3690,8 @@ function App() {
               </div>
             )}
             {!recordedVoice && remote.open && <RemoteTargetMenu remote={remote} t={t} />}
+            <ItemReferenceHeader items={[...conversationItems, ...draftReferenceItems]} associated={conversationItemIDs} onRemove={item => removeDraftItem(item.id)} t={t}/>
+            {!recordedVoice && itemMenuOpen && <ItemMentionMenu mention={mentions} onSelect={selectItem} t={t}/>}
             {!recordedVoice && commandOpen && (
               <SlashCommandMenu
                 t={t}
@@ -3650,10 +3743,10 @@ function App() {
               id="chat-message"
               aria-label={t("Message")}
               aria-haspopup="listbox"
-              aria-controls={recordedVoice ? undefined : remote.open ? "remote-target-menu" : commandOpen ? "slash-command-menu" : undefined}
-              aria-expanded={!recordedVoice && (remote.open || commandOpen)}
+              aria-controls={recordedVoice ? undefined : itemMenuOpen ? "kanban-item-menu" : remote.open ? "remote-target-menu" : commandOpen ? "slash-command-menu" : undefined}
+              aria-expanded={!recordedVoice && (itemMenuOpen || remote.open || commandOpen)}
               aria-activedescendant={
-                recordedVoice ? undefined : remote.open && remote.rows.length ? `remote-target-${remote.index}` : commandOpen && suggestions?.length
+                recordedVoice ? undefined : itemMenuOpen && mentions.items.length ? `kanban-item-${mentions.index}` : remote.open && remote.rows.length ? `remote-target-${remote.index}` : commandOpen && suggestions?.length
                   ? `slash-command-${commandIndex}`
                   : undefined
               }
@@ -3672,8 +3765,10 @@ function App() {
               onChange={(e) => {
                 composerHistory.reset();
                 setDraft(e.target.value);
+                setItemCaret(e.target.selectionStart);
                 setCommandDismissed(false);
               }}
+              onSelect={e=>setItemCaret(e.currentTarget.selectionStart)}
               onFocus={() => setCommandFocused(true)}
               onBlur={(event) => {
                 if (
@@ -3684,6 +3779,24 @@ function App() {
               }}
               onKeyDown={(e) => {
                 if (recordedVoice) return;
+                if (itemMenuOpen) {
+                  if (["ArrowDown", "ArrowUp"].includes(e.key)) {
+                    e.preventDefault();
+                    const count = mentions.items.length;
+                    if (count) mentions.selectIndex((mentions.index + (e.key === "ArrowDown" ? 1 : count - 1)) % count);
+                    return;
+                  }
+                  if ((e.key === "Enter" || e.key === "Tab") && mentions.items.length && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
+                    e.preventDefault();
+                    selectItem();
+                    return;
+                  }
+                  if (e.key === "Escape") {
+                    e.preventDefault();
+                    mentions.dismiss();
+                    return;
+                  }
+                }
                 if (remote.onKeyDown(e)) return;
                 if (
                   commandOpen &&
@@ -3732,7 +3845,7 @@ function App() {
               }}
               onSubmitAction={(steer) => {
                 if (steer && !recordedVoice && !draft.trim() && !files.length) {
-                  const next = chat?.queued_messages?.[0];
+                  const next = chat?.queued_messages?.find((message) => !message.send_error);
                   if (next && composerWritable && !preparingFiles)
                     void queueAction(next.id, "steer");
                 } else submitDraft(steer);
