@@ -57,7 +57,9 @@ Production data defaults to `~/.spool`, development builds to `~/.spool-dev`.
 is `<data-dir>/db/spool.sqlite`. Only one Desktop/server/administration command
 may own a data directory at a time. **Stop the service before administration,
 then restart it.** After an unclean crash the lease can take 30 seconds to expire.
-One-shot management commands do not start background agent discovery.
+One-shot management commands do not start background agent discovery. If a
+command such as `config show` is the first to open the data directory after an
+upgrade, it also performs the [one-time retired data cleanup](deployment.md#running-the-service).
 
 Saved proxy settings apply to Spool's shared HTTP clients and the proxy
 environment passed to external tools, including `gh`, agent CLIs and install
@@ -264,8 +266,7 @@ accept an ID or an unambiguous name. User selectors accept a username or ID.
 `project list` includes local paths, member IDs and the `member_access`,
 `member_own_access` and `member_upload` permission maps.
 Account edits revoke existing login sessions; disabling retains history.
-Archiving a project retains its files and chats. There are no destructive
-database/file deletion commands.
+Archiving a project retains its files and chats.
 
 ```sh
 spool-server user update --user alice --nickname 'Alice Smith'

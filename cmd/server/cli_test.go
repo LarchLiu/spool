@@ -196,6 +196,37 @@ func TestUserIDTakesPrecedenceOverAnotherUsername(t *testing.T) {
 	}
 }
 
+func TestConfigShowPerformsUpgradeCleanup(t *testing.T) {
+	root := t.TempDir()
+	store, err := workspace.OpenStore(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := store.DatabasePath()
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, seedErr := db.Exec(`CREATE TABLE taskflow_objects(id TEXT PRIMARY KEY); INSERT INTO taskflow_objects VALUES('old-card')`)
+	if err := errors.Join(seedErr, db.Close()); err != nil {
+		t.Fatal(err)
+	}
+
+	decode[workspace.Settings](t, cliOK(t, root, "config", "show"))
+	db, err = sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	var count int
+	if err := db.QueryRow(`SELECT count(*) FROM sqlite_schema WHERE name='taskflow_objects'`).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("config show did not clean up the retired table: %d, %v", count, err)
+	}
+}
+
 func TestConfigAgentAndLocking(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "data")
 	cliOK(t, root, "config", "set", "--port", "9797", "--idle-minutes", "30", "--web=false")

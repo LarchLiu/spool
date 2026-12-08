@@ -110,6 +110,15 @@ The database is stored at `db/spool.sqlite` inside the selected data directory.
 Use `-data-dir` or `SPOOL_HOME` to select another data directory. Only one
 Desktop or server instance can own a data directory at a time.
 
+Before upgrading, fully exit the old Desktop or Server process. The first
+startup on the upgraded version (or the first local administration command
+that opens the data directory) permanently discards retired task and Kanban
+planning data and removes meeting-draft references to missing cards. Desktop
+users do not need to install or run the Server CLI. The current Kanban,
+meetings, chats, projects, Agent collaboration data, Git worktrees and
+repository files are preserved. Do not reopen the cleaned data directory with
+an older version.
+
 Releases also include separate `spool-server-VERSION-OS-ARCH.tar.gz` archives for
 all six desktop OS/architecture targets. These contain the headless CLI and
 embedded Web/PWA assets; no GUI, GTK/WebKit or voxl is needed. Linux archives

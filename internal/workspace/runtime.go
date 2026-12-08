@@ -103,18 +103,24 @@ const (
 	serviceAdministration
 )
 
+const runtimeLeaseDuration = 30 * time.Second
+
 func openService(root string, mode serviceMode) (*Service, error) {
 	store, err := OpenStore(root)
 	if err != nil {
 		return nil, err
 	}
 	fail := func(e error) (*Service, error) { store.Close(); return nil, e }
+	cleanupRetiredTasks, err := store.lockRetiredTaskCleanup()
+	if err != nil {
+		return fail(err)
+	}
 	if _, err = store.db.Exec(`CREATE TABLE IF NOT EXISTS runtime_lease(id INTEGER PRIMARY KEY CHECK(id=1),token TEXT NOT NULL,expires_at INTEGER NOT NULL)`); err != nil {
 		return fail(err)
 	}
 	lease := randomToken()
 	now := time.Now()
-	res, err := store.db.Exec(`INSERT INTO runtime_lease VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET token=excluded.token,expires_at=excluded.expires_at WHERE expires_at<?`, lease, now.Add(30*time.Second).UnixMilli(), now.UnixMilli())
+	res, err := store.db.Exec(`INSERT INTO runtime_lease VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET token=excluded.token,expires_at=excluded.expires_at WHERE expires_at<?`, lease, now.Add(runtimeLeaseDuration).UnixMilli(), now.UnixMilli())
 	if err != nil {
 		return fail(err)
 	}
@@ -151,6 +157,12 @@ func openService(root string, mode serviceMode) (*Service, error) {
 		s.Close()
 		return nil, err
 	}
+	if cleanupRetiredTasks {
+		if err = store.cleanupRetiredTasks(lease); err != nil {
+			s.Close()
+			return nil, err
+		}
+	}
 	if mode == serviceRuntime {
 		s.workers.Add(1)
 		go func() { defer s.workers.Done(); s.Registry.Run(ctx) }()
@@ -165,7 +177,7 @@ func openService(root string, mode serviceMode) (*Service, error) {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				res, e := store.db.Exec(`UPDATE runtime_lease SET expires_at=? WHERE id=1 AND token=?`, time.Now().Add(30*time.Second).UnixMilli(), lease)
+				res, e := store.db.Exec(`UPDATE runtime_lease SET expires_at=? WHERE id=1 AND token=?`, time.Now().Add(runtimeLeaseDuration).UnixMilli(), lease)
 				var affected int64
 				if e == nil {
 					affected, e = res.RowsAffected()

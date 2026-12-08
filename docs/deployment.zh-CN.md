@@ -86,6 +86,11 @@ X11/Wayland 桌面启动和硬件 GPU 仍需实机检查。
 对应数据目录的 `db/spool.sqlite`。可以用 `-data-dir` 或 `SPOOL_HOME` 选择其他
 数据目录；同一个数据目录同时只能运行一个 Desktop 或 server 实例。
 
+升级前请完全退出旧版 Desktop 或 Server。新版首次启动（或首次运行会打开数据目录的
+本地管理命令）时，会永久丢弃退役的任务和旧看板规划数据，并清理指向不存在卡片的会议
+草稿引用。仅安装 Desktop 的用户不需要安装或运行 Server CLI。新版看板、会议、聊天、
+项目、Agent 协作数据、Git 工作树和仓库文件都会保留。清理后不要用旧版打开同一数据目录。
+
 Release 还会单独提供 `spool-server-VERSION-OS-ARCH.tar.gz`，覆盖 Linux、macOS、
 Windows 的 amd64/arm64。包内已有 Web/PWA 资源，不需要 GUI、GTK/WebKit 或 voxl，
 Linux 包附带 systemd 用户服务示例。可选的 `spool-asr-helper` 有独立的运行时依赖，
