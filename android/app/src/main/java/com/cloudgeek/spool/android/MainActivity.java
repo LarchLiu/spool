@@ -3331,6 +3331,7 @@ public final class MainActivity extends Activity {
             public void changed() { updateComposer(); }
             public void error(Exception error) { commandFailed(error); }
             public void open(String url) { openBrowser(url); }
+            public void openChat(String id) { MainActivity.this.openChat(id); }
         });
         remoteAgents.attach(ui, composerView);
         composer = composerView.input;
@@ -3492,8 +3493,12 @@ public final class MainActivity extends Activity {
         return activeTurn != null && (!writable() || !hasDraft);
     }
 
+    private boolean fileWorkspaceReadOnly() {
+        return !chatID.isEmpty() && (!canOpenFileSidebar() || NativeChatState.delegatedChild(chat));
+    }
+
     private boolean canUploadFiles() {
-        if (user == null || routeLoginRequired) return false;
+        if (user == null || routeLoginRequired || fileWorkspaceReadOnly()) return false;
         for (int i = 0; i < projects.length(); i++)
             if (at(projects, i).optString("id").equals(projectID)) return at(projects, i).optBoolean("can_upload", false);
         return false;
@@ -3995,6 +4000,10 @@ public final class MainActivity extends Activity {
                     if (at(projects, i).optString("id").equals(current.optString("project_id"))) return true;
                 return false;
             }
+            public boolean canDelete() {
+                JSONObject current = current();
+                return NativeChatState.canDelete(current) && (NativeChatState.delegatedChild(current) || canManage());
+            }
             public boolean hasPin() { return sidebarState.hasPin(target); }
             public void togglePin() {
                 if (current() == null || !chatActionPending.isEmpty()) return;
@@ -4004,7 +4013,7 @@ public final class MainActivity extends Activity {
             public void archive(java.util.function.Consumer<Exception> done) { mutate("archive", object(), done); }
             public void delete(java.util.function.Consumer<Exception> done) { mutate("delete", object(), done); }
             private void mutate(String action, JSONObject body, java.util.function.Consumer<Exception> done) {
-                if (!canManage() || !chatActionPending.isEmpty()) {
+                if (!(action.equals("delete") ? canDelete() : canManage()) || !chatActionPending.isEmpty()) {
                     done.accept(new IOException(ui.t("Chat session changed. Try again.")));
                     return;
                 }
@@ -6772,7 +6781,7 @@ public final class MainActivity extends Activity {
                 this::readProjectFile, file -> downloadFile(NativeFileData.imageAction(ownerFiles.project, ownerFiles.chat, file, "download", ownerFiles.workspacePath()), file.optString("name")),
                 this::openExternalLink, this::closeDrawer,
                 value -> getPreferences(MODE_PRIVATE).edit().putFloat("fileTreeFraction", (float) value).apply());
-        fileBrowser.gitPanel.write = this::requestProjectFile;
+        if (!fileWorkspaceReadOnly()) fileBrowser.gitPanel.write = this::requestProjectFile;
         if (retainedUpload != null && retainedUpload.rebind(ui, fileBrowser)) projectUpload = retainedUpload;
         else {
             int uploadGeneration = generation, uploadAuth = authEpoch, uploadSelection = selectionEpoch;

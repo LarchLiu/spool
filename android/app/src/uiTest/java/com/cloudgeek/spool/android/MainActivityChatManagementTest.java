@@ -132,6 +132,32 @@ public class MainActivityChatManagementTest {
         return menu;
     }
 
+    @Test public void runningDelegatedChatCanBeDeletedWithoutRenameOrArchiveRights() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            seed(h, "codex");
+            JSONObject child = h.get("chat");
+            child.put("origin_kind", "agent_delegation").put("status", "running").put("can_edit", false).put("can_delete", true);
+            h.set("chats", new JSONArray());
+            h.call("render");
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertTrue(h.<NativeUi.Header>get("workspaceHeader").titleAction.performClick());
+            NativeChatMenu menu = h.get("chatMenu");
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertTrue(menu.popup.isShowing());
+            assertEquals(3, menu.popup.content.getChildCount());
+            assertEquals("Pin chat", menu.popup.content.getChildAt(0).getContentDescription());
+            assertEquals("Delete", menu.popup.content.getChildAt(2).getContentDescription());
+            menu.popup.content.getChildAt(2).performClick();
+            assertTrue(h.io.jobs.isEmpty());
+            menu.dialog.submit.performClick();
+            MainActivityGoalTest.ShadowClient.response = envelope(200, navigation(h, new JSONArray()));
+            h.io.run();
+            List<String> request = MainActivityGoalTest.ShadowClient.calls.get(MainActivityGoalTest.ShadowClient.calls.size() - 1);
+            assertEquals(List.of("POST", "/api/chats/chat-one/delete"), request.subList(0, 2));
+            assertEquals("", h.<String>get("chatID"));
+        }
+    }
+
     @Test public void longPressPinsAndRenamesAnUnopenedLocalChatWithoutChangingTheCurrentDraft() throws Exception {
         for (String backend : new String[] {"codex", "claude"}) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
             seed(h, backend); acceptSidebar(h, sidebar(1, false));
@@ -309,6 +335,10 @@ public class MainActivityChatManagementTest {
             seed(h, backend);
             NativeChatMenu menu = open(h, 3);
             assertTrue(h.io.jobs.isEmpty()); assertTrue(menu.dialog.cancel.hasFocus());
+            java.util.ArrayList<View> warnings = new java.util.ArrayList<>();
+            menu.dialog.body.findViewsWithText(warnings, "local delegated conversations. It does not delete working files.", View.FIND_VIEWS_WITH_TEXT);
+            assertFalse(warnings.isEmpty());
+            assertTrue(((android.widget.TextView) warnings.get(0)).getText().toString().contains("Agent call records"));
             menu.dialog.cancel.performClick(); assertTrue(h.io.jobs.isEmpty());
             menu = open(h, 3); menu.dialog.submit.performClick(); menu.dialog.submit.performClick();
             assertFalse(menu.dialog.cancel.isEnabled()); assertEquals(1, h.io.jobs.size());

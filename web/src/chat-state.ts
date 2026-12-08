@@ -42,8 +42,12 @@ export function canStopChat(chat: Chat, userID: string): boolean {
   return chat.can_stop ?? (chat.origin_kind !== "project_task" && canControlChat(chat, userID));
 }
 
+export function canDeleteChat(chat: Chat, userID: string): boolean {
+  return chat.can_delete ?? canEditChat(chat, userID);
+}
+
 export function chatCapabilities(chat: Chat) {
-  return { can_control: chat.can_control, can_edit: chat.can_edit, can_stop: chat.can_stop };
+  return { can_control: chat.can_control, can_edit: chat.can_edit, can_stop: chat.can_stop, can_delete: chat.can_delete };
 }
 
 export function reconcileMetadata(
@@ -67,6 +71,7 @@ export function reconcileMetadata(
     can_control: next.can_control ?? previous.can_control,
     can_edit: next.can_edit ?? previous.can_edit,
     can_stop: next.can_stop ?? previous.can_stop,
+    can_delete: next.can_delete ?? previous.can_delete,
   };
 }
 

@@ -28,16 +28,29 @@ public class MainActivityRemoteAgentsTest {
     private static String envelope(int status, Object value) { return json("status", status, "body", value.toString()).toString(); }
     private static JSONArray targets() { return new JSONArray().put(json("id", "server-b", "name", "Trusted B")); }
     private static final class Fixture {
-        boolean trusted = true, failDelegate, projectWritable = true, bothAgents, historyOnly;
-        JSONObject task;
+        boolean trusted = true, failDelegate, projectWritable = true, bothAgents, historyOnly, revokeLocal, callsUnavailable;
+        JSONObject task, localTask, localReceipt, remoteReceipt;
+        String remoteMessage = "";
         final List<JSONObject> requests = new ArrayList<>();
         String respond(List<String> call) {
             try {
                 if (call.get(1).equals("/api/chats")) return envelope(200, chat("created-chat"));
+                if (call.get(1).equals("/api/chats/local-child/workspace")) {
+                    JSONObject worktree = json("path", "/work/review", "kind", "worktree", "branch", "review", "available", true);
+                    JSONObject main = json("path", "/work/project", "kind", "main", "available", true);
+                    return envelope(200, new JSONObject(worktree.toString()).put("workspaces", new JSONArray().put(worktree).put(main)));
+                }
+                if (call.get(1).startsWith("/api/chats/local-child/git?")) return envelope(200,
+                        json("repository", true, "branch", "review", "writable", false, "commits", new JSONArray(), "files", new JSONArray()
+                                .put(json("path", "child-report.md", "status", " M", "additions", 1, "deletions", 0, "staged", false))));
+                if (call.get(1).startsWith("/api/chats/local-child/files?")) return envelope(200,
+                        json("path", ".", "entries", new JSONArray().put(json("name", "child-report.md", "path", "child-report.md", "kind", "file"))));
                 if (call.get(1).endsWith("/messages")) return envelope(202, chat("chat-one"));
                 if (call.get(1).startsWith("/api/permissions")) return envelope(200, json("modes", new JSONArray().put(json("id", "ask", "available", true))));
                 if (!call.get(1).equals("/api/federation/agents")) return envelope(200, new JSONArray());
                 JSONObject input = new JSONObject(call.get(2)); requests.add(input);
+                boolean local = input.optString("server").equals("local");
+                JSONObject selectedTask = local ? localTask : task;
                 switch (input.optString("operation")) {
                     case "servers": return envelope(200, trusted ? targets() : new JSONArray());
                     case "projects": return envelope(200, new JSONArray().put(json("id", "read-only", "name", "Read project", "can_create", false))
@@ -55,22 +68,33 @@ public class MainActivityRemoteAgentsTest {
                         return envelope(200, agents);
                     case "delegate":
                         if (failDelegate) { failDelegate = false; return envelope(502, json("error", "Temporary remote failure")); }
-                        task = json("task_id", "remote-task", "request_id", input.optString("request_id"), "conversation_id", "remote-conversation", "turn_id", "remote-turn",
+                        remoteMessage = input.optString("message");
+                        task = json("task_id", "remote-task-" + input.optString("request_id"), "request_id", input.optString("request_id"), "conversation_id", "remote-conversation", "turn_id", "remote-turn",
                                 "project_id", "project-b", "project_name", "Build project", "agent", input.optString("agent"), "model", input.optString("model"),
                                 "reasoning_effort", input.optString("reasoning_effort"), "status", "awaiting_approval", "progress", "Working remotely",
                                 "text", "Unfinished text must not enter context", "pending_approval", json("id", "remote-approval", "title", "Remote approval",
                                         "fields", new JSONArray().put(json("name", "confirm", "label", "Confirm remote action", "type", "boolean"))));
                         return envelope(200, task);
-                    case "calls": return envelope(200, task == null ? new JSONArray() : new JSONArray().put(json("server", "server-b", "server_name", "Original PC", "history_only", historyOnly, "task", task)));
-                    case "task": return envelope(200, task);
+                    case "calls":
+                        if (callsUnavailable) return envelope(503, json("error", "Call list unavailable"));
+                        JSONArray calls = new JSONArray();
+                        if (localTask != null && !revokeLocal) calls.put(json("server", "local", "task", localReceipt == null ? localTask : localReceipt));
+                        if (task != null) calls.put(json("server", "server-b", "server_name", "Original PC", "history_only", historyOnly,
+                                "request_id", task.optString("request_id"), "message", remoteMessage, "task", remoteReceipt == null ? task : remoteReceipt));
+                        return envelope(200, calls);
+                    case "task": return envelope(200, selectedTask);
                     case "approve":
-                        assertEquals("remote-turn", input.getJSONObject("approval").getString("turn_id"));
+                        assertEquals(local ? "local-turn" : "remote-turn", input.getJSONObject("approval").getString("turn_id"));
                         assertTrue(input.getJSONObject("approval").getJSONObject("content").getBoolean("confirm"));
-                        task.put("status", "completed").put("text", "**Completed remote answer**"); task.remove("pending_approval"); task.remove("progress");
+                        selectedTask.put("status", "completed").put("text", local ? "**Completed local answer**" : "**Completed remote answer**");
+                        selectedTask.remove("pending_approval"); selectedTask.remove("progress");
                         return envelope(200, json("ok", true));
-                    case "cancel": task.put("status", "stopped"); task.remove("pending_approval"); return envelope(200, task);
-                    case "history": return envelope(200, json("turns", new JSONArray().put(json("messages", new JSONArray().put(json("role", "assistant", "text",
-                            input.optString("before").isEmpty() ? "Latest remote history" : "Earlier remote history")))), "next", input.optString("before").isEmpty() ? "older" : ""));
+                    case "cancel": selectedTask.put("status", "stopped"); selectedTask.remove("pending_approval"); return envelope(200, selectedTask);
+                    case "history":
+                        if (local) assertEquals("local-child", input.optString("conversation_id"));
+                        return envelope(200, json("turns", new JSONArray().put(json("messages", new JSONArray().put(json("role", "assistant", "text",
+                                local ? "Local child transcript" : input.optString("before").isEmpty() ? "Latest remote history" : "Earlier remote history")))),
+                                "next", !local && input.optString("before").isEmpty() ? "older" : ""));
                     default: throw new AssertionError(input);
                 }
             } catch (org.json.JSONException error) { throw new AssertionError(error); }
@@ -170,7 +194,7 @@ public class MainActivityRemoteAgentsTest {
             prepare(h, fixture);
             Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(1500)); drain(h);
             h.composer().input.setText("Keep this draft");
-            button(h.composer(), "Remote agents · 1 · Completed").performClick();
+            button(h.composer(), "Agent calls · 1 · Completed").performClick();
             button(dialog(h).body, "@Trusted B/Build project · Completed").performClick();
             button(dialog(h).body, "Continue conversation").performClick(); h.io.run();
             assertFalse(((NativeRemoteAgents) h.get("remoteAgents")).targeted());
@@ -189,33 +213,39 @@ public class MainActivityRemoteAgentsTest {
         try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
             Fixture fixture = new Fixture(); prepare(h, fixture); chooseProject(h, "Build project");
             h.send("Work remotely"); h.io.run();
-            View calls = button(h.composer(), "Remote agents · 1 · Approval required"); assertNotNull(calls); calls.performClick();
+            View calls = button(h.composer(), "Agent calls · 1 · Approval required"); assertNotNull(calls); calls.performClick();
             button(dialog(h).body, "@Trusted B/Build project · Approval required").performClick();
             assertNull(button(dialog(h).body, "Use result as context"));
             assertNotNull(button(dialog(h).body, "Remote history"));
             android.widget.CompoundButton confirm = checkbox(dialog(h).body); assertNotNull(confirm); confirm.setChecked(true);
-            fixture.task.put("updated_at", 1000);
-            Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(1500)); drain(h);
-            assertSame("Status polling must preserve the human's approval form", confirm, checkbox(dialog(h).body));
+            fixture.remoteReceipt = new JSONObject(fixture.task.toString()).put("status", "running").put("updated_at", 1);
+            fixture.remoteReceipt.remove("pending_approval");
+            fixture.task.put("updated_at", 1000).put("progress", "New live progress");
+            tick(); h.io.run();
+            assertSame("Receipt polling must not replace the human's approval form", confirm, checkbox(dialog(h).body));
+            h.io.run();
+            assertTrue(allText(dialog(h).body).contains("New live progress"));
+            assertSame("New progress must not replace the human's approval form", confirm, checkbox(dialog(h).body));
             assertTrue(confirm.isChecked());
+            fixture.remoteReceipt = null;
             View allow = button(dialog(h).body, "Allow once"); assertNotNull(allow); allow.performClick(); h.io.run(); h.io.run();
             assertNotNull(button(dialog(h).body, "Use result as context"));
             button(dialog(h).body, "Remote history").performClick(); h.io.run();
             assertTrue(allText(dialog(h).body).contains("Latest remote history"));
             button(dialog(h).body, "Load older messages").performClick(); h.io.run();
             assertTrue(allText(dialog(h).body).contains("Earlier remote history")); dialog(h).dismiss();
-            button(h.composer(), "Remote agents · 1 · Completed").performClick();
+            button(h.composer(), "Agent calls · 1 · Completed").performClick();
             button(dialog(h).body, "@Trusted B/Build project · Completed").performClick();
             button(dialog(h).body, "Use result as context").performClick();
             JSONObject context = new JSONObject(h.composer().input.getText().toString());
             assertEquals("**Completed remote answer**", context.getString("reference_output"));
             assertFalse(context.toString().contains("Working remotely")); assertFalse(((NativeRemoteAgents) h.get("remoteAgents")).targeted());
-            button(h.composer(), "Remote agents · 1 · Completed").performClick();
+            button(h.composer(), "Agent calls · 1 · Completed").performClick();
             button(dialog(h).body, "@Trusted B/Build project · Completed").performClick();
             button(dialog(h).body, "Continue conversation").performClick(); h.io.run(); h.io.run();
             h.send("Follow up"); h.io.run();
             assertEquals("remote-conversation", fixture.requests.stream().filter(input -> input.optString("operation").equals("delegate")).reduce((first, last) -> last).orElseThrow().getString("conversation_id"));
-            button(h.composer(), "Remote agents · 1 · Approval required").performClick();
+            button(h.composer(), "Agent calls · 2 · Approval required").performClick();
             button(dialog(h).body, "@Trusted B/Build project · Approval required").performClick();
             button(dialog(h).body, "Stop response").performClick(); h.io.run();
             assertNull(button(dialog(h).body, "Use result as context"));
@@ -230,7 +260,7 @@ public class MainActivityRemoteAgentsTest {
             prepare(h, fixture);
             if (resume) {
                 Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(1500)); drain(h);
-                button(h.composer(), "Remote agents · 1 · Completed").performClick();
+                button(h.composer(), "Agent calls · 1 · Completed").performClick();
                 button(dialog(h).body, "@Trusted B/Build project · Completed").performClick();
                 button(dialog(h).body, "Continue conversation").performClick(); h.io.run(); h.io.run();
             } else {
@@ -350,7 +380,7 @@ public class MainActivityRemoteAgentsTest {
                     "conversation_id", "mcp-conversation", "agent", "codex", "status", "completed", "text", "MCP final answer");
             prepare(h, fixture);
             Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(1500)); drain(h);
-            assertNotNull(button(h.composer(), "Remote agents · 1 · Completed"));
+            assertNotNull(button(h.composer(), "Agent calls · 1 · Completed"));
             assertFalse(((NativeRemoteAgents) h.get("remoteAgents")).targeted());
             h.set("foreground", false); h.call("updateComposer");
             int count = fixture.requests.size();
@@ -358,6 +388,139 @@ public class MainActivityRemoteAgentsTest {
             assertEquals(count, fixture.requests.size());
         }
     }
+
+    @Test public void localAndFederatedReportsShareControlsButOnlyLocalOpensTheChildChat() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            Fixture fixture = new Fixture();
+            fixture.localTask = json("task_id", "shared-task", "conversation_id", "local-child", "turn_id", "local-turn",
+                    "project_id", "project-one", "project_name", "Project", "agent", "codex", "status", "awaiting_approval",
+                    "progress", "Local progress", "truncated", true,
+                    "pending_approval", json("id", "local-approval", "title", "Local approval", "fields", new JSONArray()
+                            .put(json("name", "confirm", "label", "Confirm local action", "type", "boolean"))));
+            fixture.task = json("task_id", "shared-task", "project_id", "project-b", "project_name", "Build project",
+                    "conversation_id", "remote-conversation", "agent", "codex", "status", "completed", "text", "Remote final answer");
+            h.set("projects", new JSONArray().put(json("id", "project-one", "name", "Project", "can_create", true, "can_upload", true)));
+            prepare(h, fixture);
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(1500)); drain(h);
+            h.composer().input.setText("@local"); idle(); drain(h);
+            assertFalse(h.composer().commands.clientMenuShowing());
+            button(h.composer(), "Agent calls · 2 · Approval required").performClick();
+            assertNotNull(button(dialog(h).body, "@Trusted B/Build project · Completed"));
+            button(dialog(h).body, "Local / Project · Approval required").performClick();
+            assertTrue(allText(dialog(h).body).contains("Local progress"));
+            assertNotNull(button(dialog(h).body, "Open child chat"));
+            assertNotNull(button(dialog(h).body, "Stop response"));
+            assertNull(button(dialog(h).body, "Continue conversation"));
+            android.widget.CompoundButton confirm = checkbox(dialog(h).body);
+            confirm.setChecked(true);
+            fixture.localReceipt = new JSONObject(fixture.localTask.toString()).put("status", "running");
+            fixture.localReceipt.remove("pending_approval");
+            try {
+                JSONObject latest = new JSONObject(fixture.localTask.toString());
+                fixture.localTask.put("status", "running"); fixture.localTask.remove("pending_approval");
+                tick(); h.io.run();
+                assertSame(confirm, checkbox(dialog(h).body));
+                assertTrue(confirm.isChecked());
+                h.io.run();
+                assertNull(checkbox(dialog(h).body));
+                fixture.localTask = latest;
+                latest.getJSONObject("pending_approval").put("id", "replacement-approval").put("title", "Replacement approval");
+                tick(); drain(h);
+                assertTrue(allText(dialog(h).body).contains("Replacement approval"));
+                assertNotSame(confirm, checkbox(dialog(h).body));
+                assertFalse(checkbox(dialog(h).body).isChecked());
+            } finally { fixture.localReceipt = null; }
+            checkbox(dialog(h).body).setChecked(true);
+            button(dialog(h).body, "Allow once").performClick(); drain(h);
+            assertTrue(allText(dialog(h).body).contains("Completed local answer"));
+            assertNull(button(dialog(h).body, "Continue conversation"));
+            button(dialog(h).body, "Conversation history").performClick(); drain(h);
+            assertTrue(allText(dialog(h).body).contains("Local child transcript"));
+            dialog(h).dismiss();
+            fixture.localTask.put("status", "running").put("turn_id", "local-stop-turn");
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(1500)); drain(h);
+            button(h.composer(), "Agent calls · 2 · Running").performClick();
+            button(dialog(h).body, "Local / Project · Running").performClick();
+            button(dialog(h).body, "Stop response").performClick(); drain(h);
+            assertNotNull(button(h.composer(), "Agent calls · 2 · Stopped"));
+            assertTrue(fixture.requests.stream().noneMatch(input -> List.of("delegate", "projects", "agents").contains(input.optString("operation"))));
+            for (String operation : List.of("task", "approve", "history", "cancel")) assertTrue(operation,
+                    fixture.requests.stream().anyMatch(input -> input.optString("operation").equals(operation) && input.optString("server").equals("local")));
+            button(dialog(h).body, "Open child chat").performClick(); drain(h);
+            assertEquals("local-child", h.<String>get("chatID"));
+            assertTrue(MainActivityGoalTest.ShadowClient.chatSubscriptions.stream().anyMatch(entry -> entry.get(0).equals("local-child")));
+            JSONObject child = Fixture.chat("local-child")
+                    .put("title", "Delegated child chat").put("origin_kind", "agent_delegation").put("can_edit", false).put("can_stop", true);
+            MainActivityGoalTest.ShadowClient.chatListener.onEvent("snapshot", child.toString());
+            MainActivityGoalTest.ShadowClient.chatListener.onEvent("metadata", json("id", "local-child", "title", "Renamed child").toString());
+            idle();
+            assertEquals("local-child", h.<JSONObject>get("chat").optString("id"));
+            assertFalse(h.composer().input.isEnabled());
+            View files = h.<NativeUi.Header>get("workspaceHeader").filesButton;
+            assertEquals(View.VISIBLE, files.getVisibility());
+            files.performClick(); drain(h);
+            NativeFileBrowser browser = h.get("fileBrowser");
+            assertFalse(browser.canUpload.getAsBoolean());
+            assertTrue(allText(browser).contains("child-report.md"));
+            assertEquals(View.VISIBLE, browser.panelTabs.getVisibility());
+            assertEquals(View.VISIBLE, browser.header.workspaceToggle.getVisibility());
+            browser.header.workspaceToggle.performClick();
+            assertTrue(browser.header.workspaceMenu.isShowing());
+            browser.header.workspaceMenu.content.getChildAt(1).performClick(); drain(h);
+            assertTrue(MainActivityGoalTest.ShadowClient.calls.stream().anyMatch(entry -> entry.get(1).startsWith("/api/chats/local-child/files?")
+                    && "/work/project".equals(android.net.Uri.parse(entry.get(1)).getQueryParameter("workspace"))));
+            browser.selectPanel(true); drain(h);
+            assertEquals(View.VISIBLE, browser.gitPanel.getVisibility());
+            assertEquals(View.GONE, browser.split.getVisibility());
+            assertTrue(MainActivityGoalTest.ShadowClient.calls.stream().anyMatch(entry -> entry.get(1).startsWith("/api/chats/local-child/git")));
+            View stage = description(browser.gitPanel, "Stage all");
+            assertNotNull(stage);
+            assertFalse(stage.isEnabled());
+            assertTrue(MainActivityGoalTest.ShadowClient.calls.stream().anyMatch(entry -> entry.get(1).startsWith("/api/chats/local-child/files?")));
+        }
+    }
+
+    @Test public void successfulRevocationDropsTheOpenDetailAndRejectsLateTaskAndHistory() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            Fixture fixture = new Fixture();
+            fixture.localTask = json("task_id", "local-task", "conversation_id", "local-child", "project_id", "project-one",
+                    "project_name", "Project", "agent", "codex", "status", "running", "progress", "Visible before revocation");
+            fixture.task = json("task_id", "remote-task", "conversation_id", "remote-conversation", "project_id", "project-b",
+                    "project_name", "Build project", "agent", "codex", "status", "completed");
+            prepare(h, fixture);
+            tick(); h.io.run();
+            assertEquals(1, h.io.jobs.size());
+            Runnable lateTask = h.io.jobs.remove(0);
+            button(h.composer(), "Agent calls · 2 · Running").performClick();
+            button(dialog(h).body, "Local / Project · Running").performClick();
+            assertTrue(allText(dialog(h).body).contains("Visible before revocation"));
+            fixture.callsUnavailable = true;
+            tick(); h.io.run();
+            assertTrue(allText(dialog(h).body).contains("Visible before revocation"));
+            button(dialog(h).body, "Conversation history").performClick();
+            assertEquals(1, h.io.jobs.size());
+            Runnable lateHistory = h.io.jobs.remove(0);
+            fixture.callsUnavailable = false; fixture.revokeLocal = true;
+            tick(); h.io.run();
+            assertNotNull(button(h.composer(), "Agent calls · 1 · Completed"));
+            assertNotNull(button(dialog(h).body, "@Trusted B/Build project · Completed"));
+            assertFalse(allText(dialog(h).body).contains("Local / Project"));
+            fixture.localTask.put("progress", "Late revoked task progress");
+            lateTask.run(); lateHistory.run(); idle();
+            assertFalse(allText(dialog(h).body).contains("Late revoked task progress"));
+            assertFalse(allText(dialog(h).body).contains("Local child transcript"));
+            int before = fixture.requests.size();
+            tick(); drain(h);
+            assertFalse(fixture.requests.subList(before, fixture.requests.size()).stream().anyMatch(input ->
+                    input.optString("operation").equals("task") && input.optString("server").equals("local")));
+            fixture.task = null;
+            tick(); drain(h);
+            assertNull(dialog(h));
+            assertNull(button(h.composer(), "Agent calls · 1 · Completed"));
+        }
+    }
+
+    private static void tick() { Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(1500)); }
 
     @Test public void historicalCallsRemainVisibleWithoutTrustAndOfferNoRemoteControls() throws Exception {
         for (String status : new String[] {"completed", "awaiting_approval"}) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
@@ -368,7 +531,7 @@ public class MainActivityRemoteAgentsTest {
             prepare(h, fixture);
             Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(1500)); drain(h);
             String label = status.equals("completed") ? "Completed" : "Approval required";
-            View entry = button(h.composer(), "Remote agents · 1 · " + label); assertNotNull(entry); entry.performClick();
+            View entry = button(h.composer(), "Agent calls · 1 · " + label); assertNotNull(entry); entry.performClick();
             button(dialog(h).body, "@Original PC/Build project · " + label).performClick();
             assertNull(button(dialog(h).body, "Continue conversation")); assertNull(button(dialog(h).body, "Remote history"));
             assertNull(button(dialog(h).body, "Stop response")); assertNull(button(dialog(h).body, "Allow once"));

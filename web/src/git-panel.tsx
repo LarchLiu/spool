@@ -212,6 +212,7 @@ export function GitPanel({
   workspace,
   active,
   ready,
+  readOnly = false,
   workspacePending = false,
   refresh,
   t,
@@ -221,6 +222,7 @@ export function GitPanel({
   workspace?: string;
   active: boolean;
   ready: boolean;
+  readOnly?: boolean;
   workspacePending?: boolean;
   refresh: number;
   t: Translator;
@@ -286,6 +288,7 @@ export function GitPanel({
     workspacePending,
   );
   const data = historyList ? history.data : changesData;
+  const writable = !readOnly && data?.writable === true;
   const error = historyList ? history.error : changesError;
   const loading = historyList ? history.loading : changesLoading;
   const historyEnd = useRef<HTMLDivElement>(null);
@@ -437,7 +440,7 @@ export function GitPanel({
     active &&
     ready &&
     !operation &&
-    data?.writable &&
+    writable &&
     staged.length &&
     message.trim()
   );
@@ -450,8 +453,8 @@ export function GitPanel({
   const canRemote = !!(
     active &&
     !operation &&
-    data?.writable &&
-    data.remote_allowed &&
+    writable &&
+    data?.remote_allowed &&
     (data.remote || pushRemote)
   );
   const canFetch = !!(canRemote && data?.remote);
@@ -465,7 +468,7 @@ export function GitPanel({
     );
   }
   async function mutate(action: string, paths?: string[], snapshot = data) {
-    if (operation || !data?.writable) return;
+    if (operation || !writable) return;
     if (action === "commit" && !canCommit) return;
     if (!snapshot) return;
     setOperation(action);
@@ -535,7 +538,7 @@ export function GitPanel({
                   groupSide === "staged" ? "Unstage all" : "Stage all",
                 )}
                 title={t(groupSide === "staged" ? "Unstage all" : "Stage all")}
-                disabled={!!operation || !data?.writable}
+                disabled={!!operation || !writable}
                 onClick={() =>
                   void mutate(
                     groupSide === "staged" ? "unstage" : "stage",
@@ -550,7 +553,7 @@ export function GitPanel({
                   className="git-stage-box git-discard-box"
                   aria-label={t("Discard all changes")}
                   title={t("Discard all changes")}
-                  disabled={!!operation || !data?.writable}
+                  disabled={!!operation || !writable}
                   onClick={() =>
                     data &&
                     setDiscard({
@@ -641,7 +644,7 @@ export function GitPanel({
                         : "Stage {path}",
                       { path: file.path },
                     )}
-                    disabled={!!operation || !data?.writable}
+                    disabled={!!operation || !writable}
                     onClick={() =>
                       void mutate(
                         groupSide === "staged" ? "unstage" : "stage",
@@ -656,7 +659,7 @@ export function GitPanel({
                       className="git-stage-box git-discard-box"
                       aria-label={t("Discard {path}", { path: file.path })}
                       title={t("Discard {path}", { path: file.path })}
-                      disabled={!!operation || !data?.writable}
+                      disabled={!!operation || !writable}
                       onClick={() =>
                         data &&
                         setDiscard({ paths: [file.path], snapshot: data })
@@ -954,7 +957,7 @@ export function GitPanel({
                 title={t("Expand commit area")}
                 aria-expanded={false}
                 onClick={() => setComposer(true)}
-                disabled={!data.writable || !!operation}
+                disabled={!writable || !!operation}
               >
                 <ChevronUp size={14} aria-hidden="true" />
               </FilePanelButton>
@@ -971,7 +974,7 @@ export function GitPanel({
                 placeholder={t("Enter commit message")}
                 value={message}
                 maxLength={32768}
-                disabled={!data.writable || !!operation}
+                disabled={!writable || !!operation}
                 onChange={(event) => setMessage(event.target.value)}
                 onKeyDown={(event) => {
                   if (

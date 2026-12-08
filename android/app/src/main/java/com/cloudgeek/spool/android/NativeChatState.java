@@ -101,7 +101,10 @@ final class NativeChatState {
         Object item = value.opt(key); return item == null || item == JSONObject.NULL ? fallback : item;
     }
 
+    static boolean delegatedChild(JSONObject chat) { return chat != null && "agent_delegation".equals(chat.optString("origin_kind")); }
+
     static boolean canEdit(JSONObject chat) { return capability(chat, "can_edit"); }
+    static boolean canDelete(JSONObject chat) { return chat != null && chat.optBoolean("can_delete", canEdit(chat)); }
     static boolean canStop(JSONObject chat) { return capability(chat, "can_stop"); }
 
     private static boolean capability(JSONObject chat, String key) {
@@ -110,13 +113,13 @@ final class NativeChatState {
     }
 
     static void copyCapabilities(JSONObject target, JSONObject source) {
-        for (String key : new String[] {"can_control", "can_edit", "can_stop"}) nullable(target, source, key);
+        for (String key : new String[] {"can_control", "can_edit", "can_stop", "can_delete"}) nullable(target, source, key);
     }
 
     static JSONObject metadata(JSONObject previous, JSONObject next) {
         if (previous == null || !previous.optString("id").equals(next.optString("id")) || previous.optDouble("updated_at") > next.optDouble("updated_at")) return previous;
         JSONObject result = shallow(previous);
-        for (String key : new String[] {"title", "participants", "can_control", "can_edit", "can_stop"}) put(result, key, coalesce(next, key, previous.opt(key)));
+        for (String key : new String[] {"title", "participants", "can_control", "can_edit", "can_stop", "can_delete"}) put(result, key, coalesce(next, key, previous.opt(key)));
         nullable(result, next, "updated_at");
         put(result, "automation_chat", coalesce(next, "automation_chat", false));
         put(result, "project_plugin", coalesce(next, "project_plugin", previous.opt("project_plugin")));

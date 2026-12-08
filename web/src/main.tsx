@@ -75,6 +75,7 @@ import {
 import {
   adoptCreatedChat,
   canEditChat,
+  canDeleteChat,
   canStopChat,
   chatCapabilities,
   optimisticChat,
@@ -362,6 +363,7 @@ function App() {
   const meetingRecorder = useDesktopMeeting(user?.id || "");
   const localMeeting = meetingRecorder.snapshot.state;
   const headingProject = projects.find((p) => p.id === (selectedChat?.project_id ?? project));
+  const fileProject = projects.find((p) => p.id === project);
   const [online, setOnline] = useState<Online[]>([]),
     [posting, setPosting] = useState(false),
     [connected, setConnected] = useState(true),
@@ -617,6 +619,9 @@ function App() {
   const fileChatID = meetingNotes ? undefined : (
     workspaceChatID || (fileContext.project === project ? fileContext.chatID : "")
   ) || undefined;
+  const fileChat = fileChatID === chatID ? selectedChat : chats.find((item) => item.id === fileChatID);
+  // Delegated child chats support inspection, not workspace mutations.
+  const fileWorkspaceReadOnly = !!fileChatID && (!fileChat || fileChat.origin_kind === "agent_delegation");
   const sessionWorkspace = useSessionWorkspace(
     fileChatID,
     chat?.id === chatID ? chat.updated_at : undefined,
@@ -3210,6 +3215,7 @@ function App() {
                     pinned={hasSidebarPin(sidebarPreferences, selectedChat.id)}
                     onTogglePin={() => sidebarPreferences.togglePin(selectedChat.id)}
                     canManage={canEditChat(selectedChat, user!.id)}
+                    canDelete={canDeleteChat(selectedChat, user!.id)}
                     onRename={(title) => renameChat(selectedChat, title)}
                     onArchive={() => removeChat(selectedChat, "archive")}
                     onDelete={() => removeChat(selectedChat, "delete")}
@@ -3672,7 +3678,7 @@ function App() {
               />
             )}
             <RemoteTargetChip remote={remote} t={t} />
-            <RemoteCalls remote={remote} t={t} onError={fail} onContext={useRemoteContext} />
+            <RemoteCalls remote={remote} t={t} onError={fail} onContext={useRemoteContext} onOpenChat={openChat} />
             {!!files.length && (
               <div className="composer-attachments">
                 <AttachmentCards
@@ -3943,8 +3949,9 @@ function App() {
         />
       )}
       {user && !taskNavigation && !meetingNotes && <FileSidebar
-        project={projects.find((item) => item.id === project)}
+        project={fileProject}
         chatID={fileChatID}
+        readOnly={fileWorkspaceReadOnly}
         workspace={sessionWorkspace.workspace}
         workspaces={sessionWorkspace.workspaces}
         onSelectWorkspace={sessionWorkspace.select}

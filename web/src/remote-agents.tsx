@@ -20,7 +20,7 @@ import { ApprovalCard } from "./approval-card";
 import { chooseModel, type ModelSelection } from "./model-selection";
 import { MarkdownMessage } from "./markdown-message";
 import type { Translator } from "./i18n";
-import type { Agent, ApprovalRequest, Project } from "./types";
+import type { Agent, ApprovalRequest, Chat, Project } from "./types";
 
 type Server = {
   id: string;
@@ -45,6 +45,7 @@ export type RemoteTask = {
   truncated?: boolean;
   error?: string;
   pending_approval?: ApprovalRequest;
+  updated_at?: number;
 };
 type RemoteCall = {
   server: string;
@@ -64,6 +65,7 @@ type HistoryPage = {
   next: string;
 };
 
+const localDestination = "local";
 const noServers: Server[] = [];
 // A mention is a composer control. Selecting a target removes only this token;
 // the destination is sent in API fields and never becomes part of the prompt.
@@ -75,14 +77,21 @@ export function consumeRemoteMention(draft: string) {
 }
 const running = (task: RemoteTask) =>
   ["running", "awaiting_approval"].includes(task.status);
-const mergeCalls = (latest: RemoteCall[], prior: RemoteCall[]) =>
-  [
-    ...latest,
-    ...prior.filter(
-      (item) =>
-        !latest.some((value) => value.task.task_id === item.task.task_id),
-    ),
-  ].slice(0, 20);
+const callKey = (call: RemoteCall) => `${call.server}\n${call.task.task_id}`;
+// A receipt stays current across refreshes only while the authorized list
+// continues to include it. Losing access invalidates outstanding operations.
+type LiveCall = {
+  call: RemoteCall;
+  optimistic?: boolean;
+  detailed?: boolean;
+  changing?: boolean;
+  taskRequest: number;
+};
+const sameTurn = (a: RemoteTask, b: RemoteTask) =>
+  a.conversation_id === b.conversation_id &&
+  !(a.status === "failed" && !a.turn_id && !!b.turn_id) &&
+  (!a.turn_id || !b.turn_id || a.turn_id === b.turn_id);
+type SendReceipt = { key: string; id: string; server: string; observed: boolean };
 
 export function useRemoteAgents({
   account,
@@ -123,6 +132,21 @@ export function useRemoteAgents({
     effort: "",
   });
   const [calls, setCalls] = useState<RemoteCall[]>([]);
+  const liveCalls = useRef(new Map<string, LiveCall>());
+  const publishCalls = () => setCalls([...liveCalls.current.values()].map((entry) => entry.call));
+  const hasCall = (entry: LiveCall) => liveCalls.current.get(callKey(entry.call)) === entry;
+  const actionable = (entry: LiveCall) => hasCall(entry) && !entry.call.history_only;
+  const updateTask = (entry: LiveCall, task: RemoteTask, request: number) => {
+    const previous = entry.call.task;
+    if (!actionable(entry) || request !== entry.taskRequest ||
+        previous.task_id !== task.task_id || !sameTurn(previous, task) ||
+        (!running(previous) && (running(task) || previous.status !== task.status)) ||
+        (running(previous) === running(task) &&
+          previous.updated_at && task.updated_at && task.updated_at < previous.updated_at)) return;
+    entry.call = { ...entry.call, task };
+    entry.detailed = true;
+    publishCalls();
+  };
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(false);
   const [dismissed, setDismissed] = useState(false);
@@ -130,7 +154,7 @@ export function useRemoteAgents({
   const lifetime = useRef(new AbortController());
   const adopted = useRef<string | undefined>(undefined);
   const current = useRef({ account, originChat, scope });
-  const retry = useRef({ key: "", id: "" });
+  const retry = useRef<SendReceipt | undefined>(undefined);
   const operation = <T,>(
     operation: string,
     fields: Record<string, unknown> = {},
@@ -159,14 +183,24 @@ export function useRemoteAgents({
       lifetime.current = new AbortController();
       setTarget(undefined);
       setAgents([]);
-      setCalls([]);
+      liveCalls.current.clear();
+      publishCalls();
       setBusy(false);
-      retry.current = { key: "", id: "" };
+      retry.current = undefined;
     }
     setMenuServer(undefined);
     setDismissed(false);
     current.current = { account, originChat, scope };
   }, [account, originChat, scope]);
+  useLayoutEffect(() => {
+    if (enabled) return;
+    lifetime.current.abort();
+    lifetime.current = new AbortController();
+    liveCalls.current.clear();
+    publishCalls();
+    retry.current = undefined;
+    setBusy(false);
+  }, [enabled]);
   useEffect(() => () => lifetime.current.abort(), []);
   const query = remoteMention(draft);
   useEffect(() => {
@@ -175,7 +209,10 @@ export function useRemoteAgents({
     void operation<Server[]>("servers", {}, controller.signal)
       .then((value) => {
         if (!controller.signal.aborted)
-          setDirectory({ account, servers: value });
+          setDirectory({
+            account,
+            servers: value.filter((server) => server.id !== localDestination),
+          });
       })
       .catch(fail);
     return () => controller.abort();
@@ -247,7 +284,7 @@ export function useRemoteAgents({
       .catch(fail);
     return () => controller.abort();
   }, [target?.server.id, target?.project.id, !!target?.conversation]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!enabled || !originChat) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
@@ -256,6 +293,7 @@ export function useRemoteAgents({
     // polling works again, and a failing server is asked less and less often.
     const reported = new Set<string>();
     const paused = new Map<string, { until: number; wait: number }>();
+    const polling = new Set<LiveCall>();
     let delay = 1500;
     const report = (error: unknown) => {
       if (controller.signal.aborted) return;
@@ -264,50 +302,80 @@ export function useRemoteAgents({
       reported.add(text);
       fail(error);
     };
-    const refresh = async () => {
-      let quiet = true;
+    const pollTask = async (entry: LiveCall) => {
+      const call = entry.call;
+      if (call.history_only || !running(call.task) || entry.changing || polling.has(entry)) return;
+      const pause = paused.get(call.server);
+      if (pause && Date.now() < pause.until) return;
+      polling.add(entry);
+      const request = ++entry.taskRequest;
       try {
-        let values = await operation<RemoteCall[]>(
-          "calls",
-          {},
+        const task = await operation<RemoteTask>(
+          "task",
+          { server: call.server, task_id: call.task.task_id },
           controller.signal,
         );
-        delay = 1500;
-        values = await Promise.all(
-          values.map(async (call) => {
-            if (call.history_only || !running(call.task)) return call;
-            const pause = paused.get(call.server);
-            if (pause && Date.now() < pause.until) {
-              quiet = false;
-              return call;
-            }
-            try {
-              const task = await operation<RemoteTask>(
-                "task",
-                { server: call.server, task_id: call.task.task_id },
-                controller.signal,
-              );
-              paused.delete(call.server);
-              return { ...call, task };
-            } catch (error) {
-              quiet = false;
-              const wait = Math.min((pause?.wait ?? 1500) * 2, 15000);
-              paused.set(call.server, { until: Date.now() + wait, wait });
-              report(error);
-              return call;
-            }
-          }),
-        );
-        if (!controller.signal.aborted)
-          setCalls((prior) => mergeCalls(values, prior));
+        if (!controller.signal.aborted && actionable(entry) && request === entry.taskRequest) {
+          paused.delete(call.server);
+          if (!paused.size) reported.clear();
+          updateTask(entry, task, request);
+        }
       } catch (error) {
-        quiet = false;
+        if (!controller.signal.aborted && actionable(entry) && request === entry.taskRequest) {
+          const wait = Math.min((pause?.wait ?? 1500) * 2, 15000);
+          paused.set(call.server, { until: Date.now() + wait, wait });
+          report(error);
+        }
+      } finally {
+        polling.delete(entry);
+      }
+    };
+    const refresh = async () => {
+      // Only receipts created after this request began may outlive an omission.
+      const optimisticAtStart = new Set([...liveCalls.current.values()].filter((entry) => entry.optimistic));
+      try {
+        const values = await operation<RemoteCall[]>("calls", {}, controller.signal);
+        if (controller.signal.aborted) return;
+        delay = 1500;
+        const next = new Map<string, LiveCall>();
+        for (const call of values) {
+          const send = retry.current;
+          if (send && send.id === (call.request_id || call.task.request_id) && send.server === call.server) send.observed = true;
+          const key = callKey(call);
+          const prior = liveCalls.current.get(key);
+          const entry = prior && !!prior.call.history_only === !!call.history_only &&
+              sameTurn(prior.call.task, call.task) ? prior : { call, taskRequest: 0 };
+          const previousTask = entry.call.task;
+          // 列表是持久化回执，不是实时状态。运行中的回执不能覆盖详情；
+          // 终态或下一次 task 查询仍可清除或替换审批。
+          const keepDetail = !call.history_only && (
+            (running(call.task) && (entry.detailed || previousTask.pending_approval)) ||
+            (entry.detailed && !running(previousTask) && previousTask.status === call.task.status &&
+              (previousTask.updated_at ?? 0) >= (call.task.updated_at ?? 0))
+          );
+          entry.call = keepDetail ? { ...call, task: previousTask } : call;
+          if (!keepDetail) {
+            entry.detailed = false;
+            if (running(previousTask) && !running(call.task)) ++entry.taskRequest;
+          }
+          entry.optimistic = false;
+          next.set(key, entry);
+        }
+        for (const [key, entry] of liveCalls.current) {
+          if (entry.optimistic && !optimisticAtStart.has(entry) && !next.has(key)) next.set(key, entry);
+        }
+        liveCalls.current = next;
+        publishCalls();
+        for (const entry of next.values()) {
+          if (!entry.optimistic) void pollTask(entry);
+        }
+        for (const server of paused.keys()) {
+          if (!values.some((call) => call.server === server && !call.history_only && running(call.task))) paused.delete(server);
+        }
+        if (!paused.size) reported.clear();
+      } catch (error) {
         delay = Math.min(delay * 2, 15000);
         report(error);
-      }
-      if (quiet) {
-        reported.clear();
-        paused.clear();
       }
       if (!controller.signal.aborted) timer = setTimeout(refresh, delay);
     };
@@ -394,45 +462,55 @@ export function useRemoteAgents({
       origin_chat: origin,
     };
     const key = JSON.stringify(fields);
-    if (retry.current.key !== key)
-      retry.current = { key, id: crypto.randomUUID() };
+    if (retry.current?.key !== key)
+      retry.current = { key, id: crypto.randomUUID(), server: target.server.id, observed: false };
+    const receipt = retry.current;
     const source = current.current;
+    const signal = lifetime.current.signal;
     setBusy(true);
     try {
       const task = await operation<RemoteTask>("delegate", {
         ...fields,
-        request_id: retry.current.id,
+        request_id: receipt.id,
         wait_seconds: 1,
       });
-      if (current.current === source) {
-        setCalls((prior) =>
-          mergeCalls(
-            [
-              {
-                server: target.server.id,
-                request_id: task.request_id,
-                message,
-                task,
-              },
-            ],
-            prior,
-          ),
-        );
-        setTarget({ ...target, conversation: task.conversation_id });
-        retry.current = { key: "", id: "" };
+      if (!signal.aborted && current.current === source) {
+        const call = { server: receipt.server, request_id: task.request_id, message, task };
+        const id = callKey(call);
+        if (!receipt.observed && !liveCalls.current.has(id)) {
+          liveCalls.current = new Map([[id, { call, optimistic: true, taskRequest: 0 }], ...liveCalls.current]);
+          publishCalls();
+        }
+        const entry = liveCalls.current.get(id);
+        if (!receipt.observed || (entry && actionable(entry)))
+          setTarget({ ...target, conversation: task.conversation_id });
+        retry.current = undefined;
       }
       return task;
     } finally {
-      if (current.current === source) setBusy(false);
+      if (!signal.aborted && current.current === source) setBusy(false);
     }
   };
+  const readLocalChat = async (call: RemoteCall) => {
+    if (call.server !== localDestination || !call.task.conversation_id) return;
+    const entry = liveCalls.current.get(callKey(call));
+    if (!entry || !actionable(entry)) return;
+    const chat = await api<Chat>(
+      "/chats/" + encodeURIComponent(call.task.conversation_id),
+      undefined,
+      lifetime.current.signal,
+    );
+    if (actionable(entry)) return chat;
+  };
   const resume = async (call: RemoteCall) => {
-    const source = current.current;
+    if (call.server === localDestination) return false;
+    const entry = liveCalls.current.get(callKey(call));
+    if (!entry || !actionable(entry)) return false;
     const projects = await operation<Project[]>("projects", {
       server: call.server,
     });
     const project = projects.find((item) => item.id === call.task.project_id);
-    if (!project || current.current !== source) return false;
+    if (!project || !actionable(entry)) return false;
     if (!project.can_create) throw new Error("Read-only");
     setTarget({
       server: servers.find((item) => item.id === call.server) ?? {
@@ -451,13 +529,14 @@ export function useRemoteAgents({
     return true;
   };
   const readHistory = async (call: RemoteCall, before?: string) => {
-    const source = current.current;
+    const entry = liveCalls.current.get(callKey(call));
+    if (!entry || !actionable(entry)) return;
     const value = await operation<HistoryPage>("history", {
       server: call.server,
       conversation_id: call.task.conversation_id,
       before,
     });
-    if (current.current === source) return value;
+    if (actionable(entry)) return value;
   };
   const chosen = agents.find((item) => item.backend === selection.backend);
   return {
@@ -487,22 +566,36 @@ export function useRemoteAgents({
       adopted.current = origin;
     },
     calls,
+    readLocalChat,
     resume,
     readHistory,
-    approve: (call: RemoteCall, approval: Record<string, unknown>) =>
-      operation("approve", {
-        server: call.server,
-        task_id: call.task.task_id,
-        approval,
-      }),
+    approve: async (call: RemoteCall, approval: Record<string, unknown>) => {
+      const entry = liveCalls.current.get(callKey(call));
+      if (!entry || !actionable(entry) || entry.changing ||
+          !entry.call.task.pending_approval || approval.id !== entry.call.task.pending_approval.id ||
+          approval.turn_id !== entry.call.task.turn_id) return;
+      entry.changing = true;
+      ++entry.taskRequest;
+      try {
+        return await operation("approve", { server: call.server, task_id: call.task.task_id, approval });
+      } finally {
+        entry.changing = false;
+      }
+    },
     cancel: async (call: RemoteCall) => {
-      const source = current.current;
-      const task = await operation<RemoteTask>("cancel", {
-        server: call.server,
-        task_id: call.task.task_id,
-      });
-      if (current.current === source)
-        setCalls((prior) => mergeCalls([{ ...call, task }], prior));
+      const entry = liveCalls.current.get(callKey(call));
+      if (!entry || !actionable(entry) || entry.changing || !running(entry.call.task)) return;
+      entry.changing = true;
+      const request = ++entry.taskRequest;
+      try {
+        const task = await operation<RemoteTask>("cancel", {
+          server: call.server,
+          task_id: call.task.task_id,
+        });
+        updateTask(entry, task, request);
+      } finally {
+        entry.changing = false;
+      }
     },
   };
 }
@@ -625,6 +718,7 @@ type RemoteCallsProps = {
   t: Translator;
   onError: (error: unknown) => void;
   onContext: (value: string) => void;
+  onOpenChat: (chat: Chat) => void;
 };
 
 function remoteStatus(task: RemoteTask, t: Translator) {
@@ -643,11 +737,15 @@ function remoteStatus(task: RemoteTask, t: Translator) {
   );
 }
 
-function remoteLabel(call: RemoteCall, remote: RemoteAgents) {
-  return `@${remote.servers.find((item) => item.id === call.server)?.name || call.server_name || call.server.slice(0, 12)}/${call.task.project_name || call.task.project_id.slice(0, 12)}`;
+function callLabel(call: RemoteCall, remote: RemoteAgents, t: Translator) {
+  const project = call.task.project_name || call.task.project_id.slice(0, 12);
+  if (call.server === localDestination)
+    return project ? `${t("Local")} / ${project}` : t("Local");
+  return `@${remote.servers.find((item) => item.id === call.server)?.name || call.server_name || call.server.slice(0, 12)}/${project}`;
 }
 
 export function RemoteCalls(props: RemoteCallsProps) {
+  if (!props.remote.calls.length) return null;
   return <RemoteCallsControl key={props.remote.contextKey} {...props} />;
 }
 
@@ -662,7 +760,6 @@ function RemoteCallsControl(props: RemoteCallsProps) {
       else trigger.current?.focus();
     });
   };
-  if (!remote.calls.length) return null;
   return (
     <div className="remote-calls-control">
       <button
@@ -673,7 +770,7 @@ function RemoteCallsControl(props: RemoteCallsProps) {
       >
         <History size={14} aria-hidden="true" />
         <span>
-          {t("Remote agents")} · {remote.calls.length} ·{" "}
+          {t("Agent calls")} · {remote.calls.length} ·{" "}
           {remoteStatus(remote.calls[0].task, t)}
         </span>
         <ChevronRight size={14} aria-hidden="true" />
@@ -688,6 +785,7 @@ function RemoteCallsDialog({
   t,
   onError,
   onContext,
+  onOpenChat,
   onClose,
 }: RemoteCallsProps & { onClose: (composer?: boolean) => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -710,12 +808,30 @@ function RemoteCallsDialog({
       element?.close();
     };
   }, []);
-  const call = remote.calls.find((item) => item.task.task_id === selected);
+  const call = remote.calls.find((item) => callKey(item) === selected);
+  useLayoutEffect(() => {
+    if (selected && (!call || (showHistory && call.history_only))) {
+      historyRequest.current++;
+      setSelected(undefined);
+      setShowHistory(false);
+      setHistory(undefined);
+      setLoading(false);
+      setBusy(false);
+      setError("");
+    }
+  }, [selected, call, showHistory]);
+  const local = call?.server === localDestination;
+  const historyLabel = t(local ? "Conversation history" : "Remote history");
+  const truncatedLabel = t(
+    local
+      ? "Output truncated. Read conversation history for details."
+      : "Output truncated. Read remote history for details.",
+  );
   const title = showHistory
-    ? t("Remote history")
+    ? historyLabel
     : call
-      ? remoteLabel(call, remote)
-      : t("Remote agents");
+      ? callLabel(call, remote, t)
+      : t("Agent calls");
   const report = (error: unknown) => {
     if (!mounted.current) return;
     setError(error instanceof Error ? error.message : String(error));
@@ -814,15 +930,15 @@ function RemoteCallsDialog({
           </p>
         )}
         {!call ? (
-          <div className="remote-calls-list" aria-label={t("Remote calls")}>
+          <div className="remote-calls-list" aria-label={t("Agent calls")}>
             {remote.calls.map((call) => (
               <button
-                key={call.task.task_id}
+                key={callKey(call)}
                 type="button"
-                onClick={() => setSelected(call.task.task_id)}
+                onClick={() => setSelected(callKey(call))}
               >
                 <span>
-                  {remoteLabel(call, remote)} · {remoteStatus(call.task, t)}
+                  {callLabel(call, remote, t)} · {remoteStatus(call.task, t)}
                 </span>
                 <ChevronRight size={16} aria-hidden="true" />
               </button>
@@ -843,11 +959,7 @@ function RemoteCallsDialog({
                     )}
                   </div>
                 ))}
-                {turn.truncated && (
-                  <p>
-                    {t("Output truncated. Read remote history for details.")}
-                  </p>
-                )}
+                {turn.truncated && <p>{truncatedLabel}</p>}
               </article>
             ))}
             {history?.next && (
@@ -883,9 +995,7 @@ function RemoteCallsDialog({
               </p>
             )}
             {result && <MarkdownMessage t={t}>{result}</MarkdownMessage>}
-            {call.task.truncated && (
-              <p>{t("Output truncated. Read remote history for details.")}</p>
-            )}
+            {call.task.truncated && <p>{truncatedLabel}</p>}
             {call.task.error && <p className="error">{call.task.error}</p>}
             {!call.history_only && call.task.pending_approval && (
               <ApprovalCard
@@ -908,7 +1018,7 @@ function RemoteCallsDialog({
                   >
                     {t("Stop response")}
                   </button>
-                ) : (
+                ) : !local ? (
                   <button
                     type="button"
                     disabled={busy || remote.busy}
@@ -921,11 +1031,29 @@ function RemoteCallsDialog({
                   >
                     {t("Continue conversation")}
                   </button>
-                ))}
+                ) : null)}
+              {local && !call.history_only && call.task.conversation_id && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() =>
+                    void action(async () => {
+                      const view = historyRequest.current;
+                      const chat = await remote.readLocalChat(call);
+                      if (!chat || !mounted.current || historyRequest.current !== view)
+                        return;
+                      onClose();
+                      onOpenChat(chat);
+                    })
+                  }
+                >
+                  {t("Open child chat")}
+                </button>
+              )}
               {!call.history_only && (
                 <button type="button" onClick={() => void readHistory(call)}>
                   <History size={13} aria-hidden="true" />
-                  {t("Remote history")}
+                  {historyLabel}
                 </button>
               )}
               {call.task.status === "completed" && call.task.text && (

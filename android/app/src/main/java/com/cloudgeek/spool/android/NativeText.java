@@ -43,6 +43,7 @@ final class NativeText {
             case "Affected documents": return "涉及文档";
             case "After pairing, sign in with your Spool account.": return "配对后，使用你的 Spool 账号登录。";
             case "After required checks pass": return "必要检查通过后完成";
+            case "Agent calls": return "Agent 调用";
             case "Agent commands do not accept attachments": return "Agent 命令不接受附件";
             case "Agent review": return "Agent 审核";
             case "Agent service is stopping": return "Agent 服务正在停止。";
@@ -214,17 +215,18 @@ final class NativeText {
             case "Continue here": return "在当前会话继续";
             case "Continue in automatic mode": return "以自动模式继续";
             case "Control review cycles and task run time.": return "设置审核方式、轮次与单次执行时限。";
+            case "Conversation history": return "会话历史";
             case "Conversation not found": return "未找到会话";
             case "Copied": return "已复制";
             case "Copy SHA": return "复制 SHA";
-            case "Copy code": return "复制代码";
-            case "Copy collection": return "复制集合";
             default: return null;
         }
     }
 
     private static String chinese1(String key) {
         switch (key) {
+            case "Copy code": return "复制代码";
+            case "Copy collection": return "复制集合";
             case "Copy item": return "复制事项";
             case "Copy message": return "复制消息";
             case "Could not access meeting data": return "无法访问会议数据。";
@@ -410,6 +412,7 @@ final class NativeText {
             case "Install update": return "安装更新";
             case "Integration candidate": return "整合候选";
             case "Integration diff": return "整合差异";
+            case "Interrupted": return "已中断";
             case "Invalid dialogue speaker names": return "对话稿人物姓名无效";
             case "Invalid file upload": return "无效的文件上传";
             case "Invalid history cursor": return "历史分页位置无效";
@@ -422,15 +425,15 @@ final class NativeText {
             case "Invalid meeting title": return "会议标题无效。";
             case "Invalid upload filename": return "上传文件名无效";
             case "Invite people": return "邀请成员";
-            case "Item details": return "事项详情";
-            case "Kanban": return "看板";
-            case "Keep current mode": return "保持当前模式";
             default: return null;
         }
     }
 
     private static String chinese2(String key) {
         switch (key) {
+            case "Item details": return "事项详情";
+            case "Kanban": return "看板";
+            case "Keep current mode": return "保持当前模式";
             case "Keep current model": return "保持当前模型";
             case "Keep current settings": return "保持当前设置";
             case "Keep the pairing dialog open in Wireless debugging, then enter its code.": return "请保持“无线调试”中的配对对话框打开，然后输入其中的配对码。";
@@ -459,6 +462,7 @@ final class NativeText {
             case "Loading session directory…": return "正在加载会话目录…";
             case "Loading tool details…": return "正在加载工具详情…";
             case "Loading…": return "正在加载…";
+            case "Local": return "本地";
             case "Local agent workspace": return "本地 agent 工作空间";
             case "Local documents": return "项目内文档";
             case "Local session": return "本地会话";
@@ -553,6 +557,7 @@ final class NativeText {
             case "Only sending with another agent creates a new chat. The original chat stays unchanged.": return "仅选择不会创建聊天；使用另一个 Agent 发送消息时才创建新聊天，原聊天保持不变。";
             case "Open Wiki for {project}": return "打开 {project} 的 Wiki";
             case "Open authorization page": return "打开授权页面";
+            case "Open child chat": return "打开子会话";
             case "Open file sidebar": return "展开文件侧栏";
             case "Open in Browser": return "在浏览器中打开";
             case "Open session": return "打开会话";
@@ -560,6 +565,7 @@ final class NativeText {
             case "Open the main Spool workspace on Desktop or Web, signed in to this server with the same account. On this phone, open Developer options → Wireless debugging → Pair device with QR code, then scan the code in the workspace.": return "请用同一账号登录此服务器，打开桌面端或 Web 端的 Spool 主工作区。在这部手机上打开「开发者选项 → 无线调试 → 使用二维码配对设备」，然后扫描主工作区里的二维码。";
             case "Or pick one you like": return "也可以选一个喜欢的";
             case "Other answer": return "其他回答";
+            case "Output truncated. Read conversation history for details.": return "内容已截断，可查看会话历史了解详情。";
             case "Output truncated. Read remote history for details.": return "内容已截断，可读取远端历史了解详情。";
             case "Overview": return "概览";
             case "PDF page {page} of {count}": return "PDF 第 {page} 页，共 {count} 页";
@@ -625,18 +631,18 @@ final class NativeText {
             case "Push": return "推送";
             case "Question scope": return "提问范围";
             case "Queued": return "排队中";
-            case "Queued message actions": return "排队消息操作";
-            case "Queued messages": return "排队中的消息";
-            case "Ran command": return "运行命令";
-            case "Ran commands": return "运行命令";
-            case "Raw input": return "原始输入";
-            case "Raw output": return "原始输出";
             default: return null;
         }
     }
 
     private static String chinese3(String key) {
         switch (key) {
+            case "Queued message actions": return "排队消息操作";
+            case "Queued messages": return "排队中的消息";
+            case "Ran command": return "运行命令";
+            case "Ran commands": return "运行命令";
+            case "Raw input": return "原始输入";
+            case "Raw output": return "原始输出";
             case "Read": return "阅读";
             case "Read files": return "读取文件";
             case "Read the documents and check source code when needed to answer": return "读取文档，必要时回查源码回答问题";
@@ -663,7 +669,6 @@ final class NativeText {
             case "Relay": return "中继";
             case "Relay HTTPS address": return "中继 HTTPS 地址";
             case "Remote": return "远端";
-            case "Remote agents": return "跨服 Agent";
             case "Remote calls currently accept text only": return "跨服调用目前仅支持文本";
             case "Remote connection": return "远程连接";
             case "Remote desktop": return "远程桌面";
@@ -832,17 +837,17 @@ final class NativeText {
             case "Text preview unavailable": return "无法预览文本";
             case "The ADB bridge is turned off on the server.": return "服务器未启用 ADB 桥接。";
             case "The agent reviews approval requests automatically.": return "由 agent 的原生自动审批机制评估请求。";
-            case "The complete meeting transcript is too long for one notes request; no transcript was sent": return "完整转录超出纪要处理上限，未发送转录。";
-            case "The connection to the server was interrupted. Reconnecting…": return "与服务器的连接中断，正在重新连接…";
-            case "The connection to the server was interrupted. Try pairing again.": return "与服务器的连接已中断，请重新配对。";
-            case "The first Wiki is being generated. Refresh after it is published.": return "首个 Wiki 正在生成，发布后刷新即可阅读。";
-            case "The last sequence does not match the uploaded meeting chunks": return "最后一个序号与已上传的会议录音片段不符。";
             default: return null;
         }
     }
 
     private static String chinese4(String key) {
         switch (key) {
+            case "The complete meeting transcript is too long for one notes request; no transcript was sent": return "完整转录超出纪要处理上限，未发送转录。";
+            case "The connection to the server was interrupted. Reconnecting…": return "与服务器的连接中断，正在重新连接…";
+            case "The connection to the server was interrupted. Try pairing again.": return "与服务器的连接已中断，请重新配对。";
+            case "The first Wiki is being generated. Refresh after it is published.": return "首个 Wiki 正在生成，发布后刷新即可阅读。";
+            case "The last sequence does not match the uploaded meeting chunks": return "最后一个序号与已上传的会议录音片段不符。";
             case "The meeting needs a complete transcript before notes can be generated": return "生成纪要前需要完整的会议转写。";
             case "The meeting notes changed; review the current suggestions": return "会议纪要已变更，请查看当前的待办建议。";
             case "The next message creates a new chat with the selected agent and converted context.": return "下一条消息将在新聊天中由所选 Agent 继续，并携带转换后的上下文。";
@@ -869,7 +874,7 @@ final class NativeText {
             case "This meeting speaker does not exist": return "此说话人不存在。";
             case "This message is no longer queued": return "此消息已不在队列中";
             case "This model has no adjustable reasoning level.": return "此模型未提供可调整的推理级别。";
-            case "This permanently deletes this chat and its subagent history. This action cannot be undone.": return "此操作将永久删除此对话及其子会话历史，无法撤销。";
+            case "This permanently deletes this chat, its subagent history, its Agent call records, and any local delegated conversations. It does not delete working files. This action cannot be undone.": return "此操作将永久删除此对话、子 Agent 历史、Agent 调用记录及关联的本机委派对话，不会删除工作文件。此操作无法撤销。";
             case "This person is offline. Messages are not queued.": return "对方已离线，消息不会排队或离线补发。";
             case "This phone is not paired with the server yet. In Developer options, open Wireless debugging and choose Pair device with pairing code, then enter the code here or in the notification.": return "这部手机尚未与服务器配对。请在开发者选项中打开“无线调试”，选择“使用配对码配对设备”，然后在这里或通知中输入配对码。";
             case "This phone is now shared from another connection.": return "这部手机现在由另一个连接共享。";
@@ -1038,17 +1043,17 @@ final class NativeText {
             case "meetings.dialogueSendTo": return "校对说话人时，{agent} 及其模型提供方会收到对话正文、分段编号、时间戳、数字说话人标签和说话人数。正文可能含有可识别身份的信息。校对不会发送录音、会议标题或此处填写的显示名称，也只会修改对话稿中的说话人归属。";
             case "meetings.dialogueSpeaker": return "说话人 {speaker}";
             case "meetings.dialogueSpeakerCount": return "说话人数";
-            case "meetings.dialogueSpeakerNameControl": return "请删除姓名中的制表符或其他控制字符。";
-            case "meetings.dialogueSpeakerNameHint": return "编号按说话人首次发言的顺序排列。这里填写的姓名仅用于对话稿，不会发送给模型提供方。";
-            case "meetings.dialogueSpeakerNameTooLong": return "每个姓名最多 {count} 个字符。";
-            case "meetings.dialogueSpeakerNames": return "人物姓名（选填）";
-            case "meetings.dialogueSpeakerShortfall": return "请求识别 {requested} 位说话人，实际检测到 {detected} 位。对话稿按实际检测人数生成。";
             default: return null;
         }
     }
 
     private static String chinese5(String key) {
         switch (key) {
+            case "meetings.dialogueSpeakerNameControl": return "请删除姓名中的制表符或其他控制字符。";
+            case "meetings.dialogueSpeakerNameHint": return "编号按说话人首次发言的顺序排列。这里填写的姓名仅用于对话稿，不会发送给模型提供方。";
+            case "meetings.dialogueSpeakerNameTooLong": return "每个姓名最多 {count} 个字符。";
+            case "meetings.dialogueSpeakerNames": return "人物姓名（选填）";
+            case "meetings.dialogueSpeakerShortfall": return "请求识别 {requested} 位说话人，实际检测到 {detected} 位。对话稿按实际检测人数生成。";
             case "meetings.dialogueUnavailable": return "此录音暂不能生成对话稿。";
             case "meetings.discardLocalRecording": return "丢弃本地录音";
             case "meetings.discardLocalRecordingConfirm": return "尚未同步的音频将从此设备永久删除，已上传到服务器的音频不会删除。";
@@ -1193,6 +1198,7 @@ final class NativeText {
             case "Affected documents": return "関連ドキュメント";
             case "After pairing, sign in with your Spool account.": return "After pairing, sign in with your Spool account.";
             case "After required checks pass": return "必須チェックの合格後";
+            case "Agent calls": return "エージェント呼び出し";
             case "Agent commands do not accept attachments": return "エージェントコマンドに添付ファイルは使えません";
             case "Agent review": return "Agent によるレビュー";
             case "Agent service is stopping": return "エージェントサービスは停止処理中です。";
@@ -1364,17 +1370,18 @@ final class NativeText {
             case "Continue here": return "ここで続行";
             case "Continue in automatic mode": return "自動モードで続行";
             case "Control review cycles and task run time.": return "レビューの繰り返し回数と実行時間を設定します。";
+            case "Conversation history": return "会話履歴";
             case "Conversation not found": return "会話が見つかりません";
             case "Copied": return "コピーしました";
             case "Copy SHA": return "SHA をコピー";
-            case "Copy code": return "コードをコピー";
-            case "Copy collection": return "コレクションを複製";
             default: return null;
         }
     }
 
     private static String japanese1(String key) {
         switch (key) {
+            case "Copy code": return "コードをコピー";
+            case "Copy collection": return "コレクションを複製";
             case "Copy item": return "事項を複製";
             case "Copy message": return "メッセージをコピー";
             case "Could not access meeting data": return "会議のデータにアクセスできませんでした。";
@@ -1560,6 +1567,7 @@ final class NativeText {
             case "Install update": return "更新をインストール";
             case "Integration candidate": return "統合候補";
             case "Integration diff": return "統合後の差分";
+            case "Interrupted": return "中断";
             case "Invalid dialogue speaker names": return "対話稿の話者名が無効です";
             case "Invalid file upload": return "無効なファイルアップロードです";
             case "Invalid history cursor": return "履歴のページ位置が無効です";
@@ -1572,15 +1580,15 @@ final class NativeText {
             case "Invalid meeting title": return "会議のタイトルが無効です。";
             case "Invalid upload filename": return "アップロードするファイル名が無効です";
             case "Invite people": return "メンバーを招待";
-            case "Item details": return "項目詳細";
-            case "Kanban": return "カンバン";
-            case "Keep current mode": return "現在のモードを維持";
             default: return null;
         }
     }
 
     private static String japanese2(String key) {
         switch (key) {
+            case "Item details": return "項目詳細";
+            case "Kanban": return "カンバン";
+            case "Keep current mode": return "現在のモードを維持";
             case "Keep current model": return "現在のモデルを維持";
             case "Keep current settings": return "現在の設定を維持";
             case "Keep the pairing dialog open in Wireless debugging, then enter its code.": return "「ワイヤレスデバッグ」のペア設定ダイアログを開いたまま、そのコードを入力してください。";
@@ -1609,6 +1617,7 @@ final class NativeText {
             case "Loading session directory…": return "セッションディレクトリを読み込み中…";
             case "Loading tool details…": return "ツールの詳細を読み込み中…";
             case "Loading…": return "読み込み中…";
+            case "Local": return "ローカル";
             case "Local agent workspace": return "ローカルエージェントのワークスペース";
             case "Local documents": return "ローカルドキュメント";
             case "Local session": return "ローカルセッション";
@@ -1703,6 +1712,7 @@ final class NativeText {
             case "Only sending with another agent creates a new chat. The original chat stays unchanged.": return "選択だけでは作成せず、別のエージェントで送信したときに新しいチャットを作成します。元のチャットは変更されません。";
             case "Open Wiki for {project}": return "{project} の Wiki を開く";
             case "Open authorization page": return "認証ページを開く";
+            case "Open child chat": return "子チャットを開く";
             case "Open file sidebar": return "ファイルサイドバーを開く";
             case "Open in Browser": return "ブラウザーで開く";
             case "Open session": return "セッションを開く";
@@ -1710,6 +1720,7 @@ final class NativeText {
             case "Open the main Spool workspace on Desktop or Web, signed in to this server with the same account. On this phone, open Developer options → Wireless debugging → Pair device with QR code, then scan the code in the workspace.": return "同じアカウントでこのサーバーにログインし、デスクトップ版または Web 版の Spool のメインワークスペースを開いてください。このスマートフォンで「開発者向けオプション → ワイヤレス デバッグ → QR コードによるデバイスのペア設定」を開き、ワークスペースのコードをスキャンしてください。";
             case "Or pick one you like": return "好きなアバターを選ぶ";
             case "Other answer": return "その他の回答";
+            case "Output truncated. Read conversation history for details.": return "出力は省略されています。詳細は会話履歴を確認してください。";
             case "Output truncated. Read remote history for details.": return "出力は省略されています。詳細はリモート履歴を確認してください。";
             case "Overview": return "概要";
             case "PDF page {page} of {count}": return "PDF {count} ページ中 {page} ページ";
@@ -1775,18 +1786,18 @@ final class NativeText {
             case "Push": return "プッシュ";
             case "Question scope": return "質問の範囲";
             case "Queued": return "待機中";
-            case "Queued message actions": return "待機メッセージの操作";
-            case "Queued messages": return "待機中のメッセージ";
-            case "Ran command": return "コマンドを実行";
-            case "Ran commands": return "コマンドを実行";
-            case "Raw input": return "元の入力";
-            case "Raw output": return "元の出力";
             default: return null;
         }
     }
 
     private static String japanese3(String key) {
         switch (key) {
+            case "Queued message actions": return "待機メッセージの操作";
+            case "Queued messages": return "待機中のメッセージ";
+            case "Ran command": return "コマンドを実行";
+            case "Ran commands": return "コマンドを実行";
+            case "Raw input": return "元の入力";
+            case "Raw output": return "元の出力";
             case "Read": return "読む";
             case "Read files": return "ファイルを読み取り";
             case "Read the documents and check source code when needed to answer": return "文書を読み、必要に応じてソースを確認して回答";
@@ -1813,7 +1824,6 @@ final class NativeText {
             case "Relay": return "リレー";
             case "Relay HTTPS address": return "Relay HTTPS address";
             case "Remote": return "リモート";
-            case "Remote agents": return "リモート Agent";
             case "Remote calls currently accept text only": return "リモート呼び出しは現在テキストのみ対応しています";
             case "Remote connection": return "リモート接続";
             case "Remote desktop": return "リモートデスクトップ";
@@ -1982,17 +1992,17 @@ final class NativeText {
             case "Text preview unavailable": return "テキストをプレビューできません";
             case "The ADB bridge is turned off on the server.": return "サーバーで ADB ブリッジが無効になっています。";
             case "The agent reviews approval requests automatically.": return "エージェントの自動承認機能でリクエストを審査します。";
-            case "The complete meeting transcript is too long for one notes request; no transcript was sent": return "文字起こし全体が議事録作成の処理上限を超えたため、送信されませんでした。";
-            case "The connection to the server was interrupted. Reconnecting…": return "サーバーとの接続が中断されました。再接続中…";
-            case "The connection to the server was interrupted. Try pairing again.": return "サーバーとの接続が中断されました。もう一度ペア設定してください。";
-            case "The first Wiki is being generated. Refresh after it is published.": return "最初の Wiki を生成中です。公開後に更新してください。";
-            case "The last sequence does not match the uploaded meeting chunks": return "最後の連番がアップロード済みの会議録音チャンクと一致しません。";
             default: return null;
         }
     }
 
     private static String japanese4(String key) {
         switch (key) {
+            case "The complete meeting transcript is too long for one notes request; no transcript was sent": return "文字起こし全体が議事録作成の処理上限を超えたため、送信されませんでした。";
+            case "The connection to the server was interrupted. Reconnecting…": return "サーバーとの接続が中断されました。再接続中…";
+            case "The connection to the server was interrupted. Try pairing again.": return "サーバーとの接続が中断されました。もう一度ペア設定してください。";
+            case "The first Wiki is being generated. Refresh after it is published.": return "最初の Wiki を生成中です。公開後に更新してください。";
+            case "The last sequence does not match the uploaded meeting chunks": return "最後の連番がアップロード済みの会議録音チャンクと一致しません。";
             case "The meeting needs a complete transcript before notes can be generated": return "議事録を作成するには、会議の文字起こしが完了している必要があります。";
             case "The meeting notes changed; review the current suggestions": return "議事録が変更されました。現在のタスク候補を確認してください。";
             case "The next message creates a new chat with the selected agent and converted context.": return "次のメッセージで、変換したコンテキストを引き継ぐ新しいチャットを作成します。";
@@ -2019,7 +2029,7 @@ final class NativeText {
             case "This meeting speaker does not exist": return "この話者は存在しません。";
             case "This message is no longer queued": return "このメッセージはすでにキューにありません";
             case "This model has no adjustable reasoning level.": return "このモデルの推論レベルは変更できません。";
-            case "This permanently deletes this chat and its subagent history. This action cannot be undone.": return "このチャットとサブエージェントの履歴を完全に削除します。この操作は取り消せません。";
+            case "This permanently deletes this chat, its subagent history, its Agent call records, and any local delegated conversations. It does not delete working files. This action cannot be undone.": return "このチャット、サブエージェントの履歴、Agent の呼び出し記録、関連するローカルの委任先の会話を完全に削除します。作業ファイルは削除されません。この操作は取り消せません。";
             case "This person is offline. Messages are not queued.": return "相手はオフラインです。メッセージは後で配信されません。";
             case "This phone is not paired with the server yet. In Developer options, open Wireless debugging and choose Pair device with pairing code, then enter the code here or in the notification.": return "このスマートフォンはまだサーバーとペア設定されていません。開発者向けオプションで「ワイヤレスデバッグ」を開き、「ペア設定コードによるデバイスのペア設定」を選んで、コードをここか通知に入力してください。";
             case "This phone is now shared from another connection.": return "このスマートフォンは現在、別の接続から共有されています。";
@@ -2188,17 +2198,17 @@ final class NativeText {
             case "meetings.dialogueSendTo": return "話者の確認では、{agent} とそのモデルの提供元に対話本文、区間 ID、タイムスタンプ、番号による話者ラベル、話者数が送られます。本文には個人を識別できる情報が含まれる場合があります。録音、会議のタイトル、ここで入力した表示名は送られません。確認によって変わるのは対話稿の話者の割り当てだけです。";
             case "meetings.dialogueSpeaker": return "話者 {speaker}";
             case "meetings.dialogueSpeakerCount": return "話者の人数";
-            case "meetings.dialogueSpeakerNameControl": return "名前からタブなどの制御文字を取り除いてください。";
-            case "meetings.dialogueSpeakerNameHint": return "話者番号は最初に発言した順です。ここで入力した名前は対話稿だけに表示され、モデル提供元には送信されません。";
-            case "meetings.dialogueSpeakerNameTooLong": return "各話者名は {count} 文字以内で入力してください。";
-            case "meetings.dialogueSpeakerNames": return "話者名（任意）";
-            case "meetings.dialogueSpeakerShortfall": return "指定した話者数は {requested} 人ですが、検出されたのは {detected} 人です。対話稿には検出された人数が使われます。";
             default: return null;
         }
     }
 
     private static String japanese5(String key) {
         switch (key) {
+            case "meetings.dialogueSpeakerNameControl": return "名前からタブなどの制御文字を取り除いてください。";
+            case "meetings.dialogueSpeakerNameHint": return "話者番号は最初に発言した順です。ここで入力した名前は対話稿だけに表示され、モデル提供元には送信されません。";
+            case "meetings.dialogueSpeakerNameTooLong": return "各話者名は {count} 文字以内で入力してください。";
+            case "meetings.dialogueSpeakerNames": return "話者名（任意）";
+            case "meetings.dialogueSpeakerShortfall": return "指定した話者数は {requested} 人ですが、検出されたのは {detected} 人です。対話稿には検出された人数が使われます。";
             case "meetings.dialogueUnavailable": return "この録音では対話稿を生成できません。";
             case "meetings.discardLocalRecording": return "ローカル録音を破棄";
             case "meetings.discardLocalRecordingConfirm": return "未同期の音声はこの端末から完全に削除されます。サーバーにアップロード済みの音声は保持されます。";

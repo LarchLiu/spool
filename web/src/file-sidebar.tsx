@@ -51,6 +51,7 @@ export type FileSelection = {
 type Props = {
   project?: Project;
   chatID?: string;
+  readOnly?: boolean;
   workspace?: SessionWorkspace;
   workspaces?: SessionWorkspace[];
   onSelectWorkspace: (path: string) => void;
@@ -189,6 +190,7 @@ function ProjectFiles({
   downloading,
   onWeb,
   workspacePending,
+  readOnly = false,
 }: Props & { project: Project; panel: "project" | "git"; onSelectPanel: (panel: "project" | "git") => void; directoryScope: string; onDownload: (url: string, name: string, t: Translator) => Promise<void>; downloading: boolean; onWeb: () => void; workspacePending: boolean }) {
   const ready = !chatID || !!workspace?.available;
   const workspacePath = workspace?.path;
@@ -436,14 +438,14 @@ function ProjectFiles({
         { value: "git", label: t("Git panel"), icon: <GitBranch size={14} /> },
       ]} />
       {panel === "git" && <GitPanel base={fileAPIBase(project.id, chatID).slice(4)} scope={directoryScope} workspace={chatID ? workspacePath : undefined}
-        active={active} ready={ready} workspacePending={workspacePending} refresh={gitRefresh} t={t} />}
+        active={active} ready={ready} readOnly={readOnly} workspacePending={workspacePending} refresh={gitRefresh} t={t} />}
       <div className="file-project-panel" hidden={panel !== "project"}>
       <FilePreviewSplit
         t={t}
         tree={
           <>
             <FileUploadMenu base={fileAPIBase(project.id, chatID).slice(4)} workspace={chatID ? workspacePath : undefined}
-              enabled={project.can_upload === true} ready={ready} active={active && panel === "project"} t={t}
+              enabled={!readOnly && project.can_upload === true} ready={ready} active={active && panel === "project"} t={t}
               onUploaded={async (directory, entry) => {
                 await requests.current.get(directory);
                 if (!mounted.current) return;

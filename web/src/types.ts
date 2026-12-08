@@ -308,13 +308,14 @@ export type TurnAction = {
   created_at: number;
 };
 export type Chat = {
-  origin_kind?: "user" | "local" | "project_plugin" | "project_task";
+  origin_kind?: "user" | "local" | "project_plugin" | "project_task" | "agent_delegation";
   task_id?: string;
   session_role?: string;
   local_session?: boolean;
   can_control?: boolean;
   can_edit?: boolean;
   can_stop?: boolean;
+  can_delete?: boolean;
   participants?: { id: string }[];
   history?: { before?: string; has_more?: boolean; error?: string };
   automation_chat?: boolean;
@@ -360,6 +361,7 @@ export type ChatMetadata = Pick<
   | "can_control"
   | "can_edit"
   | "can_stop"
+  | "can_delete"
 > & { title?: string };
 export type Online = {
   id: string;

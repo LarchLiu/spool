@@ -23,6 +23,7 @@ type ChatActionProps = {
   pinned: boolean;
   onTogglePin: () => void;
   canManage?: boolean;
+  canDelete?: boolean;
   tooltipSide?: "below" | "right";
   tooltipSession?: ChatTitleTooltipSession;
   onRename: (title: string) => Promise<void>;
@@ -67,6 +68,7 @@ export function ChatActionMenu({
   pinned,
   onTogglePin,
   canManage = true,
+  canDelete = canManage,
   tooltipSide,
   tooltipSession,
   onRename,
@@ -176,7 +178,7 @@ export function ChatActionMenu({
             )}
             {t(pinned ? "Unpin chat" : "Pin chat")}
           </button>
-          {canManage && (
+          {(canManage || canDelete) && (
             <div className="chat-title-menu-separator" role="separator" />
           )}
           {canManage && (
@@ -191,7 +193,7 @@ export function ChatActionMenu({
               {t(archiving ? "Archiving…" : "Archive")}
             </button>
           )}
-          {canManage && (
+          {canDelete && (
             <button
               type="button"
               role="menuitem"
@@ -302,7 +304,7 @@ function DeleteChatDialog({
         <p className="delete-chat-title">{title}</p>
         <p id={`${id}-description`}>
           {t(
-            "This permanently deletes this chat and its subagent history. This action cannot be undone.",
+            "This permanently deletes this chat, its subagent history, its Agent call records, and any local delegated conversations. It does not delete working files. This action cannot be undone.",
           )}
         </p>
         <div className="rename-chat-actions">

@@ -48,7 +48,7 @@ const plugin = {
         <form className="composer" onSubmit={e => {e.preventDefault(); void send();}}>
           {remote.open && <RemoteTargetMenu remote={remote} t={translator("en")} />}
           <RemoteTargetChip remote={remote} t={translator("en")} />
-          <RemoteCalls remote={remote} t={translator("en")} onError={e => setError(String(e))} onContext={text => {remote.clearTarget();setDraft(text);}} />
+          <RemoteCalls remote={remote} t={translator("en")} onError={e => setError(String(e))} onContext={text => {remote.clearTarget();setDraft(text);}} onOpenChat={() => { throw new Error("Use the real workspace to open a chat"); }} />
           <textarea id="chat-message" aria-label="Message" value={draft} disabled={remote.busy} onChange={e => setDraft(e.target.value)} onFocus={() => setFocused(true)} onBlur={e => {if(!e.relatedTarget?.closest(".slash-command-menu")) setFocused(false);}} onKeyDown={e => {if(remote.onKeyDown(e)) return; if(e.key === "Enter" && !e.shiftKey) {e.preventDefault(); void send();}}} />
           <div className="composer-bottom"><div className="model-picker"><button type="button" onClick={() => setPicker(!picker)}>Choose agent and model</button>
             {picker && <AgentModelMenu agents={remote.agents} selection={remote.selection} t={translator("en")} onChange={remote.setSelection} />}</div>
@@ -86,6 +86,11 @@ let projectWritable = true;
 let serversDown = false;
 let noServers = false;
 let historyWait;
+let waitForLocalTask;
+let waitForLocalHistory;
+let localReceipt, localDetail;
+let callsUnavailable = false;
+let delegateWait;
 const unreachable = [];
 const localMessages = [];
 const model = (id) => ({
@@ -159,7 +164,8 @@ try {
           })),
         );
       case "calls":
-        return respond(receipts);
+        return callsUnavailable ? respond({ error: "Call list unavailable" }, 503) :
+          respond(receipts.map(call => call.server === "local" && localReceipt ? {...call, task: localReceipt} : call));
       case "delegate": {
         if (failFirst) {
           failFirst = false;
@@ -198,6 +204,7 @@ try {
           message: input.message,
           task,
         });
+        if (delegateWait) await delegateWait;
         return respond(task);
       }
       case "task": {
@@ -208,16 +215,21 @@ try {
           unreachable.push(Date.now());
           return respond({ error: "Remote server unreachable" }, 502);
         }
-        return respond(call.task);
+        if (input.server === "local" && waitForLocalTask) {
+          const snapshot = { ...call.task, progress: "Late revoked task progress" };
+          await waitForLocalTask;
+          return respond(snapshot);
+        }
+        return respond(input.server === "local" && localDetail ? localDetail : call.task);
       }
       case "approve": {
-        assert.equal(input.approval.turn_id, "remote-turn");
+        assert.equal(input.approval.turn_id, input.server === "local" ? "local-turn" : "remote-turn");
         assert.equal(input.approval.content.confirm, true);
         const task = receipts.find(
           (call) => call.task.task_id === input.task_id,
         ).task;
         task.status = "completed";
-        task.text = "**Remote result to use as context**";
+        task.text = input.server === "local" ? "**Local final answer**" : "**Remote result to use as context**";
         delete task.progress;
         delete task.pending_approval;
         return respond({ ok: true });
@@ -231,6 +243,11 @@ try {
         return respond(task);
       }
       case "history":
+        if (input.server === "local") {
+          assert.equal(input.conversation_id, "local-child");
+          if (waitForLocalHistory) await waitForLocalHistory;
+          return respond({ conversation_id: "local-child", turns: [{ id: "local-turn", messages: [{ role: "assistant", text: "**Local child transcript**" }] }], next: "" });
+        }
         if (historyWait) await historyWait;
         return respond({
           conversation_id: "remote-conversation",
@@ -335,7 +352,7 @@ try {
     .waitFor();
   await send.click();
   await callsControl
-    .filter({ hasText: "Remote agents · 1 · Approval required" })
+    .filter({ hasText: "Agent calls · 1 · Approval required" })
     .waitFor();
   assert.equal(
     await page.locator(".remote-agent-task").count(),
@@ -549,7 +566,7 @@ try {
     },
   });
   await callsControl
-    .filter({ hasText: "Remote agents · 3 · Running" })
+    .filter({ hasText: "Agent calls · 3 · Running" })
     .waitFor();
   await openTask();
   const mcpTask = callsDialog
@@ -605,11 +622,11 @@ try {
   );
   await closeCalls();
   projectWritable = true;
+  await page.mouse.move(0, 0);
   await draft.fill("Keep this text @Trust");
   await draft.focus();
-  await page
-    .getByRole("option", { name: "Trusted server", exact: true })
-    .click();
+  await page.getByRole("option", { name: "Trusted server", exact: true }).waitFor();
+  await draft.press("Enter");
   const readOnly = page.getByRole("option", {
     name: "Read only Read-only",
     exact: true,
@@ -619,8 +636,10 @@ try {
     await readOnly.isDisabled(),
     "Read-only projects must be disabled in the selector",
   );
-  // Dispatch directly as well as using the composer keyboard, exercising both
-  // the event handler guard and native button semantics without an action timeout.
+  // Pointer selection and prior actions can leave a different row active.
+  // Select the read-only row for the keyboard check explicitly.
+  if (await readOnly.getAttribute("aria-selected") !== "true") await draft.press("ArrowUp");
+  assert.equal(await readOnly.getAttribute("aria-selected"), "true");
   await readOnly.dispatchEvent("click");
   await draft.press("Enter");
   await draft.press("Tab");
@@ -779,7 +798,7 @@ try {
   const beforeHistory = calls.length;
   await page.reload();
   await callsControl
-    .filter({ hasText: "Remote agents · 2 · Completed" })
+    .filter({ hasText: "Agent calls · 2 · Completed" })
     .waitFor();
   await openTask();
   await callsDialog
@@ -841,6 +860,138 @@ try {
       ),
     "Historical records must not trigger remote control or polling requests",
   );
+  // Local reports share the existing task lifecycle without a composer target.
+  const localTask = {
+    task_id: "local-task", conversation_id: "local-child", turn_id: "local-turn",
+    project_id: "project-one", project_name: "Workspace", agent: "codex",
+    status: "awaiting_approval", progress: "Local progress", truncated: true,
+    pending_approval: {
+      id: "local-approval", title: "Local approval",
+      fields: [{ name: "confirm", label: "Confirm local action", type: "boolean" }],
+    },
+  };
+  receipts.unshift({ server: "local", request_id: "local-request", task: localTask });
+  const beforeLocal = calls.length;
+  await callsControl.filter({ hasText: "Agent calls · 3 · Approval required" }).waitFor();
+  await openTask();
+  await callsDialog.getByRole("heading", { name: "Local / Workspace", exact: true }).waitFor();
+  await callsDialog.getByText("Local progress", { exact: true }).waitFor();
+  await callsDialog.getByText("Output truncated. Read conversation history for details.", { exact: true }).waitFor();
+  await callsDialog.getByRole("button", { name: "Stop response", exact: true }).waitFor();
+  await callsDialog.getByRole("button", { name: "Open child chat", exact: true }).waitFor();
+  const localInput = callsDialog.getByRole("checkbox", { name: "Confirm local action" });
+  await localInput.check();
+  const originalInput = await localInput.elementHandle();
+  localReceipt = { ...localTask, status: "running", progress: "Stored receipt", pending_approval: undefined, updated_at: 5 };
+  localDetail = { ...localTask, progress: "Latest live progress", updated_at: 10 };
+  await callsDialog.getByText("Latest live progress", { exact: true }).waitFor();
+  assert.ok(await originalInput.evaluate(input => input.isConnected && input.checked), "Stored receipts and live progress cannot remount the approval form");
+  localDetail = { ...localReceipt, updated_at: 9 };
+  await page.waitForResponse(response => response.request().postData()?.includes('"task_id":"local-task"') && response.request().postDataJSON().operation === "task");
+  await page.waitForResponse(response => response.request().postData()?.includes('"operation":"calls"'));
+  assert.ok(await originalInput.evaluate(input => input.isConnected && input.checked), "Outdated task detail cannot dismiss a newer approval");
+  localDetail = { ...localReceipt, updated_at: 11 };
+  await localInput.waitFor({ state: "detached" });
+  localDetail = { ...localTask, updated_at: 12, pending_approval: { ...localTask.pending_approval, id: "replacement", title: "Replacement approval" } };
+  await callsDialog.getByText("Replacement approval", { exact: true }).waitFor();
+  assert.equal(await localInput.isChecked(), false);
+  await localInput.check();
+  // 审批后返回真实的终态，而不是测试替身中的实时详情。
+  localReceipt = localDetail = undefined;
+  await callsDialog.getByRole("button", { name: "Allow once", exact: true }).click();
+  await callsDialog.getByText("Local final answer", { exact: true }).waitFor();
+  assert.equal(await callsDialog.getByRole("button", { name: "Continue conversation", exact: true }).count(), 0);
+  await callsDialog.getByRole("button", { name: "Conversation history", exact: true }).click();
+  await callsDialog.getByText("Local child transcript", { exact: true }).waitFor();
+  await callsDialog.getByRole("button", { name: "Back", exact: true }).click();
+  await callsDialog.getByRole("button", { name: "Use result as context", exact: true }).click();
+  assert.equal(JSON.parse(await draft.inputValue()).reference_output, "**Local final answer**");
+  localTask.status = "running";
+  localTask.turn_id = "local-stop-turn";
+  await callsControl.filter({ hasText: "Agent calls · 3 · Running" }).waitFor();
+  await openTask();
+  await callsDialog.getByRole("button", { name: "Stop response", exact: true }).click();
+  await callsDialog.getByRole("status").filter({ hasText: "Stopped" }).waitFor();
+  await closeCalls();
+  assert.ok(["task", "approve", "history", "cancel"].every(operation =>
+    calls.slice(beforeLocal).some(call => call.operation === operation && call.server === "local")));
+  assert.ok(calls.slice(beforeLocal).every(call => !["delegate", "projects", "agents"].includes(call.operation)));
+
+  // A temporary error is not revocation. A successful omission is, even if
+  // both detail/history and live task requests are still in flight.
+  const responseTo = (operation, server) => page.waitForResponse(response => {
+    if (!response.url().endsWith("/api/federation/agents")) return false;
+    const input = response.request().postDataJSON();
+    return input.operation === operation && (!server || input.server === server);
+  });
+  let releaseTask, releaseLocalHistory;
+  waitForLocalTask = new Promise(resolve => { releaseTask = resolve; });
+  waitForLocalHistory = new Promise(resolve => { releaseLocalHistory = resolve; });
+  const lateTask = responseTo("task", "local");
+  const taskRequested = page.waitForRequest(req => req.url().endsWith("/api/federation/agents") &&
+    req.postDataJSON().operation === "task" && req.postDataJSON().server === "local");
+  localTask.status = "running";
+  localTask.turn_id = "local-revoked-turn";
+  localTask.progress = "Visible before revocation";
+  await taskRequested;
+  await openTask();
+  await callsDialog.getByText("Visible before revocation", { exact: true }).waitFor();
+  callsUnavailable = true;
+  await responseTo("calls");
+  await callsDialog.getByText("Visible before revocation", { exact: true }).waitFor();
+  const lateHistory = responseTo("history", "local");
+  await callsDialog.getByRole("button", { name: "Conversation history", exact: true }).click();
+  await callsDialog.getByText("Loading conversation…", { exact: true }).waitFor();
+  receipts.shift();
+  callsUnavailable = false;
+  await callsDialog.locator(".remote-calls-list > button").nth(1).waitFor();
+  assert.equal(await callsDialog.locator(".remote-calls-list > button").count(), 2);
+  assert.equal(await callsDialog.getByText(/Local \/ Workspace/).count(), 0);
+  const beforeRelease = calls.length;
+  releaseTask(); releaseLocalHistory();
+  await Promise.all([lateTask, lateHistory]);
+  await responseTo("calls");
+  assert.equal(await callsDialog.getByText(/Late revoked task progress|Local child transcript/).count(), 0);
+  assert.ok(calls.slice(beforeRelease).every(call => call.operation !== "task" || call.server !== "local"));
+  await closeCalls();
+
+  // 客户端必须完整展示服务端已筛选的回执，不再截断到 20 条。
+  const historyCount = receipts.length;
+  const moreHistory = Array.from({length: 20}, (_, index) => ({
+    ...receipts[0], task: {...receipts[0].task, task_id: `extra-${index}`, project_name: `Extra ${index}`},
+  }));
+  receipts.push(...moreHistory);
+  await callsControl.filter({ hasText: "Agent calls · 22 · Completed" }).waitFor();
+  await callsControl.click();
+  await callsDialog.getByRole("button", { name: /Extra 19/ }).waitFor();
+  await closeCalls();
+  receipts.splice(historyCount);
+  await callsControl.filter({ hasText: "Agent calls · 2 · Completed" }).waitFor();
+
+  // The server can record an own send before delivering its response. If the
+  // listed receipt is then revoked, the late delegate reply must not re-add it.
+  noServers = false;
+  let releaseDelegate;
+  await draft.focus();
+  await draft.fill("@Trust");
+  await serverRow.waitFor();
+  await serverRow.click();
+  await page.getByRole("option", { name: "Remote project Remote project purpose" }).click();
+  await draft.fill("Wait for the delegate receipt");
+  delegateWait = new Promise(resolve => { releaseDelegate = resolve; });
+  const lateDelegate = responseTo("delegate", "remote-server");
+  await send.click();
+  await callsControl.filter({ hasText: "Agent calls · 3 · Approval required" }).waitFor();
+  assert.equal(receipts.shift().message, "Wait for the delegate receipt");
+  await callsControl.filter({ hasText: "Agent calls · 2 · Completed" }).waitFor();
+  releaseDelegate();
+  await lateDelegate;
+  await draft.waitFor({ state: "visible" });
+  await page.waitForFunction(() => !document.querySelector("#chat-message").disabled);
+  assert.match(await callsControl.innerText(), /Agent calls · 2 · Completed/);
+  assert.equal(await page.getByRole("button", { name: "New remote conversation" }).count(), 0);
+  delegateWait = undefined;
+
   // Exercise the real composer on both direct and relay paths without an MCP capability flag.
   const workspace = await browser.newPage();
   workspace.setDefaultTimeout(10000);
@@ -859,17 +1010,23 @@ try {
     backend: "codex", status: "completed", can_control: true,
     updated_at: 1, turns: [], transcript: { parts: [] },
   };
+  const childChat = { ...workspaceChat, id: "local-child", title: "Delegated child chat", origin_kind: "agent_delegation", can_edit: false, can_stop: true };
+  const mainCheckout = { path: "/work/project", kind: "main", available: true };
+  const worktree = { path: "/work/review", kind: "worktree", branch: "review", available: true };
   const workspaceMessages = [];
+  const workspaceRequests = [];
+  const workspaceAgentInputs = [];
   await workspace.route("**/api/**", async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
+    workspaceRequests.push(path);
     const json = (value) => route.fulfill({ json: value });
     if (path.endsWith("/api/me")) return json({
       user: { id: "owner", nickname: "Owner" }, csrf: "fixture",
     });
     if (path.endsWith("/api/version")) return json({ version: "fixture" });
     if (path.endsWith("/api/navigation")) return json({
-      projects: [{ id: "project-one", name: "Workspace", can_create: true }],
+      projects: [{ id: "project-one", name: "Workspace", can_create: true, can_upload: true }],
       chats: [workspaceChat],
     });
     if (path.endsWith("/api/agents")) return json([{
@@ -883,24 +1040,44 @@ try {
         { name: "review", description: "Review code", builtin: true, kind: "prompt" },
       ],
     });
-    if (path.endsWith("/api/federation/agents")) return json(
-      request.postDataJSON().operation === "servers"
-        ? [{ id: "remote-server", name: "Trusted server" }] : [],
-    );
+    if (path.endsWith("/api/federation/agents")) {
+      const input = request.postDataJSON();
+      workspaceAgentInputs.push(input);
+      if (input.operation === "servers") return json([{ id: "remote-server", name: "Trusted server" }]);
+      if (input.operation === "calls" && input.origin_chat === "chat-one") return json([{
+        server: "local", task: { ...localTask, status: "completed" },
+      }]);
+      return json([]);
+    }
     if (path.endsWith("/api/profiles")) return json({ revision: 1, people: [] });
-    if (path.endsWith("/chats/chat-one/workspace")) return json({ path: "/work/project", kind: "directory", available: true });
-    if (path.endsWith("/files")) return json({ path: ".", entries: [], truncated: false });
-    if (path.endsWith("/chats/chat-one/events")) return route.fulfill({
+    if (path.endsWith("/chats/local-child/workspace")) return json({ ...worktree, workspaces: [worktree, mainCheckout] });
+    if (path.endsWith("/chats/local-child/git")) return json({
+      repository: true, branch: "review", writable: false, commits: [],
+      files: [{ path: "child-report.md", status: " M", additions: 1, deletions: 0, staged: false }],
+    });
+    if (path.endsWith("/chats/chat-one/workspace")) return json(mainCheckout);
+    if (path.endsWith("/files")) return json({
+      path: ".", truncated: false,
+      entries: path.endsWith("/chats/local-child/files") ? [{ name: "child-report.md", path: "child-report.md", kind: "file" }] : [],
+    });
+    if (path.endsWith("/chats/chat-one/events") || path.endsWith("/chats/local-child/events")) return route.fulfill({
       contentType: "text/event-stream",
-      body: `event: snapshot\ndata: ${JSON.stringify(workspaceChat)}\n\n`,
+      body: `event: snapshot\ndata: ${JSON.stringify(path.endsWith("/local-child/events") ? childChat : workspaceChat)}\n\n`,
     });
     if (path.endsWith("/messages")) {
       const multipart = request.headers()["content-type"]?.startsWith("multipart/");
       workspaceMessages.push(multipart ? await new Response(request.postDataBuffer(), {
         headers: { "content-type": request.headers()["content-type"] },
       }).formData() : request.postDataJSON());
+      const now = Date.now();
+      workspaceChat.updated_at = now;
+      workspaceChat.turns.push({
+        id: `completed-${workspaceMessages.length}`, status: "completed", backend: "codex",
+        part_start: 0, input_end: 0, part_end: 0, started_at: now, completed_at: now,
+      });
       return json(workspaceChat);
     }
+    if (path.endsWith("/chats/local-child")) return json(childChat);
     if (path.endsWith("/chats/chat-one")) return json(workspaceChat);
     return json({});
   });
@@ -941,6 +1118,52 @@ try {
     await sendFromWorkspace();
     assert.equal(workspaceMessages.at(-1).get("files")?.name, "note.txt");
     assert.equal(workspaceMessages.at(-1).has("mcp_servers"), false);
+
+    if (url === origin) {
+      await workspace.getByRole("button", { name: "Chat options: Workspace chat", exact: true }).click();
+      await workspace.getByRole("menuitem", { name: "Delete", exact: true }).click();
+      const confirmation = workspace.getByRole("dialog", { name: "Delete chat" });
+      await confirmation.getByText(/Agent call records.*local delegated conversations.*does not delete working files/i).waitFor();
+      await workspace.keyboard.press("Escape");
+      await confirmation.waitFor({ state: "detached" });
+    }
+    await workspaceDraft.fill("@local");
+    assert.equal(await workspace.getByRole("listbox", { name: "Server", exact: true }).count(), 0);
+    await workspace.getByRole("button", { name: /^Agent calls/ }).click().catch(async (error) => {
+      throw new Error(`${url}: ${workspaceErrors.join("; ")}\n${JSON.stringify(workspaceAgentInputs.slice(-15))}\n${(await workspace.locator("body").innerText()).slice(0, 2500)}`, { cause: error });
+    });
+    const dialog = workspace.getByRole("dialog");
+    await dialog.getByRole("button", { name: "Local / Workspace · Completed" }).click();
+    const priorRequests = workspaceRequests.length;
+    await dialog.getByRole("button", { name: "Open child chat", exact: true }).click();
+    await dialog.waitFor({ state: "detached" });
+    await workspace.getByText("Delegated child chat", { exact: true }).waitFor();
+    assert.equal(await workspaceDraft.isDisabled(), true);
+    const openFiles = workspace.getByRole("button", { name: "Open file sidebar", exact: true });
+    if (await openFiles.isVisible()) await openFiles.click();
+    const childFile = workspace.locator('[data-item-path="child-report.md"]');
+    await childFile.waitFor().catch(async (error) => {
+      throw new Error(`${url}: ${workspaceRequests.slice(priorRequests).join(", ")}\n${await workspace.locator(".file-sidebar").innerText()}`, { cause: error });
+    });
+    await childFile.click({ button: "right" });
+    assert.equal(await workspace.getByRole("menuitem", { name: "Upload files", exact: true }).isDisabled(), true);
+    await workspace.keyboard.press("Escape");
+    const directories = workspace.getByRole("button", { name: "Switch directory", exact: true });
+    const git = workspace.getByRole("tab", { name: "Git panel", exact: true });
+    await directories.click();
+    const checkoutFiles = workspace.waitForRequest((request) => {
+      const url = new URL(request.url());
+      return url.pathname.endsWith("/chats/local-child/files") && url.searchParams.get("workspace") === mainCheckout.path;
+    });
+    await workspace.getByRole("option", { name: /project · Main checkout/ }).click();
+    await checkoutFiles;
+    await git.click();
+    const stage = workspace.getByRole("button", { name: "Stage all", exact: true });
+    await stage.waitFor();
+    assert.equal(await stage.isDisabled(), true);
+    assert.ok(workspaceRequests.slice(priorRequests).some(path => path.endsWith("/chats/local-child/git")));
+    assert.ok(workspaceRequests.slice(priorRequests).some(path => path.endsWith("/chats/local-child")));
+    assert.ok(workspaceRequests.slice(priorRequests).some(path => path.endsWith("/chats/local-child/workspace")));
   }
   assert.deepEqual(workspaceErrors, []);
   await workspace.close();

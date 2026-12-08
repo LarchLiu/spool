@@ -68,6 +68,7 @@ try {
           { id: "readonly", title: "Read only conversation", backend: "codex", local_session: true, can_control: false },
           { id: "delete", title: "Delete conversation", backend: "codex", can_control: true },
         ].map((chat, index) => ({ ...chat, project_id: "project", user_id: "owner", status: "completed", updated_at: 10 - index, turns: [], transcript: { parts: [] } }));
+        const child = { ...chats[0], id: "child-task", title: "Delegated conversation", origin_kind: "agent_delegation", status: "running", can_edit: false, can_delete: true };
         const projects = [{ id: "project", name: "Project", can_create: true }];
         let sidebar = { revision: 1, pinned: [] }, renameFail = true, archiveFail = true;
         const navigation = () => ({ projects, chats: chats.filter(chat => !chat.removed), sidebar });
@@ -88,7 +89,7 @@ try {
           }
           if (endpoint === "/api/agents") return json(["codex", "claude"].map(backend => ({ backend, enabled: true, installed: true, catalog: { models: [] } })));
           if (endpoint === "/api/permissions") return json({ backend: "codex", default: "ask", modes: [{ id: "ask", available: true }] });
-          const chat = chats.find(chat => endpoint.startsWith(`/api/chats/${chat.id}`));
+          const chat = [...chats, child].find(chat => endpoint.startsWith(`/api/chats/${chat.id}`));
           if (endpoint.endsWith("/rename")) {
             if (renameFail) return json({ error: "Could not rename chat" }, 502);
             chat.title = request.postDataJSON().title;
@@ -230,6 +231,7 @@ try {
         await menu.getByRole("menuitem", { name: "Delete", exact: true }).click();
         const deletion = page.getByRole("dialog", { name: "Delete chat" });
         await deletion.waitFor();
+        await deletion.getByText(/does not delete working files/).waitFor();
         assert.ok(!writes.some(write => write.endpoint.endsWith("/delete")));
         await deletion.getByRole("button", { name: "Cancel", exact: true }).last().click();
         assert.ok(!writes.some(write => write.endpoint.endsWith("/delete")));
@@ -286,8 +288,16 @@ try {
           }
         } finally { await touchContext.close(); }
 
+        await page.setViewportSize({ width: 1280, height: 820 });
+        await page.goto(origin + "/?chat=child-task");
+        const childTitle = page.getByRole("button", { name: "Chat options: Delegated conversation" });
+        await childTitle.click();
+        assert.deepEqual(await menu.getByRole("menuitem").allTextContents(), ["Pin chat", "Delete"]);
+        await menu.getByRole("menuitem", { name: "Delete", exact: true }).click();
+        await waitWrite("/api/chats/child-task/delete", () => deletion.getByRole("button", { name: "Delete", exact: true }).click());
+        await childTitle.waitFor({ state: "detached" });
         assert.deepEqual(errors, []);
-        console.log(`${engine} ${desktop ? "desktop" : "web"}: responsive project apps, hover and touch actions, context/keyboard menu, permissions, row targets, retries and draft preservation passed`);
+        console.log(`${engine} ${desktop ? "desktop" : "web"}: sidebar actions, permissions, draft preservation and delegated chat deletion passed`);
       } finally { await context.close(); }
     }
     await browser.close(); browser = null;

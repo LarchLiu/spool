@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   adoptCreatedChat,
   canControlChat,
+  canDeleteChat,
   canEditChat,
   canStopChat,
   optimisticChat,
@@ -84,6 +85,25 @@ test("permission metadata revokes controls without replacing history at the same
   });
   assert.equal(canControlChat(next, "alice"), false);
   assert.equal(next.transcript, previous.transcript);
+});
+
+test("delegated chat metadata retains its origin and inspection-only controls", () => {
+  const previous = { ...chat([running], 10, helloTranscript), origin_kind: "agent_delegation", can_edit: false };
+  const metadata = { id: previous.id, updated_at: 11, title: "Answer" };
+  const current = reconcileMetadata(previous, metadata);
+  assert.equal(current.origin_kind, "agent_delegation");
+  assert.equal(canEditChat(current, "alice"), false);
+  assert.equal(canDeleteChat(current, "alice"), false);
+  assert.equal(current.transcript, previous.transcript);
+});
+
+test("a running child can be deleted independently of edit rights, until revoked", () => {
+  const owner = { ...chat([running], 10, helloTranscript), origin_kind: "agent_delegation", status: "running", can_edit: false, can_delete: true };
+  assert.equal(canEditChat(owner, "alice"), false);
+  assert.equal(canDeleteChat(owner, "alice"), true);
+  const revoked = reconcileMetadata(owner, { id: owner.id, updated_at: 10, can_delete: false });
+  assert.equal(canDeleteChat(revoked, "alice"), false);
+  assert.equal(revoked.transcript, owner.transcript);
 });
 
 test("Wiki conversation metadata retains its plugin marker without replacing history", () => {

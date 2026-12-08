@@ -13,6 +13,7 @@ import java.util.function.Consumer;
 final class NativeChatMenu {
     interface Actions {
         boolean canManage();
+        boolean canDelete();
         boolean hasPin();
         void togglePin();
         void rename(String title, Consumer<Exception> done);
@@ -33,15 +34,15 @@ final class NativeChatMenu {
         if (actions.canManage()) option("Rename", "pencil", false, this::rename);
         boolean hasPin = actions.hasPin();
         option(hasPin ? "Unpin chat" : "Pin chat", hasPin ? "pin-off" : "pin", false, actions::togglePin);
-        if (actions.canManage()) {
+        if (actions.canManage() || actions.canDelete()) {
             View separator = ui.divider();
             separator.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             LinearLayout.LayoutParams spacing = new LinearLayout.LayoutParams(-1, ui.dp(1));
             spacing.topMargin = spacing.bottomMargin = ui.dp(4);
             popup.content.addView(separator, spacing);
-            option("Archive", "archive", false, () -> actions.archive(error -> { if (error != null) failed.accept(error); }));
-            option("Delete", "trash", true, this::delete);
         }
+        if (actions.canManage()) option("Archive", "archive", false, () -> actions.archive(error -> { if (error != null) failed.accept(error); }));
+        if (actions.canDelete()) option("Delete", "trash", true, this::delete);
     }
 
     private void option(String text, String icon, boolean danger, Runnable click) {
@@ -86,7 +87,7 @@ final class NativeChatMenu {
                 selected.setMaxLines(3);
                 selected.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 body.addView(selected); body.addView(ui.space(12));
-                TextView explanation = ui.text(ui.t("This permanently deletes this chat and its subagent history. This action cannot be undone."), 13, ui.muted);
+                TextView explanation = ui.text(ui.t("This permanently deletes this chat, its subagent history, its Agent call records, and any local delegated conversations. It does not delete working files. This action cannot be undone."), 13, ui.muted);
                 ui.normalFallbackLineSpacing(explanation);
                 body.addView(explanation);
             } else {
