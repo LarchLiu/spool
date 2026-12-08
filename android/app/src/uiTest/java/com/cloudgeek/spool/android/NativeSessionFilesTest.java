@@ -247,7 +247,14 @@ public class NativeSessionFilesTest {
             assertEquals("/api/chats/chat%2Fid/file", android.net.Uri.parse(path).getEncodedPath());
             assertEquals("/exports/a + b&c.png", android.net.Uri.parse(path).getQueryParameter("path"));
         }
-        for (String path : new String[] {"https://example.org/api/chats/c/file?path=x", "/api/chats/c/files?path=x", "/api/chats/c/file?path=x&redirect=1", "/api/chats/c/file?path=x&download=1&image=1"}) assertFalse(path, NativeFileData.allowedPath(path));
+        for (String path : new String[] {
+                "https://example.org/api/chats/c/file?path=x",
+                "/api/chats/c/files?path=x",
+                "/api/chats/c/file?path=x&redirect=1",
+                "/api/chats/c/file?path=x&download=1&image=1",
+                "/api/projects/p/file?path=x&image=1&download=1",
+                "/api/chats/c/file?path=x&download=1&image=0"
+        }) assertFalse(path, NativeFileData.allowedPath(path));
         List<String> reads = new ArrayList<>(); List<Runnable> jobs = new ArrayList<>();
         try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
             NativeUi ui = new NativeUi(controller.get(), false);

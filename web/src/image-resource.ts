@@ -22,7 +22,11 @@ export function imageSource(source: string, chatID?: string): string | undefined
     if (!only("ref", "index", "download") || !/^[a-zA-Z0-9_-]{1,16400}$/.test(query.get("ref") || "") || !/^\d+$/.test(query.get("index") || "")) return;
   } else if (url.pathname.endsWith("/attachments")) {
     if (!only("id", "download") || !query.get("id")) return;
-  } else if (!only("path", "image", "download", "workspace") || !query.get("path") || query.get("image") !== "1" && query.get("download") !== "1") return;
+  } else {
+    if (!only("path", "image", "download", "workspace") || !query.get("path")) return;
+    if (query.has("image") === query.has("download")) return;
+    if (query.has("image") && query.get("image") !== "1") return;
+  }
   if (query.has("download") && query.get("download") !== "1") return;
   return appURL(source);
 }

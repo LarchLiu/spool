@@ -71,6 +71,7 @@ final class NativeFileData {
                 return keys.equals(java.util.Set.of("id")) && !uri.getQueryParameter("id").isEmpty();
             if (!keys.contains("path") || uri.getQueryParameter("path").isEmpty()) return false;
             if (!java.util.Set.of("path", "image", "download", "workspace").containsAll(keys)) return false;
+            if (keys.contains("image") && keys.contains("download")) return false;
             for (String key : new String[]{"image", "download"}) if (keys.contains(key) && !"1".equals(uri.getQueryParameter(key))) return false;
             return true;
         } catch (RuntimeException invalid) { return false; }

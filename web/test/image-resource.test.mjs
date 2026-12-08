@@ -21,6 +21,10 @@ test("image sources share authorized file, upload and saved-tool identities", ()
   for (const source of ["https://example.com/track.png", "//example.com/track.png", "file:///tmp/image.png", "data:image/svg+xml;base64,AA==", "/api/avatars.svg", "/api/chats/chat/file?image=1&path=a&path=b", "/api/chats/chat/file?image=1&path=a&redirect=https://example.com", "/api/chats/chat/tool-image?ref=x&index=-1"]) {
     assert.equal(imageSource(source), undefined, source);
   }
+  for (const mode of ["image=1&download=1", "download=1&image=0", "image=0", "download=0"]) {
+    const source = `/api/chats/chat/file?path=picture.png&${mode}`;
+    assert.equal(imageSource(source), undefined, source);
+  }
   const html = renderToStaticMarkup(createElement(AttachmentCards, { files: [{ id: "bad", name: "track.png", media_type: "image/png", preview_url: "https://example.com/track.png" }], t: key => key, onPreview() {} }));
   assert.doesNotMatch(html, /<img|https:\/\/example.com/);
 });
