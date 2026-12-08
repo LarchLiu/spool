@@ -2,7 +2,9 @@ package workspace
 
 import (
 	"context"
+	"errors"
 	"net/http"
+	"os"
 	"time"
 
 	"spool/internal/agent"
@@ -12,6 +14,16 @@ import (
 func (a *App) deleteChatResponse(w http.ResponseWriter, r *http.Request, user string, chat chatmodel.Session) {
 	a.metadataMu.Lock()
 	defer a.metadataMu.Unlock()
+	parent := chat.ID
+	localChild := chat.OriginKind == localAgentOrigin
+	if localChild {
+		if chat.UserID != user || a.store.db.QueryRow(`SELECT origin_chat FROM local_delegation_chats WHERE chat_id=? AND user_id=?`, chat.ID, user).Scan(&parent) != nil {
+			apiError(w, 404, "聊天不存在")
+			return
+		}
+	}
+	// 续接也持有同一把父会话锁，直到完成回合准入。
+	defer a.federationAgentLocks.lock(localDelegationParentLock(parent))()
 	deleter, ok := a.runner.(agent.SessionDeleter)
 	if !ok {
 		apiError(w, 503, "Could not delete chat")
@@ -19,12 +31,13 @@ func (a *App) deleteChatResponse(w http.ResponseWriter, r *http.Request, user st
 	}
 	a.turnMu.Lock()
 	chat, ok = a.store.getSession(chat.ID)
-	if !ok || !a.store.CanControlChat(user, chat.ID) {
+	if !ok || !sessionCapabilities(chat, user, a.store.CanControlChat(user, chat.ID)).delete {
 		a.turnMu.Unlock()
 		apiError(w, 404, "聊天不存在")
 		return
 	}
-	if a.closing || a.updating || chat.Status == chatmodel.StatusRunning || a.activeTurns[chat.ID] != nil {
+	active := a.activeTurns[chat.ID]
+	if a.closing || a.updating || !localChild && (chat.Status == chatmodel.StatusRunning || active != nil) {
 		a.turnMu.Unlock()
 		apiError(w, 409, "Wait for the running response before deleting this chat")
 		return
@@ -34,29 +47,90 @@ func (a *App) deleteChatResponse(w http.ResponseWriter, r *http.Request, user st
 		apiError(w, 409, "Remove queued messages before deleting this chat")
 		return
 	}
+	children, err := a.store.localDelegationChildren(chat.ID)
+	if err != nil {
+		a.turnMu.Unlock()
+		apiError(w, 500, "Could not inspect delegated conversations")
+		return
+	}
+	// Control of a shared parent does not confer deletion rights over another
+	// member's private children or project artifacts.
+	for _, child := range children {
+		if child.UserID != user {
+			a.turnMu.Unlock()
+			apiError(w, http.StatusForbidden, "This chat has local delegations owned by another user")
+			return
+		}
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
+	if localChild && active != nil {
+		// 即使请求超时，也要保留原控制记录直到进程退出；父会话锁阻止此间续接。
+		active.cancel()
+		a.turnMu.Unlock()
+		select {
+		case <-active.done:
+		case <-ctx.Done():
+			apiError(w, 409, "Local delegated tasks have not finished stopping")
+			return
+		}
+		a.turnMu.Lock()
+		if a.closing || a.updating || ctx.Err() != nil {
+			a.turnMu.Unlock()
+			apiError(w, 409, "Could not delete chat")
+			return
+		}
+	}
 	ctx, control := a.registerTurn(ctx, chat.ID, "delete:"+chatmodel.NewID())
+	var running []<-chan struct{}
+	for _, child := range children {
+		if pending := a.activeTurns[child.ID]; pending != nil {
+			pending.cancel()
+			running = append(running, pending.done)
+		}
+	}
 	a.turns.Add(1)
 	a.turnMu.Unlock()
 	defer a.turns.Done()
 	defer a.releaseTurn(chat.ID, control)
-	if chat.NativeSessionID != "" {
-		if chat.Backend == chatmodel.BackendClaude {
-			path, err := a.store.nativeTranscriptPath(chat)
-			if err != nil {
-				apiError(w, 502, "Could not delete chat")
-				return
-			}
-			chat.NativeSessionPath = path
-		}
-		if err := deleter.DeleteSession(ctx, agent.AgentRequest{
-			ChatID: chat.ID, Backend: chat.Backend,
-			NativeSessionID: chat.NativeSessionID, NativeSessionPath: chat.NativeSessionPath,
-		}); err != nil {
-			apiError(w, 502, "Could not delete chat")
+	for _, done := range running {
+		select {
+		case <-done:
+		case <-ctx.Done():
+			apiError(w, 409, "Local delegated tasks have not finished stopping")
 			return
 		}
+	}
+	// Re-read the child's native ID after the runner has fully exited.
+	for i, child := range children {
+		if latest, ok := a.store.getSession(child.ID); ok {
+			children[i] = latest
+		} else {
+			apiError(w, 500, "Could not inspect the delegated conversation")
+			return
+		}
+		if err := a.deleteNativeChat(ctx, deleter, &children[i]); err != nil && !errors.Is(err, os.ErrNotExist) {
+			apiError(w, 502, "Could not delete a delegated conversation")
+			return
+		}
+		// Persist each successful deletion so repeating the parent operation
+		// after a later failure does not depend on an already removed transcript.
+		if err := a.store.removeDeletedSession(children[i]); err != nil {
+			apiError(w, 500, "Could not remove the delegated conversation records")
+			return
+		}
+		a.clearDeletedChatResult(child.ID)
+	}
+	if localChild {
+		chat, ok = a.store.getSession(chat.ID)
+		if !ok || !sessionCapabilities(chat, user, a.store.CanControlChat(user, chat.ID)).delete {
+			apiError(w, 404, "聊天不存在")
+			return
+		}
+	}
+	if err := a.deleteNativeChat(ctx, deleter, &chat); err != nil && !(localChild && errors.Is(err, os.ErrNotExist)) {
+		apiError(w, 502, "Could not delete chat")
+		return
 	}
 	refreshErr := a.store.syncLocalSessionsContext(ctx, true)
 	a.store.localScanMu.Lock()
@@ -66,9 +140,7 @@ func (a *App) deleteChatResponse(w http.ResponseWriter, r *http.Request, user st
 		apiError(w, 500, "Chat was deleted, but Spool could not remove its local records")
 		return
 	}
-	a.liveMu.Lock()
-	delete(a.completed, chat.ID)
-	a.liveMu.Unlock()
+	a.clearDeletedChatResult(chat.ID)
 	if refreshErr != nil || !listed {
 		apiError(w, 502, "Chat was deleted, but the native session list could not be refreshed")
 		return
@@ -79,6 +151,47 @@ func (a *App) deleteChatResponse(w http.ResponseWriter, r *http.Request, user st
 		return
 	}
 	apiJSON(w, 200, navigation)
+}
+
+func (a *App) deleteNativeChat(ctx context.Context, deleter agent.SessionDeleter, chat *chatmodel.Session) error {
+	if chat.NativeSessionID == "" {
+		return nil
+	}
+	if chat.Backend == chatmodel.BackendClaude {
+		path, err := a.store.nativeTranscriptPath(*chat)
+		if err != nil {
+			return err
+		}
+		chat.NativeSessionPath = path
+	}
+	return deleter.DeleteSession(ctx, agent.AgentRequest{
+		ChatID: chat.ID, Backend: chat.Backend,
+		NativeSessionID: chat.NativeSessionID, NativeSessionPath: chat.NativeSessionPath,
+	})
+}
+
+func (a *App) clearDeletedChatResult(id string) {
+	a.liveMu.Lock()
+	defer a.liveMu.Unlock()
+	delete(a.completed, id)
+}
+
+func (s *Store) localDelegationChildren(parent string) ([]chatmodel.Session, error) {
+	rows, err := s.db.Query(`SELECT `+sessionColumns+` FROM sessions WHERE id IN
+		(SELECT chat_id FROM local_delegation_chats WHERE origin_chat=?) ORDER BY id`, parent)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var children []chatmodel.Session
+	for rows.Next() {
+		child, err := scanSession(rows)
+		if err != nil {
+			return nil, err
+		}
+		children = append(children, child)
+	}
+	return children, rows.Err()
 }
 
 func (s *Store) removeDeletedSession(chat chatmodel.Session) error {
@@ -101,6 +214,15 @@ func (s *Store) removeDeletedSession(chat chatmodel.Session) error {
 	}
 	if _, err = tx.Exec(`UPDATE automation_runs SET chat_id='' WHERE chat_id=?`, chat.ID); err != nil {
 		return err
+	}
+	if chat.OriginKind == localAgentOrigin {
+		if _, err = tx.Exec(`DELETE FROM federation_agent_collaborators WHERE server_id=? AND task_id IN
+			(SELECT id FROM federation_agent_tasks WHERE peer_id=? AND chat_id=?)`, localAgentServer, localAgentServer, chat.ID); err != nil {
+			return err
+		}
+		if _, err = tx.Exec(`DELETE FROM federation_agent_calls WHERE peer_id=? AND json_extract(body,'$.task.conversation_id')=?`, localAgentServer, chat.ID); err != nil {
+			return err
+		}
 	}
 	if _, err = tx.Exec(`DELETE FROM federation_agent_calls WHERE origin_chat=?`, chat.ID); err != nil {
 		return err

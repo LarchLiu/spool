@@ -65,10 +65,38 @@ CREATE TABLE IF NOT EXISTS federation_agent_tasks(
  UNIQUE(peer_id,subject,request_id)
 );
 CREATE INDEX IF NOT EXISTS federation_agent_conversations ON federation_agent_tasks(peer_id,subject,origin_chat,chat_id);
+CREATE INDEX IF NOT EXISTS federation_agent_task_chat ON federation_agent_tasks(chat_id,peer_id);
+CREATE TABLE IF NOT EXISTS federation_agent_task_messages(
+ task_id TEXT NOT NULL REFERENCES federation_agent_tasks(id) ON DELETE CASCADE,
+ direction INTEGER NOT NULL CHECK(direction IN (1,2)), sequence INTEGER NOT NULL CHECK(sequence>0),
+ message TEXT NOT NULL CHECK(length(CAST(message AS BLOB)) BETWEEN 1 AND 2048), created_at INTEGER NOT NULL,
+ PRIMARY KEY(task_id,direction,sequence)
+);
+CREATE TABLE IF NOT EXISTS local_delegation_chats(
+ chat_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+ origin_chat TEXT NOT NULL,user_id TEXT NOT NULL REFERENCES users(id)
+);
+CREATE TABLE IF NOT EXISTS federation_agent_collaborators(
+ server_id TEXT NOT NULL, request_id TEXT NOT NULL, task_id TEXT, origin_chat TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+ origin_turn TEXT NOT NULL, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, login_hash TEXT NOT NULL,
+ label TEXT NOT NULL, peer_generation TEXT NOT NULL, backend TEXT NOT NULL, project_id TEXT NOT NULL,
+ fingerprint TEXT NOT NULL DEFAULT '', detached INTEGER NOT NULL DEFAULT 0,
+ PRIMARY KEY(server_id,user_id,request_id), UNIQUE(server_id,task_id)
+);
+CREATE INDEX IF NOT EXISTS federation_agent_collaboration ON federation_agent_collaborators(user_id,origin_chat,origin_turn,label);
+CREATE TABLE IF NOT EXISTS federation_agent_peer_messages(
+ server_id TEXT NOT NULL, task_id TEXT NOT NULL, sequence INTEGER NOT NULL,
+ sender_server TEXT NOT NULL, sender_task TEXT NOT NULL, nonce TEXT NOT NULL,
+ message TEXT NOT NULL CHECK(length(CAST(message AS BLOB)) BETWEEN 1 AND 2048), created_at INTEGER NOT NULL,
+ PRIMARY KEY(server_id,task_id,sequence), UNIQUE(sender_server,sender_task,nonce),
+ FOREIGN KEY(server_id,task_id) REFERENCES federation_agent_collaborators(server_id,task_id) ON DELETE CASCADE
+);
 CREATE TABLE IF NOT EXISTS federation_agent_calls(
  user_id TEXT NOT NULL REFERENCES users(id),origin_chat TEXT NOT NULL,peer_id TEXT NOT NULL,request_id TEXT NOT NULL,
  body TEXT NOT NULL,updated_at INTEGER NOT NULL,PRIMARY KEY(user_id,peer_id,request_id)
 );
+CREATE INDEX IF NOT EXISTS federation_agent_calls_recent ON federation_agent_calls(user_id,origin_chat,updated_at,peer_id,request_id);
+CREATE INDEX IF NOT EXISTS federation_agent_calls_local_recent ON federation_agent_calls(user_id,origin_chat,updated_at,request_id) WHERE peer_id='local';
 `
 
 const (

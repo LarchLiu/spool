@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -17,11 +18,27 @@ import (
 	chatmodel "spool/internal/model"
 )
 
-const federationAgentAction = "agent"
+const (
+	federationAgentAction                = "agent"
+	federationAgentCollaborativeDelegate = "delegate-collaboration"
+	federationAgentRecoverDelegate       = "delegate-recover"
+	federationAgentWorkspaceDelegate     = "delegate-workspace"
+	federationAgentWorkspaceRecover      = "delegate-recover-workspace"
+	federationAgentWorkspaceCapability   = "workspace-selection"
+)
 
 // Room for a full message (128 KiB) and context (64 KiB) with JSON escaping,
 // below the signed envelope's federationWireMaxBody between servers.
-const remoteAgentMaxBody = 512 << 10
+const (
+	remoteAgentMaxBody               = 512 << 10
+	federationAgentClientWaitSeconds = 25
+)
+
+var (
+	errFederationAgentUnknown     = errors.New(federationUnknownOperation)
+	errRemoteAgentPriorNotFound   = errors.New("No prior remote task exists for this request ID")
+	errRemoteWorkspaceUnsupported = errors.New("Remote server does not support delegation workspace selection")
+)
 
 // Origin fields are supplied by the local server, never by an MCP caller.
 // They constrain a delegated agent to the remote conversations of its parent.
@@ -37,9 +54,12 @@ type federationAgentPayload struct {
 	Message      string            `json:"message,omitempty"`
 	Context      string            `json:"context,omitempty"`
 	Conversation string            `json:"conversation_id,omitempty"`
+	WorkspaceID  string            `json:"workspace_id,omitempty"`
 	TaskID       string            `json:"task_id,omitempty"`
 	RequestID    string            `json:"request_id,omitempty"`
+	Recipient    *agentTaskPeerRef `json:"recipient,omitempty"`
 	Before       string            `json:"before,omitempty"`
+	After        string            `json:"after,omitempty"`
 	Limit        int               `json:"limit,omitempty"`
 	// Seconds a task query may stay open on the target. Set by the calling
 	// server; one waiting exchange replaces a ticket redemption per poll.
@@ -54,6 +74,7 @@ type remoteAgentTask struct {
 	RequestID    string            `json:"request_id"`
 	TurnID       string            `json:"turn_id,omitempty"`
 	Conversation string            `json:"conversation_id"`
+	WorkspaceID  string            `json:"workspace_id,omitempty"`
 	Project      string            `json:"project_id"`
 	ProjectName  string            `json:"project_name,omitempty"`
 	Backend      chatmodel.Backend `json:"agent"`
@@ -62,12 +83,13 @@ type remoteAgentTask struct {
 	Status       string            `json:"status"`
 	// Text is a completed answer. Progress is display-only and must never be
 	// returned as a delegated result in the calling model's tool context.
-	Text      string                     `json:"text,omitempty"`
-	Progress  string                     `json:"progress,omitempty"`
-	Truncated bool                       `json:"truncated,omitempty"`
-	Error     string                     `json:"error,omitempty"`
-	Approval  *chatmodel.ApprovalRequest `json:"pending_approval,omitempty"`
-	UpdatedAt int64                      `json:"updated_at"`
+	Text              string                     `json:"text,omitempty"`
+	Progress          string                     `json:"progress,omitempty"`
+	Truncated         bool                       `json:"truncated,omitempty"`
+	Error             string                     `json:"error,omitempty"`
+	Approval          *chatmodel.ApprovalRequest `json:"pending_approval,omitempty"`
+	UpdatedAt         int64                      `json:"updated_at"`
+	CollaborationTurn string                     `json:"collaboration_turn,omitempty"`
 }
 
 type remoteAgentCall struct {
@@ -82,8 +104,9 @@ type remoteAgentCall struct {
 
 type remoteAgentOperation struct {
 	federationAgentPayload
-	Server      string `json:"server"`
-	WaitSeconds int    `json:"wait_seconds,omitempty"`
+	Server        string `json:"server"`
+	WaitSeconds   int    `json:"wait_seconds,omitempty"`
+	Collaboration string `json:"collaboration,omitempty"`
 }
 
 // keyedMutex serializes callers that share a key and lets all others proceed.
@@ -120,14 +143,31 @@ func (k *keyedMutex) lock(key string) (unlock func()) {
 	}
 }
 
-func (a *App) receiveFederationAgent(ctx context.Context, peer FederationPeer, ticket string, request federationAgentPayload) *federationAgentPayload {
+func (a *App) receiveFederationAgent(ctx context.Context, peer FederationPeer, ticket, nonce string, request federationAgentPayload) *federationAgentPayload {
 	answer := &federationAgentPayload{Operation: request.Operation}
 	fail := func(err error) *federationAgentPayload {
 		answer.Result = nil
 		answer.Error = err.Error()
 		return answer
 	}
-	if request.Result != nil || request.Error != "" || !peer.Accept || request.OriginChat != "" && !chatmodel.ValidID(request.OriginChat) || request.OriginTurn != "" && !chatmodel.ValidID(request.OriginTurn) || (request.Operation == "approve") != (request.Approval != nil) {
+	if request.Result != nil || request.Error != "" || request.OriginChat != "" && !chatmodel.ValidID(request.OriginChat) || request.OriginTurn != "" && !chatmodel.ValidID(request.OriginTurn) || (request.Operation == "approve") != (request.Approval != nil) {
+		return fail(errFederationDenied)
+	}
+	// 协作请求来自运行子任务的宿主。Value 是与该对端绑定的源会话引用，
+	// 不是登录票据；只允许访问本机记录的同组任务。
+	switch request.Operation {
+	case "peer-list", "peer-send", "peer-inbox":
+		result, err := a.remoteAgentCollaboration(ctx, peer, ticket, nonce, request)
+		if err != nil {
+			return fail(err)
+		}
+		answer.Result, err = marshalFederationCodeMode(result)
+		if err != nil {
+			return fail(err)
+		}
+		return answer
+	}
+	if !peer.Accept || request.Recipient != nil {
 		return fail(errFederationDenied)
 	}
 	// Each operation redeems a new, one-use ticket. No long-lived remote cookie
@@ -136,6 +176,15 @@ func (a *App) receiveFederationAgent(ctx context.Context, peer FederationPeer, t
 	verified, err := a.federationCall(ctx, peer, federationRedeem, ticket)
 	if err != nil || verified.Subject == nil {
 		return fail(errFederationDenied)
+	}
+	if request.Operation == federationAgentWorkspaceCapability {
+		// 探测只返回协议支持情况，不创建联邦用户，也不读取项目。
+		current, err := federationPeer(a.store.db, peer.ID)
+		if err != nil || !current.Accept || current.generation != peer.generation {
+			return fail(errFederationDenied)
+		}
+		answer.Result = json.RawMessage(`true`)
+		return answer
 	}
 	identity, known := a.store.federationAgentIdentity(peer, *verified.Subject, checked)
 	if !known {
@@ -153,16 +202,16 @@ func (a *App) receiveFederationAgent(ctx context.Context, peer FederationPeer, t
 	// A write may have waited for a prior request, CLI discovery, or the turn
 	// lock since the original ticket was redeemed. Recheck target-side trust
 	// and the same federated account at the mutation boundary.
-	authorizeWrite := func() error {
+	authorize := func(ctx context.Context, q federationQuery) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		current, err := federationPeer(a.store.db, peer.ID)
+		current, err := federationPeer(q, peer.ID)
 		if err != nil || current.generation != peer.generation || !current.Accept {
 			return errFederationDenied
 		}
 		var active bool
-		err = a.store.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM federation_users f JOIN users u ON u.id=f.user_id
+		err = q.QueryRow(`SELECT EXISTS(SELECT 1 FROM federation_users f JOIN users u ON u.id=f.user_id
 			WHERE f.peer_id=? AND f.subject=? AND u.id=? AND u.disabled=0
 			AND NOT EXISTS(SELECT 1 FROM federation_revocations WHERE peer_id=f.peer_id AND source_ref=?)
 			AND NOT EXISTS(SELECT 1 FROM federation_user_access_revocations WHERE peer_id=f.peer_id AND subject=f.subject AND revoked_at>=?))`,
@@ -171,6 +220,11 @@ func (a *App) receiveFederationAgent(ctx context.Context, peer FederationPeer, t
 			return errFederationDenied
 		}
 		return nil
+	}
+	authorizeWrite := func() error { return authorize(ctx, a.store.db) }
+	if requiresFederationWorkspace(request.Operation) != (request.WorkspaceID != "") ||
+		request.WorkspaceID != "" && !validDelegationWorkspaceID(request.WorkspaceID) {
+		return fail(errDelegationWorkspaceUnavailable)
 	}
 	var result any
 	switch request.Operation {
@@ -191,15 +245,40 @@ func (a *App) receiveFederationAgent(ctx context.Context, peer FederationPeer, t
 		if err == nil && request.Operation == federationAgentsPage {
 			result, err = federationCodeModeAgents(agents, request)
 		}
+	case "workspaces":
+		if !a.store.CanAccessProject(identity.User.ID, request.Project) {
+			return fail(errors.New("Project access denied"))
+		}
+		project, err := a.store.Project(request.Project)
+		if err != nil {
+			return fail(errors.New("Project access denied"))
+		}
+		page, err := a.store.delegationWorkspacePage(ctx, project, request.Before, request.Limit)
+		if err != nil {
+			return fail(err)
+		}
+		if err := authorizeWrite(); err != nil || !a.store.CanAccessProject(identity.User.ID, request.Project) {
+			return fail(errFederationDenied)
+		}
+		result = page
 	case "permissions":
 		if !a.store.CanAccessProject(identity.User.ID, request.Project) || !a.enabled(request.Backend) {
 			return fail(errors.New("Project or agent access denied"))
 		}
 		result, err = a.permissionCatalog(ctx, chatmodel.Session{ID: chatmodel.NewID(), ProjectID: request.Project, Backend: request.Backend})
-	case "delegate":
-		result, err = a.delegateFederationAgent(ctx, peer, identity, request, authorizeWrite)
+	case "delegate", federationAgentCollaborativeDelegate, federationAgentRecoverDelegate, federationAgentWorkspaceDelegate, federationAgentWorkspaceRecover:
+		if (isFederationCollaborationDelegate(request.Operation) || request.Operation == federationAgentWorkspaceRecover || request.Operation == federationAgentWorkspaceDelegate && request.OriginTurn != "") &&
+			(request.OriginTurn == "" || request.OriginChat == "" || chatmodel.ParseSlashCommand(request.Message) != nil) {
+			return fail(errFederationDenied)
+		}
+		if requiresFederationWorkspace(request.Operation) && request.OriginChat == "" || request.OriginTurn != "" && request.Permission != "" {
+			return fail(errFederationDenied)
+		}
+		result, err = a.delegateFederationAgent(ctx, peer, identity, request, *verified.Subject, checked, func(ctx context.Context) error { return authorize(ctx, a.store.db) })
 	case "task", "cancel":
 		result, err = a.awaitFederationAgentTask(ctx, peer.ID, verified.Subject.ID, identity.User.ID, request, authorizeWrite)
+	case "send", "inbox":
+		result, err = a.parentAgentTaskMessages(ctx, peer.ID, verified.Subject.ID, identity.User.ID, request, func(tx *sql.Tx) error { return authorize(ctx, tx) })
 	case "approve":
 		var task remoteAgentTask
 		request.Operation = "task"
@@ -226,6 +305,11 @@ func (a *App) receiveFederationAgent(ctx context.Context, peer FederationPeer, t
 	if err != nil {
 		return fail(err)
 	}
+	// 旧操作的回执保持旧格式；只有双方认识的新委派操作才返回组回合。
+	if task, ok := result.(remoteAgentTask); ok && !isFederationCollaborationDelegate(request.Operation) && !requiresFederationWorkspace(request.Operation) {
+		task.CollaborationTurn = ""
+		result = task
+	}
 	answer.Result, err = json.Marshal(result)
 	if err != nil || len(answer.Result) > 640<<10 {
 		return fail(errors.New(federationResultTooLarge))
@@ -233,7 +317,28 @@ func (a *App) receiveFederationAgent(ctx context.Context, peer FederationPeer, t
 	return answer
 }
 
-func (a *App) delegateFederationAgent(ctx context.Context, peer FederationPeer, identity authIdentity, request federationAgentPayload, authorizeWrite func() error) (remoteAgentTask, error) {
+func isFederationCollaborationDelegate(operation string) bool {
+	return operation == federationAgentCollaborativeDelegate || operation == federationAgentRecoverDelegate
+}
+
+func requiresFederationWorkspace(operation string) bool {
+	return operation == federationAgentWorkspaceDelegate || operation == federationAgentWorkspaceRecover
+}
+
+func isFederationRecovery(operation string) bool {
+	return operation == federationAgentRecoverDelegate || operation == federationAgentWorkspaceRecover
+}
+
+// Negotiation and the source turn are not part of the task identity, so
+// old-protocol retries use the same fingerprint and cannot execute twice.
+func federationDelegationFingerprint(request federationAgentPayload) string {
+	request.OriginTurn, request.Operation = "", "delegate"
+	encoded, _ := json.Marshal(request)
+	fingerprint := sha256.Sum256(encoded)
+	return hex.EncodeToString(fingerprint[:])
+}
+
+func (a *App) delegateFederationAgent(ctx context.Context, peer FederationPeer, identity authIdentity, request federationAgentPayload, source federationSubject, checked time.Time, authorizeWrite func(context.Context) error) (remoteAgentTask, error) {
 	var empty remoteAgentTask
 	if !chatmodel.ValidID(request.RequestID) || !request.Backend.Valid() || len(request.Context) > 64<<10 {
 		return empty, errors.New("Invalid remote agent request")
@@ -241,7 +346,7 @@ func (a *App) delegateFederationAgent(ctx context.Context, peer FederationPeer, 
 	// Only retries of one request must not race each other. Permission
 	// discovery below can take many seconds; other callers do not wait for it.
 	defer a.federationAgentLocks.lock(peer.ID + "\n" + identity.User.SourceUserID + "\n" + request.RequestID)()
-	if err := authorizeWrite(); err != nil {
+	if err := authorizeWrite(ctx); err != nil {
 		return empty, err
 	}
 	if err := validateMessage(request.Message, 0); err != nil {
@@ -262,16 +367,13 @@ func (a *App) delegateFederationAgent(ctx context.Context, peer FederationPeer, 
 	if err := validateGoalInput(messageInput{Message: prompt, allowGoalControl: true}); err != nil {
 		return empty, err
 	}
-	// Discovery can be stale. Both new and continued delegations require the
-	// current project permission, including retries through the MCP endpoint.
-	if !a.store.CanCreateChat(identity.User.ID, request.Project) {
+	key := federationDelegationFingerprint(request)
+	recoverOnly := isFederationRecovery(request.Operation)
+	// The ordinary delegate operation retains its create requirement even on
+	// retries. Only the recovery operation cannot start a turn at all.
+	if !recoverOnly && !a.store.CanCreateChat(identity.User.ID, request.Project) {
 		return empty, errors.New("Project does not allow creating agent conversations")
 	}
-	fingerprintInput := request
-	fingerprintInput.OriginTurn = ""
-	encoded, _ := json.Marshal(fingerprintInput)
-	fingerprint := sha256.Sum256(encoded)
-	key := hex.EncodeToString(fingerprint[:])
 	var priorID, priorKey string
 	var unstarted *remoteAgentTask
 	err := a.store.db.QueryRow(`SELECT id,fingerprint FROM federation_agent_tasks WHERE peer_id=? AND subject=? AND request_id=?`, peer.ID, identity.User.SourceUserID, request.RequestID).Scan(&priorID, &priorKey)
@@ -282,14 +384,19 @@ func (a *App) delegateFederationAgent(ctx context.Context, peer FederationPeer, 
 		query := request
 		query.TaskID, query.Operation = priorID, "task"
 		prior, err := a.federationAgentTask(peer.ID, identity.User.SourceUserID, identity.User.ID, query, nil)
-		if err != nil || prior.Status != "failed" || prior.TurnID != "" {
-			return prior, err
+		if err != nil {
+			return empty, err
+		}
+		if recoverOnly || prior.Status != "failed" || prior.TurnID != "" {
+			return prior, authorizeWrite(ctx)
 		}
 		// The earlier attempt was refused before any turn began, so nothing ran.
 		// The retry runs now, in the conversation that attempt reserved.
 		unstarted = &prior
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return empty, err
+	} else if recoverOnly {
+		return empty, errRemoteAgentPriorNotFound
 	}
 	if err := chatmodel.ValidateCodexOptions(chatmodel.CodexOptions{Model: request.Model, ReasoningEffort: request.Effort}); err != nil {
 		return empty, err
@@ -323,6 +430,7 @@ func (a *App) delegateFederationAgent(ctx context.Context, peer FederationPeer, 
 		return empty, err
 	}
 	var chat chatmodel.Session
+	newChat := request.Conversation == "" && unstarted == nil
 	if request.Conversation != "" {
 		if !a.remoteConversationAllowed(peer.ID, identity.User.SourceUserID, identity.User.ID, request.OriginChat, request.Conversation) {
 			return empty, errors.New("Remote conversation access denied")
@@ -341,16 +449,45 @@ func (a *App) delegateFederationAgent(ctx context.Context, peer FederationPeer, 
 			return *unstarted, nil
 		}
 	} else {
-		chat = chatmodel.Session{ID: chatmodel.NewID(), ProjectID: request.Project, Backend: request.Backend}
+		now := time.Now().UnixMilli()
+		chat = chatmodel.Session{ID: chatmodel.NewID(), UserID: identity.User.ID, ProjectID: request.Project, Backend: request.Backend, Title: "New chat", Status: chatmodel.StatusReady, CreatedAt: now, UpdatedAt: now, OriginKind: "user"}
 	}
-	catalog, err := a.permissionCatalog(ctx, chat)
+	project, err := a.store.Project(request.Project)
+	if err != nil {
+		return empty, errors.New("Project access denied")
+	}
+	var workspace delegationWorkspace
+	if newChat {
+		workspace, err = a.store.resolveDelegationWorkspace(ctx, project, request.WorkspaceID)
+	} else {
+		var directory string
+		err = a.store.db.QueryRowContext(ctx, `SELECT directory FROM session_workspaces WHERE session_id=?`, chat.ID).Scan(&directory)
+		if err == nil || errors.Is(err, sql.ErrNoRows) {
+			workspace, err = a.store.delegationWorkspaceForDirectory(ctx, project, directory)
+		}
+		if err == nil && request.WorkspaceID != "" && request.WorkspaceID != workspace.ID {
+			return empty, errors.New("Workspace does not match the existing conversation")
+		}
+	}
+	if err != nil {
+		if errors.Is(err, errDelegationWorktreeListing) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return empty, err
+		}
+		return empty, errDelegationWorkspaceUnavailable
+	}
+	workspaceInfo, err := os.Stat(workspace.Directory)
+	if err != nil || !workspaceInfo.IsDir() {
+		return empty, errDelegationWorkspaceUnavailable
+	}
+	catalog, err := a.permissionCatalogForDirectory(ctx, chat, workspace.Directory)
 	if err != nil {
 		return empty, errors.New("Remote permission discovery is unavailable")
 	}
 	permission := request.Permission
 	if permission == "" {
+		// 普通远端续接沿用会话当前模式，MCP 委派则使用项目默认模式。
 		permission = catalog.Current
-		if permission == "" {
+		if request.OriginTurn != "" || permission == "" {
 			permission = catalog.Default
 		}
 	}
@@ -362,8 +499,8 @@ func (a *App) delegateFederationAgent(ctx context.Context, peer FederationPeer, 
 	if err := a.turnStartRefusal(); err != nil {
 		return empty, err
 	}
-	authorizeStart := func() error {
-		if err := authorizeWrite(); err != nil {
+	authorizeStart := func(ctx context.Context, existing bool) error {
+		if err := authorizeWrite(ctx); err != nil {
 			return err
 		}
 		if !a.store.CanCreateChat(identity.User.ID, request.Project) {
@@ -372,33 +509,40 @@ func (a *App) delegateFederationAgent(ctx context.Context, peer FederationPeer, 
 		if !a.enabled(request.Backend) {
 			return errors.New("Selected agent is unavailable")
 		}
-		if (request.Conversation != "" || unstarted != nil) && !a.store.CanControlChat(identity.User.ID, chat.ID) {
+		if existing && !a.store.CanControlChat(identity.User.ID, chat.ID) {
 			return errors.New("Remote conversation is read-only")
 		}
 		return nil
 	}
-	if err := authorizeStart(); err != nil {
+	checkWorkspace := func(ctx context.Context) error {
+		current, err := a.store.Project(request.Project)
+		if err != nil {
+			return errDelegationWorkspaceUnavailable
+		}
+		registered, err := a.store.delegationWorkspaceForDirectory(ctx, current, workspace.Directory)
+		if err != nil || registered.ID != workspace.ID || registered.Directory != workspace.Directory {
+			return errDelegationWorkspaceUnavailable
+		}
+		info, err := os.Stat(registered.Directory)
+		if err != nil || !os.SameFile(workspaceInfo, info) {
+			return errDelegationWorkspaceUnavailable
+		}
+		return nil
+	}
+	if err := checkWorkspace(ctx); err != nil {
 		return empty, err
 	}
-	if request.Conversation == "" && unstarted == nil {
-		chat, err = a.store.CreateChat(identity.User.ID, request.Project, request.Backend)
-		if err != nil {
-			return empty, err
-		}
+	if err := authorizeStart(ctx, !newChat); err != nil {
+		return empty, err
 	}
-	task := remoteAgentTask{ID: chatmodel.NewID(), RequestID: request.RequestID, Conversation: chat.ID, Project: chat.ProjectID, Backend: chat.Backend, Model: request.Model, Effort: request.Effort, Status: "running", UpdatedAt: time.Now().UnixMilli()}
-	if project, err := a.store.Project(chat.ProjectID); err == nil {
-		task.ProjectName = project.Name
+	task := remoteAgentTask{ID: chatmodel.NewID(), RequestID: request.RequestID, Conversation: chat.ID, WorkspaceID: workspace.ID, Project: chat.ProjectID, ProjectName: project.Name, Backend: chat.Backend, Model: request.Model, Effort: request.Effort, Status: "running", UpdatedAt: time.Now().UnixMilli()}
+	if request.Operation == federationAgentCollaborativeDelegate || request.Operation == federationAgentWorkspaceDelegate {
+		task.CollaborationTurn = request.OriginTurn
 	}
 	if unstarted != nil {
 		task.ID = unstarted.ID
-		body, _ := json.Marshal(task)
-		_, err = a.store.db.Exec(`UPDATE federation_agent_tasks SET origin_turn=?,state=?,body=? WHERE id=?`, request.OriginTurn, task.Status, string(body), task.ID)
-	} else {
-		body, _ := json.Marshal(task)
-		_, err = a.store.db.Exec(`INSERT INTO federation_agent_tasks VALUES(?,?,?,?,?,?,?,?,?,?,?)`, task.ID, peer.ID, identity.User.SourceUserID, request.OriginChat, request.OriginTurn, request.RequestID, key, chat.ID, task.Status, string(body), task.UpdatedAt)
 	}
-	if err != nil {
+	if err := a.store.saveFederationAgentTaskAdmission(ctx, peer.ID, identity.User.SourceUserID, request, key, chat, workspace.Directory, task, newChat, unstarted != nil); err != nil {
 		return empty, err
 	}
 	taskForRun := task
@@ -429,9 +573,29 @@ func (a *App) delegateFederationAgent(ctx context.Context, peer FederationPeer, 
 		_, _ = a.store.db.Exec(`UPDATE federation_agent_tasks SET state=?,body=? WHERE id=?`, task.Status, string(body), task.ID)
 		a.store.changes.publish(changeNavigation)
 	}
-	err = authorizeStart()
+	input := messageInput{userID: identity.User.ID, Message: prompt, PermissionMode: permission, allowGoalControl: true, agentStarted: started, agentFinished: completed}
+	if request.OriginTurn != "" && chatmodel.ParseSlashCommand(request.Message) == nil {
+		input.agentTaskMessages = &agentTaskMessageScope{
+			task: task.ID, peer: peer.ID, peerGeneration: peer.generation, subject: source.ID, parent: request.OriginChat, user: identity.User.ID,
+			sourceRef: source.SourceRef, sourceCheckedAt: checked.UnixMilli(), sourceExpiresAt: checked.UnixMilli() + source.Remaining,
+			collaborationTurn: task.CollaborationTurn,
+		}
+	}
+	err = authorizeStart(ctx, true)
 	if err == nil {
-		err = a.startTurnWithCallback(chat, messageInput{userID: identity.User.ID, Message: prompt, PermissionMode: permission, allowGoalControl: true, agentStarted: started, agentFinished: completed}, chatmodel.CodexOptions{Model: request.Model, ReasoningEffort: request.Effort}, nil)
+		guard := federationDelegationGuard(func(ctx context.Context, directory string) error {
+			var pinned string
+			if directory != workspace.Directory || a.store.db.QueryRowContext(ctx, `SELECT directory FROM session_workspaces WHERE session_id=?`, chat.ID).Scan(&pinned) != nil || pinned != workspace.Directory {
+				return errDelegationWorkspaceUnavailable
+			}
+			if err := checkWorkspace(ctx); err != nil {
+				return err
+			}
+			return authorizeStart(ctx, true)
+		})
+		// The accepted turn outlives the signed HTTP exchange.
+		runContext := context.WithValue(context.Background(), federationDelegationGuardKey{}, guard)
+		err = a.startTurnWithContext(runContext, chat, input, chatmodel.CodexOptions{Model: request.Model, ReasoningEffort: request.Effort}, nil)
 	}
 	if err != nil {
 		// No turn began: the receipt keeps an empty turn_id, which lets the
@@ -441,6 +605,47 @@ func (a *App) delegateFederationAgent(ctx context.Context, peer FederationPeer, 
 		_, _ = a.store.db.Exec(`UPDATE federation_agent_tasks SET state=?,body=? WHERE id=?`, task.Status, string(body), task.ID)
 	}
 	return task, nil
+}
+
+type federationDelegationGuardKey struct{}
+type federationDelegationGuard func(ctx context.Context, directory string) error
+
+// Admit the task and pin its directory together. Older conversations did not
+// pin the project directory; their first new execution pins the resolved root.
+func (s *Store) saveFederationAgentTaskAdmission(ctx context.Context, peer, subject string, request federationAgentPayload, fingerprint string, chat chatmodel.Session, directory string, task remoteAgentTask, newChat, retry bool) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if newChat {
+		if err := insertSession(tx, chat); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO session_workspaces(session_id,directory) VALUES(?,?) ON CONFLICT(session_id) DO NOTHING`, chat.ID, directory); err != nil {
+		return err
+	}
+	var pinned string
+	if err := tx.QueryRowContext(ctx, `SELECT directory FROM session_workspaces WHERE session_id=?`, chat.ID).Scan(&pinned); err != nil || pinned != directory {
+		return errDelegationWorkspaceUnavailable
+	}
+	body, _ := json.Marshal(task)
+	if retry {
+		_, err = tx.ExecContext(ctx, `UPDATE federation_agent_tasks SET origin_turn=?,state=?,body=? WHERE id=?`, request.OriginTurn, task.Status, string(body), task.ID)
+	} else {
+		_, err = tx.ExecContext(ctx, `INSERT INTO federation_agent_tasks VALUES(?,?,?,?,?,?,?,?,?,?,?)`, task.ID, peer, subject, request.OriginChat, request.OriginTurn, request.RequestID, fingerprint, chat.ID, task.Status, string(body), task.UpdatedAt)
+	}
+	if err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if newChat {
+		s.changes.publish(changeNavigation)
+	}
+	return nil
 }
 
 // turnStartRefusal reports why no turn can start on this server right now.
@@ -459,7 +664,11 @@ func (a *App) turnStartRefusal() error {
 // awaitFederationAgentTask answers a task query, holding it open while the
 // task runs for as long as the caller asked. Access is checked on every look.
 func (a *App) awaitFederationAgentTask(ctx context.Context, peer, subject, user string, request federationAgentPayload, authorizeWrite func() error) (remoteAgentTask, error) {
-	deadline := time.Now().Add(time.Duration(min(max(request.Wait, 0), federationAgentWaitSeconds)) * time.Second)
+	maxWait := federationAgentWaitSeconds
+	if peer == localAgentServer {
+		maxWait = federationAgentClientWaitSeconds
+	}
+	deadline := time.Now().Add(time.Duration(min(max(request.Wait, 0), maxWait)) * time.Second)
 	for {
 		task, err := a.federationAgentTask(peer, subject, user, request, authorizeWrite)
 		if err != nil || task.Status != "running" || !time.Now().Before(deadline) {
@@ -519,6 +728,12 @@ func remoteAgentFinalText(result agent.AgentResult) string {
 		previousID = part.ID
 	}
 	return text.String()
+}
+
+func (s *Store) isRemoteDelegatedChat(chat string) bool {
+	var delegated bool
+	err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM federation_agent_tasks WHERE chat_id=? AND peer_id<>?)`, chat, localAgentServer).Scan(&delegated)
+	return err != nil || delegated
 }
 
 func (a *App) remoteConversationAllowed(peer, subject, user, origin, chat string) bool {
@@ -583,7 +798,7 @@ func (a *App) federationAgentTask(peer, subject, user string, request federation
 		}
 		// Native transcript is authoritative. A crash can interrupt a task
 		// before its completion receipt is saved; never report it as running forever.
-		task.Status, task.Error = "interrupted", "Remote task interrupted; inspect history before retrying"
+		task.Status, task.Error = "interrupted", "Agent task interrupted; inspect history before retrying"
 		body, _ := json.Marshal(task)
 		_, _ = a.store.db.Exec(`UPDATE federation_agent_tasks SET state=?,body=? WHERE id=? AND state='running'`, task.Status, string(body), task.ID)
 	}
@@ -721,6 +936,36 @@ func (a *App) authorizeRemoteAgentSource(ctx context.Context, identity authIdent
 	return nil
 }
 
+func validateRemoteAgentWorkspace(operation remoteAgentOperation) error {
+	if operation.WorkspaceID != "" && (operation.Operation != "delegate" || !validDelegationWorkspaceID(operation.WorkspaceID)) {
+		return errors.New("workspace_id must identify a registered worktree and is only accepted for delegation")
+	}
+	return nil
+}
+
+func (a *App) probeRemoteWorkspaceSelection(ctx context.Context, identity authIdentity, peer FederationPeer, authorize func() error) error {
+	ticket, err := a.store.federationIssue(identity, peer.ID)
+	if err != nil {
+		return err
+	}
+	// v1 允许任意操作名称。仅发送该字段，旧端也能严格解码并验签。
+	probe := federationAgentPayload{Operation: federationAgentWorkspaceCapability}
+	answer, err := a.federationSendAuthorized(ctx, peer, federationMessage{Action: federationAgentAction, Value: ticket, Agent: &probe}, authorize)
+	if err != nil {
+		return fmt.Errorf("Could not verify remote delegation workspace support: %w", err)
+	}
+	if answer.Agent.Error == federationUnknownOperation && len(answer.Agent.Result) == 0 {
+		return errRemoteWorkspaceUnsupported
+	}
+	if answer.Agent.Error != "" {
+		return errors.New(answer.Agent.Error)
+	}
+	if string(answer.Agent.Result) != "true" {
+		return errors.New("Invalid remote workspace capability response")
+	}
+	return nil
+}
+
 func (a *App) remoteAgent(ctx context.Context, identity authIdentity, originChat, originTurn string, operation remoteAgentOperation) (json.RawMessage, error) {
 	return a.remoteAgentAuthorized(ctx, identity, originChat, originTurn, operation, nil)
 }
@@ -729,6 +974,16 @@ func (a *App) remoteAgent(ctx context.Context, identity authIdentity, originChat
 // API or signed wire payload. It is checked with the actual operation, since
 // a delegation (write) can turn into a task query (read) while waiting.
 func (a *App) remoteAgentAuthorized(ctx context.Context, identity authIdentity, originChat, originTurn string, operation remoteAgentOperation, authorizeTurn func(string) error) (json.RawMessage, error) {
+	switch operation.Operation {
+	case federationAgentCollaborativeDelegate, federationAgentRecoverDelegate, federationAgentWorkspaceDelegate, federationAgentWorkspaceRecover, federationAgentWorkspaceCapability, "peer-list", "peer-send", "peer-inbox":
+		return nil, errFederationDenied
+	}
+	if err := validateRemoteAgentWorkspace(operation); err != nil {
+		return nil, err
+	}
+	if operation.Recipient != nil || operation.Collaboration != "" && (authorizeTurn == nil || operation.Operation != "delegate" || !validAgentCollaborationLabel(operation.Collaboration)) {
+		return nil, errFederationDenied
+	}
 	if err := a.authorizeRemoteAgentSource(ctx, identity, originChat); err != nil {
 		return nil, err
 	}
@@ -737,7 +992,7 @@ func (a *App) remoteAgentAuthorized(ctx context.Context, identity authIdentity, 
 			return nil, err
 		}
 	}
-	if originChat == "" && operation.Operation != "servers" && operation.Operation != "projects" && operation.Operation != "agents" && operation.Operation != "permissions" && operation.Operation != "calls" {
+	if originChat == "" && operation.Operation != "servers" && operation.Operation != "projects" && operation.Operation != "agents" && operation.Operation != "permissions" && operation.Operation != "workspaces" && operation.Operation != "calls" {
 		return nil, errors.New("Select a parent conversation before calling a remote agent")
 	}
 	if operation.Operation == "servers" {
@@ -749,15 +1004,51 @@ func (a *App) remoteAgentAuthorized(ctx context.Context, identity authIdentity, 
 		return body, err
 	}
 	if operation.Operation == "calls" {
-		return a.remoteAgentCalls(identity.User.ID, originChat, originTurn == "")
+		return a.remoteAgentCalls(ctx, identity.User.ID, originChat, originTurn == "")
+	}
+	if (operation.Operation == "send" || operation.Operation == "inbox") && authorizeTurn == nil {
+		return nil, errors.New("Agent messages require the parent agent's active turn")
+	}
+	if operation.Server == localAgentServer {
+		return a.localAgentOperation(ctx, identity, originChat, originTurn, operation, authorizeTurn)
 	}
 	request := operation.federationAgentPayload
 	request.OriginChat, request.OriginTurn, request.Result, request.Error, request.Wait = originChat, originTurn, nil, "", 0
+	// 只有从已授权的主 Agent 回合发出的委派才能开启子任务留言。
+	if request.Operation == "delegate" && authorizeTurn == nil {
+		request.OriginTurn = ""
+	}
 	if request.Operation == "delegate" && request.RequestID == "" {
 		request.RequestID = chatmodel.NewID()
 	}
-	delegated := request
-	deadline := time.Now().Add(time.Duration(min(max(operation.WaitSeconds, 0), 25)) * time.Second)
+	wantsCollaboration := request.Operation == "delegate" && authorizeTurn != nil && chatmodel.ValidID(originTurn) && chatmodel.ParseSlashCommand(request.Message) == nil
+	if operation.Collaboration != "" && !wantsCollaboration {
+		return nil, errors.New("An explicit collaboration group requires a peer-messaging delegation")
+	}
+	var reservation agentCollaborationReservation
+	var unresolved bool
+	if request.Operation == "delegate" {
+		// Serialize every source-side path for this request ID, including
+		// callers without a collaboration grant and optional legacy fallback.
+		defer a.federationAgentLocks.lock("outgoing\n" + operation.Server + "\n" + identity.User.ID + "\n" + request.RequestID)()
+		if !wantsCollaboration {
+			var reserved bool
+			if err := a.store.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM federation_agent_collaborators
+				WHERE server_id=? AND user_id=? AND request_id=?)`, operation.Server, identity.User.ID, request.RequestID).Scan(&reserved); err != nil {
+				return nil, err
+			}
+			if reserved {
+				return nil, errors.New("This request ID belongs to a peer-messaging delegation; recover it from the parent agent")
+			}
+		}
+	}
+	if request.WorkspaceID != "" {
+		request.Operation = federationAgentWorkspaceDelegate
+	} else if wantsCollaboration {
+		request.Operation = federationAgentCollaborativeDelegate
+	}
+	deadline := time.Now().Add(time.Duration(min(max(operation.WaitSeconds, 0), federationAgentClientWaitSeconds)) * time.Second)
+	var workspacePeerGeneration string
 	var known json.RawMessage
 	failed := func(err error) (json.RawMessage, error) {
 		if known != nil {
@@ -766,7 +1057,18 @@ func (a *App) remoteAgentAuthorized(ctx context.Context, identity authIdentity, 
 		}
 		return nil, err
 	}
+	// A fresh admission can be discarded when no send occurred, or when its
+	// first verified reply explicitly rejects it. A later refusal cannot rule
+	// out that an earlier unconfirmed send reached the target.
+	defer func() {
+		if reservation.created && !unresolved {
+			_ = reservation.ad.release(context.Background(), a.store.db)
+		}
+	}()
 	for retried := false; ; {
+		requiresWorkspace := requiresFederationWorkspace(request.Operation)
+		negotiating := isFederationCollaborationDelegate(request.Operation) || requiresWorkspace && wantsCollaboration
+		delegating := request.Operation == "delegate" || negotiating || requiresWorkspace
 		if request.Operation == "task" {
 			// The target holds the query open. Rounding up never polls in a spin.
 			request.Wait = min(federationAgentWaitSeconds, int((max(time.Until(deadline), 0)+time.Second-1)/time.Second))
@@ -778,26 +1080,61 @@ func (a *App) remoteAgentAuthorized(ctx context.Context, identity authIdentity, 
 		if peer.Transport == "" {
 			return failed(errors.New("Configure a server control route before delegating agents"))
 		}
+		authorizeExchange := func() error {
+			current, err := federationPeer(a.store.db, peer.ID)
+			if err != nil || current.generation != peer.generation || !current.allows(identity.User.ID) || authorizeTurn != nil && !a.federationCodeModeRoute(current, identity.User.ID) {
+				return errFederationDenied
+			}
+			if authorizeTurn != nil {
+				// Code Mode checks its grant and source authorization together.
+				if requiresWorkspace {
+					return authorizeTurn("delegate")
+				}
+				return authorizeTurn(operationForAgentAuthorization(request.Operation))
+			}
+			return a.authorizeRemoteAgentSource(ctx, identity, originChat)
+		}
+		if requiresWorkspace && workspacePeerGeneration != peer.generation {
+			if err := a.probeRemoteWorkspaceSelection(ctx, identity, peer, authorizeExchange); err != nil {
+				return failed(err)
+			}
+			// 探测结果验签通过后才预留或派发任务。
+			if err := authorizeExchange(); err != nil {
+				return failed(err)
+			}
+			workspacePeerGeneration = peer.generation
+		}
+		if negotiating {
+			if reservation.ad.request == "" {
+				ad := newAgentCollaborationAdmission(identity, peer.ID, peer.generation, originChat, originTurn, request.RequestID, operation.Collaboration, request.Project, request.Backend)
+				res, err := a.reserveRemoteAgentCollaboration(ctx, ad, federationDelegationFingerprint(request))
+				if err != nil {
+					return failed(err)
+				}
+				reservation = res
+				unresolved = !res.created && res.taskID == ""
+			}
+			reservation.detached = reservation.detached || peer.generation != reservation.ad.generation || originTurn != reservation.ad.turn
+			request.OriginTurn = reservation.ad.turn
+			if reservation.taskID != "" || reservation.detached {
+				request.Operation = federationAgentRecoverDelegate
+				if requiresWorkspace {
+					request.Operation = federationAgentWorkspaceRecover
+				}
+			}
+		}
 		ticket, err := a.store.federationIssue(identity, peer.ID)
 		if err != nil {
 			return failed(err)
 		}
-		var authorizationErr error
-		answer, err := a.federationSendAuthorized(ctx, peer, federationMessage{Action: federationAgentAction, Value: ticket, Agent: &request}, func() error {
-			current, err := federationPeer(a.store.db, peer.ID)
-			if err != nil || current.generation != peer.generation || !current.allows(identity.User.ID) || authorizeTurn != nil && !a.federationCodeModeRoute(current, identity.User.ID) {
-				authorizationErr = errFederationDenied
-			} else if authorizeTurn != nil {
-				// Code Mode checks its grant and source authorization together.
-				authorizationErr = authorizeTurn(request.Operation)
-			} else {
-				authorizationErr = a.authorizeRemoteAgentSource(ctx, identity, originChat)
-			}
-			return authorizationErr
-		})
+		var uncertain bool
+		answer, err := a.federationSendTracked(ctx, peer, federationMessage{Action: federationAgentAction, Value: ticket, Agent: &request}, authorizeExchange, &uncertain)
 		if err != nil {
-			if known != nil || authorizationErr != nil || request.Operation != "delegate" || errors.Is(err, errFederationDenied) {
+			if !uncertain || !delegating || isFederationRecovery(request.Operation) {
 				return failed(err)
+			}
+			if negotiating {
+				unresolved = true
 			}
 			// The target may have started the task without its answer arriving.
 			// The same request_id returns that task instead of running it again.
@@ -808,21 +1145,57 @@ func (a *App) remoteAgentAuthorized(ctx context.Context, identity authIdentity, 
 			return nil, fmt.Errorf("Remote server did not confirm the delegation. Retry with request_id %s to recover it without running the task twice", request.RequestID)
 		}
 		if answer.Agent.Error != "" {
-			return nil, errors.New(answer.Agent.Error)
+			if len(answer.Agent.Result) != 0 || answer.Agent.Error == federationResultTooLarge {
+				unresolved = unresolved || negotiating
+				if answer.Agent.Error == federationResultTooLarge && len(answer.Agent.Result) == 0 {
+					return failed(errors.New(federationResultTooLarge))
+				}
+				return failed(errors.New("Invalid remote agent response"))
+			}
+			if answer.Agent.Error == federationUnknownOperation {
+				// Fallback is optional and only safe after a verified refusal,
+				// never after an earlier unresolved send or for recovery only.
+				if request.Operation == federationAgentCollaborativeDelegate && !unresolved && operation.Collaboration == "" {
+					if err := reservation.ad.release(context.Background(), a.store.db); err != nil {
+						return failed(err)
+					}
+					reservation = agentCollaborationReservation{}
+					request.Operation, retried = "delegate", false
+					continue
+				}
+				if requiresWorkspace || request.Operation == "workspaces" {
+					return failed(errRemoteWorkspaceUnsupported)
+				}
+				if negotiating {
+					return failed(errors.New("Remote server does not support the required peer-messaging operation"))
+				}
+				return failed(errFederationAgentUnknown)
+			}
+			// A lookup finding no task does not rule out an earlier unknown
+			// dispatch still in transit, so it does not clear unresolved.
+			return failed(errors.New(answer.Agent.Error))
 		}
+		// A signed but malformed receipt does not prove nothing ran.
+		unresolved = unresolved || negotiating
 		if !json.Valid(answer.Agent.Result) {
-			return nil, errors.New("Invalid remote agent response")
+			return failed(errors.New("Invalid remote agent response"))
 		}
 		var task remoteAgentTask
-		if request.Operation == "delegate" || request.Operation == "task" || request.Operation == "cancel" {
+		if delegating || request.Operation == "task" || request.Operation == "cancel" {
 			if err := json.Unmarshal(answer.Agent.Result, &task); err != nil || !chatmodel.ValidID(task.ID) || !chatmodel.ValidID(task.Conversation) ||
-				request.Operation == "delegate" && (task.RequestID != request.RequestID || task.Project != request.Project || task.Backend != request.Backend || request.Conversation != "" && task.Conversation != request.Conversation) ||
-				request.Operation != "delegate" && task.ID != request.TaskID {
-				return nil, errors.New("Invalid remote task response")
+				task.WorkspaceID != "" && !validDelegationWorkspaceID(task.WorkspaceID) ||
+				delegating && (task.RequestID != request.RequestID || task.Project != request.Project || task.Backend != request.Backend || request.Conversation != "" && task.Conversation != request.Conversation || requiresWorkspace && task.WorkspaceID != request.WorkspaceID) ||
+				!delegating && task.ID != request.TaskID {
+				return failed(errors.New("Invalid remote task response"))
 			}
-			if request.Operation == "delegate" {
-				if err := a.saveRemoteAgentCall(identity.User.ID, peer.ID, originChat, delegated.RequestID, delegated.Message, task); err != nil {
+			if delegating {
+				if err := a.recordRemoteAgentDelegation(identity, peer, request, task, reservation); err != nil {
 					return nil, err
+				}
+				// A task returned by a current peer may predate negotiation. Do
+				// not call it collaborative or silently create a replacement.
+				if operation.Collaboration != "" && task.CollaborationTurn == "" {
+					return nil, errors.New("The prior remote task does not support the required peer-messaging group")
 				}
 			} else {
 				a.updateRemoteAgentCall(identity.User.ID, peer.ID, task)
@@ -842,9 +1215,26 @@ func (a *App) remoteAgentAuthorized(ctx context.Context, identity authIdentity, 
 }
 
 func (a *App) saveRemoteAgentCall(user, peer, origin, request, message string, task remoteAgentTask) error {
+	return saveRemoteAgentCall(a.store.db, user, peer, origin, request, message, task)
+}
+
+func saveRemoteAgentCall(db interface {
+	Exec(string, ...any) (sql.Result, error)
+}, user, peer, origin, request, message string, task remoteAgentTask) error {
 	body, _ := json.Marshal(remoteAgentCall{Server: peer, OriginChat: origin, RequestID: request, Message: chatmodel.Clip(message, 8192), Task: task})
-	_, err := a.store.db.Exec(`INSERT INTO federation_agent_calls VALUES(?,?,?,?,?,?) ON CONFLICT(user_id,peer_id,request_id) DO UPDATE SET body=excluded.body,updated_at=excluded.updated_at`, user, origin, peer, request, string(body), time.Now().UnixMilli())
-	return err
+	result, err := db.Exec(`INSERT INTO federation_agent_calls
+		SELECT ?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM sessions WHERE id=?)
+		ON CONFLICT(user_id,peer_id,request_id) DO UPDATE SET body=excluded.body,updated_at=excluded.updated_at
+		WHERE federation_agent_calls.origin_chat=excluded.origin_chat`, user, origin, peer, request, string(body), time.Now().UnixMilli(), origin)
+	if err != nil {
+		return err
+	}
+	if n, err := result.RowsAffected(); err != nil {
+		return err
+	} else if n == 0 {
+		return errors.New("The parent conversation is no longer available for this receipt")
+	}
+	return nil
 }
 
 func (a *App) updateRemoteAgentCall(user, peer string, task remoteAgentTask) {
@@ -866,65 +1256,163 @@ func (a *App) updateRemoteAgentCall(user, peer string, task remoteAgentTask) {
 	}
 }
 
-func (a *App) remoteAgentCalls(user, origin string, includeHistory bool) (json.RawMessage, error) {
-	rows, err := a.store.db.Query(`SELECT body FROM federation_agent_calls WHERE user_id=? AND origin_chat=? ORDER BY updated_at DESC LIMIT 20`, user, origin)
+const recentAgentCallsLimit = 20
+
+type remoteAgentCallPageCursor struct {
+	active        bool
+	updatedAt     int64
+	peer, request string
+}
+
+type remoteAgentCallRow struct {
+	call   remoteAgentCall
+	active bool
+}
+
+func (a *App) remoteAgentCallPage(ctx context.Context, user, origin string, before *remoteAgentCallPageCursor, localOnly bool) ([]remoteAgentCallRow, error) {
+	// 以本机任务账本为准：任务回执可能尚未更新，会话也可能已结束，
+	// 但任务回调尚未持久化最终结果。
+	query := `SELECT c.body,t.body,COALESCE(t.state IN ('running','awaiting_approval'),0) AS active_local,c.updated_at,c.peer_id,c.request_id
+		FROM federation_agent_calls c LEFT JOIN federation_agent_tasks t
+		ON c.peer_id=? AND t.peer_id=c.peer_id AND t.subject=c.user_id AND t.origin_chat=c.origin_chat AND t.request_id=c.request_id
+		AND t.id=json_extract(c.body,'$.task.task_id') AND t.chat_id=json_extract(c.body,'$.task.conversation_id')
+		WHERE c.user_id=? AND c.origin_chat=?`
+	args := []any{localAgentServer, user, origin}
+	if localOnly {
+		query += ` AND c.peer_id='local' AND EXISTS(SELECT 1 FROM local_delegation_chats d
+			WHERE d.chat_id=json_extract(c.body,'$.task.conversation_id') AND d.origin_chat=c.origin_chat AND d.user_id=c.user_id)`
+	}
+	if before.peer != "" {
+		query += ` AND (active_local,c.updated_at,c.peer_id,c.request_id)<(?,?,?,?)`
+		args = append(args, before.active, before.updatedAt, before.peer, before.request)
+	}
+	query += ` ORDER BY active_local DESC,c.updated_at DESC,c.peer_id DESC,c.request_id DESC LIMIT ?`
+	rows, err := a.store.db.QueryContext(ctx, query, append(args, recentAgentCallsLimit)...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []json.RawMessage{}
+	var calls []remoteAgentCallRow
 	for rows.Next() {
 		var body string
-		if err := rows.Scan(&body); err != nil {
+		var localTask sql.NullString
+		if err := rows.Scan(&body, &localTask, &before.active, &before.updatedAt, &before.peer, &before.request); err != nil {
 			return nil, err
 		}
 		var call remoteAgentCall
 		if err := json.Unmarshal([]byte(body), &call); err != nil {
 			return nil, err
 		}
-		if len(call.Task.Text) > 8192 {
-			call.Task.Text = chatmodel.Clip(call.Task.Text, 8192)
-			call.Task.Truncated = true
+		if localTask.Valid {
+			var task remoteAgentTask
+			if err := json.Unmarshal([]byte(localTask.String), &task); err != nil {
+				return nil, err
+			}
+			call.Task = task
 		}
-		if len(call.Task.Progress) > 8192 {
-			call.Task.Progress = chatmodel.Clip(call.Task.Progress, 8192)
-			call.Task.Truncated = true
+		calls = append(calls, remoteAgentCallRow{call, before.active})
+	}
+	return calls, rows.Err()
+}
+
+func clipRemoteAgentCall(call remoteAgentCall) remoteAgentCall {
+	call.Task.Truncated = call.Task.Truncated || len(call.Task.Text) > 8192 || len(call.Task.Progress) > 8192
+	call.Task.Text, call.Task.Progress = chatmodel.Clip(call.Task.Text, 8192), chatmodel.Clip(call.Task.Progress, 8192)
+	return call
+}
+
+func (a *App) canDeleteLocalCallChat(user, parent string, call remoteAgentCall) bool {
+	if call.Server != localAgentServer {
+		return false
+	}
+	var bound bool
+	err := a.store.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM local_delegation_chats WHERE chat_id=? AND origin_chat=? AND user_id=?)`, call.Task.Conversation, parent, user).Scan(&bound)
+	if err != nil || !bound {
+		return false
+	}
+	chat, ok := a.store.getSession(call.Task.Conversation)
+	return ok && chat.OriginKind == localAgentOrigin && sessionCapabilities(chat, user, a.store.CanControlChat(user, chat.ID)).delete
+}
+
+// 即使近期调用都来自远端，共享父会话成员仍能清理自己的私有子会话。
+func (a *App) localCallForCleanup(ctx context.Context, user, origin string) (remoteAgentCall, bool, error) {
+	var before remoteAgentCallPageCursor
+	for {
+		stored, err := a.remoteAgentCallPage(ctx, user, origin, &before, true)
+		if err != nil {
+			return remoteAgentCall{}, false, err
 		}
-		encoded, err := json.Marshal(call)
+		for _, row := range stored {
+			if a.canDeleteLocalCallChat(user, origin, row.call) {
+				return row.call, true, nil
+			}
+		}
+		if len(stored) < recentAgentCallsLimit {
+			return remoteAgentCall{}, false, nil
+		}
+	}
+}
+
+func (a *App) remoteAgentCalls(ctx context.Context, user, origin string, includeHistory bool) (json.RawMessage, error) {
+	items := []remoteAgentCall{}
+	known := map[string]bool{}
+	recent := 0
+	hasDeletableChild := false
+	var before remoteAgentCallPageCursor
+	for recent < recentAgentCallsLimit {
+		stored, err := a.remoteAgentCallPage(ctx, user, origin, &before, false)
 		if err != nil {
 			return nil, err
 		}
-		items = append(items, encoded)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	// A locally discovered session can have been run by another Spool data
-	// directory. Its transcript is viewable here, but its capabilities are not.
-	// Recover display snapshots only; never turn them into live MCP references.
-	if includeHistory {
-		if chat, ok := a.store.getSession(origin); ok && chat.LocalSession {
-			history, _ := a.store.remoteAgentHistory(chat)
-			known := map[string]bool{}
-			for _, body := range items {
-				var call remoteAgentCall
-				if json.Unmarshal(body, &call) == nil {
-					known[call.Server+":"+call.Task.ID] = true
-				}
+		// The page has been closed so access checks can query the database.
+		for _, row := range stored {
+			call := row.call
+			key := call.Server + ":" + call.Task.ID
+			if known[key] || call.Server == localAgentServer && !a.store.CanAccessChat(user, call.Task.Conversation) {
+				continue
 			}
-			for _, call := range history {
-				if len(items) >= 20 {
+			known[key] = true
+			items = append(items, clipRemoteAgentCall(call))
+			if includeHistory && !hasDeletableChild {
+				hasDeletableChild = a.canDeleteLocalCallChat(user, origin, call)
+			}
+			if !row.active {
+				recent++
+				if recent == recentAgentCallsLimit {
 					break
 				}
-				if !known[call.Server+":"+call.Task.ID] {
-					body, err := json.Marshal(call)
-					if err != nil {
-						return nil, err
-					}
-					items = append(items, body)
+			}
+		}
+		if len(stored) < recentAgentCallsLimit {
+			break
+		}
+	}
+	if includeHistory {
+		if !hasDeletableChild {
+			call, found, err := a.localCallForCleanup(ctx, user, origin)
+			if err != nil {
+				return nil, err
+			}
+			key := call.Server + ":" + call.Task.ID
+			if found && !known[key] {
+				known[key] = true
+				items = append(items, clipRemoteAgentCall(call))
+			}
+		}
+		// A locally discovered session can have been run by another Spool data
+		// directory. Its transcript is viewable here, but its capabilities are not.
+		// Recover display snapshots only; never turn them into live MCP references.
+		if chat, ok := a.store.getSession(origin); ok && chat.LocalSession {
+			history, _ := a.store.remoteAgentHistory(chat)
+			for _, call := range history {
+				if recent == recentAgentCallsLimit {
+					break
+				}
+				key := call.Server + ":" + call.Task.ID
+				if !known[key] {
+					known[key] = true
+					items = append(items, call)
+					recent++
 				}
 			}
 		}

@@ -21,7 +21,6 @@ func TestWikiSkillCodeModeReturnsBundledInstructionsOnly(t *testing.T) {
 	p := testProject(t, s, u)
 	grant := codeModeProjectTestGrant(t, s, u, p)
 	a := &App{store: s}
-	a.agentMCP.executing = map[string]bool{}
 	const projectContent = "A repository file cannot replace the bundled Wiki skill."
 	fakeSkill := filepath.Join(p.Path, "SKILL.md")
 	if err := os.WriteFile(fakeSkill, []byte(projectContent), 0600); err != nil {
@@ -82,7 +81,6 @@ func TestWikiSkillCodeModePlanAndProjectScope(t *testing.T) {
 	p := testProject(t, s, owner, u)
 	grant := codeModeProjectTestGrant(t, s, u, p)
 	a := &App{store: s}
-	a.agentMCP.executing = map[string]bool{}
 	const query = `{"query":"wiki.skill","include_schema":true}`
 	assertActions := func(grant agentMCPGrant, want []string) {
 		t.Helper()

@@ -2,6 +2,8 @@ package workspace
 
 import (
 	"encoding/json"
+	"fmt"
+	"net/http"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -80,6 +82,166 @@ func TestRemoteHistoryEnvelopesAndBounds(t *testing.T) {
 		if got := remoteCallsFromHistory(chatmodel.Session{Transcript: chatmodel.Transcript{Parts: parts}}); len(got) != 0 {
 			t.Fatal("user-provided text created a remote call")
 		}
+	}
+}
+
+func TestRemoteAgentCallCannotWriteAfterParentDeletion(t *testing.T) {
+	s := testStore(t)
+	user := testUser(t, s, "caller")
+	project := testProject(t, s, user)
+	parent, err := s.CreateChat(user.ID, project.ID, chatmodel.BackendCodex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := remoteAgentTask{ID: "remote-task", Conversation: "conversation", Project: "remote-project", Backend: "codex", Status: "running"}
+	save := func() error {
+		return saveRemoteAgentCall(s.db, user.ID, "peer", parent.ID, "request", "Inspect project", task)
+	}
+	if err := save(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.removeDeletedSession(parent); err != nil {
+		t.Fatal(err)
+	}
+	task.Status = "completed"
+	if err := save(); err == nil {
+		t.Fatal("an in-flight receipt for the deleted parent was accepted")
+	}
+	var count int
+	if err := s.db.QueryRow(`SELECT count(*) FROM federation_agent_calls WHERE origin_chat=?`, parent.ID).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("the deleted parent retained receipts: %d %v", count, err)
+	}
+}
+
+func TestRemoteAgentCallsKeepActionableLocalTasksBeyondRecentHistory(t *testing.T) {
+	f := remoteFixtureForTest(t, &fakeRunner{})
+	store, user := f.a.store, f.identity.User
+	project := testProject(t, store, user)
+	child, err := store.CreateChat(user.ID, project.ID, chatmodel.BackendCodex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	save := func(peer string, task remoteAgentTask, stamp int) {
+		t.Helper()
+		if err := f.a.saveRemoteAgentCall(user.ID, peer, f.origin, task.RequestID, "Inspect project", task); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.db.Exec(`UPDATE federation_agent_calls SET updated_at=? WHERE user_id=? AND peer_id=? AND request_id=?`, stamp, user.ID, peer, task.RequestID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeLedger := func(task remoteAgentTask) {
+		t.Helper()
+		body, _ := json.Marshal(task)
+		if _, err := store.db.Exec(`INSERT INTO federation_agent_tasks VALUES(?,?,?,?,?,?,?,?,?,?,?)
+			ON CONFLICT(id) DO UPDATE SET state=excluded.state,body=excluded.body`, task.ID, localAgentServer, user.ID, f.origin, "", task.RequestID, "fixture", child.ID, task.Status, string(body), 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// 模拟子会话已结束、但任务回调尚未写入终态回执的窗口。
+	var active []remoteAgentTask
+	for _, status := range []string{"running", "awaiting_approval"} {
+		task := remoteAgentTask{ID: chatmodel.NewID(), RequestID: chatmodel.NewID(), TurnID: chatmodel.NewID(), Conversation: child.ID, Status: "failed", Error: "stale admission receipt"}
+		save(localAgentServer, task, 0)
+		task.Status, task.Error = status, ""
+		writeLedger(task)
+		active = append(active, task)
+	}
+	for i := 1; i <= recentAgentCallsLimit+3; i++ {
+		save(f.peer, remoteAgentTask{ID: chatmodel.NewID(), RequestID: fmt.Sprintf("history-%02d", i), Conversation: chatmodel.NewID(), Status: "completed"}, i)
+	}
+	read := func(turn string) []remoteAgentCall {
+		t.Helper()
+		var calls []remoteAgentCall
+		body, err := f.a.remoteAgent(t.Context(), f.identity, f.origin, turn, remoteAgentOperation{federationAgentPayload: federationAgentPayload{Operation: "calls"}})
+		if err != nil || json.Unmarshal(body, &calls) != nil {
+			t.Fatalf("calls failed: %s (%v)", body, err)
+		}
+		return calls
+	}
+	for _, turn := range []string{"", chatmodel.NewID()} {
+		calls := read(turn)
+		if len(calls) != recentAgentCallsLimit+len(active) || calls[2].RequestID != "history-23" || calls[len(calls)-1].RequestID != "history-04" {
+			t.Fatalf("active tasks displaced history, or vanished from the list: %+v", calls)
+		}
+		got := map[string]remoteAgentTask{calls[0].Task.ID: calls[0].Task, calls[1].Task.ID: calls[1].Task}
+		for _, want := range active {
+			if task := got[want.ID]; task.Status != want.Status || task.TurnID != want.TurnID || task.Error != "" {
+				t.Fatalf("task state came from a stale receipt: %+v, want %+v", task, want)
+			}
+		}
+	}
+	// 账本先于展示回执进入终态时，任务即重新占用普通历史名额。
+	finished := active[0]
+	finished.Status = "completed"
+	writeLedger(finished)
+	if calls := read(""); len(calls) != recentAgentCallsLimit+1 || calls[0].Task.ID != active[1].ID {
+		t.Fatalf("terminal task retained active priority: %+v", calls)
+	}
+}
+
+func TestRemoteAgentDisplayCallsKeepLocalChildReachableForCleanup(t *testing.T) {
+	f := remoteFixtureForTest(t, &fakeRunner{})
+	store, user := f.a.store, f.identity.User
+	owner := testUser(t, store, "other-parent-member")
+	project := testProject(t, store, user, owner)
+	save := func(who, peer string, chat chatmodel.Session, stamp int) {
+		t.Helper()
+		task := remoteAgentTask{ID: chatmodel.NewID(), RequestID: chatmodel.NewID(), Conversation: chat.ID, Status: "completed"}
+		if err := f.a.saveRemoteAgentCall(who, peer, f.origin, task.RequestID, "Inspect project", task); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.db.Exec(`UPDATE federation_agent_calls SET updated_at=? WHERE user_id=? AND peer_id=? AND request_id=?`, stamp, who, peer, task.RequestID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	makeChild := func(who, projectID string, stamp int) chatmodel.Session {
+		t.Helper()
+		child, err := store.CreateChat(who, projectID, chatmodel.BackendCodex)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.db.Exec(`INSERT INTO local_delegation_chats(chat_id,origin_chat,user_id) VALUES(?,?,?)`, child.ID, f.origin, who); err != nil {
+			t.Fatal(err)
+		}
+		save(who, localAgentServer, child, stamp)
+		return child
+	}
+	first := makeChild(user.ID, project.ID, 1)
+	second := makeChild(user.ID, project.ID, 2)
+	readOnly := testProject(t, store, user)
+	makeChild(user.ID, readOnly.ID, 3)
+	if _, err := store.db.Exec(`UPDATE project_member_own_access SET access='read-only' WHERE project_id=? AND user_id=?`, readOnly.ID, user.ID); err != nil {
+		t.Fatal(err)
+	}
+	makeChild(owner.ID, project.ID, 4)
+	for i := range recentAgentCallsLimit {
+		save(user.ID, f.peer, chatmodel.Session{ID: chatmodel.NewID()}, 5+i)
+	}
+	cookie, csrf := loginRequest(t, f.a, user.Username)
+	for _, want := range []chatmodel.Session{second, first} {
+		w := apiRequest(f.a, http.MethodPost, "/api/federation/agents", fmt.Sprintf(`{"operation":"calls","origin_chat":%q}`, f.origin), cookie, csrf)
+		var calls []remoteAgentCall
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &calls) != nil || len(calls) != recentAgentCallsLimit+1 || calls[recentAgentCallsLimit].Task.Conversation != want.ID {
+			t.Fatalf("required cleanup entry missing from HTTP calls: %d %s", w.Code, w.Body.String())
+		}
+		// 仅供用户清理的额外历史条目不加入 Agent 的任务引用。
+		body := f.call(t, "calls", federationAgentPayload{})
+		if json.Unmarshal(body, &calls) != nil || len(calls) != recentAgentCallsLimit {
+			t.Fatalf("agent received cleanup-only history: %s", body)
+		}
+		chat, ok := store.getSession(want.ID)
+		if !ok {
+			t.Fatalf("child %s is missing", want.ID)
+		}
+		if err := store.removeDeletedSession(chat); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w := apiRequest(f.a, http.MethodPost, "/api/federation/agents", fmt.Sprintf(`{"operation":"calls","origin_chat":%q}`, f.origin), cookie, csrf)
+	var calls []remoteAgentCall
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &calls) != nil || len(calls) != recentAgentCallsLimit {
+		t.Fatalf("HTTP calls exposed an undeletable child: %d %s", w.Code, w.Body.String())
 	}
 }
 

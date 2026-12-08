@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -14,11 +15,18 @@ import (
 	chatmodel "spool/internal/model"
 )
 
+type agentTaskMessagesKey struct{}
+
 type messageInput struct {
-	userID        string
-	agentIdentity *authIdentity
-	agentStarted  func(string)
-	agentFinished func(agent.AgentResult, error)
+	userID            string
+	agentIdentity     *authIdentity
+	agentTaskMessages *agentTaskMessageScope
+	agentStarted      func(string)
+	agentFinished     func(agent.AgentResult, error)
+	// Server-side admission for a scoped child turn. These hooks cannot be
+	// supplied by a client or reused by queued composer messages.
+	checkTurnCommit func(*sql.Tx, chatmodel.Turn) error
+	commitTurn      func(func() error) error
 	// Remote tasks return native goal get/clear output through their task result.
 	// Local composer messages use the separate native goal control endpoint.
 	allowGoalControl bool
@@ -150,20 +158,25 @@ func validateMCPSelection(servers []string) error {
 	return nil
 }
 
-func (a *App) permissionCatalog(ctx context.Context, chat chatmodel.Session) (catalog chatmodel.PermissionCatalog, err error) {
-	stage := "session_directory"
+func (a *App) permissionCatalog(ctx context.Context, chat chatmodel.Session) (chatmodel.PermissionCatalog, error) {
+	directory, err := a.store.sessionDirectory(chat)
+	if err != nil {
+		if ctx.Err() == nil {
+			log.Printf("event=permission_discovery_failed backend=%s project_id=%q chat_id=%q stage=session_directory error=%q", chat.Backend, chat.ProjectID, chat.ID, err)
+		}
+		return chatmodel.PermissionCatalog{}, err
+	}
+	return a.permissionCatalogForDirectory(ctx, chat, directory)
+}
+
+func (a *App) permissionCatalogForDirectory(ctx context.Context, chat chatmodel.Session, directory string) (catalog chatmodel.PermissionCatalog, err error) {
 	defer func() {
 		if err != nil && ctx.Err() == nil {
 			// Native diagnostics belong in the service host's log, not in a
 			// remote response that could disclose local paths or configuration.
-			log.Printf("event=permission_discovery_failed backend=%s project_id=%q chat_id=%q stage=%s error=%q", chat.Backend, chat.ProjectID, chat.ID, stage, err)
+			log.Printf("event=permission_discovery_failed backend=%s project_id=%q chat_id=%q stage=provider error=%q", chat.Backend, chat.ProjectID, chat.ID, err)
 		}
 	}()
-	directory, err := a.store.sessionDirectory(chat)
-	if err != nil {
-		return chatmodel.PermissionCatalog{}, err
-	}
-	stage = "provider"
 	provider, ok := a.runner.(interface {
 		PermissionModes(context.Context, chatmodel.Backend, string) (chatmodel.PermissionCatalog, error)
 	})

@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -154,6 +157,212 @@ func TestRemoteAgentDiscoveryDelegationAndDurableResults(t *testing.T) {
 	}
 }
 
+func TestRemoteAgentWorkspaceSelectionAndContinuation(t *testing.T) {
+	runner := &fakeRunner{text: "done"}
+	f := remoteFixtureForTest(t, runner)
+	project, err := f.b.store.Project(f.project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessionFileGit(t, project.Path, "init", "-b", "main")
+	sessionFileGit(t, project.Path, "commit", "--allow-empty", "-m", "fixture")
+	linked := filepath.Join(t.TempDir(), "existing-linked")
+	other := filepath.Join(t.TempDir(), "another-linked")
+	sessionFileGit(t, project.Path, "worktree", "add", "-b", "existing-linked", linked)
+	sessionFileGit(t, project.Path, "worktree", "add", "-b", "another-linked", other)
+
+	m := newFederationCodeModeFixture(t, f)
+	args := map[string]any{"server": f.peer, "project": f.project, "limit": 1}
+	parsePage := func() delegationWorkspacePage {
+		t.Helper()
+		body := m.execute(t, "workspaces", args, nil).data(t)
+		var page delegationWorkspacePage
+		if err := json.Unmarshal(body, &page); err != nil || len(page.Items) != 1 || bytes.Contains(body, []byte(`"path"`)) || bytes.Contains(body, []byte(project.Path)) || bytes.Contains(body, []byte(filepath.Dir(linked))) {
+			t.Fatalf("workspace page disclosed paths or was malformed: %s (%v)", body, err)
+		}
+		return page
+	}
+	first := parsePage()
+	if first.Next == "" {
+		t.Fatal("worktree page has no continuation cursor")
+	}
+	args["before"] = first.Next
+	second := parsePage()
+	if second.Next != "" || first.Items[0].ID == second.Items[0].ID {
+		t.Fatalf("worktree pagination did not advance: %+v %+v", first, second)
+	}
+	ids := map[string]string{first.Items[0].Name: first.Items[0].ID, second.Items[0].Name: second.Items[0].ID}
+	request := map[string]any{"server": f.peer, "project": f.project, "agent": "codex", "message": "Inspect the selected checkout", "request_id": chatmodel.NewID(), "wait_seconds": 2}
+	delegate := func(approve func(chatmodel.ApprovalRequest) bool) remoteAgentTask {
+		t.Helper()
+		body := m.execute(t, "delegate", request, approve).data(t)
+		var task remoteAgentTask
+		if err := json.Unmarshal(body, &task); err != nil || task.Status != "completed" {
+			t.Fatalf("delegation did not complete: %s (%v)", body, err)
+		}
+		f.b.turns.Wait()
+		return task
+	}
+	root := delegate(allowFederationCodeMode)
+	if root.WorkspaceID != "" {
+		t.Fatalf("project directory unexpectedly got a worktree ID: %+v", root)
+	}
+	request["workspace_id"], request["request_id"] = ids["existing-linked"], chatmodel.NewID()
+	selected := delegate(func(approval chatmodel.ApprovalRequest) bool {
+		return strings.Contains(approval.Detail, ids["existing-linked"]) && !strings.Contains(approval.Detail, linked)
+	})
+	if selected.WorkspaceID == "" || selected.WorkspaceID != ids["existing-linked"] {
+		t.Fatalf("selected worktree not in receipt: %+v", selected)
+	}
+	if replay := delegate(allowFederationCodeMode); replay.ID != selected.ID {
+		t.Fatalf("selection retry started a second task: %+v", replay)
+	}
+	request["conversation_id"], request["request_id"] = selected.Conversation, chatmodel.NewID()
+	delete(request, "workspace_id")
+	if followup := delegate(allowFederationCodeMode); followup.Conversation != selected.Conversation || followup.WorkspaceID != selected.WorkspaceID {
+		t.Fatalf("continuation changed the selected worktree: %+v", followup)
+	}
+	request["workspace_id"], request["request_id"] = ids["another-linked"], chatmodel.NewID()
+	if result := m.execute(t, "delegate", request, allowFederationCodeMode); !result.Result.IsError || !strings.Contains(result.Result.Content[0].Text, "Workspace does not match") {
+		t.Fatalf("continuation accepted another worktree: %+v", result)
+	}
+	sessionFileGit(t, project.Path, "worktree", "remove", linked)
+	delete(request, "workspace_id")
+	request["request_id"] = chatmodel.NewID()
+	if result := m.execute(t, "delegate", request, allowFederationCodeMode); !result.Result.IsError {
+		t.Fatal("continuation fell back to the project directory after the checkout was removed")
+	}
+	for _, tc := range []struct{ chat, path string }{{root.Conversation, project.Path}, {selected.Conversation, linked}} {
+		var pinned string
+		if err := f.b.store.db.QueryRow(`SELECT directory FROM session_workspaces WHERE session_id=?`, tc.chat).Scan(&pinned); err != nil || !sameCleanPath(tc.path, pinned) {
+			t.Fatalf("workspace not pinned: %q (%v)", pinned, err)
+		}
+	}
+	runner.mu.Lock()
+	defer runner.mu.Unlock()
+	if len(runner.requests) != 3 || !sameCleanPath(runner.requests[0].WorkingDirectory, project.Path) || !sameCleanPath(runner.requests[1].WorkingDirectory, linked) || !sameCleanPath(runner.requests[2].WorkingDirectory, linked) {
+		t.Fatalf("unexpected directories or duplicate runs: %+v", runner.requests)
+	}
+}
+
+func TestRemoteAgentWorkspaceSelectionDoesNotFallBack(t *testing.T) {
+	f := remoteFixtureForTest(t, &fakeRunner{})
+	key, err := f.b.store.federationKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 旧端严格解码，新 JSON 键只会得到 HTTP 403，不会返回带签名的未知操作错误。
+	// 只有只读探测应当到达签名处理逻辑。
+	type legacyAgentPayload struct {
+		Operation string `json:"operation"`
+	}
+	var sent []string
+	legacy := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		wire, err := io.ReadAll(r.Body)
+		if err != nil {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		var request federationMessage
+		var legacyWire struct {
+			Agent json.RawMessage `json:"agent"`
+		}
+		if json.Unmarshal(wire, &request) != nil || json.Unmarshal(wire, &legacyWire) != nil || request.Agent == nil {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		dec := json.NewDecoder(bytes.NewReader(legacyWire.Agent))
+		dec.DisallowUnknownFields()
+		var agent legacyAgentPayload
+		if err := dec.Decode(&agent); err != nil {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		encoded, err := (federationMessage{Version: request.Version, From: request.To, To: request.From, Action: request.Action,
+			Nonce: request.Nonce, SentAt: time.Now().UnixMilli(), Active: true, Response: true,
+			Agent: &federationAgentPayload{Operation: agent.Operation, Error: federationUnknownOperation}}).encode(key)
+		if err != nil {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		_, _ = w.Write(encoded)
+	}))
+	t.Cleanup(legacy.Close)
+	f.a.federationDial = func(ctx context.Context, peer FederationPeer, wire []byte) ([]byte, error) {
+		var request federationMessage
+		if err := json.Unmarshal(wire, &request); err != nil {
+			return nil, err
+		}
+		sent = append(sent, request.Agent.Operation)
+		var reservations int
+		if err := f.a.store.db.QueryRow(`SELECT count(*) FROM federation_agent_collaborators`).Scan(&reservations); err != nil || reservations != 0 {
+			return nil, fmt.Errorf("premature collaboration reservation: %d (%v)", reservations, err)
+		}
+		return federationHTTP(ctx, legacy.URL, wire, legacy.Client().Transport.(*http.Transport).Clone())
+	}
+	request := remoteAgentOperation{Server: f.peer, federationAgentPayload: federationAgentPayload{
+		Operation: "delegate", Project: f.project, Backend: chatmodel.BackendCodex, Message: "Use the selected worktree", RequestID: chatmodel.NewID(), WorkspaceID: strings.Repeat("a", 32),
+	}}
+	if _, err := f.a.remoteAgentAuthorized(t.Context(), f.identity, f.origin, chatmodel.NewID(), request, func(string) error { return nil }); !errors.Is(err, errRemoteWorkspaceUnsupported) {
+		t.Fatalf("old peer did not definitively refuse selection: %v", err)
+	}
+	if len(sent) != 1 || sent[0] != federationAgentWorkspaceCapability {
+		t.Fatalf("unsupported peer received a state-changing operation: %v", sent)
+	}
+	assertRemoteCollaborationReservation(t, f, request.RequestID, false)
+	var count int
+	if err := f.b.store.db.QueryRow(`SELECT count(*) FROM federation_agent_tasks`).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("unsupported checkout request started a task: %d (%v)", count, err)
+	}
+}
+
+type federationWorkspaceGuardRunner struct {
+	fakeRunner
+	beforePrompt func(agent.AgentRequest) error
+}
+
+func (r *federationWorkspaceGuardRunner) Run(ctx context.Context, request agent.AgentRequest, emit func(agent.AgentEvent) error) (agent.AgentResult, error) {
+	if err := r.beforePrompt(request); err != nil {
+		return agent.AgentResult{}, err
+	}
+	if request.BeforeTranscript == nil {
+		return agent.AgentResult{}, fmt.Errorf("missing workspace guard")
+	}
+	if err := request.BeforeTranscript(ctx); err != nil {
+		return agent.AgentResult{}, err
+	}
+	return r.fakeRunner.Run(ctx, request, emit)
+}
+
+func TestRemoteAgentWorkspaceRechecksDirectoryBeforePrompt(t *testing.T) {
+	runner := &federationWorkspaceGuardRunner{}
+	f := remoteFixtureForTest(t, runner)
+	project, err := f.b.store.Project(f.project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Move the original aside instead of deleting it so the replacement
+	// cannot reuse its filesystem identity.
+	runner.beforePrompt = func(request agent.AgentRequest) error {
+		if err := os.Rename(request.WorkingDirectory, request.WorkingDirectory+"-original"); err != nil {
+			return err
+		}
+		return os.Mkdir(request.WorkingDirectory, 0700)
+	}
+	t.Cleanup(func() { _ = os.Remove(project.Path + "-original") })
+	var task remoteAgentTask
+	body := f.call(t, "delegate", federationAgentPayload{Project: f.project, Backend: chatmodel.BackendCodex, Message: "Do not send to another directory", RequestID: chatmodel.NewID()})
+	if err := json.Unmarshal(body, &task); err != nil || task.Status != "failed" || !strings.Contains(task.Error, errDelegationWorkspaceUnavailable.Error()) {
+		t.Fatalf("replacement checkout did not prevent prompt submission: %s (%v)", body, err)
+	}
+	f.b.turns.Wait()
+	runner.mu.Lock()
+	defer runner.mu.Unlock()
+	if len(runner.requests) != 0 {
+		t.Fatal("prompt reached the runner after the accepted directory changed")
+	}
+}
+
 func TestRemoteAgentPermissionsAndSourceRevocation(t *testing.T) {
 	f := remoteFixtureForTest(t, &fakeRunner{text: "done"})
 	f.call(t, "projects", federationAgentPayload{})
@@ -223,29 +432,39 @@ func TestRemoteAgentPermissionDefaultsAndOverrides(t *testing.T) {
 				return task
 			}
 			first := submit(request)
-			// A continuation must use the project's current choice, even when
-			// this conversation last ran with a different mode.
 			defaultMode := chatmodel.DefaultPermissionMode(tc.backend)
-			if err := f.b.store.saveProjectPermissionMode(f.project, tc.backend, defaultMode); err != nil {
+			if _, err := f.b.store.db.Exec(`DELETE FROM project_permission_preferences WHERE project_id=? AND backend=?`, f.project, tc.backend); err != nil {
 				t.Fatal(err)
 			}
 			followup := request
 			followup.RequestID, followup.Conversation = chatmodel.NewID(), first.Conversation
+			// 项目未显式设置偏好时，普通续接使用会话原有模式。
+			submit(followup)
+			followup.RequestID, followup.Permission = chatmodel.NewID(), defaultMode
 			submit(followup)
 			followup.RequestID, followup.Permission = chatmodel.NewID(), tc.mode
 			submit(followup)
-			followup.RequestID, followup.Permission = chatmodel.NewID(), ""
-			submit(followup)
+			// MCP 实际调用路径始终使用项目默认模式，既不继承也不由工具选择。
+			m := newFederationCodeModeFixture(t, f)
+			body := m.execute(t, "delegate", map[string]any{
+				"server": f.peer, "project": f.project, "agent": tc.backend, "message": "Continue with project permissions",
+				"request_id": chatmodel.NewID(), "conversation_id": first.Conversation, "wait_seconds": 2,
+			}, allowFederationCodeMode).data(t)
+			var continued remoteAgentTask
+			if err := json.Unmarshal(body, &continued); err != nil || continued.Status != "completed" || continued.Conversation != first.Conversation {
+				t.Fatalf("MCP continuation: %s (%v)", body, err)
+			}
+			f.b.turns.Wait()
 			runner.mu.Lock()
 			var modes []string
 			for _, sent := range runner.requests {
 				modes = append(modes, sent.PermissionMode)
 			}
 			runner.mu.Unlock()
-			if len(modes) != 4 || modes[0] != tc.mode || modes[1] != defaultMode || modes[2] != tc.mode || modes[3] != defaultMode {
-				t.Fatalf("permission modes: got %v, want [%s %s %s %s]", modes, tc.mode, defaultMode, tc.mode, defaultMode)
+			if len(modes) != 5 || modes[0] != tc.mode || modes[1] != tc.mode || modes[2] != defaultMode || modes[3] != tc.mode || modes[4] != defaultMode {
+				t.Fatalf("permission modes: got %v, want [%s %s %s %s %s]", modes, tc.mode, tc.mode, defaultMode, tc.mode, defaultMode)
 			}
-			if mode, err := f.b.store.projectPermissionMode(f.project, tc.backend); err != nil || mode != defaultMode {
+			if mode, err := f.b.store.projectPermissionMode(f.project, tc.backend); err != nil || mode != "" {
 				t.Fatalf("explicit delegation changed the project default: %q %v", mode, err)
 			}
 			// Recovering an existing task must not rediscover permissions or
@@ -257,7 +476,7 @@ func TestRemoteAgentPermissionDefaultsAndOverrides(t *testing.T) {
 			}
 			runner.mu.Lock()
 			defer runner.mu.Unlock()
-			if len(runner.requests) != 4 {
+			if len(runner.requests) != 5 {
 				t.Fatal("retry executed again")
 			}
 		})

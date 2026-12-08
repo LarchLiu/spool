@@ -268,11 +268,11 @@ func registerSpoolNative(tx *sql.Tx, id string) error {
 	return err
 }
 
-const sessionColumns = `id,COALESCE(user_id,''),COALESCE(project_id,''),title,backend,native_session_id,native_session_path,model,reasoning_effort,permission_mode,status,created_at,updated_at,EXISTS(SELECT 1 FROM local_sessions WHERE session_id=sessions.id),COALESCE((SELECT plugin_id FROM project_plugin_chats WHERE session_id=sessions.id),''),COALESCE((SELECT task_id FROM project_task_runs WHERE session_id=sessions.id),''),COALESCE((SELECT kind FROM project_task_runs WHERE session_id=sessions.id),'')`
+const sessionColumns = `id,COALESCE(user_id,''),COALESCE(project_id,''),title,backend,native_session_id,native_session_path,model,reasoning_effort,permission_mode,status,created_at,updated_at,EXISTS(SELECT 1 FROM local_sessions WHERE session_id=sessions.id),COALESCE((SELECT plugin_id FROM project_plugin_chats WHERE session_id=sessions.id),''),COALESCE((SELECT task_id FROM project_task_runs WHERE session_id=sessions.id),''),COALESCE((SELECT kind FROM project_task_runs WHERE session_id=sessions.id),''),EXISTS(SELECT 1 FROM local_delegation_chats WHERE chat_id=sessions.id)`
 
 func scanSession(row interface{ Scan(...any) error }) (chatmodel.Session, error) {
 	var s chatmodel.Session
-	err := row.Scan(&s.ID, &s.UserID, &s.ProjectID, &s.Title, &s.Backend, &s.NativeSessionID, &s.NativeSessionPath, &s.Model, &s.ReasoningEffort, &s.PermissionMode, &s.Status, &s.CreatedAt, &s.UpdatedAt, &s.LocalSession, &s.ProjectPlugin, &s.TaskID, &s.SessionRole)
+	err := row.Scan(&s.ID, &s.UserID, &s.ProjectID, &s.Title, &s.Backend, &s.NativeSessionID, &s.NativeSessionPath, &s.Model, &s.ReasoningEffort, &s.PermissionMode, &s.Status, &s.CreatedAt, &s.UpdatedAt, &s.LocalSession, &s.ProjectPlugin, &s.TaskID, &s.SessionRole, &s.Delegated)
 	s.OriginKind = "user"
 	if s.LocalSession {
 		s.OriginKind = "local"
@@ -282,6 +282,9 @@ func scanSession(row interface{ Scan(...any) error }) (chatmodel.Session, error)
 	}
 	if s.TaskID != "" {
 		s.OriginKind = "project_task"
+	}
+	if s.Delegated {
+		s.OriginKind = localAgentOrigin
 	}
 	s.Turns = []chatmodel.Turn{}
 	s.Transcript.Parts = []chatmodel.Part{}
@@ -571,7 +574,16 @@ func (s *Store) beginSubmittedTurn(ctx context.Context, id string, backend chatm
 	if err = saveVoiceReceipt(tx, message, id, t.ID); err != nil {
 		return chatmodel.Turn{}, err
 	}
-	if err = tx.Commit(); err != nil {
+	if message.checkTurnCommit != nil {
+		if err = message.checkTurnCommit(tx, t); err != nil {
+			return chatmodel.Turn{}, err
+		}
+	}
+	commit := tx.Commit
+	if message.commitTurn != nil {
+		commit = func() error { return message.commitTurn(tx.Commit) }
+	}
+	if err = commit(); err != nil {
 		return chatmodel.Turn{}, err
 	}
 	s.setRuntimeTurn(id, t)

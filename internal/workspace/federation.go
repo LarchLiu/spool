@@ -135,7 +135,7 @@ func (a *App) federationControl(w http.ResponseWriter, r *http.Request) {
 	answer := federationMessage{Version: federationVersion, From: local.ID(), To: peer.ID, Action: m.Action, Nonce: m.Nonce, SentAt: time.Now().UnixMilli(), Response: true}
 	switch m.Action {
 	case federationAgentAction:
-		answer.Agent = a.receiveFederationAgent(r.Context(), peer, m.Value, *m.Agent)
+		answer.Agent = a.receiveFederationAgent(r.Context(), peer, m.Value, m.Nonce, *m.Agent)
 		answer.Active = true
 	case federationUserCheck:
 		allowed, err := a.store.federationUserAllowed(peer, *m.Access)
@@ -192,7 +192,7 @@ func (m federationMessage) timeout() time.Duration {
 	if m.Agent == nil {
 		return federationTimeout
 	}
-	if m.Agent.Operation == "delegate" || m.Agent.Operation == "permissions" {
+	if m.Agent.Operation == "delegate" || m.Agent.Operation == federationAgentCollaborativeDelegate || m.Agent.Operation == federationAgentWorkspaceDelegate || m.Agent.Operation == "workspaces" || m.Agent.Operation == "permissions" {
 		return federationAgentSlowTimeout
 	}
 	return federationTimeout + time.Duration(min(max(m.Agent.Wait, 0), federationAgentWaitSeconds))*time.Second
@@ -207,6 +207,12 @@ func (a *App) federationSend(ctx context.Context, peer FederationPeer, m federat
 }
 
 func (a *App) federationSendAuthorized(ctx context.Context, peer FederationPeer, m federationMessage, authorize func() error) (federationMessage, error) {
+	return a.federationSendTracked(ctx, peer, m, authorize, nil)
+}
+
+// uncertain is set once transport may have delivered the message and cleared
+// only by a verified reply. A local/pre-dispatch error is not an unknown result.
+func (a *App) federationSendTracked(ctx context.Context, peer FederationPeer, m federationMessage, authorize func() error, uncertain *bool) (federationMessage, error) {
 	var answer federationMessage
 	local, err := a.store.federationKey()
 	if err != nil {
@@ -230,12 +236,18 @@ func (a *App) federationSendAuthorized(ctx context.Context, peer FederationPeer,
 	if err := ctx.Err(); err != nil {
 		return answer, err
 	}
+	if uncertain != nil {
+		*uncertain = true
+	}
 	data, err := a.federationDial(ctx, peer, body)
 	if err != nil {
 		return answer, err
 	}
 	if len(data) > federationWireMaxBody || m.Action != federationAgentAction && len(data) > federationMaxBody || json.Unmarshal(data, &answer) != nil || !answer.Response || !answer.fresh() || answer.To != local.ID() || answer.Nonce != m.Nonce || answer.Action != m.Action || answer.Value != "" || answer.Trust != nil || answer.Access != nil || (m.Action == federationAgentAction) != (answer.Agent != nil) || answer.Agent != nil && answer.Agent.Operation != m.Agent.Operation || !answer.signedBy(peer) {
 		return federationMessage{}, errors.New("invalid federation control response")
+	}
+	if uncertain != nil {
+		*uncertain = false
 	}
 	if !answer.Active {
 		return federationMessage{}, errFederationDenied

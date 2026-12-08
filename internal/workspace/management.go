@@ -567,9 +567,13 @@ func (s *Store) CanAccessChat(user, chat string) bool {
 	var shared bool
 	var backend chatmodel.Backend
 	var nativeID string
-	err := s.db.QueryRow(`SELECT COALESCE(s.user_id,''),s.project_id,p.shared_chats,s.backend,s.native_session_id FROM sessions s JOIN projects p ON p.id=s.project_id LEFT JOIN users u ON u.id=s.user_id WHERE s.id=? AND p.archived=0 AND `+visibleSessionSQL+` AND (u.disabled=0 OR EXISTS(SELECT 1 FROM automation_chats WHERE session_id=s.id) OR EXISTS(SELECT 1 FROM local_sessions WHERE session_id=s.id))`, chat).Scan(&owner, &project, &shared, &backend, &nativeID)
+	var delegated bool
+	err := s.db.QueryRow(`SELECT COALESCE(s.user_id,''),s.project_id,p.shared_chats,s.backend,s.native_session_id,EXISTS(SELECT 1 FROM local_delegation_chats WHERE chat_id=s.id) FROM sessions s JOIN projects p ON p.id=s.project_id LEFT JOIN users u ON u.id=s.user_id WHERE s.id=? AND p.archived=0 AND `+visibleSessionSQL+` AND (u.disabled=0 OR EXISTS(SELECT 1 FROM automation_chats WHERE session_id=s.id) OR EXISTS(SELECT 1 FROM local_sessions WHERE session_id=s.id))`, chat).Scan(&owner, &project, &shared, &backend, &nativeID, &delegated)
 	if err != nil || s.nativeSessionArchived(backend, nativeID) || !s.CanAccessProject(user, project) {
 		return false
+	}
+	if delegated {
+		return owner == user
 	}
 	if owner == user || shared {
 		return true

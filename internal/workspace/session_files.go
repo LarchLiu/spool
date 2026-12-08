@@ -35,6 +35,11 @@ func (s *Store) sessionFileDirectory(chat chatmodel.Session) (string, error) {
 }
 
 func (s *Store) sessionFileDirectoryContext(ctx context.Context, chat chatmodel.Session) (string, error) {
+	if chat.OriginKind == localAgentOrigin {
+		var directory string
+		err := s.db.QueryRowContext(ctx, `SELECT directory FROM session_workspaces WHERE session_id=?`, chat.ID).Scan(&directory)
+		return directory, err
+	}
 	if chat.NativeSessionPath != "" {
 		var directory string
 		err := s.readNativeTranscript(ctx, chat, false, func(file *nativeHistory) error {
@@ -93,6 +98,12 @@ func (s *Store) issueFileDirectory(chat chatmodel.Session) string {
 }
 
 func registeredWorktrees(ctx context.Context, project string) []string {
+	// Git 失败时，文件查看器仍可显示当前目录。
+	roots, _ := listRegisteredWorktrees(ctx, project)
+	return roots
+}
+
+func listRegisteredWorktrees(ctx context.Context, project string) ([]string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", "worktree", "list", "--porcelain", "-z")
@@ -107,8 +118,11 @@ func registeredWorktrees(ctx context.Context, project string) []string {
 	}
 	cmd.Env = append(cmd.Env, "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0")
 	output, err := cmd.Output()
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	var roots []string
 	for _, field := range strings.Split(string(output), "\x00") {
@@ -118,7 +132,10 @@ func registeredWorktrees(ctx context.Context, project string) []string {
 			}
 		}
 	}
-	return roots
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return roots, nil
 }
 
 func (s *Store) describeSessionWorkspace(directory string) sessionWorkspace {
@@ -280,7 +297,7 @@ func (a *App) sessionFilesResponse(w http.ResponseWriter, r *http.Request, chat 
 		return
 	}
 	if kind == "git" {
-		a.serveWorkspaceGit(w, r, directory, chat.CanControl == nil || *chat.CanControl, func(path string) bool {
+		a.serveWorkspaceGit(w, r, directory, chat.OriginKind != localAgentOrigin && (chat.CanControl == nil || *chat.CanControl), func(path string) bool {
 			return matchLocalSessionProject(path, mappings).ID == chat.ProjectID
 		})
 		return

@@ -13,6 +13,7 @@ import (
 
 func (a *App) federationCodeModeCapabilities(grant agentMCPGrant) []codeModeCapability {
 	targets, _ := a.federationCodeModeServers(grant.identity)
+	local := a.runner != nil
 	var localCalls bool
 	if len(targets) == 0 {
 		_ = a.store.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM federation_agent_calls WHERE user_id=? AND origin_chat=?)`, grant.identity.User.ID, grant.chat).Scan(&localCalls)
@@ -20,7 +21,7 @@ func (a *App) federationCodeModeCapabilities(grant agentMCPGrant) []codeModeCapa
 	var capabilities []codeModeCapability
 	for _, tool := range remoteAgentTools() {
 		op := strings.TrimPrefix(tool.Name, "spool_")
-		if len(targets) == 0 && (op != "calls" || !localCalls) {
+		if !local && len(targets) == 0 && (op != "calls" || !localCalls) {
 			continue
 		}
 		access := "read"
@@ -33,7 +34,7 @@ func (a *App) federationCodeModeCapabilities(grant agentMCPGrant) []codeModeCapa
 			summary += " Message and explicit context together are limited to 4 KiB."
 		}
 		capabilities = append(capabilities, codeModeCapability{
-			ID: "federation." + op, Menu: "Federation / 跨服 Agent", Summary: summary, Access: access, InputSchema: tool.InputSchema,
+			ID: "federation." + op, Menu: "Federation / Agent 调用", Summary: summary, Access: access, InputSchema: tool.InputSchema,
 			Signature: codeModeObjectSignature(tool.InputSchema),
 			Call: func(ctx context.Context, raw json.RawMessage) (any, error) {
 				var operation remoteAgentOperation
@@ -41,6 +42,16 @@ func (a *App) federationCodeModeCapabilities(grant agentMCPGrant) []codeModeCapa
 					return nil, errors.New("Invalid federation arguments")
 				}
 				operation.Operation = op
+				if !validAgentCollaborationLabel(operation.Collaboration) || op != "delegate" && operation.Collaboration != "" {
+					return nil, errors.New("Collaboration must be a delegation label of at most 64 letters, digits, underscores or hyphens")
+				}
+				if err := validateRemoteAgentWorkspace(operation); err != nil {
+					return nil, err
+				}
+				if operation.Server == localAgentServer {
+					// 本机确认和工作区准备沿用整次工具调用的上下文。
+					return a.callFederationCodeMode(ctx, grant, operation)
+				}
 				if federationCodeModeWrite(op) {
 					if err := a.confirmCodeModeFederation(ctx, grant, operation); err != nil {
 						return nil, err
@@ -74,7 +85,21 @@ func (a *App) confirmCodeModeFederation(ctx context.Context, grant agentMCPGrant
 			return errors.New("Remote model or reasoning setting is too long")
 		}
 		title = "Delegate to a remote agent"
-		detail = fmt.Sprintf("Server: %q (%s)\nProject: %s\nConversation: %s\nAgent: %s\nModel: %q\nReasoning effort: %q\nRequest: %s\n\nMessage:\n%q\n\nContext:\n%q", chatmodel.Clip(peer.Name, 256), peer.ID, operation.Project, operation.Conversation, operation.Backend, operation.Model, operation.Effort, operation.RequestID, operation.Message, operation.Context)
+		collaboration := agentCollaborationDetail(operation.Collaboration) + " (if supported by the target server)"
+		if operation.Collaboration != "" {
+			collaboration = agentCollaborationDetail(operation.Collaboration) + " (required)"
+		}
+		if chatmodel.ParseSlashCommand(operation.Message) != nil {
+			collaboration = "None (native command)"
+		}
+		project := operation.Project
+		workspace := "Project directory"
+		if operation.WorkspaceID != "" {
+			workspace = "Worktree " + operation.WorkspaceID
+		} else if operation.Conversation != "" {
+			workspace = "Existing conversation directory"
+		}
+		detail = fmt.Sprintf("Server: %q (%s)\nProject: %s\nConversation: %s\nWorkspace: %s\nAgent: %s\nModel: %q\nReasoning effort: %q\nRequest: %s\nCollaboration: %s\n\nMessage:\n%q\n\nContext:\n%q", chatmodel.Clip(peer.Name, 256), peer.ID, project, operation.Conversation, workspace, operation.Backend, operation.Model, operation.Effort, operation.RequestID, collaboration, operation.Message, operation.Context)
 	} else {
 		if !chatmodel.ValidID(operation.TaskID) {
 			return errors.New("A valid remote task ID is required")

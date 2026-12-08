@@ -165,14 +165,14 @@ func TestFederationCodeModeDiscoveryUsesOutboundControlRoutes(t *testing.T) {
 	}
 	body := m.execute(t, "servers", map[string]any{}, nil).data(t)
 	var page struct{ Items []federationCodeModeServer }
-	if err := json.Unmarshal(body, &page); err != nil || len(page.Items) != 1 || page.Items[0].ID != available.ID || bytes.Contains(body, []byte("client_url")) {
+	if err := json.Unmarshal(body, &page); err != nil || len(page.Items) != 2 || !bytes.Contains(body, []byte(available.ID)) || !bytes.Contains(body, []byte(`"id":"local"`)) || bytes.Contains(body, []byte("client_url")) {
 		t.Fatalf("Code Mode listed unusable or unauthorized routes: %s, %v", body, err)
 	}
 	available.Transport, available.Address = "", ""
 	update(available)
-	search := m.rpc(t.Context(), m.config.Token, "tools/call", map[string]any{"name": "search", "arguments": map[string]any{"menu": "federation"}})
-	if search.Code != http.StatusOK || !bytes.Contains(search.Body.Bytes(), []byte(`"total":0`)) {
-		t.Fatalf("federation remained discoverable without a control route: %d %s", search.Code, search.Body.String())
+	body = m.execute(t, "servers", map[string]any{}, nil).data(t)
+	if json.Unmarshal(body, &page) != nil || len(page.Items) != 1 || page.Items[0].ID != localAgentServer {
+		t.Fatalf("peer remained discoverable without a control route: %s", body)
 	}
 }
 
@@ -186,8 +186,8 @@ func TestFederationCodeModeCallsWithoutRoute(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.a.restrictAgentMCPWrites(m.config, m.turn)
-	search := m.rpc(t.Context(), m.config.Token, "tools/call", map[string]any{"name": "search", "arguments": map[string]any{"menu": "federation"}})
-	if search.Code != http.StatusOK || !bytes.Contains(search.Body.Bytes(), []byte(`"total":1`)) || !bytes.Contains(search.Body.Bytes(), []byte(`"capability_id":"federation.calls"`)) {
+	search := m.rpc(t.Context(), m.config.Token, "tools/call", map[string]any{"name": "search", "arguments": map[string]any{"query": "federation.calls"}})
+	if search.Code != http.StatusOK || !bytes.Contains(search.Body.Bytes(), []byte(`"capability_id":"federation.calls"`)) {
 		t.Fatalf("only local calls should be discoverable: %d %s", search.Code, search.Body.String())
 	}
 	var calls []remoteAgentCall
@@ -199,6 +199,12 @@ func TestFederationCodeModeCallsWithoutRoute(t *testing.T) {
 	}
 }
 
+func isFederationCodeModeDelegation(body []byte) bool {
+	var request federationMessage
+	return json.Unmarshal(body, &request) == nil && request.Agent != nil &&
+		(request.Agent.Operation == "delegate" || request.Agent.Operation == federationAgentCollaborativeDelegate)
+}
+
 func TestFederationCodeModeReauthorizesDelegationRetries(t *testing.T) {
 	for _, revoke := range []string{"plan", "steer", "turn", "login", "parent", "route"} {
 		t.Run(revoke, func(t *testing.T) {
@@ -207,7 +213,7 @@ func TestFederationCodeModeReauthorizesDelegationRetries(t *testing.T) {
 			dial := f.a.federationDial
 			attempts := 0
 			f.a.federationDial = func(ctx context.Context, p FederationPeer, body []byte) ([]byte, error) {
-				if !bytes.Contains(body, []byte(`"operation":"delegate"`)) {
+				if !isFederationCodeModeDelegation(body) {
 					return dial(ctx, p, body)
 				}
 				attempts++
@@ -254,7 +260,7 @@ func TestFederationCodeModePollRemainsReadOnlyAfterPlanSwitch(t *testing.T) {
 	m := newFederationCodeModeFixture(t, f)
 	deletes, polls := 0, 0
 	observeAgentExchanges(f, func(body []byte) error {
-		if bytes.Contains(body, []byte(`"operation":"delegate"`)) {
+		if isFederationCodeModeDelegation(body) {
 			f.a.restrictAgentMCPWrites(m.config, m.turn)
 		}
 		if bytes.Contains(body, []byte(`"operation":"cancel"`)) {

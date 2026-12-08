@@ -123,6 +123,7 @@ type chatMetadata struct {
 	CanControl      *bool                       `json:"can_control,omitempty"`
 	CanEdit         *bool                       `json:"can_edit,omitempty"`
 	CanStop         *bool                       `json:"can_stop,omitempty"`
+	CanDelete       *bool                       `json:"can_delete,omitempty"`
 	Participants    []chatmodel.ChatParticipant `json:"participants,omitempty"`
 	ID              string                      `json:"id"`
 	Title           string                      `json:"title"`
@@ -138,7 +139,7 @@ type chatMetadata struct {
 
 func sessionMetadata(chat chatmodel.Session) chatMetadata {
 	return chatMetadata{
-		CanControl: chat.CanControl, CanEdit: chat.CanEdit, CanStop: chat.CanStop,
+		CanControl: chat.CanControl, CanEdit: chat.CanEdit, CanStop: chat.CanStop, CanDelete: chat.CanDelete,
 		Participants: chat.Participants, ID: chat.ID, Title: chat.Title, UpdatedAt: chat.UpdatedAt,
 		AutomationChat: chat.AutomationChat, ProjectPlugin: chat.ProjectPlugin, CollaboratorIDs: chat.CollaboratorIDs,
 		Artifacts: chat.Artifacts, OriginKind: chat.OriginKind, TaskID: chat.TaskID, SessionRole: chat.SessionRole,
@@ -148,7 +149,7 @@ func sessionMetadata(chat chatmodel.Session) chatMetadata {
 // Chat capabilities layer session-specific restrictions on top of live account
 // and project permissions. Legacy control also permits project-task approvals.
 type chatCapabilities struct {
-	control, edit, stop bool
+	control, edit, stop, delete bool
 }
 
 func sessionCapabilities(chat chatmodel.Session, user string, allowed bool) chatCapabilities {
@@ -157,13 +158,15 @@ func sessionCapabilities(chat chatmodel.Session, user string, allowed bool) chat
 		return chatCapabilities{stop: allowed && chat.UserID == user}
 	case chat.OriginKind == "project_task":
 		return chatCapabilities{control: allowed}
+	case chat.OriginKind == localAgentOrigin:
+		return chatCapabilities{control: allowed, stop: allowed, delete: allowed && chat.UserID == user}
 	default:
-		return chatCapabilities{control: allowed, edit: allowed, stop: allowed}
+		return chatCapabilities{control: allowed, edit: allowed, stop: allowed, delete: allowed}
 	}
 }
 
 func (c chatCapabilities) apply(chat *chatmodel.Session) {
-	chat.CanControl, chat.CanEdit, chat.CanStop = &c.control, &c.edit, &c.stop
+	chat.CanControl, chat.CanEdit, chat.CanStop, chat.CanDelete = &c.control, &c.edit, &c.stop, &c.delete
 }
 
 func (s *Store) setChatCapabilities(chat *chatmodel.Session, user string) {
@@ -821,6 +824,10 @@ func (a *App) chatAction(w http.ResponseWriter, r *http.Request, id authIdentity
 			return
 		}
 	}
+	if chat.OriginKind == localAgentOrigin && r.Method != http.MethodGet && r.Method != http.MethodHead && action != "approvals" && action != "stop" && action != "delete" {
+		apiError(w, http.StatusConflict, "Continue a child agent through its parent conversation")
+		return
+	}
 	if chat.OriginKind == "project_task" && r.Method != http.MethodGet && r.Method != http.MethodHead && action != "approvals" {
 		apiError(w, http.StatusConflict, "Use task controls to change or continue this task session")
 		return
@@ -1241,7 +1248,8 @@ func (a *App) startTurnWithContext(parent context.Context, chat chatmodel.Sessio
 	}
 	a.turnMu.Lock()
 	defer a.turnMu.Unlock()
-	if a.nativeCommandRunning(chat.ID) {
+	_, remoteDelegation := parent.Value(federationDelegationGuardKey{}).(federationDelegationGuard)
+	if a.nativeCommandRunning(chat.ID) || (chat.OriginKind == localAgentOrigin || remoteDelegation) && a.activeTurns[chat.ID] != nil {
 		return fmt.Errorf("this chat already has a running turn")
 	}
 	if a.closing {
@@ -1276,6 +1284,9 @@ func (a *App) startTurnWithContext(parent context.Context, chat chatmodel.Sessio
 	ctx, control := a.registerTurn(parent, chat.ID, turn.ID)
 	if input.agentIdentity != nil {
 		ctx = context.WithValue(ctx, agentIdentityKey{}, *input.agentIdentity)
+	}
+	if input.agentTaskMessages != nil {
+		ctx = context.WithValue(ctx, agentTaskMessagesKey{}, *input.agentTaskMessages)
 	}
 	a.turns.Add(1)
 	go func() {
@@ -1359,9 +1370,11 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 	chat, _ := a.store.Get(id)
 	isNotes := isMeetingNotesChat(chat)
 	finish := func(result agent.AgentResult, runErr error) (agent.AgentResult, error) {
-		if isNotes {
-			// Restricted runs never change the normal project chat permission preference.
+		if isNotes || chat.OriginKind == localAgentOrigin {
+			// Internal runs never change the normal project chat permission preference.
 			result.PermissionMode = ""
+		}
+		if isNotes {
 			if runErr == nil && strings.HasPrefix(turn.Prompt, meetingNotesSynthesisPrefix) {
 				runErr = a.store.validateMeetingNotesSynthesis(ctx, id, result)
 			}
@@ -1481,6 +1494,15 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 		return finish(agent.AgentResult{}, err)
 	}
 	request := agent.AgentRequest{ChatID: id, TurnID: turn.ID, Backend: chat.Backend, Binary: binary, WorkingDirectory: directory, NativeSessionID: chat.NativeSessionID, Prompt: prompt, Model: turn.RequestedModel, ReasoningEffort: turn.ReasoningEffort}
+	if guard, ok := ctx.Value(federationDelegationGuardKey{}).(federationDelegationGuard); ok {
+		// Code Mode delegates ordinary prompts. Direct remote chats can also use
+		// native commands and keep the provider process as in a normal chat.
+		_, request.ReapAfterTurn = ctx.Value(agentTaskMessagesKey{}).(agentTaskMessageScope)
+		request.BeforeTranscript = func(ctx context.Context) error { return guard(ctx, directory) }
+		if err := request.BeforeTranscript(ctx); err != nil {
+			return finish(agent.AgentResult{}, err)
+		}
+	}
 	request.NativeSessionPath = chat.NativeSessionPath
 	request.PermissionMode = turn.PermissionMode
 	isTask := chat.OriginKind == "project_task"
@@ -1497,6 +1519,43 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 		request.ReapAfterTurn = true
 	}
 	request.WritableDirectories = writableDirectories
+	scope, hasMessageScope := ctx.Value(agentTaskMessagesKey{}).(agentTaskMessageScope)
+	if chat.OriginKind == localAgentOrigin {
+		if !hasMessageScope || scope.peer != localAgentServer {
+			return finish(agent.AgentResult{}, errors.New("The local child turn is not authorized"))
+		}
+		execution, ok := ctx.Value(localDelegationExecutionKey{}).(localDelegationExecution)
+		if !ok || !sameCleanPath(execution.directory, directory) {
+			return finish(agent.AgentResult{}, errDelegationWorkspaceUnavailable)
+		}
+		request.ReapAfterTurn = true
+		request.BeforeTranscript = func(ctx context.Context) error {
+			if err := execution.check(ctx); err != nil {
+				return err
+			}
+			if err := execution.checkMode(ctx); err != nil {
+				return err
+			}
+			tx, err := a.store.db.BeginTx(ctx, nil)
+			if err != nil {
+				return err
+			}
+			defer tx.Rollback()
+			var allowed bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM session_workspaces w JOIN projects p ON p.id=?
+				WHERE w.session_id=? AND w.directory=? AND p.archived=0 AND EXISTS(SELECT 1 FROM project_members m
+				WHERE m.project_id=p.id AND m.user_id=? AND COALESCE((SELECT access FROM project_member_own_access
+				WHERE project_id=p.id AND user_id=m.user_id),'create')='create'))`, chat.ProjectID, chat.ID, execution.directory, chat.UserID).Scan(&allowed); err != nil {
+				return err
+			}
+			if !allowed {
+				return os.ErrPermission
+			}
+			grant := agentMCPGrant{chat: chat.ID, turn: turn.ID, messageTask: &scope}
+			grant.identity.User.ID = chat.UserID
+			return a.checkChildAgentMessageScope(ctx, tx, grant)
+		}
+	}
 	request.Files, err = a.materializeAttachments(id, files)
 	if err != nil {
 		return finish(agent.AgentResult{}, err)
@@ -1510,6 +1569,9 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 		}
 	}
 	request.Approve = func(ctx context.Context, request chatmodel.ApprovalRequest) (chatmodel.ApprovalResponse, error) {
+		if chat.OriginKind == localAgentOrigin {
+			return a.requestScopedApproval(ctx, id, turn.ID, scope.user, request)
+		}
 		if isTask {
 			phase := "waiting_approval"
 			if request.Kind == "input" {
@@ -1523,7 +1585,15 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 		return a.requestApproval(ctx, id, turn.ID, request)
 	}
 	releaseMCP := func() {}
-	if identity, ok := ctx.Value(agentIdentityKey{}).(authIdentity); ok && allowsAgentCodeMode(chat) {
+	if hasMessageScope {
+		mcp, release, err := a.agentTaskMessageMCPGrant(ctx, scope, id, turn.ID)
+		if err != nil {
+			return finish(agent.AgentResult{}, err)
+		}
+		releaseMCP = release
+		defer releaseMCP()
+		request.MCP = mcp
+	} else if identity, ok := ctx.Value(agentIdentityKey{}).(authIdentity); ok && allowsAgentCodeMode(chat) {
 		mcp, release, err := a.agentMCPGrant(ctx, identity, id, turn.ID)
 		if err != nil {
 			return finish(agent.AgentResult{}, err)
@@ -1545,6 +1615,11 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 	}
 	if err := ctx.Err(); err != nil {
 		return finish(agent.AgentResult{}, err)
+	}
+	if chat.OriginKind == localAgentOrigin {
+		if err := request.BeforeTranscript(ctx); err != nil {
+			return finish(agent.AgentResult{}, err)
+		}
 	}
 	result, runErr := a.runner.Run(ctx, request, func(event agent.AgentEvent) error {
 		if err := ctx.Err(); err != nil {
@@ -1791,7 +1866,7 @@ func (a *App) chatStream(w http.ResponseWriter, r *http.Request, user, id string
 	cachedPath := chat.NativeSessionPath
 	var nextTranscriptProbe time.Time
 	cachedTitle := chat.Title
-	cachedCapabilities := chatCapabilities{control: *chat.CanControl, edit: *chat.CanEdit, stop: *chat.CanStop}
+	cachedCapabilities := chatCapabilities{control: *chat.CanControl, edit: *chat.CanEdit, stop: *chat.CanStop, delete: *chat.CanDelete}
 	previousMetadata, _ := json.Marshal(sessionMetadata(chat))
 	for {
 		// Poll only indexed metadata. Never decode an entire conversation on every

@@ -189,11 +189,14 @@ func allowsAgentCodeMode(chat chatmodel.Session) bool {
 // 发现和每次调用都复核登录与会话权限。看板 Run 没有登录凭证，
 // 用当前任务、回合和所有者的项目权限绑定。
 func (a *App) codeModeSession(grant agentMCPGrant) (chatmodel.Session, error) {
+	if grant.messageTask != nil {
+		return a.agentTaskMessageSession(grant)
+	}
 	if _, err := a.agentMCP.currentGrant(grant); err != nil {
 		return chatmodel.Session{}, err
 	}
 	chat, ok := a.store.getSession(grant.chat)
-	if !ok || !allowsAgentCodeMode(chat) || !a.store.CanControlChat(grant.identity.User.ID, grant.chat) {
+	if !ok || !allowsAgentCodeMode(chat) || a.store.isRemoteDelegatedChat(grant.chat) || !a.store.CanControlChat(grant.identity.User.ID, grant.chat) {
 		return chatmodel.Session{}, errors.New("Conversation access denied")
 	}
 	if grant.token != "" {
@@ -231,6 +234,9 @@ func (a *App) codeModeCapabilities(grant agentMCPGrant) ([]codeModeCapability, e
 	if err != nil {
 		return nil, err
 	}
+	if grant.messageTask != nil {
+		return a.childAgentMessageCapabilities(grant), nil
+	}
 	if grant.task {
 		return a.taskRunCodeModeCapabilities(grant, chat.SessionRole), nil
 	}
@@ -239,6 +245,7 @@ func (a *App) codeModeCapabilities(grant agentMCPGrant) ([]codeModeCapability, e
 	capabilities = append(capabilities, a.desktopSettingsCodeModeCapabilities(grant)...)
 	capabilities = append(capabilities, a.asrCodeModeCapabilities(grant)...)
 	capabilities = append(capabilities, a.federationCodeModeCapabilities(grant)...)
+	capabilities = append(capabilities, a.parentAgentMessageCapabilities(grant)...)
 	if grant.plan {
 		capabilities = slices.DeleteFunc(capabilities, func(cap codeModeCapability) bool { return cap.Access != "read" })
 	}
@@ -355,13 +362,16 @@ func (a *App) executeCodeMode(ctx context.Context, grant agentMCPGrant, raw json
 	if _, err := a.codeModeSession(grant); err != nil {
 		return nil, err
 	}
-	// At most one script per conversation and four resident guests per host App.
-	// This also serializes in-script approval requests for the same turn.
+	// At most one script per conversation and four guests per App.
+	// This also serializes in-script approval requests for the same chat turn.
 	runtime := &a.agentMCP
 	runtime.mu.Lock()
 	if runtime.closed || runtime.executing[grant.chat] || len(runtime.executing) >= 4 {
 		runtime.mu.Unlock()
 		return nil, errors.New("Spool Code Mode is busy; try again after the active script finishes")
+	}
+	if runtime.executing == nil {
+		runtime.executing = make(map[string]bool)
 	}
 	runtime.executing[grant.chat] = true
 	runtime.mu.Unlock()
@@ -392,7 +402,7 @@ func (a *App) executeCodeMode(ctx context.Context, grant agentMCPGrant, raw json
 				if err != nil {
 					return nil, err
 				}
-				if !current.task && current.plan && cap.Access != "read" {
+				if !current.task && current.messageTask == nil && current.plan && cap.Access != "read" {
 					return nil, errors.New("This turn is read-only")
 				}
 				return cap.Call(ctx, args)
