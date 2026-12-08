@@ -35,7 +35,7 @@ func remoteAgentTools() []mcpTool {
 	}
 	entries := []entry{
 		{"servers", "List local and authorized remote execution targets. Returns {items, next}; use server IDs, not names.", nil, map[string]any{"before": before, "limit": limit}, true},
-		{"projects", "Discover authorized projects, maintained descriptions and can_create. Returns {items, next}. Only projects with can_create=true allow new or continued delegation; read-only projects remain available for authorized history. First access may provision the remote account using the target's defaults.", []string{"server"}, map[string]any{"before": before, "limit": limit}, true},
+		{"projects", "Find authorized projects by name with query. Omit server to search local and all authorized federation control routes, or specify a server ID to narrow the search. Search results give each project's server, id, can_create, and a resolution: use selection only when resolution is unique; for ambiguous, fuzzy, or incomplete results ask the user to choose a specific target. Do not prefer local by default. Without query, list projects. First access may provision a remote account using the target's defaults.", nil, map[string]any{"query": str("Project name only, not the task or conversation. Exact matches ignore case and surrounding whitespace; other name matches are suggestions."), "before": before, "limit": limit}, true},
 		{"agents", "Discover a local or remote project's agent availability, defaults, maintained and provider descriptions, and model IDs and reasoning levels. Returns {items, next}, with one item per backend/model or one agent item without a model if its catalog is empty.", []string{"server", "project"}, map[string]any{"project": str("Project ID on the selected server"), "before": before, "limit": limit}, true},
 		{"permissions", "Discover native permission modes supported by the selected agent in this project and the project's default. Delegated tasks always run in that default mode; this tool cannot change it, and it tells you whether a task may stop for human approval.", []string{"server", "project", "agent"}, map[string]any{"project": str("Project ID on the selected server"), "agent": str("codex or claude")}, true},
 		{"workspaces", "List a project's existing registered Git worktrees on the selected server. Returns {items, next} with opaque worktree IDs and display names, never filesystem paths. The project directory is the default and is not listed.", []string{"server", "project"}, map[string]any{"project": str("Project ID on the selected server"), "before": before, "limit": limit}, true},
@@ -54,6 +54,9 @@ func remoteAgentTools() []mcpTool {
 		}
 		for key, value := range entry.fields {
 			properties[key] = value
+		}
+		if entry.name == "projects" {
+			properties["server"] = str("Omit for all authorized project directories; use local or a remote server ID to search only that server")
 		}
 		if entry.name == "delegate" {
 			properties["collaboration"] = str("Sibling messaging group within this parent turn. Omit for the default group; use distinct labels for independent proposals. Up to 64 ASCII letters, digits, underscores or hyphens. A nonempty label requires peer messaging; with no label, older servers may accept without joining.")
@@ -143,6 +146,9 @@ func (a *App) callFederationCodeMode(ctx context.Context, grant agentMCPGrant, r
 			targets = append(targets, federationCodeModeServer{ID: localAgentServer, Name: "Local"})
 		}
 		return federationCodeModePage(targets, request.federationAgentPayload, func(item federationCodeModeServer) string { return item.ID }, nil)
+	}
+	if request.Operation == "projects" && (request.Server == "" || request.Query != "") {
+		return a.searchFederationProjects(ctx, grant, request)
 	}
 	if request.Server == localAgentServer {
 		return a.callLocalAgentCodeMode(ctx, grant, request)

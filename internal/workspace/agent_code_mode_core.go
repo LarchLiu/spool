@@ -93,6 +93,9 @@ func (a *App) confirmCodeModeFederation(ctx context.Context, grant agentMCPGrant
 			collaboration = "None (native command)"
 		}
 		project := operation.Project
+		if name := a.remoteAgentProjectName(ctx, grant, peer.ID, operation.Project); name != "" {
+			project = fmt.Sprintf("%q (%s)", name, operation.Project)
+		}
 		workspace := "Project directory"
 		if operation.WorkspaceID != "" {
 			workspace = "Worktree " + operation.WorkspaceID

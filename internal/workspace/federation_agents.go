@@ -105,6 +105,7 @@ type remoteAgentCall struct {
 type remoteAgentOperation struct {
 	federationAgentPayload
 	Server        string `json:"server"`
+	Query         string `json:"query,omitempty"`
 	WaitSeconds   int    `json:"wait_seconds,omitempty"`
 	Collaboration string `json:"collaboration,omitempty"`
 }
