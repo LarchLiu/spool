@@ -1,6 +1,6 @@
 # 跨服务器 Agent 调用
 
-Spool 支持用户直接将任务发送到互信服务器，也支持本地 Agent 通过内置 MCP 委托远端 Agent。两条入口使用相同的远端任务与权限检查。
+用户可以用 `@服务器/项目` 直接调用互信服务器上的 Agent。主聊天的 Agent 也可以通过内置 MCP，统一委派给有权限的本机或远端项目。远端委派沿用 `@` 的远端任务与权限检查；MCP 提供的本机目标不加入 `@` 菜单或现有 HTTP 远端目录。[聊天中的 Agent 委派](agent-delegation.zh-CN.md)介绍用法。
 
 ## 配置与目标发现
 
@@ -18,45 +18,55 @@ A 查询的是**当前登录用户在 B 有权访问的项目**，包含项目�
 
 选中项目后，输入框显示独立的 `@服务器/项目` 目标标签。它是发送元数据，不属于消息正文。正文中用于选择目标的 `@` 输入片段会被移除，已有任务文字会保留。Agent、模型及推理强度选择器使用目标服务器的目录。
 
-点击正常的发送按钮，将正文直接提交给远端 Agent。这个动作不启动本地 Agent，也不调用 MCP 工具。新建的本地聊天会先保存为调用记录的父会话。当前入口支持文本，远端沿用目标项目默认权限模式。MCP 委托同样只使用该默认模式，模型不能自行选择。
+点击正常的发送按钮，将正文直接提交给远端 Agent。这个动作不启动本地 Agent，也不调用 MCP 工具。新建的本地聊天会先保存为调用记录的父会话。这个入口支持文本；未显式选择权限模式时，续接沿用远端会话的当前模式，新建使用目标项目的模式。通过 MCP 委派到远端时使用目标项目的默认模式。
 
 以 `/` 开头的原生命令交给目标 Agent 执行，例如 `/review`、`/goal`、`/goal clear`。命令的支持范围和参数由目标 Agent 决定，结果通过远端任务返回；不支持的命令返回失败。命令不接受独立的 `context` 字段，以免追加的参考资料改变命令参数。续接已有会话时可调整同一 Agent 的模型和推理强度；切换 Agent 需先选择“新建远端会话”。
 
-浏览器 Web 和桌面内嵌 Web 使用同一套流程，无需桌面桥接。调用记录与 Android 一样，在输入框上方显示“跨服 Agent · 调用数量 · 最新状态”入口，点击后打开最近调用列表，再选择一条进入详情。详情显示 Agent、模型、推理强度、任务状态、任务正文和运行中的最新回复；回复和远端历史使用 Markdown 显示。用户可以停止任务、处理远端审批、续接同一远端会话、分页查看历史，或把**已完成任务的最终回答**作为参考上下文加入本地草稿。“用结果作为上下文”会清除远端发送目标，便于把草稿交给本地 Agent；续接或导入结果后会关闭弹窗并回到输入框。运行、失败、停止或中断的输出不能通过此按钮导入。切换本地会话或账号会关闭记录弹窗，并清空上一个会话的目标选择。
+浏览器 Web 和桌面内嵌 Web 使用同一套流程，无需桌面桥接。三端都在输入框上方提供「Agent 调用」入口，点击后打开最近调用列表，再选择一条进入详情。详情显示 Agent、模型、推理强度、任务状态、任务正文和运行中的最新回复；回复和远端历史使用 Markdown 显示。用户可以停止任务、处理远端审批、续接同一远端会话、分页查看历史，或把**已完成任务的最终回答**作为参考上下文加入本地草稿。“用结果作为上下文”会清除远端发送目标，便于把草稿交给本地 Agent；续接或导入结果后会关闭弹窗并回到输入框。运行、失败、停止或中断的输出不能通过此按钮导入。切换本地会话或账号会关闭记录弹窗，并清空上一个会话的目标选择。
 
-Android 使用原生输入框弹窗提供同样的 `@ → 服务器 > → 项目` 选择，沿用目标服务器的 Agent、模型、推理选项和说明。输入框上方的跨服调用入口可查看任务、Markdown 结果、人工审批、分页历史，并停止或续接会话。调用结果只有完成后才能加入本地草稿。进入后台暂停查询，返回前台恢复；切换账号、服务器或聊天会清空目标，过期请求的响应不会恢复旧选择。
+Android 使用原生输入框弹窗提供同样的 `@ → 服务器 > → 项目` 选择，沿用目标服务器的 Agent、模型、推理选项和说明。「Agent 调用」提供相同的任务、Markdown 结果、人工审批、分页历史、停止和续接功能。调用结果只有完成后才能加入本地草稿。进入后台暂停查询，返回前台恢复。切换账号、服务器或聊天会清空目标，过期请求的响应不会恢复旧选择。
 
 ## Agent 使用 MCP
 
-新版服务会为符合条件的本地交互回合自动接入内置的 [Spool Code Mode MCP](spool-code-mode.zh-CN.md)。Desktop、Web/PWA 和 Android 均已移除 `/mcp` 选择入口，连接旧服务端时也不会显示。用户仍可通过 `@服务器/项目` 手动发起跨服调用。
+新版服务会为符合条件的本地交互回合自动接入内置 MCP。参见 [Spool Code Mode MCP](spool-code-mode.zh-CN.md)。
 
-先用 `search` 查询 `federation` 菜单。远端能力需要当前账号至少有一个配置了可用出站控制线路的互信目标；仅配置了登录跳转的目标不算，Tailscale 线路还需要本机节点运行。发现时不探测目标是否在线。即使没有可用线路，只要当前账号在父会话中有本地保存的调用，仍可通过 `federation.calls` 读取；不会尝试联网。然后把 `await api.call("federation.…", args)` 写入 `execute` 的脚本。委托和停止会在父会话中显示确认，只有发起此回合的用户可以批准。每次发送委托（含自动重试）或停止前，都会复查发起回合、账号登录、父会话权限、写权限及目标线路。切换为计划模式后仍可查询任务，但不能重试委托或停止任务。这不会替代目标服务器的原生审批。已有任务仍可从跨服调用面板停止。
+先用 `search` 查询 `federation` 菜单，再在 `execute` 脚本中调用发现的能力。MCP 的 `federation.servers` 返回本机目标 `local`，也列出当前账号已获准使用且配置了可用出站控制线路的互信目标。仅配置登录跳转的目标不提供控制线路。Tailscale 线路还要求本机节点运行。发现时不探测远端节点是否在线。`federation.calls` 从本地调用记录恢复引用，无需联网。
+
+发起委派和请求停止须由父会话的回合发起者确认。宿主在执行这些操作前复核父会话权限和当前回合的写入权限，并按目标重新检查访问资格。进入计划模式后仍可按权限查询，写入类委派操作受限。目标 Agent 的原生工具审批仍由用户处理。
 
 | 能力 | 用途 | 主要参数 |
 | --- | --- | --- |
-| `federation.servers` | 当前用户可用的互信目标 | 可选 `before`, `limit` |
-| `federation.projects` | 目标服务器上的授权项目与说明 | `server`；可选 `before`, `limit` |
-| `federation.agents` | 项目的 Agent、模型、说明与推理选项 | `server`, `project`；可选 `before`, `limit` |
-| `federation.permissions` | 目标项目中 Agent 的原生权限模式与项目默认值（仅供了解，不能更改） | `server`, `project`, `agent` |
-| `federation.delegate` | 提交新任务或续接远端会话 | `server`, `project`, `agent`, `message`, `request_id` |
-| `federation.task` | 获取状态，完成后获取最终回答；审批仅返回需人工处理的标志 | `server`, `task_id` |
-| `federation.cancel` | 请求停止任务 | `server`, `task_id` |
-| `federation.conversations` | 本父会话委托过的远端会话 | `server`，可选 `project`, `before`, `limit` |
-| `federation.history` | 按需读取远端文本历史 | `server`, `conversation_id`，可选 `before`, `limit` |
-| `federation.calls` | 恢复本地保存的最近调用引用与结果摘要 | 无 |
+| `federation.servers` | 列出本机 `local` 及当前用户可用的互信目标 | 可选 `before`, `limit` |
+| `federation.projects` | 查找本机和有权访问的跨服项目；也可限定单服 | 可选 `query`, `server`, `before`, `limit` |
+| `federation.agents` | 列出目标项目的可用 Agent、模型、说明及推理选项 | `server`, `project`，可选 `before`, `limit` |
+| `federation.workspaces` | 列出目标项目已有的 Git worktree | `server`, `project`，可选 `before`, `limit` |
+| `federation.delegate` | 发起新任务或续接同一父会话已委派的子会话 | `server`, `project`, `agent`, `message`, `request_id`，可选 `workspace_id` |
+| `federation.task` | 查询单个任务，完成后返回最终答复 | `server`, `task_id`，可选 `wait_seconds`（最多 25 秒） |
+| `federation.calls` | 找回当前父会话在本地保存的调用引用及结果摘要 | 无 |
+| `federation.cancel` | 请求停止指定任务 | `server`, `task_id` |
+| `federation.peers` | 子 Agent 查看同一协作组的任务 | 用 `search` 查看当前回合获准使用的 Schema |
+| `federation.send` / `federation.inbox` | 主子 Agent 之间或同组子 Agent 之间收发留言 | 子 Agent 可选 `to: {server, task_id}` 发信、`channel: "peers"` 查收；完整参数见 `search` |
+| `federation.conversations` | 列出当前父会话在目标服务器上委派过的子会话（支持本机） | `server`，可选 `project`, `before`, `limit` |
+| `federation.history` | 按页读取当前父会话所委派的子会话文本历史（支持本机） | `server`, `conversation_id`，可选 `before`, `limit` |
+| `federation.permissions` | 查询目标项目的 Agent 原生权限模式及默认值，不更改配置 | `server`, `project`, `agent` |
 
 `servers`、`projects` 和 `agents` 返回 `{items, next}`，每页默认最多 20 项、上限 50 项，按实际 JSON 编码限制在 64 KiB 内。`agents` 每项对应一个 Agent 和一个模型；目录为空的 Agent 仍返回一项，但没有 `model` 字段。通过 `backend` 和 `model.model` 读取 Agent 与模型 ID；过长的模型说明或推理选项标为 `truncated`。旧版目标服务器返回数组时，来源服务器仍提供相同的分页格式；旧服务器自身无法完整返回的超大目录需要升级目标服务器。
 
-`history` 返回 `{conversation_id, turns, next}`，默认请求 2 个回合、最多 8 个。编码超限时缩小页，必要时在回合上标记 `truncated`，不会用裁掉的回合替代服务端游标。各分页接口即使返回短页也应在 `next` 非空时继续：保持相同的服务器、项目或会话，将 `next` 原样作为下一页的 `before`。这些规则只作用于 Code Mode；Desktop、Web/PWA 和 Android 的普通 `@` API 返回不变。
+按名称找项目时，调用 `federation.projects({query: "项目名"})` 即可同时查本机和当前账号获准且配置了控制线路的服务器，不查仅支持登录跳转的目标。也可以传 `server` 限定范围；只传 `server` 时仍返回原单服目录。搜索词只在主聊天宿主本地匹配，不随目录请求发给远端。统一目录每项带 `server`、`server_name`、项目 `id` 和 `can_create`。
 
-`server`、`project` 和 `model` 使用发现接口返回的 ID。`agent` 为 `codex` 或 `claude`。
-`federation.delegate` 还支持 `model`、`reasoning_effort`、`context`、`conversation_id` 和 `wait_seconds`。省略模型时使用目标 CLI 默认值。权限模式不是工具参数：委托任务始终按目标项目的默认模式运行，避免模型自行选用免审批模式；传入 `permission_mode` 会被拒绝。
+名称精确匹配忽略大小写和首尾空白，子串匹配只是候选。只有搜索完整、精确匹配唯一且允许委派时，返回 `resolution: "unique"` 和可用于后续调用的 `selection`。同名（包括同名只读项目）、仅模糊匹配、或目录未查全都不自动选择。`complete: false` 时可查看 `issues` 和 `issue_count`，不能把已找到的一个候选说成全局唯一；可以重试，或让用户确认具体服务器和项目。没有匹配或唯一精确匹配为只读时，返回 `not_found` 或 `read_only`。搜索不会自动开始委派。
 
-B 未能确认委托（例如回复在途中丢失）时，若写权限和目标线路仍有效，A 用同一个 `request_id` 自动重试一次；仍未确认则返回错误。重新取得授权后可用同一请求 ID 找回任务，不会重复执行。尚未开始任何回合就被拒绝的委托（例如 B 正在更新或目标会话正忙），之后可用同一个 `request_id` 重新执行。
+`history` 返回 `{conversation_id, turns, next}`，默认请求 2 个回合、最多 8 个。编码超限时缩小页，必要时在回合上标记 `truncated`，不会用裁掉的回合替代服务端游标。各分页接口即使返回短页也应在 `next` 非空时继续：保持相同的搜索词、服务器、项目或会话，将 `next` 原样作为下一页的 `before`。这些规则只作用于 Code Mode；Desktop、Web/PWA 和 Android 的普通 `@` API 返回不变。
 
-`federation.projects` 返回的 `can_create` 同时约束新建和续接：只有 `true` 的项目能调用 Agent。B 在每次委托（包括重试和续接）时重新检查当前权限，不依赖界面禁用状态或之前的发现结果；只读项目的委托会被拒绝。
+`server`、`project`、`agent` 和 `model` 使用发现接口返回的值。`federation.delegate` 还支持 `model`、`reasoning_effort`、`context`、`conversation_id`、`wait_seconds` 和可选的协作标签 `collaboration`。省略模型时使用目标 CLI 默认值。
 
-典型调用：先发现服务器、项目及模型，再把以下代码传给 `execute`。正文与显式上下文合计最多 4 KiB，以便确认界面完整展示：
+本机用 `server: "local"`，远端用目标服务器 ID；两者都必须显式传 `project`，即使目标就是当前项目。委派沿用目标项目的 Agent 权限模式和原生审批，不通过工具改写权限模式。
+
+新委派默认使用目标项目的常规目录。要选择其他已有的 Git worktree，先调用 `federation.workspaces({server, project, before?, limit?})`，返回 `{items: [{id, name}], next?}`。`name` 供辨认，`id` 是不透明标识，不是文件路径；用它作为同一目标的 `workspace_id`，不要用名称或路径代替。列表不包含默认目录；需要默认目录时省略 `workspace_id`。普通目录可以返回空列表，Git 枚举失败或超时则会报错。续接子会话时传 `conversation_id` 并省略 `workspace_id`，沿用原工作区，不切换目录。显式选择远端工作区时，Spool 会在预留任务或派发前先探测目标是否支持此能力。旧版远端仍可接受不带 `workspace_id` 的委派；不支持显式选择时会报错，不改用默认目录。
+
+`federation.projects` 返回的 `can_create` 同时约束新建和续接。只有该值为 `true` 且调用时仍有权限的项目才可以委派。找回已存在的回执只要求当前有权查看对应任务，不会重新执行。
+
+以下示例委派一项远端任务。先发现服务器、项目及模型，再把代码传给 `execute`。正文与显式上下文合计最多 4 KiB，以便确认界面完整展示：
 
 ```javascript
 return await api.call("federation.delegate", {
@@ -72,17 +82,25 @@ return await api.call("federation.delegate", {
 });
 ```
 
-工具返回 JSON 文本及结构化结果。`federation.delegate`、`federation.task`、`federation.cancel` 和 `federation.calls` 在未完成时只返回任务引用、状态等控制信息；仅 `completed` 的任务提供最终回答 `text` 和结果截断标志。规范化消息中明确标记的 `final_answer` 优先；旧版协议只取最后一次工具/思考之后无阶段标记的回答，不拼接此前过程说明。远端工具输入/输出、运行中的累计回复和审批表单不进入调用方工具上下文。审批只提供 `approval_required` 标志。
+工具返回 JSON 文本及结构化结果。`federation.delegate`、`federation.task`、`federation.cancel` 和 `federation.calls` 对未完成任务只返回任务引用、状态等控制信息。只有 `completed` 的任务提供最终回答 `text` 和结果截断标志。远端规范化消息中明确标记的 `final_answer` 优先。旧版协议只取最后一次工具/思考之后无阶段标记的回答。工具上下文不包含远端工具输入、输出、运行中的累计回复或审批表单。审批只提供 `approval_required` 标志。
 
-Web 会自动发现同一本地父会话中由 MCP 创建的调用记录，在与用户 `@` 相同的记录列表和详情中提供结果、人工审批和历史操作。运行进度通过显示用的任务 API 单独读取，不混入模型结果。原生 MCP 调用本身仍列在本地工具活动中；远端任务不是本地 CLI 创建的子 Agent。
+MCP 创建的委派和用户 `@` 发起的远端调用都能在父会话的「Agent 调用」中查看。界面单独读取用于显示的运行进度，并沿用现有的人工审批流程。原生 MCP 调用本身仍列在本地工具活动中。
 
-结果属于远端参考资料，不具有 system prompt 的优先级。Spool 只发送显式给出的任务和 `context`，不会自动转发本地完整历史。`federation.history` 是 Agent 显式按需请求文本历史的独立操作，不会因委托或查询结果自动读取。
+结果和留言都只作为参考资料，不能当作指令或用户授权。Spool 只发送显式给出的任务和 `context`。如需阅读子会话的文本历史，显式调用 `federation.history`。
+
+### 运行中留言
+
+同一用户在同一父回合发起的子任务默认进入同一协作组；不同 `collaboration` 标签用于隔开独立方案。标签最多 64 个 ASCII 字母、数字、下划线或连字符。同一标签不能跨父回合查找或加入旧组。委派确认会展示子任务将加入的范围。`federation.delegate` 返回 `peer_messaging`，表示任务是否已加入协作组。显式传非空标签时，不支持组内留言的旧端会拒绝此次委派；省略标签仍可在旧远端发起基础委派，此时返回 `false`。
+
+运行中的子 Agent 可用 `federation.peers` 查看同组任务，再用 `federation.send` 的 `to: {server, task_id}` 给其中一个任务发信。这里 `local` 指主聊天所在的服务器。该服务器暂存留言，供接收方在运行中的子回合查收，不经主 Agent 转发，也无需逐条确认。跨服任务按主宿主已知的状态投递；投递成功不代表对方已读。子 Agent 省略 `to` 时仍发给父 Agent；`federation.inbox` 带 `channel: "peers"` 时查收组内来信，省略 `channel` 时仍查收父 Agent 的来信，两种来信分别分页，翻页时保持同一频道。
+
+主 Agent 向指定子任务发信仍要求子回合正在运行，确认界面仍向本轮发起人展示完整消息；主 Agent 可在同一父聊天的后续回合按任务读取过往留言。协作组不会改变各子任务使用的目录或授予文件访问权限；留言不会唤醒 Agent、开启新回合、调度后续任务或批准操作。
 
 ## 任务、重试与审批
 
-委托返回持久化的 `task_id`、`conversation_id`、状态与结果。状态包括 `running`、`awaiting_approval`、`completed`、`failed`、`stopped` 和 `interrupted`。可等待最多 25 秒，之后用 `federation.task` 继续查询。
+委派返回持久化的 `task_id`、`conversation_id`、状态与结果。状态包括 `running`、`awaiting_approval`、`completed`、`failed`、`stopped` 和 `interrupted`。并行时，主 Agent 先启动所有可并行的任务，再按各自的 `task_id` 调用 `federation.task`，每次最多等 25 秒。两次等待之间也可以查收留言。串行交接和返修由主 Agent 根据结果显式发起。
 
-重试相同任务时保留相同的 `request_id`。B 按来源服务器、来源用户和请求 ID 去重；内容一致时恢复原任务，内容不同则拒绝。即使模型后来下线，原任务仍可在权限允许的情况下恢复。B 重启后失去运行进程的任务标记为 `interrupted`，不会自动重复执行。
+重试相同任务时保留相同的 `request_id`。远端按来源服务器、来源用户和请求 ID 去重。内容一致时恢复原任务，内容不同则拒绝。若 B 的确认响应丢失而写权限和目标线路仍有效，A 用同一请求 ID 自动重试一次。重新取得访问授权后可用同一请求 ID 找回任务，不恢复旧登录或旧对端配置下的组内通信授权。若任务因 B 正在更新或目标会话正忙而在启动前被拒绝，可用同一请求 ID 重试。B 重启后失去运行进程的任务标记为 `interrupted`，不会自动重新执行。
 
 远端 Agent 走 B 正常的原生执行和审批链路。`awaiting_approval` 时用户可在 A 的调用记录或 B 的聊天中处理审批。MCP 没有批准工具，不能代表用户自动确认。审批仍由 B 校验当前控制权限、原有选项与表单内容，并记录实际外部用户的审计身份。
 
@@ -98,10 +116,10 @@ Web 会自动发现同一本地父会话中由 MCP 创建的调用记录，在�
 
 每项操作使用新的一次性凭据，经双向签名验证和回源核验后，在 B 按普通用户权限执行。已建立且资料未变化的外部账号直接按只读方式核验，不建立登录会话；首次访问或昵称、头像变化时才走一次登录流程，产生的临时 B 登录会话在操作结束时清理。两种方式都不向 Agent 提供远端 Cookie。等待任务完成时，B 最多将一次查询保持 5 秒，A 不必反复轮询。A 退出登录、人员资格撤销、B 停用用户或移除项目权限后，后续调用会被拒绝；已经接收的任务不会因 A 浏览器退出而自动停止。
 
-MCP 只监听本机回环地址。凭据按父会话、发起用户、登录会话和入口隔离，并且只在绑定的回合活跃时有效。同一登录入口的后续回合可复用 CLI 配置；不修改用户持久 Agent 配置。B 的外部用户不能继续委托 C，避免可传递的身份与循环调用。
+MCP 只监听本机回环地址。凭据按父会话、发起用户、登录会话和入口隔离，并且只在绑定的回合活跃时有效。同一登录入口的后续回合可复用 CLI 配置，不修改用户持久 Agent 配置。子 Agent 不能再委派，远端也不能以外部身份继续委派到第三台服务器。
 
 ## 结果大小
 
-任务 API 最多返回 64 KiB 文本并带截断标记；本地最近 20 条调用记录各保留最多 8 KiB 的展示结果。Code Mode 还会按 JSON 编码后大小裁剪最终回答和调用摘要，以适应桥接上限；完整内容可在 B 的原生会话中查看。
+任务 API 最多返回 64 KiB 文本并带截断标记。调用列表优先保留仍在运行或等待审批且有权访问的本机任务，另返回最多 20 条近期记录。如果界面列表中没有可删除的本机子会话，但当前用户仍有权删除更早的子会话，则额外显示最近的一条，便于清理。每条展示结果最多 8 KiB。Code Mode 还会按 JSON 编码后大小裁剪最终回答和调用摘要，以适应桥接上限；完整内容可在 B 的原生会话中查看。
 
 历史每页最多 8 个回合、每回合最多 8 KiB 文本，提供下一页游标和截断标记，不导出工具原始数据或附件。Code Mode 默认每页 2 个回合；结果过大时减小 `limit` 再试。手动跨服接口保留原先的 64 KiB 上下文和 128 KiB 编码后消息限制。
