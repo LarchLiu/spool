@@ -53,14 +53,14 @@ final class NativeQueuedVoiceEditor extends NativeDialog {
         inputParams.topMargin = ui.dp(6); inputParams.bottomMargin = ui.dp(8);
         body.addView(input, inputParams);
         selected = ui.column();
-        selected.setContentDescription(ui.t("Kanban items"));
+        selected.setContentDescription(ui.t("Threads"));
         body.addView(selected);
-        searchButton = ui.quietButton(ui.t("Search items"), this::toggleSearch);
+        searchButton = ui.quietButton(ui.t("Search threads"), this::toggleSearch);
         body.addView(searchButton);
         picker = ui.column(); picker.setVisibility(View.GONE);
         body.addView(picker);
-        search = ui.field(ui.t("Search items"), false);
-        search.setContentDescription(ui.t("Search items"));
+        search = ui.field(ui.t("Search threads"), false);
+        search.setContentDescription(ui.t("Search threads"));
         picker.addView(search);
         results = ui.column(); picker.addView(results);
         search.addTextChangedListener(new TextWatcher() {
@@ -119,7 +119,7 @@ final class NativeQueuedVoiceEditor extends NativeDialog {
             label.setSingleLine(true); label.setEllipsize(TextUtils.TruncateAt.END); label.setTooltipText(title);
             LinearLayout.LayoutParams labelParams = new LinearLayout.LayoutParams(0, -2, 1);
             labelParams.setMarginStart(ui.dp(5)); row.addView(label, labelParams);
-            View remove = ui.icon("close", 12, ui.t("Remove reference to {item}", "item", label(id, item)), () -> {
+            View remove = ui.icon("close", 12, ui.t("Remove reference to {thread}", "thread", label(id, item)), () -> {
                 references.remove(id); selectionEdited = true;
                 renderReferences();
                 if (picker.getVisibility() == View.VISIBLE) queueSearch();
@@ -167,7 +167,7 @@ final class NativeQueuedVoiceEditor extends NativeDialog {
                 return;
             }
             JSONArray items = value.optJSONArray("items");
-            if (items == null || items.length() == 0) showSearchStatus(ui.t("No matching Kanban items"));
+            if (items == null || items.length() == 0) showSearchStatus(ui.t("No matching threads"));
             else for (int i = 0; i < items.length(); i++) {
                 JSONObject item = items.optJSONObject(i);
                 if (item == null || item.optString("id").isEmpty()) continue;

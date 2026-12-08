@@ -177,13 +177,13 @@ public class NativeQueuedMessagesTest {
                         && ("#12 Deleted card (" + ui.t("Unavailable") + ")").contentEquals(((TextView) view).getText())));
                 save.performClick();
                 assertNull(saved.get(0)); // An untouched selection is not replaced.
-                View remove = findEditorView(editor.body, view -> ui.t("Remove reference to {item}", "item", "#12").equals(view.getContentDescription()));
+                View remove = findEditorView(editor.body, view -> ui.t("Remove reference to {thread}", "thread", "#12").equals(view.getContentDescription()));
                 assertNotNull(remove);
                 remove.performClick(); save.performClick();
                 assertEquals(0, saved.get(1).length());
-                editorButton(editor.body, ui.t("Search items")).performClick();
+                editorButton(editor.body, ui.t("Search threads")).performClick();
                 EditText search = (EditText) findEditorView(editor.body, view -> view instanceof EditText
-                        && ui.t("Search items").equals(view.getContentDescription()));
+                        && ui.t("Search threads").equals(view.getContentDescription()));
                 assertNotNull(search);
                 search.setText("#13"); advance(200);
                 assertEquals(java.util.List.of("/api/project-plugins/test%20project/kanban?active=true&search=%2313"), requests);
@@ -197,7 +197,7 @@ public class NativeQueuedMessagesTest {
     @Test public void failedServerQueueEntryShowsTheReasonAndKeepsEditActions() throws Exception {
         try (DragFixture f = new DragFixture(1, false)) {
             JSONArray data = messages(1);
-            String reason = "Kanban item #12 is unavailable in this project";
+            String reason = "Thread #12 is unavailable in this project";
             data.getJSONObject(0).put("send_error", reason);
             f.queue.bind(data, false, false);
             f.relayout();

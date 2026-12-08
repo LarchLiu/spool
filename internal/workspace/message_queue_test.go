@@ -213,11 +213,11 @@ func TestQueuedVoiceEditRepairsDeletedKanbanReference(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newQueueFixture(t, chatmodel.BackendCodex)
 			board := f.app.kanbanStore()
-			deleted, err := board.SaveItem(f.chat.UserID, f.chat.ProjectID, kanban.Item{Title: "Temporary card"})
+			deleted, err := board.SaveThread(f.chat.UserID, f.chat.ProjectID, kanban.Thread{Title: "Temporary card"})
 			if err != nil {
 				t.Fatal(err)
 			}
-			replacement, err := board.SaveItem(f.chat.UserID, f.chat.ProjectID, kanban.Item{Title: "Replacement card"})
+			replacement, err := board.SaveThread(f.chat.UserID, f.chat.ProjectID, kanban.Thread{Title: "Replacement card"})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -233,17 +233,17 @@ func TestQueuedVoiceEditRepairsDeletedKanbanReference(t *testing.T) {
 				t.Fatalf("queue upload: %d %s", upload.Code, upload.Body.String())
 			}
 			original := submitted.Queued[0]
-			if original.Voice == nil || !slices.Equal(original.KanbanItemIDs, []string{deleted.ID}) {
+			if original.Voice == nil || !slices.Equal(original.KanbanThreadIDs, []string{deleted.ID}) {
 				t.Fatalf("missing queued voice or selection: %+v", original)
 			}
 			// Transcript-only edits from older clients preserve a valid selection.
 			body := map[string]any{"id": original.ID, "action": "edit_voice", "message": original.Message}
 			updated := f.post(t, "queue", body, http.StatusOK)
-			if !slices.Equal(updated.Queued[0].KanbanItemIDs, original.KanbanItemIDs) {
+			if !slices.Equal(updated.Queued[0].KanbanThreadIDs, original.KanbanThreadIDs) {
 				t.Fatalf("omitting IDs changed the selection: %+v", updated.Queued)
 			}
 			deleted.Deleted = true
-			if _, err := board.SaveItem(f.chat.UserID, f.chat.ProjectID, deleted); err != nil {
+			if _, err := board.SaveThread(f.chat.UserID, f.chat.ProjectID, deleted); err != nil {
 				t.Fatal(err)
 			}
 			f.post(t, "messages", map[string]string{"message": "Finish", "delivery": "steer"}, http.StatusAccepted)
@@ -257,7 +257,7 @@ func TestQueuedVoiceEditRepairsDeletedKanbanReference(t *testing.T) {
 			}
 			f.post(t, "queue", body, http.StatusBadRequest)
 			otherProject := testProject(t, f.store, User{ID: f.chat.UserID})
-			otherCard, err := board.SaveItem(f.chat.UserID, otherProject.ID, kanban.Item{Title: "Out-of-project card"})
+			otherCard, err := board.SaveThread(f.chat.UserID, otherProject.ID, kanban.Thread{Title: "Out-of-project card"})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -267,7 +267,7 @@ func TestQueuedVoiceEditRepairsDeletedKanbanReference(t *testing.T) {
 				f.post(t, "queue", body, http.StatusBadRequest)
 			}
 			failed := f.snapshot().Queued
-			if len(failed) != 1 || failed[0].SendError == "" || failed[0].Message != original.Message || !slices.Equal(failed[0].KanbanItemIDs, original.KanbanItemIDs) {
+			if len(failed) != 1 || failed[0].SendError == "" || failed[0].Message != original.Message || !slices.Equal(failed[0].KanbanThreadIDs, original.KanbanThreadIDs) {
 				t.Fatalf("invalid edit mutated the failed entry: %+v", failed)
 			}
 			ids := []string{}
@@ -282,12 +282,12 @@ func TestQueuedVoiceEditRepairsDeletedKanbanReference(t *testing.T) {
 			}
 			voice := repaired.Queued[0]
 			if voice.ID != original.ID || voice.Voice == nil || voice.Voice.ID != original.Voice.ID || voice.SendError != "" ||
-				voice.Message != original.Message || !slices.Equal(voice.KanbanItemIDs, ids) {
+				voice.Message != original.Message || !slices.Equal(voice.KanbanThreadIDs, ids) {
 				t.Fatalf("repair did not preserve the recording or replace the explicit IDs: %+v", voice)
 			}
 			f.post(t, "queue", map[string]string{"id": original.ID, "action": "steer"}, http.StatusOK)
 			done := f.settled(t, 2)
-			if len(done.Queued) != 0 || !slices.Equal(done.KanbanItemIDs, ids) || !slices.ContainsFunc(done.Transcript.Parts, func(part chatmodel.Part) bool {
+			if len(done.Queued) != 0 || !slices.Equal(done.KanbanThreadIDs, ids) || !slices.ContainsFunc(done.Transcript.Parts, func(part chatmodel.Part) bool {
 				return part.Text == original.Message && part.Voice != nil && part.Voice.ID == original.Voice.ID
 			}) {
 				t.Fatalf("repaired voice did not send unchanged with only the explicit references: %+v", done)

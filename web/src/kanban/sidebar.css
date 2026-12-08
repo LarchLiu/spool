@@ -4,17 +4,17 @@
 .kanban-item {
   margin: 3px 0;
 }
-.kanban-item-row {
+.kanban-thread-row {
   display: flex;
   align-items: center;
   min-height: 31px;
   border-radius: 7px;
 }
-.kanban-item-row:hover,
-.kanban-item-row:has(:focus-visible) {
+.kanban-thread-row:hover,
+.kanban-thread-row:has(:focus-visible) {
   background: var(--hover);
 }
-.kanban-item-toggle {
+.kanban-thread-toggle {
   display: flex;
   align-items: center;
   flex: 1;
@@ -28,34 +28,34 @@
   text-align: left;
   font-size: 12px;
 }
-.kanban-item-toggle:hover {
+.kanban-thread-toggle:hover {
   background: transparent;
 }
-.kanban-item-toggle > span {
+.kanban-thread-toggle > span {
   flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.kanban-item-toggle > svg {
+.kanban-thread-toggle > svg {
   flex-shrink: 0;
 }
-.kanban-item-toggle[aria-expanded="true"] > svg {
+.kanban-thread-toggle[aria-expanded="true"] > svg {
   transform: rotate(90deg);
 }
-.kanban-item-new {
+.kanban-thread-new {
   flex-shrink: 0;
   opacity: 0;
   pointer-events: none;
 }
-.kanban-item-row:hover > .kanban-item-new,
-.kanban-item-row:has(:focus-visible) > .kanban-item-new {
+.kanban-thread-row:hover > .kanban-thread-new,
+.kanban-thread-row:has(:focus-visible) > .kanban-thread-new {
   opacity: 1;
   pointer-events: auto;
 }
 @media (hover: none) and (pointer: coarse) {
-  .kanban-item-new {
+  .kanban-thread-new {
     opacity: 1;
     pointer-events: auto;
   }

@@ -34,11 +34,11 @@ func TestKanbanChatReferencesInjectContextAndAggregate(t *testing.T) {
 	a := NewApp(s, runner, "", "")
 	t.Cleanup(func() { _ = a.Close() })
 	board := a.kanbanStore()
-	first, err := board.SaveItem(owner.ID, p.ID, kanban.Item{Title: "Fix login", Description: "Preserve session", Acceptance: "Reload succeeds", Status: "ready"})
+	first, err := board.SaveThread(owner.ID, p.ID, kanban.Thread{Title: "Fix login", Description: "Preserve session", Acceptance: "Reload succeeds", Status: "ready"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := board.SaveItem(owner.ID, p.ID, kanban.Item{Title: "Add tests", Status: "draft"})
+	second, err := board.SaveThread(owner.ID, p.ID, kanban.Thread{Title: "Add tests", Status: "draft"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,10 +46,10 @@ func TestKanbanChatReferencesInjectContextAndAggregate(t *testing.T) {
 	base := "/api/project-plugins/" + p.ID + "/kanban/items/" + first.ID + "/chats"
 	response := apiRequest(a, "POST", base, `{"backend":"codex"}`, cookie, csrf)
 	var linked chatmodel.Session
-	if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &linked) != nil || !slices.Equal(linked.KanbanItemIDs, []string{first.ID}) || linked.ProjectPlugin != "" || linked.AutomationChat {
+	if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &linked) != nil || !slices.Equal(linked.KanbanThreadIDs, []string{first.ID}) || linked.ProjectPlugin != "" || linked.AutomationChat {
 		t.Fatalf("create: %d %s", response.Code, response.Body.String())
 	}
-	// The initial item context is present even when the user doesn't type #1.
+	// The initial thread context is present even when the user doesn't type #1.
 	response = apiRequest(a, "POST", "/api/chats/"+linked.ID+"/messages", `{"message":"Implement this","permission_mode":"ask"}`, cookie, csrf)
 	if response.Code != 202 {
 		t.Fatalf("send linked: %d %s", response.Code, response.Body.String())
@@ -91,7 +91,7 @@ func TestKanbanChatReferencesInjectContextAndAggregate(t *testing.T) {
 		t.Fatalf("ordinary prompt/permissions changed: %+v", requests)
 	}
 	loaded, ok := s.getSession(normal.ID)
-	if !ok || len(loaded.KanbanItemIDs) != 2 || !slices.Contains(loaded.KanbanItemIDs, second.ID) {
+	if !ok || len(loaded.KanbanThreadIDs) != 2 || !slices.Contains(loaded.KanbanThreadIDs, second.ID) {
 		t.Fatalf("metadata: %+v", loaded)
 	}
 	response = apiRequest(a, "GET", base, "", cookie, csrf)
@@ -104,7 +104,7 @@ func TestKanbanChatReferencesInjectContextAndAggregate(t *testing.T) {
 		t.Fatal(err)
 	}
 	fork, ok = s.getSession(fork.ID)
-	if !ok || len(fork.KanbanItemIDs) != 2 {
+	if !ok || len(fork.KanbanThreadIDs) != 2 {
 		t.Fatalf("fork lost associations: %+v", fork)
 	}
 	viewerCookie, viewerCSRF := loginRequest(t, a, viewer.Username)
@@ -124,9 +124,9 @@ func TestKanbanChatReferencesInjectContextAndAggregate(t *testing.T) {
 }
 
 func TestKanbanContextBoundsEncodedPreviewsAndKeepsEveryCard(t *testing.T) {
-	items := make([]kanban.Item, maxChatKanbanItems)
+	items := make([]kanban.Thread, maxChatKanbanThreads)
 	for i := range items {
-		items[i] = kanban.Item{ID: chatmodel.NewID(), Number: i + 1, Title: strings.Repeat("<", 640),
+		items[i] = kanban.Thread{ID: chatmodel.NewID(), Number: i + 1, Title: strings.Repeat("<", 640),
 			Description: strings.Repeat("界\x00&", 6500), Acceptance: strings.Repeat("🙂<", 6500), Status: "ready", Priority: "P2"}
 	}
 	prompt := kanbanContext(items)
@@ -138,17 +138,17 @@ func TestKanbanContextBoundsEncodedPreviewsAndKeepsEveryCard(t *testing.T) {
 		t.Fatalf("some item references were dropped: got %d lines", len(lines))
 	}
 	for i, line := range lines[1:] {
-		var preview kanbanPromptCard
+		var preview kanbanPromptThread
 		if err := json.Unmarshal([]byte(line), &preview); err != nil {
 			t.Fatal(err)
 		}
-		item := items[i]
-		if preview.ID != item.ID || preview.Number != item.Number || preview.Status != item.Status || preview.Priority != item.Priority {
+		thread := items[i]
+		if preview.ID != thread.ID || preview.Number != thread.Number || preview.Status != thread.Status || preview.Priority != thread.Priority {
 			t.Fatalf("incorrect reference: %+v", preview)
 		}
 		if !preview.TitleTruncated || !preview.DescriptionTruncated || !preview.AcceptanceTruncated ||
 			preview.Title == "" || preview.Description == "" || preview.Acceptance == "" ||
-			!strings.HasPrefix(item.Title, preview.Title) || !strings.HasPrefix(item.Description, preview.Description) || !strings.HasPrefix(item.Acceptance, preview.Acceptance) {
+			!strings.HasPrefix(thread.Title, preview.Title) || !strings.HasPrefix(thread.Description, preview.Description) || !strings.HasPrefix(thread.Acceptance, preview.Acceptance) {
 			t.Fatalf("invalid preview: %+v", preview)
 		}
 	}
@@ -161,12 +161,12 @@ func TestKanbanReferencesRejectUnavailableWithoutStartingTurn(t *testing.T) {
 	a := NewApp(s, &fakeRunner{text: "Unexpected"}, "", "")
 	t.Cleanup(func() { _ = a.Close() })
 	testAgent(t, s)
-	item, err := a.kanbanStore().SaveItem(owner.ID, p.ID, kanban.Item{Title: "Deleted"})
+	thread, err := a.kanbanStore().SaveThread(owner.ID, p.ID, kanban.Thread{Title: "Deleted"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	item.Deleted = true
-	if _, err := a.kanbanStore().SaveItem(owner.ID, p.ID, item); err != nil {
+	thread.Deleted = true
+	if _, err := a.kanbanStore().SaveThread(owner.ID, p.ID, thread); err != nil {
 		t.Fatal(err)
 	}
 	chat, err := s.CreateChat(owner.ID, p.ID, chatmodel.BackendCodex)
@@ -174,7 +174,7 @@ func TestKanbanReferencesRejectUnavailableWithoutStartingTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	cookie, csrf := loginRequest(t, a, owner.Username)
-	for _, id := range []string{item.ID, "missing-item"} {
+	for _, id := range []string{thread.ID, "missing-item"} {
 		body, _ := json.Marshal(map[string]any{"message": "Use #1", "kanban_item_ids": []string{id}})
 		response := apiRequest(a, "POST", "/api/chats/"+chat.ID+"/messages", string(body), cookie, csrf)
 		if response.Code != 422 {
@@ -182,11 +182,11 @@ func TestKanbanReferencesRejectUnavailableWithoutStartingTurn(t *testing.T) {
 		}
 	}
 	saved, _ := s.Get(chat.ID)
-	if len(saved.Turns) != 0 || len(saved.KanbanItemIDs) != 0 || saved.Status != chatmodel.StatusReady {
+	if len(saved.Turns) != 0 || len(saved.KanbanThreadIDs) != 0 || saved.Status != chatmodel.StatusReady {
 		t.Fatalf("invalid reference mutated chat: %+v", saved)
 	}
 	other := testProject(t, s, owner)
-	if _, err := s.CreateKanbanChat(owner.ID, other.ID, chatmodel.BackendCodex, item.ID); err == nil {
+	if _, err := s.CreateKanbanChat(owner.ID, other.ID, chatmodel.BackendCodex, thread.ID); err == nil {
 		t.Fatal("cross-project item accepted")
 	}
 	if err := s.Close(); err != nil {
@@ -198,7 +198,7 @@ func TestKanbanReferencesRejectUnavailableWithoutStartingTurn(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = reopened.Close() })
 	var number int
-	if err := reopened.db.QueryRow(`SELECT number FROM kanban_item_numbers WHERE project_id=? AND item_id=?`, p.ID, item.ID).Scan(&number); err != nil || number != 1 {
+	if err := reopened.db.QueryRow(`SELECT number FROM kanban_item_numbers WHERE project_id=? AND item_id=?`, p.ID, thread.ID).Scan(&number); err != nil || number != 1 {
 		t.Fatalf("number after reopen: %d %v", number, err)
 	}
 }
@@ -211,18 +211,18 @@ func TestKanbanActiveNavigationFilters(t *testing.T) {
 	t.Cleanup(func() { _ = a.Close() })
 	board := a.kanbanStore()
 	for _, status := range []string{"draft", "ready", "running", "review", "done", "canceled", "archived", "deleted"} {
-		item, err := board.SaveItem(owner.ID, p.ID, kanban.Item{Title: status})
+		thread, err := board.SaveThread(owner.ID, p.ID, kanban.Thread{Title: status})
 		if err != nil {
 			t.Fatal(err)
 		}
 		if status == "archived" {
-			item.Archived = true
+			thread.Archived = true
 		} else if status == "deleted" {
-			item.Deleted = true
+			thread.Deleted = true
 		} else {
-			item.Status = status
+			thread.Status = status
 		}
-		if _, err = board.SaveItem(owner.ID, p.ID, item); err != nil {
+		if _, err = board.SaveThread(owner.ID, p.ID, thread); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -232,9 +232,9 @@ func TestKanbanActiveNavigationFilters(t *testing.T) {
 	if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &result) != nil || len(result.Items) != 4 {
 		t.Fatalf("active: %d %s", response.Code, response.Body.String())
 	}
-	for _, item := range result.Items {
-		if item.Number < 1 || item.Number > 4 {
-			t.Fatalf("inactive item: %+v", item)
+	for _, thread := range result.Items {
+		if thread.Number < 1 || thread.Number > 4 {
+			t.Fatalf("inactive item: %+v", thread)
 		}
 	}
 }
@@ -243,12 +243,12 @@ func TestKanbanSteeringPreservesUserMessageAndAssociations(t *testing.T) {
 	for _, backend := range []chatmodel.Backend{chatmodel.BackendCodex, chatmodel.BackendClaude} {
 		t.Run(string(backend), func(t *testing.T) {
 			f := newQueueFixture(t, backend)
-			item, err := f.app.kanbanStore().SaveItem(f.chat.UserID, f.chat.ProjectID, kanban.Item{Title: "Steered requirement", Description: "Latest item context", Acceptance: "Verified"})
+			thread, err := f.app.kanbanStore().SaveThread(f.chat.UserID, f.chat.ProjectID, kanban.Thread{Title: "Steered requirement", Description: "Latest item context", Acceptance: "Verified"})
 			if err != nil {
 				t.Fatal(err)
 			}
 			f.run(t, "steer-wait")
-			f.post(t, "messages", map[string]any{"message": "Please use #1", "delivery": "steer", "kanban_item_ids": []string{item.ID}}, 202)
+			f.post(t, "messages", map[string]any{"message": "Please use #1", "delivery": "steer", "kanban_item_ids": []string{thread.ID}}, 202)
 			done := f.settled(t, 1)
 			if !slices.Contains(messageTexts(done), "user:Please use #1") {
 				t.Fatalf("original steer changed: %q", messageTexts(done))
@@ -259,8 +259,8 @@ func TestKanbanSteeringPreservesUserMessageAndAssociations(t *testing.T) {
 				}
 			}
 			session, _ := f.store.getSession(f.chat.ID)
-			if !slices.Contains(session.KanbanItemIDs, item.ID) {
-				t.Fatalf("consumed steer lost link: %+v", session.KanbanItemIDs)
+			if !slices.Contains(session.KanbanThreadIDs, thread.ID) {
+				t.Fatalf("consumed steer lost link: %+v", session.KanbanThreadIDs)
 			}
 			found := false
 			for _, entry := range fixtureLog(t, f.request) {
@@ -359,12 +359,12 @@ func TestKanbanSteeringHistoryUsesConsumedNativeIdentity(t *testing.T) {
 					codexEvent(map[string]any{"type": "user_message", "message": raw, "client_id": id})
 					continue
 				}
-				item := map[string]any{"type": "UserMessage", "id": "native-" + id, "client_id": id, "content": []any{map[string]any{"type": "text", "text": raw}}}
+				thread := map[string]any{"type": "UserMessage", "id": "native-" + id, "client_id": id, "content": []any{map[string]any{"type": "text", "text": raw}}}
 				if id == consumedID && nativeInput != "" {
-					delete(item, "client_id")
-					item["id"] = nativeInput
+					delete(thread, "client_id")
+					thread["id"] = nativeInput
 				}
-				codexEvent(map[string]any{"type": "item_completed", "item": item})
+				codexEvent(map[string]any{"type": "item_completed", "item": thread})
 			}
 			if backend == chatmodel.BackendCodex {
 				codexEvent(map[string]any{"type": "task_complete", "turn_id": nativeTurn})
@@ -416,12 +416,12 @@ func TestKanbanReferenceLimitRollsBackAllNewLinks(t *testing.T) {
 	p := testProject(t, s, owner)
 	board := &kanban.Store{DB: s.db, Access: s}
 	var ids []string
-	for range maxChatKanbanItems + 1 {
-		item, err := board.SaveItem(owner.ID, p.ID, kanban.Item{Title: "Requirement"})
+	for range maxChatKanbanThreads + 1 {
+		thread, err := board.SaveThread(owner.ID, p.ID, kanban.Thread{Title: "Requirement"})
 		if err != nil {
 			t.Fatal(err)
 		}
-		ids = append(ids, item.ID)
+		ids = append(ids, thread.ID)
 	}
 	chat, err := s.CreateChat(owner.ID, p.ID, chatmodel.BackendCodex)
 	if err != nil {
@@ -431,7 +431,7 @@ func TestKanbanReferenceLimitRollsBackAllNewLinks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = linkKanbanItems(t.Context(), tx, p.ID, chat.ID, ids[:maxChatKanbanItems]); err != nil {
+	if err = linkKanbanThreads(t.Context(), tx, p.ID, chat.ID, ids[:maxChatKanbanThreads]); err != nil {
 		tx.Rollback()
 		t.Fatal(err)
 	}
@@ -442,7 +442,7 @@ func TestKanbanReferenceLimitRollsBackAllNewLinks(t *testing.T) {
 		t.Fatal("cumulative limit accepted")
 	}
 	saved, _ := s.getSession(chat.ID)
-	if len(saved.KanbanItemIDs) != maxChatKanbanItems {
-		t.Fatalf("failed validation changed links: %v", saved.KanbanItemIDs)
+	if len(saved.KanbanThreadIDs) != maxChatKanbanThreads {
+		t.Fatalf("failed validation changed links: %v", saved.KanbanThreadIDs)
 	}
 }

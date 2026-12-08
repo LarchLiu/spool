@@ -15,7 +15,7 @@ import (
 const retiredTaskTableCount = `SELECT count(*) FROM sqlite_schema WHERE type='table'
 	AND (name GLOB 'project_task_*' OR name IN ('project_tasks', 'taskflow_objects', 'kanban_migrations'))`
 
-func seedRetiredTaskCleanup(t *testing.T, store *Store) (User, Project, chatmodel.Session, kanban.Item) {
+func seedRetiredTaskCleanup(t *testing.T, store *Store) (User, Project, chatmodel.Session, kanban.Thread) {
 	t.Helper()
 	owner := testUser(t, store, "retired-task-owner")
 	project := testProject(t, store, owner)
@@ -27,7 +27,7 @@ func seedRetiredTaskCleanup(t *testing.T, store *Store) (User, Project, chatmode
 		t.Fatal(err)
 	}
 	board := &kanban.Store{DB: store.db, Access: store}
-	card, err := board.SaveItem(owner.ID, project.ID, kanban.Item{Title: "Current Kanban card"})
+	card, err := board.SaveThread(owner.ID, project.ID, kanban.Thread{Title: "Current Kanban thread"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +100,7 @@ func TestRetiredTaskCleanupOnStartup(t *testing.T) {
 	board := &kanban.Store{DB: store.db, Access: store}
 	items, err := board.Board(owner.ID, project.ID)
 	if err != nil || len(items.Items) != 1 || items.Items[0].ID != card.ID {
-		t.Fatalf("cleanup changed current Kanban cards: %+v, %v", items.Items, err)
+		t.Fatalf("cleanup changed current Kanban threads: %+v, %v", items.Items, err)
 	}
 	drafts, err := store.savedMeetingDrafts(t.Context(), "meeting", chat.ID)
 	if err != nil || len(drafts) != 1 || drafts[1] != card.ID {

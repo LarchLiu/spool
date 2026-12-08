@@ -117,7 +117,7 @@ type completedTurn struct {
 
 type chatMetadata struct {
 	// Always send the complete list so deleting the last item clears clients.
-	KanbanItemIDs   []string                    `json:"kanban_item_ids"`
+	KanbanThreadIDs []string                    `json:"kanban_item_ids"`
 	CanControl      *bool                       `json:"can_control,omitempty"`
 	CanEdit         *bool                       `json:"can_edit,omitempty"`
 	CanStop         *bool                       `json:"can_stop,omitempty"`
@@ -138,7 +138,7 @@ func sessionMetadata(chat chatmodel.Session) chatMetadata {
 		CanControl: chat.CanControl, CanEdit: chat.CanEdit, CanStop: chat.CanStop, CanDelete: chat.CanDelete,
 		Participants: chat.Participants, ID: chat.ID, Title: chat.Title, UpdatedAt: chat.UpdatedAt,
 		AutomationChat: chat.AutomationChat, ProjectPlugin: chat.ProjectPlugin, CollaboratorIDs: chat.CollaboratorIDs,
-		Artifacts: chat.Artifacts, OriginKind: chat.OriginKind, KanbanItemIDs: append([]string{}, chat.KanbanItemIDs...),
+		Artifacts: chat.Artifacts, OriginKind: chat.OriginKind, KanbanThreadIDs: append([]string{}, chat.KanbanThreadIDs...),
 	}
 }
 
@@ -530,9 +530,9 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 		apiJSON(w, 200, sessions)
 	case path == "/api/chats" && r.Method == "POST":
 		var input struct {
-			ProjectID    string            `json:"project_id"`
-			KanbanItemID string            `json:"kanban_item_id"`
-			Backend      chatmodel.Backend `json:"backend"`
+			ProjectID      string            `json:"project_id"`
+			KanbanThreadID string            `json:"kanban_item_id"`
+			Backend        chatmodel.Backend `json:"backend"`
 		}
 		if !decodeJSON(w, r, &input) {
 			return
@@ -540,9 +540,9 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 		if input.Backend == "" {
 			input.Backend = chatmodel.BackendCodex
 		}
-		chat, err := a.store.CreateKanbanChat(id.User.ID, input.ProjectID, input.Backend, input.KanbanItemID)
+		chat, err := a.store.CreateKanbanChat(id.User.ID, input.ProjectID, input.Backend, input.KanbanThreadID)
 		if err != nil {
-			if input.KanbanItemID != "" {
+			if input.KanbanThreadID != "" {
 				kanbanResponse(w, nil, err)
 				return
 			}
@@ -804,7 +804,7 @@ func (a *App) chatRoute(w http.ResponseWriter, r *http.Request, id authIdentity,
 		return
 	}
 	if action == "kanban-items" && r.Method == http.MethodGet {
-		a.kanbanChatItemsResponse(w, r, id.User.ID, chatID)
+		a.kanbanChatThreadsResponse(w, r, id.User.ID, chatID)
 		return
 	}
 	chat, ok := a.accessibleChatContext(r.Context(), id.User.ID, chatID)
@@ -1115,7 +1115,7 @@ func (a *App) submitChatMessage(w http.ResponseWriter, r *http.Request, id authI
 		defer a.turns.Done()
 	}
 	if input.kanbanReferences {
-		if err := a.store.validateKanbanReferences(r.Context(), source.ProjectID, source.ID, input.KanbanItemIDs); err != nil {
+		if err := a.store.validateKanbanReferences(r.Context(), source.ProjectID, source.ID, input.KanbanThreadIDs); err != nil {
 			kanbanResponse(w, nil, err)
 			return
 		}

@@ -253,7 +253,7 @@ try {
           const chat = {
             ...chats[0],
             id: ++createdCount === 1 ? "ordinary-created" : "linked-chat",
-            title: createdCount === 1 ? "New ordinary chat" : "New item chat",
+            title: createdCount === 1 ? "New ordinary chat" : "New thread chat",
             kanban_item_ids: [],
           };
           chats.push(chat);
@@ -286,7 +286,7 @@ try {
       const draft = page.locator(".composer textarea");
       await draft.waitFor();
       const menu = page.getByRole("listbox", {
-        name: "Kanban items",
+        name: "Threads",
         exact: true,
       });
       const serverSent = (id) =>
@@ -300,7 +300,7 @@ try {
         assert.equal(await draft.inputValue(), "");
         assert.equal(await page.locator(".kanban-reference-chip button").count(), 0);
         // Deliver deletion metadata while the polling fixture still returns
-        // the old card, so only the authoritative chat revision can clear it.
+        // the old thread, so only the authoritative chat revision can clear it.
         await page.evaluate(() => {
           window.spoolTestChatStreams.get("/api/chats/desktop-linked/events").dispatchEvent(
             new MessageEvent("metadata", {
@@ -318,7 +318,7 @@ try {
         const projectRow = page.locator(".project-row");
         const tree = page.locator(".kanban-session-tree");
         const showItems = page.getByRole("button", {
-          name: "Show Kanban items",
+          name: "Show threads",
           exact: true,
         });
         const showChats = page.getByRole("button", {
@@ -371,7 +371,7 @@ try {
       }
       await draft.fill("Log mentions #12. Review #login");
       await page
-        .getByRole("listbox", { name: "Kanban items", exact: true })
+        .getByRole("listbox", { name: "Threads", exact: true })
         .waitFor();
       const option = page.getByRole("option", {
         name: "#12 Fix login Preserve session",
@@ -427,7 +427,7 @@ try {
       assert.equal(await page.locator(".kanban-reference-chip button").count(), 0);
       await draft.fill("`#12");
       await page
-        .getByRole("listbox", { name: "Kanban items", exact: true })
+        .getByRole("listbox", { name: "Threads", exact: true })
         .waitFor({ state: "detached" });
       if (width < 720)
         await page
@@ -435,7 +435,7 @@ try {
           .click();
       await page.locator(".project-row").hover();
       await page
-        .getByRole("button", { name: "Show Kanban items", exact: true })
+        .getByRole("button", { name: "Show threads", exact: true })
         .click();
       const tree = page.locator(".kanban-session-tree");
       await tree.getByText("#12 Fix login", { exact: true }).waitFor();
@@ -445,7 +445,7 @@ try {
         name: "#12 Fix login",
         exact: true,
       });
-      const itemRow = tree.locator(".kanban-item-row").filter({
+      const itemRow = tree.locator(".kanban-thread-row").filter({
         has: page.getByRole("button", { name: "#12 Fix login", exact: true }),
       });
       const create = itemRow.getByRole("button", {
@@ -584,18 +584,18 @@ try {
         await toggle.click();
       await tree
         .locator(".nav-chat-title")
-        .filter({ hasText: "New item chat" })
+        .filter({ hasText: "New thread chat" })
         .waitFor();
       const projectLabel = await page
         .locator(".project-toggle span")
         .boundingBox();
       const itemLabel = await tree
-        .locator(".kanban-item-toggle > span")
+        .locator(".kanban-thread-toggle > span")
         .first()
         .boundingBox();
       const chatLabel = await tree
         .locator(".nav-chat-title")
-        .filter({ hasText: "New item chat" })
+        .filter({ hasText: "New thread chat" })
         .boundingBox();
       assert.ok(
         itemLabel.x > projectLabel.x && chatLabel.x > itemLabel.x,
@@ -686,7 +686,7 @@ try {
   }
   console.log(
     deletionOnly
-      ? "Deleting the last linked Kanban item clears the permanent chat label."
+      ? "Deleting the last linked Thread clears the permanent chat label."
       : "Kanban reference selection, explicit send and steer, sidebar mode persistence, and related chats passed.",
   );
 } finally {

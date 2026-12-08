@@ -6,17 +6,17 @@ import (
 	"encoding/json"
 )
 
-// AssignNumber reserves a project-local number permanently, including deleted cards.
-func AssignNumber(ctx context.Context, tx *sql.Tx, item *Item) error {
+// AssignNumber reserves a project-local number permanently, including deleted threads.
+func AssignNumber(ctx context.Context, tx *sql.Tx, thread *Thread) error {
 	_, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO kanban_item_numbers(project_id,item_id,number)
-		SELECT ?,?,COALESCE(MAX(number),0)+1 FROM kanban_item_numbers WHERE project_id=?`, item.Project, item.ID, item.Project)
+		SELECT ?,?,COALESCE(MAX(number),0)+1 FROM kanban_item_numbers WHERE project_id=?`, thread.Project, thread.ID, thread.Project)
 	if err != nil {
 		return err
 	}
-	return tx.QueryRowContext(ctx, `SELECT number FROM kanban_item_numbers WHERE project_id=? AND item_id=?`, item.Project, item.ID).Scan(&item.Number)
+	return tx.QueryRowContext(ctx, `SELECT number FROM kanban_item_numbers WHERE project_id=? AND item_id=?`, thread.Project, thread.ID).Scan(&thread.Number)
 }
 
-// InitializeNumbers gives existing cards stable numbers in their creation-ID order.
+// InitializeNumbers gives existing threads stable numbers in their creation-ID order.
 func InitializeNumbers(db *sql.DB) error {
 	tx, err := db.Begin()
 	if err != nil {
@@ -29,17 +29,17 @@ func InitializeNumbers(db *sql.DB) error {
 	if err != nil {
 		return err
 	}
-	var items []Item
+	var threads []Thread
 	for rows.Next() {
 		var body string
-		var item Item
+		var thread Thread
 		if err = rows.Scan(&body); err == nil {
-			err = json.Unmarshal([]byte(body), &item)
+			err = json.Unmarshal([]byte(body), &thread)
 		}
 		if err != nil {
 			break
 		}
-		items = append(items, item)
+		threads = append(threads, thread)
 	}
 	if err == nil {
 		err = rows.Err()
@@ -50,11 +50,11 @@ func InitializeNumbers(db *sql.DB) error {
 	if err != nil {
 		return err
 	}
-	for _, item := range items {
-		if err := AssignNumber(context.Background(), tx, &item); err != nil {
+	for _, thread := range threads {
+		if err := AssignNumber(context.Background(), tx, &thread); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`UPDATE kanban_objects SET body=? WHERE kind='item' AND project_id=? AND id=?`, marshal(item), item.Project, item.ID); err != nil {
+		if _, err := tx.Exec(`UPDATE kanban_objects SET body=? WHERE kind='item' AND project_id=? AND id=?`, marshal(thread), thread.Project, thread.ID); err != nil {
 			return err
 		}
 	}

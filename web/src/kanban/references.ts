@@ -1,7 +1,7 @@
 import type { Root, RootContent } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
 
-export function itemCodeRanges(text: string) {
+export function threadCodeRanges(text: string) {
   const ranges: { start: number; end: number }[] = [];
   if (!text.includes("#")) return ranges;
   function visit(node: Root | RootContent) {
@@ -17,10 +17,10 @@ export function itemCodeRanges(text: string) {
   return ranges;
 }
 
-export function itemReferenceAt(
+export function threadReferenceAt(
   text: string,
   caret: number,
-  code?: ReturnType<typeof itemCodeRanges>,
+  code?: ReturnType<typeof threadCodeRanges>,
 ) {
   if (caret < 0 || caret > text.length) return null;
   const match = /(?:^|[\s(（\p{Script=Han}])#([^\s#`]*)$/u.exec(
@@ -30,7 +30,7 @@ export function itemReferenceAt(
   const start = caret - match[1].length - 1;
   // Parse the whole draft; an inline span's closing backticks can follow the caret.
   if (
-    (code ?? itemCodeRanges(text)).some(
+    (code ?? threadCodeRanges(text)).some(
       (range) => range.start <= start && start < range.end,
     )
   )
@@ -38,7 +38,7 @@ export function itemReferenceAt(
   return { start, end: caret, query: match[1] };
 }
 
-export function insertItemReference(
+export function insertThreadReference(
   text: string,
   range: { start: number; end: number },
   number: number,
@@ -50,7 +50,7 @@ export function insertItemReference(
   };
 }
 
-export function itemReferences(text: string, code = itemCodeRanges(text)) {
+export function threadReferences(text: string, code = threadCodeRanges(text)) {
   const references: { number: number; start: number; end: number }[] = [];
   const boundary = (value: string) =>
     /[\s()（）\[\]【】{}，。！？、;；:：,.!?"'\p{Script=Han}]/u.test(value);
@@ -71,14 +71,14 @@ export function itemReferences(text: string, code = itemCodeRanges(text)) {
 }
 
 // A matching token can retain an explicit selection, never create one.
-export function selectedItemReferences<T extends { id: string; number: number }>(
+export function selectedThreadReferences<T extends { id: string; number: number }>(
   text: string,
   chosen: readonly T[] = [],
 ) {
-  const numbers = new Set(itemReferences(text).map((item) => item.number));
-  return mergeItemReferences(chosen).filter((item) => numbers.has(item.number));
+  const numbers = new Set(threadReferences(text).map((thread) => thread.number));
+  return mergeThreadReferences(chosen).filter((thread) => numbers.has(thread.number));
 }
 
-export function mergeItemReferences<T extends { id: string }>(...groups: readonly (readonly T[])[]) {
-  return [...new Map(groups.flat().map((item) => [item.id, item])).values()];
+export function mergeThreadReferences<T extends { id: string }>(...groups: readonly (readonly T[])[]) {
+  return [...new Map(groups.flat().map((thread) => [thread.id, thread])).values()];
 }

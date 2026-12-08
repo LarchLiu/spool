@@ -1,14 +1,14 @@
 import { Hash, X } from "lucide-react";
-import "./item-menu.css";
+import "./thread-menu.css";
 import { useMemo, useState } from "react";
 import type { Translator } from "../i18n";
 import { boardPath } from "./client";
 import { useBoardData } from "./data";
-import { itemCodeRanges, itemReferenceAt, selectedItemReferences } from "./references";
-import type { Board, Item } from "./types";
+import { threadCodeRanges, threadReferenceAt, selectedThreadReferences } from "./references";
+import type { Board, Thread } from "./types";
 
-export function useConversationItems(chat: string, account: string, ids: readonly string[] = []) {
-  const related = useBoardData<{ items: Item[] }>(
+export function useConversationThreads(chat: string, account: string, ids: readonly string[] = []) {
+  const related = useBoardData<{ items: Thread[] }>(
     `/chats/${encodeURIComponent(chat)}/kanban-items`,
     account + "\n" + JSON.stringify(ids),
     !!chat && !!account && ids.length > 0,
@@ -16,16 +16,16 @@ export function useConversationItems(chat: string, account: string, ids: readonl
   return related.error ? [] : related.data?.items || [];
 }
 
-export function useItemMentions(
+export function useThreadMentions(
   project: string,
   account: string,
   text: string,
   caret: number,
   enabled: boolean,
-  chosen: Item[] = [],
+  chosen: Thread[] = [],
 ) {
-  const code = useMemo(() => itemCodeRanges(text), [text]);
-  const range = enabled ? itemReferenceAt(text, caret, code) : null;
+  const code = useMemo(() => threadCodeRanges(text), [text]);
+  const range = enabled ? threadReferenceAt(text, caret, code) : null;
   const data = useBoardData<Board>(
     boardPath(project) +
       "?active=true&search=" +
@@ -37,14 +37,14 @@ export function useItemMentions(
   const [selection, setSelection] = useState({ key, index: 0 });
   const [dismissed, dismiss] = useState("");
   const items =
-    data.data?.items.map((item) => ({
-      ...item,
-      labels: item.labels ?? [],
-      collections: item.collections ?? [],
+    data.data?.items.map((thread) => ({
+      ...thread,
+      labels: thread.labels ?? [],
+      collections: thread.collections ?? [],
     })) || [];
   return {
     ...data,
-    selected: selectedItemReferences(text, chosen),
+    selected: selectedThreadReferences(text, chosen),
     range,
     items,
     open: !!range && dismissed !== key,
@@ -57,43 +57,43 @@ export function useItemMentions(
   };
 }
 
-export function ItemMentionMenu({
+export function ThreadMentionMenu({
   mention,
   onSelect,
   t,
 }: {
-  mention: ReturnType<typeof useItemMentions>;
-  onSelect: (item: Item) => void;
+  mention: ReturnType<typeof useThreadMentions>;
+  onSelect: (thread: Thread) => void;
   t: Translator;
 }) {
   return (
     <div
       className="slash-command-menu"
-      id="kanban-item-menu"
+      id="kanban-thread-menu"
       role="listbox"
-      aria-label={t("Kanban items")}
+      aria-label={t("Threads")}
     >
       {!mention.items.length && (
         <p className="slash-command-empty" role="status">
           {mention.error ||
-            t(mention.data ? "No matching Kanban items" : "Loading…")}
+            t(mention.data ? "No matching threads" : "Loading…")}
         </p>
       )}
-      {mention.items.map((item, index) => (
+      {mention.items.map((thread, index) => (
         <button
-          key={item.id}
-          id={`kanban-item-${index}`}
+          key={thread.id}
+          id={`kanban-thread-${index}`}
           type="button"
           role="option"
           aria-selected={index === mention.index}
           onMouseDown={(event) => event.preventDefault()}
           onMouseEnter={() => mention.selectIndex(index)}
-          onClick={() => onSelect(item)}
+          onClick={() => onSelect(thread)}
         >
-          <span>#{item.number}</span>
+          <span>#{thread.number}</span>
           <span className="slash-command-content">
-            <strong>{item.title}</strong>
-            <small>{item.description}</small>
+            <strong>{thread.title}</strong>
+            <small>{thread.description}</small>
           </span>
         </button>
       ))}
@@ -110,33 +110,33 @@ export function ItemMentionMenu({
   );
 }
 
-export function ItemReferenceHeader({
+export function ThreadReferenceHeader({
   items,
   associated = [],
   onRemove,
   t,
 }: {
-  items: Item[];
+  items: Thread[];
   associated?: readonly string[];
-  onRemove: (item: Item) => void;
+  onRemove: (thread: Thread) => void;
   t: Translator;
 }) {
   if (!items.length) return null;
   return (
-    <div className="kanban-reference-header" aria-label={t("Kanban items")}>
-      {items.map((item) => (
-        <div key={item.id} className="kanban-reference-chip">
+    <div className="kanban-reference-header" aria-label={t("Threads")}>
+      {items.map((thread) => (
+        <div key={thread.id} className="kanban-reference-chip">
           <Hash size={14} />
-          <span title={`#${item.number} ${item.title}`}>
-            #{item.number} {item.title}
+          <span title={`#${thread.number} ${thread.title}`}>
+            #{thread.number} {thread.title}
           </span>
-          {!associated.includes(item.id) && <button
+          {!associated.includes(thread.id) && <button
             type="button"
             className="icon"
-            aria-label={t("Remove reference to {item}", {
-              item: `#${item.number}`,
+            aria-label={t("Remove reference to {thread}", {
+              thread: `#${thread.number}`,
             })}
-            onClick={() => onRemove(item)}
+            onClick={() => onRemove(thread)}
           >
             <X size={12} />
           </button>}

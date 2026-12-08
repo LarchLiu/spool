@@ -644,8 +644,8 @@ try {
           assert.equal(input.notes_chat_id, notesID);
           assert.equal(input.suggestion_index, 0);
           writes.push(["draft", input]);
-          savedDrafts.set(notesID, { 0: "kanban-item-123" });
-          return json({ id: "kanban-item-123" });
+          savedDrafts.set(notesID, { 0: "kanban-thread-123" });
+          return json({ id: "kanban-thread-123" });
         }
         if (endpoint.pathname === `${base}/${meeting}/dialogue`) {
           if (request.method() !== "GET") {

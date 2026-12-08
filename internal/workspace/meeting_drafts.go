@@ -9,8 +9,8 @@ import (
 	"net/http"
 	"strings"
 
-	chatmodel "spool/internal/model"
 	"spool/internal/kanban"
+	chatmodel "spool/internal/model"
 )
 
 const meetingDraftSchema = `
@@ -54,7 +54,7 @@ func (a *App) meetingDraft(w http.ResponseWriter, r *http.Request, user, project
 	}
 	input.Title, input.Description = strings.TrimSpace(input.Title), strings.TrimSpace(input.Description)
 	if input.Title == "" || len(input.Title) > 640 || strings.ContainsAny(input.Title, "\x00\r\n") || len(input.Description) > 65536 || strings.ContainsRune(input.Description, '\x00') {
-		apiError(w, http.StatusUnprocessableEntity, "Invalid item or size limit exceeded")
+		apiError(w, http.StatusUnprocessableEntity, "Invalid thread or size limit exceeded")
 		return
 	}
 	id, err := a.saveMeetingDraft(r.Context(), user, projectID, meetingID, input)
@@ -65,8 +65,8 @@ func (a *App) meetingDraft(w http.ResponseWriter, r *http.Request, user, project
 		apiError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, errMeetingDraftSuggestion):
 		apiError(w, http.StatusNotFound, err.Error())
-	case errors.Is(err, kanban.ErrPlanningItemLimit):
-		apiError(w, http.StatusUnprocessableEntity, "Project item limit reached")
+	case errors.Is(err, kanban.ErrPlanningThreadLimit):
+		apiError(w, http.StatusUnprocessableEntity, "Project thread limit reached")
 	case errors.Is(err, kanban.ErrPermission):
 		kanbanResponse(w, nil, err)
 	case errors.Is(err, errMeetingNotesHistory):

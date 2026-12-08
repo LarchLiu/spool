@@ -12,7 +12,7 @@ import org.commonmark.parser.IncludeSourceSpans;
 import org.commonmark.parser.Parser;
 import org.json.*;
 
-/** Project-scoped #item completion composed with the existing agent menu. */
+/** Project-scoped #thread completion composed with the existing agent menu. */
 final class NativeKanbanMentions implements NativeComposerCommands.ClientMenu {
     // Use an explicit script property: Android's ICU does not accept the JDK's IsHan alias.
     private static final Pattern REFERENCE = Pattern.compile("(?:^|[\\s(（\\p{sc=Han}])#([^\\s#`]*)$");
@@ -103,26 +103,26 @@ final class NativeKanbanMentions implements NativeComposerCommands.ClientMenu {
     }
     private void renderHeader(String text) {
         Set<Integer> numbers=new LinkedHashSet<>();for(int[] reference:references(text))numbers.add(reference[0]);
-        chosen.removeIf(item -> !numbers.contains(item.optInt("number")));
+        chosen.removeIf(thread -> !numbers.contains(thread.optInt("number")));
         Map<String,JSONObject> known=new LinkedHashMap<>();Set<String> associated=new HashSet<>();
         JSONObject page=conversationActive&&conversation.error(conversationPath).isEmpty()?conversation.page(conversationPath):null;
         JSONArray linked=page==null?null:page.optJSONArray("items");
         if(linked!=null)for(int i=0;i<linked.length();i++){
-            JSONObject item=linked.optJSONObject(i);if(item==null)continue;
-            known.put(item.optString("id"),item);associated.add(item.optString("id"));
+            JSONObject thread=linked.optJSONObject(i);if(thread==null)continue;
+            known.put(thread.optString("id"),thread);associated.add(thread.optString("id"));
         }
-        if(enabled)for(List<JSONObject> group:List.of(draftContext,chosen))for(JSONObject item:group)known.putIfAbsent(item.optString("id"),item);
+        if(enabled)for(List<JSONObject> group:List.of(draftContext,chosen))for(JSONObject thread:group)known.putIfAbsent(thread.optString("id"),thread);
         String signature=scope+"\n"+project+"\n"+enabled+"\n"+associated+"\n"+known;
         if(signature.equals(headerKey))return;headerKey=signature;header.removeAllViews();
-        for(JSONObject item:known.values()){
-            int number=item.optInt("number");
+        for(JSONObject thread:known.values()){
+            int number=thread.optInt("number");
             android.widget.LinearLayout row=ui.row();row.setPadding(ui.dp(8),ui.dp(3),ui.dp(3),ui.dp(3));row.setBackground(ui.shape(ui.soft,6,ui.line));
             row.addView(ui.decorativeIcon("hash",14),new android.widget.LinearLayout.LayoutParams(ui.dp(14),ui.dp(14)));
-            android.widget.TextView label=ui.text("#"+number+" "+item.optString("title"),12,ui.muted);label.setSingleLine(true);label.setEllipsize(android.text.TextUtils.TruncateAt.END);label.setTooltipText("#"+number+" "+item.optString("title"));
+            android.widget.TextView label=ui.text("#"+number+" "+thread.optString("title"),12,ui.muted);label.setSingleLine(true);label.setEllipsize(android.text.TextUtils.TruncateAt.END);label.setTooltipText("#"+number+" "+thread.optString("title"));
             android.widget.LinearLayout.LayoutParams title=new android.widget.LinearLayout.LayoutParams(0,-2,1);title.setMarginStart(ui.dp(5));row.addView(label,title);
-            String itemID = item.optString("id");
+            String itemID = thread.optString("id");
             if (!associated.contains(itemID)) {
-                row.addView(ui.icon("close", 12, ui.t("Remove reference to {item}", "item", "#" + number), () -> {
+                row.addView(ui.icon("close", 12, ui.t("Remove reference to {thread}", "thread", "#" + number), () -> {
                     chosen.removeIf(selection -> itemID.equals(selection.optString("id")));
                     draftContext.removeIf(selection -> itemID.equals(selection.optString("id")));
                     renderHeader(composer.input.getText().toString());
@@ -135,7 +135,7 @@ final class NativeKanbanMentions implements NativeComposerCommands.ClientMenu {
     NativeKanbanMentions(NativeUi ui, NativeUi.Composer composer, NativeFileBrowser.Read read, NativeComposerCommands.ClientMenu fallback) {
         this.ui=ui; this.composer=composer; this.read=read; this.fallback=fallback;
         conversation=new NativeKanbanNavigation(read,()->composer.commands.refresh());
-        header=ui.column();header.setPadding(ui.dp(15),ui.dp(12),ui.dp(15),0);header.setContentDescription(ui.t("Kanban items"));header.setVisibility(android.view.View.GONE);composer.box.addView(header,0);
+        header=ui.column();header.setPadding(ui.dp(15),ui.dp(12),ui.dp(15),0);header.setContentDescription(ui.t("Threads"));header.setVisibility(android.view.View.GONE);composer.box.addView(header,0);
         composer.input.selectionChanged=()->composer.commands.refresh();
         composer.addOnAttachStateChangeListener(new android.view.View.OnAttachStateChangeListener() {
             public void onViewAttachedToWindow(android.view.View view) { scheduleConversation(); }
@@ -172,12 +172,12 @@ final class NativeKanbanMentions implements NativeComposerCommands.ClientMenu {
     void bind(String scope, String project, boolean enabled, List<JSONObject> selections) {
         bind(scope, project, enabled, selections, new ArrayList<>());
     }
-    void bind(String scope, String project, boolean enabled, List<JSONObject> selections, List<JSONObject> contextItems) {
+    void bind(String scope, String project, boolean enabled, List<JSONObject> selections, List<JSONObject> contextThreads) {
         if (!this.scope.equals(scope)||!this.project.equals(project)||this.enabled&&!enabled) {
             generation++; key=""; items=new JSONArray(); loading=false; next=""; error="";
         }
         chosen=selections;
-        draftContext=contextItems;
+        draftContext=contextThreads;
         this.scope=scope; this.project=project; this.enabled=enabled;renderHeader(composer.input.getText().toString());
     }
     public List<NativeSlashCommand> suggestions(String text) {
@@ -188,11 +188,11 @@ final class NativeKanbanMentions implements NativeComposerCommands.ClientMenu {
         if (!key.equals(queryKey)) { key=queryKey; items=new JSONArray(); next=""; error=""; load("",range.query); }
         List<NativeSlashCommand> rows=new ArrayList<>();
         for(int i=0;i<items.length();i++) {
-            JSONObject item=items.optJSONObject(i);
-            rows.add(new NativeSlashCommand("kanban:"+item.optInt("number"),"#"+item.optInt("number")+" "+item.optString("title"),item.optString("description"),"hash",true,false));
+            JSONObject thread=items.optJSONObject(i);
+            rows.add(new NativeSlashCommand("kanban:"+thread.optInt("number"),"#"+thread.optInt("number")+" "+thread.optString("title"),thread.optString("description"),"hash",true,false));
         }
         if(!next.isEmpty()) rows.add(new NativeSlashCommand("kanban-more",ui.t("Show more"),"","columns",!loading,false));
-        if(rows.isEmpty()) rows.add(new NativeSlashCommand("kanban-empty",error.isEmpty()?ui.t(loading?"Loading…":"No matching Kanban items"):error,"","columns",false,false));
+        if(rows.isEmpty()) rows.add(new NativeSlashCommand("kanban-empty",error.isEmpty()?ui.t(loading?"Loading…":"No matching threads"):error,"","columns",false,false));
         return rows;
     }
     private void load(String after,String query) {
@@ -200,7 +200,7 @@ final class NativeKanbanMentions implements NativeComposerCommands.ClientMenu {
         read.read("/api/project-plugins/"+android.net.Uri.encode(project)+"/kanban?active=true&search="+android.net.Uri.encode(query)+(after.isEmpty()?"":"&after="+android.net.Uri.encode(after)),(value,failure)->{
             if(request!=generation||!enabled)return;
             loading=false;
-            if(failure!=null||value==null) error=failure==null?ui.t("No matching Kanban items"):failure.getMessage();
+            if(failure!=null||value==null) error=failure==null?ui.t("No matching threads"):failure.getMessage();
             else { JSONArray page=value.optJSONArray("items"); if(page!=null)for(int i=0;i<page.length();i++)items.put(page.optJSONObject(i)); next=value.optString("next_cursor"); }
             composer.commands.refresh();
         });
@@ -209,7 +209,7 @@ final class NativeKanbanMentions implements NativeComposerCommands.ClientMenu {
         if(command.name.startsWith("kanban:")) {
             String text=composer.input.getText().toString(); Range range=range(text,composer.input.getSelectionStart()); if(range==null)return;
             int number=Integer.parseInt(command.name.substring(7));
-            for(int i=0;i<items.length();i++){JSONObject item=items.optJSONObject(i);if(item.optInt("number")==number){chosen.removeIf(previous->previous.optString("id").equals(item.optString("id")));chosen.add(item);}}
+            for(int i=0;i<items.length();i++){JSONObject thread=items.optJSONObject(i);if(thread.optInt("number")==number){chosen.removeIf(previous->previous.optString("id").equals(thread.optString("id")));chosen.add(thread);}}
             String insertion="#"+number+" ";
             composer.input.getText().replace(range.start,range.end,insertion); composer.input.setSelection(range.start+insertion.length());
         } else if(command.name.equals("kanban-more")) {
@@ -222,7 +222,7 @@ final class NativeKanbanMentions implements NativeComposerCommands.ClientMenu {
 
     static JSONArray selectedIDs(List<JSONObject> items) {
         JSONArray ids=new JSONArray();Set<String> seen=new HashSet<>();
-        for(JSONObject item:items)if(seen.add(item.optString("id")))ids.put(item.optString("id"));
+        for(JSONObject thread:items)if(seen.add(thread.optString("id")))ids.put(thread.optString("id"));
         return ids;
     }
 }

@@ -120,7 +120,7 @@ function Page() {
   return data ? (
     <KanbanBoard
       key={source.request}
-      initialItem={source.id}
+      initialThread={source.id}
       account={data.account}
       project={data.project}
       t={t}

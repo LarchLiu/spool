@@ -191,7 +191,7 @@ try {
       if (!chat.id.startsWith("created-")) {
         chat.queued_messages = [{ id: "queued", client_message_id: client, message: `${form.get("message")}\nOriginal transcript`,
           voice: audio, attachments: ["context.txt"], created_at: 2, kanban_item_ids: [deleted.id],
-          send_error: "Kanban item #12 is unavailable in this project" }];
+          send_error: "Thread #12 is unavailable in this project" }];
       } else {
         chat.transcript.parts = [{ role: "user", kind: "text", text: `${form.get("message")}\nNew chat transcript`, client_message_id: client,
           voice: { ...audio, url: `/api/chats/${chat.id}/voice?id=voice-1` } }];
@@ -208,7 +208,7 @@ try {
       if (payload.action !== "edit_voice") return json({ error: "Unexpected queue request" }, 400);
       edits.push(payload);
       const ids = payload.kanban_item_ids ?? entry.kanban_item_ids;
-      if (ids.includes(deleted.id)) return json({ error: "Kanban item #12 is unavailable in this project" }, 400);
+      if (ids.includes(deleted.id)) return json({ error: "Thread #12 is unavailable in this project" }, 400);
       entry.message = payload.message;
       entry.kanban_item_ids = ids;
       delete entry.send_error;
@@ -345,15 +345,15 @@ try {
   await editor.fill(corrected);
   const saveEditor = dialog.getByRole("button", { name: "Save", exact: true });
   await saveEditor.click();
-  await dialog.getByRole("alert").getByText("Kanban item #12 is unavailable in this project").waitFor();
+  await dialog.getByRole("alert").getByText("Thread #12 is unavailable in this project").waitFor();
   await dialog.getByRole("button", { name: "Remove reference to #12" }).click();
   await saveEditor.click();
   await editor.waitFor({ state: "detached" });
   await queue.getByText(corrected, { exact: true }).waitFor();
   await queue.getByRole("button", { name: "Steer", exact: true }).waitFor();
   await openEditor();
-  await dialog.getByRole("button", { name: "Search items", exact: true }).click();
-  await dialog.getByRole("searchbox", { name: "Search items" }).fill("#13");
+  await dialog.getByRole("button", { name: "Search threads", exact: true }).click();
+  await dialog.getByRole("searchbox", { name: "Search threads" }).fill("#13");
   await dialog.getByRole("button", { name: "#13 Available card" }).click();
   await dialog.getByRole("button", { name: "Remove reference to #13" }).waitFor();
   await saveEditor.click();

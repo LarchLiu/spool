@@ -35,13 +35,13 @@ func kanbanResponse(w http.ResponseWriter, value any, err error) {
 func (a *App) kanbanRoute(w http.ResponseWriter, r *http.Request, user, project string, parts []string) {
 	s := a.kanbanStore()
 	if len(parts) == 2 && parts[0] == "items" && r.Method == http.MethodGet {
-		item, err := s.PlanningItem(r.Context(), user, project, parts[1])
-		kanbanResponse(w, item, err)
+		thread, err := s.PlanningThread(r.Context(), user, project, parts[1])
+		kanbanResponse(w, thread, err)
 		return
 	}
 	if len(parts) == 3 && parts[0] == "items" && parts[2] == "chats" {
 		if r.Method == "GET" {
-			a.kanbanItemChats(w, r, user, project, parts[1])
+			a.kanbanThreadChats(w, r, user, project, parts[1])
 			return
 		}
 		if r.Method == "POST" {
@@ -80,27 +80,27 @@ func (a *App) kanbanRoute(w http.ResponseWriter, r *http.Request, user, project 
 	}
 	if len(parts) == 0 && r.Method == "GET" {
 		value, err := s.Board(user, project)
-		filtered := []kanban.Item{}
+		filtered := []kanban.Thread{}
 		q := r.URL.Query()
-		for _, item := range value.Items {
-			if q.Get("active") == "true" && (item.Archived || item.Status == "done" || item.Status == "canceled") {
+		for _, thread := range value.Items {
+			if q.Get("active") == "true" && (thread.Archived || thread.Status == "done" || thread.Status == "canceled") {
 				continue
 			}
-			if q.Get("item") != "" && item.ID != q.Get("item") {
+			if q.Get("item") != "" && thread.ID != q.Get("item") {
 				continue
 			}
-			if q.Get("search") != "" && !strings.Contains(strings.ToLower(fmt.Sprintf("#%d %s %s", item.Number, item.Title, item.Description)), strings.ToLower(q.Get("search"))) {
+			if q.Get("search") != "" && !strings.Contains(strings.ToLower(fmt.Sprintf("#%d %s %s", thread.Number, thread.Title, thread.Description)), strings.ToLower(q.Get("search"))) {
 				continue
 			}
-			if q.Get("priority") != "" && item.Priority != q.Get("priority") {
+			if q.Get("priority") != "" && thread.Priority != q.Get("priority") {
 				continue
 			}
-			if q.Get("assignee") != "" && item.Assignee != q.Get("assignee") {
+			if q.Get("assignee") != "" && thread.Assignee != q.Get("assignee") {
 				continue
 			}
 			if q.Get("collections") != "" {
 				found := false
-				for _, ref := range item.Collections {
+				for _, ref := range thread.Collections {
 					for _, filter := range strings.Split(q.Get("collections"), ",") {
 						found = found || ref == filter
 					}
@@ -111,17 +111,17 @@ func (a *App) kanbanRoute(w http.ResponseWriter, r *http.Request, user, project 
 			}
 			if q.Get("collection") != "" {
 				found := false
-				for _, ref := range item.Collections {
+				for _, ref := range thread.Collections {
 					found = found || ref == q.Get("collection")
 				}
 				if !found {
 					continue
 				}
 			}
-			filtered = append(filtered, item)
+			filtered = append(filtered, thread)
 		}
 		value.Items = filtered
-		page := kanban.Paginate(value.Items, r.URL.Query().Get("after"), 100, func(i kanban.Item) string { return i.ID })
+		page := kanban.Paginate(value.Items, r.URL.Query().Get("after"), 100, func(i kanban.Thread) string { return i.ID })
 		value.Items = page.Items
 		kanbanResponse(w, struct {
 			kanban.Board
@@ -135,11 +135,11 @@ func (a *App) kanbanRoute(w http.ResponseWriter, r *http.Request, user, project 
 	}
 	switch parts[0] {
 	case "extract-items":
-		var input kanban.ExtractItems
+		var input kanban.ExtractThreads
 		if !decodeJSON(w, r, &input) {
 			return
 		}
-		value, err := s.ExtractItems(user, project, input)
+		value, err := s.ExtractThreads(user, project, input)
 		kanbanResponse(w, value, err)
 	case "copy-collection":
 		var input struct {
@@ -159,11 +159,11 @@ func (a *App) kanbanRoute(w http.ResponseWriter, r *http.Request, user, project 
 		value, err := s.Import(user, project, v)
 		kanbanResponse(w, value, err)
 	case "items":
-		var v kanban.Item
+		var v kanban.Thread
 		if !decodeJSON(w, r, &v) {
 			return
 		}
-		value, err := s.SaveItem(user, project, v)
+		value, err := s.SaveThread(user, project, v)
 		kanbanResponse(w, value, err)
 	case "collections":
 		var v kanban.Collection

@@ -14,7 +14,7 @@ import (
 // page entry. The module never gets a reference to the main chat's state.
 const desktopProjectPluginPath = "/__desktop/project-plugin"
 
-type projectPluginRequest struct{ ID, Project, Account, Conversation, Item string }
+type projectPluginRequest struct{ ID, Project, Account, Conversation, Thread string }
 
 var desktopProjectPlugins = map[string]string{"wiki": "wiki.html", "kanban": "kanban.html", "meetings": "meetings.html"}
 
@@ -49,7 +49,7 @@ func projectPluginNavigation(address, target string) (projectPluginRequest, bool
 	if len(q) != 3+optional {
 		return request, false
 	}
-	request = projectPluginRequest{ID: q.Get("plugin"), Project: q.Get("project"), Account: q.Get("account"), Conversation: conversation, Item: item}
+	request = projectPluginRequest{ID: q.Get("plugin"), Project: q.Get("project"), Account: q.Get("account"), Conversation: conversation, Thread: item}
 	_, ok := desktopProjectPlugins[request.ID]
 	return request, ok && chatmodel.ValidID(request.Project) && chatmodel.ValidID(request.Account)
 }
@@ -72,11 +72,11 @@ func projectPluginPageURL(address string, request projectPluginRequest) string {
 		}
 		q.Set("conversation", request.Conversation)
 	}
-	if request.Item != "" {
-		if request.ID != "kanban" || !chatmodel.ValidID(request.Item) {
+	if request.Thread != "" {
+		if request.ID != "kanban" || !chatmodel.ValidID(request.Thread) {
 			return ""
 		}
-		q.Set("item", request.Item)
+		q.Set("item", request.Thread)
 	}
 	u.RawQuery = q.Encode()
 	return u.String()
@@ -143,8 +143,8 @@ func (p *panel) openProjectPlugin(id string, chat *desktopServerChat, request pr
 	}
 	key := request.ID + ":" + request.Account + ":" + request.Project
 	if window := chat.projectPlugins[key]; window != nil && !window.IsDestroyed() {
-		if request.Item != "" {
-			_ = desktopNotificationOpen.EmitPage(window.Page(), notificationTarget{URL: "/?" + url.Values{"item": {request.Item}, "project": {request.Project}}.Encode(), User: request.Account})
+		if request.Thread != "" {
+			_ = desktopNotificationOpen.EmitPage(window.Page(), notificationTarget{URL: "/?" + url.Values{"item": {request.Thread}, "project": {request.Project}}.Encode(), User: request.Account})
 		}
 		if request.Conversation != "" {
 			query := url.Values{"chat": {request.Conversation}}

@@ -13,7 +13,7 @@ import org.json.JSONObject;
 /** Sidebar view state plus a server-synced, locally cached account preference model. */
 final class NativeSidebarState {
     int projectLimit = 5, recentLimit = 5, scrollY;
-    final Set<String> itemProjects = new LinkedHashSet<>(), expandedItems = new LinkedHashSet<>();
+    final Set<String> threadProjects = new LinkedHashSet<>(), expandedThreads = new LinkedHashSet<>();
     final Set<String> expanded = new LinkedHashSet<>();
     final Map<String, Integer> chatLimits = new LinkedHashMap<>();
     final Set<String> pinned = new LinkedHashSet<>(), collapsed = new LinkedHashSet<>();
@@ -35,10 +35,10 @@ final class NativeSidebarState {
         String key = user.isEmpty() ? null : new JSONArray().put(server).put(user).toString();
         if (java.util.Objects.equals(storageKey, key)) { refreshPreferences(); return; }
         preferences = context.getApplicationContext().getSharedPreferences("sidebar", android.content.Context.MODE_PRIVATE);
-        storageKey = key; itemProjects.clear(); expandedItems.clear(); pinned.clear(); inactiveNativePins.clear(); collapsed.clear();
+        storageKey = key; threadProjects.clear(); expandedThreads.clear(); pinned.clear(); inactiveNativePins.clear(); collapsed.clear();
         sync = null;
         if (key == null) return;
-        try { JSONArray modes = new JSONArray(preferences.getString(key + ":kanban", "[]")); for (int i=0;i<modes.length();i++) itemProjects.add(modes.optString(i)); } catch (Exception ignored) {}
+        try { JSONArray modes = new JSONArray(preferences.getString(key + ":kanban", "[]")); for (int i=0;i<modes.length();i++) threadProjects.add(modes.optString(i)); } catch (Exception ignored) {}
         JSONObject stored = new JSONObject();
         try {
             stored = new JSONObject(preferences.getString(key, "{}"));
@@ -87,7 +87,7 @@ final class NativeSidebarState {
         for (int i = 0; i < ordered.size(); i++) if (ordered.get(i).optString("id").equals(chat)) limit = Math.max(limit, i + 1);
         chatLimits.put(project, limit);
     }
-    void toggleItems(String project) { if (!itemProjects.add(project)) itemProjects.remove(project); expanded.add(project); if (preferences != null && storageKey != null) preferences.edit().putString(storageKey + ":kanban", new JSONArray(itemProjects).toString()).apply(); }
+    void toggleThreads(String project) { if (!threadProjects.add(project)) threadProjects.remove(project); expanded.add(project); if (preferences != null && storageKey != null) preferences.edit().putString(storageKey + ":kanban", new JSONArray(threadProjects).toString()).apply(); }
     void toggle(String project) {
         if (!expanded.add(project)) {
             expanded.remove(project);
@@ -99,11 +99,11 @@ final class NativeSidebarState {
     void copyFrom(NativeSidebarState other) {
         projectLimit = other.projectLimit; recentLimit = other.recentLimit; scrollY = other.scrollY;
         selectedProject = other.selectedProject; selectedChat = other.selectedChat;
-        expanded.clear(); expanded.addAll(other.expanded); itemProjects.clear(); itemProjects.addAll(other.itemProjects); expandedItems.clear(); expandedItems.addAll(other.expandedItems);
+        expanded.clear(); expanded.addAll(other.expanded); threadProjects.clear(); threadProjects.addAll(other.threadProjects); expandedThreads.clear(); expandedThreads.addAll(other.expandedThreads);
         chatLimits.clear(); chatLimits.putAll(other.chatLimits);
         pinned.clear(); pinned.addAll(other.pinned); collapsed.clear(); collapsed.addAll(other.collapsed);
         inactiveNativePins.clear();
         preferences = other.preferences; storageKey = other.storageKey; sync = other.sync; refreshPreferences();
     }
-    void reset() { itemProjects.clear(); expandedItems.clear(); projectLimit = recentLimit = 5; scrollY = 0; selectedProject = selectedChat = null; expanded.clear(); chatLimits.clear(); pinned.clear(); inactiveNativePins.clear(); collapsed.clear(); storageKey = null; preferences = null; sync = null; }
+    void reset() { threadProjects.clear(); expandedThreads.clear(); projectLimit = recentLimit = 5; scrollY = 0; selectedProject = selectedChat = null; expanded.clear(); chatLimits.clear(); pinned.clear(); inactiveNativePins.clear(); collapsed.clear(); storageKey = null; preferences = null; sync = null; }
 }

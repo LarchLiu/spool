@@ -12,7 +12,7 @@ import (
 	chatmodel "spool/internal/model"
 )
 
-func TestKanbanItemDraftReadDoesNotCreateSessionOrAssociation(t *testing.T) {
+func TestKanbanThreadDraftReadDoesNotCreateSessionOrAssociation(t *testing.T) {
 	s := testStore(t)
 	owner, reader, outsider := testUser(t, s, "draft-owner"), testUser(t, s, "draft-reader"), testUser(t, s, "draft-outsider")
 	project := testProject(t, s, owner, reader)
@@ -22,16 +22,16 @@ func TestKanbanItemDraftReadDoesNotCreateSessionOrAssociation(t *testing.T) {
 	}
 	a := NewApp(s, &fakeRunner{}, "", "")
 	t.Cleanup(func() { _ = a.Close() })
-	item, err := a.kanbanStore().SaveItem(owner.ID, project.ID, kanban.Item{Title: "Draft requirement", Description: "Current details"})
+	thread, err := a.kanbanStore().SaveThread(owner.ID, project.ID, kanban.Thread{Title: "Draft requirement", Description: "Current details"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	endpoint := "/api/project-plugins/" + project.ID + "/kanban/items/" + item.ID
+	endpoint := "/api/project-plugins/" + project.ID + "/kanban/items/" + thread.ID
 	for _, user := range []User{owner, reader} {
 		cookie, csrf := loginRequest(t, a, user.Username)
 		response := apiRequest(a, "GET", endpoint, "", cookie, csrf)
-		var loaded kanban.Item
-		if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &loaded) != nil || loaded.ID != item.ID || loaded.Number != item.Number || loaded.Description != item.Description {
+		var loaded kanban.Thread
+		if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &loaded) != nil || loaded.ID != thread.ID || loaded.Number != thread.Number || loaded.Description != thread.Description {
 			t.Fatalf("draft context: %d %s", response.Code, response.Body.String())
 		}
 	}
@@ -52,7 +52,7 @@ func TestKanbanChatStreamClearsDeletedLink(t *testing.T) {
 	a := NewApp(s, &fakeRunner{}, "", "")
 	t.Cleanup(func() { _ = a.Close() })
 	board := a.kanbanStore()
-	item, err := board.SaveItem(user.ID, project.ID, kanban.Item{Title: "Delete this requirement"})
+	thread, err := board.SaveThread(user.ID, project.ID, kanban.Thread{Title: "Delete this requirement"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,10 +60,10 @@ func TestKanbanChatStreamClearsDeletedLink(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Use a real submitted turn rather than assuming a newly created card chat
+	// Use a real submitted turn rather than assuming a newly created thread chat
 	// exposes the association before its first send.
 	turn, err := s.beginSubmittedTurn(t.Context(), chat.ID, chat.Backend, messageInput{
-		Message: "Discuss this requirement", KanbanItemIDs: []string{item.ID}, kanbanReferences: true,
+		Message: "Discuss this requirement", KanbanThreadIDs: []string{thread.ID}, kanbanReferences: true,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -80,15 +80,15 @@ func TestKanbanChatStreamClearsDeletedLink(t *testing.T) {
 	go func() { defer close(done); a.ServeHTTP(stream, request) }()
 	defer func() { cancel(); <-done }()
 	event, initial := readChatStreamFrame(t, stream)
-	if event != "snapshot" || !slices.Equal(initial.KanbanItemIDs, []string{item.ID}) {
+	if event != "snapshot" || !slices.Equal(initial.KanbanThreadIDs, []string{thread.ID}) {
 		t.Fatalf("expected a linked chat snapshot: %s %+v", event, initial)
 	}
-	item.Deleted = true
-	if _, err := board.SaveItem(user.ID, project.ID, item); err != nil {
+	thread.Deleted = true
+	if _, err := board.SaveThread(user.ID, project.ID, thread); err != nil {
 		t.Fatal(err)
 	}
 	event, update := readChatStreamFrame(t, stream)
-	if event != "metadata" || update.UpdatedAt <= initial.UpdatedAt || update.KanbanItemIDs == nil || len(update.KanbanItemIDs) != 0 {
+	if event != "metadata" || update.UpdatedAt <= initial.UpdatedAt || update.KanbanThreadIDs == nil || len(update.KanbanThreadIDs) != 0 {
 		t.Fatalf("deleting the last item must advance the revision and send an explicit empty list: %s %+v", event, update)
 	}
 }
@@ -105,11 +105,11 @@ func TestKanbanChatItemsUsesCurrentLinksWithoutNativeHistory(t *testing.T) {
 	a := NewApp(s, &fakeRunner{}, "", "")
 	t.Cleanup(func() { _ = a.Close() })
 	board := a.kanbanStore()
-	item, err := board.SaveItem(owner.ID, p.ID, kanban.Item{Title: "Current requirement"})
+	thread, err := board.SaveThread(owner.ID, p.ID, kanban.Thread{Title: "Current requirement"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	chat, err := s.CreateKanbanChat(owner.ID, p.ID, chatmodel.BackendCodex, item.ID)
+	chat, err := s.CreateKanbanChat(owner.ID, p.ID, chatmodel.BackendCodex, thread.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,16 +127,16 @@ func TestKanbanChatItemsUsesCurrentLinksWithoutNativeHistory(t *testing.T) {
 	cookie, csrf := loginRequest(t, a, viewer.Username)
 	endpoint := "/api/chats/" + chat.ID + "/kanban-items"
 	for _, title := range []string{"Current requirement", "Updated title"} {
-		item.Title, item.Status, item.Archived = title, "done", true
-		item, err = board.SaveItem(owner.ID, p.ID, item)
+		thread.Title, thread.Status, thread.Archived = title, "done", true
+		thread, err = board.SaveThread(owner.ID, p.ID, thread)
 		if err != nil {
 			t.Fatal(err)
 		}
 		response := apiRequest(a, "GET", endpoint, "", cookie, csrf)
 		var page struct {
-			Items []kanban.Item `json:"items"`
+			Items []kanban.Thread `json:"items"`
 		}
-		if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &page) != nil || len(page.Items) != 1 || page.Items[0].ID != item.ID || page.Items[0].Number != 1 || page.Items[0].Title != title {
+		if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &page) != nil || len(page.Items) != 1 || page.Items[0].ID != thread.ID || page.Items[0].Number != 1 || page.Items[0].Title != title {
 			t.Fatalf("current conversation context: %d %s", response.Code, response.Body.String())
 		}
 	}
@@ -156,13 +156,13 @@ func TestKanbanChatItemsUsesCurrentLinksWithoutNativeHistory(t *testing.T) {
 		t.Fatalf("project membership exposed a private conversation: %d %s", response.Code, response.Body.String())
 	}
 	cookie, csrf = loginRequest(t, a, owner.Username)
-	item.Deleted = true
-	if _, err := board.SaveItem(owner.ID, p.ID, item); err != nil {
+	thread.Deleted = true
+	if _, err := board.SaveThread(owner.ID, p.ID, thread); err != nil {
 		t.Fatal(err)
 	}
 	response := apiRequest(a, "GET", endpoint, "", cookie, csrf)
 	var empty struct {
-		Items []kanban.Item `json:"items"`
+		Items []kanban.Thread `json:"items"`
 	}
 	if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &empty) != nil || empty.Items == nil || len(empty.Items) != 0 {
 		t.Fatalf("deleted item is still shown: %d %s", response.Code, response.Body.String())

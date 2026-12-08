@@ -81,7 +81,7 @@ func (a *App) queuedMessages(chatID string) []chatmodel.QueuedMessage {
 	}
 	messages := make([]chatmodel.QueuedMessage, 0, len(queue))
 	for _, entry := range queue {
-		message := chatmodel.QueuedMessage{ID: entry.id, ClientMessageID: entry.input.ClientMessageID, UserID: entry.input.userID, Message: entry.input.Message, CreatedAt: entry.createdAt, SendError: entry.sendError, KanbanItemIDs: entry.input.KanbanItemIDs}
+		message := chatmodel.QueuedMessage{ID: entry.id, ClientMessageID: entry.input.ClientMessageID, UserID: entry.input.userID, Message: entry.input.Message, CreatedAt: entry.createdAt, SendError: entry.sendError, KanbanThreadIDs: entry.input.KanbanThreadIDs}
 		for _, file := range entry.input.files {
 			message.Attachments = append(message.Attachments, file.Name)
 		}
@@ -191,7 +191,7 @@ func (a *App) editQueued(ctx context.Context, chat chatmodel.Session, id string,
 		if err := validateVoicePrompt(*transcript); err != nil {
 			return err
 		}
-		selected := entry.input.KanbanItemIDs
+		selected := entry.input.KanbanThreadIDs
 		if itemIDs != nil {
 			if !entry.input.kanbanReferences && len(itemIDs) != 0 {
 				return unavailableKanbanReference(0)
@@ -204,7 +204,7 @@ func (a *App) editQueued(ctx context.Context, chat chatmodel.Session, id string,
 			}
 		}
 		entry.input.Message = *transcript
-		entry.input.KanbanItemIDs = selected
+		entry.input.KanbanThreadIDs = selected
 		entry.sendError = ""
 		if source := entry.input.agentIdentity; source != nil && agentMCPGrantKey(*source, chatID) != agentMCPGrantKey(identity, chatID) {
 			entry.input.agentIdentity = nil
@@ -249,9 +249,9 @@ type queuedDraftFile struct {
 }
 
 type queuedDraft struct {
-	Message     string            `json:"message"`
-	Files       []queuedDraftFile `json:"files"`
-	KanbanItems []kanban.Item     `json:"kanban_items,omitempty"`
+	Message       string            `json:"message"`
+	Files         []queuedDraftFile `json:"files"`
+	KanbanThreads []kanban.Thread   `json:"kanban_items,omitempty"`
 }
 
 func (a *App) queuedDraft(chatID, id string) (queuedDraft, bool) {
@@ -262,9 +262,9 @@ func (a *App) queuedDraft(chatID, id string) (queuedDraft, bool) {
 			continue
 		}
 		draft := queuedDraft{Message: entry.input.Message, Files: make([]queuedDraftFile, 0, len(entry.input.files))}
-		for _, id := range entry.input.KanbanItemIDs {
-			if item, ok := a.queuedKanbanItem(chatID, id); ok {
-				draft.KanbanItems = append(draft.KanbanItems, item)
+		for _, id := range entry.input.KanbanThreadIDs {
+			if item, ok := a.queuedKanbanThread(chatID, id); ok {
+				draft.KanbanThreads = append(draft.KanbanThreads, item)
 			}
 		}
 		for _, file := range entry.input.files {
@@ -298,14 +298,14 @@ func (a *App) voiceQueueDraft(chatID, id string) (queuedVoiceDraft, bool) {
 			continue
 		}
 		draft := queuedVoiceDraft{Message: entry.input.Message, CanSelect: entry.input.kanbanReferences,
-			Items: make([]queuedVoiceReference, 0, len(entry.input.KanbanItemIDs))}
+			Items: make([]queuedVoiceReference, 0, len(entry.input.KanbanThreadIDs))}
 		seen := make(map[string]bool)
-		for _, id := range entry.input.KanbanItemIDs {
+		for _, id := range entry.input.KanbanThreadIDs {
 			if seen[id] {
 				continue
 			}
 			seen[id] = true
-			item, ok := a.queuedKanbanItem(chatID, id)
+			item, ok := a.queuedKanbanThread(chatID, id)
 			draft.Items = append(draft.Items, queuedVoiceReference{
 				ID: id, Number: item.Number, Title: item.Title, Unavailable: !ok || item.Deleted,
 			})
@@ -315,14 +315,14 @@ func (a *App) voiceQueueDraft(chatID, id string) (queuedVoiceDraft, bool) {
 	return queuedVoiceDraft{}, false
 }
 
-func (a *App) queuedKanbanItem(chatID, id string) (kanban.Item, bool) {
+func (a *App) queuedKanbanThread(chatID, id string) (kanban.Thread, bool) {
 	var body string
-	var item kanban.Item
+	var item kanban.Thread
 	if err := a.store.db.QueryRow(`SELECT body FROM kanban_objects WHERE kind='item' AND id=? AND project_id=(SELECT project_id FROM sessions WHERE id=?)`, id, chatID).Scan(&body); err != nil {
-		return kanban.Item{}, false
+		return kanban.Thread{}, false
 	}
 	if json.Unmarshal([]byte(body), &item) != nil {
-		return kanban.Item{}, false
+		return kanban.Thread{}, false
 	}
 	return item, true
 }
@@ -674,11 +674,11 @@ func (a *App) deliverWhileRunning(ctx context.Context, chat chatmodel.Session, i
 // queueResponse edits, moves, steers or removes one queued message.
 func (a *App) queueResponse(w http.ResponseWriter, r *http.Request, chat chatmodel.Session, identity authIdentity) {
 	var input struct {
-		ID            string   `json:"id"`
-		Action        string   `json:"action"`
-		BeforeID      string   `json:"before_id"`
-		Message       *string  `json:"message"`
-		KanbanItemIDs []string `json:"kanban_item_ids"`
+		ID              string   `json:"id"`
+		Action          string   `json:"action"`
+		BeforeID        string   `json:"before_id"`
+		Message         *string  `json:"message"`
+		KanbanThreadIDs []string `json:"kanban_item_ids"`
 	}
 	if !decodeJSON(w, r, &input) {
 		return
@@ -715,7 +715,7 @@ func (a *App) queueResponse(w http.ResponseWriter, r *http.Request, chat chatmod
 		}
 		apiJSON(w, 200, draft)
 	case "edit", "edit_voice":
-		if err := a.editQueued(r.Context(), chat, input.ID, input.Message, input.KanbanItemIDs, input.Action == "edit_voice", identity); err != nil {
+		if err := a.editQueued(r.Context(), chat, input.ID, input.Message, input.KanbanThreadIDs, input.Action == "edit_voice", identity); err != nil {
 			status := http.StatusBadRequest
 			if errors.Is(err, errQueueMissing) || errors.Is(err, errQueueEditVoice) {
 				status = http.StatusConflict

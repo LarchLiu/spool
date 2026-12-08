@@ -37,7 +37,7 @@ type messageInput struct {
 	PermissionMode   string            `json:"permission_mode"`
 	// Only explicit composer selections add project Kanban context. Message text
 	// (including #numbers) is never used to infer a selection.
-	KanbanItemIDs []string `json:"kanban_item_ids,omitempty"`
+	KanbanThreadIDs []string `json:"kanban_item_ids,omitempty"`
 	// 兼容旧版客户端；这些字段不决定 Code Mode 的接入或授权。
 	MCPServers []string `json:"mcp_servers,omitempty"`
 	// While a turn is running: "queue" waits for it to end, "steer" joins it.
@@ -148,7 +148,7 @@ func readMessageInput(w http.ResponseWriter, r *http.Request) (messageInput, boo
 		}
 	}
 	input.Backend = chatmodel.Backend(backend)
-	if selectedKanban != "" && json.Unmarshal([]byte(selectedKanban), &input.KanbanItemIDs) != nil {
+	if selectedKanban != "" && json.Unmarshal([]byte(selectedKanban), &input.KanbanThreadIDs) != nil {
 		apiError(w, 400, "Invalid Kanban selection")
 		return input, false
 	}

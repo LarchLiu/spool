@@ -22,11 +22,11 @@ func TestKanbanOnlyExplicitSelectionsInjectContext(t *testing.T) {
 	runner := &historyRunner{}
 	a := NewApp(s, runner, "", "")
 	t.Cleanup(func() { _ = a.Close() })
-	first, err := a.kanbanStore().SaveItem(u.ID, p.ID, kanban.Item{Title: "Explicitly chosen"})
+	first, err := a.kanbanStore().SaveThread(u.ID, p.ID, kanban.Thread{Title: "Explicitly chosen"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := a.kanbanStore().SaveItem(u.ID, p.ID, kanban.Item{Title: "Never selected"})
+	second, err := a.kanbanStore().SaveThread(u.ID, p.ID, kanban.Thread{Title: "Never selected"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,8 +48,8 @@ func TestKanbanOnlyExplicitSelectionsInjectContext(t *testing.T) {
 		if index > 0 {
 			want = []string{first.ID}
 		}
-		if !slices.Equal(stored.KanbanItemIDs, want) {
-			t.Fatalf("send %d inferred references: %v", index, stored.KanbanItemIDs)
+		if !slices.Equal(stored.KanbanThreadIDs, want) {
+			t.Fatalf("send %d inferred references: %v", index, stored.KanbanThreadIDs)
 		}
 	}
 	runner.mu.Lock()
@@ -65,7 +65,7 @@ func TestKanbanOnlyExplicitSelectionsInjectContext(t *testing.T) {
 	}
 	// An explicit selection must still belong to the conversation's project.
 	other := testProject(t, s, u)
-	foreign, err := a.kanbanStore().SaveItem(u.ID, other.ID, kanban.Item{Title: "Other project"})
+	foreign, err := a.kanbanStore().SaveThread(u.ID, other.ID, kanban.Thread{Title: "Other project"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +79,7 @@ func TestKanbanLiteralNumbersInBusyMessages(t *testing.T) {
 	for _, delivery := range []string{"queue", "steer"} {
 		t.Run(delivery, func(t *testing.T) {
 			f := newQueueFixture(t, chatmodel.BackendCodex)
-			if _, err := f.app.kanbanStore().SaveItem(f.chat.UserID, f.chat.ProjectID, kanban.Item{Title: "Unselected requirement"}); err != nil {
+			if _, err := f.app.kanbanStore().SaveThread(f.chat.UserID, f.chat.ProjectID, kanban.Thread{Title: "Unselected requirement"}); err != nil {
 				t.Fatal(err)
 			}
 			f.run(t, "steer-wait")
@@ -91,8 +91,8 @@ func TestKanbanLiteralNumbersInBusyMessages(t *testing.T) {
 			}
 			f.settled(t, turns)
 			chat, _ := f.store.getSession(f.chat.ID)
-			if len(chat.KanbanItemIDs) != 0 {
-				t.Fatalf("literal numbers created links: %v", chat.KanbanItemIDs)
+			if len(chat.KanbanThreadIDs) != 0 {
+				t.Fatalf("literal numbers created links: %v", chat.KanbanThreadIDs)
 			}
 			var receipts int
 			if err := f.store.db.QueryRow(`SELECT count(*) FROM kanban_steer_contexts WHERE session_id=?`, chat.ID).Scan(&receipts); err != nil || receipts != 0 {
@@ -117,7 +117,7 @@ func TestMultipartKanbanSelections(t *testing.T) {
 			if valid || response.Code != 400 {
 				t.Fatal("malformed selection accepted")
 			}
-		} else if !valid || input.Message != "Use #12 as a string" || len(input.KanbanItemIDs) != strings.Count(selection, "selected") {
+		} else if !valid || input.Message != "Use #12 as a string" || len(input.KanbanThreadIDs) != strings.Count(selection, "selected") {
 			t.Fatalf("selection was not preserved: %+v %v", input, valid)
 		}
 	}

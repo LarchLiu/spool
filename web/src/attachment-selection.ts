@@ -4,7 +4,7 @@ import type { Attachment } from "./types";
 export type DraftAttachment = Attachment & { file: File };
 
 export type QueuedDraft = {
-  kanban_items?: import("./kanban/types").Item[];
+  kanban_items?: import("./kanban/types").Thread[];
   message: string;
   files: { name: string; media_type: string; data: string }[];
 };

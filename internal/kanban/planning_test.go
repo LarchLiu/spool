@@ -41,7 +41,7 @@ func TestPlanningCollectionsViewsAndTransfer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	card, err := s.SaveItem("owner", "project", Item{Title: "Ship release", Status: "ready", Collections: []string{collection.ID}, Assignee: "owner"})
+	card, err := s.SaveThread("owner", "project", Thread{Title: "Ship release", Status: "ready", Collections: []string{collection.ID}, Assignee: "owner"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +53,7 @@ func TestPlanningCollectionsViewsAndTransfer(t *testing.T) {
 	if err != nil || len(board.Items) != 1 || len(board.Items[0].Collections) != 2 || board.CanEdit || !contains(board.Items[0].Collections, copy.ID) {
 		t.Fatalf("collection copy duplicated or lost the card: %+v, %v", board, err)
 	}
-	if _, err := s.SaveItem("viewer", "project", Item{Title: "Forbidden"}); !errors.Is(err, ErrPermission) {
+	if _, err := s.SaveThread("viewer", "project", Thread{Title: "Forbidden"}); !errors.Is(err, ErrPermission) {
 		t.Fatalf("viewer write = %v", err)
 	}
 	if _, err := s.SaveView("viewer", "project", View{Name: "My table", Type: "table", SchemaVersion: 1, Columns: []string{"title", "status"}, Collections: []string{collection.ID}, Order: []string{card.ID}}); err != nil {
@@ -84,11 +84,11 @@ func TestPlanningCollectionsViewsAndTransfer(t *testing.T) {
 	if imported.Items[0].ID == card.ID || imported.Items[0].Status != "draft" || imported.Items[0].Assignee != "" || len(imported.Views[0].Columns) != 2 || imported.Views[0].Order[0] != imported.Items[0].ID || imported.Items[0].Collections[0] == collection.ID {
 		t.Fatalf("import did not remap planning identities: %+v", imported)
 	}
-	page, err := s.PlanningItemsPage(t.Context(), "owner", "project", "", "", 1)
+	page, err := s.PlanningThreadsPage(t.Context(), "owner", "project", "", "", 1)
 	if err != nil || len(page.Items) != 1 || page.Next == "" {
 		t.Fatalf("first page = %+v, %v", page, err)
 	}
-	next, err := s.PlanningItemsPage(t.Context(), "owner", "project", page.Next, "", 1)
+	next, err := s.PlanningThreadsPage(t.Context(), "owner", "project", page.Next, "", 1)
 	if err != nil || len(next.Items) != 1 || next.Next != "" || next.Items[0].ID == page.Items[0].ID {
 		t.Fatalf("next page = %+v, %v", next, err)
 	}
@@ -129,9 +129,9 @@ func insertMeetingDraft(t *testing.T, s *Store) (string, error) {
 	return key, tx.Commit()
 }
 
-func saveCodeModeCard(t *testing.T, s *Store) (Item, error) {
+func saveCodeModeThread(t *testing.T, s *Store) (Thread, error) {
 	t.Helper()
-	return s.SaveItemContext(t.Context(), "owner", "project", Item{Title: "Code Mode card"}, WriteAuthorization{
+	return s.SaveThreadContext(t.Context(), "owner", "project", Thread{Title: "Code Mode card"}, WriteAuthorization{
 		Check: func(context.Context, *sql.Tx) error { return nil },
 	})
 }
@@ -142,7 +142,7 @@ func TestPlanningCardsEncodeEmptyLists(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	codeMode, err := saveCodeModeCard(t, s)
+	codeMode, err := saveCodeModeThread(t, s)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +150,7 @@ func TestPlanningCardsEncodeEmptyLists(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	labeled, err := s.SaveItem("owner", "project", Item{Title: "Manual card", Labels: []string{"urgent"}, Collections: []string{collection.ID}})
+	labeled, err := s.SaveThread("owner", "project", Thread{Title: "Manual card", Labels: []string{"urgent"}, Collections: []string{collection.ID}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +171,7 @@ func TestPlanningCardsEncodeEmptyLists(t *testing.T) {
 		read func() (any, error)
 	}{
 		{"board", func() (any, error) { return s.Board("viewer", "project") }},
-		{"page", func() (any, error) { return s.PlanningItemsPage(t.Context(), "viewer", "project", "", "", 10) }},
+		{"page", func() (any, error) { return s.PlanningThreadsPage(t.Context(), "viewer", "project", "", "", 10) }},
 		{"export", func() (any, error) { return s.Export("viewer", "project") }},
 	} {
 		t.Run(read.name, func(t *testing.T) {
@@ -213,7 +213,7 @@ func TestDeletingCollectionUpdatesPersonalViews(t *testing.T) {
 		return c
 	}
 	removed, first, second := makeCollection("Removed"), makeCollection("First"), makeCollection("Second")
-	card, err := s.SaveItem("owner", "project", Item{Title: "Card", Collections: []string{removed.ID, second.ID}})
+	card, err := s.SaveThread("owner", "project", Thread{Title: "Card", Collections: []string{removed.ID, second.ID}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,7 +281,7 @@ func TestDeletingCollectionUpdatesPersonalViews(t *testing.T) {
 	if _, err := s.SaveView("owner", "project", owner); !errors.Is(err, ErrConflict) {
 		t.Fatalf("stale edit overwrote collection cleanup: %v", err)
 	}
-	card, err = s.PlanningItem(t.Context(), "owner", "project", card.ID)
+	card, err = s.PlanningThread(t.Context(), "owner", "project", card.ID)
 	if err != nil || !slices.Equal(card.Collections, []string{second.ID}) || card.Version != 2 || card.ContentVersion != 1 {
 		t.Fatalf("card references = %+v, %v", card, err)
 	}
@@ -341,43 +341,45 @@ func TestSaveViewConcurrentWithCollectionDeletion(t *testing.T) {
 	}
 }
 
-func TestPlanningItemCapacityAcrossCreationPaths(t *testing.T) {
+func TestPlanningThreadCapacityAcrossCreationPaths(t *testing.T) {
 	s := newPlanningStore(t)
-	// Seed a nearly full board with archived cards. They still count unless deleted.
+	// Seed a nearly full board with archived threads. They still count unless deleted.
 	if _, err := s.DB.Exec(`WITH RECURSIVE cards(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM cards WHERE n<?)
 		INSERT INTO kanban_objects (kind,id,project_id,owner_id,version,body)
 		SELECT 'item','seed-'||n,'project','',1,json_object('id','seed-'||n,'project_id','project','version',1,
-			'content_version',1,'title','Seed card','status','draft','archived',json('true')) FROM cards`, maxPlanningItems-1); err != nil {
+			'content_version',1,'title','Seed card','status','draft','archived',json('true')) FROM cards`, maxPlanningThreads-1); err != nil {
 		t.Fatal(err)
 	}
-	tombstone, err := s.SaveItem("owner", "project", Item{Title: "Soft deleted", Deleted: true})
+	tombstone, err := s.SaveThread("owner", "project", Thread{Title: "Soft deleted", Deleted: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	paths := []struct {
 		name   string
-		create func(t *testing.T) (Item, error)
+		create func(t *testing.T) (Thread, error)
 	}{
-		{"manual", func(t *testing.T) (Item, error) { return s.SaveItem("owner", "project", Item{Title: "Manual card"}) }},
-		{"Code Mode", func(t *testing.T) (Item, error) { return saveCodeModeCard(t, s) }},
-		{"meeting", func(t *testing.T) (Item, error) {
+		{"manual", func(t *testing.T) (Thread, error) {
+			return s.SaveThread("owner", "project", Thread{Title: "Manual card"})
+		}},
+		{"Code Mode", func(t *testing.T) (Thread, error) { return saveCodeModeThread(t, s) }},
+		{"meeting", func(t *testing.T) (Thread, error) {
 			key, err := insertMeetingDraft(t, s)
 			if err != nil {
-				return Item{}, err
+				return Thread{}, err
 			}
-			return s.PlanningItem(t.Context(), "owner", "project", key)
+			return s.PlanningThread(t.Context(), "owner", "project", key)
 		}},
-		{"checklist", func(t *testing.T) (Item, error) {
-			items, err := s.ExtractItems("owner", "project", ExtractItems{RequestID: id(), Markdown: "- [ ] Follow-up"})
+		{"checklist", func(t *testing.T) (Thread, error) {
+			items, err := s.ExtractThreads("owner", "project", ExtractThreads{RequestID: id(), Markdown: "- [ ] Follow-up"})
 			if err != nil {
-				return Item{}, err
+				return Thread{}, err
 			}
 			return items[0], nil
 		}},
-		{"import", func(t *testing.T) (Item, error) {
-			out, err := s.Import("owner", "project", PlanningExport{Schema: 1, Items: []Item{{ID: "card", Title: "Imported", Deleted: true}}})
+		{"import", func(t *testing.T) (Thread, error) {
+			out, err := s.Import("owner", "project", PlanningExport{Schema: 1, Items: []Thread{{ID: "card", Title: "Imported", Deleted: true}}})
 			if err != nil {
-				return Item{}, err
+				return Thread{}, err
 			}
 			return out.Items[0], nil
 		}},
@@ -388,42 +390,42 @@ func TestPlanningItemCapacityAcrossCreationPaths(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := path.create(t); !errors.Is(err, ErrPlanningItemLimit) {
+			if _, err := path.create(t); !errors.Is(err, ErrPlanningThreadLimit) {
 				t.Fatalf("creation at capacity = %v", err)
 			}
 			restore := tombstone
 			restore.Deleted = false
-			if _, err := s.SaveItem("owner", "project", restore); !errors.Is(err, ErrPlanningItemLimit) {
+			if _, err := s.SaveThread("owner", "project", restore); !errors.Is(err, ErrPlanningThreadLimit) {
 				t.Fatalf("restoration at capacity = %v", err)
 			}
 			created.Title = "Edit at capacity"
-			created, err = s.SaveItem("owner", "project", created)
+			created, err = s.SaveThread("owner", "project", created)
 			if err != nil {
 				t.Fatal(err)
 			}
 			created.Deleted = true
-			if _, err := s.SaveItem("owner", "project", created); err != nil {
+			if _, err := s.SaveThread("owner", "project", created); err != nil {
 				t.Fatal(err)
 			}
-			restore, err = s.SaveItem("owner", "project", restore)
+			restore, err = s.SaveThread("owner", "project", restore)
 			if err != nil {
 				t.Fatal(err)
 			}
 			restore.Deleted = true
-			tombstone, err = s.SaveItem("owner", "project", restore)
+			tombstone, err = s.SaveThread("owner", "project", restore)
 			if err != nil {
 				t.Fatal(err)
 			}
 		})
 	}
-	if _, err := s.ExtractItems("owner", "project", ExtractItems{RequestID: id(), Markdown: "- [ ] One\n- [ ] Two"}); !errors.Is(err, ErrPlanningItemLimit) {
+	if _, err := s.ExtractThreads("owner", "project", ExtractThreads{RequestID: id(), Markdown: "- [ ] One\n- [ ] Two"}); !errors.Is(err, ErrPlanningThreadLimit) {
 		t.Fatalf("checklist batch exceeding available capacity = %v", err)
 	}
-	if _, err := s.Import("owner", "project", PlanningExport{Schema: 1, Items: []Item{{ID: "one", Title: "One"}, {ID: "two", Title: "Two"}}}); !errors.Is(err, ErrPlanningItemLimit) {
+	if _, err := s.Import("owner", "project", PlanningExport{Schema: 1, Items: []Thread{{ID: "one", Title: "One"}, {ID: "two", Title: "Two"}}}); !errors.Is(err, ErrPlanningThreadLimit) {
 		t.Fatalf("import batch exceeding available capacity = %v", err)
 	}
 	board, err := s.Board("viewer", "project")
-	if err != nil || len(board.Items) != maxPlanningItems-1 {
+	if err != nil || len(board.Items) != maxPlanningThreads-1 {
 		t.Fatalf("visible cards after rejected batches = %d, %v", len(board.Items), err)
 	}
 }

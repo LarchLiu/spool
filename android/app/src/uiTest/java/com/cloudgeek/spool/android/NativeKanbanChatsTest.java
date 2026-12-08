@@ -46,8 +46,8 @@ public class NativeKanbanChatsTest {
                 public void select(NativeSlashCommand command){} public boolean canBack(){return false;} public boolean back(){return false;} public boolean commandsEnabled(){return true;}
             };
             NativeKanbanMentions mentions=new NativeKanbanMentions(ui,composer,(path,done)->{paths.add(path);pending.add(done);},fallback);
-            List<JSONObject> selectedItems=new ArrayList<>();
-            composer.commands.clientMenu=mentions;mentions.bind("account","project",true,selectedItems);composer.commands.bind(true,false,false);
+            List<JSONObject> selectedThreads=new ArrayList<>();
+            composer.commands.clientMenu=mentions;mentions.bind("account","project",true,selectedThreads);composer.commands.bind(true,false,false);
             String original = "Log mentions #12. Fix #login later";
             composer.input.requestFocus();composer.input.setText(original);composer.input.setSelection(original.indexOf("#login")+6);composer.commands.refresh();
             assertTrue(paths.get(paths.size()-1).contains("active=true&search=login"));
@@ -56,23 +56,23 @@ public class NativeKanbanChatsTest {
             idle();assertTrue(composer.commands.menu.isShowing());assertEquals("#12 "+longTitle,composer.commands.options.get(0).title.getText().toString());
             String completed = "Log mentions #12. Fix #12  later";
             composer.commands.select();assertEquals(completed,composer.input.getText().toString());assertEquals(completed.indexOf("  later")+1,composer.input.getSelectionStart());TextView selected=(TextView)text(composer.box,"#12 "+longTitle);assertNotNull(selected);layout(page);assertEquals("selected title is one line",1,selected.getLayout().getLineCount());assertTrue("long selected title is ellipsized; width="+selected.getWidth()+" text width="+selected.getPaint().measureText(selected.getText().toString()),selected.getLayout().getEllipsisCount(0)>0);assertEquals("#12 "+longTitle,selected.getTooltipText().toString());
-            assertEquals("[\"one\"]",NativeKanbanMentions.selectedIDs(selectedItems).toString());
+            assertEquals("[\"one\"]",NativeKanbanMentions.selectedIDs(selectedThreads).toString());
             View remove = ((ViewGroup) selected.getParent()).getChildAt(2);
             assertEquals("Remove reference to #12", remove.getContentDescription());
             assertTrue(remove.performClick());
             assertEquals(completed, composer.input.getText().toString());
             assertEquals(completed.indexOf("  later")+1, composer.input.getSelectionStart());
-            assertTrue(selectedItems.isEmpty());
+            assertTrue(selectedThreads.isEmpty());
             assertNull(text(composer.box,"#12 "+longTitle));
             composer.input.setText(original);composer.input.setSelection(original.indexOf("#login")+6);composer.commands.refresh();
             pending.get(pending.size()-1).done(new JSONObject().put("items",new JSONArray().put(new JSONObject().put("id","one").put("number",12).put("title",longTitle))),null);
             idle();composer.commands.select();
-            assertFalse(selectedItems.isEmpty());
+            assertFalse(selectedThreads.isEmpty());
             String codeExample = "> ~~~\n> #12\n> ~~~\n\nUse ``code\n#12 ``";
             composer.input.setText(codeExample);
             composer.commands.refresh();
             assertNull(text(composer.box, "#12 " + longTitle));
-            assertTrue(selectedItems.isEmpty());
+            assertTrue(selectedThreads.isEmpty());
             composer.input.setText(codeExample + " then #12");
             composer.commands.refresh();
             assertNull("typing the same number must not revive a past selection",text(composer.box, "#12 " + longTitle));
@@ -179,7 +179,7 @@ public class NativeKanbanChatsTest {
             Shadows.shadowOf(activity.getPackageManager()).setSystemFeature(android.content.pm.PackageManager.FEATURE_TOUCHSCREEN,false);
             NativeUi ui=new NativeUi(activity,false,"en");
             List<String> actions=new ArrayList<>();
-            NativeKanbanItemRow row=new NativeKanbanItemRow(ui,"#12 Fix login","New chat for #12",false,true,()->actions.add("expand"),()->actions.add("create"));
+            NativeKanbanThreadRow row=new NativeKanbanThreadRow(ui,"#12 Fix login","New chat for #12",false,true,()->actions.add("expand"),()->actions.add("create"));
             LinearLayout page=ui.column();page.setFocusableInTouchMode(true);page.addView(row,new LinearLayout.LayoutParams(-1,-2));activity.setContentView(page);layout(page);page.requestFocus();idle();
             assertEquals(0f,row.create.getAlpha(),0f);assertFalse(row.create.isClickable());
             int initial=((android.graphics.drawable.GradientDrawable)row.getBackground().getCurrent()).getColor().getDefaultColor();
@@ -202,7 +202,7 @@ public class NativeKanbanChatsTest {
     @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
     public void itemChatStartsAsRemovableLocalDraftAndLinksOnlyOnSend() throws Exception {
         for (boolean remove : List.of(false, true)) try (var h = new MainActivityGoalTest.Harness(true)) {
-            newItemChat(h, "a");
+            newThreadChat(h, "a");
             assertEquals("", h.<String>get("chatID"));
             assertNull(h.get("chat"));
             assertEquals("", h.composer().input.getText().toString());
@@ -240,14 +240,14 @@ public class NativeKanbanChatsTest {
     public void itemDraftRespectsPermissionsAndCanBeReplacedWithoutSaving() throws Exception {
         try (var h = new MainActivityGoalTest.Harness(true)) {
             h.<JSONArray>get("projects").getJSONObject(0).put("can_create", false);
-            newItemChat(h, "a");
+            newThreadChat(h, "a");
             assertEquals("chat-one", h.<String>get("chatID"));
             assertTrue(h.io.jobs.isEmpty());
             h.<JSONArray>get("projects").getJSONObject(0).put("can_create", true);
-            newItemChat(h, "a");
-            newItemChat(h, "b");
+            newThreadChat(h, "a");
+            newThreadChat(h, "b");
             Object draft = org.robolectric.util.ReflectionHelpers.callInstanceMethod(h.activity, "draft");
-            List<JSONObject> context = org.robolectric.util.ReflectionHelpers.getField(draft, "contextItems");
+            List<JSONObject> context = org.robolectric.util.ReflectionHelpers.getField(draft, "contextThreads");
             assertEquals("b", context.get(0).getString("id"));
             assertEquals(1, context.size());
             assertTrue(MainActivityGoalTest.ShadowClient.calls.stream().noneMatch(call -> call.get(0).equals("POST")));
@@ -327,8 +327,8 @@ public class NativeKanbanChatsTest {
         }
     }
 
-    private void newItemChat(MainActivityGoalTest.Harness h, String item) throws JSONException {
-        org.robolectric.util.ReflectionHelpers.callInstanceMethod(h.activity, "newItemChat",
+    private void newThreadChat(MainActivityGoalTest.Harness h, String item) throws JSONException {
+        org.robolectric.util.ReflectionHelpers.callInstanceMethod(h.activity, "newThreadChat",
                 org.robolectric.util.ReflectionHelpers.ClassParameter.from(String.class, "project-one"),
                 org.robolectric.util.ReflectionHelpers.ClassParameter.from(JSONObject.class, new JSONObject().put("id", item).put("number", 12).put("title", "Selected item")));
     }
@@ -357,6 +357,22 @@ public class NativeKanbanChatsTest {
         assertNull(navigation.page(path));navigation.close();
     }
 
+    @Test public void failedThreadMetadataWithoutAnErrorMessageCanBeRetried() throws Exception {
+        List<NativeFileBrowser.Completion> pending=new ArrayList<>();
+        NativeKanbanNavigation navigation=new NativeKanbanNavigation((path,done)->pending.add(done),()->{});
+        String path=NativeKanbanNavigation.path("project");
+        navigation.load(path,false);
+        pending.get(0).done(null,new java.io.IOException());
+        assertEquals("Unable to load threads",navigation.error(path));
+        assertNull(navigation.page(path));
+        navigation.load(path,false);
+        assertEquals(2,pending.size());
+        pending.get(1).done(new JSONObject().put("items",new JSONArray()).put("next_cursor",""),null);
+        assertEquals("",navigation.error(path));
+        assertNotNull(navigation.page(path));
+        navigation.close();
+    }
+
     @Test public void cardAndTableShowNumberAndOpenLocalDraft() throws Exception {
         try(var controller=Robolectric.buildActivity(Activity.class).setup()){
             NativeUi ui=new NativeUi(controller.get(),false,"en");
@@ -365,7 +381,7 @@ public class NativeKanbanChatsTest {
             List<String> writes=new ArrayList<>(),opened=new ArrayList<>();
             JSONObject emptyChats=new JSONObject().put("items",new JSONArray()).put("next_cursor","");
             NativeKanbanWorkspace window=new NativeKanbanWorkspace(ui,"project","owner","Example",(path,done)->done.done(path.endsWith("/chats")?emptyChats:board,null),(path,body,done)->{writes.add(path);try{done.done(new JSONObject().put("id","chat-one"),null);}catch(Exception error){throw new AssertionError(error);}});
-            window.openSession=opened::add;window.newItemChat=selected->opened.add(selected.optString("id"));window.show();idle();View root=window.getWindow().getDecorView();layout(root);
+            window.openSession=opened::add;window.newThreadChat=selected->opened.add(selected.optString("id"));window.show();idle();View root=window.getWindow().getDecorView();layout(root);
             View title=text(root,"#12 Fix login");assertNotNull(title);((View)title.getParent()).performClick();idle();
             assertNotNull(text(root,"Related chats"));View create=text(root,"New chat for #12");assertNotNull(create);create.performClick();
             assertTrue(writes.isEmpty());assertEquals(List.of("one"),opened);
@@ -386,7 +402,7 @@ public class NativeKanbanChatsTest {
                     (path, done) -> done.done(path.endsWith("/chats") ? emptyChats : board, null),
                     (path, body, done) -> { writes.add(path); pending.add(done); });
             window.openSession = opened::add;
-            window.newItemChat = item -> opened.add(item.optString("id"));
+            window.newThreadChat = item -> opened.add(item.optString("id"));
             window.show(); idle();
             try {
                 View root = window.getWindow().getDecorView();

@@ -10,7 +10,7 @@ import (
 	chatmodel "spool/internal/model"
 )
 
-func (a *App) codeModeCardWriteAuthorization(ctx context.Context, grant agentMCPGrant, project string) kanban.WriteAuthorization {
+func (a *App) codeModeThreadWriteAuthorization(ctx context.Context, grant agentMCPGrant, project string) kanban.WriteAuthorization {
 	return kanban.WriteAuthorization{
 		Check: func(ctx context.Context, tx *sql.Tx) error {
 			return a.checkCodeModeCardTransaction(ctx, tx, grant, project)
@@ -30,7 +30,7 @@ func (a *App) checkCodeModeCardTransaction(ctx context.Context, tx *sql.Tx, gran
 	var canCreate bool
 	user := grant.identity.User.ID
 	// Recheck the source login, local session visibility, and board access in
-	// the same snapshot as the card edit.
+	// the same snapshot as the thread edit.
 	err := tx.QueryRowContext(ctx, `SELECT COALESCE(own.access,'create')='create' FROM auth_sessions auth
 		JOIN users u ON u.id=auth.user_id JOIN project_members member ON member.user_id=u.id
 		JOIN projects p ON p.id=member.project_id JOIN sessions s ON s.project_id=p.id

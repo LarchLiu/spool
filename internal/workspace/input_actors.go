@@ -86,8 +86,8 @@ func (s *Store) recordSteeringInput(ctx context.Context, chat chatmodel.Session,
 		return "", err
 	}
 	var prefix string
-	if message.kanbanReferences && chat.ProjectPlugin == "" && !chat.AutomationChat && len(message.KanbanItemIDs) > 0 {
-		prefix, err = prepareKanbanSteering(ctx, tx, chat.ProjectID, chat.ID, inputID, message.Message, message.KanbanItemIDs)
+	if message.kanbanReferences && chat.ProjectPlugin == "" && !chat.AutomationChat && len(message.KanbanThreadIDs) > 0 {
+		prefix, err = prepareKanbanSteering(ctx, tx, chat.ProjectID, chat.ID, inputID, message.Message, message.KanbanThreadIDs)
 		if err != nil {
 			return "", err
 		}

@@ -90,13 +90,13 @@ public class NativeKanbanWorkspaceTest {
       description(root, "More").performClick();
       assertNotNull(ui.activePopover);
       assertNotNull(text(ui.activePopover.content, "Export Markdown"));
-      View action = text(ui.activePopover.content, "Extract as items");
+      View action = text(ui.activePopover.content, "Extract as threads");
       ((View) action.getParent()).performClick();
       assertNull(ui.activePopover);
       assertNotNull(field(root, "Markdown checklist"));
       button(root, "Back").performClick();
       layout(root, 360, 800);
-      tap(root, description(root, "Add item"));
+      tap(root, description(root, "Add thread"));
       assertNotNull(field(root, "Title"));
       window.onBackPressed();
       assertTrue(description(root, "Close").performClick());
@@ -165,8 +165,8 @@ public class NativeKanbanWorkspaceTest {
         View draft = columns.getLayoutManager().findViewByPosition(0);
         assertTrue(text(draft, "Draft").isShown());
         assertNotNull(text(draft, "0"));
-        assertTrue(description(draft, "Add item").isEnabled());
-        TextView allItems = text(root, "All items");
+        assertTrue(description(draft, "Add thread").isEnabled());
+        TextView allItems = text(root, "All threads");
         assertTrue(allItems.isShown());
         TextView count = text((View) allItems.getParent(), "0");
         assertEquals(allItems.getRight(), count.getLeft());
@@ -177,8 +177,8 @@ public class NativeKanbanWorkspaceTest {
         assertPaintedIconCentered(table);
         assertNull(pager(root));
         assertTrue(button(root, "Title").isShown());
-        assertTrue(button(root, "Add item").isEnabled());
-        assertTrue(button(root, "Add item").performClick());
+        assertTrue(button(root, "Add thread").isEnabled());
+        assertTrue(button(root, "Add thread").performClick());
         assertNotNull(field(root, "Title"));
       } finally { window.dismiss(); }
     }
@@ -499,7 +499,7 @@ public class NativeKanbanWorkspaceTest {
         layout(root, 360, 800);
         NativeKanbanPager pager = pager(root);
         View page = pager.getLayoutManager().findViewByPosition(index);
-        View add = description(page, "Add item");
+        View add = description(page, "Add thread");
         if (index < 2) {
           assertNotNull("Draft/Ready must offer column creation", add);
           assertTrue(add.isEnabled());
@@ -555,7 +555,7 @@ public class NativeKanbanWorkspaceTest {
       window.show();
       View root = window.getWindow().getDecorView();
       layout(root, 500, 800);
-      description(root, "Add item").performClick();
+      description(root, "Add thread").performClick();
       EditText title = field(root, "Title");
       title.setText("Keep this draft");
       NativeSelect assignee = (NativeSelect) description(root, "Assignee");
@@ -582,7 +582,7 @@ public class NativeKanbanWorkspaceTest {
       description(root, "Table").performClick();
       assertNotNull(text(root, "Assigned card"));
       assertNotNull(text(root, "Reviewer · Office"));
-      description(root, "Add item").performClick();
+      description(root, "Add thread").performClick();
       assignee = (NativeSelect) description(root, "Assignee");
       assignee.open(false);
       ((View) text(ui.activePopover.content, "Unassigned").getParent()).performClick();
@@ -607,7 +607,7 @@ public class NativeKanbanWorkspaceTest {
       View root = window.getWindow().getDecorView();
       layout(root, 360, 800);
       assertNotNull(text(root, "Read-only"));
-      View add = description(root, "Add item");
+      View add = description(root, "Add thread");
       assertNotNull(add);
       assertFalse(add.isEnabled());
       tap(root, add);
@@ -677,7 +677,7 @@ public class NativeKanbanWorkspaceTest {
         assertNotNull(button(root, "Show more"));
 
         assertTrue(description(root, "Collections").performClick());
-        field(root, "Search items").setText("THE RELEASE");
+        field(root, "Search threads").setText("THE RELEASE");
         assertTrue(button(root, "Apply").performClick());
         assertEquals("THE RELEASE", reads.get(1).filter("search"));
         assertNull(text(root, "Unfiltered card"));
@@ -695,7 +695,7 @@ public class NativeKanbanWorkspaceTest {
         assertEquals("THE RELEASE", reads.get(2).filter("search"));
         assertNotNull("refreshing the same search keeps its results", text(root, "Ship the"));
         assertTrue(description(root, "Collections").performClick());
-        EditText search = field(root, "Search items");
+        EditText search = field(root, "Search threads");
         search.setText("");
         search.onEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
         assertEquals("", reads.get(3).filter("search"));

@@ -193,7 +193,7 @@ public final class MainActivity extends Activity {
         final boolean steer;
         final long created = System.currentTimeMillis();
         final List<Attachment> files;
-        List<JSONObject> kanbanItems = List.of();
+        List<JSONObject> kanbanThreads = List.of();
         final JSONObject voice;
         final File voiceFile;
         String status = "sending";
@@ -440,17 +440,17 @@ public final class MainActivity extends Activity {
         String project = "", text = "";
         long touched;
         final List<Attachment> files = new ArrayList<>();
-        final List<JSONObject> kanbanItems = new ArrayList<>();
-        final List<JSONObject> contextItems = new ArrayList<>();
+        final List<JSONObject> kanbanThreads = new ArrayList<>();
+        final List<JSONObject> contextThreads = new ArrayList<>();
         final List<NativeSubmission<Attachment>> failed = new ArrayList<>();
         final List<VoiceDraft> failedVoices = new ArrayList<>();
         boolean occupied() { return !text.isEmpty() || !files.isEmpty(); }
-        boolean empty() { return !occupied() && contextItems.isEmpty() && failed.isEmpty() && failedVoices.isEmpty(); }
+        boolean empty() { return !occupied() && contextThreads.isEmpty() && failed.isEmpty() && failedVoices.isEmpty(); }
         void clearVoices() {
             for (VoiceDraft voice : failedVoices) voice.recorded.deleteLocalFile();
             failedVoices.clear();
         }
-        void clear() { text = ""; files.clear(); kanbanItems.clear(); contextItems.clear(); failed.clear(); clearVoices(); }
+        void clear() { text = ""; files.clear(); kanbanThreads.clear(); contextThreads.clear(); failed.clear(); clearVoices(); }
     }
 
     private record VoiceOptions(String backend, String model, String effort, String permission) {}
@@ -460,8 +460,8 @@ public final class MainActivity extends Activity {
         final String id = UUID.randomUUID().toString();
         final String message;
         final List<Attachment> files;
-        List<JSONObject> kanbanItems = List.of();
-        List<JSONObject> contextItems = List.of();
+        List<JSONObject> kanbanThreads = List.of();
+        List<JSONObject> contextThreads = List.of();
         final NativeVoiceRecorder.RecordedVoice recorded;
         boolean uncertain;
         JSONObject createdChat;
@@ -734,9 +734,9 @@ public final class MainActivity extends Activity {
         });
     }
 
-    private static List<JSONObject> selectedDraftItems(Draft draft) {
+    private static List<JSONObject> selectedDraftThreads(Draft draft) {
         Map<String,JSONObject> items=new java.util.LinkedHashMap<>();
-        for(List<JSONObject> group:List.of(draft.contextItems,draft.kanbanItems))for(JSONObject item:group)items.put(item.optString("id"),item);
+        for(List<JSONObject> group:List.of(draft.contextThreads,draft.kanbanThreads))for(JSONObject item:group)items.put(item.optString("id"),item);
         return List.copyOf(items.values());
     }
 
@@ -854,7 +854,7 @@ public final class MainActivity extends Activity {
         Draft current = draft();
         current.text = restored.text + (restored.text.isEmpty() || current.text.isEmpty() ? "" : "\n\n") + current.text;
         current.files.addAll(restored.files);
-        current.kanbanItems.addAll(restored.kanbanItems);
+        current.kanbanThreads.addAll(restored.kanbanThreads);
         touchDraft(current);
         if (composer != null) {
             composer.setText(current.text); composer.setSelection(current.text.length());
@@ -3431,7 +3431,7 @@ public final class MainActivity extends Activity {
             LinearLayout row = ui.row();
             row.addView(new NativeDeliveryStatus(ui, "failed", editable ? () -> {
                 if (draft() != current || current.occupied() || !current.failed.remove(send)) return;
-                current.text = send.message; current.files.addAll(send.files); current.kanbanItems.addAll(send.kanbanItems); current.contextItems.addAll(send.contextItems); touchDraft(current);
+                current.text = send.message; current.files.addAll(send.files); current.kanbanThreads.addAll(send.kanbanThreads); current.contextThreads.addAll(send.contextThreads); touchDraft(current);
                 composer.setText(current.text); composer.setSelection(current.text.length());
                 renderFiles(); composer.requestFocus();
             } : null), new LinearLayout.LayoutParams(0, -2, 1));
@@ -3547,7 +3547,7 @@ public final class MainActivity extends Activity {
         }
         composerView.bindVoice(showVoice, voiceMode, voiceRecording, voiceClip);
         if (composerView.voice != null) composerView.voice.setEnabled(writable());
-        if(kanbanMentions!=null)kanbanMentions.bind(authEpoch+"\n"+serverProfiles.selected,projectID,foreground&&!destroyed&&writable()&&!remote,draft().kanbanItems,draft().contextItems);
+        if(kanbanMentions!=null)kanbanMentions.bind(authEpoch+"\n"+serverProfiles.selected,projectID,foreground&&!destroyed&&writable()&&!remote,draft().kanbanThreads,draft().contextThreads);
         if(kanbanMentions!=null)kanbanMentions.bindConversation(authEpoch+"\n"+serverProfiles.selected,projectID,chatID,
                 chat!=null&&chatID.equals(chat.optString("id"))?array(chat,"kanban_item_ids"):new JSONArray(),
                 foreground&&!destroyed&&user!=null&&!routeLoginRequired);
@@ -3663,12 +3663,12 @@ public final class MainActivity extends Activity {
                 () -> { closeDrawer(); openAvatarPicker(); }, this::openSettings, this::logout, this::loginFromSidebar, this::openAppearance);
         next.chatOptions((value, anchor) -> openChatOptions(value, anchor, false));
         next.projectPlugins(this::openProjectPlugin);
-        next.kanban(this::readProjectFile,this::newItemChat);
+        next.kanban(this::readProjectFile,this::newThreadChat);
         next.localRecordingsAction(this::openLocalRecordings);
         return next;
     }
 
-    private void newItemChat(String project, JSONObject item) {
+    private void newThreadChat(String project, JSONObject item) {
         if (busy || client == null || user == null || routeLoginRequired || destroyed) return;
         boolean allowed=false;
         for(int i=0;i<projects.length();i++){JSONObject candidate=at(projects,i);if(project.equals(candidate.optString("id"))&&candidate.optBoolean("can_create",true))allowed=true;}
@@ -3973,7 +3973,7 @@ public final class MainActivity extends Activity {
         closeDrawer(false); sidebarPageDeferred = false;
         chatID = "";
         projectID = id;
-        Draft current=draft();current.contextItems.clear();if(item!=null)current.contextItems.add(item);
+        Draft current=draft();current.contextThreads.clear();if(item!=null)current.contextThreads.add(item);
         chat = null;
         stopHistory();
         invalidatePermissions();
@@ -4834,7 +4834,7 @@ public final class MainActivity extends Activity {
         if (combined.size() > 6 || bytes > 16 * 1024 * 1024) { goalError = ui.t("Attach at most 6 files, up to 16 MB total"); updateComposer(); return; }
         current.text = delivery.message + (current.text.isEmpty() ? "" : "\n\n" + current.text);
         current.files.clear(); current.files.addAll(combined); touchDraft(current); localDeliveries.remove(delivery);
-        current.kanbanItems.addAll(delivery.kanbanItems);
+        current.kanbanThreads.addAll(delivery.kanbanThreads);
         composer.setText(current.text); composer.setSelection(composer.length()); renderFiles(); renderChat(); composer.requestFocus();
     }
 
@@ -4904,13 +4904,13 @@ public final class MainActivity extends Activity {
         final Client captured = client;
         final int token = generation, session = authEpoch, selected = selectionEpoch;
         final Delivery local = new Delivery(serverProfiles.selected, user.optString("id"), target, activeTurn.optString("id"), message, files, steer);
-        local.kanbanItems = selectedDraftItems(submitted);
+        local.kanbanThreads = selectedDraftThreads(submitted);
         localDeliveries.add(local);
         final JSONObject payload = object("message", message, "backend", chat.optString("backend", backend), "model", model,
                 "reasoning_effort", effort, "permission_mode", permission, "delivery", steer ? "steer" : "queue", "client_message_id", local.id,
-                "kanban_item_ids", NativeKanbanMentions.selectedIDs(local.kanbanItems));
+                "kanban_item_ids", NativeKanbanMentions.selectedIDs(local.kanbanThreads));
         beginDelivery(true); goalError = "";
-        submitted.text = ""; submitted.files.clear(); submitted.contextItems.clear(); composer.setText("");
+        submitted.text = ""; submitted.files.clear(); submitted.contextThreads.clear(); composer.setText("");
         renderFiles(); renderChat();
         io.execute(() -> {
             try {
@@ -5115,18 +5115,18 @@ public final class MainActivity extends Activity {
         captureDraft();
         Draft origin = draft();
         VoiceDraft voice = new VoiceDraft(origin.text, origin.files, recorded);
-        voice.kanbanItems = selectedDraftItems(origin);
-        voice.contextItems=List.copyOf(origin.contextItems);
+        voice.kanbanThreads = selectedDraftThreads(origin);
+        voice.contextThreads=List.copyOf(origin.contextThreads);
         if (!submitVoice(origin, voice)) {
             if (!writable() || routeLoginRequired || destroyed) recorded.deleteLocalFile();
             else {
                 // The turn or permissions can change while the microphone is open.
                 origin.failedVoices.add(voice); touchDraft(origin);
-                origin.text = ""; origin.files.clear(); origin.contextItems.clear(); composer.setText(""); renderFiles(); updateComposer();
+                origin.text = ""; origin.files.clear(); origin.contextThreads.clear(); composer.setText(""); renderFiles(); updateComposer();
             }
             return;
         }
-        origin.text = ""; origin.files.clear(); origin.contextItems.clear(); composer.setText("");
+        origin.text = ""; origin.files.clear(); origin.contextThreads.clear(); composer.setText("");
         renderFiles(); renderChat();
     }
 
@@ -5171,15 +5171,15 @@ public final class MainActivity extends Activity {
         JSONObject optimisticVoice = object("id", voiceID, "url", "", "media_type", "audio/wav",
                 "size", recorded.wavBytes.length, "duration_ms", recorded.durationMs, "waveform", waveform);
         JSONObject payload = object("message", voice.message, "backend", options.backend(), "model", options.model(),
-                "kanban_item_ids", NativeKanbanMentions.selectedIDs(voice.kanbanItems),
+                "kanban_item_ids", NativeKanbanMentions.selectedIDs(voice.kanbanThreads),
                 "reasoning_effort", options.effort(), "permission_mode", options.permission(), "client_message_id", voice.id,
                 "voice_duration_ms", String.valueOf(recorded.durationMs), "voice_waveform", waveform.toString());
         String server = serverProfiles.selected;
         NativeSubmission<Attachment> submission = active == null
-                ? new NativeSubmission<>(session, destination, chatID, voice.message, voice.files, voice.kanbanItems, voice.contextItems) : null;
+                ? new NativeSubmission<>(session, destination, chatID, voice.message, voice.files, voice.kanbanThreads, voice.contextThreads) : null;
         Delivery delivery = active == null ? null : new Delivery(voice.id, server, owner, chatID, active.optString("id"),
                 voice.message, voice.files, false, optimisticVoice, recorded.localFile);
-        if (delivery != null) delivery.kanbanItems = voice.kanbanItems;
+        if (delivery != null) delivery.kanbanThreads = voice.kanbanThreads;
         VoiceSend sending = new VoiceSend(voice, origin, pid, server, owner, destination, submission, delivery, chat);
         voiceSend = sending;
         origin.failedVoices.remove(voice);
@@ -5451,8 +5451,8 @@ public final class MainActivity extends Activity {
             try {
                 JSONObject data = (JSONObject) value;
                 restored.text = data.optString("message");
-                JSONArray selectedItems = array(data, "kanban_items");
-                for (int i = 0; i < selectedItems.length(); i++) restored.kanbanItems.add(selectedItems.getJSONObject(i));
+                JSONArray selectedThreads = array(data, "kanban_items");
+                for (int i = 0; i < selectedThreads.length(); i++) restored.kanbanThreads.add(selectedThreads.getJSONObject(i));
                 JSONArray files = array(data, "files");
                 for (int i = 0; i < files.length(); i++) {
                     JSONObject file = files.getJSONObject(i);
@@ -5619,13 +5619,13 @@ public final class MainActivity extends Activity {
                 loc = locale();
         final Client captured = client;
         final int token = generation, session = authEpoch;
-        final NativeSubmission<Attachment> sending = new NativeSubmission<>(session, selectionKey(), initialID, submitted.text, submitted.files, selectedDraftItems(submitted),submitted.contextItems);
+        final NativeSubmission<Attachment> sending = new NativeSubmission<>(session, selectionKey(), initialID, submitted.text, submitted.files, selectedDraftThreads(submitted),submitted.contextThreads);
         JSONObject payload =
                 object(
                         "message",
                         sending.message,
                         "kanban_item_ids",
-                        NativeKanbanMentions.selectedIDs(sending.kanbanItems),
+                        NativeKanbanMentions.selectedIDs(sending.kanbanThreads),
                         "backend",
                         backend,
                         "model",
@@ -5649,7 +5649,7 @@ public final class MainActivity extends Activity {
         if (chat == null) NativeChatState.put(optimistic, "can_control", true);
         chat = optimistic;
         busy = true;
-        submitted.text = ""; submitted.files.clear(); submitted.contextItems.clear(); composer.setText("");
+        submitted.text = ""; submitted.files.clear(); submitted.contextThreads.clear(); composer.setText("");
         if (modelPopover != null) modelPopover.dismiss();
         if (permissionMenu != null) permissionMenu.popover.dismiss();
         closeImagePreview(); renderFiles(); renderChat();
@@ -5756,7 +5756,7 @@ public final class MainActivity extends Activity {
                                         Draft restored = composerDraft(sending.key, pid);
                                         boolean occupied = restored.occupied();
                                         if (occupied) restored.failed.add(sending);
-                                        else { restored.text = sending.message; restored.files.addAll(files); restored.kanbanItems.addAll(sending.kanbanItems); restored.contextItems.addAll(sending.contextItems); }
+                                        else { restored.text = sending.message; restored.files.addAll(files); restored.kanbanThreads.addAll(sending.kanbanThreads); restored.contextThreads.addAll(sending.contextThreads); }
                                         touchDraft(restored);
                                         if (current) {
                                             if (!occupied && composer != null) composer.setText(restored.text);
@@ -7354,7 +7354,7 @@ public final class MainActivity extends Activity {
             wikiAttachments=new NativeChatAttachments(this,io);
             kanbanWindow.attachmentPicker=wikiAttachments::pick;
             kanbanWindow.openSession=id->{closeProjectPlugin();openChat(id);};
-            kanbanWindow.newItemChat=item->newItemChat(project,item);
+            kanbanWindow.newThreadChat=item->newThreadChat(project,item);
             int kanbanAccountEpoch=authEpoch;
             kanbanWindow.exportFile=(data,fileName)->{if(projectPluginWindow==kanbanWindow&&kanbanWindow.isShowing()&&kanbanAccountEpoch==authEpoch)chooseDownload(data,fileName,kanbanAccountEpoch);};
         }

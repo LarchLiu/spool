@@ -45,7 +45,7 @@ export function QueuedMessages({
   onSteer: (id: string) => void;
   onDelete: (id: string) => void;
   onEdit: (id: string) => void;
-  onEditVoice: (id: string, message: string, kanbanItemIDs?: string[]) => Promise<void>;
+  onEditVoice: (id: string, message: string, kanbanThreadIDs?: string[]) => Promise<void>;
   loadVoiceDraft?: (id: string, signal: AbortSignal) => Promise<QueuedVoiceDraft>;
   readBoard?: (path: string, body: undefined, signal: AbortSignal) => Promise<Board>;
   onMove: (id: string, beforeID: string) => void;
@@ -493,7 +493,7 @@ export function QueuedVoiceEditor({ message, project, busy, t, loadDraft, readBo
   t: Translator;
   loadDraft?: (signal: AbortSignal) => Promise<QueuedVoiceDraft>;
   readBoard?: (path: string, body: undefined, signal: AbortSignal) => Promise<Board>;
-  onSave: (message: string, kanbanItemIDs?: string[]) => Promise<void>;
+  onSave: (message: string, kanbanThreadIDs?: string[]) => Promise<void>;
   onClose: () => void;
 }) {
   const id = useId();
@@ -570,23 +570,23 @@ export function QueuedVoiceEditor({ message, project, busy, t, loadDraft, readBo
         <label htmlFor={`${id}-message`}>{t("Message")}</label>
         <textarea ref={input} id={`${id}-message`} value={text} rows={4} maxLength={131072}
           disabled={saving} onChange={event => setText(event.target.value)} />
-        {(references.length > 0 || canSelect) && <div className="queued-voice-references" role="group" aria-label={t("Kanban items")}>
+        {(references.length > 0 || canSelect) && <div className="queued-voice-references" role="group" aria-label={t("Threads")}>
           {references.map(item => <div key={item.id} className="kanban-reference-chip">
             <Hash size={14} aria-hidden="true" />
             <span title={title(item)}>{title(item)}</span>
-            <button type="button" className="icon" aria-label={t("Remove reference to {item}", { item: label(item) })}
+            <button type="button" className="icon" aria-label={t("Remove reference to {thread}", { thread: label(item) })}
               disabled={saving || loadingDraft} onClick={() => {
                 setReferences(old => old.filter(other => other.id !== item.id));
                 setSelectionEdited(true);
               }}><X size={12} aria-hidden="true" /></button>
           </div>)}
           {canSelect && project && readBoard && <button type="button" className="quiet" disabled={saving} aria-expanded={searchOpen}
-            onClick={() => setSearchOpen(!searchOpen)}>{t("Search items")}</button>}
+            onClick={() => setSearchOpen(!searchOpen)}>{t("Search threads")}</button>}
         </div>}
         {searchOpen && <div className="queued-voice-card-picker">
-          <input type="search" aria-label={t("Search items")} placeholder={t("Search items")} autoFocus value={query} disabled={saving}
+          <input type="search" aria-label={t("Search threads")} placeholder={t("Search threads")} autoFocus value={query} disabled={saving}
             onChange={event => { setResults(undefined); setDepth(1); setQuery(event.target.value); }} />
-          {!results?.items.length && <p role="status">{results?.error || t(results ? "No matching Kanban items" : "Loading…")}</p>}
+          {!results?.items.length && <p role="status">{results?.error || t(results ? "No matching threads" : "Loading…")}</p>}
           {results?.items.map(item => <button key={item.id} type="button" className="quiet"
             disabled={saving || references.some(other => other.id === item.id)} onClick={() => {
               setReferences(old => [...old, item]);

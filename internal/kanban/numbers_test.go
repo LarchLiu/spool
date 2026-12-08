@@ -9,29 +9,29 @@ import (
 
 func TestKanbanNumbersAcrossCreationPaths(t *testing.T) {
 	s := newPlanningStore(t)
-	first, err := s.SaveItem("owner", "project", Item{Title: "First", Number: 999})
+	first, err := s.SaveThread("owner", "project", Thread{Title: "First", Number: 999})
 	if err != nil || first.Number != 1 {
 		t.Fatalf("first: %+v %v", first, err)
 	}
-	other, err := s.SaveItem("owner", "other", Item{Title: "Other"})
+	other, err := s.SaveThread("owner", "other", Thread{Title: "Other"})
 	if err != nil || other.Number != 1 {
 		t.Fatalf("project scope: %+v %v", other, err)
 	}
 	first.Number = 777
 	first.Deleted = true
-	first, err = s.SaveItem("owner", "project", first)
+	first, err = s.SaveThread("owner", "project", first)
 	if err != nil || first.Number != 1 {
 		t.Fatalf("immutable number: %+v %v", first, err)
 	}
-	extracted, err := s.ExtractItems("owner", "project", ExtractItems{RequestID: "one", Markdown: "- [ ] Second\n- [x] Third"})
+	extracted, err := s.ExtractThreads("owner", "project", ExtractThreads{RequestID: "one", Markdown: "- [ ] Second\n- [x] Third"})
 	if err != nil || len(extracted) != 2 || extracted[0].Number != 2 || extracted[1].Number != 3 {
 		t.Fatalf("extract/no reuse: %+v %v", extracted, err)
 	}
-	repeated, err := s.ExtractItems("owner", "project", ExtractItems{RequestID: "one", Markdown: "- [ ] Second\n- [x] Third"})
+	repeated, err := s.ExtractThreads("owner", "project", ExtractThreads{RequestID: "one", Markdown: "- [ ] Second\n- [x] Third"})
 	if err != nil || repeated[0].Number != 2 {
 		t.Fatalf("idempotence: %+v %v", repeated, err)
 	}
-	imported, err := s.Import("owner", "project", PlanningExport{Schema: 1, Items: []Item{{ID: "import", Number: 1234, Title: "Imported"}}})
+	imported, err := s.Import("owner", "project", PlanningExport{Schema: 1, Items: []Thread{{ID: "import", Number: 1234, Title: "Imported"}}})
 	if err != nil || len(imported.Items) != 1 || imported.Items[0].Number != 4 {
 		t.Fatalf("import: %+v %v", imported, err)
 	}
@@ -47,7 +47,7 @@ func TestKanbanNumbersAcrossCreationPaths(t *testing.T) {
 	if err = tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	draft, err := s.PlanningItem(t.Context(), "owner", "project", id)
+	draft, err := s.PlanningThread(t.Context(), "owner", "project", id)
 	if err != nil || draft.Number != 5 {
 		t.Fatalf("draft: %+v %v", draft, err)
 	}
@@ -58,12 +58,12 @@ func TestKanbanNumbersAcrossCreationPaths(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			item, err := s.SaveItem("owner", "project", Item{Title: "Concurrent"})
+			thread, err := s.SaveThread("owner", "project", Thread{Title: "Concurrent"})
 			if err != nil {
 				t.Error(err)
 				return
 			}
-			numbers <- item.Number
+			numbers <- thread.Number
 		}()
 	}
 	wg.Wait()
@@ -83,7 +83,7 @@ func TestKanbanNumbersAcrossCreationPaths(t *testing.T) {
 func TestKanbanNumberBackfillIsStable(t *testing.T) {
 	s := newPlanningStore(t)
 	for _, id := range []string{"b", "a"} {
-		body, _ := json.Marshal(Item{ID: id, Project: "project", Title: id, Deleted: id == "a", Number: 999})
+		body, _ := json.Marshal(Thread{ID: id, Project: "project", Title: id, Deleted: id == "a", Number: 999})
 		if _, err := s.DB.Exec(`INSERT INTO kanban_objects(kind,id,project_id,owner_id,version,body) VALUES('item',?,'project','',1,?)`, id, string(body)); err != nil {
 			t.Fatal(err)
 		}
@@ -99,8 +99,8 @@ func TestKanbanNumberBackfillIsStable(t *testing.T) {
 			t.Fatalf("backfill %s: %d %v", id, number, err)
 		}
 	}
-	item, err := s.SaveItem("owner", "project", Item{Title: "After migration"})
-	if err != nil || item.Number != 3 {
-		t.Fatalf("post backfill: %+v %v", item, err)
+	thread, err := s.SaveThread("owner", "project", Thread{Title: "After migration"})
+	if err != nil || thread.Number != 3 {
+		t.Fatalf("post backfill: %+v %v", thread, err)
 	}
 }

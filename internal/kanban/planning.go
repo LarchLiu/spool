@@ -22,56 +22,56 @@ func CheckPlanningDraftAccess(ctx context.Context, tx *sql.Tx, user, project str
 	return ErrPermission
 }
 
-const maxPlanningItems = 5000
+const maxPlanningThreads = 5000
 
-var ErrPlanningItemLimit = errors.New("Project item limit reached")
+var ErrPlanningThreadLimit = errors.New("Project thread limit reached")
 
-func checkPlanningItemCapacity(ctx context.Context, tx *sql.Tx, project string, added int) error {
+func checkPlanningThreadCapacity(ctx context.Context, tx *sql.Tx, project string, added int) error {
 	if added == 0 {
 		return nil
 	}
 	var count int
 	err := tx.QueryRowContext(ctx, `SELECT count(*) FROM kanban_objects
 		WHERE kind='item' AND project_id=? AND COALESCE(json_extract(body,'$.deleted'),0)=0`, project).Scan(&count)
-	if err == nil && count+added > maxPlanningItems {
-		return ErrPlanningItemLimit
+	if err == nil && count+added > maxPlanningThreads {
+		return ErrPlanningThreadLimit
 	}
 	return err
 }
 
-// InsertPlanningDraft creates a board item. It lets the
+// InsertPlanningDraft creates a board thread. It lets the
 // caller commit a reviewed source reference and the new draft together.
 func InsertPlanningDraft(ctx context.Context, tx *sql.Tx, project, title, description string) (string, error) {
 	if !validText(title, 640) || len(description) > 65536 {
-		return "", fmt.Errorf("Invalid item or size limit exceeded")
+		return "", fmt.Errorf("Invalid thread or size limit exceeded")
 	}
-	if err := checkPlanningItemCapacity(ctx, tx, project, 1); err != nil {
+	if err := checkPlanningThreadCapacity(ctx, tx, project, 1); err != nil {
 		return "", err
 	}
-	item := Item{ID: id(), Project: project, Version: 1, ContentVersion: 1, Title: title, Description: description, Status: "draft", Updated: now()}
-	if err := AssignNumber(ctx, tx, &item); err != nil {
+	thread := Thread{ID: id(), Project: project, Version: 1, ContentVersion: 1, Title: title, Description: description, Status: "draft", Updated: now()}
+	if err := AssignNumber(ctx, tx, &thread); err != nil {
 		return "", err
 	}
-	if err := saveObject(tx, "item", item.ID, project, "", item.Version, item); err != nil {
+	if err := saveObject(tx, "item", thread.ID, project, "", thread.Version, thread); err != nil {
 		return "", err
 	}
-	return item.ID, nil
+	return thread.ID, nil
 }
 
 type Board struct {
-	Items       []Item       `json:"items"`
+	Items       []Thread     `json:"items"`
 	Collections []Collection `json:"collections"`
 	Views       []View       `json:"views"`
 	CanEdit     bool         `json:"can_edit"`
 }
 
-type ExtractItems struct {
+type ExtractThreads struct {
 	RequestID  string `json:"request_id"`
 	Markdown   string `json:"markdown"`
 	Collection string `json:"collection_id"`
 }
 
-func (s *Store) ExtractItems(user, project string, input ExtractItems) ([]Item, error) {
+func (s *Store) ExtractThreads(user, project string, input ExtractThreads) ([]Thread, error) {
 	if !s.CanEditPlanning(user, project) {
 		return nil, ErrPermission
 	}
@@ -82,7 +82,7 @@ func (s *Store) ExtractItems(user, project string, input ExtractItems) ([]Item, 
 	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(marshal(input))))
 	var saved struct {
 		Digest string
-		Items  []Item
+		Items  []Thread
 	}
 	ctx := context.Background()
 	tx, err := s.DB.BeginTx(ctx, nil)
@@ -114,10 +114,10 @@ func (s *Store) ExtractItems(user, project string, input ExtractItems) ([]Item, 
 	if len(matches) == 0 || len(matches) > 50 {
 		return nil, fmt.Errorf("Select 1–50 Markdown checklist entries")
 	}
-	if err := checkPlanningItemCapacity(ctx, tx, project, len(matches)); err != nil {
+	if err := checkPlanningThreadCapacity(ctx, tx, project, len(matches)); err != nil {
 		return nil, err
 	}
-	items := []Item{}
+	threads := []Thread{}
 	for _, match := range matches {
 		if !validText(match[1], 640) {
 			return nil, fmt.Errorf("Checklist title is too long")
@@ -126,16 +126,16 @@ func (s *Store) ExtractItems(user, project string, input ExtractItems) ([]Item, 
 		if input.Collection != "" {
 			refs = append(refs, input.Collection)
 		}
-		item := Item{ID: id(), Project: project, Version: 1, ContentVersion: 1, Title: match[1], Status: "draft", Priority: "P2", Collections: refs, Labels: []string{}, Updated: now()}
-		if err = AssignNumber(context.Background(), tx, &item); err != nil {
+		thread := Thread{ID: id(), Project: project, Version: 1, ContentVersion: 1, Title: match[1], Status: "draft", Priority: "P2", Collections: refs, Labels: []string{}, Updated: now()}
+		if err = AssignNumber(context.Background(), tx, &thread); err != nil {
 			return nil, err
 		}
-		if err = saveObject(tx, "item", item.ID, project, "", 1, item); err != nil {
+		if err = saveObject(tx, "item", thread.ID, project, "", 1, thread); err != nil {
 			return nil, err
 		}
-		items = append(items, item)
+		threads = append(threads, thread)
 	}
-	saved.Digest, saved.Items = digest, items
+	saved.Digest, saved.Items = digest, threads
 	if err = saveObject(tx, "planning_request", key, project, user, 1, saved); err != nil {
 		return nil, ErrConflict
 	}
@@ -143,7 +143,7 @@ func (s *Store) ExtractItems(user, project string, input ExtractItems) ([]Item, 
 	if err == nil {
 		s.changed()
 	}
-	return items, err
+	return threads, err
 }
 
 func (s *Store) Board(user, project string) (Board, error) {
@@ -151,7 +151,7 @@ func (s *Store) Board(user, project string) (Board, error) {
 	if !s.Access.CanAccessProject(user, project) {
 		return b, ErrNotFound
 	}
-	// Read related objects from one snapshot so exports cannot mix card or
+	// Read related objects from one snapshot so exports cannot mix thread or
 	// view references from before a collection deletion with its new state.
 	tx, err := s.DB.Begin()
 	if err != nil {
@@ -163,7 +163,7 @@ func (s *Store) Board(user, project string) (Board, error) {
 	if err != nil {
 		return b, err
 	}
-	b.Items, err = readPlanningItems(rows)
+	b.Items, err = readPlanningThreads(rows)
 	if err != nil {
 		return b, err
 	}
@@ -196,14 +196,14 @@ func (s *Store) Board(user, project string) (Board, error) {
 	return b, nil
 }
 
-// PlanningItemsPage returns only visible board cards, without loading saved
+// PlanningThreadsPage returns only visible board threads, without loading saved
 // views, collections, or execution details. IDs give a stable paging order.
-func (s *Store) PlanningItemsPage(ctx context.Context, user, project, after, status string, limit int) (Page[Item], error) {
+func (s *Store) PlanningThreadsPage(ctx context.Context, user, project, after, status string, limit int) (Page[Thread], error) {
 	if !s.Access.CanAccessProject(user, project) {
-		return Page[Item]{}, ErrNotFound
+		return Page[Thread]{}, ErrNotFound
 	}
 	if limit < 1 || limit > 100 {
-		return Page[Item]{}, fmt.Errorf("Invalid page size")
+		return Page[Thread]{}, fmt.Errorf("Invalid page size")
 	}
 	rows, err := s.DB.QueryContext(ctx, `SELECT i.body FROM kanban_objects i
  WHERE i.kind='item' AND i.project_id=? AND COALESCE(json_extract(i.body,'$.deleted'),0)=0
@@ -211,116 +211,116 @@ func (s *Store) PlanningItemsPage(ctx context.Context, user, project, after, sta
  AND (?='' OR EXISTS (SELECT 1 FROM kanban_objects cursor WHERE cursor.kind='item' AND cursor.project_id=i.project_id AND cursor.id=?))
  AND i.id>? ORDER BY i.id LIMIT ?`, project, status, status, after, after, after, limit+1)
 	if err != nil {
-		return Page[Item]{}, err
+		return Page[Thread]{}, err
 	}
-	items, err := readPlanningItems(rows)
+	threads, err := readPlanningThreads(rows)
 	if err != nil {
-		return Page[Item]{}, err
+		return Page[Thread]{}, err
 	}
-	return Paginate(items, "", limit, func(i Item) string { return i.ID }), nil
+	return Paginate(threads, "", limit, func(i Thread) string { return i.ID }), nil
 }
 
-func readPlanningItems(rows *sql.Rows) ([]Item, error) {
+func readPlanningThreads(rows *sql.Rows) ([]Thread, error) {
 	defer rows.Close()
-	items := []Item{}
+	threads := []Thread{}
 	for rows.Next() {
 		var body string
 		if err := rows.Scan(&body); err != nil {
 			return nil, err
 		}
-		var item Item
-		if err := json.Unmarshal([]byte(body), &item); err != nil {
+		var thread Thread
+		if err := json.Unmarshal([]byte(body), &thread); err != nil {
 			return nil, err
 		}
-		items = append(items, item)
+		threads = append(threads, thread)
 	}
-	return items, rows.Err()
+	return threads, rows.Err()
 }
 
-// PlanningItem reads one card without loading the board.
-func (s *Store) PlanningItem(ctx context.Context, user, project, key string) (Item, error) {
+// PlanningThread reads one thread without loading the board.
+func (s *Store) PlanningThread(ctx context.Context, user, project, key string) (Thread, error) {
 	if !s.Access.CanAccessProject(user, project) {
-		return Item{}, ErrNotFound
+		return Thread{}, ErrNotFound
 	}
-	return readPlanningItem(ctx, s.DB, project, key)
+	return readPlanningThread(ctx, s.DB, project, key)
 }
 
-func readPlanningItem(ctx context.Context, db interface {
+func readPlanningThread(ctx context.Context, db interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
-}, project, key string) (Item, error) {
+}, project, key string) (Thread, error) {
 	var body string
-	var item Item
+	var thread Thread
 	err := db.QueryRowContext(ctx, `SELECT body FROM kanban_objects WHERE kind='item' AND project_id=? AND id=?`, project, key).Scan(&body)
-	if err := decode(body, &item, err); err != nil {
-		return Item{}, err
+	if err := decode(body, &thread, err); err != nil {
+		return Thread{}, err
 	}
-	if item.Deleted {
-		return Item{}, ErrNotFound
+	if thread.Deleted {
+		return Thread{}, ErrNotFound
 	}
-	return item, nil
+	return thread, nil
 }
 
-// PlanningItemPatch edits only card fields, preserving the other stored metadata.
-type PlanningItemPatch struct {
+// PlanningThreadPatch edits only thread fields, preserving the other stored metadata.
+type PlanningThreadPatch struct {
 	Title, Description, Acceptance, Status, Priority *string
 }
 
-func (s *Store) PatchPlanningItem(ctx context.Context, user, project, id string, version int, patch PlanningItemPatch, auth WriteAuthorization) (Item, error) {
+func (s *Store) PatchPlanningThread(ctx context.Context, user, project, id string, version int, patch PlanningThreadPatch, auth WriteAuthorization) (Thread, error) {
 	if auth.Check == nil || !s.CanEditPlanning(user, project) {
-		return Item{}, ErrPermission
+		return Thread{}, ErrPermission
 	}
 	var body string
-	var item Item
+	var thread Thread
 	err := s.DB.QueryRowContext(ctx, `SELECT body FROM kanban_objects WHERE kind='item' AND project_id=? AND id=?`, project, id).Scan(&body)
-	if err = decode(body, &item, err); err != nil {
-		return Item{}, err
+	if err = decode(body, &thread, err); err != nil {
+		return Thread{}, err
 	}
-	if item.Deleted {
-		return Item{}, ErrNotFound
+	if thread.Deleted {
+		return Thread{}, ErrNotFound
 	}
-	if item.Version != version {
-		return Item{}, ErrConflict
+	if thread.Version != version {
+		return Thread{}, ErrConflict
 	}
 	if patch.Title != nil {
-		item.Title = *patch.Title
+		thread.Title = *patch.Title
 	}
 	if patch.Description != nil {
-		item.Description = *patch.Description
+		thread.Description = *patch.Description
 	}
 	if patch.Acceptance != nil {
-		item.Acceptance = *patch.Acceptance
+		thread.Acceptance = *patch.Acceptance
 	}
 	if patch.Priority != nil {
-		item.Priority = *patch.Priority
+		thread.Priority = *patch.Priority
 	}
 	if patch.Status != nil {
-		item.Status = *patch.Status
+		thread.Status = *patch.Status
 	}
-	return s.saveItem(ctx, user, project, item, auth)
+	return s.saveThread(ctx, user, project, thread, auth)
 }
 
-func (s *Store) SaveItem(user, project string, item Item) (Item, error) {
-	return s.saveItem(context.Background(), user, project, item, WriteAuthorization{})
+func (s *Store) SaveThread(user, project string, thread Thread) (Thread, error) {
+	return s.saveThread(context.Background(), user, project, thread, WriteAuthorization{})
 }
 
-func (s *Store) SaveItemContext(ctx context.Context, user, project string, item Item, auth WriteAuthorization) (Item, error) {
+func (s *Store) SaveThreadContext(ctx context.Context, user, project string, thread Thread, auth WriteAuthorization) (Thread, error) {
 	if auth.Check == nil {
-		return item, ErrPermission
+		return thread, ErrPermission
 	}
-	return s.saveItem(ctx, user, project, item, auth)
+	return s.saveThread(ctx, user, project, thread, auth)
 }
 
-func (s *Store) saveItem(ctx context.Context, user, project string, item Item, auth WriteAuthorization) (Item, error) {
+func (s *Store) saveThread(ctx context.Context, user, project string, thread Thread, auth WriteAuthorization) (Thread, error) {
 	var canCreate bool
 	if auth.Check == nil {
 		if !s.Access.CanAccessProject(user, project) {
-			return item, ErrPermission
+			return thread, ErrPermission
 		}
 		canCreate = s.Access.CanCreateChat(user, project)
 	}
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
-		return item, err
+		return thread, err
 	}
 	defer tx.Rollback()
 	if auth.Check != nil {
@@ -329,68 +329,68 @@ func (s *Store) saveItem(ctx context.Context, user, project string, item Item, a
 		err = CheckPlanningDraftAccess(ctx, tx, user, project, canCreate)
 	}
 	if err != nil {
-		return item, err
+		return thread, err
 	}
-	if !validText(item.Title, 640) || len(item.Description)+len(item.Acceptance) > 65536 || len(item.Labels) > 30 || len(item.Collections) > 50 {
-		return item, fmt.Errorf("Invalid item or size limit exceeded")
+	if !validText(thread.Title, 640) || len(thread.Description)+len(thread.Acceptance) > 65536 || len(thread.Labels) > 30 || len(thread.Collections) > 50 {
+		return thread, fmt.Errorf("Invalid thread or size limit exceeded")
 	}
-	if item.Priority != "" && item.Priority != "P1" && item.Priority != "P2" && item.Priority != "P3" {
-		return item, fmt.Errorf("Invalid priority")
+	if thread.Priority != "" && thread.Priority != "P1" && thread.Priority != "P2" && thread.Priority != "P3" {
+		return thread, fmt.Errorf("Invalid priority")
 	}
-	if err := checkPlanningCollections(ctx, tx, project, item.Collections); err != nil {
-		return item, err
+	if err := checkPlanningCollections(ctx, tx, project, thread.Collections); err != nil {
+		return thread, err
 	}
-	item.Project = project
-	newItem := item.ID == ""
-	var old Item
-	if newItem {
-		if item.Status != "" && item.Status != "draft" && item.Status != "ready" {
-			return item, fmt.Errorf("New items must start as draft or ready")
+	thread.Project = project
+	newThread := thread.ID == ""
+	var old Thread
+	if newThread {
+		if thread.Status != "" && thread.Status != "draft" && thread.Status != "ready" {
+			return thread, fmt.Errorf("New threads must start as draft or ready")
 		}
 	} else {
 		var body string
-		err := tx.QueryRowContext(ctx, `SELECT body FROM kanban_objects WHERE kind='item' AND project_id=? AND id=?`, project, item.ID).Scan(&body)
+		err := tx.QueryRowContext(ctx, `SELECT body FROM kanban_objects WHERE kind='item' AND project_id=? AND id=?`, project, thread.ID).Scan(&body)
 		if err := decode(body, &old, err); err != nil {
-			return item, err
+			return thread, err
 		}
-		if old.Version != item.Version {
-			return item, ErrConflict
+		if old.Version != thread.Version {
+			return thread, ErrConflict
 		}
-		item.Number = old.Number
-		item.ContentVersion = old.ContentVersion
-		if old.Title != item.Title || old.Description != item.Description || old.Acceptance != item.Acceptance {
-			item.ContentVersion++
-		}
-	}
-	if !item.Deleted && (newItem || old.Deleted) {
-		if err := checkPlanningItemCapacity(ctx, tx, project, 1); err != nil {
-			return item, err
+		thread.Number = old.Number
+		thread.ContentVersion = old.ContentVersion
+		if old.Title != thread.Title || old.Description != thread.Description || old.Acceptance != thread.Acceptance {
+			thread.ContentVersion++
 		}
 	}
-	if newItem {
-		item.ID = id()
-		item.Version = 0
-		item.ContentVersion = 1
-		if err := AssignNumber(ctx, tx, &item); err != nil {
-			return item, err
+	if !thread.Deleted && (newThread || old.Deleted) {
+		if err := checkPlanningThreadCapacity(ctx, tx, project, 1); err != nil {
+			return thread, err
 		}
 	}
-	if item.Status == "" {
-		item.Status = "draft"
+	if newThread {
+		thread.ID = id()
+		thread.Version = 0
+		thread.ContentVersion = 1
+		if err := AssignNumber(ctx, tx, &thread); err != nil {
+			return thread, err
+		}
 	}
-	if !contains([]string{"draft", "ready", "running", "review", "done", "canceled"}, item.Status) {
-		return item, fmt.Errorf("Invalid planning status")
+	if thread.Status == "" {
+		thread.Status = "draft"
 	}
-	item.Version++
-	item.Updated = now()
-	err = saveObject(tx, "item", item.ID, project, "", item.Version, item)
+	if !contains([]string{"draft", "ready", "running", "review", "done", "canceled"}, thread.Status) {
+		return thread, fmt.Errorf("Invalid planning status")
+	}
+	thread.Version++
+	thread.Updated = now()
+	err = saveObject(tx, "item", thread.ID, project, "", thread.Version, thread)
 	if err == nil {
 		err = auth.commit(tx)
 	}
 	if err == nil {
 		s.changed()
 	}
-	return item, err
+	return thread, err
 }
 
 func checkPlanningCollections(ctx context.Context, tx *sql.Tx, project string, keys []string) error {
@@ -578,8 +578,8 @@ func (s *Store) CopyCollection(user, project, key string, version int) (Collecti
 	if source.Version != version {
 		return source, ErrConflict
 	}
-	// Copy the stored planning cards into the new collection.
-	items, err := queryObjects[Item](tx, "item", project)
+	// Copy the stored planning threads into the new collection.
+	threads, err := queryObjects[Thread](tx, "item", project)
 	if err != nil {
 		return source, err
 	}
@@ -590,13 +590,13 @@ func (s *Store) CopyCollection(user, project, key string, version int) (Collecti
 	if err = saveObject(tx, "collection", copy.ID, project, "", 1, copy); err != nil {
 		return copy, err
 	}
-	for _, item := range items {
-		if item.Deleted || !contains(item.Collections, key) {
+	for _, thread := range threads {
+		if thread.Deleted || !contains(thread.Collections, key) {
 			continue
 		}
-		item.Collections = append(item.Collections, copy.ID)
-		item.Version++
-		if err = saveObject(tx, "item", item.ID, project, "", item.Version, item); err != nil {
+		thread.Collections = append(thread.Collections, copy.ID)
+		thread.Version++
+		if err = saveObject(tx, "item", thread.ID, project, "", thread.Version, thread); err != nil {
 			return copy, err
 		}
 	}

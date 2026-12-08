@@ -99,11 +99,11 @@ test("local queue entries expose sending or recovery actions before they get a s
 });
 
 test("a failed server queue entry keeps its recovery actions and error reason", () => {
-  const reason = "Kanban item #12 is unavailable in this project";
+  const reason = "Thread #12 is unavailable in this project";
   const html = render({ messages: [
     { id: "server", message: "Review #12", created_at: 1, send_error: reason },
   ] });
-  assert.match(html, /role="status" title="Kanban item #12 is unavailable in this project"/);
+  assert.match(html, /role="status" title="Thread #12 is unavailable in this project"/);
   assert.match(html, /Send failed/);
   assert.match(html, /aria-label="Queued message actions"/);
   assert.match(html, /aria-label="Delete queued message"/);

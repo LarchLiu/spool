@@ -58,10 +58,10 @@ import { ProjectChatStatus } from "./project-chat-status";
 import type { SessionNotifications } from "./use-session-notifications";
 import type { Locale } from "./preferences";
 
-import { ItemSessionTree, useItemNavigation } from "./kanban/sidebar";
-import type { Item } from "./kanban/types";
+import { ThreadSessionTree, useThreadNavigation } from "./kanban/sidebar";
+import type { Thread } from "./kanban/types";
 type Props = SidebarPins & {
-  onItemChat: (project: string, item: Item) => void;
+  onThreadChat: (project: string, item: Thread) => void;
   serverIdentity: string;
   serverSelection: string;
   user: User | null;
@@ -110,7 +110,7 @@ export function Sidebar(props: Props) {
   const authenticated =
     !!props.user && (!isDesktopChat() || props.connectionState === "connected");
   const userID = props.user?.id || "";
-  const [itemModes, toggleItemMode] = useItemNavigation(
+  const [itemModes, toggleItemMode] = useThreadNavigation(
     JSON.stringify([props.serverIdentity, userID]),
   );
   // Keep request scope tied to the current selection, not the persisted mode.
@@ -402,12 +402,12 @@ export function Sidebar(props: Props) {
                           aria-label={t(
                             itemModes.includes(p.id)
                               ? "Show project chats"
-                              : "Show Kanban items",
+                              : "Show threads",
                           )}
                           title={t(
                             itemModes.includes(p.id)
                               ? "Show project chats"
-                              : "Show Kanban items",
+                              : "Show threads",
                           )}
                           onClick={() => {
                             toggleItemMode(p.id);
@@ -450,13 +450,13 @@ export function Sidebar(props: Props) {
                         className="project-chats"
                       >
                         {itemModes.includes(p.id) ? (
-                          <ItemSessionTree
+                          <ThreadSessionTree
                             key={itemRequestScope + ":" + p.id}
                             project={p.id}
                             account={itemRequestScope}
                             canCreate={p.can_create !== false}
                             t={t}
-                            onNew={(item) => props.onItemChat(p.id, item)}
+                            onNew={(item) => props.onThreadChat(p.id, item)}
                             renderChat={(chat) => chatButton(chat, true)}
                           />
                         ) : (

@@ -1,4 +1,4 @@
-// Package kanban stores project planning cards, collections, and personal views.
+// Package kanban stores project planning threads, collections, and personal views.
 package kanban
 
 import (
@@ -15,7 +15,9 @@ var (
 	ErrPermission = errors.New("Permission is required for this action")
 )
 
-type Item struct {
+// Thread is a project planning topic that can aggregate multiple chats.
+// Existing storage kinds and API fields retain their item/items names for compatibility.
+type Thread struct {
 	ID             string   `json:"id"`
 	Number         int      `json:"number"`
 	Project        string   `json:"project_id"`
@@ -34,16 +36,16 @@ type Item struct {
 	Updated        int64    `json:"updated_at"`
 }
 
-// MarshalJSON keeps both card lists as arrays in storage and in public responses.
-func (i Item) MarshalJSON() ([]byte, error) {
-	type itemJSON Item
+// MarshalJSON keeps labels and collection IDs as arrays in storage and API responses.
+func (i Thread) MarshalJSON() ([]byte, error) {
+	type threadJSON Thread
 	if i.Labels == nil {
 		i.Labels = []string{}
 	}
 	if i.Collections == nil {
 		i.Collections = []string{}
 	}
-	return json.Marshal(itemJSON(i))
+	return json.Marshal(threadJSON(i))
 }
 
 type Collection struct {

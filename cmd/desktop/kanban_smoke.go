@@ -13,7 +13,7 @@ import (
 )
 
 // Exercise both board-window actions in the system WebView, with smoke-owned
-// accounts, cards and sessions. No provider is started by opening a draft.
+// accounts, threads and sessions. No provider is started by opening a draft.
 func (p *panel) smokeKanbanOnly(report string, result chan<- error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 65*time.Second)
 	defer cancel()
@@ -78,19 +78,19 @@ func (p *panel) probeDesktopKanban(ctx context.Context) error {
 			if (!response.ok) throw new Error(await response.text());
 			return response.json();
 		};
-		const item = await post('/project-plugins/%s/kanban/items', {title:'Native board requirement', status:'ready'});
-		const chat = await post('/chats', {project_id:%q, backend:'codex', kanban_item_id:item.id});
-		return JSON.stringify({item:item.id, chat:chat.id});`, project.ID, project.ID))
+		const thread = await post('/project-plugins/%s/kanban/items', {title:'Native board requirement', status:'ready'});
+		const chat = await post('/chats', {project_id:%q, backend:'codex', kanban_item_id:thread.id});
+		return JSON.stringify({thread:thread.id, chat:chat.id});`, project.ID, project.ID))
 	if err != nil {
 		return err
 	}
-	var fixture struct{ Item, Chat string }
+	var fixture struct{ Thread, Chat string }
 	if err := json.Unmarshal([]byte(fmt.Sprint(value)), &fixture); err != nil {
 		return err
 	}
 	var board *mygo.Window
 	if err := p.rendererSmokeUI(ctx, func() error {
-		p.openProjectPlugin(localDesktopServer, chat, projectPluginRequest{ID: "kanban", Project: project.ID, Account: user.ID, Item: fixture.Item})
+		p.openProjectPlugin(localDesktopServer, chat, projectPluginRequest{ID: "kanban", Project: project.ID, Account: user.ID, Thread: fixture.Thread})
 		board = chat.projectPlugins["kanban:"+user.ID+":"+project.ID]
 		if board == nil {
 			return fmt.Errorf("missing board window")

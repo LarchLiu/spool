@@ -23,11 +23,11 @@ func TestKanbanChatsListingDoesNotDiscoverNativeSessions(t *testing.T) {
 	}
 	a := NewApp(s, &fakeRunner{}, "", "")
 	t.Cleanup(func() { _ = a.Close() })
-	item, err := a.kanbanStore().SaveItem(owner.ID, p.ID, kanban.Item{Title: "Indexed lookup"})
+	thread, err := a.kanbanStore().SaveThread(owner.ID, p.ID, kanban.Thread{Title: "Indexed lookup"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	chat, err := s.CreateKanbanChat(owner.ID, p.ID, chatmodel.BackendCodex, item.ID)
+	chat, err := s.CreateKanbanChat(owner.ID, p.ID, chatmodel.BackendCodex, thread.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +40,7 @@ func TestKanbanChatsListingDoesNotDiscoverNativeSessions(t *testing.T) {
 	}
 	for range 2 {
 		w := httptest.NewRecorder()
-		a.kanbanItemChats(w, localRequest("GET", "/", nil), owner.ID, p.ID, item.ID)
+		a.kanbanThreadChats(w, localRequest("GET", "/", nil), owner.ID, p.ID, thread.ID)
 		var page kanban.Page[chatmodel.Session]
 		if err := json.Unmarshal(w.Body.Bytes(), &page); err != nil || w.Code != 200 || len(page.Items) != 1 || page.Items[0].ID != chat.ID {
 			t.Fatalf("related listing: %d %s (%v)", w.Code, w.Body.String(), err)
@@ -61,13 +61,13 @@ func TestKanbanChatsListingVisibilityAndCapabilities(t *testing.T) {
 		t.Fatal(err)
 	}
 	board := &kanban.Store{DB: s.db, Access: s}
-	item, err := board.SaveItem(owner.ID, p.ID, kanban.Item{Title: "Visibility"})
+	thread, err := board.SaveThread(owner.ID, p.ID, kanban.Thread{Title: "Visibility"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	create := func(user string) chatmodel.Session {
 		t.Helper()
-		chat, err := s.CreateKanbanChat(user, p.ID, chatmodel.BackendCodex, item.ID)
+		chat, err := s.CreateKanbanChat(user, p.ID, chatmodel.BackendCodex, thread.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -110,7 +110,7 @@ func TestKanbanChatsListingVisibilityAndCapabilities(t *testing.T) {
 		if _, err := s.SaveProject(p); err != nil {
 			t.Fatal(err)
 		}
-		page, err := s.kanbanChatsPage(context.Background(), viewer.ID, p.ID, item.ID, "")
+		page, err := s.kanbanChatsPage(context.Background(), viewer.ID, p.ID, thread.ID, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -129,7 +129,7 @@ func TestKanbanChatsListingVisibilityAndCapabilities(t *testing.T) {
 			if chat.LocalSession {
 				participants = 0
 			}
-			if chat.NativeSessionID != "" || !slices.Contains(chat.KanbanItemIDs, item.ID) || len(chat.Participants) != participants || chat.CanControl == nil || *chat.CanControl != control || chat.CanEdit == nil || *chat.CanEdit != control {
+			if chat.NativeSessionID != "" || !slices.Contains(chat.KanbanThreadIDs, thread.ID) || len(chat.Participants) != participants || chat.CanControl == nil || *chat.CanControl != control || chat.CanEdit == nil || *chat.CanEdit != control {
 				t.Fatalf("incorrect metadata/capabilities: %+v", chat)
 			}
 		}
@@ -139,7 +139,7 @@ func TestKanbanChatsListingVisibilityAndCapabilities(t *testing.T) {
 			t.Fatalf("sharing=%+v: got %v want %v (disabled=%s)", sharing, got, want, inactive.ID)
 		}
 		for _, cursor := range []string{unrelated.ID, plugin.ID, delegated.ID, archived.ID, stale.ID, "missing"} {
-			page, err := s.kanbanChatsPage(context.Background(), viewer.ID, p.ID, item.ID, cursor)
+			page, err := s.kanbanChatsPage(context.Background(), viewer.ID, p.ID, thread.ID, cursor)
 			if err != nil || len(page.Items) != 0 || page.Next != "" {
 				t.Fatalf("unavailable cursor returned chats: %+v %v", page, err)
 			}
@@ -147,7 +147,7 @@ func TestKanbanChatsListingVisibilityAndCapabilities(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := s.kanbanChatsPage(ctx, owner.ID, p.ID, item.ID, ""); err == nil {
+	if _, err := s.kanbanChatsPage(ctx, owner.ID, p.ID, thread.ID, ""); err == nil {
 		t.Fatal("canceled request returned a successful page")
 	}
 }
@@ -199,7 +199,7 @@ func TestKanbanChatsListingPagination(t *testing.T) {
 	}
 }
 
-// Compare a project-wide listing with an indexed item lookup for the same three
+// Compare a project-wide listing with an indexed thread lookup for the same three
 // linked chats. Provider discovery is idle, isolating database/projection cost.
 func BenchmarkKanbanChatsListing(b *testing.B) {
 	for _, count := range []int{100, 1000, 10000} {
@@ -230,7 +230,7 @@ func BenchmarkKanbanChatsListing(b *testing.B) {
 					}
 					found := 0
 					for _, chat := range chats {
-						if slices.Contains(chat.KanbanItemIDs, "item") {
+						if slices.Contains(chat.KanbanThreadIDs, "item") {
 							s.setChatCapabilities(&chat, "owner")
 							found++
 						}

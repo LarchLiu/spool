@@ -1,4 +1,5 @@
-export type Item = {
+// Wire fields and routes retain legacy item/items names for existing clients and exports.
+export type Thread = {
   id: string;
   number: number;
   project_id: string;
@@ -45,12 +46,12 @@ export type SavedView = {
   columns?: string[];
   deleted?: boolean;
 };
-export type BoardItem = Omit<Item, "labels" | "collections"> & {
+export type BoardThread = Omit<Thread, "labels" | "collections"> & {
   labels?: string[] | null;
   collections?: string[] | null;
 };
 export type Board = {
-  items: BoardItem[];
+  items: BoardThread[];
   collections: Collection[];
   views: SavedView[];
   can_edit: boolean;

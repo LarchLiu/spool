@@ -79,7 +79,7 @@ func (a *App) meetingCodeModeCapabilities(grant agentMCPGrant, project string) [
 				return a.generateCodeModeDialogue(ctx, grant, project, raw)
 			}},
 		codeModeCapability{ID: "meetings.generate_notes", Menu: codeModeMeetingMenu, Access: "write",
-			Summary:     "Generate meeting minutes and suggested action items together (生成纪要和待办) for a fully transcribed meeting owned by the requester. Use this turn's Agent, model and reasoning setting. Prefer finished dialogue; otherwise use the original transcript. Requires human confirmation before sending meeting text to the model. Never creates board cards. Use meetings.status later; on explicit retry, pass the failed/stopped attempt's notes_chat_id as retry_chat_id.",
+			Summary:     "Generate meeting minutes and suggested action items together (生成纪要和待办) for a fully transcribed meeting owned by the requester. Use this turn's Agent, model and reasoning setting. Prefer finished dialogue; otherwise use the original transcript. Requires human confirmation before sending meeting text to the model. Never creates board threads. Use meetings.status later; on explicit retry, pass the failed/stopped attempt's notes_chat_id as retry_chat_id.",
 			InputSchema: codeModeSchema(map[string]any{"meeting_id": meetingID, "retry_chat_id": map[string]any{"type": "string", "minLength": 1, "maxLength": 128}}, "meeting_id"),
 			Call: func(ctx context.Context, raw json.RawMessage) (any, error) {
 				return a.generateCodeModeMeetingNotes(ctx, grant, project, raw)

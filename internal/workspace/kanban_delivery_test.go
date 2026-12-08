@@ -15,22 +15,22 @@ import (
 func TestQueuedDeletedKanbanReferenceDoesNotBlockLaterMessages(t *testing.T) {
 	f := newQueueFixture(t, chatmodel.BackendCodex)
 	board := f.app.kanbanStore()
-	item, err := board.SaveItem(f.chat.UserID, f.chat.ProjectID, kanban.Item{Title: "Temporary card"})
+	thread, err := board.SaveThread(f.chat.UserID, f.chat.ProjectID, kanban.Thread{Title: "Temporary card"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	f.run(t, "steer-wait")
-	queued := f.post(t, "messages", map[string]any{"message": "Use #1", "delivery": "queue", "kanban_item_ids": []string{item.ID}}, http.StatusAccepted)
+	queued := f.post(t, "messages", map[string]any{"message": "Use #1", "delivery": "queue", "kanban_item_ids": []string{thread.ID}}, http.StatusAccepted)
 	id := queued.Queued[0].ID
-	if !slices.Equal(queued.Queued[0].KanbanItemIDs, []string{item.ID}) {
+	if !slices.Equal(queued.Queued[0].KanbanThreadIDs, []string{thread.ID}) {
 		t.Fatalf("queue lost explicit selections: %+v", queued.Queued)
 	}
-	if draft, ok := f.app.queuedDraft(f.chat.ID, id); !ok || len(draft.KanbanItems) != 1 || draft.KanbanItems[0].ID != item.ID {
+	if draft, ok := f.app.queuedDraft(f.chat.ID, id); !ok || len(draft.KanbanThreads) != 1 || draft.KanbanThreads[0].ID != thread.ID {
 		t.Fatalf("editing the queued draft lost its selection: %+v", draft)
 	}
 	f.post(t, "messages", map[string]string{"message": "Run the next message", "delivery": "queue"}, http.StatusAccepted)
-	item.Deleted = true
-	if _, err := board.SaveItem(f.chat.UserID, f.chat.ProjectID, item); err != nil {
+	thread.Deleted = true
+	if _, err := board.SaveThread(f.chat.UserID, f.chat.ProjectID, thread); err != nil {
 		t.Fatal(err)
 	}
 	f.post(t, "messages", map[string]string{"message": "Finish", "delivery": "steer"}, http.StatusAccepted)
@@ -53,29 +53,29 @@ func TestKanbanSteeringReservesCapacityUntilConsumption(t *testing.T) {
 	owner := testUser(t, s, "kanban-steer-reservation")
 	project := testProject(t, s, owner)
 	board := &kanban.Store{DB: s.db, Access: s}
-	items := make([]kanban.Item, maxChatKanbanItems+2)
+	items := make([]kanban.Thread, maxChatKanbanThreads+2)
 	for i := range items {
-		item, err := board.SaveItem(owner.ID, project.ID, kanban.Item{Title: fmt.Sprintf("Requirement %d", i+1)})
+		thread, err := board.SaveThread(owner.ID, project.ID, kanban.Thread{Title: fmt.Sprintf("Requirement %d", i+1)})
 		if err != nil {
 			t.Fatal(err)
 		}
-		items[i] = item
+		items[i] = thread
 	}
 	chat, err := s.CreateChat(owner.ID, project.ID, chatmodel.BackendCodex)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var refs, ids []string
-	for _, item := range items[:maxChatKanbanItems-1] {
-		refs = append(refs, fmt.Sprintf("#%d", item.Number))
-		ids = append(ids, item.ID)
+	for _, thread := range items[:maxChatKanbanThreads-1] {
+		refs = append(refs, fmt.Sprintf("#%d", thread.Number))
+		ids = append(ids, thread.ID)
 	}
-	turn, err := s.beginSubmittedTurn(t.Context(), chat.ID, chat.Backend, messageInput{Message: strings.Join(refs, " "), KanbanItemIDs: ids, kanbanReferences: true})
+	turn, err := s.beginSubmittedTurn(t.Context(), chat.ID, chat.Backend, messageInput{Message: strings.Join(refs, " "), KanbanThreadIDs: ids, kanbanReferences: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	reserve := func(id string, number int) (string, error) {
-		message := messageInput{Message: fmt.Sprintf("Use #%d", number), KanbanItemIDs: []string{items[number-1].ID}, kanbanReferences: true}
+		message := messageInput{Message: fmt.Sprintf("Use #%d", number), KanbanThreadIDs: []string{items[number-1].ID}, kanbanReferences: true}
 		return s.recordSteeringInput(t.Context(), chat, turn.ID, id, owner.ID, steeringParts(message, nil, 1), message)
 	}
 	if prefix, err := reserve("first", 20); err != nil || !strings.Contains(prefix, items[19].ID) {
@@ -88,8 +88,8 @@ func TestKanbanSteeringReservesCapacityUntilConsumption(t *testing.T) {
 		t.Fatalf("overlapping inputs reserved the same slot: %v", err)
 	}
 	chat, _ = s.getSession(chat.ID)
-	if len(chat.KanbanItemIDs) != 19 {
-		t.Fatalf("unconsumed input created links: %v", chat.KanbanItemIDs)
+	if len(chat.KanbanThreadIDs) != 19 {
+		t.Fatalf("unconsumed input created links: %v", chat.KanbanThreadIDs)
 	}
 	if err := s.settleInputActor(chat.ID, "first", "", false, 0); err != nil {
 		t.Fatal(err)
@@ -107,11 +107,11 @@ func TestKanbanSteeringReservesCapacityUntilConsumption(t *testing.T) {
 		t.Fatal(err)
 	}
 	chat, _ = s.getSession(chat.ID)
-	if len(chat.KanbanItemIDs) != 20 || !slices.Contains(chat.KanbanItemIDs, items[20].ID) {
-		t.Fatalf("consumption did not commit the reserved item: %v", chat.KanbanItemIDs)
+	if len(chat.KanbanThreadIDs) != 20 || !slices.Contains(chat.KanbanThreadIDs, items[20].ID) {
+		t.Fatalf("consumption did not commit the reserved item: %v", chat.KanbanThreadIDs)
 	}
 	items[0].Deleted = true
-	if _, err := board.SaveItem(owner.ID, project.ID, items[0]); err != nil {
+	if _, err := board.SaveThread(owner.ID, project.ID, items[0]); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := reserve("replace-deleted", 22); err != nil {
@@ -121,7 +121,7 @@ func TestKanbanSteeringReservesCapacityUntilConsumption(t *testing.T) {
 		t.Fatal(err)
 	}
 	chat, _ = s.getSession(chat.ID)
-	if len(chat.KanbanItemIDs) != 20 || slices.Contains(chat.KanbanItemIDs, items[0].ID) || !slices.Contains(chat.KanbanItemIDs, items[21].ID) {
-		t.Fatalf("deleted card was not replaced: %v", chat.KanbanItemIDs)
+	if len(chat.KanbanThreadIDs) != 20 || slices.Contains(chat.KanbanThreadIDs, items[0].ID) || !slices.Contains(chat.KanbanThreadIDs, items[21].ID) {
+		t.Fatalf("deleted card was not replaced: %v", chat.KanbanThreadIDs)
 	}
 }

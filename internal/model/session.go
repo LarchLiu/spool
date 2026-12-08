@@ -78,7 +78,7 @@ type ChatParticipant struct {
 }
 
 type Session struct {
-	KanbanItemIDs     []string          `json:"kanban_item_ids,omitempty"`
+	KanbanThreadIDs   []string          `json:"kanban_item_ids,omitempty"`
 	OriginKind        string            `json:"origin_kind"`
 	Delegated         bool              `json:"-"`
 	LocalSession      bool              `json:"local_session,omitempty"`
@@ -112,7 +112,7 @@ type Session struct {
 }
 
 type QueuedMessage struct {
-	KanbanItemIDs   []string      `json:"kanban_item_ids,omitempty"`
+	KanbanThreadIDs []string      `json:"kanban_item_ids,omitempty"`
 	ID              string        `json:"id"`
 	ClientMessageID string        `json:"client_message_id,omitempty"`
 	UserID          string        `json:"user_id,omitempty"`

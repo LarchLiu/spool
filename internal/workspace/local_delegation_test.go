@@ -149,12 +149,12 @@ func TestLocalDelegationParallelThenReviewInSameParentTurn(t *testing.T) {
 	runner := &localDelegationTestRunner{started: make(chan agent.AgentRequest, 4), first: make(chan struct{}), second: make(chan struct{})}
 	m := newLocalDelegationFixture(t, runner)
 	board := m.a.kanbanStore()
-	item, err := board.SaveItem(m.identity.User.ID, m.project, kanban.Item{Title: "Shared requirement",
+	item, err := board.SaveThread(m.identity.User.ID, m.project, kanban.Thread{Title: "Shared requirement",
 		Description: "Preserve the Kanban context\n" + strings.Repeat("Details. ", 3500) + "End."})
 	if err != nil {
 		t.Fatal(err)
 	}
-	unlinked, err := board.SaveItem(m.identity.User.ID, m.project, kanban.Item{Title: "Unrelated card"})
+	unlinked, err := board.SaveThread(m.identity.User.ID, m.project, kanban.Thread{Title: "Unrelated card"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +163,7 @@ func TestLocalDelegationParallelThenReviewInSameParentTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	if err := linkKanbanItems(t.Context(), tx, m.project, m.origin, []string{item.ID}); err != nil {
+	if err := linkKanbanThreads(t.Context(), tx, m.project, m.origin, []string{item.ID}); err != nil {
 		tx.Rollback()
 		t.Fatal(err)
 	}
@@ -309,7 +309,7 @@ func TestFederationCodeModeMixesLocalProjectsAndRemoteChildren(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := newFederationCodeModeFixture(t, f)
-	if _, err := f.a.kanbanStore().SaveItem(f.identity.User.ID, target.ID, kanban.Item{Title: "Unrelated target card #1"}); err != nil {
+	if _, err := f.a.kanbanStore().SaveThread(f.identity.User.ID, target.ID, kanban.Thread{Title: "Unrelated target card #1"}); err != nil {
 		t.Fatal(err)
 	}
 	projects := m.execute(t, "projects", map[string]string{"server": localAgentServer}, nil).data(t)
@@ -336,8 +336,8 @@ func TestFederationCodeModeMixesLocalProjectsAndRemoteChildren(t *testing.T) {
 	}
 	for _, task := range []remoteAgentMCPTask{local, second} {
 		child, ok := f.a.store.getSession(task.Conversation)
-		if !ok || len(child.KanbanItemIDs) != 0 {
-			t.Fatalf("quoted source context was parsed against the target board: %+v", child.KanbanItemIDs)
+		if !ok || len(child.KanbanThreadIDs) != 0 {
+			t.Fatalf("quoted source context was parsed against the target board: %+v", child.KanbanThreadIDs)
 		}
 	}
 	invalid := input(other.ID, "invalid-handoff")

@@ -17,14 +17,14 @@ return await api.call("kanban.create", {
 });
 ```
 
-未指定状态时，卡片存为 `draft`，不会启动执行任务。用户也可以直接问“这个项目的审批是怎么走的？”；Agent 可调用 `wiki.skill({action: "ask"})` 按需加载内置 Wiki 工作流，再查询相关文档，不必手输 `/wiki`。
+未指定状态时，Thread 存为 `draft`，不会启动执行任务。用户也可以直接问“这个项目的审批是怎么走的？”；Agent 可调用 `wiki.skill({action: "ask"})` 按需加载内置 Wiki 工作流，再查询相关文档，不必手输 `/wiki`。
 
 ## 能力与授权
 
 | 范围 | 已有能力 | 约束 |
 | --- | --- | --- |
 | 当前项目 Wiki | `wiki.skill`、`wiki.search`、`wiki.read` | Skill 按需加载，不安装到 Agent 配置，也不授予文件权限。普通问答和评估只读；只有用户明确要求维护 Wiki 时才复用当前 Agent 的原生工作流。计划模式只提供 `ask` 和 `assess`。读文档续页时须带上返回的 `revision`；旧版 Wiki 内容在分页期间变化时，须从第一页重读。 |
-| 当前项目看板 | `kanban.list`、`kanban.read`、`kanban.create`、`kanban.update` | 按状态筛选，按版本读取完整需求；使用项目创建权限维护卡片，状态由用户手动更新。 |
+| 当前项目看板 | `kanban.list`、`kanban.read`、`kanban.create`、`kanban.update` | 按状态筛选，按版本读取完整需求；使用项目创建权限维护 Thread，状态由用户手动更新。 |
 | 当前项目会议 | `meetings.search`、`meetings.status`、`meetings.generate_dialogue`、`meetings.generate_notes` | 授权成员可查会议和进度；只有会议创建者能在完整转录后发起生成，须由回合发起人确认。沿用当前聊天回合的 Agent、模型和思考等级，不接受脚本指定。纪要和建议待办一起生成，不自动存入看板。 |
 | 本机 Desktop 设置 | `settings.get`、`settings.update` | 可离线查当前安装版本，读取或修改主题、界面语言、Agent 空闲超时和历史缓存上限。修改会显示具体的新旧值，需原生确认，不重启。Web/PWA 和 Android 的界面偏好不受影响；不暴露网络配置或凭据。 |
 | 本机会议转写资源 | `asr.status`、`asr.request_repair` | 只在本机 Desktop 的活跃原生登录和该账号拥有的会话可见。仅在现有会议转写资源缺失或损坏时提供修复；会重新下载并安装整套 ASR 运行时、SenseVoiceSmall 和 Silero VAD，替换现有语音输入组件，不重装独立的说话人分离资源。需要本机原生确认；不是初次安装、卸载或开关。确认后可用 `asr.status` 查看后台进度。 |
@@ -53,9 +53,9 @@ Agent 的原生工具审批与 Spool 宿主审批是两层。共享会话中的 
 
 运行中的子 Agent 用 `federation.peers` 查看同组任务，用 `federation.send` 的 `to: {server, task_id}` 直接发给组内任务，省略 `to` 则仍发给父 Agent。`federation.inbox` 带 `channel: "peers"` 时查收组内来信，省略时查收父 Agent 的来信，两种来信分别分页。同组直发由主聊天所在的 Spool 宿主路由，无需主 Agent 转发或逐条确认；主 Agent 发信仍须经本轮用户确认。留言只是参考，不改变工作区、不唤醒 Agent，也不触发后续任务或授予权限。参见[聊天中的 Agent 委派](agent-delegation.zh-CN.md#运行中通信和权限)。
 
-## 从聊天维护看板事项
+## 从聊天维护看板 Thread
 
-在当前项目的普通聊天里可以创建功能草稿、查询卡片、读取完整需求和更新规划状态。`kanban.list` 支持草稿或待执行筛选，`kanban.read` 按版本和 UTF-8 字节偏移分页读取说明与验收标准，`kanban.update` 要求当前版本以防覆盖其他人的修改。规划数据与三端看板共用权限和存储，详见[看板使用指南](kanban-guide.zh-CN.md)。
+在当前项目的普通聊天里可以创建功能草稿、查询 Thread、读取完整需求和更新规划状态。`kanban.list` 支持草稿或待执行筛选，`kanban.read` 按版本和 UTF-8 字节偏移分页读取说明与验收标准，`kanban.update` 要求当前版本以防覆盖其他人的修改。规划数据与三端看板共用权限和存储，详见[看板使用指南](kanban-guide.zh-CN.md)。
 
 ## 在聊天里生成会议产物
 
@@ -71,4 +71,4 @@ Agent 的原生工具审批与 Spool 宿主审批是两层。共享会话中的 
 
 开发者需要重建嵌入产物时，从仓库根目录执行 `sh tools/run.sh codemode-guest sh internal/codemode/guest/build.sh`。构建脚本固定并校验 QuickJS 源码和默认 WASI SDK；其他宿主可通过 `WASI_SDK_PATH` 指向自己的 WASI SDK 29.0。嵌入产物的 SHA-256 为 `3d37089c9cb045bd7d88e6f6433d964a3d0beb92a93f1d56b9655ff269aaf0de`。
 
-看板条目使用项目内的 `#编号`，与 GitHub Issues 区分。`kanban.list` 返回稳定的 `number` 及条目 ID，后续读取或更新仍使用条目 ID。基于条目创建的聊天，以及在 `#` 菜单明确选择条目并发送的普通聊天，都会由宿主注入关联条目的最新信息；单独出现在正文中的 `#编号` 只是字符串，不会自动关联。可直接处理关联条目，也可沿用现有委托能力。详见[条目编号与关联会话](kanban-guide.zh-CN.md#条目编号与关联会话)。
+看板 Thread 使用项目内的 `#编号`。`kanban.list` 返回稳定的 `number` 及 Thread ID，后续读取或更新仍使用 Thread ID。基于 Thread 创建的聊天，以及在 `#` 菜单明确选择 Thread 并发送的普通聊天，都会由宿主注入关联 Thread 的最新信息；单独出现在正文中的 `#编号` 只是字符串，不会自动关联。可直接处理关联 Thread，也可沿用现有委托能力。详见[Thread 编号与关联会话](kanban-guide.zh-CN.md#thread-编号与关联会话)。

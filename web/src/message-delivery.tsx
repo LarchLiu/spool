@@ -2,7 +2,7 @@ import { CircleAlert, LoaderCircle } from "lucide-react";
 import type { Translator } from "./i18n";
 import type { Chat, VoiceMessage } from "./types";
 import type { DraftAttachment } from "./attachment-selection";
-import type { Item } from "./kanban/types";
+import type { Thread } from "./kanban/types";
 
 export type LocalDelivery = {
   id: string;
@@ -13,7 +13,7 @@ export type LocalDelivery = {
   delivery: "queue" | "steer";
   message: string;
   files: DraftAttachment[];
-  kanbanItems?: Item[];
+  kanbanThreads?: Thread[];
   voice?: VoiceMessage;
   createdAt: number;
   status: "sending" | "failed";

@@ -26,7 +26,12 @@ final class NativeKanbanNavigation {
     private void loadPage(String path,String after,int remaining,int depth,int request,JSONArray combined,Set<String> cursors){
         read.read(path+(after.isEmpty()?"":(path.contains("?")?"&":"?")+"after="+android.net.Uri.encode(after)),(value,error)->{
             if(!active||request!=generation)return;
-            if(error!=null||value==null){loading.remove(path);errors.put(path,error==null?"Unable to load Kanban items":error.getMessage());changed.run();return;}
+            if(error!=null||value==null){
+                loading.remove(path);
+                String message=error==null?null:error.getMessage();
+                errors.put(path,message==null||message.isEmpty()?"Unable to load threads":message);
+                changed.run();return;
+            }
             JSONArray items=value.optJSONArray("items");if(items!=null)for(int i=0;i<items.length();i++)combined.put(items.optJSONObject(i));
             String next=value.optString("next_cursor");
             if(remaining>1&&!next.isEmpty()&&cursors.add(next)){loadPage(path,next,remaining-1,depth,request,combined,cursors);return;}
@@ -38,5 +43,5 @@ final class NativeKanbanNavigation {
     }
     void close(){active=false;generation++;pages.clear();errors.clear();loading.clear();}
     static String path(String project){return "/api/project-plugins/"+android.net.Uri.encode(project)+"/kanban?active=true";}
-    static String chats(String project,String item){return "/api/project-plugins/"+android.net.Uri.encode(project)+"/kanban/items/"+android.net.Uri.encode(item)+"/chats";}
+    static String chats(String project,String thread){return "/api/project-plugins/"+android.net.Uri.encode(project)+"/kanban/items/"+android.net.Uri.encode(thread)+"/chats";}
 }

@@ -8,7 +8,7 @@ import (
 
 type PlanningExport struct {
 	Schema      int          `json:"schema_version"`
-	Items       []Item       `json:"items"`
+	Items       []Thread     `json:"items"`
 	Collections []Collection `json:"collections"`
 	Views       []View       `json:"views"`
 }
@@ -22,18 +22,18 @@ func (s *Store) Import(user, project string, input PlanningExport) (PlanningExpo
 	if !s.CanEditPlanning(user, project) {
 		return PlanningExport{}, ErrPermission
 	}
-	if input.Schema != 1 || len(input.Items) > maxPlanningItems || len(input.Collections) > maxProjectCollections || len(input.Views) > maxPersonalViews {
+	if input.Schema != 1 || len(input.Items) > maxPlanningThreads || len(input.Collections) > maxProjectCollections || len(input.Views) > maxPersonalViews {
 		return PlanningExport{}, fmt.Errorf("Unsupported planning export or size limit exceeded")
 	}
 	ids := map[string]string{}
-	out := PlanningExport{Schema: 1, Items: []Item{}, Collections: []Collection{}, Views: []View{}}
+	out := PlanningExport{Schema: 1, Items: []Thread{}, Collections: []Collection{}, Views: []View{}}
 	ctx := context.Background()
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return out, err
 	}
 	defer tx.Rollback()
-	if err := checkPlanningItemCapacity(ctx, tx, project, len(input.Items)); err != nil {
+	if err := checkPlanningThreadCapacity(ctx, tx, project, len(input.Items)); err != nil {
 		return out, err
 	}
 	if len(input.Views) > 0 {
@@ -66,12 +66,12 @@ func (s *Store) Import(user, project string, input PlanningExport) (PlanningExpo
 		out.Collections = append(out.Collections, c)
 	}
 	itemIDs := map[string]string{}
-	for _, item := range input.Items {
-		if item.ID == "" || itemIDs[item.ID] != "" || !validText(item.Title, 640) || len(item.Description)+len(item.Acceptance) > 65536 || len(item.Labels) > 30 {
+	for _, thread := range input.Items {
+		if thread.ID == "" || itemIDs[thread.ID] != "" || !validText(thread.Title, 640) || len(thread.Description)+len(thread.Acceptance) > 65536 || len(thread.Labels) > 30 {
 			return out, fmt.Errorf("Invalid item import")
 		}
 		refs := []string{}
-		for _, key := range item.Collections {
+		for _, key := range thread.Collections {
 			if ids[key] == "" {
 				return out, fmt.Errorf("Collection reference is missing from import")
 			}
@@ -79,27 +79,27 @@ func (s *Store) Import(user, project string, input PlanningExport) (PlanningExpo
 				refs = append(refs, ids[key])
 			}
 		}
-		old := item.ID
-		item.ID = id()
-		itemIDs[old] = item.ID
-		item.Project = project
-		item.Version = 1
-		item.ContentVersion = 1
-		item.Collections = refs
-		item.Status = "draft"
-		item.Deleted = false
-		item.Updated = now()
-		if item.Priority != "" && item.Priority != "P1" && item.Priority != "P2" && item.Priority != "P3" {
+		old := thread.ID
+		thread.ID = id()
+		itemIDs[old] = thread.ID
+		thread.Project = project
+		thread.Version = 1
+		thread.ContentVersion = 1
+		thread.Collections = refs
+		thread.Status = "draft"
+		thread.Deleted = false
+		thread.Updated = now()
+		if thread.Priority != "" && thread.Priority != "P1" && thread.Priority != "P2" && thread.Priority != "P3" {
 			return out, fmt.Errorf("Invalid priority")
 		}
-		item.Assignee = ""
-		if err = AssignNumber(context.Background(), tx, &item); err != nil {
+		thread.Assignee = ""
+		if err = AssignNumber(context.Background(), tx, &thread); err != nil {
 			return out, err
 		}
-		if err = saveObject(tx, "item", item.ID, project, "", 1, item); err != nil {
+		if err = saveObject(tx, "item", thread.ID, project, "", 1, thread); err != nil {
 			return out, err
 		}
-		out.Items = append(out.Items, item)
+		out.Items = append(out.Items, thread)
 	}
 	for _, v := range input.Views {
 		if err = validateView(v); err != nil {
@@ -152,8 +152,8 @@ func (s *Store) Import(user, project string, input PlanningExport) (PlanningExpo
 func MarkdownExport(value PlanningExport) string {
 	var out strings.Builder
 	out.WriteString("# Project planning\n\n")
-	for _, item := range value.Items {
-		fmt.Fprintf(&out, "## %s\n\n%s\n\n### Acceptance\n\n%s\n\n- Status: %s\n- Priority: %s\n- Item: %s\n\n", strings.ReplaceAll(item.Title, "\n", " "), item.Description, item.Acceptance, item.Status, item.Priority, item.ID)
+	for _, thread := range value.Items {
+		fmt.Fprintf(&out, "## %s\n\n%s\n\n### Acceptance\n\n%s\n\n- Status: %s\n- Priority: %s\n- Thread: %s\n\n", strings.ReplaceAll(thread.Title, "\n", " "), thread.Description, thread.Acceptance, thread.Status, thread.Priority, thread.ID)
 	}
 	return out.String()
 }

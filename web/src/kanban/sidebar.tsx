@@ -4,11 +4,11 @@ import type { Chat } from "../types";
 import type { Translator } from "../i18n";
 import { boardPath } from "./client";
 import { useBoardData } from "./data";
-import type { Board, Item } from "./types";
+import type { Board, Thread } from "./types";
 import { useRelatedChats } from "./related-chats";
 import "./sidebar.css";
 
-export function useItemNavigation(scope: string) {
+export function useThreadNavigation(scope: string) {
   const key = "spool.kanban-navigation:" + scope;
   const [state, setState] = useState<{ key: string; projects: string[] }>(
     () => {
@@ -42,7 +42,7 @@ export function useItemNavigation(scope: string) {
   ] as const;
 }
 
-export function ItemSessionTree({
+export function ThreadSessionTree({
   project,
   account,
   canCreate,
@@ -53,7 +53,7 @@ export function ItemSessionTree({
   project: string;
   account: string;
   canCreate: boolean;
-  onNew: (item: Item) => void;
+  onNew: (thread: Thread) => void;
   renderChat: (chat: Chat) => React.ReactNode;
   t: Translator;
 }) {
@@ -65,11 +65,11 @@ export function ItemSessionTree({
     <div className="kanban-session-tree">
       {board.error && <p role="alert">{board.error}</p>}
       {board.data?.items.map((raw) => (
-        <ItemTreeRow
+        <ThreadTreeRow
           key={raw.id}
           project={project}
           account={account}
-          item={{
+          thread={{
             ...raw,
             labels: raw.labels ?? [],
             collections: raw.collections ?? [],
@@ -81,7 +81,7 @@ export function ItemSessionTree({
         />
       ))}
       {board.data?.items.length === 0 && (
-        <p className="nav-empty">{t("No active Kanban items")}</p>
+        <p className="nav-empty">{t("No active threads")}</p>
       )}
       {!board.data && !board.error && (
         <p className="nav-empty">{t("Loading…")}</p>
@@ -95,20 +95,20 @@ export function ItemSessionTree({
 
 function ItemChats({
   project,
-  item,
+  thread,
   account,
   open,
   renderChat,
   t,
 }: {
   project: string;
-  item: string;
+  thread: string;
   account: string;
   open: boolean;
   renderChat: (chat: Chat) => React.ReactNode;
   t: Translator;
 }) {
-  const chats = useRelatedChats(project, item, account, open);
+  const chats = useRelatedChats(project, thread, account, open);
   return (
     <div>
       {chats.error && <p role="alert">{chats.error}</p>}
@@ -128,10 +128,10 @@ function ItemChats({
   );
 }
 
-function ItemTreeRow({
+function ThreadTreeRow({
   project,
   account,
-  item,
+  thread,
   canCreate,
   onNew,
   renderChat,
@@ -139,9 +139,9 @@ function ItemTreeRow({
 }: {
   project: string;
   account: string;
-  item: Item;
+  thread: Thread;
   canCreate: boolean;
-  onNew: (item: Item) => void;
+  onNew: (thread: Thread) => void;
   renderChat: (chat: Chat) => React.ReactNode;
   t: Translator;
 }) {
@@ -149,26 +149,26 @@ function ItemTreeRow({
   const id = useId();
   return (
     <div className="kanban-item">
-      <div className="kanban-item-row">
+      <div className="kanban-thread-row">
         <button
           type="button"
           id={id + "-toggle"}
-          className="kanban-item-toggle"
+          className="kanban-thread-toggle"
           aria-expanded={open}
           aria-controls={id + "-chats"}
           onClick={() => setOpen((value) => !value)}
         >
           <ChevronRight size={12} />
-          <span title={`#${item.number} ${item.title}`}>
-            #{item.number} {item.title}
+          <span title={`#${thread.number} ${thread.title}`}>
+            #{thread.number} {thread.title}
           </span>
         </button>
         <button
           type="button"
-          className="kanban-item-new icon"
+          className="kanban-thread-new icon"
           disabled={!canCreate}
-          aria-label={t("New chat for {item}", { item: `#${item.number}` })}
-          onClick={() => onNew(item)}
+          aria-label={t("New chat for {thread}", { thread: `#${thread.number}` })}
+          onClick={() => onNew(thread)}
         >
           <Plus size={13} />
         </button>
@@ -181,7 +181,7 @@ function ItemTreeRow({
       >
         <ItemChats
           project={project}
-          item={item.id}
+          thread={thread.id}
           account={account}
           open={open}
           renderChat={renderChat}

@@ -282,7 +282,7 @@ func scanSession(row interface{ Scan(...any) error }) (chatmodel.Session, error)
 	var s chatmodel.Session
 	var itemIDs string
 	err := row.Scan(&s.ID, &s.UserID, &s.ProjectID, &s.Title, &s.Backend, &s.NativeSessionID, &s.NativeSessionPath, &s.Model, &s.ReasoningEffort, &s.PermissionMode, &s.Status, &s.CreatedAt, &s.UpdatedAt, &s.LocalSession, &s.ProjectPlugin, &itemIDs, &s.Delegated)
-	_ = json.Unmarshal([]byte(itemIDs), &s.KanbanItemIDs)
+	_ = json.Unmarshal([]byte(itemIDs), &s.KanbanThreadIDs)
 	s.OriginKind = "user"
 	if s.LocalSession {
 		s.OriginKind = "local"
@@ -406,10 +406,10 @@ func (s *Store) createSessionWithPlugin(user, project string, backend chatmodel.
 		return v, err
 	}
 	if len(itemIDs) > 0 {
-		if err := linkKanbanItems(context.Background(), tx, v.ProjectID, v.ID, itemIDs); err != nil {
+		if err := linkKanbanThreads(context.Background(), tx, v.ProjectID, v.ID, itemIDs); err != nil {
 			return v, err
 		}
-		v.KanbanItemIDs = itemIDs
+		v.KanbanThreadIDs = itemIDs
 	}
 	return v, s.notify(tx.Commit(), changeNavigation)
 }
@@ -588,7 +588,7 @@ func (s *Store) beginSubmittedTurn(ctx context.Context, id string, backend chatm
 		return chatmodel.Turn{}, err
 	}
 	if message.kanbanReferences && v.ProjectPlugin == "" && !v.AutomationChat {
-		if err := linkKanbanReferences(ctx, tx, v.ProjectID, id, message.KanbanItemIDs); err != nil {
+		if err := linkKanbanReferences(ctx, tx, v.ProjectID, id, message.KanbanThreadIDs); err != nil {
 			return chatmodel.Turn{}, err
 		}
 	}

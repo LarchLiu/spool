@@ -21,16 +21,16 @@ func TestKanbanWorksWithoutExecutionSubsystem(t *testing.T) {
 	cookie, csrf := loginRequest(t, a, owner.Username)
 	viewerCookie, viewerCSRF := loginRequest(t, a, viewer.Username)
 	base := "/api/project-plugins/" + project.ID + "/kanban"
-	var item kanban.Item
+	var thread kanban.Thread
 	response := apiRequest(a, "POST", base+"/items", `{"title":"Plan release","description":"schedule review","status":"ready","priority":"P1"}`, cookie, csrf)
-	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &item) != nil || item.ID == "" || item.Labels == nil || item.Collections == nil {
+	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &thread) != nil || thread.ID == "" || thread.Labels == nil || thread.Collections == nil {
 		t.Fatalf("create: %d %s", response.Code, response.Body.String())
 	}
 	for _, status := range []string{"running", "review", "done", "canceled", "draft"} {
-		item.Status = status
-		body, _ := json.Marshal(item)
+		thread.Status = status
+		body, _ := json.Marshal(thread)
 		response = apiRequest(a, "POST", base+"/items", string(body), cookie, csrf)
-		if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &item) != nil || item.Status != status {
+		if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &thread) != nil || thread.Status != status {
 			t.Fatalf("manual status %s: %d %s", status, response.Code, response.Body.String())
 		}
 	}

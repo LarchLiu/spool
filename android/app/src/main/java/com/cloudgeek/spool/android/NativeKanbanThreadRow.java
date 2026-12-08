@@ -8,13 +8,13 @@ import android.view.accessibility.AccessibilityManager;
 import android.widget.Button;
 import android.widget.LinearLayout;
 
-/** Item disclosure and its independent new-chat action, with touch and pointer controls. */
-final class NativeKanbanItemRow extends LinearLayout {
+/** Thread disclosure and its independent new-chat action, with touch and pointer controls. */
+final class NativeKanbanThreadRow extends LinearLayout {
     final Button toggle;
     final NativeUi.IconButton create;
     private boolean pointerHovered, touchControls;
 
-    NativeKanbanItemRow(NativeUi ui, String title, String createLabel, boolean expanded,
+    NativeKanbanThreadRow(NativeUi ui, String title, String createLabel, boolean expanded,
                        boolean canCreate, Runnable expand, Runnable newChat) {
         super(ui.context);
         setGravity(Gravity.CENTER_VERTICAL);

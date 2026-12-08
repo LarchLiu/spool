@@ -191,15 +191,15 @@ func (a *App) childAgentMessageCapabilities(grant agentMCPGrant) []codeModeCapab
 	if grant.messageTask.peer != localAgentServer {
 		return caps
 	}
-	// Local children can read only cards inherited in their own chat, not the
+	// Local children can read only threads inherited in their own chat, not the
 	// whole board. Do not advertise it to unrelated or remote child sessions.
 	var linked bool
 	if err := a.store.db.QueryRowContext(grant.ctx, `SELECT EXISTS(SELECT 1 FROM kanban_item_chats WHERE session_id=?)`, grant.chat).Scan(&linked); err != nil || !linked {
 		return caps
 	}
 	return append(caps, codeModeCapability{
-		ID: "kanban.read", Menu: codeModeCardsMenu, Access: "read",
-		Summary:   "Read a linked card inherited from the parent conversation. " + kanbanReadSummary,
+		ID: "kanban.read", Menu: codeModeThreadsMenu, Access: "read",
+		Summary:   "Read a linked thread inherited from the parent conversation. " + kanbanReadSummary,
 		Signature: kanbanReadSignature, InputSchema: codeModeSchema(kanbanReadFields(), "id"),
 		Call: func(ctx context.Context, raw json.RawMessage) (any, error) {
 			var input kanbanReadInput
@@ -226,7 +226,7 @@ func (a *App) childAgentMessageCapabilities(grant agentMCPGrant) []codeModeCapab
 			if err != nil {
 				return nil, err
 			}
-			item, err := readKanbanItem(ctx, tx, project, input.ID)
+			item, err := readKanbanThread(ctx, tx, project, input.ID)
 			if err != nil {
 				return nil, err
 			}

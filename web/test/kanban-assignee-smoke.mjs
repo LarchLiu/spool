@@ -89,7 +89,7 @@ try {
         throw new Error(`Unexpected API request: ${pathname}`);
       });
       await page.goto(server.resolvedUrls.local[0] + `kanban.html?project=${project.id}&account=${account}`);
-      const add = page.locator(".tf-board-content-header").getByRole("button", { name: "Add item", exact: true });
+      const add = page.locator(".tf-board-content-header").getByRole("button", { name: "Add thread", exact: true });
       await page.waitForFunction(() => !document.querySelector(".tf-board-content-header .tf-primary")?.disabled);
       await add.click();
       const detail = page.locator(".tf-item-detail");
@@ -132,7 +132,7 @@ try {
       assert.equal(writes.at(-1).status, "running");
       await row.filter({ hasText: "Unassigned" }).waitFor();
       if (width <= 720) await page.getByRole("button", { name: "Open sidebar", exact: true }).click();
-      const search = page.getByRole("textbox", { name: "Search items", exact: true });
+      const search = page.getByRole("textbox", { name: "Search threads", exact: true });
       await search.fill("no matching card");
       await row.waitFor({ state: "detached" });
       await search.fill("draft after");

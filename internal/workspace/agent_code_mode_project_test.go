@@ -239,13 +239,13 @@ func TestProjectCodeModeKanbanCards(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ref := created.(codeModeCardRef)
+	ref := created.(codeModeThreadRef)
 	if !model.ValidID(ref.ID) || ref.Version != 1 {
 		t.Fatalf("unexpected new card ref: %+v", ref)
 	}
 	// Simulate the existing Kanban editor modifying fields omitted from the
 	// Code Mode contract, then make a partial update from Code Mode.
-	item, err := store.SaveItem(u.ID, p.ID, kanban.Item{ID: ref.ID, Version: ref.Version, Title: "Review outline", Acceptance: "Use the newest draft", Assignee: u.ID, Labels: []string{"docs"}, Priority: "P2"})
+	item, err := store.SaveThread(u.ID, p.ID, kanban.Thread{ID: ref.ID, Version: ref.Version, Title: "Review outline", Acceptance: "Use the newest draft", Assignee: u.ID, Labels: []string{"docs"}, Priority: "P2"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -253,7 +253,7 @@ func TestProjectCodeModeKanbanCards(t *testing.T) {
 		return call("kanban.update", fmt.Sprintf(`{"id":%q,"version":%d,%s}`, id, version, fields))
 	}
 	updated, err := update(ref.ID, item.Version, `"status":"ready","description":"From code mode"`)
-	if err != nil || updated.(codeModeCardRef).Version != item.Version+1 {
+	if err != nil || updated.(codeModeThreadRef).Version != item.Version+1 {
 		t.Fatalf("updating card: %+v, %v", updated, err)
 	}
 	if _, err := update(ref.ID, item.Version, `"title":"Stale update"`); !errors.Is(err, kanban.ErrConflict) {
@@ -271,7 +271,7 @@ func TestProjectCodeModeKanbanCards(t *testing.T) {
 	if _, err := call("kanban.create", `{"status":"draft"}`); err == nil {
 		t.Fatal("creation accepted a missing title")
 	}
-	foreign, err := store.SaveItem(u.ID, other.ID, kanban.Item{Title: "Other project"})
+	foreign, err := store.SaveThread(u.ID, other.ID, kanban.Thread{Title: "Other project"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,14 +281,14 @@ func TestProjectCodeModeKanbanCards(t *testing.T) {
 	if _, err := call("kanban.create", `{"title":"A second card","status":"ready"}`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.SaveItem(u.ID, p.ID, kanban.Item{Title: "Deleted card", Deleted: true}); err != nil {
+	if _, err := store.SaveThread(u.ID, p.ID, kanban.Thread{Title: "Deleted card", Deleted: true}); err != nil {
 		t.Fatal(err)
 	}
 	v, err := call("kanban.list", `{"limit":1}`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	page := v.(kanban.Page[codeModeCardCard])
+	page := v.(kanban.Page[codeModeThreadPreview])
 	if len(page.Items) != 1 || page.Next != page.Items[0].ID {
 		t.Fatalf("first page is not bounded: %+v", page)
 	}
@@ -296,7 +296,7 @@ func TestProjectCodeModeKanbanCards(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	next := v.(kanban.Page[codeModeCardCard])
+	next := v.(kanban.Page[codeModeThreadPreview])
 	if len(next.Items) != 1 || next.Next != "" || next.Items[0].ID == page.Items[0].ID {
 		t.Fatalf("incorrect next page: %+v", next)
 	}
@@ -310,7 +310,7 @@ func TestProjectCodeModeKanbanCards(t *testing.T) {
 		}
 	}
 	if len(board.Items) != 2 || item.Version != ref.Version+2 || item.Status != "ready" || item.Description != "From code mode" || item.Assignee != u.ID || len(item.Labels) != 1 || item.Acceptance != "Use the newest draft" {
-		t.Fatalf("board item update changed unrelated data: %+v (%+v)", item, board)
+		t.Fatalf("board thread update changed unrelated data: %+v (%+v)", item, board)
 	}
 
 }
@@ -340,11 +340,11 @@ func TestProjectCodeModeCardEditsRecheckPermissionsInsideWriteTransaction(t *tes
 			a := &App{store: s}
 			grant := activateCodeModeProjectTestGrant(t, a, codeModeProjectTestGrant(t, s, user, project))
 			store := a.kanbanStore()
-			card, err := store.SaveItem(user.ID, project.ID, kanban.Item{Title: "Unchanged draft"})
+			card, err := store.SaveThread(user.ID, project.ID, kanban.Thread{Title: "Unchanged draft"})
 			if err != nil {
 				t.Fatal(err)
 			}
-			auth := a.codeModeCardWriteAuthorization(t.Context(), grant, project.ID)
+			auth := a.codeModeThreadWriteAuthorization(t.Context(), grant, project.ID)
 			check := auth.Check
 			// Inject the authoritative change after any preflight and confirm the
 			// write consults the board state in its own transaction.
@@ -357,11 +357,11 @@ func TestProjectCodeModeCardEditsRecheckPermissionsInsideWriteTransaction(t *tes
 				}
 				return check(ctx, tx)
 			}
-			if _, err := createCodeModeCard(t.Context(), store, user.ID, project.ID, json.RawMessage(`{"title":"New draft"}`), auth); !errors.Is(err, kanban.ErrPermission) {
+			if _, err := createCodeModeThread(t.Context(), store, user.ID, project.ID, json.RawMessage(`{"title":"New draft"}`), auth); !errors.Is(err, kanban.ErrPermission) {
 				t.Fatalf("create ignored the updated permission: %v", err)
 			}
 			patch := json.RawMessage(fmt.Sprintf(`{"id":%q,"version":%d,"title":"Patched"}`, card.ID, card.Version))
-			if _, err := updateCodeModeCard(t.Context(), store, user.ID, project.ID, patch, auth); !errors.Is(err, kanban.ErrPermission) {
+			if _, err := updateCodeModeThread(t.Context(), store, user.ID, project.ID, patch, auth); !errors.Is(err, kanban.ErrPermission) {
 				t.Fatalf("update ignored the updated permission: %v", err)
 			}
 			board, err := store.Board(user.ID, project.ID)
@@ -394,11 +394,11 @@ func TestProjectCodeModeFeatureDraftContract(t *testing.T) {
 		}
 	}
 	var actual struct {
-		Rejected int                           `json:"rejected"`
-		Created  codeModeCardRef               `json:"created"`
-		Edited   codeModeCardRef               `json:"edited"`
-		Before   kanban.Page[codeModeCardCard] `json:"before"`
-		After    kanban.Page[codeModeCardCard] `json:"after"`
+		Rejected int                                `json:"rejected"`
+		Created  codeModeThreadRef                  `json:"created"`
+		Edited   codeModeThreadRef                  `json:"edited"`
+		Before   kanban.Page[codeModeThreadPreview] `json:"before"`
+		After    kanban.Page[codeModeThreadPreview] `json:"after"`
 	}
 	execute(`
 		let rejected = 0;
@@ -430,7 +430,7 @@ func TestProjectCodeModeFeatureDraftContract(t *testing.T) {
 	}
 	before := actual.Before.Items[0]
 	description := "Export only the selected cards as CSV."
-	if before.codeModeCardRef != actual.Created || before.Status != "draft" || before.Title != "Export selected cards" || before.Description != description ||
+	if before.codeModeThreadRef != actual.Created || before.Status != "draft" || before.Title != "Export selected cards" || before.Description != description ||
 		before.Priority != "P1" || before.Acceptance != "- The CSV contains the selected cards." || before.AcceptanceTruncated {
 		t.Fatalf("unexpected new feature draft: %+v", before)
 	}
@@ -439,7 +439,7 @@ func TestProjectCodeModeFeatureDraftContract(t *testing.T) {
 	}
 	after := actual.After.Items[0]
 	prefix := "- " + strings.Repeat("a", 253)
-	if after.codeModeCardRef != actual.Edited || after.Acceptance != prefix || !after.AcceptanceTruncated || !utf8.ValidString(after.Acceptance) {
+	if after.codeModeThreadRef != actual.Edited || after.Acceptance != prefix || !after.AcceptanceTruncated || !utf8.ValidString(after.Acceptance) {
 		t.Fatalf("invalid acceptance preview after edit: %+v", after)
 	}
 	checkBoard := func(version int, wantAcceptance string) {
@@ -458,7 +458,7 @@ func TestProjectCodeModeFeatureDraftContract(t *testing.T) {
 		}
 	}
 	checkBoard(3, prefix+strings.Repeat("果", 2645)+"bb")
-	var cleared codeModeCardRef
+	var cleared codeModeThreadRef
 	execute(fmt.Sprintf(`return await api.call("kanban.update", {id: %q, version: %d, acceptance: ""});`, actual.Edited.ID, actual.Edited.Version), &cleared)
 	if cleared.ID != actual.Created.ID || cleared.Version != 4 {
 		t.Fatalf("unexpected cleared card ref: %+v", cleared)
@@ -474,7 +474,7 @@ func TestProjectCodeModeCardListBoundsEscapedText(t *testing.T) {
 	a := &App{store: s}
 	preview := strings.Repeat("<", 256)
 	for range 10 {
-		if _, err := a.kanbanStore().SaveItem(u.ID, p.ID, kanban.Item{
+		if _, err := a.kanbanStore().SaveThread(u.ID, p.ID, kanban.Thread{
 			Title: strings.Repeat("<", 640), Description: preview, Acceptance: preview,
 		}); err != nil {
 			t.Fatal(err)
@@ -487,7 +487,7 @@ func TestProjectCodeModeCardListBoundsEscapedText(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		page := v.(kanban.Page[codeModeCardCard])
+		page := v.(kanban.Page[codeModeThreadPreview])
 		encoded, err := json.Marshal(page)
 		if err != nil || len(encoded) > 64<<10 || len(page.Items) == 0 {
 			t.Fatalf("invalid list page: %d cards, %d JSON bytes, %v", len(page.Items), len(encoded), err)
@@ -519,30 +519,30 @@ func TestProjectCodeModeFiltersCardsAndReadsVersionedRequirements(t *testing.T) 
 	grant := codeModeProjectTestGrant(t, s, u, p)
 	a := &App{store: s}
 	store := a.kanbanStore()
-	cards := []kanban.Item{{Title: "Draft", Description: strings.Repeat("需求。", 800), Acceptance: "验证。"},
+	cards := []kanban.Thread{{Title: "Draft", Description: strings.Repeat("需求。", 800), Acceptance: "验证。"},
 		{Title: "Ready", Status: "ready"}, {Title: "Archived", Archived: true}, {Title: "Deleted", Deleted: true}}
 	for i, card := range cards {
 		var err error
-		cards[i], err = store.SaveItem(u.ID, p.ID, card)
+		cards[i], err = store.SaveThread(u.ID, p.ID, card)
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
-	foreign, err := store.SaveItem(u.ID, other.ID, kanban.Item{Title: "Foreign draft"})
+	foreign, err := store.SaveThread(u.ID, other.ID, kanban.Thread{Title: "Foreign draft"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	caps := projectCapabilityMap(a, grant)
 	for _, filter := range []struct {
 		status    string
-		card      kanban.Item
+		card      kanban.Thread
 		truncated bool
 	}{{"draft", cards[0], true}, {"ready", cards[1], false}} {
 		value, err := caps["kanban.list"].Call(t.Context(), json.RawMessage(fmt.Sprintf(`{"status":%q,"limit":1}`, filter.status)))
 		if err != nil {
 			t.Fatal(err)
 		}
-		page := value.(kanban.Page[codeModeCardCard])
+		page := value.(kanban.Page[codeModeThreadPreview])
 		if len(page.Items) != 1 || page.Items[0].ID != filter.card.ID || page.Next != "" || page.Items[0].DescriptionTruncated != filter.truncated {
 			t.Fatalf("unexpected %s page: %+v", filter.status, page)
 		}
@@ -564,7 +564,7 @@ func TestProjectCodeModeFiltersCardsAndReadsVersionedRequirements(t *testing.T) 
 		t.Fatalf("description paging lost data: %v", err)
 	}
 	card.Acceptance = "Updated acceptance criteria"
-	if _, err := store.SaveItem(u.ID, p.ID, card); err != nil {
+	if _, err := store.SaveThread(u.ID, p.ID, card); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := read(t.Context(), json.RawMessage(more)); !errors.Is(err, kanban.ErrConflict) {

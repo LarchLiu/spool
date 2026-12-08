@@ -34,7 +34,7 @@ final class NativeKanbanWorkspace extends Dialog {
   private int loadGeneration, loadingDepth, displayedDepth;
   private String lastValue = "";
   Consumer<String> openSession = id -> {};
-  Consumer<JSONObject> newItemChat = item -> {};
+  Consumer<JSONObject> newThreadChat = thread -> {};
   Consumer<String> openExternal = url -> {};
   private int epoch, detailsGeneration;
   private JSONObject board;
@@ -327,8 +327,8 @@ final class NativeKanbanWorkspace extends Dialog {
     for (JSONArray group : new JSONArray[] {first, second}) {
       if (group == null) continue;
       for (int i = 0; i < group.length(); i++) {
-        JSONObject item = group.optJSONObject(i);
-        String id = item == null || item.isNull("id") ? "" : item.optString("id");
+        JSONObject thread = group.optJSONObject(i);
+        String id = thread == null || thread.isNull("id") ? "" : thread.optString("id");
         if (id.isEmpty() || seen.add(id)) items.put(group.opt(i));
       }
     }
@@ -612,7 +612,7 @@ final class NativeKanbanWorkspace extends Dialog {
     List<JSONObject> ordered = planningItems();
     LinearLayout actions = ui.row();
     actions.setPadding(0, ui.dp(16), 0, ui.dp(12));
-    String name = savedView == null ? ui.t("All items") : savedView.optString("name");
+    String name = savedView == null ? ui.t("All threads") : savedView.optString("name");
     JSONArray collections = board.optJSONArray("collections");
     if (savedView == null && collections != null)
       for (int i = 0; i < collections.length(); i++) {
@@ -635,9 +635,9 @@ final class NativeKanbanWorkspace extends Dialog {
     }
     contextSlot.addView(context, new FrameLayout.LayoutParams(-2, -2, Gravity.START | Gravity.CENTER_VERTICAL));
     actions.addView(contextSlot, new LinearLayout.LayoutParams(0, -2, 1));
-    Button add = ui.button(ui.t("Add item"), true, () -> itemForm(newPlanningItem("status", "draft")));
+    Button add = ui.button(ui.t("Add thread"), true, () -> threadForm(newPlanningThread("status", "draft")));
     ui.setButtonIcon(add, "plus", 15, false);
-    add.setContentDescription(ui.t("Add item"));
+    add.setContentDescription(ui.t("Add thread"));
     add.setEnabled(edit);
     actions.addView(add);
     NativeUi.IconButton more = ui.icon("more", 17, ui.t("More"), () -> {});
@@ -658,18 +658,18 @@ final class NativeKanbanWorkspace extends Dialog {
     List<String> groups = new ArrayList<>();
     if (groupBy.equals("status")) {
       groups.addAll(List.of("draft", "ready", "running", "review", "done"));
-      if (ordered.stream().anyMatch(item -> item.optString("status").equals("canceled")))
+      if (ordered.stream().anyMatch(thread -> thread.optString("status").equals("canceled")))
         groups.add("canceled");
     }
     else
-      for (JSONObject item : ordered)
-        if (!groups.contains(item.optString(groupBy))) groups.add(item.optString(groupBy));
+      for (JSONObject thread : ordered)
+        if (!groups.contains(thread.optString(groupBy))) groups.add(thread.optString(groupBy));
     if (!groupBy.equals("status")) Collections.sort(groups);
     Map<String, List<JSONObject>> grouped = new LinkedHashMap<>();
     for (String state : groups) grouped.put(state, new ArrayList<>());
-    for (JSONObject item : ordered) {
-      List<JSONObject> group = grouped.get(item.optString(groupBy));
-      if (group != null) group.add(item);
+    for (JSONObject thread : ordered) {
+      List<JSONObject> group = grouped.get(thread.optString(groupBy));
+      if (group != null) group.add(thread);
     }
     if (boardView.equals("kanban")) {
       NativeKanbanPager pager = new NativeKanbanPager(ui, groups, kanbanGroup, state -> {
@@ -687,7 +687,7 @@ final class NativeKanbanWorkspace extends Dialog {
         header.addView(ui.text(String.valueOf(grouped.get(state).size()), 11, ui.muted), countBounds);
         header.setMinimumHeight(ui.dp(24));
         if (!groupBy.equals("status") || state.equals("draft") || state.equals("ready")) {
-          NativeUi.IconButton addItem = ui.icon("plus", 16, ui.t("Add item"), () -> itemForm(newPlanningItem(groupBy, state)));
+          NativeUi.IconButton addItem = ui.icon("plus", 16, ui.t("Add thread"), () -> threadForm(newPlanningThread(groupBy, state)));
           addItem.setEnabled(edit);
           header.addView(addItem);
         }
@@ -696,7 +696,7 @@ final class NativeKanbanWorkspace extends Dialog {
         column.addView(header, headerBounds);
         ScrollView cards = new ScrollView(ui.context);
         LinearLayout content = ui.column();
-        for (JSONObject item : grouped.get(state)) planningCard(content, item);
+        for (JSONObject thread : grouped.get(state)) planningCard(content, thread);
         cards.addView(content);
         column.addView(cards, new LinearLayout.LayoutParams(-1, 0, 1));
         return column;
@@ -715,8 +715,8 @@ final class NativeKanbanWorkspace extends Dialog {
     if (!listPath.equals(loadPath())) return items;
     JSONArray values = board.optJSONArray("items");
     if (values != null) for (int i = 0; i < values.length(); i++) {
-      JSONObject item = values.optJSONObject(i);
-      if (item != null && !item.optBoolean("archived")) items.add(item);
+      JSONObject thread = values.optJSONObject(i);
+      if (thread != null && !thread.optBoolean("archived")) items.add(thread);
     }
     items.sort((a, b) -> {
       if (sortBy.equals("manual")) return Integer.compare(orderIndex(a.optString("id")), orderIndex(b.optString("id")));
@@ -783,12 +783,12 @@ final class NativeKanbanWorkspace extends Dialog {
 
   private int planningColumnWidth(String key) { return ui.dp(key.equals("title") ? 220 : key.equals("assignee") || key.equals("labels") ? 160 : 120); }
 
-  private String planningValue(JSONObject item, String key) {
-    String value = item.optString(key);
+  private String planningValue(JSONObject thread, String key) {
+    String value = thread.optString(key);
     switch (key) {
       case "status": return ui.t(planningStatus(value));
       case "assignee": return value.equals(account) ? ui.t("Assigned to me") : assigneeName(value);
-      case "labels": return join(item.optJSONArray("labels"), " · ");
+      case "labels": return join(thread.optJSONArray("labels"), " · ");
       default: return value;
     }
   }
@@ -819,17 +819,17 @@ final class NativeKanbanWorkspace extends Dialog {
     table.addView(ui.divider());
     ScrollView rows = new ScrollView(ui.context);
     LinearLayout content = ui.column();
-    for (JSONObject item : items) {
+    for (JSONObject thread : items) {
       LinearLayout row = ui.row();
-      row.setContentDescription(itemSummary(item));
+      row.setContentDescription(itemSummary(thread));
       row.setBackground(ui.states(ui.surface, 0, 0, ui.hover, ui.surface));
-      row.setOnClickListener(view -> itemForm(item));
+      row.setOnClickListener(view -> threadForm(thread));
       ui.focusOnPress(row); ui.buttonKeys(row);
       for (int i = 0; i < visibleColumns.length(); i++) {
         String key = visibleColumns.optString(i);
         FrameLayout cell = new FrameLayout(ui.context);
         cell.setPadding(ui.dp(10), ui.dp(12), ui.dp(10), ui.dp(12));
-        TextView value = key.equals("status") ? planningBadge(item.optString("status")) : ui.text(key.equals("title")?itemLabel(item):planningValue(item, key), 12, ui.text);
+        TextView value = key.equals("status") ? planningBadge(thread.optString("status")) : ui.text(key.equals("title")?itemLabel(thread):planningValue(thread, key), 12, ui.text);
         cell.addView(value, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_VERTICAL));
         row.addView(cell, new LinearLayout.LayoutParams(planningColumnWidth(key), -2));
       }
@@ -844,7 +844,7 @@ final class NativeKanbanWorkspace extends Dialog {
     body.addView(horizontal, bounds);
   }
 
-  private JSONObject newPlanningItem(String group, String value) {
+  private JSONObject newPlanningThread(String group, String value) {
     return object(
         "status", "draft", "priority", priority.isEmpty() ? "P2" : priority,
         "assignee", assignee.isEmpty() ? account : assignee,
@@ -852,17 +852,17 @@ final class NativeKanbanWorkspace extends Dialog {
         group, value);
   }
 
-  private void planningCard(LinearLayout column, JSONObject item) {
+  private void planningCard(LinearLayout column, JSONObject thread) {
     LinearLayout card = ui.padded(13, 13);
     card.setBackground(ui.shape(ui.surface, 7, ui.line));
-    TextView title = ui.text(itemLabel(item), 13, ui.text);
+    TextView title = ui.text(itemLabel(thread), 13, ui.text);
     ui.typography(title, 13, ui.text, 500);
     ui.lineHeight(title, 1.6f);
     card.addView(title);
-    String owner = item.optString("assignee");
+    String owner = thread.optString("assignee");
     LinearLayout metadata = ui.row();
     metadata.setPadding(0, ui.dp(10), 0, 0);
-    TextView priorityLabel = ui.text(item.optString("priority"), 10, ui.muted);
+    TextView priorityLabel = ui.text(thread.optString("priority"), 10, ui.muted);
     priorityLabel.setPadding(ui.dp(5), 0, ui.dp(5), 0);
     priorityLabel.setBackground(ui.shape(ui.surface, 4, ui.line));
     metadata.addView(priorityLabel);
@@ -872,7 +872,7 @@ final class NativeKanbanWorkspace extends Dialog {
     ownerLabel.setEllipsize(android.text.TextUtils.TruncateAt.END);
     metadata.addView(ownerLabel, new LinearLayout.LayoutParams(0, -2, 1));
     card.addView(metadata);
-    String labels = join(item.optJSONArray("labels"));
+    String labels = join(thread.optJSONArray("labels"));
     if (!labels.isEmpty()) {
       TextView tags = ui.text(labels, 10, ui.muted);
       tags.setPadding(0, ui.dp(8), 0, 0);
@@ -882,12 +882,12 @@ final class NativeKanbanWorkspace extends Dialog {
     if (board.optBoolean("can_edit")) {
       LinearLayout order = ui.row();
       order.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
-      order.addView(ui.icon("arrow_up", 13, ui.t("Move up"), () -> moveItem(item, -1)));
-      order.addView(ui.icon("arrow_down", 13, ui.t("Move down"), () -> moveItem(item, 1)));
+      order.addView(ui.icon("arrow_up", 13, ui.t("Move up"), () -> moveItem(thread, -1)));
+      order.addView(ui.icon("arrow_down", 13, ui.t("Move down"), () -> moveItem(thread, 1)));
       card.addView(order);
     }
-    card.setContentDescription(itemSummary(item));
-    card.setOnClickListener(view -> itemForm(item));
+    card.setContentDescription(itemSummary(thread));
+    card.setOnClickListener(view -> threadForm(thread));
     ui.focusOnPress(card);
     ui.buttonKeys(card);
     LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
@@ -898,7 +898,7 @@ final class NativeKanbanWorkspace extends Dialog {
   private void planningActions(View anchor) {
     NativePopover menu = NativePopover.actions(ui);
     if (board.optBoolean("can_edit"))
-      menu.actionOption(ui.t("Extract as items"), "list_todo", false, true, this::extractItems);
+      menu.actionOption(ui.t("Extract as threads"), "list_todo", false, true, this::extractThreads);
     menu.actionOption(ui.t("Export"), "download", false, true, () -> exportPlanning(false));
     menu.actionOption(ui.t("Export Markdown"), "download", false, true, () -> exportPlanning(true));
     if (board.optBoolean("can_edit"))
@@ -923,12 +923,12 @@ final class NativeKanbanWorkspace extends Dialog {
     planningDrawer.show();
 
     boolean edit = board.optBoolean("can_edit");
-    EditText search = field(content, "Search items", query, false);
+    EditText search = field(content, "Search threads", query, false);
     search.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
     Runnable applySearch = () -> { query = search.getText().toString(); planningChanged(); };
     search.setOnEditorActionListener((view, action, event) -> { applySearch.run(); return true; });
     button(content, "Apply", applySearch);
-    button(content, "All items", () -> {
+    button(content, "All threads", () -> {
       collection = "";
       savedView = null;
       itemOrder = new JSONArray();
@@ -987,7 +987,7 @@ final class NativeKanbanWorkspace extends Dialog {
     button(content, "Save current view", this::saveView);
     if (edit) button(content, "New collection", this::collectionForm);
     JSONArray collections = board.optJSONArray("collections");
-    List<String> names = new ArrayList<>(List.of(ui.t("All items"))),
+    List<String> names = new ArrayList<>(List.of(ui.t("All threads"))),
         ids = new ArrayList<>(List.of(""));
     if (collections != null)
       for (int i = 0; i < collections.length(); i++) {
@@ -1110,8 +1110,8 @@ final class NativeKanbanWorkspace extends Dialog {
     JSONArray items = board == null ? null : board.optJSONArray("items");
     if (items != null)
       for (int i = 0; i < items.length(); i++) {
-        JSONObject item = items.optJSONObject(i);
-        if (item != null) ids.add(item.optString("assignee"));
+        JSONObject thread = items.optJSONObject(i);
+        if (thread != null) ids.add(thread.optString("assignee"));
       }
     ids.add(selected);
     return new ArrayList<>(ids);
@@ -1123,18 +1123,18 @@ final class NativeKanbanWorkspace extends Dialog {
     return names;
   }
 
-  private String itemLabel(JSONObject item) { return (item.optInt("number")>0?"#"+item.optInt("number")+" ":"")+item.optString("title"); }
+  private String itemLabel(JSONObject thread) { return (thread.optInt("number")>0?"#"+thread.optInt("number")+" ":"")+thread.optString("title"); }
 
-  private String itemSummary(JSONObject item) {
+  private String itemSummary(JSONObject thread) {
     if (!boardView.equals("table"))
-      return "#" + item.optInt("number") + " " + item.optString("title") + " · " + item.optString("priority");
+      return "#" + thread.optInt("number") + " " + thread.optString("title") + " · " + thread.optString("priority");
     List<String> values = new ArrayList<>();
     for (int i = 0; i < visibleColumns.length(); i++) {
       String key = visibleColumns.optString(i);
       values.add(
-          key.equals("status") ? ui.t(planningStatus(item.optString("status")))
-              : key.equals("assignee") ? (item.optString(key).equals(account) ? ui.t("Assigned to me") : assigneeName(item.optString(key)))
-              : key.equals("title") ? itemLabel(item) : key.equals("labels") ? join(item.optJSONArray("labels")) : item.optString(key));
+          key.equals("status") ? ui.t(planningStatus(thread.optString("status")))
+              : key.equals("assignee") ? (thread.optString(key).equals(account) ? ui.t("Assigned to me") : assigneeName(thread.optString(key)))
+              : key.equals("title") ? itemLabel(thread) : key.equals("labels") ? join(thread.optJSONArray("labels")) : thread.optString(key));
     }
     return String.join(" · ", values);
   }
@@ -1150,15 +1150,15 @@ final class NativeKanbanWorkspace extends Dialog {
     }
   }
 
-  private void extractItems() {
+  private void extractThreads() {
     editing = true;
     clearBody();
-    heading("Extract as items");
+    heading("Extract as threads");
     EditText markdown = field("Markdown checklist", "", true);
-    text(ui.t("Checklist extraction creates planning items."));
+    text(ui.t("Checklist extraction creates threads."));
     String request = java.util.UUID.randomUUID().toString();
     button(
-        "Create items",
+        "Create threads",
         () ->
             save(
                 "/api/project-plugins/" + planningProject() + "/kanban/extract-items",
@@ -1309,47 +1309,47 @@ final class NativeKanbanWorkspace extends Dialog {
         });
   }
 
-  private void itemForm(JSONObject item) {
+  private void threadForm(JSONObject thread) {
     editing = true;
     clearBody();
-    heading("Item details");
-    if (!item.optString("id").isEmpty()) {
-      body.addView(ui.bold(itemLabel(item),14));
+    heading("Thread details");
+    if (!thread.optString("id").isEmpty()) {
+      body.addView(ui.bold(itemLabel(thread),14));
       int details = detailsGeneration;
-      Button newChat=ui.button(ui.t("New chat for {item}","item","#"+item.optInt("number")),true,()->{});
+      Button newChat=ui.button(ui.t("New chat for {thread}","thread","#"+thread.optInt("number")),true,()->{});
       newChat.setOnClickListener(view -> {
         if (closed || !editing || busy || details != detailsGeneration || !newChat.isEnabled()) return;
-        newItemChat.accept(item);
+        newThreadChat.accept(thread);
       });
       newChat.setEnabled(board.optBoolean("can_create",board.optBoolean("can_edit")));body.addView(newChat);
       LinearLayout related=ui.column();body.addView(related);related.addView(ui.bold(ui.t("Related chats"),13));
-      loadRelatedChats(item.optString("id"),related,"");
+      loadRelatedChats(thread.optString("id"),related,"");
     }
-    if (board.optBoolean("can_edit") && !item.optString("id").isEmpty()) {
+    if (board.optBoolean("can_edit") && !thread.optString("id").isEmpty()) {
       button(
-          "Copy item",
+          "Copy thread",
           () -> {
-            JSONObject next = copy(item);
+            JSONObject next = copy(thread);
             next.remove("id");
             next.remove("version");
             try {
               next.put("status", "draft");
             } catch (JSONException ignored) {
             }
-            itemForm(next);
+            threadForm(next);
           });
       button(
           "Delete",
           () -> {
-            JSONObject next = copy(item);
+            JSONObject next = copy(thread);
             try {
               next.put("deleted", true);
             } catch (JSONException ignored) {
             }
             save("/api/project-plugins/" + planningProject() + "/kanban/items", next, this::load);
           });
-      button("Move up", () -> moveItem(item, -1));
-      button("Move down", () -> moveItem(item, 1));
+      button("Move up", () -> moveItem(thread, -1));
+      button("Move down", () -> moveItem(thread, 1));
     }
     button(
         "Back",
@@ -1357,15 +1357,15 @@ final class NativeKanbanWorkspace extends Dialog {
           editing = false;
           render();
         });
-    EditText title = field("Title", item.optString("title"), false),
-        description = field("Description", item.optString("description"), true),
-        acceptance = field("Acceptance criteria", item.optString("acceptance"), true),
-        labels = field("Labels", join(item.optJSONArray("labels")), false);
-    List<String> assigneeIDs = assigneeIDs(item.optString("assignee"));
-    NativeSelect assignee = choices("Assignee", assigneeNames(assigneeIDs), assigneeIDs, item.optString("assignee"));
+    EditText title = field("Title", thread.optString("title"), false),
+        description = field("Description", thread.optString("description"), true),
+        acceptance = field("Acceptance criteria", thread.optString("acceptance"), true),
+        labels = field("Labels", join(thread.optJSONArray("labels")), false);
+    List<String> assigneeIDs = assigneeIDs(thread.optString("assignee"));
+    NativeSelect assignee = choices("Assignee", assigneeNames(assigneeIDs), assigneeIDs, thread.optString("assignee"));
     assigneeInput = assignee;
     List<String> states = new ArrayList<>(List.of("draft", "ready"));
-    if (!item.optString("id").isEmpty()) states.addAll(List.of("running", "review", "done", "canceled"));
+    if (!thread.optString("id").isEmpty()) states.addAll(List.of("running", "review", "done", "canceled"));
     List<String> stateNames = new ArrayList<>();
     for (String state : states) stateNames.add(ui.t(planningStatus(state)));
     NativeSelect
@@ -1374,13 +1374,13 @@ final class NativeKanbanWorkspace extends Dialog {
                 "Priority",
                 List.of("P1", "P2", "P3"),
                 List.of("P1", "P2", "P3"),
-                item.optString("priority", "P2")),
+                thread.optString("priority", "P2")),
         status =
             choices(
                 "Status",
                 stateNames,
                 states,
-                item.optString("status", "draft"));
+                thread.optString("status", "draft"));
     status.setEnabled(board.optBoolean("can_edit"));
     List<CheckBox> membership = new ArrayList<>();
     JSONArray collections = board.optJSONArray("collections");
@@ -1390,7 +1390,7 @@ final class NativeKanbanWorkspace extends Dialog {
         CheckBox box = new NativeCheckbox(ui);
         box.setText(c.optString("name"));
         box.setTag(c.optString("id"));
-        box.setChecked(contains(item.optJSONArray("collections"), c.optString("id")));
+        box.setChecked(contains(thread.optJSONArray("collections"), c.optString("id")));
         membership.add(box);
         body.addView(box);
       }
@@ -1398,7 +1398,7 @@ final class NativeKanbanWorkspace extends Dialog {
       button(
           "Save",
           () -> {
-            JSONObject next = copy(item);
+            JSONObject next = copy(thread);
             JSONArray refs = new JSONArray();
             for (CheckBox box : membership) if (box.isChecked()) refs.put(box.getTag());
             try {
@@ -1416,11 +1416,11 @@ final class NativeKanbanWorkspace extends Dialog {
             }
             save("/api/project-plugins/" + planningProject() + "/kanban/items", next, this::load);
           });
-      if (!item.optString("id").isEmpty())
+      if (!thread.optString("id").isEmpty())
         button(
             "Archive",
             () -> {
-              JSONObject next = copy(item);
+              JSONObject next = copy(thread);
               try {
                 next.put("archived", true);
               } catch (JSONException ignored) {
@@ -1430,21 +1430,21 @@ final class NativeKanbanWorkspace extends Dialog {
     }
   }
 
-  private void loadRelatedChats(String item,LinearLayout target,String cursor) {
-    read.read("/api/project-plugins/"+project+"/kanban/items/"+item+"/chats"+(cursor.isEmpty()?"":"?after="+android.net.Uri.encode(cursor)),(page,error)->{
+  private void loadRelatedChats(String thread,LinearLayout target,String cursor) {
+    read.read("/api/project-plugins/"+project+"/kanban/items/"+thread+"/chats"+(cursor.isEmpty()?"":"?after="+android.net.Uri.encode(cursor)),(page,error)->{
       if(closed||!target.isAttachedToWindow())return;
       if(error!=null){target.addView(ui.text(error.getMessage(),12,ui.error));return;}
       JSONArray chats=page==null?null:page.optJSONArray("items");
       if(chats==null||chats.length()==0)target.addView(ui.text(ui.t("No related chats"),12,ui.muted));
       if(chats!=null)for(int i=0;i<chats.length();i++){JSONObject chat=chats.optJSONObject(i);target.addView(ui.quietButton(chat.optString("title",ui.t("New chat")),()->openSession.accept(chat.optString("id"))));}
-      String next=page==null?"":page.optString("next_cursor");if(!next.isEmpty()){Button more=ui.quietButton(ui.t("Show more"),()->{});more.setOnClickListener(view->{target.removeView(more);loadRelatedChats(item,target,next);});target.addView(more);}
+      String next=page==null?"":page.optString("next_cursor");if(!next.isEmpty()){Button more=ui.quietButton(ui.t("Show more"),()->{});more.setOnClickListener(view->{target.removeView(more);loadRelatedChats(thread,target,next);});target.addView(more);}
     });
   }
-  private void moveItem(JSONObject item, int delta) {
+  private void moveItem(JSONObject thread, int delta) {
     if (busy || board == null || !board.optBoolean("can_edit")) return;
     List<String> order = new ArrayList<>();
     for (JSONObject value : planningItems()) order.add(value.optString("id"));
-    int index = order.indexOf(item.optString("id")), next = index + delta;
+    int index = order.indexOf(thread.optString("id")), next = index + delta;
     if (index < 0 || next < 0 || next >= order.size()) return;
     Collections.swap(order, index, next);
     itemOrder = new JSONArray(order);
@@ -1464,7 +1464,7 @@ final class NativeKanbanWorkspace extends Dialog {
       value =
           object(
               "name",
-              ui.t("All items"),
+              ui.t("All threads"),
               "schema_version",
               1,
               "type",
