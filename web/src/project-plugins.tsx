@@ -1,4 +1,10 @@
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
 import {
   AudioLines,
@@ -144,6 +150,25 @@ export function ProjectPluginActions({
   const dismissFallback = useCallback(() => setBlocked(null), []);
   const menu = useRef<HTMLDetailsElement>(null);
   const menuLabel = t("meetings.projectApps");
+  useEffect(() => {
+    const dismissOutside = (event: PointerEvent | FocusEvent) => {
+      const currentMenu = menu.current;
+      if (
+        currentMenu &&
+        currentMenu.open &&
+        !currentMenu.contains(event.target as Node) &&
+        !blocked
+      ) {
+        currentMenu.open = false;
+      }
+    };
+    document.addEventListener("pointerdown", dismissOutside);
+    document.addEventListener("focusin", dismissOutside);
+    return () => {
+      document.removeEventListener("pointerdown", dismissOutside);
+      document.removeEventListener("focusin", dismissOutside);
+    };
+  }, [blocked]);
   const links = (compact: boolean) =>
     projectPlugins.map((app) => {
       const href = projectPluginURL(app, project, account, server);
@@ -165,11 +190,15 @@ export function ProjectPluginActions({
               event.preventDefault();
               if (disabled) return;
               if (isDesktopChat()) {
-                if (compact && menu.current) menu.current.open = false;
+                if (compact && menu.current) {
+                  menu.current.open = false;
+                }
                 location.assign(desktopProjectPluginURL(app, project, account));
               } else {
                 const page = window.open(href, target);
-                if (page && compact && menu.current) menu.current.open = false;
+                if (page && compact && menu.current) {
+                  menu.current.open = false;
+                }
                 setBlocked(page ? null : { href, anchor: event.currentTarget });
                 if (page) {
                   try {
@@ -211,13 +240,6 @@ export function ProjectPluginActions({
           event.stopPropagation();
           event.currentTarget.open = false;
           event.currentTarget.querySelector("summary")?.focus();
-        }}
-        onBlur={(event) => {
-          if (
-            !event.currentTarget.contains(event.relatedTarget as Node) &&
-            !blocked
-          )
-            event.currentTarget.open = false;
         }}
       >
         <summary
