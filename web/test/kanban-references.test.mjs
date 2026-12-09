@@ -6,6 +6,7 @@ import {
   insertThreadReference,
   selectedThreadReferences,
   mergeThreadReferences,
+  optionalKanbanThreadIDs,
 } from "../src/kanban/references.ts";
 
 test("only explicit selections survive edits; plain numbers never create or revive them", () => {
@@ -96,5 +97,16 @@ test("multiline code spans and nested fences exclude completion and draft links"
   assert.equal(
     threadReferenceAt(afterUnmatched, afterUnmatched.length)?.query,
     "12",
+  );
+});
+
+test("optionalKanbanThreadIDs omits empty selections and deduplicates non-empty ones", () => {
+  assert.deepEqual(optionalKanbanThreadIDs(), {});
+  assert.deepEqual(optionalKanbanThreadIDs([]), {});
+  assert.deepEqual(optionalKanbanThreadIDs([{ id: "" }]), {});
+  assert.equal("kanban_item_ids" in optionalKanbanThreadIDs([]), false);
+  assert.deepEqual(
+    optionalKanbanThreadIDs([{ id: "one" }, { id: "one" }, { id: "two" }]),
+    { kanban_item_ids: ["one", "two"] },
   );
 });

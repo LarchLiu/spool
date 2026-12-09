@@ -4879,6 +4879,12 @@ public final class MainActivity extends Activity {
                 && (!NativeGoalCommand.trim(composer.getText().toString()).isEmpty() || !draft().files.isEmpty());
     }
 
+    // Older servers reject unknown JSON/multipart fields; omit kanban_item_ids unless selected.
+    private static JSONArray optionalKanbanIDs(List<JSONObject> threads) {
+        JSONArray ids = NativeKanbanMentions.selectedIDs(threads);
+        return ids.length() == 0 ? null : ids;
+    }
+
     // The native upload bridge carries multipart fields as strings.
     private static JSONObject multipartFields(JSONObject payload) {
         JSONObject fields = new JSONObject();
@@ -4908,7 +4914,7 @@ public final class MainActivity extends Activity {
         localDeliveries.add(local);
         final JSONObject payload = object("message", message, "backend", chat.optString("backend", backend), "model", model,
                 "reasoning_effort", effort, "permission_mode", permission, "delivery", steer ? "steer" : "queue", "client_message_id", local.id,
-                "kanban_item_ids", NativeKanbanMentions.selectedIDs(local.kanbanThreads));
+                "kanban_item_ids", optionalKanbanIDs(local.kanbanThreads));
         beginDelivery(true); goalError = "";
         submitted.text = ""; submitted.files.clear(); submitted.contextThreads.clear(); composer.setText("");
         renderFiles(); renderChat();
@@ -5171,7 +5177,7 @@ public final class MainActivity extends Activity {
         JSONObject optimisticVoice = object("id", voiceID, "url", "", "media_type", "audio/wav",
                 "size", recorded.wavBytes.length, "duration_ms", recorded.durationMs, "waveform", waveform);
         JSONObject payload = object("message", voice.message, "backend", options.backend(), "model", options.model(),
-                "kanban_item_ids", NativeKanbanMentions.selectedIDs(voice.kanbanThreads),
+                "kanban_item_ids", optionalKanbanIDs(voice.kanbanThreads),
                 "reasoning_effort", options.effort(), "permission_mode", options.permission(), "client_message_id", voice.id,
                 "voice_duration_ms", String.valueOf(recorded.durationMs), "voice_waveform", waveform.toString());
         String server = serverProfiles.selected;
@@ -5625,7 +5631,7 @@ public final class MainActivity extends Activity {
                         "message",
                         sending.message,
                         "kanban_item_ids",
-                        NativeKanbanMentions.selectedIDs(sending.kanbanThreads),
+                        optionalKanbanIDs(sending.kanbanThreads),
                         "backend",
                         backend,
                         "model",

@@ -164,7 +164,7 @@ import { AgentIcon } from "./agent-icon";
 import { ChatComposer, ChatComposerInput, ChatComposerControls, ComposerAttachmentTools, ComposerModelPicker } from "./chat-composer";
 import { useComposerHistory } from "./composer-history";
 import { useThreadMentions, useConversationThreads, ThreadMentionMenu, ThreadReferenceHeader } from "./kanban/thread-menu";
-import { insertThreadReference, selectedThreadReferences, mergeThreadReferences } from "./kanban/references";
+import { insertThreadReference, selectedThreadReferences, mergeThreadReferences, optionalKanbanThreadIDs } from "./kanban/references";
 import type { Thread as KanbanThread } from "./kanban/types";
 import { SlashCommandMenu } from "./slash-command-menu";
 import {
@@ -2326,7 +2326,7 @@ function App() {
       }
       const payload = {
         message,
-        kanban_item_ids: kanbanThreads.map(item => item.id),
+        ...optionalKanbanThreadIDs(kanbanThreads),
         backend,
         model,
         reasoning_effort: effort,
@@ -2336,7 +2336,8 @@ function App() {
       if (attached.length) {
         body = new FormData();
         for (const [key, value] of Object.entries(payload))
-          body.set(key, typeof value === "string" ? value : JSON.stringify(value));
+          if (value !== undefined)
+            body.set(key, typeof value === "string" ? value : JSON.stringify(value));
         for (const file of attached) body.append("files", file.file, file.name);
       }
 
@@ -2433,7 +2434,7 @@ function App() {
       if (!id || id.startsWith("pending-")) throw new Error("message was not sent");
       const payload = {
         message,
-        kanban_item_ids: local.kanbanThreads?.map(item => item.id) || [],
+        ...optionalKanbanThreadIDs(local.kanbanThreads),
         backend: accepted.backend,
         model,
         reasoning_effort: effort,
@@ -2445,7 +2446,8 @@ function App() {
       if (attached.length) {
         body = new FormData();
         for (const [key, value] of Object.entries(payload))
-          body.set(key, typeof value === "string" ? value : JSON.stringify(value));
+          if (value !== undefined)
+            body.set(key, typeof value === "string" ? value : JSON.stringify(value));
         for (const file of attached) body.append("files", file.file, file.name);
       }
       const v = await api<Chat>("/chats/" + id + "/messages", body);
@@ -2536,7 +2538,9 @@ function App() {
     function upload(target: string, targetBackend: Chat["backend"]) {
       const body = new FormData();
       if (message) body.set("message", message);
-      body.set("kanban_item_ids", JSON.stringify((kanbanThreads || []).map(item => item.id)));
+      const kanban = optionalKanbanThreadIDs(kanbanThreads);
+      if (kanban.kanban_item_ids)
+        body.set("kanban_item_ids", JSON.stringify(kanban.kanban_item_ids));
       body.set("backend", targetBackend);
       body.set("model", options.model);
       body.set("reasoning_effort", options.reasoning_effort);

@@ -222,7 +222,7 @@ final class NativeKanbanMentions implements NativeComposerCommands.ClientMenu {
 
     static JSONArray selectedIDs(List<JSONObject> items) {
         JSONArray ids=new JSONArray();Set<String> seen=new HashSet<>();
-        for(JSONObject thread:items)if(seen.add(thread.optString("id")))ids.put(thread.optString("id"));
+        if(items!=null)for(JSONObject thread:items){String id=thread.optString("id");if(!id.isEmpty()&&seen.add(id))ids.put(id);}
         return ids;
     }
 }

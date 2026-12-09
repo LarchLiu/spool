@@ -82,3 +82,11 @@ export function selectedThreadReferences<T extends { id: string; number: number 
 export function mergeThreadReferences<T extends { id: string }>(...groups: readonly (readonly T[])[]) {
   return [...new Map(groups.flat().map((thread) => [thread.id, thread])).values()];
 }
+
+// Older servers reject unknown JSON/multipart fields; omit kanban_item_ids unless selected.
+export function optionalKanbanThreadIDs(
+  threads?: readonly { id: string }[],
+): { kanban_item_ids: string[] } | Record<string, never> {
+  const ids = [...new Set((threads || []).map((item) => item.id).filter(Boolean))];
+  return ids.length ? { kanban_item_ids: ids } : {};
+}

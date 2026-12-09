@@ -442,6 +442,7 @@ public class MainActivityQueueTest {
             assertEquals("/api/chats/chat-one/messages", calls.get(0).get(1));
             JSONObject payload = new JSONObject(calls.get(0).get(2));
             assertEquals("queue", payload.getJSONObject("fields").getString("delivery"));
+            assertFalse(payload.getJSONObject("fields").has("kanban_item_ids"));
             assertEquals("Edited together with voice", payload.getJSONObject("fields").getString("message"));
             assertEquals("notes.txt", payload.getJSONArray("files").getJSONObject(0).getString("name"));
             assertArrayEquals(NativeVoiceRecorder.encodePCM16WAV(samples, NativeVoiceRecorder.SAMPLE_RATE),

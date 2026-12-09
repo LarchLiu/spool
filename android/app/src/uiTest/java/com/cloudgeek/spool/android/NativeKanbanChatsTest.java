@@ -230,7 +230,8 @@ public class NativeKanbanChatsTest {
             List<String> message = calls.stream().filter(call -> call.get(1).equals("/api/chats/created-chat/messages")).findFirst().orElseThrow();
             JSONObject body = new JSONObject(message.get(2));
             assertEquals("Solve this requirement", body.getString("message"));
-            assertEquals(remove ? "[]" : "[\"a\"]", body.getJSONArray("kanban_item_ids").toString());
+            if (remove) assertFalse(body.has("kanban_item_ids"));
+            else assertEquals("[\"a\"]", body.getJSONArray("kanban_item_ids").toString());
         }
     }
 
@@ -286,7 +287,7 @@ public class NativeKanbanChatsTest {
             List<String> request = MainActivityGoalTest.ShadowClient.calls.get(MainActivityGoalTest.ShadowClient.calls.size() - 1);
             assertEquals(List.of("POST", "/api/chats/chat-one/messages"), request.subList(0, 2));
             assertEquals("Use #log", lastPayload().getString("message"));
-            assertEquals(0,lastPayload().getJSONArray("kanban_item_ids").length());
+            assertFalse(lastPayload().has("kanban_item_ids"));
             assertEquals(delivery.equals("steer") ? "steer" : "", lastPayload().optString("delivery"));
         }
     }
@@ -323,7 +324,8 @@ public class NativeKanbanChatsTest {
             MainActivityGoalTest.ShadowClient.response=envelope(409,new JSONObject().put("error","Mock rejection"));h.io.run();
             JSONObject fields=upload?lastPayload().getJSONObject("fields"):lastPayload();
             assertEquals(expected,fields.getString("message"));
-            assertEquals(selected?"[\"a\"]":"[]",upload?fields.getString("kanban_item_ids"):fields.getJSONArray("kanban_item_ids").toString());
+            if(!selected)assertFalse(fields.has("kanban_item_ids"));
+            else assertEquals("[\"a\"]",upload?fields.getString("kanban_item_ids"):fields.getJSONArray("kanban_item_ids").toString());
         }
     }
 
