@@ -20,6 +20,15 @@ implementations and generated assets even when Desktop and Web share code.
 Apply and validate matching changes where needed, preserve intentional platform
 differences, and mention any relevant remaining inconsistency in the handoff.
 
+Server HTTP handlers reject unknown fields (`decodeJSON` enables
+`DisallowUnknownFields()`, and multipart handlers enforce a field allowlist).
+When adding a new optional field to an existing API request (JSON or multipart),
+clients must omit the key when it is empty or at its default value and include
+it only when the new feature is actually used — except where an explicit empty
+value is required to clear existing state on a compatible server. This keeps
+newer Desktop, Web/PWA, and Android clients working against older servers during
+staged upgrades without weakening server-side validation.
+
 ## Development And Test Storage
 
 Keep reusable caches separate from disposable test data. Use each tool's standard
