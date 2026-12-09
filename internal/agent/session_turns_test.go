@@ -348,3 +348,82 @@ func TestClaudeToolUseDoesNotCompleteTurnOrCountBackgroundTime(t *testing.T) {
 		t.Fatalf("wrong incomplete turn metadata: %+v, %v", turns, err)
 	}
 }
+
+func TestClaudeLocalModelCommandBeforeUserPromptDoesNotHijackTurnOrPriorDuration(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "claude.jsonl")
+	writeTitleRecords(t, path,
+		map[string]any{"type": "user", "uuid": "u1", "promptId": "p1", "timestamp": "2026-12-09T02:30:48.017Z", "message": map[string]any{"role": "user", "content": "First request"}},
+		map[string]any{"type": "assistant", "uuid": "a1", "parentUuid": "u1", "timestamp": "2026-12-09T02:31:18.017Z", "message": map[string]any{"role": "assistant", "model": "claude-test", "stop_reason": "end_turn", "content": []any{map[string]any{"type": "text", "text": "First reply"}}}},
+		map[string]any{"type": "user", "uuid": "caveat", "parentUuid": "a1", "promptId": "p2", "isMeta": true, "timestamp": "2026-12-09T02:46:48.392Z", "message": map[string]any{"role": "user", "content": "<local-command-caveat>The command below was run directly in Claude Code.</local-command-caveat>"}},
+		map[string]any{"type": "user", "uuid": "model-cmd", "parentUuid": "caveat", "promptId": "p2", "timestamp": "2026-12-09T02:46:48.392Z", "message": map[string]any{"role": "user", "content": "<command-name>/model</command-name>\n            <command-message>model</command-message>\n            <command-args>default</command-args>"}},
+		map[string]any{"type": "user", "uuid": "model-out", "parentUuid": "model-cmd", "promptId": "p2", "timestamp": "2026-12-09T02:46:48.392Z", "message": map[string]any{"role": "user", "content": "<local-command-stdout>Set model to `claude-test`</local-command-stdout>"}},
+		map[string]any{"type": "user", "uuid": "u2", "parentUuid": "model-out", "promptId": "p2", "timestamp": "2026-12-09T02:46:48.441Z", "message": map[string]any{"role": "user", "content": "commit 当前改动"}},
+		map[string]any{"type": "assistant", "uuid": "a2", "parentUuid": "u2", "timestamp": "2026-12-09T02:47:26.441Z", "message": map[string]any{"role": "assistant", "model": "claude-test", "stop_reason": "end_turn", "content": []any{map[string]any{"type": "text", "text": "Committed."}}}},
+	)
+	turns, err := IndexSessionTurns(chatmodel.BackendClaude, path, 0)
+	if err != nil || len(turns) != 2 {
+		t.Fatalf("unexpected turns: %+v, %v", turns, err)
+	}
+	if turns[0].ID != "u1" || turns[0].FinishedAt != nativeTimestamp("2026-12-09T02:31:18.017Z") {
+		t.Fatalf("local /model preamble polluted previous turn timing: %+v", turns[0])
+	}
+	if turns[1].ID != "u2" || turns[1].PromptID != "p2" || turns[1].StartedAt != nativeTimestamp("2026-12-09T02:46:48.441Z") {
+		t.Fatalf("local /model preamble hijacked next turn identity: %+v", turns[1])
+	}
+	first, err := ReadSessionTurn(chatmodel.BackendClaude, path, turns[0])
+	if err != nil || len(first.Parts) != 2 || first.Parts[0].Text != "First request" || first.Parts[1].Text != "First reply" {
+		t.Fatalf("previous turn leaked local command parts: %+v, %v", first, err)
+	}
+	second, err := ReadSessionTurn(chatmodel.BackendClaude, path, turns[1])
+	if err != nil || len(second.Parts) != 2 || second.Parts[0].Role != "user" || second.Parts[0].Text != "commit 当前改动" || second.Parts[1].Text != "Committed." {
+		t.Fatalf("second turn exposed model setting or shifted user message: %+v, %v", second, err)
+	}
+}
+
+func TestClaudeNewPromptPreambleSystemOutputAndEffortDoNotPollutePreviousTurn(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "claude.jsonl")
+	writeTitleRecords(t, path,
+		map[string]any{"type": "user", "uuid": "u1", "promptId": "p1", "timestamp": "2026-12-09T02:30:48.017Z", "message": map[string]any{"role": "user", "content": "First request"}},
+		map[string]any{"type": "assistant", "uuid": "a1", "parentUuid": "u1", "perTurnEffort": "medium", "timestamp": "2026-12-09T02:31:18.017Z", "message": map[string]any{"role": "assistant", "model": "claude-test", "stop_reason": "end_turn", "content": []any{map[string]any{"type": "text", "text": "First reply"}}}},
+		map[string]any{"type": "user", "uuid": "cost-cmd", "parentUuid": "a1", "promptId": "p2", "perTurnEffort": "max", "timestamp": "2026-12-09T02:46:48.392Z", "message": map[string]any{"role": "user", "content": "<command-name>/cost</command-name>\n            <command-message>cost</command-message>\n            <command-args></command-args>"}},
+		map[string]any{"type": "system", "subtype": "local_command", "uuid": "cost-out", "parentUuid": "cost-cmd", "promptId": "p2", "timestamp": "2026-12-09T02:46:48.395Z", "content": "<local-command-stdout>Total cost: $0.12</local-command-stdout>"},
+		map[string]any{"type": "user", "uuid": "u2", "parentUuid": "cost-out", "promptId": "p2", "timestamp": "2026-12-09T02:46:48.441Z", "message": map[string]any{"role": "user", "content": "Second request"}},
+		map[string]any{"type": "assistant", "uuid": "a2", "parentUuid": "u2", "timestamp": "2026-12-09T02:47:10.441Z", "message": map[string]any{"role": "assistant", "model": "claude-test", "stop_reason": "end_turn", "content": []any{map[string]any{"type": "text", "text": "Second reply"}}}},
+	)
+	turns, err := IndexSessionTurns(chatmodel.BackendClaude, path, 0)
+	if err != nil || len(turns) != 2 {
+		t.Fatalf("unexpected turns: %+v, %v", turns, err)
+	}
+	if turns[0].ID != "u1" || turns[0].FinishedAt != nativeTimestamp("2026-12-09T02:31:18.017Z") || turns[0].ReasoningEffort != "medium" {
+		t.Fatalf("new prompt preamble polluted previous turn metadata: %+v", turns[0])
+	}
+	if turns[1].ID != "u2" || turns[1].PromptID != "p2" {
+		t.Fatalf("control command /cost hijacked next turn: %+v", turns[1])
+	}
+	first, err := ReadSessionTurn(chatmodel.BackendClaude, path, turns[0])
+	if err != nil || len(first.Parts) != 2 || first.Parts[1].Text != "First reply" {
+		t.Fatalf("previous turn leaked new prompt system local_command output: %+v, %v", first, err)
+	}
+	second, err := ReadSessionTurn(chatmodel.BackendClaude, path, turns[1])
+	if err != nil || len(second.Parts) != 2 || second.Parts[0].Text != "Second request" || second.Parts[1].Text != "Second reply" {
+		t.Fatalf("second turn did not keep its user prompt and reply: %+v, %v", second, err)
+	}
+}
+
+func TestClaudeMetaOrTranscriptOnlyInterruptionDoesNotStopTurn(t *testing.T) {
+	for _, flag := range []string{"isMeta", "isVisibleInTranscriptOnly"} {
+		t.Run(flag, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "claude.jsonl")
+			interrupted := map[string]any{"type": "user", "uuid": "meta-int", "parentUuid": "a1", "promptId": "p1", flag: true, "timestamp": "2026-12-09T02:35:00.000Z", "message": map[string]any{"role": "user", "content": "[Request interrupted by user]"}}
+			writeTitleRecords(t, path,
+				map[string]any{"type": "user", "uuid": "u1", "promptId": "p1", "timestamp": "2026-12-09T02:30:00.000Z", "message": map[string]any{"role": "user", "content": "Work"}},
+				map[string]any{"type": "assistant", "uuid": "a1", "parentUuid": "u1", "timestamp": "2026-12-09T02:31:00.000Z", "message": map[string]any{"role": "assistant", "stop_reason": "end_turn", "content": "Done"}},
+				interrupted,
+			)
+			turns, err := IndexSessionTurns(chatmodel.BackendClaude, path, 0)
+			if err != nil || len(turns) != 1 || turns[0].Status != chatmodel.StatusCompleted || turns[0].FinishedAt != nativeTimestamp("2026-12-09T02:31:00.000Z") {
+				t.Fatalf("%s interruption changed turn status or duration: %+v, %v", flag, turns, err)
+			}
+		})
+	}
+}

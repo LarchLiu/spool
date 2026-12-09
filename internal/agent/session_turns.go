@@ -359,7 +359,8 @@ func indexClaudeTurns(input io.Reader, offset int64, metadata *nativeSessionMeta
 			if previous, ok := byPrompt[prompt]; ok && prompt != "" {
 				owner = previous
 			}
-			input := record["type"] == "user" && record["isMeta"] != true && !claudeCompactionRecord(record) && record["isVisibleInTranscriptOnly"] != true && (genuineUserContent(message["content"]) || claudeCommandInput(message["content"]) != "")
+			visibleUser := record["type"] == "user" && record["isMeta"] != true && record["isVisibleInTranscriptOnly"] != true
+			input := visibleUser && !claudeCompactionRecord(record) && (genuineUserContent(message["content"]) || claudeCommandInput(message["content"]) != "")
 			_, known := byPrompt[prompt]
 			if input && (prompt == "" || !known) {
 				if current >= 0 && turns[current].Status == chatmodel.StatusRunning {
@@ -375,6 +376,14 @@ func indexClaudeTurns(input io.Reader, offset int64, metadata *nativeSessionMeta
 				if prompt != "" {
 					byPrompt[prompt] = owner
 				}
+			} else if prompt != "" && !known && owner >= 0 && turns[owner].PromptID != prompt {
+				// Non-input preamble records carrying a new promptId (for example
+				// local /model commands before the user's message) do not belong
+				// to the previous turn.
+				owner = -1
+			}
+			if id != "" {
+				byUUID[id] = owner
 			}
 			if owner == current {
 				metadata.collect(chatmodel.BackendClaude, record)
@@ -384,9 +393,6 @@ func indexClaudeTurns(input io.Reader, offset int64, metadata *nativeSessionMeta
 				metadata.title.collect(chatmodel.BackendClaude, record)
 			}
 			if owner >= 0 {
-				if id != "" {
-					byUUID[id] = owner
-				}
 				turn := &turns[owner]
 				if !claudeCompactionRecord(record) {
 					if record["type"] == "assistant" || recordOrigin(record).Backend.Valid() || legacyClaudeCarry(record, message) {
@@ -403,7 +409,8 @@ func indexClaudeTurns(input io.Reader, offset int64, metadata *nativeSessionMeta
 					}
 					output, command := claudeCommandOutput(record)
 					commandReply := command && output.Text != ""
-					meaningful := record["type"] == "user" || record["type"] == "assistant" || record["subtype"] == "turn_duration" || commandReply
+					userMeaningful := visibleUser && (input || claudeToolResultContent(message["content"]) || interruptedUserContent(message["content"]))
+					meaningful := userMeaningful || record["type"] == "assistant" || record["subtype"] == "turn_duration" || commandReply
 					if stamp := nativeTimestamp(record["timestamp"]); stamp > 0 && meaningful {
 						turn.FinishedAt = stamp
 					}
@@ -422,7 +429,7 @@ func indexClaudeTurns(input io.Reader, offset int64, metadata *nativeSessionMeta
 							turn.Status = chatmodel.StatusCompleted
 						}
 					}
-					if record["type"] == "user" && interruptedUserContent(message["content"]) {
+					if visibleUser && interruptedUserContent(message["content"]) {
 						turn.Status = chatmodel.StatusStopped
 					}
 				}
@@ -476,4 +483,15 @@ func interruptedUserContent(content any) bool {
 	texts, images := userContentTexts(content)
 	text := strings.TrimSpace(strings.Join(texts, "\n"))
 	return !images && userInterruptionEnd(text) > 0 && !cleanUserTextBlocks(texts, false).genuine()
+}
+
+func claudeToolResultContent(content any) bool {
+	blocks, _ := content.([]any)
+	for _, raw := range blocks {
+		block, _ := raw.(map[string]any)
+		if stringValue(block["type"]) == "tool_result" {
+			return true
+		}
+	}
+	return false
 }

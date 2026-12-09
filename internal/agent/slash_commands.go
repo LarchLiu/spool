@@ -144,7 +144,7 @@ func claudeCommandKind(name string) string {
 	switch name {
 	case "clear", "rename":
 		return "client"
-	case "plan", "goal", "model", "autocompact", "color", "compact", "config", "output-style", "context", "effort", "fast", "focus", "heapdump", "mcp", "reload-plugins", "reload-skills", "usage", "list-agents":
+	case "plan", "goal", "model", "autocompact", "color", "compact", "config", "output-style", "context", "effort", "fast", "focus", "heapdump", "mcp", "reload-plugins", "reload-skills", "usage", "list-agents", "cost", "stats", "settings", "peers":
 		return "control"
 	default:
 		return "prompt"
@@ -153,11 +153,7 @@ func claudeCommandKind(name string) string {
 
 func IsControlCommand(backend chatmodel.Backend, name string) bool {
 	if backend == chatmodel.BackendClaude {
-		switch name {
-		case "cost", "stats", "settings", "peers":
-			return true
-		}
-		return name == "plan" || claudeCommandKind(name) == "control"
+		return claudeCommandKind(name) == "control"
 	}
 	command, ok := chatmodel.FindSlashCommand(codexCommands(), name)
 	return ok && command.Kind == "control"
