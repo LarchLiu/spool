@@ -1,10 +1,54 @@
 package main
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/egoist/mygo"
 )
+
+type fakeMainWindowActivation struct {
+	minimized bool
+	visible   bool
+	calls     []string
+}
+
+func (f *fakeMainWindowActivation) IsMinimized() bool { return f.minimized }
+func (f *fakeMainWindowActivation) IsVisible() bool   { return f.visible }
+func (f *fakeMainWindowActivation) Restore() {
+	f.calls = append(f.calls, "restore")
+	f.minimized = false
+	f.visible = true
+}
+func (f *fakeMainWindowActivation) Show() {
+	f.calls = append(f.calls, "show")
+	f.visible = true
+}
+func (f *fakeMainWindowActivation) Focus() {
+	f.calls = append(f.calls, "focus")
+}
+
+func TestActivateMainWindowRestoresBeforeShowing(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		minimized bool
+		visible   bool
+		want      []string
+	}{
+		{"minimized visible window", true, true, []string{"restore", "focus"}},
+		{"minimized hidden window", true, false, []string{"restore", "focus"}},
+		{"tray hidden window", false, false, []string{"show", "focus"}},
+		{"visible window", false, true, []string{"focus"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := &fakeMainWindowActivation{minimized: tc.minimized, visible: tc.visible}
+			activateMainWindow(w)
+			if !slices.Equal(w.calls, tc.want) {
+				t.Fatalf("calls = %v, want %v", w.calls, tc.want)
+			}
+		})
+	}
+}
 
 func TestDesktopFocusReturnsToPresentedPage(t *testing.T) {
 	chat, incoming, settings, dialog, web := new(mygo.WebView), new(mygo.WebView), new(mygo.WebView), new(mygo.WebView), new(mygo.WebView)

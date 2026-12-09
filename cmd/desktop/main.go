@@ -346,6 +346,9 @@ func runDesktop() (runErr error) {
 			p.setDesktopNotificationFocused(true)
 			p.restoreDesktopFocus()
 		})
+		p.window.OnRestore(func() {
+			p.restoreDesktopFocus()
+		})
 		p.window.OnBlur(func() {
 			p.clearAttachmentDrag()
 			p.setDesktopNotificationFocused(false)

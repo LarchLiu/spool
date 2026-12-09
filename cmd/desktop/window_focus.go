@@ -6,6 +6,26 @@ import (
 	"github.com/egoist/mygo"
 )
 
+type mainWindowActivation interface {
+	IsMinimized() bool
+	Restore()
+	IsVisible() bool
+	Show()
+	Focus()
+}
+
+// Restore a minimized window before calling Show so Windows does not activate
+// an iconic HWND before SW_RESTORE runs.
+func activateMainWindow(w mainWindowActivation) {
+	if w.IsMinimized() {
+		w.Restore()
+	}
+	if !w.IsVisible() {
+		w.Show()
+	}
+	w.Focus()
+}
+
 func (p *panel) restoreDesktopFocus() {
 	if runtime.GOOS != "windows" || p.window == nil {
 		return

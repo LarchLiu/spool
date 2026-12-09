@@ -574,11 +574,8 @@ func (p *panel) selectTab(tab string) {
 
 func (p *panel) showMainWindow() {
 	mygo.App.Dock.Show()
-	p.window.Show()
-	if p.window.IsMinimized() {
-		p.window.Restore()
-	}
-	p.window.Focus()
+	activateMainWindow(p.window)
+	p.restoreDesktopFocus()
 }
 
 func (p *panel) showControlCenter() {
