@@ -138,6 +138,11 @@ Keep browser smoke tests focused on a short user-visible flow. Cover permission
 and protocol matrices in backend tests; keep unrelated settings and detailed
 visual checks out of shared realtime scenarios.
 
+Keep packaged desktop smoke checks focused on startup and native/Web integration.
+Cross-window focus probes require a controlled interactive desktop; keep them
+out of the mandatory packaging smoke path. Keep minimized and tray-hidden
+activation checks, which exercise the shipped restore behavior.
+
 The wrapper prints wall time and exit status. `test-go` and `test-race` collect
 package and test timings from the same `go test -json` execution and print the
 slowest entries, excluding cached results and duplicate subtest totals. Pass

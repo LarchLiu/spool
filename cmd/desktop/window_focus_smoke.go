@@ -7,11 +7,10 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
 )
 
-// Exercise native activation rather than a synthetic DOM focus event. Checking
-// activeElement alone misses WebView2 losing the keyboard to the native surface.
+// Exercise minimize and tray restoration without relying on an extra window
+// gaining foreground activation in a hosted Windows session.
 func (p *panel) probeDesktopFocus(ctx context.Context, view *mygo.WebView) error {
 	if runtime.GOOS != "windows" {
 		return nil
@@ -36,23 +35,11 @@ func (p *panel) probeDesktopFocus(ctx context.Context, view *mygo.WebView) error
 	`); err != nil {
 		return err
 	}
-	var other *mygo.Window
-	if err := p.smokeUI(ctx, func() error {
-		other = mygo.NewWindow(mygo.WindowOptions{
-			Title: "Spool focus probe", Width: 240, Height: 160,
-			Content: ui.View(func(c *ui.Context) { ui.Text(c, "Focus probe") }),
-		})
-		return nil
-	}); err != nil {
-		return err
-	}
-	defer mygo.RunOnMain(func() { other.Destroy() })
 	for _, step := range []struct {
 		name       string
 		leave      func()
 		background func() bool
 	}{
-		{"another window", other.Focus, other.IsFocused},
 		{"minimize", p.window.Minimize, p.window.IsMinimized},
 		{"hide to tray", p.window.Hide, func() bool { return !p.window.IsVisible() }},
 	} {
