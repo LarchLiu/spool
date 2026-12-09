@@ -316,6 +316,7 @@ try {
   assert.deepEqual(await todayTraffic('home-mac'), [['上传', '1 KiB'], ['下载', '2 MiB']]);
   assert.deepEqual(await todayTraffic('offline-server'), [['上传', '0 B'], ['下载', '0 B']]);
   await navigate('traffic');
+  assert.match(await evaluate('document.querySelector("#traffic-page .settings-hint").textContent'), /不含 FCM 出站隧道/);
   assert.equal(await evaluate('document.getElementById("traffic-date").value'), fixtureInfo.traffic_date);
   const trafficCells = () => evaluate('[...document.querySelectorAll("#traffic-rows td")].map(e=>e.textContent)');
   assert.deepEqual((await trafficCells()).slice(1), ['1 KiB', '2 MiB']);
@@ -453,6 +454,28 @@ try {
   const beforeDetectionSettings = settingsResponses;
   await until(() => settingsResponses >= beforeDetectionSettings + 2, 'proxy detection progress polling');
   assert.equal(registrationResponses, beforeDetectionLists, 'Detection progress must not refresh the token list');
+  // Hold a real proxy-progress GET until after a route save has completed.
+  await evaluate(`(() => {
+    const original = window.fetch;
+    window.fetch = (path, options) => {
+      const response = original(path, options);
+      if (path !== '/v1/settings' || options?.method) return response;
+      window.fetch = original;
+      return response.then(value => new Promise(resolve => {
+        window.releaseOldSettings = () => resolve(value);
+      }));
+    };
+  })()`);
+  await until(() => evaluate('typeof window.releaseOldSettings === "function"'), 'delayed detection polling response');
+  const egressOption = () => evaluate('document.getElementById("fcm-egress-server").value');
+  const egressStatus = () => evaluate('document.getElementById("fcm-egress-status").textContent');
+  const egressServer = published.server_id;
+  assert.match(await egressStatus(), /尚未配置 Firebase.*可以预先保存路线/);
+  await filterValue('fcm-egress-server', egressServer);
+  await click('#save-fcm-egress');
+  await until(() => evaluate(`!document.getElementById('save-fcm-egress').disabled && fetch('/v1/settings',{headers:{Authorization:'Bearer '+${JSON.stringify(adminToken)}}}).then(r=>r.json()).then(s=>s.fcm_configured===false && s.fcm_egress_server===${JSON.stringify(egressServer)})`), 'outbound route saved without Firebase');
+  await evaluate('window.releaseOldSettings();delete window.releaseOldSettings;new Promise(resolve=>setTimeout(resolve,50))');
+  assert.equal(await egressOption(), egressServer, 'Stale proxy poll must not overwrite the saved route');
   assert.equal(await evaluate(`fetch('/fixture/proxy-ready',{method:'POST',headers:{Authorization:'Bearer '+${JSON.stringify(adminToken)}}}).then(r=>r.status)`), 204);
   await until(() => evaluate(`fetch('/v1/settings',{headers:{Authorization:'Bearer '+${JSON.stringify(adminToken)}}}).then(r=>r.json()).then(s=>s.admin_origin===location.origin && !s.detecting && s.public_url===${JSON.stringify(publicURL)})`), "deployment URL survives management login");
   await until(() => evaluate('document.getElementById("detection-status").textContent.includes("检测成功")'), "startup proxy detection");
@@ -467,6 +490,59 @@ try {
   assert.equal(await evaluate('document.getElementById("certificate-mode")'), null);
   assert.equal(await evaluate('document.getElementById("save-web-settings")'), null);
   assert.equal(await evaluate('document.getElementById("proxy-type")'), null);
+  assert.equal(await evaluate('document.getElementById("fcm-egress-section").hidden'), false);
+  assert.equal(await egressOption(), egressServer);
+  assert.match(await egressStatus(), /配置 Firebase 前不会发送 FCM 推送/);
+  // Only the names in this settings response are changed; the real browser
+  // fixture keeps its existing registrations for the rest of the smoke test.
+  await evaluate(`(() => {
+    const original = window.fetch;
+    window.fetch = async (path, options) => {
+      const response = await original(path, options);
+      if (path !== '/v1/settings' || options?.method) return response;
+      window.fetch = original;
+      const settings = await response.json();
+      for (const server of settings.egress_servers) server.name = 'same-name';
+      return Response.json(settings);
+    };
+  })()`);
+  await click('#refresh');
+  const egressOptions = () => evaluate('[...document.getElementById("fcm-egress-server").options].filter(o=>o.value).map(o=>({id:o.value,label:o.text,disabled:o.disabled}))');
+  await until(async () => (await egressOptions()).every(o => o.label.startsWith('same-name')), 'same-name outbound options');
+  const sameNameOptions = await egressOptions();
+  assert.equal(sameNameOptions.length, 2);
+  for (const option of sameNameOptions) {
+    assert.ok(option.label.includes(option.id), 'Each same-name option must show its full Server ID');
+    assert.equal(option.disabled, option.id !== egressServer, 'Only the consenting online server is selectable');
+  }
+  assert.equal(await evaluate('document.querySelector("#fcm-egress-id code").textContent'), egressServer, 'The selected ID is independently readable on narrow screens');
+  for (const [locale, expected] of [['en', /Firebase is not configured/], ['ja', /Firebase が未設定/], ['zh-CN', /尚未配置 Firebase/]]) {
+    await language(locale);
+    assert.match(await egressStatus(), expected);
+  }
+  // Hold a manual refresh while clearing the route. Its old snapshot must not
+  // reselect the route or replace newer proxy detection state after release.
+  await evaluate(`(() => {
+    const original = window.fetch;
+    window.fetch = (path, options) => {
+      const response = original(path, options);
+      if (path !== '/v1/settings' || options?.method) return response;
+      window.fetch = original;
+      return response.then(value => new Promise(resolve => { window.releaseOldSettings = () => resolve(value); }));
+    };
+  })()`);
+  await click('#refresh');
+  await until(() => evaluate('typeof window.releaseOldSettings === "function"'), 'delayed settings refresh');
+  await filterValue('fcm-egress-server', '');
+  await click('#save-fcm-egress');
+  const savedRoute = (id) => evaluate(`!document.getElementById('save-fcm-egress').disabled && fetch('/v1/settings',{headers:{Authorization:'Bearer '+${JSON.stringify(adminToken)}}}).then(r=>r.json()).then(s=>(s.fcm_egress_server||'')===${JSON.stringify(id)})`);
+  await until(() => savedRoute(''), 'clear outbound route');
+  await evaluate('window.releaseOldSettings();delete window.releaseOldSettings');
+  await until(() => evaluate('!document.getElementById("refresh").disabled'), 'stale manual refresh released');
+  assert.equal(await egressOption(), '', 'Stale manual refresh must not reselect the saved route');
+  await filterValue('fcm-egress-server', egressServer);
+  await click('#save-fcm-egress');
+  await until(() => savedRoute(egressServer), 'restore outbound route');
   for (const body of [{public_url:"https://changed.example.com"},{web_domain:"changed.example.com"},{certificate_mode:"wildcard"}]) {
     assert.equal(await evaluate(`fetch('/v1/settings',{method:'PUT',headers:{Authorization:'Bearer '+${JSON.stringify(adminToken)},'Content-Type':'application/json'},body:${JSON.stringify(JSON.stringify(body))}}).then(r=>r.status)`),400);
   }
@@ -477,6 +553,19 @@ try {
   await viewport(390, 844, true);
   await fitsViewport();
   await capture("network-mobile");
+  await evaluate('document.getElementById("fcm-egress-section").scrollIntoView({block:"center"})');
+  await fitsViewport();
+  await capture("fcm-egress-mobile", false);
+  assert.equal(await evaluate(`fetch('/fixture/egress-revoke',{method:'POST',headers:{Authorization:'Bearer '+${JSON.stringify(adminToken)}}}).then(r=>r.status)`), 204);
+  await until(() => evaluate(`fetch('/v1/settings',{headers:{Authorization:'Bearer '+${JSON.stringify(adminToken)}}}).then(r=>r.json()).then(s=>s.egress_servers.every(s=>!s.allowed))`), 'local outbound consent revoked');
+  await click('#refresh');
+  await until(async () => (await egressOptions()).every(o => o.disabled), 'outbound revocation visible');
+  assert.equal(await egressOption(), egressServer, 'Revocation preserves the explicit preconfigured route');
+  assert.match(await egressStatus(), /配置 Firebase 前不会发送 FCM 推送/);
+  await filterValue('fcm-egress-server', '');
+  await click('#save-fcm-egress');
+  await until(() => savedRoute(''), 'direct outbound restored');
+  assert.match(await egressStatus(), /可以预先保存路线/);
   await viewport(320, 720, true);
   await fitsViewport();
   await viewport(1280, 900);

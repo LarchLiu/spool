@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -39,6 +40,8 @@ type Host struct {
 	Identity   *Identity
 	HTTPClient *http.Client
 	OnStatus   func(string)
+	// 在 Run 前设置。按 HTTPS 服务名读取本机代理策略；nil 使用环境代理。
+	EgressProxy func(*url.URL) (*url.URL, error)
 	// Set before Run. Opts into a public Web route for this host connection.
 	WebEnabled bool
 	OnWebURL   func(string)
@@ -59,6 +62,8 @@ type Host struct {
 	connections       map[*ownedConn]struct{}
 	// Connections being opened or established, bounded by limit.
 	reserved, limit int
+	egressWaiting   int
+	slotsChanged    chan struct{}
 	// The admission token in use and replaced ones still honored. They change
 	// with SetAdmission while Identity keeps the values the host started with.
 	access  string
@@ -68,7 +73,13 @@ type Host struct {
 	sessionAccess  string
 	sessionUpdates bool
 	// Wakes the session after the admission tokens change.
-	admissionChanged chan struct{}
+	admissionChanged     chan struct{}
+	egressCtx            context.Context
+	egressCancel         context.CancelFunc
+	sessionEgress        bool
+	sessionEgressEnabled bool
+	// 传输测试可注入本地 TLS 目的地；生产拨号始终执行公网和代理策略。
+	egressDial func(context.Context, string, string) (net.Conn, error)
 }
 
 func NewHost(ctx context.Context, url, registrationToken string, id *Identity, client *http.Client) (*Host, error) {
@@ -83,7 +94,7 @@ func NewHost(ctx context.Context, url, registrationToken string, id *Identity, c
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	return &Host{URL: url, registrationToken: registrationToken, Identity: id, HTTPClient: client, ctx: ctx, cancel: cancel, accepted: make(chan net.Conn), connections: make(map[*ownedConn]struct{}), limit: defaultHostConnections,
-		access: id.AccessToken, retired: id.RetiredTokens(time.Now()), admissionChanged: make(chan struct{}, 1)}, nil
+		access: id.AccessToken, retired: id.RetiredTokens(time.Now()), admissionChanged: make(chan struct{}, 1), slotsChanged: make(chan struct{})}, nil
 }
 
 // AccessToken is the admission token for new pairing codes and connections.
@@ -144,6 +155,7 @@ func (h *Host) admissionTokens() []string {
 func (h *Host) maintainAdmission(ctx context.Context, c *websocket.Conn) {
 	h.mu.Lock()
 	known, updates := []string{h.sessionAccess}, h.sessionUpdates
+	knownEgress, egressUpdates := h.sessionEgressEnabled, h.sessionEgress
 	h.mu.Unlock()
 	for {
 		tokens := h.admissionTokens()
@@ -161,6 +173,14 @@ func (h *Host) maintainAdmission(ctx context.Context, c *websocket.Conn) {
 			return
 		}
 		known = tokens
+		enabled := h.EgressEnabled()
+		if egressUpdates && enabled != knownEgress {
+			if writeControl(ctx, c, controlMessage{Type: "egress", Egress: enabled}) != nil {
+				c.CloseNow()
+				return
+			}
+			knownEgress = enabled
+		}
 		select {
 		case <-ctx.Done():
 			return
@@ -264,8 +284,9 @@ func (h *Host) handshakeNamed(path, name string) (_ *websocket.Conn, credential 
 		webVersion = 2
 	}
 	access := h.AccessToken()
-	if err := writeControl(authCtx, c, controlMessage{Type: "register", PublicKey: h.Identity.PublicKey(), AccessToken: access, WebOrigin: webOrigin, WebVersion: webVersion, Name: name,
-		Signature: ed25519.Sign(h.Identity.PrivateKey(), hostRegistrationProof(m.Challenge, access, webOrigin, name, webVersion))}); err != nil {
+	egressEnabled := path == "/v1/host" && m.Egress && h.EgressEnabled()
+	if err := writeControl(authCtx, c, controlMessage{Type: "register", PublicKey: h.Identity.PublicKey(), AccessToken: access, WebOrigin: webOrigin, WebVersion: webVersion, Name: name, Egress: egressEnabled,
+		Signature: ed25519.Sign(h.Identity.PrivateKey(), hostRegistrationProof(m.Challenge, access, webOrigin, name, webVersion, egressEnabled))}); err != nil {
 		return nil, "", err
 	}
 	m, err = readControl(authCtx, c)
@@ -297,6 +318,7 @@ func (h *Host) handshakeNamed(path, name string) (_ *websocket.Conn, credential 
 	h.webURL = m.WebURL
 	h.limit = hostConnectionLimit(m.MaxConnections)
 	h.sessionAccess, h.sessionUpdates = access, m.AdmissionUpdates
+	h.sessionEgress, h.sessionEgressEnabled = m.Egress, egressEnabled
 	h.mu.Unlock()
 	return c, token, nil
 }
@@ -341,18 +363,24 @@ func (h *Host) session() error {
 		if err != nil {
 			return err
 		}
-		if m.Type != "open" || !validToken(m.ID) || !validToken(m.Secret) {
+		if (m.Type != "open" && m.Type != "egress_open") || !validToken(m.ID) || !validToken(m.Secret) {
 			return errors.New("invalid relay connection request")
 		}
-		if !h.reserve() {
-			// Refuse now; otherwise the client waits for the relay's join timeout.
-			if err := writeControl(ctx, c, controlMessage{Type: "reject", ID: m.ID}); err != nil {
-				return err
+		if m.Type == "egress_open" {
+			if h.startEgress(ctx, c, m) {
+				continue
 			}
+		} else if h.reserve() {
+			h.workers.Add(1)
+			go func(m controlMessage) {
+				defer h.workers.Done()
+				h.open(ctx, m)
+			}(m)
 			continue
 		}
-		h.workers.Add(1)
-		go func(m controlMessage) { defer h.workers.Done(); h.open(ctx, m) }(m)
+		if err := writeControl(ctx, c, controlMessage{Type: "reject", ID: m.ID}); err != nil {
+			return err
+		}
 	}
 }
 
@@ -374,7 +402,7 @@ func (h *Host) open(ctx context.Context, m controlMessage) {
 	defer func() {
 		if !established {
 			h.mu.Lock()
-			h.reserved--
+			h.releaseSlotLocked()
 			h.mu.Unlock()
 		}
 	}()
@@ -395,7 +423,12 @@ func (h *Host) open(ctx context.Context, m controlMessage) {
 		return
 	}
 	stream := &ownedConn{Conn: byteStream(ctx, c), remote: remote}
-	stream.release = func() { h.mu.Lock(); delete(h.connections, stream); h.reserved--; h.mu.Unlock() }
+	stream.release = func() {
+		h.mu.Lock()
+		delete(h.connections, stream)
+		h.releaseSlotLocked()
+		h.mu.Unlock()
+	}
 	h.mu.Lock()
 	if h.ctx.Err() != nil {
 		h.mu.Unlock()

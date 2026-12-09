@@ -142,6 +142,7 @@ export function settingsCommandScope(
     case "uninstall-asr":
     case "set-asr":
     case "set-adb-bridge":
+    case "set-relay-egress":
       return "Service";
     case "save-person":
     case "delete-person":

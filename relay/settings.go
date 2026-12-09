@@ -15,11 +15,12 @@ import (
 // Only operational state is persisted. Public addresses always come from the
 // deployment; a stale dashboard file must never override a redeployment.
 type relayRuntimeSettings struct {
-	AdminOrigin    string     `json:"admin_origin"`
-	TrustedProxies []string   `json:"trusted_proxies"`
-	DetectedProxy  string     `json:"detected_proxy"`
-	DetectedOrigin string     `json:"detected_origin"`
-	DetectedAt     *time.Time `json:"detected_at,omitempty"`
+	AdminOrigin     string     `json:"admin_origin"`
+	TrustedProxies  []string   `json:"trusted_proxies"`
+	DetectedProxy   string     `json:"detected_proxy"`
+	DetectedOrigin  string     `json:"detected_origin"`
+	DetectedAt      *time.Time `json:"detected_at,omitempty"`
+	FCMEgressServer string     `json:"fcm_egress_server,omitempty"`
 }
 
 type relaySettings struct {
@@ -29,16 +30,19 @@ type relaySettings struct {
 }
 
 type settingsInput struct {
-	BrowserOrigin  string    `json:"browser_origin"`
-	TrustedProxies *[]string `json:"trusted_proxies,omitempty"`
+	BrowserOrigin   string    `json:"browser_origin"`
+	TrustedProxies  *[]string `json:"trusted_proxies,omitempty"`
+	FCMEgressServer *string   `json:"fcm_egress_server,omitempty"`
 }
 
 type settingsStatus struct {
 	relaySettings
-	Detecting            bool   `json:"detecting"`
-	WaitingForProxy      bool   `json:"waiting_for_proxy"`
-	DetectionError       string `json:"detection_error"`
-	RegistrationRequired bool   `json:"registration_required"`
+	Detecting            bool                 `json:"detecting"`
+	WaitingForProxy      bool                 `json:"waiting_for_proxy"`
+	DetectionError       string               `json:"detection_error"`
+	RegistrationRequired bool                 `json:"registration_required"`
+	FCMConfigured        bool                 `json:"fcm_configured"`
+	EgressServers        []egressServerStatus `json:"egress_servers"`
 }
 
 var errInvalidSettings = errors.New("invalid relay settings: check the HTTPS origin and proxy CIDRs")
@@ -108,8 +112,11 @@ func (s *Server) loadSettings() error {
 	}
 	decoder := json.NewDecoder(io.LimitReader(file, 32769))
 	decoder.DisallowUnknownFields()
-	if decoder.Decode(&saved) != nil || decoder.Decode(new(any)) != io.EOF || saved.Version < 1 || saved.Version > 4 {
+	if decoder.Decode(&saved) != nil || decoder.Decode(new(any)) != io.EOF || saved.Version < 1 || saved.Version > 5 {
 		return errors.New("invalid relay settings store")
+	}
+	if saved.FCMEgressServer != "" && (saved.Version < 5 || !validServerID(saved.FCMEgressServer)) {
+		return errInvalidSettings
 	}
 	if saved.AdminOrigin != "" {
 		origin, err := publicOrigin(saved.AdminOrigin)
@@ -145,10 +152,16 @@ func (s *Server) loadSettings() error {
 
 // Caller holds mu; persist before publishing a change to the running policy.
 func (s *Server) saveSettingsLocked(next relaySettings) error {
+	// The v4 reader rejects both new fields and an unknown version. With no
+	// explicit route, omitempty keeps the payload strictly v4-compatible.
+	version := 4
+	if next.FCMEgressServer != "" {
+		version = 5
+	}
 	data, err := json.MarshalIndent(struct {
 		Version int `json:"version"`
 		relayRuntimeSettings
-	}{4, next.relayRuntimeSettings}, "", "  ")
+	}{version, next.relayRuntimeSettings}, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -183,7 +196,16 @@ func (s *Server) settingsStatus() settingsStatus {
 	defer s.mu.Unlock()
 	next := s.settings
 	next.TrustedProxies = append([]string{}, next.TrustedProxies...)
-	return settingsStatus{relaySettings: next, Detecting: s.proxyJob != nil, WaitingForProxy: s.proxyJob != nil && s.proxyJob.waiting, DetectionError: s.proxyError, RegistrationRequired: !s.opts.AllowUnregisteredHosts}
+	_, configured := s.opts.PushSender.(*fcmSender)
+	return settingsStatus{
+		relaySettings:        next,
+		Detecting:            s.proxyJob != nil,
+		WaitingForProxy:      s.proxyJob != nil && s.proxyJob.waiting,
+		DetectionError:       s.proxyError,
+		RegistrationRequired: !s.opts.AllowUnregisteredHosts,
+		FCMConfigured:        configured,
+		EgressServers:        s.egressServersLocked(),
+	}
 }
 
 func (s *Server) updateSettings(input settingsInput) error {
@@ -215,6 +237,16 @@ func (s *Server) updateSettings(input settingsInput) error {
 		return errors.New("relay is closed")
 	}
 	next := s.settings
+	if input.FCMEgressServer != nil {
+		id := *input.FCMEgressServer
+		if id != "" && id != next.FCMEgressServer {
+			h := s.hosts[id]
+			if !validServerID(id) || h == nil || !h.egress || h.ctx.Err() != nil {
+				return errInvalidEgressServer
+			}
+		}
+		next.FCMEgressServer = id
+	}
 	if adminOrigin != "" {
 		next.AdminOrigin = adminOrigin
 	}
@@ -227,7 +259,11 @@ func (s *Server) updateSettings(input settingsInput) error {
 	if err := s.saveSettingsLocked(next); err != nil {
 		return err
 	}
+	oldID := s.settings.FCMEgressServer
 	s.settings = next
+	if oldID != next.FCMEgressServer {
+		s.rotateEgressRouteLocked()
+	}
 	s.applyProxySettingsLocked()
 	return nil
 }

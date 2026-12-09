@@ -39,7 +39,7 @@ func TestSettingsCommandPatchesOnlyExplicitFields(t *testing.T) {
 	if err := applySettingsPatch(command.SettingsPatch, &settings, editableServiceSetting); err != nil || settings != expected {
 		t.Fatalf("explicit false and empty values did not merge: %+v, %v", settings, err)
 	}
-	for _, patch := range []string{`null`, `{}`, `[]`, `{"port":null}`, `{"port":"9000"}`, `{"asr_enabled":false}`, `{"web_detected_proxy":"192.0.2.3"}`, `{"PORT":9000}`} {
+	for _, patch := range []string{`null`, `{}`, `[]`, `{"port":null}`, `{"port":"9000"}`, `{"asr_enabled":false}`, `{"relay_egress_enabled":true}`, `{"relay_egress_origin":"https://relay.example.test"}`, `{"web_detected_proxy":"192.0.2.3"}`, `{"PORT":9000}`} {
 		if err := applySettingsPatch(json.RawMessage(patch), &settings, editableServiceSetting); err == nil {
 			t.Errorf("accepted invalid patch: %s", patch)
 		}
@@ -74,7 +74,7 @@ func TestSettingsBridgeRejectsCallsWithoutDesktopPage(t *testing.T) {
 		if _, err := bridge.Snapshot(context.Background()); err == nil {
 			t.Fatal("snapshot allowed without calling page")
 		}
-		for _, kind := range []string{"stop-service", "save-tsnet-auth-key", "tsnet-login", "copy-tsnet-url", "install-voxl", "set-remote-desktop", "install-asr", "install-asr-dialogue", "uninstall-asr", "set-asr", "disconnect-remote-desktop", "set-adb-bridge", "unregister-relay", "detect-web-proxy", "delete-person", "save-descriptions", "save-description-prompt"} {
+		for _, kind := range []string{"stop-service", "save-tsnet-auth-key", "tsnet-login", "copy-tsnet-url", "install-voxl", "set-remote-desktop", "install-asr", "install-asr-dialogue", "uninstall-asr", "set-asr", "disconnect-remote-desktop", "set-adb-bridge", "set-relay-egress", "unregister-relay", "detect-web-proxy", "delete-person", "save-descriptions", "save-description-prompt"} {
 			if _, err := bridge.Execute(context.Background(), settingsCommand{Kind: kind}); err == nil {
 				t.Fatal("mutation allowed without calling page", kind)
 			}

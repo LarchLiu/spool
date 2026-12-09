@@ -32,7 +32,8 @@ type registrationClaim struct {
 	// The host signed the isolated-subdomain Web opt-in. Earlier Web opt-ins
 	// still verify, but never publish: old clients keep native connectivity
 	// and cannot reintroduce shared-origin Web mounts.
-	web bool
+	web    bool
+	egress bool
 }
 
 // registrationOutcome is what a committed registration tells the host.
@@ -81,7 +82,7 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request, enrollOnly boo
 	if !ok {
 		return
 	}
-	h := &registeredHost{id: ServerID(claim.publicKey), tokens: []string{claim.accessToken}, publicKey: claim.publicKey, registrationID: admission.record.ID, control: c, ctx: ctx, cancel: cancel, open: make(chan controlMessage, 32), pairs: make(map[string]*relayPair)}
+	h := &registeredHost{id: ServerID(claim.publicKey), tokens: []string{claim.accessToken}, publicKey: claim.publicKey, registrationID: admission.record.ID, control: c, ctx: ctx, cancel: cancel, open: make(chan controlMessage, 32), pairs: make(map[string]*relayPair), egress: claim.egress}
 	h.web = newWebPool(func(ctx context.Context, clientIP string) (net.Conn, error) { return s.dialWeb(ctx, h, clientIP) })
 	var unreachable *registeredHost
 	if admission.reconnecting {
@@ -135,7 +136,7 @@ func (s *Server) admitRegistration(r *http.Request, enrollOnly bool) (registrati
 // be used by that identity is decided in commitRegistration.
 func readRegistrationClaim(ctx context.Context, c *websocket.Conn, enrollOnly bool) (registrationClaim, bool) {
 	challenge := randomID()
-	if writeControl(ctx, c, controlMessage{Type: "challenge", Challenge: challenge}) != nil {
+	if writeControl(ctx, c, controlMessage{Type: "challenge", Challenge: challenge, Egress: !enrollOnly}) != nil {
 		return registrationClaim{}, false
 	}
 	authCtx, cancel := context.WithTimeout(ctx, handshakeTimeout)
@@ -144,7 +145,7 @@ func readRegistrationClaim(ctx context.Context, c *websocket.Conn, enrollOnly bo
 	if err != nil || m.Type != "register" || len(m.PublicKey) != ed25519.PublicKeySize || !validToken(m.AccessToken) {
 		return registrationClaim{}, false
 	}
-	if !ed25519.Verify(m.PublicKey, hostRegistrationProof(challenge, m.AccessToken, m.WebOrigin, m.Name, m.WebVersion), m.Signature) {
+	if !ed25519.Verify(m.PublicKey, hostRegistrationProof(challenge, m.AccessToken, m.WebOrigin, m.Name, m.WebVersion, m.Egress), m.Signature) {
 		return registrationClaim{}, false
 	}
 	// Only an explicit enrollment may label the server.
@@ -161,7 +162,7 @@ func readRegistrationClaim(ctx context.Context, c *websocket.Conn, enrollOnly bo
 	if m.WebVersion != 0 && m.WebVersion != 2 {
 		return registrationClaim{}, false
 	}
-	return registrationClaim{publicKey: append(ed25519.PublicKey(nil), m.PublicKey...), accessToken: m.AccessToken, name: name, web: m.WebOrigin != "" && m.WebVersion == 2}, true
+	return registrationClaim{publicKey: append(ed25519.PublicKey(nil), m.PublicKey...), accessToken: m.AccessToken, name: name, web: m.WebOrigin != "" && m.WebVersion == 2, egress: !enrollOnly && m.Egress}, true
 }
 
 // commitRegistration binds the verified identity to its credential and, for a
@@ -229,7 +230,7 @@ func (s *Server) serveHost(h *registeredHost, outcome registrationOutcome) {
 		s.mu.Unlock()
 		h.web.close()
 	}()
-	if writeControl(ctx, c, controlMessage{Type: "ready", RegistrationToken: outcome.issuedToken, WebURL: outcome.webURL, MaxConnections: outcome.limit, AdmissionUpdates: true}) != nil {
+	if writeControl(ctx, c, controlMessage{Type: "ready", RegistrationToken: outcome.issuedToken, WebURL: outcome.webURL, MaxConnections: outcome.limit, AdmissionUpdates: true, Egress: true}) != nil {
 		return
 	}
 	go keepAlive(ctx, c)
@@ -248,6 +249,8 @@ func (s *Server) serveHost(h *registeredHost, outcome registrationOutcome) {
 				s.rejectPair(h, m.ID)
 			case "admission":
 				s.setAdmission(h, m.Tokens)
+			case "egress":
+				s.setEgress(h, m.Egress)
 			}
 		}
 	}()
@@ -256,6 +259,9 @@ func (s *Server) serveHost(h *registeredHost, outcome registrationOutcome) {
 		case <-ctx.Done():
 			return
 		case message := <-h.open:
+			if message.Type == "egress_open" && !s.egressOpenCurrent(h, message) {
+				continue
+			}
 			if writeControl(ctx, c, message) != nil {
 				return
 			}

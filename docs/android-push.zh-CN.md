@@ -73,6 +73,45 @@ services:
 并重新登记。只配置发送凭据的旧部署仍可服务旧客户端，但新 APK 无法发现配置，须补充
 `google-services.json`。
 
+## Relay 通过 Spool 服务器出站
+
+Relay 无法访问 Google、但某台 Spool 服务器可以访问时，可将该服务器设为
+FCM 出站节点。Firebase 服务账号、私钥和 OAuth 访问令牌仍保留在 Relay；
+Spool 只转发 TLS 字节，不需要 Firebase SDK 或账号配置，也不处理通知内容。
+
+1. 在选中服务器的 **Desktop → 服务 → Spool Relay** 中打开
+   **允许 Relay 使用此服务器出站**。默认关闭，保存后立即生效；关闭时会立即
+   取消已有出站连接，不需要重启 Spool 或停止任务。
+2. 无界面的 Spool Server 可在本机停服后执行
+   `spool-server config set --relay-egress=true`，再正常启动；也可使用
+   `spool-server serve --relay-egress=true`。`--relay-egress=false` 撤销授权。
+3. 在 **Relay 管理 → 公网连接 → FCM 出站** 中选择该在线服务器并保存。
+   未授权或旧版服务器不可选。选择 **Relay 直接连接** 恢复原有方式。
+
+出站授权只属于当前 Relay 来源（协议、主机和端口）。更换来源后必须重新授权；
+切换失败或恢复监听配置不会还原旧授权。
+
+通道复用 Server 主动建立的 Relay 连接，不需要 Server 额外开放公网端口。
+两端仅允许连接 `oauth2.googleapis.com:443` 和 `fcm.googleapis.com:443`。
+出站节点检查 TLS 握手的服务名，只连接解析并验证过的公网 IP；TLS 证书与
+主机名仍由 Relay 验证。出站遵循节点的系统、环境或自定义代理策略，所用代理
+须允许以数字 IP 为目标的 CONNECT 或 SOCKS5 隧道；代理失败不会绕过代理直连。
+获取及刷新 OAuth 令牌、Android 订阅的 validate-only token 探测和通知发送
+共用所选出站节点；Firebase 客户端配置发现仍由 Relay 本地提供。
+
+选择会持久化；未配置 Firebase 发送凭据时可以预先选择节点，但推送不会生效。
+节点离线、撤销授权或注销后，推送会失败，不自动回退直连。原有有界重试及
+五分钟有效期继续适用，不新增离线推送存储；出站字节不计入原生/Web/PWA 流量。
+Relay 和出站服务器都需要升级；其他服务器、Android、Web/PWA 的推送接口无需变化。
+如需将 Relay 降级到不支持出站选择的版本，先在新版管理页选择 **Relay 直接连接**
+并保存，将设置恢复为旧版可读格式，然后再替换二进制或镜像。
+出站授权属于本机管理，只在 Desktop 和本机 CLI 提供，Web/PWA 和 Android
+不提供远程修改入口。
+
+Android 订阅的路由、设备 token 和加密密钥仍保存在所属 Spool 服务器。
+Relay 不持久化 Android 订阅，投递及探测时临时接收设备 token；通知加密
+密钥不会发送给 Relay，也不会发送给出站节点。
+
 ## 开启通知
 
 1. 各 Spool 服务器启用并注册到支持推送的 Relay。

@@ -390,6 +390,7 @@ func (s *Server) servePush(w http.ResponseWriter, r *http.Request) {
 		s.mu.Unlock()
 	}()
 	firebase, _ := sender.(firebasePushSender)
+	fcm, _ := sender.(*fcmSender)
 	if configPackage != "" {
 		s.serveAndroidPushConfig(w, credentialCtx, firebase, configPackage)
 		return
@@ -406,6 +407,11 @@ func (s *Server) servePush(w http.ResponseWriter, r *http.Request) {
 			err = errPushProjectUnavailable
 		case message.ProjectID != "" && message.ProjectID != project:
 			err = errPushProjectMismatch
+		case fcm != nil:
+			if message.Probe {
+				message = PushMessage{Token: message.Token, Route: "spool-readiness-check", Payload: "validate-only", Probe: true}
+			}
+			err = fcm.request(ctx, message, message.Probe, s)
 		case message.Probe:
 			err = sender.Probe(ctx, message.Token)
 		default:

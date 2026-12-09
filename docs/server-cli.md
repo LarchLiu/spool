@@ -329,6 +329,16 @@ spool-server relay devices
 spool-server relay revoke --device FULL_FINGERPRINT
 ```
 
+To let the registered Relay use this host's network to reach Google OAuth and
+FCM, explicitly opt in with `spool-server config set --relay-egress=true`, then
+start the service normally (or pass the same flag to `serve`). The default is
+off; `--relay-egress=false` revokes it on the next serve. Consent applies only
+to the configured Relay origin and must be given again if that origin changes.
+Select the online, consenting host in Relay management under **公网连接 → FCM 出站**.
+This is a restricted TLS byte channel; Firebase credentials stay on Relay and no
+Firebase SDK is needed on this host. See [Android push](android-push.zh-CN.md)
+for proxy requirements, subscription probes, failure behavior, and downgrades.
+
 `relay pair` temporarily owns the running service, prints an invitation, and
 requires local fingerprint confirmation. After pairing it stays serving until
 interrupted. Stop it before other management commands. Relay credentials stay

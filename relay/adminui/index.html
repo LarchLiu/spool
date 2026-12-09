@@ -319,6 +319,43 @@
               </p>
             </section>
 
+            <section
+              id="fcm-egress-section"
+              class="settings-group"
+              aria-labelledby="fcm-egress-title"
+              hidden
+            >
+              <h2 id="fcm-egress-title">FCM 出站</h2>
+              <form id="fcm-egress-form" class="settings-card">
+                <div class="settings-row settings-row-wide">
+                  <div class="settings-row-label">
+                    <label for="fcm-egress-server">FCM 出站服务器</label>
+                    <p id="fcm-egress-hint">
+                      可选择已在 Spool 本机允许 Relay 出站的在线服务器。Firebase
+                      凭据保留在 Relay。
+                    </p>
+                  </div>
+                  <select
+                    id="fcm-egress-server"
+                    aria-describedby="fcm-egress-hint fcm-egress-status"
+                  ></select>
+                  <p id="fcm-egress-id" class="settings-hint" hidden>
+                    <span>服务器 ID</span> · <code></code>
+                  </p>
+                  <p
+                    id="fcm-egress-status"
+                    class="settings-hint"
+                    role="status"
+                  ></p>
+                </div>
+                <div class="settings-card-actions">
+                  <button id="save-fcm-egress" class="quiet" type="submit">
+                    保存出站设置
+                  </button>
+                </div>
+              </form>
+            </section>
+
             <details id="advanced" class="settings-group advanced-settings">
               <summary>
                 高级设置<svg viewBox="0 0 24 24" aria-hidden="true">
@@ -358,7 +395,9 @@
                   <input id="traffic-date" type="date" required />
                 </label>
               </div>
-              <p class="settings-hint">合计原生连接与 Web/PWA，每分钟更新。</p>
+              <p class="settings-hint">
+                合计原生连接与 Web/PWA，不含 FCM 出站隧道。每分钟更新。
+              </p>
               <div id="traffic-report" class="settings-card">
                 <p id="traffic-status" class="empty" role="status" hidden></p>
                 <div id="traffic-table" class="table-scroll" hidden>
@@ -649,7 +688,9 @@
                           <th scope="col" class="device-status">设备状态</th>
                           <th scope="col">注册 IP</th>
                           <th scope="col">Web 状态</th>
-                          <th scope="col" id="token-traffic-heading">今日流量（UTC）</th>
+                          <th scope="col" id="token-traffic-heading">
+                            今日流量（UTC）
+                          </th>
                           <th scope="col">操作</th>
                         </tr>
                       </thead>

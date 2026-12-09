@@ -65,7 +65,12 @@ func requirePushStatus(t *testing.T, got error, status int) *PushError {
 }
 func pushTestHost(t *testing.T, sender PushSender) (*Server, *Host, Registration) {
 	t.Helper()
-	broker, err := NewServer(ServerOptions{AdminToken: testAdminToken, DataDir: t.TempDir(), PushSender: sender, AllowUnregisteredHosts: true})
+	return pushTestHostWithLimit(t, sender, 0)
+}
+
+func pushTestHostWithLimit(t *testing.T, sender PushSender, perHost int) (*Server, *Host, Registration) {
+	t.Helper()
+	broker, err := NewServer(ServerOptions{AdminToken: testAdminToken, DataDir: t.TempDir(), PushSender: sender, AllowUnregisteredHosts: true, MaxConnectionsPerHost: perHost})
 	if err != nil {
 		t.Fatal(err)
 	}

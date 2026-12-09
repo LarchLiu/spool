@@ -704,6 +704,8 @@ func (s *desktopSettings) Execute(ctx context.Context, command settingsCommand) 
 		err = p.service.DisconnectRemoteDesktopUser(command.Target)
 	case "set-adb-bridge":
 		err = p.service.SetADBBridgeEnabled(command.Enabled)
+	case "set-relay-egress":
+		err = p.service.SetRelayEgress(command.Address, command.Enabled)
 	case "restart-update":
 		_, err = settingsUI(ctx, p, func() (bool, error) { return true, p.restartForUpdate() })
 	case "start-service":

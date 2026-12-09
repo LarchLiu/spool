@@ -200,6 +200,9 @@ func openService(root string, mode serviceMode) (*Service, error) {
 	return s, nil
 }
 func (s *Service) applyRuntimeSettingsLocked(settings Settings) {
+	if s.relay != nil {
+		s.relay.host.SetEgressEnabled(settings.allowsRelayEgress(s.relay.host.URL))
+	}
 	if s.runner == nil {
 		return
 	}
@@ -307,7 +310,7 @@ func (s *Service) startWithSettingsLocked(settings Settings) error {
 	}
 	s.webError, s.relayError = "", ""
 	if settings.RelayEnabled {
-		if err := s.startRelayLocked(settings); err != nil {
+		if err := s.startRelayLocked(settings, settings); err != nil {
 			s.stopLocked()
 			s.lastError = err.Error()
 			return err

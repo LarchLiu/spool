@@ -209,6 +209,7 @@ test("clipboard, navigation and reveal actions bypass mutation scope while saves
     ["restart-service", "Service"],
     ["detect-web-proxy", "Service"],
     ["set-adb-bridge", "Service"],
+    ["set-relay-egress", "Service"],
     ["save-person", "People"],
     ["delete-person", "People"],
     ["disconnect-remote-desktop", "People"],

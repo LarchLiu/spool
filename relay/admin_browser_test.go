@@ -19,6 +19,7 @@ func TestAdminBrowserFixture(t *testing.T) {
 	}
 	s := testBroker(t)
 	var proxyReady atomic.Bool
+	var outboundHost atomic.Pointer[Host]
 	public := webPublicServerWithHandler(t, s, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/healthz" && !proxyReady.Load() {
 			http.Error(w, "proxy is starting", http.StatusServiceUnavailable)
@@ -33,6 +34,11 @@ func TestAdminBrowserFixture(t *testing.T) {
 	// Management and public traffic have independent listeners, matching the
 	// normal deployment instead of relying on per-path management URL routing.
 	admin := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/fixture/egress-revoke" && authorized(r, testAdminToken) {
+			outboundHost.Load().SetEgressEnabled(false)
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		if r.Method == http.MethodPost && r.URL.Path == "/fixture/proxy-ready" && authorized(r, testAdminToken) {
 			proxyReady.Store(true)
 			w.WriteHeader(http.StatusNoContent)
@@ -47,10 +53,13 @@ func TestAdminBrowserFixture(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	startWebTestHost(t, public, token, id, true, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	host, _ := startWebTestHost(t, public, token, id, true, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		io.WriteString(w, "<!doctype html><title>Spool browser fixture</title>Workspace ready")
 	}))
+	host.SetEgressEnabled(true)
+	outboundHost.Store(host)
+	waitEgress(t, func() bool { return hostAllowsEgress(s, host) })
 	// Registered tokens remain registered while offline. Self-unregistration
 	// permanently retires a token and must never make it look unused again.
 	for _, name := range []string{"offline-server", "retired-server"} {

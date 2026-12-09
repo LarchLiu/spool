@@ -49,6 +49,37 @@ test("Spool service exposes an editable server name with the Home default", () =
   );
 });
 
+test("outbound consent shows only the saved authorization and can be revoked while disabled", () => {
+  const address = "https://relay.example.test";
+  const status = { Relay: { Registered: true } };
+  assert.match(
+    renderService(),
+    /aria-label="Allow Relay outbound access" aria-checked="false"[^>]*disabled/,
+  );
+  assert.match(
+    renderService(status, {
+      relay_enabled: true,
+      relay_url: address,
+      relay_egress_enabled: true,
+    }),
+    /aria-label="Allow Relay outbound access" aria-checked="false"(?![^>]*disabled)/,
+  );
+  assert.match(
+    renderService({}, { relay_enabled: true, relay_url: address }),
+    /aria-label="Allow Relay outbound access" aria-checked="false"[^>]*disabled/,
+  );
+  for (const enabled of [true, false]) {
+    assert.match(
+      renderService(status, {
+        relay_enabled: enabled,
+        relay_url: address,
+        relay_egress_origin: address,
+      }),
+      /aria-label="Allow Relay outbound access" aria-checked="true"(?![^>]*disabled)/,
+    );
+  }
+});
+
 test("saved relay tokens do not show Unregister without a confirmed registration", () => {
   for (const State of ["registration_required", "disabled", "stopped"]) {
     const html = renderService(

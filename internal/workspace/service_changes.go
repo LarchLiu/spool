@@ -80,12 +80,12 @@ func (s *Service) ApplyServiceChanges(target string) error {
 		}
 		s.relayError = ""
 		if next.RelayEnabled {
-			err = s.startRelayLocked(next)
+			err = s.startRelayLocked(next, next)
 		}
 		if err != nil {
 			s.relayError = err.Error()
 			if previous.RelayEnabled {
-				if rollback := s.startRelayLocked(previous); rollback != nil {
+				if rollback := s.startRelayLocked(previous, next); rollback != nil {
 					s.relayError = fmt.Sprintf("%v; restore previous relay: %v", err, rollback)
 				}
 			}

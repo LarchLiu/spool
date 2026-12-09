@@ -50,6 +50,25 @@ function fixture(execute, Autosave = ServiceSettingsAutosave) {
   };
 }
 
+test("ordinary service autosaves omit both current and legacy Relay authorization", async () => {
+  const { autosave, commands, update } = fixture();
+  autosave.sync(
+    update({
+      relay_url: "https://relay.example.test",
+      relay_egress_origin: "https://relay.example.test",
+      relay_egress_enabled: true,
+    }),
+  );
+  autosave.edit("idle_minutes", "23");
+  await autosave.commit("idle_minutes");
+  autosave.edit("relay_url", "https://second.example.test");
+  await autosave.commit("relay_url");
+  assert.deepEqual(
+    commands.map((command) => command.settings_patch),
+    [{ idle_minutes: 23 }, { relay_url: "https://second.example.test" }],
+  );
+});
+
 test("service inputs keep raw numeric drafts and save only the committed field", async () => {
   const { autosave, commands } = fixture();
   autosave.edit("port", "");

@@ -1,13 +1,16 @@
 import { locale, t } from "./presentation.js";
 (() => {
   const $ = (id) => document.getElementById(id);
+  const invalidToken = "管理员 token 无效，请重新输入。";
   let credential = "";
   let settings;
   let detectionTimer;
   let generation = 0;
   let pending;
+  let settingsRevision = 0;
+  let settingsWrite = false;
   let settingsDirty = false;
-  let savingSettings = false;
+  let egressDirty = false;
   let issuedTokens = [];
   let batchResult = false;
   let tokenMode = "single";
@@ -127,6 +130,8 @@ import { locale, t } from "./presentation.js";
     generation++;
     credential = "";
     settings = undefined;
+    settingsWrite = false;
+    settingsDirty = egressDirty = false;
     clearTimeout(detectionTimer);
     $("admin-token").value = "";
     issuedTokens = [];
@@ -202,7 +207,7 @@ import { locale, t } from "./presentation.js";
     if (epoch !== generation) throw new Error("操作已取消。");
     if (response.status === 401) {
       logout();
-      throw new Error("管理员 token 无效，请重新输入。");
+      throw new Error(invalidToken);
     }
     if (response.status === 204) return null;
     const kind = (response.headers.get("Content-Type") || "")
@@ -246,12 +251,50 @@ import { locale, t } from "./presentation.js";
       );
     return data;
   }
-  function renderSettings(next, fill = false) {
+  // Every endpoint returns the same settings snapshot. Serialize mutations and
+  // ignore earlier reads, so a delayed GET cannot undo an acknowledged write.
+  async function requestSettings(path, options, onSaved) {
+    if (!credential || settingsWrite) return false;
+    const writing = !!options?.method;
+    const epoch = generation;
+    const revision = ++settingsRevision;
+    const current = () => epoch === generation && revision === settingsRevision;
+    clearTimeout(detectionTimer);
+    if (writing) {
+      settingsWrite = true;
+      if (settings) renderSettings(settings);
+    }
+    try {
+      const next = await api(path, options);
+      if (!current()) return false;
+      onSaved?.();
+      renderSettings(next);
+      return true;
+    } catch (error) {
+      // A 401 triggers logout in api(), but still needs to explain why.
+      if (
+        current() ||
+        (!credential && epoch + 1 === generation && error.message === invalidToken)
+      ) throw error;
+      return false;
+    } finally {
+      if (current()) {
+        if (writing) {
+          settingsWrite = false;
+          if (settings) renderSettings(settings);
+        }
+        pollDetection();
+      }
+    }
+  }
+  function renderSettings(next) {
     settings = next;
+    renderEgress(next);
+    $("trusted-proxies").disabled = $("save-settings").disabled = settingsWrite;
     $("detected-proxy").textContent =
       next.detected_proxy ||
       t(next.detected_at ? "直接 TLS 连接，无需代理 IP" : "尚无");
-    $("detect").disabled = !next.public_url || next.detecting || savingSettings;
+    $("detect").disabled = !next.public_url || next.detecting || settingsWrite;
     $("detect").textContent = t(
       next.waiting_for_proxy
         ? "等待代理…"
@@ -304,11 +347,74 @@ import { locale, t } from "./presentation.js";
     );
     $("public-url").textContent = next.public_url || t("尚未配置");
     $("web-domain").textContent = next.web_domain || t("尚未配置");
-    if (fill && !settingsDirty) {
+    if (!settingsDirty) {
       $("trusted-proxies").value = (next.trusted_proxies || []).join(", ");
     }
-    pollDetection();
   }
+  function renderEgress(next) {
+    const supported = Array.isArray(next.egress_servers);
+    $("fcm-egress-section").hidden = !supported;
+    if (!supported) return;
+    const select = $("fcm-egress-server");
+    const selected = next.fcm_egress_server || "";
+    const value = egressDirty ? select.value : selected;
+    select.replaceChildren();
+    select.append(new Option(t("Relay 直接连接"), ""));
+    for (const server of next.egress_servers) {
+      const state = !server.connected
+        ? "离线"
+        : server.allowed
+          ? "已允许出站"
+          : "未允许出站或版本不支持";
+      const option = new Option(`${server.name} · ${server.id} · ${t(state)}`, server.id);
+      option.disabled = !server.connected || !server.allowed;
+      select.append(option);
+    }
+    if (
+      value &&
+      ![...select.options].some((option) => option.value === value)
+    ) {
+      const missing = new Option(`${t("已选服务器不可用")} · ${value}`, value);
+      missing.disabled = true;
+      select.append(missing);
+    }
+    select.value = value;
+    const current = next.egress_servers.find(
+      (server) => server.id === selected,
+    );
+    $("fcm-egress-status").textContent = t(
+      next.fcm_configured === false
+        ? "此 Relay 尚未配置 Firebase。可以预先保存路线；配置 Firebase 前不会发送 FCM 推送。"
+        : !selected
+          ? "Relay 直接访问 Google OAuth 和 FCM。"
+          : current?.connected && current.allowed
+            ? "通过所选服务器出站。TLS 由 Relay 与 Google 建立。"
+            : "所选服务器离线或未授权，推送暂不可用。不会自动切换为直接连接。",
+    );
+    renderEgressID(value);
+    select.disabled = settingsWrite;
+    $("save-fcm-egress").disabled = settingsWrite;
+  }
+  function renderEgressID(value) {
+    $("fcm-egress-id").hidden = !value;
+    $("fcm-egress-id").querySelector("code").textContent = value;
+  }
+  $("fcm-egress-server").addEventListener("change", (event) => {
+    egressDirty = true;
+    renderEgressID(event.target.value);
+  });
+  $("fcm-egress-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const value = $("fcm-egress-server").value;
+    try {
+      if (await requestSettings("/v1/settings", {
+        method: "PUT",
+        body: JSON.stringify({ fcm_egress_server: value }),
+      }, () => { egressDirty = false; })) showNotice("设置已保存。", true);
+    } catch (error) {
+      showNotice(error.message);
+    }
+  });
   const date = (value) => new Date(value).toLocaleString(locale());
   function node(tag, text, className) {
     const element = document.createElement(tag);
@@ -814,9 +920,15 @@ import { locale, t } from "./presentation.js";
       amount /= 1024;
       unit++;
     }
-    const value = node("span", amount.toLocaleString(locale(), {
-      maximumFractionDigits: 2,
-    }) + " " + units[unit], className);
+    const value = node(
+      "span",
+      amount.toLocaleString(locale(), {
+        maximumFractionDigits: 2,
+      }) +
+        " " +
+        units[unit],
+      className,
+    );
     value.title = t("{bytes} 字节", { bytes: bytes.toLocaleString(locale()) });
     return value;
   }
@@ -826,9 +938,18 @@ import { locale, t } from "./presentation.js";
     for (const entry of trafficRows) {
       const row = document.createElement("tr");
       const server = node("td", entry.name || "");
-      server.append(node("code", entry.server_id, entry.name ? "server-detail mono" : "mono"));
+      server.append(
+        node(
+          "code",
+          entry.server_id,
+          entry.name ? "server-detail mono" : "mono",
+        ),
+      );
       row.append(server);
-      for (const [label, bytes] of [["上传", entry.upload_bytes], ["下载", entry.download_bytes]]) {
+      for (const [label, bytes] of [
+        ["上传", entry.upload_bytes],
+        ["下载", entry.download_bytes],
+      ]) {
         const cell = node("td", "", "traffic-amount");
         cell.dataset.label = t(label);
         cell.append(byteValue(bytes));
@@ -840,7 +961,10 @@ import { locale, t } from "./presentation.js";
     $("traffic-table").hidden = !trafficRows.length;
     $("traffic-status").hidden = !trafficStatus;
     $("traffic-status").textContent = t(trafficStatus);
-    $("traffic-report").setAttribute("aria-busy", String(trafficStatus === "正在加载…"));
+    $("traffic-report").setAttribute(
+      "aria-busy",
+      String(trafficStatus === "正在加载…"),
+    );
   }
   async function loadTraffic() {
     if (!credential) return;
@@ -1199,7 +1323,10 @@ import { locale, t } from "./presentation.js";
       if (tokenResult.traffic_date) daily.title = tokenResult.traffic_date;
       const totals = tokenResult.traffic?.[entry.server_id];
       if (totals) {
-        for (const [label, bytes] of [["上传", totals.upload_bytes], ["下载", totals.download_bytes]]) {
+        for (const [label, bytes] of [
+          ["上传", totals.upload_bytes],
+          ["下载", totals.download_bytes],
+        ]) {
           const line = document.createElement("div");
           line.append(node("span", t(label), "muted"), byteValue(bytes));
           daily.append(line);
@@ -1260,14 +1387,11 @@ import { locale, t } from "./presentation.js";
     if (!credential) return Promise.resolve();
     if (pending) return pending;
     const request = Promise.all([
-      api("/v1/settings"),
+      requestSettings("/v1/settings"),
       loadTokens(),
       currentPage === "activity" ? loadActivity() : null,
       currentPage === "traffic" ? loadTraffic() : null,
     ])
-      .then(([next]) => {
-        renderSettings(next, true);
-      })
       .finally(() => {
         if (pending === request) {
           pending = undefined;
@@ -1307,7 +1431,8 @@ import { locale, t } from "./presentation.js";
       if (button.dataset.page === "activity")
         loadActivity().catch((error) => showNotice(error.message));
       if (button.dataset.page === "traffic") {
-        $("traffic-date").value ||= tokenResult.traffic_date || new Date().toISOString().slice(0, 10);
+        $("traffic-date").value ||=
+          tokenResult.traffic_date || new Date().toISOString().slice(0, 10);
         loadTraffic();
       }
       setSidebar(false, true);
@@ -1315,42 +1440,26 @@ import { locale, t } from "./presentation.js";
   }
   function pollDetection() {
     clearTimeout(detectionTimer);
-    if (!credential || !settings?.detecting) return;
-    const epoch = generation;
+    if (!credential || !settings?.detecting || settingsWrite) return;
     detectionTimer = setTimeout(async () => {
       try {
-        renderSettings(await api("/v1/settings"), true);
+        await requestSettings("/v1/settings");
       } catch (error) {
-        if (epoch === generation) {
-          showNotice(error.message);
-          pollDetection();
-        }
+        showNotice(error.message);
       }
     }, 800);
   }
-  async function saveSettings() {
-    if (savingSettings) return;
-    savingSettings = true;
-    $("trusted-proxies").disabled = $("save-settings").disabled = true;
-    $("detect").disabled = true;
-    try {
-      const next = await api("/v1/settings", {
-        method: "PUT",
-        body: JSON.stringify({
-          browser_origin: location.origin,
-          trusted_proxies: $("trusted-proxies")
-            .value.split(",")
-            .map((v) => v.trim())
-            .filter(Boolean),
-        }),
-      });
-      settingsDirty = false;
-      renderSettings(next, true);
-    } finally {
-      savingSettings = false;
-      $("trusted-proxies").disabled = $("save-settings").disabled = false;
-      if (settings) renderSettings(settings);
-    }
+  function saveSettings() {
+    return requestSettings("/v1/settings", {
+      method: "PUT",
+      body: JSON.stringify({
+        browser_origin: location.origin,
+        trusted_proxies: $("trusted-proxies")
+          .value.split(",")
+          .map((v) => v.trim())
+          .filter(Boolean),
+      }),
+    }, () => { settingsDirty = false; });
   }
   $("login-form").addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -1359,8 +1468,9 @@ import { locale, t } from "./presentation.js";
     $("login-button").disabled = true;
     showNotice("");
     try {
-      settingsDirty = false;
+      const epoch = generation;
       await refresh();
+      if (epoch !== generation || !settings) return;
       $("login").hidden = true;
       $("dashboard").hidden = false;
       $("logout").hidden = false;
@@ -1370,7 +1480,10 @@ import { locale, t } from "./presentation.js";
         location.protocol === "https:" &&
         settings.admin_origin !== location.origin
       )
-        await saveSettings();
+        await requestSettings("/v1/settings", {
+          method: "PUT",
+          body: JSON.stringify({ browser_origin: location.origin }),
+        });
     } catch (error) {
       showNotice(error.message);
     } finally {
@@ -1395,20 +1508,17 @@ import { locale, t } from "./presentation.js";
   $("settings-form").addEventListener("submit", async (event) => {
     event.preventDefault();
     try {
-      await saveSettings();
-      showNotice("设置已保存。", true);
+      if (await saveSettings()) showNotice("设置已保存。", true);
     } catch (error) {
       showNotice(error.message);
     }
   });
   $("detect").addEventListener("click", async () => {
-    $("detect").disabled = true;
     try {
-      renderSettings(await api("/v1/proxy-detection", { method: "POST" }));
-      showNotice("");
+      if (await requestSettings("/v1/proxy-detection", { method: "POST" }))
+        showNotice("");
     } catch (error) {
       showNotice(error.message);
-      if (settings) renderSettings(settings);
     }
   });
   $("create-form").addEventListener("submit", async (event) => {

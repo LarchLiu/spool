@@ -105,7 +105,7 @@ func (s *Server) AdminHandler() http.Handler {
 					return
 				}
 				if err := s.updateSettings(input); err != nil {
-					if errors.Is(err, errInvalidSettings) {
+					if errors.Is(err, errInvalidSettings) || errors.Is(err, errInvalidEgressServer) {
 						adminError(w, err.Error(), http.StatusBadRequest)
 					} else {
 						log.Printf("relay settings operation failed: %v", err)

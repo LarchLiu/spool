@@ -248,6 +248,19 @@ export function ServicePage({ data, run, t }: PageProps) {
     draft.relay_url === data.settings.relay_url &&
     (data.status.Relay?.Registered || registeredRelayURL === draft.relay_url);
   const relayRegistering = registeringRelay || data.status.Relay?.Registering;
+  const [savingRelayEgress, setSavingRelayEgress] = useState(false);
+  const relayEgressPending = useRef(false);
+  const relayEgressAllowed = Boolean(data.settings.relay_egress_origin);
+  const relayEgressAddress = data.settings.relay_url;
+  const relayEgressDisabled =
+    savingRelayEgress ||
+    !relayEgressAddress ||
+    draft.relay_url !== relayEgressAddress ||
+    (!relayEgressAllowed &&
+      (!data.settings.relay_enabled ||
+        !draft.relay_enabled ||
+        !relayRegistered ||
+        relayRegistering));
   const relayActive =
     draft.relay_enabled ||
     data.status.Relay?.State === "connecting" ||
@@ -643,6 +656,38 @@ export function ServicePage({ data, run, t }: PageProps) {
             />
           </Row>
           {relayAddress}
+          <Row
+            title={t("Allow Relay outbound access")}
+            help={t(
+              "Allow only the saved Relay address to use this server for Google OAuth and FCM over HTTPS. Credentials stay on the Relay. Changing to a different origin clears permission.",
+            )}
+          >
+            <Toggle
+              label={t("Allow Relay outbound access")}
+              value={relayEgressAllowed}
+              disabled={relayEgressDisabled}
+              onChange={async (enabled) => {
+                if (
+                  relayEgressDisabled ||
+                  relayEgressPending.current ||
+                  !relayEgressAddress
+                )
+                  return;
+                relayEgressPending.current = true;
+                setSavingRelayEgress(true);
+                try {
+                  await run({
+                    kind: "set-relay-egress",
+                    address: relayEgressAddress,
+                    enabled,
+                  });
+                } finally {
+                  relayEgressPending.current = false;
+                  setSavingRelayEgress(false);
+                }
+              }}
+            />
+          </Row>
           <TextField
             title={t("Secure LAN port")}
             value={draft.relay_lan_port}
@@ -1246,7 +1291,9 @@ export function AgentsPage(props: PageProps) {
                 .filter(Boolean)
                 .join(" · ") || props.t("CLI executable (blank = auto-detect)"),
             status: `${props.t(agent.installed ? "Installed" : "Not installed")} · ${props.t(agent.enabled ? "Enabled" : "Disabled")}`,
-            icon: <AgentIcon backend={agent.backend} size={20} decorative colored />,
+            icon: (
+              <AgentIcon backend={agent.backend} size={20} decorative colored />
+            ),
           }))}
           onSelect={(id) =>
             setSelected(

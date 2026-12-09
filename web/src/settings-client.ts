@@ -44,6 +44,8 @@ export type ServerSettings = {
   asr_enabled?: boolean;
   relay_enabled?: boolean;
   relay_web_enabled?: boolean;
+  // Confirmed by the native service; never included in a generic settings patch.
+  relay_egress_origin?: string;
   relay_url?: string;
   relay_lan_port?: number;
 };
@@ -248,7 +250,11 @@ export type SettingsCommand =
       target: ServiceChangeTarget;
     }
   | { kind: "navigate"; section: SettingsSection }
-  | { kind: "save-settings"; settings_patch: Partial<ServerSettings> }
+  | {
+      kind: "save-settings";
+      settings_patch: Partial<Omit<ServerSettings, "relay_egress_origin">>;
+    }
+  | { kind: "set-relay-egress"; address: string; enabled: boolean }
   | { kind: "detect-web-proxy"; address: string }
   | { kind: "save-tsnet-auth-key"; auth_key: string }
   | { kind: "save-appearance"; preferences_patch: Partial<UIPreferences> }

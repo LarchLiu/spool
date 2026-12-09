@@ -30,20 +30,67 @@ func (s *Service) SaveSettings(settings Settings) error {
 	return s.saveSettingsLocked(settings)
 }
 
-// UpdateSettings applies an explicit edit to the current settings while holding
-// the same service lock used by other runtime, network, and Desktop writes.
+// UpdateSettings applies an edit to the current settings under the service lock.
+// General edits cannot grant or revoke egress for an unchanged Relay origin.
 func (s *Service) UpdateSettings(edit func(*Settings) error) error {
+	return s.updateSettings(edit, nil)
+}
+
+// UpdateSettingsWithRelayEgress applies local CLI flags and explicit consent
+// together. The consent applies to the final selected origin.
+func (s *Service) UpdateSettingsWithRelayEgress(edit func(*Settings) error, enabled bool) error {
+	return s.updateSettings(edit, func(next *Settings) error {
+		return next.setRelayEgress(enabled)
+	})
+}
+
+// SetRelayEgress is the Desktop consent operation. Compare the origin the user
+// saw with the current saved selection before making any changes.
+func (s *Service) SetRelayEgress(address string, enabled bool) error {
+	return s.updateSettings(nil, func(next *Settings) error {
+		if origin := relayOrigin(address); origin == "" || origin != relayOrigin(next.RelayURL) {
+			return fmt.Errorf("The Relay address changed. Check the saved address and try again.")
+		}
+		if enabled && (!next.RelayEnabled || s.relayRegistering || !s.relayRegisteredLocked(next.RelayURL)) {
+			return fmt.Errorf("Register and enable this Relay before allowing outbound access.")
+		}
+		return next.setRelayEgress(enabled)
+	})
+}
+
+func (next *Settings) setRelayEgress(enabled bool) error {
+	next.RelayEgressOrigin = ""
+	if enabled {
+		next.RelayEgressOrigin = relayOrigin(next.RelayURL)
+		if next.RelayEgressOrigin == "" {
+			return fmt.Errorf("a valid relay origin is required to allow outbound access")
+		}
+	}
+	return nil
+}
+
+func (s *Service) updateSettings(edit, consent func(*Settings) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closed {
+		return fmt.Errorf("service is closed")
+	}
 	previous, err := s.Store.Settings()
 	if err != nil {
 		return err
 	}
 	next := previous
-	if err := edit(&next); err != nil {
-		return err
+	if edit != nil {
+		if err := edit(&next); err != nil {
+			return err
+		}
 	}
-	return s.saveSettingsAgainstLocked(next, previous)
+	if consent != nil {
+		if err := consent(&next); err != nil {
+			return err
+		}
+	}
+	return s.saveSettingsAgainstLocked(next, previous, consent != nil)
 }
 
 func (s *Service) saveSettingsLocked(settings Settings) error {
@@ -51,10 +98,10 @@ func (s *Service) saveSettingsLocked(settings Settings) error {
 	if err != nil {
 		return err
 	}
-	return s.saveSettingsAgainstLocked(settings, previous)
+	return s.saveSettingsAgainstLocked(settings, previous, false)
 }
 
-func (s *Service) saveSettingsAgainstLocked(settings, previous Settings) error {
+func (s *Service) saveSettingsAgainstLocked(settings, previous Settings, relayEgressSet bool) error {
 	if err := settings.Validate(); err != nil {
 		return err
 	}
@@ -74,7 +121,7 @@ func (s *Service) saveSettingsAgainstLocked(settings, previous Settings) error {
 	if apply {
 		policy, proxyErr = netproxy.Prepare(s.ctx, options)
 	}
-	if err := s.Store.SaveSettings(settings); err != nil {
+	if err := s.Store.saveSettings(settings, relayEgressSet); err != nil {
 		return err
 	}
 	// Probe exactly what was persisted, including Store normalization such as
@@ -83,13 +130,14 @@ func (s *Service) saveSettingsAgainstLocked(settings, previous Settings) error {
 	if err != nil {
 		return err
 	}
+	if apply {
+		// Install (or reject) the new proxy policy before granting egress.
+		s.activateNetworkPolicyLocked(options, policy, proxyErr)
+	}
 	s.applyRuntimeSettingsLocked(settings)
 	if s.tailnet != nil && s.tailnet.enrolling && !sameTailnetSettings(s.tailnet.settings, settings) {
 		s.tailnet.cancel()
 		s.tailnet = nil
-	}
-	if apply {
-		s.activateNetworkPolicyLocked(options, policy, proxyErr)
 	}
 	if !sameWebProxySettings(settings, previous) {
 		s.startWebProxyPreflightLocked(settings)

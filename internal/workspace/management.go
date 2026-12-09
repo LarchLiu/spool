@@ -89,6 +89,7 @@ type Settings struct {
 	ASREnabled           bool   `json:"asr_enabled"`
 	RelayEnabled         bool   `json:"relay_enabled"`
 	RelayWebEnabled      bool   `json:"relay_web_enabled"`
+	RelayEgressOrigin    string `json:"relay_egress_origin,omitempty"`
 	RelayURL             string `json:"relay_url"`
 	RelayLANPort         int    `json:"relay_lan_port"`
 }
@@ -104,6 +105,20 @@ func normalizeServerName(name string) string {
 	return name
 }
 func (s Settings) Address() string { return net.JoinHostPort(s.Host, fmt.Sprint(s.Port)) }
+
+// Egress authorization applies only while the saved Relay entry is enabled
+// and its selected origin still matches the running connection.
+func (s Settings) allowsRelayEgress(address string) bool {
+	return s.RelayEnabled && s.RelayEgressOrigin != "" &&
+		s.RelayEgressOrigin == relayOrigin(s.RelayURL) && s.RelayEgressOrigin == relayOrigin(address)
+}
+
+func (s *Settings) normalizeRelayEgressOrigin() {
+	if s.RelayEgressOrigin != relayOrigin(s.RelayURL) {
+		s.RelayEgressOrigin = ""
+	}
+}
+
 func (s Settings) Validate() error {
 	if err := s.validateLocal(); err != nil {
 		return err
@@ -173,9 +188,15 @@ func readSettings(query func(string, ...any) *sql.Row) (Settings, error) {
 	}
 	err = json.Unmarshal([]byte(body), &v)
 	v.ServerName = normalizeServerName(v.ServerName)
+	// An old relay_egress_enabled boolean alone carries no authorization.
+	v.normalizeRelayEgressOrigin()
 	return v, err
 }
 func (s *Store) SaveSettings(v Settings) error {
+	return s.saveSettings(v, false)
+}
+
+func (s *Store) saveSettings(v Settings, relayEgressSet bool) error {
 	v.ServerName = normalizeServerName(v.ServerName)
 	v.ProxyURL = strings.TrimSpace(v.ProxyURL)
 	v.NoProxy = strings.TrimSpace(v.NoProxy)
@@ -194,6 +215,16 @@ func (s *Store) SaveSettings(v Settings) error {
 	// Keep persistence and the live cache target ordered across concurrent saves.
 	s.settingsMu.Lock()
 	defer s.settingsMu.Unlock()
+	if !relayEgressSet {
+		// A generic writer cannot replace consent. Use the setting persisted
+		// under this lock, not the copy supplied by a potentially stale form.
+		previous, err := s.Settings()
+		if err != nil {
+			return err
+		}
+		v.RelayEgressOrigin = previous.RelayEgressOrigin
+	}
+	v.normalizeRelayEgressOrigin()
 	return s.saveSettingsLocked(v)
 }
 

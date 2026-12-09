@@ -41,6 +41,9 @@ type controlMessage struct {
 	AdmissionUpdates bool `json:"admission_updates,omitempty"`
 	// Sent with admission: current device, optional federation, and retired tokens.
 	Tokens []string `json:"tokens,omitempty"`
+	// Negotiated only with relays that advertise support in their challenge.
+	Egress bool   `json:"egress,omitempty"`
+	Target string `json:"target,omitempty"`
 }
 
 func randomID() string {
@@ -82,7 +85,10 @@ func unregisterProof(challenge, token string) []byte {
 //
 // The layouts are also mutually exclusive, so a signature for one cannot be
 // replayed as another. Changing any of them breaks existing hosts and relays.
-func hostRegistrationProof(challenge, token, webOrigin, name string, version int) []byte {
+func hostRegistrationProof(challenge, token, webOrigin, name string, version int, egress ...bool) []byte {
+	if len(egress) > 0 && egress[0] {
+		return signedProof("spool-relay-egress-v1", string(hostRegistrationProof(challenge, token, webOrigin, name, version)))
+	}
 	switch {
 	case version != 0:
 		return signedProof("spool-relay-subdomain-v2", challenge, token, webOrigin, name)
@@ -169,6 +175,10 @@ func (c *streamConn) Write(p []byte) (int, error) {
 	return total, nil
 }
 func byteStream(ctx context.Context, c *websocket.Conn) net.Conn {
+	return byteStreamWithEOF(ctx, c, nil)
+}
+
+func byteStreamWithEOF(ctx context.Context, c *websocket.Conn, onEOF func()) net.Conn {
 	ctx, cancel := context.WithCancel(ctx)
 	n := websocket.NetConn(ctx, c, websocket.MessageBinary)
 	c.SetReadLimit(frameLimit)
@@ -177,6 +187,9 @@ func byteStream(ctx context.Context, c *websocket.Conn) net.Conn {
 		for {
 			data := make([]byte, 32<<10)
 			n, err := n.Read(data)
+			if err != nil && onEOF != nil {
+				onEOF()
+			}
 			select {
 			case s.reads <- readResult{data[:n], err}:
 			case <-ctx.Done():

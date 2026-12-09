@@ -158,6 +158,14 @@ func newFCMSender(ctx context.Context, credentials, clientConfig []byte) (PushSe
 	return &fcmSender{project: config.Project, configs: configs, client: client, identity: identity, lifetime: ctx}, nil
 }
 
+// 每个 Relay 维护自己的刷新队列和缓存；调用者仍可单独使用发送器。
+func (f *fcmSender) forServer() *fcmSender {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	// 已取得的令牌不会原地修改，可以作为新实例的初始缓存。
+	return &fcmSender{project: f.project, configs: f.configs, client: f.client, identity: f.identity, lifetime: f.lifetime, token: f.token}
+}
+
 func (f *fcmSender) pushProject() string { return f.project }
 
 func (f *fcmSender) androidPushConfig(pkg string) (AndroidPushConfig, int) {
@@ -179,10 +187,28 @@ type fcmOAuthTransport struct {
 }
 
 func (t fcmOAuthTransport) RoundTrip(r *http.Request) (*http.Response, error) {
-	return t.base.RoundTrip(r.WithContext(t.ctx))
+	// Client.Do 已设置客户端超时。保留其期限和取消信号，同时绑定操作。
+	ctx, cancel := bindEgressContext(r.Context(), t.ctx)
+	response, err := t.base.RoundTrip(r.WithContext(ctx))
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	response.Body = &fcmOAuthBody{ReadCloser: response.Body, cancel: cancel}
+	return response, nil
 }
 
-func (f *fcmSender) accessToken(ctx context.Context) (*oauth2.Token, error) {
+type fcmOAuthBody struct {
+	io.ReadCloser
+	cancel context.CancelFunc
+}
+
+func (body *fcmOAuthBody) Close() error {
+	defer body.cancel()
+	return body.ReadCloser.Close()
+}
+
+func (f *fcmSender) accessToken(ctx context.Context, client *http.Client) (*oauth2.Token, error) {
 	for ctx.Err() == nil {
 		f.mu.Lock()
 		if token := f.token; token.Valid() {
@@ -201,8 +227,8 @@ func (f *fcmSender) accessToken(ctx context.Context) (*oauth2.Token, error) {
 		f.refreshing = make(chan struct{})
 		f.mu.Unlock()
 
-		oauthClient := *f.client
-		base := f.client.Transport
+		oauthClient := *client
+		base := client.Transport
 		if base == nil {
 			base = http.DefaultTransport
 		}
@@ -223,14 +249,14 @@ func (f *fcmSender) accessToken(ctx context.Context) (*oauth2.Token, error) {
 }
 
 func (f *fcmSender) Send(ctx context.Context, message PushMessage) error {
-	return f.request(ctx, message, false)
+	return f.request(ctx, message, false, nil)
 }
 
 func (f *fcmSender) Probe(ctx context.Context, token string) error {
-	return f.request(ctx, PushMessage{Token: token, Route: "spool-readiness-check", Payload: "validate-only"}, true)
+	return f.request(ctx, PushMessage{Token: token, Route: "spool-readiness-check", Payload: "validate-only"}, true, nil)
 }
 
-func (f *fcmSender) request(ctx context.Context, message PushMessage, validateOnly bool) error {
+func (f *fcmSender) request(ctx context.Context, message PushMessage, validateOnly bool, server *Server) error {
 	timeout := pushDeliveryTime
 	if validateOnly {
 		timeout = pushProbeTime
@@ -242,7 +268,14 @@ func (f *fcmSender) request(ctx context.Context, message PushMessage, validateOn
 	}
 	stop := context.AfterFunc(f.lifetime, cancel)
 	defer stop()
-	token, err := f.accessToken(ctx)
+	ctx, client, closeOAuthConnections, closeClient, err := server.fcmRequestClient(ctx, f.client)
+	if err != nil {
+		return err
+	}
+	defer closeClient()
+	token, err := f.accessToken(ctx, client)
+	// 同一操作随后需要单独的 FCM 隧道，先同步归还 OAuth 占用的名额。
+	closeOAuthConnections()
 	if err != nil {
 		return err
 	}
@@ -260,7 +293,7 @@ func (f *fcmSender) request(ctx context.Context, message PushMessage, validateOn
 	}
 	req.Header.Set("Content-Type", "application/json")
 	token.SetAuthHeader(req)
-	response, err := f.client.Do(req)
+	response, err := client.Do(req)
 	if err != nil {
 		return errors.New("FCM transport failed")
 	}

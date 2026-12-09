@@ -30,12 +30,13 @@ func configFlags(c *command) func(*workspace.Service) error {
 	f.IntVar(&v.TSNetPort, "tsnet-port", v.TSNetPort, "HTTPS port on the Tailscale node (not a host port)")
 	f.BoolVar(&v.RelayEnabled, "relay", false, "Enable outbound relay and secure LAN connections (register first)")
 	f.BoolVar(&v.RelayWebEnabled, "relay-web", false, "Enable public Web/PWA access through the trusted relay")
+	relayEgress := f.Bool("relay-egress", false, "Allow the selected relay to use this server's outbound HTTPS channel (Google OAuth/FCM only; requires a relay origin)")
 	f.StringVar(&v.RelayURL, "relay-url", "", "Relay HTTPS origin, e.g. https://relay.example.com")
 	f.IntVar(&v.RelayLANPort, "relay-lan-port", v.RelayLANPort, "Secure LAN listener/discovery port (1-65535)")
 	f.BoolVar(&v.RemoteDesktopEnabled, "remote-desktop", false, "Enable on-demand voxl remote desktop (install voxl and grant users access first)")
 	f.BoolVar(&v.ADBBridgeEnabled, "adb-bridge", false, "Let granted users share Android devices with this host's adb (install adb and grant users access first)")
 	f.BoolVar(&v.ASREnabled, "asr", false, "Enable server-side voice message transcription (install ASR locally first)")
-	apply := func(s *workspace.Settings) {
+	apply := func(s *workspace.Settings) error {
 		if changed(c, "web") {
 			s.WebEnabled = v.WebEnabled
 		}
@@ -99,6 +100,7 @@ func configFlags(c *command) func(*workspace.Service) error {
 		if changed(c, "asr") {
 			s.ASREnabled = v.ASREnabled
 		}
+		return nil
 	}
 	return func(s *workspace.Service) error {
 		if changed(c, "remote-desktop") && v.RemoteDesktopEnabled && !s.VoxlStatus().Installed {
@@ -107,17 +109,18 @@ func configFlags(c *command) func(*workspace.Service) error {
 		if changed(c, "asr") && v.ASREnabled && !s.ASRStatus().Installed {
 			return fmt.Errorf("install ASR locally with 'spool-server asr install' before enabling voice input")
 		}
-		return saveConfig(s, apply)
+		if changed(c, "relay-egress") {
+			return s.UpdateSettingsWithRelayEgress(apply, *relayEgress)
+		}
+		return s.UpdateSettings(apply)
 	}
 }
 
 func saveConfig(s *workspace.Service, apply func(*workspace.Settings)) error {
-	v, err := s.Store.Settings()
-	if err != nil {
-		return err
-	}
-	apply(&v)
-	return s.SaveSettings(v)
+	return s.UpdateSettings(func(v *workspace.Settings) error {
+		apply(v)
+		return nil
+	})
 }
 
 func addConfig(root *command, out io.Writer) {

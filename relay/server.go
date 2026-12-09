@@ -44,6 +44,8 @@ type Server struct {
 	closeOnce      sync.Once
 	closeErr       error
 	traffic        dailyTraffic
+	egressRoute    *egressRoute
+	pairChanged    chan struct{}
 	registrations  map[string]registrationRecord
 	activity       []activityEvent
 	tokenIndex     map[string]string
@@ -71,6 +73,7 @@ type registeredHost struct {
 	open           chan controlMessage
 	pairs          map[string]*relayPair
 	web            *webPool
+	egress         bool // guarded by Server.mu; explicit host consent
 }
 
 // A host that changed networks reconnects immediately, while this relay still
@@ -87,6 +90,7 @@ type relayPair struct {
 	done       chan struct{}
 	claimed    bool // guarded by Server.mu
 	released   sync.Once
+	egress     *egressRoute // 属于该路由代次；普通隧道为 nil，发布后不可变
 }
 
 func NewServer(opts ServerOptions) (*Server, error) {
@@ -126,6 +130,13 @@ func NewServer(opts ServerOptions) (*Server, error) {
 	if opts.AutomaticRegistrationsPerHour <= 0 {
 		opts.AutomaticRegistrationsPerHour = 5
 	}
+	if sender, ok := opts.PushSender.(*fcmSender); ok {
+		if sender == nil {
+			opts.PushSender = nil
+		} else {
+			opts.PushSender = sender.forServer()
+		}
+	}
 	s := &Server{opts: opts, hosts: make(map[string]*registeredHost), pending: make(map[string]*relayPair), registrations: make(map[string]registrationRecord), tokenIndex: make(map[string]string), takeoverProbe: takeoverProbeTimeout,
 		enrollments: enrollmentLimiter{limit: opts.AutomaticRegistrationsPerHour, recent: make(map[string][]time.Time)},
 		traffic:     dailyTraffic{directory: filepath.Join(opts.DataDir, "traffic")}}
@@ -135,6 +146,8 @@ func NewServer(opts ServerOptions) (*Server, error) {
 	if err := s.loadSettings(); err != nil {
 		return nil, err
 	}
+	s.pairChanged = make(chan struct{})
+	s.rotateEgressRouteLocked()
 	return s, nil
 }
 
@@ -230,11 +243,7 @@ func (s *Server) reservePair(h *registeredHost, web bool) *relayPair {
 			return nil
 		}
 		if s.connections < s.opts.MaxConnections && len(h.pairs) < s.opts.MaxConnectionsPerHost {
-			ctx, cancel := context.WithCancel(h.ctx)
-			p := &relayPair{id: randomID(), secret: randomID(), host: h, ctx: ctx, cancel: cancel, data: make(chan *websocket.Conn, 1), done: make(chan struct{})}
-			s.pending[p.id], h.pairs[p.id] = p, p
-			s.traffic.start()
-			s.connections++
+			p := s.reservePairLocked(h, nil)
 			s.mu.Unlock()
 			return p
 		}
@@ -246,6 +255,17 @@ func (s *Server) reservePair(h *registeredHost, web bool) *relayPair {
 	}
 }
 
+func (s *Server) reservePairLocked(h *registeredHost, route *egressRoute) *relayPair {
+	ctx, cancel := context.WithCancel(h.ctx)
+	p := &relayPair{id: randomID(), secret: randomID(), host: h, ctx: ctx, cancel: cancel, data: make(chan *websocket.Conn, 1), done: make(chan struct{}), egress: route}
+	s.pending[p.id], h.pairs[p.id] = p, p
+	if route == nil {
+		s.traffic.start()
+	}
+	s.connections++
+	return p
+}
+
 // releasePair returns a reservation exactly once, however its connection ends.
 func (s *Server) releasePair(p *relayPair) {
 	p.released.Do(func() {
@@ -254,6 +274,8 @@ func (s *Server) releasePair(p *relayPair) {
 		delete(s.pending, p.id)
 		delete(p.host.pairs, p.id)
 		s.connections--
+		close(s.pairChanged)
+		s.pairChanged = make(chan struct{})
 		s.mu.Unlock()
 		close(p.done)
 	})
@@ -350,7 +372,10 @@ func (s *Server) data(w http.ResponseWriter, r *http.Request, id string) {
 	case <-p.ctx.Done():
 		return
 	}
-	<-p.done
+	select {
+	case <-p.done:
+	case <-p.ctx.Done():
+	}
 }
 func (s *Server) bridge(p *relayPair, a, b *websocket.Conn) {
 	ctx, cancel := context.WithCancel(p.ctx)
@@ -386,6 +411,7 @@ func (s *Server) Close() error {
 	s.closeOnce.Do(func() {
 		s.mu.Lock()
 		s.closed = true
+		s.egressRoute.cancel()
 		for tokenHash := range s.push.inFlight {
 			s.cancelRegistrationPushLocked(tokenHash)
 		}

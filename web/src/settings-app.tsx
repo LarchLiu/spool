@@ -215,20 +215,22 @@ export function SettingsApp() {
         operation.current = true;
         pollAbort.current?.abort();
         revision.current++;
-        setBusy(command.kind !== "save-settings");
+        const autosave = command.kind === "save-settings";
+        const relayConsent = command.kind === "set-relay-egress";
+        setBusy(!autosave);
         setPendingScope(settingsCommandScope(command));
-        setSaving(command.kind === "save-settings");
+        setSaving(autosave);
         setError("");
-        if (command.kind === "save-settings") setSaveError("");
+        if (autosave || relayConsent) setSaveError("");
         setSaved(false);
         try {
           const next = await settingsCall<SettingsSnapshot>("Execute", command);
           const shared = acceptSnapshot(next);
-          if (command.kind.startsWith("save-")) setSaved(true);
+          if (command.kind.startsWith("save-") || relayConsent) setSaved(true);
           return shared;
         } catch (e) {
           const message = String(e instanceof Error ? e.message : e);
-          if (command.kind === "save-settings") setSaveError(message);
+          if (autosave) setSaveError(message);
           else setError(message);
         } finally {
           operation.current = false;

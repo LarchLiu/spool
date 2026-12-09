@@ -55,7 +55,9 @@ func sameRelaySettings(a, b Settings) bool {
 	return a.RelayEnabled == b.RelayEnabled && (!a.RelayEnabled || a.RelayURL == b.RelayURL && a.RelayLANPort == b.RelayLANPort && a.RelayWebEnabled == b.RelayWebEnabled)
 }
 
-func (s *Service) startRelayLocked(settings Settings) error {
+// The listener may be restored from an earlier configuration after an apply
+// fails. Egress always follows the latest saved authorization instead.
+func (s *Service) startRelayLocked(settings, saved Settings) error {
 	registrations, err := s.loadRelayRegistrationsLocked()
 	if err != nil {
 		return err
@@ -82,6 +84,7 @@ func (s *Service) startRelayLocked(settings Settings) error {
 		cancel()
 		return err
 	}
+	host.EgressProxy = netproxy.Resolve
 	listener, err := s.listenTCPLocked(net.JoinHostPort("", strconv.Itoa(settings.RelayLANPort)))
 	if err != nil {
 		cancel()
@@ -96,6 +99,7 @@ func (s *Service) startRelayLocked(settings Settings) error {
 	ingress.server.Handler = devices.HandlerWithFederation(s.app, id.ID(), webAllowed, federation)
 	runtime := &relayRuntime{app: s.app, ingress: ingress, cancel: cancel, host: host, lan: listener, devices: devices, status: RelayStatus{State: "connecting", ServerID: id.ID(), LANAddress: listener.Addr().String(), RegistrationTokenSet: token != ""}}
 	host.WebEnabled = settings.RelayWebEnabled
+	host.SetEgressEnabled(saved.allowsRelayEgress(host.URL))
 	host.FederationEnabled = true
 	host.OnWebURL = func(address string) {
 		s.mu.Lock()

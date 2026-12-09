@@ -1,4 +1,50 @@
 const messages = [
+  ["FCM 出站", "FCM outbound access", "FCM への送信経路"],
+  ["FCM 出站服务器", "FCM outbound server", "FCM 送信経由サーバー"],
+  [
+    "可选择已在 Spool 本机允许 Relay 出站的在线服务器。Firebase 凭据保留在 Relay。",
+    "Choose an online server that locally allows Relay outbound access. Firebase credentials stay on Relay.",
+    "Spool 本機で Relay の外向き通信を許可したオンラインサーバーを選択できます。Firebase 認証情報は Relay に保持されます。",
+  ],
+  ["保存出站设置", "Save outbound settings", "送信経路を保存"],
+  ["服务器 ID", "Server ID", "サーバー ID"],
+  [
+    "此 Relay 尚未配置 Firebase。可以预先保存路线；配置 Firebase 前不会发送 FCM 推送。",
+    "Firebase is not configured on this Relay. You can save a route now, but FCM push will not be sent until Firebase is configured.",
+    "この Relay では Firebase が未設定です。経路は事前に保存できますが、Firebase を設定するまで FCM プッシュ通知は送信されません。",
+  ],
+  ["Relay 直接连接", "Connect directly from Relay", "Relay から直接接続"],
+  ["已允许出站", "Outbound access allowed", "外向き通信を許可済み"],
+  [
+    "未允许出站或版本不支持",
+    "Not allowed or unsupported version",
+    "未許可または未対応のバージョン",
+  ],
+  [
+    "已选服务器不可用",
+    "Selected server unavailable",
+    "選択したサーバーは利用できません",
+  ],
+  [
+    "Relay 直接访问 Google OAuth 和 FCM。",
+    "Relay connects directly to Google OAuth and FCM.",
+    "Relay から Google OAuth と FCM に直接接続します。",
+  ],
+  [
+    "通过所选服务器出站。TLS 由 Relay 与 Google 建立。",
+    "Outbound traffic uses the selected server. TLS connects Relay to Google.",
+    "選択したサーバーを経由します。TLS は Relay と Google の間で確立されます。",
+  ],
+  [
+    "所选服务器离线或未授权，推送暂不可用。不会自动切换为直接连接。",
+    "The selected server is offline or has not allowed access. Push is unavailable; direct access is not used as a fallback.",
+    "選択したサーバーがオフラインまたは未許可のため通知を送信できません。直接接続には自動で切り替わりません。",
+  ],
+  [
+    "select an online server that has allowed relay outbound access",
+    "Select an online server that has allowed Relay outbound access.",
+    "Relay の外向き通信を許可したオンラインサーバーを選択してください。",
+  ],
   [
     "Relay 管理接口暂时不可用（HTTP {status}，{path}）。请稍后重试；若持续出现，请检查 Relay 服务和反向代理。",
     "Relay administration is temporarily unavailable (HTTP {status}, {path}). Retry shortly. If it persists, check Relay and the reverse proxy.",
@@ -22,14 +68,30 @@ const messages = [
   ],
   ["流量统计", "Traffic", "通信量"],
   ["今日流量（UTC）", "Today’s traffic (UTC)", "本日の通信量（UTC）"],
-  ["按服务器查看每日上传和下载总量。", "See each server’s daily upload and download totals.", "サーバーごとの日別アップロード量とダウンロード量を確認します。"],
-  ["合计原生连接与 Web/PWA，每分钟更新。", "Includes native and Web/PWA connections. Updated every minute.", "ネイティブ接続と Web/PWA の合計を毎分更新します。"],
+  [
+    "按服务器查看每日上传和下载总量。",
+    "See each server’s daily upload and download totals.",
+    "サーバーごとの日別アップロード量とダウンロード量を確認します。",
+  ],
+  [
+    "合计原生连接与 Web/PWA，不含 FCM 出站隧道。每分钟更新。",
+    "Includes native and Web/PWA connections, excluding FCM outbound tunnels. Updated every minute.",
+    "ネイティブ接続と Web/PWA の合計です。FCM の送信トンネルは含みません。毎分更新します。",
+  ],
   ["日期（UTC）", "Date (UTC)", "日付（UTC）"],
   ["服务器", "Server", "サーバー"],
   ["上传", "Upload", "アップロード"],
   ["下载", "Download", "ダウンロード"],
-  ["当天暂无流量记录。", "No traffic recorded for this date.", "この日の通信量は記録されていません。"],
-  ["流量数据暂时无法读取。", "Traffic data is currently unavailable.", "通信量データを一時的に読み込めません。"],
+  [
+    "当天暂无流量记录。",
+    "No traffic recorded for this date.",
+    "この日の通信量は記録されていません。",
+  ],
+  [
+    "流量数据暂时无法读取。",
+    "Traffic data is currently unavailable.",
+    "通信量データを一時的に読み込めません。",
+  ],
   ["{bytes} 字节", "{bytes} bytes", "{bytes} バイト"],
   ["操作记录", "Activity", "操作履歴"],
   [
@@ -537,6 +599,8 @@ for (const [key, chinese] of Object.entries({
   "registration storage unavailable":
     "无法保存授权记录，请检查 Relay 数据目录。",
   "settings storage unavailable": "无法保存设置，请检查 Relay 数据目录。",
+  "select an online server that has allowed relay outbound access":
+    "请选择已在本机允许 Relay 出站的在线服务器。",
   "invalid relay settings: check the HTTPS origin and proxy CIDRs":
     "请检查 HTTPS 地址与可信代理 CIDR。",
 }))

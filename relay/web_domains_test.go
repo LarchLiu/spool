@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -218,6 +219,66 @@ func TestDeploymentSettingsOverrideLegacyStore(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSettingsStoreCompatibleWithoutFCMEgress(t *testing.T) {
+	s := testBroker(t)
+	path := filepath.Join(s.opts.DataDir, "settings.json")
+	data := func() string {
+		t.Helper()
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	// Mirror the previous release's strict v4 reader, without any FCM field.
+	checkV4 := func() {
+		t.Helper()
+		var store struct {
+			Version        int        `json:"version"`
+			AdminOrigin    string     `json:"admin_origin"`
+			TrustedProxies []string   `json:"trusted_proxies"`
+			DetectedProxy  string     `json:"detected_proxy"`
+			DetectedOrigin string     `json:"detected_origin"`
+			DetectedAt     *time.Time `json:"detected_at,omitempty"`
+		}
+		raw := data()
+		decoder := json.NewDecoder(strings.NewReader(raw))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&store); err != nil || decoder.Decode(new(any)) != io.EOF || store.Version != 4 {
+			t.Fatalf("legacy reader rejected the store: %v, %s", err, raw)
+		}
+		if store.AdminOrigin != "https://admin.example" || !slices.Equal(store.TrustedProxies, []string{"10.10.0.0/24"}) {
+			t.Fatalf("unrelated settings changed: %s", raw)
+		}
+	}
+	if err := s.updateSettings(settingsInput{BrowserOrigin: "https://admin.example", TrustedProxies: proxiesptr([]string{"10.10.0.5/24"})}); err != nil {
+		t.Fatal(err)
+	}
+	checkV4()
+
+	host := runEgressHost(t, s, true, nil)
+	id := host.Identity.ID()
+	selectEgress(t, s, id, http.StatusOK)
+	var store struct {
+		Version int    `json:"version"`
+		Route   string `json:"fcm_egress_server"`
+	}
+	raw := data()
+	if err := json.Unmarshal([]byte(raw), &store); err != nil || store.Version != 5 || store.Route != id {
+		t.Fatalf("explicit route not persisted as v5: %v, %s", err, raw)
+	}
+	loaded, err := NewServer(s.opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer loaded.Close()
+	if status := loaded.settingsStatus(); status.FCMConfigured || status.FCMEgressServer != id {
+		t.Fatalf("unconfigured Relay lost its preconfigured route: %+v", status)
+	}
+	selectEgress(t, loaded, "", http.StatusOK)
+	checkV4()
 }
 
 func TestTraefikCredentialCannotUseAdministratorToken(t *testing.T) {

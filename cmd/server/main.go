@@ -58,6 +58,7 @@ func runLegacy(ctx context.Context, args []string) (runErr error) {
 	tailnetPort := flags.Int("tsnet-port", 443, "HTTPS port on the embedded Tailscale node (does not bind a host TCP port)")
 	relayEnabled := flags.Bool("relay", false, "persist outbound Spool relay and secure LAN listener enablement")
 	relayWeb := flags.Bool("relay-web", false, "persist public Web/PWA access through the registered relay")
+	relayEgress := flags.Bool("relay-egress", false, "persist consent for the selected relay to use this server's outbound HTTPS channel (Google OAuth/FCM only; requires a relay origin)")
 	relayURL := flags.String("relay-url", "", "public HTTPS origin of the independent Spool relay")
 	relayLANPort := flags.Int("relay-lan-port", workspace.DefaultSettings().RelayLANPort, "secure LAN listener and discovery port")
 	relayPair := flags.Bool("relay-pair", false, "start the service, print a five-minute invitation and approve one phone interactively")
@@ -240,6 +241,7 @@ func runLegacy(ctx context.Context, args []string) (runErr error) {
 	if *host != "" {
 		settings.Host = *host
 	}
+	var relayEgressSet bool
 	flags.Visit(func(f *flag.Flag) {
 		switch f.Name {
 		case "web":
@@ -248,6 +250,8 @@ func runLegacy(ctx context.Context, args []string) (runErr error) {
 			settings.RelayEnabled = *relayEnabled
 		case "relay-web":
 			settings.RelayWebEnabled = *relayWeb
+		case "relay-egress":
+			relayEgressSet = true
 		case "relay-url":
 			settings.RelayURL = *relayURL
 		case "relay-lan-port":
@@ -283,7 +287,15 @@ func runLegacy(ctx context.Context, args []string) (runErr error) {
 	if *relayRegister {
 		settings.RelayEnabled = false
 	}
-	if err = service.SaveSettings(settings); err != nil {
+	if relayEgressSet {
+		err = service.UpdateSettingsWithRelayEgress(func(v *workspace.Settings) error {
+			*v = settings
+			return nil
+		}, *relayEgress)
+	} else {
+		err = service.SaveSettings(settings)
+	}
+	if err != nil {
 		return err
 	}
 	if *relayRegister {
