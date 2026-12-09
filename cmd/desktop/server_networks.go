@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"spool/android/transport/spoolnet"
 )
@@ -16,19 +17,21 @@ import (
 // Reuse Android's pinned tsnet dialer, relay pairing, device trust and admission
 // rotation. Each desktop profile owns separate node and device directories.
 type desktopServerNetworks struct {
-	mu       sync.Mutex
-	root     string
-	closed   bool
-	clients  map[string]*spoolnet.Client
-	revision atomic.Uint64
-	ctx      context.Context
-	cancel   context.CancelFunc
-	workers  sync.WaitGroup
+	mu          sync.Mutex
+	root        string
+	closed      bool
+	clients     map[string]*spoolnet.Client
+	discovery   map[string]*desktopRelayDiscovery
+	discoverLAN func(context.Context, string, func([]string))
+	revision    atomic.Uint64
+	ctx         context.Context
+	cancel      context.CancelFunc
+	workers     sync.WaitGroup
 }
 
 func newDesktopServerNetworks(root string) *desktopServerNetworks {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &desktopServerNetworks{root: root, ctx: ctx, cancel: cancel}
+	return &desktopServerNetworks{root: root, ctx: ctx, cancel: cancel, discoverLAN: discoverDesktopRelayLAN}
 }
 
 func (n *desktopServerNetworks) run(fn func(context.Context)) {
@@ -73,6 +76,7 @@ func (n *desktopServerNetworks) client(server desktopServer) (*spoolnet.Client, 
 	}
 	for previous, client := range n.clients {
 		if strings.HasPrefix(previous, server.connectionID()+"\x00"+server.Mode+"\x00") {
+			n.cancelRelayDiscoveryLocked(previous)
 			_ = client.Close()
 			delete(n.clients, previous)
 		}
@@ -98,7 +102,80 @@ func (n *desktopServerNetworks) client(server desktopServer) (*spoolnet.Client, 
 		n.clients = make(map[string]*spoolnet.Client)
 	}
 	n.clients[key] = client
+	if server.Mode == "relay" {
+		n.startRelayDiscoveryLocked(key, desktopRelayServerID(server), client)
+	}
 	return client, nil
+}
+
+func (n *desktopServerNetworks) startRelayDiscoveryLocked(key, id string, client *spoolnet.Client) {
+	if id == "" || n.closed || client == nil || n.discoverLAN == nil {
+		return
+	}
+	n.cancelRelayDiscoveryLocked(key)
+	ctx, cancel := context.WithCancel(n.ctx)
+	run := &desktopRelayDiscovery{cancel: cancel, ready: make(chan struct{}), deadline: time.Now().Add(desktopRelayDiscoveryWait)}
+	if n.discovery == nil {
+		n.discovery = make(map[string]*desktopRelayDiscovery)
+	}
+	n.discovery[key] = run
+	n.workers.Add(1)
+	discover := n.discoverLAN
+	go func() {
+		defer n.workers.Done()
+		defer cancel()
+		defer run.release()
+		discover(ctx, id, func(addresses []string) {
+			n.mu.Lock()
+			defer n.mu.Unlock()
+			if !n.closed && n.clients[key] == client && n.discovery[key] == run && ctx.Err() == nil && len(addresses) != 0 {
+				if err := client.SetLANAddresses(strings.Join(addresses, ",")); err == nil {
+					run.release()
+				}
+			}
+		})
+		n.mu.Lock()
+		if n.discovery[key] == run {
+			delete(n.discovery, key)
+		}
+		n.mu.Unlock()
+	}()
+}
+
+func (n *desktopServerNetworks) cancelRelayDiscoveryLocked(key string) {
+	if run := n.discovery[key]; run != nil {
+		run.cancel()
+		run.release()
+		delete(n.discovery, key)
+	}
+}
+
+// Give a new scan a bounded chance to supply LAN candidates before the first
+// request dials. All concurrent requests share the scan's deadline, and later
+// discoveries can still update future connections without replaying a request.
+func (n *desktopServerNetworks) waitRelayDiscovery(ctx context.Context, server desktopServer, client *spoolnet.Client) error {
+	n.mu.Lock()
+	key := desktopNetworkKey(server)
+	run := n.discovery[key]
+	current := n.clients[key] == client
+	n.mu.Unlock()
+	if run == nil || !current {
+		return ctx.Err()
+	}
+	timer := time.NewTimer(max(time.Until(run.deadline), 0))
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-n.ctx.Done():
+		return n.ctx.Err()
+	case <-run.ready:
+	case <-timer.C:
+	}
+	if err := n.ctx.Err(); err != nil {
+		return err
+	}
+	return ctx.Err()
 }
 
 // Read the existing Relay dialer's verified path without starting a connection
@@ -142,6 +219,7 @@ func (n *desktopServerNetworks) retain(profiles desktopServers, revision uint64)
 	}
 	for key, client := range n.clients {
 		if !keep[key] {
+			n.cancelRelayDiscoveryLocked(key)
 			_ = client.Close()
 			delete(n.clients, key)
 		}
@@ -156,7 +234,13 @@ func (n *desktopServerNetworks) update(profiles desktopServers) {
 func (n *desktopServerNetworks) networkChanged(server desktopServer) {
 	n.run(func(context.Context) {
 		n.mu.Lock()
-		client := n.clients[desktopNetworkKey(server)]
+		key := desktopNetworkKey(server)
+		client := n.clients[key]
+		if client != nil && server.Mode == "relay" {
+			n.cancelRelayDiscoveryLocked(key)
+			_ = client.SetLANAddresses("")
+			n.startRelayDiscoveryLocked(key, desktopRelayServerID(server), client)
+		}
 		n.mu.Unlock()
 		if client != nil {
 			client.NetworkChanged()
@@ -171,6 +255,7 @@ func (n *desktopServerNetworks) close() {
 		n.cancel()
 	}
 	for key, client := range n.clients {
+		n.cancelRelayDiscoveryLocked(key)
 		_ = client.Close()
 		delete(n.clients, key)
 	}
@@ -190,6 +275,11 @@ func (t desktopNetworkTransport) RoundTrip(r *http.Request) (*http.Response, err
 	client, err := t.networks.client(t.server)
 	if err != nil {
 		return nil, err
+	}
+	if t.server.Mode == "relay" {
+		if err := t.networks.waitRelayDiscovery(r.Context(), t.server, client); err != nil {
+			return nil, err
+		}
 	}
 	return client.RoundTrip(r)
 }

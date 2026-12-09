@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -73,6 +74,15 @@ func TestDesktopServerDialogReportsActualRelayPath(t *testing.T) {
 	server := desktopServer{ID: "remote", Mode: "relay", Relay: code, Address: relay.Origin(id.ID()) + "/", Enabled: true, FederationRelay: true, FederationAccount: "account"}
 	networks := newDesktopServerNetworks(t.TempDir())
 	t.Cleanup(networks.close)
+	var scans atomic.Int32
+	networks.discoverLAN = func(_ context.Context, target string, found func([]string)) {
+		if target != id.ID() {
+			t.Errorf("discovered Relay ID %q, want %q", target, id.ID())
+		}
+		if scans.Add(1) == 1 {
+			found([]string{lan.Listener.Addr().String()})
+		}
+	}
 	chat := &desktopServerChat{status: "connected"}
 	p := &panel{
 		servers: desktopServers{Entries: []desktopServer{server}}, serverDialogID: server.ID,
@@ -81,20 +91,19 @@ func TestDesktopServerDialogReportsActualRelayPath(t *testing.T) {
 	if got := p.serverDialogSnapshot(); got.RelayPath != "" || len(networks.clients) != 0 {
 		t.Fatal("reading the dialog started a transport", got)
 	}
-	client, err := networks.client(server)
-	if err != nil {
+	if _, err := networks.client(server); err != nil {
 		t.Fatal(err)
 	}
-	if err := client.SetLANAddresses(lan.Listener.Addr().String()); err != nil {
-		t.Fatal(err)
-	}
+	waitDesktopRelayDiscovery(t, networks, desktopNetworkKey(server))
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	if !networks.reachable(ctx, server) || p.serverDialogSnapshot().RelayPath != "lan" {
 		t.Fatal("dialog did not report the verified LAN connection")
 	}
 	lan.Close()
-	client.NetworkChanged()
+	networks.networkChanged(server)
+	waitDesktopRelayScanCount(t, &scans, 2)
+	waitDesktopRelayDiscovery(t, networks, desktopNetworkKey(server))
 	if got := p.serverDialogSnapshot().RelayPath; got != "" {
 		t.Fatal("network change retained an old path", got)
 	}

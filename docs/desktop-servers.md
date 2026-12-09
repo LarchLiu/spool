@@ -55,7 +55,16 @@ Each remote server can save three independent connection configurations:
   desktop node. Use **Sign in to Tailscale** to enroll this node.
 - **Spool Relay:** paste a server pairing code or use the QR button to read a
   pairing image locally, connect, and approve the device on the server using
-  the displayed fingerprint.
+  the displayed fingerprint. Desktop also checks for a matching local
+  `_spool._tcp` advertisement and uses its private address when available;
+  macOS may ask to allow local network access.
+
+Relay discovery only supplies candidate addresses. On a new scan, Desktop waits
+up to one second for a candidate before dialing. It verifies the server's pinned
+identity before sending a request, tries LAN for at most 1.2 seconds, then falls
+back to the Relay tunnel. Later discoveries apply to future connections.
+The same LAN preference applies to automatically created trusted Relay
+connections; no subnet scan is performed.
 
 **Connect** selects the visible connection mode. The active mode shows
 **Disconnect**, which also cancels a pending connection or pairing approval

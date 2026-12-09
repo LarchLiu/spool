@@ -805,9 +805,12 @@ Android ── pinned mutual TLS ───────────────�
    └── WSS to VPS ── opaque TLS bytes ── WSS from home ──────┘
 ```
 
-- Android probes only resolved DNS-SD (`_spool._tcp`) candidates and private IP
-  hints from pairing. There is no subnet scan. LAN attempts take at most 1.2
-  seconds before relay fallback, before sending any HTTP request.
+- Desktop and Android use resolved DNS-SD (`_spool._tcp`) candidates and private
+  IP hints from pairing. There is no subnet scan. LAN attempts take at most
+  1.2 seconds before relay fallback, before sending any HTTP request. Desktop
+  waits up to one second for candidates when a new scan starts and also uses
+  discovery for automatically created trusted Relay connections. Later results
+  apply to future connections.
 - Advertisements, IPs, names and SSIDs do not prove identity. TLS 1.3 verifies the
   paired Ed25519 key, hostname, signature and certificate validity before sending
   credentials. Both paths use one stable HTTPS origin and private login session.
