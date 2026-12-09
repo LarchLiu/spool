@@ -55,6 +55,41 @@ public class MainActivityChatManagementTest {
         return menu;
     }
 
+    @Test public void projectHeadingCreatesASameProjectDraftAndRespectsCreatePermission() throws Exception {
+        for (boolean markwon : new boolean[] {false, true}) {
+            try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true, markwon)) {
+                seed(h, "codex");
+                ServerProfiles.Server server = h.<ServerProfiles>get("serverProfiles").active();
+                org.robolectric.util.ReflectionHelpers.callInstanceMethod(h.activity, "rememberServerName",
+                        org.robolectric.util.ReflectionHelpers.ClassParameter.from(ServerProfiles.Server.class, server),
+                        org.robolectric.util.ReflectionHelpers.ClassParameter.from(JSONObject.class, new JSONObject().put("server_name", "Office")));
+                NativeUi.Header header = h.get("workspaceHeader");
+                assertEquals("Project · Office", header.subtitle.getText().toString());
+                assertEquals(View.VISIBLE, header.newChatButton.getVisibility());
+                assertEquals("New chat in Project", header.newChatButton.getContentDescription());
+                assertTrue(header.newChatButton.isEnabled());
+                h.set("busy", true); h.call("updateComposer");
+                assertFalse(header.newChatButton.isEnabled());
+                h.set("busy", false);
+                h.<JSONArray>get("projects").getJSONObject(0).put("can_create", false);
+                h.call("updateComposer");
+                assertFalse(header.newChatButton.isEnabled());
+                h.<JSONArray>get("projects").getJSONObject(0).put("can_create", true);
+                h.call("updateComposer");
+                int requests = MainActivityGoalTest.ShadowClient.calls.size();
+                assertTrue(header.newChatButton.performClick());
+                assertEquals("project-one", h.<String>get("projectID"));
+                assertEquals("", h.<String>get("chatID"));
+                assertNull(h.get("chat"));
+                NativeUi.Header draft = h.get("workspaceHeader");
+                assertEquals("New chat", draft.title.getText().toString());
+                assertEquals("Project · Office", draft.subtitle.getText().toString());
+                assertEquals("Draft creation does not persist a chat before sending", requests, MainActivityGoalTest.ShadowClient.calls.size());
+                assertEquals("Project", org.robolectric.util.ReflectionHelpers.callInstanceMethod(h.activity, "projectName"));
+            }
+        }
+    }
+
     private void snapshot(View view, String name) throws Exception {
         java.io.File directory = new java.io.File(System.getProperty("spool.ui.artifacts"), "chat-management");
         assertTrue(directory.isDirectory() || directory.mkdirs());

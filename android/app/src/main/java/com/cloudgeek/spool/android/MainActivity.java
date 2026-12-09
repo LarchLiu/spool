@@ -3305,7 +3305,7 @@ public final class MainActivity extends Activity {
 
     private void workspacePage() {
         NativeAttachmentDrop.Page page = ui.workspace();
-        NativeUi.Header header = ui.new Header(tr("Workspace", "工作空间"), projectName(),
+        NativeUi.Header header = ui.new Header(tr("Workspace", "工作空间"), projectHeading(),
                 this::openSidebar, this::openOnlinePeople, () -> openFiles("."));
         workspaceHeader = header;
         updateMeetingIndicators();
@@ -3476,6 +3476,16 @@ public final class MainActivity extends Activity {
             if (at(projects, i).optString("id").equals(projectID))
                 return at(projects, i).optString("name");
         return tr("Local agent workspace", "本地 agent 工作空间");
+    }
+
+    private String projectHeading() {
+        ServerProfiles.Server server = serverProfiles.active();
+        if (server != null) for (int i = 0; i < projects.length(); i++) {
+            JSONObject project = at(projects, i);
+            if (project.optString("id").equals(projectID))
+                return project.optString("name") + " · " + ServerProfiles.serverName(server.serverName);
+        }
+        return projectName();
     }
 
     private JSONObject chatProject() {
@@ -3777,6 +3787,7 @@ public final class MainActivity extends Activity {
         if (pushReturn != null) main.post(this::openPushReturn);
         bindMeetingLogin();
         updateMeetingIndicators();
+        if (subheading != null) subheading.setText(projectHeading());
         if (!restoringTrustedServer.isEmpty()) {
             ServerProfiles.Server saved = serverProfiles.entries.stream().filter(server -> server.id.equals(restoringTrustedServer)).findFirst().orElse(null);
             ServerProfiles.Server source = saved == null ? null : serverProfiles.entries.stream().filter(server -> server.id.equals(saved.federationSource)).findFirst().orElse(null);
@@ -3942,7 +3953,7 @@ public final class MainActivity extends Activity {
                         }
                         NativeChatState.copyCapabilities(chat, next);
                         if (heading != null) heading.setText(chat.optString("title"));
-                        if (subheading != null) subheading.setText(projectName());
+                        if (subheading != null) subheading.setText(projectHeading());
                     } catch (Exception ignored) {
                     }
                 }
@@ -3995,6 +4006,12 @@ public final class MainActivity extends Activity {
 
     private void updateChatOptions() {
         if (workspaceHeader == null) return;
+        workspaceHeader.newChatButton.setVisibility(chatProject() == null ? View.GONE : View.VISIBLE);
+        workspaceHeader.newChatButton.setEnabled(user != null && !routeLoginRequired && !busy && canCreateInProject());
+        workspaceHeader.newChatButton.setContentDescription(ui.t("New chat in {project}", "project", projectName()));
+        workspaceHeader.newChatButton.setOnClickListener(view -> {
+            if (user != null && !routeLoginRequired && !busy && canCreateInProject()) newChat(projectID);
+        });
         workspaceHeader.chatOptions(!chatID.isEmpty() && chat != null && user != null && !routeLoginRequired,
                 chatActionPending.isEmpty() && connected, this::openChatOptions);
     }
@@ -4175,7 +4192,7 @@ public final class MainActivity extends Activity {
                     () -> new NativeHistoryNotice(ui, !cursor.error.isEmpty(), cursor.more, failed, this::loadEarlier));
         if (chat == null || array(chat, "turns").length() == 0) {
             heading.setText(chatTitle());
-            subheading.setText(projectName());
+            subheading.setText(projectHeading());
             transcriptViews.use("welcome", projectID + "\n" + projectName(), () -> ui.welcome(
                     ui.t(projectID.isEmpty() ? "Prepare a project first." : "What shall we build today?"),
                     projectID.isEmpty() ? ui.t("Ask your desktop administrator to create a project and grant you access.")
@@ -4189,7 +4206,7 @@ public final class MainActivity extends Activity {
             return;
         }
         heading.setText(chat.optString("title", tr("New chat", "新对话")));
-        subheading.setText(projectName());
+        subheading.setText(projectHeading());
         boolean virtual = array(chat, "turns").length() > 32 || array(chat.optJSONObject("transcript"), "parts").length() > 256 || transcriptViewport != null;
         if (virtual && transcriptViewport == null)
             transcriptViewport = new NativeTranscriptViewport(history, historyContent, historyScroll, historyScrollState);
@@ -4222,14 +4239,14 @@ public final class MainActivity extends Activity {
                     () -> new NativeHistoryNotice(ui, !cursor.error.isEmpty(), cursor.more, failed, this::loadEarlier)));
         if (chat == null || array(chat, "turns").length() == 0) {
             heading.setText(chatTitle());
-            subheading.setText(projectName());
+            subheading.setText(projectHeading());
             recycler.chrome("welcome", true, children -> children.use("welcome", projectID + "\n" + projectName(), () -> ui.welcome(
                     ui.t(projectID.isEmpty() ? "Prepare a project first." : "What shall we build today?"),
                     projectID.isEmpty() ? ui.t("Ask your desktop administrator to create a project and grant you access.")
                             : ui.t("Describe your idea. Your agent takes it from here."),
                     projectID.isEmpty() ? ui.t("Waiting for project access") : projectName(), ui.t("Run locally. Pick up anytime."))));
         } else {
-            heading.setText(chat.optString("title", tr("New chat", "新对话"))); subheading.setText(projectName());
+            heading.setText(chat.optString("title", tr("New chat", "新对话"))); subheading.setText(projectHeading());
             JSONObject page = chat;
             java.util.Set<String> expanded = new java.util.HashSet<>();
             for (Map.Entry<String, NativeTurnPresentation> entry : turns.entrySet()) {

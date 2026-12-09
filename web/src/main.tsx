@@ -28,6 +28,7 @@ import {
   Download,
   Command,
   Plus,
+  SquarePen,
   MessageCircle,
   ListTodo,
 } from "lucide-react";
@@ -3258,11 +3259,27 @@ function App() {
                 )}
               </div>
               <span className="heading-project">
-                <span className="heading-project-name">
+                <span
+                  className="heading-project-name"
+                  title={headingProject ? `${headingProject.name} · ${serverName}` : undefined}
+                >
                   {headingProject?.name || (serverStart ? t("Workspace") : t("Local agent workspace"))}
+                  {headingProject && ` · ${serverName}`}
                 </span>
                 {headingProject && !serverStart && (
-                  <MeetingIndicator state={localMeeting} project={headingProject.id} account={user?.id || ""} t={t} />
+                  <>
+                    <button
+                      type="button"
+                      className="heading-project-new icon"
+                      disabled={!user || posting || headingProject.can_create === false}
+                      title={t("New chat in {project}", { project: headingProject.name })}
+                      aria-label={t("New chat in {project}", { project: headingProject.name })}
+                      onClick={() => newChat(headingProject.id)}
+                    >
+                      <SquarePen size={14} aria-hidden="true" />
+                    </button>
+                    <MeetingIndicator state={localMeeting} project={headingProject.id} account={user?.id || ""} t={t} />
+                  </>
                 )}
               </span>
             </div>

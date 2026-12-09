@@ -55,7 +55,7 @@ final class NativeProjectRow extends LinearLayout {
         wiki.setOnClickListener(view -> { if (openWiki != null) openWiki.run(); });
         wiki.setVisibility(openWiki == null ? GONE : VISIBLE); actions.addView(wiki, new LayoutParams(ui.dp(27), ui.dp(27)));
         create = new FrameLayout(ui.context) { @Override public void setEnabled(boolean enabled) { super.setEnabled(enabled); setAlpha(enabled ? 1 : .45f); } }; create.setFocusable(true); create.setBackground(ui.states(0, 99, 0, ui.controlHover, 0)); create.setOnClickListener(view -> newChat.run());
-        create.addView(ui.decorativeIcon("plus", 14), new FrameLayout.LayoutParams(ui.dp(14), ui.dp(14), Gravity.CENTER)); LayoutParams action = new LayoutParams(ui.dp(27), ui.dp(27)); action.setMarginEnd(ui.dp(4)); addView(create, action);
+        create.addView(ui.decorativeIcon("square-pen", 14), new FrameLayout.LayoutParams(ui.dp(14), ui.dp(14), Gravity.CENTER)); LayoutParams action = new LayoutParams(ui.dp(27), ui.dp(27)); action.setMarginEnd(ui.dp(4)); addView(create, action);
     }
 
     @Override public boolean dispatchHoverEvent(MotionEvent event) {

@@ -931,7 +931,18 @@ input[type="checkbox"]:disabled {
   color: var(--muted);
 }
 .chat-title-tooltip-meta time {
+  flex: none;
   white-space: nowrap;
+}
+.chat-title-tooltip-meta > .agent-icon {
+  flex: none;
+}
+.chat-title-tooltip-project {
+  min-width: 0;
+  margin-left: auto;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 .chat-menu-backdrop {
   position: fixed;
@@ -1092,6 +1103,14 @@ input[type="checkbox"]:disabled {
 }
 .heading-project .meeting-indicator {
   height: 16px;
+}
+.heading-project-new.icon {
+  flex: none;
+  width: 22px;
+  height: 20px;
+  margin-left: 4px;
+  padding: 0;
+  color: var(--muted);
 }
 .header-actions {
   display: flex;

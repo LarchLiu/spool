@@ -62,7 +62,7 @@ final class NativeWikiQuestions extends NativeFloatingWindow {
         LinearLayout move=ui.row();move.addView(ui.decorativeIcon("message",17));
         TextView title=ui.bold(ui.t("Ask Wiki"),13);LinearLayout.LayoutParams titleAt=new LinearLayout.LayoutParams(0,-1,1);titleAt.leftMargin=ui.dp(10);move.addView(title,titleAt);title.setGravity(Gravity.CENTER_VERTICAL);
         working=ui.text("Wiki",11,ui.muted);move.addView(working);gesture(move,"move");toolbar.addView(move,new LinearLayout.LayoutParams(0,-1,1));
-        for(NativeUi.IconButton button:new NativeUi.IconButton[]{ui.icon("plus",17,ui.t("New conversation"),this::newConversation),ui.icon("close",17,ui.t("Close"),this::hide)}){LinearLayout.LayoutParams at=new LinearLayout.LayoutParams(ui.dp(32),ui.dp(32));at.leftMargin=ui.dp(10);toolbar.addView(button,at);}
+        for(NativeUi.IconButton button:new NativeUi.IconButton[]{ui.icon("square-pen",17,ui.t("New conversation"),this::newConversation),ui.icon("close",17,ui.t("Close"),this::hide)}){LinearLayout.LayoutParams at=new LinearLayout.LayoutParams(ui.dp(32),ui.dp(32));at.leftMargin=ui.dp(10);toolbar.addView(button,at);}
         sheet.addView(toolbar,new LinearLayout.LayoutParams(-1,ui.dp(44)));sheet.addView(ui.divider());
         scope=new NativeSelect(ui,ui.t("Question scope"),scopeValue,new String[]{"document","project"},new String[]{ui.t("Current document"),ui.t("Entire Wiki")},false,value->{scopeValue=value;scopeBind();});
         scope.setPadding(ui.dp(8),ui.dp(6),ui.dp(8),ui.dp(6));

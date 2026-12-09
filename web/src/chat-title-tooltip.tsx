@@ -17,6 +17,8 @@ export type ChatTitleTooltipSession = {
   backend: Backend;
   updatedAt: number;
   locale: Locale;
+  projectName: string;
+  serverName: string;
 };
 
 export function useChatTitleTooltip(
@@ -118,6 +120,8 @@ export function useChatTitleTooltip(
     trigger,
     side,
     session?.backend,
+    session?.projectName,
+    session?.serverName,
     time?.label,
   ]);
   useEffect(() => {
@@ -183,6 +187,12 @@ export function useChatTitleTooltip(
                     {time.label}
                   </time>
                 )}
+                <span
+                  className="chat-title-tooltip-project"
+                  title={`${session.projectName} · ${session.serverName}`}
+                >
+                  {session.projectName} · {session.serverName}
+                </span>
               </div>
             )}
             <div className="chat-title-tooltip-title">{title}</div>

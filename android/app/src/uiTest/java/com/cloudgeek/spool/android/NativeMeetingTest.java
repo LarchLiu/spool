@@ -1634,6 +1634,7 @@ public class NativeMeetingTest {
         NativeUi.Header header = ui.new Header("Chat", "Short project", () -> {}, () -> {}, () -> {});
         header.meetingPulse.bind(active, opened::incrementAndGet);
         LinearLayout subtitle = (LinearLayout) header.subtitle.getParent();
-        assertSame(header.meetingPulse, subtitle.getChildAt(subtitle.indexOfChild(header.subtitle) + 1));
+        assertSame(header.newChatButton, subtitle.getChildAt(subtitle.indexOfChild(header.subtitle) + 1));
+        assertSame(header.meetingPulse, subtitle.getChildAt(subtitle.indexOfChild(header.newChatButton) + 1));
     }
 }

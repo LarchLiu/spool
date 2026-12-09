@@ -6,7 +6,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { BookOpen, MessageCircle, Plus, X } from "lucide-react";
+import { BookOpen, MessageCircle, Plus, SquarePen, X } from "lucide-react";
 import type { Components } from "react-markdown";
 import { ApprovalCard } from "../approval-card";
 import {
@@ -461,7 +461,7 @@ export function WikiQuestionWindow({
             stick.current = true;
           }}
         >
-          <Plus size={17} />
+          <SquarePen size={17} />
         </button>
         <button className="icon" aria-label={t("Close")} onClick={onClose}>
           <X size={17} />

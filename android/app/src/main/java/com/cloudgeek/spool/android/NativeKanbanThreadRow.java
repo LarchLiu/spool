@@ -30,7 +30,7 @@ final class NativeKanbanThreadRow extends LinearLayout {
         if (android.os.Build.VERSION.SDK_INT >= 30)
             toggle.setStateDescription(ui.t(expanded ? "Expanded" : "Collapsed"));
         addView(toggle, new LayoutParams(0, -2, 1));
-        create = ui.icon("plus", 13, createLabel, newChat);
+        create = ui.icon("square-pen", 13, createLabel, newChat);
         create.setEnabled(canCreate);
         addView(create);
         toggle.setOnFocusChangeListener((view, focused) -> updateControls());

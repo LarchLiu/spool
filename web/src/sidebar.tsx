@@ -13,7 +13,7 @@ import {
   FolderOpen,
   LogOut,
   PanelLeftClose,
-  Plus,
+  SquarePen,
   Pin,
   PinOff,
   X,
@@ -169,6 +169,8 @@ export function Sidebar(props: Props) {
           backend,
           updatedAt: chat.updated_at,
           locale: props.locale,
+          projectName: projects.find((item) => item.id === chat.project_id)?.name || t("Local agent workspace"),
+          serverName: props.serverName,
         }}
         t={t}
         pinned={pinned}
@@ -440,7 +442,7 @@ export function Sidebar(props: Props) {
                           })}
                           onClick={() => props.onNew(p.id)}
                         >
-                          <Plus size={14} />
+                          <SquarePen size={14} />
                         </button>
                       </div>
                     </div>

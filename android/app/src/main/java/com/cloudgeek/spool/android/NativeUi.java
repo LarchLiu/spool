@@ -512,7 +512,7 @@ final class NativeUi extends WebPalette {
         final ImageView titleChevron;
         final LinearLayout online;
         final NativeMeetingPulse meetingPulse;
-        final IconButton filesButton;
+        final IconButton filesButton, newChatButton;
         private Object peopleSignature;
         Header(String titleText, String subtitleText, Runnable menu, Runnable people, Runnable files) {
             super(context);
@@ -547,14 +547,22 @@ final class NativeUi extends WebPalette {
             titleChevron.setVisibility(View.GONE);
             titles.addView(titleAction, new LinearLayout.LayoutParams(-1, -2));
             meetingPulse = new NativeMeetingPulse(NativeUi.this);
+            newChatButton = icon("square-pen", 14, t("New chat"), () -> {});
+            newChatButton.setPadding(dp(4), dp(3), dp(4), dp(3));
+            newChatButton.setVisibility(View.GONE);
             LinearLayout project = new LinearLayout(context) {
                 @Override protected void onMeasure(int widthSpec, int heightSpec) {
-                    subtitle.setMaxWidth(Math.max(0, MeasureSpec.getSize(widthSpec) - (meetingPulse.getVisibility() == GONE ? 0 : dp(22))));
+                    subtitle.setMaxWidth(Math.max(0, MeasureSpec.getSize(widthSpec)
+                            - (newChatButton.getVisibility() == GONE ? 0 : dp(26))
+                            - (meetingPulse.getVisibility() == GONE ? 0 : dp(22))));
                     super.onMeasure(widthSpec, heightSpec);
                 }
             };
             project.setGravity(Gravity.CENTER_VERTICAL);
             project.addView(subtitle, new LinearLayout.LayoutParams(-2, -2));
+            LinearLayout.LayoutParams create = new LinearLayout.LayoutParams(dp(22), dp(20));
+            create.setMarginStart(dp(4));
+            project.addView(newChatButton, create);
             project.addView(meetingPulse, new LinearLayout.LayoutParams(dp(22), dp(16)));
             LinearLayout.LayoutParams sub = new LinearLayout.LayoutParams(-1, -2);
             sub.topMargin = dp(1);

@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import { ChevronRight, Plus } from "lucide-react";
+import { ChevronRight, SquarePen } from "lucide-react";
 import type { Chat } from "../types";
 import type { Translator } from "../i18n";
 import { boardPath } from "./client";
@@ -170,7 +170,7 @@ function ThreadTreeRow({
           aria-label={t("New chat for {thread}", { thread: `#${thread.number}` })}
           onClick={() => onNew(thread)}
         >
-          <Plus size={13} />
+          <SquarePen size={13} />
         </button>
       </div>
       <div
