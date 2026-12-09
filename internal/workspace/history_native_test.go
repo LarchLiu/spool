@@ -90,6 +90,7 @@ func nativeCodexChat(t *testing.T, store *Store, reader codexHistoryReader) (cha
 }
 
 func TestCodexHistoryReadsNativeBodiesWithCachedRolloutMetadata(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	indexes, reads := countNativeHistoryReads(store)
 	fake := &fakeCodexHistory{count: 37, turnBytes: 100}
@@ -126,6 +127,7 @@ func TestCodexHistoryReadsNativeBodiesWithCachedRolloutMetadata(t *testing.T) {
 }
 
 func TestCodexNativeHistoryKeepsConvertedTurnOrigin(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	path := filepath.Join(t.TempDir(), "rollout.jsonl")
 	records := []any{
@@ -153,6 +155,7 @@ func TestCodexNativeHistoryKeepsConvertedTurnOrigin(t *testing.T) {
 }
 
 func TestCodexHistoryPreservesPerTurnModelAndEffortAcrossPagesAndRestart(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	fake := &fakeCodexHistory{count: 45, turnBytes: 60_000, idPrefix: "native-"}
 	chat, path := nativeCodexChat(t, store, fake)
@@ -249,6 +252,7 @@ func TestCodexHistoryPreservesPerTurnModelAndEffortAcrossPagesAndRestart(t *test
 }
 
 func TestCodexFinishTurnDoesNotIndexNativeHistory(t *testing.T) {
+	t.Parallel()
 	for _, announced := range []bool{true, false} {
 		t.Run(fmt.Sprintf("announced-%v", announced), func(t *testing.T) {
 			store := testStore(t)
@@ -280,6 +284,7 @@ func TestCodexFinishTurnDoesNotIndexNativeHistory(t *testing.T) {
 }
 
 func TestCodexFailedTurnDoesNotIndexExistingNativeHistory(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	chat, _ := nativeCodexChat(t, store, &fakeCodexHistory{count: 2, idPrefix: "native-"})
 	indexes, reads := countNativeHistoryReads(store)
@@ -300,6 +305,7 @@ func TestCodexFailedTurnDoesNotIndexExistingNativeHistory(t *testing.T) {
 }
 
 func TestNativeHistoryRecoversActorOffsetsAcrossPages(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	alice, bob := testUser(t, store, "native-alice"), testUser(t, store, "native-bob")
 	project := testProject(t, store, alice, bob)
@@ -386,6 +392,7 @@ func TestNativeHistoryRecoversActorOffsetsAcrossPages(t *testing.T) {
 }
 
 func TestCodexHistoryLoadsOlderPagesOnDemand(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	fake := &fakeCodexHistory{count: 45, turnBytes: 60_000}
 	chat, path := nativeCodexChat(t, store, fake)
@@ -443,6 +450,7 @@ func TestCodexHistoryLoadsOlderPagesOnDemand(t *testing.T) {
 }
 
 func TestToolDetailLoadsTheNativePageHoldingIt(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	fake := &fakeCodexHistory{count: 45, turnBytes: 60_000}
 	chat, _ := nativeCodexChat(t, store, fake)
@@ -479,6 +487,7 @@ func TestToolDetailLoadsTheNativePageHoldingIt(t *testing.T) {
 }
 
 func TestNativeSmallPagesReachTheBeginningBeyondTheReadBudget(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	chat, _ := nativeCodexChat(t, store, &fakeCodexHistory{count: 1001, turnBytes: 10})
 	latest, _ := store.Get(chat.ID)
@@ -508,6 +517,7 @@ func TestNativeSmallPagesReachTheBeginningBeyondTheReadBudget(t *testing.T) {
 }
 
 func TestCodexHistoryFallsBackToTheRollout(t *testing.T) {
+	t.Parallel()
 	for name, fake := range map[string]*fakeCodexHistory{
 		"legacy thread":     {count: 3, legacy: true},
 		"unsupported":       {count: 3, err: fmt.Errorf("%w: thread/read is not supported yet", agent.ErrCodexHistoryUnsupported)},
@@ -531,6 +541,7 @@ func TestCodexHistoryFallsBackToTheRollout(t *testing.T) {
 }
 
 func TestCodexHistoryIsNotUsedForDisabledCodexOrClaude(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	fake := &fakeCodexHistory{count: 3}
 	chat, _ := nativeCodexChat(t, store, fake)
@@ -543,6 +554,7 @@ func TestCodexHistoryIsNotUsedForDisabledCodexOrClaude(t *testing.T) {
 }
 
 func TestNativeHistoryHTTPPagesAndDetailsWhileRunning(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	owner, outsider := testUser(t, store, "native-owner"), testUser(t, store, "native-outsider")
 	project := testProject(t, store, owner)
@@ -611,6 +623,7 @@ func TestNativeHistoryHTTPPagesAndDetailsWhileRunning(t *testing.T) {
 }
 
 func TestNativeWindowDoesNotRevokeOlderAttachmentDownloads(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	owner := testUser(t, store, "native-file-owner")
 	project := testProject(t, store, owner)

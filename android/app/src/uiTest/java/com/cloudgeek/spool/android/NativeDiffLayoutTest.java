@@ -164,29 +164,4 @@ public class NativeDiffLayoutTest {
         }
         return result;
     }
-
-    @Test @Config(sdk = 35) @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    public void nativeWordHighlightInkMatchesActualBrowserInlineBoxesAtEveryMobileWidthAndTheme() throws Exception {
-        String source = fixtures().getString("diffLayoutContents");
-        java.io.File directory = new java.io.File(System.getProperty("spool.ui.artifacts"));
-        assertTrue(directory.isDirectory() || directory.mkdirs());
-        for (int width : new int[] {320, 360, 412}) for (boolean dark : new boolean[] {false, true}) {
-            org.robolectric.RuntimeEnvironment.setQualifiers("w" + width + "dp-h800dp-" + (dark ? "night" : "notnight") + "-mdpi");
-            try (ActivityController<android.app.Activity> controller = Robolectric.buildActivity(android.app.Activity.class).setup()) {
-                NativeUi ui = new NativeUi(controller.get(), dark);
-                android.view.View patch = NativePatchView.render(ui, source, false);
-                controller.get().setContentView(patch);
-                patch.measure(android.view.View.MeasureSpec.makeMeasureSpec(width, android.view.View.MeasureSpec.EXACTLY), android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.UNSPECIFIED));
-                patch.layout(0, 0, width, patch.getMeasuredHeight());
-                JSONObject boxes = new JSONObject().put("old", spanBoxes(code(patch, false), false)).put("next", spanBoxes(code(patch, true), true));
-                String suffix = width + (dark ? "-dark" : "-light");
-                java.nio.file.Files.writeString(new java.io.File(directory, "native-diff-layout-" + suffix + ".json").toPath(), boxes.toString(2));
-                android.graphics.Bitmap bitmap = android.graphics.Bitmap.createBitmap(width, patch.getMeasuredHeight(), android.graphics.Bitmap.Config.ARGB_8888);
-                android.graphics.Canvas canvas = new android.graphics.Canvas(bitmap); canvas.drawColor(ui.elevated); patch.draw(canvas);
-                try (java.io.FileOutputStream output = new java.io.FileOutputStream(new java.io.File(directory, "native-diff-layout-" + suffix + ".png"))) {
-                    assertTrue(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, output));
-                } finally { bitmap.recycle(); }
-            }
-        }
-    }
 }

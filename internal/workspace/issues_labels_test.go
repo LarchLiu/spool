@@ -18,6 +18,7 @@ import (
 )
 
 func TestIssueLabelsSettingsPersistArbitraryNamesAndNoFixedCount(t *testing.T) {
+	t.Parallel()
 	a, p, _, _ := issueFixture(t)
 	labels := []string{" UI / v2 ", "bug,urgent", "后端", "UPPER", "UPPER"}
 	for i := 0; i < 80; i++ {
@@ -123,6 +124,7 @@ func waitStartedIssue(t *testing.T, started <-chan int) int {
 }
 
 func TestIssueLabelsEmptyScheduleRunsSeriallyWithoutFiltering(t *testing.T) {
+	t.Parallel()
 	for _, setting := range []string{"empty", "missing", "null"} {
 		t.Run(setting, func(t *testing.T) {
 			a, p, commands, runner := issueFixture(t)
@@ -193,6 +195,7 @@ func TestIssueLabelsEmptyScheduleRunsSeriallyWithoutFiltering(t *testing.T) {
 }
 
 func TestIssueLabelsModeSwitchWaitsForLiveTasks(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name           string
 		initial        []string
@@ -271,6 +274,7 @@ func TestIssueLabelsModeSwitchWaitsForLiveTasks(t *testing.T) {
 }
 
 func TestIssueLabelsRunConcurrentlyAcrossIntervalsAndMergeIsolatedProgress(t *testing.T) {
+	t.Parallel()
 	a, p, commands, runner := issueFixture(t)
 	p.Issues.Labels = []string{"UI / v2", "后端", "qa,urgent"}
 	var err error
@@ -356,6 +360,7 @@ func TestIssueLabelsRunConcurrentlyAcrossIntervalsAndMergeIsolatedProgress(t *te
 }
 
 func TestMultiLabelClaimReservesAllLabelsWhileOtherLabelsContinue(t *testing.T) {
+	t.Parallel()
 	a, p, commands, runner := issueFixture(t)
 	p.Issues.Labels = []string{"alpha", "beta", "gamma"}
 	var err error
@@ -403,6 +408,7 @@ func TestMultiLabelClaimReservesAllLabelsWhileOtherLabelsContinue(t *testing.T) 
 }
 
 func TestInvalidTaskValidationCannotCorruptSharedLedgerOrBlockOtherLabels(t *testing.T) {
+	t.Parallel()
 	a, p, commands, runner := issueFixture(t)
 	p.Issues.Labels = []string{"alpha", "beta"}
 	var err error
@@ -449,6 +455,7 @@ func TestInvalidTaskValidationCannotCorruptSharedLedgerOrBlockOtherLabels(t *tes
 }
 
 func TestEndedIssueTaskProgressIsImportedBeforeRecovery(t *testing.T) {
+	t.Parallel()
 	a, p, _, runner := issueFixture(t)
 	directory, err := issues.PrepareDirectory(a.store.Root(), p.Path)
 	if err != nil {
@@ -488,6 +495,7 @@ func TestEndedIssueTaskProgressIsImportedBeforeRecovery(t *testing.T) {
 }
 
 func TestIssueFollowupRechecksNewlyMatchingLabelsBeforeAdmission(t *testing.T) {
+	t.Parallel()
 	t.Run("labels", func(t *testing.T) { testIssueFollowupReservation(t, false) })
 	t.Run("global", func(t *testing.T) { testIssueFollowupReservation(t, true) })
 }

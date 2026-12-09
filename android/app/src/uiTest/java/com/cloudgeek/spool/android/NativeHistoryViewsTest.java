@@ -117,21 +117,6 @@ public class NativeHistoryViewsTest {
         }
     }
 
-    @Test public void renderHistoryNoticeContactSheet() throws Exception {
-        RuntimeEnvironment.setQualifiers("w360dp-h800dp-mdpi");
-        for (boolean dark : new boolean[] {false,true}) try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
-            NativeUi ui = new NativeUi(controller.get(), dark, "en"); LinearLayout root = ui.column(); root.setBackgroundColor(ui.surface); root.setPadding(18,25,18,0);
-            for (String id : new String[] {"unavailable","loading","retry","unavailable-loading","unavailable-retry"}) {
-                NativeHistoryNotice notice = new NativeHistoryNotice(ui, id.startsWith("unavailable"), id.contains("loading") || id.contains("retry"), id.contains("retry"), () -> {});
-                root.addView(notice, new LinearLayout.LayoutParams(-1,-2)); root.addView(ui.space(21));
-            }
-            controller.get().setContentView(root); layout(root, 360, 800); Bitmap image = Bitmap.createBitmap(360,800,Bitmap.Config.ARGB_8888); root.draw(new Canvas(image));
-            File out = new File(System.getProperty("spool.ui.artifacts")); assertTrue(out.isDirectory() || out.mkdirs());
-            try (FileOutputStream stream = new FileOutputStream(new File(out,"native-history-notices-api"+android.os.Build.VERSION.SDK_INT+"-"+(dark?"dark":"light")+".png"))) { image.compress(Bitmap.CompressFormat.PNG,100,stream); }
-            image.recycle();
-        }
-    }
-
     @Test public void fractionalDensityFollowThresholdDoesNotRoundAwayTheLastPhysicalPixel() {
         RuntimeEnvironment.setQualifiers("w360dp-h800dp-420dpi");
         try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {

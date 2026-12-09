@@ -9,6 +9,7 @@ import (
 )
 
 func TestAddressQRCode(t *testing.T) {
+	t.Parallel()
 	for _, address := range []string{"https://spool.example.test", "http://127.0.0.1:8787", "https://relay.example.test/web/server-id/?next=%2Fchat#home"} {
 		encoded, err := AddressQRCode(address)
 		if err != nil {

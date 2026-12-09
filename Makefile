@@ -4,10 +4,11 @@ GO_PACKAGES ?= ./...
 GO_TEST_FLAGS ?=
 TOOLS_TESTS ?= tools/*.test.mjs
 WEB_TESTS ?= ./test
+BROWSER_TESTS ?= Browser
 
 DESKTOP_BUILD = sh tools/desktop-build-env.sh native
 
-.PHONY: dev web desktop server test test-tools test-web test-go test-race vet-go package auto-format branding build apk release
+.PHONY: dev web desktop server test test-tools test-web test-go test-race test-browser vet-go package auto-format branding build apk release
 web: branding
 	# Force dependency lifecycle scripts to use Bun as well.
 	bun run --bun --cwd web bun install --frozen-lockfile
@@ -30,6 +31,9 @@ server: web
 
 # Full ordinary checks are explicit; use the scoped targets during development.
 test: test-tools test-web test-go vet-go
+ifneq ($(strip $(CHROME_BIN)),)
+test: test-browser
+endif
 
 test-tools:
 	sh tools/run.sh tools-test bun test $(TOOLS_TESTS)
@@ -39,10 +43,14 @@ test-web:
 	sh tools/run.sh web-test sh -eu -c 'cd web; bun run --bun test:prepare; bun test --isolate "$$@"' web-tests $(WEB_TESTS)
 
 test-go:
-	sh tools/run.sh go-test bun tools/go-test.mjs $(GO_TEST_FLAGS) $(GO_PACKAGES)
+	CHROME_BIN= SPOOL_WEB_PANEL_BROWSER=0 sh tools/run.sh go-test bun tools/go-test.mjs $(GO_TEST_FLAGS) $(GO_PACKAGES)
 
 test-race:
-	sh tools/run.sh go-race bun tools/go-test.mjs -race $(GO_TEST_FLAGS) $(GO_PACKAGES)
+	CHROME_BIN= SPOOL_WEB_PANEL_BROWSER=0 sh tools/run.sh go-race bun tools/go-test.mjs -race $(GO_TEST_FLAGS) $(GO_PACKAGES)
+
+# Build frontend/ with make web first. Pass GO_TEST_FLAGS=-race when needed.
+test-browser:
+	sh tools/run.sh browser-test sh -eu -c ': "$${CHROME_BIN:?Set CHROME_BIN to a Chrome/Chromium executable}"; test -x "$$CHROME_BIN"; exec bun tools/go-test.mjs "$$@"' browser-tests -run '$(BROWSER_TESTS)' $(GO_TEST_FLAGS) ./internal/workspace
 
 vet-go:
 	sh tools/run.sh go-vet go vet $(GO_PACKAGES)

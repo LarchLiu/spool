@@ -14,6 +14,7 @@ import (
 )
 
 func TestDatabaseLivesInPrivateSubdirectory(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	store, err := OpenStore(root)
 	if err != nil {
@@ -61,6 +62,7 @@ func assertDatabaseMarker(t *testing.T, store *Store) {
 }
 
 func TestLegacyDatabaseRelocatesAndReopens(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	legacy := filepath.Join(root, "spool.sqlite")
 	seedLegacyDatabase(t, legacy)
@@ -80,6 +82,7 @@ func TestLegacyDatabaseRelocatesAndReopens(t *testing.T) {
 }
 
 func TestLegacyDatabaseWithCrashWALRelocatesWithoutLosingWrites(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	legacy := filepath.Join(root, "spool.sqlite")
 	executable, err := os.Executable()
@@ -108,6 +111,7 @@ func TestLegacyDatabaseWithCrashWALRelocatesWithoutLosingWrites(t *testing.T) {
 }
 
 func TestLegacyDatabaseWALWriter(t *testing.T) {
+	t.Parallel()
 	path := os.Getenv("SPOOL_TEST_LEGACY_DATABASE")
 	if path == "" {
 		return
@@ -125,6 +129,7 @@ CREATE TABLE migration_marker(value TEXT); INSERT INTO migration_marker VALUES('
 }
 
 func TestLegacyDatabaseLeasePreventsRelocation(t *testing.T) {
+	t.Parallel()
 	for _, expired := range []bool{false, true} {
 		name := "active"
 		expires := time.Now().Add(time.Hour).UnixMilli()
@@ -169,6 +174,7 @@ func TestLegacyDatabaseLeasePreventsRelocation(t *testing.T) {
 }
 
 func TestConflictingDatabaseLocationsAreNotOverwritten(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	store, err := OpenStore(root)
 	if err != nil {
@@ -199,6 +205,7 @@ func TestConflictingDatabaseLocationsAreNotOverwritten(t *testing.T) {
 }
 
 func TestConcurrentLegacyRelocation(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	seedLegacyDatabase(t, filepath.Join(root, "spool.sqlite"))
 	var workers sync.WaitGroup
@@ -220,6 +227,7 @@ func TestConcurrentLegacyRelocation(t *testing.T) {
 }
 
 func TestOrphanedDatabaseSidecarsPreventNewDatabase(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"spool.sqlite-wal", "spool.sqlite-shm", "db/spool.sqlite-wal", "db/spool.sqlite-shm"} {
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
@@ -245,6 +253,7 @@ func TestOrphanedDatabaseSidecarsPreventNewDatabase(t *testing.T) {
 }
 
 func TestDatabaseLayoutRejectsSymlinks(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("symlinks require Windows developer privileges")
 	}

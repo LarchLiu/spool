@@ -163,29 +163,3 @@ test("Linux runtime preparation skips empty archive caches and propagates APT fa
   }
   assert.notEqual((await f.run("install", { FAIL_PHASE: "install" })).status, 0);
 });
-
-test("build and release share native package caches and save before desktop startup", async () => {
-  const pipelines = [];
-  for (const name of ["build", "release"]) {
-    const workflow = Bun.YAML.parse(await readFile(resolve(`.github/workflows/${name}.yml`), "utf8"));
-    const steps = workflow.jobs.smoke.steps;
-    const prepare = steps.find((step) => step.id === "linux-runtime");
-    const restore = steps.find((step) => step.id === "linux-runtime-cache");
-    const install = steps.find((step) => step.name === "Install Linux native runtime");
-    const save = steps.find((step) => step.uses?.startsWith("actions/cache/save@"));
-    const launch = steps.find((step) => step.name === "Launch packaged desktop and probe Web service");
-    assert.ok(steps.indexOf(prepare) < steps.indexOf(restore));
-    assert.ok(steps.indexOf(restore) < steps.indexOf(install));
-    assert.ok(steps.indexOf(install) < steps.indexOf(save));
-    const meetings = steps.find((step) => step.name === "Test Linux meeting recording without a physical microphone");
-    assert.ok(steps.indexOf(save) < steps.indexOf(meetings));
-    assert.ok(steps.indexOf(meetings) < steps.indexOf(launch));
-    assert.equal(install.if, "runner.os == 'Linux'");
-    assert.equal(save.with.key, restore.with.key);
-    assert.equal(save.with.path, restore.with.path);
-    assert.ok(save.if.includes("steps.linux-runtime-cache.outputs.cache-hit != 'true'"));
-    for (const action of [restore, save]) assert.match(action.uses, /@[a-f0-9]{40}$/);
-    pipelines.push([prepare, restore, install, save]);
-  }
-  assert.deepEqual(pipelines[0], pipelines[1]);
-});

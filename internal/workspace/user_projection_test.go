@@ -15,6 +15,7 @@ import (
 )
 
 func TestUserProjectionAcrossLiveNativeRefreshAndReopen(t *testing.T) {
+	t.Parallel()
 	for _, backend := range []chatmodel.Backend{chatmodel.BackendCodex, chatmodel.BackendClaude} {
 		for _, scenario := range []string{"screenshot", "files-only", "files-only-no-output", "structured-summary", "markdown-summary"} {
 			t.Run(string(backend)+"/"+scenario, func(t *testing.T) {
@@ -195,6 +196,7 @@ func TestUserProjectionAcrossLiveNativeRefreshAndReopen(t *testing.T) {
 }
 
 func TestSystemNoiseOnlyDoesNotRenderTurns(t *testing.T) {
+	t.Parallel()
 	for _, backend := range []chatmodel.Backend{chatmodel.BackendCodex, chatmodel.BackendClaude} {
 		t.Run(string(backend), func(t *testing.T) {
 			store := testStore(t)

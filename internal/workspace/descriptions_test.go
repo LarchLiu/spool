@@ -15,6 +15,7 @@ import (
 )
 
 func TestDescriptionsManualEditsSurviveDiscoveryAndProjectSaves(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	u := testUser(t, s, "descriptions")
 	p := testProject(t, s, u)
@@ -63,6 +64,7 @@ func TestDescriptionsManualEditsSurviveDiscoveryAndProjectSaves(t *testing.T) {
 }
 
 func TestDescriptionsConflictIsAtomicAndEmptyValuesKeepVersions(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	testAgent(t, s)
 	target := DescriptionTarget{"agent", "codex"}
@@ -95,6 +97,7 @@ func TestDescriptionsConflictIsAtomicAndEmptyValuesKeepVersions(t *testing.T) {
 }
 
 func TestDescriptionPromptsHaveSeparateDefaultsAndPersistCustomizations(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	prompts, err := s.DescriptionPrompts()
 	if err != nil || prompts["project"].Value == prompts["agent"].Value || prompts["project"].Value == "" {
@@ -120,6 +123,7 @@ func TestDescriptionPromptsHaveSeparateDefaultsAndPersistCustomizations(t *testi
 }
 
 func TestDescriptionProjectEvidenceIsBoundedAndExcludesExternalFiles(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	p := testProject(t, s)
 	if err := os.WriteFile(filepath.Join(p.Path, "README.md"), []byte("Order processing project"), 0600); err != nil {
@@ -161,6 +165,7 @@ func (r *descriptionRunner) Run(ctx context.Context, request agent.AgentRequest,
 func (r *descriptionRunner) Close() error { r.closed = true; return nil }
 
 func TestDescriptionGenerationReturnsEditableAgentAndModelsWithChosenSettings(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	testAgent(t, s)
 	runner := &descriptionRunner{fakeRunner: fakeRunner{text: `{"summaries":[{"id":"agent","text":"Coding agent"},{"id":"model:test-model","text":"Main model"},{"id":"model:other-model","text":"Alternate model"},{"id":"model:fixed-model","text":"Fixed reasoning"}]}`}}
@@ -195,6 +200,7 @@ func TestDescriptionGenerationReturnsEditableAgentAndModelsWithChosenSettings(t 
 }
 
 func TestDescriptionGenerationRejectsInvalidResultsAndStaleSources(t *testing.T) {
+	t.Parallel()
 	for _, text := range []string{`not json`, `{"summaries":[]}`, `{"summaries":[{"id":"wrong","text":"Unexpected"}]}`, `{"summaries":[{"id":"project","text":""}]}`} {
 		t.Run(text, func(t *testing.T) {
 			s := testStore(t)
@@ -226,6 +232,7 @@ func TestDescriptionGenerationRejectsInvalidResultsAndStaleSources(t *testing.T)
 }
 
 func TestDescriptionServiceCancelsAndReapsNativeWork(t *testing.T) {
+	t.Parallel()
 	for _, action := range []string{"cancel", "stop", "shutdown"} {
 		t.Run(action, func(t *testing.T) {
 			s := testStore(t)

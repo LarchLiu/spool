@@ -55,8 +55,15 @@ jobs:
           go run ./tools/branding.go
           bun run --bun --cwd web build
           bun run --bun --cwd web test
+      - name: Test browser integration
+        env:
+          CHROME_BIN: /usr/bin/google-chrome
+        run: make test-browser GO_TEST_FLAGS='-v -timeout=5m'
       - name: Test Go packages with race detection
-        # The timeout covers each whole package, including browser integration tests.
+        env:
+          CHROME_BIN: ''
+          SPOOL_WEB_PANEL_BROWSER: '0'
+        # The timeout covers each whole package of backend tests.
         run: sh tools/run.sh build-go-test bun tools/go-test.mjs -race -v -timeout=20m ./...
       - name: Vet Go packages
         run: sh tools/run.sh build-go-vet go vet ./...

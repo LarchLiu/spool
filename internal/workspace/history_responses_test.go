@@ -30,6 +30,7 @@ func codexReviewTurns() []agent.CodexHistoryTurn {
 }
 
 func TestCodexHistoryGroupsInternalResponseWithoutLosingNativeOwners(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	path := filepath.Join(t.TempDir(), "rollout.jsonl")
 	data, err := os.ReadFile("../agent/testdata/codex-review.jsonl")
@@ -110,6 +111,7 @@ func (f *responseHistory) Turns(_ context.Context, _ string, before string, limi
 }
 
 func TestCodexHistoryDoesNotSplitRootResponseAcrossNativePages(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	turns := []agent.CodexHistoryTurn{{ID: "older", RootID: "older", Status: chatmodel.StatusCompleted}}
 	turns = append(turns, codexReviewTurns()...)
@@ -145,6 +147,7 @@ func TestCodexHistoryDoesNotSplitRootResponseAcrossNativePages(t *testing.T) {
 }
 
 func TestCodexHistoryLimitedPageKeepsRootResponseIntact(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	turns := []agent.CodexHistoryTurn{{ID: "older", RootID: "older", Status: chatmodel.StatusCompleted}}
 	turns = append(turns, codexReviewTurns()...)
@@ -169,6 +172,7 @@ func TestCodexHistoryLimitedPageKeepsRootResponseIntact(t *testing.T) {
 }
 
 func TestCodexResponseKeepsRootSettingsAndOpensWithItsInput(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	path := filepath.Join(t.TempDir(), "rollout.jsonl")
 	lines := []string{
@@ -198,6 +202,7 @@ func TestCodexResponseKeepsRootSettingsAndOpensWithItsInput(t *testing.T) {
 }
 
 func TestCodexReviewActorMayBeBoundToInternalTurn(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	owner, reviewer := testUser(t, store, "owner"), testUser(t, store, "reviewer")
 	project := testProject(t, store, owner, reviewer)

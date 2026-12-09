@@ -26,6 +26,9 @@ type federationCodeModeFixture struct {
 	config  *agent.MCPServer
 	turn    string
 	release func()
+	// Boundary tests exercise the production capability dispatcher directly.
+	// Transport tests leave this false to include MCP and the JavaScript guest.
+	direct bool
 }
 
 func newFederationCodeModeFixture(t *testing.T, f remoteFixture) federationCodeModeFixture {
@@ -42,7 +45,21 @@ func newFederationCodeModeFixture(t *testing.T, f remoteFixture) federationCodeM
 		t.Fatalf("could not grant Code Mode: %v", err)
 	}
 	t.Cleanup(release)
-	return federationCodeModeFixture{f, config, turn.ID, release}
+	return federationCodeModeFixture{remoteFixture: f, config: config, turn: turn.ID, release: release}
+}
+
+func testCodeModeCapability(ctx context.Context, app *App, config *agent.MCPServer, id string, args json.RawMessage) *httptest.ResponseRecorder {
+	app.agentMCP.mu.Lock()
+	var grant agentMCPGrant
+	if current := app.agentMCP.grants[tokenHash(config.Token)]; current != nil {
+		grant = *current
+		grant.steers = nil
+	}
+	app.agentMCP.mu.Unlock()
+	value, err := app.callCodeModeCapability(ctx, grant, id, args)
+	response := httptest.NewRecorder()
+	apiJSON(response, http.StatusOK, map[string]any{"result": codeModeToolResult(value, err)})
+	return response
 }
 
 type federationCodeModeResponse struct {
@@ -79,7 +96,11 @@ func (m federationCodeModeFixture) execute(t *testing.T, operation string, args 
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		result <- m.rpc(ctx, m.config.Token, "tools/call", map[string]any{"name": "execute", "arguments": map[string]string{"code": code}})
+		if m.direct {
+			result <- testCodeModeCapability(ctx, m.a, m.config, "federation."+operation, arguments)
+		} else {
+			result <- m.rpc(ctx, m.config.Token, "tools/call", map[string]any{"name": "execute", "arguments": map[string]string{"code": code}})
+		}
 	}()
 	defer func() {
 		cancel()

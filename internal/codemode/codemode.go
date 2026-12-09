@@ -106,6 +106,10 @@ func prepareWASI(ctx context.Context, runtime wazero.Runtime, compiled wazero.Co
 // receives ctx and must honor its cancellation. The caller controls
 // authorization, deadlines and limits on concurrent (including suspended) runs.
 func Execute(ctx context.Context, code string, call func(context.Context, string, json.RawMessage) (any, error)) (json.RawMessage, error) {
+	return execute(ctx, code, call, guestTime)
+}
+
+func execute(ctx context.Context, code string, call func(context.Context, string, json.RawMessage) (any, error), timeLimit time.Duration) (json.RawMessage, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -134,7 +138,7 @@ func Execute(ctx context.Context, code string, call func(context.Context, string
 	}
 	defer module.Close(context.Background())
 
-	budget := guestBudget{ctx, guestTime}
+	budget := guestBudget{ctx, timeLimit}
 	ptr, err := budget.run(module.ExportedFunction("codemode_buffer"))
 	if err != nil {
 		return nil, err

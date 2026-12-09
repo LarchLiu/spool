@@ -34,6 +34,7 @@ func seedApprovedFederationPeer(s *Store, p FederationPeer) error {
 }
 
 func TestFederationConfigurationRequiresApprovedDirections(t *testing.T) {
+	t.Parallel()
 	for _, direction := range []string{"none", "incoming", "outgoing"} {
 		t.Run(direction, func(t *testing.T) {
 			local, remote := testStore(t), testStore(t)
@@ -111,6 +112,7 @@ func TestFederationConfigurationRequiresApprovedDirections(t *testing.T) {
 }
 
 func TestFederationTrustApprovalIsDirectionalAndDoesNotGrantLogin(t *testing.T) {
+	t.Parallel()
 	a, b := testStore(t), testStore(t)
 	alice := testUser(t, a, "alice")
 	source, target, address := onlineTrustPairForTest(t, a, b)
@@ -203,6 +205,7 @@ func TestFederationTrustApprovalIsDirectionalAndDoesNotGrantLogin(t *testing.T) 
 }
 
 func TestFederationTrustReciprocalApprovalMergesOnlyBlankRoutes(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name          string
 		transport     string
@@ -296,6 +299,7 @@ func TestFederationTrustReciprocalApprovalMergesOnlyBlankRoutes(t *testing.T) {
 }
 
 func TestUpdateFederationTrustReturnRoutePreservesPolicy(t *testing.T) {
+	t.Parallel()
 	a, b := testStore(t), testStore(t)
 	alice := testUser(t, b, "alice")
 	project := FederationProject{ID: testProject(t, b).ID, Access: "read-only", OwnAccess: "create"}
@@ -397,6 +401,7 @@ func TestUpdateFederationTrustReturnRoutePreservesPolicy(t *testing.T) {
 }
 
 func TestRevokeFederationTrustRequiresNewApproval(t *testing.T) {
+	t.Parallel()
 	for _, scenario := range []struct {
 		name, transport, address string
 		reciprocal               bool
@@ -559,6 +564,7 @@ func TestRevokeFederationTrustRequiresNewApproval(t *testing.T) {
 }
 
 func TestFederationPeerValidatesClientMode(t *testing.T) {
+	t.Parallel()
 	a, b := testStore(t), testStore(t)
 	p, err := b.FederationIdentity()
 	if err != nil {
@@ -590,6 +596,7 @@ func TestFederationPeerValidatesClientMode(t *testing.T) {
 }
 
 func TestFederationTrustRejectsExpiredAndMismatchedReceipts(t *testing.T) {
+	t.Parallel()
 	a, b, c := testStore(t), testStore(t), testStore(t)
 	source, target, address := onlineTrustPairForTest(t, a, b)
 	p := submitTrustForTest(t, source, target, address)

@@ -97,6 +97,13 @@ func newLocalDelegationFixture(t *testing.T, runner agent.AgentRunner) federatio
 	return newFederationCodeModeFixture(t, remoteFixture{a: a, identity: identity, project: p.ID, origin: chat.ID})
 }
 
+func newLocalDelegationCapabilityFixture(t *testing.T, runner agent.AgentRunner) federationCodeModeFixture {
+	t.Helper()
+	m := newLocalDelegationFixture(t, runner)
+	m.direct = true
+	return m
+}
+
 func (m federationCodeModeFixture) delegationRPC(t *testing.T, code string, approvals ...bool) federationCodeModeResponse {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
@@ -367,7 +374,7 @@ func TestFederationCodeModeMixesLocalProjectsAndRemoteChildren(t *testing.T) {
 }
 
 func TestLocalDelegationDeclinedDoesNotCreateChild(t *testing.T) {
-	m := newLocalDelegationFixture(t, &fakeRunner{})
+	m := newLocalDelegationCapabilityFixture(t, &fakeRunner{})
 	response := m.execute(t, "delegate", map[string]string{"server": "local", "project": m.project, "agent": "codex", "message": "Implement", "request_id": "local-declined"}, func(chatmodel.ApprovalRequest) bool { return false })
 	if !response.Result.IsError || !strings.Contains(response.Result.Content[0].Text, "declined") {
 		t.Fatalf("decline: %+v", response.Result)
@@ -380,18 +387,10 @@ func TestLocalDelegationDeclinedDoesNotCreateChild(t *testing.T) {
 	}
 }
 
-func TestLegacyOrchestrationRouteIsGone(t *testing.T) {
-	m := newLocalDelegationFixture(t, &fakeRunner{})
-	cookie, csrf := loginRequest(t, m.a, m.identity.User.Username)
-	if w := apiRequest(m.a, "GET", "/api/orchestration/capabilities", "", cookie, csrf); w.Code != http.StatusNotFound {
-		t.Fatalf("legacy orchestration endpoint remains active: %d %s", w.Code, w.Body.String())
-	}
-}
-
 func TestLocalDelegationContinuationKeepsHistoryAndWaitsBeyondRemoteHop(t *testing.T) {
 	localSessionHomes(t)
 	runner := &localDelegationTestRunner{started: make(chan agent.AgentRequest, 2), first: make(chan struct{})}
-	m := newLocalDelegationFixture(t, runner)
+	m := newLocalDelegationCapabilityFixture(t, runner)
 	cookie, csrf := loginRequest(t, m.a, m.identity.User.Username)
 	var original, continued remoteAgentMCPTask
 	start := func(request string, body map[string]any, out *remoteAgentMCPTask) {
@@ -429,7 +428,7 @@ func TestLocalDelegationContinuationKeepsHistoryAndWaitsBeyondRemoteHop(t *testi
 
 func TestLocalDelegationCannotResumeWhileSameConversationIsReaping(t *testing.T) {
 	runner := &localDelegationTestRunner{started: make(chan agent.AgentRequest, 2), first: make(chan struct{}), reaping: make(chan struct{}), reap: make(chan struct{})}
-	m := newLocalDelegationFixture(t, runner)
+	m := newLocalDelegationCapabilityFixture(t, runner)
 	t.Cleanup(func() {
 		select {
 		case <-runner.reap:
@@ -473,7 +472,7 @@ func (r *localDelegationTestRunner) DeleteSession(context.Context, agent.AgentRe
 
 func TestLocalDelegationParentDeletionWaitsAndKeepsWorkspace(t *testing.T) {
 	runner := &localDelegationTestRunner{started: make(chan agent.AgentRequest, 1), first: make(chan struct{}), reaping: make(chan struct{}), reap: make(chan struct{})}
-	m := newLocalDelegationFixture(t, runner)
+	m := newLocalDelegationCapabilityFixture(t, runner)
 	project, err := m.a.store.Project(m.project)
 	if err != nil {
 		t.Fatal(err)
@@ -542,7 +541,7 @@ func TestLocalDelegationParentDeletionWaitsAndKeepsWorkspace(t *testing.T) {
 
 func TestLocalDelegationOwnersCanDeleteTheirOwnChildrenOfSharedChat(t *testing.T) {
 	runner := &localDelegationTestRunner{started: make(chan agent.AgentRequest, 2), first: make(chan struct{}), reaping: make(chan struct{}), reap: make(chan struct{})}
-	m := newLocalDelegationFixture(t, runner)
+	m := newLocalDelegationCapabilityFixture(t, runner)
 	t.Cleanup(func() {
 		select {
 		case <-runner.reap:
@@ -633,16 +632,6 @@ func delegatedTestDirectory(store *Store, id string) (string, error) {
 	return dir, err
 }
 
-func TestLocalDelegationRejectsRemovedOptions(t *testing.T) {
-	m := newLocalDelegationFixture(t, &fakeRunner{})
-	for field, value := range map[string]any{"read_only": true, "workspace_from_task": "old-task"} {
-		response := m.execute(t, "delegate", map[string]any{"server": "local", "project": m.project, "agent": "codex", "message": "Inspect", "request_id": "local-unsupported", field: value}, nil)
-		if !response.Result.IsError {
-			t.Fatalf("obsolete %s option silently ignored: %+v", field, response.Result)
-		}
-	}
-}
-
 func TestLocalDelegationCLIUsesProjectPermissionsAndHumanApproval(t *testing.T) {
 	localSessionHomes(t)
 	codex := newAgentFixture(t, chatmodel.BackendCodex)
@@ -720,7 +709,7 @@ func TestLocalDelegationCLIUsesProjectPermissionsAndHumanApproval(t *testing.T) 
 }
 
 func TestLocalDelegationRejectsPermissionChangedDuringConfirmation(t *testing.T) {
-	m := newLocalDelegationFixture(t, &fakeRunner{})
+	m := newLocalDelegationCapabilityFixture(t, &fakeRunner{})
 	response := m.execute(t, "delegate", map[string]string{"server": "local", "project": m.project, "agent": "codex", "message": "Implement", "request_id": "changed-mode"}, func(approval chatmodel.ApprovalRequest) bool {
 		if !strings.Contains(approval.Detail, `permission mode: "ask"`) {
 			t.Errorf("did not show the original mode: %s", approval.Detail)
@@ -740,7 +729,7 @@ func TestLocalDelegationRejectsPermissionChangedDuringConfirmation(t *testing.T)
 
 func TestLocalDelegationUnstartedContinuationRequiresFreshApprovalAndCanRetry(t *testing.T) {
 	runner := &localDelegationTestRunner{started: make(chan agent.AgentRequest, 3)}
-	m := newLocalDelegationFixture(t, runner)
+	m := newLocalDelegationCapabilityFixture(t, runner)
 	readTask := func(result federationCodeModeResponse) remoteAgentMCPTask {
 		t.Helper()
 		var task remoteAgentMCPTask
@@ -822,7 +811,7 @@ func TestLocalDelegationRejectsTightenedPermissionsBeforeSendingPrompt(t *testin
 	fixture := newAgentFixture(t, chatmodel.BackendCodex)
 	runner := &localDelegationGuardRunner{CLIRunner: newTestRunner(t)}
 	runner.ConfigureBinaries(map[chatmodel.Backend]string{fixture.Backend: fixture.Binary})
-	m := newLocalDelegationFixture(t, runner)
+	m := newLocalDelegationCapabilityFixture(t, runner)
 	if err := m.a.store.saveProjectPermissionMode(m.project, fixture.Backend, "fullAccess"); err != nil {
 		t.Fatal(err)
 	}
@@ -840,7 +829,7 @@ func TestLocalDelegationRejectsTightenedPermissionsBeforeSendingPrompt(t *testin
 }
 
 func TestLocalDelegationAdmissionFailureDoesNotTouchProject(t *testing.T) {
-	m := newLocalDelegationFixture(t, &fakeRunner{})
+	m := newLocalDelegationCapabilityFixture(t, &fakeRunner{})
 	project, err := m.a.store.Project(m.project)
 	if err != nil {
 		t.Fatal(err)

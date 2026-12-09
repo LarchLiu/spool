@@ -10,6 +10,7 @@ import (
 )
 
 func TestInputActorsMatchConsumedOrderAndStayInTheirSession(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	alice, bob, carol := testUser(t, store, "alice"), testUser(t, store, "bob"), testUser(t, store, "carol")
 	project := testProject(t, store, alice)
@@ -142,6 +143,7 @@ func TestInputActorsMatchConsumedOrderAndStayInTheirSession(t *testing.T) {
 }
 
 func TestCodexHistoryAttributesGroupedSteeringInputs(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name, itemID, otherText  string
 		child, mixed, alias      bool
@@ -266,6 +268,7 @@ func TestCodexHistoryAttributesGroupedSteeringInputs(t *testing.T) {
 }
 
 func TestRecoveryDropsOnlyUnconsumedInputActors(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	store, err := OpenStore(root)
 	if err != nil {
@@ -333,6 +336,7 @@ func TestRecoveryDropsOnlyUnconsumedInputActors(t *testing.T) {
 }
 
 func TestInputActorChangesPublishParticipantsAtANewRevision(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	alice, bob := testUser(t, store, "alice"), testUser(t, store, "bob")
 	project := testProject(t, store, alice, bob)

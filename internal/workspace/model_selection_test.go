@@ -27,6 +27,7 @@ func (r *selectionRunner) Run(_ context.Context, request agent.AgentRequest, emi
 }
 
 func TestGroupedModelSelectionAndMissingHistoryGuard(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	u := testUser(t, s, "alice")
 	p := testProject(t, s, u)
@@ -99,6 +100,7 @@ func TestGroupedModelSelectionAndMissingHistoryGuard(t *testing.T) {
 }
 
 func TestRunningTurnRejectsModelAndAgentChanges(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	chat, err := s.createSession("", "", chatmodel.BackendCodex)
 	if err != nil {
@@ -121,6 +123,7 @@ func TestRunningTurnRejectsModelAndAgentChanges(t *testing.T) {
 }
 
 func TestFailedTurnWithoutNativeHistoryCannotBeConverted(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	chat, _ := s.createSession("", "", chatmodel.BackendCodex)
 	turn, err := s.beginTurn(chat.ID, "First message", chatmodel.BackendClaude, chatmodel.CodexOptions{Model: "test-claude"})
@@ -139,6 +142,7 @@ func TestFailedTurnWithoutNativeHistoryCannotBeConverted(t *testing.T) {
 }
 
 func TestClaudeModelSelectionUsesPersistentControlChannel(t *testing.T) {
+	t.Parallel()
 	request := newAgentFixture(t, chatmodel.BackendClaude)
 	runner := newTestRunner(t)
 	for _, model := range []string{"test-claude", "other-claude", "other-claude", ""} {
@@ -166,6 +170,7 @@ func TestClaudeModelSelectionUsesPersistentControlChannel(t *testing.T) {
 }
 
 func TestClaudeRejectedModelNeverSendsUserMessage(t *testing.T) {
+	t.Parallel()
 	request := newAgentFixture(t, chatmodel.BackendClaude)
 	request.Model = "reject-model"
 	_, err := newTestRunner(t).Run(context.Background(), request, nil)

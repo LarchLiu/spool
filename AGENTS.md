@@ -118,7 +118,21 @@ make vet-go GO_PACKAGES=./internal/agent
 make test-race GO_PACKAGES=./internal/agent
 make test-tools TOOLS_TESTS=tools/run.test.mjs
 make test-web WEB_TESTS=./test/preferences.test.mjs
+CHROME_BIN=/path/to/chrome make test-browser BROWSER_TESTS=TestPushBrowser
 ```
+
+`test-go` and `test-race` run backend checks with browser opt-ins disabled.
+After `make web`, use `test-browser` for the real-browser Go integration checks;
+it requires an executable `CHROME_BIN` and defaults to all `Browser` tests.
+`BROWSER_TESTS` narrows that pattern; `GO_TEST_FLAGS=-race` adds race detection
+when investigating browser/server concurrency. `make test` includes browser
+checks when `CHROME_BIN` is set. Build and Release run the full browser group
+separately from the full backend race suite.
+
+Keep representative MCP/JavaScript transport tests. Business boundary matrices
+should call the production capability dispatcher with real grants, schema
+validation, approvals and storage, avoiding a new guest for every assertion.
+Do not duplicate authorization logic in test fixtures or share mutable grants.
 
 The wrapper prints wall time and exit status. `test-go` and `test-race` collect
 package and test timings from the same `go test -json` execution and print the

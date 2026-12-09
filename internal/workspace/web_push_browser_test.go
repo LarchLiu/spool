@@ -258,10 +258,18 @@ PushManager.prototype.subscribe = async function(options) {
 	nativeSetup := fmt.Sprintf(`
 window.spoolDesktop = true;
 window.spoolNotificationTarget = {url: %q, user: %q};
+window.pushSmokeMeetingStatusRequests = 0;
 window.navigation.addEventListener("navigate", (event) => {
   const {origin, pathname, searchParams} = new URL(event.destination.url);
   if (origin !== location.origin) return;
   switch (pathname) {
+    case "/__desktop/meeting": {
+      event.preventDefault();
+      window.pushSmokeMeetingStatusRequests++;
+      const detail = {id: searchParams.get("id"), snapshot: {supported: false}};
+      setTimeout(() => window.dispatchEvent(new CustomEvent("spool:meeting-reply", {detail})), 0);
+      break;
+    }
     case "/__desktop/server-state":
     case "/__desktop/server-ready": {
       event.preventDefault();
@@ -291,7 +299,7 @@ window.navigation.addEventListener("navigate", (event) => {
 	}
 	nativeDeadline := time.Now().Add(5 * time.Second)
 	for {
-		result, err := driver.run(ctx, []browserCommand{{Method: "Runtime.evaluate", Params: map[string]any{"expression": "window.spoolDesktop === true && !!document.querySelector('.direct-message-panel')", "returnByValue": true}}})
+		result, err := driver.run(ctx, []browserCommand{{Method: "Runtime.evaluate", Params: map[string]any{"expression": "window.spoolDesktop === true && !!document.querySelector('.direct-message-panel') && window.pushSmokeMeetingStatusRequests > 0", "returnByValue": true}}})
 		var state struct{ Result struct{ Value bool } }
 		if err == nil && json.Unmarshal(result, &state) == nil && state.Result.Value {
 			break

@@ -18,6 +18,7 @@ func assertChatCapabilities(t *testing.T, chat chatmodel.Session, control, edit,
 }
 
 func TestMeetingNotesChatCapabilities(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	owner, viewer, outsider := testUser(t, s, "owner"), testUser(t, s, "viewer"), testUser(t, s, "outsider")
 	project := testProject(t, s, owner, viewer)

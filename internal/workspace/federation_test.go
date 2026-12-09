@@ -26,6 +26,7 @@ func federationPairForTest(t *testing.T, store, remote *Store, address string, a
 }
 
 func TestFederationExchangeUsesTargetMembershipAndRevokes(t *testing.T) {
+	t.Parallel()
 	sa, sb := testStore(t), testStore(t)
 	alice := testUser(t, sa, "alice")
 	project := testProject(t, sb)
@@ -267,6 +268,7 @@ func TestFederationExchangeUsesTargetMembershipAndRevokes(t *testing.T) {
 }
 
 func TestFederationSourceCanRevokeTrust(t *testing.T) {
+	t.Parallel()
 	for _, notify := range []bool{true, false} {
 		name := "notification"
 		if !notify {
@@ -395,6 +397,7 @@ func TestFederationSourceCanRevokeTrust(t *testing.T) {
 }
 
 func TestFederationTicketIsBoundToTargetAndExpires(t *testing.T) {
+	t.Parallel()
 	source := testStore(t)
 	alice := testUser(t, source, "alice")
 	a := NewApp(source, nil, "", "")
@@ -436,6 +439,7 @@ func TestFederationTicketIsBoundToTargetAndExpires(t *testing.T) {
 }
 
 func TestSaveFederationUserRejectsIdentityEditsWithoutRevokingSession(t *testing.T) {
+	t.Parallel()
 	local, remote := testStore(t), testStore(t)
 	peer := federationPairForTest(t, local, remote, "https://source.spool.test", true, nil, nil)
 	peer, err := federationPeer(local.db, peer.ID)
@@ -497,6 +501,7 @@ func TestSaveFederationUserRejectsIdentityEditsWithoutRevokingSession(t *testing
 }
 
 func TestFederationDelayedVerificationCannotRestoreAccess(t *testing.T) {
+	t.Parallel()
 	local, remote := testStore(t), testStore(t)
 	configured := federationPairForTest(t, local, remote, "https://source.spool.test", true, nil, nil)
 	original, err := federationPeer(local.db, configured.ID)
@@ -536,6 +541,7 @@ func TestFederationDelayedVerificationCannotRestoreAccess(t *testing.T) {
 }
 
 func TestFederationControlRefusesPlainHTTPAndUnsignedMessages(t *testing.T) {
+	t.Parallel()
 	a := NewApp(testStore(t), nil, "", "")
 	for _, target := range []struct {
 		url  string
@@ -556,6 +562,7 @@ func TestFederationControlRefusesPlainHTTPAndUnsignedMessages(t *testing.T) {
 }
 
 func TestFederationHTTPSDoesNotFollowRedirects(t *testing.T) {
+	t.Parallel()
 	redirected := make(chan struct{}, 1)
 	destination := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		select {
@@ -581,6 +588,7 @@ func TestFederationHTTPSDoesNotFollowRedirects(t *testing.T) {
 }
 
 func TestFederationOfflineLimitIsEnforcedDuringAuthentication(t *testing.T) {
+	t.Parallel()
 	local, remote := testStore(t), testStore(t)
 	peer := federationPairForTest(t, local, remote, "https://remote.spool.test", true, nil, nil)
 	peer, err := federationPeer(local.db, peer.ID)

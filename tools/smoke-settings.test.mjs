@@ -138,10 +138,3 @@ test("readiness checks missing, hidden and effectively disabled controls without
   outer.disabled = true;
   assert.equal(ready("Projects", ".settings-back"), false);
 });
-
-test("native smoke never treats the outer fieldset as a page save acknowledgement", async () => {
-  const notifications = await readFile(new URL("../cmd/desktop/notifications_smoke.go", import.meta.url), "utf8");
-  assert.doesNotMatch(smoke + notifications, /querySelector\(['"]\.settings-content['"]\)\??\.disabled/);
-  assert.match(smoke, /smokeSettingsReady\(%q, '\.settings-back'\)/);
-  assert.match(smoke, /const result = await call\.call\(this, method, \.\.\.args\);\s+await new Promise/);
-});

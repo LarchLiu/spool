@@ -13,6 +13,7 @@ import (
 )
 
 func TestCompletedSnapshotWaitsForAllStreamedOutput(t *testing.T) {
+	t.Parallel()
 	input := chatmodel.Part{Role: "user", Kind: "text", Text: "Run checks"}
 	liveParts := []chatmodel.Part{
 		input,
@@ -97,6 +98,7 @@ func TestCompletedSnapshotWaitsForAllStreamedOutput(t *testing.T) {
 }
 
 func TestCompletedSnapshotKeepsInputBeforeNativeWritesAnything(t *testing.T) {
+	t.Parallel()
 	for _, input := range []chatmodel.Part{
 		{Role: "user", Kind: "text", Text: "A failed prompt"},
 		{Role: "user", Kind: "image", Text: "[image]"},
@@ -115,6 +117,7 @@ func TestCompletedSnapshotKeepsInputBeforeNativeWritesAnything(t *testing.T) {
 }
 
 func TestCompletedSnapshotAcceptsNativeFileChangeNormalization(t *testing.T) {
+	t.Parallel()
 	for _, withCall := range []bool{false, true} {
 		t.Run(map[bool]string{false: "event-only", true: "patch-call"}[withCall], func(t *testing.T) {
 			patch := "*** Begin Patch\n*** Update File: main.go\n@@\n-old\n+new\n*** End Patch"
@@ -168,6 +171,7 @@ func TestCompletedSnapshotAcceptsNativeFileChangeNormalization(t *testing.T) {
 }
 
 func TestNativeOutputCoveragePreservesRepeatedAndOrderedContent(t *testing.T) {
+	t.Parallel()
 	result := func(text string) chatmodel.Part {
 		return chatmodel.Part{Role: "tool", Kind: "tool_result", Text: text}
 	}

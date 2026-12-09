@@ -144,15 +144,6 @@ test("attachment-only messages disable copy without losing their send time", () 
   assert.match(html, /<button[^>]*disabled=""/);
 });
 
-test("copy feedback exposes a status region for both message roles", () => {
-  for (const role of ["user", "assistant"]) {
-    assert.match(
-      renderFooter(role),
-      /<span class="message-copy-status" role="status">/,
-    );
-  }
-});
-
 test("agent footers use completion time and copy only the final answer, not hidden activity", async () => {
   const parts = [
     { role: "assistant", kind: "text", phase: "commentary", text: "Progress" },

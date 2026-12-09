@@ -64,6 +64,7 @@ func readChatStreamFrame(t *testing.T, stream *streamRecorder) (string, chatmode
 }
 
 func TestChatStreamIdleHistoryIsSentOnlyOnce(t *testing.T) {
+	t.Parallel()
 	for _, empty := range []bool{false, true} {
 		t.Run(map[bool]string{false: "large-history", true: "empty"}[empty], func(t *testing.T) {
 			store := testStore(t)
@@ -105,6 +106,7 @@ func TestChatStreamIdleHistoryIsSentOnlyOnce(t *testing.T) {
 }
 
 func TestChatStreamIdleDoesNotPollDatabase(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	user := testUser(t, store, "viewer")
 	project := testProject(t, store, user)
@@ -153,6 +155,7 @@ func TestChatStreamIdleDoesNotPollDatabase(t *testing.T) {
 }
 
 func TestChatStreamIdleWakesForTurnAndAccessChanges(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	user := testUser(t, store, "viewer")
 	project := testProject(t, store, user)
@@ -218,6 +221,7 @@ type snapshotHookWriter struct {
 func (w *snapshotHookWriter) Flush() { w.once.Do(w.hook) }
 
 func TestChatStreamDoesNotLoseLiveChangesAroundInitialSnapshot(t *testing.T) {
+	t.Parallel()
 	for _, duringSnapshot := range []bool{false, true} {
 		t.Run(map[bool]string{false: "after-initialization", true: "during-snapshot"}[duringSnapshot], func(t *testing.T) {
 			store := testStore(t)

@@ -58,6 +58,7 @@ func titleSessionFixture(t *testing.T, store *Store, backend chatmodel.Backend, 
 }
 
 func TestSessionNativeTitlePersistsWithoutChangingActivityOrder(t *testing.T) {
+	t.Parallel()
 	for _, backend := range []chatmodel.Backend{chatmodel.BackendCodex, chatmodel.BackendClaude} {
 		t.Run(string(backend), func(t *testing.T) {
 			store := testStore(t)
@@ -108,6 +109,7 @@ func TestSessionNativeTitlePersistsWithoutChangingActivityOrder(t *testing.T) {
 }
 
 func TestSessionNativeTitleReachesAPIAndNavigation(t *testing.T) {
+	t.Parallel()
 	for _, backend := range []chatmodel.Backend{chatmodel.BackendCodex, chatmodel.BackendClaude} {
 		t.Run(string(backend), func(t *testing.T) {
 			store := testStore(t)
@@ -133,6 +135,7 @@ func TestSessionNativeTitleReachesAPIAndNavigation(t *testing.T) {
 }
 
 func TestSessionInitialTitlePreservesCompletePrompt(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	want := strings.Repeat("检查长标题和完整的 hover 内容 ", 25) + "末尾"
 	chat, err := store.createSession("", "", chatmodel.BackendCodex)
@@ -159,6 +162,7 @@ func TestSessionInitialTitlePreservesCompletePrompt(t *testing.T) {
 }
 
 func TestSessionNativeTitlePreservesIssueLabel(t *testing.T) {
+	t.Parallel()
 	app, project, _, _ := issueFixture(t)
 	chat, rename := titleSessionFixture(t, app.store, chatmodel.BackendClaude, project.Issues.UserID, project.ID)
 	const want = "Issues #1 - Fix fixture"
@@ -175,6 +179,7 @@ func TestSessionNativeTitlePreservesIssueLabel(t *testing.T) {
 }
 
 func TestSessionNativeTitleMetadataDoesNotResendHistory(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	user := testUser(t, store, "title-viewer")
 	project := testProject(t, store, user)

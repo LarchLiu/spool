@@ -77,6 +77,7 @@ func uploadRequest(t *testing.T, a *App, chat string, cookie *http.Cookie, csrf 
 }
 
 func TestAttachmentsStayTemporaryWithOwnerScopedPreviews(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	alice, bob := testUser(t, s, "alice"), testUser(t, s, "bob")
 	p := testProject(t, s, alice, bob)
@@ -164,6 +165,7 @@ func TestAttachmentsStayTemporaryWithOwnerScopedPreviews(t *testing.T) {
 }
 
 func TestInvalidAttachmentsNeverCreateTurnsOrBlobs(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	u := testUser(t, s, "alice")
 	p := testProject(t, s, u)
@@ -198,6 +200,7 @@ func TestInvalidAttachmentsNeverCreateTurnsOrBlobs(t *testing.T) {
 }
 
 func TestNativePermissionSelectionAndApprovalsReuseCLI(t *testing.T) {
+	t.Parallel()
 	for _, backend := range []chatmodel.Backend{chatmodel.BackendCodex, chatmodel.BackendClaude} {
 		t.Run(string(backend), func(t *testing.T) {
 			request := newAgentFixture(t, backend)
@@ -238,6 +241,7 @@ func TestNativePermissionSelectionAndApprovalsReuseCLI(t *testing.T) {
 }
 
 func TestPermissionDiscoveryIsProjectScopedAndHonorsPolicies(t *testing.T) {
+	t.Parallel()
 	for _, backend := range []chatmodel.Backend{chatmodel.BackendCodex, chatmodel.BackendClaude} {
 		t.Run(string(backend), func(t *testing.T) {
 			request := newAgentFixture(t, backend)
@@ -268,6 +272,7 @@ func TestPermissionDiscoveryIsProjectScopedAndHonorsPolicies(t *testing.T) {
 }
 
 func TestCodexAutoApprovalDiscoveryUsesNativeFeaturePagination(t *testing.T) {
+	t.Parallel()
 	request := newAgentFixture(t, chatmodel.BackendCodex)
 	runner := newTestRunner(t)
 	runner.ConfigureBinaries(map[chatmodel.Backend]string{chatmodel.BackendCodex: request.Binary})
@@ -290,6 +295,7 @@ func (r *failingPermissionRunner) PermissionModes(ctx context.Context, backend c
 }
 
 func TestPermissionDiscoveryFailureCanRecoverWithoutCreatingATurn(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	u := testUser(t, s, "alice")
 	p := testProject(t, s, u)
@@ -371,6 +377,7 @@ func (w *streamRecorder) Write(p []byte) (int, error) {
 func (w *streamRecorder) Flush() {}
 
 func TestApprovalHTTPRequiresOwnerCSRFAndCurrentOneShotRequest(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	alice, bob := testUser(t, s, "alice"), testUser(t, s, "bob")
 	p := testProject(t, s, alice, bob)
@@ -432,6 +439,7 @@ func TestApprovalHTTPRequiresOwnerCSRFAndCurrentOneShotRequest(t *testing.T) {
 }
 
 func TestNativeAttachmentPayloads(t *testing.T) {
+	t.Parallel()
 	for _, backend := range []chatmodel.Backend{chatmodel.BackendCodex, chatmodel.BackendClaude} {
 		t.Run(string(backend), func(t *testing.T) {
 			request := newAgentFixture(t, backend)
@@ -475,6 +483,7 @@ func TestNativeAttachmentPayloads(t *testing.T) {
 }
 
 func TestSSEDoesNotCarryAttachmentsIntoFollowingTurn(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	u := testUser(t, s, "alice")
 	p := testProject(t, s, u)
@@ -551,6 +560,7 @@ func TestSSEDoesNotCarryAttachmentsIntoFollowingTurn(t *testing.T) {
 }
 
 func TestApprovalCancellationDoesNotLeaveStaleRequests(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	a := NewApp(s, &fakeRunner{}, "", "")
 	t.Cleanup(func() { _ = a.Close() })

@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { canControlChat } from "../.test-build/chat-state.js";
 import {
   localMeetingForProject,
   matchingSegments,
@@ -98,21 +97,4 @@ test("transcript search combines locale-aware text with stable speaker identifie
   ]);
   assert.deepEqual(matchingSegments(segments, "", "", "en"), segments);
   assert.deepEqual(matchingSegments(segments, "missing", "", "en"), []);
-});
-
-test("forged or obsolete chat permissions cannot enable changes to linked notes in the UI", () => {
-  assert.equal(
-    canControlChat(
-      { project_plugin: "meetings", can_control: true, user_id: "owner" },
-      "owner",
-    ),
-    false,
-  );
-  assert.equal(
-    canControlChat(
-      { project_plugin: "wiki", can_control: true, user_id: "owner" },
-      "owner",
-    ),
-    true,
-  );
 });

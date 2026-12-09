@@ -19,6 +19,7 @@ type preferencePermissionRunner struct {
 }
 
 func TestFullAccessPreferencePersistsAndUnavailablePolicyBlocksSavingAndSending(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	u := testUser(t, s, "alice")
 	p := testProject(t, s, u)
@@ -82,6 +83,7 @@ func (r *preferencePermissionRunner) PermissionModes(ctx context.Context, backen
 }
 
 func TestProjectPermissionChoiceAppliesAcrossChatsUsersAndRestarts(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	alice, bob := testUser(t, s, "alice"), testUser(t, s, "bob")
 	p, other := testProject(t, s, alice, bob), testProject(t, s, alice)
@@ -153,6 +155,7 @@ func TestProjectPermissionChoiceAppliesAcrossChatsUsersAndRestarts(t *testing.T)
 }
 
 func TestProjectPermissionChoicePreservesDiscoveryAndAccessChecks(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	alice, bob := testUser(t, s, "alice"), testUser(t, s, "bob")
 	p, private := testProject(t, s, alice, bob), testProject(t, s, alice)

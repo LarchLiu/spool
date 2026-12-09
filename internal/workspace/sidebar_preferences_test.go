@@ -15,6 +15,7 @@ import (
 )
 
 func TestSidebarPreferencesPersistMergeAndStayScoped(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	alice, bob := testUser(t, s, "alice"), testUser(t, s, "bob")
 	p := testProject(t, s, alice, bob)
@@ -90,6 +91,7 @@ func TestSidebarPreferencesPersistMergeAndStayScoped(t *testing.T) {
 }
 
 func TestSidebarPreferencesConcurrentDevicesKeepIndependentChanges(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	alice := testUser(t, s, "alice")
 	p := testProject(t, s, alice)
@@ -125,6 +127,7 @@ func TestSidebarPreferencesConcurrentDevicesKeepIndependentChanges(t *testing.T)
 }
 
 func TestSidebarPreferencesRealtimeUpdatesOtherDevicesWithoutLeakingAccounts(t *testing.T) {
+	t.Parallel()
 	a, server, alice, project, cookie, csrf := realtimeFixture(t, func(a *App) {
 		a.store.localSources = map[chatmodel.Backend]agent.SessionLister{chatmodel.BackendCodex: &nativePinSource{
 			sessions: []agent.LocalSession{{ID: "shared-thread"}},

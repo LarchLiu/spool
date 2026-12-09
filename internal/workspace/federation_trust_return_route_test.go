@@ -9,6 +9,7 @@ import (
 )
 
 func TestFederationTrustRetryRejectsChangedReturnRoutes(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"changed address", "changed transport", "added route", "removed route"} {
 		t.Run(name, func(t *testing.T) {
 			a, b := testStore(t), testStore(t)
@@ -76,6 +77,7 @@ func TestFederationTrustRetryRejectsChangedReturnRoutes(t *testing.T) {
 }
 
 func TestFederationTrustRetryAllowsEquivalentReturnRoutes(t *testing.T) {
+	t.Parallel()
 	for _, method := range []string{"https", "relay"} {
 		t.Run(method, func(t *testing.T) {
 			a, b := testStore(t), testStore(t)
@@ -108,6 +110,7 @@ func TestFederationTrustRetryAllowsEquivalentReturnRoutes(t *testing.T) {
 }
 
 func TestFederationTrustApplicationCarriesIndependentReturnRoute(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"own Relay", "public return", "configured public return", "configure later", "approver override", "existing public control", "reject"} {
 		t.Run(name, func(t *testing.T) {
 			a, b := testStore(t), testStore(t)
@@ -249,6 +252,7 @@ func TestFederationTrustApplicationCarriesIndependentReturnRoute(t *testing.T) {
 }
 
 func TestFederationTrustCannotAutomaticallyIncludeAnUnconfiguredReturnMethod(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"no public URL", "web disabled", "Relay disabled"} {
 		t.Run(name, func(t *testing.T) {
 			a, b := testStore(t), testStore(t)
@@ -277,6 +281,7 @@ func TestFederationTrustCannotAutomaticallyIncludeAnUnconfiguredReturnMethod(t *
 }
 
 func TestFederationLegacyRelayTargetSurvivesAChangedReturnRoute(t *testing.T) {
+	t.Parallel()
 	a, b := testStore(t), testStore(t)
 	key, _ := b.federationKey()
 	code, _ := (relay.Pairing{Version: 2, RelayURL: "https://relay.example.test", PublicKey: key.PublicKey(), AccessToken: key.AccessToken}).Encode()
@@ -298,6 +303,7 @@ func TestFederationLegacyRelayTargetSurvivesAChangedReturnRoute(t *testing.T) {
 }
 
 func TestFederationTrustReturnRouteIsSignedAndMatchesTheApplicant(t *testing.T) {
+	t.Parallel()
 	a, b, other := testStore(t), testStore(t), testStore(t)
 	target, _ := b.FederationIdentity()
 	reverse := &FederationTrustReturnRoute{Transport: "https", Address: "https://source.example.test"}

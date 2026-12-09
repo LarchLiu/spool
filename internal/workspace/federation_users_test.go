@@ -9,6 +9,7 @@ import (
 )
 
 func TestFederationUserRevocationDisablesAccountsWithoutSessions(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"notification", "eligibility check", "source disabled"} {
 		t.Run(name, func(t *testing.T) {
 			a, b, _ := revocationPairForTest(t, false)
@@ -87,6 +88,7 @@ func TestFederationUserRevocationDisablesAccountsWithoutSessions(t *testing.T) {
 }
 
 func TestFederationUserChecksDoNotDisableForLogoutOrNetworkFailure(t *testing.T) {
+	t.Parallel()
 	a, b, _ := revocationPairForTest(t, false)
 	source := testUser(t, a.Store, "alice")
 	pa, pb := trustPeerForTest(t, a.Store), mustFederationPeer(t, b.Store, trustPeerForTest(t, b.Store).ID)
@@ -115,6 +117,7 @@ func TestFederationUserChecksDoNotDisableForLogoutOrNetworkFailure(t *testing.T)
 }
 
 func TestRemoveDisabledUserPreservesHistoryAndRejectsRestoration(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	user := testUser(t, s, "alice")
 	project := testProject(t, s, user)
@@ -148,6 +151,7 @@ func TestRemoveDisabledUserPreservesHistoryAndRejectsRestoration(t *testing.T) {
 }
 
 func TestFederationUserRevocationDoesNotReplayAfterManualEnable(t *testing.T) {
+	t.Parallel()
 	a, b, request := revocationPairForTest(t, false)
 	peer := mustFederationPeer(t, b.Store, request.PeerID)
 	person := federationSubject{ID: "source-visitor", Nickname: "Visitor", Avatar: DefaultAvatar(), SourceRef: randomToken(), Remaining: loginSessionTTL.Milliseconds()}
@@ -201,6 +205,7 @@ func TestFederationUserRevocationDoesNotReplayAfterManualEnable(t *testing.T) {
 }
 
 func TestFederationUserRevocationRejectsAnInflightFirstLogin(t *testing.T) {
+	t.Parallel()
 	_, target, request := revocationPairForTest(t, false)
 	peer := mustFederationPeer(t, target.Store, request.PeerID)
 	checked := time.Now().Add(-time.Second)
@@ -219,6 +224,7 @@ func TestFederationUserRevocationRejectsAnInflightFirstLogin(t *testing.T) {
 }
 
 func TestFederationUserRevocationRetriesAfterTransportFailure(t *testing.T) {
+	t.Parallel()
 	source, target, _ := revocationPairForTest(t, false)
 	user := testUser(t, source.Store, "alice")
 	peer := trustPeerForTest(t, source.Store)

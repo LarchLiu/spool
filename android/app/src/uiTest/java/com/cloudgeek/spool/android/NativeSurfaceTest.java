@@ -36,29 +36,6 @@ public class NativeSurfaceTest {
         return image;
     }
 
-    @Test @Config(sdk = {26, 35}) public void originalBlinkPaintReplayHasAnIndependentProductionSurfaceFixture() throws Exception {
-        File directory = new File(System.getProperty("spool.ui.artifacts"));
-        assertTrue(directory.isDirectory() || directory.mkdirs());
-        for (String density : new String[] {"mdpi", "xxhdpi"}) {
-            RuntimeEnvironment.setQualifiers("w360dp-h800dp-" + density);
-            for (boolean dark : new boolean[] {false, true}) for (boolean shadow : new boolean[] {false, true}) {
-                try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
-                    NativeUi ui = new NativeUi(controller.get(), dark);
-                    FrameLayout page = new FrameLayout(ui.context); page.setBackgroundColor(ui.elevated); page.setClipChildren(false);
-                    NativeSurface surface = new NativeSurface(ui, ui.elevated, ui.borderStrong, 19, 0, shadow ? 8 : 0, shadow ? 32 : 0);
-                    FrameLayout.LayoutParams at = new FrameLayout.LayoutParams(ui.dp(336), ui.dp(99));
-                    at.leftMargin = ui.dp(12); at.topMargin = ui.dp(64); page.addView(surface, at);
-                    controller.get().setContentView(page);
-                    Bitmap image = render(page, ui.dp(360), ui.dp(237));
-                    try (FileOutputStream output = new FileOutputStream(new File(directory, "native-api" + android.os.Build.VERSION.SDK_INT
-                            + "-css-paint-dpr" + (density.equals("mdpi") ? 1 : 3) + (dark ? "-dark-" : "-light-") + (shadow ? "shadow" : "border") + ".png"))) {
-                        assertTrue(image.compress(Bitmap.CompressFormat.PNG, 100, output));
-                    } finally { image.recycle(); }
-                }
-            }
-        }
-    }
-
     @Test public void productionComposerCornersAndShadowMatchWebSurfaceFixture() throws Exception {
         File directory = new File(System.getProperty("spool.ui.artifacts"));
         assertTrue(directory.isDirectory() || directory.mkdirs());
@@ -294,36 +271,6 @@ public class NativeSurfaceTest {
                         assertEquals(composer.bottom.getWidth() - composer.bottom.getPaddingRight(), composer.send.getRight());
                         image.recycle();
                     }
-                }
-            }
-        }
-    }
-
-    @Test public void popupFramesRenderTheFourOriginalWebSurfaceProfiles() throws Exception {
-        File directory = new File(System.getProperty("spool.ui.artifacts"));
-        assertTrue(directory.isDirectory() || directory.mkdirs());
-        for (int width : new int[] {320, 360, 412}) {
-            RuntimeEnvironment.setQualifiers("w" + width + "dp-h800dp-mdpi");
-            for (boolean dark : new boolean[] {false, true}) {
-                try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
-                    NativeUi ui = new NativeUi(controller.get(), dark);
-                    FrameLayout page = new FrameLayout(ui.context); page.setBackgroundColor(ui.elevated);
-                    int[][] profiles = {{17, ui.borderStrong, 12, 40, ui.shadow}, {13, ui.borderStrong, 12, 40, ui.shadow},
-                            {12, ui.line, 8, 30, ui.shadow}, {10, ui.borderStrong, 8, 28, 0x33000000}};
-                    for (int i = 0; i < profiles.length; i++) {
-                        int[] profile = profiles[i];
-                        NativePopupFrame frame = new NativePopupFrame(ui, new View(ui.context), profile[0], profile[1], profile[2], profile[3], profile[4]);
-                        Rect bounds = frame.place(new Rect(0, 0, width, 800), 12, 64 + i * 160, width - 24, 80);
-                        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(bounds.width(), bounds.height());
-                        params.leftMargin = bounds.left; params.topMargin = bounds.top;
-                        page.addView(frame, params);
-                    }
-                    controller.get().setContentView(page);
-                    Bitmap image = render(page, width, 800);
-                    try (FileOutputStream output = new FileOutputStream(new File(directory, "native-popup-surface-" + width + (dark ? "-dark" : "-light") + ".png"))) {
-                        assertTrue(image.compress(Bitmap.CompressFormat.PNG, 100, output));
-                    }
-                    image.recycle();
                 }
             }
         }

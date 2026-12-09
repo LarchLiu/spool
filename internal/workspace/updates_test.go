@@ -12,6 +12,7 @@ import (
 )
 
 func TestUpdatePreferences(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	p, err := s.UpdatePreferences()
 	if err != nil || !p.AutomaticChecks || p.AutomaticInstalls || p.CheckIntervalMinutes != 720 {
@@ -27,6 +28,7 @@ func TestUpdatePreferences(t *testing.T) {
 }
 
 func TestUpdateCheckIntervalsPersistAndRejectUnsupportedValues(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	for _, interval := range []int{30, 60, 360, 720, 1440} {
 		p := UpdatePreferences{AutomaticChecks: true, CheckIntervalMinutes: interval}
@@ -48,6 +50,7 @@ func TestUpdateCheckIntervalsPersistAndRejectUnsupportedValues(t *testing.T) {
 }
 
 func TestLegacyUpdatePreferencesKeepTwelveHourInterval(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	for _, body := range []string{
 		`{"automatic_checks":false,"automatic_installs":true}`,
@@ -70,6 +73,7 @@ func TestLegacyUpdatePreferencesKeepTwelveHourInterval(t *testing.T) {
 }
 
 func TestVersionIsPublicWithoutExposingWorkspaceSettings(t *testing.T) {
+	t.Parallel()
 	a := NewApp(testStore(t), &fakeRunner{}, "", "")
 	t.Cleanup(func() { _ = a.Close() })
 	w := apiRequest(a, "GET", "/api/version", "", nil, "")
@@ -89,6 +93,7 @@ func TestVersionIsPublicWithoutExposingWorkspaceSettings(t *testing.T) {
 }
 
 func TestUpdateLeaseCountsStoppedAndSupersededTurns(t *testing.T) {
+	t.Parallel()
 	a := &App{}
 	s := &Service{app: a}
 	a.turnMu.Lock()
@@ -125,6 +130,7 @@ func TestUpdateLeaseCountsStoppedAndSupersededTurns(t *testing.T) {
 }
 
 func TestTurnAdmissionRacesUpdateLease(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	user := testUser(t, store, "alice")
 	project := testProject(t, store, user)
@@ -165,6 +171,7 @@ func TestTurnAdmissionRacesUpdateLease(t *testing.T) {
 }
 
 func TestMessageDuringUpdateReturnsRetryableError(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	user := testUser(t, store, "alice")
 	project := testProject(t, store, user)

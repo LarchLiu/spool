@@ -7,6 +7,7 @@ import (
 )
 
 func TestFederationDefaultProjectsOnlyApplyOnFirstLogin(t *testing.T) {
+	t.Parallel()
 	source, otherSource, target := testStore(t), testStore(t), testStore(t)
 	removed := testProject(t, target)
 	changed := testProject(t, target)
@@ -150,6 +151,7 @@ func TestFederationDefaultProjectsOnlyApplyOnFirstLogin(t *testing.T) {
 }
 
 func TestFederationDefaultProjectsRequireIncomingApproval(t *testing.T) {
+	t.Parallel()
 	for _, direction := range []string{"none", "outgoing", "revoked", "incoming"} {
 		t.Run(direction, func(t *testing.T) {
 			local, remote := testStore(t), testStore(t)
@@ -191,6 +193,7 @@ func TestFederationDefaultProjectsRequireIncomingApproval(t *testing.T) {
 }
 
 func TestFederationDefaultProjectsRejectInvalidUpdates(t *testing.T) {
+	t.Parallel()
 	local, remote := testStore(t), testStore(t)
 	project, archived := testProject(t, local), testProject(t, local)
 	archived.Archived = true

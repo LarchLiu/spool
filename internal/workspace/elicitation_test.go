@@ -32,6 +32,7 @@ func (r *elicitationRunner) Run(ctx context.Context, request agent.AgentRequest,
 }
 
 func TestInteractiveApprovalHTTPUsesServerChoicesAndKeepsAnswersOutOfAudit(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	user := testUser(t, s, "alice")
 	project := testProject(t, s, user)
@@ -97,6 +98,7 @@ func TestInteractiveApprovalHTTPUsesServerChoicesAndKeepsAnswersOutOfAudit(t *te
 }
 
 func TestMCPElicitationHTTPValidatesContentBeforeResolving(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	user := testUser(t, s, "alice")
 	project := testProject(t, s, user)

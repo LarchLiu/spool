@@ -123,25 +123,4 @@ public class NativeTableWrapTest {
             }
         }
     }
-
-    @Test public void recordNativeFractionalGlyphAdvancesForActualWebComparison() throws Exception {
-        JSONArray cases = new JSONArray();
-        for(String density:new String[]{"mdpi","420dpi","xxhdpi"}) {
-            RuntimeEnvironment.setQualifiers("w360dp-h600dp-"+density);
-            try(ActivityController<Activity> controller=Robolectric.buildActivity(Activity.class).setup()) {
-                NativeUi ui=new NativeUi(controller.get(),false,"en");TextView cell=ui.text("",14,ui.text);ui.preciseText(cell,true);
-                float scale=controller.get().getResources().getDisplayMetrics().density;
-                for(float size:new float[]{12.875f,12.88f,12.890625f,13})for(boolean linear:new boolean[]{false,true})for(int hinting:new int[]{Paint.HINTING_OFF,Paint.HINTING_ON})for(int normalization:new int[]{1,1024}) {
-                    Paint paint=new Paint(cell.getPaint());paint.setTextSize((normalization==1?size*scale:(float)Math.floor(size*100)/100*normalization));paint.setLinearText(linear);paint.setHinting(hinting);
-                    for(String phrase:new String[]{"A long linked label that wraps","across several native text lines while","keeping its original selection and"}) {
-                        char[] chars=phrase.toCharArray();float[] advances=new float[chars.length];paint.getTextRunAdvances(chars,0,chars.length,0,chars.length,false,advances,0);
-                        JSONArray positions=new JSONArray().put(0);float x=0;for(float advance:advances){x+=advance;positions.put(x);}
-                        float run=paint.getRunAdvance(phrase,0,phrase.length(),0,phrase.length(),false,phrase.length());assertTrue(Float.isFinite(run)&&run>0);
-                        cases.put(new JSONObject().put("density",scale).put("size",size).put("normalization",normalization).put("linear",linear).put("hinting",hinting).put("text",phrase).put("advance",run).put("measured",paint.measureText(phrase)).put("positions",positions));
-                    }
-                }
-            }
-        }
-        Files.writeString(Path.of(System.getProperty("spool.ui.artifacts"),"native-table-wrap-metrics-api"+android.os.Build.VERSION.SDK_INT+".json"),new JSONObject().put("scope","Diagnostic native Paint advances; not a Web/line/raster pass").put("cases",cases).toString(2));
-    }
 }

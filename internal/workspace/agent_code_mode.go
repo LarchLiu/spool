@@ -369,32 +369,37 @@ func (a *App) executeCodeMode(ctx context.Context, grant agentMCPGrant, raw json
 	defer cancel()
 	stop := context.AfterFunc(grant.ctx, cancel)
 	defer stop()
-	ctx = context.WithValue(ctx, codeModeApprovalGrantKey{}, grant)
 	return codemode.Execute(ctx, input.Code, func(ctx context.Context, id string, args json.RawMessage) (any, error) {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		capabilities, err := a.codeModeCapabilities(grant)
-		if err != nil {
-			return nil, err
-		}
-		for _, cap := range capabilities {
-			if cap.ID == id {
-				if err := validateCodeModeSchema(args, cap.InputSchema, cap.AllowSchemaNull); err != nil {
-					return nil, err
-				}
-				current, err := a.agentMCP.currentGrant(grant)
-				if err != nil {
-					return nil, err
-				}
-				if current.messageTask == nil && current.plan && cap.Access != "read" {
-					return nil, errors.New("This turn is read-only")
-				}
-				return cap.Call(ctx, args)
-			}
-		}
-		return nil, errors.New("Capability not found or not authorized; use search")
+		return a.callCodeModeCapability(ctx, grant, id, args)
 	})
+}
+
+// Keep capability authorization and dispatch independent of the guest transport.
+// Both run for every api.call, including after an earlier call changes access.
+func (a *App) callCodeModeCapability(ctx context.Context, grant agentMCPGrant, id string, args json.RawMessage) (any, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	capabilities, err := a.codeModeCapabilities(grant)
+	if err != nil {
+		return nil, err
+	}
+	for _, cap := range capabilities {
+		if cap.ID == id {
+			if err := validateCodeModeSchema(args, cap.InputSchema, cap.AllowSchemaNull); err != nil {
+				return nil, err
+			}
+			current, err := a.agentMCP.currentGrant(grant)
+			if err != nil {
+				return nil, err
+			}
+			if current.messageTask == nil && current.plan && cap.Access != "read" {
+				return nil, errors.New("This turn is read-only")
+			}
+			return cap.Call(context.WithValue(ctx, codeModeApprovalGrantKey{}, grant), args)
+		}
+	}
+	return nil, errors.New("Capability not found or not authorized; use search")
 }
 
 func codeModeToolResult(value any, err error) map[string]any {

@@ -8,6 +8,7 @@ import (
 )
 
 func TestAvatarValidation(t *testing.T) {
+	t.Parallel()
 	for _, style := range []string{"clay", "pixel-art", "croodles", "lorelei", "notionists", "toon-head", "voxel-art", "thumbs"} {
 		for _, seed := range []string{"", "Alice:12", "小明", strings.Repeat("x", 128), strings.Repeat("猫", 42)} {
 			if err := (Avatar{Style: style, Seed: seed}).Validate(); err != nil {
@@ -30,6 +31,7 @@ func TestAvatarValidation(t *testing.T) {
 }
 
 func TestAvatarAPIIsAuthenticatedScopedAndPersists(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	alice := testUser(t, s, "alice")
 	bob := testUser(t, s, "bob")
@@ -104,6 +106,7 @@ func TestAvatarAPIIsAuthenticatedScopedAndPersists(t *testing.T) {
 }
 
 func TestPresenceUsesCurrentAvatarWithoutAnotherHeartbeat(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	u := testUser(t, s, "alice")
 	_, id, err := s.login(u.Username, "test-password-2026")
@@ -123,6 +126,7 @@ func TestPresenceUsesCurrentAvatarWithoutAnotherHeartbeat(t *testing.T) {
 }
 
 func TestAvatarTableAddedToExistingVersionOneStore(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	u := testUser(t, s, "existing")
 	if _, err := s.db.Exec(`DROP TABLE user_avatars`); err != nil {
@@ -152,6 +156,7 @@ func TestAvatarTableAddedToExistingVersionOneStore(t *testing.T) {
 }
 
 func TestAvatarAPIAcceptsAllEightStyles(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	u := testUser(t, s, "eight-styles")
 	a := NewApp(s, &fakeRunner{}, "", "")
@@ -176,6 +181,7 @@ func TestAvatarAPIAcceptsAllEightStyles(t *testing.T) {
 }
 
 func TestRetiredAvatarStylesMigrateToClayWithoutLosingSeeds(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	u := testUser(t, s, "legacy-avatar")
 	token, _, err := s.login(u.Username, "test-password-2026")

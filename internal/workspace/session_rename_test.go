@@ -22,6 +22,7 @@ func (r *renameTestRunner) RenameSession(_ context.Context, request agent.AgentR
 }
 
 func TestRenameChatUpdatesNativeTitleAndNavigationWithoutActivity(t *testing.T) {
+	t.Parallel()
 	for _, backend := range []chatmodel.Backend{chatmodel.BackendCodex, chatmodel.BackendClaude} {
 		t.Run(string(backend), func(t *testing.T) {
 			store := testStore(t)
@@ -63,6 +64,7 @@ func TestRenameChatUpdatesNativeTitleAndNavigationWithoutActivity(t *testing.T) 
 }
 
 func TestRenameChatRejectsInvalidInputReadOnlyAndProviderFailure(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	owner, viewer := testUser(t, store, "owner"), testUser(t, store, "viewer")
 	project := testProject(t, store, owner, viewer)
@@ -101,6 +103,7 @@ func TestRenameChatRejectsInvalidInputReadOnlyAndProviderFailure(t *testing.T) {
 }
 
 func TestRenameChatRefreshesCachedCodexName(t *testing.T) {
+	t.Parallel()
 	var windows codexWindows
 	old := &codexWindow{thread: agent.CodexThread{ID: "native-thread", Name: "Old title"}}
 	windows.threads = map[string]*codexWindow{"native-thread": old}

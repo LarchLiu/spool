@@ -84,8 +84,13 @@ for (const [engine, type, options] of [
     await frame
       .getByRole("button", { name: "Page state retained", exact: true })
       .waitFor();
+    assert.equal(
+      await page.getByRole("button", { name: "Refresh page", exact: true }).count(),
+      0,
+      "The browser panel reopens the submitted address through Go",
+    );
     await page
-      .getByRole("button", { name: "Refresh page", exact: true })
+      .getByRole("button", { name: "Go to address", exact: true })
       .click();
     frame = page.frameLocator(".web-panel-frame");
     await frame
@@ -150,6 +155,7 @@ for (const [engine, type, options] of [
       crossOriginLoaded: true,
       workspaceIsolated: true,
       switchingRetainedState: true,
+      addressResubmissionResetState: true,
       externalFallback: true,
     });
     await context.close();
@@ -170,5 +176,5 @@ await writeFile(
   JSON.stringify(reports, null, 2) + "\n",
 );
 console.log(
-  "Production workspace loaded cross-origin Web pages in Chromium and WebKit; sandbox, switching, refresh and blocked-site fallback passed.",
+  "Production workspace loaded cross-origin Web pages in Chromium and WebKit; sandbox, switching, address resubmission and blocked-site fallback passed.",
 );

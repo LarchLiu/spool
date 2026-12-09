@@ -56,6 +56,7 @@ func nativeCodexThread(t *testing.T, store *Store, thread string) (chatmodel.Ses
 }
 
 func TestSlowCodexReadDelaysNoOtherChat(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	fake := &selectiveCodexHistory{fakeCodexHistory: &fakeCodexHistory{count: 3, turnBytes: 10}, entered: make(chan struct{}, 1), release: make(chan struct{})}
 	ready, _ := nativeCodexChat(t, store, fake)
@@ -106,6 +107,7 @@ func TestSlowCodexReadDelaysNoOtherChat(t *testing.T) {
 }
 
 func TestCodexWindowReadAtTheLastWriteIsReadOnceMoreWhenQuiet(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	store.codexHistory.settle = time.Millisecond
 	fake := &fakeCodexHistory{count: 3, turnBytes: 10}
@@ -131,6 +133,7 @@ func TestCodexWindowReadAtTheLastWriteIsReadOnceMoreWhenQuiet(t *testing.T) {
 }
 
 func TestCodexThreadFailureLeavesOtherThreadsOnNativeHistory(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	fake := &selectiveCodexHistory{fakeCodexHistory: &fakeCodexHistory{count: 3, turnBytes: 10}, failing: map[string]error{"broken-thread": errors.New("thread not found")}}
 	healthy, path := nativeCodexChat(t, store, fake)
@@ -163,6 +166,7 @@ func TestCodexThreadFailureLeavesOtherThreadsOnNativeHistory(t *testing.T) {
 }
 
 func TestNativeWindowPagesContinueFromCodexCursor(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	fake := &fakeCodexHistory{count: 45, turnBytes: 60_000}
 	chat, _ := nativeCodexChat(t, store, fake)
@@ -194,6 +198,7 @@ func TestNativeWindowPagesContinueFromCodexCursor(t *testing.T) {
 }
 
 func TestStoppedTurnKeepsTheCursorOfTheWindowItStartedFrom(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	fake := &fakeCodexHistory{count: 45, turnBytes: 60_000}
 	chat, path := nativeCodexChat(t, store, fake)
@@ -225,6 +230,7 @@ func TestStoppedTurnKeepsTheCursorOfTheWindowItStartedFrom(t *testing.T) {
 }
 
 func TestNativeActorIdentityIsBoundOnceAndSurvivesAnUnreadableRollout(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	alice, bob := testUser(t, store, "bound-alice"), testUser(t, store, "bound-bob")
 	project := testProject(t, store, alice, bob)
@@ -302,6 +308,7 @@ func TestNativeActorIdentityIsBoundOnceAndSurvivesAnUnreadableRollout(t *testing
 }
 
 func TestExternalFileReadsTheRolloutOnlyWhenTheWindowCannotDecide(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	owner := testUser(t, store, "native-reference-owner")
 	project := testProject(t, store, owner)
@@ -364,6 +371,7 @@ func TestExternalFileReadsTheRolloutOnlyWhenTheWindowCannotDecide(t *testing.T) 
 }
 
 func TestChatStreamEncodesFramesWhileEventsRewriteTheLiveTurn(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	user := testUser(t, store, "live-viewer")
 	project := testProject(t, store, user)

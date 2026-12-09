@@ -169,6 +169,7 @@ func waitChat(t *testing.T, s *Store, id string) chatmodel.Session {
 	return chatmodel.Session{}
 }
 func TestAuthenticatedChatUsesProjectDirectoryAndPersistsChoices(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	u := testUser(t, s, "alice")
 	project := testProject(t, s, u)
@@ -215,6 +216,7 @@ func TestAuthenticatedChatUsesProjectDirectoryAndPersistsChoices(t *testing.T) {
 }
 
 func TestSnapshotClampsStaleLivePartOffset(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	user := testUser(t, s, "snapshot")
 	project := testProject(t, s, user)
@@ -245,6 +247,7 @@ func TestSnapshotClampsStaleLivePartOffset(t *testing.T) {
 }
 
 func TestResumedTurnSnapshotKeepsHydratedHistoryWhileStreaming(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	user := testUser(t, s, "resume-stream")
 	project := testProject(t, s, user)
@@ -287,6 +290,7 @@ func TestResumedTurnSnapshotKeepsHydratedHistoryWhileStreaming(t *testing.T) {
 }
 
 func TestUserAndProjectAccessCannotBeForged(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	alice := testUser(t, s, "alice")
 	bob := testUser(t, s, "bob")
@@ -318,6 +322,7 @@ func TestUserAndProjectAccessCannotBeForged(t *testing.T) {
 }
 
 func TestSharedProjectChatReadAccessIsReadOnly(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	alice := testUser(t, s, "alice")
 	bob := testUser(t, s, "bob")
@@ -340,6 +345,7 @@ func TestSharedProjectChatReadAccessIsReadOnly(t *testing.T) {
 	}
 }
 func TestPasswordsHashedAndDisablingRevokesLogins(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	u := testUser(t, s, "alice")
 	a := NewApp(s, &fakeRunner{}, "", "")
@@ -357,6 +363,7 @@ func TestPasswordsHashedAndDisablingRevokesLogins(t *testing.T) {
 	}
 }
 func TestModelMismatchRejectedBeforeTurnAndClaudeNeedsAdvertisedEffort(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	u := testUser(t, s, "alice")
 	p := testProject(t, s, u)
@@ -374,6 +381,7 @@ func TestModelMismatchRejectedBeforeTurnAndClaudeNeedsAdvertisedEffort(t *testin
 	}
 }
 func TestSSEReconnectIncludesCompletedHistory(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	u := testUser(t, s, "alice")
 	p := testProject(t, s, u)
@@ -407,6 +415,7 @@ func TestSSEReconnectIncludesCompletedHistory(t *testing.T) {
 	}
 }
 func TestPresenceDeduplicatesPeopleAndExpires(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	u := testUser(t, s, "alice")
 	p := &Presence{}
@@ -431,6 +440,7 @@ func TestPresenceDeduplicatesPeopleAndExpires(t *testing.T) {
 	}
 }
 func TestStaticPWAShellDoesNotExposeDatabase(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	a := NewApp(s, &fakeRunner{}, "", "")
 	for _, path := range []string{"/", "/manifest.webmanifest", "/sw.js", "/icon-192.png", "/icon-512.png", "/icon-maskable-512.png", "/apple-touch-icon.png", "/favicon.png", "/logo.png", "/offline.html", "/offline.js"} {
@@ -451,6 +461,7 @@ func TestStaticPWAShellDoesNotExposeDatabase(t *testing.T) {
 	}
 }
 func TestOriginAllowsConfiguredProxyButRejectsForeignSite(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	settings := DefaultSettings()
 	settings.PublicURL = "https://chat.example.test"

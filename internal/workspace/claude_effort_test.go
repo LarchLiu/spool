@@ -8,6 +8,7 @@ import (
 )
 
 func TestClaudeEffortAPIValidatesCatalogAndPersistsSelections(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	u := testUser(t, s, "alice")
 	p := testProject(t, s, u)

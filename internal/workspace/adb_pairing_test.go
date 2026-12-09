@@ -28,6 +28,7 @@ func createADBPairing(t *testing.T, f *adbBridgeFixture, cookie *http.Cookie, cs
 }
 
 func TestADBPairingInvitationsFollowAccountAndServer(t *testing.T) {
+	t.Parallel()
 	f := newADBBridgeFixture(t)
 	f.enable(true)
 	f.user("alice", true)
@@ -91,6 +92,7 @@ func (c *adbBridgeClient) withInvitation(csrf, invitation string) *adbBridgeClie
 }
 
 func TestADBPairingExpiryRevocationAndCSRF(t *testing.T) {
+	t.Parallel()
 	f := newADBBridgeFixture(t)
 	f.enable(true)
 	alice := f.user("alice", true)
@@ -144,6 +146,7 @@ func TestADBPairingExpiryRevocationAndCSRF(t *testing.T) {
 }
 
 func TestADBPairingLateCreationCannotReplaceOrReviveANewerInvitation(t *testing.T) {
+	t.Parallel()
 	f := newADBBridgeFixture(t)
 	f.enable(true)
 	f.user("alice", true)
@@ -170,6 +173,7 @@ func TestADBPairingLateCreationCannotReplaceOrReviveANewerInvitation(t *testing.
 }
 
 func TestADBPairingSnapshotDoesNotDeleteAnInvitationFromTheNewHostEpoch(t *testing.T) {
+	t.Parallel()
 	f := newADBBridgeFixture(t)
 	f.enable(true)
 	f.user("alice", true)
@@ -195,6 +199,7 @@ func TestADBPairingSnapshotDoesNotDeleteAnInvitationFromTheNewHostEpoch(t *testi
 }
 
 func TestADBPairingQuotaIsPerAccountAndIgnoresSignedOutCreators(t *testing.T) {
+	t.Parallel()
 	f := newADBBridgeFixture(t)
 	f.enable(true)
 	f.user("alice", true)

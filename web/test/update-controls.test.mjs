@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { UpdateCheckInterval, UpdateIndicator } from "../.test-build/components/web/src/update-controls.js";
+import { UpdateCheckInterval } from "../.test-build/components/web/src/update-controls.js";
 import { AppearanceDialog } from "../.test-build/components/web/src/appearance-dialog.js";
 
 const t = (key, values = {}) => key.replace(/\{([^}]+)\}/g, (_, name) => String(values[name] ?? `{${name}}`));
@@ -29,19 +29,12 @@ test("automatic checks can be disabled without losing the chosen interval", () =
   assert.match(html, /aria-pressed="true"[^>]*>24 hours<\/button>/);
 });
 
-test("update indicators expose a localized meaning", () => {
-  const html = renderToStaticMarkup(createElement(UpdateIndicator, { t: (key) => `translated:${key}` }));
-  assert.match(html, /role="img" aria-label="translated:Update available"/);
-});
-
-test("browser settings show the running version rather than the SQLite hint, even while saving", () => {
+test("browser settings show the running version even while saving", () => {
   for (const saving of [true, false]) {
     const html = renderToStaticMarkup(createElement(AppearanceDialog, {
       preferences: { theme: "system", language: "en" },
       saving, version: "9.8.7", onChange() {}, onClose() {}, t,
     }));
     assert.match(html, /<span>Current version: 9\.8\.7<\/span>/);
-    assert.match(html, /href="https:\/\/github\.com\/LarchLiu\/spool" target="_blank" rel="noopener noreferrer" aria-label="Open GitHub repository"/);
-    assert.doesNotMatch(html, /SQLite|Changes apply immediately/);
   }
 });

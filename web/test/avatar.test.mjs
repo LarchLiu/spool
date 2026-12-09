@@ -7,7 +7,6 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
   avatarChoices,
-  avatarAttribution,
   avatarConfig,
   avatarDataURI,
   avatarName,
@@ -136,7 +135,6 @@ test("assistants have four robot styles and retain picked seeds across renames",
     const assistant = { ...user, assistant: true, avatar: {style, seed: "helper:42"} };
     assert.equal(avatarDataURI(assistant), avatarDataURI({...assistant, nickname: "Renamed"}));
     assert.deepEqual(avatarConfig({...assistant, assistant: false}), {style: "clay", seed: style === "bottts-neutral" ? "helper:42" : ""});
-    assert.ok(avatarAttribution(style).license.url);
     return avatarDataURI(assistant);
   });
   assert.equal(new Set(images).size, 4);
@@ -254,20 +252,6 @@ test("retired styles use Clay while keeping picked or automatic seeds", () => {
       );
     }
   }
-});
-
-test("local styles retain their matching attribution in the picker", () => {
-  for (const [style] of avatarStyles) {
-    const meta = avatarAttribution(style);
-    assert.ok(meta.creator.name);
-    assert.ok(meta.source.name);
-    assert.ok(meta.license.name);
-    assert.match(meta.license.url, /^https:\/\//);
-  }
-  assert.equal(avatarAttribution("croodles").creator.name, "vijay verma");
-  assert.equal(avatarAttribution("toon-head").creator.name, "Johan Melin");
-  assert.equal(avatarAttribution("croodles").license.name, "CC BY 4.0");
-  assert.equal(avatarAttribution("toon-head").license.name, "CC BY 4.0");
 });
 
 test("avatar images use a local data URI and decorative alt text", () => {

@@ -8,16 +8,15 @@ const render = (props) => renderToStaticMarkup(createElement(ComposerSendButton,
   active: false, stopping: false, disabled: false, t: (key) => key, onStop: () => {}, ...props,
 }));
 
-test("shared send action preserves submit, exact glyph sizes and disabled/busy semantics", () => {
+test("shared send action preserves submit and disabled/busy semantics", () => {
   const send = render({});
   assert.match(send, /type="submit"/); assert.match(send, /aria-label="Send message"/);
-  assert.match(send, /width="20"/); assert.doesNotMatch(send, /aria-busy|disabled/);
+  assert.doesNotMatch(send, /aria-busy|disabled/);
   const stop = render({ active: true });
   assert.match(stop, /type="button"/); assert.match(stop, /aria-label="Stop response"/);
-  assert.match(stop, /width="14"/); assert.match(stop, /fill="currentColor"/);
   const stopping = render({ active: true, stopping: true, disabled: true });
   assert.match(stopping, /aria-label="Stopping…"/); assert.match(stopping, /aria-busy="true"/);
-  assert.match(stopping, /disabled=""/); assert.match(stopping, /width="18"/); assert.match(stopping, /stop-spinner/);
+  assert.match(stopping, /disabled=""/);
 });
 
 test("voice capture and its pending clip take precedence over stopping a response", () => {

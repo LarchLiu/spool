@@ -18,6 +18,7 @@ import android.widget.LinearLayout;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
@@ -112,7 +113,12 @@ public class NativeModalTest {
             RuntimeEnvironment.setQualifiers("w360dp-h800dp-" + density);
             try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
                 NativeUi ui = new NativeUi(controller.get(), false); AtomicInteger closed = new AtomicInteger();
-                NativeSettings dialog = new NativeSettings(ui, "system", "system", "test", (t, l) -> {}, closed::incrementAndGet);
+                AtomicReference<NativeSettings> current = new AtomicReference<>();
+                NativeSettings dialog = new NativeSettings(ui, "system", "system", "test", (t, l) -> {}, () -> {
+                    closed.incrementAndGet();
+                    current.get().dismiss();
+                });
+                current.set(dialog);
                 dialog.show(); stage(dialog, ui, 800);
                 assertTrue(dialog.content.close.hasFocus());
                 NativeModalFrame frame = dialog.modal;
@@ -229,65 +235,6 @@ public class NativeModalTest {
                     Shadows.shadowOf(Looper.getMainLooper()).idle();
                     assertFalse(dialog.isShowing());
                     assertEquals("The backdrop cancels; it must not fall through to image-content dismissal", 1, canceled.get());
-                }
-            }
-        }
-    }
-
-    @Test @Config(sdk = 35) public void modalSurfaceReferencesUseProductionFramesAndAllOriginalProfiles() throws Exception {
-        File directory = new File(System.getProperty("spool.ui.artifacts"));
-        assertTrue(directory.isDirectory() || directory.mkdirs());
-        for (int width : new int[] {320, 360, 412}) {
-            RuntimeEnvironment.setQualifiers("w" + width + "dp-h800dp-mdpi");
-            for (boolean dark : new boolean[] {false, true}) {
-                try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
-                    NativeUi ui = new NativeUi(controller.get(), dark);
-                    for (NativeModalFrame.Profile profile : NativeModalFrame.Profile.values()) {
-                        LinearLayout body = ui.column(); body.addView(ui.space(238));
-                        NativeModalFrame frame = new NativeModalFrame(ui, profile, body, null);
-                        controller.get().setContentView(frame);
-                        Bitmap image = Bitmap.createBitmap(width, 800, Bitmap.Config.ARGB_8888);
-                        Canvas canvas = new Canvas(image); canvas.drawColor(ui.elevated);
-                        Paint dim = new Paint(); dim.setColor(Math.round(profile.dim * 255) << 24); canvas.drawRect(0, 0, width, 800, dim);
-                        layout(frame, width, 800, View.MeasureSpec.EXACTLY); frame.draw(canvas);
-                        String filename = "native-modal-" + profile.name().toLowerCase(java.util.Locale.ROOT) + "-surface-" + width + (dark ? "-dark.png" : "-light.png");
-                        try (FileOutputStream output = new FileOutputStream(new File(directory, filename))) { assertTrue(image.compress(Bitmap.CompressFormat.PNG, 100, output)); }
-                        org.json.JSONObject bounds = new org.json.JSONObject().put("left", frame.panel.left).put("top", frame.panel.top)
-                                .put("width", frame.panel.width()).put("height", frame.panel.height()).put("radius", profile.radius);
-                        java.nio.file.Files.writeString(new File(directory, filename.replace(".png", ".json")).toPath(), bounds.toString(2));
-                        image.recycle();
-                    }
-                }
-            }
-        }
-    }
-
-    @Test @Config(sdk = 35) public void fractionalImageSurfaceReferencesRetainDenseProductionPaintAndLogicalGeometry() throws Exception {
-        File directory = new File(System.getProperty("spool.ui.artifacts"));
-        assertTrue(directory.isDirectory() || directory.mkdirs());
-        for (String density : new String[] {"mdpi", "420dpi", "xxhdpi"}) {
-            for (int width : new int[] {320, 360, 412}) {
-                RuntimeEnvironment.setQualifiers("w" + width + "dp-h800dp-" + density);
-                for (boolean dark : new boolean[] {false, true}) {
-                    try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
-                        NativeUi ui = new NativeUi(controller.get(), dark);
-                        float scale = ui.context.getResources().getDisplayMetrics().density;
-                        LinearLayout body = ui.column(); body.addView(ui.space(238));
-                        NativeModalFrame frame = new NativeModalFrame(ui, NativeModalFrame.Profile.IMAGE, body, null);
-                        controller.get().setContentView(frame);
-                        int physicalWidth = ui.dp(width), physicalHeight = ui.dp(800);
-                        Bitmap image = Bitmap.createBitmap(physicalWidth, physicalHeight, Bitmap.Config.ARGB_8888);
-                        Canvas canvas = new Canvas(image); canvas.drawColor(ui.elevated);
-                        Paint dim = new Paint(); dim.setColor(Math.round(.72f * 255) << 24); canvas.drawRect(0, 0, physicalWidth, physicalHeight, dim);
-                        layout(frame, physicalWidth, physicalHeight, View.MeasureSpec.EXACTLY); frame.draw(canvas);
-                        String dpr = scale == Math.round(scale) ? Integer.toString(Math.round(scale)) : Float.toString(scale);
-                        String name = "native-modal-image-surface-" + width + (dark ? "-dark" : "-light") + "-dpr" + dpr;
-                        try (FileOutputStream output = new FileOutputStream(new File(directory, name + ".png"))) { assertTrue(image.compress(Bitmap.CompressFormat.PNG, 100, output)); }
-                        org.json.JSONObject bounds = new org.json.JSONObject().put("left", frame.panel.left).put("top", frame.panel.top)
-                                .put("width", frame.panel.width()).put("height", frame.panel.height()).put("radius", 14 * scale);
-                        java.nio.file.Files.writeString(new File(directory, name + ".json").toPath(), bounds.toString(2));
-                        image.recycle();
-                    }
                 }
             }
         }

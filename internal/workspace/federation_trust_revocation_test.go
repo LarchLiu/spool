@@ -47,6 +47,7 @@ func trustPeerForTest(t *testing.T, s *Store) FederationTrustPeer {
 }
 
 func TestFederationTrustRevocationSynchronizesDirection(t *testing.T) {
+	t.Parallel()
 	for _, sourceRevokes := range []bool{true, false} {
 		name := "destination revokes incoming"
 		if sourceRevokes {
@@ -139,6 +140,7 @@ func TestFederationTrustRevocationSynchronizesDirection(t *testing.T) {
 }
 
 func TestFederationTrustRevocationResolvesApprovalAcrossUpgrade(t *testing.T) {
+	t.Parallel()
 	for _, oldSource := range []bool{false, true} {
 		for _, sourceRevokes := range []bool{false, true} {
 			name := "old target"
@@ -215,6 +217,7 @@ func TestFederationTrustRevocationResolvesApprovalAcrossUpgrade(t *testing.T) {
 }
 
 func TestFederationTrustRevocationKeepsNotificationWhenApprovalIsUnknown(t *testing.T) {
+	t.Parallel()
 	for _, ambiguous := range []bool{false, true} {
 		name := "missing evidence"
 		if ambiguous {
@@ -267,6 +270,7 @@ func TestFederationTrustRevocationKeepsNotificationWhenApprovalIsUnknown(t *test
 }
 
 func TestFederationTrustRevocationReturnRouteEligibility(t *testing.T) {
+	t.Parallel()
 	for _, sourceRevokes := range []bool{true, false} {
 		name := "target revokes incoming"
 		if sourceRevokes {
@@ -342,6 +346,7 @@ func mustFederationPeer(t *testing.T, store *Store, id string) FederationPeer {
 }
 
 func TestFederationTrustRevocationPersistsAndRetries(t *testing.T) {
+	t.Parallel()
 	a, b, _ := revocationPairForTest(t, false)
 	peer := trustPeerForTest(t, a.Store)
 	dial := a.app.federationDial
@@ -378,6 +383,7 @@ func TestFederationTrustRevocationPersistsAndRetries(t *testing.T) {
 }
 
 func TestFederationTrustRevocationReturnsBeforeSynchronization(t *testing.T) {
+	t.Parallel()
 	a, b, _ := revocationPairForTest(t, false)
 	peer := trustPeerForTest(t, a.Store)
 	release := make(chan struct{})
@@ -423,6 +429,7 @@ func TestFederationTrustRevocationReturnsBeforeSynchronization(t *testing.T) {
 }
 
 func TestFederationTrustRevocationWorkerWakesImmediately(t *testing.T) {
+	t.Parallel()
 	a, b, _ := revocationPairForTest(t, false)
 	peer := trustPeerForTest(t, a.Store)
 	ctx, cancel := context.WithCancel(t.Context())
@@ -448,6 +455,7 @@ func TestFederationTrustRevocationWorkerWakesImmediately(t *testing.T) {
 }
 
 func TestFederationTrustRevocationIgnoresOldGrantAndRejectsSpoof(t *testing.T) {
+	t.Parallel()
 	a, b, old := revocationPairForTest(t, false)
 	pa := trustPeerForTest(t, a.Store)
 	pb := trustPeerForTest(t, b.Store)
@@ -489,6 +497,7 @@ func TestFederationTrustRevocationIgnoresOldGrantAndRejectsSpoof(t *testing.T) {
 }
 
 func TestFederationTrustRevocationBeforeReceipt(t *testing.T) {
+	t.Parallel()
 	for _, reciprocal := range []bool{false, true} {
 		name := "new peer"
 		if reciprocal {
@@ -553,6 +562,7 @@ func TestFederationTrustRevocationBeforeReceipt(t *testing.T) {
 }
 
 func TestFederationTrustRevocationCancelsUnconsumedRenewal(t *testing.T) {
+	t.Parallel()
 	a, b, _ := revocationPairForTest(t, false)
 	pa, pb := trustPeerForTest(t, a.Store), trustPeerForTest(t, b.Store)
 	late := submitTrustForTest(t, a, b, mustFederationPeer(t, a.Store, pa.ID).Address)

@@ -87,7 +87,9 @@ func TestExecuteJSONAndErrors(t *testing.T) {
 		{"disabled callback", `try { await api.call("one"); } catch (e) { return e.message; }`, `"api.call is unavailable"`, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			result, err := Execute(t.Context(), tc.code, nil)
+			// Test JSON semantics independently of interpreter speed under -race
+			// and CI contention. Resource-limit tests use Execute's real budget.
+			result, err := execute(t.Context(), tc.code, nil, 10*time.Second)
 			if tc.failure != "" {
 				if err == nil || !strings.Contains(strings.ToLower(err.Error()), strings.ToLower(tc.failure)) || result != nil {
 					t.Fatalf("result length = %d, err = %v; want %q", len(result), err, tc.failure)

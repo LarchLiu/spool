@@ -1,33 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
-import { execFileSync } from "node:child_process";
-import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { loadConfigFromFile } from "vite";
 import { createTestViteServer } from "./vite-fixture.mjs";
-
-test("desktop dev starts a pinned Vite origin without silently changing ports", async () => {
-  const config = JSON.parse(
-    await readFile(new URL("../../mygo.json", import.meta.url), "utf8"),
-  );
-  assert.equal(config.devUrl, "http://127.0.0.1:9981");
-  assert.equal(
-    config.devCommand,
-    "bun run --bun --cwd web dev --port 9981 --strictPort",
-  );
-  const loaded = await loadConfigFromFile(
-    { command: "serve", mode: "development" },
-    fileURLToPath(new URL("../vite.config.ts", import.meta.url)),
-  );
-  assert.equal(loaded.config.server.port, 9981);
-  assert.equal(loaded.config.server.strictPort, true);
-  const commands = execFileSync("make", ["-n", "dev"], {
-    cwd: fileURLToPath(new URL("../../", import.meta.url)),
-    encoding: "utf8",
-  });
-  assert.match(commands, /\bgo run github\.com\/egoist\/mygo\/cmd\/mygo@v0\.10\.0 dev\s*$/);
-});
 
 test("the Vite API proxy preserves the dev origin and CSRF credentials", async (t) => {
   const backend = http.createServer((request, response) => {

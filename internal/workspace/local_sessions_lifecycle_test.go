@@ -11,6 +11,7 @@ import (
 )
 
 func TestLocalSessionSyncCloseCancelsDiscovery(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	u := testUser(t, s, "owner")
 	p := testProject(t, s, u)

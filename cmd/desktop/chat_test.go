@@ -1,9 +1,6 @@
 package main
 
 import (
-	"go/ast"
-	"go/parser"
-	"go/token"
 	"net"
 	"testing"
 
@@ -276,45 +273,6 @@ func TestDesktopViewedSessionHintValidatesOriginAndPresentationFields(t *testing
 		if ok != test.ok || view.chat != test.chat || view.sessionChanged != test.changed || view.revision != test.revision {
 			t.Errorf("view hint %q = %+v, %v", test.target, view, ok)
 		}
-	}
-}
-
-func TestChatEmbedsInMainWindowInsteadOfOpeningAnotherWindow(t *testing.T) {
-	file, err := parser.ParseFile(token.NewFileSet(), "chat.go", nil, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	embedded := false
-	ast.Inspect(file, func(node ast.Node) bool {
-		call, ok := node.(*ast.CallExpr)
-		if !ok {
-			return true
-		}
-		method, ok := call.Fun.(*ast.SelectorExpr)
-		if !ok {
-			return true
-		}
-		if method.Sel.Name == "NewWindow" {
-			t.Error("chat must not create a top-level window")
-		}
-		if method.Sel.Name == "NewWebView" {
-			embedded = true
-		}
-		if receiver, ok := method.X.(*ast.Ident); ok && receiver.Name == "chatwebview" && method.Sel.Name == "New" {
-			embedded = true
-		}
-		return true
-	})
-	if !embedded {
-		t.Fatal("chat does not create an embedded WebView")
-	}
-}
-
-func TestSelectingNativeTabDoesNotResetChatState(t *testing.T) {
-	p := &panel{tab: "Chat", chatURL: "http://127.0.0.1:8787", chatStarting: true, message: "previous message"}
-	p.selectTab("Service")
-	if p.tab != "Service" || p.message != "" || p.chatURL != "http://127.0.0.1:8787" || !p.chatStarting {
-		t.Fatalf("tab switch reset chat state: %+v", p)
 	}
 }
 

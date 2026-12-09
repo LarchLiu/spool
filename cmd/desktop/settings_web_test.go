@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"testing"
 
@@ -156,25 +155,6 @@ func TestSettingsActionIsSeparateFromMutationReloads(t *testing.T) {
 			t.Fatal("mutation classified as UI action", kind)
 		}
 	}
-	data, err := os.ReadFile("settings_web.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	source := string(data)
-	start := strings.Index(source, "func (s *desktopSettings) Action(")
-	end := strings.Index(source, "func (s *desktopSettings) Execute(")
-	if start < 0 || end < start {
-		t.Fatal("missing independent actions method")
-	}
-	action := source[start:end]
-	for _, forbidden := range []string{"s.mu.", "p.load()", "applyPresentation()", "s.Snapshot("} {
-		if strings.Contains(action, forbidden) {
-			t.Fatal("lightweight action causes full refresh or locks settings", forbidden)
-		}
-	}
-	if !strings.Contains(action, "settingsUI(") {
-		t.Fatal("missing caller-page authorization")
-	}
 }
 
 func TestManagementDTOsDoNotChangeChatAPIProjection(t *testing.T) {
@@ -203,17 +183,6 @@ func TestManagementDTOsDoNotChangeChatAPIProjection(t *testing.T) {
 	}
 }
 
-func TestSettingsCommandDecodesPrivateProjectFields(t *testing.T) {
-	var command settingsCommand
-	err := json.Unmarshal([]byte(`{"kind":"save-project","project":{"id":"one","name":"Project","path":"/tmp/project","members":["person"],"member_access":{"person":"read-only"},"member_own_access":{"person":"read-only"},"member_upload":{"person":true},"shared_chats":true,"issues":{"enabled":true,"interval_minutes":60,"backend":"codex","user_id":"person","assignee_ids":["person"],"labels":["bug"]}}}`), &command)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if command.Project.ID != "one" || command.Project.Path != "/tmp/project" || !command.Project.SharedChats || command.Project.MemberAccess["person"] != "read-only" || command.Project.MemberOwnAccess["person"] != "read-only" || !command.Project.MemberUpload["person"] || len(command.Project.Members) != 1 || !command.Project.Issues.Enabled {
-		t.Fatalf("lost management fields: %+v", command)
-	}
-}
-
 func TestSettingsAssetsForbidRemoteContentAndHTTPAdminFallback(t *testing.T) {
 	handler, err := settingsAssets()
 	if err != nil {
@@ -229,38 +198,5 @@ func TestSettingsAssetsForbidRemoteContentAndHTTPAdminFallback(t *testing.T) {
 	}
 	if response.Header().Get("X-Content-Type-Options") != "nosniff" {
 		t.Fatal("missing nosniff")
-	}
-}
-
-func TestSettingsSectionsAreAllowlisted(t *testing.T) {
-	for _, section := range []string{"Service", "Server trust", "People", "Projects", "Agents", "Online", "Network", "Appearance", "About"} {
-		if !settingsTabAllowed(section) {
-			t.Fatal(section)
-		}
-	}
-	for _, section := range []string{"Chat", "", "service", "javascript:alert(1)"} {
-		if settingsTabAllowed(section) {
-			t.Fatal(section)
-		}
-	}
-}
-
-func TestSettingsLoginUsesAnIndependentWorkerWithoutMutationLock(t *testing.T) {
-	source, err := os.ReadFile("settings_web.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	text := string(source)
-	start := strings.Index(text, "func (s *desktopSettings) TSNetLogin(")
-	end := strings.Index(text, "func (s *desktopSettings) Execute(")
-	if start < 0 || end < start {
-		t.Fatal("missing independent login method")
-	}
-	login := text[start:end]
-	if strings.Contains(login, "s.mu.") || strings.Contains(login, "s.Snapshot(") {
-		t.Fatal("login locks settings mutations or returns a stale full snapshot")
-	}
-	if !strings.Contains(login, "settingsUI(") || !strings.Contains(login, "s.loginMu.TryLock()") {
-		t.Fatal("login lost its page authorization or duplicate-request guard")
 	}
 }

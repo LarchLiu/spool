@@ -14,6 +14,7 @@ import (
 )
 
 func TestIssueRoundPreservesIssueTitle(t *testing.T) {
+	t.Parallel()
 	a, p, _, runner := issueFixture(t)
 	want := "Issues #1 \u00b7 Fix fixture"
 	runner.work = func(_ context.Context, request agent.AgentRequest) (agent.AgentResult, error) {
@@ -36,6 +37,7 @@ func TestIssueRoundPreservesIssueTitle(t *testing.T) {
 }
 
 func TestFirstTurnOnlyGeneratesTitlesForUnnamedChats(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	u := testUser(t, s, "alice")
 	p := testProject(t, s, u)
@@ -86,6 +88,7 @@ func issueStreamEvent(t *testing.T, stream *streamRecorder, event string) chatmo
 }
 
 func TestIssueChatStreamPushesArtifactsAndAssignees(t *testing.T) {
+	t.Parallel()
 	for _, status := range []chatmodel.SessionStatus{chatmodel.StatusReady, chatmodel.StatusRunning, chatmodel.StatusCompleted} {
 		t.Run(string(status), func(t *testing.T) {
 			a, p, _, runner := issueFixture(t)
@@ -165,6 +168,7 @@ func TestIssueChatStreamPushesArtifactsAndAssignees(t *testing.T) {
 }
 
 func TestIssueFollowupPreflightCancelsOnShutdown(t *testing.T) {
+	t.Parallel()
 	a, p, commands, runner := issueFixture(t)
 	chat, err := a.store.createAutomationChat(p.Issues, p.ID)
 	if err != nil {

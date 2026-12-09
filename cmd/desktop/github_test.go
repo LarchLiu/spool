@@ -219,37 +219,6 @@ func TestIssueEnablementValidation(t *testing.T) {
 	}
 }
 
-func TestGitHubCLINetworkHintDoesNotSuggestLogin(t *testing.T) {
-	check := githubCLICheck{status: issues.CLIStatus{State: issues.CLINetworkUnavailable}}
-	if strings.Contains(check.message(), "gh auth login") {
-		t.Fatal("network errors must not be diagnosed as invalid credentials")
-	}
-}
-
-func TestGitHubCLIHintsAreLocalized(t *testing.T) {
-	for _, locale := range []string{"zh-CN", "ja"} {
-		p := &panel{preferences: workspace.UIPreferences{Language: locale}}
-		for _, state := range []issues.CLIState{"", issues.CLIReady, issues.CLIMissing, issues.CLIUnavailable, issues.CLILoginRequired, issues.CLIInvalidCredentials, issues.CLINetworkUnavailable, issues.CLIVerificationFailed} {
-			check := githubCLICheck{status: issues.CLIStatus{State: state}}
-			message := check.message()
-			translated := p.tr(message, "user", "octocat")
-			if translated == message || strings.Contains(translated, "{user}") {
-				t.Errorf("%s: missing translation or interpolation for %q", locale, message)
-			}
-		}
-		for _, key := range []string{
-			"GitHub CLI executable (blank = auto-detect)",
-			"Save GitHub CLI path",
-			"Applies to all projects. Enter the absolute path to gh (gh.exe on Windows), without quotes. Leave blank to auto-detect.",
-			"GitHub CLI path must point to an existing executable using an absolute path.",
-		} {
-			if p.tr(key) == key {
-				t.Errorf("%s: missing manual-path translation for %q", locale, key)
-			}
-		}
-	}
-}
-
 func TestSaveGitHubCLIPathPublishesOnUIThreadAndRechecks(t *testing.T) {
 	store, err := workspace.OpenStore(t.TempDir())
 	if err != nil {

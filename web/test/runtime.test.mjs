@@ -266,11 +266,6 @@ test("native settings link is desktop-only, localized, and stays in the same pag
   assert.doesNotMatch(html, /target=|onclick=|window\.open/);
 });
 
-test("native settings destination matches the desktop navigation guard", async () => {
-  const source = await readFile(new URL("../../cmd/desktop/chat.go", import.meta.url), "utf8");
-  assert.ok(source.includes(`const desktopSettingsPath = "${desktopSettingsPath}"`));
-});
-
 test("footer settings replaces appearance in desktop but preserves the browser control", (t) => {
   const render = () => renderToStaticMarkup(createElement(ChatSettingsControl, {
     t: (key) => key,

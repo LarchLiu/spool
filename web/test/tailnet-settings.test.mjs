@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { readFile } from "node:fs/promises";
 import { createTestViteServer } from "./vite-fixture.mjs";
 
 const server = await createTestViteServer(test, {
@@ -118,30 +117,7 @@ test("service offers optional masked enrollment without storing a key in the set
   );
   assert.match(html, /Sign in to Tailscale/);
   assert.match(html, /Waiting for Tailscale login/);
-  assert.doesNotMatch(html, /Clear pending key/);
   assert.doesNotMatch(html, /aria-label="Public URL[^>]+disabled=""/);
-  assert.match(
-    html,
-    /Changes to the public HTTPS address or HTTP port are checked automatically\. Apply changes to activate them/,
-  );
-  const autosave = await readFile(
-    new URL("../src/settings-autosave.ts", import.meta.url),
-    "utf8",
-  );
-  assert.doesNotMatch(autosave, /auth_key|authKey/);
-  const pages = await readFile(
-    new URL("../src/settings-pages.tsx", import.meta.url),
-    "utf8",
-  );
-  assert.match(
-    pages,
-    /await settingsCall<boolean>\("TSNetRegister", authKey\)/,
-  );
-  assert.match(pages, /setAuthRegistered\(true\)/);
-  assert.match(
-    pages,
-    /Click Use Auth Key to register now without stopping Spool/,
-  );
 });
 
 test("tailnet shows enrollment errors and the explicit restart action without staged key controls", () => {

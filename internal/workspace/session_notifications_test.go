@@ -13,6 +13,7 @@ import (
 )
 
 func TestSessionNotificationResolutionRevalidatesRecipientAndUnreadEvent(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	alice, bob := testUser(t, s, "alice"), testUser(t, s, "bob")
 	project := testProject(t, s, alice, bob)
@@ -82,6 +83,7 @@ func TestSessionNotificationResolutionRevalidatesRecipientAndUnreadEvent(t *test
 }
 
 func TestSessionNotificationResolutionRejectsExpiredAndDecidedEvents(t *testing.T) {
+	t.Parallel()
 	a, _, owner, project, cookie, _ := realtimeFixture(t)
 	chat, _ := a.store.CreateChat(owner.ID, project.ID, chatmodel.BackendCodex)
 	sub := (&Service{Store: a.store}).SubscribeDesktopNotifications()
@@ -107,6 +109,7 @@ func TestSessionNotificationResolutionRejectsExpiredAndDecidedEvents(t *testing.
 }
 
 func TestSessionNotificationDetailUsesStoredTitleWithoutHydration(t *testing.T) {
+	t.Parallel()
 	a, _, owner, project, cookie, _ := realtimeFixture(t)
 	chat, rename := titleSessionFixture(t, a.store, chatmodel.BackendCodex, owner.ID, project.ID)
 	if _, err := a.store.db.Exec(`UPDATE sessions SET title=? WHERE id=?`, "Saved task title", chat.ID); err != nil {
@@ -133,6 +136,7 @@ func TestSessionNotificationDetailUsesStoredTitleWithoutHydration(t *testing.T) 
 }
 
 func TestSessionNotificationPollReplaysAuthorizedUnreadEvents(t *testing.T) {
+	t.Parallel()
 	a, _, alice, project, cookie, _ := realtimeFixture(t)
 	s := a.store
 	bob := testUser(t, s, "bob")
@@ -190,6 +194,7 @@ func TestSessionNotificationPollReplaysAuthorizedUnreadEvents(t *testing.T) {
 }
 
 func TestSessionNotificationPollIgnoresWorkspaceFocusButHonorsExplicitRead(t *testing.T) {
+	t.Parallel()
 	a, server, alice, project, cookie, csrf := realtimeFixture(t)
 	chat, _ := a.store.CreateChat(alice.ID, project.ID, chatmodel.BackendCodex)
 	other, _ := a.store.CreateChat(alice.ID, project.ID, chatmodel.BackendCodex)
@@ -231,6 +236,7 @@ func checkSessionNotificationPoll(t *testing.T, w *httptest.ResponseRecorder, wa
 }
 
 func TestSessionNotificationPollWakesWithoutWorkspacePresence(t *testing.T) {
+	t.Parallel()
 	a, _, alice, project, cookie, _ := realtimeFixture(t)
 	chat, _ := a.store.CreateChat(alice.ID, project.ID, chatmodel.BackendCodex)
 	other := testUser(t, a.store, "bob")
@@ -251,6 +257,7 @@ func TestSessionNotificationPollWakesWithoutWorkspacePresence(t *testing.T) {
 }
 
 func TestSessionNotificationPollRevalidatesLoginWhileWaiting(t *testing.T) {
+	t.Parallel()
 	for _, reason := range []string{"revoked", "expired"} {
 		t.Run(reason, func(t *testing.T) {
 			a, _, alice, project, cookie, csrf := realtimeFixture(t)
@@ -275,6 +282,7 @@ func TestSessionNotificationPollRevalidatesLoginWhileWaiting(t *testing.T) {
 }
 
 func TestSessionNotificationPollIdleCancellationAndShutdown(t *testing.T) {
+	t.Parallel()
 	a, _, _, _, cookie, _ := realtimeFixture(t)
 	r := localRequest(http.MethodGet, "/api/session-notifications", nil)
 	r.AddCookie(cookie)

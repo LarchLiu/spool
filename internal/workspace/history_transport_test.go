@@ -12,6 +12,7 @@ import (
 )
 
 func TestHistoryTransportFinishesCrossingTurnWithoutChangingFullSnapshot(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	path := filepath.Join(t.TempDir(), "native.jsonl")
 	appendNativeTurns(t, path, 0, 1, 1)
@@ -35,6 +36,7 @@ func TestHistoryTransportFinishesCrossingTurnWithoutChangingFullSnapshot(t *test
 }
 
 func TestHistoryTransportHasNoTurnOrPartContentLimit(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	path := filepath.Join(t.TempDir(), "native.jsonl")
 	appendNativeTurns(t, path, 0, 100, 0)
@@ -56,6 +58,7 @@ func TestHistoryTransportHasNoTurnOrPartContentLimit(t *testing.T) {
 }
 
 func TestHistoryTransportCursorSurvivesAppendAndLiveNativeIdentityChange(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	path := filepath.Join(t.TempDir(), "native.jsonl")
 	appendNativeTurns(t, path, 0, 3, 18)
@@ -84,6 +87,7 @@ func TestHistoryTransportCursorSurvivesAppendAndLiveNativeIdentityChange(t *test
 }
 
 func TestHistoryTransportSSEDoesNotBypassPagination(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	user := testUser(t, store, "viewer")
 	project := testProject(t, store, user)

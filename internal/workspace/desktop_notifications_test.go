@@ -22,6 +22,7 @@ func nextDesktopEvent(t *testing.T, sub *DesktopNotificationSubscription) Deskto
 }
 
 func TestDesktopNotificationsDefaultOffAndPersist(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	s, err := OpenStore(root)
 	if err != nil {
@@ -48,6 +49,7 @@ func TestDesktopNotificationsDefaultOffAndPersist(t *testing.T) {
 }
 
 func TestDesktopNotificationsSuppressOnlyViewedForegroundSession(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	if err := s.SaveDesktopNotificationsEnabled(true); err != nil {
 		t.Fatal(err)
@@ -111,6 +113,7 @@ func TestDesktopNotificationsSuppressOnlyViewedForegroundSession(t *testing.T) {
 }
 
 func TestDesktopNotificationsWakeOnEventsAndClose(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	if err := s.SaveDesktopNotificationsEnabled(true); err != nil {
 		t.Fatal(err)
@@ -158,6 +161,7 @@ func TestDesktopNotificationsWakeOnEventsAndClose(t *testing.T) {
 }
 
 func TestSessionNotificationReplayTracksLatestUnreadStatePerAuthSession(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	a := NewApp(s, &fakeRunner{}, "", "")
 	t.Cleanup(func() { a.Close() })
@@ -209,6 +213,7 @@ func TestSessionNotificationReplayTracksLatestUnreadStatePerAuthSession(t *testi
 }
 
 func TestSessionNotificationReplayExpiresAndStaysBounded(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	a := NewApp(s, &fakeRunner{}, "", "")
 	t.Cleanup(func() { a.Close() })
@@ -230,6 +235,7 @@ func TestSessionNotificationReplayExpiresAndStaysBounded(t *testing.T) {
 }
 
 func TestDesktopTaskNotificationsWithoutPushSubscriptions(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	alice, bob, carol := testUser(t, s, "alice"), testUser(t, s, "bob"), testUser(t, s, "carol")
 	p := testProject(t, s, alice, bob, carol)
@@ -295,6 +301,7 @@ func TestDesktopTaskNotificationsWithoutPushSubscriptions(t *testing.T) {
 }
 
 func TestDesktopMessageNotificationsFollowDeliveredRecipients(t *testing.T) {
+	t.Parallel()
 	f := newMessagePushFixture(t)
 	s := f.app.store
 	if err := s.SaveDesktopNotificationsEnabled(true); err != nil {
@@ -345,6 +352,7 @@ func TestDesktopMessageNotificationsFollowDeliveredRecipients(t *testing.T) {
 }
 
 func TestDesktopNotificationLifetimeAndApprovalChecks(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	u := testUser(t, s, "alice")
 	p := testProject(t, s, u)

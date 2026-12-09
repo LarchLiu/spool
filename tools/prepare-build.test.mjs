@@ -6,7 +6,6 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { buildConfig } from "./prepare-build.mjs";
-import { releaseTargets } from "./release-assets.mjs";
 
 test("test builds preserve source metadata, disable updates and remove certificate requirements", () => {
   const source = {
@@ -63,39 +62,4 @@ test("check mode exports the source version for packaging and smoke without chan
   assert.equal(result.status, 0, result.stderr);
   assert.equal(await readFile(output, "utf8"), "version=0.3.0-beta.2\n");
   assert.equal(await readFile(join(directory, "mygo.json"), "utf8"), source);
-});
-
-test("manual build workflow resolves a branch or commit once and cannot publish or use signing keys", async () => {
-  const workflow = await readFile(new URL("../.github/workflows/build.yml", import.meta.url), "utf8");
-  for (const use of workflow.matchAll(/uses: (\S+)/g)) assert.match(use[1], /^(?:actions\/(?:[\w-]+|cache\/(?:restore|save))|oven-sh\/setup-bun)@[a-f0-9]{40}$/);
-  assert.match(workflow, /on:\n  workflow_dispatch:/);
-  assert.doesNotMatch(workflow, /^  (push|pull_request|release|schedule):/m);
-  assert.match(workflow, /permissions:\n  contents: read/);
-  assert.doesNotMatch(workflow, /secrets\.|vars\.|contents: write|gh release|tools\/(sign-release|release-metadata|prepare-release|release)\.mjs|RELEASE_BUILD_ONLY|MYGO_LDFLAGS/);
-  assert.match(workflow, /ref: \$\{\{ inputs\.ref \|\| github\.ref \}\}/);
-  assert.match(workflow, /commit="\$\(git rev-parse HEAD\)"/);
-  assert.match(workflow, /ref: \$\{\{ needs\.prepare\.outputs\.commit \}\}/);
-  const [prepare, build] = workflow.split("\n  build:\n");
-  assert.doesNotMatch(prepare, /^        run: bun tools\/prepare-build\.mjs$/m);
-  assert.match(prepare, /^        run: bun tools\/prepare-build\.mjs --check$/m);
-  assert.match(prepare, /bun run --bun --cwd web test/);
-  assert.match(prepare, /bun tools\/go-test\.mjs -race -v -timeout=20m \.\/\.\.\./);
-  assert.match(prepare, /go vet \.\/\.\.\./);
-  assert.match(build, /run: bun tools\/prepare-build\.mjs/);
-  assert.match(build, /-skip-build-command -sign - -skip-notarize/);
-  assert.match(build, /bun tools\/package-server.mjs/);
-  assert.match(build, /name: test-packages-\$\{\{ matrix\.target \}\}/);
-  assert.match(build, /bun tools\/release-assets\.mjs build-assets "\$\{\{ matrix\.target \}\}" --unsigned/);
-  assert.match(build, /RELEASE_TAG: v\$\{\{ needs\.prepare\.outputs\.version \}\}/);
-  for (const target of releaseTargets) assert.match(build, new RegExp(`target: ${target} \\}`));
-  const smoke = workflow.split("\n  smoke:\n")[1];
-  assert.ok(smoke);
-  assert.match(smoke, /needs: \[prepare, build\]/);
-  assert.match(smoke, /shell: bash\n        run: bun test tools\/test-scratch\.test\.mjs tools\/smoke-archive\.test\.mjs/);
-  assert.match(smoke, /bun tools\/smoke-release\.mjs smoke-assets/);
-  assert.match(smoke, /bun tools\/smoke-server.mjs smoke-assets/);
-  assert.match(smoke, /ref: \$\{\{ needs\.prepare\.outputs\.commit \}\}/);
-  assert.match(smoke, /RELEASE_TAG: v\$\{\{ needs\.prepare\.outputs\.version \}\}/);
-  for (const runner of ["macos-15-intel", "windows-11-arm", "ubuntu-24.04-arm"]) assert.ok(smoke.includes(runner));
-  for (const target of releaseTargets) assert.match(smoke, new RegExp(`target: ${target} \\}`));
 });

@@ -16,6 +16,7 @@ import (
 )
 
 func TestFederationControlBehindTrustedHTTPSProxy(t *testing.T) {
+	t.Parallel()
 	store, remote := testStore(t), testStore(t)
 	app := NewApp(store, nil, "", "")
 	app.settings.WebTrustedProxies = "127.0.0.1/32,::1/128"
@@ -55,6 +56,7 @@ func TestFederationControlBehindTrustedHTTPSProxy(t *testing.T) {
 }
 
 func TestFederationRelayUsesControlOnlyAdmission(t *testing.T) {
+	t.Parallel()
 	aStore, bStore, otherStore := testStore(t), testStore(t), testStore(t)
 	a, b := NewApp(aStore, nil, "", ""), NewApp(bStore, nil, "", "")
 	local, err := aStore.federationKey()
@@ -235,6 +237,7 @@ func TestFederationRelayUsesControlOnlyAdmission(t *testing.T) {
 }
 
 func TestFederationDialTailnetUsesConfiguredPeerAndCancels(t *testing.T) {
+	t.Parallel()
 	a := NewApp(testStore(t), nil, "", "")
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -269,6 +272,7 @@ func TestFederationDialTailnetUsesConfiguredPeerAndCancels(t *testing.T) {
 }
 
 func TestFederationDialTailnetNeverFallsBack(t *testing.T) {
+	t.Parallel()
 	a := NewApp(testStore(t), nil, "", "")
 	local := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		t.Error("Tailscale request went to an ordinary network listener")

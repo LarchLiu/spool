@@ -329,30 +329,4 @@ public class NativeAppearanceTest {
         for (View current = view; current != root; current = (View) current.getParent()) { x += current.getLeft(); y += current.getTop(); }
         return new JSONObject().put("x", x).put("y", y).put("width", view.getWidth()).put("height", view.getHeight());
     }
-
-    @Test public void appearanceRendersAtAllMobileWidthsInBothThemes() throws Exception {
-        File directory = new File(System.getProperty("spool.ui.artifacts"));
-        assertTrue(directory.isDirectory() || directory.mkdirs());
-        for (int width : new int[] {320,360,412}) {
-            RuntimeEnvironment.setQualifiers("w" + width + "dp-h800dp-mdpi");
-            for (boolean dark : new boolean[] {false,true}) {
-                try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
-                    NativeUi ui = new NativeUi(controller.get(), dark);
-                    NativeSettings.Content content = new NativeSettings.Content(ui, dark ? "dark" : "light", "system", "0.2.0-native", (theme, language) -> {}, () -> {});
-                    int dialogWidth = Math.min(430, width - 38);
-                    layout(content, dialogWidth);
-                    Bitmap bitmap = Bitmap.createBitmap(dialogWidth, content.getHeight(), Bitmap.Config.ARGB_8888);
-                    content.draw(new Canvas(bitmap));
-                    String suffix = width + (dark ? "-dark" : "-light");
-                    try (FileOutputStream output = new FileOutputStream(new File(directory, "appearance-" + suffix + ".png"))) { assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)); }
-                    bitmap.recycle();
-                    JSONArray themes = new JSONArray();
-                    for (int i = 0; i < 3; i++) themes.put(box(content.appearance.themes.getChildAt(i), content));
-                    JSONObject geometry = new JSONObject().put("panel", box(content, content)).put("heading", box(content.heading, content))
-                            .put("appearance", box(content.appearance, content)).put("themes", themes).put("language", box(content.appearance.language, content)).put("version", box(content.version, content));
-                    java.nio.file.Files.writeString(new File(directory, "native-appearance-" + suffix + ".json").toPath(), geometry.toString(2));
-                }
-            }
-        }
-    }
 }

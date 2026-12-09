@@ -13,6 +13,7 @@ import (
 )
 
 func TestToolOperationsConformance(t *testing.T) {
+	t.Parallel()
 	encoded, err := os.ReadFile("../../android/app/src/test/resources/tool-operations.json")
 	if err != nil {
 		t.Fatal(err)
@@ -51,6 +52,7 @@ func TestToolOperationsConformance(t *testing.T) {
 
 // The same fixture runs through the server, Web and native Android classifiers.
 func TestToolClassificationConformance(t *testing.T) {
+	t.Parallel()
 	encoded, err := os.ReadFile("../../android/app/src/test/resources/tool-classification.json")
 	if err != nil {
 		t.Fatal(err)
@@ -82,6 +84,7 @@ func TestToolClassificationConformance(t *testing.T) {
 }
 
 func TestClaudeToolClassificationAfterNativeTranscriptNormalization(t *testing.T) {
+	t.Parallel()
 	// Actual Claude assistant content/input shape, with descriptions and source
 	// strings that used to override the tool's identity.
 	tools := []struct {
@@ -127,6 +130,7 @@ func TestClaudeToolClassificationAfterNativeTranscriptNormalization(t *testing.T
 }
 
 func TestCodexCommandsAfterNativeTranscriptNormalization(t *testing.T) {
+	t.Parallel()
 	read := map[string]any{"type": "read", "cmd": "cat README.md", "name": "README.md", "path": "README.md"}
 	search := map[string]any{"type": "search", "cmd": "rg TODO src", "query": "TODO", "path": "src"}
 	for _, tc := range []struct {
@@ -180,6 +184,7 @@ func TestCodexCommandsAfterNativeTranscriptNormalization(t *testing.T) {
 }
 
 func TestCodexUnknownCommandSummary(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, script, kind, path, query string
 		operations                      []chatmodel.ToolOperation
@@ -254,6 +259,7 @@ func TestCodexUnknownCommandSummary(t *testing.T) {
 }
 
 func TestNativeFileChangeSummary(t *testing.T) {
+	t.Parallel()
 	files := []chatmodel.ToolFile{{Path: "/work/a/b/c/new.go", Kind: "create", Additions: 3}, {Path: "/work/old.go", Kind: "delete", Deletions: 2}}
 	// The model made this change through a shell heredoc; the name says "shell".
 	part := chatmodel.Part{ID: "call", Role: "assistant", Kind: "tool_use", Name: "exec_command", Text: `{"cmd":"apply_patch <<'PATCH'\n*** Begin Patch\nPATCH"}`,
@@ -280,6 +286,7 @@ func TestNativeFileChangeSummary(t *testing.T) {
 
 // Output of calls running at once interleaves; each chunk names its call.
 func TestLiveToolOutputAndOutcomeJoinTheirCall(t *testing.T) {
+	t.Parallel()
 	turn := chatmodel.Turn{}
 	appendTurnPart(&turn, chatmodel.Part{ID: "a", Role: "assistant", Kind: "tool_use", Name: "shell", Text: "npm test", Native: &chatmodel.ToolNative{Status: chatmodel.ToolRunning}})
 	appendTurnPart(&turn, chatmodel.Part{ID: "b", Role: "assistant", Kind: "tool_use", Name: "shell", Text: "go test ./...", Native: &chatmodel.ToolNative{Status: chatmodel.ToolRunning}})

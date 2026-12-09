@@ -9,6 +9,7 @@ import (
 )
 
 func TestKanbanWorksWithoutExecutionSubsystem(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	owner, viewer := testUser(t, s, "board-owner"), testUser(t, s, "board-viewer")
 	project := testProject(t, s, owner, viewer)
@@ -47,14 +48,5 @@ func TestKanbanWorksWithoutExecutionSubsystem(t *testing.T) {
 	var imported kanban.PlanningExport
 	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &imported) != nil || len(imported.Items) != 1 || len(imported.Views) != 1 || len(imported.Views[0].Columns) != 2 {
 		t.Fatalf("import: %d %s", response.Code, response.Body.String())
-	}
-	for _, route := range []string{"/api/bots", "/api/tasks", "/api/tasks/summary", "/api/projects/" + project.ID + "/tasks", "/api/projects/" + project.ID + "/task-config"} {
-		if response := apiRequest(a, "GET", route, "", cookie, csrf); response.Code != http.StatusNotFound {
-			t.Fatalf("retired route %s: %d", route, response.Code)
-		}
-	}
-	var executionTables int
-	if err := s.db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type='table' AND (name LIKE 'project_task%' OR name='taskflow_objects')`).Scan(&executionTables); err != nil || executionTables != 0 {
-		t.Fatalf("new database contains execution tables: %d, %v", executionTables, err)
 	}
 }

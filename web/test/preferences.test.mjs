@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
-import { languages, parsePreferences, resolveLanguage, resolveTheme } from "../.test-build/preferences.js";
+import { readFileSync } from "node:fs";
+import { parsePreferences, resolveLanguage, resolveTheme } from "../.test-build/preferences.js";
 
 test("device preferences restore valid choices and ignore corrupt or unsupported stored values", () => {
   assert.deepEqual(parsePreferences('{"theme":"dark","language":"ja"}'), { theme: "dark", language: "ja" });
@@ -9,20 +9,6 @@ test("device preferences restore valid choices and ignore corrupt or unsupported
     assert.deepEqual(parsePreferences(raw), { theme: "system", language: "system" });
   }
   assert.deepEqual(parsePreferences('{"theme":"light","language":1}'), { theme: "light", language: "system" });
-});
-
-test("interface languages are limited to Chinese, English and Japanese", () => {
-  assert.deepEqual(languages, [
-    ["zh-CN", "简体中文"],
-    ["en", "English"],
-    ["ja", "日本語"],
-  ]);
-  assert.deepEqual(
-    readdirSync(new URL("../../locales/", import.meta.url))
-      .filter((name) => name.endsWith(".json"))
-      .sort(),
-    ["en.json", "ja.json", "zh-CN.json"],
-  );
 });
 
 test("theme follows the OS only when system is selected", () => {

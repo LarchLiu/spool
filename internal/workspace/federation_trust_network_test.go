@@ -65,6 +65,7 @@ func submitTrustWithTransportForTest(t *testing.T, source, target *Service, tran
 }
 
 func TestFederationTrustOverHTTPS(t *testing.T) {
+	t.Parallel()
 	as, bs, cs := testStore(t), testStore(t), testStore(t)
 	a, b := NewApp(as, nil, "", ""), NewApp(bs, nil, "", "")
 	server := httptest.NewTLSServer(b)
@@ -127,6 +128,7 @@ func TestFederationTrustOverHTTPS(t *testing.T) {
 }
 
 func TestFederationTrustInboxSeparatesPendingCapacityFromReceipts(t *testing.T) {
+	t.Parallel()
 	a, b, destination := testStore(t), testStore(t), testStore(t)
 	if err := destination.SetFederationTrustInbox(true); err != nil {
 		t.Fatal(err)
@@ -214,6 +216,7 @@ func TestFederationTrustInboxSeparatesPendingCapacityFromReceipts(t *testing.T) 
 }
 
 func TestFederationTrustRejectsPlainHTTPAndUnsignedApplications(t *testing.T) {
+	t.Parallel()
 	as, bs := testStore(t), testStore(t)
 	b := NewApp(bs, nil, "", "")
 	if err := bs.SetFederationTrustInbox(true); err != nil {

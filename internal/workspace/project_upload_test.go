@@ -42,6 +42,7 @@ func projectUploadRequest(t *testing.T, a *App, endpoint, name, contents string,
 }
 
 func TestProjectUploadPermissionsAndConfinement(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	owner, outsider := testUser(t, s, "owner"), testUser(t, s, "outsider")
 	p := testProject(t, s, owner)
@@ -149,6 +150,7 @@ func TestProjectUploadPermissionsAndConfinement(t *testing.T) {
 }
 
 func TestSessionUploadFollowsSelectedWorkspaceAndProjectBoundaries(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	owner, member := testUser(t, s, "owner"), testUser(t, s, "member")
 	p := testProject(t, s, owner, member)

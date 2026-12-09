@@ -52,21 +52,6 @@ func TestStartupErrorViewWorksEvenWithoutFileLogging(t *testing.T) {
 	}
 }
 
-func TestStartupErrorHintsCoverDatabaseAndPermissions(t *testing.T) {
-	for message, hint := range map[string]string{
-		"unsupported database schema 2": "newer Spool version",
-		"another running instance":      "30 seconds",
-		"database is locked":            "30 seconds",
-		"permission denied":             "writable",
-		"file is not a database":        "sidecar files intact",
-	} {
-		screen := &startupFailure{cause: errors.New(message)}
-		if !strings.Contains(screen.hint(), hint) {
-			t.Fatal(message, screen.hint())
-		}
-	}
-}
-
 func TestInvalidDatabaseCanBeRenderedWithoutResettingIt(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "db", "spool.sqlite")

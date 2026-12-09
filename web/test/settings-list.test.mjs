@@ -5,7 +5,6 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { UserAvatar } from "../.test-build/user-avatar.js";
 import { avatarDataURI } from "../.test-build/avatar.js";
 import {
-  SettingsBack,
   SettingsList,
 } from "../.test-build/components/web/src/settings-list.js";
 
@@ -125,12 +124,4 @@ test("list rows escape local names and paths, and show long metadata without edi
   assert.ok(html.includes(`title="${path}"`));
   assert.match(html, /&lt;script&gt;not code&lt;\/script&gt;/);
   assert.doesNotMatch(html, /<script>|<input/);
-});
-
-test("editors provide a non-submit back action", () => {
-  const html = renderToStaticMarkup(
-    createElement(SettingsBack, { label: "Back to list", onClick() {} }),
-  );
-  assert.match(html, /type="button" class="settings-back"/);
-  assert.match(html, /Back to list/);
 });

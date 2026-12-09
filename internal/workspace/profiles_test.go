@@ -14,6 +14,7 @@ import (
 )
 
 func TestProfilesAreAuthenticatedScopedAndSeparateFromChats(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	alice, bob, private := testUser(t, s, "alice"), testUser(t, s, "bob"), testUser(t, s, "private")
 	project := testProject(t, s, alice, bob)
@@ -88,6 +89,7 @@ func TestProfilesAreAuthenticatedScopedAndSeparateFromChats(t *testing.T) {
 }
 
 func TestFederationDisplayProfilesIncludeSourceServer(t *testing.T) {
+	t.Parallel()
 	s, source := testStore(t), testStore(t)
 	local := testUser(t, s, "local")
 	peer := federationPairForTest(t, s, source, "https://source.spool.test", true, nil, nil)
@@ -144,6 +146,7 @@ func TestFederationDisplayProfilesIncludeSourceServer(t *testing.T) {
 }
 
 func TestProfileRevisionPersistsAndRenamesAreIndependentOfChatActivity(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	alice, bob := testUser(t, s, "alice"), testUser(t, s, "bob")
 	project := testProject(t, s, alice, bob)
@@ -189,6 +192,7 @@ func TestProfileRevisionPersistsAndRenamesAreIndependentOfChatActivity(t *testin
 }
 
 func TestChatSSEParticipantsCarryOnlyIdentityIDs(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	alice, bob := testUser(t, s, "alice"), testUser(t, s, "bob")
 	project := testProject(t, s, alice, bob)

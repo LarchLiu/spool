@@ -13,6 +13,7 @@ import (
 )
 
 func TestKanbanThreadDraftReadDoesNotCreateSessionOrAssociation(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	owner, reader, outsider := testUser(t, s, "draft-owner"), testUser(t, s, "draft-reader"), testUser(t, s, "draft-outsider")
 	project := testProject(t, s, owner, reader)
@@ -46,6 +47,7 @@ func TestKanbanThreadDraftReadDoesNotCreateSessionOrAssociation(t *testing.T) {
 }
 
 func TestKanbanChatStreamClearsDeletedLink(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	user := testUser(t, s, "kanban-link-deletion")
 	project := testProject(t, s, user)
@@ -94,6 +96,7 @@ func TestKanbanChatStreamClearsDeletedLink(t *testing.T) {
 }
 
 func TestKanbanChatItemsUsesCurrentLinksWithoutNativeHistory(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	owner, viewer := testUser(t, s, "kanban-context-owner"), testUser(t, s, "kanban-context-reader")
 	p := testProject(t, s, owner, viewer)

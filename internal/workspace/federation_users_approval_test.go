@@ -6,6 +6,7 @@ import (
 )
 
 func TestFederationUserChecksWaitForApprovalSynchronization(t *testing.T) {
+	t.Parallel()
 	source, target, _ := revocationPairForTest(t, false)
 	user := testUser(t, source.Store, "alice")
 	pa, pb := trustPeerForTest(t, source.Store), trustPeerForTest(t, target.Store)
@@ -55,6 +56,7 @@ func TestFederationUserChecksWaitForApprovalSynchronization(t *testing.T) {
 }
 
 func TestFederationUserRevocationWaitsForApprovalEvidence(t *testing.T) {
+	t.Parallel()
 	for _, ambiguous := range []bool{false, true} {
 		name := "missing"
 		if ambiguous {
@@ -174,6 +176,7 @@ func TestFederationUserRevocationWaitsForApprovalEvidence(t *testing.T) {
 }
 
 func TestFederationUserUnresolvedRevocationDoesNotCrossApproval(t *testing.T) {
+	t.Parallel()
 	source, target, approval := revocationPairForTest(t, false)
 	user := testUser(t, source.Store, "alice")
 	pa, pb := trustPeerForTest(t, source.Store), trustPeerForTest(t, target.Store)

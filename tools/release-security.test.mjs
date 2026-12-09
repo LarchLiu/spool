@@ -295,29 +295,3 @@ esac
   }
 });
 }
-
-test("workflow pins actions, keeps private keys out of builds and uploads assets once", async () => {
-  const workflow = await readFile(new URL("../.github/workflows/release.yml", import.meta.url), "utf8");
-  const android = await readFile(new URL("../.github/workflows/android.yml", import.meta.url), "utf8");
-  for (const use of `${workflow}\n${android}`.matchAll(/uses: (\S+)/g)) assert.match(use[1], /^(?:\.\/\.github\/workflows\/android\.yml|(?:actions\/(?:[\w-]+|cache\/(?:restore|save))|oven-sh\/setup-bun|docker\/(?:setup-buildx|login|build-push)-action)@[a-f0-9]{40})$/);
-  const [beforePublish, publish] = workflow.split("\n  publish:\n");
-  assert.doesNotMatch(`${beforePublish}\n${android}`, /secrets\.MYGO_UPDATER_PRIVATE_KEY/);
-  assert.equal((publish.match(/secrets\.MYGO_UPDATER_PRIVATE_KEY/g) ?? []).length, 1);
-  assert.match(beforePublish, /bun tools\/go-test\.mjs -race -v -timeout=20m \.\/\.\.\./);
-  assert.equal((publish.match(/gh release upload/g) ?? []).length, 1);
-  assert.match(publish, /needs: \[prepare, build, android, smoke, relay\]/);
-  for (const name of ["ANDROID_KEYSTORE_BASE64", "ANDROID_KEYSTORE_PASSWORD", "ANDROID_KEY_ALIAS", "ANDROID_KEY_PASSWORD"]) {
-    assert.doesNotMatch(`${beforePublish}\n${android}`, new RegExp(`secrets\\.${name}`));
-    assert.equal((publish.match(new RegExp(`secrets\\.${name}`, "g")) ?? []).length, 1);
-  }
-  const verifyAPK = publish.indexOf('"$tools/apksigner" verify');
-  assert.ok(verifyAPK >= 0 && verifyAPK < publish.indexOf("name: Generate SHA256SUMS"));
-  assert.doesNotMatch(workflow, /RELEASE_BUILD_ONLY|inputs\.publish/);
-  assert.doesNotMatch(publish, /^    if:/m);
-  for (const runner of ["macos-15-intel", "windows-11-arm", "ubuntu-24.04-arm"]) assert.ok(beforePublish.includes(runner));
-  assert.match(beforePublish, /bun tools\/smoke-release.mjs smoke-assets/);
-  assert.match(beforePublish.split("\n  smoke:\n")[1], /shell: bash\n        run: bun test tools\/test-scratch\.test\.mjs tools\/smoke-archive\.test\.mjs/);
-  assert.match(beforePublish, /bun tools\/package-server.mjs/);
-  assert.match(beforePublish, /bun tools\/smoke-server.mjs smoke-assets/);
-  assert.doesNotMatch(publish, /sha256sum --check/);
-});

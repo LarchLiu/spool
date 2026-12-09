@@ -107,6 +107,7 @@ func decryptPush(t *testing.T, request *http.Request, receiver *ecdh.PrivateKey,
 }
 
 func TestPushEndpointAndKeyValidation(t *testing.T) {
+	t.Parallel()
 	sub, _ := testPushSubscription(t, "valid")
 	for _, endpoint := range []string{"https://fcm.googleapis.com/fcm/send/id", "https://updates.push.services.mozilla.com/wpush/v2/id", "https://web.push.apple.com/id", "https://wns2.notify.windows.com/w/?token=id"} {
 		if !validPushEndpoint(endpoint) {
@@ -144,6 +145,7 @@ func TestPushEndpointAndKeyValidation(t *testing.T) {
 }
 
 func TestPushKeysPersistAndStayPrivate(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	s, err := OpenStore(root)
 	if err != nil {
@@ -181,6 +183,7 @@ func TestPushKeysPersistAndStayPrivate(t *testing.T) {
 }
 
 func TestPushSubscriptionAPIIsolationAndLogout(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	alice, bob := testUser(t, s, "alice"), testUser(t, s, "bob")
 	a := NewApp(s, &fakeRunner{}, "", "")
@@ -252,6 +255,7 @@ func TestPushSubscriptionAPIIsolationAndLogout(t *testing.T) {
 }
 
 func TestPushTestEncryptsSignsAndPrunesExpiredSubscriptions(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	u := testUser(t, s, "alice")
 	a := NewApp(s, &fakeRunner{}, "", "")
@@ -302,6 +306,7 @@ func TestPushTestEncryptsSignsAndPrunesExpiredSubscriptions(t *testing.T) {
 }
 
 func TestWebPushWikiConversationTarget(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	owner, other := testUser(t, s, "alice"), testUser(t, s, "bob")
 	p := testProject(t, s, owner, other)
@@ -328,6 +333,7 @@ func TestWebPushWikiConversationTarget(t *testing.T) {
 }
 
 func TestPushRecipientsAndRevokedAccess(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	alice, bob, carol := testUser(t, s, "alice"), testUser(t, s, "bob"), testUser(t, s, "carol")
 	p := testProject(t, s, alice, bob, carol)
@@ -374,6 +380,7 @@ func TestPushRecipientsAndRevokedAccess(t *testing.T) {
 }
 
 func TestPushSuppressesOnlyViewedSessionOnItsBrowser(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	u := testUser(t, s, "alice")
 	p := testProject(t, s, u)
@@ -442,6 +449,7 @@ func TestPushSuppressesOnlyViewedSessionOnItsBrowser(t *testing.T) {
 }
 
 func TestPushApprovalRequiresCurrentControlAndTurnParticipants(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	alice, bob, carol := testUser(t, s, "alice"), testUser(t, s, "bob"), testUser(t, s, "carol")
 	p := testProject(t, s, alice, bob, carol)
@@ -510,6 +518,7 @@ func TestPushApprovalRequiresCurrentControlAndTurnParticipants(t *testing.T) {
 }
 
 func TestPushSubscriptionDeviceLimit(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	u := testUser(t, s, "alice")
 	a := NewApp(s, &fakeRunner{}, "", "")
@@ -530,6 +539,7 @@ func TestPushSubscriptionDeviceLimit(t *testing.T) {
 }
 
 func TestPushHooksAgentCompletionFailureAndStop(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name string
 		err  error
@@ -592,6 +602,7 @@ func (*pushApprovalRunner) Run(ctx context.Context, request agent.AgentRequest, 
 }
 
 func TestPushApprovalHookAndShutdown(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	u := testUser(t, s, "alice")
 	p := testProject(t, s, u)
@@ -636,6 +647,7 @@ func TestPushApprovalHookAndShutdown(t *testing.T) {
 }
 
 func TestPushTaskTitlesAreLocalized(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	chat, err := s.createSession("", "", chatmodel.BackendCodex)
 	if err != nil {
@@ -682,6 +694,7 @@ func TestPushTaskTitlesAreLocalized(t *testing.T) {
 }
 
 func TestPushTaskTitlesFollowNativeSessionRenames(t *testing.T) {
+	t.Parallel()
 	for _, backend := range []chatmodel.Backend{chatmodel.BackendCodex, chatmodel.BackendClaude} {
 		t.Run(string(backend), func(t *testing.T) {
 			s := testStore(t)
@@ -701,6 +714,7 @@ func TestPushTaskTitlesFollowNativeSessionRenames(t *testing.T) {
 }
 
 func TestPushDisplayNameIsSingleLineAndBounded(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct{ value, want string }{
 		{"  Alice\r\n\tSmith  ", "Alice Smith"},
 		{"\x00\u202eAlice\u2069", "Alice"},

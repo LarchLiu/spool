@@ -12,6 +12,7 @@ import (
 )
 
 func TestPushSubscriptionRestoresAfterLoginExpiryAndRestart(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	s, err := OpenStore(root)
 	if err != nil {
@@ -104,6 +105,7 @@ func TestPushSubscriptionRestoresAfterLoginExpiryAndRestart(t *testing.T) {
 }
 
 func TestPushRefreshCannotReviveRevokedOrOtherAccountOptIns(t *testing.T) {
+	t.Parallel()
 	for _, action := range []string{"disable", "logout", "account edit", "delete user"} {
 		t.Run(action, func(t *testing.T) {
 			s := testStore(t)
@@ -161,6 +163,7 @@ func TestPushRefreshCannotReviveRevokedOrOtherAccountOptIns(t *testing.T) {
 }
 
 func TestPushSubscriptionMigrationPreservesExistingDevices(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	u := testUser(t, s, "alice")
 	token, identity, err := s.login(u.Username, "test-password-2026")

@@ -26,6 +26,7 @@ func toolDetailChat(text string) chatmodel.Session {
 }
 
 func TestToolSummaryMatchesActivityLabelsAndStatistics(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, text, kind, path, query string }{
 		{"Read", `{"file_path":"src/a.go"}`, "read", "src/a.go", ""},
 		{"functions.exec_command", `{"cmd":"rg TODO","path":"src","pattern":"TODO"}`, "search", "src", "TODO"},
@@ -55,6 +56,7 @@ func TestToolSummaryMatchesActivityLabelsAndStatistics(t *testing.T) {
 }
 
 func TestActivityPreviewDoesNotCopyFullToolBody(t *testing.T) {
+	t.Parallel()
 	for _, text := range []string{"small", strings.Repeat("x", 500000), strings.Repeat(" ", 500000) + "tail", strings.Repeat("\u4e2d", 500000), "\n\t "} {
 		for _, name := range []string{"Read", "  exec", strings.Repeat("name", 100)} {
 			want := chatmodel.Clip(strings.TrimSpace(name+": "+text), 240)
@@ -66,6 +68,7 @@ func TestActivityPreviewDoesNotCopyFullToolBody(t *testing.T) {
 }
 
 func TestToolChangeSuffixMatchesExistingStatsPattern(t *testing.T) {
+	t.Parallel()
 	pattern := regexp.MustCompile(`(?:^|\s)(\+\d+)\s+(-\d+)\s*$`)
 	for _, value := range []string{"", "output", "+12 -3", "Changed +12 -3\n", "before+12 -3", "before +12-3", "+123\n\t-234\n", " + -3", "+12 -", "+12 -3 text", strings.Repeat("plain output ", 100000) + " +12 -3"} {
 		want := ""
@@ -79,6 +82,7 @@ func TestToolChangeSuffixMatchesExistingStatsPattern(t *testing.T) {
 }
 
 func TestToolDetailProjectionIsSmallAndDoesNotMutateSource(t *testing.T) {
+	t.Parallel()
 	full := toolDetailChat(strings.Repeat("large-tool-output\n", 200000))
 	slim := slimToolDetails(full)
 	encoded, err := json.Marshal(slim)
@@ -102,6 +106,7 @@ func TestToolDetailProjectionIsSmallAndDoesNotMutateSource(t *testing.T) {
 }
 
 func TestToolDetailCursorHandlesAppendReplaceUnicodeAndEOF(t *testing.T) {
+	t.Parallel()
 	full := toolDetailChat(strings.Repeat("\u4e2d\u6587\U0001f642", 20000))
 	ref := slimToolDetails(full).Transcript.Parts[2].Tool.Ref
 	first, ok := readToolDetailPage(full, ref, 0, "")
@@ -149,6 +154,7 @@ func TestToolDetailCursorHandlesAppendReplaceUnicodeAndEOF(t *testing.T) {
 }
 
 func TestNativeHistoryCacheSeparatesToolBodiesAndReusesSummaries(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	_, reads := countNativeHistoryReads(store)
 	path := filepath.Join(t.TempDir(), "native.jsonl")
@@ -185,6 +191,7 @@ func TestNativeHistoryCacheSeparatesToolBodiesAndReusesSummaries(t *testing.T) {
 }
 
 func TestToolDetailHTTPChecksAccessAndLazyHistoryContract(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	owner := testUser(t, store, "detail-owner")
 	testUser(t, store, "detail-outsider")
@@ -234,6 +241,7 @@ func TestToolDetailHTTPChecksAccessAndLazyHistoryContract(t *testing.T) {
 }
 
 func TestLazyToolStreamSendsVersionsNotBodies(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	user := testUser(t, store, "detail-stream")
 	project := testProject(t, store, user)

@@ -1,22 +1,9 @@
 package model
 
 import (
-	"encoding/json"
 	"strings"
 	"testing"
 )
-
-func TestTranscriptJSONMatchesMagpieShape(t *testing.T) {
-	transcript := Transcript{Parts: []Part{{Role: "assistant", Kind: "tool_use", Name: "shell", Text: "go test", Model: "gpt-6"}}}
-	encoded, err := json.Marshal(transcript)
-	if err != nil {
-		t.Fatal(err)
-	}
-	const want = `{"parts":[{"role":"assistant","kind":"tool_use","name":"shell","text":"go test","model":"gpt-6"}]}`
-	if string(encoded) != want {
-		t.Fatalf("transcript JSON = %s, want %s", encoded, want)
-	}
-}
 
 func TestAppendPartPreservesCompleteContent(t *testing.T) {
 	transcript := Transcript{Parts: []Part{}}

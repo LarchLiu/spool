@@ -9,6 +9,7 @@ import (
 )
 
 func TestHTTPSProxyKeepsSecureCookiesExceptDirectLoopback(t *testing.T) {
+	t.Parallel()
 	a := &App{settings: Settings{PublicURL: "https://chat.example.test"}}
 	for _, tc := range []struct {
 		host, peer  string
@@ -47,6 +48,7 @@ func TestHTTPSProxyKeepsSecureCookiesExceptDirectLoopback(t *testing.T) {
 }
 
 func TestUserFixturesUseMinimumBcryptCost(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	u := testUser(t, s, "fixture")
 	var hash string
@@ -62,6 +64,7 @@ func TestUserFixturesUseMinimumBcryptCost(t *testing.T) {
 }
 
 func TestSaveUserUsesProductionBcryptCost(t *testing.T) {
+	t.Parallel()
 	for _, update := range []bool{false, true} {
 		name := "create"
 		if update {

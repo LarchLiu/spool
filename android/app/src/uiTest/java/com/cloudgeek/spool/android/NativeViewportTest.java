@@ -253,45 +253,4 @@ public class NativeViewportTest {
             }
         } finally { durationScale(saved); }
     }
-
-    @Test @Config(sdk = 35) public void productionWorkspaceAndDrawerShellsRenderAcrossLiveViewportSizes() throws Exception {
-        RuntimeEnvironment.setQualifiers("w900dp-h800dp-mdpi");
-        float saved = durationScale(); durationScale(0);
-        try {
-            for (boolean dark : new boolean[] {false, true}) {
-                try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
-                    NativeUi ui = new NativeUi(controller.get(), dark); FrameLayout root = new FrameLayout(ui.context); root.setBackgroundColor(ui.surface);
-                    LinearLayout page = ui.workspace(); NativeUi.Header header = ui.new Header("New chat", "Mobile project", () -> {}, () -> {}, () -> {});
-                    page.addView(header); page.addView(ui.divider()); ScrollView history = new ScrollView(ui.context); history.setFillViewport(true);
-                    View transcript = new View(ui.context); transcript.setMinimumHeight(3000); history.addView(transcript, new ScrollView.LayoutParams(-1, 3000));
-                    page.addView(history, new LinearLayout.LayoutParams(-1, 0, 1));
-                    NativeUi.Composer composer = ui.new Composer("Message Codex", () -> {}, () -> {}, () -> {}, () -> {});
-                    composer.model.bind("gpt-6.1-codex", "codex", "Choose a model"); composer.permission.bind("Ask for approval", "shield-question", "Choose permission mode");
-                    page.addView(composer); root.addView(page, new FrameLayout.LayoutParams(-1, -1)); controller.get().setContentView(root);
-                    int[][] cases = {{360,800},{360,560},{280,360},{220,500},{900,500}};
-                    String[] names = {"full","keyboard","split","narrow","wide"};
-                    for (int i = 0; i < cases.length; i++) {
-                        for (int side = 0; side < 3; side++) {
-                            NativeDrawer drawer = side == 0 ? null : new NativeDrawer(ui, side == 2);
-                            if (drawer != null) { root.addView(drawer, new FrameLayout.LayoutParams(-1, -1)); drawer.show(); }
-                            layout(root, cases[i][0], cases[i][1]);
-                            JSONObject headerBox = box(header, root); headerBox.put("height", header.getHeight() + 1);
-                            JSONObject geometry = new JSONObject().put("page", box(page, root)).put("header", headerBox).put("history", box(history, root))
-                                    .put("composer", box(composer, root)).put("surface", box(composer.getChildAt(0), root)).put("input", box(composer.input, root))
-                                    .put("model", box(composer.model, root)).put("send", box(composer.send, root)).put("permissionLabelVisible", composer.permission.label.getVisibility() == View.VISIBLE);
-                            if (drawer != null) geometry.put("sheet", box(drawer.sheet, root)).put("noBackdrop", drawer.getChildCount() == 1 && drawer.getBackground() == null);
-                            String name = "viewport-" + names[i] + "-" + new String[] {"workspace","left","right"}[side] + (dark ? "-dark" : "-light");
-                            save("native-" + name, geometry);
-                            android.graphics.Bitmap image = android.graphics.Bitmap.createBitmap(root.getWidth(), root.getHeight(), android.graphics.Bitmap.Config.ARGB_8888);
-                            root.draw(new android.graphics.Canvas(image));
-                            try (FileOutputStream output = new FileOutputStream(new File(System.getProperty("spool.ui.artifacts"), "native-" + name + ".png"))) {
-                                assertTrue(image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, output));
-                            }
-                            image.recycle(); if (drawer != null) root.removeView(drawer);
-                        }
-                    }
-                }
-            }
-        } finally { durationScale(saved); }
-    }
 }

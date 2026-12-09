@@ -128,18 +128,6 @@ test("check mode fails closed on invalid keys, empty notes and unknown arguments
   }
 });
 
-test("release workflow validates without mutations before frontend tests and only configures packaging jobs", async () => {
-  const workflow = await readFile(new URL("../.github/workflows/release.yml", import.meta.url), "utf8");
-  const prepare = workflow.split("\n  prepare:\n")[1]?.split("\n  build:\n")[0];
-  const build = workflow.split("\n  build:\n")[1]?.split("\n  publish:\n")[0];
-  assert.ok(prepare, "prepare job exists");
-  assert.ok(build, "build job exists");
-  assert.match(prepare, /^        run: bun tools\/prepare-release\.mjs --check$/m);
-  assert.doesNotMatch(prepare, /^        run: bun tools\/prepare-release\.mjs$/m);
-  assert.match(prepare, /bun run --bun --cwd web test/);
-  assert.match(build, /^        run: bun tools\/prepare-release\.mjs$/m);
-});
-
 test("CLI writes the same changelog into MyGo configuration without leaking the signing key", async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "spool-prepare-"));
   t.after(() => rm(directory, { recursive: true, force: true }));

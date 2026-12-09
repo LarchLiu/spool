@@ -48,6 +48,7 @@ func appendNativeTurns(t *testing.T, path string, first, count, outputs int, dis
 }
 
 func TestRuntimeTurnPreservesModelAndReasoningEffort(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	current := chatmodel.Turn{ID: "live-turn", NativeTurnID: "native-turn", Model: "live-model", ReasoningEffort: "high", Status: chatmodel.StatusCompleted}
 	store.setRuntimeTurn("chat", current)
@@ -69,6 +70,7 @@ func TestRuntimeTurnPreservesModelAndReasoningEffort(t *testing.T) {
 }
 
 func TestHistoryLoadsAllNativeTurnsWithoutSQLiteRows(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	indexes, reads := countNativeHistoryReads(store)
 	chat, _ := store.createSession("", "", chatmodel.BackendCodex)
@@ -107,6 +109,7 @@ func TestHistoryLoadsAllNativeTurnsWithoutSQLiteRows(t *testing.T) {
 }
 
 func TestSingleOversizedTurnKeepsEveryPart(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	chat, _ := store.createSession("", "", chatmodel.BackendCodex)
 	path := filepath.Join(t.TempDir(), "oversized.jsonl")
@@ -124,6 +127,7 @@ func TestSingleOversizedTurnKeepsEveryPart(t *testing.T) {
 }
 
 func TestConvertedHistoryCachesToolNotesAsActivitiesNotReplies(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	indexes, reads := countNativeHistoryReads(store)
 	chat, _ := store.createSession("", "", chatmodel.BackendCodex)
@@ -166,6 +170,7 @@ func TestConvertedHistoryCachesToolNotesAsActivitiesNotReplies(t *testing.T) {
 }
 
 func TestHistoryCachesAllTurnsRegardlessOfContentSize(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	_, reads := countNativeHistoryReads(store)
 	chat, _ := store.createSession("", "", chatmodel.BackendCodex)
@@ -188,6 +193,7 @@ func TestHistoryCachesAllTurnsRegardlessOfContentSize(t *testing.T) {
 }
 
 func TestHistoryHasNoTurnCountLimit(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	chat, _ := store.createSession("", "", chatmodel.BackendCodex)
 	path := filepath.Join(t.TempDir(), "many.jsonl")
@@ -200,6 +206,7 @@ func TestHistoryHasNoTurnCountLimit(t *testing.T) {
 }
 
 func TestFullHistoryCannotLimitLiveContent(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	chat, _ := store.createSession("", "", chatmodel.BackendCodex)
 	path := filepath.Join(t.TempDir(), "full.jsonl")
@@ -233,6 +240,7 @@ func TestFullHistoryCannotLimitLiveContent(t *testing.T) {
 }
 
 func TestLiveAndStoppedHistoryKeepTheirFullBaseAndRanges(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	chat, _ := store.createSession("", "", chatmodel.BackendCodex)
 	path := filepath.Join(t.TempDir(), "live-boundaries.jsonl")
@@ -288,6 +296,7 @@ func TestLiveAndStoppedHistoryKeepTheirFullBaseAndRanges(t *testing.T) {
 }
 
 func TestCompletionRebasesOnlyCurrentTurnAfterNativeNormalizationChanges(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	chat, _ := store.createSession("", "", chatmodel.BackendCodex)
 	path := filepath.Join(t.TempDir(), "completed-boundaries.jsonl")
@@ -328,6 +337,7 @@ func TestCompletionRebasesOnlyCurrentTurnAfterNativeNormalizationChanges(t *test
 }
 
 func TestChatEndpointPagesFullyCachedHistoryAndEnforcesAccess(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	indexes, reads := countNativeHistoryReads(store)
 	alice := testUser(t, store, "alice")
@@ -403,6 +413,7 @@ func TestChatEndpointPagesFullyCachedHistoryAndEnforcesAccess(t *testing.T) {
 }
 
 func TestMigrateLegacyStoreRetainsOnlyChatAndNativeReference(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(t.TempDir(), "native.jsonl")
 	appendNativeTurns(t, path, 0, 4, 18)

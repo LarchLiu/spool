@@ -119,14 +119,4 @@ public class NativeTranscriptViewsTest {
             content.getLayoutParams().height=1600;content.setMinimumHeight(1600);content.requestLayout();layout(scroll,360,800);assertEquals(800,scroll.getScrollY());behavior.dispose();
         }
     }
-
-    @Test public void renderLatestSurfaceForVisualInspection() throws Exception {
-        RuntimeEnvironment.setQualifiers("w360dp-h800dp-mdpi");
-        for(boolean dark:new boolean[]{false,true})try(ActivityController<Activity> controller=Robolectric.buildActivity(Activity.class).setup()) {
-            NativeUi ui=new NativeUi(controller.get(),dark);LinearLayout page=ui.workspace();View history=new View(controller.get()),footer=new View(controller.get());page.addView(history,new LinearLayout.LayoutParams(-1,0,1));page.addView(footer,new LinearLayout.LayoutParams(-1,108));
-            NativeComposerDock dock=new NativeComposerDock(ui,page,footer,()->{});dock.following(false);controller.get().setContentView(dock);layout(dock,360,800);
-            Bitmap image=Bitmap.createBitmap(360,800,Bitmap.Config.ARGB_8888);dock.draw(new Canvas(image));
-            try(FileOutputStream stream=new FileOutputStream(new File(System.getProperty("spool.ui.artifacts"),"native-latest-api"+android.os.Build.VERSION.SDK_INT+"-"+(dark?"dark":"light")+".png"))){image.compress(Bitmap.CompressFormat.PNG,100,stream);}image.recycle();
-        }
-    }
 }

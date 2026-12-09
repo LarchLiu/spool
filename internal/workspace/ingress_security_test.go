@@ -12,6 +12,7 @@ import (
 )
 
 func TestWebTransportPolicy(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, host, peer, origin, proto, forwardedHost, proxies, public string
 		tls, want, customProxies                                        bool
@@ -92,6 +93,7 @@ func (r unreadableCredentials) Read([]byte) (int, error) {
 }
 
 func TestWebRejectsPlaintextBeforeReadingLoginBody(t *testing.T) {
+	t.Parallel()
 	a := &App{settings: DefaultSettings()}
 	r := httptest.NewRequest("POST", "http://chat.example.test/api/login", unreadableCredentials{t})
 	r.RemoteAddr = "192.0.2.20:1234"
@@ -111,6 +113,7 @@ func TestWebRejectsPlaintextBeforeReadingLoginBody(t *testing.T) {
 }
 
 func TestHTTPSReverseProxyRejectsHTTPFrontendAndPreservesLocalLogin(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	testUser(t, store, "proxy")
 	a := NewApp(store, &fakeRunner{}, "", "")
@@ -176,6 +179,7 @@ func TestHTTPSReverseProxyRejectsHTTPFrontendAndPreservesLocalLogin(t *testing.T
 }
 
 func TestWebRejectsRemotePlaintextCredentialsAndSessions(t *testing.T) {
+	t.Parallel()
 	for _, publicURL := range []string{"", "https://chat.example.test"} {
 		t.Run("public="+publicURL, func(t *testing.T) {
 			store := testStore(t)

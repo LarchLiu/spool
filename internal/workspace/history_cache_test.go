@@ -32,6 +32,7 @@ func countNativeHistoryReads(store *Store) (*atomic.Int64, *atomic.Int64) {
 }
 
 func TestNativeHistoryCacheSharesConcurrentViewers(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	indexes, reads := countNativeHistoryReads(store)
 	path := filepath.Join(t.TempDir(), "native.jsonl")
@@ -74,6 +75,7 @@ func TestNativeHistoryCacheSharesConcurrentViewers(t *testing.T) {
 }
 
 func TestNativeHistoryCacheReplacesChangedAndDeletedFiles(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	indexes, reads := countNativeHistoryReads(store)
 	path := filepath.Join(t.TempDir(), "native.jsonl")
@@ -139,6 +141,7 @@ func TestNativeHistoryCacheReplacesChangedAndDeletedFiles(t *testing.T) {
 }
 
 func TestNativeHistoryCacheDoesNotPublishStaleInflightConversion(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	path := filepath.Join(t.TempDir(), "native.jsonl")
 	appendNativeTurns(t, path, 0, 1, 0)
@@ -199,6 +202,7 @@ func TestNativeHistoryCacheDoesNotPublishStaleInflightConversion(t *testing.T) {
 }
 
 func TestNativeHistoryCacheBoundsMemoryAndEvictsLeastRecent(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	store.historyCache.maxFiles = 2
 	store.historyCache.setMaxBytes(2048)
@@ -255,6 +259,7 @@ func TestNativeHistoryCacheBoundsMemoryAndEvictsLeastRecent(t *testing.T) {
 }
 
 func TestNativeHistoryCacheUnrelatedFilesDoNotBlock(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	root := t.TempDir()
 	blockedPath, otherPath := filepath.Join(root, "blocked.jsonl"), filepath.Join(root, "other.jsonl")
@@ -304,6 +309,7 @@ func TestNativeHistoryCacheUnrelatedFilesDoNotBlock(t *testing.T) {
 }
 
 func TestNativeHistoryCacheSharesClaudeParts(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	indexes, reads := countNativeHistoryReads(store)
 	path := filepath.Join(t.TempDir(), "claude.jsonl")
@@ -332,6 +338,7 @@ func TestNativeHistoryCacheSharesClaudeParts(t *testing.T) {
 }
 
 func TestNativeHistoryCacheRetainsOversizedSessionAsAWhole(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	store.historyCache.setMaxBytes(1024)
 	_, reads := countNativeHistoryReads(store)
@@ -369,6 +376,7 @@ func TestNativeHistoryCacheRetainsOversizedSessionAsAWhole(t *testing.T) {
 }
 
 func TestNativeHistoryCacheDoesNotPublishPartialDecode(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	path := filepath.Join(t.TempDir(), "native.jsonl")
 	appendNativeTurns(t, path, 0, 3, 0)
@@ -392,6 +400,7 @@ func TestNativeHistoryCacheDoesNotPublishPartialDecode(t *testing.T) {
 }
 
 func TestNativeHistoryCacheChangingSourceDoesNotReturnPartialHistory(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	path := filepath.Join(t.TempDir(), "native.jsonl")
 	appendNativeTurns(t, path, 0, 1, 0)

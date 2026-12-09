@@ -33,6 +33,7 @@ func officeWordFixture(t *testing.T) []byte {
 }
 
 func TestOfficeFilePreviewKeepsProjectAndSessionAuthorization(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	owner, other := testUser(t, s, "owner"), testUser(t, s, "other")
 	p := testProject(t, s, owner, other)

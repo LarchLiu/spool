@@ -13,6 +13,7 @@ import (
 )
 
 func TestTurnTransitionsAdvanceSessionRevision(t *testing.T) {
+	t.Parallel()
 	store, err := OpenStore(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -48,6 +49,7 @@ func TestTurnTransitionsAdvanceSessionRevision(t *testing.T) {
 }
 
 func TestStorePersistsSessionMetadataWithoutConversationBodies(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	root := store.Root()
 	session, err := store.createSession("", "", chatmodel.BackendClaude)
@@ -100,6 +102,7 @@ func TestStorePersistsSessionMetadataWithoutConversationBodies(t *testing.T) {
 }
 
 func TestRunningCheckpointStoresMetadataWithoutTranscriptParts(t *testing.T) {
+	t.Parallel()
 	store, err := OpenStore(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -141,6 +144,7 @@ func TestRunningCheckpointStoresMetadataWithoutTranscriptParts(t *testing.T) {
 }
 
 func TestSQLiteIgnoresOldJSONData(t *testing.T) {
+	t.Parallel()
 	for _, content := range []string{"not json", `{"version":1,"sessions":[{"id":"old-chat-123","backend":"codex"}]}`} {
 		t.Run(content[:min(8, len(content))], func(t *testing.T) {
 			root := t.TempDir()
@@ -165,6 +169,7 @@ func TestSQLiteIgnoresOldJSONData(t *testing.T) {
 }
 
 func TestSetInterruptedMarksOnlyRunningTurns(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	before := make(map[chatmodel.SessionStatus]chatmodel.Session)
 	for _, status := range []chatmodel.SessionStatus{chatmodel.StatusReady, chatmodel.StatusRunning, chatmodel.StatusCompleted, chatmodel.StatusFailed, chatmodel.StatusStopped, chatmodel.StatusInterrupted} {

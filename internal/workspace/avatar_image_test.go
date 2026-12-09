@@ -11,6 +11,7 @@ import (
 )
 
 func TestAvatarImageIsAuthenticatedPrivateAndCacheable(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	user := testUser(t, store, "avatar-reader")
 	app := NewApp(store, &fakeRunner{}, "", "")
@@ -48,6 +49,7 @@ func TestAvatarImageIsAuthenticatedPrivateAndCacheable(t *testing.T) {
 }
 
 func TestAvatarImageOnlyAcceptsBundledStylesAndBoundedSeeds(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	user := testUser(t, store, "avatar-validation")
 	app := NewApp(store, &fakeRunner{}, "", "")

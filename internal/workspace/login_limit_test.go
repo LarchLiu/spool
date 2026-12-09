@@ -12,6 +12,7 @@ import (
 )
 
 func TestLoginClientIPTrustBoundary(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, peer, proxies, want string
 		forwarded                 []string
@@ -61,6 +62,7 @@ func TestLoginClientIPTrustBoundary(t *testing.T) {
 }
 
 func TestHTTPSProxyLoginLimitsSeparateClientsAndRejectSpoofing(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	testUser(t, store, "proxy")
 	a := NewApp(store, &fakeRunner{}, "", "")
@@ -106,6 +108,7 @@ func TestHTTPSProxyLoginLimitsSeparateClientsAndRejectSpoofing(t *testing.T) {
 }
 
 func TestLoginLimitIgnoresUntrustedForwarding(t *testing.T) {
+	t.Parallel()
 	for _, proxies := range []string{"", "127.0.0.1/32"} {
 		t.Run("proxies="+proxies, func(t *testing.T) {
 			a := &App{settings: Settings{WebTrustedProxies: proxies}}

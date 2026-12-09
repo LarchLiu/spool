@@ -14,6 +14,7 @@ import (
 )
 
 func TestKanbanChatsListingDoesNotDiscoverNativeSessions(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	owner := testUser(t, s, "kanban-indexed")
 	p := testProject(t, s, owner)
@@ -52,6 +53,7 @@ func TestKanbanChatsListingDoesNotDiscoverNativeSessions(t *testing.T) {
 }
 
 func TestKanbanChatsListingVisibilityAndCapabilities(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	owner, viewer, disabled := testUser(t, s, "kanban-author"), testUser(t, s, "kanban-reader"), testUser(t, s, "kanban-disabled")
 	p := testProject(t, s, owner, viewer, disabled)
@@ -153,6 +155,7 @@ func TestKanbanChatsListingVisibilityAndCapabilities(t *testing.T) {
 }
 
 func TestKanbanChatsListingPagination(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	u := testUser(t, s, "kanban-paged")
 	p := testProject(t, s, u)

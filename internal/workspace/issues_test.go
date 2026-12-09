@@ -112,6 +112,7 @@ func issueFixture(t *testing.T) (*App, Project, *issueCommands, *issueTestRunner
 }
 
 func TestIssuesSettingsPersistValidateAndDoNotDelayUnchangedSchedules(t *testing.T) {
+	t.Parallel()
 	a, p, _, _ := issueFixture(t)
 	v, err := a.store.IssuesAutomation(p.ID)
 	if err != nil {
@@ -140,6 +141,7 @@ func TestIssuesSettingsPersistValidateAndDoNotDelayUnchangedSchedules(t *testing
 }
 
 func TestIssuesSettingsDeriveRepositoryInsteadOfTrustingInput(t *testing.T) {
+	t.Parallel()
 	a, p, _, _ := issueFixture(t)
 	for _, repository := range []string{"", "another/repository", "https://github.com/a/b"} {
 		p.Issues.Repository = repository
@@ -155,6 +157,7 @@ func TestIssuesSettingsDeriveRepositoryInsteadOfTrustingInput(t *testing.T) {
 }
 
 func TestIssuesSettingsRequireProjectGitAndGitHubOrigin(t *testing.T) {
+	t.Parallel()
 	a, p, _, _ := issueFixture(t)
 	for _, state := range []string{"no git", "no origin", "non-GitHub origin", "subdirectory"} {
 		t.Run(state, func(t *testing.T) {
@@ -202,6 +205,7 @@ func TestIssuesSettingsRequireProjectGitAndGitHubOrigin(t *testing.T) {
 }
 
 func TestIssueRoundFailureRecoveryUsesNewChatsAndSameSharedClaim(t *testing.T) {
+	t.Parallel()
 	a, p, f, runner := issueFixture(t)
 	if _, err := a.store.db.Exec(`CREATE TRIGGER reject_issue_artifacts BEFORE INSERT ON chat_artifacts BEGIN SELECT RAISE(ABORT,'issue automation must not write artifacts'); END`); err != nil {
 		t.Fatal(err)
@@ -295,6 +299,7 @@ func TestIssueRoundFailureRecoveryUsesNewChatsAndSameSharedClaim(t *testing.T) {
 }
 
 func TestIssueRoundUsesDetectedRepositoryWhenStoredRepositoryIsEmpty(t *testing.T) {
+	t.Parallel()
 	a, p, _, runner := issueFixture(t)
 	p.Issues.Repository = ""
 	runner.work = func(_ context.Context, request agent.AgentRequest) (agent.AgentResult, error) {
@@ -309,6 +314,7 @@ func TestIssueRoundUsesDetectedRepositoryWhenStoredRepositoryIsEmpty(t *testing.
 }
 
 func TestIssueRoundRejectsMissingOrChangedGitBeforeGitHubAccess(t *testing.T) {
+	t.Parallel()
 	for _, remote := range []string{"", "https://github.com/another/repository.git", "git@gitlab.com:fixture/issues.git"} {
 		t.Run(remote, func(t *testing.T) {
 			a, p, commands, runner := issueFixture(t)
@@ -343,6 +349,7 @@ func TestIssueRoundRejectsMissingOrChangedGitBeforeGitHubAccess(t *testing.T) {
 }
 
 func TestIssueNetworkFailureKeepsLedgerByteIdenticalAndDoesNotCreateChat(t *testing.T) {
+	t.Parallel()
 	a, p, f, runner := issueFixture(t)
 	runner.work = func(context.Context, agent.AgentRequest) (agent.AgentResult, error) {
 		t.Fatal("agent started after failed remote read")
@@ -375,6 +382,7 @@ func TestIssueNetworkFailureKeepsLedgerByteIdenticalAndDoesNotCreateChat(t *test
 }
 
 func TestNoEligibleLabelsOnlySyncsAndNoChatIsCreated(t *testing.T) {
+	t.Parallel()
 	a, p, f, _ := issueFixture(t)
 	f.noLabels = true
 	if err := a.runIssueRound(context.Background(), p); err != nil {
@@ -394,6 +402,7 @@ func TestNoEligibleLabelsOnlySyncsAndNoChatIsCreated(t *testing.T) {
 }
 
 func TestIssueNetworkFailureDoesNotCreateJSONLedger(t *testing.T) {
+	t.Parallel()
 	a, p, f, _ := issueFixture(t)
 	f.fail = "dial tcp: lookup api.github.com: no such host"
 	if err := a.runIssueRound(context.Background(), p); err == nil {
@@ -409,6 +418,7 @@ func TestIssueNetworkFailureDoesNotCreateJSONLedger(t *testing.T) {
 }
 
 func TestIssueRoundIgnoresOldMarkdownAndCreatesOnlyJSONLedger(t *testing.T) {
+	t.Parallel()
 	a, p, f, _ := issueFixture(t)
 	f.noLabels = true
 	path := filepath.Join(p.Path, "docs", "issues.md")
@@ -445,6 +455,7 @@ func TestIssueRoundIgnoresOldMarkdownAndCreatesOnlyJSONLedger(t *testing.T) {
 }
 
 func TestIssueLabelReservationHeldUntilActualAgentExitAndReleasedOnStop(t *testing.T) {
+	t.Parallel()
 	a, p, _, runner := issueFixture(t)
 	started, cleanup := make(chan struct{}), make(chan struct{})
 	var release sync.Once
@@ -484,16 +495,8 @@ func TestIssueLabelReservationHeldUntilActualAgentExitAndReleasedOnStop(t *testi
 	}
 }
 
-func TestIssueArtifactCallbackIsNoLongerAvailable(t *testing.T) {
-	a, _, _, _ := issueFixture(t)
-	cookie, csrf := loginRequest(t, a, "automation")
-	w := apiRequest(a, "POST", "/api/automation/attach-artifact", `{"artifact_type":"pull_request","url":"https://github.com/fixture/issues/pull/20"}`, cookie, csrf)
-	if w.Code != 404 {
-		t.Fatalf("obsolete callback is still available: %d %s", w.Code, w.Body.String())
-	}
-}
-
 func TestTaskAssigneesCanSeeSendStopAndApproveWithoutProjectWideSharing(t *testing.T) {
+	t.Parallel()
 	a, p, _, runner := issueFixture(t)
 	bob := testUser(t, a.store, "bob")
 	other := testUser(t, a.store, "other")
@@ -613,6 +616,7 @@ func TestTaskAssigneesCanSeeSendStopAndApproveWithoutProjectWideSharing(t *testi
 }
 
 func TestSchedulerDueTimePauseAndUpdateAdmission(t *testing.T) {
+	t.Parallel()
 	a, p, f, runner := issueFixture(t)
 	f.noLabels = true
 	if _, err := a.store.db.Exec(`UPDATE project_automations SET next_run_at=1 WHERE project_id=?`, p.ID); err != nil {
@@ -673,6 +677,7 @@ func TestSchedulerDueTimePauseAndUpdateAdmission(t *testing.T) {
 }
 
 func TestAssigneeFollowupRefreshesClaimWithoutArtifactCapability(t *testing.T) {
+	t.Parallel()
 	a, p, _, runner := issueFixture(t)
 	runner.work = func(context.Context, agent.AgentRequest) (agent.AgentResult, error) {
 		return agent.AgentResult{}, errors.New("tests unavailable")

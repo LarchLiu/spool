@@ -90,6 +90,7 @@ func (f *messagePushFixture) expectNoJob(t *testing.T) {
 }
 
 func TestMessagePushPrivateRecipientsPrivacyAndMultiDevice(t *testing.T) {
+	t.Parallel()
 	f := newMessagePushFixture(t)
 	token, identity, err := f.app.store.login("bob", "test-password-2026")
 	if err != nil {
@@ -132,6 +133,7 @@ func TestMessagePushPrivateRecipientsPrivacyAndMultiDevice(t *testing.T) {
 }
 
 func TestMessagePushIgnoresRejectedOfflineAndStalledMessages(t *testing.T) {
+	t.Parallel()
 	f := newMessagePushFixture(t)
 	input := realtimeInput{Type: "direct_message", RequestID: "rejected-request", To: f.users["bob"].ID, Text: ""}
 	if _, code := f.app.publishDirectMessage(f.clients["alice"], input); code != "invalid_message" {
@@ -155,6 +157,7 @@ func TestMessagePushIgnoresRejectedOfflineAndStalledMessages(t *testing.T) {
 }
 
 func TestMessagePushSelectedGroupFreezesDeliveredMembers(t *testing.T) {
+	t.Parallel()
 	f := newMessagePushFixture(t)
 	group, code := f.app.changePeopleChatGroup(f.clients["alice"], realtimeInput{Type: "group_create", RequestID: "create-private-group", Name: "Launch team", Members: []string{f.users["bob"].ID}})
 	if code != "" {
@@ -200,6 +203,7 @@ func TestMessagePushSelectedGroupFreezesDeliveredMembers(t *testing.T) {
 }
 
 func TestMessagePushOnlineRoomSnapshotAndRevokedSessions(t *testing.T) {
+	t.Parallel()
 	f := newMessagePushFixture(t)
 	// David is not connected when the message is accepted.
 	f.app.directMessages.unsubscribe(f.clients["david"])
@@ -239,6 +243,7 @@ func TestMessagePushOnlineRoomSnapshotAndRevokedSessions(t *testing.T) {
 }
 
 func TestMessagePushNamesAndLocales(t *testing.T) {
+	t.Parallel()
 	f := newMessagePushFixture(t)
 	if _, err := f.app.store.db.Exec(`UPDATE users SET nickname=? WHERE id=?`, "Alice {name}", f.users["alice"].ID); err != nil {
 		t.Fatal(err)
@@ -288,6 +293,7 @@ func TestMessagePushNamesAndLocales(t *testing.T) {
 }
 
 func TestMessagePushExternalSenderIncludesSourceServer(t *testing.T) {
+	t.Parallel()
 	f := newMessagePushFixture(t)
 	source := testStore(t)
 	peer := federationPairForTest(t, f.app.store, source, "https://source.spool.test", true, nil, nil)

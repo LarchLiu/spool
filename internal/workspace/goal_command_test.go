@@ -12,6 +12,7 @@ import (
 )
 
 func TestNativeGoalControlsAreAuthorizedAndDoNotCreateTurns(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	alice, bob := testUser(t, s, "alice"), testUser(t, s, "bob")
 	p := testProject(t, s, alice, bob)
@@ -65,6 +66,7 @@ func TestNativeGoalControlsAreAuthorizedAndDoNotCreateTurns(t *testing.T) {
 }
 
 func TestGoalControlOnEmptyChatDoesNotStartCLI(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	u := testUser(t, s, "alice")
 	p := testProject(t, s, u)
@@ -84,6 +86,7 @@ func TestGoalControlOnEmptyChatDoesNotStartCLI(t *testing.T) {
 }
 
 func TestGoalControlAndModelTurnsCannotOverlap(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	u := testUser(t, s, "alice")
 	p := testProject(t, s, u)
@@ -134,6 +137,7 @@ func TestGoalControlAndModelTurnsCannotOverlap(t *testing.T) {
 }
 
 func TestInvalidGoalInputsNeverCreateTurns(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	u := testUser(t, s, "alice")
 	p := testProject(t, s, u)
@@ -161,6 +165,7 @@ func TestInvalidGoalInputsNeverCreateTurns(t *testing.T) {
 }
 
 func TestGoalControlFailurePreservesSession(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	u := testUser(t, s, "alice")
 	p := testProject(t, s, u)
@@ -189,6 +194,7 @@ func TestGoalControlFailurePreservesSession(t *testing.T) {
 }
 
 func TestGoalSubmissionAndControlsUseTheSameNativeSession(t *testing.T) {
+	t.Parallel()
 	for _, backend := range []chatmodel.Backend{chatmodel.BackendCodex, chatmodel.BackendClaude} {
 		t.Run(string(backend), func(t *testing.T) {
 			fixture := newAgentFixture(t, backend)

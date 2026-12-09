@@ -26,6 +26,7 @@ func requireVoiceAccepted(t *testing.T, response *httptest.ResponseRecorder) cha
 }
 
 func TestVoiceRetryAfterRestart(t *testing.T) {
+	t.Parallel()
 	for _, silent := range []bool{false, true} {
 		name := "recording"
 		if silent {
@@ -65,6 +66,7 @@ func TestVoiceRetryAfterRestart(t *testing.T) {
 }
 
 func TestVoiceRetryWhileQueuedAndAfterDrain(t *testing.T) {
+	t.Parallel()
 	gate := make(chan struct{})
 	runner := &voiceCaptureRunner{block: gate, started: make(chan struct{}, 1)}
 	stub := &stubTranscriber{res: asr.Result{Text: "queued voice"}}
@@ -98,6 +100,7 @@ func TestVoiceRetryWhileQueuedAndAfterDrain(t *testing.T) {
 }
 
 func TestVoiceSubmissionDoesNotDispatchSlashCommands(t *testing.T) {
+	t.Parallel()
 	runner := &voiceCaptureRunner{}
 	stub := &stubTranscriber{res: asr.Result{Text: "/goal generated objective"}}
 	store, app, _, _, chat, cookie, csrf := newVoiceTestHarness(t, runner, stub)

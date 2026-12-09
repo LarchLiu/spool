@@ -35,6 +35,7 @@ func federationProfileSessionForTest(t *testing.T, s *Store, token string) (fede
 }
 
 func TestFederationCheckUpdatesProfileWithoutChangingLocalAccess(t *testing.T) {
+	t.Parallel()
 	sa, sb := testStore(t), testStore(t)
 	alice := testUser(t, sa, "alice")
 	project := testProject(t, sb)
@@ -210,6 +211,7 @@ func TestFederationCheckUpdatesProfileWithoutChangingLocalAccess(t *testing.T) {
 }
 
 func TestFederationRefreshIgnoresInvalidOrDelayedProfiles(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{
 		"different user", "different source session", "empty nickname", "long nickname", "invalid avatar", "expired source session",
 		"newer check", "offline limit", "expired target session", "revoked session", "changed relationship", "disabled user",

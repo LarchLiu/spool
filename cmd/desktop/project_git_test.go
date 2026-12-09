@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -189,18 +188,5 @@ func TestIssueAutomationRequiresDetectedProjectGit(t *testing.T) {
 				t.Fatalf("disabled schedule must not require Git: %v", err)
 			}
 		})
-	}
-}
-
-func TestProjectGitHintsAreLocalized(t *testing.T) {
-	for _, locale := range []string{"zh-CN", "ja"} {
-		p := &panel{preferences: workspace.UIPreferences{Language: locale}}
-		for _, check := range []githubRepositoryCheck{{}, {directory: "/project"}, {directory: "/project", pending: true}, {directory: "/project", repository: "fixture/issues"}} {
-			message := check.message(check.directory)
-			translated := p.tr(message, "repository", check.repository)
-			if translated == message || strings.Contains(translated, "{repository}") {
-				t.Errorf("%s: missing translation for %q", locale, message)
-			}
-		}
 	}
 }

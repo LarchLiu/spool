@@ -26,6 +26,7 @@ type testCollaborationChild struct {
 	req           agent.AgentRequest
 	input         map[string]any
 	peerMessaging *bool
+	app           *App // direct capability calls in business boundary tests
 }
 
 func delegateCollaborationChild(t *testing.T, m federationCodeModeFixture, runner *agentTaskMessageTestRunner, server, project, label string) testCollaborationChild {
@@ -50,7 +51,14 @@ func delegateCollaborationChild(t *testing.T, m federationCodeModeFixture, runne
 		if req.MCP == nil || req.ChatID != task.Conversation || !chatmodel.ValidID(req.TurnID) {
 			t.Fatalf("delegation %s did not start with its own task grant", task.ID)
 		}
-		return testCollaborationChild{ref: testCollaborationPeer{server, task.ID}, req: req, input: in, peerMessaging: task.PeerMessaging}
+		child := testCollaborationChild{ref: testCollaborationPeer{server, task.ID}, req: req, input: in, peerMessaging: task.PeerMessaging}
+		if m.direct {
+			child.app = m.a
+			if server != localAgentServer {
+				child.app = m.b
+			}
+		}
+		return child
 	case <-time.After(3 * time.Second):
 		t.Fatal("delegated child did not start")
 		return testCollaborationChild{}
@@ -59,6 +67,20 @@ func delegateCollaborationChild(t *testing.T, m federationCodeModeFixture, runne
 
 func (c testCollaborationChild) call(t *testing.T, op string, args any) federationCodeModeResponse {
 	t.Helper()
+	if c.app != nil {
+		body, err := json.Marshal(args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		response := testCodeModeCapability(ctx, c.app, c.req.MCP, "federation."+op, body)
+		var result federationCodeModeResponse
+		if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
 	return childTaskMessageTool(t, c.req.MCP, op, args)
 }
 
@@ -244,6 +266,7 @@ func TestAgentTaskCollaborationViaMCP(t *testing.T) {
 func TestAgentTaskCollaborationIsolatesParentChatsTurnsAndUsers(t *testing.T) {
 	runner := &agentTaskMessageTestRunner{started: make(chan agent.AgentRequest, 1)}
 	first := newLocalDelegationFixture(t, runner)
+	first.direct = true
 	ownerChild := delegateCollaborationChild(t, first, runner, localAgentServer, first.project, "review")
 	ownerPeer := delegateCollaborationChild(t, first, runner, localAgentServer, first.project, "review")
 	otherChat, err := first.a.store.CreateChat(first.identity.User.ID, first.project, chatmodel.BackendCodex)
@@ -315,7 +338,9 @@ func nextCollaborationTurn(t *testing.T, previous federationCodeModeFixture, ide
 	}
 	f := previous.remoteFixture
 	f.identity = identity
-	return newFederationCodeModeFixture(t, f)
+	next := newFederationCodeModeFixture(t, f)
+	next.direct = previous.direct
+	return next
 }
 
 func TestAgentTaskCollaborationRecoversWithoutReauthorizingGroup(t *testing.T) {
@@ -324,6 +349,7 @@ func TestAgentTaskCollaborationRecoversWithoutReauthorizingGroup(t *testing.T) {
 			runner := &agentTaskMessageTestRunner{started: make(chan agent.AgentRequest, 4)}
 			f := remoteFixtureForTest(t, runner)
 			first := newFederationCodeModeFixture(t, f)
+			first.direct = true
 			var lost atomic.Bool
 			var unconfirmedChat string
 			observeAgentExchanges(f, func(body []byte) error {
@@ -433,6 +459,7 @@ func TestAgentTaskCollaborationReservationOutcomes(t *testing.T) {
 	runner := &agentTaskMessageTestRunner{started: make(chan agent.AgentRequest, 2)}
 	f := remoteFixtureForTest(t, runner)
 	m := newFederationCodeModeFixture(t, f)
+	m.direct = true
 	request := func() map[string]any {
 		return map[string]any{"server": f.peer, "project": f.project, "agent": "codex", "message": "Task request", "request_id": chatmodel.NewID()}
 	}
@@ -581,6 +608,7 @@ func TestAgentTaskCollaborationFallsBackForLegacyRemote(t *testing.T) {
 	f.a.runner = runner
 	testAgent(t, f.a.store)
 	m := newFederationCodeModeFixture(t, f)
+	m.direct = true
 	localProject, ok := f.a.store.getSession(f.origin)
 	if !ok {
 		t.Fatal("parent chat not found")

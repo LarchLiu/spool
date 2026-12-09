@@ -76,6 +76,7 @@ func requireRetiredTaskTableCount(t *testing.T, db *sql.DB, want int) {
 }
 
 func TestRetiredTaskCleanupOnStartup(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	old, err := OpenStore(root)
 	if err != nil {
@@ -136,6 +137,7 @@ func TestRetiredTaskCleanupOnStartup(t *testing.T) {
 }
 
 func TestRetiredTaskCleanupRequiresExclusiveStartup(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	old, err := OpenAdministration(root)
 	if err != nil {
@@ -186,6 +188,7 @@ func TestRetiredTaskCleanupRequiresExclusiveStartup(t *testing.T) {
 }
 
 func TestRetiredTaskCleanupRollsBackOnFailure(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	old, err := OpenStore(root)
 	if err != nil {
@@ -223,6 +226,7 @@ func TestRetiredTaskCleanupRollsBackOnFailure(t *testing.T) {
 }
 
 func TestRetiredTaskCleanupWaitsForStartupChecks(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	old, err := OpenStore(root)
 	if err != nil {

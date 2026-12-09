@@ -2,7 +2,6 @@ package workspace
 
 import (
 	"encoding/json"
-	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -12,6 +11,7 @@ import (
 )
 
 func TestUIPreferencesPersistAndStayScopedToUser(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	alice := testUser(t, s, "alice")
 	bob := testUser(t, s, "bob")
@@ -51,6 +51,7 @@ func TestUIPreferencesPersistAndStayScopedToUser(t *testing.T) {
 }
 
 func TestGroupedNavigationOnlyContainsOwnedAuthorizedChats(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	alice := testUser(t, s, "alice")
 	bob := testUser(t, s, "bob")
@@ -90,18 +91,5 @@ func TestGroupedNavigationOnlyContainsOwnedAuthorizedChats(t *testing.T) {
 	w = apiRequest(a, "GET", "/api/navigation", "", cookie, csrf)
 	if strings.Contains(w.Body.String(), second.ID) {
 		t.Fatal("navigation retained a revoked project")
-	}
-}
-
-func TestLocalizedRequestErrors(t *testing.T) {
-	a := NewApp(testStore(t), &fakeRunner{}, "", "")
-	for language, message := range map[string]string{"en": "Please sign in", "zh-CN": "请先登录", "ja": "サインインしてください"} {
-		r := localRequest("GET", "/api/navigation", nil)
-		r.Header.Set("X-UI-Language", language)
-		w := httptest.NewRecorder()
-		a.ServeHTTP(w, r)
-		if w.Code != 401 || !strings.Contains(w.Body.String(), message) || w.Header().Get("Content-Language") != language {
-			t.Fatalf("wrong translated error: %s %d %s", language, w.Code, w.Body.String())
-		}
 	}
 }

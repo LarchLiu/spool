@@ -38,6 +38,7 @@ func (f *attachmentCodexHistory) Turns(context.Context, string, string, int) (ag
 }
 
 func TestHistoricalUserImagesSurviveTemporaryFileRemoval(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"codex-rollout", "codex-paged", "codex-rollout-zst", "codex-paged-zst", "claude"} {
 		t.Run(mode, func(t *testing.T) {
 			s := testStore(t)
@@ -160,6 +161,7 @@ func TestHistoricalUserImagesSurviveTemporaryFileRemoval(t *testing.T) {
 }
 
 func TestUploadedImageIDsUseTheSameArchiveAfterRemovalAndRestart(t *testing.T) {
+	t.Parallel()
 	for _, backend := range []chatmodel.Backend{chatmodel.BackendCodex, chatmodel.BackendClaude} {
 		t.Run(string(backend), func(t *testing.T) {
 			s := testStore(t)
@@ -226,6 +228,7 @@ func TestUploadedImageIDsUseTheSameArchiveAfterRemovalAndRestart(t *testing.T) {
 }
 
 func TestLiveUploadedImagesRecoverPixelsAfterTemporaryFileRemoval(t *testing.T) {
+	t.Parallel()
 	for _, backend := range []chatmodel.Backend{chatmodel.BackendCodex, chatmodel.BackendClaude} {
 		t.Run(string(backend), func(t *testing.T) {
 			s := testStore(t)
@@ -300,6 +303,7 @@ func TestLiveUploadedImagesRecoverPixelsAfterTemporaryFileRemoval(t *testing.T) 
 }
 
 func TestArchivedUserImageRejectsNonRasterPixels(t *testing.T) {
+	t.Parallel()
 	chat := chatmodel.Session{Transcript: chatmodel.Transcript{Parts: []chatmodel.Part{{Role: "user", Kind: "image", FilePath: "/removed.png", Name: "removed.png", ImageURL: "data:image/png;base64," + base64.StdEncoding.EncodeToString([]byte("not an image"))}}}}
 	w := httptest.NewRecorder()
 	r := localRequest("GET", "/api/chats/chat/file?image=1", nil)
