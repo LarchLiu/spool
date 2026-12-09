@@ -298,10 +298,13 @@ final class NativeSidebar extends LinearLayout {
                 JSONObject value = projects.optJSONObject(i); String id = value.optString("id"); boolean open = state.expanded.contains(id);
                 NativeProjectRow row = new NativeProjectRow(ui, () -> { if (!active) return; state.toggle(id); render(); }, () -> { if (active && !cached) create.accept(id); }, () -> { if (active && !cached) projectPlugins.accept(NativeProjectPlugins.WIKI, id); }); row.bind(value, open, posting || cached); row.toggle.setTag("project:" + id); row.create.setTag("new:" + id); row.wiki.setTag("wiki:" + id); row.wiki.setEnabled(!cached); row.wiki.setAlpha(cached ? .45f : 1f);
                 row.status(chats, notifications);
-                NativeUi.IconButton kanban=ui.icon("columns",14,ui.t("Kanban"),()->projectPlugins.accept(NativeProjectPlugins.KANBAN,id));
-                NativeUi.IconButton mode=ui.icon(state.threadProjects.contains(id)?"messages_square":"hash",14,ui.t(state.threadProjects.contains(id)?"Show project chats":"Show threads"),()->{if(active){state.toggleThreads(id);render();}});
-                mode.setTag("kanban-mode:"+id);
-                row.actions.addView(mode,new LayoutParams(ui.dp(27),ui.dp(27)));
+                boolean threadsMode = state.threadProjects.contains(id);
+                NativeUi.IconButton mode = ui.icon(threadsMode ? "messages_square" : "hash", 14,
+                        ui.t(threadsMode ? "Show project chats" : "Show threads"),
+                        () -> { if (active) { state.toggleThreads(id); render(); } });
+                mode.setTag("kanban-mode:" + id);
+                mode.setSelected(threadsMode);
+                NativeUi.IconButton kanban = ui.icon("columns", 14, ui.t("Kanban"), () -> projectPlugins.accept(NativeProjectPlugins.KANBAN, id));
                 NativeUi.IconButton meetings = ui.icon("audio_lines", 14, ui.t("meetings.openProject", "project", value.optString("name")),
                         () -> { if (active) projectPlugins.accept(NativeProjectPlugins.MEETINGS, id); });
                 meetings.setTag("meetings:" + id);
@@ -309,10 +312,11 @@ final class NativeSidebar extends LinearLayout {
                 // Match Wiki/new-chat's 14dp glyph inside 27dp, rather than IconButton's default 32dp.
                 int actionSize = ui.dp(27), glyphSize = ui.dp(14), inset = (actionSize - glyphSize) / 2;
                 int endInset = actionSize - glyphSize - inset;
-                for (NativeUi.IconButton action : new NativeUi.IconButton[] {kanban, meetings})
+                for (NativeUi.IconButton action : new NativeUi.IconButton[] {mode, kanban, meetings})
                     action.setPadding(inset, inset, endInset, endInset);
-                row.actions.addView(kanban,new LayoutParams(actionSize,actionSize));
-                row.actions.addView(meetings,new LayoutParams(actionSize,actionSize));
+                row.actions.addView(mode, 0, new LayoutParams(actionSize, actionSize));
+                row.actions.addView(kanban, new LayoutParams(actionSize, actionSize));
+                row.actions.addView(meetings, new LayoutParams(actionSize, actionSize));
                 navigation.addView(row, new LayoutParams(-1, ui.dp(31))); projectRows.add(row); if (open) {if(state.threadProjects.contains(id))threadList(id,value.optBoolean("can_create",true));else list(id,true);} navigation.addView(ui.space(5));
             }
             if (projects.length() == 0) empty("No authorized projects", false);

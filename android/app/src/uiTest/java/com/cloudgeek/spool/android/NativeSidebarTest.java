@@ -194,6 +194,46 @@ public class NativeSidebarTest {
         }
     }
 
+    @Test public void projectActionsPlaceThreadToggleFirstWithMatchingGlyphSize() throws Exception {
+        RuntimeEnvironment.setQualifiers("w360dp-h800dp-mdpi");
+        try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
+            NativeUi ui = new NativeUi(controller.get(), false, "en");
+            NativeSidebarState state = new NativeSidebarState();
+            NativeSidebar sidebar = new NativeSidebar(ui, state, id -> new JSONObject(), () -> {}, id -> {}, id -> {}, () -> {}, () -> {}, () -> {});
+            JSONArray projects = new JSONArray().put(new JSONObject().put("id", "project-0").put("name", "Project zero"));
+            controller.get().setContentView(sidebar);
+            sidebar.bind(new JSONObject().put("id", "alice"), projects, new JSONArray(), "project-0", "", "codex", false);
+            layout(sidebar, 360, 800);
+            idle();
+            NativeProjectRow row = sidebar.projectRows.get(0);
+            assertEquals(4, row.actions.getChildCount());
+            View mode = row.actions.getChildAt(0);
+            View wiki = row.actions.getChildAt(1);
+            View kanban = row.actions.getChildAt(2);
+            View meetings = row.actions.getChildAt(3);
+            assertEquals("kanban-mode:project-0", mode.getTag());
+            assertSame(row.wiki, wiki);
+            assertEquals(ui.t("Kanban"), kanban.getContentDescription());
+            assertEquals("meetings:project-0", meetings.getTag());
+            for (View action : new View[] {mode, kanban, meetings}) {
+                assertEquals(ui.dp(27), action.getWidth());
+                assertEquals(ui.dp(27), action.getHeight());
+                assertEquals(ui.dp(14), action.getWidth() - action.getPaddingLeft() - action.getPaddingRight());
+                assertEquals(ui.dp(14), action.getHeight() - action.getPaddingTop() - action.getPaddingBottom());
+            }
+            assertFalse(mode.isSelected());
+            mode.performClick();
+            layout(sidebar, 360, 800);
+            idle();
+            View toggled = sidebar.projectRows.get(0).actions.getChildAt(0);
+            assertEquals("kanban-mode:project-0", toggled.getTag());
+            assertTrue(toggled.isSelected());
+            assertEquals(ui.dp(14), toggled.getWidth() - toggled.getPaddingLeft() - toggled.getPaddingRight());
+            assertEquals(ui.dp(14), toggled.getHeight() - toggled.getPaddingTop() - toggled.getPaddingBottom());
+            sidebar.deactivate();
+        }
+    }
+
     @Test public void liveNavigationPaginationPermissionAndIndependentRowActionsStayNative() throws Exception {
         JSONObject fixture = fixtures(); JSONArray profiles = fixture.getJSONArray("peopleProfiles"), projects = fixture.getJSONArray("sidebarProjects"), chats = fixture.getJSONArray("sidebarChats"); RuntimeEnvironment.setQualifiers("w360dp-h800dp-mdpi");
         try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
