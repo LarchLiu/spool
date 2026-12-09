@@ -108,29 +108,27 @@ Web/PWA and Android retain their existing file/image attachment entry point;
 they do not show the desktop screenshot button. Their system screenshot and
 paste/file-selection workflows remain available.
 
-For changes to the feature, run the screenshot unit tests and the browser
-selection/attachment smoke checks through `tools/run.sh`. The desktop
-`--smoke-probe attachments` probe also checks actual WebView navigation for the
-primary button and the **Show Spool** action using native mouse down/up events
-(including focus changes while holding the mouse), the owned native screenshot panel,
-exact display/window/content bounds, and native-to-composer image delivery. Synthetic display/window capture fixtures
-exercise main-window visibility, unrestricted window selection, edited PNG export,
-caller authorization, startup cancellation, and restoration through the production
-capture lifecycle. Browser checks cover the annotation tools, undo, resize/move,
-deferred capture loading, save retry, and matching Retina preview/export pixels.
-The native probe writes capture-start and selection-ready timings beside its
-report; these isolate app overhead using synthetic pixels, rather than measuring
-the OS screen-capture operation. These
-checks do not read actual desktop pixels or request Screen Recording access.
-Browser smoke checks use `SPOOL_NODE_MODULES` when Playwright is installed outside
-`web/`.
+For changes to the feature, run the desktop and capture package tests plus the
+Web screenshot unit tests:
 
-The composer browser checks cover desktop capability hints for macOS, Windows,
-and Linux as well as the ordinary browser. Unit tests cover native pixel byte
-orders/row padding, opaque desktop pixels, mixed-DPI per-monitor window targets,
-and system-picked image fitting/export coordinates. On an owned Linux virtual
-desktop, the optional native fixtures can also be run without capturing a real
-user's screen:
+```sh
+make test-go GO_PACKAGES='./cmd/desktop ./internal/screencapture'
+make test-web WEB_TESTS='./test/screenshot-selection.test.mjs ./test/native-screenshot.test.mjs'
+```
+
+The desktop tests cover capture origin/token validation, selections bound to
+their native surface and snapshot, bounded PNG export, and permission guidance
+and cancellation. The Web tests cover window/region selection geometry,
+macOS/Windows/Linux capability hints, main-window visibility actions, image
+delivery for the matching request, and rejecting results after draft changes.
+Capture tests cover cancellation and cleanup, Retina and mixed-scale pixels,
+native pixel byte orders/row padding, per-monitor window targets, and
+system-picked image fitting/export coordinates.
+
+Check the native capture buttons, annotation tools, undo, save retries, and
+focus restoration manually on each supported desktop platform. On an owned
+Linux virtual desktop, the optional native fixtures can also be run without
+capturing a real user's screen:
 
 ```sh
 sh tools/run.sh screenshot-linux-native sh -eu -c '
@@ -148,5 +146,5 @@ window stacking, frame extents, and UTF-8 titles against actual XCB replies.
 
 The desktop and capture packages
 also cross-compile for Windows/Linux amd64 and arm64. Cross-compilation and
-browser mocks do not replace native Windows/Linux or physical multi-monitor
+unit tests do not replace native Windows/Linux or physical multi-monitor
 validation.
