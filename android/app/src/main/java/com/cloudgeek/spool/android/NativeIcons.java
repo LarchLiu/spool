@@ -48,7 +48,9 @@ final class NativeIcons {
             case "people": resource = R.drawable.web_icon_people; break;
             case "user_plus": resource = R.drawable.web_icon_user_plus; break;
             case "attach": resource = R.drawable.web_icon_attach; break;
+            case "bell": resource = R.drawable.web_icon_bell; break;
             case "settings": resource = R.drawable.web_icon_settings; break;
+            case "settings_gear": resource = R.drawable.web_icon_settings_gear; break;
             case "file_text": resource = R.drawable.web_icon_file_text; break;
             case "clipboard_list": resource = R.drawable.web_icon_clipboard_list; break;
             case "play": resource = R.drawable.web_icon_play; break;
@@ -123,6 +125,7 @@ final class NativeIcons {
             case "shift": resource = R.drawable.web_icon_shift; break;
             case "arrow_right": resource = R.drawable.web_icon_arrow_right; break;
             case "external_link": resource = R.drawable.web_icon_external_link; break;
+            case "github": resource = R.drawable.web_icon_github; break;
             case "codex": resource = R.drawable.web_icon_codex; break;
             case "claude": resource = R.drawable.web_icon_claude; break;
             case "diff_symbol_added": resource = R.drawable.web_icon_diff_symbol_added; break;

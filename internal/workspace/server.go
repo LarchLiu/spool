@@ -570,6 +570,11 @@ func (a *App) signedInResponse(w http.ResponseWriter, id authIdentity) {
 		return
 	}
 	response := map[string]any{"user": id.User, "csrf": id.CSRF, "preferences": preferences, "server_name": settings.ServerName, "asr": a.asrCapability(), "meetings_api": true}
+	// Android can remove a saved push route through another authenticated
+	// ingress even when this server's Relay is currently stopped.
+	if pushID := a.pushServerID(); pushID != "" {
+		response["push_server_id"] = pushID
+	}
 	if targets, err := a.store.federationTargets(id); err == nil && len(targets) > 0 {
 		response["federation_targets"] = targets
 	}

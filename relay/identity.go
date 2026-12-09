@@ -135,27 +135,36 @@ func DropRetiredTokens(directory string) (*Identity, error) {
 	return next, nil
 }
 
+// ReadIdentity loads an existing server identity without creating any files.
+func ReadIdentity(directory string) (*Identity, error) {
+	data, err := os.ReadFile(filepath.Join(directory, "identity.json"))
+	if err != nil {
+		return nil, err
+	}
+	var id Identity
+	if json.Unmarshal(data, &id) != nil || !id.valid() {
+		return nil, errors.New("invalid relay identity; restore the original identity file")
+	}
+	return &id, nil
+}
+
 func LoadIdentity(directory string) (*Identity, error) {
 	if err := os.MkdirAll(directory, 0700); err != nil {
 		return nil, err
 	}
 	path := filepath.Join(directory, "identity.json")
-	data, err := os.ReadFile(path)
+	id, err := ReadIdentity(directory)
 	if err == nil {
-		var id Identity
-		if json.Unmarshal(data, &id) != nil || !id.valid() {
-			return nil, errors.New("invalid relay identity; restore the original identity file")
-		}
-		return &id, nil
+		return id, nil
 	}
 	if !os.IsNotExist(err) {
 		return nil, err
 	}
-	id, err := NewIdentity()
+	id, err = NewIdentity()
 	if err != nil {
 		return nil, err
 	}
-	data, _ = json.Marshal(id)
+	data, _ := json.Marshal(id)
 	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return nil, err

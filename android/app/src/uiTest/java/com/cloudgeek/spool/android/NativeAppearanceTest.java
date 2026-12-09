@@ -53,8 +53,8 @@ public class NativeAppearanceTest {
             for (int j = 0; j < preferred.length; j++) preferred[j] = list.getString(j);
             assertEquals(test.getString("expected"), NativePreferences.language(test.getString("preference"), preferred));
         }
-        assertEquals("外观与语言", NativeText.translate("Appearance and language", "zh-CN"));
-        assertEquals("外観と言語", NativeText.translate("Appearance and language", "ja"));
+        assertEquals("设置", NativeText.translate("Settings", "zh-CN"));
+        assertEquals("設定", NativeText.translate("Settings", "ja"));
         assertEquals("バージョン：0.2", NativeText.translate("Current version: {version}", "ja", "version", "0.2"));
     }
 

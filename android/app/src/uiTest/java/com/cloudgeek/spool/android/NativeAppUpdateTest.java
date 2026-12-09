@@ -173,7 +173,10 @@ public class NativeAppUpdateTest {
                 content.layout(0, 0, width, content.getMeasuredHeight());
                 assertTrue(content.getHeight() < ui.dp(760));
                 assertSame(content.versionRow, update.buttons.getParent());
-                assertTrue(update.buttons.getLeft() >= content.version.getRight());
+                assertTrue(content.repository.getRight() <= content.version.getLeft());
+                if (content.versionRow.getOrientation() == android.widget.LinearLayout.HORIZONTAL)
+                    assertTrue(update.buttons.getLeft() >= content.versionInfo.getRight());
+                else assertTrue(update.buttons.getTop() >= content.versionInfo.getBottom());
                 assertTrue(update.buttons.getRight() <= content.versionRow.getWidth());
                 assertEquals(0, content.version.getLayout().getEllipsisCount(content.version.getLineCount() - 1));
                 assertEquals(locale + " " + phase + " at " + dialogWidth, 1, content.version.getLineCount());

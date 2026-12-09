@@ -11,6 +11,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"path/filepath"
 	"slices"
 	"sync"
 	"time"
@@ -103,7 +104,18 @@ func (a *App) androidPushConfig(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	apiJSON(w, http.StatusOK, config)
+	apiJSON(w, http.StatusOK, struct {
+		relay.AndroidPushConfig
+		ServerID string `json:"push_server_id,omitempty"`
+	}{config, a.pushServerID()})
+}
+
+func (a *App) pushServerID() string {
+	id, err := relay.ReadIdentity(filepath.Join(a.store.Root(), "relay"))
+	if err != nil {
+		return ""
+	}
+	return id.ID()
 }
 
 func (a *App) androidPushRoute(w http.ResponseWriter, r *http.Request, identity authIdentity, path string) {
@@ -123,12 +135,17 @@ func (a *App) androidPushRoute(w http.ResponseWriter, r *http.Request, identity 
 	var input struct {
 		Route, Token, Key, Language string
 		ProjectID                   string `json:"project_id"`
+		ExpectedPushServerID        string `json:"expected_push_server_id"`
 	}
 	if !decodeJSON(w, r, &input) {
 		return
 	}
 	if !chatmodel.ValidID(input.Route) {
 		apiError(w, 400, "Invalid notification route")
+		return
+	}
+	if input.ExpectedPushServerID != "" && input.ExpectedPushServerID != a.pushServerID() {
+		apiError(w, http.StatusConflict, "Notification server identity changed")
 		return
 	}
 	if path == "/api/push/android/unsubscribe" {

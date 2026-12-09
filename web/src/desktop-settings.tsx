@@ -1,9 +1,10 @@
 import { useSyncExternalStore } from "react";
-import { Palette, Settings2 } from "lucide-react";
+import { Palette, Settings, Settings2 } from "lucide-react";
 import type { Translator } from "./i18n";
 import {
   desktopSettingsPath,
   isDesktopChat,
+  isLocalDesktopChat,
   desktopUpdateAvailable,
   subscribeDesktopUpdates,
 } from "./runtime.js";
@@ -31,7 +32,7 @@ export function DesktopSettingsLink({
       aria-label={t("Settings")}
       title={t("Settings")}
     >
-      <Settings2 size={16} />
+      {isLocalDesktopChat() ? <Settings size={16} /> : <Settings2 size={16} />}
       {updateAvailable && <UpdateIndicator t={t} />}
       {!iconOnly && <span>{t("Settings")}</span>}
     </a>

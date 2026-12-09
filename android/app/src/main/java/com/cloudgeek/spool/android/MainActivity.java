@@ -72,7 +72,7 @@ public final class MainActivity extends Activity {
     private final ExecutorService io = Executors.newFixedThreadPool(3);
     private static final long PUSH_RETRY_MILLIS = 60_000, PUSH_REVALIDATE_MILLIS = 15 * 60_000;
     private final ExecutorService pushWorker = NativePush.requests;
-    private record PushLogin(String server, String account, String origin, Client client, String csrf) {}
+    private record PushLogin(String server, String account, String origin, String identity, Client client, String csrf) {}
     private final NativePush.Tokens pushTokens = NativePush.tokens;
     private record PushSubscription(PushLogin login, String route, String language) {}
     private static final class PushAttempt {
@@ -85,12 +85,15 @@ public final class MainActivity extends Activity {
     private record PushRevocationAttempt(PushLogin login, long retryAt, java.util.concurrent.CompletableFuture<Void> done) {}
     private final Map<String, PushAttempt> pushAttempts = new HashMap<>();
     private final Map<String, PushRevocationAttempt> pushRevocationAttempts = new HashMap<>();
-    private JSONObject pushReturn;
-    private record PushChatLookup(JSONObject note, int connection, int login) {}
+    private NativePush.Target pushReturn;
+    private record PushChatLookup(NativePush.Target target, int connection, int login) {}
     private PushChatLookup pushChatLookup;
     private int pushNavigationEpoch = -1;
-    private TextView pushSettingsStatusView;
-    private NativeDialog pushSettingsDialog;
+    private TextView pushSettingsEntryStatus;
+    private View pushSettingsEntry;
+    private NativePushSettings pushSettingsDialog;
+    private Integer pushSettingsReturnScroll;
+    private boolean pushPermissionPending, pushPermissionHadRationale;
     private final Runnable pushRefresh = this::syncPushSubscriptions;
     private final NativePush.Listener pushListener = (server, note) -> main.post(() -> acceptPush(server, note));
     private final ExecutorService workspaceWorker = Executors.newFixedThreadPool(3);
@@ -1056,6 +1059,14 @@ public final class MainActivity extends Activity {
         if (retainedUpload != null && retainedUpload != projectUpload) retainedUpload.close();
         if (settingsOpen) settingsPage();
         if (appearanceDialog != null) { appearanceDialog.bind(ui, theme, language, this::bindPushSettings); bindAppUpdates(); }
+        if (pushSettingsDialog != null && (pushSettingsDialog.ui.dark != ui.dark || !pushSettingsDialog.ui.locale.equals(ui.locale))) {
+            int scroll = pushSettingsDialog.scroll.getScrollY();
+            pushSettingsDialog.setOnDismissListener(null);
+            pushSettingsDialog.dismiss();
+            pushSettingsDialog = null;
+            showPushSettings();
+            pushSettingsDialog.scroll.post(() -> { if (pushSettingsDialog != null) pushSettingsDialog.scroll.scrollTo(0, scroll); });
+        }
         if (!settingsOpen && !routeLoginRequired && user != null && !inbox.active.isEmpty()) openPeople(inbox.active);
         updatePushView();
         monitor.setActive(foreground && settingsOpen);
@@ -1104,17 +1115,22 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void openAppearance() {
+    private void openAppearance() { openAppearance(null); }
+
+    private void openAppearance(Integer returnScroll) {
         if (appearanceDialog != null) return;
         captureDraft(); closePeople();
         appearanceDialog = new NativeSettings(ui, theme, language, appVersion(), this::updatePreferences, this::closeAppearance);
         bindPushSettings(appearanceDialog.content.additions);
         bindAppUpdates();
+        if (returnScroll != null) appearanceDialog.restorePosition(returnScroll, pushSettingsEntry);
         appearanceDialog.show();
     }
 
     private void bindAppUpdates() {
-        if (appearanceDialog == null || appUpdates == null) return;
+        if (appearanceDialog == null) return;
+        appearanceDialog.content.repository.setOnClickListener(view -> openBrowser("https://github.com/LarchLiu/spool"));
+        if (appUpdates == null) return;
         LinearLayout container = appearanceDialog.content.updates;
         if (updateView == null || updateView.getParent() != container) {
             updateView = new NativeUpdateView(ui, appUpdates::check, appUpdates::download, () -> appUpdates.install(this), appUpdates::cancel);
@@ -1126,6 +1142,8 @@ public final class MainActivity extends Activity {
     private void closeAppearance() {
         if (appearanceDialog == null) return;
         appearanceDialog.dismiss(); appearanceDialog = null;
+        pushSettingsEntryStatus = null;
+        pushSettingsEntry = null;
         updateView = null;
     }
 
@@ -2427,8 +2445,10 @@ public final class MainActivity extends Activity {
         ServerRuntime runtime = serverRuntimes.get(serverProfiles.selected);
         if (user != null && !routeLoginRequired && runtime != null && runtime.candidate != null && runtime.candidate.client == client) {
             ConnectionRouter.Candidate<Client> previous = runtime.candidate;
+            JSONObject previousProfile = previous.session == null || !owner.equals(previous.session.userID)
+                    ? new JSONObject() : NativePush.object(previous.session.json);
             runtime.candidate = new ConnectionRouter.Candidate<>(previous.endpoint, previous.client, previous.health,
-                    new ConnectionRouter.Session(owner, object("user", user, "csrf", csrf,
+                    new ConnectionRouter.Session(owner, object("user", user, "csrf", csrf, "push_server_id", previousProfile.optString("push_server_id"),
                             "federation_targets", federationTargets, "asr", asrCapability).toString()));
         }
     }
@@ -6952,7 +6972,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
-        JSONObject target = NativePush.target(this, intent);
+        NativePush.Target target = NativePush.target(this, intent);
         if (target != null) { pushReturn = target; openPushReturn(); }
         captureMeetingReturn(intent);
         openNotificationMeeting();
@@ -6960,67 +6980,187 @@ public final class MainActivity extends Activity {
 
     private void openPushSettings() {
         if (pushSettingsDialog != null) return;
+        pushSettingsReturnScroll = appearanceDialog == null ? null : appearanceDialog.scrollPosition();
+        closeAppearance();
+        showPushSettings();
+    }
+
+    private void showPushSettings() {
         NativePush.prefs(this).edit().putString("language", locale()).apply();
         NativePush.channels(this);
-        NativeDialog dialog = new NativeDialog(ui, pushString(R.string.push_settings), ui.t("Close"));
-        pushSettingsDialog = dialog;
-        android.widget.Switch toggle = new android.widget.Switch(this);
-        toggle.setText(pushString(R.string.push_enable)); toggle.setChecked(NativePush.enabled(this));
-        dialog.body.addView(toggle);
-        TextView status = ui.text(pushSettingsStatus(), 13, ui.muted);
-        pushSettingsStatusView = status;
-        dialog.body.addView(status);
-        toggle.setOnCheckedChangeListener((button, enabled) -> {
+        NativePushSettings dialog = new NativePushSettings(ui, enabled -> {
             NativePush.prefs(this).edit().putBoolean("enabled", enabled).apply();
-            if (enabled && Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED)
-                requestPermissions(new String[] {android.Manifest.permission.POST_NOTIFICATIONS}, NativePush.PERMISSION);
+            if (enabled && !NativePush.permitted(this)) requestPushPermission();
             syncPushSubscriptions();
+        }, (id, enabled) -> {
+            if (!NativePush.setServerEnabled(this, id, enabled)) {
+                refreshPushSettings();
+                Toast.makeText(this, pushString(R.string.push_save_failed), Toast.LENGTH_LONG).show();
+                return;
+            }
+            if (!enabled) cancelPushReturn(id);
+            syncPushSubscriptions();
+        }, this::requestPushPermission, () -> openSystemPushSettings(""), this::openSystemPushSettings);
+        pushSettingsDialog = dialog;
+        dialog.bind(pushSettingsState());
+        dialog.setOnDismissListener(ignored -> {
+            if (pushSettingsDialog != dialog) return;
+            pushSettingsDialog = null;
+            updatePushView();
+            Integer scroll = pushSettingsReturnScroll;
+            pushSettingsReturnScroll = null;
+            if (!destroyed && scroll != null) openAppearance(scroll);
         });
-        dialog.actions.addView(ui.quietButton(pushString(R.string.push_system), () -> startActivity(
-                new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, getPackageName()))));
-        dialog.actions.addView(ui.quietButton(ui.t("Close"), dialog::dismiss));
-        dialog.setOnDismissListener(ignored -> { pushSettingsStatusView = null; pushSettingsDialog = null; });
         dialog.show();
+        updatePushView();
     }
 
     private void bindPushSettings(LinearLayout body) {
-        body.addView(ui.quietButton(pushString(R.string.push_settings), this::openPushSettings));
+        LinearLayout row = ui.row();
+        row.setPadding(ui.dp(14), ui.dp(16), ui.dp(14), ui.dp(16));
+        row.setMinimumHeight(ui.dp(96));
+        row.setBackground(ui.states(ui.soft, 12, ui.line, ui.controlActive, ui.soft));
+        android.widget.ImageView bell = new android.widget.ImageView(this);
+        bell.setImageDrawable(NativeIcons.drawable(this, "bell", ui.text, ui.dp(20)));
+        bell.setPadding(ui.dp(7), ui.dp(7), ui.dp(7), ui.dp(7));
+        bell.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        LinearLayout.LayoutParams icon = new LinearLayout.LayoutParams(ui.dp(34), ui.dp(34));
+        icon.setMarginEnd(ui.dp(12)); row.addView(bell, icon);
+        LinearLayout labels = ui.column(); labels.addView(ui.bold(pushString(R.string.push_settings), 14));
+        TextView help = ui.text(pushString(R.string.push_entry_help), 12, ui.muted);
+        ui.fixedLineHeight(help, 1.5f);
+        LinearLayout.LayoutParams helpParams = new LinearLayout.LayoutParams(-1, -2); helpParams.topMargin = ui.dp(5);
+        labels.addView(help, helpParams);
+        pushSettingsEntryStatus = ui.text(pushSettingsSummary(), 11, ui.muted);
+        pushSettingsEntryStatus.setPadding(0, ui.dp(6), 0, 0); labels.addView(pushSettingsEntryStatus);
+        LinearLayout.LayoutParams labelParams = new LinearLayout.LayoutParams(0, -2, 1); labelParams.setMarginEnd(ui.dp(8));
+        row.addView(labels, labelParams);
+        android.widget.ImageView arrow = new android.widget.ImageView(this);
+        arrow.setImageDrawable(NativeIcons.drawable(this, "chevron_right", ui.muted, ui.dp(16)));
+        arrow.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO); row.addView(arrow, new LinearLayout.LayoutParams(ui.dp(20), ui.dp(20)));
+        row.setFocusable(true); ui.buttonKeys(row); row.setOnClickListener(view -> openPushSettings());
+        androidx.core.view.ViewCompat.setScreenReaderFocusable(row, true);
+        LinearLayout.LayoutParams entryParams = new LinearLayout.LayoutParams(-1, -2); entryParams.topMargin = ui.dp(24);
+        body.addView(row, entryParams);
+        pushSettingsEntry = row;
+    }
+
+    private void requestPushPermission() {
+        if (pushPermissionPending) return;
+        String permission = android.Manifest.permission.POST_NOTIFICATIONS;
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(permission) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            boolean rationale = shouldShowRequestPermissionRationale(permission);
+            if (rationale || !getPreferences(MODE_PRIVATE).getBoolean("push_permission_blocked", false)) {
+                pushPermissionPending = true;
+                pushPermissionHadRationale = rationale;
+                requestPermissions(new String[] {permission}, NativePush.PERMISSION);
+                return;
+            }
+        }
+        openSystemPushSettings("");
+    }
+
+    private void openSystemPushSettings(String channel) {
+        if (!channel.isEmpty() && launchPushSettings(new Intent(android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                .putExtra(android.provider.Settings.EXTRA_CHANNEL_ID, channel))) return;
+        if (!launchPushSettings(new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)))
+            Toast.makeText(this, pushString(R.string.push_system_unavailable), Toast.LENGTH_LONG).show();
+    }
+
+    private boolean launchPushSettings(Intent intent) {
+        try {
+            startActivity(intent.putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, getPackageName()));
+            return true;
+        } catch (android.content.ActivityNotFoundException | SecurityException unavailable) { return false; }
     }
 
     private String pushString(int id) { return NativePush.text(this, locale(), id); }
 
-    private String pushSettingsStatus() {
-        if (!NativePush.enabled(this)) return pushString(R.string.push_disabled);
-        if (!NativePush.permitted(this)) return pushString(R.string.push_denied);
-        StringBuilder text = new StringBuilder();
-        for (ServerProfiles.Server server : serverProfiles.entries) if (server.enabled && (server.account.length() != 0 || pushLogin(server) != null)) {
-            if (text.length() > 0) text.append('\n');
-            PushAttempt attempt = pushAttempts.get(server.id);
-            text.append(server.displayName()).append(": ").append(pushString(attempt == null ? R.string.push_pending : attempt.status));
+    private String pushSettingsSummary() { return NativePushSettings.summary(this, locale(), pushSettingsState()); }
+
+    private void refreshPushSettings() {
+        if (pushSettingsEntryStatus == null && pushSettingsDialog == null) return;
+        NativePushSettings.State state = pushSettingsState();
+        if (pushSettingsEntryStatus != null) pushSettingsEntryStatus.setText(NativePushSettings.summary(this, locale(), state));
+        if (pushSettingsDialog != null) pushSettingsDialog.bind(state);
+    }
+
+    private record PushRowStatus(int title, int detail, boolean ready, boolean problem) {
+        PushRowStatus(int title, int detail) { this(title, detail, false, false); }
+    }
+
+    private PushRowStatus pushRowStatus(ServerProfiles.Server server, boolean enabled, boolean permitted, boolean channelsOpen, boolean allowed) {
+        if (!enabled) return new PushRowStatus(R.string.push_disabled, R.string.push_global_off);
+        if (!server.enabled) return new PushRowStatus(R.string.push_server_paused, R.string.push_server_paused_help);
+        if (!allowed) return new PushRowStatus(R.string.push_server_muted, R.string.push_server_muted_help);
+        if (server.trusted() && trustedProfileRevoked(server))
+            return new PushRowStatus(R.string.push_access_ended, R.string.push_trusted_access_help, false, true);
+        if (!permitted) return new PushRowStatus(R.string.push_permission_title, R.string.push_denied);
+        if (server.trusted() && !trustedProfileCurrent(server))
+            return new PushRowStatus(R.string.push_trust_pending, R.string.push_trust_pending_help);
+        PushLogin login = pushLogin(server);
+        if (login == null) {
+            if (server.account.optString("id").isEmpty()) return new PushRowStatus(R.string.push_waiting_login,
+                    server.trusted() ? R.string.push_trusted_login_help : R.string.push_login_help);
+            return new PushRowStatus(R.string.push_waiting_connection, R.string.push_connection_help);
         }
-        return text.toString();
+        PushAttempt attempt = pushAttempts.get(server.id);
+        if (attempt == null || !attempt.subscription.login.equals(login) || attempt.status == R.string.push_pending)
+            return new PushRowStatus(R.string.push_syncing, R.string.push_syncing_help);
+        if (attempt.status != R.string.push_ready)
+            return new PushRowStatus(R.string.push_unavailable, R.string.push_unavailable_help, false, true);
+        return channelsOpen ? new PushRowStatus(R.string.push_ready, 0, true, false)
+                : new PushRowStatus(R.string.push_registered, R.string.push_all_channels_blocked);
+    }
+
+    private NativePushSettings.State pushSettingsState() {
+        boolean enabled = NativePush.enabled(this), permitted = NativePush.permitted(this);
+        java.util.Set<String> blocked = NativePush.blockedChannels(this);
+        java.util.ArrayList<NativePushSettings.Server> servers = new java.util.ArrayList<>();
+        for (ServerProfiles.Server server : serverProfiles.entries) {
+            boolean allowed = NativePush.serverEnabled(this, server.id);
+            PushRowStatus status = pushRowStatus(server, enabled, permitted, blocked.size() < 3, allowed);
+            String account = server.account.optString("username");
+            if (account.isEmpty()) account = server.account.optString("nickname");
+            String source = "";
+            if (server.trusted()) {
+                ServerProfiles.Server owner = serverProfiles.entries.stream().filter(entry -> entry.id.equals(server.federationSource)).findFirst().orElse(null);
+                source = owner == null ? pushString(R.string.push_trusted_source_unknown) : String.format(java.util.Locale.forLanguageTag(locale()), pushString(R.string.push_trusted_source), owner.displayName());
+            }
+            servers.add(new NativePushSettings.Server(server.id, server.displayName(), account, source, server.trusted(), allowed,
+                    pushString(status.title), status.detail == 0 ? "" : pushString(status.detail), status.ready, status.problem));
+        }
+        servers.sort((first, second) -> first.name().compareToIgnoreCase(second.name()));
+        return new NativePushSettings.State(enabled, permitted, blocked, servers);
     }
 
     private PushLogin pushLogin(ServerProfiles.Server server) {
         Client source;
-        String account, auth;
+        String account, auth, identity = "";
+        ServerRuntime runtime = serverRuntimes.get(server.id);
+        ConnectionRouter.Candidate<Client> candidate = runtime == null ? null : runtime.candidate;
         if (server.id.equals(serverProfiles.selected)) {
             if (user == null || routeLoginRequired || restoringSession) return null;
             source = client; account = user.optString("id"); auth = csrf;
+            if (candidate != null && candidate.client == source && candidate.session != null && account.equals(candidate.session.userID)) {
+                JSONObject profile = NativePush.object(candidate.session.json);
+                if (auth.equals(profile.optString("csrf"))) identity = profile.optString("push_server_id");
+            }
         } else {
-            ServerRuntime runtime = serverRuntimes.get(server.id);
-            ConnectionRouter.Candidate<Client> candidate = runtime == null ? null : runtime.candidate;
             if (candidate == null || candidate.session == null || !server.plan.origin(candidate.endpoint.mode).equals(candidate.endpoint.origin)) return null;
             source = candidate.client; account = candidate.session.userID;
-            auth = NativePush.object(candidate.session.json).optString("csrf");
+            JSONObject profile = NativePush.object(candidate.session.json);
+            auth = profile.optString("csrf"); identity = profile.optString("push_server_id");
         }
-        return source == null || account.isEmpty() || auth.isEmpty() ? null : new PushLogin(server.id, account, source.serverURL(), source, auth);
+        if (!identity.matches("[a-z2-7]{52}")) identity = "";
+        return source == null || account.isEmpty() || auth.isEmpty() ? null : new PushLogin(server.id, account, source.serverURL(), identity, source, auth);
     }
 
     private java.util.concurrent.CompletableFuture<Void> unsubscribePush(ServerProfiles.Server server) {
         PushLogin login = pushLogin(server);
         cancelPushAttempt(server.id);
-        NativePush.revoke(this, server.id, login == null ? "" : login.account, login == null ? "" : login.origin);
+        cancelPushReturn(server.id);
+        NativePush.revoke(this, server.id);
         return login == null ? java.util.concurrent.CompletableFuture.completedFuture(null)
                 : flushPushRevocations(login, NativePush.revocations(this));
     }
@@ -7031,7 +7171,7 @@ public final class MainActivity extends Activity {
         long now = android.os.SystemClock.elapsedRealtime();
         String loc = locale();
         for (NativePush.Revocation pending : revocations) {
-            if (!pending.matches(login.server, login.account, login.origin)) continue;
+            if (!pending.matches(login.account, login.origin, login.identity)) continue;
             PushRevocationAttempt previous = pushRevocationAttempts.get(pending.route());
             if (previous != null && !previous.done.isDone()) { requests.add(previous.done); continue; }
             if (previous != null && previous.login.equals(login) && now < previous.retryAt) continue;
@@ -7043,12 +7183,13 @@ public final class MainActivity extends Activity {
             requests.add(done);
             pushWorker.execute(() -> {
                 try {
-                    if (NativePush.revoking(this, pending.route())) {
+                    if (NativePush.revoking(this, pending)) {
                         try {
-                            request(login.client, "/push/android/unsubscribe", object("route", pending.route()), login.csrf, loc);
-                            NativePush.revoked(this, pending.route());
-                        } catch (ApiFailure failure) {
-                            if (failure.status == 404 || failure.status == 410) NativePush.revoked(this, pending.route());
+                            JSONObject input = object("route", pending.route());
+                            if (!pending.identity().isEmpty()) NativeChatState.put(input, "expected_push_server_id", pending.identity());
+                            Object response = request(login.client, "/push/android/unsubscribe", input, login.csrf, loc);
+                            if (response instanceof JSONObject confirmed && Boolean.FALSE.equals(confirmed.opt("subscribed")))
+                                NativePush.revoked(this, pending);
                         } catch (Exception ignored) { /* Retry when the matching login is available. */ }
                     }
                 } finally {
@@ -7070,7 +7211,7 @@ public final class MainActivity extends Activity {
         if (destroyed || !foreground) return;
         boolean enabled = NativePush.enabled(this);
         for (ServerProfiles.Server server : serverProfiles.entries) {
-            if (!enabled || !server.enabled || server.trusted() && trustedProfileRevoked(server)) unsubscribePush(server);
+            if (!enabled || !NativePush.serverEnabled(this, server.id) || !server.enabled || server.trusted() && trustedProfileRevoked(server)) unsubscribePush(server);
         }
         List<NativePush.Revocation> pending = NativePush.revocations(this);
         boolean subscribe = enabled && NativePush.permitted(this);
@@ -7081,19 +7222,16 @@ public final class MainActivity extends Activity {
             if (!server.enabled) continue;
             PushLogin login = pushLogin(server);
             if (login != null) flushPushRevocations(login, pending);
-            if (!subscribe || login == null || server.trusted() && !trustedProfileCurrent(server)) {
+            if (!subscribe || !NativePush.serverEnabled(this, server.id) || login == null || server.trusted() && !trustedProfileCurrent(server)) {
                 cancelPushAttempt(server.id);
                 continue;
             }
-            JSONObject route = NativePush.route(this, server.id, login.account, server.displayName(), login.origin);
+            JSONObject route = NativePush.route(this, server.id, login.account, server.displayName(), login.origin, login.identity);
             if (route == null) continue;
             boolean changed = false;
             for (JSONObject note : NativePush.pending(this, server.id)) changed |= acceptPushNote(server.id, note);
             if (changed) main.post(this::renderNavigation);
-            // Re-enabling may reuse a revoking route with a new local key. The
-            // process request lane orders the replacement after any in-flight delete.
             String id = route.optString("route");
-            pushRevocationAttempts.remove(id);
             PushSubscription subscription = new PushSubscription(login, id, loc);
             long now = android.os.SystemClock.elapsedRealtime();
             PushAttempt previous = pushAttempts.get(server.id);
@@ -7104,14 +7242,17 @@ public final class MainActivity extends Activity {
             pushWorker.execute(() -> {
                 if (!pushActive(attempt)) return;
                 try {
-                    NativePush.FirebaseConfig config = NativePush.FirebaseConfig.parse(pushRequest(subscription, "config", object("package", getPackageName())));
-                    main.post(() -> fetchPushToken(server, attempt, config));
+                    Object response = pushRequest(subscription, "config", object("package", getPackageName()));
+                    NativePush.FirebaseConfig config = NativePush.FirebaseConfig.parse(response);
+                    String identity = pushServerIdentity((JSONObject) response);
+                    if (!login.identity.isEmpty() && !login.identity.equals(identity)) throw new IOException("Notification server identity changed");
+                    main.post(() -> fetchPushToken(server, attempt, config, identity));
                 } catch (Exception ignored) {
                     main.post(() -> finishPushAttempt(server, attempt, false));
                 }
             });
         }
-        if (pushSettingsStatusView != null) pushSettingsStatusView.setText(pushSettingsStatus());
+        refreshPushSettings();
     }
 
     private void cancelPushAttempt(String server) {
@@ -7129,7 +7270,7 @@ public final class MainActivity extends Activity {
     }
 
     private boolean pushCurrent(ServerProfiles.Server server, PushAttempt attempt) {
-        return pushActive(attempt) && pushAttempts.get(server.id) == attempt && server.enabled
+        return pushActive(attempt) && NativePush.serverEnabled(this, server.id) && pushAttempts.get(server.id) == attempt && server.enabled
                 && (!server.trusted() || trustedProfileCurrent(server)) && attempt.subscription.login.equals(pushLogin(server));
     }
 
@@ -7140,11 +7281,18 @@ public final class MainActivity extends Activity {
         return decodeResponse(login.client.request("POST", "/api/push/android/" + action, input.toString(), login.csrf, subscription.language));
     }
 
-    private void fetchPushToken(ServerProfiles.Server server, PushAttempt attempt, NativePush.FirebaseConfig config) {
+    private String pushServerIdentity(JSONObject profile) throws IOException {
+        String id = profile.optString("push_server_id");
+        if (id.isEmpty()) return "";
+        if (!id.matches("[a-z2-7]{52}")) throw new IOException("Invalid notification server identity");
+        return id;
+    }
+
+    private void fetchPushToken(ServerProfiles.Server server, PushAttempt attempt, NativePush.FirebaseConfig config, String identity) {
         if (!pushCurrent(server, attempt)) return;
         if (!NativePush.enabled(this) || !NativePush.permitted(this)) { finishPushAttempt(server, attempt, false); return; }
         String id = attempt.subscription.route;
-        JSONObject route = NativePush.bindProject(this, server.id, id, config.projectID());
+        JSONObject route = NativePush.bindProject(this, server.id, id, config.projectID(), identity);
         if (route == null) { finishPushAttempt(server, attempt, false); return; }
         try {
             // Named apps do not emit onNewToken. Explicitly recheck during each
@@ -7160,6 +7308,8 @@ public final class MainActivity extends Activity {
     private void subscribePush(ServerProfiles.Server server, PushAttempt attempt, JSONObject route, NativePush.Registration registration) {
         String id = attempt.subscription.route, key = route.optString("key"), project = registration.config().projectID();
         JSONObject input = object("route", id, "key", key, "token", registration.token(), "language", attempt.subscription.language, "project_id", project);
+        String identity = route.optString("identity");
+        if (!identity.isEmpty()) NativeChatState.put(input, "expected_push_server_id", identity);
         pushWorker.execute(() -> {
             boolean success = false, expired = false;
             try {
@@ -7183,12 +7333,12 @@ public final class MainActivity extends Activity {
         if (!pushCurrent(server, attempt)) return;
         attempt.status = accepted ? R.string.push_ready : R.string.push_unavailable;
         attempt.retryAt = android.os.SystemClock.elapsedRealtime() + (accepted ? PUSH_REVALIDATE_MILLIS : PUSH_RETRY_MILLIS);
-        if (pushSettingsStatusView != null) pushSettingsStatusView.setText(pushSettingsStatus());
+        refreshPushSettings();
     }
 
     private NativePush.Viewed pushView() {
         String account = user == null ? "" : user.optString("id");
-        if (!foreground || destroyed || !hasWindowFocus() || settingsOpen || sidebarPageDeferred || drawer != null
+        if (!foreground || destroyed || !hasWindowFocus() || settingsOpen || pushSettingsDialog != null || sidebarPageDeferred || drawer != null
                 || routeLoginRequired || restoringSession || account.isEmpty()) return NativePush.Viewed.NONE;
         return new NativePush.Viewed(serverProfiles.selected, account, peoplePanel == null ? chatID : "",
                 peoplePanel == null ? "" : inbox.active);
@@ -7209,13 +7359,30 @@ public final class MainActivity extends Activity {
         return false;
     }
 
+    private void cancelPushReturn(String server) {
+        if (pushReturn != null && server.equals(pushReturn.note().optString("server"))) pushReturn = null;
+        if (pushChatLookup != null && server.equals(pushChatLookup.target().note().optString("server"))) pushChatLookup = null;
+    }
+
+    private void closePushSettingsForNavigation() {
+        pushSettingsReturnScroll = null;
+        NativePushSettings dialog = pushSettingsDialog;
+        pushSettingsDialog = null;
+        if (dialog != null) {
+            dialog.setOnDismissListener(null);
+            dialog.dismiss();
+        }
+        closeAppearance();
+    }
+
     private void openPushReturn() {
-        JSONObject note = pushReturn;
-        if (note == null || !foreground || ui == null || destroyed) return;
+        NativePush.Target pending = pushReturn;
+        if (pending == null || !foreground || ui == null || destroyed) return;
+        JSONObject note = pending.note();
         String id = note.optString("server"), account = note.optString("user");
         ServerProfiles.Server server = serverProfiles.entries.stream().filter(saved -> saved.id.equals(id) && saved.enabled).findFirst().orElse(null);
-        if (server == null || !NativePush.currentRoute(this, id, note.optString("route"))
-                || server.trusted() && trustedProfileRevoked(server)) { pushReturn = null; return; }
+        if (server == null || !NativePush.currentTarget(this, pending)
+                || server.trusted() && trustedProfileRevoked(server)) { cancelPushReturn(id); return; }
         if (server.trusted() && !trustedProfileCurrent(server)) return;
         if (!id.equals(serverProfiles.selected)) {
             selectServer(id, null, server.trusted() ? NativeFederation.tabKey(server.federationSource, server.federationTarget) : "");
@@ -7229,18 +7396,18 @@ public final class MainActivity extends Activity {
             // current snapshot settle its default selection before opening ours.
             if (pushNavigationEpoch != authEpoch) return;
             if (client == null) return;
-            PushChatLookup lookup = new PushChatLookup(note, generation, authEpoch);
+            PushChatLookup lookup = new PushChatLookup(pending, generation, authEpoch);
             if (lookup.equals(pushChatLookup)) return;
             pushChatLookup = lookup;
             int selection = selectionEpoch;
             // 侧栏不包含委派子会话；由当前登录直接验证目标会话的访问权限。
             api("/chats/" + Uri.encode(targetChat), null, value -> {
                 if (!finishPushChatLookup(lookup, true) || selection != selectionEpoch) return;
-                if (!NativePush.currentRoute(this, id, note.optString("route")) || !server.enabled
-                        || server.trusted() && !trustedProfileCurrent(server)) return;
+                if (!server.enabled || server.trusted() && !trustedProfileCurrent(server)) return;
                 if (!(value instanceof JSONObject target) || !targetChat.equals(target.optString("id"))) return;
                 String project = target.optString("project_id");
                 if (project.isEmpty()) return;
+                closePushSettingsForNavigation();
                 closePeople(false);
                 closeProjectPlugin();
                 openChat(targetChat, project);
@@ -7248,19 +7415,25 @@ public final class MainActivity extends Activity {
                     error instanceof ApiFailure failure && (failure.status == 403 || failure.status == 404 || failure.status == 410)));
         } else {
             pushReturn = null;
-            if (!peer.isEmpty()) openPeople(peer);
+            if (!peer.isEmpty()) {
+                closePushSettingsForNavigation();
+                openPeople(peer);
+            }
         }
     }
 
     private boolean finishPushChatLookup(PushChatLookup lookup, boolean consume) {
         if (pushChatLookup != lookup) return false;
         pushChatLookup = null;
-        JSONObject note = lookup.note();
-        if (pushReturn != note || !foreground || destroyed || routeLoginRequired || restoringSession
-                || pushNavigationEpoch != authEpoch || user == null || !note.optString("user").equals(user.optString("id"))
+        NativePush.Target pending = lookup.target();
+        JSONObject note = pending.note();
+        if (pushReturn != pending || !foreground || destroyed || routeLoginRequired || restoringSession
+                || lookup.connection() != generation || lookup.login() != authEpoch || pushNavigationEpoch != authEpoch
+                || user == null || !note.optString("user").equals(user.optString("id"))
                 || !note.optString("server").equals(serverProfiles.selected)) return false;
-        if (consume) pushReturn = null;
-        return true;
+        boolean current = NativePush.currentTarget(this, pending);
+        if (consume || !current) pushReturn = null;
+        return current;
     }
 
     private void openNotificationMeeting() {
@@ -7891,7 +8064,17 @@ public final class MainActivity extends Activity {
     @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == NativePush.PERMISSION) {
-            if (!NativePush.permitted(this)) Toast.makeText(this, pushString(R.string.push_denied), Toast.LENGTH_LONG).show();
+            boolean granted = grantResults.length == 1 && grantResults[0] == android.content.pm.PackageManager.PERMISSION_GRANTED;
+            pushPermissionPending = false;
+            if (granted) getPreferences(MODE_PRIVATE).edit().remove("push_permission_blocked").apply();
+            else if (grantResults.length > 0 && Build.VERSION.SDK_INT >= 33) {
+                boolean rationale = shouldShowRequestPermissionRationale(android.Manifest.permission.POST_NOTIFICATIONS);
+                // A dismissed first prompt can report denial without setting the rationale bit.
+                boolean blocked = !rationale && pushPermissionHadRationale;
+                getPreferences(MODE_PRIVATE).edit().putBoolean("push_permission_blocked", blocked).apply();
+                if (blocked) Toast.makeText(this, pushString(R.string.push_denied), Toast.LENGTH_LONG).show();
+            }
+            pushPermissionHadRationale = false;
             syncPushSubscriptions();
             return;
         }
@@ -7961,6 +8144,10 @@ public final class MainActivity extends Activity {
             closeAppearance();
             return;
         }
+        if (pushSettingsDialog != null) {
+            pushSettingsDialog.dismiss();
+            return;
+        }
         if (settingsOpen) {
             closeSettings();
             return;
@@ -8022,6 +8209,11 @@ public final class MainActivity extends Activity {
             if (!inbox.active.isEmpty() && peoplePanel == null && !settingsOpen) openPeople(inbox.active);
         }
         if (composer != null && remoteAgents != null) updateComposer();
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        refreshPushSettings();
     }
 
     @Override public void onWindowFocusChanged(boolean focused) {
@@ -8094,7 +8286,11 @@ public final class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         if (NativePush.listener == pushListener) NativePush.listener = null;
-        if (pushSettingsDialog != null) pushSettingsDialog.dismiss();
+        if (pushSettingsDialog != null) {
+            pushSettingsDialog.setOnDismissListener(null);
+            pushSettingsDialog.dismiss();
+            pushSettingsDialog = null;
+        }
         closeProjectPlugin();
         if (remoteAgents != null) remoteAgents.reset();
         resetVoiceInput();

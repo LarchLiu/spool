@@ -32,7 +32,7 @@ const icons = {
   files_close:'PanelRightClose', file:'File', info:'Info', folder_git:'FolderGit2', git_branch:'GitBranch', git_commit:'GitCommitHorizontal', tag:'Tag',
   plus:'Plus', square_pen:'SquarePen', folder:'Folder', folder_open:'FolderOpen', files:'PanelRightOpen', file_list:'FolderTree',
   project_folder:'Folder', project_folder_open:'FolderOpen', columns:'Columns3', hash:'Hash', audio_lines:'AudioLines', list_todo:'ListTodo', list_tree:'ListTree',messages_square:'MessagesSquare',
-  people:'Users', user_plus:'UserPlus', attach:'Paperclip', settings:'Settings2', file_text:'FileText', clipboard_list:'ClipboardList', play:'Play', pause:'Pause', mic:'Mic',
+  people:'Users', user_plus:'UserPlus', attach:'Paperclip', bell:'Bell', settings:'Settings2', settings_gear:'Settings', file_text:'FileText', clipboard_list:'ClipboardList', play:'Play', pause:'Pause', mic:'Mic',
   voice_play:'Play', voice_pause:'Pause',
   file_code:'FileCode2', chevron_down:'ChevronDown', chevron_up:'ChevronUp',
   chevron_left:'ChevronLeft', chevron_right:'ChevronRight', download:'Download', upload:'Upload', log_out:'LogOut', key_round:'KeyRound', scan_qr_code:'ScanQrCode',
@@ -43,7 +43,7 @@ const icons = {
   book_open:'BookOpen', history:'History', file_pen:'FilePenLine', file_plus:'FilePlus2', file_x:'FileX2', crosshair:'Crosshair', arrow_up_right:'ArrowUpRight',
   goal:'Goal', lightbulb:'Lightbulb', bug:'Bug', repeat_2:'Repeat2', scan_search:'ScanSearch', package:'Package', command_terminal:'Terminal',
   keyboard:'Keyboard', pan:'Move', minus:'Minus', fit:'Scan', maximize_2:'Maximize2', fullscreen:'Maximize', fullscreen_exit:'Minimize',
-  escape:'CornerUpLeft', tab:'ArrowRightToLine', alt:'Option', shift:'ArrowBigUp', arrow_right:'ArrowRight', external_link:'ExternalLink',
+  escape:'CornerUpLeft', tab:'ArrowRightToLine', alt:'Option', shift:'ArrowBigUp', arrow_right:'ArrowRight', external_link:'ExternalLink', github:'Github',
 };
 function attrs(source) {
   return Object.fromEntries([...source.matchAll(/([\w:-]+)="([^"]*)"/g)].map(m => [m[1], m[2]]));

@@ -54,8 +54,8 @@ public class NativePushTest {
         JSONObject first = NativePush.route(context, "server-a", "user-alice", "Home", "https://home.example");
         JSONObject second = NativePush.route(context, "server-b", "user-bobbb", "Work", "https://work.example");
         var legacy = encrypt(first, note("event-legacy", "completed", "user-alice"));
-        first = NativePush.bindProject(context, "server-a", first.getString("route"), "project-one");
-        second = NativePush.bindProject(context, "server-b", second.getString("route"), "project-two");
+        first = NativePush.bindProject(context, "server-a", first.getString("route"), "project-one", "");
+        second = NativePush.bindProject(context, "server-b", second.getString("route"), "project-two", "");
         assertFalse(NativePush.receive(context, legacy));
         var controller = org.robolectric.Robolectric.buildService(SpoolMessagingService.class).create();
         try {
@@ -66,6 +66,59 @@ public class NativePushTest {
             assertEquals(2, context.getSystemService(NotificationManager.class).getActiveNotifications().length);
             assertTrue(com.google.firebase.FirebaseApp.getApps(context).isEmpty());
         } finally { controller.destroy(); }
+    }
+    private Intent pushIntent(JSONObject note) {
+        return new Intent().setAction(NativePush.OPEN).putExtra("notice", NativePush.tag(note))
+                .setData(android.net.Uri.parse("spool-push:" + note.optString("route") + ":" + note.optString("id")));
+    }
+    @Test public void muteRejectsValidEventsAndClicksEvenBeforeRouteCleanup() throws Exception {
+        JSONObject route = NativePush.route(context, "server-a", "user-alice", "Home", "https://home.example");
+        JSONObject delivered = note("event-first", "completed", "user-alice");
+        assertTrue(NativePush.receive(context, encrypt(route, delivered)));
+        JSONObject saved = NativePush.pending(context, "server-a").get(0);
+        assertTrue(NativePush.currentNotice(context, saved));
+        Intent click = pushIntent(saved);
+        assertNotNull(NativePush.target(context, click));
+        Map<String, String> next = encrypt(route, note("event-later", "completed", "user-alice").put("sent_at", delivered.getLong("sent_at") + 1));
+
+        // Leave the route and notice valid to isolate the mute guard from removal.
+        NativePush.prefs(context).edit().putBoolean("muted:server-a", true).commit();
+        assertTrue(NativePush.currentRoute(context, "server-a", route.getString("route")));
+        assertEquals(1, NativePush.pending(context, "server-a").size());
+        assertFalse(NativePush.currentNotice(context, saved));
+        assertNull(NativePush.target(context, click));
+        assertFalse(NativePush.receive(context, next));
+        NativePush.prefs(context).edit().remove("muted:server-a").commit();
+        assertTrue(NativePush.receive(context, next));
+        assertNull("Old clicks must not open newer events with the same tag", NativePush.target(context, click));
+    }
+    @Test public void failedMuteWriteRestoresTheLiveRouteAndNotification() throws Exception {
+        JSONObject route = NativePush.route(context, "server-a", "user-alice", "Home", "https://home.example");
+        assertTrue(NativePush.receive(context, encrypt(route, note("event-live", "completed", "user-alice"))));
+        JSONObject saved = NativePush.pending(context, "server-a").get(0);
+        android.content.SharedPreferences prefs = NativePush.prefs(context);
+        java.util.Map<String, ?> before = prefs.getAll();
+        java.util.concurrent.atomic.AtomicBoolean failNext = new java.util.concurrent.atomic.AtomicBoolean(true);
+        Class<android.content.SharedPreferences> type = android.content.SharedPreferences.class;
+        Class<android.content.SharedPreferences.Editor> editorType = android.content.SharedPreferences.Editor.class;
+        android.content.SharedPreferences failing = type.cast(java.lang.reflect.Proxy.newProxyInstance(type.getClassLoader(),
+                new Class<?>[]{type}, (proxy, method, args) -> {
+                    if (!method.getName().equals("edit")) return method.invoke(prefs, args);
+                    var editor = prefs.edit();
+                    return java.lang.reflect.Proxy.newProxyInstance(editorType.getClassLoader(), new Class<?>[]{editorType}, (wrapped, operation, values) -> {
+                        Object result = operation.invoke(editor, values);
+                        if (operation.getName().equals("commit") && failNext.getAndSet(false)) return false;
+                        return result == editor ? wrapped : result;
+                    });
+                }));
+        assertFalse(NativePush.setServerEnabled(context, failing, "server-a", false));
+        assertEquals(before, prefs.getAll());
+        assertTrue(NativePush.currentNotice(context, saved));
+        assertEquals(1, context.getSystemService(NotificationManager.class).getActiveNotifications().length);
+        assertTrue(NativePush.setServerEnabled(context, "server-a", false));
+        assertTrue(NativePush.revoking(context, route.getString("route")));
+        assertFalse(NativePush.currentNotice(context, saved));
+        assertEquals(0, context.getSystemService(NotificationManager.class).getActiveNotifications().length);
     }
     @Test public void routesTwoServersAndUsesThreeChannels() throws Exception {
         JSONObject a = NativePush.route(context, "server-a", "user-alice", "Home", "https://home.example"), b = NativePush.route(context, "server-b", "user-bobbb", "Work", "https://work.example");
@@ -79,7 +132,8 @@ public class NativePushTest {
         assertTrue(NativePush.receive(context, encrypt(b, message)));
         assertEquals(3, manager.getActiveNotifications().length);
         assertNotNull(manager.getNotificationChannel(NativePush.APPROVALS)); assertNotNull(manager.getNotificationChannel(NativePush.MESSAGES));
-        JSONObject target = NativePush.target(context, new Intent().setAction(NativePush.OPEN).putExtra("notice", NativePush.tag(new JSONObject(message.toString()).put("server", "server-b"))));
+        JSONObject target = NativePush.target(context, pushIntent(new JSONObject(message.toString())
+                .put("server", "server-b").put("route", b.getString("route")))).note();
         assertEquals("server-b", target.getString("server")); assertEquals("user-charlie", target.getString("peer"));
     }
     @Test public void deduplicatesAndSuppressesOnlyTheViewedServerAndConversation() throws Exception {
@@ -102,7 +156,7 @@ public class NativePushTest {
         assertFalse(NativePush.receive(context, Map.of("route", valid.get("route"), "payload", Base64.encodeToString(bytes, B64))));
         assertTrue(NativePush.receive(context, encrypt(a, note("event-newer", "approval", "user-alice"))));
         assertFalse(NativePush.receive(context, encrypt(a, note("event-older", "completed", "user-alice").put("sent_at", System.currentTimeMillis() - 10000))));
-        NativePush.revoke(context, "server-a", "user-alice", "https://home.example"); assertFalse(NativePush.receive(context, valid));
+        NativePush.revoke(context, "server-a"); assertFalse(NativePush.receive(context, valid));
         NativePush.route(context, "server-a", "user-bobbb", "Home", "https://home.example"); assertFalse(NativePush.receive(context, valid));
     }
     @Test public void decryptsSharedWireFixtureAndBindsTheRoute() throws Exception {
@@ -127,20 +181,20 @@ public class NativePushTest {
         assertFalse(NativePush.receive(context, encrypt(route, note("event-optout", "failed", "user-alice"))));
         assertEquals(1, delivered[0]);
     }
-    @Test public void reenableReusesTheRevokingSlotWithADifferentKey() throws Exception {
+    @Test public void reenableKeepsPendingCleanupAndUsesAFreshRoute() throws Exception {
         JSONObject route = NativePush.route(context, "server-a", "user-alice", "Home", "https://home.example");
         String id = route.getString("route");
         Map<String, String> old = encrypt(route, note("event-old", "completed", "user-alice"));
-        NativePush.revoke(context, "server-a", "user-alice", "https://home.example");
+        NativePush.revoke(context, "server-a");
         assertTrue(NativePush.revoking(context, id));
         assertFalse(NativePush.receive(context, old));
         JSONObject changed = NativePush.route(context, "server-a", "user-bobbb", "Home", "https://home.example");
         assertNotEquals(id, changed.getString("route"));
         assertTrue(NativePush.revoking(context, id));
         JSONObject reenabled = NativePush.route(context, "server-a", "user-alice", "Home", "https://home.example");
-        assertEquals(id, reenabled.getString("route"));
+        assertNotEquals(id, reenabled.getString("route"));
         assertNotEquals(route.getString("key"), reenabled.getString("key"));
-        assertFalse(NativePush.revoking(context, id));
+        assertTrue(NativePush.revoking(context, id));
         assertFalse(NativePush.receive(context, old));
         assertTrue(NativePush.receive(context, encrypt(reenabled, note("event-current", "completed", "user-alice"))));
     }

@@ -64,7 +64,6 @@ final class NativeText {
             case "Answer": return "回答";
             case "Answered by {name}": return "{name} 提交了回答";
             case "App updates are available in release builds.": return "正式版 APK 支持应用更新。";
-            case "Appearance and language": return "外观与语言";
             case "Applied": return "已采纳";
             case "Applies to the next message. Context is preserved.": return "下条消息生效，聊天上下文保持不变。";
             case "Apply automatic mode settings": return "应用自动模式设置";
@@ -218,13 +217,13 @@ final class NativeText {
             case "Created files": return "创建文件";
             case "Created {path}": return "创建 {path}";
             case "Croodles": return "Croodles";
+            case "Current document": return "当前文档";
             default: return null;
         }
     }
 
     private static String chinese1(String key) {
         switch (key) {
-            case "Current document": return "当前文档";
             case "Current source file. It may differ from the Wiki source baseline.": return "当前源码文件，可能与 Wiki 的源码基线不同。";
             case "Current version: {version}": return "当前版本：{version}";
             case "Dark": return "深色";
@@ -424,13 +423,13 @@ final class NativeText {
             case "Meeting chunk exceeds the allowed duration": return "会议录音片段超过时长限制。";
             case "Meeting detail must be reloaded": return "请重新加载会议详情。";
             case "Meeting is unavailable": return "会议不可用。";
+            case "Meeting notes already use a different model selection": return "本场会议已使用另一组 Agent、模型或思考等级生成纪要和待办。";
             default: return null;
         }
     }
 
     private static String chinese2(String key) {
         switch (key) {
-            case "Meeting notes already use a different model selection": return "本场会议已使用另一组 Agent、模型或思考等级生成纪要和待办。";
             case "Meeting notes are unavailable": return "会议纪要不可用。";
             case "Meeting notes require exactly one backend: codex or claude": return "生成会议纪要和待办时必须选择一个 Agent：Codex 或 Claude Code。";
             case "Meeting suggestion is unavailable": return "这条会议待办建议已不可用。";
@@ -496,6 +495,7 @@ final class NativeText {
             case "Only group members can read these messages. New members do not receive earlier messages.": return "仅群成员可见，新加入的成员不会收到之前的消息。";
             case "Only selected members can see this group. No history is saved; the group closes when everyone disconnects.": return "仅所选成员可见。不保存聊天记录，所有成员断开连接后群聊自动关闭。";
             case "Only sending with another agent creates a new chat. The original chat stays unchanged.": return "仅选择不会创建聊天；使用另一个 Agent 发送消息时才创建新聊天，原聊天保持不变。";
+            case "Open GitHub repository": return "打开 GitHub 仓库";
             case "Open Wiki for {project}": return "打开 {project} 的 Wiki";
             case "Open authorization page": return "打开授权页面";
             case "Open child chat": return "打开子会话";
@@ -683,6 +683,8 @@ final class NativeText {
             case "Session directory is unavailable": return "会话目录已不可用";
             case "Set a goal to keep pursuing": return "设置一个持续推进的目标";
             case "Settings": return "设置";
+            case "App settings": return "应用设置";
+            case "Server settings": return "服务器设置";
             case "Share this phone": return "共享这部手机";
             case "Share this phone with adb on the server over wireless debugging, so agents there can install and debug apps on it. While it is shared, the server and every agent and program on it can control the phone.": return "通过无线调试把这部手机共享给服务器上的 adb，让那里的 agent 可以在手机上安装和调试应用。共享期间，服务器及其上的所有 agent 和程序都能控制这部手机。";
             case "Shared business domain": return "同一业务域";
@@ -1097,7 +1099,6 @@ final class NativeText {
             case "Answer": return "回答";
             case "Answered by {name}": return "{name} が回答しました";
             case "App updates are available in release builds.": return "アプリの更新は正式版 APK で利用できます。";
-            case "Appearance and language": return "外観と言語";
             case "Applied": return "反映済み";
             case "Applies to the next message. Context is preserved.": return "次のメッセージから適用されます。会話の文脈は保持されます。";
             case "Apply automatic mode settings": return "自動モードの設定を適用";
@@ -1251,13 +1252,13 @@ final class NativeText {
             case "Created files": return "ファイルを作成";
             case "Created {path}": return "{path} を作成";
             case "Croodles": return "Croodles";
+            case "Current document": return "現在のドキュメント";
             default: return null;
         }
     }
 
     private static String japanese1(String key) {
         switch (key) {
-            case "Current document": return "現在のドキュメント";
             case "Current source file. It may differ from the Wiki source baseline.": return "現在のソースファイルです。Wiki のソース基準とは異なる場合があります。";
             case "Current version: {version}": return "バージョン：{version}";
             case "Dark": return "ダーク";
@@ -1457,13 +1458,13 @@ final class NativeText {
             case "Meeting chunk exceeds the allowed duration": return "会議の録音チャンクが許可された長さを超えています。";
             case "Meeting detail must be reloaded": return "会議の詳細を再読み込みしてください。";
             case "Meeting is unavailable": return "会議を利用できません。";
+            case "Meeting notes already use a different model selection": return "この会議の議事録とタスクには、別のエージェント、モデル、または推論レベルが選択されています。";
             default: return null;
         }
     }
 
     private static String japanese2(String key) {
         switch (key) {
-            case "Meeting notes already use a different model selection": return "この会議の議事録とタスクには、別のエージェント、モデル、または推論レベルが選択されています。";
             case "Meeting notes are unavailable": return "会議の議事録を利用できません。";
             case "Meeting notes require exactly one backend: codex or claude": return "議事録とタスクを作成するには、Codex または Claude Code のいずれかを選択してください。";
             case "Meeting suggestion is unavailable": return "このタスク候補は利用できません。";
@@ -1529,6 +1530,7 @@ final class NativeText {
             case "Only group members can read these messages. New members do not receive earlier messages.": return "グループのメンバーのみ閲覧できます。新しいメンバーに以前のメッセージは届きません。";
             case "Only selected members can see this group. No history is saved; the group closes when everyone disconnects.": return "選択したメンバーにのみ表示されます。履歴は保存せず、全員が切断するとグループは閉じられます。";
             case "Only sending with another agent creates a new chat. The original chat stays unchanged.": return "選択だけでは作成せず、別のエージェントで送信したときに新しいチャットを作成します。元のチャットは変更されません。";
+            case "Open GitHub repository": return "GitHub リポジトリを開く";
             case "Open Wiki for {project}": return "{project} の Wiki を開く";
             case "Open authorization page": return "認証ページを開く";
             case "Open child chat": return "子チャットを開く";
@@ -1716,6 +1718,8 @@ final class NativeText {
             case "Session directory is unavailable": return "セッションディレクトリを利用できません";
             case "Set a goal to keep pursuing": return "継続して取り組む目標を設定";
             case "Settings": return "設定";
+            case "App settings": return "アプリ設定";
+            case "Server settings": return "サーバー設定";
             case "Share this phone": return "このスマートフォンを共有";
             case "Share this phone with adb on the server over wireless debugging, so agents there can install and debug apps on it. While it is shared, the server and every agent and program on it can control the phone.": return "ワイヤレスデバッグを使ってこのスマートフォンをサーバーの adb と共有し、サーバー上のエージェントがアプリをインストール・デバッグできるようにします。共有中は、サーバーとその上のすべてのエージェントやプログラムがこのスマートフォンを操作できます。";
             case "Shared business domain": return "同じ業務ドメイン";

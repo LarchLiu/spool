@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -104,6 +105,49 @@ func decryptAndroidFixture(t *testing.T, route, key, payload string) map[string]
 	}
 	return note
 }
+func TestAndroidPushRevocationUsesPersistentServerIdentity(t *testing.T) {
+	store := testStore(t)
+	app := NewApp(store, &fakeRunner{}, "", "")
+	t.Cleanup(func() { app.Close() })
+	user := testUser(t, store, "alice")
+	cookie, csrf := loginRequest(t, app, user.Username)
+	identityDir := filepath.Join(store.Root(), "relay")
+	assertIdentity := func(want string) {
+		t.Helper()
+		response := apiRequest(app, "GET", "/api/me", "", cookie, "")
+		var profile struct {
+			ID string `json:"push_server_id"`
+		}
+		if err := json.Unmarshal(response.Body.Bytes(), &profile); response.Code != 200 || err != nil || profile.ID != want {
+			t.Fatalf("/api/me status=%d identity=%q, want %q (decode: %v)", response.Code, profile.ID, want, err)
+		}
+	}
+	assertIdentity("")
+	if _, err := os.Stat(filepath.Join(identityDir, "identity.json")); !os.IsNotExist(err) {
+		t.Fatalf("reading identity must not create it: %v", err)
+	}
+	identity, err := relay.LoadIdentity(identityDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertIdentity(identity.ID()) // No active Relay is needed to identify the subscription store.
+	const route = "test-push-cleanup"
+	if _, err := store.db.Exec(`INSERT INTO android_push_subscriptions(route,user_id,token_hash,fcm_token,secret,language,updated_at) VALUES(?,?,?,?,?,?,?)`, route, user.ID, tokenHash(cookie.Value), "token", androidPushTestKey, "en", 1); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		id     string
+		status int
+		left   int
+	}{{strings.Repeat("a", 52), http.StatusConflict, 1}, {identity.ID(), http.StatusOK, 0}} {
+		response := apiRequest(app, "POST", "/api/push/android/unsubscribe", `{"route":"`+route+`","expected_push_server_id":"`+tc.id+`"}`, cookie, csrf)
+		var count int
+		if err := store.db.QueryRow(`SELECT COUNT(*) FROM android_push_subscriptions WHERE route=?`, route).Scan(&count); err != nil || response.Code != tc.status || count != tc.left {
+			t.Fatalf("unsubscribe status=%d, matching rows=%d, error=%v", response.Code, count, err)
+		}
+	}
+}
+
 func TestAndroidPushEncryptedCrossClientWireContract(t *testing.T) {
 	data, err := os.ReadFile("../../android/app/src/test/resources/push-notification.json")
 	if err != nil {

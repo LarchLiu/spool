@@ -9,12 +9,13 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import java.util.function.BiConsumer;
 
-/** Web AppearanceDialog shell with an extension slot for Android connection settings. */
+/** Native app settings shell, also used for the separate server connection settings. */
 final class NativeSettings extends Dialog {
     Content content;
     private NativeUi ui;
     NativeModalFrame modal;
     private ScrollView scroll;
+    private Integer pendingScroll;
     private final String version;
     private final BiConsumer<String, String> change;
     private final Runnable close;
@@ -48,7 +49,7 @@ final class NativeSettings extends Dialog {
     void bind(NativeUi ui, String theme, String language, java.util.function.Consumer<LinearLayout> additions) {
         if (this.ui != null) this.ui.dismissMenus();
         this.ui = ui;
-        int top = scroll == null ? 0 : scroll.getScrollY();
+        int top = scroll == null ? 0 : scrollPosition();
         content = new Content(ui, theme, language, version, change, close, appearanceOnly);
         content.setBackgroundColor(Color.TRANSPARENT);
         additions.accept(content.additions);
@@ -64,10 +65,23 @@ final class NativeSettings extends Dialog {
         modal = new NativeModalFrame(ui, NativeModalFrame.Profile.APPEARANCE, scroll, this::cancel);
         setContentView(modal);
         NativeModalFrame.prepare(this, ui, modal.profile);
+        if (top > 0) restorePosition(top, null);
+    }
+
+    int scrollPosition() { return pendingScroll == null ? scroll.getScrollY() : pendingScroll; }
+
+    void restorePosition(int top, android.view.View focus) {
+        pendingScroll = top;
         ScrollView current = scroll;
-        if (top > 0) current.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
+        current.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
             @Override public boolean onPreDraw() {
                 current.getViewTreeObserver().removeOnPreDrawListener(this);
+                if (scroll != current) return true;
+                pendingScroll = null;
+                if (focus != null) {
+                    focus.setFocusableInTouchMode(true);
+                    focus.requestFocus();
+                }
                 current.scrollTo(0, top);
                 return true;
             }
@@ -88,9 +102,9 @@ final class NativeSettings extends Dialog {
     @Override public void cancel() { close.run(); }
 
     static final class Content extends LinearLayout {
-        final LinearLayout heading, additions, versionRow, updates;
+        final LinearLayout heading, additions, versionInfo, versionRow, updates;
         final NativeAppearanceSection appearance;
-        final NativeUi.IconButton close;
+        final NativeUi.IconButton close, repository;
         final TextView version, title;
         Content(NativeUi ui, String theme, String language, String currentVersion,
                 BiConsumer<String, String> change, Runnable dismiss) {
@@ -103,7 +117,7 @@ final class NativeSettings extends Dialog {
             setPadding(ui.dp(25), ui.dp(25), ui.dp(25), ui.dp(25));
             setBackground(ui.shape(ui.elevated, 18, ui.borderStrong));
             heading = ui.row();
-            title = ui.bold(ui.t(appearanceOnly ? "Appearance and language" : "Settings"), 18);
+            title = ui.bold(ui.t("Settings"), 18);
             ui.fixedLineHeight(title, 7f / 6);
             heading.addView(title, new LayoutParams(0, -2, 1));
             close = ui.icon("close", 19, ui.t("Close settings"), dismiss);
@@ -119,9 +133,31 @@ final class NativeSettings extends Dialog {
             version = ui.text(ui.t("Current version: {version}", "version", currentVersion), 11, ui.muted);
             version.setMaxLines(1);
             ui.fixedLineHeight(version, 1.8f);
-            versionRow = ui.row();
+            versionInfo = ui.row();
+            repository = ui.icon("github", 16, ui.t("Open GitHub repository"), () -> {});
+            LayoutParams repositoryParams = new LayoutParams(ui.dp(32), ui.dp(32));
+            repositoryParams.setMarginEnd(ui.dp(4));
+            versionInfo.addView(repository, repositoryParams);
+            versionInfo.addView(version, new LayoutParams(-2, -2));
+            versionRow = new LinearLayout(ui.context) {
+                @Override protected void onMeasure(int widthSpec, int heightSpec) {
+                    int natural = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED);
+                    versionInfo.measure(natural, natural);
+                    int required = versionInfo.getMeasuredWidth() + ui.dp(12);
+                    if (getChildCount() > 1) {
+                        getChildAt(1).measure(natural, natural);
+                        required += getChildAt(1).getMeasuredWidth();
+                    }
+                    boolean stacked = MeasureSpec.getMode(widthSpec) != MeasureSpec.UNSPECIFIED
+                            && required > MeasureSpec.getSize(widthSpec);
+                    setOrientation(stacked ? VERTICAL : HORIZONTAL);
+                    LayoutParams infoParams = (LayoutParams) versionInfo.getLayoutParams();
+                    infoParams.width = stacked ? -1 : 0; infoParams.weight = stacked ? 0 : 1;
+                    super.onMeasure(widthSpec, heightSpec);
+                }
+            };
             versionRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
-            versionRow.addView(version, new LayoutParams(0, -2, 1));
+            versionRow.addView(versionInfo, new LayoutParams(0, -2, 1));
             LayoutParams versionParams = new LayoutParams(-1, -2);
             versionParams.topMargin = ui.dp(22);
             if (appearanceOnly) addView(versionRow, versionParams);
@@ -132,7 +168,9 @@ final class NativeSettings extends Dialog {
         void setUpdateView(NativeUpdateView view) {
             while (versionRow.getChildCount() > 1) versionRow.removeViewAt(1);
             updates.removeAllViews();
-            versionRow.addView(view.buttons, new LayoutParams(-2, -2));
+            LayoutParams buttons = new LayoutParams(-2, -2);
+            buttons.gravity = android.view.Gravity.END;
+            versionRow.addView(view.buttons, buttons);
             updates.addView(view, new LayoutParams(-1, -2));
         }
     }

@@ -80,7 +80,7 @@ public class MainActivityAppearanceTest {
             assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty()); assertTrue(h.io.jobs.isEmpty());
             change(h, "dark", "ja");
             assertSame(dialog, h.get("appearanceDialog")); assertTrue(dialog.isShowing());
-            assertTrue(text(dialog.content.heading).contains("外観と言語"));
+            assertTrue(text(dialog.content.heading).contains("設定"));
             assertTrue(dialog.content.appearance.language.isEnabled()); assertTrue(h.io.jobs.isEmpty());
             assertEquals("dark", h.activity.getPreferences(android.app.Activity.MODE_PRIVATE).getString("theme", ""));
             assertEquals("ja", h.activity.getPreferences(android.app.Activity.MODE_PRIVATE).getString("language", ""));
@@ -103,6 +103,14 @@ public class MainActivityAppearanceTest {
         try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(false)) {
             h.set("user", null); h.set("client", null); h.call("openAppearance"); idle();
             NativeSettings dialog = h.get("appearanceDialog"); View root = h.get("root");
+            assertNull(Shadows.shadowOf(h.activity).getNextStartedActivity());
+            dialog.content.repository.performClick();
+            android.content.Intent repository = Shadows.shadowOf(h.activity).getNextStartedActivity();
+            assertNotNull(repository);
+            assertEquals(android.content.Intent.ACTION_VIEW, repository.getAction());
+            assertEquals("https://github.com/LarchLiu/spool", repository.getDataString());
+            assertTrue(repository.hasCategory(android.content.Intent.CATEGORY_BROWSABLE));
+            assertNull(Shadows.shadowOf(h.activity).getNextStartedActivity());
             change(h, "dark", "zh-CN");
             assertEquals("dark", h.<String>get("theme")); assertEquals("zh-CN", h.<String>get("language"));
             assertTrue(dialog.content.appearance.language.isEnabled()); assertTrue(dialog.content.appearance.themes.getChildAt(1).isEnabled());
@@ -155,6 +163,7 @@ public class MainActivityAppearanceTest {
             assertEquals(120, original.scroll.getScrollY());
             h.call("openAppearance"); idle();
             NativeSettings dialog = h.get("appearanceDialog"); View decor = dialog.getWindow().getDecorView();
+            assertEquals("Settings", dialog.content.title.getText().toString());
             assertSame(original, h.get("sidebar"));
             change(h, "dark", "ja"); layout(h.get("root")); idle();
             assertSame(dialog, h.get("appearanceDialog")); assertSame(decor, dialog.getWindow().getDecorView()); assertTrue(dialog.isShowing());
@@ -163,6 +172,7 @@ public class MainActivityAppearanceTest {
             NativeSidebar updated = h.get("sidebar");
             assertEquals(120, updated.scroll.getScrollY());
             assertEquals(NativeText.translate("Close sidebar", "ja"), updated.brand.getChildAt(updated.brand.getChildCount() - 1).getContentDescription());
+            assertEquals(NativeText.translate("App settings", "ja"), updated.brand.getChildAt(updated.brand.getChildCount() - 2).getContentDescription());
             assertEquals("Draft behind appearance dialog", h.composer().input.getText().toString());
             h.call("closeAppearance"); assertSame(updated, h.get("sidebar"));
             assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty());
@@ -196,8 +206,12 @@ public class MainActivityAppearanceTest {
             assertNotNull(h.<NativeSidebar>get("sidebar").remote);
             Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(10000));
             while (!h.io.jobs.isEmpty()) { h.io.jobs.remove(0).run(); idle(); }
-            assertTrue("Remote desktop availability uses the existing WebSocket without HTTP polling",
-                    MainActivityGoalTest.ShadowClient.calls.stream().allMatch(call -> call.get(1).equals("/api/adb")));
+            for (java.util.List<String> call : MainActivityGoalTest.ShadowClient.calls) {
+                if (call.get(1).equals("/api/federation/agents")) {
+                    // The composer's independent call reports also refresh during this interval.
+                    assertEquals("calls", new org.json.JSONObject(call.get(2)).optString("operation"));
+                } else assertEquals("Remote desktop availability uses WebSocket events", "/api/adb", call.get(1));
+            }
             assertTrue(h.io.jobs.isEmpty());
             desktopEvent("{available:false}");
             assertNull(h.<NativeSidebar>get("sidebar").remote);

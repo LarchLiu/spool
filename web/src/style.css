@@ -5437,6 +5437,9 @@ option {
     width: 100vw;
     transform: translateX(105%);
   }
+  :root[data-desktop-platform="darwin"] .app > .file-sidebar .file-sidebar-header {
+    padding-left: calc(var(--desktop-controls-left, 80px) + 14px);
+  }
   .app > .sidebar.open,
   .app > .file-sidebar.open,
   .app.right-collapsed > .file-sidebar.open {

@@ -120,7 +120,7 @@ final class NativeSidebar extends LinearLayout {
         setOrientation(VERTICAL); setPadding(0, 0, ui.dp(1), 0); setBackgroundColor(ui.sidebar); setWillNotDraw(false);
         brand = ui.row(); brand.setPadding(ui.dp(18), 0, ui.dp(18), 0); brand.addView(ui.logo(32));
         TextView name = ui.text("Spool", 17, ui.text); ui.typography(name, 17, ui.text, 750); ui.fixedLineHeight(name, 20f / 17); name.setLetterSpacing(-.5f / 17);
-        LayoutParams label = new LayoutParams(0, -2, 1); label.setMarginStart(ui.dp(10)); brand.addView(name, label); brand.addView(ui.icon("palette", 18, ui.t("Appearance and language"), () -> { if (active) appearance.run(); })); brand.addView(ui.icon("close", 18, ui.t("Close sidebar"), () -> { if (active) close.run(); })); addView(brand, new LayoutParams(-1, ui.dp(49))); addView(ui.divider());
+        LayoutParams label = new LayoutParams(0, -2, 1); label.setMarginStart(ui.dp(10)); brand.addView(name, label); brand.addView(ui.icon("settings_gear", 18, ui.t("App settings"), () -> { if (active) appearance.run(); })); brand.addView(ui.icon("close", 18, ui.t("Close sidebar"), () -> { if (active) close.run(); })); addView(brand, new LayoutParams(-1, ui.dp(49))); addView(ui.divider());
         scroll = new ScrollView(ui.context); scroll.setVerticalScrollBarEnabled(false); scroll.setContentDescription(ui.t("Workspace"));
         navigation = ui.column(); navigation.setPadding(ui.dp(4), 0, ui.dp(4), ui.dp(24)); scroll.addView(navigation, new ScrollView.LayoutParams(-1, -2)); addView(scroll, new LayoutParams(-1, 0, 1));
         scroll.setOnScrollChangeListener((view, x, y, oldX, oldY) -> { if (active) state.scrollY = y; });
@@ -337,7 +337,7 @@ final class NativeSidebar extends LinearLayout {
             TextView name = ui.text(serverLabel, 12, ui.text); name.setSingleLine(true); name.setEllipsize(android.text.TextUtils.TruncateAt.END);
             footer.addView(name, new LayoutParams(0, -2, 1));
             if (!hasServer) return;
-            footer.addView(ui.icon("settings", 16, ui.t("Settings"), () -> { if (active) settings.run(); }));
+            footer.addView(ui.icon("settings", 16, ui.t("Server settings"), () -> { if (active) settings.run(); }));
             Button action = ui.quietButton(ui.t(connectionAction.isEmpty() ? "Sign in" : connectionAction), () -> { if (active && !connectionPending) login.run(); });
             action.setEnabled(!connectionPending); connection = action; footer.addView(action);
             return;
@@ -374,7 +374,7 @@ final class NativeSidebar extends LinearLayout {
             LayoutParams position = new LayoutParams(ui.dp(32), ui.dp(32)); position.setMarginStart(ui.dp(6));
             footer.addView(entry, position);
         }
-        LayoutParams action = new LayoutParams(ui.dp(32), ui.dp(32)); action.setMarginStart(ui.dp(10)); footer.addView(ui.icon("settings", 16, ui.t("Settings"), () -> { if (active) settings.run(); }), action);
+        LayoutParams action = new LayoutParams(ui.dp(32), ui.dp(32)); action.setMarginStart(ui.dp(10)); footer.addView(ui.icon("settings", 16, ui.t("Server settings"), () -> { if (active) settings.run(); }), action);
         LayoutParams exit = new LayoutParams(ui.dp(32), ui.dp(32)); exit.setMarginStart(ui.dp(10));
         NativeUi.IconButton signOut = ui.icon("log-out", 16, ui.t("Sign out"), () -> { if (active && authenticated) logout.run(); });
         signOut.setEnabled(authenticated); footer.addView(signOut, exit);

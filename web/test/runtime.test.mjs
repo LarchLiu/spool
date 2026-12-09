@@ -273,14 +273,27 @@ test("footer settings replaces appearance in desktop but preserves the browser c
   }));
   const browser = render();
   assert.match(browser, /^<button[^>]*aria-label="Appearance and language"/);
+  assert.match(browser, /lucide-palette/);
   assert.doesNotMatch(browser, /href=/);
   globalThis.spoolDesktop = true;
-  t.after(() => { delete globalThis.spoolDesktop; });
+  const originalLocation = Object.getOwnPropertyDescriptor(globalThis, "location");
+  t.after(() => {
+    delete globalThis.spoolDesktop;
+    if (originalLocation) Object.defineProperty(globalThis, "location", originalLocation);
+    else delete globalThis.location;
+  });
+  Object.defineProperty(globalThis, "location", { configurable: true, value: { pathname: "/" } });
   const desktop = render();
   assert.ok(desktop.includes(`href="${desktopSettingsPath}"`));
   assert.match(desktop, /aria-label="Settings"/);
+  assert.match(desktop, /lucide-settings"/);
+  assert.doesNotMatch(desktop, /lucide-settings2/);
   assert.doesNotMatch(desktop, /<button|<span>|Appearance and language/);
   assert.doesNotMatch(desktop, /desktop-settings-labeled/);
+  Object.defineProperty(globalThis, "location", { configurable: true, value: { pathname: `/web/${"a".repeat(52)}/` } });
+  const remote = render();
+  assert.match(remote, /lucide-settings2/);
+  assert.ok(remote.includes(`href="${desktopSettingsPath}"`));
 });
 
 test("desktop settings marks available and restart-pending updates with a localized dot", (t) => {
