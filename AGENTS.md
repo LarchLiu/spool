@@ -134,6 +134,10 @@ should call the production capability dispatcher with real grants, schema
 validation, approvals and storage, avoiding a new guest for every assertion.
 Do not duplicate authorization logic in test fixtures or share mutable grants.
 
+Keep browser smoke tests focused on a short user-visible flow. Cover permission
+and protocol matrices in backend tests; keep unrelated settings and detailed
+visual checks out of shared realtime scenarios.
+
 The wrapper prints wall time and exit status. `test-go` and `test-race` collect
 package and test timings from the same `go test -json` execution and print the
 slowest entries, excluding cached results and duplicate subtest totals. Pass
@@ -182,7 +186,6 @@ checkout-path requirement. For example:
 
 ```sh
 sh tools/run.sh web-test bun run --bun --cwd web test
-sh tools/run.sh browser bun web/test/session-files-smoke.mjs
 sh tools/run.sh dev make dev
 ```
 

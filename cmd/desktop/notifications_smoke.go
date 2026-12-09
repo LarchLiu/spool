@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"os"
-	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -21,43 +20,6 @@ import (
 
 	"spool/internal/workspace"
 )
-
-func (p *panel) smokeNotificationsOnly(report string, result chan<- error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
-	defer cancel()
-	err := func() error {
-		if _, err := p.service.Store.SaveUser(workspace.UserInput{Username: "smoke-person", Nickname: "Notification Receiver", Password: "smoke-password-123"}); err != nil {
-			return err
-		}
-		views := make(chan [2]*mygo.WebView, 1)
-		p.window.Update(func() { views <- [2]*mygo.WebView{p.chatView, p.settingsView} })
-		var ready [2]*mygo.WebView
-		select {
-		case ready = <-views:
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-		if ready[0] == nil || ready[1] == nil {
-			return fmt.Errorf("notification probe requires the desktop chat and settings pages")
-		}
-		if err := openSmokeLogin(ctx, ready[0].Page()); err != nil {
-			return err
-		}
-		if err := waitChatScript(ctx, ready[1].Page(), `return !!document.querySelector('.settings-sidebar');`); err != nil {
-			return err
-		}
-		if _, err := ready[1].Page().EvalContext(ctx, smokeSettingsReadyScript); err != nil {
-			return err
-		}
-		if err := p.probeDesktopNotifications(ctx, report); err != nil {
-			return err
-		}
-		data, _ := json.Marshal(map[string]any{"scope": "notifications", "version": mygo.App.Version(), "target": runtime.GOOS + "-" + runtime.GOARCH, "native": true, "notification_ui_responsive": true, "notification_event_driven": true})
-		return os.WriteFile(report, data, 0o600)
-	}()
-	result <- err
-	mygo.App.Quit()
-}
 
 // System WebViews may share cookies with an installed app. Keep their page
 // signed out; use isolated HTTP clients for both chat identities, inject only

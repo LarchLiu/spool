@@ -146,17 +146,8 @@ func runDesktop() (runErr error) {
 	development := mygo.IsDev()
 	root := flag.String("data-dir", workspace.DefaultDataDir(development), "Data directory (database in db/spool.sqlite)")
 	smoke := flag.String("release-smoke", "", "Probe the packaged desktop using fresh temporary data; write a JSON report")
-	smokeProbe := flag.String("smoke-probe", "", "Run a specific native probe (notifications, servers, server-startup, server-recovery, settings-startup, renderer, attachments, web-panel, meetings, kanban; requires --release-smoke)")
 	smokeHistoryPath := flag.String("smoke-release-history", "", "ReleaseHistory JSON fixture for --release-smoke screenshots only")
 	flag.Parse()
-	if *smokeProbe != "" && *smoke == "" {
-		return fmt.Errorf("--smoke-probe requires --release-smoke")
-	}
-	switch *smokeProbe {
-	case "", "notifications", "servers", "server-startup", "server-recovery", "settings-startup", "renderer", "attachments", "web-panel", "meetings", "kanban":
-	default:
-		return fmt.Errorf("unknown --smoke-probe: %s", *smokeProbe)
-	}
 	var smokeHistory *appupdate.ReleaseHistory
 	if *smokeHistoryPath != "" {
 		if *smoke == "" {
@@ -230,7 +221,7 @@ func runDesktop() (runErr error) {
 	}
 	defer service.Close()
 	devURL := os.Getenv("MYGO_DEV_URL")
-	if *smoke != "" && *smokeProbe != "server-startup" && *smokeProbe != "server-recovery" && *smokeProbe != "web-panel" {
+	if *smoke != "" {
 		devURL = ""
 	}
 	devFrontend, err := startDesktopDevFrontend(development, devURL, service.LocalWebURL)
@@ -239,15 +230,6 @@ func runDesktop() (runErr error) {
 	}
 	defer devFrontend.close()
 	p := &panel{service: service, devFrontend: devFrontend, sessionsEphemeral: *smoke != "", tab: "Service", project: workspace.Project{AllowExternalFiles: true}, members: map[string]bool{}, agentPaths: map[chatmodel.Backend]string{}, agentEnabled: map[chatmodel.Backend]bool{}}
-	var startupProbe *desktopServerStartupProbe
-	if *smokeProbe == "server-startup" || *smokeProbe == "server-recovery" {
-		startupProbe, err = prepareDesktopServerStartupProbe(p)
-		if err != nil {
-			return err
-		}
-		startupProbe.recoveryOnly = *smokeProbe == "server-recovery"
-		defer startupProbe.close()
-	}
 	if err = p.prepareDesktopServers(); err != nil {
 		return err
 	}
@@ -264,13 +246,6 @@ func runDesktop() (runErr error) {
 					p.meetingRecorder.shutdown()
 				}
 			}()
-		}
-	}
-	var meetingProbe workspace.Project
-	if *smokeProbe == "meetings" {
-		meetingProbe, err = prepareDesktopMeetingSmoke(service)
-		if err != nil {
-			return err
 		}
 	}
 	if *smoke != "" {
@@ -386,9 +361,6 @@ func runDesktop() (runErr error) {
 			log.Printf("event=desktop_settings_failed error=%q", err)
 		}
 		p.prepareServerDialog()
-		if startupProbe != nil {
-			startupProbe.restoreSession(p)
-		}
 		p.refreshDesktopNotificationSession()
 		// 等待互信来源验证或来源账号已不匹配时，仍正常打开上次的聊天界面。
 		if p.tab == "Chat" {
@@ -432,27 +404,7 @@ func runDesktop() (runErr error) {
 			p.updates.Start()
 		} else {
 			p.window.Show()
-			if *smokeProbe == "notifications" {
-				go p.smokeNotificationsOnly(*smoke, smokeResult)
-			} else if *smokeProbe == "servers" {
-				go p.smokeServersOnly(*smoke, smokeResult)
-			} else if *smokeProbe == "renderer" {
-				go p.smokeRendererOnly(*smoke, smokeResult)
-			} else if *smokeProbe == "attachments" {
-				go p.smokeAttachmentsOnly(*smoke, smokeResult)
-			} else if *smokeProbe == "web-panel" {
-				go p.smokeWebPanelOnly(*smoke, smokeResult)
-			} else if *smokeProbe == "meetings" {
-				go p.smokeMeetingsOnly(*smoke, meetingProbe, smokeResult)
-			} else if *smokeProbe == "kanban" {
-				go p.smokeKanbanOnly(*smoke, smokeResult)
-			} else if *smokeProbe == "settings-startup" {
-				go p.smokeSettingsStartupOnly(*smoke, smokeResult)
-			} else if startupProbe != nil {
-				go startupProbe.run(p, *smoke, smokeResult)
-			} else {
-				go p.smoke(*smoke, smokeResult, smokeHistory)
-			}
+			go p.smoke(*smoke, smokeResult, smokeHistory)
 		}
 
 		go func() {

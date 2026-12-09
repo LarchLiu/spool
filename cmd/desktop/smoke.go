@@ -239,18 +239,6 @@ func (p *panel) probeStartupChat(ctx context.Context, report string) error {
 	return err
 }
 
-func (p *panel) smokeSettingsStartupOnly(report string, result chan<- error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	err := p.probeStartupChat(ctx, report)
-	if err == nil {
-		body, _ := json.Marshal(map[string]any{"scope": "settings-startup", "native": true, "preloaded_viewport": true, "first_selection_stable": true})
-		err = os.WriteFile(report, body, 0o600)
-	}
-	result <- err
-	mygo.App.Quit()
-}
-
 const smokePreloadedSettingsViewportScript = `(expectedWidth, expectedHeight) => {
 	const sidebar = document.querySelector('.settings-sidebar');
 	const width = sidebar?.getBoundingClientRect().width;

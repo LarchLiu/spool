@@ -79,9 +79,18 @@ jobs:
           bun run --bun --cwd web build
           bun run --bun --cwd web test
       - name: Test browser integration
+        id: browser
         env:
           CHROME_BIN: /usr/bin/google-chrome
         run: make test-browser GO_TEST_FLAGS='-v -timeout=5m'
+      - name: Keep failed browser diagnostics
+        if: failure() && steps.browser.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-browser-diagnostics
+          path: build/artifacts/
+          if-no-files-found: warn
+          retention-days: 7
       - name: Test Go packages with race detection
         env:
           CHROME_BIN: ''

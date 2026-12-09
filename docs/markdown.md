@@ -68,14 +68,8 @@ shared compilation, cancellation, inert diagram links and isolation:
 
 ```sh
 sh tools/run.sh mermaid-assets bun android/tools/build-mermaid.mjs
-sh tools/run.sh mermaid-browser bun web/test/mermaid-smoke.mjs
-# Check native drawing against the actual SVGs exported by both browser engines.
-SPOOL_MERMAID_VECTOR_DIR="$PWD/build/artifacts/mermaid" sh android/gradlew \
+sh android/gradlew \
   :app:testDebugUnitTest --tests '*NativeMermaidTest' --tests '*NativeCodeBlockTest'
 # Exercise the desktop server gateway with sandboxed script requests as well.
 sh tools/run.sh mermaid-desktop env SPOOL_MERMAID_BROWSER=1 go test ./cmd/desktop -run TestDesktopMermaidBrowser -v
 ```
-
-It requires Playwright with Chrome and WebKit available. Set `SPOOL_NODE_MODULES`
-to an existing Playwright installation if it is outside `web/node_modules`.
-Screenshots and the browser report are retained in `build/artifacts/mermaid/`.

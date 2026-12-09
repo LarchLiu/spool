@@ -65,8 +65,3 @@ After changing the JSON contract, regenerate the fixture and rerun both clients:
 ```sh
 sh android/tools/run.sh env UPDATE_OFFICE_FIXTURES=1 go test ./internal/office
 ```
-
-The browser smoke helper is `web/test/office-preview-smoke.mjs`; it needs
-Playwright and an installed Chrome. Set `SPOOL_NODE_MODULES` if Playwright is
-outside `web/node_modules`. It uses an isolated mock file API and writes its
-latest report/screenshots to `build/artifacts/office-preview/`.

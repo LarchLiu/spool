@@ -44,18 +44,3 @@ sh tools/run.sh desktop-resize bun tools/desktop-resize/run.mjs --automatic
 
 `--automatic` checks native API sizes. It does not reproduce AppKit's interactive
 resize tracking and cannot establish whether a manual drag remains responsive.
-
-Run the actual Desktop notification path with temporary app data, isolated
-accounts, and a deliberately stalled cookie lookup:
-
-```sh
-sh tools/run.sh desktop-resize-check bun tools/desktop-resize/smoke.mjs
-sh tools/run.sh desktop-resize-check bun tools/desktop-resize/smoke.mjs --race
-```
-
-This verifies that native dispatch continues during the lookup, automatic
-notifications and their click targets still work, and the app quits. It also
-checks that an idle desktop does not poll cookies, session-change hints preserve
-the chat document and native privilege boundary, and a delayed old-session read
-cannot deliver notifications after an account switch. Reports belong to
-`build/artifacts/desktop-resize-smoke/`.
