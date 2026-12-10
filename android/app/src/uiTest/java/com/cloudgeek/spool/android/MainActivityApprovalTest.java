@@ -110,6 +110,54 @@ public class MainActivityApprovalTest {
         }
     }
 
+    private void assertFullyVisible(View view) {
+        assertNotNull("审核按钮必须存在", view);
+        Rect visible = new Rect();
+        assertTrue("审核按钮必须位于可见区域", view.getGlobalVisibleRect(visible));
+        assertEquals("审核按钮不能被滚动区域裁切", view.getHeight(), visible.height());
+        assertEquals(view.getWidth(), visible.width());
+    }
+
+    @Test public void longApprovalKeepsVisibleActionsClickableAfterUpdates() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            JSONObject approval = request().put("detail", "待审核的详细内容\n".repeat(100));
+            show(h, approval, false);
+            View root = h.get("root"); NativeMarkwonHistory history = h.get("markwonHistory");
+            NativeComposerDock dock = h.get("composerDock");
+            NativeMarkwonHistoryTest.await(history); NativeMarkwonHistoryTest.layout(root);
+            history.scrollBy(0, -400);
+            assertEquals(View.VISIBLE, dock.latest.getVisibility());
+            history.scrollBy(0, 100000);
+            assertEquals(View.GONE, dock.latest.getVisibility());
+            for (int i = 0; i < 3; i++) {
+                root.requestLayout(); NativeMarkwonHistoryTest.layout(root);
+                NativeMarkwonHistoryTest.assertAtBottom(history); assertFullyVisible(text(root, "仅允许一次"));
+                h.call("renderChat"); NativeMarkwonHistoryTest.await(history);
+                NativeMarkwonHistoryTest.layout(root); assertFullyVisible(text(root, "仅允许一次"));
+            }
+            approval.put("detail", "更新后的待审核内容\n".repeat(130));
+            h.call("renderChat"); NativeMarkwonHistoryTest.await(history); NativeMarkwonHistoryTest.layout(root);
+            View allow = text(root, "仅允许一次"); assertNotNull(allow); assertFullyVisible(allow);
+            int[] origin = new int[2], position = new int[2];
+            root.getLocationOnScreen(origin); allow.getLocationOnScreen(position);
+            float x = position[0] - origin[0] + allow.getWidth() / 2f, y = position[1] - origin[1] + allow.getHeight() / 2f;
+            long now = SystemClock.uptimeMillis();
+            for (int action : new int[] {MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP}) {
+                MotionEvent event = MotionEvent.obtain(now, now + action * 16, action, x, y, 0);
+                try { assertTrue(root.dispatchTouchEvent(event)); } finally { event.recycle(); }
+                if (action == MotionEvent.ACTION_DOWN) {
+                    root.requestLayout(); NativeMarkwonHistoryTest.layout(root);
+                    NativeMarkwonHistoryTest.assertAtBottom(history); assertFullyVisible(allow);
+                }
+            }
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            JSONObject body = submitApproval(h);
+            assertEquals("approval-one", body.getString("id")); assertEquals("turn-one", body.getString("turn_id"));
+            assertTrue(body.getBoolean("allow"));
+            assertEquals("第一次真实点击应只提交一次", 1, approvalCount());
+        }
+    }
+
     @Test public void scopedApprovalWaitingDoesNotRenderAnAction() throws Exception {
         for (boolean recycler : new boolean[] {false, true}) {
             try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true, recycler)) {
@@ -138,8 +186,9 @@ public class MainActivityApprovalTest {
         }
     }
 
-    @Test public void taskStartApprovalShowsLocalizedReadOnlyDelivery() throws Exception {
+    @Test public void legacyTaskApprovalPreservesUnknownTitleAndFallsBackToServerDetail() throws Exception {
         try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            // 旧任务审批键已移除，旧服务器的未知标题与 detail 回退仍应正常显示。
             JSONObject approval = request().put("title", "Create and execute").put("detail", "English fallback")
                     .put("detail_i18n", new JSONArray()
                             .put(new JSONObject().put("key", "tasks.approvalProject")
@@ -148,9 +197,9 @@ public class MainActivityApprovalTest {
                             .put(new JSONObject().put("key", "tasks.approvalHumanConfirmation")));
             show(h, approval, false);
             View root = h.get("root");
-            assertNotNull(text(root, "创建并执行"));
-            assertNotNull(text(root, "项目：\"Project {id}\"（project-one）\n交付方式：只读报告（不修改文件，不合入）\n完成方式：人类确认"));
-            assertNull(text(root, "English fallback"));
+            assertNotNull(text(root, approval.getString("title")));
+            assertNotNull(text(root, approval.getString("detail")));
+            assertNull(text(root, "tasks.approvalProject"));
         }
     }
 
@@ -168,19 +217,47 @@ public class MainActivityApprovalTest {
         }
     }
 
+    private long approvalCount() {
+        return MainActivityGoalTest.ShadowClient.calls.stream()
+                .filter(call -> call.get(1).equals("/api/chats/chat-one/approvals")).count();
+    }
+
     private JSONObject submitApproval(MainActivityGoalTest.Harness h) throws Exception {
-        // The Activity may also queue unrelated background requests while rendering.
-        for (int remaining = 8; remaining > 0 && !h.io.jobs.isEmpty(); remaining--) {
+        // 执行调用时已排队的全部任务再计数；轮询续排留到下一轮，避免无限清空队列。
+        for (int remaining = h.io.jobs.size(); remaining > 0 && !h.io.jobs.isEmpty(); remaining--) {
             h.io.jobs.remove(0).run();
-            for (List<String> call : MainActivityGoalTest.ShadowClient.calls) {
-                if (call.get(1).equals("/api/chats/chat-one/approvals")) {
-                    Shadows.shadowOf(Looper.getMainLooper()).idle();
-                    return new JSONObject(call.get(2));
-                }
-            }
             Shadows.shadowOf(Looper.getMainLooper()).idle();
         }
+        for (List<String> call : MainActivityGoalTest.ShadowClient.calls) {
+            if (call.get(1).equals("/api/chats/chat-one/approvals")) return new JSONObject(call.get(2));
+        }
         throw new AssertionError("Approval request was not sent");
+    }
+
+    @Test public void submitApprovalCountsBothQueuedRequestsWithoutFollowingPolling() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            show(h, request(), false);
+            int[] polls = {0};
+            Runnable polling = new Runnable() {
+                @Override public void run() {
+                    assertEquals("本轮不能执行续排的轮询任务", 1, ++polls[0]);
+                    h.io.execute(this);
+                }
+            };
+            h.io.execute(polling);
+            int queued = h.io.jobs.size();
+            assertTrue(text(h.get("root"), "仅允许一次").performClick());
+            assertEquals(queued + 1, h.io.jobs.size());
+            // 负向控制：重复调度真实审批任务，证明第二次发送不会被关闭时的清理掩盖。
+            h.io.execute(h.io.jobs.get(queued));
+            assertEquals(0, approvalCount());
+            JSONObject body = submitApproval(h);
+            assertEquals("approval-one", body.getString("id")); assertEquals("turn-one", body.getString("turn_id"));
+            assertTrue(body.getBoolean("allow"));
+            assertEquals("两个排队的审批请求都必须计入", 2, approvalCount());
+            assertThrows(AssertionError.class, () -> assertEquals("第一次真实点击应只提交一次", 1, approvalCount()));
+            assertEquals(1, polls[0]); assertTrue(h.io.jobs.contains(polling));
+        }
     }
 
     @Test public void approvalCheckboxesKeepNativeTouchKeyboardAndAccessibility() throws Exception {

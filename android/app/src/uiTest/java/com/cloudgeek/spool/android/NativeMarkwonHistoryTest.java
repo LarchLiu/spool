@@ -316,6 +316,131 @@ public class NativeMarkwonHistoryTest {
         }
     }
 
+    private static void oversizedFooter(Fixture f, int height) throws Exception {
+        f.history.begin();
+        f.history.markdown("answer", "Earlier paragraph.\n\n".repeat(80));
+        f.history.chrome("turn/footer", true, children -> children.use("content", height, () -> {
+            View content = new View(f.controller.get());
+            content.setLayoutParams(new android.widget.LinearLayout.LayoutParams(-1, height));
+            return content;
+        }));
+        f.history.end(); f.ready();
+    }
+
+    static void assertAtBottom(NativeMarkwonHistory history) {
+        androidx.recyclerview.widget.LinearLayoutManager manager = (androidx.recyclerview.widget.LinearLayoutManager) history.getLayoutManager();
+        View tail = manager.findViewByPosition(history.blocks() - 1);
+        assertNotNull("最后一项必须已显示", tail);
+        assertEquals("应对齐末项底边，而不是末项顶部", history.getHeight() - history.getPaddingBottom(), manager.getDecoratedBottom(tail));
+        assertFalse("底部不能还有未显示的内容", history.canScrollVertically(1));
+    }
+
+    @Test public void followingOversizedFooterStaysAtBottomAcrossLayoutsAndContentChanges() throws Exception {
+        try (Fixture f = new Fixture()) {
+            oversizedFooter(f, 2400);
+            f.history.scrollBy(0, 100000);
+            assertTrue(f.state.following); assertAtBottom(f.history);
+            for (int i = 0; i < 4; i++) { f.history.requestLayout(); f.frame(); assertAtBottom(f.history); }
+            oversizedFooter(f, 3200); assertAtBottom(f.history);
+            oversizedFooter(f, 1200); assertAtBottom(f.history);
+        }
+    }
+
+    @Test public void latestAlignsTheBottomOfAnOversizedFooter() throws Exception {
+        try (Fixture f = new Fixture()) {
+            oversizedFooter(f, 2400);
+            f.history.scrollToPosition(f.history.blocks() - 1); f.frame();
+            f.history.scrollBy(0, 400);
+            assertFalse(f.state.following);
+            f.history.latest(); f.ready();
+            assertTrue(f.state.following); assertAtBottom(f.history);
+            f.frame(); assertAtBottom(f.history);
+        }
+    }
+
+    @Test public void latestFromFiftyThousandPixelsAboveTheMountedFooterBottomKeepsFollowing() throws Exception {
+        try (Fixture f = new Fixture()) {
+            oversizedFooter(f, 60000);
+            assertTrue(f.history.probePosition(f.history.blocks() - 1)); f.ready();
+            androidx.recyclerview.widget.LinearLayoutManager manager = (androidx.recyclerview.widget.LinearLayoutManager) f.history.getLayoutManager();
+            View tail = manager.findViewByPosition(f.history.blocks() - 1); assertNotNull(tail);
+            int bottom = f.history.getHeight() - f.history.getPaddingBottom();
+            f.history.scrollBy(0, manager.getDecoratedBottom(tail) - bottom - 50000);
+            assertEquals(50000, manager.getDecoratedBottom(tail) - bottom);
+            assertFalse(f.state.following); assertEquals(RecyclerView.SCROLL_STATE_IDLE, f.history.getScrollState());
+            f.history.latest(); f.ready(); assertAtBottom(f.history);
+            oversizedFooter(f, 62000); assertTrue(f.state.following); assertAtBottom(f.history);
+        }
+    }
+
+    @Test public void latestAtTheCurrentBottomCompletesWithoutAScrollStateTransition() throws Exception {
+        try (Fixture f = new Fixture()) {
+            oversizedFooter(f, 2400); assertAtBottom(f.history);
+            View tail = f.history.getLayoutManager().findViewByPosition(f.history.blocks() - 1);
+            f.history.preservePosition(tail); f.ready();
+            assertFalse(f.state.following); assertAtBottom(f.history);
+            List<Integer> transitions = new ArrayList<>();
+            f.history.addOnScrollListener(new RecyclerView.OnScrollListener() {
+                @Override public void onScrollStateChanged(RecyclerView view, int value) { transitions.add(value); }
+            });
+            f.history.latest(); f.ready();
+            assertTrue(f.state.following); assertAtBottom(f.history);
+            assertTrue("零距离定位不应依赖滚动状态转换", transitions.isEmpty());
+            oversizedFooter(f, 3600); assertTrue(f.state.following); assertAtBottom(f.history);
+        }
+    }
+
+    @Test public void touchingHistoryInterruptsLatestAndKeepsTheReadingAnchorWithoutDragging() throws Exception {
+        try (Fixture f = new Fixture()) {
+            oversizedFooter(f, 2400);
+            assertTrue(f.history.probePosition(0)); f.ready();
+            List<Boolean> following = new ArrayList<>(); f.history.onFollowing(following::add);
+            boolean[] interrupted = {false};
+            f.history.addOnScrollListener(new RecyclerView.OnScrollListener() {
+                @Override public void onScrollStateChanged(RecyclerView view, int value) {
+                    if (value != RecyclerView.SCROLL_STATE_SETTLING || interrupted[0]) return;
+                    interrupted[0] = true;
+                    new android.os.Handler(Looper.getMainLooper()).post(() -> {
+                        assertTrue(f.history.canScrollVertically(1));
+                        android.view.MotionEvent down = android.view.MotionEvent.obtain(0, 0, android.view.MotionEvent.ACTION_DOWN, 100, 100, 0);
+                        try { f.history.onInterceptTouchEvent(down); } finally { down.recycle(); }
+                        f.history.stopScroll();
+                    });
+                }
+            });
+            f.history.latest(); f.ready();
+            assertTrue("测试必须在实际平滑滚动开始后轻触中断", interrupted[0]);
+            assertFalse("轻触中断后必须恢复暂停跟随", f.state.following);
+            assertEquals(Boolean.FALSE, following.get(following.size() - 1));
+            View first = f.history.getChildAt(0); int top = first.getTop();
+            oversizedFooter(f, 3600);
+            assertFalse(f.state.following); assertSame(first, f.history.getChildAt(0)); assertEquals(top, first.getTop());
+            assertTrue(f.history.canScrollVertically(1));
+        }
+    }
+
+    @Test public void shrinkingContentResumesFollowingWhenTheOrdinaryAnchorIsClampedToBottom() throws Exception {
+        try (Fixture f = new Fixture()) {
+            oversizedFooter(f, 2400); f.history.scrollBy(0, -200); assertFalse(f.state.following);
+            List<Boolean> following = new ArrayList<>(); f.history.onFollowing(following::add);
+            oversizedFooter(f, 1200); assertAtBottom(f.history);
+            assertTrue("普通阅读位置被截断到底部后应恢复跟随", f.state.following);
+            assertEquals(Boolean.TRUE, following.get(following.size() - 1));
+            oversizedFooter(f, 3200); assertAtBottom(f.history); assertTrue(f.state.following);
+        }
+    }
+
+    @Test public void shrinkingContentDoesNotResumeAnExplicitDisclosureAnchorAtBottom() throws Exception {
+        try (Fixture f = new Fixture()) {
+            oversizedFooter(f, 2400);
+            View tail = f.history.getLayoutManager().findViewByPosition(f.history.blocks() - 1);
+            f.history.preservePosition(tail); f.ready(); assertFalse(f.state.following);
+            oversizedFooter(f, 1200); assertAtBottom(f.history);
+            assertFalse("手动展开内容的锚点应继续暂停跟随", f.state.following);
+            oversizedFooter(f, 3200); assertFalse(f.state.following); assertTrue(f.history.canScrollVertically(1));
+        }
+    }
+
     @Test public void prependedBlocksKeepTheSameReadingAnchorUntilLatestIsRequested() throws Exception {
         try (Fixture f = new Fixture()) {
             StringBuilder source = new StringBuilder();

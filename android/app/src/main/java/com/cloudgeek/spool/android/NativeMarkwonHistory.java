@@ -9,6 +9,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import androidx.recyclerview.widget.ConcatAdapter;
 import androidx.recyclerview.widget.LinearLayoutManager;
+import androidx.recyclerview.widget.LinearSmoothScroller;
 import androidx.recyclerview.widget.RecyclerView;
 import androidx.recyclerview.widget.DiffUtil;
 import androidx.core.text.PrecomputedTextCompat;
@@ -472,8 +473,11 @@ final class NativeMarkwonHistory extends RecyclerView {
             }
             @Override public void onScrollStateChanged(RecyclerView view, int value) {
                 if (disposed) return;
-                if (value == SCROLL_STATE_DRAGGING) { movingToLatest = false; disclosureHeading = null; }
-                if (value == SCROLL_STATE_IDLE) { movingToLatest = false; state.top = computeVerticalScrollOffset(); }
+                if (value == SCROLL_STATE_DRAGGING) { disclosureHeading = null; interruptLatest(); }
+                if (value == SCROLL_STATE_IDLE) {
+                    state.top = computeVerticalScrollOffset();
+                    finishLatest();
+                }
                 if (!restoring) remember();
             }
         });
@@ -661,7 +665,19 @@ final class NativeMarkwonHistory extends RecyclerView {
             boolean requested = explicitScroll; explicitScroll = false;
             if (!requested) restorePosition();
             super.onLayout(changed, left, top, right, bottom);
-            if (requested) { state.following = nearBottom(); following.accept(state.following); }
+            if (!requested && state.following && !movingToLatest) {
+                // 定位末项只保证它可见；超高审批卡和操作记录必须按本次测量的底边校正。
+                View tail = layout.findViewByPosition(adapters.getItemCount() - 1);
+                if (tail != null) {
+                    int overflow = layout.getDecoratedBottom(tail) - (getHeight() - getPaddingBottom());
+                    if (overflow > 0) scrollBy(0, overflow);
+                }
+            }
+            if (requested || !state.following && !movingToLatest && disclosureHeading == null
+                    && !canScrollVertically(1) && nearBottom()) {
+                // 普通阅读锚点被布局截断到底部时恢复跟随；手动展开的锚点仍保持暂停。
+                state.following = nearBottom(); following.accept(state.following);
+            }
             View heading = disclosureHeading == null ? null : disclosureHeading.get();
             View item = heading == null ? null : findContainingItemView(heading);
             if (!state.following && item != null) {
@@ -726,17 +742,44 @@ final class NativeMarkwonHistory extends RecyclerView {
         } else remember();
         following.accept(false); requestLayout();
     }
+    private void interruptLatest() {
+        if (!movingToLatest) return;
+        movingToLatest = false;
+        state.following = nearBottom(); following.accept(state.following); remember();
+    }
+    private void finishLatest() {
+        if (!movingToLatest || disposed) return;
+        movingToLatest = false;
+        if (state.following) settlePosition();
+    }
     @Override public boolean fling(int velocityX, int velocityY) {
-        disclosureHeading = null; movingToLatest = false; return super.fling(velocityX, velocityY);
+        disclosureHeading = null; interruptLatest(); return super.fling(velocityX, velocityY);
     }
     @Override public boolean onInterceptTouchEvent(android.view.MotionEvent event) {
-        if (event.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) { disclosureHeading = null; movingToLatest = false; }
+        if (event.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) { disclosureHeading = null; interruptLatest(); }
         return super.onInterceptTouchEvent(event);
     }
     void latest() {
         if (disposed || adapters.getItemCount() == 0) return;
-        disclosureHeading = null; state.following = true; following.accept(true); movingToLatest = true;
-        smoothScrollToPosition(adapters.getItemCount() - 1);
+        stopScroll(); disclosureHeading = null; state.following = true; following.accept(true); movingToLatest = true;
+        View tail = layout.findViewByPosition(adapters.getItemCount() - 1);
+        if (tail != null && layout.getDecoratedBottom(tail) <= getHeight() - getPaddingBottom()) {
+            // 零距离不会产生 IDLE 状态转换，也必须结束定位并允许后续内容跟随。
+            finishLatest(); return;
+        }
+        LinearSmoothScroller scroller = new LinearSmoothScroller(ui.context) {
+            @Override protected int getVerticalSnapPreference() { return SNAP_TO_END; }
+            @Override protected void onTargetFound(View target, RecyclerView.State state, Action action) {
+                int dx = calculateDxToMakeVisible(target, getHorizontalSnapPreference());
+                int dy = calculateDyToMakeVisible(target, getVerticalSnapPreference());
+                // RecyclerView 1.4.0 的 int 距离平方会在超长末项中溢出。
+                int duration = calculateTimeForDeceleration((int) Math.ceil(Math.hypot(dx, dy)));
+                if (duration > 0) action.update(-dx, -dy, duration, mDecelerateInterpolator);
+                else finishLatest();
+            }
+        };
+        scroller.setTargetPosition(adapters.getItemCount() - 1);
+        layout.startSmoothScroll(scroller);
     }
     int contentHeight() { return computeVerticalScrollRange(); }
     int contentOffset() { return computeVerticalScrollOffset(); }

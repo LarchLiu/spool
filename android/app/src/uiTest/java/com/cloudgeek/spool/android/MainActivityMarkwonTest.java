@@ -83,6 +83,43 @@ public class MainActivityMarkwonTest {
         org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
     }
 
+    @Test public void longAuditFooterKeepsFollowingWhenLatestHidesAndSubagentsUpdate() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            JSONObject chat = page("recent", "", false).put("status", "running");
+            JSONObject turn = chat.getJSONArray("turns").getJSONObject(0).put("status", "running").put("part_end", 3);
+            JSONArray actions = new JSONArray();
+            for (int i = 0; i < 60; i++) actions.put(new JSONObject().put("id", "action-" + i).put("kind", "approve")
+                    .put("summary", "操作审批记录 " + i + " · 检查项目文件并汇报检查结果"));
+            turn.put("actions", actions);
+            JSONObject task = new JSONObject("{id:'child-task',role:'assistant',kind:'tool_use',name:'检查项目',tool:{kind:'task',status:'running'}}");
+            chat.getJSONObject("transcript").getJSONArray("parts").put(task);
+            h.set("chat", chat); h.call("render");
+            NativeMarkwonHistory history = h.get("markwonHistory"); NativeMarkwonHistoryTest.await(history);
+            android.view.View root = h.get("root"); NativeComposerDock dock = h.get("composerDock");
+            TextView composer = h.get("composer"); composer.setText("保留草稿"); composer.requestFocus();
+            history.scrollToPosition(0); NativeMarkwonHistoryTest.await(history);
+            assertEquals(android.view.View.VISIBLE, dock.latest.getVisibility());
+            history.scrollBy(0, 100000);
+            assertEquals(android.view.View.GONE, dock.latest.getVisibility());
+            for (int i = 0; i < 3; i++) { root.requestLayout(); NativeMarkwonHistoryTest.layout(root); NativeMarkwonHistoryTest.assertAtBottom(history); }
+
+            history.scrollToPosition(history.blocks() - 1); NativeMarkwonHistoryTest.layout(root); history.scrollBy(0, 400);
+            assertEquals(android.view.View.VISIBLE, dock.latest.getVisibility());
+            assertTrue(dock.latest.performClick());
+            NativeMarkwonHistoryTest.await(history); NativeMarkwonHistoryTest.layout(root);
+            NativeMarkwonHistoryTest.assertAtBottom(history); assertEquals(android.view.View.GONE, dock.latest.getVisibility());
+            for (int revision = 0; revision < 3; revision++) {
+                task.put("name", "检查进度 " + revision);
+                task.getJSONObject("tool").put("status", revision == 2 ? "completed" : "running");
+                actions.put(new JSONObject().put("id", "update-" + revision).put("kind", "approve").put("summary", "新增操作审批记录 " + revision));
+                h.call("renderChat"); NativeMarkwonHistoryTest.await(history);
+                NativeMarkwonHistoryTest.layout(root); NativeMarkwonHistoryTest.assertAtBottom(history);
+                assertEquals(android.view.View.GONE, dock.latest.getVisibility());
+            }
+            assertSame(composer, h.get("composer")); assertEquals("保留草稿", composer.getText().toString()); assertTrue(composer.hasFocus());
+        }
+    }
+
     @Test public void longHistoryAutomaticallyLoadsEveryPageAfterPaintAndRetainsTheComposer() throws Exception {
         try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
             MainActivityGoalTest.Queue reads = new MainActivityGoalTest.Queue();
