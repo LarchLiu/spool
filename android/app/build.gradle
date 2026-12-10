@@ -87,6 +87,10 @@ android {
             // Robolectric loads multiple SDKs and native graphics per worker.
             maxHeapSize = '2g'
             forkEvery = 50
+            // Binary output is scratch consumed while generating the retained reports.
+            // Concurrent checks must not truncate each other's output store.
+            def runRoot = System.getenv('SPOOL_RUN_ROOT')
+            if (runRoot) binaryResultsDirectory = file("$runRoot/android-test-results/$name")
             dependsOn ':textmate:buildHostSyntax'
             systemProperty 'spool.syntax.library', rootProject.file('../build/android/syntax/host/libspool-textmate' + (System.getProperty('os.name').contains('Mac') ? '.dylib' : '.so')).absolutePath
             systemProperty 'java.io.tmpdir', System.getenv('TMPDIR')
