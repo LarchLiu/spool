@@ -32,6 +32,7 @@ public class MainActivitySubmissionTest {
         if (!idle) turns.put(new JSONObject().put("id", "server-turn").put("user_id", "alice").put("status", status)
                 .put("backend", "codex").put("started_at", 10).put("part_start", 0).put("input_end", 1).put("part_end", 2));
         return new JSONObject().put("id", id).put("project_id", "project-one").put("backend", "codex").put("can_control", true)
+                .put("permission_mode", "ask")
                 .put("status", status).put("updated_at", idle ? 10 : status.equals("running") ? 20 : 30).put("turns", turns)
                 .put("transcript", new JSONObject().put("parts", parts));
     }

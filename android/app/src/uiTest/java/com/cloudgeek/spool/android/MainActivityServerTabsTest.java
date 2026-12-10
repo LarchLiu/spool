@@ -827,6 +827,36 @@ public class MainActivityServerTabsTest {
         }
     }
 
+    @Test public void returningToAServerPreparesTheCachedChatsPermissionsWithoutAMenuClick() throws Exception {
+        try (Fixture f = new Fixture(true)) {
+            java.util.function.Function<List<String>, String> original = MainActivityGoalTest.ShadowClient.responder;
+            MainActivityGoalTest.ShadowClient.responder = call -> call.get(1).startsWith("/api/permissions?")
+                    ? reply(200, "{current:'ask',modes:[{id:'ask',available:true}]}")
+                    : call.get(1).equals("/api/agents") ? reply(200, "[{backend:'codex',enabled:true,installed:true}]") : original.apply(call);
+            f.push(f.homeClient, "agents", "[{backend:'codex',enabled:true,installed:true}]");
+            f.h.call("invalidatePermissions");
+            ReflectionHelpers.callInstanceMethod(f.h.activity, "openChat", ReflectionHelpers.ClassParameter.from(String.class, "chat-one"));
+            f.drain();
+            f.h.composer().input.setText("Cached draft");
+            assertTrue(f.h.composer().send.isEnabled());
+            long reads = MainActivityGoalTest.ShadowClient.calls.stream().filter(call -> call.get(1).startsWith("/api/permissions?")).count();
+            JSONObject cached = f.h.get("chat");
+            f.select(f.office.id); f.drain();
+            f.select(f.home);
+            assertSame(cached, f.h.get("chat"));
+            assertNull(f.h.get("permissionCatalog"));
+            ReflectionHelpers.callInstanceMethod(f.h.activity, "openChat", ReflectionHelpers.ClassParameter.from(String.class, "chat-one"));
+            assertTrue(f.h.<Boolean>get("permissionLoading"));
+            assertFalse(f.h.composer().send.isEnabled());
+            f.drain();
+            assertEquals("Cached draft", f.h.composer().input.getText().toString());
+            assertTrue(f.h.composer().send.isEnabled());
+            assertEquals(reads + 1, MainActivityGoalTest.ShadowClient.calls.stream().filter(call -> call.get(1).startsWith("/api/permissions?")).count());
+            f.h.call("choosePermission");
+            assertTrue(f.h.io.jobs.isEmpty());
+        }
+    }
+
     @Test public void closingTheServerSidebarReadsOnlyTheRestoredChatWhenFocused() throws Exception {
         for (boolean focused : new boolean[] {true, false}) try (Fixture f = new Fixture(true)) {
             JSONObject officeNavigation = new JSONObject(navigation("Office"));

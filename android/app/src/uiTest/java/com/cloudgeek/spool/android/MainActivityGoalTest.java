@@ -43,7 +43,9 @@ public class MainActivityGoalTest {
     public static class ShadowClient {
         @org.robolectric.annotation.RealObject Client real;
         static final List<List<String>> calls = new ArrayList<>();
+        static final List<spoolnet.ReadRequest> reads = new ArrayList<>(), canceledReads = new ArrayList<>();
         static String response;
+        static Exception readFailure;
         static java.util.function.Function<List<String>, String> responder;
         static spoolnet.EventListener chatListener;
         static final List<List<String>> chatSubscriptions = new ArrayList<>();
@@ -70,6 +72,19 @@ public class MainActivityGoalTest {
         @Implementation protected String request(String method, String path, String body, String auth, String locale) {
             List<String> call = java.util.Arrays.asList(method, path, body, auth, locale); calls.add(call);
             return responses != null ? responses.apply(call) : responder == null ? response : responder.apply(call);
+        }
+        @Implementation protected spoolnet.ReadRequest newRead(String path, String auth, String locale) {
+            spoolnet.ReadRequest read = new spoolnet.ReadRequest() {
+                private volatile boolean canceled;
+                public String run() throws Exception {
+                    if (canceled) throw new java.io.IOException("Canceled");
+                    if (readFailure != null) throw readFailure;
+                    return request("GET", path, "", auth, locale);
+                }
+                public void cancel() { if (!canceled) { canceled = true; canceledReads.add(this); } }
+            };
+            reads.add(read);
+            return read;
         }
         @Implementation protected spoolnet.FederationSession prepareFederatedSession(Client destination, String target, String account, String language) {
             if (federationPreparation == null) throw new AssertionError("Unexpected federated sign-in");
@@ -142,7 +157,7 @@ public class MainActivityGoalTest {
         Harness(boolean existing) throws Exception { this(existing, null); }
         Harness(boolean existing, Boolean useMarkwonHistory) throws Exception {
             RuntimeEnvironment.setQualifiers("w360dp-h800dp-mdpi");
-            ShadowClient.calls.clear(); ShadowClient.chatSubscriptions.clear(); ShadowClient.responder = null; ShadowClient.chatListener = null; ShadowClient.response = response(200, "message", "Goal details");
+            ShadowClient.calls.clear(); ShadowClient.reads.clear(); ShadowClient.canceledReads.clear(); ShadowClient.readFailure = null; ShadowClient.chatSubscriptions.clear(); ShadowClient.responder = null; ShadowClient.chatListener = null; ShadowClient.response = response(200, "message", "Goal details");
             ShadowClient.workspaceSubscriptions.clear(); ShadowClient.workspaceListeners.clear(); ShadowClient.workspaceStreams.clear(); ShadowClient.workspaceListener = null; ShadowClient.workspaceFactory = () -> null;
             controller = Robolectric.buildActivity(MainActivity.class).create().start().resume().visible();
             activity = controller.get();

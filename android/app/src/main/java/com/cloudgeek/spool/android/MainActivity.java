@@ -220,6 +220,9 @@ public final class MainActivity extends Activity {
     private boolean permissionLoading, permissionFailed, permissionSaving;
     private int permissionSaveAuth, permissionSaveGeneration;
     private int permissionRequest;
+    private spoolnet.ReadRequest permissionRead;
+    private Runnable permissionRetry, permissionTimeout;
+    private String permissionReadScope = "";
     private NativeSettings settingsDialog, appearanceDialog;
     private NativeDesktopDialog desktopDialog;
     private boolean desktopAvailable;
@@ -2478,6 +2481,7 @@ public final class MainActivity extends Activity {
         }
         state.drafts.clear();
         workspaceUserID = state.userID; workspaceCached = state.cached;
+        ensurePermissions();
     }
 
     private boolean hasWorkspaceCache() {
@@ -3901,10 +3905,13 @@ public final class MainActivity extends Activity {
     }
 
     private void acceptAgents(JSONArray value) {
+        boolean wasAvailable = selectedAgentAvailable();
         agents = value;
+        if (!wasAvailable && selectedAgentAvailable()) invalidatePermissions();
         if (!agentsInitialized) { agentsInitialized = true; adoptModel(); }
         else updateComposer();
         if (modelPopover != null && modelPopover.isShowing()) modelMenu.bindAgents(agents);
+        ensurePermissions();
     }
 
     private void updateMissingProfiles() {
@@ -3958,7 +3965,7 @@ public final class MainActivity extends Activity {
             ++selectionEpoch;
             stopChat();
             if (!selected.chat.isEmpty()) selectChat(selected.chat);
-            else { render(); loadPermissions(); }
+            else { render(); ensurePermissions(); }
         }
         pruneComposerDrafts(drafts, projects, previous, incoming, removedChat);
         if (chat != null)
@@ -3987,9 +3994,10 @@ public final class MainActivity extends Activity {
             effort = selection.effort;
             invalidatePermissions();
             permission = "";
-            loadPermissions();
+            ensurePermissions();
         }
         updateComposer();
+        ensurePermissions();
         updateMissingProfiles();
     }
 
@@ -4012,7 +4020,7 @@ public final class MainActivity extends Activity {
         permission = "";
         render();
         adoptModel();
-        loadPermissions();
+        ensurePermissions();
     }
 
     private static boolean containsChat(JSONArray values, String id) {
@@ -4157,8 +4165,8 @@ public final class MainActivity extends Activity {
         dismissSessionNotification(id);
         boolean deferred = sidebarPageDeferred;
         closeDrawer(false); sidebarPageDeferred = false;
-        if (deferred && id.equals(chatID)) { render(); startChat(); return; }
-        if (id.equals(chatID)) { updatePushView(); return; }
+        if (deferred && id.equals(chatID)) { render(); startChat(); ensurePermissions(); return; }
+        if (id.equals(chatID)) { updatePushView(); ensurePermissions(); return; }
         selectChat(id, authorizedProject);
     }
 
@@ -4638,7 +4646,7 @@ public final class MainActivity extends Activity {
                 effort = selection.effort;
             }
             updateComposer();
-            loadPermissions();
+            ensurePermissions();
             return;
         }
     }
@@ -4724,7 +4732,24 @@ public final class MainActivity extends Activity {
         return NativePermissionMenu.label(ui, backend, mode);
     }
 
+    private void cancelPermissionRead() {
+        if (permissionRetry != null) main.removeCallbacks(permissionRetry);
+        if (permissionTimeout != null) main.removeCallbacks(permissionTimeout);
+        permissionRetry = permissionTimeout = null;
+        if (permissionRead != null) permissionRead.cancel();
+        permissionRead = null;
+    }
+
+    private void suspendPermissionReads() {
+        if (permissionRead == null && permissionRetry == null && !permissionFailed) return;
+        cancelPermissionRead();
+        ++permissionRequest;
+        permissionLoading = permissionFailed = false;
+    }
+
     private void invalidatePermissions() {
+        cancelPermissionRead();
+        permissionReadScope = "";
         permissionCatalog = null;
         permissionLoading = permissionFailed = false;
         ++permissionRequest;
@@ -4737,35 +4762,111 @@ public final class MainActivity extends Activity {
                 + (chatID.isEmpty() ? "" : "&chat_id=" + Uri.encode(chatID));
     }
 
+    private String permissionScope() {
+        return generation + "\n" + authEpoch + "\n" + selectionEpoch + "\n" + projectID + "\n" + chatID + "\n" + backend;
+    }
+
+    private boolean canReadPermissions() {
+        return foreground && !destroyed && !routeLoginRequired && user != null && client != null
+                && !projectID.isEmpty() && writable() && selectedAgentAvailable();
+    }
+
+    private void ensurePermissions() {
+        if (!permissionReadScope.isEmpty() && !permissionReadScope.equals(permissionScope())) invalidatePermissions();
+        if (!canReadPermissions()) { suspendPermissionReads(); return; }
+        // 失败后的自动重试由有界定时器负责，不因普通渲染或不可用模式反复请求。
+        if (permissionCatalog != null || permissionLoading || permissionFailed) return;
+        loadPermissions();
+    }
+
     private void loadPermissions() {
-        if (projectID.isEmpty() || !writable() || user == null) return;
-        int selected = selectionEpoch, request = ++permissionRequest;
-        String selectedBackend = backend;
+        if (!canReadPermissions()) return;
+        cancelPermissionRead();
+        permissionReadScope = permissionScope();
+        readPermissions(0);
+    }
+
+    private boolean currentPermissionRead(int request, String scope) {
+        return request == permissionRequest && scope.equals(permissionReadScope) && scope.equals(permissionScope()) && canReadPermissions();
+    }
+
+    private void readPermissions(int attempt) {
+        int request = ++permissionRequest;
+        String scope = permissionReadScope;
+        Client captured = client;
+        spoolnet.ReadRequest read = captured.newRead("/api" + permissionPath(), csrf, locale());
+        permissionRead = read;
         permissionCatalog = null;
         permissionLoading = true;
         permissionFailed = false;
         updatePermissionMenu();
         updateComposer();
-        api(
-                permissionPath(),
-                null,
-                value -> {
-                    if (request != permissionRequest || selected != selectionEpoch || !selectedBackend.equals(backend)) return;
-                    permissionCatalog = value instanceof JSONObject ? (JSONObject) value : new JSONObject();
-                    permission = permissionCatalog.optString("current", permission);
+        // 期限包含执行器排队时间，超时既解除 UI 等待，也真正取消原生 HTTP 请求。
+        permissionTimeout = () -> {
+            if (permissionRead == read && currentPermissionRead(request, scope))
+                permissionReadFailed(request, scope, captured, attempt, new IOException("Permission discovery timed out"));
+        };
+        main.postDelayed(permissionTimeout, 25000);
+        io.execute(() -> {
+            // 后台只使用已捕获的请求；撤销由原生取消句柄负责，UI 作用域仅在主线程检查。
+            try {
+                JSONObject value = permissionResponse(decodeResponse(read.run()));
+                main.post(() -> {
+                    if (permissionRead != read || !currentPermissionRead(request, scope)) return;
+                    cancelPermissionRead();
+                    permissionCatalog = value;
+                    permission = permissionCatalog.optString("current");
                     if (permission.isEmpty()) permission = permissionCatalog.optString("default");
-                    if (permission.isEmpty()) permission = backend.equals("claude") ? "acceptEdits" : "ask";
-                    permissionLoading = false;
-                    permissionFailed = false;
-                    updatePermissionMenu();
-                    updateComposer();
-                }, error -> {
-                    if (request != permissionRequest || selected != selectionEpoch || !selectedBackend.equals(backend)) return;
-                    permissionLoading = false;
-                    permissionFailed = true;
+                    permissionLoading = permissionFailed = false;
                     updatePermissionMenu();
                     updateComposer();
                 });
+            } catch (Exception error) {
+                main.post(() -> {
+                    if (permissionRead != read || !currentPermissionRead(request, scope)) return;
+                    permissionReadFailed(request, scope, captured, attempt, error);
+                });
+            }
+        });
+    }
+
+    private JSONObject permissionResponse(Object value) throws IOException {
+        if (!(value instanceof JSONObject)) throw new IOException("Invalid permission catalog");
+        JSONObject catalog = (JSONObject) value;
+        JSONArray modes = catalog.optJSONArray("modes");
+        if (modes == null || modes.length() == 0) throw new IOException("Invalid permission modes");
+        for (String key : new String[] {"current", "default"})
+            if (catalog.has(key) && !(catalog.opt(key) instanceof String)) throw new IOException("Invalid permission selection");
+        String selected = catalog.optString("current");
+        if (selected.isEmpty()) selected = catalog.optString("default");
+        boolean listed = false;
+        for (int i = 0; i < modes.length(); i++) {
+            JSONObject mode = modes.optJSONObject(i);
+            if (mode == null || !(mode.opt("id") instanceof String) || mode.optString("id").isEmpty()
+                    || !(mode.opt("available") instanceof Boolean)) throw new IOException("Invalid permission mode");
+            if (selected.equals(mode.optString("id"))) listed = true;
+        }
+        if (!listed) throw new IOException("Missing permission selection");
+        return catalog;
+    }
+
+    private void permissionReadFailed(int request, String scope, Client captured, int attempt, Exception error) {
+        cancelPermissionRead();
+        if (error instanceof ApiFailure && ((ApiFailure) error).status == 401) { expire(); return; }
+        permissionLoading = false;
+        permissionFailed = true;
+        updatePermissionMenu();
+        updateComposer();
+        boolean transientFailure = !(error instanceof ApiFailure) || ((ApiFailure) error).status < 400
+                || ((ApiFailure) error).status >= 500;
+        if (transientFailure && attempt < 2) {
+            permissionRetry = () -> {
+                permissionRetry = null;
+                if (currentPermissionRead(request, scope)) readPermissions(attempt + 1);
+            };
+            main.postDelayed(permissionRetry, attempt == 0 ? 1000 : 3000);
+        }
+        if (transientFailure) connectionFailed(captured);
     }
 
     private boolean savingPermission() {
@@ -4788,6 +4889,7 @@ public final class MainActivity extends Activity {
 
     private void savePermission(String mode) {
         if (permissionLoading || savingPermission()) return;
+        cancelPermissionRead();
         int selected = selectionEpoch, request = ++permissionRequest;
         String selectedBackend = backend, selectedProject = projectID;
         permissionLoading = permissionSaving = true;
@@ -6257,6 +6359,7 @@ public final class MainActivity extends Activity {
     }
 
     private void stopStreams() {
+        suspendPermissionReads();
         if (workspaceData != null) workspaceData.stop();
         if (chatRefresh != null) chatRefresh.stop();
         ++workspaceEpoch;
@@ -6340,6 +6443,8 @@ public final class MainActivity extends Activity {
     private void reconcileChatUpdate(String kind, JSONObject data, boolean streamed) {
         JSONObject previous = chat;
         double previousRevision = previous == null ? -1 : previous.optDouble("updated_at", 0);
+        String previousPermission = previous != null && backend.equals(previous.optString("backend"))
+                ? previous.optString("permission_mode") : "";
         boolean initial = previous == null;
         NativeChatState.Merge merge = NativeChatState.eventTracked(chat, kind, data);
         // 快照不变时保留聊天记录视图和原生文本选区。
@@ -6353,8 +6458,13 @@ public final class MainActivity extends Activity {
             NativeModelSelection selection = NativeModelSelection.chat(agents, chat);
             backend = selection.backend; model = selection.model; effort = selection.effort;
             permission = chat.optString("permission_mode");
-            renderFiles(); loadPermissions();
+            renderFiles();
+        } else {
+            String nextPermission = backend.equals(chat.optString("backend")) ? chat.optString("permission_mode") : "";
+            // 不直接采用会话模式，重新发现以保留服务端的项目默认值优先规则。
+            if (!previousPermission.equals(nextPermission)) invalidatePermissions();
         }
+        ensurePermissions();
         if (!merge.unchanged) { pendingRebinds = merge.changedTurns; renderChat(); }
         else updateChatRefresh();
         renderNavigation();
@@ -6488,6 +6598,7 @@ public final class MainActivity extends Activity {
 
     private void resumeWorkspace(boolean returning) {
         if (routeLoginRequired || !foreground || destroyed || user == null || client == null) return;
+        ensurePermissions();
         if (fileBrowser != null) fileBrowser.resume();
         boolean bound = startWorkspace();
         workspaceEvents.visibility(true);
@@ -8271,6 +8382,7 @@ public final class MainActivity extends Activity {
     protected void onStop() {
         if (remoteAgents != null) remoteAgents.suspend();
         foreground = false;
+        suspendPermissionReads();
         updatePushView();
         main.removeCallbacks(pushRefresh);
         meetingCapture.remove(meetingListener);
@@ -8326,6 +8438,7 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        suspendPermissionReads();
         if (NativePush.listener == pushListener) NativePush.listener = null;
         if (pushSettingsDialog != null) {
             pushSettingsDialog.setOnDismissListener(null);
