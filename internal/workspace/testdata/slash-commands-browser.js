@@ -3,6 +3,23 @@
   const requests = [];
   const submitted = [];
   const errors = [];
+  if (!window.smokeLibrary) {
+    let released = false;
+    const pending = [];
+    window.WebSocket = class extends WebSocket {
+      set onmessage(handler) {
+        super.onmessage = event => {
+          if (!released && JSON.parse(event.data).type === "agents")
+            pending.push(() => handler.call(this, event));
+          else handler.call(this, event);
+        };
+      }
+    };
+    window.smokeReleaseAgents = () => {
+      released = true;
+      for (const deliver of pending.splice(0)) deliver();
+    };
+  }
   window.addEventListener("error", event => errors.push(event.error?.stack || event.message));
   window.addEventListener("unhandledrejection", event => errors.push(String(event.reason)));
   const nativeFetch = window.fetch;
@@ -238,6 +255,11 @@
   try {
     if (!(await fetch("/smoke/viewport")).ok) throw Error("viewport setup failed");
     await wait(() => innerWidth === window.smokeWidth, "viewport width");
+    if (!window.smokeLibrary) {
+      await wait(() => input()?.placeholder === "Message Claude" && document.querySelector(".heading-copy.has-agent"), "deep-linked Claude chat before agent discovery");
+      if (!(await fetch("/smoke/agents")).ok) throw Error("agent catalog release failed");
+      window.smokeReleaseAgents();
+    }
     await wait(() => input() && !input().disabled && document.querySelector(".permission-summary:not(:disabled)"), "composer");
     if (window.smokeLibrary) {
       if (!await checkLibrary()) return;

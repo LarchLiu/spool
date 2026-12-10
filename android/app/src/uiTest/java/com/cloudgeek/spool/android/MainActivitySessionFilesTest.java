@@ -69,7 +69,7 @@ public class MainActivitySessionFilesTest {
         }
     }
 
-    @Test @Config(sdk = {26, 34, 35}) public void markdownTapsReachTheFilePreviewAndExternalBrowserThroughTheRealActivity() throws Exception {
+    @Test @Config(sdk = {26, 34, 35}) public void markdownTapsReachFileAndWebPanelsAndTheExplicitBrowserAction() throws Exception {
         try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
             responses();
             String answer = "[Read report](/exports/report.md#L2)\n\n[Open website](https://example.com/docs)";
@@ -83,11 +83,18 @@ public class MainActivitySessionFilesTest {
             android.widget.TextView website = NativeMarkwonHistoryTest.texts(history).stream()
                     .filter(t -> t.getText().toString().equals("Open website")).findFirst().orElseThrow();
             NativeMarkwonInteractionTest.tapLink(history, website, "https://example.com/docs");
+            NativeFileBrowser web = h.get("fileBrowser"); assertNotNull(web);
+            assertTrue(web.state.webPanel);
+            assertEquals("https://example.com/docs", Shadows.shadowOf(web.state.webSession.view).getLastLoadedUrl());
+            assertNull("A web link stays inside Spool", Shadows.shadowOf(h.activity).getNextStartedActivity());
+            ArrayList<android.view.View> browserActions = new ArrayList<>();
+            web.webPanel.findViewsWithText(browserActions, "Open in Browser", android.view.View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION);
+            assertEquals(1, browserActions.size()); assertTrue(browserActions.get(0).performClick());
             Intent intent = Shadows.shadowOf(h.activity).getNextStartedActivity(); assertNotNull(intent);
             assertEquals(Intent.ACTION_VIEW, intent.getAction()); assertTrue(intent.hasCategory(Intent.CATEGORY_BROWSABLE));
             assertEquals("https://example.com/docs", intent.getDataString());
             assertNull("A single tap opens the browser only once", Shadows.shadowOf(h.activity).getNextStartedActivity());
-            assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty());
+            h.call("closeDrawer"); drain(h); MainActivityGoalTest.ShadowClient.calls.clear();
 
             android.widget.TextView report = NativeMarkwonHistoryTest.texts(history).stream()
                     .filter(t -> t.getText().toString().equals("Read report")).findFirst().orElseThrow();
@@ -115,7 +122,9 @@ public class MainActivitySessionFilesTest {
             NativeFileBrowser old = h.get("fileBrowser"); NativeFileModel oldState = old.state;
             old.select(new NativeFileTarget("stale.md", 0, 0));
             List<Runnable> stale = new ArrayList<>(h.io.jobs); h.io.jobs.clear();
-            call(h, "openChat", "chat-two"); drain(h);
+            call(h, "openChat", "chat-two");
+            MainActivityGoalTest.ShadowClient.chatListener.onEvent("snapshot", h.chat("chat-two").put("project_id", "project-one").toString());
+            Shadows.shadowOf(Looper.getMainLooper()).idle(); drain(h);
             call(h, "openFiles", "."); drain(h);
             NativeFileBrowser current = h.get("fileBrowser");
             assertEquals("chat-two", current.state.chat); assertNotSame(oldState, current.state);

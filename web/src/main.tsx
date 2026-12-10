@@ -1323,7 +1323,9 @@ function App() {
       if (!initializedAgents) {
         initializedAgents = true;
         const available = discovered.find((v) => v.enabled && v.installed);
-        if (available) {
+        // A chat snapshot can arrive before the initial agent directory.
+        // Its selection must survive that later directory initialization.
+        if (available && !selection.current.chatID) {
           const selected = chooseModel(
             available,
             available.catalog.defaultModel ||

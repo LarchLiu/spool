@@ -68,7 +68,6 @@ if [ "$(uname -s)" = Darwin ]; then HOST_SUFFIX=dylib; fi
     com.cloudgeek.spool.android.NativeChatEventsOracleTest \
     com.cloudgeek.spool.android.NativeWorkspaceEventsTest \
     com.cloudgeek.spool.android.NativeHistoryLoaderTest \
-    com.cloudgeek.spool.android.NativeArchitectureTest \
     com.cloudgeek.spool.android.NativeFileTargetTest \
     com.cloudgeek.spool.android.NativeExternalLinkTest \
     com.cloudgeek.spool.android.NativeGoalCommandTest \

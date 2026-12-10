@@ -121,6 +121,9 @@ func testSlashCommandsBrowser(t *testing.T, libraryOnly bool) {
 			release := make(chan struct{})
 			var releaseOnce sync.Once
 			releaseTurn := func() { releaseOnce.Do(func() { close(release) }) }
+			catalogReady := make(chan struct{})
+			var catalogOnce sync.Once
+			releaseCatalog := func() { catalogOnce.Do(func() { close(catalogReady) }) }
 			var appRunner agent.AgentRunner = runner
 			if libraryOnly {
 				appRunner = &slashLibraryBrowserRunner{CLIRunner: runner, release: release}
@@ -205,6 +208,20 @@ func testSlashCommandsBrowser(t *testing.T, libraryOnly bool) {
 			}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
+				case "/smoke/agents":
+					releaseCatalog()
+					w.WriteHeader(http.StatusNoContent)
+				case "/api/agents":
+					// Resolve the deep-linked chat before delivering the initial
+					// agent catalog, so network order cannot hide a selection reset.
+					if !libraryOnly {
+						select {
+						case <-catalogReady:
+						case <-r.Context().Done():
+							return
+						}
+					}
+					a.ServeHTTP(w, r)
 				case "/smoke/release":
 					releaseTurn()
 					w.WriteHeader(http.StatusNoContent)
@@ -271,7 +288,7 @@ func testSlashCommandsBrowser(t *testing.T, libraryOnly bool) {
 					a.ServeHTTP(w, r)
 				}
 			}))
-			t.Cleanup(func() { releaseTurn(); a.Close(); server.Close() })
+			t.Cleanup(func() { releaseCatalog(); releaseTurn(); a.Close(); server.Close() })
 			log, err := os.Create(filepath.Join(output, fmt.Sprintf("browser-%d.log", width)))
 			if err != nil {
 				t.Fatal(err)

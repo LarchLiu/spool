@@ -96,6 +96,8 @@ public class MainActivityMessageStabilityTest {
                             NativeActivityList.State[] state = new NativeActivityList.State[1];
                             MainActivityGoalTest.ShadowClient.responder = call -> {
                                 try {
+                                    if (call.get(1).startsWith("/api/permissions"))
+                                        return envelope(new JSONObject("{current:'ask',modes:[{id:'ask',available:true}]}"));
                                     if (call.get(1).equals("/api/chats")) return envelope(chat(id, backend, false));
                                     // Apply first-chat adoption before delivering a frame on its new subscription.
                                     Shadows.shadowOf(Looper.getMainLooper()).idle();
@@ -116,7 +118,10 @@ public class MainActivityMessageStabilityTest {
                                 public void onViewAttachedToWindow(View view) {}
                                 public void onViewDetachedFromWindow(View view) { detaches[0]++; }
                             });
-                            h.io.run();
+                            while (!h.io.jobs.isEmpty()) {
+                                h.io.jobs.remove(0).run();
+                                Shadows.shadowOf(Looper.getMainLooper()).idle();
+                            }
                             stable(h, original[0], state[0], label + " REST acceptance");
                             assertEquals("server-turn", NativeChatState.runningTurn(h.get("chat")).getString("id"));
                             if (!streamFirst) { event("snapshot", accepted); stable(h, original[0], state[0], label + " SSE replay"); }

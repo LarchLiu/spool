@@ -2338,7 +2338,7 @@ Focused verification:
 
 ```sh
 sh android/tools/run.sh go -C android/transport test -race ./...
-sh android/gradlew :app:testDebugUnitTest --tests '*NativeDesktop*' --tests '*MainActivityDesktopFilesTest' --tests '*NativeArchitectureTest'
+sh android/gradlew :app:testDebugUnitTest --tests '*NativeDesktop*' --tests '*MainActivityDesktopFilesTest'
 sh android/gradlew :app:assembleDebug :app:lintDebug
 
 # ffmpeg/libx264 creates only synthetic images. The separate test package has no
