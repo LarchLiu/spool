@@ -154,6 +154,91 @@ func TestProjectPermissionChoiceAppliesAcrossChatsUsersAndRestarts(t *testing.T)
 	}
 }
 
+func TestNativePermissionTransitionsPreserveProjectDefaults(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name          string
+		preference    string
+		requested     string
+		reported      string
+		newPreference string
+	}{
+		{name: "unset_default_enters_plan", requested: "acceptEdits", reported: "plan"},
+		{name: "accept_edits_enters_plan", preference: "acceptEdits", requested: "acceptEdits", reported: "plan"},
+		{name: "manual_enters_plan", preference: "manual", requested: "manual", reported: "plan"},
+		{name: "explicit_plan_exits_plan", preference: "plan", requested: "plan", reported: "acceptEdits"},
+		{name: "user_changes_default_during_turn", preference: "acceptEdits", requested: "acceptEdits", reported: "plan", newPreference: "manual"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s := testStore(t)
+			u := testUser(t, s, "alice")
+			p := testProject(t, s, u)
+			if err := s.saveAgent(AgentInfo{Backend: chatmodel.BackendClaude, Enabled: true, Installed: true, Catalog: fixtureCatalog()}); err != nil {
+				t.Fatal(err)
+			}
+			a := NewApp(s, &fakeRunner{}, "", "")
+			t.Cleanup(func() { _ = a.Close() })
+			cookie, csrf := loginRequest(t, a, u.Username)
+			path := "/api/permissions?project_id=" + p.ID + "&backend=claude"
+			choose := func(mode string) {
+				t.Helper()
+				if w := apiRequest(a, "POST", path, `{"mode":"`+mode+`"}`, cookie, csrf); w.Code != 200 {
+					t.Fatal(w.Code, w.Body.String())
+				}
+			}
+			if tc.preference != "" {
+				choose(tc.preference)
+			}
+			chat, err := s.CreateChat(u.ID, p.ID, chatmodel.BackendClaude)
+			if err != nil {
+				t.Fatal(err)
+			}
+			turn, err := s.beginTurnWithInput(chat.ID, "Native permission transition", chatmodel.BackendClaude, tc.requested, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantPreference := tc.preference
+			if tc.newPreference != "" {
+				choose(tc.newPreference)
+				wantPreference = tc.newPreference
+			}
+			if err := s.FinishTurn(chat.ID, turn.ID, agent.AgentResult{PermissionMode: tc.reported}, nil, chatmodel.StatusCompleted); err != nil {
+				t.Fatal(err)
+			}
+			if mode, err := s.projectPermissionMode(p.ID, chatmodel.BackendClaude); err != nil || mode != wantPreference {
+				t.Fatalf("project preference: want %q, got %q (%v)", wantPreference, mode, err)
+			}
+			saved, ok := s.Get(chat.ID)
+			if !ok || saved.PermissionMode != tc.reported {
+				t.Fatalf("chat mode: want %q, got %q", tc.reported, saved.PermissionMode)
+			}
+			// 临时模式仍属于当前会话，省略权限的后续消息继续沿用它。
+			next, err := s.beginTurnWithInput(chat.ID, "Continue this chat", chatmodel.BackendClaude, "", nil)
+			if err != nil || next.PermissionMode != tc.reported {
+				t.Fatalf("continued chat mode: want %q, got %q (%v)", tc.reported, next.PermissionMode, err)
+			}
+			if err := s.FinishTurn(chat.ID, next.ID, agent.AgentResult{}, nil, chatmodel.StatusCompleted); err != nil {
+				t.Fatal(err)
+			}
+			newChat, err := s.CreateChat(u.ID, p.ID, chatmodel.BackendClaude)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantDefault := wantPreference
+			if wantDefault == "" {
+				wantDefault = chatmodel.DefaultPermissionMode(chatmodel.BackendClaude)
+			}
+			// 各客户端的新聊天都通过该接口获取项目默认权限。
+			w := apiRequest(a, "GET", path+"&chat_id="+newChat.ID, "", cookie, csrf)
+			var catalog chatmodel.PermissionCatalog
+			if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &catalog) != nil || catalog.Current != wantDefault || catalog.Default != wantDefault {
+				t.Fatalf("new chat default: want %q: %d %s", wantDefault, w.Code, w.Body.String())
+			}
+		})
+	}
+}
+
 func TestProjectPermissionChoicePreservesDiscoveryAndAccessChecks(t *testing.T) {
 	t.Parallel()
 	s := testStore(t)

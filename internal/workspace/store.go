@@ -705,10 +705,11 @@ func (s *Store) finishTurn(id, turnID string, result agent.AgentResult, runErr e
 		t.ReasoningEffort = result.ReasoningEffort
 	}
 	if result.PermissionMode != "" && result.PermissionMode != v.PermissionMode {
-		v.PermissionMode, t.PermissionMode = result.PermissionMode, result.PermissionMode
-		if err := s.saveProjectPermissionMode(v.ProjectID, v.Backend, result.PermissionMode); err != nil {
+		if err := chatmodel.ValidatePermissionMode(v.Backend, result.PermissionMode); err != nil {
 			return err
 		}
+		// 原生权限切换只更新当前会话，不覆盖用户选择的项目默认权限。
+		v.PermissionMode, t.PermissionMode = result.PermissionMode, result.PermissionMode
 	}
 	t.Status, t.FinishedAt = status, nextSessionTime(v.UpdatedAt)
 	if runErr != nil {
