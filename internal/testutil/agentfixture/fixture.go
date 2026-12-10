@@ -136,6 +136,16 @@ func Run(t *testing.T) {
 			}
 		}
 	}
+	libraryMCP := newLibraryFixtureMCP()
+	var libraryRoots, libraryPlugins []string
+	for i, arg := range os.Args[:len(os.Args)-1] {
+		if arg == "--plugin-dir" {
+			libraryPlugins = append(libraryPlugins, os.Args[i+1])
+		}
+	}
+	if _, err := os.Stat("unsupported-library-plugins"); err == nil {
+		libraryPlugins = nil
+	}
 	forwardSubagentText := false
 	var claudeHooks map[string]any
 	turn := 0
@@ -154,6 +164,9 @@ func Run(t *testing.T) {
 		}
 		log(map[string]any{"method": method, "value": value, "effort": claudeEffort, "permission_mode": claudeMode})
 		params, _ := value["params"].(map[string]any)
+		if libraryMCP.respond(codex, value, send) {
+			continue
+		}
 		if codex {
 			switch method {
 			case "thread/settings/update":
@@ -162,11 +175,23 @@ func Run(t *testing.T) {
 				// A completion can precede the acknowledgement on the transport.
 				send(map[string]any{"method": "thread/compacted", "params": map[string]any{"threadId": thread}})
 				send(map[string]any{"id": value["id"], "result": map[string]any{}})
+			case "skills/extraRoots/set":
+				if _, err := os.Stat("unsupported-library-roots"); err == nil {
+					send(map[string]any{"id": value["id"], "error": map[string]any{"code": -32601, "message": "unsupported extra roots"}})
+					continue
+				}
+				libraryRoots = nil
+				roots, _ := params["extraRoots"].([]any)
+				for _, root := range roots {
+					libraryRoots = append(libraryRoots, StringValue(root))
+				}
+				send(map[string]any{"id": value["id"], "result": map[string]any{}})
 			case "skills/list":
 				var skills []any
 				if data, err := os.ReadFile("fixture-skills.json"); err == nil {
 					_ = json.Unmarshal(data, &skills)
 				}
+				skills = append(skills, libraryFixtureSkills(libraryRoots, false)...)
 				cwds, _ := params["cwds"].([]any)
 				entries := []any{}
 				for _, cwd := range cwds {
@@ -363,9 +388,9 @@ func Run(t *testing.T) {
 				if _, err := os.Stat("unsupported-skills-dialog"); err == nil {
 					send(map[string]any{"type": "control_response", "response": map[string]any{"subtype": "error", "request_id": value["request_id"], "error": "unsupported control request"}})
 				} else {
-					send(map[string]any{"type": "control_response", "response": map[string]any{"subtype": "success", "request_id": value["request_id"], "response": map[string]any{"skills": []any{
+					send(map[string]any{"type": "control_response", "response": map[string]any{"subtype": "success", "request_id": value["request_id"], "response": map[string]any{"skills": append([]any{
 						map[string]any{"name": "project:check", "display_name": "project:check", "description": "Project check", "source": "project", "state": "on", "advertised": true, "handles": map[string]any{}},
-					}}}})
+					}, libraryFixtureSkills(libraryPlugins, true)...)}}})
 				}
 				continue
 			}
@@ -418,6 +443,7 @@ func Run(t *testing.T) {
 					map[string]any{"name": "simplify", "description": "Simplify changes", "argumentHint": "[target]", "aliases": []any{"tidy"}, "builtin": true},
 					map[string]any{"name": "project:check", "description": "Project check", "builtin": false},
 				}
+				body["commands"] = append(body["commands"].([]any), libraryFixtureSkills(libraryPlugins, true)...)
 				if _, err := os.Stat("unsupported-goal"); os.IsNotExist(err) {
 					body["commands"] = append(body["commands"].([]any), map[string]any{"name": "goal", "builtin": true})
 				}

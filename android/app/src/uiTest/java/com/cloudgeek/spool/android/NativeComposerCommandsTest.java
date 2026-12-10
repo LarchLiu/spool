@@ -74,6 +74,21 @@ public class NativeComposerCommandsTest {
         idle();
     }
 
+    @Test public void librarySkillKeepsNativeIdentityAndLocalizedSource() throws Exception {
+        try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
+            NativeUi ui = new NativeUi(controller.get(), false, "en");
+            NativeSlashCommand command = new NativeSlashCommand(command("docs", "skill").put("scope", "library").put("displayName", "Docs"));
+            assertTrue(command.skill()); assertEquals("docs", command.name); assertEquals("package", command.icon());
+            assertEquals("Library", command.source(ui)); assertEquals("Docs", command.title(ui));
+            assertEquals("资源库", NativeText.translate("Library", "zh-CN"));
+            assertEquals("ライブラリ", NativeText.translate("Library", "ja"));
+            java.util.List<NativeSlashCommand> catalog = NativeSlashCommand.catalog(new JSONArray().put(command("docs", "skill").put("scope", "library")));
+            assertSame(catalog.get(0), NativeSlashCommand.find(catalog, "docs"));
+            assertEquals("docs", NativeSlashCommand.suggestions("/doc", catalog).get(0).name);
+            assertEquals("library", catalog.get(0).scope);
+        }
+    }
+
     @Test public void wikiHasSixActionsAboveSkillsAndSelectionNeverSubmits() {
         RuntimeEnvironment.setQualifiers("w360dp-h800dp-mdpi");
         try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {

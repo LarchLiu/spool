@@ -24,12 +24,14 @@ var errSessionConversion = errors.New("Could not convert this chat to another ag
 var errTurnChanged = errors.New("turn changed while agent was running")
 
 type Store struct {
-	changes                               changeHub
-	notifications                         notificationHub
-	updateEvents                          chan struct{}
-	historyCache                          nativeHistoryCache
-	codexHistory                          codexWindows
-	settingsMu                            sync.Mutex
+	changes       changeHub
+	notifications notificationHub
+	updateEvents  chan struct{}
+	historyCache  nativeHistoryCache
+	codexHistory  codexWindows
+	settingsMu    sync.Mutex
+	// libraryMu 覆盖文件快照读取、发布、数据库提交和版本清理；始终先于 SQL 事务。
+	libraryMu                             sync.Mutex
 	meetingAudioReads, meetingAudioWrites chan struct{}
 	// pinMu guards short pin state/SQLite changes, never provider I/O.
 	pinMu        sync.Mutex
@@ -93,6 +95,9 @@ CREATE TABLE IF NOT EXISTS project_member_upload(project_id TEXT NOT NULL,user_i
 CREATE TABLE IF NOT EXISTS project_local_sharing(project_id TEXT PRIMARY KEY REFERENCES projects(id),enabled INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS project_file_access(project_id TEXT PRIMARY KEY REFERENCES projects(id),allow_external_files INTEGER NOT NULL DEFAULT 1);
 CREATE TABLE IF NOT EXISTS project_permission_preferences(project_id TEXT NOT NULL REFERENCES projects(id),backend TEXT NOT NULL,mode TEXT NOT NULL,PRIMARY KEY(project_id,backend));
+CREATE TABLE IF NOT EXISTS library_items(id TEXT PRIMARY KEY,kind TEXT NOT NULL CHECK(kind IN ('mcp','skill')),name TEXT NOT NULL,description TEXT NOT NULL,enabled INTEGER NOT NULL,revision TEXT NOT NULL,body TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS project_library_bindings(project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,kind TEXT NOT NULL CHECK(kind IN ('mcp','skill')),item_id TEXT NOT NULL REFERENCES library_items(id),position INTEGER NOT NULL,PRIMARY KEY(project_id,item_id),UNIQUE(project_id,kind,position));
+CREATE INDEX IF NOT EXISTS project_library_bindings_item ON project_library_bindings(item_id,project_id);
 CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY,user_id TEXT REFERENCES users(id),project_id TEXT REFERENCES projects(id),title TEXT NOT NULL,backend TEXT NOT NULL,native_session_id TEXT NOT NULL DEFAULT '',native_session_path TEXT NOT NULL DEFAULT '',model TEXT NOT NULL DEFAULT '',reasoning_effort TEXT NOT NULL DEFAULT '',permission_mode TEXT NOT NULL DEFAULT '',status TEXT NOT NULL,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS sessions_owner ON sessions(user_id,project_id,updated_at DESC);
 CREATE INDEX IF NOT EXISTS sessions_native ON sessions(backend,native_session_id);

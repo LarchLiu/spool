@@ -21,6 +21,8 @@ import {
   newProject,
   projectDraft,
   projectMembers,
+  projectForSave,
+  projectLibraryBindings,
   type ManagedProject,
 } from "./settings-client";
 import {
@@ -92,7 +94,10 @@ export function ProjectsPage({ data, run, t }: PageProps) {
       ),
     );
   const save = async () => {
-    const next = await run({ kind: "save-project", project: draft });
+    const next = await run({
+      kind: "save-project",
+      project: projectForSave(draft, original),
+    });
     const saved = next?.projects.find(
       (project) => project.id === next.saved_id,
     );
@@ -223,6 +228,77 @@ export function ProjectsPage({ data, run, t }: PageProps) {
             />
           </Row>
         </Card>
+        <Card title={t("Library")}>
+          {(["mcp", "skill"] as const).map((kind) => {
+            const key = kind === "mcp" ? "mcps" : "skills";
+            const selected = projectLibraryBindings(draft);
+            const items = (data.library ?? []).filter(
+              (item) => item.kind === kind,
+            );
+            const missing = selected[key].filter(
+              (id) => !items.some((item) => item.id === id),
+            );
+            return (
+              <Row
+                key={kind}
+                title={t(kind === "mcp" ? "MCPs" : "Skills")}
+                wide
+              >
+                <div className="settings-check-list">
+                  {items.map((item) => (
+                    <label key={item.id} title={item.description}>
+                      <input
+                        type="checkbox"
+                        checked={selected[key].includes(item.id)}
+                        onChange={(event) =>
+                          setDraft({
+                            ...draft,
+                            library_bindings: {
+                              ...selected,
+                              [key]: event.target.checked
+                                ? [...selected[key], item.id]
+                                : selected[key].filter((id) => id !== item.id),
+                            },
+                          })
+                        }
+                      />
+                      {item.name}
+                      {!item.enabled && ` · ${t("Disabled")}`}
+                    </label>
+                  ))}
+                  {missing.map((id) => (
+                    <label key={id}>
+                      <input
+                        type="checkbox"
+                        checked
+                        onChange={() =>
+                          setDraft({
+                            ...draft,
+                            library_bindings: {
+                              ...selected,
+                              [key]: selected[key].filter(
+                                (value) => value !== id,
+                              ),
+                            },
+                          })
+                        }
+                      />
+                      {t("Unavailable Library item: {id}", { id })}
+                    </label>
+                  ))}
+                  {!items.length && !missing.length && (
+                    <span>{t("No Library items yet.")}</span>
+                  )}
+                </div>
+              </Row>
+            );
+          })}
+        </Card>
+        <Hint>
+          {t(
+            "References take effect on the next safe turn. Existing skill context is not removed when unbound.",
+          )}
+        </Hint>
         <DescriptionEditor
           key={draft.id || "new"}
           data={data}

@@ -223,6 +223,9 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 	} else if !p.initialized {
 		response, err := control(claudeInitializeRequest())
 		if err != nil {
+			return result, p.libraryMCPStartupError(chatmodel.BackendClaude, err), false
+		}
+		if err := p.validateClaudeLibrary(ctx, response); err != nil {
 			return result, err, false
 		}
 		setPermissionMode(claudePermissionMode(response["current_permission_mode"]))
@@ -236,10 +239,22 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 		}
 		p.initialized = true
 	}
+	if err := p.validateClaudeLibraryMCPs(ctx); err != nil {
+		return result, err, false
+	}
 	if command, _ := chatmodel.ParseGoalCommand(request.Prompt); command != nil && !p.claudeGoalSupported {
 		return result, fmt.Errorf("Installed Claude Code does not advertise native /goal support; update the CLI or check its policy (no prompt fallback)"), true
 	}
 	slash := chatmodel.ParseSlashCommand(request.Prompt)
+	if slash != nil && p.library != nil {
+		if native, ok := p.library.claudeNames[slash.Name]; ok {
+			request.Prompt = "/" + native
+			if slash.Arguments != "" {
+				request.Prompt += " " + slash.Arguments
+			}
+			slash = chatmodel.ParseSlashCommand(request.Prompt)
+		}
+	}
 	localPlan := false
 	if slash != nil {
 		command, supported := chatmodel.FindSlashCommand(p.claudeCommands, slash.Name)

@@ -267,7 +267,7 @@ func (p *agentProcess) runCodex(ctx context.Context, request AgentRequest, emit 
 	}
 	result := AgentResult{SessionID: p.sessionID, Model: p.model, ReasoningEffort: p.effort}
 	if err := p.initializeCodex(ctx); err != nil {
-		return result, err, false
+		return result, p.libraryMCPStartupError(chatmodel.BackendCodex, err), false
 	}
 	if p.sessionID == "" {
 		var sourceReceiver string
@@ -321,18 +321,34 @@ func (p *agentProcess) runCodex(ctx context.Context, request AgentRequest, emit 
 			params["sandbox"], params["approvalPolicy"], params["ephemeral"] = "read-only", "never", request.SummaryOnly || request.ephemeralMeetingSession()
 			params["baseInstructions"] = request.SystemPrompt
 		}
+		libraryOverrides, libraryErr := p.codexLibraryOverrides(ctx, request.WorkingDirectory)
+		if libraryErr != nil {
+			return result, libraryErr, false
+		}
+		if len(libraryOverrides) != 0 {
+			overrides, _ := params["config"].(map[string]any)
+			if overrides == nil {
+				overrides = map[string]any{}
+			}
+			for key, value := range libraryOverrides {
+				overrides[key] = value
+			}
+			params["config"] = overrides
+		}
 		if mcp := requestMCP(request); mcp != (MCPServer{}) {
 			name, err := p.codexApplicationMCPName(ctx, request.WorkingDirectory)
 			if err != nil {
 				return result, err, false
 			}
 			prefix := "mcp_servers." + name + "."
-			overrides := map[string]any{
-				prefix + "url":              mcp.URL,
-				prefix + "env_http_headers": map[string]string{"Authorization": "SPOOL_AGENT_MCP_AUTHORIZATION"},
-				prefix + "enabled":          true,
-				prefix + "tool_timeout_sec": 250,
+			overrides, _ := params["config"].(map[string]any)
+			if overrides == nil {
+				overrides = map[string]any{}
 			}
+			overrides[prefix+"url"] = mcp.URL
+			overrides[prefix+"env_http_headers"] = map[string]string{"Authorization": "SPOOL_AGENT_MCP_AUTHORIZATION"}
+			overrides[prefix+"enabled"] = true
+			overrides[prefix+"tool_timeout_sec"] = 250
 			// Preserve the source's already explicit URL while opening the thread,
 			// not a URL inferred after it opens or from the model name. Binding is
 			// kept only if the opened thread also acknowledges built-in OpenAI.
@@ -368,7 +384,7 @@ func (p *agentProcess) runCodex(ctx context.Context, request AgentRequest, emit 
 			response, err = p.codexRPC(ctx, method, params)
 		}
 		if err != nil {
-			return result, err, false
+			return result, p.libraryMCPStartupError(chatmodel.BackendCodex, err), false
 		}
 		if err := permissions.validateApplied(response); err != nil {
 			return result, err, false
@@ -393,6 +409,9 @@ func (p *agentProcess) runCodex(ctx context.Context, request AgentRequest, emit 
 		p.effort = stringValue(response["reasoningEffort"])
 	} else if request.NativeSessionID != "" && request.NativeSessionID != p.sessionID {
 		return result, fmt.Errorf("Codex session ID changed unexpectedly; no message was sent"), false
+	}
+	if err := p.validateCodexLibraryMCPs(ctx); err != nil {
+		return result, err, false
 	}
 	result.SessionID, result.Model = p.sessionID, p.model
 	if err := emit(AgentEvent{Type: "session", SessionID: p.sessionID, MeetingReceiver: p.codexModelReceiver}); err != nil {

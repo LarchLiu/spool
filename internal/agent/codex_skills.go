@@ -22,7 +22,16 @@ func (p *agentProcess) codexSkills(ctx context.Context, directory string) ([]cod
 	if err != nil {
 		return nil, fmt.Errorf("discover Codex skills: %w", err)
 	}
-	return codexSkillCatalog(response, directory), nil
+	skills := codexSkillCatalog(response, directory)
+	if p.library != nil {
+		for i := range skills {
+			if entry, ok := p.library.skills[canonicalLibraryPath(skills[i].path)]; ok {
+				skills[i].command.Name = libraryToken(entry.ID)
+				skills[i].command.DisplayName, skills[i].command.Scope, skills[i].command.PluginID = entry.Name, "library", entry.ID
+			}
+		}
+	}
+	return skills, nil
 }
 
 // Keep native paths on the server. Discovery and execution share this mapping
@@ -33,7 +42,7 @@ func codexSkillCatalog(response map[string]any, directory string) []codexSkill {
 	entries, _ := response["data"].([]any)
 	for _, raw := range entries {
 		entry, _ := raw.(map[string]any)
-		if filepath.Clean(stringValue(entry["cwd"])) != filepath.Clean(directory) {
+		if canonicalLibraryPath(stringValue(entry["cwd"])) != canonicalLibraryPath(directory) {
 			continue
 		}
 		items, _ := entry["skills"].([]any)

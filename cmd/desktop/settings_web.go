@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -19,6 +20,7 @@ import (
 	"spool/internal/appupdate"
 	"spool/internal/asr"
 	"spool/internal/issues"
+	"spool/internal/library"
 	chatmodel "spool/internal/model"
 	"spool/internal/tailnet"
 	"spool/internal/workspace"
@@ -46,6 +48,7 @@ type desktopSettings struct {
 
 type settingsProject struct {
 	workspace.Project
+	LibraryBindings *library.Bindings          `json:"library_bindings,omitempty"`
 	Path            string                     `json:"path"`
 	Members         []string                   `json:"members"`
 	MemberAccess    map[string]string          `json:"member_access"`
@@ -55,6 +58,70 @@ type settingsProject struct {
 	NextRun         int64                      `json:"next_run"`
 	LastError       string                     `json:"last_error"`
 	LastChat        string                     `json:"last_chat"`
+}
+
+// 详情仅按需读取；周期快照只包含摘要，不携带资源内容或凭据。
+type settingsLibraryDetail struct {
+	library.Entry
+	EnvKeys    []string                   `json:"env_keys,omitempty"`
+	HeaderKeys []string                   `json:"header_keys,omitempty"`
+	References []settingsLibraryReference `json:"references"`
+}
+
+type settingsLibraryReference struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+func libraryDetail(entry library.Entry, projects []workspace.Project) settingsLibraryDetail {
+	detail := settingsLibraryDetail{Entry: entry, References: []settingsLibraryReference{}}
+	if entry.MCP != nil {
+		config := *entry.MCP
+		for key := range config.Env {
+			detail.EnvKeys = append(detail.EnvKeys, key)
+		}
+		for key := range config.Headers {
+			detail.HeaderKeys = append(detail.HeaderKeys, key)
+		}
+		sort.Strings(detail.EnvKeys)
+		sort.Strings(detail.HeaderKeys)
+		config.Env, config.Headers = nil, nil
+		detail.MCP = &config
+	}
+	for _, project := range projects {
+		for _, item := range project.Library {
+			if item.ID == entry.ID {
+				detail.References = append(detail.References, settingsLibraryReference{project.ID, project.Name})
+				break
+			}
+		}
+	}
+	return detail
+}
+
+// 省略凭据字段保持 nil，由 Store 在事务内保留最新值；正文编辑保留其余 Skill 文件。
+func decodeSettingsLibraryItem(raw json.RawMessage, previous *library.Entry) (library.Entry, error) {
+	var entry library.Entry
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&entry); err != nil {
+		return entry, err
+	}
+	if previous == nil {
+		return entry, nil
+	}
+	if entry.Skill != nil && previous.Skill != nil {
+		paths := map[string]bool{}
+		for _, file := range entry.Skill.Files {
+			paths[file.Path] = true
+		}
+		for _, file := range previous.Skill.Files {
+			if file.Path != "SKILL.md" && !paths[file.Path] {
+				entry.Skill.Files = append(entry.Skill.Files, file)
+			}
+		}
+	}
+	return entry, nil
 }
 
 type settingsAgent struct {
@@ -84,6 +151,8 @@ type settingsSnapshot struct {
 	Status                 workspace.ServiceStatus                `json:"status"`
 	Users                  []workspace.User                       `json:"users"`
 	Projects               []settingsProject                      `json:"projects"`
+	Library                []library.Summary                      `json:"library"`
+	LibraryDetail          *settingsLibraryDetail                 `json:"library_detail,omitempty"`
 	Agents                 []settingsAgent                        `json:"agents"`
 	Updates                appupdate.State                        `json:"updates"`
 	Version                string                                 `json:"version"`
@@ -110,6 +179,7 @@ type settingsCommand struct {
 	UpdatePreferences workspace.UpdatePreferences `json:"update_preferences"`
 	Person            settingsPerson              `json:"person"`
 	Project           settingsProject             `json:"project"`
+	LibraryItem       json.RawMessage             `json:"item,omitempty"`
 	Backend           chatmodel.Backend           `json:"backend"`
 	Enabled           bool                        `json:"enabled"`
 	Path              string                      `json:"path"`
@@ -296,7 +366,13 @@ func (s *desktopSettings) Snapshot(ctx context.Context) (settingsSnapshot, error
 	}
 	v.Projects = []settingsProject{}
 	for _, project := range projects {
-		v.Projects = append(v.Projects, settingsProject{Project: project, Path: project.Path, Members: project.Members, MemberAccess: project.MemberAccess, MemberOwnAccess: project.MemberOwnAccess, MemberUpload: project.MemberUpload, Issues: project.Issues, NextRun: project.Issues.NextRunAt, LastError: project.Issues.LastError, LastChat: project.Issues.LastChatID})
+		v.Projects = append(v.Projects, settingsProject{Project: project, LibraryBindings: project.LibraryBindings, Path: project.Path, Members: project.Members, MemberAccess: project.MemberAccess, MemberOwnAccess: project.MemberOwnAccess, MemberUpload: project.MemberUpload, Issues: project.Issues, NextRun: project.Issues.NextRunAt, LastError: project.Issues.LastError, LastChat: project.Issues.LastChatID})
+	}
+	if v.Library, err = store.LibraryItems(); err != nil {
+		return v, err
+	}
+	if v.Library == nil {
+		v.Library = []library.Summary{}
 	}
 	agents, err := store.Agents()
 	if err != nil {
@@ -412,7 +488,7 @@ func (s *desktopSettings) FederationTrust(ctx context.Context, action, value str
 
 func settingsTabAllowed(tab string) bool {
 	switch tab {
-	case "Service", "Server trust", "People", "Projects", "Agents", "Online", "Network", "Appearance", "About":
+	case "Service", "Server trust", "People", "Projects", "Library", "Agents", "Online", "Network", "Appearance", "About":
 		return true
 	}
 	return false
@@ -678,6 +754,20 @@ func (s *desktopSettings) Execute(ctx context.Context, command settingsCommand) 
 	if _, err := settingsUI(ctx, p, func() (bool, error) { return true, nil }); err != nil {
 		return settingsSnapshot{}, err
 	}
+	if command.Kind == "read-library" {
+		entry, err := p.service.Store.LibraryItem(command.Target)
+		if err != nil {
+			return settingsSnapshot{}, err
+		}
+		projects, err := p.service.Store.Projects()
+		if err != nil {
+			return settingsSnapshot{}, err
+		}
+		detail := libraryDetail(entry, projects)
+		v, err := s.Snapshot(ctx)
+		v.LibraryDetail = &detail
+		return v, err
+	}
 	if !s.mu.TryLock() {
 		return settingsSnapshot{}, errors.New("Working…")
 	}
@@ -758,8 +848,39 @@ func (s *desktopSettings) Execute(ctx context.Context, command settingsCommand) 
 		savedID = saved.ID
 	case "delete-person":
 		err = store.RemoveDisabledUser(command.Target)
+	case "save-library", "import-library-skill":
+		var identity struct {
+			ID   string       `json:"id"`
+			Kind library.Kind `json:"kind"`
+		}
+		if err = json.Unmarshal(command.LibraryItem, &identity); err != nil {
+			break
+		}
+		var previous *library.Entry
+		if identity.ID != "" && identity.Kind == library.KindSkill && command.Kind == "save-library" {
+			var old library.Entry
+			old, err = store.LibraryItem(identity.ID)
+			if err != nil {
+				break
+			}
+			previous = &old
+		}
+		var entry, saved library.Entry
+		entry, err = decodeSettingsLibraryItem(command.LibraryItem, previous)
+		if err != nil {
+			break
+		}
+		if command.Kind == "import-library-skill" {
+			saved, err = store.ImportLibrarySkill(entry, command.Path)
+		} else {
+			saved, err = store.SaveLibraryItem(entry)
+		}
+		savedID = saved.ID
+	case "delete-library":
+		err = store.DeleteLibraryItem(command.Target)
 	case "save-project":
 		project := command.Project.Project
+		project.LibraryBindings = command.Project.LibraryBindings
 		project.Path, project.Members, project.MemberAccess, project.MemberOwnAccess, project.Issues = command.Project.Path, command.Project.Members, command.Project.MemberAccess, command.Project.MemberOwnAccess, command.Project.Issues
 		project.MemberUpload = command.Project.MemberUpload
 		// Preserve the original enablement gate: an existing schedule may be

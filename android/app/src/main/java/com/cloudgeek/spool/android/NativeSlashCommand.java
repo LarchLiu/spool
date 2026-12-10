@@ -121,6 +121,7 @@ final class NativeSlashCommand {
             case "": source = ""; break;
             case "user": source = ui.t("Personal"); break;
             case "repo": source = ui.t("Project"); break;
+            case "library": source = ui.t("Library"); break;
             case "admin": source = ui.t("Administrator"); break;
             default: source = ui.t("System");
         }

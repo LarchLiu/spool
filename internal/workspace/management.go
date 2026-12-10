@@ -16,6 +16,7 @@ import (
 
 	"spool/internal/agent"
 	"spool/internal/issues"
+	"spool/internal/library"
 	chatmodel "spool/internal/model"
 	"spool/internal/netproxy"
 	"spool/internal/tailnet"
@@ -64,6 +65,8 @@ type Project struct {
 	CanCreate          *bool                    `json:"can_create,omitempty"`
 	CanUpload          bool                     `json:"can_upload"`
 	Issues             IssuesAutomation         `json:"-"`
+	LibraryBindings    *library.Bindings        `json:"-"`
+	Library            []library.Summary        `json:"library,omitempty"`
 }
 type Settings struct {
 	ServerName           string `json:"server_name"`
@@ -414,6 +417,9 @@ func (s *Store) Projects() ([]Project, error) {
 		return nil, err
 	}
 	for i := range out {
+		if out[i].LibraryBindings, out[i].Library, err = s.readProjectLibraryMetadata(out[i].ID); err != nil {
+			return nil, err
+		}
 		out[i].Summary = summaries[out[i].ID]
 		if out[i].Issues, err = s.IssuesAutomation(out[i].ID); err != nil {
 			return nil, err
@@ -450,6 +456,9 @@ func (s *Store) Project(id string) (Project, error) {
 	err := s.db.QueryRow(`SELECT id,name,path,archived,shared_chats,created_at,COALESCE((SELECT enabled FROM project_local_sharing WHERE project_id=projects.id),0),COALESCE((SELECT allow_external_files FROM project_file_access WHERE project_id=projects.id),1) FROM projects WHERE id=?`, id).Scan(&v.ID, &v.Name, &v.Path, &v.Archived, &v.SharedChats, &v.CreatedAt, &v.SharedLocalChats, &v.AllowExternalFiles)
 	if err == nil {
 		v.Summary, err = s.entitySummary("project", id)
+	}
+	if err == nil {
+		v.LibraryBindings, v.Library, err = s.readProjectLibraryMetadata(id)
 	}
 	return v, err
 }
@@ -576,6 +585,12 @@ func (s *Store) SaveProject(v Project) (Project, error) {
 		return v, err
 	}
 	if err = saveIssuesAutomation(tx, v.ID, v.Issues); err != nil {
+		return v, err
+	}
+	if err = saveProjectLibraryBindings(tx, v.ID, v.LibraryBindings); err != nil {
+		return v, err
+	}
+	if v.LibraryBindings, v.Library, err = projectLibraryMetadata(tx, v.ID); err != nil {
 		return v, err
 	}
 	if err = tx.Commit(); err != nil {

@@ -194,6 +194,30 @@ public class NativeSidebarTest {
         }
     }
 
+    @Test public void projectLibraryShowsOnlyPublicCountsAndHidesWhenUnbound() throws Exception {
+        RuntimeEnvironment.setQualifiers("w360dp-h800dp-mdpi");
+        try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
+            NativeUi ui = new NativeUi(controller.get(), false, "en");
+            NativeProjectRow row = new NativeProjectRow(ui, () -> {}, () -> {});
+            controller.get().setContentView(row);
+            JSONObject project = new JSONObject().put("id", "project").put("name", "Project").put("library", new JSONArray()
+                    .put(new JSONObject().put("kind", "mcp").put("name", "Private name").put("description", "Private description").put("enabled", false))
+                    .put(new JSONObject().put("kind", "skill").put("name", "Docs")));
+            row.bind(project, false, false); layout(row, 360, 31); idle();
+            assertEquals(View.VISIBLE, row.libraryBadge.getVisibility());
+            assertEquals("1 MCPs · 1 Skills", row.libraryBadge.getContentDescription().toString());
+            assertEquals("1 MCPs · 1 Skills", row.libraryBadge.getTooltipText().toString());
+            assertTrue(row.toggle.getContentDescription().toString().contains("1 MCPs · 1 Skills"));
+            assertFalse(row.toggle.getContentDescription().toString().contains("Private"));
+            assertEquals(4, row.libraryBadge.getChildCount());
+            assertTrue(row.title.getWidth() + row.libraryBadge.getWidth() < row.toggle.getWidth());
+            project.remove("library"); row.bind(project, false, false);
+            assertEquals(View.GONE, row.libraryBadge.getVisibility());
+            assertEquals("Project", row.toggle.getContentDescription().toString());
+            assertEquals("1 个 MCP · 1 个 Skill", NativeText.translate("{mcps} MCPs · {skills} Skills", "zh-CN", "mcps", 1, "skills", 1));
+        }
+    }
+
     @Test public void projectActionsPlaceThreadToggleFirstWithMatchingGlyphSize() throws Exception {
         RuntimeEnvironment.setQualifiers("w360dp-h800dp-mdpi");
         try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {

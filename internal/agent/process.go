@@ -57,6 +57,7 @@ type chatProcess struct {
 	stageReadOnly       bool
 	systemPrompt        string
 	mcp                 MCPServer
+	libraryRevision     string
 	ctx                 context.Context
 	cancel              context.CancelFunc
 	process             *agentProcess
@@ -139,7 +140,7 @@ func (r *CLIRunner) reserve(request AgentRequest) (*chatProcess, error) {
 			default:
 			}
 		}
-		if dead || chat.ctx.Err() != nil || chat.backend != request.Backend || chat.binary != request.Binary || chat.directory != request.WorkingDirectory || chat.summaryOnly != request.SummaryOnly || chat.notesOnly != request.NotesOnly || chat.stageReadOnly != request.StageReadOnly || chat.systemPrompt != request.SystemPrompt || chat.mcp != mcp || !slices.Equal(chat.writableDirectories, request.WritableDirectories) || !slices.Equal(chat.proxyEnvironment, proxyEnvironment) {
+		if dead || chat.ctx.Err() != nil || chat.backend != request.Backend || chat.binary != request.Binary || chat.directory != request.WorkingDirectory || chat.summaryOnly != request.SummaryOnly || chat.notesOnly != request.NotesOnly || chat.stageReadOnly != request.StageReadOnly || chat.systemPrompt != request.SystemPrompt || chat.mcp != mcp || chat.libraryRevision != libraryRuntimeKey(request) || !slices.Equal(chat.writableDirectories, request.WritableDirectories) || !slices.Equal(chat.proxyEnvironment, proxyEnvironment) {
 			// A stopped or reconfigured chat can reserve a new turn immediately.
 			// Its CLI will still wait for the old process slot to be released.
 			chat.cancel()
@@ -152,6 +153,7 @@ func (r *CLIRunner) reserve(request AgentRequest) (*chatProcess, error) {
 		chat.summaryOnly, chat.notesOnly = request.SummaryOnly, request.NotesOnly
 		chat.stageReadOnly, chat.systemPrompt = request.StageReadOnly, request.SystemPrompt
 		chat.mcp = mcp
+		chat.libraryRevision = libraryRuntimeKey(request)
 		r.chats[request.ChatID] = chat
 	}
 	chat.busy = true
@@ -443,6 +445,7 @@ type agentProcess struct {
 	codexPlanning       bool
 	codexRestrictWrites func()
 	claudeCommands      []chatmodel.SlashCommand
+	library             *agentLibrary
 	sessionID           string
 	model               string
 	selectedModel       string
@@ -526,6 +529,11 @@ func startAgentProcess(ctx context.Context, request AgentRequest) (*agentProcess
 	if err := validateMCP(mcp); err != nil {
 		return nil, err
 	}
+	resources, cleanup, err := prepareAgentLibrary(ctx, request)
+	if err != nil {
+		return nil, err
+	}
+	startupFiles = append(startupFiles, cleanup)
 	args := []string{"app-server", "--listen", "stdio://", "--config", "sandbox_workspace_write.network_access=false"}
 	if request.MeetingReceiver != "" {
 		args = append(args, "--config", `openai_base_url="`+request.MeetingReceiver+`"`)
@@ -564,8 +572,20 @@ func startAgentProcess(ctx context.Context, request AgentRequest) (*agentProcess
 			startupFiles = append(startupFiles, cleanup)
 			args = append(args, "--append-system-prompt-file", path)
 		}
-		if mcp != (MCPServer{}) {
-			path, cleanup, err := claudeMCPConfig(mcp)
+		if resources != nil {
+			for _, plugin := range resources.plugins {
+				args = append(args, "--plugin-dir", plugin)
+			}
+		}
+		if mcp != (MCPServer{}) || resources != nil && len(resources.servers) != 0 {
+			var path string
+			var cleanup func()
+			var err error
+			if resources != nil && len(resources.servers) != 0 {
+				path, cleanup, err = claudeLibraryMCPConfig(mcp, resources)
+			} else {
+				path, cleanup, err = claudeMCPConfig(mcp)
+			}
 			if err != nil {
 				return nil, err
 			}
@@ -588,6 +608,9 @@ func startAgentProcess(ctx context.Context, request AgentRequest) (*agentProcess
 			cmd.Env = append(cmd.Env, "MCP_TOOL_TIMEOUT=250000")
 		}
 	}
+	if resources != nil {
+		cmd.Env = append(cmd.Env, resources.headerEnv...)
+	}
 	cmd.WaitDelay = agentExitGracePeriod
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -599,7 +622,7 @@ func startAgentProcess(ctx context.Context, request AgentRequest) (*agentProcess
 	if claude {
 		capacity = maxApprovalBacklog
 	}
-	process := &agentProcess{cmd: cmd, stdin: stdin, messages: make(chan map[string]any, capacity), done: make(chan struct{}), ctx: ctx}
+	process := &agentProcess{cmd: cmd, stdin: stdin, messages: make(chan map[string]any, capacity), done: make(chan struct{}), ctx: ctx, library: resources}
 	process.stderr.buffer.limit = maxStderrBytes
 	cmd.Stdout = writer
 	cmd.Stderr = &process.stderr

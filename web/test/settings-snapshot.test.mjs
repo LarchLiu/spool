@@ -19,6 +19,7 @@ function snapshot() {
     },
     users: [{ id: "person", nickname: "Person" }],
     projects: [{ id: "project", members: ["person"] }],
+    library: [{ id: "mcp-one", kind: "mcp", name: "Tools", revision: "rev-one" }],
     agents: [{ backend: "codex", catalog: { models: [{ model: "test" }] } }],
     description_prompts: {
       project: { value: "Project prompt" },
@@ -79,7 +80,7 @@ test("page dependencies distinguish presence, membership, settings and appearanc
           text: "Project description",
           version: "v1",
         }),
-      ["Projects"],
+      ["Projects", "Library"],
     ],
     [
       (next) =>
@@ -89,6 +90,9 @@ test("page dependencies distinguish presence, membership, settings and appearanc
         }),
       ["Projects", "Agents"],
     ],
+    [(next) => (next.library[0].enabled = false), ["Library", "Projects"]],
+    [(next) => (next.library[0].revision = "rev-two"), ["Library", "Projects"]],
+    [(next) => (next.library_detail = { id: "mcp-one", mcp: { command: "local" } }), []],
     [(next) => next.status.Online.push({ id: "person" }), ["Online"]],
     [
       (next) => (next.status.RemoteDesktopConnections = { person: 2 }),
@@ -214,6 +218,10 @@ test("clipboard, navigation and reveal actions bypass mutation scope while saves
     ["delete-person", "People"],
     ["disconnect-remote-desktop", "People"],
     ["save-project", "Projects"],
+    ["read-library", "Library"],
+    ["save-library", "Library"],
+    ["import-library-skill", "Library"],
+    ["delete-library", "Library"],
     ["refresh-agents", "Agents"],
     ["test-notification", "Appearance"],
     ["restart-update", "About"],

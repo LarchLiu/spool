@@ -74,12 +74,15 @@ export function settingsPageDataEqual(
     case "Projects":
       return (
         a.projects === b.projects &&
+        a.library === b.library &&
         a.users === b.users &&
         a.agents === b.agents &&
         a.description_prompts === b.description_prompts &&
         a.github_path === b.github_path &&
         a.github_message === b.github_message
       );
+    case "Library":
+      return a.library === b.library && a.projects === b.projects;
     case "Agents":
       return (
         a.agents === b.agents && a.description_prompts === b.description_prompts
@@ -153,6 +156,11 @@ export function settingsCommandScope(
     case "check-github":
     case "check-repository":
       return "Projects";
+    case "read-library":
+    case "save-library":
+    case "import-library-skill":
+    case "delete-library":
+      return "Library";
     case "save-agent":
     case "refresh-agents":
       return "Agents";

@@ -9,6 +9,8 @@ import {
   newProject,
   projectDraft,
   projectMembers,
+  projectLibraryBindings,
+  projectForSave,
   settingsSections,
 } from "../.test-build/settings-client.js";
 
@@ -158,6 +160,26 @@ test("external session files default on for legacy drafts and retain explicit op
   const disabled = newProject();
   disabled.allow_external_files = false;
   assert.equal(projectDraft(disabled).allow_external_files, false);
+});
+
+test("Library bindings omit unused fields, preserve selections, and clear existing references explicitly", () => {
+  const original = newProject();
+  const draft = projectDraft(original);
+  draft.library_bindings = { mcps: [], skills: [] };
+  assert.equal("library_bindings" in projectForSave(draft, original), false);
+  original.library = [{ id: "mcp-one", kind: "mcp" }, { id: "skill-one", kind: "skill" }];
+  assert.deepEqual(projectLibraryBindings(original), { mcps: ["mcp-one"], skills: ["skill-one"] });
+  const edited = projectDraft(original);
+  assert.deepEqual(projectForSave(edited, original).library_bindings, { mcps: ["mcp-one"], skills: ["skill-one"] });
+  edited.library_bindings = { mcps: [], skills: [] };
+  const cleared = projectForSave(edited, original);
+  assert.deepEqual(cleared.library_bindings, { mcps: [], skills: [] });
+  assert.equal("library" in cleared, false);
+  assert.equal(original.library.length, 2);
+  const selected = projectDraft(newProject());
+  selected.library_bindings = { mcps: ["mcp-one"], skills: [] };
+  assert.deepEqual(projectForSave(selected, newProject()).library_bindings, selected.library_bindings);
+  assert.notEqual(projectForSave(selected, newProject()).library_bindings, selected.library_bindings);
 });
 
 test("removing members also removes automation controllers and chooses a valid owner", () => {

@@ -5,6 +5,7 @@ import {
   ChevronRight,
   FolderOpen,
   Info,
+  Library,
   Network,
   Radio,
   RefreshCw,
@@ -47,6 +48,7 @@ import {
 import { SettingsChanges } from "./settings-changes";
 import { PendingSettingsProvider } from "./settings-pending";
 import { ProjectsPage } from "./settings-projects";
+import { LibraryPage } from "./settings-library";
 import { ServerTrustPage } from "./settings-federation";
 import { createSettingsCommandQueue } from "./settings-autosave";
 import { UpdateIndicator } from "./update-controls";
@@ -61,6 +63,7 @@ const pages = {
   Service: ServicePage,
   People: PeoplePage,
   Projects: ProjectsPage,
+  Library: LibraryPage,
   Agents: AgentsPage,
   Online: OnlinePage,
   Network: NetworkPage,
@@ -87,6 +90,7 @@ const icons = {
   "Server trust": ShieldCheck,
   People: Users,
   Projects: FolderOpen,
+  Library,
   Agents: Workflow,
   Online: Radio,
   Network,
@@ -99,6 +103,7 @@ const descriptions: Record<SettingsSection, MessageKey> = {
   People:
     "Accounts are created here. Web clients cannot register or administer users.",
   Projects: "Local directories, project access and scheduled tasks.",
+  Library: "Manage local MCPs and Skills, then reference them from projects.",
   Agents: "Your local coding tools, connected to Spool.",
   Online: "See who is connected to your workspace.",
   Network: "Manage Spool's built-in network connections.",

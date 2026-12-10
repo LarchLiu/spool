@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"spool/internal/library"
 	chatmodel "spool/internal/model"
 )
 
@@ -20,6 +21,11 @@ type permissionCacheEntry struct {
 // Probe in the actual project, not the server's cwd. No inference or persistent
 // settings writes are needed to discover these session-local capabilities.
 func (r *CLIRunner) PermissionModes(ctx context.Context, backend chatmodel.Backend, directory string) (chatmodel.PermissionCatalog, error) {
+	return r.PermissionModesWithLibrary(ctx, backend, directory, "", library.Runtime{})
+}
+
+// 项目身份和资源版本同时进入目录缓存，避免两个项目共用目录时串用技能。
+func (r *CLIRunner) PermissionModesWithLibrary(ctx context.Context, backend chatmodel.Backend, directory, projectID string, resources library.Runtime) (chatmodel.PermissionCatalog, error) {
 	binary, err := r.Binary(backend)
 	if err != nil {
 		return chatmodel.PermissionCatalog{}, fmt.Errorf("resolve %s executable: %w", backend.Label(), err)
@@ -30,7 +36,7 @@ func (r *CLIRunner) PermissionModes(ctx context.Context, backend chatmodel.Backe
 	}
 	r.permissionMu.Lock()
 	defer r.permissionMu.Unlock()
-	key := string(backend) + "\x00" + binary + "\x00" + directory
+	key := string(backend) + "\x00" + binary + "\x00" + directory + "\x00" + projectID + "\x00" + libraryRuntimeKey(AgentRequest{Library: resources})
 	if entry, ok := r.permissions[key]; ok && time.Now().Before(entry.until) {
 		return entry.catalog, nil
 	}
@@ -50,7 +56,9 @@ func (r *CLIRunner) PermissionModes(ctx context.Context, backend chatmodel.Backe
 		r.mu.Unlock()
 		r.processes.Done()
 	}()
-	p, err := startAgentProcess(ctx, AgentRequest{Backend: backend, Binary: binary, WorkingDirectory: directory})
+	// 目录探测只加载 Skill，不因打开菜单而启动 Library MCP。
+	resources.MCPs = nil
+	p, err := startAgentProcess(ctx, AgentRequest{Backend: backend, Binary: binary, WorkingDirectory: directory, Library: resources})
 	if err != nil {
 		return chatmodel.PermissionCatalog{}, fmt.Errorf("start permission discovery: %w", err)
 	}
@@ -60,6 +68,9 @@ func (r *CLIRunner) PermissionModes(ctx context.Context, backend chatmodel.Backe
 		var initialization map[string]any
 		if initialization, err = p.claudeControl(ctx, map[string]any{"subtype": "initialize", "hooks": nil}); err != nil {
 			return catalog, fmt.Errorf("initialize Claude permission discovery: %w", err)
+		}
+		if err = p.validateClaudeLibrary(ctx, initialization); err != nil {
+			return catalog, err
 		}
 		catalog.Commands = p.discoverClaudeMenuCommands(ctx, initialization)
 		for _, mode := range []string{"manual", "auto", "acceptEdits", "plan", "dontAsk", "bypassPermissions"} {

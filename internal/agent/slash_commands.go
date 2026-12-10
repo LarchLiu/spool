@@ -84,7 +84,7 @@ func (p *agentProcess) discoverClaudeMenuCommands(ctx context.Context, initializ
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	skills, _ := p.claudeControl(ctx, map[string]any{"subtype": "get_skills_dialog"})
-	return claudeMenuCommands(initialization, skills)
+	return p.libraryClaudeCommands(claudeMenuCommands(initialization, skills), initialization)
 }
 
 func claudeMenuCommands(body, dialog map[string]any) []chatmodel.SlashCommand {

@@ -552,8 +552,8 @@ func (p *panel) probeSettings(ctx context.Context, report string, history *appup
 			return err
 		}
 	}
-	// Native navigation events and all seven pages must work in one window.
-	for _, section := range []string{"People", "Projects", "Agents", "Online", "Network", "Appearance", "About", "Service"} {
+	// 原生导航与所有设置页面必须在同一个窗口中工作。
+	for _, section := range []string{"People", "Projects", "Agents", "Library", "Online", "Network", "Appearance", "About", "Service"} {
 		if _, err := page.EvalContext(ctx, fmt.Sprintf(`document.querySelector('[data-section="%s"]').click();`, section)); err != nil {
 			return err
 		}
@@ -681,6 +681,9 @@ func (p *panel) probeSettings(ctx context.Context, report string, history *appup
 	}
 	if err := p.probeManagementLists(ctx, view, report); err != nil {
 		return err
+	}
+	if err := p.probeLibrarySettings(ctx, view, report); err != nil {
+		return fmt.Errorf("Library 设置: %w", err)
 	}
 	if err := p.probeOnlineAvatar(ctx, view, report); err != nil {
 		return err

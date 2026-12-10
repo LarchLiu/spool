@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"spool/internal/library"
 	chatmodel "spool/internal/model"
 )
 
@@ -59,6 +60,8 @@ type AgentRequest struct {
 	// ReapAfterTurn makes Run wait for provider cleanup even on success.
 	ReapAfterTurn bool
 	MCP           *MCPServer
+	// Library 只在普通项目会话中启用，不安装到原生配置。
+	Library library.Runtime
 	// RestrictHostWrites limits application capabilities for the rest of this
 	// turn when the provider plans or reviews. It never enables writes.
 	RestrictHostWrites func()
@@ -85,7 +88,7 @@ func validateMeetingNotesRequest(request AgentRequest) error {
 	}
 	if request.NotesOnly && (!request.Backend.Valid() || !request.StageReadOnly || !request.ReapAfterTurn ||
 		request.SummaryOnly || request.SystemPrompt == "" || request.NativeSessionID != "" || request.NativeSessionPath != "" ||
-		request.MCP != nil || len(request.WritableDirectories) != 0 || len(request.Attachments) != 0 || len(request.Files) != 0 ||
+		request.MCP != nil || libraryRuntimeKey(AgentRequest{Library: request.Library}) != "" || len(request.WritableDirectories) != 0 || len(request.Attachments) != 0 || len(request.Files) != 0 ||
 		!json.Valid([]byte(request.Prompt))) {
 		return fmt.Errorf("meeting notes require a fresh, isolated agent session and transcript JSON; no message was sent")
 	}

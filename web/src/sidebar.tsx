@@ -55,6 +55,7 @@ import {
 } from "./sidebar-chat-list";
 import { SessionNotificationIcon } from "./session-notification-icon";
 import { ProjectChatStatus } from "./project-chat-status";
+import { ProjectLibraryBadge } from "./sidebar-library";
 import type { SessionNotifications } from "./use-session-notifications";
 import type { Locale } from "./preferences";
 
@@ -381,6 +382,7 @@ export function Sidebar(props: Props) {
                             <Folder size={15} />
                           )}
                           <span>{p.name}</span>
+                          <ProjectLibraryBadge items={p.library} t={t} />
                         </button>
                         <MeetingIndicator
                           state={props.localMeeting}

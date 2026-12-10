@@ -30,7 +30,7 @@ func fallbackReasoningOptions() []chatmodel.ReasoningOption {
 
 func (p *agentProcess) initializeCodex(ctx context.Context) error {
 	if p.initialized {
-		return nil
+		return p.initializeLibrarySkills(ctx)
 	}
 	if _, err := p.codexRPC(ctx, "initialize", map[string]any{
 		"clientInfo":   map[string]any{"name": "spool", "title": "Spool", "version": "0.1.0"},
@@ -42,7 +42,7 @@ func (p *agentProcess) initializeCodex(ctx context.Context) error {
 		return err
 	}
 	p.initialized = true
-	return nil
+	return p.initializeLibrarySkills(ctx)
 }
 
 func (r *CLIRunner) CodexModels(ctx context.Context) (chatmodel.CodexCatalog, error) {

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"spool/internal/library"
 	"spool/internal/workspace"
 )
 
@@ -20,10 +21,11 @@ type localProject struct {
 	MemberOwnAccess map[string]string          `json:"member_own_access"`
 	MemberUpload    map[string]bool            `json:"member_upload"`
 	Issues          workspace.IssuesAutomation `json:"issues"`
+	LibraryBindings *library.Bindings          `json:"library_bindings"`
 }
 
 func projectJSON(p workspace.Project) localProject {
-	return localProject{p, p.Path, p.Members, p.MemberAccess, p.MemberOwnAccess, p.MemberUpload, p.Issues}
+	return localProject{p, p.Path, p.Members, p.MemberAccess, p.MemberOwnAccess, p.MemberUpload, p.Issues, p.LibraryBindings}
 }
 
 func findProject(s *workspace.Store, ref string) (workspace.Project, error) {
@@ -107,6 +109,8 @@ func addProjects(root *command, out io.Writer) {
 		shared := n.flags.Bool("shared-chats", false, "Share Spool chats with project members")
 		local := n.flags.Bool("shared-local-chats", false, "Share discovered native CLI sessions with project members")
 		external := n.flags.Bool("allow-external-files", true, "Allow supported external file references")
+		mcps := n.flags.String("mcps", "", "逗号分隔的 MCP 条目 ID；显式空值清除，未指定保留")
+		skills := n.flags.String("skills", "", "逗号分隔的 Skill 条目 ID；显式空值清除，未指定保留")
 		n.validate = func() error {
 			if action == "add" {
 				return required("name", *name, "directory", *path)
@@ -148,6 +152,21 @@ func addProjects(root *command, out io.Writer) {
 			}
 			if changed(n, "allow-external-files") {
 				p.AllowExternalFiles = *external
+			}
+			if changed(n, "mcps") || changed(n, "skills") {
+				bindings := library.Bindings{MCPs: []string{}, Skills: []string{}}
+				if p.LibraryBindings != nil {
+					bindings = *p.LibraryBindings
+				}
+				if changed(n, "mcps") {
+					bindings.MCPs = libraryBindingIDs(*mcps)
+				}
+				if changed(n, "skills") {
+					bindings.Skills = libraryBindingIDs(*skills)
+				}
+				p.LibraryBindings = &bindings
+			} else {
+				p.LibraryBindings = nil
 			}
 			p, err = s.Store.SaveProject(p)
 			if err != nil {

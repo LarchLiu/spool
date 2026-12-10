@@ -1,5 +1,35 @@
 import type { UIPreferences } from "./preferences";
-import type { Online, User, Agent, EntitySummary } from "./types";
+import type {
+  Online,
+  User,
+  Agent,
+  EntitySummary,
+  LibrarySummary,
+} from "./types";
+
+export type LibraryBindings = { mcps: string[]; skills: string[] };
+export type LibraryMCP = {
+  transport: "stdio" | "http";
+  command?: string;
+  args?: string[];
+  env?: Record<string, string>;
+  url?: string;
+  headers?: Record<string, string>;
+};
+export type LibraryFile = {
+  path: string;
+  content: string;
+  executable?: boolean;
+};
+export type LibraryEntry = LibrarySummary & {
+  mcp?: LibraryMCP;
+  skill?: { name: string; description?: string; files: LibraryFile[] };
+};
+export type LibraryDetail = LibraryEntry & {
+  env_keys?: string[];
+  header_keys?: string[];
+  references: { id: string; name: string }[];
+};
 
 export const settingsSectionGroups = [
   {
@@ -9,6 +39,7 @@ export const settingsSectionGroups = [
       "Server trust",
       "People",
       "Projects",
+      "Library",
       "Agents",
       "Online",
     ],
@@ -69,6 +100,8 @@ export type Automation = {
   permission?: string;
 };
 export type ManagedProject = {
+  library_bindings?: LibraryBindings;
+  library?: LibrarySummary[];
   id: string;
   name: string;
   summary?: EntitySummary;
@@ -218,6 +251,8 @@ export type SettingsSnapshot = {
   };
   users: Person[];
   projects: ManagedProject[];
+  library: LibrarySummary[];
+  library_detail?: LibraryDetail;
   agents: ManagedAgent[];
   updates: {
     Enabled: boolean;
@@ -274,6 +309,9 @@ export type SettingsCommand =
         | Pick<Person, "id" | "disabled" | "remote_desktop" | "adb_bridge">;
     }
   | { kind: "save-project"; project: ManagedProject }
+  | { kind: "read-library" | "delete-library"; target: string }
+  | { kind: "save-library"; item: LibraryEntry }
+  | { kind: "import-library-skill"; item: LibraryEntry; path: string }
   | {
       kind: "save-descriptions";
       descriptions: DescriptionTarget & { items: DescriptionEdit[] };
@@ -447,6 +485,47 @@ export function newProject(): ManagedProject {
     },
   };
 }
+export function projectLibraryBindings(
+  project: ManagedProject,
+): LibraryBindings {
+  return {
+    mcps: [
+      ...(project.library_bindings?.mcps ??
+        project.library
+          ?.filter((item) => item.kind === "mcp")
+          .map((item) => item.id) ??
+        []),
+    ],
+    skills: [
+      ...(project.library_bindings?.skills ??
+        project.library
+          ?.filter((item) => item.kind === "skill")
+          .map((item) => item.id) ??
+        []),
+    ],
+  };
+}
+
+// 未使用功能时不发送新字段；清除已有引用必须发送显式空数组。
+export function projectForSave(
+  draft: ManagedProject,
+  original: ManagedProject,
+): ManagedProject {
+  const next = structuredClone(draft);
+  delete next.library;
+  const bindings = projectLibraryBindings(draft);
+  const before = projectLibraryBindings(original);
+  if (
+    bindings.mcps.length ||
+    bindings.skills.length ||
+    before.mcps.length ||
+    before.skills.length
+  )
+    next.library_bindings = bindings;
+  else delete next.library_bindings;
+  return next;
+}
+
 export function projectDraft(project: ManagedProject): ManagedProject {
   const copy = structuredClone(project);
   copy.members ??= [];

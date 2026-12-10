@@ -145,9 +145,11 @@ export function SlashCommandMenu({
                       ? t("Personal")
                       : command.scope === "repo"
                         ? t("Project")
-                        : command.scope === "admin"
-                          ? t("Administrator")
-                          : t("System"))}
+                        : command.scope === "library"
+                          ? t("Library")
+                          : command.scope === "admin"
+                            ? t("Administrator")
+                            : t("System"))}
                   {command.scope && command.pluginId && " · "}
                   {command.pluginId &&
                     t("From {plugin}", { plugin: command.pluginId })}

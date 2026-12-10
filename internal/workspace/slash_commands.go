@@ -93,11 +93,16 @@ func (a *App) agentCommandResponse(w http.ResponseWriter, r *http.Request, chat 
 		apiError(w, 500, "Could not prepare agent tools")
 		return
 	}
+	resources, err := a.store.ProjectLibrary(chat.ProjectID)
+	if err != nil {
+		apiError(w, 500, "Could not prepare project Library")
+		return
+	}
 	result, err := a.runner.Run(ctx, agent.AgentRequest{
 		ChatID: chat.ID, Backend: chat.Backend, Binary: binary, WorkingDirectory: directory,
 		NativeSessionID: chat.NativeSessionID, NativeSessionPath: chat.NativeSessionPath,
 		Prompt: strings.TrimSpace(input.Command), Model: chat.Model, ReasoningEffort: chat.ReasoningEffort, PermissionMode: chat.PermissionMode,
-		MCP: mcp,
+		MCP: mcp, Library: resources,
 	}, nil)
 	if err != nil {
 		apiError(w, 409, err.Error())

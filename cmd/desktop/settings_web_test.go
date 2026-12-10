@@ -10,6 +10,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"spool"
+	"spool/internal/library"
 	"spool/internal/workspace"
 )
 
@@ -74,7 +75,7 @@ func TestSettingsBridgeRejectsCallsWithoutDesktopPage(t *testing.T) {
 		if _, err := bridge.Snapshot(context.Background()); err == nil {
 			t.Fatal("snapshot allowed without calling page")
 		}
-		for _, kind := range []string{"stop-service", "save-tsnet-auth-key", "tsnet-login", "copy-tsnet-url", "install-voxl", "set-remote-desktop", "install-asr", "install-asr-dialogue", "uninstall-asr", "set-asr", "disconnect-remote-desktop", "set-adb-bridge", "set-relay-egress", "unregister-relay", "detect-web-proxy", "delete-person", "save-descriptions", "save-description-prompt"} {
+		for _, kind := range []string{"stop-service", "save-tsnet-auth-key", "tsnet-login", "copy-tsnet-url", "install-voxl", "set-remote-desktop", "install-asr", "install-asr-dialogue", "uninstall-asr", "set-asr", "disconnect-remote-desktop", "set-adb-bridge", "set-relay-egress", "unregister-relay", "detect-web-proxy", "delete-person", "save-descriptions", "save-description-prompt", "read-library", "save-library", "import-library-skill", "delete-library"} {
 			if _, err := bridge.Execute(context.Background(), settingsCommand{Kind: kind}); err == nil {
 				t.Fatal("mutation allowed without calling page", kind)
 			}
@@ -180,6 +181,115 @@ func TestManagementDTOsDoNotChangeChatAPIProjection(t *testing.T) {
 		if !strings.Contains(string(private), key) {
 			t.Fatalf("management projection missing %s: %s", key, private)
 		}
+	}
+}
+
+func TestSettingsLibraryDetailsRedactCredentialsAndListReferences(t *testing.T) {
+	entry := library.Entry{ID: "mcp-one", Kind: library.KindMCP, Name: "Tools", MCP: &library.MCPConfig{Transport: "stdio", Command: "/local/server", Env: map[string]string{"TOKEN": "private-token"}, Headers: map[string]string{"Authorization": "private-header"}}}
+	detail := libraryDetail(entry, []workspace.Project{
+		{ID: "project-one", Name: "First", Library: []library.Summary{entry.Summary()}},
+		{ID: "project-two", Name: "Second"},
+	})
+	data, err := json.Marshal(detail)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{"private-token", "private-header", `"env":`, `"headers":`} {
+		if strings.Contains(string(data), secret) {
+			t.Fatalf("详情泄露凭据：%s", data)
+		}
+	}
+	for _, expected := range []string{`"env_keys":["TOKEN"]`, `"header_keys":["Authorization"]`, `"references":[{"id":"project-one","name":"First"}]`} {
+		if !strings.Contains(string(data), expected) {
+			t.Fatalf("详情缺少元数据 %s：%s", expected, data)
+		}
+	}
+	if entry.MCP.Env["TOKEN"] != "private-token" || entry.MCP.Headers["Authorization"] != "private-header" {
+		t.Fatal("脱敏修改了原条目")
+	}
+	snapshot, err := json.Marshal(settingsSnapshot{Library: []library.Summary{entry.Summary()}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, private := range []string{"library_detail", "/local/server", "private-token", "private-header"} {
+		if strings.Contains(string(snapshot), private) {
+			t.Fatalf("周期快照包含详情：%s", snapshot)
+		}
+	}
+}
+
+func TestSettingsLibrarySaveLeavesCredentialPreservationToStoreAndKeepsSkillResources(t *testing.T) {
+	previous := library.Entry{ID: "mcp", MCP: &library.MCPConfig{Env: map[string]string{"TOKEN": "secret"}, Headers: map[string]string{"Authorization": "secret-header"}}}
+	for _, test := range []struct {
+		raw                string
+		env, headers       int
+		envNil, headersNil bool
+	}{
+		{`{"id":"mcp","kind":"mcp","mcp":{"transport":"stdio","command":"new"}}`, 0, 0, true, true},
+		{`{"id":"mcp","kind":"mcp","mcp":{"transport":"stdio","command":"new","env":{},"headers":{}}}`, 0, 0, false, false},
+		{`{"id":"mcp","kind":"mcp","mcp":{"transport":"http","url":"https://example.test/mcp","env":{"NEW":"value"}}}`, 1, 0, false, true},
+	} {
+		entry, err := decodeSettingsLibraryItem(json.RawMessage(test.raw), &previous)
+		if err != nil || len(entry.MCP.Env) != test.env || len(entry.MCP.Headers) != test.headers || (entry.MCP.Env == nil) != test.envNil || (entry.MCP.Headers == nil) != test.headersNil {
+			t.Fatalf("凭据字段的省略与清除语义丢失：%+v, %v", entry, err)
+		}
+	}
+	old := library.Entry{Skill: &library.Skill{Files: []library.File{{Path: "SKILL.md", Content: []byte("old")}, {Path: "scripts/run.sh", Content: []byte("script"), Executable: true}}}}
+	entry, err := decodeSettingsLibraryItem(json.RawMessage(`{"kind":"skill","skill":{"name":"test","files":[{"path":"SKILL.md","content":"bmV3"}]}}`), &old)
+	if err != nil || len(entry.Skill.Files) != 2 || string(entry.Skill.Files[0].Content) != "new" || entry.Skill.Files[1].Path != "scripts/run.sh" || !entry.Skill.Files[1].Executable {
+		t.Fatalf("Skill 正文编辑丢失资源：%+v, %v", entry, err)
+	}
+	if _, err := decodeSettingsLibraryItem(json.RawMessage(`{"kind":"mcp","mcp":{"transport":"stdio","unknown":true}}`), nil); err == nil {
+		t.Fatal("接受了未知 MCP 字段")
+	}
+}
+
+func TestSettingsLibrarySkillDisplayMetadataDoesNotOverrideNativeMetadata(t *testing.T) {
+	entry := library.Entry{Kind: library.KindSkill, Name: "项目检查", Description: "资源库显示说明", Enabled: true, Skill: &library.Skill{Files: []library.File{
+		{Path: "SKILL.md", Content: []byte("---\nname: inspect-library\ndescription: Inspect project files\n---\n\n检查项目。\n")},
+		{Path: "scripts/check.sh", Content: []byte("exit 0\n"), Executable: true},
+	}}}
+	raw, err := json.Marshal(entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := decodeSettingsLibraryItem(raw, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := library.NormalizeEntry(decoded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.Name != "项目检查" || saved.Description != "资源库显示说明" || saved.Skill.Name != "inspect-library" || saved.Skill.Description != "Inspect project files" || len(saved.Skill.Files) != 2 || !saved.Skill.Files[1].Executable {
+		t.Fatalf("显示元数据覆盖了原生 Skill 或丢失资源：%+v", saved)
+	}
+}
+
+func TestSettingsLibraryProjectBindingsArePrivateAndExplicit(t *testing.T) {
+	bindings := &library.Bindings{MCPs: []string{}, Skills: []string{}}
+	public, err := json.Marshal(workspace.Project{ID: "project", LibraryBindings: bindings})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(public), "library_bindings") {
+		t.Fatal("公开项目包含私有绑定字段")
+	}
+	for _, raw := range []string{`{"project":{"id":"project"}}`, `{"project":{"id":"project","library_bindings":{"mcps":[],"skills":[]}}}`} {
+		var command settingsCommand
+		if err := json.Unmarshal([]byte(raw), &command); err != nil {
+			t.Fatal(err)
+		}
+		if (command.Project.LibraryBindings != nil) != strings.Contains(raw, "library_bindings") {
+			t.Fatal("省略与显式清空无法区分")
+		}
+	}
+	private, err := json.Marshal(settingsProject{LibraryBindings: bindings})
+	if err != nil || !strings.Contains(string(private), `"library_bindings":{"mcps":[],"skills":[]}`) {
+		t.Fatalf("本机设置缺少显式绑定：%s, %v", private, err)
+	}
+	if !settingsTabAllowed("Library") {
+		t.Fatal("资源库页面未注册")
 	}
 }
 

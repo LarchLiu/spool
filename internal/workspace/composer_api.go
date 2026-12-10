@@ -12,6 +12,7 @@ import (
 
 	"spool/internal/agent"
 	"spool/internal/i18n"
+	"spool/internal/library"
 	chatmodel "spool/internal/model"
 )
 
@@ -195,7 +196,19 @@ func (a *App) permissionCatalogForDirectory(ctx context.Context, chat chatmodel.
 	if !ok {
 		return chatmodel.PermissionCatalog{}, fmt.Errorf("Permission discovery is unavailable")
 	}
-	catalog, err = provider.PermissionModes(ctx, chat.Backend, directory)
+	resources, err := a.store.ProjectLibrary(chat.ProjectID)
+	if err != nil {
+		return catalog, err
+	}
+	if scoped, ok := a.runner.(interface {
+		PermissionModesWithLibrary(context.Context, chatmodel.Backend, string, string, library.Runtime) (chatmodel.PermissionCatalog, error)
+	}); ok {
+		catalog, err = scoped.PermissionModesWithLibrary(ctx, chat.Backend, directory, chat.ProjectID, resources)
+	} else if len(resources.Skills) != 0 {
+		return catalog, fmt.Errorf("Library Skill discovery is unavailable")
+	} else {
+		catalog, err = provider.PermissionModes(ctx, chat.Backend, directory)
+	}
 	if err != nil {
 		return chatmodel.PermissionCatalog{}, err
 	}

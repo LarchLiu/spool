@@ -1517,6 +1517,12 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 			return finish(agent.AgentResult{}, err)
 		}
 	}
+	if !isNotes {
+		request.Library, err = a.store.ProjectLibrary(chat.ProjectID)
+		if err != nil {
+			return finish(agent.AgentResult{}, err)
+		}
+	}
 	if chat.ProjectPlugin == "" && !chat.AutomationChat {
 		request.SystemPrompt, err = a.store.kanbanSystemPrompt(ctx, chat)
 		if err != nil {

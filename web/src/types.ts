@@ -6,10 +6,19 @@ export type User = NamedPerson & {
   username: string;
   avatar?: AvatarConfig;
 };
+export type LibrarySummary = {
+  id: string;
+  kind: "mcp" | "skill";
+  name: string;
+  description?: string;
+  enabled: boolean;
+  revision: string;
+};
 export type Project = {
   id: string;
   name: string;
   summary?: EntitySummary;
+  library?: LibrarySummary[];
   archived: boolean;
   shared_chats: boolean;
   shared_local_chats?: boolean;

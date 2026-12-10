@@ -375,6 +375,7 @@ final class NativeText {
             case "Invalid meeting draft request": return "保存会议草稿的请求无效。";
             case "Invalid meeting edit": return "会议编辑内容无效。";
             case "Invalid meeting title": return "会议标题无效。";
+            case "Invalid permission mode": return "无效的权限模式";
             case "Invalid thread or size limit exceeded": return "Thread 无效或超出大小限制。";
             case "Invalid upload filename": return "上传文件名无效";
             case "Invite people": return "邀请成员";
@@ -391,6 +392,7 @@ final class NativeText {
             case "Latest version": return "最新版本";
             case "Leave blank to use the name from the server's settings.": return "留空时使用服务器设置中的名称。";
             case "Less": return "较少";
+            case "Library": return "资源库";
             case "Light": return "浅色";
             case "Linked from": return "引用了本文";
             case "Listed files": return "列出文件";
@@ -422,14 +424,14 @@ final class NativeText {
             case "Medium": return "中";
             case "Meeting WAV metadata exceeds the allowed size": return "会议 WAV 元数据超出大小限制。";
             case "Meeting chunk exceeds 2 MB": return "会议录音片段超过 2 MB。";
-            case "Meeting chunk exceeds the allowed duration": return "会议录音片段超过时长限制。";
-            case "Meeting detail must be reloaded": return "请重新加载会议详情。";
             default: return null;
         }
     }
 
     private static String chinese2(String key) {
         switch (key) {
+            case "Meeting chunk exceeds the allowed duration": return "会议录音片段超过时长限制。";
+            case "Meeting detail must be reloaded": return "请重新加载会议详情。";
             case "Meeting is unavailable": return "会议不可用。";
             case "Meeting notes already use a different model selection": return "本场会议已使用另一组 Agent、模型或思考等级生成纪要和待办。";
             case "Meeting notes are unavailable": return "会议纪要不可用。";
@@ -628,14 +630,14 @@ final class NativeText {
             case "Review automatic mode settings": return "审核自动模式设置";
             case "Review conversation context": return "检查会话上下文";
             case "Review flagged permission rules": return "检查被标记的权限规则";
-            case "Review or edit the tool input before approving.": return "批准前可检查或修改工具输入。";
-            case "Review uncommitted changes or compare against a branch": return "审查未提交的更改，或与分支比较";
             default: return null;
         }
     }
 
     private static String chinese3(String key) {
         switch (key) {
+            case "Review or edit the tool input before approving.": return "批准前可检查或修改工具输入。";
+            case "Review uncommitted changes or compare against a branch": return "审查未提交的更改，或与分支比较";
             case "Review usage cost": return "检查用量费用";
             case "Revise Wiki": return "修订 Wiki";
             case "Revised": return "已修订";
@@ -834,14 +836,14 @@ final class NativeText {
             case "Used tools": return "使用工具";
             case "Used {tool}": return "使用 {tool}";
             case "Username": return "用户名";
-            case "Verifying update...": return "正在验证更新…";
-            case "Version history": return "版本历史";
             default: return null;
         }
     }
 
     private static String chinese4(String key) {
         switch (key) {
+            case "Verifying update...": return "正在验证更新…";
+            case "Version history": return "版本历史";
             case "View": return "视图";
             case "View name": return "视图名称";
             case "Viewed 1 image": return "已查看 1 张图片";
@@ -1036,6 +1038,7 @@ final class NativeText {
             case "{count} tool uses": return "{count} 次工具调用";
             case "{count} unread messages": return "{count} 条未读消息";
             case "{hours}h {minutes}m": return "{hours} 小时 {minutes} 分";
+            case "{mcps} MCPs · {skills} Skills": return "{mcps} 个 MCP · {skills} 个 Skill";
             case "{minutes}m {seconds}s": return "{minutes} 分 {seconds} 秒";
             case "{previous}, {next}": return "{previous}、{next}";
             case "{seconds}s": return "{seconds} 秒";
@@ -1411,6 +1414,7 @@ final class NativeText {
             case "Invalid meeting draft request": return "会議の下書き保存リクエストが無効です。";
             case "Invalid meeting edit": return "会議の編集内容が無効です。";
             case "Invalid meeting title": return "会議のタイトルが無効です。";
+            case "Invalid permission mode": return "無効な権限モードです";
             case "Invalid thread or size limit exceeded": return "Thread が無効か、サイズ制限を超えています。";
             case "Invalid upload filename": return "アップロードするファイル名が無効です";
             case "Invite people": return "メンバーを招待";
@@ -1427,6 +1431,7 @@ final class NativeText {
             case "Latest version": return "最新バージョン";
             case "Leave blank to use the name from the server's settings.": return "空欄の場合、サーバー設定の名前を使用します。";
             case "Less": return "少なめ";
+            case "Library": return "ライブラリ";
             case "Light": return "ライト";
             case "Linked from": return "この文書へのリンク";
             case "Listed files": return "ファイル一覧を取得";
@@ -1458,14 +1463,14 @@ final class NativeText {
             case "Medium": return "中";
             case "Meeting WAV metadata exceeds the allowed size": return "会議の WAV メタデータが許可されたサイズを超えています。";
             case "Meeting chunk exceeds 2 MB": return "会議の録音チャンクが 2 MB を超えています。";
-            case "Meeting chunk exceeds the allowed duration": return "会議の録音チャンクが許可された長さを超えています。";
-            case "Meeting detail must be reloaded": return "会議の詳細を再読み込みしてください。";
             default: return null;
         }
     }
 
     private static String japanese2(String key) {
         switch (key) {
+            case "Meeting chunk exceeds the allowed duration": return "会議の録音チャンクが許可された長さを超えています。";
+            case "Meeting detail must be reloaded": return "会議の詳細を再読み込みしてください。";
             case "Meeting is unavailable": return "会議を利用できません。";
             case "Meeting notes already use a different model selection": return "この会議の議事録とタスクには、別のエージェント、モデル、または推論レベルが選択されています。";
             case "Meeting notes are unavailable": return "会議の議事録を利用できません。";
@@ -1664,14 +1669,14 @@ final class NativeText {
             case "Review automatic mode settings": return "自動モードの設定を確認";
             case "Review conversation context": return "会話のコンテキストを確認";
             case "Review flagged permission rules": return "指摘された権限ルールを確認";
-            case "Review or edit the tool input before approving.": return "承認前にツールの入力を確認・編集できます。";
-            case "Review uncommitted changes or compare against a branch": return "未コミットの変更をレビュー、またはブランチと比較";
             default: return null;
         }
     }
 
     private static String japanese3(String key) {
         switch (key) {
+            case "Review or edit the tool input before approving.": return "承認前にツールの入力を確認・編集できます。";
+            case "Review uncommitted changes or compare against a branch": return "未コミットの変更をレビュー、またはブランチと比較";
             case "Review usage cost": return "利用料金を確認";
             case "Revise Wiki": return "Wiki を改訂";
             case "Revised": return "改訂済み";
@@ -1870,14 +1875,14 @@ final class NativeText {
             case "Used tools": return "ツールを使用";
             case "Used {tool}": return "{tool} を使用";
             case "Username": return "ユーザー名";
-            case "Verifying update...": return "更新を検証中…";
-            case "Version history": return "バージョン履歴";
             default: return null;
         }
     }
 
     private static String japanese4(String key) {
         switch (key) {
+            case "Verifying update...": return "更新を検証中…";
+            case "Version history": return "バージョン履歴";
             case "View": return "表示";
             case "View name": return "ビュー名";
             case "Viewed 1 image": return "1枚の画像を表示";
@@ -2072,6 +2077,7 @@ final class NativeText {
             case "{count} tool uses": return "ツール呼び出し {count} 回";
             case "{count} unread messages": return "未読メッセージ {count} 件";
             case "{hours}h {minutes}m": return "{hours} 時間 {minutes} 分";
+            case "{mcps} MCPs · {skills} Skills": return "MCP {mcps} 件 · Skill {skills} 件";
             case "{minutes}m {seconds}s": return "{minutes} 分 {seconds} 秒";
             case "{previous}, {next}": return "{previous}、{next}";
             case "{seconds}s": return "{seconds} 秒";
