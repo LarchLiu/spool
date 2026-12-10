@@ -12,6 +12,7 @@ final class NativeSlashCommand {
     final String name, displayName, description, argumentHint, kind, scope, pluginId;
     final boolean local, enabled, next;
     private final String localIcon;
+    private String localSource = "";
     final List<String> aliases = new ArrayList<>();
 
     NativeSlashCommand(JSONObject value) {
@@ -27,6 +28,10 @@ final class NativeSlashCommand {
         this.name = name; displayName = title; description = detail; localIcon = icon;
         this.enabled = enabled; this.next = next; local = true;
         argumentHint = scope = pluginId = ""; kind = "client";
+    }
+
+    NativeSlashCommand(String name, String title, String detail, String icon, boolean enabled, boolean next, String source) {
+        this(name, title, detail, icon, enabled, next); localSource = source;
     }
 
     static List<NativeSlashCommand> catalog(JSONArray values) {
@@ -116,6 +121,9 @@ final class NativeSlashCommand {
         return description;
     }
     String source(NativeUi ui) {
+        if (local) return localSource;
+        // Library pluginId is the resource identity, not a provider plugin or file path.
+        if (scope.equals("library")) return ui.t("Library");
         String source;
         switch (scope) {
             case "": source = ""; break;

@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"unicode"
+
+	"spool/internal/library"
 )
 
 type PermissionMode struct {
@@ -13,14 +15,28 @@ type PermissionMode struct {
 	Reason    string `json:"reason,omitempty"`
 }
 
+type LibraryPermissionCatalog struct {
+	Version        int               `json:"version"`
+	MCPs           []library.Summary `json:"mcps"`
+	DefaultMCPIDs  []string          `json:"default_mcp_ids"`
+	SelectedMCPIDs []string          `json:"selected_mcp_ids"`
+}
+
+type LibraryMCPSelectionResponse struct {
+	UpdatedAt           int64                `json:"updated_at"`
+	LibraryMCPSelection *LibraryMCPSelection `json:"library_mcp_selection"`
+	SelectedMCPIDs      []string             `json:"selected_mcp_ids"`
+}
+
 type PermissionCatalog struct {
-	Backend  Backend          `json:"backend"`
-	Default  string           `json:"default"`
-	Current  string           `json:"current"`
-	Modes    []PermissionMode `json:"modes"`
-	Policy   string           `json:"approval_policy,omitempty"`
-	Sandbox  string           `json:"sandbox,omitempty"`
-	Commands []SlashCommand   `json:"commands,omitempty"`
+	Library  *LibraryPermissionCatalog `json:"library,omitempty"`
+	Backend  Backend                   `json:"backend"`
+	Default  string                    `json:"default"`
+	Current  string                    `json:"current"`
+	Modes    []PermissionMode          `json:"modes"`
+	Policy   string                    `json:"approval_policy,omitempty"`
+	Sandbox  string                    `json:"sandbox,omitempty"`
+	Commands []SlashCommand            `json:"commands,omitempty"`
 }
 
 func DefaultPermissionMode(backend Backend) string {

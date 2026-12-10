@@ -196,7 +196,7 @@ func (a *App) permissionCatalogForDirectory(ctx context.Context, chat chatmodel.
 	if !ok {
 		return chatmodel.PermissionCatalog{}, fmt.Errorf("Permission discovery is unavailable")
 	}
-	resources, err := a.store.ProjectLibrary(chat.ProjectID)
+	resources, err := a.store.permissionLibrary(chat.ProjectID)
 	if err != nil {
 		return catalog, err
 	}
@@ -212,6 +212,12 @@ func (a *App) permissionCatalogForDirectory(ctx context.Context, chat chatmodel.
 	if err != nil {
 		return chatmodel.PermissionCatalog{}, err
 	}
+	libraryCatalog, commands, err := a.store.LibraryCatalog(chat.ProjectID, chat.ID)
+	catalog.Library = libraryCatalog
+	if err != nil {
+		return catalog, err
+	}
+	catalog.Commands = mergeLibraryCommands(catalog.Commands, commands)
 	if chat.PermissionMode != "" {
 		catalog.Current = chat.PermissionMode
 	}
@@ -245,7 +251,7 @@ func (a *App) permissionResponse(w http.ResponseWriter, r *http.Request, user, p
 	}
 	if id := r.URL.Query().Get("chat_id"); id != "" {
 		owned, ok := a.accessibleChat(user, id)
-		if !ok || owned.ProjectID != chat.ProjectID || (plugin != "" && (owned.UserID != user || owned.ProjectPlugin != plugin)) || !*owned.CanControl {
+		if !ok || owned.ProjectID != chat.ProjectID || (owned.ProjectPlugin != "" && owned.UserID != user) || (plugin != "" && (owned.UserID != user || owned.ProjectPlugin != plugin)) || !*owned.CanControl {
 			apiError(w, 404, "聊天不存在")
 			return
 		}

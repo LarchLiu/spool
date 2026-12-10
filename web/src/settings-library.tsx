@@ -5,10 +5,15 @@ import {
   projectLibraryBindings,
   type LibraryDetail,
   type LibraryEntry,
-  type LibraryMCP,
   type ManagedProject,
   type SettingsCommand,
 } from "./settings-client";
+import {
+  libraryMCPDraft,
+  saveMCPDraft,
+  MCPForm,
+  type MCPDraft,
+} from "./settings-mcp";
 import { SettingsBack, SettingsList } from "./settings-list";
 import { usePendingSettingsSave } from "./settings-pending";
 import {
@@ -26,6 +31,7 @@ import {
 export type LibraryDraft = {
   entry: LibraryDetail;
   config: string;
+  mcp?: MCPDraft;
   body: string;
   directory: string;
 };
@@ -58,7 +64,8 @@ export function libraryDraft(entry: LibraryDetail): LibraryDraft {
   const file = copy.skill?.files.find((file) => file.path === "SKILL.md");
   return {
     entry: copy,
-    config: JSON.stringify(copy.mcp ?? {}, null, 2),
+    config: "",
+    ...(copy.kind === "mcp" ? { mcp: libraryMCPDraft(copy) } : {}),
     body: file
       ? new TextDecoder("utf-8", { fatal: true }).decode(
           Uint8Array.from(atob(file.content), (char) => char.charCodeAt(0)),
@@ -79,34 +86,10 @@ export function libraryEntryFromDraft(draft: LibraryDraft): LibraryEntry {
     revision,
   };
   if (kind === "mcp") {
-    const config = JSON.parse(draft.config) as LibraryMCP;
-    if (
-      !config ||
-      typeof config !== "object" ||
-      Array.isArray(config) ||
-      !["stdio", "http"].includes(config.transport)
-    )
-      throw new Error("Invalid MCP configuration.");
-    const keys = ["transport", "command", "args", "env", "url", "headers"];
-    if (
-      Object.keys(config).some((key) => !keys.includes(key)) ||
-      (config.command !== undefined && typeof config.command !== "string") ||
-      (config.url !== undefined && typeof config.url !== "string") ||
-      (config.args !== undefined &&
-        (!Array.isArray(config.args) ||
-          config.args.some((value) => typeof value !== "string")))
-    )
-      throw new Error("Invalid MCP configuration.");
-    for (const value of [config.env, config.headers])
-      if (
-        value !== undefined &&
-        (!value ||
-          typeof value !== "object" ||
-          Array.isArray(value) ||
-          Object.values(value).some((item) => typeof item !== "string"))
-      )
-        throw new Error("Invalid MCP configuration.");
-    entry.mcp = config;
+    if (draft.config.trim())
+      throw new Error("Apply or discard MCP JSON before saving.");
+    if (!draft.mcp) throw new Error("Invalid MCP configuration.");
+    entry.mcp = saveMCPDraft(draft.mcp).mcp;
   } else if (!draft.directory.trim()) {
     // 编辑正文时只替换 SKILL.md，其他资源和可执行标记保持原样。
     const files = draft.entry.skill?.files ?? [];
@@ -130,13 +113,24 @@ export function libraryEntryFromDraft(draft: LibraryDraft): LibraryEntry {
 
 export function librarySaveCommand(draft: LibraryDraft): SettingsCommand {
   const item = libraryEntryFromDraft(draft);
-  return draft.directory.trim()
-    ? { kind: "import-library-skill", item, path: draft.directory.trim() }
-    : { kind: "save-library", item };
+  if (draft.directory.trim())
+    return { kind: "import-library-skill", item, path: draft.directory.trim() };
+  const credentials = draft.mcp
+    ? saveMCPDraft(draft.mcp).credentials
+    : undefined;
+  return {
+    kind: "save-library",
+    item,
+    ...(credentials ? { credentials } : {}),
+  };
 }
 
-function libraryDraftChanged(draft: LibraryDraft, original: LibraryDraft) {
+function libraryDraftChanged(
+  draft: LibraryDraft,
+  original: LibraryDraft | undefined,
+) {
   if (
+    !original ||
     draft.config !== original.config ||
     draft.directory !== original.directory
   )
@@ -194,18 +188,15 @@ export function LibraryEditor({
           />
         </Row>
         {entry.kind === "mcp" ? (
-          <Row title={t("MCP configuration (JSON)")} wide>
-            <textarea
-              aria-label={t("MCP configuration (JSON)")}
-              rows={12}
-              value={draft.config}
-              onChange={(event) =>
-                onChange({ ...draft, config: event.target.value })
-              }
-              spellCheck={false}
-              required
+          draft.mcp && (
+            <MCPForm
+              key={entry.id || "new-mcp"}
+              draft={draft.mcp}
+              json={draft.config}
+              t={t}
+              onChange={(mcp, config) => onChange({ ...draft, mcp, config })}
             />
-          </Row>
+          )
         ) : (
           <>
             <PathField
@@ -234,7 +225,7 @@ export function LibraryEditor({
         <>
           <Hint>
             {t(
-              "Omit env and headers to keep credentials; use {} to clear them. Values are never returned by the editor.",
+              "Saved credentials are not shown. Leave inputs blank to keep them, or use the explicit clear and remove actions.",
             )}
           </Hint>
           {!!entry.env_keys?.length && (

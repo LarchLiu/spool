@@ -18,14 +18,39 @@ Validation and import failures leave the editable draft intact.
 
 Only the exact local Desktop settings WebView can manage this Library. There is
 no HTTP administration fallback or remote Library manager. Web/PWA and Android
-show only non-sensitive project summaries and Skill menu sources. Android server
+show non-sensitive summaries and offer chat resource selection, not Library management. Android server
 settings remain connection settings, not a server administration page. Regular
 settings MCP capabilities do not expose or modify Library entries.
 
 ### MCP configuration
 
-The JSON editor accepts a single MCP configuration, not an entire native config
-file. For a local process, use `stdio`:
+Use the form; no JSON knowledge is required:
+
+- **Service address (HTTP)**: enter the MCP URL and, if required, a **Bearer Token**.
+  Enter the token itself; Spool adds the `Bearer` prefix. Add custom request headers
+  for services that use another authentication scheme.
+- **Local command (stdio)**: enter a command name or choose a local executable.
+  Add arguments one at a time; spaces and empty arguments are preserved without
+  shell splitting. Add environment variables when the process needs a token.
+
+Token, header, and environment values use password inputs. Saved values are never
+returned to the editor: only key names and a “Saved; leave blank to keep” hint are
+shown. Updating one key preserves all other saved values. Use **Clear saved Token**
+or remove a row to delete a key; **Empty value** explicitly sets an empty string.
+Clearing an input is not a request to delete a saved value. Use the group-clear
+button only when you intend to remove all values in that group. Edit either the
+Bearer Token or the custom `Authorization` header, not both in the same save.
+
+Switching transport clears the previous transport's incompatible connection
+settings and credentials when saved. Switching back before saving restores the
+draft for that transport.
+
+**Advanced configuration → Import MCP JSON (advanced)** remains available as a
+collapsed import tool. It accepts one MCP configuration, not an entire native
+config file. Apply it to the form before saving; replacement of unsaved changes
+or saved credential groups requires confirmation. Invalid or unapplied JSON does
+not partially save. The editor does not export form tokens as plaintext JSON.
+For a local process, use `stdio`:
 
 ```json
 {
@@ -44,12 +69,16 @@ For an HTTP MCP server, use `http` and a URL:
 }
 ```
 
-`env` and `headers` are optional string-to-string maps. Omit either field to
-preserve its saved value; send `{}` to clear that map, or provide a new map to
-replace it. The detail editor shows only configured key names, never saved
-credential values. Periodic settings snapshots contain summaries only: they do
-not include MCP commands, credentials, or Skill resources. Newly entered secrets
-remain visible in your draft until it is saved, so avoid screenshots of that draft.
+In JSON, `env` and `headers` are optional string-to-string maps. Omit either field
+to preserve its saved values; provide `{}` to clear that map, or provide a new map
+to replace the whole group. Periodic settings snapshots contain summaries only:
+they do not include MCP commands, credentials, or Skill resources.
+
+Credentials are stored in the local Spool SQLite database, without additional
+encryption or keychain integration. Password inputs prevent visual disclosure;
+they are not encryption. Newly entered values remain in the draft until saved;
+avoid screenshots, logs, or sharing JSON that contains tokens. This supports
+static tokens, not OAuth sign-in or automatic token refresh.
 
 ### Skills
 
@@ -104,6 +133,33 @@ Desktop, Web/PWA, and Android project rows show MCP and Skill counts only when
 there are references. Skill command suggestions retain `kind=skill` and display
 **Library** as their source. The server resolves the native Skill command path;
 clients do not send filesystem paths or rewrite native commands themselves.
+
+## Choose resources in a chat
+
+On Desktop, Web/PWA, and Android, open **/ → MCPs** to select MCPs from the
+chat server's Library. Project MCPs start checked and are marked **Project default**.
+The first manual change saves a complete selection for this chat only: you can
+cancel a project default without changing the project or another chat. An empty
+manual selection means no Library MCPs; **Restore project defaults** returns to
+inheritance. New-chat choices stay in the draft until the chat is created.
+
+The selected-MCP status also lets you remove entries while a turn is running.
+Changes persist immediately but take effect at the **next safe turn**; they do not
+interrupt a turn or change its steering configuration. Disabled or deleted entries
+are unavailable, remain removable, and do not run. Chat selection does not prevent
+an unreferenced Library entry from being deleted.
+
+**Skills** lists enabled, user-invocable Library Skills alongside native Skills,
+including Skills not bound to the project. Choosing one prepares a command draft;
+it runs only when you send it, and is loaded for that invocation, not enabled as a
+persistent toggle. Native CLI availability and invocation restrictions still apply.
+
+Members with the relevant chat control/create permission may use the server's
+whole enabled Library, but cannot read credentials or manage entries through this
+menu. Clients send resource IDs, not configurations or filesystem paths. Remote
+calls resolve resources on the target server without copying source credentials
+or source chat selections. Older servers without this directory extension retain
+the existing menu and hide the new MCP selection controls.
 
 ## Local Server CLI
 

@@ -53,6 +53,19 @@ func libraryRuntimeKey(request AgentRequest) string {
 	return fmt.Sprintf("%x", sha256.Sum256(body))
 }
 
+func validateLibrarySkillRequest(request AgentRequest) error {
+	id, err := chatmodel.ParseLibrarySkillCommand(request.Prompt)
+	if err != nil || id == "" {
+		return err
+	}
+	for _, entry := range requestLibrary(request).Skills {
+		if entry.ID == id && entry.Kind == library.KindSkill && entry.Enabled && entry.Skill != nil && library.UserInvocable(*entry.Skill) {
+			return nil
+		}
+	}
+	return fmt.Errorf("Library Skill is unavailable or not user-invocable (no prompt fallback)")
+}
+
 func libraryToken(id string) string  { return "library:" + id }
 func libraryPlugin(id string) string { return "spool-library-" + id }
 
@@ -67,7 +80,7 @@ func prepareAgentLibrary(ctx context.Context, request AgentRequest) (*agentLibra
 	value := &agentLibrary{skills: map[string]library.Entry{}, claudeNames: map[string]string{}, headerNames: map[string]map[string]string{}, mcpNames: map[string]string{}}
 	seen := map[string]bool{}
 	for _, entry := range runtime.MCPs {
-		if !chatmodel.ValidID(entry.ID) || entry.Kind != library.KindMCP || entry.MCP == nil || seen[entry.ID] {
+		if !chatmodel.ValidID(entry.ID) || entry.Kind != library.KindMCP || !entry.Enabled || entry.MCP == nil || seen[entry.ID] {
 			return nil, nil, fmt.Errorf("Invalid Library MCP resource")
 		}
 		seen[entry.ID] = true
@@ -100,7 +113,7 @@ func prepareAgentLibrary(ctx context.Context, request AgentRequest) (*agentLibra
 		}
 	}()
 	for _, entry := range runtime.Skills {
-		if !chatmodel.ValidID(entry.ID) || entry.Kind != library.KindSkill || entry.Skill == nil || seen[entry.ID] {
+		if !chatmodel.ValidID(entry.ID) || entry.Kind != library.KindSkill || !entry.Enabled || entry.Skill == nil || seen[entry.ID] {
 			return nil, nil, fmt.Errorf("Invalid Library Skill resource")
 		}
 		seen[entry.ID] = true

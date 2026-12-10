@@ -3120,6 +3120,62 @@ a.attachment-open {
   color: var(--subtle);
   font-size: 13px;
 }
+.slash-command-menu[aria-multiselectable="true"] button[aria-selected="true"] {
+  background: transparent;
+}
+.slash-command-menu[aria-multiselectable="true"] button[data-active="true"] {
+  background: color-mix(in srgb, var(--text) 9%, var(--elevated));
+}
+.slash-command-mcp-footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 8px;
+  border-top: 1px solid var(--border-strong);
+}
+.slash-command-mcp-footer small {
+  flex-basis: 100%;
+  white-space: normal;
+}
+.slash-command-menu .slash-command-mcp-footer button {
+  width: auto;
+  font-size: 12px;
+}
+.composer-library-mcps {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.composer-library-mcps > button,
+.composer-library-mcp {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  padding: 3px 7px;
+  background: transparent;
+  color: inherit;
+  max-width: 100%;
+}
+.composer-library-mcp > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.composer-library-mcp button {
+  display: flex;
+  flex-shrink: 0;
+  border: 0;
+  padding: 2px;
+  background: transparent;
+  color: inherit;
+}
 .goal-command-hint {
   padding: 0 19px 8px;
   color: var(--subtle);

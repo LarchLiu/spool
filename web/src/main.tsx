@@ -31,6 +31,7 @@ import {
   SquarePen,
   MessageCircle,
   ListTodo,
+  Plug,
 } from "lucide-react";
 import { api, APIError, getCSRF, setCSRF } from "./api";
 import { ADBPairingInvitations } from "./adb-pairing-dialog";
@@ -168,6 +169,9 @@ import { useThreadMentions, useConversationThreads, ThreadMentionMenu, ThreadRef
 import { insertThreadReference, selectedThreadReferences, mergeThreadReferences, optionalKanbanThreadIDs } from "./kanban/references";
 import type { Thread as KanbanThread } from "./kanban/types";
 import { SlashCommandMenu } from "./slash-command-menu";
+import { applyLibraryMCPResponse, libraryMCPCommands, libraryMCPMetadata, mcpsCommand, optionalLibraryMCPIDs } from "./chat-library";
+import { useChatLibrary } from "./use-chat-library";
+import type { LibraryMCPSelection } from "./types";
 import {
   commandSuggestions,
   findSlashCommand,
@@ -218,7 +222,7 @@ import {
 import type { MessageKey } from "./i18n";
 import "./style.css";
 
-type ComposerContent = { text: string; files: DraftAttachment[]; kanbanThreads?: KanbanThread[]; contextThreads?: KanbanThread[] };
+type ComposerContent = { text: string; files: DraftAttachment[]; kanbanThreads?: KanbanThread[]; contextThreads?: KanbanThread[]; libraryMCPSelection?: LibraryMCPSelection | null };
 type VoiceUploadOptions = {
   backend: Chat["backend"];
   model: string;
@@ -232,7 +236,7 @@ type FailedComposerSend = ComposerContent & {
   createdChat?: { id: string; options: VoiceUploadOptions };
 };
 type ComposerDraft = ComposerContent & { failed: FailedComposerSend[] };
-type PendingComposerSend = { key: string; removed: boolean; files: DraftAttachment[]; voice?: RecordedVoice };
+type PendingComposerSend = { key: string; removed: boolean; files: DraftAttachment[]; voice?: RecordedVoice; libraryMCPSelection?: LibraryMCPSelection | null };
 type PendingVoiceSend = PendingComposerSend & { queue: boolean };
 const emptyComposer: ComposerDraft = { text: "", files: [], failed: [] };
 const composerKey = (project: string, chat: string, owner?: string) => JSON.stringify([project, chat, owner]);
@@ -245,6 +249,7 @@ const voicePreview = (id: string, voice: RecordedVoice): VoiceMessage => ({
   waveform: voice.waveform,
 });
 const hasComposerContent = ({ text, files, contextThreads }: ComposerContent) => !!text || !!files.length || !!contextThreads?.length;
+const hasComposerDraftContent = (value: ComposerContent) => hasComposerContent(value) || value.libraryMCPSelection != null;
 
 function App() {
   const [preferences, setPreferences] = useState<UIPreferences>(() => {
@@ -666,16 +671,16 @@ function App() {
   const voiceSessionRequests = useRef(new AbortController());
   const [, refreshComposer] = useState(0);
   const draftKey = composerKey(project, chatID, user?.id);
-  const { text: draft, files, failed: failedSends } = composerDrafts.current.get(draftKey) || emptyComposer;
+  const { text: draft, files, failed: failedSends, libraryMCPSelection: draftMCPSelection } = composerDrafts.current.get(draftKey) || emptyComposer;
   function updateComposerDraft(key: string, next: ComposerDraft, activeKey = draftKey) {
     next = { ...next, kanbanThreads: selectedThreadReferences(next.text, next.kanbanThreads) };
     const cache = composerDrafts.current;
     cache.delete(key);
-    if (hasComposerContent(next) || next.failed.length) cache.set(key, next);
+    if (hasComposerDraftContent(next) || next.failed.length) cache.set(key, next);
     // Bound retained drafts (including failed sends) by count and byte size.
     // Keep the current editor intact; evict the oldest unopened drafts first.
     const size = (value: ComposerDraft) => [value, ...value.failed].reduce(
-      (total, entry) => total + entry.text.length * 2 + entry.files.reduce((bytes, file) => bytes + file.size, 0)
+      (total, entry) => total + entry.text.length * 2 + (entry.libraryMCPSelection ? JSON.stringify(entry.libraryMCPSelection).length * 2 : 0) + entry.files.reduce((bytes, file) => bytes + file.size, 0)
         + ("voice" in entry ? entry.voice?.blob.size || 0 : 0), 0,
     );
     const fileCount = (value: ComposerDraft) => [value, ...value.failed].reduce((total, entry) => total + entry.files.length, 0);
@@ -901,7 +906,7 @@ function App() {
     composerDrafts.current.delete(from);
     if (bound.length) composerDrafts.current.set(from, { ...emptyComposer, failed: bound });
     const moving = { ...cached, failed: cached.failed.filter(item => !item.createdChat) };
-    if (hasComposerContent(moving) || moving.failed.length) updateComposerDraft(to, moving, to);
+    if (hasComposerDraftContent(moving) || moving.failed.length) updateComposerDraft(to, moving, to);
   }
   function pruneComposerDrafts(nextProjects: Project[], nextChats: Chat[], removedChat?: Chat) {
     const projects = new Set(nextProjects.map(item => item.id));
@@ -1283,7 +1288,7 @@ function App() {
         return {
           ...old,
           ...(next.updated_at >= old.updated_at
-            ? { title: next.title, participants: next.participants, kanban_item_ids: next.kanban_item_ids }
+            ? { title: next.title, participants: next.participants, kanban_item_ids: next.kanban_item_ids, ...libraryMCPMetadata(next) }
             : {}),
           ...chatCapabilities(next),
         };
@@ -1542,7 +1547,7 @@ function App() {
           setChats((old) =>
             old.map((item) =>
               item.id === v.id && item.updated_at <= v.updated_at
-                ? { ...item, title: v.title, participants: v.participants, kanban_item_ids: v.kanban_item_ids, ...chatCapabilities(v) }
+                ? { ...item, title: v.title, participants: v.participants, kanban_item_ids: v.kanban_item_ids, ...chatCapabilities(v), ...libraryMCPMetadata(v) }
                 : item,
             ),
           );
@@ -1744,17 +1749,46 @@ function App() {
     !!user && composerWritable && selectedAvailable && !remote.target,
     chat?.backend === backend ? chat.permission_mode : undefined,
   );
+  const pendingMCPDraft = pendingComposer.current?.key === draftKey ? pendingComposer.current : pendingVoice.current?.key === draftKey ? pendingVoice.current : undefined;
+  const chatLibrary = useChatLibrary({
+    key: `${draftKey}/${serverSelection}/${backend}`, chatID,
+    catalog: permissions.catalog?.library, loading: permissions.loading,
+    selection: chatID ? chat?.library_mcp_selection : draftMCPSelection === undefined ? pendingMCPDraft?.libraryMCPSelection : draftMCPSelection,
+    updatedAt: chat?.updated_at,
+    onDraft: selection => {
+      const current = composerDrafts.current.get(draftKey) || emptyComposer;
+      updateComposerDraft(draftKey, { ...current, libraryMCPSelection: selection });
+    },
+    onSaved: (id, response) => {
+      const update = (value: Chat) => value.id === id ? applyLibraryMCPResponse(value, response) : value;
+      const latest = chatSnapshot.current;
+      const stale = latest?.id === id && response.updated_at !== undefined && latest.updated_at > response.updated_at;
+      setChat(value => value ? update(value) : value);
+      setChats(values => values.map(update));
+      permissions.retry();
+      if (stale) {
+        const session = composerSession.current, owner = activeUser.current;
+        void api<Chat>("/chats/" + encodeURIComponent(id), undefined, voiceSessionRequests.current.signal).then(value => {
+          if (composerSession.current !== session || activeUser.current !== owner || activeID.current !== id) return;
+          setChat(previous => reconcile(previous, value));
+          setChats(values => values.map(previous => reconcileMetadata(previous, value) || previous));
+        }).catch(() => {});
+      }
+    },
+  });
   const agentCommands = useMemo(
     () => [
       wikiCommand,
+      ...(chatLibrary.available ? [mcpsCommand] : []),
       ...(permissions.catalog?.commands || selectedAgent?.catalog.commands || [])
-        .filter(command => !["mcp", "wiki"].includes(command.name.toLowerCase())),
+        .filter(command => !["mcp", "wiki"].includes(command.name.toLowerCase()) &&
+          !(chatLibrary.available && command.name.toLowerCase() === "mcps" && command.kind !== "skill")),
     ],
-    [permissions.catalog?.commands, selectedAgent?.catalog.commands],
+    [permissions.catalog?.commands, selectedAgent?.catalog.commands, chatLibrary.available],
   );
   const suggestions = useMemo(
-    () => commandSuggestions(draft, agentCommands),
-    [draft, agentCommands],
+    () => chatLibrary.open ? libraryMCPCommands(chatLibrary.items, chatLibrary.slash ? draft : "/") : commandSuggestions(draft, posting || chat?.status === "running" ? agentCommands.filter(command => command.name === "mcps") : agentCommands),
+    [draft, agentCommands, chatLibrary.open, chatLibrary.slash, chatLibrary.items, posting, chat?.status],
   );
   const commandSelectionKey = `${backend}\n${draft}\n${suggestions?.map((command) => command.name).join(",")}`;
   const commandIndex =
@@ -1768,10 +1802,10 @@ function App() {
     !remote.target &&
     !remote.open &&
     composerWritable &&
-    commandFocused &&
-    !posting &&
-    chat?.status !== "running" &&
-    !commandDismissed &&
+    (chatLibrary.open || commandFocused) &&
+    (!posting || !!chatID) &&
+    (chatLibrary.open || chatLibrary.available || chat?.status !== "running") &&
+    (chatLibrary.open || !commandDismissed) &&
     selectedAvailable &&
     suggestions !== null;
   useEffect(() => {
@@ -1923,8 +1957,28 @@ function App() {
       }).catch(error => { if (!controller.signal.aborted) fail(error); });
     return () => controller.abort();
   }, [requestedThreadDraft, user?.id, projects.length, desktopSelection]);
+  function openMCPMenu(slash = false) {
+    if (slash) setDraft("/");
+    chatLibrary.show(slash);
+    setCommandDismissed(false);
+    setPermissionOpen(false);
+    setPicker(false);
+    permissions.retry();
+    requestAnimationFrame(() => document.getElementById("chat-message")?.focus());
+  }
+  function closeMCPMenu(back = false, focus = true) {
+    if (chatLibrary.slash) setDraft(back ? "/" : "");
+    chatLibrary.close();
+    setCommandDismissed(!back);
+    if (focus) requestAnimationFrame(() => document.getElementById("chat-message")?.focus());
+  }
   function selectCommand(command = suggestions?.[commandIndex]) {
     if (!command) return;
+    if (chatLibrary.open) {
+      if (command.pluginId) void chatLibrary.toggle(command.pluginId, !chatLibrary.ids.includes(command.pluginId));
+      return;
+    }
+    if (command.name === "mcps") { openMCPMenu(true); return; }
     setDraft(`/${command.name} `);
     setCommandDismissed(false);
     requestAnimationFrame(() =>
@@ -2052,7 +2106,7 @@ function App() {
           t("Select this chat's current agent to run session commands"),
         );
       if (!target) {
-        const created = await api<Chat>("/chats", { project_id: projectID, backend });
+        const created = await api<Chat>("/chats", { project_id: projectID, backend, ...optionalLibraryMCPIDs(draftMCPSelection) });
         target = {
           ...created,
           transcript: created.transcript || { parts: [] },
@@ -2177,7 +2231,7 @@ function App() {
     const isCurrent = () => activeUser.current === owner && selection.current.project === origin.project && selection.current.chatID === origin.chatID && selection.current.draftVersion === origin.draftVersion;
     try {
       if (!id) {
-        created = await api<Chat>("/chats", { project_id: project, backend });
+        created = await api<Chat>("/chats", { project_id: project, backend, ...optionalLibraryMCPIDs(draftMCPSelection) });
         id = created.id;
       }
       if (!isCurrent()) return;
@@ -2229,6 +2283,8 @@ function App() {
       return;
     const command = parseGoalCommand(draft);
     const slash = parseSlashCommand(draft);
+    if (chatLibrary.open) return;
+    if (slash?.name.toLowerCase() === "mcps" && chatLibrary.available) { openMCPMenu(true); return; }
     if (slash?.name.toLowerCase() === "wiki" && !slash.arguments) {
       setDraft("/wiki ");
       setCommandDismissed(false);
@@ -2287,7 +2343,7 @@ function App() {
     const attached = files, kanbanThreads = selectedDraftThreads;
     const submittedContextThreads = contextThreads;
     const inputParts = makeInputTranscriptParts(message, attached);
-    const destination = { key: draftKey, removed: false, files: attached };
+    const destination = { key: draftKey, removed: false, files: attached, libraryMCPSelection: draftMCPSelection };
     pendingComposer.current = destination;
     const sameSession = () => composerSession.current === session && activeUser.current === owner;
     const isCurrent = () => sameSession() && !destination.removed &&
@@ -2329,6 +2385,7 @@ function App() {
         const created = await api<Chat>("/chats", {
           project_id: projectID,
           backend,
+          ...optionalLibraryMCPIDs(draftMCPSelection),
         });
         const stillCurrent = isCurrent();
         id = created.id;
@@ -2388,12 +2445,12 @@ function App() {
         const activeKey = composerKey(selection.current.project, activeID.current, activeUser.current);
         const cached = composerDrafts.current.get(destination.key) || emptyComposer;
         const error = e instanceof Error ? e.message : t("Request failed");
-        const failed = { id: sending.turnID, text: message, files: attached, kanbanThreads, contextThreads: submittedContextThreads, error };
+        const failed = { id: sending.turnID, text: message, files: attached, kanbanThreads, contextThreads: submittedContextThreads, libraryMCPSelection: id ? undefined : draftMCPSelection, error };
         const occupied = hasComposerContent(cached);
         trackComposerAttachments(attached);
         updateComposerDraft(destination.key, occupied
           ? { ...cached, failed: [...cached.failed, failed] }
-          : { ...cached, text: message, files: attached, kanbanThreads, contextThreads: submittedContextThreads }, activeKey);
+          : { ...cached, text: message, files: attached, kanbanThreads, contextThreads: submittedContextThreads, libraryMCPSelection: id ? undefined : draftMCPSelection }, activeKey);
         if (activeKey === destination.key) {
           if (!occupied) setError(error);
           if (e instanceof APIError && e.code === "permission_discovery_unavailable") permissions.retry();
@@ -2531,7 +2588,7 @@ function App() {
       backend, model, reasoning_effort: effort, permission_mode: permissions.mode,
     };
     const queue = !createdChat && !!chat && !!activeTurn;
-    const destination: PendingVoiceSend = { key: draftKey, removed: false, files: attached, voice: recorded, queue };
+    const destination: PendingVoiceSend = { key: draftKey, removed: false, files: attached, voice: recorded, queue, libraryMCPSelection: (retry || cached).libraryMCPSelection };
     const sameSession = () => composerSession.current === session && activeUser.current === owner && !signal.aborted;
     let id = createdChat?.id || chatID;
     let editorChatID = chatID;
@@ -2543,7 +2600,7 @@ function App() {
       ? { ...current, failed: current.failed.filter(item => item !== retry) }
       : { ...emptyComposer, failed: current.failed };
     const keepForRetry = (next: ComposerDraft, error: string) => ({
-      ...next, failed: [...next.failed, { id: clientID, text: message, files: attached, kanbanThreads, contextThreads: voiceContextThreads, error, voice: recorded, createdChat }],
+      ...next, failed: [...next.failed, { id: clientID, text: message, files: attached, kanbanThreads, contextThreads: voiceContextThreads, libraryMCPSelection: (retry || cached).libraryMCPSelection, error, voice: recorded, createdChat }],
     });
     if (!voiceSendReady || pendingVoice.current || deliverRef.current || (!queue && submission.current)) {
       if (!retry) {
@@ -2641,7 +2698,7 @@ function App() {
     setChat(pending);
     try {
       if (!id) {
-        const created = await api<Chat>("/chats", { project_id: projectID, backend: options.backend }, signal);
+        const created = await api<Chat>("/chats", { project_id: projectID, backend: options.backend, ...optionalLibraryMCPIDs((retry || cached).libraryMCPSelection) }, signal);
         if (!sameSession() || destination.removed) return;
         if (!created?.id) throw new Error(t("The server returned an invalid response"));
         id = sending.chatID = created.id;
@@ -2771,6 +2828,8 @@ function App() {
     void voiceRecording.start();
   }
   function submitDraft(steer = false) {
+    if (chatLibrary.open) return;
+    if (!remote.target && chatLibrary.available && parseSlashCommand(draft)?.name.toLowerCase() === "mcps") { openMCPMenu(true); return; }
     if (voiceRecording.recording || voiceRecording.starting) return;
     if (recordingRef.current) {
       if (!voiceSendReady) return;
@@ -3666,7 +3725,7 @@ function App() {
               <button type="button" disabled={hasComposerContent({ text: draft, files })} onClick={() => {
                 const current = composerDrafts.current.get(draftKey);
                 if (!current || hasComposerContent(current)) return;
-                updateComposerDraft(draftKey, { text: failed.text, files: failed.files, kanbanThreads: failed.kanbanThreads, contextThreads: failed.contextThreads, failed: current.failed.filter(item => item !== failed) });
+                updateComposerDraft(draftKey, { text: failed.text, files: failed.files, kanbanThreads: failed.kanbanThreads, contextThreads: failed.contextThreads, libraryMCPSelection: Object.hasOwn(current, "libraryMCPSelection") ? current.libraryMCPSelection : failed.libraryMCPSelection, failed: current.failed.filter(item => item !== failed) });
                 requestAnimationFrame(() => document.getElementById("chat-message")?.focus());
               }}>{t("Edit message")}</button>
               <button type="button" className="icon" aria-label={t("Dismiss")} title={t("Dismiss")}
@@ -3748,10 +3807,24 @@ function App() {
                   setCommandSelection({ key: commandSelectionKey, index })
                 }
                 onSelect={selectCommand}
-                wiki={wikiSubmenu(draft)}
-                onBack={() => setDraft("/")}
+                wiki={!chatLibrary.open && wikiSubmenu(draft)}
+                mcps={chatLibrary.open ? { items: chatLibrary.items, selected: chatLibrary.ids, defaults: chatLibrary.catalog?.default_mcp_ids || [], pending: chatLibrary.pending, onRestore: () => void chatLibrary.restore(), onDone: () => closeMCPMenu() } : undefined}
+                onBack={() => chatLibrary.open ? closeMCPMenu(true) : setDraft("/")}
               />
             )}
+            {!remote.target && chatLibrary.available && composerWritable && (
+              <div className="composer-library-mcps" role="group" aria-label={t("MCPs")}>
+                <button type="button" aria-label={t("Select MCPs for this chat")} title={t("{count} MCPs selected", { count: String(chatLibrary.ids.length) })} disabled={chatLibrary.pending || (posting && !chatID)} onClick={() => openMCPMenu()}><Plug size={14} aria-hidden="true" />{t("MCPs")} · {chatLibrary.ids.length}</button>
+                {chatLibrary.items.filter(item => chatLibrary.ids.includes(item.id)).map(item => (
+                  <span key={item.id} className="composer-library-mcp">
+                    <span>{item.name || item.id}{!item.enabled && ` · ${t("Unavailable")}`}</span>
+                    <button type="button" aria-label={t("Remove {name}", { name: item.name || item.id })} disabled={chatLibrary.pending || (posting && !chatID)} onClick={() => void chatLibrary.toggle(item.id, false)}><X size={12} aria-hidden="true" /></button>
+                  </span>
+                ))}
+                {chat?.status === "running" && <small>{t("Changes apply on the next turn")}</small>}
+              </div>
+            )}
+            {chatLibrary.error && <div className="error" role="alert">{chatLibrary.error}</div>}
             <RemoteTargetChip remote={remote} t={t} />
             <RemoteCalls remote={remote} t={t} onError={fail} onContext={useRemoteContext} onOpenChat={openChat} />
             {!!files.length && (
@@ -3811,6 +3884,8 @@ function App() {
               onPaste={(event) => pasteAttachments(event, addFiles)}
               onChange={(e) => {
                 composerHistory.reset();
+                if (chatLibrary.open && (!chatLibrary.slash || !/^\/[^\s/]*$/.test(e.target.value))) chatLibrary.close();
+                if (!draft.startsWith("/") && e.target.value.startsWith("/")) permissions.retry();
                 setDraft(e.target.value);
                 setItemCaret(e.target.selectionStart);
                 setCommandDismissed(false);
@@ -3821,8 +3896,10 @@ function App() {
                 if (
                   !(event.relatedTarget instanceof Element) ||
                   !event.relatedTarget.closest(".slash-command-menu")
-                )
+                ) {
                   setCommandFocused(false);
+                  if (chatLibrary.open) closeMCPMenu(false, false);
+                }
               }}
               onKeyDown={(e) => {
                 if (recordedVoice) return;
@@ -3849,7 +3926,7 @@ function App() {
                   commandOpen &&
                   !!suggestions?.length &&
                   (e.key === "Tab" ||
-                    (e.key === "ArrowRight" && suggestions[commandIndex]?.name === "wiki") ||
+                    (e.key === "ArrowRight" && ["wiki", "mcps"].includes(suggestions[commandIndex]?.name || "")) ||
                     (e.key === "Enter" &&
                       !e.metaKey &&
                       !e.altKey &&
@@ -3875,14 +3952,16 @@ function App() {
                     });
                   return;
                 }
-                if (commandOpen && e.key === "ArrowLeft" && wikiSubmenu(draft)) {
+                if (commandOpen && e.key === "ArrowLeft" && (wikiSubmenu(draft) || chatLibrary.open)) {
                   e.preventDefault();
-                  setDraft("/");
+                  if (chatLibrary.open) closeMCPMenu(true);
+                  else setDraft("/");
                   return;
                 }
                 if (commandOpen && e.key === "Escape") {
                   e.preventDefault();
-                  setCommandDismissed(true);
+                  if (chatLibrary.open) closeMCPMenu();
+                  else setCommandDismissed(true);
                   return;
                 }
                 if (!remote.target && composerHistory.onKeyDown(e)) {

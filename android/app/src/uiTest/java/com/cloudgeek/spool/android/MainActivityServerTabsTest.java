@@ -827,6 +827,42 @@ public class MainActivityServerTabsTest {
         }
     }
 
+    @Test public void libraryMcpOnlyDraftsRemainIsolatedAcrossServerTabsAndProjects() throws Exception {
+        try (Fixture f = new Fixture(true)) {
+            f.push(f.officeClient, "navigation", navigation("Office")); f.drain();
+            f.h.set("chatID", ""); f.h.set("chat", null); f.h.call("closeDrawer");
+            JSONObject library = new JSONObject("{version:1,mcps:[{id:'home-tools',kind:'mcp',name:'Tools',enabled:true}],default_mcp_ids:[],selected_mcp_ids:[]}");
+            f.h.set("permissionCatalog", new JSONObject("{modes:[{id:'ask',available:true}]}").put("library", library)); f.h.call("updateComposer");
+            ReflectionHelpers.callInstanceMethod(f.h.activity, "toggleLibraryMcp", ReflectionHelpers.ClassParameter.from(String.class, "home-tools"), ReflectionHelpers.ClassParameter.from(boolean.class, true));
+            JSONObject selected = ReflectionHelpers.callInstanceMethod(f.h.activity, "libraryMcpSelection");
+            assertEquals("[\"home-tools\"]", selected.getJSONArray("ids").toString()); assertEquals("", f.h.composer().input.getText().toString());
+            f.h.set("projectID", "other-project"); assertNull(ReflectionHelpers.callInstanceMethod(f.h.activity, "libraryMcpSelection")); f.h.set("projectID", "project-one");
+            f.select(f.office.id); f.drain();
+            f.h.set("chatID", ""); f.h.set("chat", null); assertNull(ReflectionHelpers.callInstanceMethod(f.h.activity, "libraryMcpSelection"));
+            f.select(f.home); f.drain();
+            f.h.set("chatID", ""); f.h.set("chat", null);
+            JSONObject restored = ReflectionHelpers.callInstanceMethod(f.h.activity, "libraryMcpSelection");
+            assertNotNull(restored); assertEquals("[\"home-tools\"]", restored.getJSONArray("ids").toString());
+        }
+    }
+
+    @Test public void backgroundNavigationPreservesLibrarySelectionWhenAbsentAndClearsExplicitNull() throws Exception {
+        try (Fixture f = new Fixture(true)) {
+            f.push(f.officeClient, "navigation", navigation("Office")); openWritableChat(f);
+            f.h.<JSONObject>get("chat").put("library_mcp_selection", new JSONObject("{ids:['tools']}"));
+            f.select(f.office.id); f.drain();
+            f.push(f.homeClient, "navigation", navigation("Home refreshed"));
+            Object cache = f.h.<Map<String, ?>>get("serverWorkspaces").get(f.home);
+            JSONObject cached = ReflectionHelpers.getField(cache, "chat");
+            assertEquals("[\"tools\"]", cached.getJSONObject("library_mcp_selection").getJSONArray("ids").toString());
+            JSONObject metadata = new JSONObject(navigation("Home restored"));
+            metadata.getJSONArray("chats").getJSONObject(0).put("library_mcp_selection", JSONObject.NULL).put("updated_at", 2);
+            f.push(f.homeClient, "navigation", metadata.toString());
+            cached = ReflectionHelpers.getField(cache, "chat"); assertTrue(cached.has("library_mcp_selection")); assertTrue(cached.isNull("library_mcp_selection"));
+            f.select(f.home); assertTrue(f.h.<JSONObject>get("chat").isNull("library_mcp_selection"));
+        }
+    }
+
     @Test public void returningToAServerPreparesTheCachedChatsPermissionsWithoutAMenuClick() throws Exception {
         try (Fixture f = new Fixture(true)) {
             java.util.function.Function<List<String>, String> original = MainActivityGoalTest.ShadowClient.responder;

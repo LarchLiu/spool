@@ -11,16 +11,44 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
 	"spool/internal/agent"
+	"spool/internal/library"
 	chatmodel "spool/internal/model"
 )
 
 // Opt-in check of the rendered menu and execution, using owned provider homes
 // and browser profiles. Build the embedded frontend before running it.
 func TestSlashCommandsBrowser(t *testing.T) {
+	testSlashCommandsBrowser(t, false)
+}
+
+// Keep the Library flow independent of the longer native-command smoke.
+func TestSlashLibraryBrowser(t *testing.T) {
+	testSlashCommandsBrowser(t, true)
+}
+
+// A browser-owned gate keeps the first Library turn running without sleeps or
+// another model submission; execution still uses the standard native mock CLI.
+// Catalog discovery is inherited and never waits for the gate.
+type slashLibraryBrowserRunner struct {
+	*agent.CLIRunner
+	release <-chan struct{}
+}
+
+func (r *slashLibraryBrowserRunner) Run(ctx context.Context, request agent.AgentRequest, emit func(agent.AgentEvent) error) (agent.AgentResult, error) {
+	select {
+	case <-r.release:
+		return r.CLIRunner.Run(ctx, request, emit)
+	case <-ctx.Done():
+		return agent.AgentResult{}, ctx.Err()
+	}
+}
+
+func testSlashCommandsBrowser(t *testing.T, libraryOnly bool) {
 	chrome := os.Getenv("CHROME_BIN")
 	if chrome == "" {
 		t.Skip("set CHROME_BIN to run the slash command browser check")
@@ -31,7 +59,31 @@ func TestSlashCommandsBrowser(t *testing.T) {
 			s := testStore(t)
 			u := testUser(t, s, "alice")
 			p := testProject(t, s, u)
+			var libraryProbe map[string]string
+			if libraryOnly {
+				bound := bindLibraryForTest(t, s, p.ID, runtimeMCPEntry("Project tools"))[0]
+				extra := saveLibraryMCP(t, s, "Library tools")
+				skill, err := s.SaveLibraryItem(library.Entry{Kind: library.KindSkill, Enabled: true, Skill: &library.Skill{Files: []library.File{{
+					Path: "SKILL.md", Content: []byte("---\nname: library-browser-inspect\ndescription: Inspect with a reusable Library Skill\n---\nInspect the current project.\n"),
+				}}}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				other, err := s.CreateChat(u.ID, p.ID, chatmodel.BackendClaude)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := s.db.Exec(`UPDATE sessions SET title='Library other chat' WHERE id=?`, other.ID); err != nil {
+					t.Fatal(err)
+				}
+				libraryProbe = map[string]string{"defaultID": bound.ID, "extraID": extra.ID, "skillID": skill.ID, "skillName": skill.Name, "otherChatID": other.ID}
+			}
 			fixture := newAgentFixture(t, chatmodel.BackendClaude)
+			if libraryOnly {
+				if err := os.WriteFile(filepath.Join(fixture.WorkingDirectory, "fixture-native-mcps"), nil, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
 			skills := []map[string]any{
 				{"name": "inspect", "path": filepath.Join(fixture.WorkingDirectory, "skills", "inspect", "SKILL.md"), "enabled": true, "scope": "repo", "description": "Inspect a project", "interface": map[string]any{"displayName": "Inspect project", "shortDescription": "Check project health"}},
 				{"name": "docs", "path": filepath.Join(fixture.WorkingDirectory, "skills", "docs", "SKILL.md"), "enabled": true, "scope": "user", "description": "Write and edit documentation", "interface": map[string]any{"displayName": "Documentation"}},
@@ -66,56 +118,74 @@ func TestSlashCommandsBrowser(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			a := NewApp(s, runner, "", "")
-			chat, _ := s.CreateChat(u.ID, p.ID, chatmodel.BackendClaude)
-			// A real native conversion exercises the source badges through the
-			// same history API the browser uses, without submitting inference.
-			originRunner := &historyRunner{}
-			emit := func(agent.AgentEvent) error { return nil }
-			old, err := originRunner.Run(t.Context(), agent.AgentRequest{Backend: "codex", Model: "original-codex", WorkingDirectory: p.Path, Prompt: "Origin check question"}, emit)
+			release := make(chan struct{})
+			var releaseOnce sync.Once
+			releaseTurn := func() { releaseOnce.Do(func() { close(release) }) }
+			var appRunner agent.AgentRunner = runner
+			if libraryOnly {
+				appRunner = &slashLibraryBrowserRunner{CLIRunner: runner, release: release}
+			}
+			a := NewApp(s, appRunner, "", "")
+			chat, err := s.CreateChat(u.ID, p.ID, chatmodel.BackendClaude)
 			if err != nil {
 				t.Fatal(err)
 			}
-			source, err := agent.FindSessionTranscript("codex", old.SessionID, p.Path)
-			if err != nil {
-				t.Fatal(err)
+			if libraryOnly {
+				libraryProbe["chatID"] = chat.ID
+				if _, err := s.db.Exec(`UPDATE sessions SET title='Library primary chat' WHERE id=?`, chat.ID); err != nil {
+					t.Fatal(err)
+				}
 			}
-			converted, err := agent.ConvertSession("codex", "claude", source, p.Path, "")
-			if err != nil {
-				t.Fatal(err)
-			}
-			data, err := os.ReadFile(converted.Path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			lines := bytes.SplitN(data, []byte("\n"), 2)
-			var legacy, first map[string]any
-			_ = json.Unmarshal(lines[0], &legacy)
-			_ = json.Unmarshal(lines[0], &first)
-			delete(legacy, "spool_origin")
-			legacy["uuid"] = "11111111-1111-4111-8111-111111111111"
-			legacy["message"] = map[string]any{"role": "user", "content": "Earlier Codex input without reply"}
-			first["parentUuid"] = legacy["uuid"]
-			var prefixed bytes.Buffer
-			_ = json.NewEncoder(&prefixed).Encode(legacy)
-			_ = json.NewEncoder(&prefixed).Encode(first)
-			prefixed.Write(lines[1])
-			if err := os.WriteFile(converted.Path, prefixed.Bytes(), 0600); err != nil {
-				t.Fatal(err)
-			}
-			_, err = originRunner.Run(t.Context(), agent.AgentRequest{Backend: "claude", Model: "original-claude", WorkingDirectory: p.Path, Prompt: "Follow up in Claude", NativeSessionID: converted.ID, NativeSessionPath: converted.Path}, emit)
-			if err != nil {
-				t.Fatal(err)
-			}
-			originChat, err := s.CreateChat(u.ID, p.ID, "claude")
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := s.SetNativeSessionPath(originChat.ID, converted.ID, converted.Path); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := s.db.Exec(`UPDATE sessions SET title='Origin check question' WHERE id=?`, originChat.ID); err != nil {
-				t.Fatal(err)
+			if !libraryOnly {
+				// A real native conversion exercises the source badges through the
+				// same history API the browser uses, without submitting inference.
+				originRunner := &historyRunner{}
+				emit := func(agent.AgentEvent) error { return nil }
+				old, err := originRunner.Run(t.Context(), agent.AgentRequest{Backend: "codex", Model: "original-codex", WorkingDirectory: p.Path, Prompt: "Origin check question"}, emit)
+				if err != nil {
+					t.Fatal(err)
+				}
+				source, err := agent.FindSessionTranscript("codex", old.SessionID, p.Path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				converted, err := agent.ConvertSession("codex", "claude", source, p.Path, "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				data, err := os.ReadFile(converted.Path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				lines := bytes.SplitN(data, []byte("\n"), 2)
+				var legacy, first map[string]any
+				_ = json.Unmarshal(lines[0], &legacy)
+				_ = json.Unmarshal(lines[0], &first)
+				delete(legacy, "spool_origin")
+				legacy["uuid"] = "11111111-1111-4111-8111-111111111111"
+				legacy["message"] = map[string]any{"role": "user", "content": "Earlier Codex input without reply"}
+				first["parentUuid"] = legacy["uuid"]
+				var prefixed bytes.Buffer
+				_ = json.NewEncoder(&prefixed).Encode(legacy)
+				_ = json.NewEncoder(&prefixed).Encode(first)
+				prefixed.Write(lines[1])
+				if err := os.WriteFile(converted.Path, prefixed.Bytes(), 0600); err != nil {
+					t.Fatal(err)
+				}
+				_, err = originRunner.Run(t.Context(), agent.AgentRequest{Backend: "claude", Model: "original-claude", WorkingDirectory: p.Path, Prompt: "Follow up in Claude", NativeSessionID: converted.ID, NativeSessionPath: converted.Path}, emit)
+				if err != nil {
+					t.Fatal(err)
+				}
+				originChat, err := s.CreateChat(u.ID, p.ID, "claude")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := s.SetNativeSessionPath(originChat.ID, converted.ID, converted.Path); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := s.db.Exec(`UPDATE sessions SET title='Origin check question' WHERE id=?`, originChat.ID); err != nil {
+					t.Fatal(err)
+				}
 			}
 			cookie, _ := loginRequest(t, a, "alice")
 			probe, err := os.ReadFile("testdata/slash-commands-browser.js")
@@ -127,11 +197,17 @@ func TestSlashCommandsBrowser(t *testing.T) {
 			driver := &browserDriver{profile: profile}
 			t.Cleanup(driver.close)
 			output := filepath.Join("..", "..", "build", "artifacts", "slash-commands")
+			if libraryOnly {
+				output = filepath.Join("..", "..", "build", "artifacts", "slash-library-browser")
+			}
 			if err := os.MkdirAll(output, 0755); err != nil {
 				t.Fatal(err)
 			}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
+				case "/smoke/release":
+					releaseTurn()
+					w.WriteHeader(http.StatusNoContent)
 				case "/smoke/viewport", "/smoke/capture":
 					ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 					defer cancel()
@@ -154,7 +230,7 @@ func TestSlashCommandsBrowser(t *testing.T) {
 									prefix = "claude-review-progress"
 								} else if r.URL.Query().Get("agent") == "converted-origin" {
 									prefix = "converted-origin"
-								} else if name := r.URL.Query().Get("agent"); name == "claude-subagents" || name == "codex-subagents" {
+								} else if name := r.URL.Query().Get("agent"); name == "claude-subagents" || name == "codex-subagents" || name == "library-mcps" {
 									prefix = name
 								}
 								err = os.WriteFile(filepath.Join(output, fmt.Sprintf("%s-%d.png", prefix, width)), data, 0644)
@@ -172,6 +248,10 @@ func TestSlashCommandsBrowser(t *testing.T) {
 				case "/smoke/probe.js":
 					w.Header().Set("Content-Type", "text/javascript")
 					fmt.Fprintf(w, "window.smokeWidth=%d;\n", width)
+					if libraryOnly {
+						config, _ := json.Marshal(libraryProbe)
+						fmt.Fprintf(w, "window.smokeLibrary=%s;\n", config)
+					}
 					w.Write(probe)
 				case "/smoke/report":
 					var report map[string]any
@@ -191,7 +271,7 @@ func TestSlashCommandsBrowser(t *testing.T) {
 					a.ServeHTTP(w, r)
 				}
 			}))
-			t.Cleanup(func() { a.Close(); server.Close() })
+			t.Cleanup(func() { releaseTurn(); a.Close(); server.Close() })
 			log, err := os.Create(filepath.Join(output, fmt.Sprintf("browser-%d.log", width)))
 			if err != nil {
 				t.Fatal(err)
@@ -212,6 +292,29 @@ func TestSlashCommandsBrowser(t *testing.T) {
 						t.Logf("fixture method: %s", entry["method"])
 					}
 					t.Fatalf("%s", data)
+				}
+				if libraryOnly {
+					for _, name := range []string{"libraryDefaults", "libraryMultiSelect", "libraryEmpty", "libraryRestore", "libraryDraftPreserved", "libraryChatIsolation", "libraryRefresh", "librarySkillPresentation", "librarySkillSelection", "librarySkillExecution", "libraryRunningSelection", "libraryNoQueuedSlash", "libraryNoExtraTurns", "libraryNativeMCPSkill", "libraryDraftCreationFrozen", "libraryBounds", "noBrowserErrors"} {
+						if report[name] != true {
+							t.Errorf("%s failed: %s", name, data)
+						}
+					}
+					users := 0
+					for _, entry := range fixtureLog(t, fixture) {
+						if entry["method"] != "user" {
+							continue
+						}
+						users++
+						message := entry["value"].(map[string]any)["message"].(map[string]any)
+						want := "/spool-library-" + libraryProbe["skillID"] + ":library-browser-inspect Library browser execution"
+						if message["content"] != want {
+							t.Errorf("Library Skill did not reach the mock native agent: got %#v, want %q", message["content"], want)
+						}
+					}
+					if users != 1 {
+						t.Errorf("selection or slash command unexpectedly submitted inference: %d mock user messages", users)
+					}
+					return
 				}
 				for _, name := range []string{"cachedCatalog", "keyboard", "agentSwitch", "bounds", "nativeExecution", "settingsSynced", "noTurns", "draftExecution", "skillList", "skillSelection", "skillExecution", "noBrowserErrors", "claudeList", "claudePresentation", "codexPresentation", "claudeSkillSelection", "claudeSkillExecution", "claudeReviewSelection", "codexReviewSelection", "claudeReviewProgress", "claudeReviewReport", "convertedOrigins"} {
 					if report[name] != true {

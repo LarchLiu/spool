@@ -99,6 +99,7 @@ CREATE TABLE IF NOT EXISTS library_items(id TEXT PRIMARY KEY,kind TEXT NOT NULL 
 CREATE TABLE IF NOT EXISTS project_library_bindings(project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,kind TEXT NOT NULL CHECK(kind IN ('mcp','skill')),item_id TEXT NOT NULL REFERENCES library_items(id),position INTEGER NOT NULL,PRIMARY KEY(project_id,item_id),UNIQUE(project_id,kind,position));
 CREATE INDEX IF NOT EXISTS project_library_bindings_item ON project_library_bindings(item_id,project_id);
 CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY,user_id TEXT REFERENCES users(id),project_id TEXT REFERENCES projects(id),title TEXT NOT NULL,backend TEXT NOT NULL,native_session_id TEXT NOT NULL DEFAULT '',native_session_path TEXT NOT NULL DEFAULT '',model TEXT NOT NULL DEFAULT '',reasoning_effort TEXT NOT NULL DEFAULT '',permission_mode TEXT NOT NULL DEFAULT '',status TEXT NOT NULL,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS chat_mcp_overrides(session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,ids_json TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS sessions_owner ON sessions(user_id,project_id,updated_at DESC);
 CREATE INDEX IF NOT EXISTS sessions_native ON sessions(backend,native_session_id);
 CREATE TABLE IF NOT EXISTS sidebar_native_pins(user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,thread_id TEXT NOT NULL,PRIMARY KEY(user_id,session_id));
@@ -273,6 +274,9 @@ func insertSession(tx *sql.Tx, s chatmodel.Session) error {
 	if err == nil && s.ProjectPlugin != "" {
 		_, err = tx.Exec(`INSERT INTO project_plugin_chats(session_id,plugin_id) VALUES(?,?)`, s.ID, s.ProjectPlugin)
 	}
+	if err == nil {
+		err = saveChatMCPSelection(tx, s.ID, s.LibraryMCPSelection)
+	}
 	return err
 }
 
@@ -281,12 +285,17 @@ func registerSpoolNative(tx *sql.Tx, id string) error {
 	return err
 }
 
-const sessionColumns = `id,COALESCE(user_id,''),COALESCE(project_id,''),title,backend,native_session_id,native_session_path,model,reasoning_effort,permission_mode,status,created_at,updated_at,EXISTS(SELECT 1 FROM local_sessions WHERE session_id=sessions.id),COALESCE((SELECT plugin_id FROM project_plugin_chats WHERE session_id=sessions.id),''),COALESCE((SELECT json_group_array(item_id) FROM kanban_item_chats WHERE session_id=sessions.id),'[]'),EXISTS(SELECT 1 FROM local_delegation_chats WHERE chat_id=sessions.id)`
+const sessionColumns = `id,COALESCE(user_id,''),COALESCE(project_id,''),title,backend,native_session_id,native_session_path,model,reasoning_effort,permission_mode,status,created_at,updated_at,EXISTS(SELECT 1 FROM local_sessions WHERE session_id=sessions.id),COALESCE((SELECT plugin_id FROM project_plugin_chats WHERE session_id=sessions.id),''),COALESCE((SELECT json_group_array(item_id) FROM kanban_item_chats WHERE session_id=sessions.id),'[]'),EXISTS(SELECT 1 FROM local_delegation_chats WHERE chat_id=sessions.id),(SELECT ids_json FROM chat_mcp_overrides WHERE session_id=sessions.id)`
 
 func scanSession(row interface{ Scan(...any) error }) (chatmodel.Session, error) {
 	var s chatmodel.Session
 	var itemIDs string
-	err := row.Scan(&s.ID, &s.UserID, &s.ProjectID, &s.Title, &s.Backend, &s.NativeSessionID, &s.NativeSessionPath, &s.Model, &s.ReasoningEffort, &s.PermissionMode, &s.Status, &s.CreatedAt, &s.UpdatedAt, &s.LocalSession, &s.ProjectPlugin, &itemIDs, &s.Delegated)
+	var mcpIDs sql.NullString
+	err := row.Scan(&s.ID, &s.UserID, &s.ProjectID, &s.Title, &s.Backend, &s.NativeSessionID, &s.NativeSessionPath, &s.Model, &s.ReasoningEffort, &s.PermissionMode, &s.Status, &s.CreatedAt, &s.UpdatedAt, &s.LocalSession, &s.ProjectPlugin, &itemIDs, &s.Delegated, &mcpIDs)
+	if err == nil && mcpIDs.Valid {
+		s.LibraryMCPSelection = &chatmodel.LibraryMCPSelection{IDs: []string{}}
+		err = json.Unmarshal([]byte(mcpIDs.String), &s.LibraryMCPSelection.IDs)
+	}
 	_ = json.Unmarshal([]byte(itemIDs), &s.KanbanThreadIDs)
 	s.OriginKind = "user"
 	if s.LocalSession {
@@ -393,6 +402,10 @@ func (s *Store) createSession(user, project string, backend chatmodel.Backend) (
 }
 
 func (s *Store) createSessionWithPlugin(user, project string, backend chatmodel.Backend, plugin string, itemIDs ...string) (chatmodel.Session, error) {
+	return s.createSessionWithLibrary(user, project, backend, plugin, nil, itemIDs...)
+}
+
+func (s *Store) createSessionWithLibrary(user, project string, backend chatmodel.Backend, plugin string, selection *chatmodel.LibraryMCPSelection, itemIDs ...string) (chatmodel.Session, error) {
 	if !backend.Valid() {
 		return chatmodel.Session{}, fmt.Errorf("unsupported agent backend")
 	}
@@ -407,6 +420,13 @@ func (s *Store) createSessionWithPlugin(user, project string, backend chatmodel.
 		return v, err
 	}
 	defer tx.Rollback()
+	if selection != nil {
+		ids, err := validateNewChatMCPs(tx, selection.IDs)
+		if err != nil {
+			return v, err
+		}
+		v.LibraryMCPSelection = &chatmodel.LibraryMCPSelection{IDs: ids}
+	}
 	if err = insertSession(tx, v); err != nil {
 		return v, err
 	}

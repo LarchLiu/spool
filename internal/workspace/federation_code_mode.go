@@ -531,6 +531,7 @@ func remoteAgentMCPResult(operation string, body json.RawMessage) (json.RawMessa
 			return nil, err
 		}
 		catalog.Commands = nil // Slash commands are not permission settings.
+		catalog.Library = nil  // Human resource menus are not agent permission settings.
 		return marshalFederationCodeMode(catalog)
 	case "conversations":
 		var page struct {

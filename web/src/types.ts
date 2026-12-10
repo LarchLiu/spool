@@ -114,6 +114,18 @@ export type Attachment = {
   excerpt?: string;
   file_path?: string;
 };
+export type LibraryMCPSelection = { ids: string[] };
+export type ChatLibraryCatalog = {
+  version: 1;
+  mcps: LibrarySummary[];
+  default_mcp_ids: string[];
+  selected_mcp_ids: string[];
+};
+export type LibraryMCPResponse = {
+  updated_at?: number;
+  library_mcp_selection: LibraryMCPSelection | null;
+  selected_mcp_ids: string[];
+};
 export type PermissionCatalog = {
   backend: Backend;
   default: string;
@@ -122,6 +134,7 @@ export type PermissionCatalog = {
   approval_policy?: string;
   sandbox?: string;
   commands?: AgentCommand[];
+  library?: ChatLibraryCatalog;
 };
 export type ApprovalRequest = {
   id: string;
@@ -317,6 +330,7 @@ export type TurnAction = {
   created_at: number;
 };
 export type Chat = {
+  library_mcp_selection?: LibraryMCPSelection | null;
   kanban_item_ids?: string[];
   origin_kind?: "user" | "local" | "project_plugin" | "agent_delegation";
   local_session?: boolean;
@@ -371,6 +385,7 @@ export type ChatMetadata = Pick<
   | "can_edit"
   | "can_stop"
   | "can_delete"
+  | "library_mcp_selection"
 > & { title?: string };
 export type Online = {
   id: string;

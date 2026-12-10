@@ -2,6 +2,8 @@ package agent
 
 import (
 	"context"
+	"crypto/sha256"
+	"fmt"
 	"sort"
 	"strings"
 	"time"
@@ -64,6 +66,40 @@ func claudeCommands(body map[string]any) []chatmodel.SlashCommand {
 	if _, ok := seen["plan"]; !ok {
 		commands = append(commands, chatmodel.SlashCommand{Name: "plan", Description: "Enter native plan mode", ArgumentHint: "[task]", Builtin: true, Kind: "control"})
 	}
+	// 本地 /mcps 始终打开资源菜单，同名原生命令通过稳定 token 调用。
+	used := map[string]bool{}
+	for _, command := range commands {
+		used[command.Name] = true
+		for _, alias := range command.Aliases {
+			used[alias] = true
+		}
+	}
+	sort.Slice(commands, func(i, j int) bool { return commands[i].Name < commands[j].Name })
+	for i := range commands {
+		command := &commands[i]
+		if strings.EqualFold(command.Name, "mcps") {
+			digest := sha256.Sum256([]byte(command.Name + "\x00" + command.PluginID))
+			base := fmt.Sprintf("skill:%s:%x", command.Name, digest[:6])
+			token := base
+			for suffix := 2; used[token]; suffix++ {
+				token = fmt.Sprintf("%s:%d", base, suffix)
+			}
+			used[token] = true
+			command.NativeName, command.Name = command.Name, token
+			if command.DisplayName == "" {
+				command.DisplayName = command.NativeName
+			}
+		}
+		aliases := []string{}
+		for _, alias := range command.Aliases {
+			if !strings.EqualFold(alias, "mcps") {
+				aliases = append(aliases, alias)
+			}
+		}
+		if len(aliases) != len(command.Aliases) {
+			command.Aliases = aliases
+		}
+	}
 	sort.Slice(commands, func(i, j int) bool { return commands[i].Name < commands[j].Name })
 	return commands
 }
@@ -116,12 +152,18 @@ func claudeMenuCommands(body, dialog map[string]any) []chatmodel.SlashCommand {
 			commands = append(commands, command)
 			continue
 		}
-		skill := skills[command.Name]
+		nativeName := command.Name
+		if command.NativeName != "" {
+			nativeName = command.NativeName
+		}
+		skill := skills[nativeName]
 		if skill == nil || command.Kind != "prompt" {
 			continue
 		}
 		command.Kind = "skill"
-		command.DisplayName = chatmodel.Clip(stringValue(skill["display_name"]), 256)
+		if displayName := stringValue(skill["display_name"]); displayName != "" {
+			command.DisplayName = chatmodel.Clip(displayName, 256)
+		}
 		if description := stringValue(skill["description"]); description != "" {
 			command.Description = chatmodel.Clip(description, 2048)
 		}

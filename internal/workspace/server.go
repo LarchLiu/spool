@@ -116,6 +116,7 @@ type completedTurn struct {
 }
 
 type chatMetadata struct {
+	LibraryMCPSelection *chatmodel.LibraryMCPSelection `json:"library_mcp_selection"`
 	// Always send the complete list so deleting the last item clears clients.
 	KanbanThreadIDs []string                    `json:"kanban_item_ids"`
 	CanControl      *bool                       `json:"can_control,omitempty"`
@@ -135,7 +136,8 @@ type chatMetadata struct {
 
 func sessionMetadata(chat chatmodel.Session) chatMetadata {
 	return chatMetadata{
-		CanControl: chat.CanControl, CanEdit: chat.CanEdit, CanStop: chat.CanStop, CanDelete: chat.CanDelete,
+		LibraryMCPSelection: chat.LibraryMCPSelection,
+		CanControl:          chat.CanControl, CanEdit: chat.CanEdit, CanStop: chat.CanStop, CanDelete: chat.CanDelete,
 		Participants: chat.Participants, ID: chat.ID, Title: chat.Title, UpdatedAt: chat.UpdatedAt,
 		AutomationChat: chat.AutomationChat, ProjectPlugin: chat.ProjectPlugin, CollaboratorIDs: chat.CollaboratorIDs,
 		Artifacts: chat.Artifacts, OriginKind: chat.OriginKind, KanbanThreadIDs: append([]string{}, chat.KanbanThreadIDs...),
@@ -532,6 +534,7 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 		var input struct {
 			ProjectID      string            `json:"project_id"`
 			KanbanThreadID string            `json:"kanban_item_id"`
+			LibraryMCPIDs  []string          `json:"library_mcp_ids"`
 			Backend        chatmodel.Backend `json:"backend"`
 		}
 		if !decodeJSON(w, r, &input) {
@@ -540,7 +543,7 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 		if input.Backend == "" {
 			input.Backend = chatmodel.BackendCodex
 		}
-		chat, err := a.store.CreateKanbanChat(id.User.ID, input.ProjectID, input.Backend, input.KanbanThreadID)
+		chat, err := a.store.CreateKanbanChatWithLibrary(id.User.ID, input.ProjectID, input.Backend, input.KanbanThreadID, input.LibraryMCPIDs)
 		if err != nil {
 			if input.KanbanThreadID != "" {
 				kanbanResponse(w, nil, err)
@@ -832,6 +835,10 @@ func (a *App) chatAction(w http.ResponseWriter, r *http.Request, id authIdentity
 	}
 	if chat.OriginKind == localAgentOrigin && r.Method != http.MethodGet && r.Method != http.MethodHead && action != "approvals" && action != "stop" && action != "delete" {
 		apiError(w, http.StatusConflict, "Continue a child agent through its parent conversation")
+		return
+	}
+	if action == "library-mcps" && (r.Method == http.MethodPut || r.Method == http.MethodDelete) {
+		a.chatLibraryMCPResponse(w, r, id.User.ID, chat)
 		return
 	}
 	if action == "" && r.Method == "GET" {
@@ -1518,7 +1525,7 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 		}
 	}
 	if !isNotes {
-		request.Library, err = a.store.ProjectLibrary(chat.ProjectID)
+		request.Library, err = a.store.ChatLibrary(chat.ProjectID, chat.ID, prompt)
 		if err != nil {
 			return finish(agent.AgentResult{}, err)
 		}

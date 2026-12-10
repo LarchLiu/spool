@@ -82,7 +82,8 @@ func (a *App) wikiConversationRoute(w http.ResponseWriter, r *http.Request, iden
 	}
 	switch {
 	case r.Method == http.MethodGet && (len(parts) == 2 || action == "history" || action == "attachments"),
-		r.Method == http.MethodPost && (action == "stop" || action == "approvals"):
+		r.Method == http.MethodPost && (action == "stop" || action == "approvals"),
+		(r.Method == http.MethodPut || r.Method == http.MethodDelete) && action == "library-mcps":
 		a.chatAction(w, r, identity, chat, action, started)
 	case r.Method == http.MethodPost && action == "messages":
 		a.wikiQuestionResponse(w, r, identity, project, chat)

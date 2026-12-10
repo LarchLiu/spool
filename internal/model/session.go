@@ -77,36 +77,42 @@ type ChatParticipant struct {
 	ID string `json:"id"`
 }
 
+// LibraryMCPSelection replaces project MCP defaults when present, including an empty list.
+type LibraryMCPSelection struct {
+	IDs []string `json:"ids"`
+}
+
 type Session struct {
-	KanbanThreadIDs   []string          `json:"kanban_item_ids,omitempty"`
-	OriginKind        string            `json:"origin_kind"`
-	Delegated         bool              `json:"-"`
-	LocalSession      bool              `json:"local_session,omitempty"`
-	CanControl        *bool             `json:"can_control,omitempty"`
-	CanEdit           *bool             `json:"can_edit,omitempty"`
-	CanStop           *bool             `json:"can_stop,omitempty"`
-	CanDelete         *bool             `json:"can_delete,omitempty"`
-	Participants      []ChatParticipant `json:"participants,omitempty"`
-	History           *HistoryState     `json:"history,omitempty"`
-	AutomationChat    bool              `json:"automation_chat,omitempty"`
-	ProjectPlugin     string            `json:"project_plugin,omitempty"`
-	CollaboratorIDs   []string          `json:"collaborator_ids,omitempty"`
-	Artifacts         []Artifact        `json:"artifacts,omitempty"`
-	UserID            string            `json:"user_id"`
-	ProjectID         string            `json:"project_id"`
-	ID                string            `json:"id"`
-	Title             string            `json:"title"`
-	Backend           Backend           `json:"backend"`
-	NativeSessionID   string            `json:"native_session_id,omitempty"`
-	NativeSessionPath string            `json:"-"`
-	Model             string            `json:"model,omitempty"`
-	ReasoningEffort   string            `json:"reasoning_effort,omitempty"`
-	PermissionMode    string            `json:"permission_mode,omitempty"`
-	CreatedAt         int64             `json:"created_at"`
-	UpdatedAt         int64             `json:"updated_at"`
-	Status            SessionStatus     `json:"status"`
-	Transcript        Transcript        `json:"transcript"`
-	Turns             []Turn            `json:"turns"`
+	LibraryMCPSelection *LibraryMCPSelection `json:"library_mcp_selection"`
+	KanbanThreadIDs     []string             `json:"kanban_item_ids,omitempty"`
+	OriginKind          string               `json:"origin_kind"`
+	Delegated           bool                 `json:"-"`
+	LocalSession        bool                 `json:"local_session,omitempty"`
+	CanControl          *bool                `json:"can_control,omitempty"`
+	CanEdit             *bool                `json:"can_edit,omitempty"`
+	CanStop             *bool                `json:"can_stop,omitempty"`
+	CanDelete           *bool                `json:"can_delete,omitempty"`
+	Participants        []ChatParticipant    `json:"participants,omitempty"`
+	History             *HistoryState        `json:"history,omitempty"`
+	AutomationChat      bool                 `json:"automation_chat,omitempty"`
+	ProjectPlugin       string               `json:"project_plugin,omitempty"`
+	CollaboratorIDs     []string             `json:"collaborator_ids,omitempty"`
+	Artifacts           []Artifact           `json:"artifacts,omitempty"`
+	UserID              string               `json:"user_id"`
+	ProjectID           string               `json:"project_id"`
+	ID                  string               `json:"id"`
+	Title               string               `json:"title"`
+	Backend             Backend              `json:"backend"`
+	NativeSessionID     string               `json:"native_session_id,omitempty"`
+	NativeSessionPath   string               `json:"-"`
+	Model               string               `json:"model,omitempty"`
+	ReasoningEffort     string               `json:"reasoning_effort,omitempty"`
+	PermissionMode      string               `json:"permission_mode,omitempty"`
+	CreatedAt           int64                `json:"created_at"`
+	UpdatedAt           int64                `json:"updated_at"`
+	Status              SessionStatus        `json:"status"`
+	Transcript          Transcript           `json:"transcript"`
+	Turns               []Turn               `json:"turns"`
 	// Messages waiting for the running turn to end, oldest first.
 	Queued []QueuedMessage `json:"queued_messages,omitempty"`
 }

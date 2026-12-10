@@ -19,6 +19,7 @@ type SlashCommand struct {
 	Kind         string   `json:"kind"` // control, prompt, client, or skill
 	Scope        string   `json:"scope,omitempty"`
 	PluginID     string   `json:"pluginId,omitempty"`
+	NativeName   string   `json:"-"` // 仅供服务端将消歧 token 映射回原生命令。
 }
 
 type SlashCommandInput struct {
@@ -39,6 +40,21 @@ func ParseSlashCommand(message string) *SlashCommandInput {
 		return nil
 	}
 	return &SlashCommandInput{Name: name, Arguments: arguments}
+}
+
+// ParseLibrarySkillCommand reserves the exact /library: token namespace, including invalid IDs.
+// Invalid or unavailable library commands must never fall back to ordinary prompts.
+func ParseLibrarySkillCommand(message string) (string, error) {
+	message = strings.TrimSpace(message)
+	if !strings.HasPrefix(message, "/library:") {
+		return "", nil
+	}
+	token := strings.Fields(message)[0]
+	id := strings.TrimPrefix(token, "/library:")
+	if !ValidID(id) {
+		return "", fmt.Errorf("Invalid Library Skill command (no prompt fallback)")
+	}
+	return id, nil
 }
 
 func FindSlashCommand(commands []SlashCommand, name string) (SlashCommand, bool) {

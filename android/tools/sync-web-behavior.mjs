@@ -9,6 +9,7 @@ import {agents,activityCases,patchCases,attachmentFiles,fileDirectories,projectF
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../..');
 const require=createRequire(path.join(root,'web/package.json'));
 const {buildSync}=require('esbuild');
+const React=require('react'),{renderToStaticMarkup}=require('react-dom/server');
 const imports=new Map();
 const pierreRoot=path.join(root,'web/node_modules/@pierre/diffs');
 const pierre=JSON.parse(fs.readFileSync(path.join(pierreRoot,'package.json'),'utf8'));
@@ -25,6 +26,32 @@ const attachments=web('attachment-selection.ts');
 const people=web('direct-messages.ts'),floating=web('floating-window.ts');
 const sidebar=web('sidebar-state.ts');
 const slash=web('slash-commands.ts');
+const chatLibrary=web('chat-library.ts'),{SlashCommandMenu}=web('slash-command-menu.tsx');
+// Small rendered semantics oracle, not another transport/permission matrix.
+const libraryCatalog={version:1,mcps:[
+ {id:'beta',kind:'mcp',name:'Beta tools',description:'Read references',enabled:true,revision:'1'},
+ {id:'alpha',kind:'mcp',name:'Alpha tools',description:'Search sources',enabled:true,revision:'1'},
+ {id:'off',kind:'mcp',name:'Off tools',description:'Disabled resource',enabled:false,revision:'1'},
+],default_mcp_ids:['alpha'],selected_mcp_ids:['beta']};
+const markupText=value=>value.replace(/<[^>]*>/g,'').replace(/&quot;/g,'"').replace(/&#x27;|&#39;/g,"'").replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&amp;/g,'&');
+const libraryMcpCases=[
+ {id:'project-default',selection:null,activeIndex:1,pending:false},
+ {id:'selected-unavailable',selection:{ids:['beta','missing','off']},activeIndex:0,pending:false},
+ {id:'pending-legacy-selection',activeIndex:0,pending:true},
+].map(input=>{
+ const selected=chatLibrary.libraryMCPIDs(libraryCatalog,input.selection),items=chatLibrary.libraryMCPItems(libraryCatalog,selected);
+ const commands=chatLibrary.libraryMCPCommands(items,'/');
+ const markup=renderToStaticMarkup(React.createElement(SlashCommandMenu,{t:key=>key,commands,activeIndex:input.activeIndex,
+  onActiveIndex:()=>{},onSelect:()=>{},mcps:{items,selected,defaults:libraryCatalog.default_mcp_ids,pending:input.pending,onRestore:()=>{},onDone:()=>{}}}));
+ const rows=[...markup.matchAll(/<button\b([^>]*\bdata-command="([^"]+)"[^>]*)>([\s\S]*?)<\/button>/g)].map(([,attributes,name,body])=>({
+  name:markupText(name),title:markupText(body.match(/<strong>([\s\S]*?)<\/strong>/)[1]),
+  detail:markupText(body.match(/<small\b[^>]*>([\s\S]*?)<\/small>/)[1]),
+  source:markupText(body.match(/<small class="slash-command-source">([\s\S]*?)<\/small>/)[1]),
+  checked:/\baria-selected="true"/.test(attributes),active:/\bdata-active="true"/.test(attributes),enabled:! /\bdisabled(?:=|\s|$)/.test(attributes),
+ }));
+ if(rows.length!==commands.length)throw new Error('MCP menu rendering no longer exposes command rows');
+ return {...input,catalog:libraryCatalog,expected:{selected,rows}};
+});
 const chatState=web('chat-state.ts'),turnControl=web('turn-control.ts');
 const chatStates=chatStateCases.map(item=>{
  const optimistic=item.operation==='optimistic'||item.operation==='adopt'?chatState.optimisticChat(item.previous,item.project,item.turn,item.input):null;
@@ -112,7 +139,11 @@ try {
   for(const now of ['2026-10-31T12:34:56Z','2027-01-01T00:15:00Z'])for(const locale of ['en','zh-CN','ja'])
    for(const timestamp of [0,-1,8640000000000001,...['2026-10-31T12:00:01Z','2026-10-30T16:05:03Z','2026-01-02T03:04:05Z','2025-01-02T03:04:05Z','2027-01-01T00:15:00Z'].map(Date.parse)]) {
     messageNow=Date.parse(now);
-    messageTimes.push({timezone,now:messageNow,locale,timestamp,expected:footer.messageTime(timestamp,locale)});
+    const result=footer.messageTime(timestamp,locale);
+    // Keep the established JSON key order while taking every value directly from production Web.
+    const expected=result&&Object.fromEntries([...['dateTime','label','title'].filter(key=>Object.hasOwn(result,key)),
+     ...Object.keys(result).filter(key=>!['dateTime','label','title'].includes(key))].map(key=>[key,result[key]]));
+    messageTimes.push({timezone,now:messageNow,locale,timestamp,expected});
    }
  }
 }finally {if(savedTimezone===undefined)delete process.env.TZ;else process.env.TZ=savedTimezone;}
@@ -156,7 +187,7 @@ const modelSelections=[
  return {input,expected:modelMemory.choose(agents.find(agent=>agent.backend===input.backend),input.model)};
 });
 const value={
- slashCommands,agentCommandCases,commandCatalog,commandCases,chatStates,inputTranscripts,sendButtonCases,composerLayoutCases,
+ slashCommands,agentCommandCases,commandCatalog,commandCases,libraryMcpCases,chatStates,inputTranscripts,sendButtonCases,composerLayoutCases,
  permissionCases,
  messageTimes,
  codeTabContents,

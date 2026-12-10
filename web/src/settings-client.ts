@@ -16,6 +16,10 @@ export type LibraryMCP = {
   url?: string;
   headers?: Record<string, string>;
 };
+export type LibraryCredentialPatch = {
+  env?: Record<string, string | null>;
+  headers?: Record<string, string | null>;
+};
 export type LibraryFile = {
   path: string;
   content: string;
@@ -310,7 +314,11 @@ export type SettingsCommand =
     }
   | { kind: "save-project"; project: ManagedProject }
   | { kind: "read-library" | "delete-library"; target: string }
-  | { kind: "save-library"; item: LibraryEntry }
+  | {
+      kind: "save-library";
+      item: LibraryEntry;
+      credentials?: LibraryCredentialPatch;
+    }
   | { kind: "import-library-skill"; item: LibraryEntry; path: string }
   | {
       kind: "save-descriptions";

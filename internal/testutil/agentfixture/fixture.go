@@ -390,7 +390,7 @@ func Run(t *testing.T) {
 				} else {
 					send(map[string]any{"type": "control_response", "response": map[string]any{"subtype": "success", "request_id": value["request_id"], "response": map[string]any{"skills": append([]any{
 						map[string]any{"name": "project:check", "display_name": "project:check", "description": "Project check", "source": "project", "state": "on", "advertised": true, "handles": map[string]any{}},
-					}, libraryFixtureSkills(libraryPlugins, true)...)}}})
+					}, append(libraryFixtureSkills(libraryPlugins, true), fixtureNativeMCPs()...)...)}}})
 				}
 				continue
 			}
@@ -443,7 +443,7 @@ func Run(t *testing.T) {
 					map[string]any{"name": "simplify", "description": "Simplify changes", "argumentHint": "[target]", "aliases": []any{"tidy"}, "builtin": true},
 					map[string]any{"name": "project:check", "description": "Project check", "builtin": false},
 				}
-				body["commands"] = append(body["commands"].([]any), libraryFixtureSkills(libraryPlugins, true)...)
+				body["commands"] = append(body["commands"].([]any), append(libraryFixtureSkills(libraryPlugins, true), fixtureNativeMCPs()...)...)
 				if _, err := os.Stat("unsupported-goal"); os.IsNotExist(err) {
 					body["commands"] = append(body["commands"].([]any), map[string]any{"name": "goal", "builtin": true})
 				}
@@ -857,6 +857,13 @@ func Run(t *testing.T) {
 		}
 	}
 	os.Exit(0)
+}
+
+func fixtureNativeMCPs() []any {
+	if _, err := os.Stat("fixture-native-mcps"); err != nil {
+		return nil
+	}
+	return []any{map[string]any{"name": "mcps", "display_name": "mcps", "description": "Native MCP inspection Skill", "source": "project", "state": "on", "advertised": true}}
 }
 
 func scannerFor(reader io.Reader) *bufio.Scanner {

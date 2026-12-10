@@ -35,6 +35,26 @@ public class NativeChatStateTest {
         else assertEquals(label, expected == JSONObject.NULL ? null : expected, actual == JSONObject.NULL ? null : actual);
     }
 
+    @Test public void libraryMcpMetadataDistinguishesAbsentNullAndExplicitEmptySelection() throws Exception {
+        JSONObject previous = new JSONObject("{id:'chat',updated_at:1,turns:[],library_mcp_selection:{ids:['one']}}");
+        JSONObject legacy = new JSONObject("{id:'chat',updated_at:2}");
+        JSONObject merged = NativeChatState.metadata(previous, legacy);
+        assertEquals("[\"one\"]", merged.getJSONObject("library_mcp_selection").getJSONArray("ids").toString());
+        JSONObject inherited = NativeChatState.metadata(merged, new JSONObject("{id:'chat',updated_at:3,library_mcp_selection:null}"));
+        assertTrue(inherited.has("library_mcp_selection")); assertTrue(inherited.isNull("library_mcp_selection"));
+        JSONObject cleared = NativeChatState.metadata(inherited, new JSONObject("{id:'chat',updated_at:4,library_mcp_selection:{ids:[]}}"));
+        assertEquals(0, cleared.getJSONObject("library_mcp_selection").getJSONArray("ids").length());
+        assertEquals("[\"one\"]", previous.getJSONObject("library_mcp_selection").getJSONArray("ids").toString());
+        assertSame(cleared, NativeChatState.metadata(cleared, new JSONObject("{id:'chat',updated_at:1,library_mcp_selection:null}")));
+        JSONObject snapshot = new JSONObject("{id:'chat',updated_at:5,turns:[],library_mcp_selection:null}");
+        assertTrue(NativeChatState.event(cleared, "snapshot", snapshot).isNull("library_mcp_selection"));
+        JSONArray list = NativeChatState.eventList(new JSONArray().put(cleared), "chat", "snapshot", snapshot);
+        assertTrue(list.getJSONObject(0).has("library_mcp_selection")); assertTrue(list.getJSONObject(0).isNull("library_mcp_selection"));
+        JSONObject created = NativeChatState.adoptCreated(new JSONObject("{id:'',status:'running',turns:[]}"),
+                new JSONObject("{id:'created',updated_at:1,turns:[],library_mcp_selection:{ids:[]}}"));
+        assertEquals(0, created.getJSONObject("library_mcp_selection").getJSONArray("ids").length());
+    }
+
     @Test public void optimisticAdoptionReconciliationAndRunningTurnsMatchActualWebStateFunctions() throws Exception {
         JSONArray cases = fixtures().getJSONArray("chatStates"); assertTrue(cases.length() >= 20);
         for (int i = 0; i < cases.length(); i++) {

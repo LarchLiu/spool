@@ -10,9 +10,11 @@ import {
   ChevronRight,
   BookOpen,
   ArrowLeft,
+  Plug,
+  Check,
 } from "lucide-react";
 import type { MessageKey, Translator } from "./i18n";
-import type { AgentCommand } from "./types";
+import type { AgentCommand, LibrarySummary } from "./types";
 
 export function SlashCommandMenu({
   t,
@@ -21,6 +23,7 @@ export function SlashCommandMenu({
   activeIndex,
   onActiveIndex,
   wiki = false,
+  mcps,
   onBack,
 }: {
   t: Translator;
@@ -29,6 +32,14 @@ export function SlashCommandMenu({
   onActiveIndex: (index: number) => void;
   onSelect: (command: AgentCommand) => void;
   wiki?: boolean;
+  mcps?: {
+    items: LibrarySummary[];
+    selected: string[];
+    defaults: string[];
+    pending: boolean;
+    onRestore: () => void;
+    onDone: () => void;
+  };
   onBack?: () => void;
 }) {
   const active = useRef<HTMLButtonElement | null>(null);
@@ -40,9 +51,10 @@ export function SlashCommandMenu({
       className="slash-command-menu"
       id="slash-command-menu"
       role="listbox"
-      aria-label={wiki ? "Wiki" : t("Chat commands")}
+      aria-label={mcps ? t("MCPs") : wiki ? "Wiki" : t("Chat commands")}
+      aria-multiselectable={mcps ? true : undefined}
     >
-      {wiki && (
+      {(wiki || mcps) && (
         <button
           type="button"
           aria-label={t("Back")}
@@ -50,7 +62,7 @@ export function SlashCommandMenu({
           onClick={onBack}
         >
           <ArrowLeft size={14} aria-hidden="true" />
-          <span>Wiki</span>
+          <span>{mcps ? t("MCPs") : "Wiki"}</span>
         </button>
       )}
       {!commands.length && (
@@ -73,12 +85,27 @@ export function SlashCommandMenu({
             title={`/${command.name}${command.argumentHint ? " " + command.argumentHint : ""}`}
             type="button"
             role="option"
-            aria-selected={index === activeIndex}
+            aria-selected={
+              mcps
+                ? mcps.selected.includes(command.pluginId || "")
+                : index === activeIndex
+            }
+            data-active={mcps && index === activeIndex ? true : undefined}
+            disabled={
+              mcps
+                ? mcps.pending ||
+                  (!mcps.items.find((item) => item.id === command.pluginId)
+                    ?.enabled &&
+                    !mcps.selected.includes(command.pluginId || ""))
+                : undefined
+            }
             onMouseDown={(event) => event.preventDefault()}
             onMouseEnter={() => onActiveIndex(index)}
             onClick={() => onSelect(command)}
           >
-            {command.name === "wiki" || wiki ? (
+            {mcps || command.name === "mcps" ? (
+              <Plug size={18} aria-hidden="true" />
+            ) : command.name === "wiki" || wiki ? (
               <BookOpen size={18} aria-hidden="true" />
             ) : command.kind === "skill" ? (
               <Package size={18} aria-hidden="true" />
@@ -97,40 +124,64 @@ export function SlashCommandMenu({
             )}
             <span className="slash-command-content">
               <strong>
-                {command.name === "wiki" || wiki
-                  ? t((command.displayName || "Wiki") as MessageKey)
-                  : command.kind === "skill"
-                    ? command.displayName || command.name
-                    : command.name === "goal"
-                      ? t("Goal")
-                      : command.name === "plan"
-                        ? t("Plan mode")
-                        : command.name === "review" ||
-                            command.name === "code-review"
-                          ? t("Code review")
-                          : command.name === "loop"
-                            ? t("Loop")
-                            : command.name === "deep-research"
-                              ? t("Deep research")
-                              : `/${command.name}`}
+                {mcps
+                  ? command.displayName
+                  : command.name === "mcps"
+                    ? t("MCPs")
+                    : command.name === "wiki" || wiki
+                      ? t((command.displayName || "Wiki") as MessageKey)
+                      : command.kind === "skill"
+                        ? command.displayName || command.name
+                        : command.name === "goal"
+                          ? t("Goal")
+                          : command.name === "plan"
+                            ? t("Plan mode")
+                            : command.name === "review" ||
+                                command.name === "code-review"
+                              ? t("Code review")
+                              : command.name === "loop"
+                                ? t("Loop")
+                                : command.name === "deep-research"
+                                  ? t("Deep research")
+                                  : `/${command.name}`}
               </strong>
               <small title={command.description}>
-                {command.name === "wiki" || wiki
-                  ? t(command.description as MessageKey)
-                  : command.name === "goal" && command.kind !== "skill"
-                    ? t("Set a goal to keep pursuing")
-                    : command.kind !== "skill" &&
-                        (command.name === "review" ||
-                          command.name === "code-review")
-                      ? t(
-                          "Review uncommitted changes or compare against a branch",
-                        )
-                      : command.kind !== "skill" && command.name === "plan"
-                        ? t("Turn plan mode on")
-                        : command.description}
+                {mcps &&
+                !mcps.items.find((item) => item.id === command.pluginId)
+                  ?.enabled
+                  ? t("Unavailable")
+                  : command.name === "mcps"
+                    ? t("Select MCPs for this chat")
+                    : command.name === "wiki" || wiki
+                      ? t(command.description as MessageKey)
+                      : command.name === "goal" && command.kind !== "skill"
+                        ? t("Set a goal to keep pursuing")
+                        : command.kind !== "skill" &&
+                            (command.name === "review" ||
+                              command.name === "code-review")
+                          ? t(
+                              "Review uncommitted changes or compare against a branch",
+                            )
+                          : command.kind !== "skill" && command.name === "plan"
+                            ? t("Turn plan mode on")
+                            : command.description}
               </small>
             </span>
-            {command.name === "wiki" && (
+            {mcps && (
+              <>
+                <small className="slash-command-source">
+                  {t(
+                    mcps.defaults.includes(command.pluginId || "")
+                      ? "Project default"
+                      : "Library",
+                  )}
+                </small>
+                {mcps.selected.includes(command.pluginId || "") && (
+                  <Check size={16} aria-hidden="true" />
+                )}
+              </>
+            )}
+            {["wiki", "mcps"].includes(command.name) && (
               <ChevronRight
                 className="slash-command-next"
                 size={15}
@@ -150,14 +201,38 @@ export function SlashCommandMenu({
                           : command.scope === "admin"
                             ? t("Administrator")
                             : t("System"))}
-                  {command.scope && command.pluginId && " · "}
+                  {command.scope &&
+                    command.pluginId &&
+                    command.scope !== "library" &&
+                    " · "}
                   {command.pluginId &&
+                    command.scope !== "library" &&
                     t("From {plugin}", { plugin: command.pluginId })}
                 </small>
               )}
           </button>
         </Fragment>
       ))}
+      {mcps && (
+        <div className="slash-command-mcp-footer">
+          <small>{t("Changes apply on the next turn")}</small>
+          <button
+            type="button"
+            disabled={mcps.pending}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={mcps.onRestore}
+          >
+            {t("Restore project defaults")}
+          </button>
+          <button
+            type="button"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={mcps.onDone}
+          >
+            {t("Done")}
+          </button>
+        </div>
+      )}
     </div>
   );
 }

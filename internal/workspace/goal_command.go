@@ -87,7 +87,7 @@ func (a *App) goalCommandResponse(w http.ResponseWriter, r *http.Request, chat c
 		apiError(w, 500, "Could not prepare agent tools")
 		return
 	}
-	resources, err := a.store.ProjectLibrary(chat.ProjectID)
+	resources, err := a.store.ChatLibrary(chat.ProjectID, chat.ID, prompt)
 	if err != nil {
 		apiError(w, 500, "Could not prepare project Library")
 		return

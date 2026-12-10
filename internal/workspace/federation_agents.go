@@ -266,7 +266,11 @@ func (a *App) receiveFederationAgent(ctx context.Context, peer FederationPeer, t
 		if !a.store.CanAccessProject(identity.User.ID, request.Project) || !a.enabled(request.Backend) {
 			return fail(errors.New("Project or agent access denied"))
 		}
-		result, err = a.permissionCatalog(ctx, chatmodel.Session{ID: chatmodel.NewID(), ProjectID: request.Project, Backend: request.Backend})
+		var catalog chatmodel.PermissionCatalog
+		catalog, err = a.permissionCatalog(ctx, chatmodel.Session{ID: chatmodel.NewID(), ProjectID: request.Project, Backend: request.Backend})
+		// 在序列化和大小检查前裁剪；远程权限设置不需要人类资源菜单。
+		catalog.Commands, catalog.Library = nil, nil
+		result = catalog
 	case "delegate", federationAgentCollaborativeDelegate, federationAgentRecoverDelegate, federationAgentWorkspaceDelegate, federationAgentWorkspaceRecover:
 		if (isFederationCollaborationDelegate(request.Operation) || request.Operation == federationAgentWorkspaceRecover || request.Operation == federationAgentWorkspaceDelegate && request.OriginTurn != "") &&
 			(request.OriginTurn == "" || request.OriginChat == "" || chatmodel.ParseSlashCommand(request.Message) != nil) {

@@ -6,6 +6,7 @@ import type {
   Turn,
 } from "./types";
 import type { AvatarIdentity } from "./avatar";
+import { libraryMCPMetadata } from "./chat-library";
 
 export function turnOperator(
   chat: Chat,
@@ -71,6 +72,7 @@ export function reconcileMetadata(
     can_edit: next.can_edit ?? previous.can_edit,
     can_stop: next.can_stop ?? previous.can_stop,
     can_delete: next.can_delete ?? previous.can_delete,
+    ...libraryMCPMetadata(next),
   };
 }
 

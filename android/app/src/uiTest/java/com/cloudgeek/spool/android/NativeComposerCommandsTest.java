@@ -89,6 +89,141 @@ public class NativeComposerCommandsTest {
         }
     }
 
+    @Test public void mcpSubmenuKeepsDraftFocusAndChecksIndependentOfActiveSelection() throws Exception {
+        RuntimeEnvironment.setQualifiers("w360dp-h800dp-mdpi");
+        try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
+            NativeUi ui = new NativeUi(controller.get(), false, "en"); AtomicInteger sends = new AtomicInteger();
+            NativeUi.Composer composer = ui.new Composer("Message", () -> {}, () -> {}, () -> {}, sends::incrementAndGet);
+            page(controller.get(), ui, composer);
+            JSONObject library = new JSONObject("{version:1,mcps:[{id:'default',kind:'mcp',name:'Default',description:'Search',enabled:true},{id:'extra',kind:'mcp',name:'Extra',enabled:true},{id:'off',kind:'mcp',name:'Off',enabled:false}],default_mcp_ids:['default'],selected_mcp_ids:['default']}");
+            JSONObject[] selection = {null}; AtomicInteger writes = new AtomicInteger();
+            java.util.function.BiConsumer<String, Boolean> toggle = new java.util.function.BiConsumer<>() {
+                public void accept(String id, Boolean selected) {
+                    writes.incrementAndGet(); selection[0] = NativeLibraryMcps.toggle(NativeLibraryMcps.selected(library, selection[0]), id, selected);
+                    composer.commands.library("scope", library, selection[0], true, false, this, () -> {
+                        selection[0] = null; composer.commands.library("scope", library, null, true, false, this, () -> {});
+                    });
+                }
+            };
+            Runnable restore = () -> { selection[0] = null; composer.commands.library("scope", library, null, true, false, toggle, () -> {}); };
+            composer.commands.library("scope", library, null, true, false, toggle, restore);
+            open(composer, "/MCP"); composer.commands.options.get(0).performClick(); idle();
+            assertEquals("/", composer.input.getText().toString()); assertEquals(4, composer.commands.options.size());
+            NativeSlashCommandMenu first = composer.commands.options.get(0);
+            assertTrue(first.createAccessibilityNodeInfo().isCheckable()); assertTrue(first.createAccessibilityNodeInfo().isChecked());
+            assertEquals("Project default", first.source.getText().toString()); assertFalse(composer.commands.options.get(2).isEnabled());
+            key(composer, KeyEvent.KEYCODE_DPAD_DOWN, 0);
+            assertFalse(composer.commands.options.get(1).checked); assertTrue(composer.commands.options.get(1).isSelected());
+            key(composer, KeyEvent.KEYCODE_ENTER, 0);
+            assertEquals("[\"default\",\"extra\"]", selection[0].getJSONArray("ids").toString());
+            assertTrue(composer.commands.options.get(1).checked); assertTrue(composer.commands.options.get(1).isSelected());
+            assertTrue(composer.commands.menu.isShowing()); assertTrue(composer.input.hasFocus());
+            composer.commands.options.get(0).performClick(); assertEquals("[\"extra\"]", selection[0].getJSONArray("ids").toString());
+            composer.commands.options.get(3).performClick(); assertNull(selection[0]); assertTrue(composer.commands.options.get(0).checked);
+            key(composer, KeyEvent.KEYCODE_DPAD_LEFT, 0); assertEquals("/", composer.input.getText().toString());
+            assertTrue(composer.commands.options.stream().anyMatch(row -> row.title.getText().toString().equals("MCPs")));
+            composer.input.setText("normal draft"); composer.input.setSelection(3);
+            composer.commands.bind(true, false, true); composer.commands.openLibrary(); idle();
+            assertTrue(composer.commands.menu.isShowing()); assertEquals("normal draft", composer.input.getText().toString()); assertEquals(3, composer.input.getSelectionStart());
+            composer.commands.options.get(0).performClick(); assertEquals("normal draft", composer.input.getText().toString());
+            assertTrue(composer.commands.menu.isShowing()); assertEquals(0, sends.get()); assertEquals(3, writes.get());
+            composer.commands.library("other-account", library, null, true, false, toggle, restore); assertFalse(composer.commands.menu.isShowing());
+            composer.commands.library("other-account", null, null, true, false, toggle, restore); assertNull(composer.commands.libraryStatus);
+        }
+    }
+
+    private NativeSlashCommandMenu mcpDone(NativeUi.Composer composer) {
+        for (int i = 0; i < composer.commands.menu.content.getChildCount(); i++) {
+            View child = composer.commands.menu.content.getChildAt(i);
+            if (child instanceof NativeSlashCommandMenu row && row.title.getText().toString().equals("Done")) return row;
+        }
+        throw new AssertionError("MCP 完成按钮不存在");
+    }
+
+    @Test public void mcpSlashEntrySearchAndDismissalMatchWebWithoutSubmitting() throws Exception {
+        for (String close : new String[] {"back", "escape", "done", "outside", "blur"})
+            try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
+                NativeUi ui = new NativeUi(controller.get(), false, "en"); AtomicInteger sends = new AtomicInteger(), writes = new AtomicInteger();
+                NativeUi.Composer composer = ui.new Composer("Message", () -> {}, () -> {}, () -> {}, sends::incrementAndGet);
+                LinearLayout page = page(controller.get(), ui, composer);
+                JSONObject library = new JSONObject("{version:1,mcps:[{id:'default',kind:'mcp',name:'Default',enabled:true},{id:'extra',kind:'mcp',name:'Extra',enabled:true}],default_mcp_ids:['default']}");
+                JSONObject[] selection = {null};
+                java.util.function.BiConsumer<String, Boolean> toggle = new java.util.function.BiConsumer<>() {
+                    public void accept(String id, Boolean selected) {
+                        writes.incrementAndGet(); selection[0] = NativeLibraryMcps.toggle(NativeLibraryMcps.selected(library, selection[0]), id, selected);
+                        composer.commands.library("scope", library, selection[0], true, false, this, () -> {});
+                    }
+                };
+                composer.commands.library("scope", library, null, true, false, toggle, () -> writes.addAndGet(100));
+                open(composer, "/MCP"); key(composer, KeyEvent.KEYCODE_DPAD_RIGHT, 0);
+                assertEquals("/", composer.input.getText().toString()); assertEquals(1, composer.input.getSelectionStart());
+                assertTrue(composer.commands.libraryMenuShowing()); assertEquals(3, composer.commands.options.size());
+                key(composer, KeyEvent.KEYCODE_ENTER, KeyEvent.META_CTRL_ON);
+                key(composer, KeyEvent.KEYCODE_ENTER, KeyEvent.META_ALT_ON);
+                assertEquals(0, sends.get()); assertTrue(composer.commands.menu.isShowing());
+                composer.input.setText("/no matching resource"); idle();
+                assertEquals(1, composer.commands.options.size());
+                key(composer, KeyEvent.KEYCODE_ENTER, 0); key(composer, KeyEvent.KEYCODE_TAB, 0);
+                assertEquals("/no matching resource", composer.input.getText().toString());
+                assertEquals(0, sends.get()); assertEquals(0, writes.get());
+                composer.input.setText("/ EXTRA "); idle();
+                assertEquals(2, composer.commands.options.size()); assertEquals("Extra", composer.commands.options.get(0).title.getText().toString());
+                composer.commands.options.get(0).performClick(); idle();
+                assertEquals("/ EXTRA ", composer.input.getText().toString()); assertTrue(composer.commands.options.get(0).checked);
+                assertEquals(1, writes.get()); assertEquals("[\"default\",\"extra\"]", selection[0].getJSONArray("ids").toString());
+                if (close.equals("back")) key(composer, KeyEvent.KEYCODE_DPAD_LEFT, 0);
+                else if (close.equals("escape")) key(composer, KeyEvent.KEYCODE_ESCAPE, 0);
+                else if (close.equals("done")) { mcpDone(composer).performClick(); idle(); }
+                else if (close.equals("outside")) { composer.commands.menu.dismiss(); idle(); }
+                else { page.requestFocus(); idle(); }
+                assertFalse(close, composer.commands.libraryMenuShowing());
+                assertEquals(close, close.equals("back") ? "/" : "", composer.input.getText().toString());
+                assertEquals(close, close.equals("back"), composer.commands.menu.isShowing());
+                if (close.equals("back")) assertTrue(composer.commands.options.stream().anyMatch(row -> row.title.getText().toString().equals("MCPs")));
+                composer.commands.bind(true, false, false); idle();
+                assertEquals(close, close.equals("back"), composer.commands.menu.isShowing());
+                assertEquals(0, sends.get()); assertEquals(1, writes.get());
+            }
+    }
+
+    @Test public void mcpStatusEntryKeepsOrdinaryDraftAndCursorOnEveryClosePath() throws Exception {
+        for (String close : new String[] {"back", "escape", "done", "outside", "blur"})
+            try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
+                NativeUi ui = new NativeUi(controller.get(), false, "en"); AtomicInteger sends = new AtomicInteger();
+                NativeUi.Composer composer = ui.new Composer("Message", () -> {}, () -> {}, () -> {}, sends::incrementAndGet);
+                LinearLayout page = page(controller.get(), ui, composer);
+                JSONObject library = new JSONObject("{version:1,mcps:[{id:'tools',kind:'mcp',name:'Tools',enabled:true}],default_mcp_ids:['tools']}");
+                composer.commands.library("scope", library, null, true, false, (id, selected) -> {}, () -> {});
+                composer.commands.bind(true, false, true); composer.input.setText("ordinary draft"); composer.input.setSelection(3);
+                composer.commands.openLibrary(); idle(); assertTrue(composer.commands.menu.isShowing());
+                if (close.equals("back")) key(composer, KeyEvent.KEYCODE_DPAD_LEFT, 0);
+                else if (close.equals("escape")) key(composer, KeyEvent.KEYCODE_ESCAPE, 0);
+                else if (close.equals("done")) { mcpDone(composer).performClick(); idle(); }
+                else if (close.equals("outside")) { composer.commands.menu.dismiss(); idle(); }
+                else { page.requestFocus(); idle(); }
+                assertEquals(close, "ordinary draft", composer.input.getText().toString()); assertEquals(close, 3, composer.input.getSelectionStart());
+                assertFalse(composer.commands.libraryMenuShowing()); assertFalse(composer.commands.menu.isShowing()); assertEquals(0, sends.get());
+            }
+    }
+
+    @Test public void selectedUnavailableMcpCanBeRemovedButCannotBeAddedAndPendingDisablesWrites() throws Exception {
+        try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
+            NativeUi ui = new NativeUi(controller.get(), false, "en"); NativeUi.Composer composer = ui.new Composer("Message", () -> {}, () -> {}, () -> {}, () -> {});
+            page(controller.get(), ui, composer);
+            JSONObject library = new JSONObject("{version:1,mcps:[{id:'off',kind:'mcp',name:'Off',enabled:false}],default_mcp_ids:[]}");
+            JSONObject selection = NativeLibraryMcps.selection(new JSONArray("['missing','off']")); AtomicInteger writes = new AtomicInteger();
+            composer.commands.library("scope", library, selection, true, false, (id, selected) -> { assertFalse(selected); writes.incrementAndGet(); }, () -> {});
+            composer.commands.bind(true, false, true); composer.commands.openLibrary(); idle();
+            assertTrue(composer.commands.options.get(0).isEnabled()); assertTrue(composer.commands.options.get(1).isEnabled());
+            assertEquals("Unavailable", composer.commands.options.get(1).detail.getText().toString());
+            composer.commands.options.get(1).performClick(); assertEquals(1, writes.get());
+            composer.commands.library("scope", library, selection, true, true, (id, selected) -> writes.incrementAndGet(), () -> {});
+            assertFalse(composer.commands.options.get(0).isEnabled()); composer.commands.options.get(0).performClick(); assertEquals(1, writes.get());
+            composer.commands.library("scope", library, null, true, false, (id, selected) -> writes.incrementAndGet(), () -> {});
+            assertFalse(composer.commands.options.get(0).isEnabled()); assertEquals(2, composer.commands.options.size());
+        }
+    }
+
     @Test public void wikiHasSixActionsAboveSkillsAndSelectionNeverSubmits() {
         RuntimeEnvironment.setQualifiers("w360dp-h800dp-mdpi");
         try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {

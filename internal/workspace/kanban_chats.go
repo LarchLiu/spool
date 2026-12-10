@@ -52,13 +52,22 @@ DELETE FROM kanban_item_chats AS link WHERE NOT EXISTS (
 );`
 
 func (s *Store) CreateKanbanChat(user, project string, backend chatmodel.Backend, thread string) (chatmodel.Session, error) {
-	if thread == "" {
-		return s.CreateChat(user, project, backend)
-	}
+	return s.CreateKanbanChatWithLibrary(user, project, backend, thread, nil)
+}
+
+func (s *Store) CreateKanbanChatWithLibrary(user, project string, backend chatmodel.Backend, thread string, mcpIDs []string) (chatmodel.Session, error) {
 	if !s.CanCreateChat(user, project) {
 		return chatmodel.Session{}, kanban.ErrPermission
 	}
-	return s.createSessionWithPlugin(user, project, backend, "", thread)
+	var selection *chatmodel.LibraryMCPSelection
+	if mcpIDs != nil {
+		selection = &chatmodel.LibraryMCPSelection{IDs: mcpIDs}
+	}
+	var threads []string
+	if thread != "" {
+		threads = []string{thread}
+	}
+	return s.createSessionWithLibrary(user, project, backend, "", selection, threads...)
 }
 
 func readKanbanThread(ctx context.Context, tx *sql.Tx, project, id string) (kanban.Thread, error) {

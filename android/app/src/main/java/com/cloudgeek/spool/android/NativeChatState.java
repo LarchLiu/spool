@@ -121,6 +121,8 @@ final class NativeChatState {
         JSONObject result = shallow(previous);
         for (String key : new String[] {"title", "participants", "can_control", "can_edit", "can_stop", "can_delete"}) put(result, key, coalesce(next, key, previous.opt(key)));
         nullable(result, next, "updated_at");
+        // Missing means legacy server; explicit null restores project inheritance.
+        if (next.has("library_mcp_selection")) nullable(result, next, "library_mcp_selection");
         put(result, "automation_chat", coalesce(next, "automation_chat", false));
         put(result, "project_plugin", coalesce(next, "project_plugin", previous.opt("project_plugin")));
         put(result, "origin_kind", coalesce(next, "origin_kind", previous.opt("origin_kind")));
@@ -143,6 +145,7 @@ final class NativeChatState {
         for (String key : new String[] {"title", "backend", "model", "reasoning_effort", "permission_mode", "status", "transcript", "history", "updated_at"}) nullable(next, data, key);
         // Older servers do not send the queue; keep whatever the snapshot held.
         if (data.has("queued_messages")) nullable(next, data, "queued_messages");
+        if (data.has("library_mcp_selection")) nullable(next, data, "library_mcp_selection");
         JSONArray supplied = data.optJSONArray("turns");
         JSONArray turns = supplied == null ? null : slice(supplied, 0, supplied.length());
         if (turns == null) {
@@ -170,6 +173,7 @@ final class NativeChatState {
             else if (kind.equals("snapshot") && previous.optString("id").equals(data.optString("id")) && previous.optDouble("updated_at") <= data.optDouble("updated_at")) {
                 next = shallow(previous);
                 for (String key : new String[] {"title", "participants", "kanban_item_ids"}) nullable(next, data, key);
+                if (data.has("library_mcp_selection")) nullable(next, data, "library_mcp_selection");
                 copyCapabilities(next, data);
             } else if (kind.equals("turn") && previous.optString("id").equals(chatID)
                     && previous.optDouble("updated_at", 0) <= data.optDouble("updated_at", 0)) {

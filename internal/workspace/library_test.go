@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -108,6 +109,282 @@ func TestLibraryStoreMetadataSecretsAndRevision(t *testing.T) {
 	}
 	if _, err := store.LibraryItem(skill.ID); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("删除后仍可读取：%v", err)
+	}
+}
+
+func libraryTestCredential(value string) *string { return &value }
+
+func libraryItemWithoutCredentials(item library.Entry) library.Entry {
+	if item.MCP != nil {
+		config := *item.MCP
+		config.Env, config.Headers = nil, nil
+		item.MCP = &config
+	}
+	return item
+}
+
+func TestLibraryCredentialPatchPreservesLatestCredentials(t *testing.T) {
+	t.Parallel()
+	store := testStore(t)
+	for _, test := range []struct {
+		name   string
+		config library.MCPConfig
+		patch  LibraryCredentialPatch
+		latest map[string]string
+		want   map[string]string
+	}{
+		{
+			name:   "headers",
+			config: library.MCPConfig{Transport: "http", URL: "https://example.test/mcp", Headers: map[string]string{"Authorization": "private-old", "X-Keep": "private-old-keep"}},
+			patch:  LibraryCredentialPatch{Headers: map[string]*string{"Authorization": libraryTestCredential("private-patched")}},
+			latest: map[string]string{"Authorization": "private-latest", "X-Keep": "private-latest-keep", "X-Added": "private-added"},
+			want:   map[string]string{"Authorization": "private-patched", "X-Keep": "private-latest-keep", "X-Added": "private-added"},
+		},
+		{
+			name:   "env",
+			config: library.MCPConfig{Transport: "stdio", Command: "tool", Env: map[string]string{"TOKEN": "private-old", "KEEP": "private-old-keep"}},
+			patch:  LibraryCredentialPatch{Env: map[string]*string{"TOKEN": libraryTestCredential("private-patched")}},
+			latest: map[string]string{"TOKEN": "private-latest", "KEEP": "private-latest-keep", "ADDED": "private-added"},
+			want:   map[string]string{"TOKEN": "private-patched", "KEEP": "private-latest-keep", "ADDED": "private-added"},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			original, err := store.SaveLibraryItem(library.Entry{Kind: library.KindMCP, Name: test.name, MCP: &test.config})
+			if err != nil {
+				t.Fatal(err)
+			}
+			stale := libraryItemWithoutCredentials(original)
+			latest := original
+			config := *original.MCP
+			latest.MCP = &config
+			if test.name == "env" {
+				latest.MCP.Env = test.latest
+			} else {
+				latest.MCP.Headers = test.latest
+			}
+			latest, err = store.SaveLibraryItem(latest)
+			if err != nil {
+				t.Fatal(err)
+			}
+			stale.Name += " edited"
+			saved, err := store.SaveLibraryItemWithCredentials(stale, test.patch)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := saved.MCP.Headers
+			if test.name == "env" {
+				got = saved.MCP.Env
+			}
+			if !reflect.DeepEqual(got, test.want) || saved.Revision == latest.Revision || saved.Name != stale.Name {
+				t.Fatal("逐键修改未保留事务内的最新其他凭据或未更新版本")
+			}
+			if stale.MCP.Env != nil || stale.MCP.Headers != nil {
+				t.Fatal("保存修改了调用者的脱敏配置")
+			}
+			persisted, err := store.LibraryItem(saved.ID)
+			if err != nil || !reflect.DeepEqual(persisted, saved) {
+				t.Fatalf("patch 快照未完整持久化：%v", err)
+			}
+			project, err := store.SaveProject(Project{Name: test.name, Path: t.TempDir(), LibraryBindings: &library.Bindings{MCPs: []string{saved.ID}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			items, err := store.LibraryItems()
+			if err != nil {
+				t.Fatal(err)
+			}
+			public, err := json.Marshal([]any{items, project})
+			if err != nil || bytes.Contains(public, []byte("private-")) || bytes.Contains(public, []byte("library_bindings")) || bytes.Contains(public, []byte(`"credentials"`)) {
+				t.Fatalf("patch 后公共 JSON 泄露凭据或私有契约：%v", err)
+			}
+		})
+	}
+}
+
+func TestLibraryCredentialPatchKeySemantics(t *testing.T) {
+	t.Parallel()
+	store := testStore(t)
+	remote, err := store.SaveLibraryItem(library.Entry{Kind: library.KindMCP, Name: "HTTP", MCP: &library.MCPConfig{Transport: "http", URL: "https://example.test/mcp", Headers: map[string]string{"Authorization": "private-old", "X-Keep": "private-keep"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	remote, err = store.SaveLibraryItemWithCredentials(libraryItemWithoutCredentials(remote), LibraryCredentialPatch{Headers: map[string]*string{"authorization": libraryTestCredential("private-new")}})
+	if err != nil || !reflect.DeepEqual(remote.MCP.Headers, map[string]string{"authorization": "private-new", "X-Keep": "private-keep"}) {
+		t.Fatalf("header 更新没有移除旧大小写别名：%v", err)
+	}
+	remote, err = store.SaveLibraryItemWithCredentials(libraryItemWithoutCredentials(remote), LibraryCredentialPatch{Headers: map[string]*string{"AUTHORIZATION": nil, "Missing": nil, "x-keep": libraryTestCredential("")}})
+	if err != nil || !reflect.DeepEqual(remote.MCP.Headers, map[string]string{"x-keep": ""}) {
+		t.Fatalf("header 删除或显式空串语义错误：%v", err)
+	}
+	revision := remote.Revision
+	remote, err = store.SaveLibraryItemWithCredentials(libraryItemWithoutCredentials(remote), LibraryCredentialPatch{})
+	if err != nil || remote.Revision != revision || !reflect.DeepEqual(remote.MCP.Headers, map[string]string{"x-keep": ""}) {
+		t.Fatalf("空 patch 修改了凭据或版本：%v", err)
+	}
+	local, err := store.SaveLibraryItem(library.Entry{Kind: library.KindMCP, Name: "stdio", MCP: &library.MCPConfig{Transport: "stdio", Command: "tool", Env: map[string]string{"TOKEN": "private-upper", "token": "private-lower", "KEEP": "private-keep"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	local, err = store.SaveLibraryItemWithCredentials(libraryItemWithoutCredentials(local), LibraryCredentialPatch{Env: map[string]*string{"TOKEN": nil, "token": libraryTestCredential(""), "NEW": libraryTestCredential("private-new"), "Missing": nil}})
+	if err != nil || !reflect.DeepEqual(local.MCP.Env, map[string]string{"token": "", "KEEP": "private-keep", "NEW": "private-new"}) {
+		t.Fatalf("env 没有区分大小写、删除或保留空串：%v", err)
+	}
+}
+
+func TestLibraryCredentialPatchCreatesEntries(t *testing.T) {
+	t.Parallel()
+	store := testStore(t)
+	for _, test := range []struct {
+		name   string
+		config library.MCPConfig
+		patch  LibraryCredentialPatch
+	}{
+		{"stdio", library.MCPConfig{Transport: "stdio", Command: "tool", Headers: map[string]string{}}, LibraryCredentialPatch{Env: map[string]*string{"TOKEN": libraryTestCredential("private-new"), "EMPTY": libraryTestCredential(""), "Missing": nil}}},
+		{"http", library.MCPConfig{Transport: "http", URL: "https://example.test/mcp", Env: map[string]string{}}, LibraryCredentialPatch{Headers: map[string]*string{"Authorization": libraryTestCredential("private-new"), "X-Empty": libraryTestCredential(""), "Missing": nil}}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			saved, err := store.SaveLibraryItemWithCredentials(library.Entry{Kind: library.KindMCP, Name: test.name, MCP: &test.config}, test.patch)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := map[string]string{"TOKEN": "private-new", "EMPTY": ""}
+			got := saved.MCP.Env
+			if test.name == "http" {
+				want = map[string]string{"Authorization": "private-new", "X-Empty": ""}
+				got = saved.MCP.Headers
+			}
+			if saved.ID == "" || saved.Revision == "" || !reflect.DeepEqual(got, want) {
+				t.Fatal("新条目未应用凭据 patch，或错误拒绝了另一个 map 的显式清空")
+			}
+		})
+	}
+}
+
+func TestLibraryCredentialPatchValidationRollsBack(t *testing.T) {
+	t.Parallel()
+	store := testStore(t)
+	local := saveLibraryMCP(t, store, "stdio")
+	remote, err := store.SaveLibraryItem(library.Entry{Kind: library.KindMCP, Name: "HTTP", MCP: &library.MCPConfig{Transport: "http", URL: "https://example.test/mcp", Headers: map[string]string{"Authorization": "private-original", "X-Keep": "private-keep"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	skill := saveLibrarySkill(t, store)
+	env, headers := map[string]string{}, map[string]string{}
+	envDeletes, headerDeletes := map[string]*string{}, map[string]*string{}
+	for i := 0; i < 257; i++ {
+		key := fmt.Sprintf("KEY_%d", i)
+		envDeletes[key] = nil
+		if i < 256 {
+			env[key] = "private-existing"
+		}
+	}
+	for i := 0; i < 129; i++ {
+		key := fmt.Sprintf("X-Key-%d", i)
+		headerDeletes[key] = nil
+		if i < 128 {
+			headers[key] = "private-existing"
+		}
+	}
+	fullEnv, err := store.SaveLibraryItem(library.Entry{Kind: library.KindMCP, Name: "Full env", MCP: &library.MCPConfig{Transport: "stdio", Command: "tool", Env: env}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fullHeaders, err := store.SaveLibraryItem(library.Entry{Kind: library.KindMCP, Name: "Full headers", MCP: &library.MCPConfig{Transport: "http", URL: "https://example.test/mcp", Headers: headers}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub := store.changes.subscribe()
+	defer sub.close()
+	for _, test := range []struct {
+		name    string
+		old     library.Entry
+		patch   LibraryCredentialPatch
+		env     map[string]string
+		headers map[string]string
+	}{
+		{name: "env deletion name", old: local, patch: LibraryCredentialPatch{Env: map[string]*string{"BAD=KEY": nil}}},
+		{name: "env empty deletion name", old: local, patch: LibraryCredentialPatch{Env: map[string]*string{"": nil}}},
+		{name: "header deletion name", old: remote, patch: LibraryCredentialPatch{Headers: map[string]*string{"Bad Header": nil}}},
+		{name: "header empty deletion name", old: remote, patch: LibraryCredentialPatch{Headers: map[string]*string{"": nil}}},
+		{name: "header update delete collision", old: remote, patch: LibraryCredentialPatch{Headers: map[string]*string{"Authorization": libraryTestCredential("private-collision"), "authorization": nil}}},
+		{name: "header deletion collision", old: remote, patch: LibraryCredentialPatch{Headers: map[string]*string{"Authorization": nil, "AUTHORIZATION": nil}}},
+		{name: "env NUL", old: local, patch: LibraryCredentialPatch{Env: map[string]*string{"TOKEN": libraryTestCredential("private-invalid\x00")}}},
+		{name: "env invalid UTF8", old: local, patch: LibraryCredentialPatch{Env: map[string]*string{"TOKEN": libraryTestCredential("private-invalid\xff")}}},
+		{name: "env value size", old: local, patch: LibraryCredentialPatch{Env: map[string]*string{"TOKEN": libraryTestCredential("private-" + strings.Repeat("x", 32768))}}},
+		{name: "header control", old: remote, patch: LibraryCredentialPatch{Headers: map[string]*string{"Authorization": libraryTestCredential("private-invalid\n")}}},
+		{name: "header invalid UTF8", old: remote, patch: LibraryCredentialPatch{Headers: map[string]*string{"Authorization": libraryTestCredential("private-invalid\xff")}}},
+		{name: "header value size", old: remote, patch: LibraryCredentialPatch{Headers: map[string]*string{"Authorization": libraryTestCredential("private-" + strings.Repeat("x", 32768))}}},
+		{name: "env deletion count", old: local, patch: LibraryCredentialPatch{Env: envDeletes}},
+		{name: "header deletion count", old: remote, patch: LibraryCredentialPatch{Headers: headerDeletes}},
+		{name: "final env count", old: fullEnv, patch: LibraryCredentialPatch{Env: map[string]*string{"NEW": libraryTestCredential("private-new")}}},
+		{name: "final header count", old: fullHeaders, patch: LibraryCredentialPatch{Headers: map[string]*string{"X-New": libraryTestCredential("private-new")}}},
+		{name: "env incompatible transport", old: remote, patch: LibraryCredentialPatch{Env: map[string]*string{"TOKEN": libraryTestCredential("private-new")}}},
+		{name: "header incompatible transport", old: local, patch: LibraryCredentialPatch{Headers: map[string]*string{"Authorization": libraryTestCredential("private-new")}}},
+		{name: "env full map conflict", old: local, env: map[string]string{"OTHER": "private-full"}, patch: LibraryCredentialPatch{Env: map[string]*string{"TOKEN": nil}}},
+		{name: "env clear conflict", old: local, env: map[string]string{}, patch: LibraryCredentialPatch{Env: map[string]*string{"TOKEN": libraryTestCredential("private-new")}}},
+		{name: "header full map conflict", old: remote, headers: map[string]string{"X-Other": "private-full"}, patch: LibraryCredentialPatch{Headers: map[string]*string{"Authorization": nil}}},
+		{name: "header clear conflict", old: remote, headers: map[string]string{}, patch: LibraryCredentialPatch{Headers: map[string]*string{"Authorization": libraryTestCredential("private-new")}}},
+		{name: "skill patch", old: skill, patch: LibraryCredentialPatch{Env: map[string]*string{"TOKEN": libraryTestCredential("private-new")}}},
+		{name: "skill empty patch", old: skill},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			entry := libraryItemWithoutCredentials(test.old)
+			entry.Name = "不应保存"
+			if entry.MCP != nil {
+				entry.MCP.Env, entry.MCP.Headers = test.env, test.headers
+			}
+			if _, err := store.SaveLibraryItemWithCredentials(entry, test.patch); err == nil {
+				t.Fatal("接受了无效凭据 patch")
+			} else if strings.Contains(err.Error(), "private-") {
+				t.Fatal("验证错误回显了凭据值")
+			}
+			got, err := store.LibraryItem(entry.ID)
+			if err != nil || !reflect.DeepEqual(got, test.old) || got.Revision != test.old.Revision {
+				t.Fatalf("失败 patch 改变了条目或 revision：%v", err)
+			}
+			if sub.take() != 0 {
+				t.Fatal("失败 patch 发布了变更")
+			}
+		})
+	}
+}
+
+func TestLibraryLegacyCredentialMapReplacement(t *testing.T) {
+	t.Parallel()
+	store := testStore(t)
+	for _, transport := range []string{"stdio", "http"} {
+		t.Run(transport, func(t *testing.T) {
+			config := library.MCPConfig{Transport: transport, Command: "tool", Env: map[string]string{"TOKEN": "private-old", "KEEP": "private-keep"}}
+			if transport == "http" {
+				config = library.MCPConfig{Transport: transport, URL: "https://example.test/mcp", Headers: map[string]string{"TOKEN": "private-old", "KEEP": "private-keep"}}
+			}
+			item, err := store.SaveLibraryItem(library.Entry{Kind: library.KindMCP, Name: transport, MCP: &config})
+			if err != nil {
+				t.Fatal(err)
+			}
+			item, err = store.SaveLibraryItem(libraryItemWithoutCredentials(item))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, replacement := range []map[string]string{{"TOKEN": "private-replaced"}, {}} {
+				if transport == "stdio" {
+					item.MCP.Env = replacement
+				} else {
+					item.MCP.Headers = replacement
+				}
+				item, err = store.SaveLibraryItem(item)
+				if err != nil {
+					t.Fatal(err)
+				}
+				got := item.MCP.Env
+				if transport == "http" {
+					got = item.MCP.Headers
+				}
+				if !reflect.DeepEqual(got, replacement) {
+					t.Fatal("旧入口非 nil map 未保持全量替换或显式清空语义")
+				}
+			}
+		})
 	}
 }
 

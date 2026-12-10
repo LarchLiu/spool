@@ -170,24 +170,87 @@ type settingsSnapshot struct {
 }
 
 type settingsCommand struct {
-	Kind              string                      `json:"kind"`
-	Section           string                      `json:"section"`
-	Settings          workspace.Settings          `json:"settings"`
-	SettingsPatch     json.RawMessage             `json:"settings_patch,omitempty"`
-	Preferences       workspace.UIPreferences     `json:"preferences"`
-	PreferencesPatch  json.RawMessage             `json:"preferences_patch,omitempty"`
-	UpdatePreferences workspace.UpdatePreferences `json:"update_preferences"`
-	Person            settingsPerson              `json:"person"`
-	Project           settingsProject             `json:"project"`
-	LibraryItem       json.RawMessage             `json:"item,omitempty"`
-	Backend           chatmodel.Backend           `json:"backend"`
-	Enabled           bool                        `json:"enabled"`
-	Path              string                      `json:"path"`
-	Target            string                      `json:"target"`
-	AuthKey           string                      `json:"auth_key,omitempty"`
-	Text              string                      `json:"text,omitempty"`
-	Address           string                      `json:"address,omitempty"`
-	Descriptions      workspace.DescriptionUpdate `json:"descriptions"`
+	Kind              string                            `json:"kind"`
+	Section           string                            `json:"section"`
+	Settings          workspace.Settings                `json:"settings"`
+	SettingsPatch     json.RawMessage                   `json:"settings_patch,omitempty"`
+	Preferences       workspace.UIPreferences           `json:"preferences"`
+	PreferencesPatch  json.RawMessage                   `json:"preferences_patch,omitempty"`
+	UpdatePreferences workspace.UpdatePreferences       `json:"update_preferences"`
+	Person            settingsPerson                    `json:"person"`
+	Project           settingsProject                   `json:"project"`
+	LibraryItem       json.RawMessage                   `json:"item,omitempty"`
+	Credentials       *workspace.LibraryCredentialPatch `json:"credentials,omitempty"`
+	Backend           chatmodel.Backend                 `json:"backend"`
+	Enabled           bool                              `json:"enabled"`
+	Path              string                            `json:"path"`
+	Target            string                            `json:"target"`
+	AuthKey           string                            `json:"auth_key,omitempty"`
+	Text              string                            `json:"text,omitempty"`
+	Address           string                            `json:"address,omitempty"`
+	Descriptions      workspace.DescriptionUpdate       `json:"descriptions"`
+}
+
+// MyGo 默认忽略未知字段；单独严格解码 credentials，且不在错误中回显凭据。
+func (command *settingsCommand) UnmarshalJSON(data []byte) error {
+	type plain settingsCommand
+	var decoded struct {
+		plain
+		Credentials json.RawMessage `json:"credentials"`
+	}
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	if len(decoded.Credentials) != 0 {
+		raw := bytes.TrimSpace(decoded.Credentials)
+		if len(raw) == 0 || raw[0] != '{' {
+			return errors.New("MCP credentials 必须为有效 patch 对象")
+		}
+		var patch workspace.LibraryCredentialPatch
+		decoder := json.NewDecoder(bytes.NewReader(raw))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&patch); err != nil {
+			return errors.New("MCP credentials 包含未知字段或无效 patch")
+		}
+		decoded.plain.Credentials = &patch
+	}
+	*command = settingsCommand(decoded.plain)
+	return nil
+}
+
+func saveSettingsLibraryItem(store *workspace.Store, command settingsCommand) (library.Entry, error) {
+	if command.Credentials != nil && command.Kind != "save-library" {
+		return library.Entry{}, errors.New("凭据 patch 只能用于保存 MCP 条目")
+	}
+	var identity struct {
+		ID   string       `json:"id"`
+		Kind library.Kind `json:"kind"`
+	}
+	if err := json.Unmarshal(command.LibraryItem, &identity); err != nil {
+		return library.Entry{}, err
+	}
+	if command.Credentials != nil && identity.Kind != library.KindMCP {
+		return library.Entry{}, errors.New("凭据 patch 只能用于保存 MCP 条目")
+	}
+	var previous *library.Entry
+	if identity.ID != "" && identity.Kind == library.KindSkill && command.Kind == "save-library" {
+		old, err := store.LibraryItem(identity.ID)
+		if err != nil {
+			return library.Entry{}, err
+		}
+		previous = &old
+	}
+	entry, err := decodeSettingsLibraryItem(command.LibraryItem, previous)
+	if err != nil {
+		return entry, err
+	}
+	if command.Kind == "import-library-skill" {
+		return store.ImportLibrarySkill(entry, command.Path)
+	}
+	if command.Credentials != nil {
+		return store.SaveLibraryItemWithCredentials(entry, *command.Credentials)
+	}
+	return store.SaveLibraryItem(entry)
 }
 
 // A Desktop autosave submits only the edited fields. Merge them into a current
@@ -732,6 +795,9 @@ func saveDesktopNotificationPreference(enabled bool, commit func(bool) error, di
 }
 
 func (s *desktopSettings) Execute(ctx context.Context, command settingsCommand) (settingsSnapshot, error) {
+	if command.Credentials != nil && command.Kind != "save-library" {
+		return settingsSnapshot{}, errors.New("凭据 patch 只能用于保存 MCP 条目")
+	}
 	p := s.panel
 	if settingsActionAllowed(command.Kind) {
 		if _, err := s.Action(ctx, command); err != nil {
@@ -849,32 +915,8 @@ func (s *desktopSettings) Execute(ctx context.Context, command settingsCommand) 
 	case "delete-person":
 		err = store.RemoveDisabledUser(command.Target)
 	case "save-library", "import-library-skill":
-		var identity struct {
-			ID   string       `json:"id"`
-			Kind library.Kind `json:"kind"`
-		}
-		if err = json.Unmarshal(command.LibraryItem, &identity); err != nil {
-			break
-		}
-		var previous *library.Entry
-		if identity.ID != "" && identity.Kind == library.KindSkill && command.Kind == "save-library" {
-			var old library.Entry
-			old, err = store.LibraryItem(identity.ID)
-			if err != nil {
-				break
-			}
-			previous = &old
-		}
-		var entry, saved library.Entry
-		entry, err = decodeSettingsLibraryItem(command.LibraryItem, previous)
-		if err != nil {
-			break
-		}
-		if command.Kind == "import-library-skill" {
-			saved, err = store.ImportLibrarySkill(entry, command.Path)
-		} else {
-			saved, err = store.SaveLibraryItem(entry)
-		}
+		var saved library.Entry
+		saved, err = saveSettingsLibraryItem(store, command)
 		savedID = saved.ID
 	case "delete-library":
 		err = store.DeleteLibraryItem(command.Target)

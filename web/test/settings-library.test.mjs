@@ -6,9 +6,19 @@ import {
   libraryDraft,
   newLibraryEntry,
   libraryEntryFromDraft,
+  librarySaveCommand,
   LibraryEditor,
   LibraryPage,
 } from "../.test-build/components/web/src/settings-library.js";
+import {
+  applyMCPJSON,
+  parseMCPJSON,
+  setBearerToken,
+  clearBearerToken,
+  undoBearerToken,
+  saveMCPDraft,
+  newCredentialRow,
+} from "../.test-build/components/web/src/settings-mcp.js";
 import { ProjectLibraryBadge } from "../.test-build/components/web/src/sidebar-library.js";
 import { SlashCommandMenu } from "../.test-build/components/web/src/slash-command-menu.js";
 
@@ -50,19 +60,25 @@ test("MCP editor shows configured key names and references without serializing s
   assert.equal("headers" in saved.mcp, false);
   for (const key of ["references", "env_keys", "header_keys"])
     assert.equal(key in saved, false);
-  draft.config = JSON.stringify({
-    transport: "http",
-    url: "https://example.test/mcp",
-    env: {},
-    headers: {},
-  });
+  draft.mcp = applyMCPJSON(
+    draft.mcp,
+    JSON.stringify({
+      transport: "http",
+      url: "https://example.test/mcp",
+      env: {},
+      headers: {},
+    }),
+  );
   assert.deepEqual(libraryEntryFromDraft(draft).mcp.env, {});
   assert.deepEqual(libraryEntryFromDraft(draft).mcp.headers, {});
-  draft.config = JSON.stringify({
-    transport: "stdio",
-    command: "tool",
-    env: { TOKEN: "replacement" },
-  });
+  draft.mcp = applyMCPJSON(
+    draft.mcp,
+    JSON.stringify({
+      transport: "stdio",
+      command: "tool",
+      env: { TOKEN: "replacement" },
+    }),
+  );
   assert.deepEqual(libraryEntryFromDraft(draft).mcp.env, {
     TOKEN: "replacement",
   });
@@ -81,9 +97,374 @@ test("invalid MCP JSON remains a validation failure, not a partial save", () => 
   ]) {
     const draft = libraryDraft(newLibraryEntry("mcp"));
     draft.config = config;
-    assert.throws(() => libraryEntryFromDraft(draft), undefined, config);
+    assert.throws(() => parseMCPJSON(config), undefined, config);
+    assert.throws(
+      () => libraryEntryFromDraft(draft),
+      /Apply or discard MCP JSON/,
+      config,
+    );
     assert.equal(draft.config, config);
   }
+});
+
+function savedHTTPDraft(authorization = "authorization") {
+  return libraryDraft({
+    ...newLibraryEntry("mcp"),
+    id: "http",
+    mcp: { transport: "http", url: "https://example.test/mcp" },
+    header_keys: [authorization, "X-API-Key"],
+  });
+}
+
+test("HTTP form uses password fields and a closed advanced import without exporting hidden values", () => {
+  const draft = savedHTTPDraft();
+  const html = render(LibraryEditor, { draft, onChange() {}, t });
+  assert.match(html, /aria-label="MCP service address"[^>]*type="url"/);
+  assert.match(
+    html,
+    /aria-label="Bearer Token"[^>]*type="password"[^>]*value=""/,
+  );
+  assert.match(html, /aria-label="Header value 2"[^>]*type="password"/);
+  assert.match(html, /Saved; leave blank to keep/);
+  assert.match(html, /<details class="settings-mcp-json">/);
+  assert.equal(draft.config, "");
+  assert.equal("credentials" in librarySaveCommand(draft), false);
+  assert.equal("headers" in librarySaveCommand(draft).item.mcp, false);
+});
+
+test("Bearer changes produce only a single-key patch, with omission and explicit removal distinct", () => {
+  const draft = savedHTTPDraft();
+  for (const token of [
+    "fixture-token",
+    "Bearer fixture-token",
+    "bearer fixture-token",
+    " Bearer fixture-token ",
+  ]) {
+    draft.mcp = setBearerToken(draft.mcp, token);
+    const command = librarySaveCommand(draft);
+    assert.deepEqual(command.credentials, {
+      headers: { Authorization: "Bearer fixture-token" },
+    });
+    assert.equal("headers" in command.item.mcp, false);
+    assert.equal(draft.config, "");
+  }
+  draft.mcp = setBearerToken(draft.mcp, "");
+  assert.equal("credentials" in librarySaveCommand(draft), false);
+  draft.mcp = clearBearerToken(draft.mcp);
+  assert.deepEqual(librarySaveCommand(draft).credentials, {
+    headers: { Authorization: null },
+  });
+  draft.mcp = setBearerToken(draft.mcp, "");
+  assert.equal("credentials" in librarySaveCommand(draft), false);
+});
+
+test("credential rows update or delete one saved key without replacing other hidden values", () => {
+  const draft = savedHTTPDraft();
+  const row = draft.mcp.http.headers.rows[1];
+  row.value = "fixture-key";
+  row.action = "set";
+  assert.deepEqual(librarySaveCommand(draft).credentials, {
+    headers: { "X-API-Key": "fixture-key" },
+  });
+  row.value = "";
+  assert.throws(
+    () => librarySaveCommand(draft),
+    /explicitly choose an empty value/,
+  );
+  row.action = "empty";
+  assert.deepEqual(librarySaveCommand(draft).credentials, {
+    headers: { "X-API-Key": "" },
+  });
+  row.action = "delete";
+  assert.deepEqual(librarySaveCommand(draft).credentials, {
+    headers: { "X-API-Key": null },
+  });
+  row.action = "keep";
+  assert.equal("credentials" in librarySaveCommand(draft), false);
+});
+
+test("headers reject case-insensitive duplicates and conflicting Authorization edits", () => {
+  const draft = savedHTTPDraft();
+  draft.mcp.http.headers.rows.push({
+    ...newCredentialRow(),
+    key: "x-api-key",
+    value: "other",
+  });
+  assert.throws(() => librarySaveCommand(draft), /valid and unique/);
+  draft.mcp.http.headers.rows.pop();
+  draft.mcp.http.headers.rows[0].value = "Basic fixture";
+  draft.mcp.http.headers.rows[0].action = "set";
+  draft.mcp = setBearerToken(draft.mcp, "fixture-token");
+  assert.throws(() => librarySaveCommand(draft), /not both/);
+});
+
+test("stdio form preserves individual arguments and case-sensitive environment keys", () => {
+  const draft = libraryDraft(newLibraryEntry("mcp"));
+  draft.mcp.stdio.command = "fixture-tool";
+  draft.mcp.stdio.args = ["--name", "two words", "", " space "];
+  draft.mcp.stdio.env.rows = [
+    { ...newCredentialRow(), key: "TOKEN", value: "upper" },
+    { ...newCredentialRow(), key: "token", value: "lower" },
+  ];
+  const command = librarySaveCommand(draft);
+  assert.deepEqual(command.item.mcp.args, [
+    "--name",
+    "two words",
+    "",
+    " space ",
+  ]);
+  assert.deepEqual(command.credentials, {
+    env: { TOKEN: "upper", token: "lower" },
+  });
+  const html = render(LibraryEditor, { draft, onChange() {}, t });
+  assert.match(html, /aria-label="Argument 3"[^>]*value=""/);
+  assert.match(html, /aria-label="Environment value 1"[^>]*type="password"/);
+  draft.mcp.stdio.env.rows.push({
+    ...newCredentialRow(),
+    key: "TOKEN",
+    value: "duplicate",
+  });
+  assert.throws(() => librarySaveCommand(draft), /valid and unique/);
+});
+
+test("JSON applies full replacement or clearing and omits credentials to retain saved values", () => {
+  const draft = savedHTTPDraft();
+  draft.mcp = setBearerToken(draft.mcp, "unsaved");
+  draft.mcp = applyMCPJSON(
+    draft.mcp,
+    '{"transport":"http","url":"https://example.test/new"}',
+  );
+  assert.equal("credentials" in librarySaveCommand(draft), false);
+  assert.equal("headers" in librarySaveCommand(draft).item.mcp, false);
+  draft.mcp = applyMCPJSON(
+    draft.mcp,
+    '{"transport":"http","url":"https://example.test/mcp","headers":{"authorization":"Bearer imported","X-API-Key":"key"}}',
+  );
+  assert.equal(draft.mcp.http.token, "imported");
+  assert.equal(
+    draft.mcp.http.headers.rows.some(
+      (row) => row.key.toLowerCase() === "authorization",
+    ),
+    false,
+  );
+  const command = librarySaveCommand(draft);
+  assert.deepEqual(command.item.mcp.headers, {
+    "X-API-Key": "key",
+    Authorization: "Bearer imported",
+  });
+  assert.equal("credentials" in command, false);
+  draft.mcp = applyMCPJSON(
+    draft.mcp,
+    '{"transport":"http","url":"https://example.test/mcp","headers":{}}',
+  );
+  assert.deepEqual(librarySaveCommand(draft).item.mcp.headers, {});
+});
+
+test("leaving an imported Bearer input blank keeps saved Authorization while replacing other headers", () => {
+  for (const savedKey of ["Authorization", "authorization", "AUTHORIZATION"]) {
+    for (const importedKey of [
+      "Authorization",
+      "authorization",
+      "AUTHORIZATION",
+    ]) {
+      const draft = savedHTTPDraft(savedKey);
+      draft.mcp = applyMCPJSON(
+        draft.mcp,
+        JSON.stringify({
+          transport: "http",
+          url: "https://example.test/new",
+          headers: {
+            [importedKey]: "Bearer new-token",
+            "X-New": "new-value",
+            "X-Empty": "",
+          },
+        }),
+      );
+      draft.mcp = setBearerToken(draft.mcp, "");
+      const wire = JSON.stringify(librarySaveCommand(draft));
+      const command = JSON.parse(wire);
+      assert.deepEqual(command.credentials, {
+        headers: {
+          "X-New": "new-value",
+          "X-Empty": "",
+          "X-API-Key": null,
+        },
+      });
+      assert.equal("headers" in command.item.mcp, false);
+      assert.equal(command.item.mcp.url, "https://example.test/new");
+      assert.doesNotMatch(wire, /new-token|authorization/i);
+      const html = render(LibraryEditor, { draft, onChange() {}, t });
+      assert.match(
+        html,
+        /aria-label="Bearer Token"[^>]*type="password"[^>]*value=""/,
+      );
+      assert.doesNotMatch(html, /new-token/);
+    }
+  }
+});
+
+test("Authorization keep respects header casing, explicit row edits, and absent saved credentials", () => {
+  const draft = savedHTTPDraft("AUTHORIZATION");
+  draft.mcp = applyMCPJSON(
+    draft.mcp,
+    '{"transport":"http","url":"https://example.test/mcp","headers":{"authorization":"Bearer new-token","x-api-key":"replacement"}}',
+  );
+  draft.mcp = setBearerToken(draft.mcp, "");
+  assert.deepEqual(librarySaveCommand(draft).credentials, {
+    headers: { "x-api-key": "replacement" },
+  });
+  assert.equal("headers" in librarySaveCommand(draft).item.mcp, false);
+
+  const onlyAuthorization = libraryDraft({
+    ...draft.entry,
+    header_keys: ["AUTHORIZATION"],
+  });
+  onlyAuthorization.mcp = applyMCPJSON(
+    onlyAuthorization.mcp,
+    '{"transport":"http","url":"https://example.test/mcp","headers":{"Authorization":"Bearer new-token"}}',
+  );
+  onlyAuthorization.mcp = setBearerToken(onlyAuthorization.mcp, "");
+  const keepOnlyCommand = librarySaveCommand(onlyAuthorization);
+  assert.equal("headers" in keepOnlyCommand.item.mcp, false);
+  assert.equal("credentials" in keepOnlyCommand, false);
+
+  draft.mcp = applyMCPJSON(
+    draft.mcp,
+    '{"transport":"http","url":"https://example.test/mcp","headers":{"authorization":"Basic explicit","X-New":"value"}}',
+  );
+  draft.mcp = setBearerToken(draft.mcp, "");
+  assert.deepEqual(librarySaveCommand(draft).item.mcp.headers, {
+    authorization: "Basic explicit",
+    "X-New": "value",
+  });
+  assert.equal("credentials" in librarySaveCommand(draft), false);
+
+  for (const id of ["", "without-auth"]) {
+    const withoutAuthorization = libraryDraft({
+      ...newLibraryEntry("mcp"),
+      id,
+      mcp: { transport: "http", url: "https://example.test/mcp" },
+      header_keys: ["X-API-Key"],
+    });
+    withoutAuthorization.mcp = applyMCPJSON(
+      withoutAuthorization.mcp,
+      '{"transport":"http","url":"https://example.test/mcp","headers":{"Authorization":"Bearer new-token","X-New":"value"}}',
+    );
+    withoutAuthorization.mcp = setBearerToken(withoutAuthorization.mcp, "");
+    assert.deepEqual(librarySaveCommand(withoutAuthorization).item.mcp.headers, {
+      "X-New": "value",
+    });
+    assert.equal(
+      "credentials" in librarySaveCommand(withoutAuthorization),
+      false,
+    );
+  }
+});
+
+test("an imported Token can be kept, replaced, cleared, or restored without stale Authorization values", () => {
+  const draft = savedHTTPDraft();
+  draft.mcp = applyMCPJSON(
+    draft.mcp,
+    '{"transport":"http","url":"https://example.test/mcp","headers":{"AUTHORIZATION":"Bearer new-token","X-New":"value"}}',
+  );
+  draft.mcp = setBearerToken(draft.mcp, "");
+  const keepCommand = librarySaveCommand(draft);
+  assert.deepEqual(keepCommand.credentials, {
+    headers: { "X-New": "value", "X-API-Key": null },
+  });
+  assert.equal("headers" in keepCommand.item.mcp, false);
+
+  draft.mcp = clearBearerToken(draft.mcp);
+  const clearCommand = librarySaveCommand(draft);
+  assert.deepEqual(clearCommand.item.mcp.headers, { "X-New": "value" });
+  assert.equal("credentials" in clearCommand, false);
+  draft.mcp = undoBearerToken(draft.mcp);
+  assert.deepEqual(librarySaveCommand(draft), keepCommand);
+
+  draft.mcp = setBearerToken(draft.mcp, "Bearer replacement-token");
+  const replaceCommand = librarySaveCommand(draft);
+  assert.deepEqual(replaceCommand.item.mcp.headers, {
+    "X-New": "value",
+    Authorization: "Bearer replacement-token",
+  });
+  assert.equal("credentials" in replaceCommand, false);
+  draft.mcp = clearBearerToken(draft.mcp);
+  assert.deepEqual(librarySaveCommand(draft), clearCommand);
+  draft.mcp = undoBearerToken(draft.mcp);
+  assert.deepEqual(librarySaveCommand(draft), replaceCommand);
+
+  draft.mcp = setBearerToken(draft.mcp, "");
+  draft.mcp = applyMCPJSON(
+    draft.mcp,
+    '{"transport":"http","url":"https://example.test/mcp","headers":{}}',
+  );
+  const clearAllCommand = librarySaveCommand(draft);
+  assert.deepEqual(clearAllCommand.item.mcp.headers, {});
+  assert.equal("credentials" in clearAllCommand, false);
+});
+
+test("undoing Token removal restores an imported or newly entered Token without reverting other headers", () => {
+  const draft = savedHTTPDraft();
+  draft.mcp = applyMCPJSON(
+    draft.mcp,
+    '{"transport":"http","url":"https://example.test/mcp","headers":{"Authorization":"Bearer imported","X-Keep":"original"}}',
+  );
+  draft.mcp = clearBearerToken(draft.mcp);
+  draft.mcp.http.headers.rows[0].value = "edited";
+  draft.mcp = undoBearerToken(draft.mcp);
+  assert.deepEqual(librarySaveCommand(draft).item.mcp.headers, {
+    "X-Keep": "edited",
+    Authorization: "Bearer imported",
+  });
+  draft.mcp = setBearerToken(savedHTTPDraft().mcp, "pending");
+  draft.mcp = undoBearerToken(clearBearerToken(draft.mcp));
+  assert.deepEqual(librarySaveCommand(draft).credentials, {
+    headers: { Authorization: "Bearer pending" },
+  });
+  for (const value of ["Bearer", "Bearer ", " "]) {
+    draft.mcp = setBearerToken(draft.mcp, value);
+    assert.throws(() => librarySaveCommand(draft), /Enter a Bearer token/);
+  }
+});
+
+test("switching transport clears incompatible saved credentials but switching back restores the draft", () => {
+  const draft = savedHTTPDraft();
+  draft.mcp = setBearerToken(draft.mcp, "pending-http");
+  draft.mcp.transport = "stdio";
+  draft.mcp.stdio.command = "fixture-tool";
+  draft.mcp.stdio.args = ["two words", ""];
+  const command = librarySaveCommand(draft);
+  assert.deepEqual(command.item.mcp.headers, {});
+  assert.equal("url" in command.item.mcp, false);
+  assert.equal("credentials" in command, false);
+  draft.mcp.transport = "http";
+  assert.equal(
+    librarySaveCommand(draft).item.mcp.url,
+    "https://example.test/mcp",
+  );
+  assert.deepEqual(librarySaveCommand(draft).credentials, {
+    headers: { Authorization: "Bearer pending-http" },
+  });
+  draft.mcp.transport = "stdio";
+  assert.deepEqual(librarySaveCommand(draft).item.mcp.args, ["two words", ""]);
+});
+
+test("prototype-like credential names survive JSON serialization as own properties", () => {
+  const draft = libraryDraft(newLibraryEntry("mcp"));
+  draft.mcp.stdio.env.rows = [
+    { ...newCredentialRow(), key: "__proto__", value: "fixture" },
+  ];
+  const wire = JSON.parse(JSON.stringify(librarySaveCommand(draft)));
+  assert.equal(Object.hasOwn(wire.credentials.env, "__proto__"), true);
+  assert.equal(wire.credentials.env.__proto__, "fixture");
+  draft.mcp = applyMCPJSON(
+    draft.mcp,
+    '{"transport":"stdio","command":"tool","env":{"__proto__":"replacement"}}',
+  );
+  assert.equal(
+    JSON.parse(JSON.stringify(saveMCPDraft(draft.mcp))).mcp.env.__proto__,
+    "replacement",
+  );
 });
 
 test("SKILL.md UTF-8 edits preserve other files and executable markers; importing sends no embedded replacement", () => {

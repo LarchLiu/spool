@@ -4,10 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -283,6 +287,243 @@ func TestLibraryIsolatedGeneratorsDoNotLoadResources(t *testing.T) {
 				t.Fatal("拒绝纪要请求之前启动了 Agent", err)
 			}
 		})
+	}
+}
+
+func TestLibraryExplicitSkillRejectsUnavailableBeforeNativeStartup(t *testing.T) {
+	for _, backend := range []chatmodel.Backend{chatmodel.BackendClaude, chatmodel.BackendCodex} {
+		request := newAgentFixture(t, backend)
+		skill := testLibrarySkill(t)
+		for _, prompt := range []string{"/library:invalid", "/library:" + skill.ID, "/library:" + skill.ID + "/bad"} {
+			request.Prompt = prompt
+			if _, err := newTestRunner(t).Run(t.Context(), request, nil); err == nil {
+				t.Fatal("unavailable library token became a prompt", prompt)
+			}
+		}
+		skill.Skill.Files[0].Content = []byte("---\nname: inspect-library\ndescription: Inspect the project only when needed\nuser-invocable: false\n---\nMODEL_ONLY\n")
+		request.Prompt = "/library:" + skill.ID
+		request.Library = library.Runtime{Skills: []library.Entry{skill}}
+		if _, err := newTestRunner(t).Run(t.Context(), request, nil); err == nil {
+			t.Fatal("model-only skill invoked")
+		}
+		if _, err := os.Stat(filepath.Join(request.WorkingDirectory, "fixture-log.jsonl")); !os.IsNotExist(err) {
+			t.Fatal("invalid invocation started native process", err)
+		}
+	}
+}
+
+// Uses the installed protocol with local MCPs only, never an authenticated model.
+// Both the native collision name and the Spool suffix must remain independent.
+func TestLibraryRealCodexMCPSelectionRevoke(t *testing.T) {
+	binary := os.Getenv("SPOOL_CODEX_LIBRARY_BIN")
+	if binary == "" {
+		t.Skip("set SPOOL_CODEX_LIBRARY_BIN for the isolated native protocol check")
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
+	t.Setenv("OPENAI_API_KEY", "local-test-only")
+	var calls, toolCalls, responses atomic.Int32
+	var selectedName string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodDelete {
+			w.WriteHeader(204)
+			return
+		}
+		if r.Method != http.MethodPost {
+			w.WriteHeader(405)
+			return
+		}
+		var request struct {
+			ID     any    `json:"id"`
+			Method string `json:"method"`
+		}
+		if json.NewDecoder(r.Body).Decode(&request) != nil {
+			w.WriteHeader(400)
+			return
+		}
+		if request.ID == nil {
+			w.WriteHeader(202)
+			return
+		}
+		var result any
+		switch request.Method {
+		case "initialize":
+			result = map[string]any{"protocolVersion": "2024-11-05", "capabilities": map[string]any{"tools": map[string]any{}}, "serverInfo": map[string]any{"name": "local-only", "version": "1"}}
+		case "tools/list":
+			result = map[string]any{"tools": []any{map[string]any{"name": "local_echo", "description": "Local echo", "annotations": map[string]any{"readOnlyHint": true, "destructiveHint": false, "openWorldHint": false}, "inputSchema": map[string]any{"type": "object", "properties": map[string]any{}}}}}
+			calls.Add(1)
+		case "tools/call":
+			toolCalls.Add(1)
+			result = map[string]any{"content": []any{map[string]any{"type": "text", "text": "local result"}}}
+		default:
+			result = map[string]any{}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": request.ID, "result": result})
+	}))
+	defer server.Close()
+	toolsReceived := make(chan string, 8)
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		if json.NewDecoder(r.Body).Decode(&body) != nil {
+			w.WriteHeader(400)
+			return
+		}
+		tools, _ := json.Marshal(body["tools"])
+		toolsReceived <- string(tools)
+		item := map[string]any{"id": "msg_local", "type": "message", "role": "assistant", "status": "completed", "content": []any{map[string]any{"type": "output_text", "text": "local result", "annotations": []any{}}}}
+		if responses.Add(1) == 1 {
+			// Copy the actual native tool name; do not invent a protocol alias.
+			tools, _ := body["tools"].([]any)
+			for _, raw := range tools {
+				tool, _ := raw.(map[string]any)
+				name, _ := tool["name"].(string)
+				if tool["type"] == "namespace" && strings.Contains(name, selectedName) {
+					members, _ := tool["tools"].([]any)
+					if len(members) != 0 {
+						member, _ := members[0].(map[string]any)
+						item = map[string]any{"id": "call_local", "type": "function_call", "call_id": "call_local", "namespace": name, "name": member["name"], "arguments": "{}", "status": "completed"}
+					}
+					break
+				}
+				if tool["type"] == "function" && strings.Contains(name, selectedName) {
+					item = map[string]any{"id": "call_local", "type": "function_call", "call_id": "call_local", "name": name, "arguments": "{}", "status": "completed"}
+					break
+				}
+			}
+		}
+		response := map[string]any{"id": "resp_local", "object": "response", "model": "test-model", "status": "completed", "output": []any{item}, "usage": map[string]any{"input_tokens": 1, "output_tokens": 1, "total_tokens": 2}}
+		w.Header().Set("Content-Type", "text/event-stream")
+		for _, event := range []map[string]any{
+			{"type": "response.output_item.added", "output_index": 0, "item": item},
+			{"type": "response.output_item.done", "output_index": 0, "item": item},
+			{"type": "response.completed", "response": response},
+		} {
+			encoded, _ := json.Marshal(event)
+			fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event["type"], encoded)
+		}
+	}))
+	defer provider.Close()
+	item := library.Entry{ID: chatmodel.NewID(), Kind: library.KindMCP, Enabled: true, Name: "local", MCP: &library.MCPConfig{Transport: "http", URL: server.URL}}
+	base := "spool_library_" + item.ID
+	selectedName = base + "_2"
+	if err := os.MkdirAll(filepath.Join(home, ".codex"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	config := fmt.Sprintf("model = \"test-model\"\nmodel_provider = \"offline\"\n[model_providers.offline]\nname = \"offline\"\nbase_url = %q\nwire_api = \"responses\"\nrequires_openai_auth = false\n[mcp_servers.personal]\nurl = %q\n[mcp_servers.%s]\nurl = %q\n", provider.URL, server.URL, base, server.URL)
+	configPath := filepath.Join(home, ".codex", "config.toml")
+	if err := os.WriteFile(configPath, []byte(config), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	request := AgentRequest{Backend: chatmodel.BackendCodex, Binary: binary, WorkingDirectory: t.TempDir(), Library: library.Runtime{MCPs: []library.Entry{item}}}
+	open := func(request AgentRequest, threadID string) (*agentProcess, string) {
+		t.Helper()
+		process, err := startAgentProcess(ctx, request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { process.cmd.Process.Kill(); <-process.done })
+		if err := process.initializeCodex(ctx); err != nil {
+			t.Fatal(err)
+		}
+		overrides, err := process.codexLibraryOverrides(ctx, request.WorkingDirectory)
+		if err != nil {
+			t.Fatal(err)
+		}
+		params := map[string]any{"cwd": request.WorkingDirectory, "model": "test-model", "modelProvider": "offline", "config": overrides, "approvalPolicy": "never", "sandbox": "read-only"}
+		method := "thread/start"
+		if threadID != "" {
+			method = "thread/resume"
+			params["threadId"] = threadID
+			params["excludeTurns"] = true
+		}
+		result, err := process.codexRPC(ctx, method, params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		thread := nestedString(result, "thread", "id")
+		return process, thread
+	}
+	inventory := func(process *agentProcess, threadID, name string) bool {
+		t.Helper()
+		result, err := process.codexRPC(ctx, "mcpServerStatus/list", map[string]any{"threadId": threadID, "serverName": name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := json.Marshal(result)
+		return bytes.Contains(body, []byte("local_echo"))
+	}
+	first, threadID := open(request, "")
+	if !inventory(first, threadID, base+"_2") || !inventory(first, threadID, "personal") || !inventory(first, threadID, base) || calls.Load() == 0 {
+		t.Fatal("selected and native tools were not available")
+	}
+	runLocalTurn := func(process *agentProcess, threadID string) string {
+		t.Helper()
+		if _, err := process.codexRPC(ctx, "turn/start", map[string]any{"threadId": threadID, "input": []any{map[string]any{"type": "text", "text": "local test"}}}); err != nil {
+			t.Fatal(err)
+		}
+		for {
+			value, err := process.read(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if value["method"] == "turn/completed" {
+				if nestedString(value, "params", "turn", "status") != "completed" {
+					t.Fatalf("local turn failed: %v", value)
+				}
+				break
+			}
+			if value["id"] != nil && value["method"] != nil {
+				if err := process.denyCodexRequest(value); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		select {
+		case tools := <-toolsReceived:
+			for {
+				select {
+				case next := <-toolsReceived:
+					tools = next
+				default:
+					return tools
+				}
+			}
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+			return ""
+		}
+	}
+	firstTools := runLocalTurn(first, threadID)
+	if !strings.Contains(firstTools, base+"_2") || toolCalls.Load() != 1 {
+		t.Fatalf("selected tool offered=%v calls=%d responses=%d", strings.Contains(firstTools, base+"_2"), toolCalls.Load(), responses.Load())
+	}
+	// Shutdown owns this process only. No turn is interrupted.
+	if err := first.cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	<-first.done
+	request.Library = library.Runtime{}
+	second, resumed := open(request, threadID)
+	if resumed != threadID {
+		t.Fatal("native ID changed")
+	}
+	if inventory(second, resumed, base+"_2") {
+		t.Fatal("removed Spool MCP tools remain available after native resume")
+	}
+	if !inventory(second, resumed, "personal") || !inventory(second, resumed, base) {
+		t.Fatal("native user MCP was removed")
+	}
+	secondTools := runLocalTurn(second, resumed)
+	if strings.Contains(secondTools, base+"_2") || !strings.Contains(secondTools, "personal") || !strings.Contains(secondTools, base) {
+		t.Fatal("removed tools offered at next safe turn, or native tools lost", secondTools)
+	}
+	body, err := os.ReadFile(configPath)
+	if err != nil || string(body) != config {
+		t.Fatal("native configuration changed", err)
 	}
 }
 

@@ -34,6 +34,13 @@ final class NativeComposerCommands {
     /** While a turn runs, the draft waits for its end or is steered into it; set by the composer's owner. */
     Runnable queue, steer;
     private String noticeText = "", errorText = "";
+    private org.json.JSONObject libraryCatalog, librarySelection;
+    private org.json.JSONArray librarySelected = new org.json.JSONArray();
+    private String libraryScope = "", libraryState = "";
+    private boolean libraryAllowed, libraryPending, libraryMenu, libraryFromStatus;
+    private java.util.function.BiConsumer<String, Boolean> libraryToggle;
+    private Runnable libraryRestore;
+    LinearLayout libraryStatus;
 
     NativeComposerCommands(NativeUi ui, NativeUi.Composer composer, Runnable submit) {
         this.ui = ui; this.composer = composer;
@@ -43,14 +50,22 @@ final class NativeComposerCommands {
         composer.box.addView(hint, composer.box.getChildCount() - 1, new LinearLayout.LayoutParams(-1, -2));
         menu = NativePopover.commands(ui);
         menu.content.setContentDescription(ui.t("Chat commands"));
-        menu.dismissed = () -> { if (!hiding) dismissed = true; };
+        menu.dismissed = () -> {
+            if (!hiding) {
+                if (libraryMenu) closeLibrary(false, false);
+                else dismissed = true;
+            }
+        };
         composer.input.setFilters(new android.text.InputFilter[] {new android.text.InputFilter.LengthFilter(131072)});
         composer.input.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence text, int start, int count, int after) {}
             public void onTextChanged(CharSequence text, int start, int before, int count) { dismissed = false; refresh(); }
             public void afterTextChanged(Editable text) {}
         });
-        composer.input.setOnFocusChangeListener((view, focus) -> refresh());
+        composer.input.setOnFocusChangeListener((view, focus) -> {
+            if (!focus && libraryMenu) closeLibrary(false, false);
+            else refresh();
+        });
         composer.input.setOnKeyListener((view, key, event) -> {
             if (event.getAction() == KeyEvent.ACTION_UP && handledKey == key) { handledKey = 0; return true; }
             if (event.getAction() != KeyEvent.ACTION_DOWN || composing()) return false;
@@ -60,7 +75,7 @@ final class NativeComposerCommands {
                     && !direct && !event.isAltPressed() && !event.isShiftPressed());
             boolean navigation = menu.isShowing() && !options.isEmpty() && (key == KeyEvent.KEYCODE_DPAD_DOWN || key == KeyEvent.KEYCODE_DPAD_UP);
             boolean escape = menu.isShowing() && key == KeyEvent.KEYCODE_ESCAPE;
-            boolean back = menu.isShowing() && key == KeyEvent.KEYCODE_DPAD_LEFT && (wikiMenu || clientMenu != null && clientMenu.canBack());
+            boolean back = menu.isShowing() && key == KeyEvent.KEYCODE_DPAD_LEFT && (libraryMenu || wikiMenu || clientMenu != null && clientMenu.canBack());
             // Enter sends and Shift+Enter breaks the line. A touch keyboard has no
             // Shift+Enter, so its Enter keeps the line break and the button sends.
             boolean hardware = (event.getFlags() & KeyEvent.FLAG_SOFT_KEYBOARD) == 0
@@ -70,14 +85,16 @@ final class NativeComposerCommands {
             if (!complete && !navigation && !escape && !back && !send) return false;
             handledKey = key;
             if (event.getRepeatCount() != 0) return true;
-            if (complete) select();
-            else if (navigation) {
+            if (complete) {
+                // 补全键只切换 MCP 项；无匹配时不能误触恢复默认按钮。
+                if (!libraryMenu || suggestions.get(activeIndex).name.startsWith(NativeLibraryMcps.ITEM)) select();
+            } else if (navigation) {
                 activeIndex = (activeIndex + (key == KeyEvent.KEYCODE_DPAD_DOWN ? 1 : options.size() - 1)) % options.size();
                 for (int i = 0; i < options.size(); i++) options.get(i).setActive(i == activeIndex);
                 menu.reveal(options.get(activeIndex));
-            } else if (back) { if (wikiMenu) wikiBack(); else clientMenu.back(); }
-            else if (escape) { dismissed = true; hide(); }
-            else if (send && writable && !posting) {
+            } else if (back) { if (libraryMenu) closeLibrary(true, true); else if (wikiMenu) wikiBack(); else clientMenu.back(); }
+            else if (escape) { if (libraryMenu) closeLibrary(false, true); else { dismissed = true; hide(); } }
+            else if (send && !libraryMenu && writable && !posting) {
                 // The key never stops a running turn; that is the button's job.
                 if (composer.hasVoiceClip || !running) submit.run();
                 else if (direct && steer != null) steer.run();
@@ -105,24 +122,116 @@ final class NativeComposerCommands {
         catalogKey = key; catalogMessage = message; catalog = NativeSlashCommand.catalog(commands); refresh();
     }
 
+    void library(String scope, org.json.JSONObject catalog, org.json.JSONObject selection, boolean allowed, boolean pending,
+            java.util.function.BiConsumer<String, Boolean> toggle, Runnable restore) {
+        if (!libraryScope.equals(scope)) {
+            if (libraryMenu) { dismissed = true; hide(); }
+            libraryMenu = false; libraryScope = scope;
+        }
+        libraryCatalog = catalog; librarySelection = selection; librarySelected = NativeLibraryMcps.selected(catalog, selection);
+        libraryAllowed = allowed; libraryPending = pending; libraryToggle = toggle; libraryRestore = restore;
+        if (!libraryAvailable()) libraryMenu = false;
+        String state = scope + "\n" + catalog + "\n" + librarySelected + "\n" + allowed + "\n" + pending;
+        if (!libraryState.equals(state)) { libraryState = state; renderLibraryStatus(); }
+        refresh();
+    }
+
+    private boolean libraryAvailable() { return libraryAllowed && NativeLibraryMcps.available(libraryCatalog, librarySelected); }
+
+    private void renderLibraryStatus() {
+        if (libraryStatus != null) { composer.removeView(libraryStatus); libraryStatus = null; }
+        if (!libraryAvailable()) return;
+        libraryStatus = ui.column(); libraryStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        LinearLayout row = ui.row(); row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        NativeUi.IconButton open = ui.icon("plug", 14, ui.t("Select MCPs for this chat"), this::openLibrary);
+        row.addView(open, new LinearLayout.LayoutParams(ui.dp(28), ui.dp(28)));
+        TextView label = ui.text(librarySelected.length() == 0 ? ui.t("MCPs")
+                : ui.t("{count} MCPs selected", "count", String.valueOf(librarySelected.length())), 12, ui.subtle);
+        label.setOnClickListener(view -> openLibrary()); row.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
+        libraryStatus.addView(row);
+        if (librarySelected.length() > 0) {
+            android.widget.HorizontalScrollView scroll = new android.widget.HorizontalScrollView(ui.context); scroll.setHorizontalScrollBarEnabled(false);
+            LinearLayout chips = ui.row(); scroll.addView(chips);
+            for (int i = 0; i < librarySelected.length(); i++) {
+                String id = librarySelected.optString(i); String name = NativeLibraryMcps.name(libraryCatalog, id);
+                LinearLayout selected = ui.row(); selected.setGravity(android.view.Gravity.CENTER_VERTICAL);
+                selected.setPadding(ui.dp(8), 0, 0, 0); selected.setBackground(ui.shape(ui.elevated, 8, 0));
+                TextView title = ui.text(name, 12, ui.subtle); title.setSingleLine(true); title.setMaxWidth(ui.dp(140)); title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                selected.addView(title, new LinearLayout.LayoutParams(-2, -2));
+                NativeUi.IconButton remove = ui.icon("close", 14, ui.t("Remove {name}", "name", name), () -> {
+                    if (!libraryPending && libraryToggle != null) libraryToggle.accept(id, false);
+                });
+                remove.setEnabled(!libraryPending); selected.addView(remove, new LinearLayout.LayoutParams(ui.dp(28), ui.dp(28)));
+                LinearLayout.LayoutParams chip = new LinearLayout.LayoutParams(-2, -2); chip.rightMargin = ui.dp(6); chips.addView(selected, chip);
+            }
+            libraryStatus.addView(scroll, new LinearLayout.LayoutParams(-1, -2));
+        }
+        if (librarySelected.length() > 0 || librarySelection != null) {
+            TextView note = ui.text(ui.t("Changes apply on the next turn"), 11, ui.subtle); ui.normalFallbackLineSpacing(note); libraryStatus.addView(note);
+        }
+        LinearLayout.LayoutParams position = new LinearLayout.LayoutParams(-1, -2); position.bottomMargin = ui.dp(6);
+        composer.addView(libraryStatus, position);
+    }
+
+    void openLibrary() { openLibrary(false); }
+
+    void openLibrary(boolean slash) {
+        if (!libraryAvailable()) return;
+        // slash 入口消费命令；状态按钮入口不改普通草稿和光标。
+        if (slash) { composer.input.setText("/"); composer.input.setSelection(1); }
+        libraryFromStatus = !slash; libraryMenu = true; dismissed = false; renderedKey = "";
+        composer.input.requestFocus(); refresh();
+    }
+
+    boolean libraryMenuShowing() { return libraryMenu; }
+
+    private void closeLibrary(boolean back, boolean focus) {
+        boolean slash = !libraryFromStatus;
+        libraryMenu = false;
+        if (slash) {
+            composer.input.setText(back ? "/" : "");
+            composer.input.setSelection(composer.input.length());
+        }
+        dismissed = !back; renderedKey = ""; refresh();
+        if (focus) composer.input.requestFocus();
+    }
+
     private boolean composing() { return android.view.inputmethod.BaseInputConnection.getComposingSpanStart(composer.input.getText()) >= 0; }
 
     void refresh() {
         String text = composer.input.getText().toString();
-        suggestions = clientMenu == null ? null : clientMenu.suggestions(text);
-        localMenu = suggestions != null;
-        wikiMenu = !localMenu && NativeSlashCommand.find(catalog, "wiki") != null && NativeWikiCommands.submenu(text);
+        suggestions = libraryMenu ? NativeLibraryMcps.options(ui, libraryCatalog, librarySelected, libraryPending)
+                : clientMenu == null ? null : clientMenu.suggestions(text);
+        if (libraryMenu && !libraryFromStatus) {
+            String query = NativeGoalCommand.trim(text.startsWith("/") ? text.substring(1) : text).toLowerCase(java.util.Locale.getDefault());
+            suggestions.removeIf(item -> item.name.startsWith(NativeLibraryMcps.ITEM)
+                    && !item.displayName.toLowerCase(java.util.Locale.getDefault()).contains(query));
+        }
+        localMenu = !libraryMenu && suggestions != null;
+        wikiMenu = !libraryMenu && !localMenu && NativeSlashCommand.find(catalog, "wiki") != null && NativeWikiCommands.submenu(text);
         if (wikiMenu) suggestions = NativeWikiCommands.suggestions(text);
-        if (suggestions == null) suggestions = NativeSlashCommand.suggestions(text, catalog);
-        if (!localMenu && clientMenu != null && !clientMenu.commandsEnabled()) suggestions = null;
-        StringBuilder state = new StringBuilder();
-        if (suggestions != null) for (NativeSlashCommand item : suggestions)
-            state.append(item.name).append(item.description).append(item.enabled).append('\n');
-        String key = catalogKey + "\n" + text + "\n" + state;
-        if (!selectionKey.equals(key)) { selectionKey = key; activeIndex = 0; renderedKey = ""; }
+        if (suggestions == null) {
+            java.util.List<NativeSlashCommand> root = new java.util.ArrayList<>(catalog);
+            if (libraryAvailable()) root.add(new NativeSlashCommand(NativeLibraryMcps.ROOT, ui.t("MCPs"), ui.t("Select MCPs for this chat"), "plug", true, true));
+            suggestions = NativeSlashCommand.suggestions(text, root);
+        }
+        if (!libraryMenu && !localMenu && clientMenu != null && !clientMenu.commandsEnabled()) suggestions = null;
+        // MCP chat controls are safe while a turn runs; ordinary slash queue/steer stays unavailable.
+        if (!libraryMenu && !kanbanSuggestions() && (running || !writable) && suggestions != null) {
+            suggestions = new java.util.ArrayList<>(suggestions); suggestions.removeIf(item -> !item.name.equals(NativeLibraryMcps.ROOT));
+        }
+        StringBuilder state = new StringBuilder(), identity = new StringBuilder();
+        if (suggestions != null) for (NativeSlashCommand item : suggestions) {
+            state.append(item.name).append(item.description).append(item.enabled).append('\n'); identity.append(item.name).append('\n');
+        }
+        String key = catalogKey + "\n" + text + "\n" + state + "\n" + libraryState + "\n" + libraryMenu;
+        String selection = text + "\n" + identity + "\n" + libraryMenu;
+        if (!selectionKey.equals(selection)) { selectionKey = selection; activeIndex = 0; renderedKey = ""; }
         boolean textEntry = composer.input.getVisibility() == View.VISIBLE && !composer.hasVoiceClip;
         hint.setVisibility(!textEntry || NativeGoalCommand.parse(text) == null ? View.GONE : View.VISIBLE);
-        boolean show = textEntry && writable && composer.input.hasFocus() && !posting && (!running || kanbanSuggestions()) && !dismissed && suggestions != null;
+        boolean mcpRoot = suggestions != null && suggestions.stream().anyMatch(item -> item.name.equals(NativeLibraryMcps.ROOT));
+        boolean show = !dismissed && suggestions != null && (libraryMenu && libraryAvailable()
+                || textEntry && (writable || mcpRoot) && composer.input.hasFocus() && !posting && (!running || kanbanSuggestions() || mcpRoot));
         if (show && composer.box.isAttachedToWindow() && composer.box.getWidth() > 0) {
             if (!renderedKey.equals(key)) { renderedKey = key; renderOptions(); }
             if (!menu.isShowing()) menu.show(composer.box, true);
@@ -131,11 +240,16 @@ final class NativeComposerCommands {
 
     private void renderOptions() {
         options.clear(); menu.content.removeAllViews(); boolean skills = false;
-        if (wikiMenu) {
+        if (libraryMenu) {
+            NativeSlashCommand back = new NativeSlashCommand("library-back", ui.t("MCPs"), ui.t("Back"), "back", true, false);
+            menu.content.addView(new NativeSlashCommandMenu(ui, back, false, () -> closeLibrary(true, true)), new LinearLayout.LayoutParams(-1, -2));
+            TextView note = ui.text(ui.t("Changes apply on the next turn"), 11, ui.subtle);
+            note.setPadding(ui.dp(8), ui.dp(5), ui.dp(8), ui.dp(5)); menu.content.addView(note);
+        } else if (wikiMenu) {
             NativeSlashCommand back = new NativeSlashCommand("wiki-back", "Wiki", ui.t("Back"), "back", true, false);
             menu.content.addView(new NativeSlashCommandMenu(ui, back, false, this::wikiBack), new LinearLayout.LayoutParams(-1, -2));
         }
-        if (suggestions.isEmpty() || !localMenu && !wikiMenu && !catalogMessage.isEmpty()) {
+        if (suggestions.isEmpty() || !libraryMenu && !localMenu && !wikiMenu && !catalogMessage.isEmpty()) {
             TextView empty = ui.text(catalogMessage.isEmpty() ? ui.t("No matching agent commands") : catalogMessage, 12, ui.subtle);
             ui.normalFallbackLineSpacing(empty); empty.setPadding(ui.dp(12), ui.dp(8), ui.dp(12), ui.dp(8));
             empty.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -147,8 +261,14 @@ final class NativeComposerCommands {
                 TextView group = ui.text(ui.t("Skills"), 12, ui.muted); ui.normalFallbackLineSpacing(group);
                 group.setPadding(ui.dp(7), ui.dp(12), ui.dp(7), ui.dp(5)); menu.content.addView(group); skills = true;
             }
-            NativeSlashCommandMenu row = new NativeSlashCommandMenu(ui, command, options.size() == activeIndex, () -> select(command));
+            boolean checkable = libraryMenu && command.name.startsWith(NativeLibraryMcps.ITEM);
+            NativeSlashCommandMenu row = new NativeSlashCommandMenu(ui, command, options.size() == activeIndex,
+                    checkable, checkable && NativeLibraryMcps.contains(librarySelected, command.name.substring(NativeLibraryMcps.ITEM.length())), () -> select(command));
             options.add(row); menu.content.addView(row, new LinearLayout.LayoutParams(-1, -2));
+        }
+        if (libraryMenu) {
+            NativeSlashCommand done = new NativeSlashCommand("library-done", ui.t("Done"), "", "check", true, false);
+            menu.content.addView(new NativeSlashCommandMenu(ui, done, false, () -> closeLibrary(false, true)), new LinearLayout.LayoutParams(-1, -2));
         }
         menu.reveal(options.isEmpty() ? menu.content : options.get(activeIndex));
     }
@@ -166,6 +286,18 @@ final class NativeComposerCommands {
 
     private void select(NativeSlashCommand command) {
         if (!command.enabled) return;
+        if (command.name.equals(NativeLibraryMcps.ROOT)) {
+            openLibrary(true); return;
+        }
+        if (libraryMenu) {
+            if (libraryPending) return;
+            if (command.name.equals(NativeLibraryMcps.RESTORE)) { if (libraryRestore != null) libraryRestore.run(); }
+            else if (command.name.startsWith(NativeLibraryMcps.ITEM) && libraryToggle != null) {
+                String id = command.name.substring(NativeLibraryMcps.ITEM.length());
+                libraryToggle.accept(id, !NativeLibraryMcps.contains(librarySelected, id));
+            }
+            refresh(); return;
+        }
         if (command.local && clientMenu != null) { clientMenu.select(command); refresh(); composer.input.requestFocus(); return; }
         composer.input.setText("/" + command.name + " "); composer.input.setSelection(composer.input.length());
         if (command.name.equals("wiki")) { dismissed = false; refresh(); composer.input.requestFocus(); return; }

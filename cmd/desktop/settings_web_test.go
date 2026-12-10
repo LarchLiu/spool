@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -241,6 +243,169 @@ func TestSettingsLibrarySaveLeavesCredentialPreservationToStoreAndKeepsSkillReso
 	}
 	if _, err := decodeSettingsLibraryItem(json.RawMessage(`{"kind":"mcp","mcp":{"transport":"stdio","unknown":true}}`), nil); err == nil {
 		t.Fatal("接受了未知 MCP 字段")
+	}
+}
+
+func TestSettingsLibraryCredentialPatchDecodesStrictly(t *testing.T) {
+	for _, raw := range []string{
+		`{"kind":"save-library","credentials":{"unknown":"private-value"}}`,
+		`{"kind":"save-library","credentials":{"env":{},"headers":{},"extra":true}}`,
+		`{"kind":"save-library","credentials":{"headers":{"Authorization":{"value":"private-value"}}}}`,
+		`{"kind":"save-library","credentials":{"env":{"TOKEN":123}}}`,
+		`{"kind":"save-library","credentials":{"env":[]}}`,
+		`{"kind":"save-library","credentials":{"headers":"private-value"}}`,
+		`{"kind":"save-library","credentials":[]}`,
+		`{"kind":"save-library","credentials":"private-value"}`,
+		`{"kind":"save-library","credentials":null}`,
+	} {
+		for _, decode := range []func([]byte, any) error{
+			json.Unmarshal,
+			func(data []byte, value any) error { return jsonv2.Unmarshal(data, value) }, // MyGo IPC 的解码器。
+		} {
+			var command settingsCommand
+			if err := decode([]byte(raw), &command); err == nil {
+				t.Fatal("本机桥接受了未知字段或无效 credentials patch")
+			} else if strings.Contains(err.Error(), "private-value") {
+				t.Fatal("credentials 解码错误泄露了凭据值")
+			}
+		}
+	}
+	var command settingsCommand
+	valid := []byte(`{"kind":"save-library","item":{"kind":"mcp"},"credentials":{"env":{"TOKEN":"","REMOVE":null},"headers":{"Authorization":"private-new","X-Remove":null}}}`)
+	if err := json.Unmarshal(valid, &command); err != nil {
+		t.Fatal(err)
+	}
+	var native settingsCommand
+	if err := jsonv2.Unmarshal(valid, &native); err != nil || !reflect.DeepEqual(native, command) {
+		t.Fatalf("MyGo JSON 解码器没有保留相同的 patch 语义：%v", err)
+	}
+	if command.Kind != "save-library" || len(command.LibraryItem) == 0 || command.Credentials == nil || len(command.Credentials.Env) != 2 || command.Credentials.Env["TOKEN"] == nil || *command.Credentials.Env["TOKEN"] != "" || command.Credentials.Env["REMOVE"] != nil || len(command.Credentials.Headers) != 2 || *command.Credentials.Headers["Authorization"] != "private-new" || command.Credentials.Headers["X-Remove"] != nil {
+		t.Fatal("本机桥丢失了凭据设置、空串或删除语义")
+	}
+	for _, test := range []struct {
+		raw     string
+		present bool
+	}{
+		{`{"kind":"save-library"}`, false},
+		{`{"kind":"save-library","credentials":{}}`, true},
+	} {
+		if err := json.Unmarshal([]byte(test.raw), &command); err != nil || (command.Credentials != nil) != test.present {
+			t.Fatalf("本机桥混淆了省略与空 patch：%v", err)
+		}
+	}
+	withoutPatch, err := json.Marshal(settingsCommand{Kind: "save-library"})
+	if err != nil || strings.Contains(string(withoutPatch), "credentials") {
+		t.Fatalf("旧请求包含了默认 credentials 字段：%v", err)
+	}
+}
+
+func TestSettingsLibraryCredentialPatchUsesLatestStoreValuesAndRedactsDetails(t *testing.T) {
+	t.Parallel()
+	store, err := workspace.OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	for _, transport := range []string{"http", "stdio"} {
+		t.Run(transport, func(t *testing.T) {
+			config := library.MCPConfig{Transport: "http", URL: "https://example.test/mcp", Headers: map[string]string{"Authorization": "private-original", "X-Keep": "private-original-keep"}}
+			if transport == "stdio" {
+				config = library.MCPConfig{Transport: "stdio", Command: "tool", Env: map[string]string{"TOKEN": "private-original", "KEEP": "private-original-keep"}}
+			}
+			original, err := store.SaveLibraryItem(library.Entry{Kind: library.KindMCP, Name: transport, MCP: &config})
+			if err != nil {
+				t.Fatal(err)
+			}
+			staleDetail := libraryDetail(original, nil)
+			staleDetail.Name = transport + " edited"
+			// 先发生另一次保存，再从旧脱敏详情发起逐键修改。
+			latest := original
+			latestConfig := *original.MCP
+			latest.MCP = &latestConfig
+			patch := workspace.LibraryCredentialPatch{}
+			value := "private-patched"
+			if transport == "stdio" {
+				latest.MCP.Env = map[string]string{"TOKEN": "private-latest", "KEEP": "private-latest-keep", "ADDED": "private-added"}
+				patch.Env = map[string]*string{"TOKEN": &value}
+			} else {
+				latest.MCP.Headers = map[string]string{"Authorization": "private-latest", "X-Keep": "private-latest-keep", "X-Added": "private-added"}
+				patch.Headers = map[string]*string{"authorization": &value}
+			}
+			latest, err = store.SaveLibraryItem(latest)
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := json.Marshal(map[string]any{"kind": "save-library", "item": staleDetail.Entry, "credentials": patch})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var command settingsCommand
+			if err := json.Unmarshal(raw, &command); err != nil {
+				t.Fatal(err)
+			}
+			saved, err := saveSettingsLibraryItem(store, command)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := map[string]string{"authorization": "private-patched", "X-Keep": "private-latest-keep", "X-Added": "private-added"}
+			got := saved.MCP.Headers
+			if transport == "stdio" {
+				want = map[string]string{"TOKEN": "private-patched", "KEEP": "private-latest-keep", "ADDED": "private-added"}
+				got = saved.MCP.Env
+			}
+			if !reflect.DeepEqual(got, want) || saved.Revision == latest.Revision || saved.Name != staleDetail.Name {
+				t.Fatal("本机桥未在 Store 保存事务中应用 patch 或覆盖了最新凭据")
+			}
+			// 不带 patch 的旧保存仍保留最新完整凭据，不依赖旧详情的 revision。
+			command.Credentials = nil
+			unchanged, err := saveSettingsLibraryItem(store, command)
+			if err != nil || unchanged.Revision != saved.Revision || !reflect.DeepEqual(unchanged.MCP, saved.MCP) {
+				t.Fatalf("无 patch 的旧保存路径改变了凭据：%v", err)
+			}
+			project, err := store.SaveProject(workspace.Project{Name: transport, Path: t.TempDir(), LibraryBindings: &library.Bindings{MCPs: []string{saved.ID}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			detail := libraryDetail(saved, []workspace.Project{project})
+			items, err := store.LibraryItems()
+			if err != nil {
+				t.Fatal(err)
+			}
+			data, err := json.Marshal([]any{detail, settingsSnapshot{Library: items}, project})
+			if err != nil || strings.Contains(string(data), "private-") || strings.Contains(string(data), `"env":`) || strings.Contains(string(data), `"headers":`) || strings.Contains(string(data), `"credentials":`) || strings.Contains(string(data), "library_bindings") {
+				t.Fatalf("patch 后详情、周期快照或公共 JSON 未保持脱敏：%v", err)
+			}
+			if len(detail.References) != 1 || len(detail.EnvKeys)+len(detail.HeaderKeys) != 3 {
+				t.Fatal("脱敏详情没有包含 patch 后的键名或引用")
+			}
+		})
+	}
+}
+
+func TestSettingsLibraryCredentialPatchRejectsSkillAndImport(t *testing.T) {
+	t.Parallel()
+	store, err := workspace.OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	item, err := json.Marshal(library.Entry{Kind: library.KindSkill, Name: "Skill", Skill: &library.Skill{Files: []library.File{{Path: "SKILL.md", Content: []byte("---\nname: example-skill\n---\n正文\n")}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret := "private-value"
+	for _, patch := range []*workspace.LibraryCredentialPatch{{}, {Env: map[string]*string{"TOKEN": &secret}}} {
+		for _, kind := range []string{"save-library", "import-library-skill"} {
+			if _, err := saveSettingsLibraryItem(store, settingsCommand{Kind: kind, LibraryItem: item, Credentials: patch, Path: t.TempDir()}); err == nil {
+				t.Fatal("Skill 保存或导入接受了凭据 patch")
+			} else if strings.Contains(err.Error(), secret) {
+				t.Fatal("拒绝 Skill patch 的错误泄露了凭据值")
+			}
+		}
+	}
+	items, err := store.LibraryItems()
+	if err != nil || len(items) != 0 {
+		t.Fatalf("被拒绝的 Skill patch 创建了条目：%v", err)
 	}
 }
 

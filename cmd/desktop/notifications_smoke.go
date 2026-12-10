@@ -154,7 +154,8 @@ func (p *panel) probeDesktopNotifications(ctx context.Context, report string) er
 	page := p.chatView.Page()
 	if _, err := page.EvalContext(ctx, `
 		try { await window.mygo.call('DesktopSettings.Snapshot'); }
-		catch (error) { if (String(error).includes('not allowed to call Go methods')) return; throw error; }
+		// 桥层拒绝与原生 settingsUI 的页面校验拒绝都表示聊天页没有管理权限。
+		catch (error) { if (String(error).includes('not allowed to call Go methods') || String(error).includes('only the desktop settings page may manage this workspace')) return; throw error; }
 		throw new Error('chat page acquired native settings privileges');
 	`); err != nil {
 		return err

@@ -559,6 +559,37 @@
 .settings-row-wide .settings-row-control > div {
   width: 100%;
 }
+.settings-mcp-list {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.settings-mcp-row,
+.settings-mcp-inline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.settings-mcp-row input,
+.settings-mcp-inline input {
+  flex: 1 1 140px;
+  min-width: 0;
+  width: auto;
+}
+.settings-mcp-json {
+  width: 100%;
+  min-width: 0;
+}
+.settings-mcp-json summary {
+  cursor: pointer;
+  color: var(--muted);
+}
+.settings-mcp-json textarea {
+  width: 100%;
+  box-sizing: border-box;
+  margin: 10px 0;
+}
 .settings-actions {
   display: flex;
   justify-content: flex-end;

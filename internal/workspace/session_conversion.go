@@ -111,6 +111,9 @@ func (s *Store) createFork(ctx context.Context, id string, backend chatmodel.Bac
 	if err = insertSession(tx, chat); err != nil {
 		return chat, err
 	}
+	if err = copyChatMCPSelection(tx, source.ID, &chat); err != nil {
+		return chat, err
+	}
 	if err := copyKanbanLinks(tx, source.ID, chat.ID, chat.ProjectID); err != nil {
 		return chat, err
 	}

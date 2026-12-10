@@ -264,6 +264,12 @@ func (p *agentProcess) runClaude(ctx context.Context, request AgentRequest, emit
 		if command.Kind == "client" {
 			return result, fmt.Errorf("Use the Spool session command endpoint for /%s", slash.Name), true
 		}
+		if command.NativeName != "" {
+			request.Prompt = "/" + command.NativeName
+			if slash.Arguments != "" {
+				request.Prompt += " " + slash.Arguments
+			}
+		}
 		if restrictHostWritesForCommandName(chatmodel.BackendClaude, command.Name) {
 			restrictHostWrites()
 		}

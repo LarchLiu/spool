@@ -1,13 +1,18 @@
 (async () => {
   const report = {};
   const requests = [];
+  const submitted = [];
   const errors = [];
   window.addEventListener("error", event => errors.push(event.error?.stack || event.message));
   window.addEventListener("unhandledrejection", event => errors.push(String(event.reason)));
   const nativeFetch = window.fetch;
   window.fetch = async (...args) => {
+    const chatPost = /\/api\/chats(?:\?|\/|$)/.test(String(args[0])) && args[1]?.method === "POST";
+    // Count submission attempts before awaiting their responses: a slow initial
+    // message response must not look like a later slash-command submission.
+    if (chatPost) submitted.push(String(args[0]));
     const response = await nativeFetch(...args);
-    if (/\/api\/chats(?:\?|\/|$)/.test(String(args[0])) && args[1]?.method === "POST") {
+    if (chatPost) {
       const value = await response.clone().json().catch(() => ({}));
       requests.push({ url: String(args[0]), status: response.status, id: value.id, turns: value.turns?.length, error: value.error });
     }
@@ -63,10 +68,184 @@
     await wait(() => document.querySelector(".picker-summary:not(:disabled)"), backend + " tasks finished");
     report[backend + "Subagents"] = true;
   };
+  const checkLibrary = async () => {
+    const fixture = window.smokeLibrary;
+    const stageKey = "spool.slash-library-browser." + fixture.chatID;
+    const saved = JSON.parse(sessionStorage.getItem(stageKey) || "null");
+    const require = (value, label) => { if (!value) throw Error(label); };
+    const menu = () => document.querySelector('[role="listbox"][aria-label="MCPs"]');
+    const group = () => document.querySelector('[role="group"][aria-label="MCPs"]');
+    const item = id => options().find(option => option.dataset.command === "library-mcp:" + id);
+    const selected = id => item(id)?.getAttribute("aria-selected") === "true";
+    const chip = name => group()?.querySelector('[aria-label="Remove ' + name + '"]');
+    const snapshot = async id => {
+      const response = await fetch("/api/chats/" + (id || fixture.chatID));
+      require(response.ok, "Library chat snapshot failed");
+      return response.json();
+    };
+    const noTurns = async () => require(!(await snapshot()).turns.length && !document.querySelector(".turn"), "MCP selection created a turn");
+    const open = async () => {
+      await wait(() => group()?.querySelector('button[aria-label="Select MCPs for this chat"]:not(:disabled)'), "MCP status entry ready");
+      group().querySelector('[aria-label="Select MCPs for this chat"]').click();
+      await wait(() => menu() && item(fixture.defaultID) && item(fixture.extraID), "MCP submenu");
+    };
+    const toggle = async (id, value) => {
+      await wait(() => item(id) && !item(id).disabled, "MCP choice ready");
+      item(id).click();
+      await wait(() => menu() && selected(id) === value && !item(id).disabled, "MCP choice saved");
+    };
+    const done = async () => {
+      [...menu().querySelectorAll("button")].find(button => button.textContent === "Done").click();
+      await wait(() => !menu(), "MCP submenu closed");
+    };
+    const restore = async () => {
+      [...menu().querySelectorAll("button")].find(button => button.textContent === "Restore project defaults").click();
+      await wait(() => menu() && selected(fixture.defaultID) && !selected(fixture.extraID) && !item(fixture.defaultID).disabled, "project defaults restored");
+      require((await snapshot()).library_mcp_selection === null, "Restore did not return to inheritance");
+    };
+    const switchChat = async (name, expectedChip) => {
+      document.querySelector('[aria-label="Open sidebar"]')?.click();
+      await wait(() => [...document.querySelectorAll(".nav-chat-open")].some(button => button.textContent.includes(name)), "Library chat in sidebar");
+      [...document.querySelectorAll(".nav-chat-open")].find(button => button.textContent.includes(name)).click();
+      await wait(() => input() && !input().disabled && chip(expectedChip) && !menu(), "independent Library chat loaded");
+    };
+    if (!saved) {
+      await wait(() => chip("Project tools") && !chip("Library tools"), "inherited project MCP chip");
+      require((await snapshot()).library_mcp_selection === null, "Initial chat did not inherit project defaults");
+      await type("/");
+      await wait(() => has("/mcps") && has("/library:" + fixture.skillID), "Library slash entries");
+      const nativeSkill = options().find(option => option.dataset.command.startsWith("skill:mcps:"));
+      require(nativeSkill?.querySelector("strong").textContent === "mcps", "Native mcps Skill was hidden by the local MCP command");
+      const nativeToken = nativeSkill.dataset.command;
+      nativeSkill.click();
+      await pause(50);
+      report.libraryNativeMCPSkill = input().value === "/" + nativeToken + " " && !menu() && !submitted.length;
+      await type("/");
+      await wait(() => has("/mcps") && has("/library:" + fixture.skillID), "Library commands after native Skill selection");
+      const skill = options().find(option => option.dataset.command === "library:" + fixture.skillID);
+      report.librarySkillPresentation = skill.querySelector("strong").textContent === fixture.skillName &&
+        skill.querySelector(".slash-command-source")?.textContent.trim() === "Library" &&
+        !skill.textContent.includes(fixture.skillID) && document.querySelector(".slash-command-group")?.textContent === "Skills";
+      options().find(option => option.dataset.command === "mcps").click();
+      await wait(() => menu() && selected(fixture.defaultID) && !selected(fixture.extraID), "project default checked in slash MCP submenu");
+      report.libraryDefaults = menu().getAttribute("aria-multiselectable") === "true";
+      if (!options().some(option => option.dataset.active === "true" && option.getAttribute("aria-selected") === "false")) {
+        key("ArrowDown"); await pause(40);
+      }
+      require(options().some(option => option.dataset.active === "true" && option.getAttribute("aria-selected") === "false") && selected(fixture.defaultID), "Active highlight changed persistent checked state");
+      menu().querySelector('[aria-label="Back"]').click();
+      await wait(() => !menu() && has("/mcps"), "MCP Back restored root commands");
+      await type("Keep this normal draft");
+      await open();
+      await toggle(fixture.defaultID, false);
+      require(input().value === "Keep this normal draft", "MCP deselection changed normal draft");
+      let state = await snapshot();
+      report.libraryEmpty = Array.isArray(state.library_mcp_selection?.ids) && state.library_mcp_selection.ids.length === 0 && !chip("Project tools");
+      await toggle(fixture.extraID, true);
+      report.libraryMultiSelect = !selected(fixture.defaultID) && selected(fixture.extraID) && !!menu();
+      await done();
+      await wait(() => chip("Library tools") && !chip("Library tools").disabled, "new Library MCP chip");
+      chip("Library tools").click();
+      await wait(() => !chip("Library tools") && !group().querySelector("button:disabled"), "chip removal saved");
+      state = await snapshot();
+      require(Array.isArray(state.library_mcp_selection?.ids) && !state.library_mcp_selection.ids.length, "Removing last MCP lost explicit empty selection");
+      await open(); await restore();
+      report.libraryRestore = true;
+      await toggle(fixture.defaultID, false); await toggle(fixture.extraID, true); await done();
+      report.libraryDraftPreserved = input().value === "Keep this normal draft";
+      await noTurns();
+      await switchChat("Library other chat", "Project tools");
+      require(!chip("Library tools") && (await snapshot(fixture.otherChatID)).library_mcp_selection === null, "Selection leaked into another chat");
+      await switchChat("Library primary chat", "Library tools");
+      require(!chip("Project tools"), "Returning to chat lost its override");
+      report.libraryChatIsolation = true;
+      require(submitted.length === 0 && !errors.length, "MCP-only changes submitted a message or caused browser errors");
+      sessionStorage.setItem(stageKey, JSON.stringify({ report }));
+      location.reload();
+      return false;
+    }
+    Object.assign(report, saved.report);
+    sessionStorage.removeItem(stageKey);
+    await wait(() => chip("Library tools") && !chip("Project tools"), "MCP override after real reload");
+    const persisted = await snapshot();
+    report.libraryRefresh = persisted.library_mcp_selection?.ids.join(",") === fixture.extraID;
+    await noTurns();
+    await open(); await restore();
+    const rect = menu().getBoundingClientRect();
+    report.libraryBounds = rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight && document.documentElement.scrollWidth <= innerWidth + 1;
+    require((await fetch("/smoke/capture?agent=library-mcps")).ok, "Library MCP screenshot failed");
+    await done();
+    await type("/" + fixture.skillName);
+    await wait(() => options().some(option => option.dataset.command === "library:" + fixture.skillID), "Library Skill display-name search");
+    options().find(option => option.dataset.command === "library:" + fixture.skillID).click();
+    await pause(50);
+    report.librarySkillSelection = input().value === "/library:" + fixture.skillID + " " && !document.querySelector(".slash-command-menu") && !document.querySelector(".turn") && submitted.length === 0;
+    await type(input().value + "Library browser execution");
+    await wait(() => document.querySelector(".send:not(:disabled)"), "Library Skill submission ready");
+    key("Enter");
+    await wait(() => document.querySelector(".turn") && document.querySelector(".picker-summary:disabled"), "Library Skill turn running");
+    await type("/");
+    await wait(() => has("/mcps") && !has("/plan") && !has("/library:" + fixture.skillID), "running chat only exposes MCP client command");
+    await type("/plan ");
+    const before = submitted.length;
+    key("Enter"); await pause(100);
+    const running = await snapshot();
+    report.libraryNoQueuedSlash = before === 1 && submitted.length === before && running.turns.length === 1 && !running.queued_messages?.length;
+    await type("Keep this running draft");
+    await open(); await toggle(fixture.extraID, true);
+    const changed = await snapshot();
+    report.libraryRunningSelection = changed.status === "running" && changed.turns.length === 1 && selected(fixture.defaultID) && selected(fixture.extraID) && input().value === "Keep this running draft";
+    await done();
+    require((await fetch("/smoke/release")).ok, "mock native turn release failed");
+    await wait(() => document.querySelector(".turn")?.textContent.includes("Hello world") && document.querySelector(".picker-summary:not(:disabled)"), "Library Skill native mock response");
+    report.librarySkillExecution = true;
+    const final = await snapshot();
+    report.libraryNoExtraTurns = final.turns.length === 1 && submitted.length === 1 && submitted[0].includes("/messages") && !final.queued_messages?.length;
+
+    // 只阻塞创建请求，不新增模型回合；创建期间草稿 MCP 选择必须冻结。
+    const newChat = document.querySelector('button[aria-label^="New chat in "]');
+    require(newChat, "New chat entry missing");
+    newChat.click();
+    await wait(() => chip("Project tools") && !document.querySelector(".turn") && !input().disabled, "new Library draft ready");
+    await open(); await toggle(fixture.extraID, true); await done();
+    await type("Creation in flight");
+    await wait(() => document.querySelector(".send:not(:disabled)"), "new chat submission ready");
+    let releaseCreation, pendingCreation;
+    const originalFetch = window.fetch;
+    window.fetch = async (...args) => {
+      if (/\/api\/chats(?:\?|$)/.test(String(args[0])) && args[1]?.method === "POST") {
+        pendingCreation = JSON.parse(args[1].body);
+        await new Promise(resolve => { releaseCreation = resolve; });
+        return new Response(JSON.stringify({ error: "Fixture canceled draft creation" }), { status: 409, headers: { "Content-Type": "application/json" } });
+      }
+      return originalFetch(...args);
+    };
+    try {
+      key("Enter");
+      await wait(() => pendingCreation && group()?.querySelector('[aria-label="Select MCPs for this chat"]').disabled, "creation request pending");
+      require(pendingCreation.library_mcp_ids.includes(fixture.extraID), "creation request lost draft selection");
+      require(chip("Library tools")?.disabled && chip("Project tools")?.disabled, "MCP removal remained enabled during draft creation");
+      chip("Library tools").click();
+      await pause(50);
+      report.libraryDraftCreationFrozen = !!chip("Library tools") && chip("Library tools").disabled;
+    } finally {
+      releaseCreation?.();
+      window.fetch = originalFetch;
+    }
+    await wait(() => document.querySelector(".send:not(:disabled)"), "canceled creation recovered");
+    return true;
+  };
   try {
     if (!(await fetch("/smoke/viewport")).ok) throw Error("viewport setup failed");
     await wait(() => innerWidth === window.smokeWidth, "viewport width");
     await wait(() => input() && !input().disabled && document.querySelector(".permission-summary:not(:disabled)"), "composer");
+    if (window.smokeLibrary) {
+      if (!await checkLibrary()) return;
+      report.noBrowserErrors = errors.length === 0;
+      report.complete = true;
+      await fetch("/smoke/report", { method: "POST", body: JSON.stringify(report) });
+      return;
+    }
     await type("/");
     await wait(() => has("/code-review") && has("/project:check"), "Claude catalog");
     report.cachedCatalog = !has("/context") && !has("/model") && !has("/compact") && !has("/simplify");

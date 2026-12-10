@@ -794,6 +794,249 @@
       "errorKey": "Goal commands do not accept attachments"
     }
   ],
+  "libraryMcpCases": [
+    {
+      "id": "project-default",
+      "selection": null,
+      "activeIndex": 1,
+      "pending": false,
+      "catalog": {
+        "version": 1,
+        "mcps": [
+          {
+            "id": "beta",
+            "kind": "mcp",
+            "name": "Beta tools",
+            "description": "Read references",
+            "enabled": true,
+            "revision": "1"
+          },
+          {
+            "id": "alpha",
+            "kind": "mcp",
+            "name": "Alpha tools",
+            "description": "Search sources",
+            "enabled": true,
+            "revision": "1"
+          },
+          {
+            "id": "off",
+            "kind": "mcp",
+            "name": "Off tools",
+            "description": "Disabled resource",
+            "enabled": false,
+            "revision": "1"
+          }
+        ],
+        "default_mcp_ids": [
+          "alpha"
+        ],
+        "selected_mcp_ids": [
+          "beta"
+        ]
+      },
+      "expected": {
+        "selected": [
+          "alpha"
+        ],
+        "rows": [
+          {
+            "name": "library-mcp:alpha",
+            "title": "Alpha tools",
+            "detail": "Search sources",
+            "source": "Project default",
+            "checked": true,
+            "active": false,
+            "enabled": true
+          },
+          {
+            "name": "library-mcp:beta",
+            "title": "Beta tools",
+            "detail": "Read references",
+            "source": "Library",
+            "checked": false,
+            "active": true,
+            "enabled": true
+          },
+          {
+            "name": "library-mcp:off",
+            "title": "Off tools",
+            "detail": "Unavailable",
+            "source": "Library",
+            "checked": false,
+            "active": false,
+            "enabled": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "selected-unavailable",
+      "selection": {
+        "ids": [
+          "beta",
+          "missing",
+          "off"
+        ]
+      },
+      "activeIndex": 0,
+      "pending": false,
+      "catalog": {
+        "version": 1,
+        "mcps": [
+          {
+            "id": "beta",
+            "kind": "mcp",
+            "name": "Beta tools",
+            "description": "Read references",
+            "enabled": true,
+            "revision": "1"
+          },
+          {
+            "id": "alpha",
+            "kind": "mcp",
+            "name": "Alpha tools",
+            "description": "Search sources",
+            "enabled": true,
+            "revision": "1"
+          },
+          {
+            "id": "off",
+            "kind": "mcp",
+            "name": "Off tools",
+            "description": "Disabled resource",
+            "enabled": false,
+            "revision": "1"
+          }
+        ],
+        "default_mcp_ids": [
+          "alpha"
+        ],
+        "selected_mcp_ids": [
+          "beta"
+        ]
+      },
+      "expected": {
+        "selected": [
+          "beta",
+          "missing",
+          "off"
+        ],
+        "rows": [
+          {
+            "name": "library-mcp:alpha",
+            "title": "Alpha tools",
+            "detail": "Search sources",
+            "source": "Project default",
+            "checked": false,
+            "active": true,
+            "enabled": true
+          },
+          {
+            "name": "library-mcp:beta",
+            "title": "Beta tools",
+            "detail": "Read references",
+            "source": "Library",
+            "checked": true,
+            "active": false,
+            "enabled": true
+          },
+          {
+            "name": "library-mcp:missing",
+            "title": "missing",
+            "detail": "Unavailable",
+            "source": "Library",
+            "checked": true,
+            "active": false,
+            "enabled": true
+          },
+          {
+            "name": "library-mcp:off",
+            "title": "Off tools",
+            "detail": "Unavailable",
+            "source": "Library",
+            "checked": true,
+            "active": false,
+            "enabled": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "pending-legacy-selection",
+      "activeIndex": 0,
+      "pending": true,
+      "catalog": {
+        "version": 1,
+        "mcps": [
+          {
+            "id": "beta",
+            "kind": "mcp",
+            "name": "Beta tools",
+            "description": "Read references",
+            "enabled": true,
+            "revision": "1"
+          },
+          {
+            "id": "alpha",
+            "kind": "mcp",
+            "name": "Alpha tools",
+            "description": "Search sources",
+            "enabled": true,
+            "revision": "1"
+          },
+          {
+            "id": "off",
+            "kind": "mcp",
+            "name": "Off tools",
+            "description": "Disabled resource",
+            "enabled": false,
+            "revision": "1"
+          }
+        ],
+        "default_mcp_ids": [
+          "alpha"
+        ],
+        "selected_mcp_ids": [
+          "beta"
+        ]
+      },
+      "expected": {
+        "selected": [
+          "beta"
+        ],
+        "rows": [
+          {
+            "name": "library-mcp:alpha",
+            "title": "Alpha tools",
+            "detail": "Search sources",
+            "source": "Project default",
+            "checked": false,
+            "active": true,
+            "enabled": false
+          },
+          {
+            "name": "library-mcp:beta",
+            "title": "Beta tools",
+            "detail": "Read references",
+            "source": "Library",
+            "checked": true,
+            "active": false,
+            "enabled": false
+          },
+          {
+            "name": "library-mcp:off",
+            "title": "Off tools",
+            "detail": "Unavailable",
+            "source": "Library",
+            "checked": false,
+            "active": false,
+            "enabled": false
+          }
+        ]
+      }
+    }
+  ],
   "chatStates": [
     {
       "id": "new-send",

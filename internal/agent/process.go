@@ -201,6 +201,9 @@ func (r *CLIRunner) release(chatID string, chat *chatProcess, reusable bool) {
 }
 
 func (r *CLIRunner) Run(ctx context.Context, request AgentRequest, emit func(AgentEvent) error) (AgentResult, error) {
+	if err := validateLibrarySkillRequest(request); err != nil {
+		return AgentResult{}, err
+	}
 	if err := validateMeetingNotesRequest(request); err != nil {
 		return AgentResult{}, err
 	}

@@ -91,7 +91,7 @@ func codexSkillCatalog(response map[string]any, directory string) []codexSkill {
 	}
 	for i := range skills {
 		skill := &skills[i]
-		if counts[skill.name] == 1 && !reserved[skill.name] {
+		if counts[skill.name] == 1 && !reserved[skill.name] && !strings.EqualFold(skill.name, "mcps") {
 			continue
 		}
 		digest := sha256.Sum256([]byte(skill.path))

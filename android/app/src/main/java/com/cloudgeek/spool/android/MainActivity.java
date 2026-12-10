@@ -395,6 +395,7 @@ public final class MainActivity extends Activity {
     private String theme = "system", language = "system", panel = "";
     private String loginErrorText = "";
     private String goalNotice = "", goalError = "";
+    private final java.util.Set<String> libraryMcpWrites = new java.util.HashSet<>();
     private NativeSubmission<Attachment> pendingSend;
     private NativeChatRefresh<JSONObject> chatRefresh;
     private NativeWorkspaceData workspaceData;
@@ -444,6 +445,8 @@ public final class MainActivity extends Activity {
 
     private static final class Draft {
         String project = "", text = "";
+        // null inherits the project's defaults; {ids:[]} is an explicit empty override.
+        JSONObject libraryMcpSelection;
         long touched;
         final List<Attachment> files = new ArrayList<>();
         final List<JSONObject> kanbanThreads = new ArrayList<>();
@@ -451,12 +454,12 @@ public final class MainActivity extends Activity {
         final List<NativeSubmission<Attachment>> failed = new ArrayList<>();
         final List<VoiceDraft> failedVoices = new ArrayList<>();
         boolean occupied() { return !text.isEmpty() || !files.isEmpty(); }
-        boolean empty() { return !occupied() && contextThreads.isEmpty() && failed.isEmpty() && failedVoices.isEmpty(); }
+        boolean empty() { return !occupied() && libraryMcpSelection == null && contextThreads.isEmpty() && failed.isEmpty() && failedVoices.isEmpty(); }
         void clearVoices() {
             for (VoiceDraft voice : failedVoices) voice.recorded.deleteLocalFile();
             failedVoices.clear();
         }
-        void clear() { text = ""; files.clear(); kanbanThreads.clear(); contextThreads.clear(); failed.clear(); clearVoices(); }
+        void clear() { text = ""; libraryMcpSelection = null; files.clear(); kanbanThreads.clear(); contextThreads.clear(); failed.clear(); clearVoices(); }
     }
 
     private record VoiceOptions(String backend, String model, String effort, String permission) {}
@@ -3058,6 +3061,7 @@ public final class MainActivity extends Activity {
             if (!cache.chatID.equals(metadata.optString("id"))) continue;
             cache.chat = NativeChatState.copy(cache.chat);
             for (String field : new String[] {"title", "participants", "origin_kind", "kanban_item_ids"}) NativeChatState.put(cache.chat, field, metadata.opt(field));
+            if (metadata.has("library_mcp_selection")) NativeChatState.put(cache.chat, "library_mcp_selection", metadata.opt("library_mcp_selection"));
             NativeChatState.copyCapabilities(cache.chat, metadata);
             break;
         }
@@ -3586,6 +3590,9 @@ public final class MainActivity extends Activity {
         if(kanbanMentions!=null)kanbanMentions.bindConversation(authEpoch+"\n"+serverProfiles.selected,projectID,chatID,
                 chat!=null&&chatID.equals(chat.optString("id"))?array(chat,"kanban_item_ids"):new JSONArray(),
                 foreground&&!destroyed&&user!=null&&!routeLoginRequired);
+        composerView.commands.library(permissionScope() + "\n" + serverProfiles.selected + "\n" + (user == null ? "" : user.optString("id")),
+                NativeLibraryMcps.catalog(permissionCatalog), libraryMcpSelection(), canUseLibraryMcps() && !remote,
+                libraryMcpWrites.contains(libraryMcpWriteKey()) || chatID.isEmpty() && busy, this::toggleLibraryMcp, this::restoreLibraryMcpDefaults);
         composerView.commands.catalog(backend, agentCommands(), commandCatalogMessage());
         composerView.commands.bind(writable(), busy || remoteBusy, running);
         composerView.commands.notice(goalNotice, () -> { goalNotice = ""; updateComposer(); });
@@ -3663,7 +3670,7 @@ public final class MainActivity extends Activity {
         final int selected = selectionEpoch;
         final String project = projectID;
         final Draft submitted = draft();
-        api("/chats", object("project_id", project, "backend", backend), value -> {
+        api("/chats", createChatPayload(project, backend, submitted), value -> {
             if (selected != selectionEpoch || !project.equals(projectID) || remoteAgents == null) return;
             JSONObject created = (JSONObject) value;
             String id = created.optString("id");
@@ -3978,6 +3985,7 @@ public final class MainActivity extends Activity {
                             chat.put("title", next.opt("title"));
                             chat.put("participants", next.opt("participants"));
                             chat.put("kanban_item_ids", next.opt("kanban_item_ids"));
+                            if (next.has("library_mcp_selection")) chat.put("library_mcp_selection", next.opt("library_mcp_selection"));
                         }
                         NativeChatState.copyCapabilities(chat, next);
                         if (heading != null) heading.setText(chat.optString("title"));
@@ -4728,6 +4736,141 @@ public final class MainActivity extends Activity {
         return ui.t("Loading agent commands…");
     }
 
+    private boolean canUseLibraryMcps() {
+        return user != null && !routeLoginRequired && client != null && chatProject() != null && !isMeetingNotesChat()
+                && (chatID.isEmpty() ? canCreateInProject() : NativeChatState.canEdit(chat) && !NativeChatState.delegatedChild(chat));
+    }
+
+    private JSONObject libraryMcpSelection() {
+        if (chatID.isEmpty()) return draft().libraryMcpSelection;
+        if (chat == null) return null;
+        if (chat.has("library_mcp_selection")) return chat.optJSONObject("library_mcp_selection");
+        // Partial/older chat responses may lack the field even when discovery knows the effective selection.
+        JSONObject library = NativeLibraryMcps.catalog(permissionCatalog);
+        return library != null && library.optJSONArray("selected_mcp_ids") != null
+                ? NativeLibraryMcps.selection(library.optJSONArray("selected_mcp_ids")) : null;
+    }
+
+    private boolean handleLibraryMcpCommand() {
+        if (composer == null || composerView == null || !canUseLibraryMcps()
+                || remoteAgents != null && remoteAgents.targeted()) return false;
+        if (composerView.commands.libraryMenuShowing()) return true;
+        NativeSlashCommand.Input command = NativeSlashCommand.parse(composer.getText().toString());
+        if (command == null || !NativeLibraryMcps.ROOT.equalsIgnoreCase(command.name)) return false;
+        JSONObject library = NativeLibraryMcps.catalog(permissionCatalog);
+        if (!NativeLibraryMcps.available(library, NativeLibraryMcps.selected(library, libraryMcpSelection()))) return false;
+        // 被阻止的本地命令不能回落到 Agent 或消息分派。
+        if (busy || delivering()) return true;
+        goalError = ""; updateComposer();
+        composerView.commands.openLibrary(true);
+        return true;
+    }
+
+    private String libraryMcpWriteKey() {
+        return authEpoch + "\n" + serverProfiles.selected + "\n" + (user == null ? "" : user.optString("id")) + "\n" + chatID;
+    }
+
+    private JSONObject createChatPayload(String project, String agent, Draft source) {
+        JSONObject payload = object("project_id", project, "backend", agent);
+        // Only actual use sends the optional key, keeping inherited drafts compatible with older servers.
+        if (NativeLibraryMcps.catalog(permissionCatalog) != null && source.libraryMcpSelection != null)
+            NativeChatState.put(payload, "library_mcp_ids", NativeLibraryMcps.ids(source.libraryMcpSelection.optJSONArray("ids")));
+        return payload;
+    }
+
+    private void toggleLibraryMcp(String id, boolean selected) {
+        JSONObject library = NativeLibraryMcps.catalog(permissionCatalog);
+        if (!canUseLibraryMcps() || library == null || chatID.isEmpty() && busy || libraryMcpWrites.contains(libraryMcpWriteKey())) return;
+        JSONArray current = NativeLibraryMcps.selected(library, libraryMcpSelection());
+        if (NativeLibraryMcps.contains(current, id) == selected) return;
+        JSONObject resource = NativeLibraryMcps.find(library, id);
+        if (selected && (resource == null || !resource.optBoolean("enabled"))) return;
+        if (chatID.isEmpty()) {
+            Draft source = draft(); source.libraryMcpSelection = NativeLibraryMcps.toggle(current, id, selected); touchDraft(source); updateComposer(); return;
+        }
+        saveLibraryMcps("PUT", object("id", id, "selected", selected));
+    }
+
+    private void restoreLibraryMcpDefaults() {
+        if (!canUseLibraryMcps() || NativeLibraryMcps.catalog(permissionCatalog) == null || chatID.isEmpty() && busy || libraryMcpWrites.contains(libraryMcpWriteKey())) return;
+        if (chatID.isEmpty()) { draft().libraryMcpSelection = null; touchDraft(draft()); updateComposer(); return; }
+        saveLibraryMcps("DELETE", null);
+    }
+
+    private void saveLibraryMcps(String method, JSONObject body) {
+        final String scope = permissionScope(), key = libraryMcpWriteKey(), id = chatID, server = serverProfiles.selected;
+        final Client captured = client;
+        final int token = generation, session = authEpoch;
+        final String owner = user.optString("id"), auth = csrf, loc = locale();
+        libraryMcpWrites.add(key); updateComposer();
+        io.execute(() -> {
+            JSONObject result = null; Exception failure = null;
+            try {
+                if (token != generation || session != authEpoch || destroyed) return;
+                Object value = decodeResponse(captured.request(method, "/api/chats/" + Uri.encode(id) + "/library-mcps",
+                        body == null ? "" : body.toString(), auth, loc));
+                if (!(value instanceof JSONObject)) throw new IOException("Invalid MCP selection response");
+                result = (JSONObject) value;
+                Object selection = result.opt("library_mcp_selection");
+                if (!result.has("library_mcp_selection") || selection != JSONObject.NULL && !(selection instanceof JSONObject)
+                        || selection instanceof JSONObject && !(((JSONObject) selection).opt("ids") instanceof JSONArray)
+                        || !(result.opt("selected_mcp_ids") instanceof JSONArray)
+                        || result.has("updated_at") && !(result.opt("updated_at") instanceof Number)) throw new IOException("Invalid MCP selection response");
+            } catch (Exception error) { failure = error; }
+            finally {
+                final JSONObject response = result; final Exception error = failure;
+                main.post(() -> {
+                    libraryMcpWrites.remove(key);
+                    if (token != generation || session != authEpoch || destroyed || client != captured || !scope.equals(permissionScope())
+                            || !server.equals(serverProfiles.selected) || user == null || !owner.equals(user.optString("id"))) {
+                        // Returning to the same chat may still display its pending marker. Clear only that marker, never apply stale data.
+                        if (!destroyed && key.equals(libraryMcpWriteKey())) updateComposer();
+                        return;
+                    }
+                    if (error != null) {
+                        if (error instanceof ApiFailure && ((ApiFailure) error).status == 401) { expire(); return; }
+                        goalError = error.getMessage() == null ? error.toString() : error.getMessage(); updateComposer(); return;
+                    }
+                    if (response == null) { updateComposer(); return; }
+                    if (response.has("updated_at") && chat.optDouble("updated_at") > response.optDouble("updated_at")) {
+                        refreshLibraryMcpState(id); return;
+                    }
+                    NativeChatState.put(chat, "library_mcp_selection", response.opt("library_mcp_selection"));
+                    if (response.has("updated_at")) NativeChatState.put(chat, "updated_at", response.opt("updated_at"));
+                    for (int i = 0; i < chats.length(); i++) if (id.equals(at(chats, i).optString("id"))) {
+                        JSONObject listed = at(chats, i);
+                        if (response.has("updated_at") && listed.optDouble("updated_at") > response.optDouble("updated_at")) continue;
+                        NativeChatState.put(listed, "library_mcp_selection", response.opt("library_mcp_selection"));
+                        if (response.has("updated_at")) NativeChatState.put(listed, "updated_at", response.opt("updated_at"));
+                    }
+                    JSONObject library = NativeLibraryMcps.catalog(permissionCatalog);
+                    if (library != null) {
+                        NativeChatState.put(library, "selected_mcp_ids", response.optJSONArray("selected_mcp_ids"));
+                        if (response.isNull("library_mcp_selection"))
+                            NativeChatState.put(library, "default_mcp_ids", response.optJSONArray("selected_mcp_ids"));
+                    }
+                    updateComposer();
+                });
+            }
+        });
+    }
+
+    private void refreshLibraryMcpState(String id) {
+        final String scope = permissionScope(), server = serverProfiles.selected, owner = user.optString("id");
+        final Client captured = client;
+        // Never let an older write's selected_mcp_ids displace newer metadata.
+        invalidatePermissions(); ensurePermissions(); updateComposer();
+        api("/chats/" + Uri.encode(id), null, value -> {
+            if (!scope.equals(permissionScope()) || !server.equals(serverProfiles.selected) || client != captured
+                    || user == null || !owner.equals(user.optString("id"))) return;
+            JSONObject state = (JSONObject) value;
+            if (!id.equals(state.optString("id"))) return;
+            chat = NativeChatState.reconcile(chat, state);
+            chats = NativeChatState.reconcileList(chats, chat);
+            renderChat();
+        }, ignored -> {});
+    }
+
     private String permissionLabel(String mode) {
         return NativePermissionMenu.label(ui, backend, mode);
     }
@@ -4768,7 +4911,7 @@ public final class MainActivity extends Activity {
 
     private boolean canReadPermissions() {
         return foreground && !destroyed && !routeLoginRequired && user != null && client != null
-                && !projectID.isEmpty() && writable() && selectedAgentAvailable();
+                && !projectID.isEmpty() && (writable() || canUseLibraryMcps()) && selectedAgentAvailable();
     }
 
     private void ensurePermissions() {
@@ -5044,6 +5187,7 @@ public final class MainActivity extends Activity {
 
     /** Queue the draft behind the running turn, or steer it into that turn. */
     private void deliver(boolean steer) {
+        if (handleLibraryMcpCommand()) return;
         JSONObject activeTurn = NativeChatState.runningTurn(chat);
         if (!writable() || delivering() || !queueingDraft(activeTurn)) return;
         captureDraft();
@@ -5327,6 +5471,7 @@ public final class MainActivity extends Activity {
                 "reasoning_effort", options.effort(), "permission_mode", options.permission(), "client_message_id", voice.id,
                 "voice_duration_ms", String.valueOf(recorded.durationMs), "voice_waveform", waveform.toString());
         String server = serverProfiles.selected;
+        final JSONObject creation = createChatPayload(pid, options.backend(), origin);
         NativeSubmission<Attachment> submission = active == null
                 ? new NativeSubmission<>(session, destination, chatID, voice.message, voice.files, voice.kanbanThreads, voice.contextThreads) : null;
         Delivery delivery = active == null ? null : new Delivery(voice.id, server, owner, chatID, active.optString("id"),
@@ -5390,7 +5535,7 @@ public final class MainActivity extends Activity {
                     postVoiceResult(sending, token, session, () -> { finishVoiceSend(sending); updateComposer(); });
                     return;
                 }
-                JSONObject created = (JSONObject) request(captured, "/chats", object("project_id", pid, "backend", options.backend()), auth, loc);
+                JSONObject created = (JSONObject) request(captured, "/chats", creation, auth, loc);
                 String target = created.optString("id");
                 if (target.isEmpty()) throw new IOException(invalidResponse);
                 postVoiceResult(sending, token, session, () -> {
@@ -5723,6 +5868,7 @@ public final class MainActivity extends Activity {
             });
             return;
         }
+        if (handleLibraryMcpCommand()) return;
         if (activeTurn != null) {
             if (!NativeGoalCommand.trim(composer.getText().toString()).isEmpty() || !draft().files.isEmpty()) deliver(false);
             else stopResponse(activeTurn);
@@ -5788,6 +5934,7 @@ public final class MainActivity extends Activity {
                         permission);
         final List<Attachment> files = sending.files;
         final String agent = backend;
+        final JSONObject creation = createChatPayload(pid, agent, submitted);
         pendingSend = optimisticSend = sending;
         pendingDraftProject = pid; pendingDraftRemoved = false;
         JSONArray attached = new JSONArray();
@@ -5811,8 +5958,7 @@ public final class MainActivity extends Activity {
                     try {
                         if (token != generation || session != authEpoch || destroyed) return;
                         if (id.isEmpty()) {
-                            final JSONObject created = (JSONObject) request(captured, "/chats",
-                                    object("project_id", pid, "backend", agent), auth, loc);
+                            final JSONObject created = (JSONObject) request(captured, "/chats", creation, auth, loc);
                             id = created.optString("id");
                             if (id.isEmpty()) throw new IOException(tr("The server returned an invalid response", "服务器返回了无效响应"));
                             post(token, () -> {
@@ -5982,7 +6128,7 @@ public final class MainActivity extends Activity {
         goalNotice = goalError = ""; busy = true; updateComposer();
         if (!chatID.isEmpty()) { sendAgentControl(options, submitted, origin); return; }
         final String pid = projectID, draftKey = selectionKey(), message = submitted.text;
-        api("/chats", object("project_id", pid, "backend", backend), value -> {
+        api("/chats", createChatPayload(pid, backend, submitted), value -> {
             if (!origin.current(authEpoch, selectionEpoch, selectionKey())) { busy = false; updateComposer(); return; }
             JSONObject created = (JSONObject) value;
             if (created.optString("id").isEmpty()) {

@@ -12,9 +12,14 @@ final class NativeSlashCommandMenu extends LinearLayout {
     final android.widget.ImageView symbol;
     final LinearLayout copy;
     private final NativeUi ui;
+    final boolean checkable, checked;
 
     NativeSlashCommandMenu(NativeUi ui, NativeSlashCommand command, boolean selected, Runnable select) {
-        super(ui.context); this.ui = ui;
+        this(ui, command, selected, false, false, select);
+    }
+
+    NativeSlashCommandMenu(NativeUi ui, NativeSlashCommand command, boolean active, boolean checkable, boolean checked, Runnable select) {
+        super(ui.context); this.ui = ui; this.checkable = checkable; this.checked = checked;
         setGravity(Gravity.CENTER_VERTICAL); setMinimumHeight(ui.dp(28));
         setPadding(ui.dp(8), ui.dp(5), ui.dp(8), ui.dp(5));
         symbol = ui.decorativeIcon(command.icon(), 14);
@@ -30,20 +35,27 @@ final class NativeSlashCommandMenu extends LinearLayout {
         LayoutParams description = new LayoutParams(0, -2, 1); description.leftMargin = ui.dp(8); copy.addView(detail, description);
         LayoutParams content = new LayoutParams(0, -2, 1); content.leftMargin = ui.dp(9); addView(copy, content);
         source = label(command.source(ui), 12, ui.subtle);
-        if (command.skill() && !source.getText().toString().isEmpty()) {
+        if (!source.getText().toString().isEmpty()) {
             LayoutParams provenance = new LayoutParams(-2, -2); provenance.leftMargin = ui.dp(9); addView(source, provenance);
         }
         if (command.next) {
             LayoutParams arrow = new LayoutParams(ui.dp(14), ui.dp(14)); arrow.leftMargin = ui.dp(6);
             addView(ui.decorativeIcon("chevron-right", 14), arrow);
         }
-        setFocusable(true); setActive(selected);
+        if (checkable) {
+            android.widget.ImageView check = ui.decorativeIcon("check", 14);
+            check.setVisibility(checked ? View.VISIBLE : View.INVISIBLE);
+            LayoutParams mark = new LayoutParams(ui.dp(14), ui.dp(14)); mark.leftMargin = ui.dp(6); addView(check, mark);
+        }
+        setFocusable(true); setActive(active);
         setEnabled(command.enabled); setAlpha(command.enabled ? 1 : .45f);
         setContentDescription((command.local ? command.displayName : "/" + command.name) + (command.argumentHint.isEmpty() ? "" : " " + command.argumentHint)
                 + ": " + detail.getText() + (source.getText().length() == 0 ? "" : ", " + source.getText()));
         setAccessibilityDelegate(new View.AccessibilityDelegate() {
             @Override public void onInitializeAccessibilityNodeInfo(View view, android.view.accessibility.AccessibilityNodeInfo info) {
-                super.onInitializeAccessibilityNodeInfo(view, info); info.setClassName("android.widget.Button"); info.setSelected(isSelected());
+                super.onInitializeAccessibilityNodeInfo(view, info);
+                info.setClassName(checkable ? "android.widget.CheckBox" : "android.widget.Button");
+                info.setSelected(isSelected()); info.setCheckable(checkable); info.setChecked(checked);
             }
         });
         setOnClickListener(view -> { if (isEnabled()) select.run(); }); ui.buttonKeys(this);
