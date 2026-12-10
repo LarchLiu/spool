@@ -694,6 +694,52 @@ func TestVoiceConversionPreservesForkPlaybackAndAttachment(t *testing.T) {
 	}
 }
 
+func TestForkVoiceInputsUsesScopedNativeIdentities(t *testing.T) {
+	input := func(turn, id string) voiceInput {
+		return voiceInput{turn: &chatmodel.Turn{NativeTurnID: turn}, nativeID: id, digest: "duplicate",
+			parts: []chatmodel.Part{{Kind: "text", Text: "spoken words"}}}
+	}
+	from := []voiceInput{input("source-turn", "input-one"), input("source-turn", "input-two")}
+	copied := []voiceInput{input("copy-turn", "copy-one")}
+	ids := map[string]string{"source-turn": "copy-turn", "input-one": "copy-one"}
+	stripped, excluded, prefixed := input("source-turn", "input-one"), input("later-turn", "input-two"), input("copy-turn", "copy-one")
+	stripped.parts = []chatmodel.Part{{Kind: "text", Text: "body"}}
+	excluded.parts = []chatmodel.Part{{Kind: "text", Text: "Injected Kanban context\n\nUser message:\nbody"}}
+	prefixed.parts = slices.Clone(excluded.parts)
+	stripped.digest = inputDigest(stripped.parts)
+	excluded.digest, prefixed.digest = inputDigest(excluded.parts), inputDigest(prefixed.parts)
+	for _, tc := range []struct {
+		name      string
+		from, to  []voiceInput
+		ids       map[string]string
+		converted bool
+		want      []int
+	}{
+		{name: "Claude mapped input", from: from, to: copied, ids: ids, want: []int{0, -1}},
+		{name: "Codex stable input", from: from, to: from[:1], want: []int{0, -1}},
+		{name: "excluded input", from: from, to: copied, ids: map[string]string{"source-turn": "copy-turn", "input-two": "copy-one"}, want: []int{-1, 0}},
+		{name: "wrong owning turn", from: from, to: copied, ids: map[string]string{"source-turn": "another-turn", "input-one": "copy-one"}, want: []int{-1, -1}},
+		{name: "missing identity", from: []voiceInput{input("source-turn", ""), input("source-turn", "")}, to: copied, ids: ids, want: []int{-1, -1}},
+		{name: "ambiguous source", from: []voiceInput{from[0], from[0]}, to: copied, ids: ids, want: []int{-1, -1}},
+		{name: "ambiguous destination", from: from, to: []voiceInput{copied[0], copied[0], copied[0]}, ids: ids, want: []int{-1, -1}},
+		{name: "identity precedes position", from: from, to: []voiceInput{input("copy-turn", "copy-two"), copied[0]}, ids: map[string]string{"source-turn": "copy-turn", "input-one": "copy-one", "input-two": "copy-two"}, want: []int{1, 0}},
+		{name: "excluded identity cannot match prefixed digest", from: []voiceInput{stripped, excluded}, to: []voiceInput{prefixed}, ids: map[string]string{}, want: []int{-1, -1}},
+		{name: "known identity cannot use matching position", from: from[:1], to: copied, ids: map[string]string{}, want: []int{-1}},
+		{name: "Codex without remapping retains unique digest fallback", from: []voiceInput{excluded}, to: []voiceInput{prefixed}, want: []int{0}},
+		{name: "legacy missing identity can use digest", from: []voiceInput{{digest: prefixed.digest}}, to: []voiceInput{prefixed}, ids: map[string]string{}, want: []int{0}},
+		{name: "conversion does not guess duplicates", from: from, to: copied, ids: ids, converted: true, want: []int{-1, -1}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := forkVoiceInputs(tc.from, tc.to, tc.converted, tc.ids); !slices.Equal(got, tc.want) {
+				t.Fatalf("voice mapping = %v; want %v", got, tc.want)
+			}
+		})
+	}
+	if got := forkVoiceInputs(from, copied, false); !slices.Equal(got, []int{-1, -1}) {
+		t.Fatalf("compacted history without native fork identities must not guess duplicates: %v", got)
+	}
+}
+
 func TestVoiceNativeForkRebindsDestinationTurn(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("CODEX_HOME", home)

@@ -3555,6 +3555,7 @@ public final class MainActivity extends Activity {
     private void closeProjectUpload() { if (projectUpload != null) { projectUpload.close(); projectUpload = null; } }
 
     private void updateComposer() {
+        forkState.disabled(chat == null || forkDisabled(chat));
         if (workspaceHeader != null) workspaceHeader.filesButton.setVisibility(canOpenFileSidebar() ? View.VISIBLE : View.GONE);
         updateChatOptions();
         renderNavigation();
@@ -4184,12 +4185,14 @@ public final class MainActivity extends Activity {
 
     // Turn ids whose rows the next renderChat must rebind; null rebinds every turn.
     private java.util.Set<String> pendingRebinds;
+    private final NativeMessageFooter.ForkState forkState = new NativeMessageFooter.ForkState();
 
     private void renderChat() { renderChat(null); }
 
     private void renderChat(NativeHistoryScroll.Anchor anchor) {
         settleDeliveries();
         restoreEditedQueueDraft();
+        forkState.disabled(chat == null || forkDisabled(chat));
         java.util.Set<String> rebinds = pendingRebinds; pendingRebinds = null;
         updateChatRefresh();
         updateMissingProfiles();
@@ -4298,6 +4301,7 @@ public final class MainActivity extends Activity {
                         NativeMessageFooter footer = (NativeMessageFooter) children.use("footer", "footer",
                                 () -> new NativeMessageFooter(ui, false, null, value.answer, turn.optLong("finished_at")));
                         footer.bindText(value.answer); footer.bindTimestamp(turn.optLong("finished_at"));
+                        bindFork(footer, page, turn);
                     }
                     renderTurnStatus(page, value, key, children);
                     renderLocalDeliveries(page, turn, children);
@@ -4381,6 +4385,9 @@ public final class MainActivity extends Activity {
         response.rebindForTurn(activityState, images);
         response.activityRowsChanged(renderAnswer ? null : () -> requestActivityRender(owner, key));
         response.bind(value);
+        response.fork(canForkTurn(page, turn) ? () -> forkFromTurn(page, turn) : null, forkState.disabled());
+        for (int i = 0; i < response.getChildCount(); i++) if (response.getChildAt(i) instanceof NativeMessage)
+            ((NativeMessage) response.getChildAt(i)).footer.forkState(forkState);
         response.userInput(turnUserInput(page, value));
         if (renderAnswer) {
             renderTurnStatus(page, value, key, transcriptViews);
@@ -5955,6 +5962,40 @@ public final class MainActivity extends Activity {
         }, failure -> {
             busy = false;
             if (origin.current(authEpoch, selectionEpoch, selectionKey())) commandFailed(failure); else updateComposer();
+        });
+    }
+
+    private boolean canForkTurn(JSONObject page, JSONObject turn) {
+        String nativeID = turn.optString("native_turn_id");
+        return !nativeID.isEmpty() && !nativeID.startsWith("record-") && !turn.optString("status").equals("running")
+                && !page.optBoolean("automation_chat") && NativeChatState.canEdit(page) && canCreateInProject();
+    }
+
+    private boolean forkDisabled(JSONObject page) {
+        return busy || page.optString("status").equals("running") || NativeChatState.hasRunningTurn(page);
+    }
+
+    private void bindFork(NativeMessageFooter footer, JSONObject page, JSONObject turn) {
+        footer.forkState(forkState);
+        footer.fork(canForkTurn(page, turn) ? () -> forkFromTurn(page, turn) : null, forkState.disabled());
+    }
+
+    private void forkFromTurn(JSONObject page, JSONObject turn) {
+        if (!page.optString("id").equals(chatID) || !canForkTurn(page, turn) || forkDisabled(chat)) return;
+        NativeGoalRequest origin = new NativeGoalRequest(authEpoch, selectionEpoch, selectionKey(), "");
+        String target = chatID;
+        busy = true; goalNotice = goalError = ""; renderChat();
+        api("/chats/" + Uri.encode(target) + "/fork", object("backend", page.optString("backend"),
+                "model", page.optString("model"), "reasoning_effort", page.optString("reasoning_effort"), "turn_id", turn.optString("id")), value -> {
+            busy = false;
+            if (!origin.current(authEpoch, selectionEpoch, selectionKey())) { renderChat(); return; }
+            if (workspaceData != null) workspaceData.navigationChanged();
+            chats = NativeChatState.reconcileList(chats, (JSONObject) value);
+            openChat(((JSONObject) value).optString("id"));
+        }, failure -> {
+            busy = false;
+            if (origin.current(authEpoch, selectionEpoch, selectionKey())) commandFailed(failure);
+            renderChat();
         });
     }
 

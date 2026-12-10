@@ -336,9 +336,9 @@ func TestNativeCodexForkDoesNotStartModelTurn(t *testing.T) {
 	request := newAgentFixture(t, chatmodel.BackendCodex)
 	request.NativeSessionID = "native-session-123"
 	runner := newTestRunner(t)
-	id, err := runner.ForkNativeSession(context.Background(), request)
-	if err != nil || id == "" || id == request.NativeSessionID {
-		t.Fatalf("fork: %q %v", id, err)
+	fork, err := runner.ForkNativeSession(context.Background(), request)
+	if err != nil || fork.ID == "" || fork.ID == request.NativeSessionID {
+		t.Fatalf("fork: %+v %v", fork, err)
 	}
 	if fixtureCount(t, request, "thread/fork") != 1 || fixtureCount(t, request, "turn/start") != 0 {
 		t.Fatal("fork started a model turn")

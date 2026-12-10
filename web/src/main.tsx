@@ -2007,6 +2007,29 @@ function App() {
       setPosting(false);
     }
   }
+  async function forkFromTurn(target: Chat, turn: Turn) {
+    if (submission.current || posting || hasRunningTurn(target) || target.automation_chat || !user || !canCreate || !canEditChat(target, user.id)) return;
+    const owner = user.id, session = composerSession.current;
+    const current = () => activeUser.current === owner && composerSession.current === session && activeID.current === target.id;
+    submission.current = true;
+    setPosting(true);
+    setError("");
+    try {
+      const fork = await api<Chat>(`/chats/${target.id}/fork`, {
+        backend: target.backend,
+        model: target.model || "",
+        reasoning_effort: target.reasoning_effort || "",
+        turn_id: turn.id,
+      });
+      if (activeUser.current === owner) setChats(old => [fork, ...old.filter(item => item.id !== fork.id)]);
+      if (current()) openChat(fork);
+    } catch (error) {
+      if (current()) fail(error);
+    } finally {
+      submission.current = false;
+      setPosting(false);
+    }
+  }
   async function runAgentControl(command: string) {
     const owner = user?.id,
       projectID = project,
@@ -3551,6 +3574,9 @@ function App() {
                       timestamp={turn.finished_at}
                       renderUser={renderInput}
                       locale={locale}
+                      onFork={turn.native_turn_id && !turn.native_turn_id.startsWith("record-") && !chat.automation_chat && user && canCreate && canEditChat(chat, user.id)
+                        ? () => void forkFromTurn(chat, turn) : undefined}
+                      forkDisabled={posting || hasRunningTurn(chat) || chat.status === "running"}
                       actions={
                         <TurnActions
                           chat={chat}

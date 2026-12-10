@@ -226,6 +226,22 @@ A completed item is the record of its body: text that does not continue what
 was streamed (reasoning sections, rewritten output) replaces it, and a
 completion without output keeps the streamed output.
 
+## Native session forks
+
+The fork icon beside Copy below a completed agent reply creates an independent
+conversation through that reply and opens it. It keeps the current session's
+agent, model, reasoning level, permissions, workspace, Thread links and copied
+voice attachments. The source conversation and its composer draft stay intact.
+Forking is unavailable for running chats, task chats and replies without a
+native identity; the user also needs chat control and project creation access.
+
+`POST /api/chats/{id}/fork` accepts an optional `turn_id` scoped to the source
+chat. Clients omit it when forking the complete conversation. Codex uses native
+`thread/fork` with `lastTurnId`; Claude uses the local native SDK fork format,
+including new message UUIDs and `forkedFrom` provenance. Both operations preserve
+provider records without sending a model prompt. Claude forks start without
+file undo history or copied subagent processes.
+
 ## Verification
 
 ```sh

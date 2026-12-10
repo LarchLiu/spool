@@ -941,8 +941,13 @@ func (a *App) chatAction(w http.ResponseWriter, r *http.Request, id authIdentity
 			Backend chatmodel.Backend `json:"backend"`
 			Model   string            `json:"model"`
 			Effort  string            `json:"reasoning_effort"`
+			TurnID  string            `json:"turn_id"`
 		}
 		if !decodeJSON(w, r, &input) {
+			return
+		}
+		if input.TurnID != "" && (input.Backend != chat.Backend || !chatmodel.ValidID(input.TurnID)) {
+			apiError(w, 400, "invalid native fork turn")
 			return
 		}
 		selection := chat
@@ -959,7 +964,7 @@ func (a *App) chatAction(w http.ResponseWriter, r *http.Request, id authIdentity
 		var fork chatmodel.Session
 		var err error
 		if input.Backend == chat.Backend {
-			fork, err = a.forkNativeChat(r.Context(), chat, options, id.User.ID)
+			fork, err = a.forkNativeChat(r.Context(), chat, options, id.User.ID, input.TurnID)
 		} else {
 			fork, err = a.forkChat(r.Context(), chat.ID, input.Backend, options, id.User.ID)
 		}

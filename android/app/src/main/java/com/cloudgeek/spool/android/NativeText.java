@@ -63,6 +63,7 @@ final class NativeText {
             case "Android could not keep phone sharing running. Try again from Spool.": return "Android 无法保持手机共享运行，请回到 Spool 重试。";
             case "Answer": return "回答";
             case "Answered by {name}": return "{name} 提交了回答";
+            case "App settings": return "应用设置";
             case "App updates are available in release builds.": return "正式版 APK 支持应用更新。";
             case "Applied": return "已采纳";
             case "Applies to the next message. Context is preserved.": return "下条消息生效，聊天上下文保持不变。";
@@ -217,13 +218,13 @@ final class NativeText {
             case "Created files": return "创建文件";
             case "Created {path}": return "创建 {path}";
             case "Croodles": return "Croodles";
-            case "Current document": return "当前文档";
             default: return null;
         }
     }
 
     private static String chinese1(String key) {
         switch (key) {
+            case "Current document": return "当前文档";
             case "Current source file. It may differ from the Wiki source baseline.": return "当前源码文件，可能与 Wiki 的源码基线不同。";
             case "Current version: {version}": return "当前版本：{version}";
             case "Dark": return "深色";
@@ -328,6 +329,7 @@ final class NativeText {
             case "Fit diagram": return "适应窗口";
             case "Fit width": return "适合宽度";
             case "Follow system": return "跟随系统";
+            case "Fork from here": return "从此处分叉";
             case "Form values (JSON)": return "表单内容（JSON）";
             case "From": return "从";
             case "From {plugin}": return "来自 {plugin}";
@@ -422,14 +424,14 @@ final class NativeText {
             case "Meeting chunk exceeds 2 MB": return "会议录音片段超过 2 MB。";
             case "Meeting chunk exceeds the allowed duration": return "会议录音片段超过时长限制。";
             case "Meeting detail must be reloaded": return "请重新加载会议详情。";
-            case "Meeting is unavailable": return "会议不可用。";
-            case "Meeting notes already use a different model selection": return "本场会议已使用另一组 Agent、模型或思考等级生成纪要和待办。";
             default: return null;
         }
     }
 
     private static String chinese2(String key) {
         switch (key) {
+            case "Meeting is unavailable": return "会议不可用。";
+            case "Meeting notes already use a different model selection": return "本场会议已使用另一组 Agent、模型或思考等级生成纪要和待办。";
             case "Meeting notes are unavailable": return "会议纪要不可用。";
             case "Meeting notes require exactly one backend: codex or claude": return "生成会议纪要和待办时必须选择一个 Agent：Codex 或 Claude Code。";
             case "Meeting suggestion is unavailable": return "这条会议待办建议已不可用。";
@@ -628,14 +630,14 @@ final class NativeText {
             case "Review flagged permission rules": return "检查被标记的权限规则";
             case "Review or edit the tool input before approving.": return "批准前可检查或修改工具输入。";
             case "Review uncommitted changes or compare against a branch": return "审查未提交的更改，或与分支比较";
-            case "Review usage cost": return "检查用量费用";
-            case "Revise Wiki": return "修订 Wiki";
             default: return null;
         }
     }
 
     private static String chinese3(String key) {
         switch (key) {
+            case "Review usage cost": return "检查用量费用";
+            case "Revise Wiki": return "修订 Wiki";
             case "Revised": return "已修订";
             case "Revision requests and results": return "修订要求与处理结果";
             case "Revision results and summaries are visible to project members": return "修订结果和摘要对项目成员可见";
@@ -678,13 +680,12 @@ final class NativeText {
             case "Sending…": return "发送中…";
             case "Server connection": return "服务器连接";
             case "Server identity (SHA-256)": return "服务器身份（SHA-256）";
+            case "Server settings": return "服务器设置";
             case "Servers": return "服务器";
             case "Session directory": return "会话目录";
             case "Session directory is unavailable": return "会话目录已不可用";
             case "Set a goal to keep pursuing": return "设置一个持续推进的目标";
             case "Settings": return "设置";
-            case "App settings": return "应用设置";
-            case "Server settings": return "服务器设置";
             case "Share this phone": return "共享这部手机";
             case "Share this phone with adb on the server over wireless debugging, so agents there can install and debug apps on it. While it is shared, the server and every agent and program on it can control the phone.": return "通过无线调试把这部手机共享给服务器上的 adb，让那里的 agent 可以在手机上安装和调试应用。共享期间，服务器及其上的所有 agent 和程序都能控制这部手机。";
             case "Shared business domain": return "同一业务域";
@@ -835,15 +836,15 @@ final class NativeText {
             case "Username": return "用户名";
             case "Verifying update...": return "正在验证更新…";
             case "Version history": return "版本历史";
-            case "View": return "视图";
-            case "View name": return "视图名称";
-            case "Viewed 1 image": return "已查看 1 张图片";
             default: return null;
         }
     }
 
     private static String chinese4(String key) {
         switch (key) {
+            case "View": return "视图";
+            case "View name": return "视图名称";
+            case "Viewed 1 image": return "已查看 1 张图片";
             case "Viewed {count} images": return "已查看 {count} 张图片";
             case "Viewing a saved version": return "正在阅读历史版本";
             case "Visible columns": return "可见字段";
@@ -1098,6 +1099,7 @@ final class NativeText {
             case "Android could not keep phone sharing running. Try again from Spool.": return "Android がスマートフォンの共有を維持できませんでした。Spool を開いて、もう一度お試しください。";
             case "Answer": return "回答";
             case "Answered by {name}": return "{name} が回答しました";
+            case "App settings": return "アプリ設定";
             case "App updates are available in release builds.": return "アプリの更新は正式版 APK で利用できます。";
             case "Applied": return "反映済み";
             case "Applies to the next message. Context is preserved.": return "次のメッセージから適用されます。会話の文脈は保持されます。";
@@ -1252,13 +1254,13 @@ final class NativeText {
             case "Created files": return "ファイルを作成";
             case "Created {path}": return "{path} を作成";
             case "Croodles": return "Croodles";
-            case "Current document": return "現在のドキュメント";
             default: return null;
         }
     }
 
     private static String japanese1(String key) {
         switch (key) {
+            case "Current document": return "現在のドキュメント";
             case "Current source file. It may differ from the Wiki source baseline.": return "現在のソースファイルです。Wiki のソース基準とは異なる場合があります。";
             case "Current version: {version}": return "バージョン：{version}";
             case "Dark": return "ダーク";
@@ -1363,6 +1365,7 @@ final class NativeText {
             case "Fit diagram": return "図を全体表示";
             case "Fit width": return "幅に合わせる";
             case "Follow system": return "システムに従う";
+            case "Fork from here": return "ここから分岐";
             case "Form values (JSON)": return "フォームの値（JSON）";
             case "From": return "比較元";
             case "From {plugin}": return "提供元: {plugin}";
@@ -1457,14 +1460,14 @@ final class NativeText {
             case "Meeting chunk exceeds 2 MB": return "会議の録音チャンクが 2 MB を超えています。";
             case "Meeting chunk exceeds the allowed duration": return "会議の録音チャンクが許可された長さを超えています。";
             case "Meeting detail must be reloaded": return "会議の詳細を再読み込みしてください。";
-            case "Meeting is unavailable": return "会議を利用できません。";
-            case "Meeting notes already use a different model selection": return "この会議の議事録とタスクには、別のエージェント、モデル、または推論レベルが選択されています。";
             default: return null;
         }
     }
 
     private static String japanese2(String key) {
         switch (key) {
+            case "Meeting is unavailable": return "会議を利用できません。";
+            case "Meeting notes already use a different model selection": return "この会議の議事録とタスクには、別のエージェント、モデル、または推論レベルが選択されています。";
             case "Meeting notes are unavailable": return "会議の議事録を利用できません。";
             case "Meeting notes require exactly one backend: codex or claude": return "議事録とタスクを作成するには、Codex または Claude Code のいずれかを選択してください。";
             case "Meeting suggestion is unavailable": return "このタスク候補は利用できません。";
@@ -1663,14 +1666,14 @@ final class NativeText {
             case "Review flagged permission rules": return "指摘された権限ルールを確認";
             case "Review or edit the tool input before approving.": return "承認前にツールの入力を確認・編集できます。";
             case "Review uncommitted changes or compare against a branch": return "未コミットの変更をレビュー、またはブランチと比較";
-            case "Review usage cost": return "利用料金を確認";
-            case "Revise Wiki": return "Wiki を改訂";
             default: return null;
         }
     }
 
     private static String japanese3(String key) {
         switch (key) {
+            case "Review usage cost": return "利用料金を確認";
+            case "Revise Wiki": return "Wiki を改訂";
             case "Revised": return "改訂済み";
             case "Revision requests and results": return "改訂の要望と対応結果";
             case "Revision results and summaries are visible to project members": return "改訂結果と要約はプロジェクトメンバーに表示されます";
@@ -1713,13 +1716,12 @@ final class NativeText {
             case "Sending…": return "送信中…";
             case "Server connection": return "サーバー接続";
             case "Server identity (SHA-256)": return "Server identity (SHA-256)";
+            case "Server settings": return "サーバー設定";
             case "Servers": return "サーバー";
             case "Session directory": return "セッションディレクトリ";
             case "Session directory is unavailable": return "セッションディレクトリを利用できません";
             case "Set a goal to keep pursuing": return "継続して取り組む目標を設定";
             case "Settings": return "設定";
-            case "App settings": return "アプリ設定";
-            case "Server settings": return "サーバー設定";
             case "Share this phone": return "このスマートフォンを共有";
             case "Share this phone with adb on the server over wireless debugging, so agents there can install and debug apps on it. While it is shared, the server and every agent and program on it can control the phone.": return "ワイヤレスデバッグを使ってこのスマートフォンをサーバーの adb と共有し、サーバー上のエージェントがアプリをインストール・デバッグできるようにします。共有中は、サーバーとその上のすべてのエージェントやプログラムがこのスマートフォンを操作できます。";
             case "Shared business domain": return "同じ業務ドメイン";
@@ -1870,15 +1872,15 @@ final class NativeText {
             case "Username": return "ユーザー名";
             case "Verifying update...": return "更新を検証中…";
             case "Version history": return "バージョン履歴";
-            case "View": return "表示";
-            case "View name": return "ビュー名";
-            case "Viewed 1 image": return "1枚の画像を表示";
             default: return null;
         }
     }
 
     private static String japanese4(String key) {
         switch (key) {
+            case "View": return "表示";
+            case "View name": return "ビュー名";
+            case "Viewed 1 image": return "1枚の画像を表示";
             case "Viewed {count} images": return "{count}枚の画像を表示";
             case "Viewing a saved version": return "保存済みバージョンを表示中";
             case "Visible columns": return "表示する列";

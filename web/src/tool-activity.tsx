@@ -1075,6 +1075,8 @@ export function TurnResponse({
   locale,
   actions,
   renderUser,
+  onFork,
+  forkDisabled,
 }: {
   parts: TranscriptPart[];
   backend?: Backend;
@@ -1085,6 +1087,8 @@ export function TurnResponse({
   locale?: Locale;
   actions?: ReactNode;
   renderUser?: (parts: TranscriptPart[]) => ReactNode;
+  onFork?: () => void;
+  forkDisabled?: boolean;
 }) {
   const { process, answer, expanded } = turnPresentation(parts, running);
   // A final main reply can precede background-child completion. Keep live
@@ -1106,6 +1110,8 @@ export function TurnResponse({
             text={answer}
             timestamp={timestamp}
             locale={locale}
+            onFork={running ? undefined : onFork}
+            forkDisabled={forkDisabled}
             t={t}
           />
         </div>

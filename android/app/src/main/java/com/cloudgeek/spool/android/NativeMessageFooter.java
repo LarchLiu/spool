@@ -12,8 +12,27 @@ import java.util.TimeZone;
 /** Shared native MessageFooter, including failure feedback and scoped copy-state timers. */
 final class NativeMessageFooter extends LinearLayout {
     interface Copy { void write(String text); }
+
+    /** 聊天级状态只更新已挂载的按钮，不触发历史行或 Markdown 重绑定。 */
+    static final class ForkState {
+        private final java.util.Set<NativeMessageFooter> mounted = new java.util.HashSet<>();
+        private boolean disabled;
+
+        boolean disabled() { return disabled; }
+
+        void disabled(boolean value) {
+            if (disabled == value) return;
+            disabled = value;
+            for (NativeMessageFooter footer : mounted) footer.updateForkDisabled();
+        }
+    }
+
     final TextView author, time;
     final NativeUi.IconButton copy;
+    private NativeUi.IconButton fork;
+    private Runnable forkAction;
+    private ForkState forkState;
+    private boolean forkDisabled;
     private final NativeUi ui;
     private final boolean mine;
     private final Runnable reset;
@@ -70,6 +89,38 @@ final class NativeMessageFooter extends LinearLayout {
     void bindText(String value) {
         text = value;
         if (copy.isEnabled() != !value.isEmpty()) copy.setEnabled(!value.isEmpty());
+    }
+
+    void forkState(ForkState state) {
+        if (forkState != state) {
+            if (forkState != null) forkState.mounted.remove(this);
+            forkState = state;
+            if (state != null && isAttachedToWindow()) state.mounted.add(this);
+        }
+        updateForkDisabled();
+    }
+
+    private void updateForkDisabled() {
+        if (fork != null) fork.setEnabled(!(forkState == null ? forkDisabled : forkState.disabled));
+    }
+
+    void fork(Runnable action, boolean disabled) {
+        forkAction = action; forkDisabled = disabled;
+        if (mine || action == null) {
+            if (fork != null && fork.getParent() == this) { removeView(fork); metadataMargins(); }
+            return;
+        }
+        if (fork == null) {
+            fork = ui.icon("git-fork", 13, ui.t("Fork from here"), () -> { if (forkAction != null) forkAction.run(); });
+            int gap = ui.dp(28) - ui.dp(13);
+            fork.setPadding(gap / 2, gap / 2, gap - gap / 2, gap - gap / 2);
+            fork.setBackground(ui.states(0, 6, 0, ui.soft, 0));
+        }
+        if (fork.getParent() != this) {
+            addView(fork, indexOfChild(copy) + 1, new LayoutParams(ui.dp(28), ui.dp(28)));
+            metadataMargins();
+        }
+        updateForkDisabled();
     }
 
     void resetFeedback() {
@@ -168,7 +219,15 @@ final class NativeMessageFooter extends LinearLayout {
         super.onMeasure(widthSpec, heightSpec);
     }
 
+    @Override protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        if (forkState != null) forkState.mounted.add(this);
+        // 虚拟化缓存可能跳过绑定，重新挂载时必须读取当前聊天状态。
+        updateForkDisabled();
+    }
+
     @Override protected void onDetachedFromWindow() {
+        if (forkState != null) forkState.mounted.remove(this);
         visible = false;
         watchCalendar();
         resetFeedback();

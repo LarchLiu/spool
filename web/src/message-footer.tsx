@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useState, type ReactNode } from "react";
-import { Check, Copy, CircleAlert } from "lucide-react";
+import { Check, Copy, CircleAlert, GitFork } from "lucide-react";
 import type { Translator } from "./i18n.js";
 import type { Locale } from "./preferences.js";
 import { copyMessageText } from "./copy-text.js";
@@ -106,6 +106,8 @@ export function MessageFooter({
   timestamp,
   locale = "en",
   leading,
+  onFork,
+  forkDisabled,
   t,
 }: {
   role: "user" | "assistant";
@@ -114,6 +116,8 @@ export function MessageFooter({
   timestamp?: number;
   locale?: Locale;
   leading?: ReactNode;
+  onFork?: () => void;
+  forkDisabled?: boolean;
   t: Translator;
 }) {
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">(
@@ -162,6 +166,18 @@ export function MessageFooter({
       >
         <Icon size={13} aria-hidden="true" />
       </button>
+      {role === "assistant" && onFork && (
+        <button
+          type="button"
+          className="message-fork"
+          aria-label={t("Fork from here")}
+          title={t("Fork from here")}
+          disabled={forkDisabled}
+          onClick={onFork}
+        >
+          <GitFork size={13} aria-hidden="true" />
+        </button>
+      )}
       {role === "assistant" && timeLabel}
       <span className="message-copy-status" role="status">
         {copyState !== "idle" ? copyLabel : ""}

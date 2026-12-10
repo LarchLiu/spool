@@ -535,12 +535,12 @@ func (s *Store) readVoiceRecords(chat chatmodel.Session) ([]*storedVoiceRecord, 
 }
 
 type voiceInput struct {
-	turn       *chatmodel.Turn
-	parts      []chatmodel.Part
-	textIndex  int
-	id, digest string
-	occurrence int
-	opener     bool
+	turn                 *chatmodel.Turn
+	parts                []chatmodel.Part
+	textIndex            int
+	id, nativeID, digest string
+	occurrence           int
+	opener               bool
 }
 
 // Count every input (including inputs that already have a voice association)
@@ -561,7 +561,7 @@ func voiceInputs(chat *chatmodel.Session) []voiceInput {
 				idx = span[0] + textAt
 			}
 			inputs = append(inputs, voiceInput{turn: turn, parts: input, textIndex: idx,
-				id: input[0].InputID, digest: digest, occurrence: occurrences[digest], opener: span[0] == 0})
+				id: input[0].InputID, nativeID: input[0].NativeInputID, digest: digest, occurrence: occurrences[digest], opener: span[0] == 0})
 		}
 	}
 	return inputs
@@ -721,7 +721,7 @@ func (s *Store) forkVoiceSnapshot(ctx context.Context, chat chatmodel.Session, s
 // inputs in a single turn, while the converted Claude file gives each one a new
 // UUID/turn (and vice versa for new Codex turns). Match the actual decoded user
 // inputs, then bind the copy to the destination's identities, not the source's.
-func (s *Store) prepareForkVoices(ctx context.Context, source chatmodel.Session, transcript *agent.SessionTranscript, fork *chatmodel.Session) ([]storedVoiceRecord, error) {
+func (s *Store) prepareForkVoices(ctx context.Context, source chatmodel.Session, transcript *agent.SessionTranscript, fork *chatmodel.Session, nativeIDs ...map[string]string) ([]storedVoiceRecord, error) {
 	var hasVoice bool
 	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM voice_messages WHERE session_id=? AND turn_id<>'')`, source.ID).Scan(&hasVoice); err != nil || !hasVoice {
 		return nil, err
@@ -730,10 +730,28 @@ func (s *Store) prepareForkVoices(ctx context.Context, source chatmodel.Session,
 	if err != nil {
 		return nil, err
 	}
+	// 显示归属会改写 InputID，剥离看板前缀还会清空 NativeInputID。
+	// 先按原生正文中的文本位置保存身份；归属不改变这些 part 的位置。
+	var nativeInputs map[int]string
+	if len(nativeIDs) > 0 && source.Backend == fork.Backend {
+		nativeInputs = map[int]string{}
+		for i, part := range original.Transcript.Parts {
+			if part.Role == "user" && part.Kind == "text" {
+				nativeInputs[i] = part.NativeInputID
+			}
+		}
+	}
 	if err := s.attributeTurnsContext(ctx, &original); err != nil {
 		return nil, err
 	}
 	origin := voiceInputs(&original)
+	for i := range origin {
+		if origin[i].textIndex >= 0 {
+			if id, ok := nativeInputs[origin[i].turn.PartStart+origin[i].textIndex]; ok {
+				origin[i].nativeID = id
+			}
+		}
+	}
 	if !slices.ContainsFunc(origin, func(input voiceInput) bool { return inputVoice(input) != nil }) {
 		return nil, nil
 	}
@@ -743,7 +761,7 @@ func (s *Store) prepareForkVoices(ctx context.Context, source chatmodel.Session,
 	}
 	fork.NativeSessionPath = copied.NativeSessionPath
 	target := voiceInputs(&copied)
-	mapping := forkVoiceInputs(origin, target, source.Backend != fork.Backend)
+	mapping := forkVoiceInputs(origin, target, source.Backend != fork.Backend, nativeIDs...)
 	var records []storedVoiceRecord
 	for i, input := range origin {
 		voice := inputVoice(input)
@@ -776,23 +794,11 @@ func inputVoice(input voiceInput) *chatmodel.VoiceMessage {
 	return nil
 }
 
-func forkVoiceInputs(from, to []voiceInput, converted bool) []int {
+func forkVoiceInputs(from, to []voiceInput, converted bool, nativeIDs ...map[string]string) []int {
 	mapping := make([]int, len(from))
 	for i := range mapping {
 		mapping[i] = -1
 	}
-	// If the full message sequences match, position disambiguates duplicate
-	// prompts even when conversion changes which logical turns own them.
-	if len(from) == len(to) && slices.EqualFunc(from, to, func(a, b voiceInput) bool {
-		return a.digest == b.digest && a.digest != ""
-	}) {
-		for i := range mapping {
-			mapping[i] = i
-		}
-		return mapping
-	}
-	// An old or compacted provider history may omit some inputs. Match only a
-	// signature present once on both sides; don't slide a duplicate forward.
 	unique := func(inputs []voiceInput, key func(voiceInput) string) map[string]int {
 		out := map[string]int{}
 		for i, input := range inputs {
@@ -809,20 +815,61 @@ func forkVoiceInputs(from, to []voiceInput, converted bool) []int {
 		return out
 	}
 	used := make([]bool, len(to))
-	matchUnique := func(key func(voiceInput) string) {
-		target := unique(to, key)
-		for value, i := range unique(from, key) {
-			if j, ok := target[value]; ok && i >= 0 && j >= 0 && mapping[i] < 0 && !used[j] {
+	matchUnique := func(sourceKey, targetKey func(voiceInput) string, eligible func(int) bool) {
+		target := unique(to, targetKey)
+		for value, i := range unique(from, sourceKey) {
+			if j, ok := target[value]; ok && i >= 0 && j >= 0 && mapping[i] < 0 && !used[j] && eligible(i) {
 				mapping[i] = j
 				used[j] = true
 			}
 		}
 	}
-	matchUnique(func(input voiceInput) string { return input.digest })
+	allowFallback := func(i int) bool {
+		// 明确的原生重映射中，已知身份未命中表示未复制或无法确认，正文不能推翻身份。
+		// Codex 不返回重映射，其历史可使用不同 item ID，保留原有的唯一正文回退。
+		return converted || len(nativeIDs) == 0 || nativeIDs[0] == nil || from[i].nativeID == ""
+	}
+	if !converted && len(nativeIDs) > 0 {
+		// 原生 fork 可用确认的输入和所属 turn 身份消歧，不依赖重复正文。
+		// Codex 的 nil 映射在此阶段仅匹配两个 snapshot 中实际相同的原生身份。
+		identity := func(input voiceInput, ids map[string]string) string {
+			if input.turn == nil {
+				return ""
+			}
+			turn, id := input.turn.NativeTurnID, input.nativeID
+			if ids != nil {
+				turn, id = ids[turn], ids[id]
+			}
+			if turn == "" || id == "" {
+				return ""
+			}
+			return turn + "\x00" + id
+		}
+		matchUnique(func(input voiceInput) string { return identity(input, nativeIDs[0]) },
+			func(input voiceInput) string { return identity(input, nil) }, func(int) bool { return true })
+	}
+	// If the full message sequences match, position disambiguates duplicate
+	// prompts even when conversion changes which logical turns own them.
+	if len(from) == len(to) && slices.EqualFunc(from, to, func(a, b voiceInput) bool {
+		return a.digest == b.digest && a.digest != ""
+	}) {
+		for i := range mapping {
+			if mapping[i] < 0 && !used[i] && allowFallback(i) {
+				mapping[i] = i
+				used[i] = true
+			}
+		}
+		return mapping
+	}
+	// An old or compacted provider history may omit some inputs. Match only a
+	// signature present once on both sides; don't slide a duplicate forward.
+	digest := func(input voiceInput) string { return input.digest }
+	matchUnique(digest, digest, allowFallback)
 	if converted {
 		// Conversion can drop provider-only attachments. Fall back only
 		// when the text identifies exactly one input in each whole history.
-		matchUnique(func(input voiceInput) string { return strings.TrimSpace(inputText(input.parts)) })
+		text := func(input voiceInput) string { return strings.TrimSpace(inputText(input.parts)) }
+		matchUnique(text, text, allowFallback)
 	}
 	return mapping
 }

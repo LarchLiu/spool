@@ -27,13 +27,15 @@ type AgentRequest struct {
 	WritableDirectories []string
 	NativeSessionID     string
 	NativeSessionPath   string
-	Prompt              string
-	Model               string
-	ReasoningEffort     string
-	PermissionMode      string
-	Attachments         []chatmodel.AgentAttachment
-	Files               []chatmodel.AgentAttachment
-	Approve             chatmodel.ApprovalHandler
+	// ForkThroughTurn is a native turn identity, inclusive; empty forks all history.
+	ForkThroughTurn string
+	Prompt          string
+	Model           string
+	ReasoningEffort string
+	PermissionMode  string
+	Attachments     []chatmodel.AgentAttachment
+	Files           []chatmodel.AgentAttachment
+	Approve         chatmodel.ApprovalHandler
 	// SummaryOnly uses a fresh, non-persistent session with no write grants.
 	SummaryOnly bool
 	// NotesOnly summarizes an untrusted transcript in a fresh, restricted

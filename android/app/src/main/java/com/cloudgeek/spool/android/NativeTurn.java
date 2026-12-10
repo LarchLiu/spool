@@ -26,6 +26,8 @@ final class NativeTurn extends LinearLayout {
     private Object bound;
     private NativeTurnPresentation presentation;
     private Runnable activityRowsChanged;
+    private Runnable forkAction;
+    private boolean forkDisabled;
 
     NativeTurn(NativeUi ui, JSONArray parts, int start, int end, JSONObject turn,
             boolean chinese, Consumer<String> open) {
@@ -103,6 +105,7 @@ final class NativeTurn extends LinearLayout {
                     () -> new NativeMessage(ui, value.answer, false, null, current.optLong("finished_at"), ui.chinese, open));
             message.bindSource(value.answer); message.bindActions(value.actions);
             message.footer.bindTimestamp(current.optLong("finished_at"));
+            message.footer.fork(running ? null : forkAction, forkDisabled);
         } else if (value.answer.isEmpty() && value.actions.length() > 0 && activityRowsChanged == null) {
             NativeTurnActions audit = (NativeTurnActions) children.use("actions", "actions", () -> new NativeTurnActions(ui));
             audit.bind(value.actions);
@@ -116,6 +119,12 @@ final class NativeTurn extends LinearLayout {
     }
 
     void userInput(NativeActivityList.UserInput input) { activity.userInput(input); }
+
+    void fork(Runnable action, boolean disabled) {
+        forkAction = action; forkDisabled = disabled;
+        for (int i = 0; i < getChildCount(); i++) if (getChildAt(i) instanceof NativeMessage)
+            ((NativeMessage) getChildAt(i)).footer.fork(running ? null : action, disabled);
+    }
 
     void activityRowsChanged(Runnable changed) {
         activityRowsChanged = changed; activity.rowsChanged(changed);

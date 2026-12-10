@@ -20,8 +20,8 @@ func recordKanbanSteeringContext(tx *sql.Tx, chat, input, prefix string) error {
 	return err
 }
 
-// Native provider forks retain the identities of copied messages. Copy confirmed
-// display receipts only, without inheriting actor identities or permissions.
+// Copy confirmed display receipts without inheriting actor identities or
+// permissions. Providers that regenerate message UUIDs remap these afterwards.
 func copyKanbanSteeringContexts(tx *sql.Tx, source, destination chatmodel.Session) error {
 	_, err := tx.Exec(`INSERT INTO kanban_steer_contexts(session_id,input_id,prefix_hash,prefix_bytes,inherited,alias_input_id,alias_turn_id)
 		SELECT ?,k.input_id,k.prefix_hash,k.prefix_bytes,1,
@@ -34,6 +34,44 @@ func copyKanbanSteeringContexts(tx *sql.Tx, source, destination chatmodel.Sessio
 		LEFT JOIN turn_actors t ON t.session_id=i.session_id AND t.turn_id=i.turn_id
 		WHERE k.session_id=? AND (k.inherited OR (i.consumed=1 AND (t.native_session_id='' OR t.native_session_id=?)))`, destination.ID, source.ID, source.NativeSessionID)
 	return err
+}
+
+func remapForkSteeringContexts(tx *sql.Tx, chat string, ids map[string]string) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	rows, err := tx.Query(`SELECT input_id,alias_input_id,alias_turn_id FROM kanban_steer_contexts WHERE session_id=?`, chat)
+	if err != nil {
+		return err
+	}
+	type identity struct{ input, turn string }
+	remapped := map[string]identity{}
+	for rows.Next() {
+		var input, alias, turn string
+		if err := rows.Scan(&input, &alias, &turn); err != nil {
+			rows.Close()
+			return err
+		}
+		copied := ids[input]
+		if copied == "" {
+			copied = ids[alias]
+		}
+		// 输入 alias 必须保留映射后的所属 native turn，不能仅凭正文匹配。
+		if copied != "" && ids[turn] != "" {
+			remapped[input] = identity{copied, ids[turn]}
+		}
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return err
+	}
+	for input, copied := range remapped {
+		if _, err := tx.Exec(`UPDATE kanban_steer_contexts SET alias_input_id=?,alias_turn_id=? WHERE session_id=? AND input_id=?`, copied.input, copied.turn, chat, input); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func steeringPrefixHash(text string) string {

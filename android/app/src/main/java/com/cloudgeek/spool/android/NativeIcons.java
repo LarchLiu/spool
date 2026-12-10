@@ -77,6 +77,7 @@ final class NativeIcons {
             case "check": resource = R.drawable.web_icon_check; break;
             case "command": resource = R.drawable.web_icon_command; break;
             case "copy": resource = R.drawable.web_icon_copy; break;
+            case "git_fork": resource = R.drawable.web_icon_git_fork; break;
             case "clipboard_paste": resource = R.drawable.web_icon_clipboard_paste; break;
             case "code_xml": resource = R.drawable.web_icon_code_xml; break;
             case "circle_alert": resource = R.drawable.web_icon_circle_alert; break;

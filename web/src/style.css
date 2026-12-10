@@ -2120,6 +2120,7 @@ input[type="checkbox"]:disabled {
   font-variant-numeric: tabular-nums;
 }
 .message-copy,
+.message-fork,
 .markdown-code-copy {
   display: grid;
   place-items: center;
@@ -2133,6 +2134,7 @@ input[type="checkbox"]:disabled {
   color: inherit;
 }
 .message-copy:hover:not(:disabled),
+.message-fork:hover:not(:disabled),
 .markdown-code-copy:hover:not(:disabled) {
   background: var(--soft);
   color: var(--text);

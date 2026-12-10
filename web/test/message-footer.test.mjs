@@ -53,6 +53,31 @@ test("delivery status precedes the author and timestamp in the same footer", () 
   assert.ok(html.indexOf('class="message-author"') < html.indexOf("<time"));
 });
 
+test("assistant fork is beside copy and before time, with an independent disabled state", () => {
+  for (const disabled of [false, true]) {
+    const html = renderToStaticMarkup(createElement(MessageFooter, {
+      role: "assistant", text: "Answer", timestamp, t, onFork() {}, forkDisabled: disabled,
+    }));
+    assert.ok(html.indexOf('aria-label="Copy message"') < html.indexOf('aria-label="Fork from here"'));
+    assert.ok(html.indexOf('aria-label="Fork from here"') < html.indexOf("<time"));
+    assert.match(html, /lucide-git-fork/);
+    const button = html.match(/<button[^>]*aria-label="Fork from here"[^>]*>/)[0];
+    assert.equal(button.includes('disabled=""'), disabled);
+  }
+  for (const role of ["user", "assistant"]) {
+    const html = renderToStaticMarkup(createElement(MessageFooter, { role, text: "Text", t, ...(role === "user" ? { onFork() {} } : {}) }));
+    assert.doesNotMatch(html, /Fork from here/);
+  }
+});
+
+test("running answers and replies without an answer have no fork action", () => {
+  for (const [running, parts] of [[true, [{ role: "assistant", kind: "text", phase: "final_answer", text: "Partial" }]],
+    [false, [{ role: "assistant", kind: "thinking", text: "Process" }]]]) {
+    const html = renderToStaticMarkup(createElement(TurnResponse, { parts, running, summary: "Worked", t, onFork() {} }));
+    assert.doesNotMatch(html, /Fork from here/);
+  }
+});
+
 test("message times follow the viewer locale and omit missing or invalid timestamps", (context) => {
   context.mock.timers.enable({ apis: ["Date"], now: timestamp });
   for (const locale of ["en", "zh-CN", "ja"]) {
