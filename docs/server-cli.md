@@ -62,11 +62,14 @@ command such as `config show` is the first to open the data directory after an
 upgrade, it also performs the [one-time retired data cleanup](deployment.md#running-the-service).
 
 Saved proxy settings apply to Spool's shared HTTP clients and the proxy
-environment passed to external tools, including `gh`, agent CLIs and install
-tools. If that policy cannot be loaded, local administration and the local Web
-service remain available for inspection and repair. External HTTP requests and
-new network-capable tool launches fail until a valid policy is applied;
-loopback HTTP remains available. New proxy URLs are validated before saving.
+environment passed to external tools, including Git's HTTP(S) remote operations
+(fetch, push, clone, pull, ls-remote, remote update and submodule downloads),
+`gh`, agent CLIs and install tools. Git remotes using SSH follow SSH's own proxy
+configuration, such as `ProxyCommand` or `ProxyJump`. If that policy cannot be
+loaded, local administration and the local Web service remain available for
+inspection and repair. External HTTP requests and new network-capable tool
+launches fail until a valid policy is applied; loopback HTTP remains available.
+New proxy URLs are validated before saving.
 Saving an unavailable system-proxy mode keeps it selected and blocks outbound
 requests instead of falling back to direct access.
 

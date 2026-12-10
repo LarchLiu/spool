@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"spool/internal/netproxy"
 )
 
 func workspaceGitIndex(ctx context.Context, directory string) string {
@@ -350,6 +352,22 @@ func runWorkspaceGitOperationWithIndex(ctx context.Context, directory, message, 
 		if !strings.HasPrefix(name, "GIT_") || name == "GIT_SSH" || name == "GIT_SSH_COMMAND" || name == "GIT_SSH_VARIANT" {
 			cmd.Env = append(cmd.Env, entry)
 		}
+	}
+	// Apply the live policy at the launch boundary, including hooks and Git's
+	// nested commands. Keep only known local operations available when the
+	// policy needs repair; new remote operations must not bypass it.
+	env, err := netproxy.Environment(cmd.Env)
+	if err != nil {
+		if len(args) == 0 {
+			return err
+		}
+		switch args[0] {
+		case "add", "rm", "reset", "restore", "commit", "branch", "read-tree":
+		default:
+			return err
+		}
+	} else {
+		cmd.Env = env
 	}
 	cmd.Env = append(cmd.Env, "GIT_TERMINAL_PROMPT=0", "GIT_LITERAL_PATHSPECS=1", "GIT_EDITOR=true", "SSH_ASKPASS_REQUIRE=never")
 	if index != "" {
