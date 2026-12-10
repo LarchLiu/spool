@@ -151,6 +151,7 @@ async function libraryBrowser(context) {
   });
   context.after(() => browser.close());
   const page = await browser.newPage();
+  page.setDefaultTimeout(10_000);
   await page.goto(
     `http://127.0.0.1:${server.httpServer.address().port}/library-regression`,
   );
@@ -161,6 +162,8 @@ async function libraryBrowser(context) {
 test(
   "Library keeps each resource and creation draft, with independent pending saves and live references",
   {
+    // Cold Vite optimization, browser startup and the full flow share this budget.
+    timeout: 30_000,
     skip:
       !process.env.CHROME_BIN &&
       "Set CHROME_BIN to run the real-browser draft regression",
