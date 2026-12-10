@@ -240,6 +240,19 @@ func TestFailedWebApplyRestoresOldListenerWithoutStoppingCore(t *testing.T) {
 	}
 	defer occupied.Close()
 	settings.Port = occupied.Addr().(*net.TCPAddr).Port
+	previousListen := service.openTCPListener
+	if previousListen == nil {
+		previousListen = net.Listen
+	}
+	service.openTCPListener = func(network, address string) (net.Listener, error) {
+		if address == settings.Address() {
+			if listener, err := net.Listen("tcp", originalAddress); err == nil {
+				_ = listener.Close()
+				t.Error("the original Web port was released before the replacement could bind")
+			}
+		}
+		return previousListen(network, address)
+	}
 	if err := service.SaveSettings(settings); err != nil {
 		t.Fatal(err)
 	}

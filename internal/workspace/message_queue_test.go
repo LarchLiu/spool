@@ -248,6 +248,19 @@ func TestQueuedVoiceEditRepairsDeletedKanbanReference(t *testing.T) {
 			}
 			f.post(t, "messages", map[string]string{"message": "Finish", "delivery": "steer"}, http.StatusAccepted)
 			f.settled(t, 1)
+			// The provider can finish before automatic queue validation restores
+			// the rejected entry. Wait for the editable failed queue state too.
+			deadline := time.Now().Add(8 * time.Second)
+			for {
+				queued := f.snapshot().Queued
+				if len(queued) == 1 && queued[0].ID == original.ID && queued[0].SendError != "" {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("queued voice did not reach its failed editable state: %+v", queued)
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
 			response := apiRequest(f.app, http.MethodPost, "/api/chats/"+f.chat.ID+"/queue",
 				`{"id":"`+original.ID+`","action":"voice_draft"}`, f.cookie, f.csrf)
 			var draft queuedVoiceDraft

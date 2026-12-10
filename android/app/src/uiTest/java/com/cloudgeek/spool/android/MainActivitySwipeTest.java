@@ -202,13 +202,15 @@ public class MainActivitySwipeTest {
                 assertNotNull(prepared); assertNull(prepared.getParent());
                 assertTrue(prepared.getWidth() > 0); assertFalse(prepared.chatRows.isEmpty());
                 NativeChatLink row = prepared.chatRows.get(0);
-                long textSets = NativeTextView.textSets;
+                android.text.Layout titleLayout = row.title.getLayout();
+                CharSequence title = row.title.getText();
                 long down = SystemClock.uptimeMillis();
                 touch(root, down, 0, MotionEvent.ACTION_DOWN, 100, 300);
                 touch(root, down, 100, MotionEvent.ACTION_MOVE, 140, 300);
                 assertSame(prepared, h.get("sidebar")); assertNull(h.get("preparedSidebar"));
                 assertSame("The first drag must not recreate navigation rows", row, prepared.chatRows.get(0));
-                assertEquals("The first drag must not typeset the navigation again", textSets, NativeTextView.textSets);
+                assertSame("The first drag keeps the prepared title document", title, row.title.getText());
+                assertSame("The first drag keeps the measured title layout", titleLayout, row.title.getLayout());
                 layout(root);
                 NativeDrawer drawer = h.get("drawer");
                 assertEquals(-drawer.sheet.getWidth() + 40, drawer.sheet.getTranslationX(), .01f);

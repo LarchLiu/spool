@@ -471,7 +471,11 @@ public class MainActivityTranscriptTest {
             turn.put("pending_approval",new JSONObject().put("id","approval-two").put("title","New review")); show(h,value); Button current=textButton(h.get("historyContent"),"Allow once");
             old.performClick(); assertTrue(h.io.jobs.isEmpty()); current.performClick(); assertEquals(1,h.io.jobs.size()); h.io.run();
             List<String> call=MainActivityGoalTest.ShadowClient.calls.get(0); assertEquals("/api/chats/chat-one/approvals",call.get(1)); assertEquals("approval-two",new JSONObject(call.get(2)).getString("id"));
-            ReflectionHelpers.callInstanceMethod(h.activity,"openChat",ReflectionHelpers.ClassParameter.from(String.class,"other-chat")); current.performClick(); assertTrue(h.io.jobs.isEmpty());
+            ReflectionHelpers.callInstanceMethod(h.activity,"openChat",ReflectionHelpers.ClassParameter.from(String.class,"other-chat"));
+            int pendingReads = h.io.jobs.size(), requests = MainActivityGoalTest.ShadowClient.calls.size();
+            current.performClick();
+            assertEquals("Retired approval cannot enqueue work for the new chat", pendingReads, h.io.jobs.size());
+            assertEquals(requests, MainActivityGoalTest.ShadowClient.calls.size());
         }
     }
     private Button textButton(View parent,String value) { for(Button button:views(parent,Button.class))if(button.getText().toString().equals(value))return button; throw new AssertionError(value); }

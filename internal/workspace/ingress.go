@@ -60,6 +60,18 @@ func (s *Service) startWebLocked(settings Settings) error {
 
 func (s *Service) restartWebLocked(settings Settings) error {
 	previous := s.activeSettings
+	if s.web != nil && settings.WebEnabled && previous.Port != settings.Port {
+		// A different port can bind before the working entry is closed. A
+		// failed change must not expose its old port to another listener.
+		old := s.web
+		if err := s.startWebLocked(settings); err != nil {
+			s.webError = err.Error()
+			return err
+		}
+		old.close()
+		s.webError = ""
+		return nil
+	}
 	s.web.close()
 	s.web = nil
 	if err := s.startWebLocked(settings); err != nil {
