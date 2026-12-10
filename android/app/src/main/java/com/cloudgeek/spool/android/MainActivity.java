@@ -3848,7 +3848,7 @@ public final class MainActivity extends Activity {
                 : serverProfiles.active() == null ? new JSONObject() : serverProfiles.active().account;
         target.connection(account, action, pending);
         target.meetingRecording(visibleMeeting());
-        target.localRecordingsAvailable(meetingCapture.ownsQueue(meetingLogin()));
+        target.localRecordingsAvailable(!meetingCapture.pendingRecordings(meetingLogin()).isEmpty());
         target.notifications(showWorkspace ? sessionNotifications : new NativeSessionNotifications());
         target.bind(signedIn ? person(user.optString("id")) : new JSONObject(), showWorkspace ? projects : new JSONArray(),
                 showWorkspace ? chats : new JSONArray(), showWorkspace ? projectID : "", showWorkspace ? chatID : "",
@@ -7084,14 +7084,16 @@ public final class MainActivity extends Activity {
             NativeMeetingCapture.Snapshot current = live != null && live.scope().project().equals(projectID) ? live : null;
             workspaceHeader.meetingPulse.bind(current, () -> openMeetings(projectID, ""));
         }
-        boolean ownsQueue = meetingCapture != null && meetingCapture.ownsQueue(meetingLogin());
+        NativeMeetingNetwork.Login login = meetingLogin();
+        boolean ownsQueue = meetingCapture != null && meetingCapture.ownsQueue(login);
+        boolean hasPendingRecordings = ownsQueue && !meetingCapture.pendingRecordings(login).isEmpty();
         if (sidebar != null) {
             sidebar.meetingRecording(live);
-            sidebar.localRecordingsAvailable(ownsQueue);
+            sidebar.localRecordingsAvailable(hasPendingRecordings);
         }
         if (preparedSidebar != null) {
             preparedSidebar.meetingRecording(live);
-            preparedSidebar.localRecordingsAvailable(ownsQueue);
+            preparedSidebar.localRecordingsAvailable(hasPendingRecordings);
         }
         if (!ownsQueue) closeLocalRecordings();
     }
