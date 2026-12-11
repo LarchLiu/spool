@@ -44,6 +44,13 @@ func (p *panel) probeLibrarySettings(ctx context.Context, view *mygo.WebView, re
 			return err
 		}
 	}
+	script, err := os.Stat(filepath.Join(directory, "scripts", "check.sh"))
+	if err != nil {
+		return err
+	}
+	// Windows does not expose POSIX executable bits. Import must preserve the
+	// fixture's actual file mode, then keep that marker when SKILL.md is edited.
+	executable := script.Mode()&0111 != 0
 	steps := []struct{ name, script, ready string }{
 		{"打开 Library", `document.querySelector('[data-section="Library"]').click();
 			window.smokeLibraryErrors = [];
@@ -61,9 +68,9 @@ func (p *panel) probeLibrarySettings(ctx context.Context, view *mygo.WebView, re
 		{"填写不同的显示名", `const section = smokeLibraryEditor(); smokeSetInput(section.querySelector('input'), '项目检查'); smokeSetInput(section.querySelectorAll('input')[1], '显示描述'); smokeSetTextarea(section.querySelector('textarea'), '---\nname: project-check\ndescription: Native description\n---\nOn-demand instructions\n');`, `return smokeLibraryEditor().querySelector('input').value === '项目检查';`},
 		{"保存 Skill", `smokeLibraryEditor().querySelector('form').requestSubmit();`, `return (await mygo.call('DesktopSettings.Snapshot')).library.length === 2 && smokeLibraryReady();`},
 		{"导入完整目录", fmt.Sprintf(`smokeSetInput(smokeLibraryEditor().querySelectorAll('input')[2], %q);`, directory), `return smokeLibraryEditor().querySelector('textarea').disabled;`},
-		{"保存导入", `smokeLibraryEditor().querySelector('form').requestSubmit();`, `const snapshot = await mygo.call('DesktopSettings.Snapshot'); const id = snapshot.library.find(item => item.kind === 'skill').id; const detail = (await mygo.call('DesktopSettings.Execute', {kind: 'read-library', target: id})).library_detail; return detail.skill.name === 'imported-check' && detail.skill.files.some(file => file.path === 'scripts/check.sh' && file.executable) && !smokeLibraryEditor().querySelector('textarea').disabled && smokeLibraryReady();`},
+		{"保存导入", `smokeLibraryEditor().querySelector('form').requestSubmit();`, fmt.Sprintf(`const snapshot = await mygo.call('DesktopSettings.Snapshot'); const id = snapshot.library.find(item => item.kind === 'skill').id; const detail = (await mygo.call('DesktopSettings.Execute', {kind: 'read-library', target: id})).library_detail; return detail.skill.name === 'imported-check' && detail.skill.files.some(file => file.path === 'scripts/check.sh' && !!file.executable === %t) && !smokeLibraryEditor().querySelector('textarea').disabled && smokeLibraryReady();`, executable)},
 		{"编辑导入正文", `smokeSetTextarea(smokeLibraryEditor().querySelector('textarea'), '---\nname: imported-check\ndescription: Inspect only when needed\n---\nUpdated on-demand instructions\n');`, `return smokeLibraryEditor().querySelector('textarea').value.includes('Updated');`},
-		{"保存并保留其他资源", `smokeLibraryEditor().querySelector('form').requestSubmit();`, `const snapshot = await mygo.call('DesktopSettings.Snapshot'); const id = snapshot.library.find(item => item.kind === 'skill').id; const detail = (await mygo.call('DesktopSettings.Execute', {kind: 'read-library', target: id})).library_detail; return detail.skill.files.some(file => file.path === 'scripts/check.sh' && file.executable) && atob(detail.skill.files.find(file => file.path === 'SKILL.md').content).includes('Updated') && smokeLibraryReady();`},
+		{"保存并保留其他资源", `smokeLibraryEditor().querySelector('form').requestSubmit();`, fmt.Sprintf(`const snapshot = await mygo.call('DesktopSettings.Snapshot'); const id = snapshot.library.find(item => item.kind === 'skill').id; const detail = (await mygo.call('DesktopSettings.Execute', {kind: 'read-library', target: id})).library_detail; return detail.skill.files.some(file => file.path === 'scripts/check.sh' && !!file.executable === %t) && atob(detail.skill.files.find(file => file.path === 'SKILL.md').content).includes('Updated') && smokeLibraryReady();`, executable)},
 		{"打开项目", `document.querySelector('[data-section="Projects"]').click();`, `return smokeSettingsReady('Projects');`},
 		{"重开项目编辑器", `const section = document.querySelector('[data-page="Projects"]'); section.querySelector('.settings-back')?.click();`, `return !!document.querySelector('[data-page="Projects"] .settings-list-item');`},
 		{"选择项目", `document.querySelector('[data-page="Projects"] .settings-list-item').click();`, `return document.querySelectorAll('[data-page="Projects"] .settings-check-list input').length === 2;`},
@@ -140,7 +147,7 @@ func (p *panel) probeLibrarySettings(ctx context.Context, view *mygo.WebView, re
 	if err := p.probeMCPSettingsForms(ctx, view, report); err != nil {
 		return err
 	}
-	_, err := eval(`const visibleErrors = [...document.querySelectorAll('.settings-error')].filter(element => element.getClientRects().length).map(element => element.textContent.slice(0, 512)); if (window.smokeLibraryErrors.length || visibleErrors.length) throw new Error('Library 页面出现错误: ' + JSON.stringify({events: window.smokeLibraryErrors, visibleErrors}));`)
+	_, err = eval(`const visibleErrors = [...document.querySelectorAll('.settings-error')].filter(element => element.getClientRects().length).map(element => element.textContent.slice(0, 512)); if (window.smokeLibraryErrors.length || visibleErrors.length) throw new Error('Library 页面出现错误: ' + JSON.stringify({events: window.smokeLibraryErrors, visibleErrors}));`)
 	return err
 }
 
