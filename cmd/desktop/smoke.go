@@ -229,15 +229,44 @@ func (p *panel) probeStartupChat(ctx context.Context, report string) error {
 	if err := p.waitChatSettings(ctx, view); err != nil {
 		return err
 	}
-	_, err := p.settingsView.Page().EvalContext(ctx, `
-		await new Promise(resolve => setTimeout(resolve, 250));
-		cancelAnimationFrame(window.smokeSettingsFrame);
-		const frames = window.smokeSettingsFrames;
-		if (frames.length < 2 || frames.some(frame => frame !== frames[0]))
-			throw new Error('Settings selection changed during first entry: ' + JSON.stringify(frames));
-	`)
+	// Capture builds a pending native frame even while the window is occluded.
+	if _, err := p.window.CapturePage(); err != nil {
+		return err
+	}
+	_, err := p.settingsView.Page().EvalContext(ctx, smokeSettingsFirstEntryScript)
 	return err
 }
+
+// A covered or inactive system WebView can pause animation callbacks. Measure
+// both sides of the first reveal explicitly and keep animation samples to catch
+// intermediate changes whenever the renderer is producing frames.
+const smokeSettingsSelectionScript = `
+	window.smokeSettingsFrames = [];
+	window.smokeSampleSettingsFrame = () => {
+		const selected = document.querySelector('.settings-nav-group [aria-current="page"]');
+		const rect = selected?.getBoundingClientRect();
+		window.smokeSettingsFrames.push(JSON.stringify([
+			selected?.dataset.section, rect?.x, rect?.y, rect?.width, rect?.height,
+			selected && getComputedStyle(selected).backgroundColor,
+		]));
+	};
+	const sample = () => {
+		smokeSampleSettingsFrame();
+		window.smokeSettingsFrame = requestAnimationFrame(sample);
+	};
+	if (document.querySelector('.settings-nav-group [aria-current="page"]')?.dataset.section !== 'Service')
+		throw new Error('Service must be selected before Settings is shown');
+	sample();
+`
+
+const smokeSettingsFirstEntryScript = `
+	await new Promise(resolve => setTimeout(resolve, 250));
+	smokeSampleSettingsFrame();
+	cancelAnimationFrame(window.smokeSettingsFrame);
+	const frames = window.smokeSettingsFrames;
+	if (frames.length < 2 || frames.some(frame => frame !== frames[0]))
+		throw new Error('Settings selection changed during first entry: ' + JSON.stringify(frames));
+`
 
 const smokePreloadedSettingsViewportScript = `(expectedWidth, expectedHeight) => {
 	const sidebar = document.querySelector('.settings-sidebar');
@@ -278,21 +307,7 @@ func (p *panel) probePreloadedSettingsViewport(ctx context.Context) error {
 	if err := waitChatChecks(probeContext, expected.view.Page(), fmt.Sprintf("return (%s)(%d, %d);", smokePreloadedSettingsViewportScript, expected.width, expected.height)); err != nil {
 		return fmt.Errorf("preloaded settings: %w", err)
 	}
-	_, err := expected.view.Page().EvalContext(ctx, `
-		window.smokeSettingsFrames = [];
-		const sample = () => {
-			const selected = document.querySelector('.settings-nav-group [aria-current="page"]');
-			const rect = selected?.getBoundingClientRect();
-			window.smokeSettingsFrames.push(JSON.stringify([
-				selected?.dataset.section, rect?.x, rect?.y, rect?.width, rect?.height,
-				selected && getComputedStyle(selected).backgroundColor,
-			]));
-			window.smokeSettingsFrame = requestAnimationFrame(sample);
-		};
-		if (document.querySelector('.settings-nav-group [aria-current="page"]')?.dataset.section !== 'Service')
-			throw new Error('Service must be selected before Settings is shown');
-		sample();
-	`)
+	_, err := expected.view.Page().EvalContext(ctx, smokeSettingsSelectionScript)
 	return err
 }
 
@@ -479,17 +494,60 @@ const smokeSettingsReadyScript = `
 	};
 `
 
+// System WebViews can update activeElement without emitting focus events while
+// occluded. Smoke already injects input events; complete the matching blur event
+// sequence when needed, without submitting a second save after a native blur.
+const smokeInputBlurScript = `
+	window.smokeBlurInput = input => {
+		let blurred = false, focusedOut = false;
+		const onBlur = () => { blurred = true; };
+		const onFocusOut = () => { focusedOut = true; };
+		input.addEventListener('blur', onBlur);
+		input.addEventListener('focusout', onFocusOut);
+		try {
+			input.blur();
+			if (!blurred) input.dispatchEvent(new FocusEvent('blur'));
+			if (!focusedOut) input.dispatchEvent(new FocusEvent('focusout', {bubbles: true}));
+		} finally {
+			input.removeEventListener('blur', onBlur);
+			input.removeEventListener('focusout', onFocusOut);
+		}
+	};
+`
+
+// A background WebView can suspend CSS transition frames. Visual checks sample
+// the settled UI; finish finite transitions and leave ongoing activity alone.
+const smokeFinishAnimationsScript = `
+	window.smokeFinishAnimations = () => {
+		for (const animation of document.getAnimations()) {
+			if (animation.playState !== 'finished' && Number.isFinite(animation.effect?.getComputedTiming().endTime))
+				animation.finish();
+		}
+	};
+`
+
 func smokeSettingsCommand(ctx context.Context, page *mygo.Page, command settingsCommand) error {
 	body, err := json.Marshal(command)
 	if err != nil {
 		return err
 	}
+	var section string
 	err = retrySmokeSettingsCommand(ctx, func() error {
-		_, err := page.EvalContext(ctx, fmt.Sprintf(`return await window.mygo.call('DesktopSettings.Execute', %s);`, body))
+		value, err := page.EvalContext(ctx, fmt.Sprintf(`return await window.mygo.call('DesktopSettings.Execute', %s);`, body))
+		if snapshot, ok := value.(map[string]any); err == nil && ok {
+			section, _ = snapshot["section"].(string)
+		}
 		return err
 	})
 	if err != nil {
 		return fmt.Errorf("%s: %w", command.Kind, err)
+	}
+	// These commands bypass React's queue and snapshot acceptance. Occluded pages
+	// suspend polling, so trigger the existing section refresh after the mutation.
+	if settingsTabAllowed(section) {
+		if err := settingsSection.EmitPage(page, section); err != nil {
+			return fmt.Errorf("%s refresh: %w", command.Kind, err)
+		}
 	}
 	return nil
 }
@@ -533,7 +591,7 @@ func (p *panel) probeSettings(ctx context.Context, report string, history *appup
 	if err := waitChatScript(ctx, page, `return !!document.querySelector('[data-page="Service"] input') && !!document.querySelector('[data-page="Service"] .settings-page-controls:not(:disabled)') && !document.querySelector('.settings-brand, .settings-breadcrumb, .settings-search, .settings-version') && !!document.querySelector('.settings-sidebar-bottom button.icon') && !!document.querySelector('.settings-sidebar-status .settings-status-dot')`); err != nil {
 		return fmt.Errorf("settings render: %w", err)
 	}
-	if _, err := page.EvalContext(ctx, smokeSettingsReadyScript); err != nil {
+	if _, err := page.EvalContext(ctx, smokeSettingsReadyScript+smokeInputBlurScript+smokeFinishAnimationsScript); err != nil {
 		return err
 	}
 	if err := p.probeRelaySettings(ctx, view, report); err != nil {
@@ -577,8 +635,8 @@ func (p *panel) probeSettings(ctx context.Context, report string, history *appup
 	if err := waitChatScript(ctx, page, `return smokeSettingsReady('Service') && (await mygo.call('DesktopSettings.Snapshot')).section === 'Service';`); err != nil {
 		return err
 	}
-	// An inactive WebView can change activeElement without emitting focus/blur.
-	// Give the real page the keyboard before exercising React's blur autosave.
+	// Request native focus when available. Occluded desktop sessions can deny it;
+	// the smoke input driver still exercises React's blur autosave in that case.
 	focused := make(chan struct{})
 	p.window.Update(func() {
 		p.showMainWindow()
@@ -589,9 +647,6 @@ func (p *panel) probeSettings(ctx context.Context, report string, history *appup
 	case <-focused:
 	case <-ctx.Done():
 		return ctx.Err()
-	}
-	if err := waitChatScript(ctx, page, `return document.hasFocus();`); err != nil {
-		return fmt.Errorf("service input page focus: %w", err)
 	}
 	// Inputs autosave on blur; navigation must not drop the save or its command.
 	if _, err := page.EvalContext(ctx, `
@@ -604,7 +659,7 @@ func (p *panel) probeSettings(ctx context.Context, report string, history *appup
 		window.smokeWebPort = input.value === '29876' ? 29877 : 29876;
 		smokeSetInput(input, String(window.smokeWebPort));
 		await new Promise(resolve => setTimeout(resolve, 0));
-		input.blur();
+		smokeBlurInput(input);
 		document.querySelector('[data-section="People"]').click();
 	`); err != nil {
 		return err
@@ -712,13 +767,16 @@ func (p *panel) probeSettings(ctx context.Context, report string, history *appup
 		}
 		if _, err := page.EvalContext(ctx, `
 			await new Promise(resolve => setTimeout(resolve, 200));
+			smokeFinishAnimations();
 			const primary = document.createElement('button'); primary.className = 'send'; document.body.appendChild(primary);
 			const sendColor = getComputedStyle(primary).backgroundColor;
 			const button = document.querySelector('.settings-primary');
 			const toggle = document.querySelector('[data-page="Service"] [role="switch"][aria-checked="true"]');
-			const same = getComputedStyle(button).backgroundColor === sendColor && getComputedStyle(toggle).backgroundColor === sendColor;
+			const buttonColor = getComputedStyle(button).backgroundColor;
+			const toggleColor = getComputedStyle(toggle).backgroundColor;
+			const same = buttonColor === sendColor && toggleColor === sendColor;
 			primary.remove();
-			if (!same) throw new Error('chat and settings primary colors differ');
+			if (!same) throw new Error('chat and settings primary colors differ: ' + JSON.stringify({sendColor, buttonColor, toggleColor}));
 			const ordinary = document.querySelector('[data-page="Service"] .settings-card-actions button:not(.settings-primary)');
 			if (getComputedStyle(ordinary).color !== getComputedStyle(document.querySelector('.desktop-settings-shell')).color) throw new Error('ordinary button text must stay neutral');
 			const scroll = getComputedStyle(document.querySelector('.settings-main'));
@@ -752,8 +810,26 @@ func (p *panel) probeSettings(ctx context.Context, report string, history *appup
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-	if err := waitChatScript(ctx, page, `const main = document.querySelector('.settings-main'); const footer = document.querySelector('.settings-sidebar-bottom').getBoundingClientRect(); const sidebar = document.querySelector('.settings-sidebar').getBoundingClientRect(); return innerWidth <= 840 && main.scrollWidth <= main.clientWidth && document.documentElement.scrollWidth <= innerWidth && Math.abs(footer.bottom - innerHeight) <= 1 && Math.abs(footer.left - sidebar.left) <= 1 && Math.abs(footer.right - sidebar.right) <= 1;`); err != nil {
-		return fmt.Errorf("compact settings layout: %w", err)
+	if _, err := p.window.CapturePage(); err != nil {
+		return err
+	}
+	compactContext, compactCancel := context.WithTimeout(ctx, 5*time.Second)
+	compactErr := waitChatChecks(compactContext, page, `
+		const main = document.querySelector('.settings-main');
+		const footer = document.querySelector('.settings-sidebar-bottom').getBoundingClientRect();
+		const sidebar = document.querySelector('.settings-sidebar').getBoundingClientRect();
+		const checks = {
+			viewport: innerWidth <= 840,
+			content: main.scrollWidth <= main.clientWidth,
+			page: document.documentElement.scrollWidth <= innerWidth,
+			footer: Math.abs(footer.bottom - innerHeight) <= 1 && Math.abs(footer.left - sidebar.left) <= 1 && Math.abs(footer.right - sidebar.right) <= 1,
+		};
+		return {ready: Object.values(checks).every(Boolean), checks, viewport: [innerWidth, innerHeight],
+			width: main.clientWidth, scrollWidth: main.scrollWidth, footer: footer.toJSON(), sidebar: sidebar.toJSON()};
+	`)
+	compactCancel()
+	if compactErr != nil {
+		return fmt.Errorf("compact settings layout: %w", compactErr)
 	}
 	if image, err := view.CapturePage(); err != nil {
 		return err
@@ -803,6 +879,9 @@ func (p *panel) probeSettings(ctx context.Context, report string, history *appup
 	case <-restored:
 	case <-ctx.Done():
 		return ctx.Err()
+	}
+	if _, err := p.window.CapturePage(); err != nil {
+		return err
 	}
 	if _, err := page.EvalContext(ctx, `document.querySelector('[data-apply-service-change="web"]').click();`); err != nil {
 		return err
@@ -933,6 +1012,9 @@ func (p *panel) probeUpdateIndicators(ctx context.Context, view *mygo.WebView, r
 			fixture.Check()
 			p.window.Update(func() { p.sendUpdateAvailability(p.chatView) })
 		}
+		if err := settingsSection.EmitPage(view.Page(), "About"); err != nil {
+			return err
+		}
 		if err := waitChatScript(ctx, view.Page(), fmt.Sprintf(`
 			return !!document.querySelector('[data-section="About"] .update-indicator') === %t;
 		`, available)); err != nil {
@@ -1033,8 +1115,8 @@ func (p *panel) probeThemePicker(ctx context.Context, view *mygo.WebView, report
 	if _, err := page.EvalContext(ctx, `document.querySelector('[data-section="Appearance"]').click();`); err != nil {
 		return err
 	}
-	// Native commands do not update SettingsApp's snapshot. Wait for its poll to
-	// show the reset values before a UI save merges with that snapshot.
+	// Wait for the native command's explicit snapshot refresh before a UI save
+	// merges with the reset values.
 	if err := waitChatChecks(ctx, page, `
 		const section = document.querySelector('[data-page="Appearance"]');
 		const language = section?.querySelector('.custom-select-trigger[aria-haspopup="listbox"]');

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo"
 	"spool/internal/workspace"
@@ -37,10 +38,17 @@ func (p *panel) probeRelaySettings(ctx context.Context, view *mygo.WebView, repo
 		return ctx.Err()
 	}
 	page := view.Page()
-	if err := waitChatScript(ctx, page, `
-		return document.hasFocus() && document.documentElement.lang === 'zh-CN' &&
-			smokeSettingsReady('Service') && !!document.querySelector('input[aria-label="中继 HTTPS 地址"]');
-	`); err != nil {
+	readyContext, readyCancel := context.WithTimeout(ctx, 5*time.Second)
+	err = waitChatChecks(readyContext, page, `
+		const checks = {
+			language: document.documentElement.lang === 'zh-CN',
+			controls: smokeSettingsReady('Service'),
+			address: !!document.querySelector('input[aria-label="中继 HTTPS 地址"]'),
+		};
+		return {ready: Object.values(checks).every(Boolean), checks, focused: document.hasFocus(), visibility: document.visibilityState};
+	`)
+	readyCancel()
+	if err != nil {
 		return err
 	}
 	if _, err := page.EvalContext(ctx, `
@@ -51,7 +59,7 @@ func (p *panel) probeRelaySettings(ctx context.Context, view *mygo.WebView, repo
 		Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'https://relay.example.com');
 		input.dispatchEvent(new Event('input', {bubbles: true}));
 		await new Promise(resolve => setTimeout(resolve, 0));
-		input.blur();
+		smokeBlurInput(input);
 	`); err != nil {
 		return err
 	}

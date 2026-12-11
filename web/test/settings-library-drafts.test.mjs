@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { createElement } from "react";
@@ -12,6 +13,29 @@ import { createTestViteServer } from "./vite-fixture.mjs";
 
 const t = (key, values = {}) =>
   key.replace(/\{(\w+)\}/g, (_, name) => String(values[name] ?? `{${name}}`));
+
+const nativeSmoke = await readFile(
+  new URL("../../cmd/desktop/smoke_library.go", import.meta.url),
+  "utf8",
+);
+const nativeEditor = nativeSmoke.match(
+  /const smokeLibraryEditorScript = `([^`]+)`/,
+)?.[1];
+const settingsSmoke = await readFile(
+  new URL("../../cmd/desktop/smoke.go", import.meta.url),
+  "utf8",
+);
+const nativeReady = settingsSmoke.match(
+  /const smokeSettingsReadyScript = `([^`]+)`/,
+)?.[1];
+
+function nativeLibraryAction(name) {
+  const action = nativeSmoke.match(
+    new RegExp(`\\{"${name}", \\x60([^\\x60]+)\\x60`),
+  )?.[1];
+  assert.ok(action, `native Library smoke action is available: ${name}`);
+  return action;
+}
 
 test("Library references use current project bindings, not the detail snapshot", () => {
   for (const kind of ["mcp", "skill"]) {
@@ -108,7 +132,10 @@ function App() {
     throw new Error("Unexpected command: " + command.kind);
   };
   return h(PendingSettingsProvider, { reveal() {} },
-    h(LibraryPage, { data, run, t }), h(SettingsChanges, { data, run, t }));
+    h("section", { "data-page": "Library" },
+      h("fieldset", { className: "settings-page-controls" },
+        h(LibraryPage, { data, run, t }))),
+    h(SettingsChanges, { data, run, t }));
 }
 createRoot(document.getElementById("root")).render(h(App));
 `;
@@ -158,6 +185,90 @@ async function libraryBrowser(context) {
   await page.locator('[data-entity-id="a"]').waitFor();
   return page;
 }
+
+test(
+  "native Library smoke edits and submits the visible Skill while retaining a hidden MCP editor",
+  {
+    timeout: 30_000,
+    skip:
+      !process.env.CHROME_BIN &&
+      "Set CHROME_BIN to run the native smoke selector regression",
+  },
+  async (context) => {
+    const page = await libraryBrowser(context);
+    assert.ok(nativeEditor);
+    assert.ok(nativeReady);
+    await page.evaluate(nativeReady + nativeEditor);
+    assert.equal(await page.evaluate(() => smokeLibraryReady()), false);
+    await page.locator('[data-entity-id="a"]').click();
+    await page.locator("form:visible").waitFor();
+    assert.equal(await page.evaluate(() => smokeLibraryReady()), true);
+    await page
+      .getByRole("button", { name: "Back to list", exact: true })
+      .click();
+    await page.getByRole("button", { name: "Skills", exact: true }).click();
+    await page.getByRole("button", { name: "New Skill", exact: true }).click();
+    await page.locator("form:visible textarea[required]").waitFor();
+    assert.equal(await page.locator("form").count(), 2);
+    assert.equal(await page.locator("form:visible").count(), 1);
+    await page.evaluate(() => {
+      window.smokeSetInput = (input, value) => {
+        Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          "value",
+        ).set.call(input, value);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      };
+      window.smokeSetTextarea = (input, value) => {
+        Object.getOwnPropertyDescriptor(
+          HTMLTextAreaElement.prototype,
+          "value",
+        ).set.call(input, value);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      };
+    });
+    // Execute the shipped smoke actions against the real React editor.
+    await page.evaluate(nativeLibraryAction("填写不同的显示名"));
+    await page.evaluate(nativeLibraryAction("保存 Skill"));
+    await page.waitForFunction(() =>
+      window.commands.some(
+        (command) =>
+          command.kind === "read-library" && command.target === "saved-skill",
+      ),
+    );
+    const saves = await page.evaluate(() =>
+      window.commands.filter((command) => command.kind === "save-library"),
+    );
+    assert.equal(saves.length, 1);
+    assert.equal(saves[0].item.kind, "skill");
+    assert.equal(saves[0].item.name, "项目检查");
+    assert.equal(saves[0].item.description, "显示描述");
+    assert.equal(
+      Buffer.from(saves[0].item.skill.files[0].content, "base64").toString(
+        "utf8",
+      ),
+      "---\nname: project-check\ndescription: Native description\n---\nOn-demand instructions\n",
+    );
+    await page.waitForFunction(() => smokeLibraryReady());
+    await page
+      .getByRole("button", { name: "Back to list", exact: true })
+      .click();
+    await page.getByRole("button", { name: "MCPs", exact: true }).click();
+    await page.locator('[data-entity-id="a"]').click();
+    await page.waitForFunction(() => smokeLibraryReady());
+    assert.equal(
+      await page
+        .locator("form:visible")
+        .getByLabel("Name", { exact: true })
+        .inputValue(),
+      "A",
+    );
+    await page.evaluate(() => {
+      document.querySelector(".settings-page-controls").disabled = true;
+    });
+    assert.equal(await page.evaluate(() => smokeLibraryReady()), false);
+  },
+);
 
 test(
   "Library keeps each resource and creation draft, with independent pending saves and live references",

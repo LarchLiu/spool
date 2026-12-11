@@ -13,6 +13,15 @@ import (
 	"spool/internal/library"
 )
 
+// Library retains inactive editors to preserve their drafts. Scope native smoke
+// actions to the rendered editor, including Back outside its form.
+const smokeLibraryEditorScript = `
+	window.smokeLibraryEditor = () => [...document.querySelectorAll('[data-page="Library"] form')]
+		.find(form => form.getClientRects().length)?.parentElement;
+	window.smokeLibraryReady = () => smokeSettingsReady('Library') &&
+		!!smokeLibraryEditor()?.querySelector('.settings-back:not(:disabled)');
+`
+
 // 通过真实设置页面和原生桥验证 Library，不启动 MCP 或模型推理。
 func (p *panel) probeLibrarySettings(ctx context.Context, view *mygo.WebView, report string) error {
 	page := view.Page()
@@ -20,6 +29,9 @@ func (p *panel) probeLibrarySettings(ctx context.Context, view *mygo.WebView, re
 	expression := func(script string) string { return "(async () => {\n" + script + "\n})()" }
 	eval := func(script string) (any, error) { return page.EvalContext(ctx, expression(script)) }
 	wait := func(script string) error { return waitChatScript(ctx, page, expression(script)) }
+	if _, err := eval(smokeLibraryEditorScript); err != nil {
+		return err
+	}
 	directory := filepath.Join(filepath.Dir(p.service.Store.DatabasePath()), "smoke-skill")
 	if err := os.MkdirAll(filepath.Join(directory, "scripts"), 0700); err != nil {
 		return err
@@ -40,18 +52,18 @@ func (p *panel) probeLibrarySettings(ctx context.Context, view *mygo.WebView, re
 			window.addEventListener('error', event => smokeLibraryErrors.push(event.message));
 			window.addEventListener('unhandledrejection', () => smokeLibraryErrors.push('unhandled rejection'));
 			window.smokeSetTextarea = (input, value) => { Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, value); input.dispatchEvent(new Event('input', {bubbles: true})); };`, `return smokeSettingsReady('Library');`},
-		{"新增 MCP", `document.querySelector('[data-page="Library"] [data-new-entity]').click();`, `return !!document.querySelector('[data-page="Library"] input[aria-label="MCP 启动命令"]');`},
-		{"填写 MCP", `const section = document.querySelector('[data-page="Library"]'); smokeSetInput(section.querySelector('input'), 'Smoke MCP'); smokeSetInput(section.querySelector('input[aria-label="MCP 启动命令"]'), 'spool-smoke-no-mcp');`, `return document.querySelector('[data-page="Library"] input').value === 'Smoke MCP' && !document.querySelector('[data-page="Library"] details').open;`},
-		{"保存 MCP", `document.querySelector('[data-page="Library"] form').requestSubmit();`, `return (await mygo.call('DesktopSettings.Snapshot')).library.length === 1 && smokeSettingsReady('Library', '.settings-back');`},
-		{"新增 Skill", `const section = document.querySelector('[data-page="Library"]'); section.querySelector('.settings-back').click();`, `return !!document.querySelector('[data-page="Library"] .settings-list');`},
+		{"新增 MCP", `document.querySelector('[data-page="Library"] [data-new-entity]').click();`, `return !!smokeLibraryEditor()?.querySelector('input[aria-label="MCP 启动命令"]');`},
+		{"填写 MCP", `const section = smokeLibraryEditor(); smokeSetInput(section.querySelector('input'), 'Smoke MCP'); smokeSetInput(section.querySelector('input[aria-label="MCP 启动命令"]'), 'spool-smoke-no-mcp');`, `return smokeLibraryEditor().querySelector('input').value === 'Smoke MCP' && !smokeLibraryEditor().querySelector('details').open;`},
+		{"保存 MCP", `smokeLibraryEditor().querySelector('form').requestSubmit();`, `return (await mygo.call('DesktopSettings.Snapshot')).library.length === 1 && smokeLibraryReady();`},
+		{"新增 Skill", `smokeLibraryEditor().querySelector('.settings-back').click();`, `return !!document.querySelector('[data-page="Library"] .settings-list');`},
 		{"切换 Skills", `document.querySelectorAll('[data-page="Library"] .settings-actions button')[1].click();`, `return document.querySelectorAll('[data-page="Library"] .settings-actions button')[1].getAttribute('aria-pressed') === 'true';`},
-		{"打开 Skill 编辑器", `document.querySelector('[data-page="Library"] [data-new-entity]').click();`, `return !!document.querySelector('[data-page="Library"] textarea');`},
-		{"填写不同的显示名", `const section = document.querySelector('[data-page="Library"]'); smokeSetInput(section.querySelector('input'), '项目检查'); smokeSetInput(section.querySelectorAll('input')[1], '显示描述'); smokeSetTextarea(section.querySelector('textarea'), '---\nname: project-check\ndescription: Native description\n---\nOn-demand instructions\n');`, `return document.querySelector('[data-page="Library"] input').value === '项目检查';`},
-		{"保存 Skill", `document.querySelector('[data-page="Library"] form').requestSubmit();`, `return (await mygo.call('DesktopSettings.Snapshot')).library.length === 2 && smokeSettingsReady('Library', '.settings-back');`},
-		{"导入完整目录", fmt.Sprintf(`smokeSetInput(document.querySelectorAll('[data-page="Library"] input')[2], %q);`, directory), `return document.querySelector('[data-page="Library"] textarea').disabled;`},
-		{"保存导入", `document.querySelector('[data-page="Library"] form').requestSubmit();`, `const snapshot = await mygo.call('DesktopSettings.Snapshot'); const id = snapshot.library.find(item => item.kind === 'skill').id; const detail = (await mygo.call('DesktopSettings.Execute', {kind: 'read-library', target: id})).library_detail; return detail.skill.name === 'imported-check' && detail.skill.files.some(file => file.path === 'scripts/check.sh' && file.executable) && !document.querySelector('[data-page="Library"] textarea').disabled && smokeSettingsReady('Library', '.settings-back');`},
-		{"编辑导入正文", `smokeSetTextarea(document.querySelector('[data-page="Library"] textarea'), '---\nname: imported-check\ndescription: Inspect only when needed\n---\nUpdated on-demand instructions\n');`, `return document.querySelector('[data-page="Library"] textarea').value.includes('Updated');`},
-		{"保存并保留其他资源", `document.querySelector('[data-page="Library"] form').requestSubmit();`, `const snapshot = await mygo.call('DesktopSettings.Snapshot'); const id = snapshot.library.find(item => item.kind === 'skill').id; const detail = (await mygo.call('DesktopSettings.Execute', {kind: 'read-library', target: id})).library_detail; return detail.skill.files.some(file => file.path === 'scripts/check.sh' && file.executable) && atob(detail.skill.files.find(file => file.path === 'SKILL.md').content).includes('Updated') && smokeSettingsReady('Library', '.settings-back');`},
+		{"打开 Skill 编辑器", `document.querySelector('[data-page="Library"] [data-new-entity]').click();`, `return !!smokeLibraryEditor()?.querySelector('textarea[required]');`},
+		{"填写不同的显示名", `const section = smokeLibraryEditor(); smokeSetInput(section.querySelector('input'), '项目检查'); smokeSetInput(section.querySelectorAll('input')[1], '显示描述'); smokeSetTextarea(section.querySelector('textarea'), '---\nname: project-check\ndescription: Native description\n---\nOn-demand instructions\n');`, `return smokeLibraryEditor().querySelector('input').value === '项目检查';`},
+		{"保存 Skill", `smokeLibraryEditor().querySelector('form').requestSubmit();`, `return (await mygo.call('DesktopSettings.Snapshot')).library.length === 2 && smokeLibraryReady();`},
+		{"导入完整目录", fmt.Sprintf(`smokeSetInput(smokeLibraryEditor().querySelectorAll('input')[2], %q);`, directory), `return smokeLibraryEditor().querySelector('textarea').disabled;`},
+		{"保存导入", `smokeLibraryEditor().querySelector('form').requestSubmit();`, `const snapshot = await mygo.call('DesktopSettings.Snapshot'); const id = snapshot.library.find(item => item.kind === 'skill').id; const detail = (await mygo.call('DesktopSettings.Execute', {kind: 'read-library', target: id})).library_detail; return detail.skill.name === 'imported-check' && detail.skill.files.some(file => file.path === 'scripts/check.sh' && file.executable) && !smokeLibraryEditor().querySelector('textarea').disabled && smokeLibraryReady();`},
+		{"编辑导入正文", `smokeSetTextarea(smokeLibraryEditor().querySelector('textarea'), '---\nname: imported-check\ndescription: Inspect only when needed\n---\nUpdated on-demand instructions\n');`, `return smokeLibraryEditor().querySelector('textarea').value.includes('Updated');`},
+		{"保存并保留其他资源", `smokeLibraryEditor().querySelector('form').requestSubmit();`, `const snapshot = await mygo.call('DesktopSettings.Snapshot'); const id = snapshot.library.find(item => item.kind === 'skill').id; const detail = (await mygo.call('DesktopSettings.Execute', {kind: 'read-library', target: id})).library_detail; return detail.skill.files.some(file => file.path === 'scripts/check.sh' && file.executable) && atob(detail.skill.files.find(file => file.path === 'SKILL.md').content).includes('Updated') && smokeLibraryReady();`},
 		{"打开项目", `document.querySelector('[data-section="Projects"]').click();`, `return smokeSettingsReady('Projects');`},
 		{"重开项目编辑器", `const section = document.querySelector('[data-page="Projects"]'); section.querySelector('.settings-back')?.click();`, `return !!document.querySelector('[data-page="Projects"] .settings-list-item');`},
 		{"选择项目", `document.querySelector('[data-page="Projects"] .settings-list-item').click();`, `return document.querySelectorAll('[data-page="Projects"] .settings-check-list input').length === 2;`},
@@ -95,7 +107,7 @@ func (p *panel) probeLibrarySettings(ctx context.Context, view *mygo.WebView, re
 	if _, err := eval(`document.querySelector('[data-section="Library"]').click();`); err != nil {
 		return err
 	}
-	if err := wait(`return smokeSettingsReady('Library', '.settings-back');`); err != nil {
+	if err := wait(`return smokeLibraryReady();`); err != nil {
 		return err
 	}
 	if image, err := view.CapturePage(); err != nil {
@@ -114,11 +126,11 @@ func (p *panel) probeLibrarySettings(ctx context.Context, view *mygo.WebView, re
 			if _, err := eval(`document.querySelector('[data-page="Library"] .settings-list-item').click();`); err != nil {
 				return err
 			}
-			if err := wait(`return smokeSettingsReady('Library', '.settings-back');`); err != nil {
+			if err := wait(`return smokeLibraryReady();`); err != nil {
 				return err
 			}
 		}
-		if _, err := eval(`document.querySelector('[data-page="Library"] form > button[type="button"]').click();`); err != nil {
+		if _, err := eval(`smokeLibraryEditor().querySelector('form > button[type="button"]').click();`); err != nil {
 			return err
 		}
 		if err := wait(fmt.Sprintf(`return !(await mygo.call('DesktopSettings.Snapshot')).library.some(item => item.kind === %q) && smokeSettingsReady('Library');`, kind)); err != nil {
@@ -181,25 +193,25 @@ func (p *panel) probeMCPSettingsForms(ctx context.Context, view *mygo.WebView, r
 		}
 		return config
 	}
-	const saved = `return smokeSettingsReady('Library', '.settings-back') && [...document.querySelectorAll('[data-page="Library"] input[type="password"]')].every(input => input.value === '');`
+	const saved = `return smokeLibraryReady() && [...smokeLibraryEditor().querySelectorAll('input[type="password"]')].every(input => input.value === '');`
 	steps := []struct {
 		name, script, ready string
 		expected            *library.MCPConfig
 	}{
-		{"准备表单驱动", `window.smokeMCPSection = () => document.querySelector('[data-page="Library"]');
+		{"准备表单驱动", `window.smokeMCPSection = smokeLibraryEditor;
 			window.smokeMCPInput = (label, value) => { const input = smokeMCPSection().querySelector('input[aria-label="' + label + '"]'); if (!input) throw new Error('MCP input missing: ' + label); smokeSetInput(input, value); };
 			window.smokeMCPClick = text => { const button = [...smokeMCPSection().querySelectorAll('button')].find(button => button.textContent.trim() === text); if (!button) throw new Error('MCP button missing: ' + text); button.click(); };
 			window.smokeMCPRow = key => [...smokeMCPSection().querySelectorAll('.settings-mcp-row')].find(row => row.querySelector('input')?.value === key);
 			// 将修改和提交分到不同浏览器事件周期，等待 React 的按钮更新先提交。
-			window.smokeMCPSubmit = async () => { await new Promise(resolve => setTimeout(resolve, 0)); smokeMCPSection().querySelector('form').requestSubmit(); await new Promise(resolve => setTimeout(resolve, 0)); };`, `return !!smokeMCPSection().querySelector('[data-new-entity]');`, nil},
-		{"新增 HTTP MCP", `smokeMCPSection().querySelector('[data-new-entity]').click();`, `return !!smokeMCPSection().querySelector('input[aria-label="MCP 启动命令"]');`, nil},
+			window.smokeMCPSubmit = async () => { await new Promise(resolve => setTimeout(resolve, 0)); smokeMCPSection().querySelector('form').requestSubmit(); await new Promise(resolve => setTimeout(resolve, 0)); };`, `return !!document.querySelector('[data-page="Library"] [data-new-entity]');`, nil},
+		{"新增 HTTP MCP", `document.querySelector('[data-page="Library"] [data-new-entity]').click();`, `return !!smokeMCPSection()?.querySelector('input[aria-label="MCP 启动命令"]');`, nil},
 		{"选择 HTTP", `smokeMCPSection().querySelector('button[aria-label="连接方式"]').click();`, `return !!document.querySelector('[role="option"][data-value="http"]');`, nil},
 		{"应用 HTTP 方式", `document.querySelector('[role="option"][data-value="http"]').click();`, `return !!smokeMCPSection().querySelector('input[aria-label="Bearer Token"]');`, nil},
 		{"填写 HTTP Token", `smokeSetInput(smokeMCPSection().querySelector('input'), 'Form MCP'); smokeMCPInput('MCP 服务地址', 'https://example.test/mcp'); smokeMCPInput('Bearer Token', 'Bearer fixture-token'); smokeMCPClick('添加请求头');`, `return !!smokeMCPSection().querySelector('input[aria-label="请求头名称 1"]');`, nil},
 		{"填写请求头", `smokeMCPInput('请求头名称 1', 'X-API-Key'); smokeMCPInput('请求头值 1', 'fixture-api'); smokeMCPClick('添加请求头');`, `return !!smokeMCPSection().querySelector('input[aria-label="请求头名称 2"]');`, nil},
 		{"保存表单凭据", `smokeMCPInput('请求头名称 2', 'X-Keep'); smokeMCPInput('请求头值 2', 'fixture-keep'); await smokeMCPSubmit();`, saved, httpConfig("fixture-token", true, true)},
-		{"返回 MCP 列表", `smokeMCPSection().querySelector('.settings-back').click();`, `return !!smokeMCPSection().querySelector('.settings-list-item');`, nil},
-		{"重开并确认不回显", `smokeMCPSection().querySelector('.settings-list-item').click();`, saved, httpConfig("fixture-token", true, true)},
+		{"返回 MCP 列表", `smokeMCPSection().querySelector('.settings-back').click();`, `return !!document.querySelector('[data-page="Library"] .settings-list-item');`, nil},
+		{"重开并确认不回显", `document.querySelector('[data-page="Library"] .settings-list-item').click();`, saved, httpConfig("fixture-token", true, true)},
 		{"截取已清空的密码框", `if (smokeMCPSection().querySelector('details').open || smokeMCPSection().querySelector('textarea').value || smokeMCPSection().querySelector('input[aria-label="Bearer Token"]').type !== 'password') throw new Error('MCP form did not reopen safely'); smokeMCPSection().querySelector('input[aria-label="MCP 服务地址"]').scrollIntoView({block: 'center'});`, saved, nil},
 		{"单项替换 Token", `smokeMCPInput('Bearer Token', 'fixture-updated'); await smokeMCPSubmit();`, saved, httpConfig("fixture-updated", true, true)},
 		{"清除 Token 保留其他请求头", `smokeMCPClick('清除已保存 Token'); await smokeMCPSubmit();`, saved, httpConfig("", true, true)},
