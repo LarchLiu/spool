@@ -159,10 +159,11 @@ final class NativeServerTabs extends NativeTabs {
     }
 
     static int statusColor(NativeUi ui, String state) {
-        return state.equals("connected") ? ui.dark ? 0xff4ade80 : 0xff15803d
+        // Match Web's server-status-dot and server-status-trusted colors in both themes.
+        return state.equals("connected") ? 0xff22a06b
                 : state.equals("login") ? 0xff3987e0
-                : state.equals("connecting") ? ui.dark ? 0xfffbbf24 : 0xffb45309
-                : state.equals("error") ? ui.error : ui.muted;
+                : state.equals("connecting") ? 0xffd99b20
+                : state.equals("error") ? 0xffe05252 : ui.muted;
     }
 
     /** A repeat icon marks a login owned by a particular source server. */
