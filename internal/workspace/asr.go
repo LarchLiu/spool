@@ -126,10 +126,19 @@ func (s *Service) beginASRInstallLocked(opts asr.InstallOptions, begin func(cont
 }
 
 func (s *Service) UninstallASR(ctx context.Context) error {
+	return s.uninstallASR(ctx, nil)
+}
+
+func (s *Service) uninstallASR(ctx context.Context, check func() error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
 		return fmt.Errorf("service is closed")
+	}
+	if check != nil {
+		if err := check(); err != nil {
+			return err
+		}
 	}
 	settings, err := s.Store.Settings()
 	if err != nil {
@@ -157,10 +166,19 @@ func (s *Service) UninstallASR(ctx context.Context) error {
 }
 
 func (s *Service) SetASREnabled(enabled bool) error {
+	return s.setASREnabled(enabled, nil)
+}
+
+func (s *Service) setASREnabled(enabled bool, check func() error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
 		return fmt.Errorf("service is closed")
+	}
+	if check != nil {
+		if err := check(); err != nil {
+			return err
+		}
 	}
 	if enabled && !s.asr.BaseStatus().Installed {
 		return fmt.Errorf("Install ASR locally before enabling voice input.")

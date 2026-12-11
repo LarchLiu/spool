@@ -25,7 +25,7 @@ Wiki 已提供六项会话操作：创建、更新、修订、重新生成、询
 
 | 参与角色 | 核心职责 | 能力边界 | 依据 |
 | --- | --- | --- | --- |
-| 主机管理者 | 维护账号、项目成员、AI 工具、远程连接与设备权限 | 管理页面限定在本机受信页面；服务器账号管理命令要求服务停止；并非远程登录账号的一项全局角色 | [ref: cmd/desktop/settings_web.go:118] [ref: cmd/desktop/settings_web.go:213] [ref: cmd/server/cli_users.go:35] |
+| 主机管理者 | 维护账号、项目成员、AI 工具、远程连接与设备权限 | 成员管理页面限定在本机受信页面；服务器账号管理命令要求服务停止。本地管理员可从三端项目聊天经 MCP 和发起者审批管理主机网络、设备与升级 | [ref: cmd/desktop/settings_web.go:118] [ref: internal/workspace/admin_code_mode.go:43] [ref: cmd/server/cli_users.go:35] |
 | 项目成员 | 阅读获授权项目、文件和会话 | 账号须启用、项目未归档、属于项目；会话还须属于自己、允许共享或被指定为协作者 | [ref: internal/workspace/management.go:547] [ref: internal/workspace/management.go:555] |
 | Wiki 阅读者 | 阅读项目知识、历史版本与可访问的源码依据 | 当前项目成员即可读取，不另要求会话控制权；Wiki 内容面向项目成员共享，发起会话的私密性不会延伸到 Wiki 文件 | [ref: internal/workspace/project_plugins.go:26] [ref: skills/business-wiki/references/content-revision.md:7] |
 | 会话操作者 | 向 AI 发消息、停止执行、处理审批、维护会话 | 自己的会话取决于个人创建权限；他人共享会话取决于共享控制权限；自动化任务负责人另有控制通道 | [ref: internal/workspace/preferences.go:122] [ref: internal/workspace/server.go:756] |

@@ -7,10 +7,12 @@ import android.graphics.Canvas;
 import android.graphics.Rect;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.text.InputType;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.TextView;
 import java.io.File;
 import java.io.FileOutputStream;
@@ -183,6 +185,37 @@ public class MainActivityApprovalTest {
             assertNotNull(text(root, "生成纪要和待办"));
             assertNotNull(text(root, localizedDetail));
             assertNull(text(root, "English fallback"));
+        }
+    }
+
+    private EditText secretInput(View view) {
+        if (view instanceof EditText && (((EditText) view).getInputType() & InputType.TYPE_TEXT_VARIATION_PASSWORD) != 0) return (EditText) view;
+        if (view instanceof ViewGroup) for (int i = 0; i < ((ViewGroup) view).getChildCount(); i++) {
+            EditText found = secretInput(((ViewGroup) view).getChildAt(i));
+            if (found != null) return found;
+        }
+        return null;
+    }
+
+    @Test public void hostAdministrationLocalizesAndSubmitsPrivateCredential() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            String detail = "Home: tailscale_enroll";
+            JSONObject approval = request().put("title", "Manage host settings")
+                    .put("detail_i18n", new JSONArray().put(new JSONObject().put("key", "Host administration request: {details}")
+                            .put("args", new JSONObject().put("details", detail))))
+                    .put("fields", new JSONArray().put(new JSONObject().put("name", "auth_key").put("label", "Tailscale Auth Key")
+                            .put("type", "string").put("required", true).put("secret", true)));
+            show(h, approval, false);
+            View root = h.get("root");
+            assertNotNull(text(root, "管理主机设置"));
+            assertNotNull(text(root, "主机管理请求：\n" + detail));
+            EditText input = secretInput(root);
+            assertNotNull("主机凭据必须使用密码输入", input);
+            input.setText("tskey-private-test");
+            assertTrue(text(root, "仅允许一次").performClick());
+            JSONObject body = submitApproval(h);
+            assertTrue(body.getBoolean("allow"));
+            assertEquals("tskey-private-test", body.getJSONObject("content").getString("auth_key"));
         }
     }
 

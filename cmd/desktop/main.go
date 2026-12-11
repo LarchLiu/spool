@@ -331,9 +331,9 @@ func runDesktop() (runErr error) {
 		opts := mygo.WindowOptions{Title: p.windowTitle(), Width: 1280, Height: 860, MinWidth: 480, MinHeight: 580, StateKey: "main", Content: ui.View(p.view)}
 		configureWindowChrome(&opts, runtime.GOOS)
 		p.window = mygo.NewWindow(opts)
-		p.service.ConfigureDesktopCodeMode(desktopVersion(), p.confirmDesktopCodeMode(p.window), p.refreshDesktopCodeModeSettings)
 		p.window.OnFileDrop(p.receiveAttachmentDrop)
 		p.notificationsSupported = mygo.NotificationsSupported()
+		p.configureAdminHost()
 		if runtime.GOOS == "darwin" && p.notificationsSupported {
 			// 接收新事件前先清除先前运行留下的标题。MyGo 独立捕获启动点击的 ID，
 			// 不依赖通知列表，OnNotificationClick 仍可处理该点击。

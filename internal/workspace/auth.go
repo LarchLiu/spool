@@ -108,7 +108,7 @@ func (s *Store) logout(tokenHash string) error {
 	if _, err := tx.Exec(`DELETE FROM auth_sessions WHERE token_hash=?`, tokenHash); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return s.notify(tx.Commit(), changeAuth)
 }
 
 func (a *App) identity(r *http.Request) (authIdentity, error) {

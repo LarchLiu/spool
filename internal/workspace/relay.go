@@ -244,15 +244,32 @@ func relayLANAddresses(port int) []string {
 	return out
 }
 
-// RelayPairingCode is a local management operation. It is deliberately absent
-// from the web API. The invitation is short-lived, single-device and requires
-// a separate local approval before any application request is admitted.
+// RelayPairingCode is a trusted host management operation, absent from the Web
+// API. The invitation is short-lived, single-device and requires a separate
+// administrator device approval before application requests are admitted.
 func (s *Service) RelayPairingCode() (string, error) {
+	return s.relayPairingCode(nil)
+}
+
+func (s *Service) relayPairingCode(check func() error) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closed {
+		return "", fmt.Errorf("service is closed")
+	}
+	if check != nil {
+		if err := check(); err != nil {
+			return "", err
+		}
+	}
+	return s.relayPairingCodeLocked()
+}
+
+func (s *Service) relayPairingCodeLocked() (string, error) {
 	if s.relay == nil {
 		return "", fmt.Errorf("Start Spool Relay before pairing a phone.")
 	}
+	s.adminPairings = nil
 	// Use the running host and listener, even if another address is saved but
 	// still waiting to be applied. A code must describe a reachable ingress.
 	id := s.relay.host.Identity
@@ -340,6 +357,9 @@ func (s *Service) RegisterRelayNamed(ctx context.Context, address, token, name s
 	if err != nil || s.closed || relayOrigin(current.RelayURL) != relayOrigin(address) {
 		return fmt.Errorf("Relay settings changed during registration. Try again.")
 	}
+	if err := checkAdminExecution(ctx); err != nil {
+		return err
+	}
 	return s.confirmRelayRegistrationLocked(address, id, credential)
 }
 
@@ -392,7 +412,11 @@ func (s *Service) UnregisterRelay(ctx context.Context, address string) error {
 	if s.closed {
 		return fmt.Errorf("service is closed")
 	}
+	if err := checkAdminExecution(ctx); err != nil {
+		return err
+	}
 	if s.relay != nil && relayOrigin(s.relay.host.URL) == origin {
+		s.clearAdminPairingsLocked()
 		s.relay.close()
 		s.relay = nil
 	}
@@ -496,17 +520,48 @@ func (s *Service) RelayDevices() (relay.DeviceSnapshot, error) {
 	return d.Snapshot(), nil
 }
 func (s *Service) DecideRelayDevice(requestID string, approve bool) error {
+	return s.decideRelayDevice(requestID, "", approve, nil)
+}
+
+func (s *Service) decideRelayDevice(requestID, deviceID string, approve bool, check func() error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if check != nil {
+		if err := check(); err != nil {
+			return err
+		}
+	}
 	d, err := s.relayDevicesLocked()
 	if err != nil {
 		return err
 	}
-	return d.Decide(requestID, approve)
+	if deviceID != "" {
+		matched := false
+		for _, pending := range d.Snapshot().Pending {
+			matched = matched || pending.RequestID == requestID && pending.ID == deviceID
+		}
+		if !matched {
+			return fmt.Errorf("Pairing request expired. Scan a new code.")
+		}
+	}
+	err = d.Decide(requestID, approve)
+	if err == nil {
+		s.adminPairings = nil
+	}
+	return err
 }
 func (s *Service) RevokeRelayDevice(id string) error {
+	return s.revokeRelayDevice(id, nil)
+}
+
+func (s *Service) revokeRelayDevice(id string, check func() error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if check != nil {
+		if err := check(); err != nil {
+			return err
+		}
+	}
 	d, err := s.relayDevicesLocked()
 	if err != nil {
 		return err
@@ -578,12 +633,22 @@ func (s *Service) CancelRelayPairing(code string) error {
 	if p.Invitation == "" {
 		return fmt.Errorf("pairing invitation required")
 	}
+	return s.cancelRelayInvitation(p.Invitation, nil)
+}
+
+func (s *Service) cancelRelayInvitation(invitation string, check func() error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if check != nil {
+		if err := check(); err != nil {
+			return err
+		}
+	}
 	d, err := s.relayDevicesLocked()
 	if err != nil {
 		return err
 	}
-	d.CancelInvitation(p.Invitation)
+	d.CancelInvitation(invitation)
+	delete(s.adminPairings, invitation)
 	return nil
 }

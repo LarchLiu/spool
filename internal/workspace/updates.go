@@ -50,6 +50,12 @@ func (s *Store) UpdatePreferences() (UpdatePreferences, error) {
 }
 
 func (s *Store) SaveUpdatePreferences(p UpdatePreferences) error {
+	s.settingsMu.Lock()
+	defer s.settingsMu.Unlock()
+	return s.saveUpdatePreferencesLocked(p)
+}
+
+func (s *Store) saveUpdatePreferencesLocked(p UpdatePreferences) error {
 	if p.CheckIntervalMinutes == 0 {
 		p.CheckIntervalMinutes = DefaultUpdateCheckIntervalMinutes
 	}

@@ -271,7 +271,7 @@ func (a *App) remoteDesktopRoute(w http.ResponseWriter, r *http.Request, id auth
 
 var remoteDesktopTransport = &http.Transport{Proxy: nil, ResponseHeaderTimeout: 10 * time.Second}
 
-// These operations are called only by the private desktop bridge or a local CLI.
+// Trusted host management operations, also used by the administrator MCP dispatcher.
 func (s *Service) InstallVoxl(ctx context.Context, source ...string) error {
 	s.mu.Lock()
 	if s.closed {
@@ -290,10 +290,19 @@ func (s *Service) InstallVoxl(ctx context.Context, source ...string) error {
 }
 
 func (s *Service) SetRemoteDesktopEnabled(enabled bool) error {
+	return s.setRemoteDesktopEnabled(enabled, nil)
+}
+
+func (s *Service) setRemoteDesktopEnabled(enabled bool, check func() error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
 		return fmt.Errorf("service is closed")
+	}
+	if check != nil {
+		if err := check(); err != nil {
+			return err
+		}
 	}
 	if enabled && !s.desktop.Status().Installed {
 		return fmt.Errorf("Install voxl locally before enabling remote desktop.")
@@ -317,6 +326,10 @@ func (s *Service) SetRemoteDesktopEnabled(enabled bool) error {
 // DisconnectRemoteDesktopUser is a local management operation. It preserves the
 // user's grant and revokes all current views, including pending file requests.
 func (s *Service) DisconnectRemoteDesktopUser(userID string) error {
+	return s.disconnectRemoteDesktopUser(userID, nil)
+}
+
+func (s *Service) disconnectRemoteDesktopUser(userID string, check func() error) error {
 	if strings.TrimSpace(userID) == "" {
 		return fmt.Errorf("user ID is required")
 	}
@@ -324,6 +337,11 @@ func (s *Service) DisconnectRemoteDesktopUser(userID string) error {
 	defer s.mu.Unlock()
 	if s.closed {
 		return fmt.Errorf("service is closed")
+	}
+	if check != nil {
+		if err := check(); err != nil {
+			return err
+		}
 	}
 	if s.app != nil {
 		s.app.disconnectRemoteDesktopUser(userID)

@@ -45,7 +45,7 @@ func TestClaudeMCPApprovalRoundTrip(t *testing.T) {
 	for _, test := range []struct {
 		name, mode, decision, reply string
 	}{
-		{"manual-allow", "manual", "allow", `{"behavior":"allow","toolUseID":"mcp-search","updatedInput":{"query":"settings.get"}}`},
+		{"manual-allow", "manual", "allow", `{"behavior":"allow","toolUseID":"mcp-search","updatedInput":{"query":"admin.settings.get"}}`},
 		{"manual-deny", "manual", "deny", `{"behavior":"deny","toolUseID":"mcp-search","message":"The user declined this operation."}`},
 		{"dont-ask", "dontAsk", "", ""},
 	} {
@@ -54,7 +54,7 @@ func TestClaudeMCPApprovalRoundTrip(t *testing.T) {
 			request.Prompt, request.PermissionMode = "mcp-approval-test", test.mode
 			request.MCP = &MCPServer{URL: "http://127.0.0.1:12345/mcp", Token: strings.Repeat("s", 43)}
 			request.Approve = func(_ context.Context, approval chatmodel.ApprovalRequest) (chatmodel.ApprovalResponse, error) {
-				if test.reply == "" || approval.Title != "mcp__spool_code_mode_fixture__search" || !strings.Contains(approval.Detail, "settings.get") {
+				if test.reply == "" || approval.Title != "mcp__spool_code_mode_fixture__search" || !strings.Contains(approval.Detail, "admin.settings.get") {
 					t.Errorf("unexpected approval request: %#v", approval)
 				}
 				return chatmodel.ApprovalResponse{Decision: test.decision}, nil

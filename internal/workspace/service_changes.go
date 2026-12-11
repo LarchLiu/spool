@@ -43,6 +43,10 @@ func copyServiceSettings(target string, destination *Settings, source Settings) 
 
 // ApplyServiceChanges never closes the shared App for an access-entry change.
 func (s *Service) ApplyServiceChanges(target string) error {
+	return s.applyServiceChanges(target, nil)
+}
+
+func (s *Service) applyServiceChanges(target string, check func() error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
@@ -53,6 +57,11 @@ func (s *Service) ApplyServiceChanges(target string) error {
 	}
 	if s.server == nil {
 		return fmt.Errorf("chat service is not running")
+	}
+	if check != nil {
+		if err := check(); err != nil {
+			return err
+		}
 	}
 	next, err := s.Store.Settings()
 	if err != nil {
@@ -70,6 +79,7 @@ func (s *Service) ApplyServiceChanges(target string) error {
 		if s.relayRegistering {
 			return fmt.Errorf("Relay registration is unavailable or already in progress.")
 		}
+		s.clearAdminPairingsLocked()
 		if next.RelayEnabled && !s.relayRegisteredLocked(next.RelayURL) {
 			return fmt.Errorf("Register this server with the relay before enabling it.")
 		}
@@ -122,6 +132,10 @@ func (s *Service) ApplyServiceChanges(target string) error {
 // Cancel restores only the selected entry's saved fields to the active values.
 // Other pending entries and unrelated preferences are preserved.
 func (s *Service) CancelServiceChanges(target string) error {
+	return s.cancelServiceChanges(target, nil)
+}
+
+func (s *Service) cancelServiceChanges(target string, check func() error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
@@ -132,6 +146,11 @@ func (s *Service) CancelServiceChanges(target string) error {
 	}
 	if s.server == nil {
 		return fmt.Errorf("chat service is not running")
+	}
+	if check != nil {
+		if err := check(); err != nil {
+			return err
+		}
 	}
 	if target == "relay" && s.relayRegistering {
 		return fmt.Errorf("Relay registration is unavailable or already in progress.")

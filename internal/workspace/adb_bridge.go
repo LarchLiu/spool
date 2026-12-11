@@ -221,10 +221,19 @@ func (a *App) adbBridgeStream(w http.ResponseWriter, r *http.Request, id authIde
 // SetADBBridgeEnabled is a local management operation that applies at once.
 // Turning the bridge off detaches every shared device.
 func (s *Service) SetADBBridgeEnabled(enabled bool) error {
+	return s.setADBBridgeEnabled(enabled, nil)
+}
+
+func (s *Service) setADBBridgeEnabled(enabled bool, check func() error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
 		return fmt.Errorf("service is closed")
+	}
+	if check != nil {
+		if err := check(); err != nil {
+			return err
+		}
 	}
 	settings, err := s.Store.Settings()
 	if err != nil {

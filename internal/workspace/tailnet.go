@@ -195,6 +195,9 @@ func (s *Service) RegisterTSNetAuthKey(ctx context.Context, key string) error {
 	if s.tailnet != runtime {
 		return fmt.Errorf("Tailscale registration was canceled. Try again when the service is ready.")
 	}
+	if err == nil {
+		err = checkAdminExecution(ctx)
+	}
 	if err != nil {
 		err = errors.New(tailnet.RedactSecrets(err.Error(), key))
 		runtime.report(tailnet.Status{State: "Error", Error: err.Error()})
@@ -322,6 +325,58 @@ func (s *Service) TSNetLoginURL(ctx context.Context) (string, error) {
 		}
 	}
 	s.mu.Unlock()
+	return tailnetRuntimeLoginURL(ctx, runtime, authKey)
+}
+
+var errAdminTailnetApplyRequired = errors.New("Tailscale runtime uses different saved hostname or port. Apply admin.settings.service.apply with target=tsnet before signing in.")
+
+// 管理员批准针对保存的节点身份，不能静默复用另一 hostname/port 的旧节点。
+func (s *Service) adminTailnetLoginRuntimeLocked(ctx context.Context, approved Settings, start bool) (*tailnetRuntime, error) {
+	if s.closed || s.updating {
+		return nil, errors.New("Host is stopping or updating")
+	}
+	if err := checkAdminExecution(ctx); err != nil {
+		return nil, err
+	}
+	settings, err := s.Store.Settings()
+	if err != nil {
+		return nil, err
+	}
+	if settings.TSNetHostname != approved.TSNetHostname || settings.TSNetPort != approved.TSNetPort || settings.TSNetEnabled != approved.TSNetEnabled {
+		return nil, errors.New("Settings changed during confirmation; read admin.settings.get and retry")
+	}
+	runtime := s.tailnet
+	if runtime != nil && runtime.ctx.Err() == nil && (runtime.settings.TSNetHostname != settings.TSNetHostname || runtime.settings.TSNetPort != settings.TSNetPort) {
+		return nil, errAdminTailnetApplyRequired
+	}
+	if start && (runtime == nil || runtime.ctx.Err() != nil || (!settings.TSNetEnabled && (!runtime.loginOnly || runtime.snapshot().State == "Error"))) {
+		s.startTailnetLoginLocked(settings)
+		runtime = s.tailnet
+	}
+	return runtime, nil
+}
+
+func (s *Service) checkAdminTSNetLogin(ctx context.Context, approved Settings) error {
+	if !s.mu.TryLock() {
+		return errors.New("Host is busy; retry with the same request_id")
+	}
+	defer s.mu.Unlock()
+	_, err := s.adminTailnetLoginRuntimeLocked(ctx, approved, false)
+	return err
+}
+
+func (s *Service) adminTSNetLoginURL(ctx context.Context, approved Settings) (string, error) {
+	s.mu.Lock()
+	runtime, err := s.adminTailnetLoginRuntimeLocked(ctx, approved, true)
+	authKey := s.tailnetAuthKey
+	s.mu.Unlock()
+	if err != nil {
+		return "", err
+	}
+	return tailnetRuntimeLoginURL(ctx, runtime, authKey)
+}
+
+func tailnetRuntimeLoginURL(ctx context.Context, runtime *tailnetRuntime, authKey string) (string, error) {
 	if runtime == nil {
 		return "", fmt.Errorf("Tailscale is not running. Start the service first.")
 	}

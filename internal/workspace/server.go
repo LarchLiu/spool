@@ -58,42 +58,40 @@ type App struct {
 	// liveBase keeps the hydrated provider transcript that existed before the
 	// current turn. SQLite intentionally omits transcript bodies, so a running
 	// resumed chat needs this base while its provider is streaming new parts.
-	liveBase             map[string]chatmodel.Transcript
-	liveBasePath         map[string]string
-	liveTurns            map[string][]chatmodel.Turn
-	liveHistory          map[string]*chatmodel.HistoryState
-	completed            map[string]completedTurn
-	steering             map[string]*turnSteering
-	presence             *Presence
-	limiter              loginLimiter
-	assets               http.Handler
-	filesMu              sync.Mutex
-	gitMu                sync.Mutex
-	gitBusy              map[string]*workspaceGitLock
-	filesRoot            string
-	uploads              map[string]temporaryAttachment
-	approvals            map[string]*pendingApproval
-	shutdown             chan struct{}
-	closeOnce            sync.Once
-	automation           *issueScheduler
-	push                 pushDispatcher
-	androidPushHost      atomic.Pointer[relay.Host]
-	androidPush          pushDispatcher
-	pushClient           *http.Client
-	avatars              *avatar.Renderer
-	desktop              *voxl.Manager
-	desktopMu            sync.Mutex
-	desktopViews         map[string]*remoteDesktopView
-	asr                  *asr.Manager
-	desktopCodeMode      *desktopCodeModeHost
-	beginASRRepair       func(context.Context, *App, authIdentity, desktopCodeModeCommit) error
-	applyDesktopSettings func(context.Context, *App, authIdentity, DesktopCodeModeChange, desktopCodeModeCommit) error
-	meetingStop          context.CancelFunc
-	meetingDone          chan struct{}
-	adb                  *adbbridge.Manager
-	adbEpoch             uint64 // guarded by configMu
-	adbPairingMu         sync.Mutex
-	adbPairings          map[adbPairingDevice]adbPairing
+	liveBase        map[string]chatmodel.Transcript
+	liveBasePath    map[string]string
+	liveTurns       map[string][]chatmodel.Turn
+	liveHistory     map[string]*chatmodel.HistoryState
+	completed       map[string]completedTurn
+	steering        map[string]*turnSteering
+	presence        *Presence
+	limiter         loginLimiter
+	assets          http.Handler
+	filesMu         sync.Mutex
+	gitMu           sync.Mutex
+	gitBusy         map[string]*workspaceGitLock
+	filesRoot       string
+	uploads         map[string]temporaryAttachment
+	approvals       map[string]*pendingApproval
+	shutdown        chan struct{}
+	closeOnce       sync.Once
+	automation      *issueScheduler
+	push            pushDispatcher
+	androidPushHost atomic.Pointer[relay.Host]
+	androidPush     pushDispatcher
+	pushClient      *http.Client
+	avatars         *avatar.Renderer
+	desktop         *voxl.Manager
+	desktopMu       sync.Mutex
+	desktopViews    map[string]*remoteDesktopView
+	asr             *asr.Manager
+	adminService    *Service
+	meetingStop     context.CancelFunc
+	meetingDone     chan struct{}
+	adb             *adbbridge.Manager
+	adbEpoch        uint64 // guarded by configMu
+	adbPairingMu    sync.Mutex
+	adbPairings     map[adbPairingDevice]adbPairing
 
 	voiceStorageUnavailable bool // immutable after the App starts serving
 
@@ -485,7 +483,7 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		a.presence.Remove(id.TokenHash)
-		a.store.changes.publish(changeAuth | changePresence)
+		a.store.changes.publish(changePresence)
 		http.SetCookie(w, &http.Cookie{Name: requestAuthCookie(r), Path: requestWebPath(r), MaxAge: -1, HttpOnly: true, Secure: a.secureCookie(r), SameSite: http.SameSiteStrictMode})
 		apiJSON(w, 200, map[string]bool{"ok": true})
 	case path == "/api/projects" && r.Method == "GET":

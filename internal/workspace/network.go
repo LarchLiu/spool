@@ -102,6 +102,14 @@ func (s *Service) saveSettingsLocked(settings Settings) error {
 }
 
 func (s *Service) saveSettingsAgainstLocked(settings, previous Settings, relayEgressSet bool) error {
+	return s.saveSettingsUsingLocked(settings, previous, func(next Settings) error {
+		return s.Store.saveSettings(next, relayEgressSet)
+	})
+}
+
+// persist may atomically save host appearance alongside service configuration.
+// The caller owns Service.mu; ordinary callers retain Store's normal save path.
+func (s *Service) saveSettingsUsingLocked(settings, previous Settings, persist func(Settings) error) error {
 	if err := settings.Validate(); err != nil {
 		return err
 	}
@@ -121,7 +129,7 @@ func (s *Service) saveSettingsAgainstLocked(settings, previous Settings, relayEg
 	if apply {
 		policy, proxyErr = netproxy.Prepare(s.ctx, options)
 	}
-	if err := s.Store.saveSettings(settings, relayEgressSet); err != nil {
+	if err := persist(settings); err != nil {
 		return err
 	}
 	// Probe exactly what was persisted, including Store normalization such as

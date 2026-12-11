@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { fileURLToPath } from "node:url";
+import { createTestViteServer } from "./vite-fixture.mjs";
 Object.defineProperty(globalThis, "navigator", {
   value: { languages: ["en"] },
   configurable: true,
@@ -30,6 +32,72 @@ test("Computer Use approval shows the requested app and both decisions", () => {
   assert.match(html, /type="button"[^>]*>Deny/);
   assert.match(html, /type="submit"[^>]*>Allow once/);
   assert.doesNotMatch(html, /disabled/);
+});
+
+test("host administration keeps credentials in password inputs and renders the server preview", () => {
+  const html = render({
+    title: "Manage host settings",
+    detail: "Host: Home\nOperation: tailscale_enroll",
+    fields: [{ name: "auth_key", label: "Tailscale Auth Key", type: "string", secret: true, required: true }],
+  });
+  assert.match(html, /Manage host settings/);
+  assert.match(html, /Host: Home/);
+  assert.match(html, /Operation: tailscale_enroll/);
+  assert.match(html, /type="password"/);
+  assert.match(html, /name="auth_key"/);
+  assert.match(html, /type="submit"[^>]*>Allow once/);
+  assert.doesNotMatch(html, /value="tskey/);
+});
+
+test("host administration submits a private credential only after an explicit browser click", {
+  timeout: 30_000,
+  skip: !process.env.CHROME_BIN && "Set CHROME_BIN for the host approval browser regression",
+}, async context => {
+  const id = "virtual:host-approval";
+  const fixture = `
+    import "/src/style.css";
+    import { createElement as h } from "react";
+    import { createRoot } from "react-dom/client";
+    import { ApprovalCard } from "/src/approval-card.tsx";
+    import { translator } from "/src/i18n.ts";
+    window.decisions = [];
+    createRoot(document.getElementById("root")).render(h(ApprovalCard, {
+      request: { id: "host-approval", title: "Manage host settings", detail: "Home: tailscale_enroll",
+        fields: [{ name: "auth_key", label: "Tailscale Auth Key", type: "string", secret: true, required: true }] },
+      chatID: "chat", turnID: "turn", t: translator("zh-CN"), onError: error => { throw error; },
+      onDecision: async input => { window.decisions.push(input); },
+    }));`;
+  const server = await createTestViteServer(context, {
+    root: fileURLToPath(new URL("..", import.meta.url)), configFile: false,
+    logLevel: "error", appType: "custom", server: { host: "127.0.0.1", port: 0, watch: null, hmr: false },
+    esbuild: { jsx: "automatic" },
+    plugins: [{ name: "host-approval",
+      resolveId(source) { if (source === id) return "\0" + id; },
+      load(source) { if (source === "\0" + id) return fixture; },
+      configureServer(server) { server.middlewares.use((request, response, next) => {
+        if (request.url !== "/host-approval") return next();
+        response.setHeader("Content-Type", "text/html");
+        response.end('<div id="root"></div><script type="module" src="/@id/' + id + '"></script>');
+      }); },
+    }],
+  });
+  await server.listen();
+  const { chromium } = await import("playwright");
+  const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN, headless: true });
+  context.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/host-approval`);
+  await page.getByText("管理主机设置", { exact: true }).waitFor();
+  const secret = page.locator('input[name="auth_key"]');
+  assert.equal(await secret.getAttribute("type"), "password");
+  await secret.fill("tskey-private-test");
+  await secret.press("Enter");
+  assert.deepEqual(await page.evaluate(() => window.decisions), []);
+  await page.getByRole("button", { name: "仅允许一次", exact: true }).click();
+  await page.waitForFunction(() => window.decisions.length === 1);
+  const [decision] = await page.evaluate(() => window.decisions);
+  assert.equal(decision.allow, true);
+  assert.equal(decision.content.auth_key, "tskey-private-test");
 });
 
 test("MCP inputs preserve boolean false, numeric types, multiple choices and optional omission", () => {
@@ -137,7 +205,7 @@ test("multiple confirm options use one main action and an adjacent dropdown", ()
 test("a human review defaults to a non-approving action", () => {
   const html = render({
     default_to_no: true,
-    detail: '{"query":"settings.get"}',
+    detail: '{"query":"admin.settings.get"}',
     decisions: [
       { id: "deny", label: "Deny", kind: "deny" },
       { id: "cancel", label: "Deny and stop", kind: "cancel" },

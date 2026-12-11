@@ -202,21 +202,11 @@ func (s *Store) SaveSettings(v Settings) error {
 }
 
 func (s *Store) saveSettings(v Settings, relayEgressSet bool) error {
-	v.ServerName = normalizeServerName(v.ServerName)
-	v.ProxyURL = strings.TrimSpace(v.ProxyURL)
-	v.NoProxy = strings.TrimSpace(v.NoProxy)
-	if !v.TSNetEnabled {
-		if v.TSNetHostname == "" {
-			v.TSNetHostname = DefaultSettings().TSNetHostname
-		}
-		if v.TSNetPort == 0 {
-			v.TSNetPort = DefaultSettings().TSNetPort
-		}
-	}
-	if err := v.Validate(); err != nil {
+	var err error
+	v, err = normalizeSettings(v)
+	if err != nil {
 		return err
 	}
-	v.PublicURL = strings.TrimSuffix(v.PublicURL, "/")
 	// Keep persistence and the live cache target ordered across concurrent saves.
 	s.settingsMu.Lock()
 	defer s.settingsMu.Unlock()
@@ -231,6 +221,25 @@ func (s *Store) saveSettings(v Settings, relayEgressSet bool) error {
 	}
 	v.normalizeRelayEgressOrigin()
 	return s.saveSettingsLocked(v)
+}
+
+func normalizeSettings(v Settings) (Settings, error) {
+	v.ServerName = normalizeServerName(v.ServerName)
+	v.ProxyURL = strings.TrimSpace(v.ProxyURL)
+	v.NoProxy = strings.TrimSpace(v.NoProxy)
+	if !v.TSNetEnabled {
+		if v.TSNetHostname == "" {
+			v.TSNetHostname = DefaultSettings().TSNetHostname
+		}
+		if v.TSNetPort == 0 {
+			v.TSNetPort = DefaultSettings().TSNetPort
+		}
+	}
+	if err := v.Validate(); err != nil {
+		return v, err
+	}
+	v.PublicURL = strings.TrimSuffix(v.PublicURL, "/")
+	return v, nil
 }
 
 func (s *Store) saveSettingsLocked(v Settings) error {

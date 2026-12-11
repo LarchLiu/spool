@@ -730,7 +730,7 @@ func Run(t *testing.T) {
 				request := map[string]any{"subtype": "can_use_tool", "tool_name": "Bash", "input": map[string]any{"command": "echo permission-check"}}
 				if mcpApproval {
 					request["tool_name"], request["tool_use_id"] = "mcp__spool_code_mode_fixture__search", "mcp-search"
-					request["input"] = map[string]any{"query": "settings.get"}
+					request["input"] = map[string]any{"query": "admin.settings.get"}
 				}
 				send(map[string]any{"type": "control_request", "request_id": "permission-1", "request": request})
 			}

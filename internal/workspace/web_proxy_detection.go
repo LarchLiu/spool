@@ -149,6 +149,9 @@ func (s *Service) beginSavedWebProxyCheckLocked(ctx context.Context, address str
 	if ctx.Err() != nil {
 		return nil, fmt.Errorf("%s", webProxyChanged)
 	}
+	if err := checkAdminExecution(ctx); err != nil {
+		return nil, err
+	}
 	origin, err := publicWebProbeOrigin(address)
 	if err != nil {
 		return nil, err
@@ -289,6 +292,9 @@ func (s *Service) beginWebProxyCheckLocked(parent context.Context, settings Sett
 		}
 		if ctx.Err() == context.DeadlineExceeded {
 			err = fmt.Errorf("%s", webProxyFailed)
+		}
+		if err == nil {
+			err = checkAdminExecution(ctx)
 		}
 		if err == nil && !preflight {
 			// Detection never writes user-owned URL/host/port fields. A stale

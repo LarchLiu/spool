@@ -278,9 +278,6 @@ func (p *panel) refreshDesktopNotificationSession() {
 func (p *panel) resetDesktopNotificationSession() {
 	// 使先前的 Cookie 查询和仍在等待系统显示的弹窗失效。
 	p.notificationRevision++
-	if p.service != nil {
-		p.service.SetDesktopCodeModeSession("")
-	}
 	p.notificationSession = [32]byte{}
 	p.localNotificationIDs.clear(p.removeSystemNotification)
 }
@@ -390,9 +387,6 @@ func (p *panel) applyDesktopNotificationSession(identity desktopNotificationSess
 		return
 	}
 	token, account := identity.token, identity.account
-	if p.service != nil {
-		p.service.SetDesktopCodeModeSession(token)
-	}
 	var session [32]byte
 	if account != "" {
 		session = sha256.Sum256([]byte(token))

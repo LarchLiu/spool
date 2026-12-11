@@ -58,12 +58,18 @@ type Service struct {
 	asr                 *asr.Manager
 	voiceStorageErr     error
 	voiceReclaimPending bool
-	desktopCodeModeHost desktopCodeModeHost
 	adb                 *adbbridge.Manager
 	relay               *relayRuntime
 	relayRegistering    bool
 	relayDevices        *relay.Devices
 	descriptionCalls    map[string]context.CancelFunc
+	adminHost           AdminHost
+	adminHostMu         sync.RWMutex
+	adminPairings       map[string]adminRelayPairing
+
+	adminOperationsMu       sync.Mutex
+	adminOperationCalls     map[adminOperationRequestKey]*adminOperationCall
+	adminOperationTerminals map[string]adminOperation
 }
 type ServiceStatus struct {
 	Running                  bool
@@ -150,6 +156,10 @@ func openService(root string, mode serviceMode) (*Service, error) {
 		return nil, err
 	}
 	if err = store.SetInterrupted(); err != nil {
+		s.Close()
+		return nil, err
+	}
+	if _, err = store.db.Exec(`UPDATE admin_operations SET status='interrupted' WHERE status IN ('accepted','running')`); err != nil {
 		s.Close()
 		return nil, err
 	}
@@ -290,9 +300,7 @@ func (s *Service) startWithSettingsLocked(settings Settings) error {
 	app.startIssueScheduler(s.lease)
 	app.startMeetingWorker()
 	app.startFederation()
-	app.desktopCodeMode = &s.desktopCodeModeHost
-	app.beginASRRepair = s.beginCodeModeASRRepair
-	app.applyDesktopSettings = s.applyDesktopCodeModeSettings
+	app.adminService = s
 	server := &http.Server{Handler: app, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 1 << 20,
 		BaseContext: privateDesktopBaseContext(localListener),
 	}
@@ -384,6 +392,7 @@ func (s *Service) Restart() error {
 }
 
 func (s *Service) stopLocked() error {
+	s.clearAdminPairingsLocked()
 	for _, cancel := range s.descriptionCalls {
 		cancel()
 	}
@@ -432,6 +441,10 @@ func (s *Service) Status() ServiceStatus {
 	asrStatus := s.localASRStatus()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.statusLocked(asrStatus)
+}
+
+func (s *Service) statusLocked(asrStatus asr.Status) ServiceStatus {
 	settings, err := s.Store.Settings()
 	message := s.lastError
 	if err != nil {
@@ -579,6 +592,11 @@ func (s *Service) Close() error {
 	s.cancel()
 	err := s.Stop()
 	s.workers.Wait()
+	// 等执行与取消收尾结束后再做最后一次有界终态恢复，随后才能关闭数据库。
+	if e := s.flushAdminOperationTerminals(context.Background()); e != nil {
+		log.Printf("event=admin_operation_status_shutdown_failed")
+		err = errors.Join(err, e)
+	}
 	_, e := s.Store.db.Exec(`DELETE FROM runtime_lease WHERE token=?`, s.lease)
 	if err == nil {
 		err = e

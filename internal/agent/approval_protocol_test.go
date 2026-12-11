@@ -112,13 +112,13 @@ func TestClaudePermissionSuggestionsInputEditsAndDenialFeedback(t *testing.T) {
 }
 
 func TestClaudeClassifierHandoffRequiresAnExplicitOneTimeDecision(t *testing.T) {
-	body := elicitationParams(t, `{"subtype":"can_use_tool","tool_name":"mcp__fixture__search","tool_use_id":"review-1","input":{"query":"settings.get"},"decision_reason_type":"classifier","decision_reason":"Needs human review","requires_user_interaction":true,"default_to_no":true,"suppress_always_allow_rule":true,"permission_suggestions":[{"type":"addRules","rules":[{"toolName":"mcp__fixture__search"}],"behavior":"allow","destination":"session"},{"type":"addRules","rules":[{"toolName":"mcp__fixture__search"}],"behavior":"allow","destination":"projectSettings"}]}`)
+	body := elicitationParams(t, `{"subtype":"can_use_tool","tool_name":"mcp__fixture__search","tool_use_id":"review-1","input":{"query":"admin.settings.get"},"decision_reason_type":"classifier","decision_reason":"Needs human review","requires_user_interaction":true,"default_to_no":true,"suppress_always_allow_rule":true,"permission_suggestions":[{"type":"addRules","rules":[{"toolName":"mcp__fixture__search"}],"behavior":"allow","destination":"session"},{"type":"addRules","rules":[{"toolName":"mcp__fixture__search"}],"behavior":"allow","destination":"projectSettings"}]}`)
 	protocol, ok := claudeApproval(body)
 	if !ok || protocol.request.Unavailable != "" || !protocol.request.DefaultToNo || len(protocol.request.Fields) != 0 ||
-		!strings.Contains(protocol.request.Detail, "settings.get") || !strings.Contains(protocol.request.Reason, "Needs human review") {
+		!strings.Contains(protocol.request.Detail, "admin.settings.get") || !strings.Contains(protocol.request.Reason, "Needs human review") {
 		t.Fatalf("wrong human review prompt: %#v", protocol.request)
 	}
-	protocolResult(t, protocol, chatmodel.ApprovalResponse{Decision: "allow"}, `{"behavior":"allow","toolUseID":"review-1","updatedInput":{"query":"settings.get"}}`)
+	protocolResult(t, protocol, chatmodel.ApprovalResponse{Decision: "allow"}, `{"behavior":"allow","toolUseID":"review-1","updatedInput":{"query":"admin.settings.get"}}`)
 	protocolResult(t, protocol, chatmodel.ApprovalResponse{Decision: "deny", Feedback: "No"}, `{"behavior":"deny","toolUseID":"review-1","message":"No"}`)
 	for _, response := range []chatmodel.ApprovalResponse{
 		{Decision: "allow", Content: map[string]any{"input": map[string]any{"query": "other"}}},
