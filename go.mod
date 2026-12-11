@@ -12,7 +12,7 @@ require (
 	github.com/dicebear/dicebear-go/v11 v11.0.0-rc.2
 	github.com/dicebear/styles/v10 v10.6.0
 	github.com/ebitengine/purego v0.11.1
-	github.com/egoist/mygo v0.10.0
+	github.com/egoist/mygo v0.11.1
 	github.com/godbus/dbus/v5 v5.2.2
 	github.com/golang-jwt/jwt/v5 v5.2.1
 	github.com/google/uuid v1.6.0

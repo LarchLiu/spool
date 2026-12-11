@@ -16,7 +16,7 @@ web: branding
 
 dev: web
 	bun tools/build-asr-helper.mjs native
-	$(DESKTOP_BUILD) go run github.com/egoist/mygo/cmd/mygo@v0.10.0 dev
+	$(DESKTOP_BUILD) go run github.com/egoist/mygo/cmd/mygo@v0.11.1 dev
 
 branding:
 	go run ./tools/branding.go
@@ -60,7 +60,7 @@ auto-format:
 	bun run --bun --cwd web format
 
 package: web
-	$(DESKTOP_BUILD) go run github.com/egoist/mygo/cmd/mygo@v0.10.0 build -skip-dmg
+	$(DESKTOP_BUILD) go run github.com/egoist/mygo/cmd/mygo@v0.11.1 build -skip-dmg
 
 build: apk
 

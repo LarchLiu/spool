@@ -156,6 +156,7 @@ func TestMyGoUpgradeReplacesApplicationAndPreservesUserData(t *testing.T) {
 	}{
 		{"legacy-to-latest", legacy, ""}, {"latest-to-latest", current, ""},
 		{"interrupted-download", current, "truncated"}, {"canceled-download", current, "cancel"},
+		{"canceled-before-commit", current, "cancel-before-commit"},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			root := t.TempDir()

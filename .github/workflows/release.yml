@@ -170,7 +170,7 @@ jobs:
           if [ -f tools/build-asr-helper.mjs ]; then
             bun tools/build-asr-helper.mjs "$TARGET_PLATFORM"
           fi
-          set -- go run github.com/egoist/mygo/cmd/mygo@v0.10.0 build -platform "$TARGET_PLATFORM" -skip-build-command -sign - -skip-notarize
+          set -- go run github.com/egoist/mygo/cmd/mygo@v0.11.1 build -platform "$TARGET_PLATFORM" -skip-build-command -sign - -skip-notarize
           # Older source commits do not contain the desktop environment helper.
           if [ -f tools/desktop-build-env.sh ]; then
             set -- sh tools/desktop-build-env.sh "$TARGET_PLATFORM" "$@"

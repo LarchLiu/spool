@@ -81,7 +81,16 @@ func run() error {
 			timer := time.AfterFunc(50*time.Millisecond, cancel)
 			defer timer.Stop()
 		}
-		return update.Install(ctx, nil)
+		var progress func(int64, int64)
+		if string(fault) == "cancel-before-commit" {
+			// 最后一块下载完成后取消，仍须阻止验签/解包后的发布。
+			progress = func(downloaded, total int64) {
+				if downloaded >= total {
+					cancel()
+				}
+			}
+		}
+		return update.Install(ctx, progress)
 	}
 	return nil
 }
