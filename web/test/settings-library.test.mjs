@@ -19,7 +19,7 @@ import {
   saveMCPDraft,
   newCredentialRow,
 } from "../.test-build/components/web/src/settings-mcp.js";
-import { ProjectLibraryBadge } from "../.test-build/components/web/src/sidebar-library.js";
+import { projectLibraryTitle } from "../.test-build/components/web/src/sidebar-library.js";
 import { SlashCommandMenu } from "../.test-build/components/web/src/slash-command-menu.js";
 
 const t = (key, values = {}) =>
@@ -558,11 +558,12 @@ test("Library list separates MCPs and Skills and offers local-only creation", ()
   assert.match(html, /Library is managed only on this Desktop/);
 });
 
-test("project badges contain only public counts and are absent without references", () => {
-  assert.equal(render(ProjectLibraryBadge, { t }), "");
-  assert.equal(render(ProjectLibraryBadge, { items: [], t }), "");
-  const html = render(ProjectLibraryBadge, {
-    items: [
+test("project titles include public counts only when references exist", () => {
+  assert.equal(projectLibraryTitle("Project", undefined, t), "Project");
+  assert.equal(projectLibraryTitle("Project", [], t), "Project");
+  const title = projectLibraryTitle(
+    "Project",
+    [
       {
         kind: "mcp",
         name: "Private name",
@@ -573,10 +574,17 @@ test("project badges contain only public counts and are absent without reference
       { kind: "skill", name: "Another" },
     ],
     t,
-  });
-  assert.match(html, /title="1 MCPs · 2 Skills"/);
-  assert.match(html, /aria-label="1 MCPs · 2 Skills"/);
-  assert.doesNotMatch(html, /Private name|Private description|Skill name/);
+  );
+  assert.equal(title, "Project\n1 MCPs · 2 Skills");
+  assert.doesNotMatch(title, /Private name|Private description|Skill name/);
+  assert.equal(
+    projectLibraryTitle("Project", [{ kind: "mcp" }], t),
+    "Project\n1 MCPs · 0 Skills",
+  );
+  assert.equal(
+    projectLibraryTitle("Project", [{ kind: "skill" }], t),
+    "Project\n0 MCPs · 1 Skills",
+  );
 });
 
 test("Library Skills keep native command identity and show their source in the slash menu", () => {

@@ -55,7 +55,7 @@ import {
 } from "./sidebar-chat-list";
 import { SessionNotificationIcon } from "./session-notification-icon";
 import { ProjectChatStatus } from "./project-chat-status";
-import { ProjectLibraryBadge } from "./sidebar-library";
+import { projectLibraryTitle } from "./sidebar-library";
 import type { SessionNotifications } from "./use-session-notifications";
 import type { Locale } from "./preferences";
 
@@ -360,7 +360,7 @@ export function Sidebar(props: Props) {
                           className="project-toggle"
                           aria-expanded={isOpen}
                           aria-controls={"project-chats-" + p.id}
-                          title={p.name}
+                          title={projectLibraryTitle(p.name, p.library, t)}
                           onClick={() => {
                             if (isOpen) {
                               setChatLimits((old) => ({
@@ -382,7 +382,6 @@ export function Sidebar(props: Props) {
                             <Folder size={15} />
                           )}
                           <span>{p.name}</span>
-                          <ProjectLibraryBadge items={p.library} t={t} />
                         </button>
                         <MeetingIndicator
                           state={props.localMeeting}

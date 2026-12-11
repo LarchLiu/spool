@@ -22,7 +22,7 @@ final class NativeProjectRow extends LinearLayout {
     final ImageView folder;
     final FrameLayout create, wiki;
     final LinearLayout actions;
-    final LinearLayout status, libraryBadge;
+    final LinearLayout status;
     final NativeMeetingPulse meetingPulse;
     private final NativeUi ui;
     private String projectID = "", statusSignature = "", projectDescription = "";
@@ -38,17 +38,14 @@ final class NativeProjectRow extends LinearLayout {
         folder = ui.decorativeIcon("project-folder", 15); folder.setColorFilter(ui.text); toggle.addView(folder);
         title = ui.text("", 13, ui.text); ui.fixedLineHeight(title, 15f / 13); ui.preciseText(title); title.setSingleLine(true); title.setEllipsize(android.text.TextUtils.TruncateAt.END);
         meetingPulse = new NativeMeetingPulse(ui);
-        libraryBadge = ui.row(); libraryBadge.setTag("project-library"); libraryBadge.setVisibility(GONE);
         LinearLayout project = new LinearLayout(ui.context) {
             @Override protected void onMeasure(int widthSpec, int heightSpec) {
-                libraryBadge.measure(MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED), heightSpec);
-                title.setMaxWidth(Math.max(0, MeasureSpec.getSize(widthSpec) - (meetingPulse.getVisibility() == GONE ? 0 : ui.dp(22)) - (libraryBadge.getVisibility() == GONE ? 0 : libraryBadge.getMeasuredWidth() + ui.dp(6))));
+                title.setMaxWidth(Math.max(0, MeasureSpec.getSize(widthSpec) - (meetingPulse.getVisibility() == GONE ? 0 : ui.dp(22))));
                 super.onMeasure(widthSpec, heightSpec);
             }
         };
         project.setGravity(Gravity.CENTER_VERTICAL);
         project.addView(title, new LayoutParams(-2, -2));
-        LayoutParams badge = new LayoutParams(-2, -2); badge.setMarginStart(ui.dp(6)); project.addView(libraryBadge, badge);
         project.addView(meetingPulse, new LayoutParams(ui.dp(22), ui.dp(25)));
         LayoutParams name = new LayoutParams(0, -2, 1); name.setMarginStart(ui.dp(9)); toggle.addView(project, name); addView(toggle, new LayoutParams(0, ui.dp(25), 1));
         status = ui.row(); status.setTag("project-chat-status"); status.setVisibility(GONE); status.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS); addView(status, new LayoutParams(-2, ui.dp(16)));
@@ -74,7 +71,9 @@ final class NativeProjectRow extends LinearLayout {
     void bind(JSONObject project, boolean open, boolean posting) {
         projectID = project.optString("id"); expanded = open; statusSignature = ""; status.removeAllViews(); status.setVisibility(GONE);
         String name = project.optString("name"); wiki.setContentDescription(ui.t("Open Wiki for {project}", "project", name)); title.setText(name);
-        bindLibrary(project.optJSONArray("library")); projectDescription = name + (libraryBadge.getVisibility() == GONE ? "" : ", " + libraryBadge.getContentDescription()); toggle.setContentDescription(projectDescription);
+        String library = librarySummary(project.optJSONArray("library"));
+        projectDescription = name + (library.isEmpty() ? "" : ", " + library); toggle.setContentDescription(projectDescription);
+        toggle.setTooltipText(name + (library.isEmpty() ? "" : "\n" + library));
         folder.setImageDrawable(NativeIcons.drawable(ui.context, open ? "project-folder-open" : "project-folder", ui.text, ui.dp(15)));
         create.setEnabled(!posting && project.optBoolean("can_create", true)); create.setContentDescription(ui.t("New chat in {project}", "project", name));
         toggle.setAccessibilityDelegate(new View.AccessibilityDelegate() {
@@ -90,8 +89,8 @@ final class NativeProjectRow extends LinearLayout {
         });
     }
 
-    // 仅展示服务器公开摘要的数量，既不读取配置也不提供管理入口。
-    private void bindLibrary(JSONArray items) {
+    // 提示仅使用服务器公开摘要的数量，不读取配置或占用项目名称空间。
+    private String librarySummary(JSONArray items) {
         int mcps = 0, skills = 0;
         if (items != null) for (int i = 0; i < items.length(); i++) {
             JSONObject item = items.optJSONObject(i);
@@ -99,17 +98,7 @@ final class NativeProjectRow extends LinearLayout {
             if (item.optString("kind").equals("mcp")) mcps++;
             if (item.optString("kind").equals("skill")) skills++;
         }
-        libraryBadge.removeAllViews(); libraryBadge.setVisibility(mcps + skills == 0 ? GONE : VISIBLE);
-        if (mcps > 0) addLibraryCount("plug", mcps);
-        if (skills > 0) addLibraryCount("package", skills);
-        String label = ui.t("{mcps} MCPs · {skills} Skills", "mcps", mcps, "skills", skills);
-        libraryBadge.setContentDescription(label); libraryBadge.setTooltipText(label);
-    }
-
-    private void addLibraryCount(String icon, int count) {
-        ImageView glyph = ui.decorativeIcon(icon, 12); glyph.setColorFilter(ui.text);
-        LayoutParams at = new LayoutParams(ui.dp(12), ui.dp(12)); if (libraryBadge.getChildCount() > 0) at.setMarginStart(ui.dp(3)); libraryBadge.addView(glyph, at);
-        TextView number = ui.text(String.valueOf(count), 11, ui.text); LayoutParams text = new LayoutParams(-2, -2); text.setMarginStart(ui.dp(3)); libraryBadge.addView(number, text);
+        return mcps + skills == 0 ? "" : ui.t("{mcps} MCPs · {skills} Skills", "mcps", mcps, "skills", skills);
     }
 
     String projectID() { return projectID; }

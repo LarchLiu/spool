@@ -30,6 +30,16 @@ public class NativeSidebarTest {
     private JSONObject fixtures() throws Exception { return new JSONObject(resource("/web-behavior.json")); }
     private void layout(View view, int width, int height) { view.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY)); view.layout(0, 0, width, height); }
     private void idle() { Shadows.shadowOf(android.os.Looper.getMainLooper()).idle(); }
+    private List<String> visibleText(View view) {
+        if (view.getVisibility() != View.VISIBLE) return List.of();
+        if (view instanceof TextView) return List.of(((TextView) view).getText().toString());
+        List<String> result = new ArrayList<>();
+        if (view instanceof android.view.ViewGroup) {
+            android.view.ViewGroup group = (android.view.ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) result.addAll(visibleText(group.getChildAt(i)));
+        }
+        return result;
+    }
     private JSONObject person(JSONArray people, String id) { for (int i = 0; i < people.length(); i++) if (people.optJSONObject(i).optString("id").equals(id)) return people.optJSONObject(i); return new JSONObject(java.util.Map.of("id", id, "nickname", id)); }
     private JSONObject box(View view, View root) throws Exception { int x = 0, y = 0; for (View current = view; current != root; current = (View) current.getParent()) { x += current.getLeft(); y += current.getTop(); } return new JSONObject().put("x", x).put("y", y).put("width", view.getWidth()).put("height", view.getHeight()); }
     private JSONArray boxes(List<? extends View> views, View root) throws Exception { JSONArray boxes = new JSONArray(); for (View view : views) boxes.put(box(view, root)); return boxes; }
@@ -194,7 +204,7 @@ public class NativeSidebarTest {
         }
     }
 
-    @Test public void projectLibraryShowsOnlyPublicCountsAndHidesWhenUnbound() throws Exception {
+    @Test public void projectLibraryCountsAppearOnlyInTooltipAndClearWhenUnbound() throws Exception {
         RuntimeEnvironment.setQualifiers("w360dp-h800dp-mdpi");
         try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
             NativeUi ui = new NativeUi(controller.get(), false, "en");
@@ -204,15 +214,15 @@ public class NativeSidebarTest {
                     .put(new JSONObject().put("kind", "mcp").put("name", "Private name").put("description", "Private description").put("enabled", false))
                     .put(new JSONObject().put("kind", "skill").put("name", "Docs")));
             row.bind(project, false, false); layout(row, 360, 31); idle();
-            assertEquals(View.VISIBLE, row.libraryBadge.getVisibility());
-            assertEquals("1 MCPs · 1 Skills", row.libraryBadge.getContentDescription().toString());
-            assertEquals("1 MCPs · 1 Skills", row.libraryBadge.getTooltipText().toString());
+            assertEquals(List.of("Project"), visibleText(row));
+            assertEquals("Project\n1 MCPs · 1 Skills", row.toggle.getTooltipText().toString());
             assertTrue(row.toggle.getContentDescription().toString().contains("1 MCPs · 1 Skills"));
             assertFalse(row.toggle.getContentDescription().toString().contains("Private"));
-            assertEquals(4, row.libraryBadge.getChildCount());
-            assertTrue(row.title.getWidth() + row.libraryBadge.getWidth() < row.toggle.getWidth());
+            assertFalse(row.toggle.getTooltipText().toString().contains("Private"));
+            project.put("library", new JSONArray()); row.bind(project, false, false);
+            assertEquals("Project", row.toggle.getTooltipText().toString());
             project.remove("library"); row.bind(project, false, false);
-            assertEquals(View.GONE, row.libraryBadge.getVisibility());
+            assertEquals("Project", row.toggle.getTooltipText().toString());
             assertEquals("Project", row.toggle.getContentDescription().toString());
             assertEquals("1 个 MCP · 1 个 Skill", NativeText.translate("{mcps} MCPs · {skills} Skills", "zh-CN", "mcps", 1, "skills", 1));
         }
