@@ -7383,7 +7383,7 @@ public final class MainActivity extends Activity {
         LinearLayout row = ui.row();
         row.setPadding(ui.dp(14), ui.dp(16), ui.dp(14), ui.dp(16));
         row.setMinimumHeight(ui.dp(96));
-        row.setBackground(ui.states(ui.soft, 12, ui.line, ui.controlActive, ui.soft));
+        row.setBackground(ui.states(ui.input, 12, ui.line, ui.controlActive, ui.input));
         android.widget.ImageView bell = new android.widget.ImageView(this);
         bell.setImageDrawable(NativeIcons.drawable(this, "bell", ui.text, ui.dp(20)));
         bell.setPadding(ui.dp(7), ui.dp(7), ui.dp(7), ui.dp(7));
