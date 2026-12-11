@@ -60,7 +60,7 @@ test("assistant fork is beside copy and before time, with an independent disable
     }));
     assert.ok(html.indexOf('aria-label="Copy message"') < html.indexOf('aria-label="Fork from here"'));
     assert.ok(html.indexOf('aria-label="Fork from here"') < html.indexOf("<time"));
-    assert.match(html, /lucide-git-fork/);
+    assert.match(html, /lucide-split/);
     const button = html.match(/<button[^>]*aria-label="Fork from here"[^>]*>/)[0];
     assert.equal(button.includes('disabled=""'), disabled);
   }

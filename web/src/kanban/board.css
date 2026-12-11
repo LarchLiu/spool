@@ -201,6 +201,9 @@
 .tf-collection-row > .tf-collection-link {
   padding-right: 34px;
 }
+.tf-board .tf-collection-row:hover > .tf-collection-link {
+  background: var(--hover);
+}
 .tf-collection-row > .icon {
   position: absolute;
   right: 3px;

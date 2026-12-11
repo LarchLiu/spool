@@ -18,6 +18,8 @@ import {
   File,
   GitBranch,
   LoaderCircle,
+  Minus,
+  Plus,
   RefreshCw,
   Tag,
   X,
@@ -56,7 +58,11 @@ function GitCommitBadges({ commit, t }: { commit: GitCommit; t: Translator }) {
   return (
     <>
       {commit.tags?.map((tag) => (
-        <span className="git-history-badge git-history-tag" key={tag} title={tag}>
+        <span
+          className="git-history-badge git-history-tag"
+          key={tag}
+          title={tag}
+        >
           <Tag size={10} aria-hidden="true" />
           {tag}
         </span>
@@ -546,7 +552,11 @@ export function GitPanel({
                   )
                 }
               >
-                {groupSide === "staged" ? "−" : "+"}
+                {groupSide === "staged" ? (
+                  <Minus size={12} aria-hidden="true" />
+                ) : (
+                  <Plus size={12} aria-hidden="true" />
+                )}
               </FilePanelButton>
               {groupSide === "unstaged" && (
                 <FilePanelButton
@@ -562,7 +572,7 @@ export function GitPanel({
                     })
                   }
                 >
-                  −
+                  <Minus size={12} aria-hidden="true" />
                 </FilePanelButton>
               )}
             </div>
@@ -652,7 +662,11 @@ export function GitPanel({
                       )
                     }
                   >
-                    {groupSide === "staged" ? "−" : "+"}
+                    {groupSide === "staged" ? (
+                      <Minus size={12} aria-hidden="true" />
+                    ) : (
+                      <Plus size={12} aria-hidden="true" />
+                    )}
                   </FilePanelButton>
                   {groupSide === "unstaged" && (
                     <FilePanelButton
@@ -665,7 +679,7 @@ export function GitPanel({
                         setDiscard({ paths: [file.path], snapshot: data })
                       }
                     >
-                      −
+                      <Minus size={12} aria-hidden="true" />
                     </FilePanelButton>
                   )}
                 </div>

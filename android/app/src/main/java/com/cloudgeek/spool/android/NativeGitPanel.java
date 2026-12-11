@@ -2,6 +2,7 @@ package com.cloudgeek.spool.android;
 
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.drawable.StateListDrawable;
 import android.text.SpannableString;
 import android.text.Spanned;
 import android.text.style.ForegroundColorSpan;
@@ -491,11 +492,21 @@ final class NativeGitPanel extends LinearLayout {
         NativeStageBox box = new NativeStageBox(ui, label, minus, click);
         box.setEnabled(writable()); parent.addView(box, new LayoutParams(ui.dp(30), ui.dp(30)));
     }
+    private LinearLayout actionRow() {
+        LinearLayout row = ui.row();
+        row.setAddStatesFromChildren(true);
+        StateListDrawable background = new StateListDrawable();
+        background.addState(new int[] {android.R.attr.state_selected}, ui.shape(ui.selected, 5, 0));
+        background.addState(new int[] {android.R.attr.state_hovered}, ui.shape(ui.hover, 5, 0));
+        background.addState(new int[0], ui.shape(0, 5, 0));
+        row.setBackground(background);
+        return row;
+    }
     private void group(String name, JSONArray files, boolean untracked, String groupSide) {
         int count = 0; JSONArray paths = new JSONArray();
         for (int i = 0; i < files.length(); i++) if (matches(files.optJSONObject(i), untracked, groupSide)) { count++; paths.put(files.optJSONObject(i).optString("path")); }
         if (count == 0) return;
-        LinearLayout heading = ui.row();
+        LinearLayout heading = actionRow();
         heading.addView(new NativeGitGroupToggle(ui, name, count, collapsed.contains(name), () -> { if (!collapsed.remove(name)) collapsed.add(name); render(); }), new LayoutParams(0, ui.dp(28), 1));
         if (!groupSide.isEmpty()) {
             addBox(heading, ui.t(groupSide.equals("staged") ? "Unstage all" : "Stage all"), groupSide.equals("staged"), () -> mutate(groupSide.equals("staged") ? "unstage" : "stage", paths));
@@ -506,7 +517,7 @@ final class NativeGitPanel extends LinearLayout {
         for (int i = 0; i < files.length(); i++) {
             JSONObject file = files.optJSONObject(i); if (!matches(file, untracked, groupSide)) continue;
             String path = file.optString("path"); NativeGitFileRow row = new NativeGitFileRow(ui, file, groupSide, () -> select(path, groupSide)); row.setSelected(path.equals(selected) && side.equals(groupSide));
-            LinearLayout entry = ui.row(); entry.addView(row, new LayoutParams(0, ui.dp(30), 1));
+            LinearLayout entry = actionRow(); entry.addView(row, new LayoutParams(0, ui.dp(30), 1));
             if (!groupSide.isEmpty()) {
                 addBox(entry, ui.t(groupSide.equals("staged") ? "Unstage {path}" : "Stage {path}", "path", path), groupSide.equals("staged"), () -> mutate(groupSide.equals("staged") ? "unstage" : "stage", new JSONArray().put(path)));
                 if (groupSide.equals("unstaged")) addBox(entry, ui.t("Discard {path}", "path", path), true, () -> confirmDiscard(new JSONArray().put(path)));

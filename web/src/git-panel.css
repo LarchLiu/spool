@@ -176,6 +176,21 @@
   min-width: 0;
   padding-right: 10px;
 }
+.git-file-entry,
+.git-group-header {
+  border-radius: 5px;
+}
+:is(.git-file-entry, .git-group-header):hover {
+  background: var(--hover);
+}
+.git-file-entry:has(> .git-file-row[aria-pressed="true"]) {
+  background: var(--selected);
+}
+.git-file-entry > .git-file-row:hover,
+.git-file-entry > .git-file-row[aria-pressed="true"],
+.git-group-header > .git-group-toggle:hover {
+  background: transparent;
+}
 .git-file-entry > .git-file-row {
   flex: 1;
   width: auto;
@@ -190,8 +205,10 @@
   border: 1px solid var(--border-strong);
   border-radius: 3px;
   background: var(--input);
-  line-height: 14px;
-  font-size: 13px;
+}
+.git-stage-box > svg {
+  display: block;
+  flex-shrink: 0;
 }
 .git-group-header,
 .git-remote-actions,

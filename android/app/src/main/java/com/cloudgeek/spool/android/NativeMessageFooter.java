@@ -111,7 +111,7 @@ final class NativeMessageFooter extends LinearLayout {
             return;
         }
         if (fork == null) {
-            fork = ui.icon("git-fork", 13, ui.t("Fork from here"), () -> { if (forkAction != null) forkAction.run(); });
+            fork = ui.icon("split", 13, ui.t("Fork from here"), () -> { if (forkAction != null) forkAction.run(); });
             int gap = ui.dp(28) - ui.dp(13);
             fork.setPadding(gap / 2, gap / 2, gap - gap / 2, gap - gap / 2);
             fork.setBackground(ui.states(0, 6, 0, ui.soft, 0));

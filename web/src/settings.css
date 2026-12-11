@@ -984,6 +984,10 @@
 .settings-items > li {
   display: flex;
   align-items: center;
+  transition: background 120ms;
+}
+.settings-items > li:hover:has(> .settings-list-item:not(:disabled)) {
+  background: var(--hover);
 }
 .settings-items > li:has(> .settings-list-details) {
   flex-wrap: wrap;
@@ -1004,6 +1008,9 @@
   border-radius: 0;
   color: var(--text);
   text-align: left;
+  background: transparent;
+}
+.desktop-settings-shell .settings-list-item:hover:not(:disabled) {
   background: transparent;
 }
 .settings-list-icon {

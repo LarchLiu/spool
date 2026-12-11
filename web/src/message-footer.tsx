@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useState, type ReactNode } from "react";
-import { Check, Copy, CircleAlert, GitFork } from "lucide-react";
+import { Check, Copy, CircleAlert, Split } from "lucide-react";
 import type { Translator } from "./i18n.js";
 import type { Locale } from "./preferences.js";
 import { copyMessageText } from "./copy-text.js";
@@ -175,7 +175,7 @@ export function MessageFooter({
           disabled={forkDisabled}
           onClick={onFork}
         >
-          <GitFork size={13} aria-hidden="true" />
+          <Split size={13} aria-hidden="true" />
         </button>
       )}
       {role === "assistant" && timeLabel}

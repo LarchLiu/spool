@@ -85,6 +85,45 @@ public class NativeGitPanelTest {
     private static int historyRows(NativeGitPanel panel) {
         int count = 0; for (int i = 0; i < panel.content.getChildCount(); i++) if (panel.content.getChildAt(i) instanceof NativeGitHistoryRow) count++; return count;
     }
+    @Test public void changeRowsKeepFeedbackAcrossFileGroupAndIndependentActions() throws Exception {
+        RuntimeEnvironment.setQualifiers("w360dp-h800dp-mdpi");
+        for (boolean dark : new boolean[]{false, true}) try (ActivityController<Activity> activity = Robolectric.buildActivity(Activity.class).setup()) {
+            NativeUi ui = new NativeUi(activity.get(), dark, "en");
+            NativeFileModel model = new NativeFileModel("p", "c"); model.workspace = workspace("/repo/main");
+            List<NativeFilesTest.Pending> requests = new ArrayList<>();
+            NativeGitPanel panel = new NativeGitPanel(ui, model, (path, done) -> requests.add(new NativeFilesTest.Pending(path, done)), value -> {});
+            activity.get().setContentView(panel); panel.activate(true);
+            JSONObject listing = changes().put("writable", true);
+            take(requests, "view=changes").result.done(listing, null); layout(panel);
+            View file = action(panel.content, "src/file.txt · M");
+            View stage = action(panel.content, "Stage src/file.txt");
+            View discard = action(panel.content, "Discard src/file.txt");
+            View stageAll = action(panel.content, "Stage all");
+            View discardAll = action(panel.content, "Discard all changes");
+            ViewGroup entry = (ViewGroup) file.getParent();
+            ViewGroup heading = (ViewGroup) stageAll.getParent();
+            for (View child : new View[]{file, stage, discard, heading.getChildAt(0), stageAll, discardAll}) {
+                child.setHovered(true);
+                assertRowFeedback((ViewGroup) child.getParent(), ui.hover);
+                child.setHovered(false);
+                assertRowFeedback((ViewGroup) child.getParent(), 0);
+            }
+            file.setSelected(true);
+            assertRowFeedback(entry, ui.selected);
+            file.setHovered(true);
+            assertRowFeedback(entry, ui.selected);
+            file.setHovered(false); file.setSelected(false);
+            panel.activate(false);
+        }
+    }
+    private static void assertRowFeedback(ViewGroup row, int color) {
+        Bitmap image = Bitmap.createBitmap(row.getWidth(), row.getHeight(), Bitmap.Config.ARGB_8888);
+        try {
+            row.draw(new Canvas(image));
+            assertEquals("Feedback covers the start of the row", color, image.getPixel(2, row.getHeight() / 2));
+            assertEquals("Feedback continues past the independent actions", color, image.getPixel(row.getWidth() - 2, row.getHeight() / 2));
+        } finally { image.recycle(); }
+    }
     @Test public void changeRowsColorStagedStatusesAndUntrackedMarkers() throws Exception {
         for (boolean dark : new boolean[]{false, true}) try (ActivityController<Activity> activity = Robolectric.buildActivity(Activity.class).setup()) {
             NativeUi ui = new NativeUi(activity.get(), dark, "en");

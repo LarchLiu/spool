@@ -12,8 +12,8 @@ import {
   Server,
   ShieldCheck,
   SlidersHorizontal,
+  Sparkles,
   Users,
-  Workflow,
 } from "lucide-react";
 import type { MessageKey } from "./i18n";
 import { defaultPreferences } from "./preferences";
@@ -91,7 +91,7 @@ const icons = {
   People: Users,
   Projects: FolderOpen,
   Library,
-  Agents: Workflow,
+  Agents: Sparkles,
   Online: Radio,
   Network,
   Appearance: SlidersHorizontal,
