@@ -23,7 +23,8 @@ export type LocalDelivery = {
 // A provisional steer can be streamed before the provider acknowledges it.
 // It occupies the server's position but still needs the local sending marker.
 export function deliveryReceipt(chat: Chat, id: string) {
-  if (chat.queued_messages?.some((message) => message.client_message_id === id))
+  if (chat.queued_messages?.some((message) => message.client_message_id === id) ||
+      chat.command_results?.some((result) => result.client_message_id === id))
     return { present: true, accepted: true };
   const parts = chat.transcript.parts.filter(
     (part) => part.role === "user" && part.client_message_id === id,

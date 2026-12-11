@@ -58,6 +58,27 @@ test("queued messages are listed in order with their actions", () => {
   assert.doesNotMatch(html, /disabled/);
 });
 
+test("queued slash commands have no Steer button while ordinary messages and Thread references keep it", () => {
+  for (const message of ["/library:docs inspect", "/skill:mcps:plugin inspect", "/goal next", "/plan task", "/wiki ask question", "/review", "/library:invalid/path"]) {
+    const html = render({ messages: [{ id: "command", message, created_at: 1 }] });
+    assert.doesNotMatch(html, /queued-message-steer|>Steer</, message);
+    assert.match(html, /aria-label="Delete queued message"/);
+    assert.match(html, /aria-label="Queued message actions"/);
+    const idle = render({ running: false, messages: [{ id: "command", message, created_at: 1 }] });
+    assert.match(idle, /Send now/);
+    assert.doesNotMatch(idle, />Steer</);
+  }
+  for (const message of ["ordinary", "Discuss #12", "/tmp/file", "text /review"])
+    assert.match(render({ messages: [{ id: "ordinary", message, created_at: 1 }] }), />Steer</, message);
+});
+
+test("voice metadata does not make slash commands steerable", () => {
+  const voice = { id: "voice", duration_ms: 1200, mime: "audio/webm" };
+  for (const message of ["/goal next", "/library:docs inspect", "/library:invalid/path"])
+    assert.doesNotMatch(render({ messages: [{ id: "voice-command", message, voice, created_at: 1 }] }), />Steer</, message);
+  assert.match(render({ messages: [{ id: "voice", message: "ordinary voice text", voice, created_at: 1 }] }), />Steer</);
+});
+
 test("a queued message is sent rather than steered once nothing is running", () => {
   const html = render({ running: false, busy: true, messages: [{ id: "a", message: "first", created_at: 1 }] });
   assert.match(html, /Send now/);
@@ -108,6 +129,18 @@ test("a failed server queue entry keeps its recovery actions and error reason", 
   assert.match(html, /aria-label="Queued message actions"/);
   assert.match(html, /aria-label="Delete queued message"/);
   assert.doesNotMatch(html, />Steer</);
+});
+
+test("completed native controls confirm a fast delivery without queued entries or transcript parts", () => {
+  const chat = { command_results: [
+    { id: "queued-goal", command: "/goal", message: "No goal set.", created_at: 1 },
+    { id: "another", client_message_id: "other", command: "/goal", message: "No goal set.", created_at: 1 },
+  ], queued_messages: [], transcript: { parts: [] } };
+  assert.deepEqual(deliveryReceipt(chat, "local"), { present: false, accepted: false });
+  assert.deepEqual(deliveryReceipt(chat, "queued-goal"), { present: false, accepted: false }, "queue entry IDs are not client delivery IDs");
+  chat.command_results.push({ id: "completed", client_message_id: "local", command: "/goal", message: "No goal set.", created_at: 2 });
+  assert.deepEqual(deliveryReceipt(chat, "local"), { present: true, accepted: true });
+  assert.deepEqual(chat.transcript.parts, []);
 });
 
 test("receipt identity distinguishes identical messages and provisional provider input", () => {

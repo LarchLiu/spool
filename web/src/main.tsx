@@ -68,6 +68,7 @@ import { ComposerSendButton } from "./composer-send-button";
 import { RemoteCalls, RemoteTargetChip, RemoteTargetMenu, useRemoteAgents } from "./remote-agents";
 import { DeliveryStatus, deliveryReceipt, type LocalDelivery } from "./message-delivery";
 import { QueuedMessages } from "./queued-messages";
+import { CommandNotice, CommandResults } from "./command-notice";
 import { subscribeChatEvents, watchChatSnapshots } from "./chat-stream";
 import {
   mergeNavigationChats,
@@ -174,6 +175,9 @@ import { useChatLibrary } from "./use-chat-library";
 import type { LibraryMCPSelection } from "./types";
 import {
   commandSuggestions,
+  canSteerMessage,
+  completeSlashCommand,
+  slashCommandDraft,
   findSlashCommand,
   parseSlashCommand,
   parseGoalCommand,
@@ -1582,6 +1586,7 @@ function App() {
               history: v.history,
               updated_at: v.updated_at,
               queued_messages: v.queued_messages,
+              command_results: v.command_results ?? old.command_results,
               turns,
             });
           });
@@ -1700,8 +1705,6 @@ function App() {
     composerWritable && !remote.target && !remote.open,
     composerDrafts.current.get(draftKey)?.kanbanThreads,
   );
-  const itemMenuOpen =
-    mentions.open && commandFocused && !commandDismissed && !posting;
   const conversationThreads = useConversationThreads(
     chatID,
     user ? user.id + ":" + desktopSelection : "",
@@ -1778,6 +1781,8 @@ function App() {
       }
     },
   });
+  const itemMenuOpen =
+    mentions.open && commandFocused && !commandDismissed && !posting && !chatLibrary.open && slashCommandDraft(draft) === undefined;
   const agentCommands = useMemo(
     () => [
       wikiCommand,
@@ -1789,7 +1794,9 @@ function App() {
     [permissions.catalog?.commands, selectedAgent?.catalog.commands, chatLibrary.available],
   );
   const suggestions = useMemo(
-    () => chatLibrary.open ? libraryMCPCommands(chatLibrary.items, chatLibrary.slash ? draft : "/") : commandSuggestions(draft, posting || chat?.status === "running" ? agentCommands.filter(command => command.name === "mcps") : agentCommands),
+    () => chatLibrary.open ? libraryMCPCommands(chatLibrary.items, chatLibrary.slash ? draft : "/") : commandSuggestions(draft, posting
+      ? agentCommands.filter(command => command.name === "mcps" && command.kind === "client")
+      : agentCommands),
     [draft, agentCommands, chatLibrary.open, chatLibrary.slash, chatLibrary.items, posting, chat?.status],
   );
   const commandSelectionKey = `${backend}\n${draft}\n${suggestions?.map((command) => command.name).join(",")}`;
@@ -1806,7 +1813,6 @@ function App() {
     composerWritable &&
     (chatLibrary.open || commandFocused) &&
     (!posting || !!chatID) &&
-    (chatLibrary.open || chatLibrary.available || chat?.status !== "running") &&
     (chatLibrary.open || !commandDismissed) &&
     selectedAvailable &&
     suggestions !== null;
@@ -1960,13 +1966,23 @@ function App() {
     return () => controller.abort();
   }, [requestedThreadDraft, user?.id, projects.length, desktopSelection]);
   function openMCPMenu(slash = false) {
-    if (slash) setDraft("/");
-    chatLibrary.show(slash);
+    const preservedDraft = slash ? slashCommandDraft(draft) : undefined;
+    const input = document.getElementById("chat-message") as HTMLTextAreaElement | null;
+    const start = Math.max(0, (input?.selectionStart ?? 2) - 2);
+    const end = Math.max(0, (input?.selectionEnd ?? 2) - 2);
+    const direction = input?.selectionDirection;
+    if (slash) setDraft(preservedDraft ?? "/");
+    chatLibrary.show(slash && preservedDraft === undefined);
     setCommandDismissed(false);
     setPermissionOpen(false);
     setPicker(false);
     permissions.retry();
-    requestAnimationFrame(() => document.getElementById("chat-message")?.focus());
+    requestAnimationFrame(() => {
+      const input = document.getElementById("chat-message") as HTMLTextAreaElement | null;
+      input?.focus();
+      if (input && preservedDraft !== undefined && input.value === preservedDraft)
+        input.setSelectionRange(start, end, direction ?? undefined);
+    });
   }
   function closeMCPMenu(back = false, focus = true) {
     if (chatLibrary.slash) setDraft(back ? "/" : "");
@@ -1980,12 +1996,22 @@ function App() {
       if (command.pluginId) void chatLibrary.toggle(command.pluginId, !chatLibrary.ids.includes(command.pluginId));
       return;
     }
-    if (command.name === "mcps") { openMCPMenu(true); return; }
-    setDraft(`/${command.name} `);
-    setCommandDismissed(false);
-    requestAnimationFrame(() =>
-      document.getElementById("chat-message")?.focus(),
-    );
+    if (command.name === "mcps" && command.kind === "client") { openMCPMenu(true); return; }
+    const preservedDraft = slashCommandDraft(draft);
+    const input = document.getElementById("chat-message") as HTMLTextAreaElement | null;
+    const prefixLength = command.name.length + 2;
+    const start = Math.max(0, (input?.selectionStart ?? 2) - 2) + prefixLength;
+    const end = Math.max(0, (input?.selectionEnd ?? 2) - 2) + prefixLength;
+    const direction = input?.selectionDirection;
+    const completed = completeSlashCommand(draft, command.name);
+    setDraft(completed);
+    setCommandDismissed(preservedDraft !== undefined);
+    requestAnimationFrame(() => {
+      const input = document.getElementById("chat-message") as HTMLTextAreaElement | null;
+      input?.focus();
+      if (input && preservedDraft !== undefined && input.value === completed)
+        input.setSelectionRange(start, end, direction ?? undefined);
+    });
   }
   async function runSessionCommand(name: string, argument: string) {
     const target = chat,
@@ -2482,16 +2508,34 @@ function App() {
       preparingFiles
     )
       return;
-    const command = parseGoalCommand(draft);
-    if (parseSlashCommand(draft)) {
-      setError(t("Wait for the running response before using agent commands"));
+    const slash = parseSlashCommand(draft);
+    if (slash?.name.toLowerCase() === "wiki" && !slash.arguments) {
+      setDraft("/wiki ");
+      setCommandDismissed(false);
       return;
     }
-    if (command && files.length) {
-      setError(t("Goal commands do not accept attachments"));
-      return;
+    if (!canSteerMessage(draft)) {
+      const definition = slash && findSlashCommand(agentCommands, slash.name);
+      if (!definition) {
+        setError(t("No matching agent commands"));
+        return;
+      }
+      if (definition.kind === "client") {
+        setError(t("Wait for the running response before using agent commands"));
+        return;
+      }
+      if (files.length) {
+        setError(t("Agent commands do not accept attachments"));
+        return;
+      }
+      const wikiError = wikiCommandError(draft);
+      if (wikiError) {
+        setError(t(wikiError));
+        return;
+      }
+      // 原生协议不接受 mid-turn slash；命令排队后由空闲调度器按原生 token 执行。
+      delivery = "queue";
     }
-    if (command && command.action !== "set") return;
     const message = draft,
       attached = files,
       owner = user?.id,
@@ -2851,6 +2895,10 @@ function App() {
     beforeID = "",
   ) {
     if (!chat || deliverRef.current) return;
+    if (action === "steer" && activeTurn) {
+      const queued = chat.queued_messages?.find(message => message.id === id);
+      if (queued && !canSteerMessage(queued.message)) return;
+    }
     const local = visibleDeliveries.find(value => value.id === id);
     if (local) {
       if (action === "delete" && local.status === "failed") retireDelivery(local);
@@ -3744,19 +3792,10 @@ function App() {
               }}
             />
           )}
+          <CommandResults results={chat?.id === chatID ? chat.command_results : undefined} />
           {commandNotice?.chatID === chatID &&
             commandNotice.project === project && (
-              <div className="goal-command-notice" role="status">
-                <pre>{commandNotice.text}</pre>
-                <button
-                  type="button"
-                  className="icon"
-                  onClick={() => setCommandNotice(null)}
-                  aria-label={t("Dismiss")}
-                >
-                  <X size={15} />
-                </button>
-              </div>
+              <CommandNotice text={commandNotice.text} dismiss={{ label: t("Dismiss"), onClick: () => setCommandNotice(null) }} />
             )}
           {composerWritable && !!queuedMessages.length && (
             <QueuedMessages
@@ -3780,6 +3819,12 @@ function App() {
             className={attachmentDrop.active ? "composer-dragging" : ""}
             {...attachmentDrop.events}
             onKeyDown={(e) => {
+              if (e.key === "Escape" && chatLibrary.open) {
+                e.preventDefault();
+                e.stopPropagation();
+                closeMCPMenu();
+                return;
+              }
               if (e.key !== "Escape" || (!voiceRecording.recording && !voiceRecording.starting && !recordedVoice)) return;
               e.preventDefault();
               e.stopPropagation();
@@ -3800,7 +3845,7 @@ function App() {
             {!recordedVoice && remote.open && <RemoteTargetMenu remote={remote} t={t} />}
             <ThreadReferenceHeader items={[...conversationThreads, ...draftReferenceThreads]} associated={conversationThreadIDs} onRemove={item => removeDraftThread(item.id)} t={t}/>
             {!recordedVoice && itemMenuOpen && <ThreadMentionMenu mention={mentions} onSelect={selectThread} t={t}/>}
-            {!recordedVoice && commandOpen && (
+            {(!recordedVoice || chatLibrary.open) && commandOpen && (
               <SlashCommandMenu
                 t={t}
                 commands={suggestions || []}
@@ -3814,7 +3859,7 @@ function App() {
                 onBack={() => chatLibrary.open ? closeMCPMenu(true) : setDraft("/")}
               />
             )}
-            {!remote.target && chatLibrary.available && composerWritable && (
+            {!remote.target && chatLibrary.visible && composerWritable && (
               <div className="composer-library-mcps" role="group" aria-label={t("MCPs")}>
                 <button type="button" aria-label={t("Select MCPs for this chat")} title={t("{count} MCPs selected", { count: String(chatLibrary.ids.length) })} disabled={chatLibrary.pending || (posting && !chatID)} onClick={() => openMCPMenu()}><Plug size={14} aria-hidden="true" />{t("MCPs")} · {chatLibrary.ids.length}</button>
                 {chatLibrary.items.filter(item => chatLibrary.ids.includes(item.id)).map(item => (
@@ -3823,7 +3868,6 @@ function App() {
                     <button type="button" aria-label={t("Remove {name}", { name: item.name || item.id })} disabled={chatLibrary.pending || (posting && !chatID)} onClick={() => void chatLibrary.toggle(item.id, false)}><X size={12} aria-hidden="true" /></button>
                   </span>
                 ))}
-                {chat?.status === "running" && <small>{t("Changes apply on the next turn")}</small>}
               </div>
             )}
             {chatLibrary.error && <div className="error" role="alert">{chatLibrary.error}</div>}
@@ -3931,6 +3975,7 @@ function App() {
                     (e.key === "ArrowRight" && ["wiki", "mcps"].includes(suggestions[commandIndex]?.name || "")) ||
                     (e.key === "Enter" &&
                       !e.metaKey &&
+                      !e.ctrlKey &&
                       !e.altKey &&
                       !e.shiftKey))
                 ) {
@@ -3973,7 +4018,7 @@ function App() {
               }}
               onSubmitAction={(steer) => {
                 if (steer && !recordedVoice && !draft.trim() && !files.length) {
-                  const next = chat?.queued_messages?.find((message) => !message.send_error);
+                  const next = chat?.queued_messages?.find((message) => !message.send_error && !message.delivery_status && (!activeTurn || canSteerMessage(message.message)));
                   if (next && composerWritable && !preparingFiles)
                     void queueAction(next.id, "steer");
                 } else submitDraft(steer);

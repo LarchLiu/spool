@@ -13,6 +13,7 @@ export type ChatTurnEvent = {
   reasoning_effort?: string;
   permission_mode?: string;
   queued_messages?: Chat["queued_messages"];
+  command_results?: Chat["command_results"];
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {

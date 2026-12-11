@@ -4,18 +4,22 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"spool/internal/agent"
 	"spool/internal/asr"
 	"spool/internal/kanban"
+	"spool/internal/library"
 	chatmodel "spool/internal/model"
 )
 
@@ -422,6 +426,391 @@ func TestCancelledSteeringRequestKeepsItsProviderOutcome(t *testing.T) {
 				t.Fatalf("%s steering lost or duplicated the message: transcript %q, queue %q", outcome, messageTexts(done), queuedTexts(done))
 			}
 		})
+	}
+}
+
+type queuedSkillSteerRunner struct {
+	*agent.CLIRunner
+	steers   atomic.Int64
+	mu       sync.Mutex
+	prompts  []string
+	requests []agent.AgentRequest
+}
+
+func (r *queuedSkillSteerRunner) Run(ctx context.Context, request agent.AgentRequest, emit func(agent.AgentEvent) error) (agent.AgentResult, error) {
+	r.mu.Lock()
+	r.prompts = append(r.prompts, request.Prompt)
+	r.requests = append(r.requests, request)
+	r.mu.Unlock()
+	return r.CLIRunner.Run(ctx, request, emit)
+}
+
+func (r *queuedSkillSteerRunner) Steer(ctx context.Context, request agent.SteerRequest) error {
+	r.steers.Add(1)
+	return r.CLIRunner.Steer(ctx, request)
+}
+
+func writeQueuedNativeSkills(t *testing.T, f *queueFixture, skills ...map[string]any) {
+	t.Helper()
+	body, err := json.Marshal(skills)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.request.WorkingDirectory, "fixture-skills.json"), body, 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+type gatedQueuedSkillDiscoveryRunner struct {
+	*agent.CLIRunner
+	started, release chan struct{}
+}
+
+func (r *gatedQueuedSkillDiscoveryRunner) PermissionModesWithLibrary(ctx context.Context, backend chatmodel.Backend, directory, project string, resources library.Runtime) (chatmodel.PermissionCatalog, error) {
+	close(r.started)
+	select {
+	case <-r.release:
+		return r.CLIRunner.PermissionModesWithLibrary(ctx, backend, directory, project, resources)
+	case <-ctx.Done():
+		return chatmodel.PermissionCatalog{}, ctx.Err()
+	}
+}
+
+func TestInternalSkillQueueDiscoversBeforeTurnLock(t *testing.T) {
+	f := newQueueFixture(t, chatmodel.BackendClaude)
+	f.run(t, "steer-wait")
+	runner := &gatedQueuedSkillDiscoveryRunner{CLIRunner: f.app.runner.(*agent.CLIRunner), started: make(chan struct{}), release: make(chan struct{})}
+	f.app.runner = runner
+	release := sync.OnceFunc(func() { close(runner.release) })
+	defer release()
+	type result struct {
+		queued bool
+		err    error
+	}
+	finished := make(chan result, 1)
+	const prompt = "/project:check internal queue"
+	go func() {
+		queued, err := f.app.queueWhileRunning(f.chat, messageInput{Message: prompt}, chatmodel.CodexOptions{}, false)
+		finished <- result{queued, err}
+	}()
+	select {
+	case <-runner.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("internal queue did not discover its Skill")
+	}
+	if !f.app.turnMu.TryLock() {
+		t.Fatal("Skill discovery holds turnMu and blocks the current turn's release")
+	}
+	f.app.turnMu.Unlock()
+	release()
+	select {
+	case result := <-finished:
+		if !result.queued || result.err != nil {
+			t.Fatalf("available internal Skill was rejected: %+v", result)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("internal Skill queue did not finish admission")
+	}
+	assertOnlyInitialNativeTurn(t, f)
+	if entry := f.app.takeQueued(f.chat.ID, ""); entry == nil || entry.input.Message != prompt {
+		t.Fatal("internal queue rewrote the Skill token")
+	}
+}
+
+func TestBusyChatQueuesNativeSkillsWithCurrentLibrary(t *testing.T) {
+	for _, backend := range []chatmodel.Backend{chatmodel.BackendCodex, chatmodel.BackendClaude} {
+		for _, withLibrary := range []bool{false, true} {
+			name := string(backend) + "/native-only"
+			if withLibrary {
+				name = string(backend) + "/with-library"
+			}
+			t.Run(name, func(t *testing.T) {
+				f := newQueueFixture(t, backend)
+				if withLibrary {
+					bindLibraryForTest(t, f.store, f.chat.ProjectID, diskSkillEntry("project-guidance", "private-guidance"))
+				}
+				nativeName, nativePath := "project:check", ""
+				if backend == chatmodel.BackendCodex {
+					// 与 review 同名的 Skill 必须使用目录提供的消歧 token，
+					// 不能绕过原生 /review 命令的保护。
+					nativeName, nativePath = "review", filepath.Join(f.request.WorkingDirectory, "native-review", "SKILL.md")
+					writeQueuedNativeSkills(t, f, map[string]any{"name": nativeName, "path": nativePath, "scope": "repo", "enabled": true})
+				}
+				runner := &queuedSkillSteerRunner{CLIRunner: f.app.runner.(*agent.CLIRunner)}
+				f.app.runner = runner
+				f.run(t, "steer-wait")
+				catalog, err := f.app.permissionCatalog(t.Context(), f.chat)
+				if err != nil {
+					t.Fatal(err)
+				}
+				token := ""
+				for _, command := range catalog.Commands {
+					if command.Kind == "skill" && (command.Name == nativeName || strings.HasPrefix(command.Name, "skill:"+nativeName+":")) {
+						token = command.Name
+					}
+				}
+				if token == "" {
+					t.Fatalf("native Skill missing: %+v", catalog.Commands)
+				}
+				first, next := "/"+token+" first task", "/"+token+"\nsecond task"
+				queued := f.post(t, "messages", map[string]string{"message": first, "delivery": "queue", "client_message_id": "queued-skill"}, 202)
+				f.post(t, "messages", map[string]string{"message": "later", "delivery": "queue"}, 202)
+				fallback := f.post(t, "messages", map[string]string{"message": next, "delivery": "steer"}, 202)
+				if got := queuedTexts(fallback); !slices.Equal(got, []string{next, first, "later"}) || fallback.Queued[1].ClientMessageID != "queued-skill" {
+					t.Fatalf("Skill fallback lost token, order or correlation: %+v", fallback.Queued)
+				}
+				unchanged := f.post(t, "queue", map[string]string{"id": queued.Queued[0].ID, "action": "steer"}, 200)
+				if !slices.Equal(queuedTexts(unchanged), queuedTexts(fallback)) || runner.steers.Load() != 0 {
+					t.Fatal("queued Skill was removed, reordered or steered")
+				}
+				assertOnlyInitialNativeTurn(t, f)
+				f.post(t, "messages", map[string]string{"message": "finish", "delivery": "steer"}, 202)
+				done := f.settled(t, 4)
+				if len(done.Queued) != 0 || runner.steers.Load() != 1 {
+					t.Fatal("Skill queue did not drain through ordinary turns")
+				}
+				assertQueuedSkillsExecuted(t, f, nativeName, nativePath, token, []string{next, first})
+			})
+		}
+	}
+}
+
+func TestBusyChatQueuesNativeControlsGoalsAndPrompts(t *testing.T) {
+	for _, backend := range []chatmodel.Backend{chatmodel.BackendCodex, chatmodel.BackendClaude} {
+		t.Run(string(backend), func(t *testing.T) {
+			f := newQueueFixture(t, backend)
+			runner := &queuedSkillSteerRunner{CLIRunner: f.app.runner.(*agent.CLIRunner)}
+			f.app.runner = runner
+			f.run(t, "steer-wait")
+			prompts := []string{"after-control", "/goal objective", "/plan next-task", "/review main", "/wiki ask docs", "/goal", "/goal clear"}
+			for _, prompt := range prompts {
+				queued := f.post(t, "messages", map[string]string{"message": prompt, "delivery": "queue", "client_message_id": prompt}, 202)
+				if len(queued.Queued) != 0 && strings.HasPrefix(prompt, "/") {
+					id := queued.Queued[len(queued.Queued)-1].ID
+					unchanged := f.post(t, "queue", map[string]string{"id": id, "action": "steer"}, 200)
+					if !slices.Equal(queuedTexts(unchanged), queuedTexts(queued)) {
+						t.Fatal("queued command action changed the queue")
+					}
+				}
+			}
+			queued := f.post(t, "messages", map[string]string{"message": "/plan", "delivery": "steer"}, 202)
+			want := append([]string{"/plan"}, prompts...)
+			if !slices.Equal(queuedTexts(queued), want) || runner.steers.Load() != 0 {
+				t.Fatalf("native command fallback changed order or used steering: %q", queuedTexts(queued))
+			}
+			assertOnlyInitialNativeTurn(t, f)
+			f.post(t, "messages", map[string]string{"message": "finish", "delivery": "steer"}, 202)
+			deadline := time.Now().Add(10 * time.Second)
+			for {
+				runner.mu.Lock()
+				started := len(runner.requests)
+				runner.mu.Unlock()
+				if started == len(want)+1 && !f.app.turnRunning(f.chat.ID) && len(f.snapshot().Queued) == 0 {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("mixed native command queue did not drain: begun=%d queued=%+v", started, f.snapshot().Queued)
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			done := f.snapshot()
+			if done.Status != chatmodel.StatusCompleted || runner.steers.Load() != 1 {
+				t.Fatalf("native command queue did not complete: status=%s steers=%d", done.Status, runner.steers.Load())
+			}
+			runner.mu.Lock()
+			requests := slices.Clone(runner.requests)
+			runner.mu.Unlock()
+			if got := requests[1:]; len(got) != len(want) {
+				t.Fatalf("wrong number of queued native executions: %d, want %d", len(got), len(want))
+			}
+			saved, _ := f.store.getSession(f.chat.ID)
+			for i, prompt := range want {
+				request := requests[i+1]
+				control := prompt == "/plan" || prompt == "/goal" || prompt == "/goal clear"
+				if request.Prompt != prompt || (request.TurnID == "") != control || request.NativeSessionID != saved.NativeSessionID {
+					t.Fatalf("incorrect deferred native route for %q: prompt=%q turn=%q session=%q", prompt, request.Prompt, request.TurnID, request.NativeSessionID)
+				}
+			}
+			if backend == chatmodel.BackendCodex {
+				if fixtureCount(t, f.request, "review/start") != 1 || fixtureCount(t, f.request, "thread/goal/set") != 1 || fixtureCount(t, f.request, "thread/goal/get") != 1 || fixtureCount(t, f.request, "thread/goal/clear") != 1 {
+					t.Fatal("review or goals were downgraded to ordinary prompts")
+				}
+			}
+			foundWiki := false
+			for _, record := range fixtureLog(t, f.request) {
+				body, _ := json.Marshal(record)
+				if strings.Contains(string(body), "/wiki ask docs") && strings.Contains(string(body), "app-context") {
+					foundWiki = true
+				}
+			}
+			if !foundWiki {
+				t.Fatal("queued Wiki did not expand the bundled native input")
+			}
+		})
+	}
+}
+
+type queuedControlGateRunner struct {
+	*queuedSkillCatalogRunner
+	started, release chan struct{}
+	failure          error
+	active           atomic.Int64
+	overlapped       atomic.Bool
+}
+
+func (r *queuedControlGateRunner) Run(ctx context.Context, request agent.AgentRequest, emit func(agent.AgentEvent) error) (agent.AgentResult, error) {
+	if r.active.Add(1) != 1 {
+		r.overlapped.Store(true)
+	}
+	defer r.active.Add(-1)
+	if request.Prompt == "/plan" {
+		close(r.started)
+		select {
+		case <-r.release:
+		case <-ctx.Done():
+			return agent.AgentResult{}, ctx.Err()
+		}
+		if r.failure != nil {
+			return agent.AgentResult{}, r.failure
+		}
+	}
+	return r.fakeRunner.Run(ctx, request, emit)
+}
+
+func TestQueuedNativeControlDoesNotOverlapAndDrainsAfterFailure(t *testing.T) {
+	for _, fail := range []bool{false, true} {
+		t.Run(map[bool]string{false: "success", true: "failure"}[fail], func(t *testing.T) {
+			s := testStore(t)
+			u := testUser(t, s, "alice")
+			p := testProject(t, s, u)
+			testAgent(t, s)
+			chat, _ := s.CreateChat(u.ID, p.ID, chatmodel.BackendCodex)
+			runner := &queuedControlGateRunner{
+				queuedSkillCatalogRunner: &queuedSkillCatalogRunner{fakeRunner: &fakeRunner{}, commands: []chatmodel.SlashCommand{{Name: "plan", Kind: "control"}}},
+				started:                  make(chan struct{}), release: make(chan struct{}),
+			}
+			if fail {
+				runner.failure = errors.New("native control failed")
+			}
+			a := NewApp(s, runner, "", "")
+			t.Cleanup(func() { _ = a.Close() })
+			release := sync.OnceFunc(func() { close(runner.release) })
+			defer release()
+			cookie, csrf := loginRequest(t, a, "alice")
+			first := &queuedMessage{id: "original-control", input: messageInput{Message: "/plan", Delivery: "queue", userID: u.ID, ClientMessageID: "control-correlation"}, createdAt: 123}
+			later := &queuedMessage{id: "later", input: messageInput{Message: "later", userID: u.ID}}
+			a.restoreQueued(chat.ID, first, later)
+			if err := a.startQueued(chat.ID); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-runner.started:
+			case <-time.After(5 * time.Second):
+				t.Fatal("native control did not start")
+			}
+			if !a.turnMu.TryLock() {
+				t.Fatal("native execution holds turnMu")
+			}
+			a.turnMu.Unlock()
+			if w := apiRequest(a, "POST", "/api/chats/"+chat.ID+"/messages", `{"message":"must not overlap"}`, cookie, csrf); w.Code != 409 {
+				t.Fatalf("model message overlapped native control: %d %s", w.Code, w.Body.String())
+			}
+			// 命令执行期间增加的条目也必须保留并继续按顺序发送。
+			a.queueMu.Lock()
+			a.queues[chat.ID] = append(a.queues[chat.ID], &queuedMessage{id: "appended", input: messageInput{Message: "appended", userID: u.ID}})
+			a.queueMu.Unlock()
+			release()
+			deadline := time.Now().Add(5 * time.Second)
+			for {
+				runner.mu.Lock()
+				started := len(runner.requests)
+				runner.mu.Unlock()
+				if started == map[bool]int{false: 3, true: 2}[fail] && !a.turnRunning(chat.ID) && len(a.queuedMessages(chat.ID)) == map[bool]int{false: 0, true: 1}[fail] {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("native control did not drain: begun=%d queued=%+v", started, a.queuedMessages(chat.ID))
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			runner.mu.Lock()
+			requests := slices.Clone(runner.requests)
+			runner.mu.Unlock()
+			if !fail && len(requests) != 0 {
+				if requests[0].Prompt != "/plan" || requests[0].TurnID != "" {
+					t.Fatal("native control invented a model turn")
+				}
+				requests = requests[1:]
+			}
+			if len(requests) != 2 || requests[0].Prompt != "later" || requests[1].Prompt != "appended" || requests[0].TurnID == "" || requests[1].TurnID == "" || runner.overlapped.Load() {
+				t.Fatalf("control overlapped or lost messages: %+v", requests)
+			}
+			if fail {
+				queued := a.queuedMessages(chat.ID)[0]
+				if queued.ID != first.id || queued.ClientMessageID != "control-correlation" || queued.UserID != u.ID || queued.SendError != "native control failed" || queued.CreatedAt != 123 {
+					t.Fatalf("native failure lost original queued input: %+v", queued)
+				}
+			}
+		})
+	}
+}
+
+func assertOnlyInitialNativeTurn(t *testing.T, f *queueFixture) {
+	t.Helper()
+	method := "turn/start"
+	if f.chat.Backend == chatmodel.BackendClaude {
+		method = "user"
+	}
+	if fixtureCount(t, f.request, method) != 1 || fixtureCount(t, f.request, "steer") != 0 || !f.app.turnRunning(f.chat.ID) {
+		t.Fatal("Skill admission opened another native turn or used mid-turn steering")
+	}
+}
+
+func assertQueuedSkillsExecuted(t *testing.T, f *queueFixture, nativeName, nativePath, token string, prompts []string) {
+	t.Helper()
+	var seen []string
+	for _, entry := range fixtureLog(t, f.request) {
+		value, _ := entry["value"].(map[string]any)
+		if f.chat.Backend == chatmodel.BackendClaude && entry["method"] == "user" {
+			message, _ := value["message"].(map[string]any)
+			prompt, _ := message["content"].(string)
+			if strings.HasPrefix(prompt, "/"+nativeName) {
+				seen = append(seen, chatmodel.ParseSlashCommand(prompt).Arguments)
+			}
+		}
+		if f.chat.Backend != chatmodel.BackendCodex || entry["method"] != "turn/start" {
+			continue
+		}
+		params, _ := value["params"].(map[string]any)
+		input, _ := params["input"].([]any)
+		if len(input) != 2 {
+			continue
+		}
+		skill, _ := input[1].(map[string]any)
+		if skill["type"] != "skill" || skill["name"] != nativeName {
+			continue
+		}
+		path, _ := skill["path"].(string)
+		if nativePath != "" && path != nativePath || nativePath == "" && (!filepath.IsAbs(path) || !strings.HasSuffix(path, string(filepath.Separator)+"SKILL.md")) {
+			t.Fatalf("native Skill path was not resolved: %+v", skill)
+		}
+		text, _ := input[0].(map[string]any)
+		seen = append(seen, text["text"].(string))
+	}
+	var want []string
+	for _, prompt := range prompts {
+		want = append(want, chatmodel.ParseSlashCommand(prompt).Arguments)
+	}
+	if !slices.Equal(seen, want) {
+		t.Fatalf("queued /%s did not execute as native Skill inputs: %q, want %q", token, seen, want)
+	}
+	runner := f.app.runner.(*queuedSkillSteerRunner)
+	runner.mu.Lock()
+	defer runner.mu.Unlock()
+	for _, prompt := range prompts {
+		if !slices.Contains(runner.prompts, prompt) {
+			t.Fatalf("normal native execution did not receive the original Skill token: %q", prompt)
+		}
 	}
 }
 

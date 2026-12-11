@@ -346,6 +346,54 @@ public class NativeQueuedMessagesTest {
         }
     }
 
+    @Test public void runningSlashRowsHideSteerButOrdinaryThreadPathAndVoiceRowsKeepIt() throws Exception {
+        try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
+            NativeUi ui = new NativeUi(controller.get(), false, "en"); java.util.List<String> actions = new java.util.ArrayList<>();
+            NativeQueuedMessages queue = new NativeQueuedMessages(ui, actions::add, id -> {}, id -> {}, (id, before) -> {});
+            controller.get().setContentView(queue);
+            String[] texts = {"/plan", " /goal clear ", "/library:docs-id 内容", "/wiki ask 问题", "/unknown", "/library:bad/path", "普通消息", "#12 跟进", "/tmp/file", "/plan", "普通语音转写"};
+            JSONArray messages = new JSONArray();
+            for (int i = 0; i < texts.length; i++) messages.put(new JSONObject().put("id", "row-" + i).put("message", texts[i]));
+            messages.getJSONObject(9).put("voice", new JSONObject("{duration_ms:2000}"));
+            messages.getJSONObject(10).put("voice", new JSONObject("{duration_ms:2000}"));
+            for (boolean running : new boolean[] {false, true}) for (boolean busy : new boolean[] {false, true}) {
+                queue.bind(messages, running, busy); layout(queue, ui.dp(360), ui.dp(NativeQueuedMessages.MAX_HEIGHT_DP));
+                ViewGroup rows = (ViewGroup) queue.getChildAt(0); assertEquals(texts.length, rows.getChildCount());
+                for (int i = 0; i < texts.length; i++) {
+                    ViewGroup row = (ViewGroup) rows.getChildAt(i); TextView action = null;
+                    for (int child = 0; child < row.getChildCount(); child++)
+                        if (row.getChildAt(child) instanceof TextView label && label.getText().toString().equals(ui.t(running ? "Steer" : "Send now"))) action = label;
+                    if (running && (i < 6 || i == 9)) assertNull("slash 正文即使带语音也不显示 Steer，不隐藏整条队列", action);
+                    else {
+                        assertNotNull("普通消息、Thread、路径和语音保留操作", action); assertEquals(!busy, action.isEnabled());
+                        if (!busy) { action.performClick(); assertEquals("row-" + i, actions.get(actions.size() - 1)); }
+                    }
+                    assertNotNull(described(row, ui.t("Delete queued message"))); assertNotNull(described(row, ui.t("Queued message actions")));
+                }
+            }
+        }
+    }
+
+    @Test public void slashAndVoiceRowsKeepFailedPendingAndSendingActionSemantics() throws Exception {
+        try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
+            NativeUi ui = new NativeUi(controller.get(), false, "en");
+            NativeQueuedMessages queue = new NativeQueuedMessages(ui, id -> fail("未完成项不能 steer"), id -> {}, id -> {}, (id, before) -> {});
+            controller.get().setContentView(queue);
+            for (boolean voice : new boolean[] {false, true}) for (String status : new String[] {"sending", "failed", "pending", "error"}) {
+                JSONObject message = new JSONObject().put("id", "row").put("message", "/plan");
+                if (voice) message.put("voice", new JSONObject("{duration_ms:2000}"));
+                if (status.equals("error")) message.put("send_error", "Failed"); else message.put("delivery_status", status);
+                queue.bind(new JSONArray().put(message), true, false); layout(queue, ui.dp(360), ui.dp(NativeQueuedMessages.MAX_HEIGHT_DP));
+                ViewGroup row = (ViewGroup) ((ViewGroup) queue.getChildAt(0)).getChildAt(0);
+                for (int child = 0; child < row.getChildCount(); child++)
+                    if (row.getChildAt(child) instanceof TextView label) assertNotEquals(ui.t("Steer"), label.getText().toString());
+                assertTrue(after(row, body(row)) instanceof NativeDeliveryStatus);
+                if (status.equals("sending")) assertSame(row.getChildAt(row.getChildCount() - 1), after(row, body(row)));
+                else { described(row, ui.t("Delete queued message")); described(row, ui.t("Queued message actions")); }
+            }
+        }
+    }
+
     @Test public void failedAndSendingRowsKeepTheirTextAndActionsInsideANarrowQueue() throws Exception {
         RuntimeEnvironment.setQualifiers("w320dp-h420dp-mdpi");
         try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {

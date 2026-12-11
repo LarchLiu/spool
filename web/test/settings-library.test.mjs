@@ -351,9 +351,12 @@ test("Authorization keep respects header casing, explicit row edits, and absent 
       '{"transport":"http","url":"https://example.test/mcp","headers":{"Authorization":"Bearer new-token","X-New":"value"}}',
     );
     withoutAuthorization.mcp = setBearerToken(withoutAuthorization.mcp, "");
-    assert.deepEqual(librarySaveCommand(withoutAuthorization).item.mcp.headers, {
-      "X-New": "value",
-    });
+    assert.deepEqual(
+      librarySaveCommand(withoutAuthorization).item.mcp.headers,
+      {
+        "X-New": "value",
+      },
+    );
     assert.equal(
       "credentials" in librarySaveCommand(withoutAuthorization),
       false,
@@ -549,7 +552,13 @@ test("Library list separates MCPs and Skills and offers local-only creation", ()
     run: async () => {},
     t,
   });
-  assert.match(html, /aria-label="Library"/);
+  assert.match(html, /role="tablist"[^>]*aria-label="Library"/);
+  assert.match(html, /role="tab"[^>]*aria-selected="true"[^>]*>[\s\S]*?MCPs/);
+  assert.match(
+    html,
+    /role="tab"[^>]*aria-selected="false"[^>]*>[\s\S]*?Skills/,
+  );
+  assert.match(html, /role="tabpanel"[^>]*aria-labelledby=/);
   assert.match(html, /MCPs/);
   assert.match(html, /Skills/);
   assert.match(html, /New MCP/);

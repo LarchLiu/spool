@@ -45,6 +45,7 @@ type App struct {
 	metadataMu      sync.Mutex
 	queueMu         sync.Mutex
 	queues          map[string][]*queuedMessage
+	commandResults  map[string][]chatmodel.CommandResult // guarded by queueMu
 	closing         bool
 	updating        bool
 	runningTurns    int
@@ -116,6 +117,7 @@ type completedTurn struct {
 }
 
 type chatMetadata struct {
+	CommandResults      []chatmodel.CommandResult      `json:"command_results"`
 	LibraryMCPSelection *chatmodel.LibraryMCPSelection `json:"library_mcp_selection"`
 	// Always send the complete list so deleting the last item clears clients.
 	KanbanThreadIDs []string                    `json:"kanban_item_ids"`
@@ -136,6 +138,7 @@ type chatMetadata struct {
 
 func sessionMetadata(chat chatmodel.Session) chatMetadata {
 	return chatMetadata{
+		CommandResults:      append([]chatmodel.CommandResult{}, chat.CommandResults...),
 		LibraryMCPSelection: chat.LibraryMCPSelection,
 		CanControl:          chat.CanControl, CanEdit: chat.CanEdit, CanStop: chat.CanStop, CanDelete: chat.CanDelete,
 		Participants: chat.Participants, ID: chat.ID, Title: chat.Title, UpdatedAt: chat.UpdatedAt,
@@ -672,6 +675,7 @@ func (a *App) chatSnapshot(chat chatmodel.Session, viewer string, projectApprova
 	}
 	chat.NativeSessionID = ""
 	chat.Queued = a.queuedMessages(chat.ID)
+	chat.CommandResults = a.chatCommandResults(chat.ID)
 	return chat
 }
 
@@ -1248,6 +1252,39 @@ func (a *App) startTurn(chat chatmodel.Session, prompt string, options chatmodel
 	return a.startTurnWithInput(chat, messageInput{Message: prompt}, options)
 }
 func (a *App) startTurnWithInput(chat chatmodel.Session, input messageInput, options chatmodel.CodexOptions) error {
+	return a.startMessageWithQueue(chat, input, options, nil)
+}
+
+func (a *App) startMessageWithQueue(chat chatmodel.Session, input messageInput, options chatmodel.CodexOptions, entry *queuedMessage) error {
+	if (input.Delivery == "queue" || input.Delivery == "steer") && runningMessageIsCommand(input.Message) {
+		if err := validateMessage(input.Message, len(input.files)); err != nil {
+			return queuedCommandAdmissionError(err)
+		}
+		if err := validateGoalInput(input); err != nil {
+			return queuedCommandAdmissionError(err)
+		}
+		if len(input.files) > 0 {
+			return queuedCommandAdmissionError(fmt.Errorf("Agent commands do not accept attachments"))
+		}
+		// 目录发现不持有 turnMu；原生控制不能伪造模型回合，
+		// 但带任务的 plan、goal set 和 prompt/Skill 仍走真实回合。
+		command, err := a.queuedSlashCommand(context.Background(), chat, input.Message)
+		if err != nil {
+			return err
+		}
+		slash := chatmodel.ParseSlashCommand(input.Message)
+		goal, _ := chatmodel.ParseGoalCommand(input.Message)
+		control := command.Kind == "control" && !(command.Name == "plan" && slash.Arguments != "")
+		if goal != nil {
+			control = goal.Action != "set"
+		}
+		if control {
+			if entry == nil {
+				entry = &queuedMessage{id: chatmodel.NewID(), input: input, options: options, createdAt: time.Now().UnixMilli()}
+			}
+			return a.startQueuedNativeCommand(chat, input, options, entry)
+		}
+	}
 	if chat.AutomationChat {
 		return a.startIssueFollowup(chat, input, options)
 	}
@@ -1999,8 +2036,9 @@ func (a *App) chatStream(w http.ResponseWriter, r *http.Request, user, id string
 					Effort     string                  `json:"reasoning_effort,omitempty"`
 					Permission string                  `json:"permission_mode,omitempty"`
 					// Always present, so an emptied queue clears the copy a client holds.
-					Queued []chatmodel.QueuedMessage `json:"queued_messages"`
-				}{current, window.Turns, window.History, window.Transcript, status, meta.Title, meta.UpdatedAt, meta.Backend, meta.Model, meta.ReasoningEffort, meta.PermissionMode, queued}
+					Queued         []chatmodel.QueuedMessage `json:"queued_messages"`
+					CommandResults []chatmodel.CommandResult `json:"command_results"`
+				}{current, window.Turns, window.History, window.Transcript, status, meta.Title, meta.UpdatedAt, meta.Backend, meta.Model, meta.ReasoningEffort, meta.PermissionMode, queued, a.chatCommandResults(id)}
 				if err := writeSSE(w, "turn", value); err != nil {
 					return
 				}

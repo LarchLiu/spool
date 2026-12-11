@@ -30,9 +30,165 @@ public class NativeKanbanChatsTest {
         }
     }
 
+    @Test @Config(sdk = {26, 35})
+    public void leadingHashesUseTheSameCaretRulesAsReferencesInsideDrafts() {
+        for (String prefix : List.of("", "Discuss ")) {
+            String text = prefix + "# 原稿🙂\n末尾";
+            NativeKanbanMentions.Range range = NativeKanbanMentions.range(text, prefix.length() + 1);
+            assertNotNull(range); assertEquals(prefix.length(), range.start); assertEquals(prefix.length() + 1, range.end); assertEquals("", range.query);
+            for (int caret : new int[] {prefix.length(), prefix.length() + 2, text.length()}) assertNull(text, NativeKanbanMentions.range(text, caret));
+        }
+        assertNotNull(NativeKanbanMentions.range("#", 1)); assertNull(NativeKanbanMentions.range("#", 0));
+        assertNull(NativeKanbanMentions.range("# 原稿", -1));
+        assertNull(NativeKanbanMentions.range("# 原稿", 5));
+        NativeKanbanMentions.Range query = NativeKanbanMentions.range("#login", 6);
+        assertEquals(0, query.start); assertEquals(6, query.end); assertEquals("login", query.query);
+        NativeKanbanMentions.Range reference = NativeKanbanMentions.range("Discuss #12 later", 11);
+        assertEquals(8, reference.start); assertEquals(11, reference.end); assertEquals("12", reference.query);
+        for (String text : List.of(" # 原稿", "text # 原稿", "#\t原稿", "#\n原稿", "x#12", "`#12`"))
+            assertNull(text, NativeKanbanMentions.range(text, text.length()));
+        assertEquals("　原稿", NativeKanbanMentions.range("#　原稿", 4).query);
+    }
+
+    @Test @Config(sdk = {26, 35})
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    public void threadCompletionAtCaretPreservesTheSurroundingDraft() throws Exception {
+        for (String original : List.of("#", "# ", "# 原稿🙂\n/goal arg\n#12 @remote \t"))
+            try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+                NativeUi ui = new NativeUi(controller.get(), false, "en"); java.util.concurrent.atomic.AtomicInteger sends = new java.util.concurrent.atomic.AtomicInteger();
+                NativeUi.Composer composer = ui.new Composer("Message", () -> {}, () -> {}, () -> {}, sends::incrementAndGet);
+                LinearLayout page = ui.column(); page.addView(composer); controller.get().setContentView(page); layout(page);
+                List<String> paths = new ArrayList<>(); List<NativeFileBrowser.Completion> pending = new ArrayList<>(); List<JSONObject> selected = new ArrayList<>();
+                NativeKanbanMentions mentions = new NativeKanbanMentions(ui, composer, (path, done) -> { paths.add(path); pending.add(done); }, null);
+                composer.commands.clientMenu = mentions; mentions.bind("account", "project", true, selected); composer.commands.bind(true, false, false);
+                composer.input.requestFocus(); composer.input.setText(original); composer.input.setSelection(1);
+                android.text.Editable document = composer.input.getText(); composer.commands.refresh();
+                assertEquals("", android.net.Uri.parse(paths.get(paths.size() - 1)).getQueryParameter("search"));
+                pending.get(pending.size() - 1).done(new JSONObject().put("items", new JSONArray()
+                        .put(new JSONObject("{id:'one',number:12,title:'First thread'}")).put(new JSONObject("{id:'two',number:13,title:'Second thread'}"))), null);
+                idle(); assertTrue(composer.commands.menu.isShowing()); assertEquals(2, composer.commands.options.size());
+                if (original.equals("#")) {
+                    KeyEvent down = new KeyEvent(0, 0, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_TAB, 0);
+                    assertTrue(composer.input.dispatchKeyEvent(down)); assertTrue(composer.input.dispatchKeyEvent(KeyEvent.changeAction(down, KeyEvent.ACTION_UP)));
+                } else composer.commands.options.get(0).performClick(); idle();
+                String suffix = original.substring(1);
+                assertSame(document, composer.input.getText()); assertEquals("#12 " + suffix, document.toString()); assertEquals(4, composer.input.getSelectionStart());
+                assertEquals("[\"one\"]", NativeKanbanMentions.selectedIDs(selected).toString()); assertEquals(0, sends.get());
+                assertFalse(composer.commands.menu.isShowing()); assertNotNull(text(composer.box, "#12 First thread"));
+                mentions.bind("account", "project", false); int reads = paths.size(); composer.input.setText("# inaccessible draft"); composer.commands.refresh();
+                assertEquals(reads, paths.size()); assertFalse(composer.commands.menu.isShowing());
+            }
+    }
+
+    @Test @Config(sdk = {26, 35}, shadows = {MainActivityGoalTest.ShadowClient.class, MainActivityGoalTest.ShadowSeq.class})
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    public void threadCompletionUsesMainActivityBindingWithoutCreatingOrLinkingATurn() throws Exception {
+        for (boolean existing : new boolean[] {false, true}) try (var h = new MainActivityGoalTest.Harness(existing)) {
+            String draft = "原稿🙂\n/goal arg\n末尾 \t";
+            MainActivityGoalTest.ShadowClient.response = envelope(200, new JSONObject().put("items", new JSONArray().put(new JSONObject("{id:'one',number:12,title:'First thread'}"))));
+            h.composer().input.requestFocus(); h.composer().input.setText("#" + draft); h.composer().input.setSelection(1); h.call("updateComposer");
+            int remaining = 12;
+            while (!h.io.jobs.isEmpty()) { assertTrue(--remaining > 0); h.io.jobs.remove(0).run(); idle(); }
+            assertTrue(h.composer().commands.menu.isShowing()); assertEquals("#12 First thread", h.composer().commands.options.get(0).title.getText().toString());
+            h.composer().commands.options.get(0).performClick(); idle(); assertEquals("#12 " + draft, h.composer().input.getText().toString());
+            assertNotNull(text(h.composer().box, "#12 First thread")); assertEquals(existing ? "chat-one" : "", h.<String>get("chatID"));
+            assertTrue(h.io.jobs.isEmpty()); assertTrue(MainActivityGoalTest.ShadowClient.calls.stream().allMatch(call -> call.get(0).equals("GET")));
+            List<String> search = MainActivityGoalTest.ShadowClient.calls.stream().filter(call -> call.get(1).contains("/kanban?")).findFirst().orElseThrow();
+            assertEquals("", android.net.Uri.parse(search.get(1)).getQueryParameter("search"));
+            if (existing) { assertEquals(0, h.<JSONObject>get("chat").getJSONArray("turns").length()); assertFalse(h.<JSONObject>get("chat").has("kanban_item_ids")); }
+        }
+    }
+
     private void idle(){Shadows.shadowOf(Looper.getMainLooper()).idle();}
-    private void layout(View view){view.measure(View.MeasureSpec.makeMeasureSpec(900,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(900,View.MeasureSpec.EXACTLY));view.layout(0,0,900,900);}
+    private void layout(View view){layout(view,900,900);}
+    private void layout(View view,int width,int height){view.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(height,View.MeasureSpec.EXACTLY));view.layout(0,0,width,height);}
     private View text(View root,String value){if(root instanceof TextView&&((TextView)root).getText().toString().equals(value))return root;if(root instanceof ViewGroup)for(int i=0;i<((ViewGroup)root).getChildCount();i++){View found=text(((ViewGroup)root).getChildAt(i),value);if(found!=null)return found;}return null;}
+
+    @Test @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    public void threadPillsShareRowsWrapAndKeepLongTitlesRemovableAboveMcps() throws Exception {
+        for (String density : List.of("mdpi", "420dpi")) for (boolean dark : new boolean[] {false, true}) {
+            RuntimeEnvironment.setQualifiers("w900dp-h800dp-" + density);
+            try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+                NativeUi ui = new NativeUi(controller.get(), dark, "en");
+                NativeUi.Composer composer = ui.new Composer("Message", () -> {}, () -> {}, () -> {}, () -> {});
+                LinearLayout page = ui.workspace(); page.setFocusableInTouchMode(true);
+                page.addView(new View(ui.context), new LinearLayout.LayoutParams(-1, 0, 1)); page.addView(composer); controller.get().setContentView(page);
+                JSONObject library = new JSONObject("{version:1,mcps:[{id:'tools',kind:'mcp',name:'Tools',enabled:true}],default_mcp_ids:['tools']}");
+                composer.commands.library("scope", library, null, true, false, (id, selected) -> {}, () -> {});
+                String longTitle = "A long requirement title with acceptance details. ".repeat(20);
+                List<String> reads = new ArrayList<>();
+                NativeKanbanMentions mentions = new NativeKanbanMentions(ui, composer, (path, done) -> {
+                    reads.add(path);
+                    try { done.done(new JSONObject().put("items", new JSONArray().put(new JSONObject().put("id", "linked").put("number", 3).put("title", longTitle))), null); }
+                    catch (JSONException error) { throw new AssertionError(error); }
+                }, null);
+                composer.commands.clientMenu = mentions; composer.commands.bind(true, false, false);
+                String draft = "Discuss #1 and #2 now"; composer.input.setText(draft); composer.input.setSelection(8);
+                List<JSONObject> selections = new ArrayList<>(List.of(new JSONObject("{id:'one',number:1,title:'Fix login'}"), new JSONObject("{id:'two',number:2,title:'Fix tests'}")));
+                mentions.bind("account", "project", true, selections);
+                TextView first = (TextView) text(composer.box, "#1 Fix login"), second = (TextView) text(composer.box, "#2 Fix tests");
+                LinearLayout header = (LinearLayout) first.getParent().getParent();
+                for (int width : new int[] {900, 360}) {
+                    layout(page, ui.dp(width), ui.dp(800));
+                    View one = (View) first.getParent(), two = (View) second.getParent();
+                    assertEquals("短 thread 胶囊在足够宽度下同行", one.getTop(), two.getTop());
+                    assertTrue("保持内容宽度而非填满整行", one.getWidth() < header.getWidth() - header.getPaddingLeft() - header.getPaddingRight());
+                    assertEquals("同行间距与 MCP 一致", ui.dp(6), two.getLeft() - one.getRight());
+                    assertTrue(header.getBottom() <= composer.commands.libraryStatus.getTop());
+                }
+                int singleRowHeight = header.getHeight();
+                page.requestFocus(); idle(); layout(page, ui.dp(360), ui.dp(800));
+                if (density.equals("mdpi")) snapshot(ui, composer, "native-thread-mcp-composer-360-" + (dark ? "dark" : "light"));
+                layout(page, ui.dp(220), ui.dp(800));
+                assertTrue("窄屏下 thread 胶囊换行", ((View) second.getParent()).getTop() > ((View) first.getParent()).getTop());
+                assertTrue(header.getHeight() > singleRowHeight);
+                selections.get(0).put("title", longTitle); composer.commands.refresh(); layout(page, ui.dp(220), ui.dp(800));
+                first = (TextView) text(composer.box, "#1 " + longTitle); LinearLayout pill = (LinearLayout) first.getParent(); header = (LinearLayout) pill.getParent();
+                assertEquals(1, first.getLayout().getLineCount()); assertTrue("首个胶囊的长标题也必须省略", first.getLayout().getEllipsisCount(0) > 0);
+                assertEquals("#1 " + longTitle, first.getTooltipText().toString()); assertTrue(first.getWidth() > 0);
+                View remove = pill.getChildAt(2); assertEquals("Remove reference to #1", remove.getContentDescription());
+                assertEquals(ui.dp(16), remove.getWidth()); assertTrue(remove.getLeft() >= first.getRight());
+                assertTrue(remove.getRight() <= pill.getWidth() - pill.getPaddingRight());
+                assertPillsInside(header); assertTrue(header.getBottom() <= composer.commands.libraryStatus.getTop());
+                int removableLabelWidth = first.getWidth();
+                if (density.equals("mdpi") && !dark) snapshot(ui, composer, "native-thread-mcp-composer-220-light");
+                for (int action : new int[] {MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP}) {
+                    MotionEvent event = MotionEvent.obtain(0, 10, action, remove.getLeft() + remove.getWidth() / 2f, remove.getTop() + remove.getHeight() / 2f, 0);
+                    event.setSource(InputDevice.SOURCE_TOUCHSCREEN); assertTrue("可在胶囊的 X 实际位置点击", pill.dispatchTouchEvent(event)); event.recycle();
+                }
+                idle(); assertEquals("[\"two\"]", NativeKanbanMentions.selectedIDs(selections).toString());
+                assertEquals(draft, composer.input.getText().toString()); assertEquals(8, composer.input.getSelectionStart()); assertNull(text(composer.box, "#1 " + longTitle));
+                assertTrue("布局与草稿移除不得读取目录", reads.isEmpty());
+                mentions.bindConversation("account", "project", "chat", new JSONArray().put("linked"), true); idle(); layout(page, ui.dp(220), ui.dp(800));
+                TextView linked = (TextView) text(composer.box, "#3 " + longTitle); LinearLayout associated = (LinearLayout) linked.getParent(); header = (LinearLayout) associated.getParent();
+                assertEquals("已关联 thread 不提供移除按钮", 2, associated.getChildCount()); assertTrue(linked.getLayout().getEllipsisCount(0) > 0);
+                assertEquals("无移除按钮时不预留 X 的宽度", removableLabelWidth + ui.dp(16) + ui.dp(5), linked.getWidth());
+                assertPillsInside(header); assertEquals(List.of("/api/chats/chat/kanban-items"), reads);
+                composer.commands.library("scope", library, null, true, true, (id, selected) -> {}, () -> {}); layout(page, ui.dp(220), ui.dp(800));
+                assertTrue("MCP 状态重建后 thread header 仍在其上方", header.getBottom() <= composer.commands.libraryStatus.getTop());
+                assertTrue(composer.commands.libraryStatus.getBottom() <= composer.input.getTop()); assertFalse(composer.commands.libraryStatus.getChildAt(0).isEnabled());
+            }
+        }
+    }
+
+    private void assertPillsInside(LinearLayout header) {
+        for (int i = 0; i < header.getChildCount(); i++) {
+            View pill = header.getChildAt(i);
+            assertTrue("胶囊不越过左边距", pill.getLeft() >= header.getPaddingLeft());
+            assertTrue("胶囊不越过右边距", pill.getRight() <= header.getWidth() - header.getPaddingRight());
+            assertTrue("胶囊不越过容器底部", pill.getBottom() <= header.getHeight());
+        }
+    }
+
+    private void snapshot(NativeUi ui, View view, String name) throws Exception {
+        if (android.os.Build.VERSION.SDK_INT != 35) return;
+        java.io.File target = new java.io.File(System.getProperty("spool.ui.artifacts"), name + ".png"); java.nio.file.Files.createDirectories(target.getParentFile().toPath());
+        android.graphics.Bitmap image = android.graphics.Bitmap.createBitmap(view.getWidth(), view.getHeight(), android.graphics.Bitmap.Config.ARGB_8888);
+        try {
+            android.graphics.Canvas canvas = new android.graphics.Canvas(image); canvas.drawColor(ui.surface); view.draw(canvas);
+            try (java.io.FileOutputStream output = new java.io.FileOutputStream(target)) { assertTrue(image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, output)); }
+        } finally { image.recycle(); }
+    }
 
     @Test @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
     public void completionInsertsAtCaretAndRetainsAgentMenu() throws Exception {

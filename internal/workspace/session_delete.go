@@ -174,6 +174,9 @@ func (a *App) clearDeletedChatResult(id string) {
 	a.liveMu.Lock()
 	defer a.liveMu.Unlock()
 	delete(a.completed, id)
+	a.queueMu.Lock()
+	delete(a.commandResults, id)
+	a.queueMu.Unlock()
 }
 
 func (s *Store) localDelegationChildren(parent string) ([]chatmodel.Session, error) {

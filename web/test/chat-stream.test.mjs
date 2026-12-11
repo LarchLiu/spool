@@ -112,6 +112,24 @@ test("SSE initializes and reconnects without a redundant history GET", () => {
   assert.equal(f.source.closed, true);
 });
 
+test("snapshot, metadata and turn frames carry full command results through reconnects", () => {
+  const f = fixture();
+  try {
+    const command_results = [{ id: "queued-goal", command: "/goal", message: "No goal set.", created_at: 1 }];
+    const chat = { id: "chat-1", turns: [], command_results };
+    f.source.emit("snapshot", chat);
+    assert.deepEqual(f.received.at(-1), ["snapshot", chat]);
+    f.source.emit("metadata", { id: "chat-1", command_results });
+    assert.deepEqual(f.received.at(-1), ["metadata", { id: "chat-1", command_results }]);
+    f.source.emit("turn", { turn: { id: "existing-turn" }, command_results: [] });
+    assert.deepEqual(f.received.at(-1), ["turn", { turn: { id: "existing-turn" }, command_results: [] }]);
+    f.source.onerror();
+    f.source.emit("snapshot", chat);
+    assert.deepEqual(f.received.at(-1), ["snapshot", chat]);
+    assert.equal(f.requests.length, 0);
+  } finally { f.close(); }
+});
+
 test("invalid relay event JSON keeps the last snapshot and accepts a later reconnect", () => {
   const f = fixture();
   try {

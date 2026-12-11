@@ -63,7 +63,7 @@ func (p *panel) probeLibrarySettings(ctx context.Context, view *mygo.WebView, re
 		{"填写 MCP", `const section = smokeLibraryEditor(); smokeSetInput(section.querySelector('input'), 'Smoke MCP'); smokeSetInput(section.querySelector('input[aria-label="MCP 启动命令"]'), 'spool-smoke-no-mcp');`, `return smokeLibraryEditor().querySelector('input').value === 'Smoke MCP' && !smokeLibraryEditor().querySelector('details').open;`},
 		{"保存 MCP", `smokeLibraryEditor().querySelector('form').requestSubmit();`, `return (await mygo.call('DesktopSettings.Snapshot')).library.length === 1 && smokeLibraryReady();`},
 		{"新增 Skill", `smokeLibraryEditor().querySelector('.settings-back').click();`, `return !!document.querySelector('[data-page="Library"] .settings-list');`},
-		{"切换 Skills", `document.querySelectorAll('[data-page="Library"] .settings-actions button')[1].click();`, `return document.querySelectorAll('[data-page="Library"] .settings-actions button')[1].getAttribute('aria-pressed') === 'true';`},
+		{"切换 Skills", `document.querySelectorAll('[data-page="Library"] [role="tab"]')[1].click();`, `return document.querySelectorAll('[data-page="Library"] [role="tab"]')[1].getAttribute('aria-selected') === 'true';`},
 		{"打开 Skill 编辑器", `document.querySelector('[data-page="Library"] [data-new-entity]').click();`, `return !!smokeLibraryEditor()?.querySelector('textarea[required]');`},
 		{"填写不同的显示名", `const section = smokeLibraryEditor(); smokeSetInput(section.querySelector('input'), '项目检查'); smokeSetInput(section.querySelectorAll('input')[1], '显示描述'); smokeSetTextarea(section.querySelector('textarea'), '---\nname: project-check\ndescription: Native description\n---\nOn-demand instructions\n');`, `return smokeLibraryEditor().querySelector('input').value === '项目检查';`},
 		{"保存 Skill", `smokeLibraryEditor().querySelector('form').requestSubmit();`, `return (await mygo.call('DesktopSettings.Snapshot')).library.length === 2 && smokeLibraryReady();`},
@@ -124,7 +124,7 @@ func (p *panel) probeLibrarySettings(ctx context.Context, view *mygo.WebView, re
 	}
 	for _, kind := range []string{"skill", "mcp"} {
 		if kind == "mcp" {
-			if _, err := eval(`document.querySelectorAll('[data-page="Library"] .settings-actions button')[0].click();`); err != nil {
+			if _, err := eval(`document.querySelectorAll('[data-page="Library"] [role="tab"]')[0].click();`); err != nil {
 				return err
 			}
 			if err := wait(`return !!document.querySelector('[data-page="Library"] .settings-list-item');`); err != nil {

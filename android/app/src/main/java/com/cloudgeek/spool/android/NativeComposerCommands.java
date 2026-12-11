@@ -139,38 +139,35 @@ final class NativeComposerCommands {
     private boolean libraryAvailable() { return libraryAllowed && NativeLibraryMcps.available(libraryCatalog, librarySelected); }
 
     private void renderLibraryStatus() {
-        if (libraryStatus != null) { composer.removeView(libraryStatus); libraryStatus = null; }
-        if (!libraryAvailable()) return;
-        libraryStatus = ui.column(); libraryStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        LinearLayout row = ui.row(); row.setGravity(android.view.Gravity.CENTER_VERTICAL);
-        NativeUi.IconButton open = ui.icon("plug", 14, ui.t("Select MCPs for this chat"), this::openLibrary);
-        row.addView(open, new LinearLayout.LayoutParams(ui.dp(28), ui.dp(28)));
-        TextView label = ui.text(librarySelected.length() == 0 ? ui.t("MCPs")
-                : ui.t("{count} MCPs selected", "count", String.valueOf(librarySelected.length())), 12, ui.subtle);
-        label.setOnClickListener(view -> openLibrary()); row.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
-        libraryStatus.addView(row);
-        if (librarySelected.length() > 0) {
-            android.widget.HorizontalScrollView scroll = new android.widget.HorizontalScrollView(ui.context); scroll.setHorizontalScrollBarEnabled(false);
-            LinearLayout chips = ui.row(); scroll.addView(chips);
-            for (int i = 0; i < librarySelected.length(); i++) {
-                String id = librarySelected.optString(i); String name = NativeLibraryMcps.name(libraryCatalog, id);
-                LinearLayout selected = ui.row(); selected.setGravity(android.view.Gravity.CENTER_VERTICAL);
-                selected.setPadding(ui.dp(8), 0, 0, 0); selected.setBackground(ui.shape(ui.elevated, 8, 0));
-                TextView title = ui.text(name, 12, ui.subtle); title.setSingleLine(true); title.setMaxWidth(ui.dp(140)); title.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                selected.addView(title, new LinearLayout.LayoutParams(-2, -2));
-                NativeUi.IconButton remove = ui.icon("close", 14, ui.t("Remove {name}", "name", name), () -> {
-                    if (!libraryPending && libraryToggle != null) libraryToggle.accept(id, false);
-                });
-                remove.setEnabled(!libraryPending); selected.addView(remove, new LinearLayout.LayoutParams(ui.dp(28), ui.dp(28)));
-                LinearLayout.LayoutParams chip = new LinearLayout.LayoutParams(-2, -2); chip.rightMargin = ui.dp(6); chips.addView(selected, chip);
-            }
-            libraryStatus.addView(scroll, new LinearLayout.LayoutParams(-1, -2));
-        }
-        if (librarySelected.length() > 0 || librarySelection != null) {
-            TextView note = ui.text(ui.t("Changes apply on the next turn"), 11, ui.subtle); ui.normalFallbackLineSpacing(note); libraryStatus.addView(note);
+        if (libraryStatus != null) { composer.box.removeView(libraryStatus); libraryStatus = null; }
+        if (!libraryAvailable() || librarySelected.length() == 0) return;
+        libraryStatus = new NativeComposerChips(ui); libraryStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        libraryStatus.setPadding(ui.dp(12), ui.dp(12), ui.dp(12), 0);
+        NativeComposerChips.Pill open = new NativeComposerChips.Pill(ui); open.setContentDescription(ui.t("Select MCPs for this chat"));
+        open.setTooltipText(ui.t("{count} MCPs selected", "count", String.valueOf(librarySelected.length())));
+        open.setFocusable(true); open.setOnClickListener(view -> openLibrary()); open.setEnabled(!libraryPending); open.setAlpha(libraryPending ? .45f : 1);
+        LinearLayout.LayoutParams plug = new LinearLayout.LayoutParams(ui.dp(14), ui.dp(14)); plug.rightMargin = ui.dp(5);
+        open.addView(ui.decorativeIcon("plug", 14), plug);
+        TextView label = ui.text(ui.t("MCPs") + " · " + librarySelected.length(), 12, ui.muted); label.setSingleLine(true);
+        label.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        label.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO); open.label(label, new LinearLayout.LayoutParams(-2, -2));
+        libraryStatus.addView(open, new LinearLayout.LayoutParams(-2, -2));
+        for (int i = 0; i < librarySelected.length(); i++) {
+            String id = librarySelected.optString(i), name = NativeLibraryMcps.name(libraryCatalog, id);
+            org.json.JSONObject resource = NativeLibraryMcps.find(libraryCatalog, id);
+            NativeComposerChips.Pill selected = new NativeComposerChips.Pill(ui);
+            TextView title = ui.text(name + (resource != null && resource.optBoolean("enabled") ? "" : " · " + ui.t("Unavailable")), 12, ui.muted);
+            title.setSingleLine(true); title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams text = new LinearLayout.LayoutParams(-2, -2); text.rightMargin = ui.dp(5); selected.label(title, text);
+            NativeUi.IconButton remove = ui.icon("close", 12, ui.t("Remove {name}", "name", name), () -> {
+                if (!libraryPending && libraryToggle != null) libraryToggle.accept(id, false);
+            });
+            remove.setPadding(ui.dp(2), ui.dp(2), ui.dp(2), ui.dp(2)); remove.setEnabled(!libraryPending);
+            selected.addView(remove, new LinearLayout.LayoutParams(ui.dp(16), ui.dp(16)));
+            libraryStatus.addView(selected, new LinearLayout.LayoutParams(-2, -2));
         }
         LinearLayout.LayoutParams position = new LinearLayout.LayoutParams(-1, -2); position.bottomMargin = ui.dp(6);
-        composer.addView(libraryStatus, position);
+        composer.box.addView(libraryStatus, composer.box.indexOfChild(composer.attachmentScroll), position);
     }
 
     void openLibrary() { openLibrary(false); }
@@ -200,15 +197,16 @@ final class NativeComposerCommands {
 
     void refresh() {
         String text = composer.input.getText().toString();
+        boolean draftPrefix = NativeSlashCommand.draftSuffix(text) != null;
         suggestions = libraryMenu ? NativeLibraryMcps.options(ui, libraryCatalog, librarySelected, libraryPending)
-                : clientMenu == null ? null : clientMenu.suggestions(text);
+                : draftPrefix || clientMenu == null ? null : clientMenu.suggestions(text);
         if (libraryMenu && !libraryFromStatus) {
             String query = NativeGoalCommand.trim(text.startsWith("/") ? text.substring(1) : text).toLowerCase(java.util.Locale.getDefault());
             suggestions.removeIf(item -> item.name.startsWith(NativeLibraryMcps.ITEM)
                     && !item.displayName.toLowerCase(java.util.Locale.getDefault()).contains(query));
         }
         localMenu = !libraryMenu && suggestions != null;
-        wikiMenu = !libraryMenu && !localMenu && NativeSlashCommand.find(catalog, "wiki") != null && NativeWikiCommands.submenu(text);
+        wikiMenu = !libraryMenu && !localMenu && !draftPrefix && NativeSlashCommand.find(catalog, "wiki") != null && NativeWikiCommands.submenu(text);
         if (wikiMenu) suggestions = NativeWikiCommands.suggestions(text);
         if (suggestions == null) {
             java.util.List<NativeSlashCommand> root = new java.util.ArrayList<>(catalog);
@@ -216,8 +214,7 @@ final class NativeComposerCommands {
             suggestions = NativeSlashCommand.suggestions(text, root);
         }
         if (!libraryMenu && !localMenu && clientMenu != null && !clientMenu.commandsEnabled()) suggestions = null;
-        // MCP chat controls are safe while a turn runs; ordinary slash queue/steer stays unavailable.
-        if (!libraryMenu && !kanbanSuggestions() && (running || !writable) && suggestions != null) {
+        if (!libraryMenu && !kanbanSuggestions() && !writable && suggestions != null) {
             suggestions = new java.util.ArrayList<>(suggestions); suggestions.removeIf(item -> !item.name.equals(NativeLibraryMcps.ROOT));
         }
         StringBuilder state = new StringBuilder(), identity = new StringBuilder();
@@ -231,7 +228,7 @@ final class NativeComposerCommands {
         hint.setVisibility(!textEntry || NativeGoalCommand.parse(text) == null ? View.GONE : View.VISIBLE);
         boolean mcpRoot = suggestions != null && suggestions.stream().anyMatch(item -> item.name.equals(NativeLibraryMcps.ROOT));
         boolean show = !dismissed && suggestions != null && (libraryMenu && libraryAvailable()
-                || textEntry && (writable || mcpRoot) && composer.input.hasFocus() && !posting && (!running || kanbanSuggestions() || mcpRoot));
+                || textEntry && (writable || mcpRoot) && composer.input.hasFocus() && !posting);
         if (show && composer.box.isAttachedToWindow() && composer.box.getWidth() > 0) {
             if (!renderedKey.equals(key)) { renderedKey = key; renderOptions(); }
             if (!menu.isShowing()) menu.show(composer.box, true);
@@ -243,8 +240,6 @@ final class NativeComposerCommands {
         if (libraryMenu) {
             NativeSlashCommand back = new NativeSlashCommand("library-back", ui.t("MCPs"), ui.t("Back"), "back", true, false);
             menu.content.addView(new NativeSlashCommandMenu(ui, back, false, () -> closeLibrary(true, true)), new LinearLayout.LayoutParams(-1, -2));
-            TextView note = ui.text(ui.t("Changes apply on the next turn"), 11, ui.subtle);
-            note.setPadding(ui.dp(8), ui.dp(5), ui.dp(8), ui.dp(5)); menu.content.addView(note);
         } else if (wikiMenu) {
             NativeSlashCommand back = new NativeSlashCommand("wiki-back", "Wiki", ui.t("Back"), "back", true, false);
             menu.content.addView(new NativeSlashCommandMenu(ui, back, false, this::wikiBack), new LinearLayout.LayoutParams(-1, -2));
@@ -284,10 +279,28 @@ final class NativeComposerCommands {
         if (suggestions != null && activeIndex < suggestions.size()) select(suggestions.get(activeIndex));
     }
 
+    private boolean replaceDraftPrefix(String prefix) {
+        Editable text = composer.input.getText();
+        // 容量不足时保留完整草稿和选区，不能让 LengthFilter 截断命令前缀。
+        for (android.text.InputFilter filter : composer.input.getFilters()) {
+            if (filter instanceof android.text.InputFilter.LengthFilter limit && prefix.length() > limit.getMax() - (text.length() - 2)) return false;
+        }
+        int start = Math.max(0, composer.input.getSelectionStart() - 2), end = Math.max(0, composer.input.getSelectionEnd() - 2);
+        text.replace(0, 2, prefix);
+        composer.input.setSelection(start + prefix.length(), end + prefix.length());
+        return true;
+    }
+
     private void select(NativeSlashCommand command) {
         if (!command.enabled) return;
-        if (command.name.equals(NativeLibraryMcps.ROOT)) {
-            openLibrary(true); return;
+        String suffix = libraryMenu ? null : NativeSlashCommand.draftSuffix(composer.input.getText().toString());
+        if (command.local && command.name.equals(NativeLibraryMcps.ROOT)) {
+            if (suffix != null) {
+                if (!libraryAvailable()) return;
+                // 草稿快捷入口只移除新增的两个字符，按普通草稿模式保留关闭行为。
+                openLibrary(false); replaceDraftPrefix("");
+            } else openLibrary(true);
+            return;
         }
         if (libraryMenu) {
             if (libraryPending) return;
@@ -297,6 +310,10 @@ final class NativeComposerCommands {
                 libraryToggle.accept(id, !NativeLibraryMcps.contains(librarySelected, id));
             }
             refresh(); return;
+        }
+        if (suffix != null) {
+            if (!replaceDraftPrefix("/" + command.name + " ")) return;
+            dismissed = true; hide(); composer.input.requestFocus(); return;
         }
         if (command.local && clientMenu != null) { clientMenu.select(command); refresh(); composer.input.requestFocus(); return; }
         composer.input.setText("/" + command.name + " "); composer.input.setSelection(composer.input.length());

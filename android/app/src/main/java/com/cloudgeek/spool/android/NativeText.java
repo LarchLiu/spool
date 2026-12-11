@@ -112,7 +112,6 @@ final class NativeText {
             case "Change avatar": return "更换头像";
             case "Change default permission mode": return "更改默认权限模式";
             case "Changes": return "变更";
-            case "Changes apply on the next turn": return "变更将在下一轮生效";
             case "Chat commands": return "聊天指令";
             case "Chat creation permission is required to ask Wiki.": return "询问 Wiki 需要在此项目创建聊天的权限。";
             case "Chat disconnected. Wait for reconnection before sending.": return "聊天连接已断开，请等待重连后再发送。";
@@ -219,13 +218,13 @@ final class NativeText {
             case "Created": return "创建";
             case "Created files": return "创建文件";
             case "Created {path}": return "创建 {path}";
+            case "Croodles": return "Croodles";
             default: return null;
         }
     }
 
     private static String chinese1(String key) {
         switch (key) {
-            case "Croodles": return "Croodles";
             case "Current document": return "当前文档";
             case "Current source file. It may differ from the Wiki source baseline.": return "当前源码文件，可能与 Wiki 的源码基线不同。";
             case "Current version: {version}": return "当前版本：{version}";
@@ -425,13 +424,13 @@ final class NativeText {
             case "Manual order": return "手动排序";
             case "Markdown checklist": return "Markdown 待办列表";
             case "Max": return "最大";
+            case "Medium": return "中";
             default: return null;
         }
     }
 
     private static String chinese2(String key) {
         switch (key) {
-            case "Medium": return "中";
             case "Meeting WAV metadata exceeds the allowed size": return "会议 WAV 元数据超出大小限制。";
             case "Meeting chunk exceeds 2 MB": return "会议录音片段超过 2 MB。";
             case "Meeting chunk exceeds the allowed duration": return "会议录音片段超过时长限制。";
@@ -631,13 +630,13 @@ final class NativeText {
             case "Resume this conversation": return "恢复此会话";
             case "Resume with newer model": return "使用新模型恢复";
             case "Retry": return "重试";
+            case "Retry loading earlier messages": return "重试加载更早的消息";
             default: return null;
         }
     }
 
     private static String chinese3(String key) {
         switch (key) {
-            case "Retry loading earlier messages": return "重试加载更早的消息";
             case "Retry with fallback model": return "使用备用模型重试";
             case "Review automatic mode settings": return "审核自动模式设置";
             case "Review conversation context": return "检查会话上下文";
@@ -837,13 +836,13 @@ final class NativeText {
             case "Use / → Wiki → Create Wiki in the project chat.": return "在项目聊天中选择 / → Wiki → 创建 Wiki。";
             case "Use automatic mode by default": return "默认使用自动模式";
             case "Use my name": return "根据名字自动生成";
+            case "Use result as context": return "将结果用作上下文";
             default: return null;
         }
     }
 
     private static String chinese4(String key) {
         switch (key) {
-            case "Use result as context": return "将结果用作上下文";
             case "Use the account created by your desktop administrator.": return "使用桌面管理员为你创建的账号。";
             case "Used tool": return "使用工具";
             case "Used tools": return "使用工具";
@@ -1043,13 +1042,13 @@ final class NativeText {
             case "{count} online": return "{count} 人在线";
             case "{count} selected": return "已选 {count} 人";
             case "{count} tokens": return "{count} tokens";
+            case "{count} tool uses": return "{count} 次工具调用";
             default: return null;
         }
     }
 
     private static String chinese5(String key) {
         switch (key) {
-            case "{count} tool uses": return "{count} 次工具调用";
             case "{count} unread messages": return "{count} 条未读消息";
             case "{hours}h {minutes}m": return "{hours} 小时 {minutes} 分";
             case "{mcps} MCPs · {skills} Skills": return "{mcps} 个 MCP · {skills} 个 Skill";
@@ -1165,7 +1164,6 @@ final class NativeText {
             case "Change avatar": return "アバターを変更";
             case "Change default permission mode": return "既定の権限モードを変更";
             case "Changes": return "変更";
-            case "Changes apply on the next turn": return "変更は次のターンから適用されます";
             case "Chat commands": return "チャットコマンド";
             case "Chat creation permission is required to ask Wiki.": return "Wiki への質問には、このプロジェクトでのチャット作成権限が必要です。";
             case "Chat disconnected. Wait for reconnection before sending.": return "チャットの接続が切れました。再接続してから送信してください。";
@@ -1272,13 +1270,13 @@ final class NativeText {
             case "Created": return "作成";
             case "Created files": return "ファイルを作成";
             case "Created {path}": return "{path} を作成";
+            case "Croodles": return "Croodles";
             default: return null;
         }
     }
 
     private static String japanese1(String key) {
         switch (key) {
-            case "Croodles": return "Croodles";
             case "Current document": return "現在のドキュメント";
             case "Current source file. It may differ from the Wiki source baseline.": return "現在のソースファイルです。Wiki のソース基準とは異なる場合があります。";
             case "Current version: {version}": return "バージョン：{version}";
@@ -1478,13 +1476,13 @@ final class NativeText {
             case "Manual order": return "手動の並び順";
             case "Markdown checklist": return "Markdown チェックリスト";
             case "Max": return "最大";
+            case "Medium": return "中";
             default: return null;
         }
     }
 
     private static String japanese2(String key) {
         switch (key) {
-            case "Medium": return "中";
             case "Meeting WAV metadata exceeds the allowed size": return "会議の WAV メタデータが許可されたサイズを超えています。";
             case "Meeting chunk exceeds 2 MB": return "会議の録音チャンクが 2 MB を超えています。";
             case "Meeting chunk exceeds the allowed duration": return "会議の録音チャンクが許可された長さを超えています。";
@@ -1684,13 +1682,13 @@ final class NativeText {
             case "Resume this conversation": return "この会話を再開";
             case "Resume with newer model": return "新しいモデルで再開";
             case "Retry": return "再試行";
+            case "Retry loading earlier messages": return "以前のメッセージを再読み込み";
             default: return null;
         }
     }
 
     private static String japanese3(String key) {
         switch (key) {
-            case "Retry loading earlier messages": return "以前のメッセージを再読み込み";
             case "Retry with fallback model": return "フォールバックモデルで再試行";
             case "Review automatic mode settings": return "自動モードの設定を確認";
             case "Review conversation context": return "会話のコンテキストを確認";
@@ -1890,13 +1888,13 @@ final class NativeText {
             case "Use / → Wiki → Create Wiki in the project chat.": return "プロジェクトのチャットで / → Wiki → Wiki を作成を選択してください。";
             case "Use automatic mode by default": return "既定で自動モードを使用";
             case "Use my name": return "名前から自動生成";
+            case "Use result as context": return "結果をコンテキストに使用";
             default: return null;
         }
     }
 
     private static String japanese4(String key) {
         switch (key) {
-            case "Use result as context": return "結果をコンテキストに使用";
             case "Use the account created by your desktop administrator.": return "デスクトップ管理者が作成したアカウントを使用します。";
             case "Used tool": return "ツールを使用";
             case "Used tools": return "ツールを使用";
@@ -2096,13 +2094,13 @@ final class NativeText {
             case "{count} online": return "{count} 人がオンライン";
             case "{count} selected": return "{count} 人を選択中";
             case "{count} tokens": return "{count} トークン";
+            case "{count} tool uses": return "ツール呼び出し {count} 回";
             default: return null;
         }
     }
 
     private static String japanese5(String key) {
         switch (key) {
-            case "{count} tool uses": return "ツール呼び出し {count} 回";
             case "{count} unread messages": return "未読メッセージ {count} 件";
             case "{hours}h {minutes}m": return "{hours} 時間 {minutes} 分";
             case "{mcps} MCPs · {skills} Skills": return "MCP {mcps} 件 · Skill {skills} 件";

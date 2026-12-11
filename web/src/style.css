@@ -3133,10 +3133,6 @@ a.attachment-open {
   padding: 6px 8px;
   border-top: 1px solid var(--border-strong);
 }
-.slash-command-mcp-footer small {
-  flex-basis: 100%;
-  white-space: normal;
-}
 .slash-command-menu .slash-command-mcp-footer button {
   width: auto;
   font-size: 12px;
@@ -3146,7 +3142,7 @@ a.attachment-open {
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  padding: 0 12px 6px;
+  padding: 12px 12px 6px;
   font-size: 12px;
   color: var(--muted);
 }
@@ -3180,6 +3176,10 @@ a.attachment-open {
   padding: 0 19px 8px;
   color: var(--subtle);
   font-size: 11px;
+}
+.chat-command-results {
+  max-height: 180px;
+  overflow: auto;
 }
 .goal-command-notice {
   display: flex;

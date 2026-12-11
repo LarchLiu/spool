@@ -215,7 +215,6 @@ export function SlashCommandMenu({
       ))}
       {mcps && (
         <div className="slash-command-mcp-footer">
-          <small>{t("Changes apply on the next turn")}</small>
           <button
             type="button"
             disabled={mcps.pending}

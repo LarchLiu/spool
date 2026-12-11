@@ -72,6 +72,7 @@ export function reconcileMetadata(
     can_edit: next.can_edit ?? previous.can_edit,
     can_stop: next.can_stop ?? previous.can_stop,
     can_delete: next.can_delete ?? previous.can_delete,
+    ...(next.command_results !== undefined && { command_results: next.command_results }),
     ...libraryMCPMetadata(next),
   };
 }

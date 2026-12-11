@@ -93,6 +93,8 @@ test("Library references use current project bindings, not the detail snapshot",
 });
 
 const fixture = `
+import "/src/style.css";
+import "/src/settings.css";
 import { createElement as h, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { LibraryPage, newLibraryEntry } from "/src/settings-library.tsx";
@@ -187,6 +189,77 @@ async function libraryBrowser(context) {
 }
 
 test(
+  "Library tabs expose their panel, support keyboard selection and scroll in narrow layouts",
+  {
+    timeout: 30_000,
+    skip:
+      !process.env.CHROME_BIN &&
+      "Set CHROME_BIN to run the Library tabs browser regression",
+  },
+  async (context) => {
+    const page = await libraryBrowser(context);
+    const tabs = page.getByRole("tablist", { name: "Library" });
+    const mcps = tabs.getByRole("tab", { name: "MCPs", exact: true });
+    const skills = tabs.getByRole("tab", { name: "Skills", exact: true });
+    assert.equal(await mcps.getAttribute("aria-selected"), "true");
+    assert.equal(await page.getByRole("tabpanel", { name: "MCPs" }).count(), 1);
+    await mcps.focus();
+    await mcps.press("ArrowRight");
+    await page
+      .getByRole("button", { name: "New Skill", exact: true })
+      .waitFor();
+    assert.equal(await skills.getAttribute("aria-selected"), "true");
+    assert.equal(
+      await page.getByRole("tabpanel", { name: "Skills" }).count(),
+      1,
+    );
+    await skills.press("Home");
+    await page.locator('[data-entity-id="a"]').waitFor();
+    assert.equal(await mcps.getAttribute("aria-selected"), "true");
+    await mcps.press("End");
+    await page
+      .getByRole("button", { name: "New Skill", exact: true })
+      .waitFor();
+    assert.equal(await skills.getAttribute("aria-selected"), "true");
+    await page.setViewportSize({ width: 390, height: 800 });
+    await tabs.evaluate((element) => {
+      element.style.width = "130px";
+    });
+    await mcps.click();
+    await page.locator('[data-entity-id="a"]').waitFor();
+    await mcps.press("ArrowRight");
+    await page.waitForFunction(() => {
+      const viewport = document.querySelector(
+        '[role="tablist"] .segmented-tabs-viewport',
+      );
+      const selected = document.querySelector(
+        '[role="tab"][aria-selected="true"]',
+      );
+      const box = viewport.getBoundingClientRect(),
+        tab = selected.getBoundingClientRect();
+      return (
+        viewport.scrollWidth > viewport.clientWidth &&
+        viewport.scrollLeft > 0 &&
+        tab.left >= box.left - 1 &&
+        tab.right <= box.right + 1
+      );
+    });
+    for (const theme of ["light", "dark"]) {
+      await page.evaluate((theme) => {
+        document.documentElement.dataset.theme = theme;
+      }, theme);
+      assert.equal(await skills.isVisible(), true);
+      assert.equal(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth,
+        ),
+        true,
+      );
+    }
+  },
+);
+
+test(
   "native Library smoke edits and submits the visible Skill while retaining a hidden MCP editor",
   {
     timeout: 30_000,
@@ -206,7 +279,7 @@ test(
     await page
       .getByRole("button", { name: "Back to list", exact: true })
       .click();
-    await page.getByRole("button", { name: "Skills", exact: true }).click();
+    await page.getByRole("tab", { name: "Skills", exact: true }).click();
     await page.getByRole("button", { name: "New Skill", exact: true }).click();
     await page.locator("form:visible textarea[required]").waitFor();
     assert.equal(await page.locator("form").count(), 2);
@@ -253,7 +326,7 @@ test(
     await page
       .getByRole("button", { name: "Back to list", exact: true })
       .click();
-    await page.getByRole("button", { name: "MCPs", exact: true }).click();
+    await page.getByRole("tab", { name: "MCPs", exact: true }).click();
     await page.locator('[data-entity-id="a"]').click();
     await page.waitForFunction(() => smokeLibraryReady());
     assert.equal(
@@ -367,7 +440,7 @@ test(
     await input("Name").fill("New MCP draft");
     await setCommand("fixture-tool");
     await back();
-    await page.getByRole("button", { name: "Skills", exact: true }).click();
+    await page.getByRole("tab", { name: "Skills", exact: true }).click();
     await page.getByRole("button", { name: "New Skill", exact: true }).click();
     await input("Name").fill("New Skill draft");
     const body =
@@ -377,7 +450,7 @@ test(
     await page.getByRole("button", { name: "New Skill", exact: true }).click();
     assert.equal(await input("SKILL.md content").inputValue(), body);
     await back();
-    await page.getByRole("button", { name: "MCPs", exact: true }).click();
+    await page.getByRole("tab", { name: "MCPs", exact: true }).click();
     await page.getByRole("button", { name: "New MCP", exact: true }).click();
     assert.equal(await input("Name").inputValue(), "New MCP draft");
     assert.equal(await command(), "fixture-tool");
@@ -426,7 +499,7 @@ test(
 
     // A pending save still reveals its form and honors browser validation.
     await back();
-    await page.getByRole("button", { name: "MCPs", exact: true }).click();
+    await page.getByRole("tab", { name: "MCPs", exact: true }).click();
     await page.getByRole("button", { name: "New MCP", exact: true }).click();
     await input("Name").fill("");
     await back();

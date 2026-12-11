@@ -114,6 +114,54 @@ func TestLibraryRuntimeMessagesAndNativeControlsUseCurrentProject(t *testing.T) 
 	}
 }
 
+func TestBusyChatQueuesLibrarySkillsBoundAndExplicit(t *testing.T) {
+	for _, backend := range []chatmodel.Backend{chatmodel.BackendCodex, chatmodel.BackendClaude} {
+		for _, bound := range []bool{false, true} {
+			name := string(backend) + "/explicit-unbound"
+			if bound {
+				name = string(backend) + "/project-bound"
+			}
+			t.Run(name, func(t *testing.T) {
+				f := newQueueFixture(t, backend)
+				skill := saveLibrarySkill(t, f.store)
+				if bound {
+					projects, _ := f.store.Projects()
+					for _, project := range projects {
+						if project.ID == f.chat.ProjectID {
+							project.LibraryBindings = &library.Bindings{Skills: []string{skill.ID}, MCPs: []string{}}
+							if _, err := f.store.SaveProject(project); err != nil {
+								t.Fatal(err)
+							}
+						}
+					}
+				}
+				runner := &queuedSkillSteerRunner{CLIRunner: f.app.runner.(*agent.CLIRunner)}
+				f.app.runner = runner
+				f.run(t, "steer-wait")
+				token := "library:" + skill.ID
+				first, next := "/"+token+" first task", "/"+token+"\nsecond task"
+				queued := f.post(t, "messages", map[string]string{"message": first, "delivery": "queue"}, 202)
+				fallback := f.post(t, "messages", map[string]string{"message": next, "delivery": "steer"}, 202)
+				unchanged := f.post(t, "queue", map[string]string{"id": queued.Queued[0].ID, "action": "steer"}, 200)
+				if !reflect.DeepEqual(queuedTexts(unchanged), []string{next, first}) || !reflect.DeepEqual(unchanged.Queued, fallback.Queued) || runner.steers.Load() != 0 {
+					t.Fatal("Library Skill fallback removed, rewrote or steered the message")
+				}
+				assertOnlyInitialNativeTurn(t, f)
+				f.post(t, "messages", map[string]string{"message": "finish", "delivery": "steer"}, 202)
+				done := f.settled(t, 3)
+				if len(done.Queued) != 0 || runner.steers.Load() != 1 {
+					t.Fatal("Library Skill did not drain after the running response")
+				}
+				nativeName := skill.Skill.Name
+				if backend == chatmodel.BackendClaude {
+					nativeName = "spool-library-" + skill.ID + ":" + nativeName
+				}
+				assertQueuedSkillsExecuted(t, f, nativeName, "", token, []string{next, first})
+			})
+		}
+	}
+}
+
 func TestLibraryRuntimeQueueReloadsWithoutInterruptingSteer(t *testing.T) {
 	f := newQueueFixture(t, chatmodel.BackendCodex)
 	old := bindLibraryForTest(t, f.store, f.chat.ProjectID, runtimeMCPEntry("old-tools"))[0]

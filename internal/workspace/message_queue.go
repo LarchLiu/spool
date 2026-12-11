@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"spool/internal/agent"
+	"spool/internal/builtinskills"
 	"spool/internal/kanban"
 	chatmodel "spool/internal/model"
 )
@@ -104,6 +105,30 @@ func (a *App) queueChanged(chatID string) {
 // reports false when no turn is running, so the caller starts one instead.
 // turnMu orders this against the release of that turn, which drains the queue.
 func (a *App) queueWhileRunning(chat chatmodel.Session, input messageInput, options chatmodel.CodexOptions, front bool) (bool, error) {
+	return a.queueWhileRunningContext(context.Background(), chat, input, options, front)
+}
+
+// 目录发现可以启动独立探测进程，但不会开启原生对话回合。
+// 必须先完成发现再获取 turnMu，避免阻塞当前回合释放。
+func (a *App) queueWhileRunningContext(ctx context.Context, chat chatmodel.Session, input messageInput, options chatmodel.CodexOptions, front bool) (bool, error) {
+	if err := validateMessage(input.Message, len(input.files)); err != nil {
+		return true, err
+	}
+	if err := validateGoalInput(input); err != nil {
+		return true, err
+	}
+	command := runningMessageIsCommand(input.Message)
+	if command && len(input.files) > 0 {
+		return true, fmt.Errorf("Agent commands do not accept attachments")
+	}
+	available := false
+	if command {
+		_, err := a.queuedSlashCommand(ctx, chat, input.Message)
+		available = err == nil
+		if input.Delivery == "" {
+			input.Delivery = "queue"
+		}
+	}
 	a.turnMu.Lock()
 	defer a.turnMu.Unlock()
 	if a.closing {
@@ -115,7 +140,7 @@ func (a *App) queueWhileRunning(chat chatmodel.Session, input messageInput, opti
 	if a.activeTurns[chat.ID] == nil {
 		return false, nil
 	}
-	if chatmodel.ParseSlashCommand(input.Message) != nil {
+	if command && !available {
 		return true, fmt.Errorf("Wait for the running response before using agent commands")
 	}
 	a.queueMu.Lock()
@@ -129,6 +154,7 @@ func (a *App) queueWhileRunning(chat chatmodel.Session, input messageInput, opti
 	if err := saveVoiceReceipt(a.store.db, input, chat.ID, ""); err != nil {
 		return true, err
 	}
+	input = inheritQueuedPermission(chat, input)
 	entry := &queuedMessage{id: chatmodel.NewID(), input: input, options: options, createdAt: time.Now().UnixMilli()}
 	if front {
 		a.queues[chat.ID] = append([]*queuedMessage{entry}, a.queues[chat.ID]...)
@@ -136,6 +162,19 @@ func (a *App) queueWhileRunning(chat chatmodel.Session, input messageInput, opti
 		a.queues[chat.ID] = append(a.queues[chat.ID], entry)
 	}
 	return true, nil
+}
+
+// queuedCommand 只读取命令文本，不提前取走队列项，
+// 避免目录发现期间当前回合结束后漏发这条消息。
+func (a *App) queuedCommand(chatID, id string) string {
+	a.queueMu.Lock()
+	defer a.queueMu.Unlock()
+	for _, entry := range a.queues[chatID] {
+		if entry.id == id {
+			return entry.input.Message
+		}
+	}
+	return ""
 }
 
 // takeQueued removes one message by ID, or the oldest deliverable entry.
@@ -340,6 +379,19 @@ func (a *App) restoreQueued(chatID string, entries ...*queuedMessage) {
 	a.queueMu.Unlock()
 }
 
+// 客户端随消息发送当前权限快照；与当前模式相同的值表示继承，
+// 只有不同的选择才覆盖后续原生控制更新的权限，不需要新增请求字段。
+func inheritQueuedPermission(chat chatmodel.Session, input messageInput) messageInput {
+	if input.PermissionMode == chat.PermissionMode {
+		input.PermissionMode = ""
+	}
+	return input
+}
+
+func queuedMessageNeedsEdit(err error) bool {
+	return isKanbanReferenceError(err) || errors.Is(err, errQueuedCommandUnavailable) || errors.Is(err, errQueuedCommandAdmission)
+}
+
 // startQueued sends the oldest deliverable entry. Keep invalid references in
 // the queue for editing, but do not retry them on every completed turn.
 func (a *App) startQueued(chatID string) error {
@@ -352,17 +404,17 @@ func (a *App) startQueued(chatID string) error {
 		if !ok {
 			return nil
 		}
-		err := a.startTurnWithInput(chat, entry.input, entry.options)
+		err := a.startMessageWithQueue(chat, entry.input, entry.options, entry)
 		if err == nil {
 			return nil
 		}
-		referenceFailed := isKanbanReferenceError(err)
-		if referenceFailed {
+		needsEdit := queuedMessageNeedsEdit(err)
+		if needsEdit {
 			entry.sendError = err.Error()
 		}
 		a.restoreQueued(chatID, entry)
 		a.queueChanged(chatID)
-		if !referenceFailed {
+		if !needsEdit {
 			return err
 		}
 	}
@@ -372,6 +424,11 @@ func (a *App) startQueued(chatID string) error {
 // steering input. The provider accepting it is not yet the model seeing it:
 // the message waits after the turn's output until the provider says which.
 func (a *App) steerTurn(ctx context.Context, chat chatmodel.Session, entry *queuedMessage, sender *authIdentity) error {
+	// Skill 也必须在下一原生回合解析命令并检查权限，
+	// 任何斜杠命令都不能经由运行中回合的文本转向通道发送。
+	if runningMessageIsCommand(entry.input.Message) {
+		return agent.ErrNoActiveTurn
+	}
 	if entry.hasVoice() || entry.input.voiceReceipt != nil {
 		// A request can still be settling or unbinding an accepted steer after
 		// its turn exits. Keep shutdown from reclaiming the recording or receipt.
@@ -643,18 +700,67 @@ func (a *App) turnRunning(chatID string) bool {
 	return a.activeTurns[chatID] != nil
 }
 
+// 格式错误的保留 Library token 也属于命令，不能因为
+// ParseSlashCommand 将路径状 token 视为普通输入而降级为文本。
+func runningMessageIsCommand(prompt string) bool {
+	return chatmodel.ParseSlashCommand(prompt) != nil || strings.HasPrefix(strings.TrimSpace(prompt), "/library:")
+}
+
+var (
+	errQueuedCommandUnavailable = errors.New("Queued agent command is unavailable")
+	errQueuedCommandAdmission   = errors.New("Queued agent command cannot be sent")
+)
+
+func queuedCommandAdmissionError(err error) error {
+	return fmt.Errorf("%w: %w", errQueuedCommandAdmission, err)
+}
+
+// 只有当前服务端与提供方目录能够确认真实命令是否可排队。
+// 保留原 token（包括别名），在空闲边界按最新资源重新解析；
+// 客户端会话操作和 MCP 配置入口不属于原生执行命令。
+func (a *App) queuedSlashCommand(ctx context.Context, chat chatmodel.Session, prompt string) (chatmodel.SlashCommand, error) {
+	unavailable := func() (chatmodel.SlashCommand, error) {
+		return chatmodel.SlashCommand{}, errQueuedCommandUnavailable
+	}
+	slash := chatmodel.ParseSlashCommand(prompt)
+	if slash == nil || !a.enabled(chat.Backend) {
+		return unavailable()
+	}
+	catalog, err := a.permissionCatalog(ctx, chat)
+	if err != nil {
+		return unavailable()
+	}
+	command, found := chatmodel.FindSlashCommand(catalog.Commands, slash.Name)
+	// Wiki 是服务端固定的内置 prompt，不要求提供方安装同名 Skill。
+	if strings.EqualFold(slash.Name, "wiki") {
+		if _, err := builtinskills.Expand(prompt); err != nil {
+			return unavailable()
+		}
+		command, found = chatmodel.SlashCommand{Name: "wiki", Kind: "prompt", Builtin: true}, true
+	}
+	if !found || command.Kind != "skill" && command.Kind != "prompt" && command.Kind != "control" {
+		return unavailable()
+	}
+	// 显式 Library token 必须对应已启用、可由用户调用的真实资源；
+	// 入队前还需验证项目绑定与运行时限制。
+	if _, err = a.store.ChatLibrary(chat.ProjectID, chat.ID, prompt); err != nil {
+		return unavailable()
+	}
+	return command, nil
+}
+
 // deliverWhileRunning queues or steers a message sent to a busy chat. It
 // reports false when the chat is idle and the message should start a turn.
 func (a *App) deliverWhileRunning(ctx context.Context, chat chatmodel.Session, input messageInput, options chatmodel.CodexOptions) (bool, error) {
 	if err := validateMessage(input.Message, len(input.files)); err != nil {
 		return true, err
 	}
-	if chatmodel.ParseSlashCommand(input.Message) != nil && a.turnRunning(chat.ID) {
-		return true, fmt.Errorf("Wait for the running response before using agent commands")
-	}
-	front := false
-	if input.Delivery == "steer" && a.turnRunning(chat.ID) {
-		err := a.steerTurn(ctx, chat, &queuedMessage{id: chatmodel.NewID(), input: input, options: options, createdAt: time.Now().UnixMilli()}, input.agentIdentity)
+	command := runningMessageIsCommand(input.Message)
+	// 原生命令不能在运行中转向；与提供方当前无法接收转向的普通消息一样，
+	// 安全回退到队列首部，等待下一回合。
+	front := command && input.Delivery == "steer"
+	if !command && input.Delivery == "steer" && a.turnRunning(chat.ID) {
+		err := a.steerTurn(ctx, chat, &queuedMessage{id: chatmodel.NewID(), input: inheritQueuedPermission(chat, input), options: options, createdAt: time.Now().UnixMilli()}, input.agentIdentity)
 		if err == nil {
 			return true, nil
 		}
@@ -664,7 +770,7 @@ func (a *App) deliverWhileRunning(ctx context.Context, chat chatmodel.Session, i
 		// Not steerable right now: next in line once the turn ends.
 		front = true
 	}
-	queued, err := a.queueWhileRunning(chat, input, options, front)
+	queued, err := a.queueWhileRunningContext(ctx, chat, input, options, front)
 	if queued && err == nil {
 		a.queueChanged(chat.ID)
 	}
@@ -742,6 +848,20 @@ func (a *App) queueResponse(w http.ResponseWriter, r *http.Request, chat chatmod
 		}
 		respond()
 	case "steer":
+		prompt := a.queuedCommand(chat.ID, input.ID)
+		command := runningMessageIsCommand(prompt)
+		if command {
+			if _, err := a.queuedSlashCommand(r.Context(), chat, prompt); err != nil {
+				apiError(w, 409, err.Error())
+				return
+			}
+			if a.turnRunning(chat.ID) {
+				// 保留队列位置和发送者；若在目录发现前取走消息，
+				// 当前回合结束后的自动发送可能漏掉这条命令。
+				respond()
+				return
+			}
+		}
 		entry := a.takeQueued(chat.ID, input.ID)
 		if entry == nil {
 			apiError(w, 409, errQueueMissing.Error())
@@ -755,15 +875,22 @@ func (a *App) queueResponse(w http.ResponseWriter, r *http.Request, chat chatmod
 			if input.agentIdentity != nil && agentMCPGrantKey(*input.agentIdentity, chat.ID) != agentMCPGrantKey(identity, chat.ID) {
 				input.agentIdentity = nil
 			}
-			err = a.startTurnWithInput(chat, input, entry.options)
+			if command && input.Delivery == "" {
+				input.Delivery = "queue"
+			}
+			err = a.startMessageWithQueue(chat, input, entry.options, entry)
 		}
 		if err != nil {
-			if isKanbanReferenceError(err) {
+			if queuedMessageNeedsEdit(err) {
 				entry.sendError = err.Error()
 			}
 			a.restoreQueued(chat.ID, entry)
 			a.queueChanged(chat.ID)
 			if errors.Is(err, agent.ErrNoActiveTurn) {
+				if command && entry.input.Message == prompt {
+					respond()
+					return
+				}
 				apiError(w, 409, "The running turn cannot take this message yet")
 			} else {
 				apiError(w, 409, err.Error())

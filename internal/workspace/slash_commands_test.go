@@ -1,7 +1,11 @@
 package workspace
 
 import (
+	"context"
 	"encoding/json"
+	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -167,32 +171,190 @@ func TestNativeCommandBlocksTurnsAndShutdownCancelsCommand(t *testing.T) {
 	}
 }
 
-func TestSlashCommandsCannotBeQueuedOrSteeredDuringReply(t *testing.T) {
+func TestBusyChatRejectsUnavailableAndClientSlashCommands(t *testing.T) {
+	for _, backend := range []chatmodel.Backend{chatmodel.BackendCodex, chatmodel.BackendClaude} {
+		t.Run(string(backend), func(t *testing.T) {
+			f := newQueueFixture(t, backend)
+			writeQueuedNativeSkills(t, f, map[string]any{"name": "disabled", "path": filepath.Join(f.request.WorkingDirectory, "disabled", "SKILL.md"), "enabled": false})
+			disabled := saveLibrarySkill(t, f.store)
+			disabled.Enabled = false
+			if _, err := f.store.SaveLibraryItem(disabled); err != nil {
+				t.Fatal(err)
+			}
+			modelOnly := diskSkillEntry("model-only", "private-body")
+			modelOnly.Skill.Files[0].Content = []byte("---\nname: model-only\ndescription: Model-only Skill\nuser-invocable: false\n---\nprivate-body\n")
+			modelOnly, err := f.store.SaveLibraryItem(modelOnly)
+			if err != nil {
+				t.Fatal(err)
+			}
+			mcp := saveLibraryMCP(t, f.store, "not-a-skill")
+			f.run(t, "steer-wait")
+			for _, prompt := range []string{
+				"/mcps", "/clear", "/rename title", "/unknown", "/tidy", "/skill:missing:abc", "/disabled",
+				"/library:invalid", "/library:" + disabled.ID + "/oops", "/library:" + chatmodel.NewID(),
+				"/library:" + disabled.ID, "/library:" + modelOnly.ID, "/library:" + mcp.ID,
+			} {
+				for _, delivery := range []string{"queue", "steer"} {
+					f.post(t, "messages", map[string]string{"message": prompt, "delivery": delivery}, 409)
+				}
+				if queued, err := f.app.queueWhileRunning(f.chat, messageInput{Message: prompt}, chatmodel.CodexOptions{}, false); !queued || err == nil {
+					t.Fatalf("internal queue accepted unavailable command %q: queued=%v err=%v", prompt, queued, err)
+				}
+				// 内部恢复的队列项也不能绕过斜杠命令保护。
+				f.app.restoreQueued(f.chat.ID, &queuedMessage{id: "protected-command", input: messageInput{Message: prompt}})
+				f.post(t, "queue", map[string]string{"id": "protected-command", "action": "steer"}, 409)
+				entry := f.app.takeQueued(f.chat.ID, "protected-command")
+				if entry == nil || entry.input.Message != prompt {
+					t.Fatal("failed queue action lost the protected command")
+				}
+			}
+			file := uploadedAttachment{Attachment: chatmodel.Attachment{Name: "note.txt", MediaType: "text/plain"}, Data: []byte("test")}
+			if w := uploadRequest(t, f.app, f.chat.ID, f.cookie, f.csrf, map[string]string{"message": "/goal objective", "delivery": "queue"}, file); w.Code != 400 {
+				t.Fatalf("goal attachment protection: %d %s", w.Code, w.Body.String())
+			}
+			if _, err := f.app.queueWhileRunning(f.chat, messageInput{Message: "/goal objective", files: []uploadedAttachment{file}}, chatmodel.CodexOptions{}, false); err == nil {
+				t.Fatal("internal queue bypassed goal attachment validation")
+			}
+			if len(f.snapshot().Queued) != 0 {
+				t.Fatal("unavailable slash commands entered the queue")
+			}
+			assertOnlyInitialNativeTurn(t, f)
+		})
+	}
+}
+
+type queuedSkillCatalogRunner struct {
+	*fakeRunner
+	commands []chatmodel.SlashCommand
+}
+
+func (r *queuedSkillCatalogRunner) PermissionModes(ctx context.Context, backend chatmodel.Backend, directory string) (chatmodel.PermissionCatalog, error) {
+	catalog, err := r.fakeRunner.PermissionModes(ctx, backend, directory)
+	catalog.Commands = r.commands
+	return catalog, err
+}
+
+func TestQueuedCommandClassificationUsesCatalogKindsAndAliases(t *testing.T) {
 	s := testStore(t)
 	u := testUser(t, s, "alice")
 	p := testProject(t, s, u)
 	testAgent(t, s)
 	chat, _ := s.CreateChat(u.ID, p.ID, chatmodel.BackendCodex)
-	runner := &gatedRunner{started: make(chan struct{}), release: make(chan struct{})}
+	forgedLibrary := "library:" + chatmodel.NewID()
+	runner := &queuedSkillCatalogRunner{fakeRunner: &fakeRunner{}, commands: []chatmodel.SlashCommand{
+		{Name: "repo:check", Kind: "skill", Aliases: []string{"check", "review"}},
+		{Name: "review", Kind: "control"},
+		{Name: "simplify", Kind: "prompt", Aliases: []string{"tidy"}},
+		{Name: "mcps", Kind: "client"},
+		{Name: "clear", Kind: "client"},
+		{Name: "plan", Kind: "control", Aliases: []string{"think"}},
+		{Name: "untyped"},
+		{Name: forgedLibrary, Kind: "skill"},
+	}}
 	a := NewApp(s, runner, "", "")
 	t.Cleanup(func() { _ = a.Close() })
-	cookie, csrf := loginRequest(t, a, "alice")
-	path := "/api/chats/" + chat.ID + "/messages"
-	if w := apiRequest(a, "POST", path, `{"message":"work"}`, cookie, csrf); w.Code != 202 {
-		t.Fatal(w.Code)
-	}
-	select {
-	case <-runner.started:
-	case <-time.After(5 * time.Second):
-		t.Fatal("reply did not start")
-	}
-	for _, delivery := range []string{"queue", "steer"} {
-		w := apiRequest(a, "POST", path, `{"message":"/review main","delivery":"`+delivery+`"}`, cookie, csrf)
-		if w.Code != 409 || !strings.Contains(w.Body.String(), "Wait for the running response") {
-			t.Fatalf("%s: %d %s", delivery, w.Code, w.Body.String())
+	for _, test := range []struct {
+		prompt string
+		want   bool
+	}{
+		{"/repo:check verify", true}, {"/check verify", true}, {"/review main", true},
+		{"/simplify", true}, {"/tidy", true}, {"/think task", true}, {"/plan", true},
+		{"/mcps", false}, {"/clear", false}, {"/untyped", false},
+		{"/skill:guessed:123", false}, {"/" + forgedLibrary, false},
+	} {
+		_, err := a.queuedSlashCommand(t.Context(), chat, test.prompt)
+		if got := err == nil; got != test.want {
+			t.Fatalf("%q: available=%v, want %v", test.prompt, got, test.want)
 		}
 	}
-	close(runner.release)
+}
+
+func TestQueuedMCPCommandClassificationUsesRealCatalogKind(t *testing.T) {
+	s := testStore(t)
+	u := testUser(t, s, "alice")
+	p := testProject(t, s, u)
+	testAgent(t, s)
+	chat, _ := s.CreateChat(u.ID, p.ID, chatmodel.BackendCodex)
+	runner := &queuedSkillCatalogRunner{fakeRunner: &fakeRunner{}}
+	a := NewApp(s, runner, "", "")
+	t.Cleanup(func() { _ = a.Close() })
+	for _, kind := range []string{"", "client", "skill", "prompt", "control"} {
+		t.Run(kind, func(t *testing.T) {
+			runner.commands = nil
+			if kind != "" {
+				runner.commands = []chatmodel.SlashCommand{{Name: "mcps", Kind: kind, Aliases: []string{"native-mcps"}}}
+			}
+			for _, prompt := range []string{"/mcps", "/mcps inspect", "/native-mcps inspect"} {
+				command, err := a.queuedSlashCommand(t.Context(), chat, prompt)
+				want := kind == "skill" || kind == "prompt" || kind == "control"
+				if (err == nil) != want || want && (command.Name != "mcps" || command.Kind != kind) {
+					t.Fatalf("%q kind=%q: command=%+v err=%v", prompt, kind, command, err)
+				}
+			}
+		})
+	}
+}
+
+func TestBusyChatSkillDeliveryKeepsAuthorizationAndAttachmentProtection(t *testing.T) {
+	f := newQueueFixture(t, chatmodel.BackendCodex)
+	writeQueuedNativeSkills(t, f, map[string]any{"name": "inspect", "path": filepath.Join(f.request.WorkingDirectory, "inspect", "SKILL.md"), "enabled": true})
+	f.run(t, "steer-wait")
+	testUser(t, f.store, "bob")
+	otherCookie, otherCSRF := loginRequest(t, f.app, "bob")
+	path := "/api/chats/" + f.chat.ID
+	payload := `{"message":"/inspect verify","delivery":"queue"}`
+	for _, request := range []struct {
+		cookie *http.Cookie
+		csrf   string
+		code   int
+	}{{nil, "", 401}, {f.cookie, "wrong", 403}, {otherCookie, otherCSRF, 404}} {
+		if w := apiRequest(f.app, "POST", path+"/messages", payload, request.cookie, request.csrf); w.Code != request.code {
+			t.Fatalf("Skill admission bypassed auth: %d %s", w.Code, w.Body.String())
+		}
+	}
+	for _, field := range []string{`"kind":"skill"`, `"library":{"skills":[]}`, `"available":true`} {
+		if w := apiRequest(f.app, "POST", path+"/messages", `{"message":"/unknown","delivery":"queue",`+field+`}`, f.cookie, f.csrf); w.Code != 400 {
+			t.Fatalf("client-supplied Skill authorization was accepted: %d %s", w.Code, w.Body.String())
+		}
+	}
+	file := uploadedAttachment{Attachment: chatmodel.Attachment{Name: "note.txt", MediaType: "text/plain"}, Data: []byte("test")}
+	for _, delivery := range []string{"queue", "steer"} {
+		if w := uploadRequest(t, f.app, f.chat.ID, f.cookie, f.csrf, map[string]string{"message": "/inspect verify", "delivery": delivery}, file); w.Code != 409 {
+			t.Fatalf("Skill attachment protection: %d %s", w.Code, w.Body.String())
+		}
+	}
+	queued := f.post(t, "messages", map[string]string{"message": "/inspect verify", "delivery": "queue"}, 202)
+	if len(queued.Queued) != 1 {
+		t.Fatal("authorized Skill did not queue")
+	}
+	if w := apiRequest(f.app, "POST", path+"/queue", `{"id":"`+queued.Queued[0].ID+`","action":"steer"}`, otherCookie, otherCSRF); w.Code != 404 {
+		t.Fatalf("queued Skill bypassed chat control authorization: %d", w.Code)
+	}
+	if len(f.snapshot().Queued) != 1 {
+		t.Fatal("unauthorized queue action removed the Skill")
+	}
+	assertOnlyInitialNativeTurn(t, f)
+}
+
+func TestBusyChatSkillCatalogFailureFailsClosed(t *testing.T) {
+	f := newQueueFixture(t, chatmodel.BackendCodex)
+	writeQueuedNativeSkills(t, f, map[string]any{"name": "inspect", "path": filepath.Join(f.request.WorkingDirectory, "inspect", "SKILL.md"), "enabled": true})
+	skill := saveLibrarySkill(t, f.store)
+	f.run(t, "steer-wait")
+	if err := os.WriteFile(filepath.Join(f.request.WorkingDirectory, "fixture-config-error"), []byte("private-discovery-diagnostic"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, prompt := range []string{"/inspect work", "/library:" + skill.ID + " work"} {
+		for _, delivery := range []string{"queue", "steer"} {
+			f.post(t, "messages", map[string]string{"message": prompt, "delivery": delivery}, 409)
+		}
+		f.app.restoreQueued(f.chat.ID, &queuedMessage{id: "unavailable", input: messageInput{Message: prompt}})
+		f.post(t, "queue", map[string]string{"id": "unavailable", "action": "steer"}, 409)
+		if entry := f.app.takeQueued(f.chat.ID, "unavailable"); entry == nil || entry.input.Message != prompt {
+			t.Fatal("catalog failure lost a queued Skill")
+		}
+	}
+	assertOnlyInitialNativeTurn(t, f)
 }
 
 func TestNativeForkCreatesIndependentSessionWithoutInference(t *testing.T) {

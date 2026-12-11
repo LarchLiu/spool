@@ -187,6 +187,7 @@ public final class MainActivity extends Activity {
     private NativeRemoteAgents remoteAgents;
     private NativeKanbanMentions kanbanMentions;
     private NativeQueuedMessages queuedView;
+    private NativeCommandNotice commandResultsView;
     // A queue request answers only over the connection and sign-in it was made with. Once either
     // changes, its answer is dropped, so it must not go on counting as in flight.
     private boolean delivering, deliveringDraft, editingQueue;
@@ -3387,6 +3388,9 @@ public final class MainActivity extends Activity {
         modelButton = composerView.model;
         permissionButton = composerView.permission;
         send = composerView.send;
+        commandResultsView = new NativeCommandNotice(ui, "", null);
+        commandResultsView.setVisibility(View.GONE);
+        composerView.addView(commandResultsView, composerView.indexOfChild(composerView.box), new LinearLayout.LayoutParams(-1, -2));
         queuedView = new NativeQueuedMessages(ui, id -> queueAction(id, "steer"), id -> queueAction(id, "delete"),
                 this::editQueuedMessage, (id, before) -> queueAction(id, "move", before));
         composerView.addView(queuedView, composerView.indexOfChild(composerView.box), new LinearLayout.LayoutParams(-1, -2));
@@ -3595,6 +3599,8 @@ public final class MainActivity extends Activity {
                 libraryMcpWrites.contains(libraryMcpWriteKey()) || chatID.isEmpty() && busy, this::toggleLibraryMcp, this::restoreLibraryMcpDefaults);
         composerView.commands.catalog(backend, agentCommands(), commandCatalogMessage());
         composerView.commands.bind(writable(), busy || remoteBusy, running);
+        if (commandResultsView != null) commandResultsView.bindResults(chat != null && chatID.equals(chat.optString("id"))
+                ? chat.optJSONArray("command_results") : null);
         composerView.commands.notice(goalNotice, () -> { goalNotice = ""; updateComposer(); });
         composerView.commands.error(goalError, () -> { goalError = ""; updateComposer(); });
         updateFailedSends();
@@ -5080,6 +5086,9 @@ public final class MainActivity extends Activity {
         JSONArray queue = array(chat, "queued_messages"), parts = array(chat.optJSONObject("transcript"), "parts");
         for (int i = 0; i < queue.length(); i++)
             if (delivery.id.equals(at(queue, i).optString("client_message_id"))) return true;
+        JSONArray results = array(chat, "command_results");
+        for (int i = 0; i < results.length(); i++)
+            if (delivery.id.equals(at(results, i).optString("client_message_id"))) return true;
         for (int i = 0; i < parts.length(); i++) {
             JSONObject part = at(parts, i);
             if (part.optString("role").equals("user") && delivery.id.equals(part.optString("client_message_id"))
@@ -5189,21 +5198,54 @@ public final class MainActivity extends Activity {
     private void deliver(boolean steer) {
         if (handleLibraryMcpCommand()) return;
         JSONObject activeTurn = NativeChatState.runningTurn(chat);
-        if (!writable() || delivering() || !queueingDraft(activeTurn)) return;
+        if (!writable() || delivering() || activeTurn == null || pendingSend != null) return;
+        if (!queueingDraft(activeTurn)) {
+            // 空草稿的 steer 快捷键只挑选可提升的队列项，跳过 slash 和失败、未完成项。
+            if (steer) {
+                JSONArray queued = array(chat, "queued_messages");
+                for (int i = 0; i < queued.length(); i++) {
+                    JSONObject item = at(queued, i);
+                    if (item.optString("id").isEmpty() || !item.optString("delivery_status").isEmpty() || !item.optString("send_error").isEmpty()) continue;
+                    if (!NativeSlashCommand.supportsSteer(item.optString("message"))) continue;
+                    queueAction(item.optString("id"), "steer"); break;
+                }
+            }
+            return;
+        }
         captureDraft();
         final Draft submitted = draft();
-        if (NativeSlashCommand.parse(submitted.text) != null) {
-            goalError = ui.t("Wait for the running response before using agent commands"); updateComposer(); return;
+        NativeSlashCommand.Input slash = NativeSlashCommand.parse(submitted.text);
+        if (slash == null && !NativeSlashCommand.supportsSteer(submitted.text)) {
+            goalError = ui.t("No matching agent commands"); updateComposer(); return;
         }
+        if (slash != null) {
+            if (slash.name.equalsIgnoreCase("wiki") && slash.arguments.isEmpty()) {
+                composer.setText("/wiki "); updateComposer(); return;
+            }
+            String wikiError = NativeWikiCommands.error(submitted.text);
+            if (!wikiError.isEmpty()) { goalError = ui.t(wikiError); updateComposer(); return; }
+            NativeSlashCommand definition = NativeSlashCommand.find(NativeSlashCommand.catalog(agentCommands()), slash.name);
+            if (definition == null) {
+                goalError = ui.t("No matching agent commands"); updateComposer(); return;
+            }
+            if (definition.kind.equals("client")) {
+                goalError = ui.t("Wait for the running response before using agent commands"); updateComposer(); return;
+            }
+            if (!submitted.files.isEmpty()) {
+                goalError = ui.t("Agent commands do not accept attachments"); updateComposer(); return;
+            }
+        }
+        // Skills、prompt 和 control 不写入当前原生 turn，排队后按命令执行。
+        boolean deliverSteer = steer && NativeSlashCommand.supportsSteer(submitted.text);
         final String target = chatID, message = submitted.text, auth = csrf, loc = locale();
         final List<Attachment> files = new ArrayList<>(submitted.files);
         final Client captured = client;
         final int token = generation, session = authEpoch, selected = selectionEpoch;
-        final Delivery local = new Delivery(serverProfiles.selected, user.optString("id"), target, activeTurn.optString("id"), message, files, steer);
+        final Delivery local = new Delivery(serverProfiles.selected, user.optString("id"), target, activeTurn.optString("id"), message, files, deliverSteer);
         local.kanbanThreads = selectedDraftThreads(submitted);
         localDeliveries.add(local);
         final JSONObject payload = object("message", message, "backend", chat.optString("backend", backend), "model", model,
-                "reasoning_effort", effort, "permission_mode", permission, "delivery", steer ? "steer" : "queue", "client_message_id", local.id,
+                "reasoning_effort", effort, "permission_mode", permission, "delivery", deliverSteer ? "steer" : "queue", "client_message_id", local.id,
                 "kanban_item_ids", optionalKanbanIDs(local.kanbanThreads));
         beginDelivery(true); goalError = "";
         submitted.text = ""; submitted.files.clear(); submitted.contextThreads.clear(); composer.setText("");
@@ -5712,6 +5754,11 @@ public final class MainActivity extends Activity {
             if (action.equals("delete") && local.status.equals("failed")) { localDeliveries.remove(local); renderChat(); }
             return;
         }
+        if (action.equals("steer") && NativeChatState.runningTurn(chat) != null) {
+            JSONObject queued = queuedMessage(id);
+            // 防止旧按钮或快捷键绕过非 steer slash 的队列展示保护。
+            if (queued != null && !NativeSlashCommand.supportsSteer(queued.optString("message"))) return;
+        }
         final String target = chatID;
         final int selected = selectionEpoch;
         beginDelivery(false); goalError = ""; updateComposer();
@@ -5886,6 +5933,9 @@ public final class MainActivity extends Activity {
         }
         NativeGoalCommand command = NativeGoalCommand.parse(submitted.text);
         NativeSlashCommand.Input slash = NativeSlashCommand.parse(submitted.text);
+        if (slash == null && !NativeSlashCommand.supportsSteer(submitted.text)) {
+            goalError = ui.t("No matching agent commands"); updateComposer(); return;
+        }
         if (slash != null && slash.name.equalsIgnoreCase("wiki") && slash.arguments.isEmpty()) {
             composer.setText("/wiki "); updateComposer(); return;
         }

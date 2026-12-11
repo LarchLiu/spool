@@ -20,6 +20,7 @@ import type { Board } from "./kanban/types";
 import type { QueuedMessage } from "./types";
 import { DeliveryStatus } from "./message-delivery";
 import { formatVoiceDuration } from "./voice-recorder";
+import { canSteerMessage } from "./slash-commands";
 
 // Messages sent while the agent was still answering. Each waits for the
 // running turn to end unless it is steered into that turn or removed.
@@ -384,7 +385,7 @@ export function QueuedMessages({
             {(message.delivery_status || message.send_error) && (
               <DeliveryStatus status={message.delivery_status || "failed"} t={t} reason={message.send_error} />
             )}
-            {!message.delivery_status && !message.send_error && (
+            {!message.delivery_status && !message.send_error && (!running || canSteerMessage(message.message)) && (
               <button
                 type="button"
                 className="queued-message-steer"

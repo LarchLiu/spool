@@ -357,6 +357,14 @@ export type Chat = {
   turns: Turn[];
   updated_at: number;
   queued_messages?: QueuedMessage[];
+  command_results?: CommandResult[];
+};
+export type CommandResult = {
+  id: string;
+  client_message_id?: string;
+  command: string;
+  message: string;
+  created_at: number;
 };
 export type QueuedMessage = {
   kanban_item_ids?: string[];
@@ -386,6 +394,7 @@ export type ChatMetadata = Pick<
   | "can_stop"
   | "can_delete"
   | "library_mcp_selection"
+  | "command_results"
 > & { title?: string };
 export type Online = {
   id: string;

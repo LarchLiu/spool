@@ -355,12 +355,12 @@ export function RelayPairing({
       <div
         className="settings-relay-section"
         role="group"
-        aria-label={t("Device pairing")}
+        aria-label={t("Pair Android phone")}
       >
         <button
           type="button"
           className="settings-relay-disclosure"
-          aria-label={t("Device pairing")}
+          aria-label={t("Pair Android phone")}
           aria-expanded={expanded}
           aria-controls={pairingID}
           aria-busy={busy}
@@ -374,7 +374,7 @@ export function RelayPairing({
           onClick={() => void togglePairing()}
         >
           <span className="settings-relay-disclosure-copy">
-            <strong>{t("Device pairing")}</strong>
+            <strong>{t("Pair Android phone")}</strong>
             {(pending || !running) && (
               <small>
                 {t(

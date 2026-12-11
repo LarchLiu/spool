@@ -123,22 +123,21 @@ export function ThreadReferenceHeader({
 }) {
   if (!items.length) return null;
   return (
-    <div className="kanban-reference-header" aria-label={t("Threads")}>
+    <div className="kanban-reference-header" role="group" aria-label={t("Threads")}>
       {items.map((thread) => (
         <div key={thread.id} className="kanban-reference-chip">
-          <Hash size={14} />
+          <Hash size={14} aria-hidden="true" />
           <span title={`#${thread.number} ${thread.title}`}>
             #{thread.number} {thread.title}
           </span>
           {!associated.includes(thread.id) && <button
             type="button"
-            className="icon"
             aria-label={t("Remove reference to {thread}", {
               thread: `#${thread.number}`,
             })}
             onClick={() => onRemove(thread)}
           >
-            <X size={12} />
+            <X size={12} aria-hidden="true" />
           </button>}
         </div>
       ))}

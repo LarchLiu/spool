@@ -75,5 +75,6 @@ func (a *App) renameChatResponse(w http.ResponseWriter, r *http.Request, user st
 	a.store.changes.publish(changeNavigation)
 	chat, _ = a.store.getSession(chat.ID)
 	a.store.setChatCapabilities(&chat, user)
+	chat.CommandResults = a.chatCommandResults(chat.ID)
 	apiJSON(w, 200, sessionMetadata(chat))
 }

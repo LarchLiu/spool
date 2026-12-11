@@ -4,6 +4,9 @@ import {
   goalSuggestion,
   parseGoalCommand,
   commandSuggestions,
+  canSteerMessage,
+  completeSlashCommand,
+  slashCommandDraft,
   findSlashCommand,
   parseSlashCommand,
   wikiCommand,
@@ -76,6 +79,28 @@ test("commands filter by name, alias and description without matching ordinary t
   assert.equal(findSlashCommand(commands, "unknown"), undefined);
 });
 
+test("slash-space before a draft opens the root menu without searching the preserved suffix", () => {
+  const catalog = [wikiCommand, ...commands, { name: "mcps", description: "Select MCPs", kind: "client" }];
+  const root = commandSuggestions("/", catalog);
+  for (const draft of ["", "普通草稿", "keep /tmp/file and /goal", "first\nsecond", " leading and trailing  ", "😀 草稿\n/other/path"]) {
+    assert.deepEqual(commandSuggestions(`/ ${draft}`, catalog), root, draft);
+    assert.equal(slashCommandDraft(`/ ${draft}`), draft);
+    assert.equal(parseSlashCommand(`/ ${draft}`), null);
+  }
+  for (const text of ["普通草稿", "text / draft", " / draft", "/tmp/file", "/\tdraft", "/\ndraft", "/goal task"])
+    assert.equal(commandSuggestions(text, catalog), null, text);
+  assert.equal(slashCommandDraft("/goal task"), undefined);
+  assert.equal(slashCommandDraft("/mcps"), undefined);
+});
+
+test("completing commands and Skills only replaces the temporary slash-space prefix", () => {
+  for (const name of ["goal", "project:check", "library:skill-id", "skill:mcps:docs"]) {
+    for (const draft of ["", "原始草稿", "first\nsecond", " leading /path trailing  "])
+      assert.equal(completeSlashCommand(`/ ${draft}`, name), `/${name} ${draft}`);
+    assert.equal(completeSlashCommand("/partial", name), `/${name} `);
+  }
+});
+
 test("suggestions come only from the selected agent's catalog", () => {
   const codex = ["goal", "plan", "review"].map((name) => ({
     name,
@@ -91,6 +116,29 @@ test("suggestions come only from the selected agent's catalog", () => {
     commandSuggestions("/", commands).map((command) => command.name),
     ["code-review", "goal", "project:check"],
   );
+});
+
+test("root menus keep the full agent catalog including commands, Skills and local MCP selection", () => {
+  const skill = { name: "library:docs", displayName: "Docs", description: "Write guides", kind: "skill", aliases: ["documentation"] };
+  const nativeSkill = { name: "skill:mcps:plugin", displayName: "mcps", description: "Native Skill", kind: "skill" };
+  const sameNameSkill = { name: "mcps", description: "Native MCP Skill", kind: "skill" };
+  const mcp = { name: "mcps", description: "Select MCPs", kind: "client" };
+  const catalog = [...commands, wikiCommand, { name: "plan", description: "Plan", kind: "control" }, skill, nativeSkill, sameNameSkill, mcp];
+  for (const available of [catalog, catalog.filter(item => item !== mcp)])
+    assert.deepEqual(commandSuggestions("/ 保留草稿🙂\n/path trailing  ", available), commandSuggestions("/", available));
+  const idle = commandSuggestions("/ 保留草稿", catalog);
+  assert.equal(idle.length, catalog.length);
+  assert.ok(idle.includes(mcp));
+  assert.ok(idle.includes(nativeSkill));
+  assert.deepEqual(commandSuggestions("/documentation", catalog), [skill]);
+  assert.deepEqual(commandSuggestions("/wiki ", catalog), wikiActions);
+});
+
+test("only ordinary messages, paths and Thread references can steer, not slash or reserved Library commands", () => {
+  for (const message of ["/goal next", "/plan task", "/review", "/wiki ask question", "/library:docs inspect", " /skill:mcps:plugin inspect", "/library:invalid/path"])
+    assert.equal(canSteerMessage(message), false, message);
+  for (const message of ["ordinary text", "#12 Thread context", "Discuss #2", "/tmp/file", "text /review", "", " "])
+    assert.equal(canSteerMessage(message), true, message);
 });
 
 test("skills search display names and stay after ordinary commands in keyboard order", () => {

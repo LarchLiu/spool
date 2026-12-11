@@ -595,6 +595,10 @@
   justify-content: flex-end;
   margin: 18px 0 28px;
 }
+.settings-library-tabs {
+  --tab-max-width: 100%;
+  margin-bottom: 12px;
+}
 .desktop-settings-shell .settings-primary {
   color: var(--color-on-primary);
   background: var(--color-primary);

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Package, Plug, Plus, Trash2 } from "lucide-react";
 import type { Translator } from "./i18n";
 import {
@@ -15,6 +15,7 @@ import {
   type MCPDraft,
 } from "./settings-mcp";
 import { SettingsBack, SettingsList } from "./settings-list";
+import { SegmentedTabs } from "./segmented-tabs";
 import { usePendingSettingsSave } from "./settings-pending";
 import {
   Card,
@@ -374,6 +375,7 @@ function LibraryDraftEditor({
 }
 
 export function LibraryPage({ data, run, t }: PageProps) {
+  const id = useId();
   const [kind, setKind] = useState<"mcp" | "skill">("mcp");
   const [entries, setEntries] = useState<Record<string, LibraryDetail>>({});
   const [active, setActive] = useState("");
@@ -425,55 +427,58 @@ export function LibraryPage({ data, run, t }: PageProps) {
       ))}
       {!active && (
         <>
-          <div
-            className="settings-actions"
-            role="group"
-            aria-label={t("Library")}
-          >
-            {(["mcp", "skill"] as const).map((value) => (
-              <button
-                key={value}
-                type="button"
-                aria-pressed={kind === value}
-                onClick={() => setKind(value)}
-              >
-                {t(value === "mcp" ? "MCPs" : "Skills")}
-              </button>
-            ))}
-          </div>
-          <SettingsList
-            label={t(kind === "mcp" ? "MCPs" : "Skills")}
-            summary={t("{count} Library items", { count: items.length })}
-            empty={t("No Library items yet.")}
-            items={items.map((item) => ({
-              id: item.id,
-              title: item.name,
-              description: item.description ?? "",
-              status: t(item.enabled ? "Enabled" : "Disabled"),
-              icon: kind === "mcp" ? <Plug size={18} /> : <Package size={18} />,
+          <SegmentedTabs<"mcp" | "skill">
+            className="settings-library-tabs"
+            label={t("Library")}
+            value={kind}
+            onChange={setKind}
+            options={(["mcp", "skill"] as const).map((value) => ({
+              value,
+              label: t(value === "mcp" ? "MCPs" : "Skills"),
+              id: `${id}-tab-${value}`,
+              controls: `${id}-panel`,
             }))}
-            onSelect={(id) => {
-              const entry = entries[`item:${id}`];
-              if (entry) select(entry);
-              else void read(id);
-            }}
-            action={
-              <button
-                type="button"
-                className="settings-primary"
-                data-new-entity
-                onClick={() => select(newLibraryEntry(kind))}
-              >
-                <Plus size={15} />
-                {t(kind === "mcp" ? "New MCP" : "New Skill")}
-              </button>
-            }
           />
-          <Hint>
-            {t(
-              "Library is managed only on this Desktop. Web and Android show project summaries, not credentials.",
-            )}
-          </Hint>
+          <div
+            role="tabpanel"
+            id={`${id}-panel`}
+            aria-labelledby={`${id}-tab-${kind}`}
+          >
+            <SettingsList
+              label={t(kind === "mcp" ? "MCPs" : "Skills")}
+              summary={t("{count} Library items", { count: items.length })}
+              empty={t("No Library items yet.")}
+              items={items.map((item) => ({
+                id: item.id,
+                title: item.name,
+                description: item.description ?? "",
+                status: t(item.enabled ? "Enabled" : "Disabled"),
+                icon:
+                  kind === "mcp" ? <Plug size={18} /> : <Package size={18} />,
+              }))}
+              onSelect={(id) => {
+                const entry = entries[`item:${id}`];
+                if (entry) select(entry);
+                else void read(id);
+              }}
+              action={
+                <button
+                  type="button"
+                  className="settings-primary"
+                  data-new-entity
+                  onClick={() => select(newLibraryEntry(kind))}
+                >
+                  <Plus size={15} />
+                  {t(kind === "mcp" ? "New MCP" : "New Skill")}
+                </button>
+              }
+            />
+            <Hint>
+              {t(
+                "Library is managed only on this Desktop. Web and Android show project summaries, not credentials.",
+              )}
+            </Hint>
+          </div>
         </>
       )}
     </>

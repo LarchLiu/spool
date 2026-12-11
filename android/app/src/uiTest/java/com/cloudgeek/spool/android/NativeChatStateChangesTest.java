@@ -87,6 +87,39 @@ public class NativeChatStateChangesTest {
         assertNull("A different chat rebinds everything", other.changedTurns); assertFalse(other.unchanged);
     }
 
+    @Test public void commandResultsUseFullSnapshotMetadataAndTurnReplacementWithoutRebindingModelTurns() throws Exception {
+        JSONArray results = new JSONArray("[{id:'queued-goal',client_message_id:'client-goal',command:'/goal clear',message:'No goal set.',created_at:11}]");
+        for (JSONObject previous : new JSONObject[] {chat(), chat().put("turns", new JSONArray()).put("transcript", new JSONObject().put("parts", new JSONArray()))}) {
+            previous.put("command_results", new JSONArray());
+            JSONObject metadata = new JSONObject().put("id", "c").put("updated_at", 11).put("command_results", results);
+            NativeChatState.Merge received = NativeChatState.eventTracked(previous, "metadata", metadata);
+            assertFalse(received.unchanged); assertTrue(received.changedTurns.isEmpty()); assertFalse(received.reordered);
+            assertEquals(results.toString(), received.chat.getJSONArray("command_results").toString());
+            assertSame(previous.getJSONArray("turns"), received.chat.getJSONArray("turns"));
+            assertSame(previous.getJSONObject("transcript"), received.chat.getJSONObject("transcript"));
+            NativeChatState.Merge reconnected = NativeChatState.eventTracked(received.chat, "snapshot", copy(received.chat));
+            assertTrue(reconnected.unchanged); assertTrue(reconnected.changedTurns.isEmpty());
+            JSONObject legacy = NativeChatState.event(received.chat, "metadata", new JSONObject().put("id", "c").put("updated_at", 12));
+            assertEquals(results.toString(), legacy.getJSONArray("command_results").toString());
+            NativeChatState.Merge cleared = NativeChatState.eventTracked(legacy, "metadata", new JSONObject().put("id", "c").put("updated_at", 13).put("command_results", new JSONArray()));
+            assertFalse(cleared.unchanged); assertTrue(cleared.changedTurns.isEmpty());
+            assertEquals(0, cleared.chat.getJSONArray("command_results").length());
+            assertSame(cleared.chat, NativeChatState.event(cleared.chat, "snapshot", received.chat));
+            JSONObject page = copy(previous).put("command_results", new JSONArray());
+            assertEquals(results.toString(), NativeChatState.prepend(received.chat, page).getJSONArray("command_results").toString());
+        }
+        JSONObject previous = chat().put("command_results", results);
+        JSONObject data = copy(previous).put("updated_at", 12).put("command_results", new JSONArray());
+        data.put("turn", data.getJSONArray("turns").getJSONObject(2));
+        NativeChatState.Merge turn = NativeChatState.eventTracked(previous, "turn", data);
+        assertFalse(turn.unchanged); assertTrue(turn.changedTurns.isEmpty()); assertFalse(turn.reordered);
+        assertEquals(0, turn.chat.getJSONArray("command_results").length());
+        data.remove("command_results");
+        assertEquals(results.toString(), NativeChatState.event(previous, "turn", data).getJSONArray("command_results").toString());
+        JSONObject snapshot = copy(previous).put("updated_at", 12).put("command_results", new JSONArray());
+        assertEquals(0, NativeChatState.event(previous, "snapshot", snapshot).getJSONArray("command_results").length());
+    }
+
     @Test public void prependedPagesAndMetadataReportTheirScope() throws Exception {
         JSONObject chat = chat();
         JSONArray turns = new JSONArray(), parts = new JSONArray();

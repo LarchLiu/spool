@@ -111,6 +111,7 @@ export function useChatLibrary({
     ids,
     items,
     available: !!value && !!items.length,
+    visible: !!value && !!ids.length,
     open,
     slash: open && picker.slash,
     pending: save.key === key && save.pending,

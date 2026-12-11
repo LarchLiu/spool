@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"spool/internal/agent"
+	"spool/internal/kanban"
 	"spool/internal/library"
 	chatmodel "spool/internal/model"
 )
@@ -129,6 +130,25 @@ func testSlashCommandsBrowser(t *testing.T, libraryOnly bool) {
 				appRunner = &slashLibraryBrowserRunner{CLIRunner: runner, release: release}
 			}
 			a := NewApp(s, appRunner, "", "")
+			if libraryOnly {
+				thread, err := a.kanbanStore().SaveThread(u.ID, p.ID, kanban.Thread{Title: "Prefix thread", Status: "ready"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				libraryProbe["threadID"] = thread.ID
+				libraryProbe["threadNumber"] = fmt.Sprint(thread.Number)
+				for _, entry := range []struct{ key, title string }{
+					{"secondThread", "Thread two"},
+					{"longThread", "A very long thread title that must keep its removal button visible even in a narrow composer"},
+				} {
+					thread, err := a.kanbanStore().SaveThread(u.ID, p.ID, kanban.Thread{Title: entry.title, Status: "ready"})
+					if err != nil {
+						t.Fatal(err)
+					}
+					libraryProbe[entry.key+"Number"] = fmt.Sprint(thread.Number)
+					libraryProbe[entry.key+"Title"] = entry.title
+				}
+			}
 			chat, err := s.CreateChat(u.ID, p.ID, chatmodel.BackendClaude)
 			if err != nil {
 				t.Fatal(err)
@@ -247,7 +267,7 @@ func testSlashCommandsBrowser(t *testing.T, libraryOnly bool) {
 									prefix = "claude-review-progress"
 								} else if r.URL.Query().Get("agent") == "converted-origin" {
 									prefix = "converted-origin"
-								} else if name := r.URL.Query().Get("agent"); name == "claude-subagents" || name == "codex-subagents" || name == "library-mcps" {
+								} else if name := r.URL.Query().Get("agent"); name == "claude-subagents" || name == "codex-subagents" || name == "library-mcps" || name == "thread-mcp-chips" {
 									prefix = name
 								}
 								err = os.WriteFile(filepath.Join(output, fmt.Sprintf("%s-%d.png", prefix, width)), data, 0644)
@@ -311,7 +331,7 @@ func testSlashCommandsBrowser(t *testing.T, libraryOnly bool) {
 					t.Fatalf("%s", data)
 				}
 				if libraryOnly {
-					for _, name := range []string{"libraryDefaults", "libraryMultiSelect", "libraryEmpty", "libraryRestore", "libraryDraftPreserved", "libraryChatIsolation", "libraryRefresh", "librarySkillPresentation", "librarySkillSelection", "librarySkillExecution", "libraryRunningSelection", "libraryNoQueuedSlash", "libraryNoExtraTurns", "libraryNativeMCPSkill", "libraryDraftCreationFrozen", "libraryBounds", "noBrowserErrors"} {
+					for _, name := range []string{"libraryDefaults", "libraryMultiSelect", "libraryEmpty", "libraryRestore", "libraryDraftPreserved", "libraryChatIsolation", "libraryRefresh", "librarySkillPresentation", "librarySkillSelection", "librarySkillExecution", "libraryRunningSelection", "libraryNoQueuedSlash", "libraryNoExtraTurns", "libraryNativeMCPSkill", "libraryDraftCreationFrozen", "librarySlashDraftEntry", "librarySlashThreadExclusive", "threadDraftCompletion", "threadChipsLayout", "libraryRunningCommands", "libraryCommandsQueued", "libraryCtrlEnterQueuesCommand", "libraryRunningThreadMenu", "libraryIdleMenuRestored", "libraryBounds", "noBrowserErrors"} {
 						if report[name] != true {
 							t.Errorf("%s failed: %s", name, data)
 						}
@@ -338,7 +358,7 @@ func testSlashCommandsBrowser(t *testing.T, libraryOnly bool) {
 						t.Errorf("%s failed: %s", name, data)
 					}
 				}
-				for _, name := range []string{"claudeSubagents", "codexSubagents"} {
+				for _, name := range []string{"claudeSubagents", "codexSubagents", "claudeRunningCommands", "codexRunningCommands"} {
 					if report[name] != true {
 						t.Errorf("%s failed: %s", name, data)
 					}

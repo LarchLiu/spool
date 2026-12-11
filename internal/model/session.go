@@ -115,6 +115,16 @@ type Session struct {
 	Turns               []Turn               `json:"turns"`
 	// Messages waiting for the running turn to end, oldest first.
 	Queued []QueuedMessage `json:"queued_messages,omitempty"`
+	// 进程内原生控制反馈，不属于模型回合或提供方历史。
+	CommandResults []CommandResult `json:"command_results"`
+}
+
+type CommandResult struct {
+	ID              string `json:"id"`
+	ClientMessageID string `json:"client_message_id,omitempty"`
+	Command         string `json:"command"`
+	Message         string `json:"message"`
+	CreatedAt       int64  `json:"created_at"`
 }
 
 type QueuedMessage struct {

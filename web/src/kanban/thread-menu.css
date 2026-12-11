@@ -1,9 +1,9 @@
 .kanban-reference-header {
   display: flex;
-  flex-wrap: nowrap;
-  overflow-x: auto;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
-  padding: 12px 15px 0;
+  padding: 12px 12px 6px;
 }
 .kanban-reference-chip {
   display: inline-flex;
@@ -12,10 +12,10 @@
   max-width: 100%;
   min-width: 0;
   flex: 0 0 auto;
-  padding: 4px 6px 4px 8px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--soft);
+  padding: 3px 7px;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background: transparent;
   font-size: 12px;
   color: var(--muted);
 }
@@ -29,7 +29,10 @@
   flex-shrink: 0;
 }
 .kanban-reference-chip > button {
-  width: 20px;
-  height: 20px;
+  display: flex;
   flex-shrink: 0;
+  border: 0;
+  padding: 2px;
+  background: transparent;
+  color: inherit;
 }

@@ -123,6 +123,7 @@ final class NativeChatState {
         nullable(result, next, "updated_at");
         // Missing means legacy server; explicit null restores project inheritance.
         if (next.has("library_mcp_selection")) nullable(result, next, "library_mcp_selection");
+        if (next.has("command_results")) nullable(result, next, "command_results");
         put(result, "automation_chat", coalesce(next, "automation_chat", false));
         put(result, "project_plugin", coalesce(next, "project_plugin", previous.opt("project_plugin")));
         put(result, "origin_kind", coalesce(next, "origin_kind", previous.opt("origin_kind")));
@@ -145,6 +146,7 @@ final class NativeChatState {
         for (String key : new String[] {"title", "backend", "model", "reasoning_effort", "permission_mode", "status", "transcript", "history", "updated_at"}) nullable(next, data, key);
         // Older servers do not send the queue; keep whatever the snapshot held.
         if (data.has("queued_messages")) nullable(next, data, "queued_messages");
+        if (data.has("command_results")) nullable(next, data, "command_results");
         if (data.has("library_mcp_selection")) nullable(next, data, "library_mcp_selection");
         JSONArray supplied = data.optJSONArray("turns");
         JSONArray turns = supplied == null ? null : slice(supplied, 0, supplied.length());

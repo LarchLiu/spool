@@ -656,6 +656,38 @@ export function ServicePage({ data, run, t }: PageProps) {
             />
           </Row>
           {relayAddress}
+          <Row
+            title={t("Allow Relay outbound access")}
+            help={t(
+              "Allow only the saved Relay address to use this server for Google OAuth and FCM over HTTPS. Credentials stay on the Relay. Changing to a different origin clears permission.",
+            )}
+          >
+            <Toggle
+              label={t("Allow Relay outbound access")}
+              value={relayEgressAllowed}
+              disabled={relayEgressDisabled}
+              onChange={async (enabled) => {
+                if (
+                  relayEgressDisabled ||
+                  relayEgressPending.current ||
+                  !relayEgressAddress
+                )
+                  return;
+                relayEgressPending.current = true;
+                setSavingRelayEgress(true);
+                try {
+                  await run({
+                    kind: "set-relay-egress",
+                    address: relayEgressAddress,
+                    enabled,
+                  });
+                } finally {
+                  relayEgressPending.current = false;
+                  setSavingRelayEgress(false);
+                }
+              }}
+            />
+          </Row>
           <TextField
             title={t("Secure LAN port")}
             value={draft.relay_lan_port}
@@ -706,38 +738,6 @@ export function ServicePage({ data, run, t }: PageProps) {
             )}
           </div>
           <SettingsError message={data.status.Relay?.Error} t={t} />
-          <Row
-            title={t("Allow Relay outbound access")}
-            help={t(
-              "Allow only the saved Relay address to use this server for Google OAuth and FCM over HTTPS. Credentials stay on the Relay. Changing to a different origin clears permission.",
-            )}
-          >
-            <Toggle
-              label={t("Allow Relay outbound access")}
-              value={relayEgressAllowed}
-              disabled={relayEgressDisabled}
-              onChange={async (enabled) => {
-                if (
-                  relayEgressDisabled ||
-                  relayEgressPending.current ||
-                  !relayEgressAddress
-                )
-                  return;
-                relayEgressPending.current = true;
-                setSavingRelayEgress(true);
-                try {
-                  await run({
-                    kind: "set-relay-egress",
-                    address: relayEgressAddress,
-                    enabled,
-                  });
-                } finally {
-                  relayEgressPending.current = false;
-                  setSavingRelayEgress(false);
-                }
-              }}
-            />
-          </Row>
           <RelayPairing data={data} t={t} active={activeTab === "relay"} />
         </Card>
       </ServiceTabPanel>

@@ -60,6 +60,11 @@ final class NativeSlashCommand {
         return new Input(name, NativeGoalCommand.trim(value.substring(end)));
     }
 
+    // 有效 slash 命令留待下一轮执行；损坏的 Library 保留令牌也不能当普通文本 steer。
+    static boolean supportsSteer(String message) {
+        return parse(message) == null && !NativeGoalCommand.trim(message).startsWith("/library:");
+    }
+
     static NativeSlashCommand find(List<NativeSlashCommand> commands, String name) {
         if (name.equalsIgnoreCase("wiki")) name = "wiki";
         for (NativeSlashCommand command : commands) if (command.name.equals(name)) return command;
@@ -67,7 +72,11 @@ final class NativeSlashCommand {
         return null;
     }
 
+    // 只有文档开头的 ASCII 前缀可保留完整草稿；后缀不参与命令筛选。
+    static String draftSuffix(String message) { return message.startsWith("/ ") ? message.substring(2) : null; }
+
     static List<NativeSlashCommand> suggestions(String message, List<NativeSlashCommand> commands) {
+        if (draftSuffix(message) != null) message = "/";
         if (!message.startsWith("/")) return null;
         for (int i = 1; i < message.length(); i++) if (NativeGoalCommand.space(message.charAt(i)) || message.charAt(i) == '/' || message.charAt(i) == '\\') return null;
         String query = message.substring(1).toLowerCase(Locale.ROOT);

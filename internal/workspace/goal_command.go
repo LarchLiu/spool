@@ -22,7 +22,8 @@ func validateGoalInput(input messageInput) error {
 	if len(input.files) > 0 {
 		return fmt.Errorf("Goal commands do not accept attachments")
 	}
-	if command.Action != "set" && !input.allowGoalControl {
+	// 显式排队的查询和清除在空闲边界走原生控制路径，普通消息仍不可代替控制接口。
+	if command.Action != "set" && !input.allowGoalControl && input.Delivery != "queue" && input.Delivery != "steer" {
 		return fmt.Errorf("Use the native goal control endpoint to view or clear a goal")
 	}
 	return nil

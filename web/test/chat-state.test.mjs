@@ -168,6 +168,42 @@ function chat(turns, updated_at = 10, transcript = { parts: [] }) {
   };
 }
 
+test("command result snapshots replace the notice list without creating transcript parts or turns", () => {
+  const current = { ...chat([], 10), command_results: [], queued_messages: [] };
+  const results = [
+    { id: "queued-goal", client_message_id: "client-goal", command: "/goal", message: "No goal set.", created_at: 11 },
+    { id: "queued-plan", command: "/plan", message: "Plan mode enabled.", created_at: 12 },
+  ];
+  const received = reconcile(current, { ...current, updated_at: 12, command_results: results });
+  assert.deepEqual(received.command_results, results);
+  assert.deepEqual(received.turns, []);
+  assert.deepEqual(received.transcript.parts, []);
+  const reconnected = reconcile(received, JSON.parse(JSON.stringify(received)));
+  assert.equal(reconnected, received);
+  const bounded = reconcile(received, { ...received, updated_at: 13, command_results: results.slice(1) });
+  assert.deepEqual(bounded.command_results, results.slice(1));
+  assert.equal(reconcile(bounded, received), bounded);
+  const cleared = reconcile(bounded, { ...bounded, updated_at: 14, command_results: [] });
+  assert.deepEqual(cleared.command_results, []);
+  assert.deepEqual(cleared.turns, []);
+  assert.deepEqual(cleared.transcript.parts, []);
+  assert.deepEqual(prependHistory(received, { ...current, command_results: [] }).command_results, results);
+});
+
+test("command result metadata handles empty chats and preserves legacy frames and model history", () => {
+  const results = [{ id: "queued-goal", command: "/goal clear", message: "No goal set.", created_at: 11 }];
+  for (const current of [chat([], 10), chat([running], 10, helloTranscript)]) {
+    const received = reconcileMetadata(current, { id: current.id, updated_at: 11, command_results: results });
+    assert.deepEqual(received.command_results, results);
+    assert.equal(received.turns, current.turns);
+    assert.equal(received.transcript, current.transcript);
+    const legacy = reconcileMetadata(received, { id: current.id, updated_at: 12 });
+    assert.equal(legacy.command_results, results);
+    assert.equal(reconcileMetadata(legacy, { id: current.id, updated_at: 10, command_results: [] }), legacy);
+    assert.deepEqual(reconcileMetadata(legacy, { id: current.id, updated_at: 13, command_results: [] }).command_results, []);
+  }
+});
+
 test("equivalent snapshot revisions keep detail and history references without hiding live updates", () => {
   const current = chat([running], 10, helloTranscript);
   const duplicate = JSON.parse(JSON.stringify(current));

@@ -95,7 +95,22 @@ export function findSlashCommand(commands: AgentCommand[], name: string) {
   );
 }
 
+/** 开头的 `/ ` 是临时命令前缀，后缀保留为原草稿，不参与菜单筛选。 */
+export function slashCommandDraft(message: string) {
+  return message.startsWith("/ ") ? message.slice(2) : undefined;
+}
+
+export function completeSlashCommand(message: string, name: string) {
+  return `/${name} ${slashCommandDraft(message) ?? ""}`;
+}
+
+/** 原生 slash 不能插入当前回合；普通文本、附件和 Thread 上下文仍可 steer。 */
+export function canSteerMessage(message: string) {
+  return parseSlashCommand(message) === null && !message.trimStart().startsWith("/library:");
+}
+
 export function commandSuggestions(message: string, commands: AgentCommand[]) {
+  if (slashCommandDraft(message) !== undefined) message = "/";
   if (
     commands.some((command) => command.name === "wiki") &&
     wikiSubmenu(message)

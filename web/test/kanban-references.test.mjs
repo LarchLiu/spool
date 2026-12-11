@@ -47,6 +47,23 @@ test("# opens completion at the caret, including mid-message editing", () => {
     assert.equal(threadReferenceAt(text, text.length), null, text);
 });
 
+test("leading hashes use the same caret rules as references inside a draft", () => {
+  for (const prefix of ["", "Discuss "]) {
+    const text = `${prefix}# 原草稿🙂\n末尾`;
+    const caret = prefix.length + 1;
+    assert.deepEqual(threadReferenceAt(text, caret), { start: prefix.length, end: caret, query: "" });
+    assert.deepEqual(insertThreadReference(text, threadReferenceAt(text, caret), 12), {
+      text: `${prefix}#12  原草稿🙂\n末尾`, caret: prefix.length + 4,
+    });
+    for (const position of [prefix.length, caret + 1, text.length])
+      assert.equal(threadReferenceAt(text, position), null);
+  }
+  assert.deepEqual(threadReferenceAt("#", 1), { start: 0, end: 1, query: "" });
+  assert.equal(threadReferenceAt("#", 0), null);
+  assert.equal(threadReferenceAt("# draft", -1), null);
+  assert.equal(threadReferenceAt("# draft", 8), null);
+});
+
 test("selection inserts a stable reference and preserves the surrounding draft", () => {
   const text = "Review #release later";
   assert.deepEqual(insertThreadReference(text, threadReferenceAt(text, 15), 12), {

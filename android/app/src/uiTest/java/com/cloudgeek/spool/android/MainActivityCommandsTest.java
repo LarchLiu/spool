@@ -64,9 +64,13 @@ public class MainActivityCommandsTest {
     @Test public void newChatMcpDraftDoesNotCreateUntilSendAndExplicitEmptyOnlyAffectsCreation() throws Exception {
         try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(false)) {
             library(h); h.composer().input.setText("ordinary draft");
+            assertNotNull("新会话继承项目默认配置时显示胶囊", h.composer().commands.libraryStatus);
             toggle(h, "extra", true); assertEquals("[\"project\",\"extra\"]", selection(h).getJSONArray("ids").toString());
+            assertNotNull(h.composer().commands.libraryStatus);
+            assertSame(h.composer().box, h.composer().commands.libraryStatus.getParent());
             toggle(h, "project", false); toggle(h, "extra", false);
             assertEquals("[]", selection(h).getJSONArray("ids").toString());
+            assertNull(h.composer().commands.libraryStatus);
             toggle(h, "off", true); assertEquals("[]", selection(h).getJSONArray("ids").toString());
             assertTrue(h.io.jobs.isEmpty()); assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty());
             assertEquals("ordinary draft", h.composer().input.getText().toString()); assertEquals("", h.<String>get("chatID"));
@@ -82,6 +86,219 @@ public class MainActivityCommandsTest {
             JSONObject message = new JSONObject(MainActivityGoalTest.ShadowClient.calls.stream().filter(call -> call.get(1).endsWith("/messages")).findFirst().orElseThrow().get(2));
             assertFalse(message.has("library_mcp_ids")); assertFalse(message.has("library_mcp_selection")); assertEquals("hello", message.getString("message"));
         }
+    }
+
+    private void prefixKey(MainActivityGoalTest.Harness h, int code) {
+        android.view.KeyEvent down = new android.view.KeyEvent(0, 0, android.view.KeyEvent.ACTION_DOWN, code, 0);
+        assertTrue(h.composer().input.dispatchKeyEvent(down));
+        assertTrue(h.composer().input.dispatchKeyEvent(android.view.KeyEvent.changeAction(down, android.view.KeyEvent.ACTION_UP)));
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+    }
+
+    @Test public void draftPrefixCommandsAndSkillsUseMainActivityRootWithoutSubmitting() throws Exception {
+        for (String title : new String[] {"Goal", "Docs", "Wiki"}) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            commands(h, "[{name:'goal',kind:'prompt'},{name:'library:docs-id',displayName:'Docs',kind:'skill',scope:'library'}]");
+            String draft = "  原稿🙂\n/goal arg\n末尾 \t"; String input = "/ " + draft;
+            h.composer().input.requestFocus(); h.composer().input.setText(input); h.call("updateComposer");
+            assertTrue(h.composer().commands.menu.isShowing()); prefixKey(h, android.view.KeyEvent.KEYCODE_ESCAPE);
+            assertEquals(input, h.composer().input.getText().toString()); assertFalse(h.composer().commands.menu.isShowing());
+            h.call("updateComposer"); assertFalse(h.composer().commands.menu.isShowing());
+            h.composer().input.setText(input); h.composer().input.setSelection(5, 9); Shadows.shadowOf(Looper.getMainLooper()).idle();
+            android.text.Editable document = h.composer().input.getText();
+            if (title.equals("Goal")) prefixKey(h, android.view.KeyEvent.KEYCODE_ENTER); else mcpRow(h, title).performClick();
+            Shadows.shadowOf(Looper.getMainLooper()).idle(); String prefix = title.equals("Goal") ? "/goal " : title.equals("Docs") ? "/library:docs-id " : "/wiki ";
+            assertSame(document, h.composer().input.getText()); assertEquals(prefix + draft, document.toString());
+            assertEquals(prefix.length() + 3, h.composer().input.getSelectionStart()); assertEquals(prefix.length() + 7, h.composer().input.getSelectionEnd());
+            assertFalse(h.composer().commands.menu.isShowing()); assertTrue(h.io.jobs.isEmpty()); assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty());
+        }
+    }
+
+    @Test public void runningSlashMenusKeepFullCatalogSkillsWikiAndLocalMcps() throws Exception {
+        for (boolean withMcps : new boolean[] {false, true}) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            commands(h, "[{name:'goal',kind:'prompt'},{name:'plan',kind:'control'},{name:'library:docs-id',displayName:'Docs',kind:'skill',scope:'library'},{name:'inspect',displayName:'Inspect',kind:'skill',aliases:['check']},{name:'mcps',displayName:'Native MCP skill',kind:'skill'}]");
+            if (withMcps) library(h);
+            JSONObject chat = h.get("chat"); JSONArray turns = new JSONArray("[{id:'live',status:'running',part_start:0,part_end:0}]");
+            chat.put("status", "running").put("turns", turns);
+            h.composer().input.requestFocus(); h.composer().input.setText("/"); h.call("updateComposer");
+            for (String title : List.of("Goal", "Plan mode", "Wiki", "Docs", "Inspect", "Native MCP skill")) assertNotNull(mcpRow(h, title));
+            assertEquals(withMcps, h.composer().commands.options.stream().anyMatch(row -> row.title.getText().toString().equals("MCPs")));
+            h.composer().input.setText("/check"); Shadows.shadowOf(Looper.getMainLooper()).idle(); assertEquals("Inspect", h.composer().commands.options.get(0).title.getText().toString());
+            h.composer().input.setText("/wiki "); Shadows.shadowOf(Looper.getMainLooper()).idle(); assertEquals(6, h.composer().commands.options.size());
+            h.composer().input.setText("/ 原稿🙂\n#12 @remote 尾部"); h.composer().input.setSelection(5, 9); h.call("updateComposer");
+            android.text.Editable document = h.composer().input.getText(); mcpRow(h, "Docs").performClick();
+            assertSame(document, h.composer().input.getText()); assertEquals("/library:docs-id 原稿🙂\n#12 @remote 尾部", document.toString());
+            assertEquals("/library:docs-id ".length() + 3, h.composer().input.getSelectionStart());
+            assertEquals("/library:docs-id ".length() + 7, h.composer().input.getSelectionEnd());
+            if (withMcps) {
+                h.composer().input.setText("/ 原稿🙂\n尾部"); h.composer().input.setSelection(5); h.call("updateComposer"); mcpRow(h, "MCPs").performClick();
+                assertTrue(h.composer().commands.libraryMenuShowing()); assertEquals("原稿🙂\n尾部", h.composer().input.getText().toString()); assertEquals(3, h.composer().input.getSelectionStart());
+            }
+            assertSame(turns, chat.getJSONArray("turns")); assertEquals("running", chat.getString("status"));
+            assertTrue("选择菜单不自动分派", h.io.jobs.isEmpty()); assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty());
+        }
+    }
+
+    @Test public void typedKnownAgentCommandsQueueWithoutTouchingTheRunningTurn() throws Exception {
+        for (boolean steer : new boolean[] {false, true}) for (String text : List.of("/library:docs-id 原稿🙂\n尾部", "/check 原稿", "/review main", "/plan", "/goal", "/goal clear", "/wiki ask Where is the guide?"))
+            try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+                commands(h, "[{name:'library:docs-id',displayName:'Docs',kind:'skill',scope:'library'},{name:'inspect',displayName:'Inspect',kind:'skill',scope:'repo',aliases:['check']},{name:'review',kind:'prompt'},{name:'plan',kind:'control'},{name:'goal',kind:'prompt'}]");
+                JSONObject chat = h.get("chat"); JSONArray turns = new JSONArray("[{id:'live',status:'running',part_start:0,part_end:0}]");
+                chat.put("status", "running").put("turns", turns);
+                // 已知 Agent slash 命令即使使用 steer 快捷键也排队，不能注入当前 turn。
+                h.composer().input.requestFocus(); h.composer().input.setText(text); h.call("updateComposer");
+                MainActivityGoalTest.ShadowClient.response = response(202, chat);
+                if (steer) {
+                    android.view.KeyEvent down = new android.view.KeyEvent(0, 0, android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_ENTER, 0, android.view.KeyEvent.META_CTRL_ON);
+                    assertTrue(h.composer().input.dispatchKeyEvent(down));
+                    assertTrue(h.composer().input.dispatchKeyEvent(android.view.KeyEvent.changeAction(down, android.view.KeyEvent.ACTION_UP)));
+                } else h.composer().commands.queue.run();
+                assertEquals(1, h.io.jobs.size()); assertEquals(1, h.<List<?>>get("localDeliveries").size()); assertEquals("", h.composer().input.getText().toString());
+                h.io.run(); List<String> call = MainActivityGoalTest.ShadowClient.calls.get(0);
+                assertEquals("/api/chats/chat-one/messages", call.get(1)); JSONObject payload = new JSONObject(call.get(2));
+                assertEquals(text, payload.getString("message")); assertEquals("queue", payload.getString("delivery"));
+                assertSame(turns, chat.getJSONArray("turns")); assertEquals("running", chat.getString("status"));
+            }
+    }
+
+    @Test public void runningWikiStillRequiresAnActionAndValidArgumentsBeforeQueueing() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            h.<JSONObject>get("chat").put("status", "running").put("turns", new JSONArray("[{id:'live',status:'running'}]"));
+            h.composer().input.requestFocus(); h.composer().input.setText("/wiki"); h.call("updateComposer"); h.composer().commands.steer.run();
+            assertEquals("/wiki ", h.composer().input.getText().toString()); assertEquals(6, h.composer().commands.options.size());
+            for (String[] sample : new String[][] {{"/wiki ask", "Enter a question for Wiki"}, {"/wiki revise", "Describe how to revise the Wiki"}, {"/wiki assess", "Describe the change to assess"}}) {
+                h.composer().input.setText(sample[0]); h.composer().commands.steer.run(); assertEquals(sample[1], h.<String>get("goalError"));
+                assertEquals(sample[0], h.composer().input.getText().toString()); assertTrue(h.io.jobs.isEmpty()); assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty());
+            }
+        }
+    }
+
+    @Test public void ordinaryThreadAndPathDraftsKeepNativeSteer() throws Exception {
+        for (String text : List.of("普通消息", "#12 跟进", "/tmp/file")) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            JSONObject chat = h.get("chat"); JSONArray turns = new JSONArray("[{id:'live',status:'running'}]"); chat.put("status", "running").put("turns", turns);
+            h.composer().input.setText(text); h.call("updateComposer"); MainActivityGoalTest.ShadowClient.response = response(202, chat);
+            h.composer().commands.steer.run(); h.io.run();
+            JSONObject payload = new JSONObject(MainActivityGoalTest.ShadowClient.calls.get(0).get(2));
+            assertEquals(text, payload.getString("message")); assertEquals("steer", payload.getString("delivery")); assertSame(turns, chat.getJSONArray("turns"));
+        }
+    }
+
+    @Test public void draftPrefixMcpClosePathsKeepMainActivityDraftAndSelection() throws Exception {
+        for (String close : new String[] {"back", "escape", "done", "outside", "blur"}) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            JSONObject catalog = library(h); catalog.put("default_mcp_ids", new JSONArray());
+            String draft = "  原稿🙂\n/goal arg\n尾部 \t"; h.composer().input.requestFocus(); h.composer().input.setText("/ " + draft);
+            h.composer().input.setSelection(5, 9); h.call("updateComposer"); mcpRow(h, "MCPs").performClick(); Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertTrue(h.composer().commands.libraryMenuShowing());
+            if (close.equals("back")) prefixKey(h, android.view.KeyEvent.KEYCODE_DPAD_LEFT);
+            else if (close.equals("escape")) prefixKey(h, android.view.KeyEvent.KEYCODE_ESCAPE);
+            else if (close.equals("done")) h.composer().commands.menu.content.getChildAt(h.composer().commands.menu.content.getChildCount() - 1).performClick();
+            else if (close.equals("outside")) h.composer().commands.menu.dismiss(); else h.composer().input.clearFocus();
+            Shadows.shadowOf(Looper.getMainLooper()).idle(); assertFalse(close, h.composer().commands.libraryMenuShowing()); assertFalse(close, h.composer().commands.menu.isShowing());
+            assertEquals(draft, h.composer().input.getText().toString()); assertEquals(3, h.composer().input.getSelectionStart()); assertEquals(7, h.composer().input.getSelectionEnd());
+            assertTrue(h.io.jobs.isEmpty()); assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty());
+        }
+    }
+
+    @Test public void draftPrefixMcpUsesMainActivityDraftAndChatBindings() throws Exception {
+        for (boolean existing : new boolean[] {false, true}) for (boolean explicit : new boolean[] {false, true})
+            try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(existing)) {
+                JSONObject catalog = library(h);
+                if (explicit) {
+                    JSONObject empty = NativeLibraryMcps.selection(new JSONArray());
+                    if (existing) h.<JSONObject>get("chat").put("library_mcp_selection", empty);
+                    else org.robolectric.util.ReflectionHelpers.setField(
+                            org.robolectric.util.ReflectionHelpers.callInstanceMethod(h.activity, "draft"), "libraryMcpSelection", empty);
+                } else catalog.put("default_mcp_ids", new JSONArray());
+                String draft = (existing || explicit ? "  " : "# ") + "原稿🙂\n/goal arg\n#thread @remote \t";
+                h.composer().input.requestFocus(); h.composer().input.setText("/ " + draft); h.composer().input.setSelection(5, 9); h.call("updateComposer");
+                NativeMarkwonHistoryTest.layout(h.get("root")); android.text.Editable document = h.composer().input.getText();
+                assertSame(h.composer().box, h.composer().bottom.getParent()); assertNull(h.composer().commands.libraryStatus);
+                assertTrue(h.composer().commands.menu.isShowing()); NativeSlashCommandMenu root = mcpRow(h, "MCPs");
+                if (explicit) {
+                    int index = h.composer().commands.options.indexOf(root);
+                    for (int step = 0; step < index; step++) prefixKey(h, android.view.KeyEvent.KEYCODE_DPAD_DOWN);
+                    prefixKey(h, android.view.KeyEvent.KEYCODE_DPAD_RIGHT);
+                } else assertTrue(root.performClick());
+                Shadows.shadowOf(Looper.getMainLooper()).idle();
+                assertTrue(h.composer().commands.menu.isShowing()); assertTrue(h.composer().commands.libraryMenuShowing());
+                assertFalse(mcpRow(h, "Project tools").checked); assertFalse(mcpRow(h, "Extra tools").checked);
+                assertTrue("原稿以 # 开头时仍只显示 MCP 选项", h.composer().commands.options.stream().noneMatch(row -> row.title.getText().toString().startsWith("#")));
+                assertTrue(h.io.jobs.isEmpty()); assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty());
+                MainActivityGoalTest.ShadowClient.response = response(200, new JSONObject("{library_mcp_selection:{ids:['extra']},selected_mcp_ids:['extra']}"));
+                mcpRow(h, "Extra tools").performClick();
+                if (existing) { assertEquals(1, h.io.jobs.size()); assertFalse(mcpRow(h, "Extra tools").isEnabled()); complete(h); }
+                assertEquals("[\"extra\"]", selection(h).getJSONArray("ids").toString()); assertTrue(mcpRow(h, "Extra tools").checked);
+                assertNotNull(h.composer().commands.libraryStatus);
+                h.composer().commands.menu.content.getChildAt(h.composer().commands.menu.content.getChildCount() - 1).performClick();
+                Shadows.shadowOf(Looper.getMainLooper()).idle(); assertFalse(h.composer().commands.libraryMenuShowing());
+                assertSame(document, h.composer().input.getText()); assertEquals(draft, document.toString());
+                assertEquals(3, h.composer().input.getSelectionStart()); assertEquals(7, h.composer().input.getSelectionEnd());
+                assertEquals(existing ? "chat-one" : "", h.<String>get("chatID"));
+                assertEquals("关闭后光标不在 # 引用处就不触发查询", 0, h.io.jobs.size());
+                assertEquals(existing ? 1 : 0, MainActivityGoalTest.ShadowClient.calls.size());
+                if (existing) assertEquals("/api/chats/chat-one/library-mcps", MainActivityGoalTest.ShadowClient.calls.get(0).get(1));
+            }
+    }
+
+    @Test public void draftPrefixMcpBindingHonorsPendingRunningUnavailableReadOnlyAndRemote() throws Exception {
+        for (String state : new String[] {"pending", "running", "busy-new", "unavailable", "empty-catalog", "legacy", "read-only", "remote"})
+            try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(!state.equals("busy-new"))) {
+                JSONObject catalog = library(h); catalog.put("default_mcp_ids", new JSONArray());
+                h.composer().input.requestFocus(); h.composer().input.setText("/ retained draft"); h.composer().input.setSelection(5); h.call("updateComposer");
+                assertTrue(state, h.composer().commands.menu.isShowing()); NativeSlashCommandMenu stale = mcpRow(h, "MCPs");
+                if (state.equals("pending")) {
+                    String key = org.robolectric.util.ReflectionHelpers.callInstanceMethod(h.activity, "libraryMcpWriteKey");
+                    h.<java.util.Set<String>>get("libraryMcpWrites").add(key);
+                } else if (state.equals("running")) h.<JSONObject>get("chat").put("status", "running").put("turns", new JSONArray("[{id:'live',status:'running'}]"));
+                else if (state.equals("busy-new")) h.set("busy", true);
+                else if (state.equals("unavailable")) h.<JSONObject>get("permissionCatalog").remove("library");
+                else if (state.equals("empty-catalog")) catalog.put("mcps", new JSONArray());
+                else if (state.equals("legacy")) catalog.put("version", 2);
+                else if (state.equals("read-only")) h.<JSONObject>get("chat").put("can_edit", false);
+                else {
+                    JSONObject server = new JSONObject("{id:'remote',name:'Remote'}"); h.set("federationTargets", new JSONArray().put(server));
+                    NativeRemoteAgents remote = h.get("remoteAgents");
+                    org.robolectric.util.ReflectionHelpers.setField(remote, "targetServer", server);
+                    org.robolectric.util.ReflectionHelpers.setField(remote, "targetProject", new JSONObject("{id:'remote-project',name:'Remote project',can_create:true}"));
+                }
+                h.call("updateComposer");
+                boolean available = state.equals("pending") || state.equals("running");
+                if (available) {
+                    assertTrue(h.composer().commands.menu.isShowing());
+                    mcpRow(h, "MCPs").performClick(); Shadows.shadowOf(Looper.getMainLooper()).idle(); assertTrue(h.composer().commands.libraryMenuShowing());
+                    assertEquals(!state.equals("pending"), mcpRow(h, "Extra tools").isEnabled());
+                    if (state.equals("pending")) mcpRow(h, "Extra tools").performClick();
+                    h.composer().commands.menu.content.getChildAt(h.composer().commands.menu.content.getChildCount() - 1).performClick();
+                } else if (state.equals("busy-new")) assertFalse(h.composer().commands.menu.isShowing());
+                else {
+                    if (h.composer().commands.menu.isShowing()) assertTrue(h.composer().commands.options.stream().noneMatch(row -> row.title.getText().toString().equals("MCPs")));
+                    stale.performClick();
+                }
+                Shadows.shadowOf(Looper.getMainLooper()).idle(); assertFalse(state, h.composer().commands.libraryMenuShowing());
+                assertNull(h.composer().commands.libraryStatus); assertEquals(available ? "retained draft" : "/ retained draft", h.composer().input.getText().toString());
+                assertEquals(available ? 3 : 5, h.composer().input.getSelectionStart()); assertTrue(h.io.jobs.isEmpty()); assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty());
+                if (state.equals("remote")) assertTrue(h.<NativeRemoteAgents>get("remoteAgents").targeted());
+            }
+    }
+
+    @Test public void selectedMcpStatusEntryPreservesMainActivityRecordingAndPreview() throws Exception {
+        for (boolean existing : new boolean[] {false, true}) for (boolean recording : new boolean[] {false, true})
+            try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(existing)) {
+                library(h);
+                h.composer().input.setText("retained voice draft"); h.composer().input.setSelection(3);
+                NativeVoiceRecorder.RecordedVoice clip = recording ? null : new NativeVoiceRecorder.RecordedVoice(new byte[0], 3000, new int[] {25, 75}, null);
+                h.set("asrReady", true); h.set("voiceMode", true); h.set("voiceRecording", recording); h.set("voiceClip", clip); h.call("updateComposer");
+                NativeMarkwonHistoryTest.layout(h.get("root")); CharSequence sendLabel = h.composer().send.getContentDescription();
+                assertNotNull(h.composer().commands.libraryStatus); h.composer().commands.libraryStatus.getChildAt(0).performClick();
+                Shadows.shadowOf(Looper.getMainLooper()).idle(); assertTrue(h.composer().commands.menu.isShowing());
+                h.composer().commands.menu.content.getChildAt(h.composer().commands.menu.content.getChildCount() - 1).performClick();
+                Shadows.shadowOf(Looper.getMainLooper()).idle(); h.call("updateComposer");
+                assertFalse(h.composer().commands.libraryMenuShowing()); assertFalse(h.composer().commands.menu.isShowing());
+                assertTrue(h.<Boolean>get("voiceMode")); assertEquals(recording, h.<Boolean>get("voiceRecording")); assertSame(clip, h.get("voiceClip"));
+                assertEquals("retained voice draft", h.composer().input.getText().toString()); assertEquals(3, h.composer().input.getSelectionStart());
+                assertEquals(android.view.View.GONE, h.composer().input.getVisibility()); assertFalse(h.composer().input.isEnabled());
+                assertEquals(android.view.View.VISIBLE, h.composer().voiceBar.getVisibility()); assertEquals(sendLabel, h.composer().send.getContentDescription());
+                assertTrue(h.io.jobs.isEmpty()); assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty());
+            }
     }
 
     @Test public void restoredAndLegacyDraftsOmitOptionalCreationFieldAndKeepExistingSkills() throws Exception {
@@ -154,6 +371,29 @@ public class MainActivityCommandsTest {
         }
     }
 
+    @Test public void mcpStatusFollowsEffectiveProjectAndChatConfiguration() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            JSONObject catalog = library(h), chat = h.get("chat");
+            assertNotNull("项目默认配置应显示胶囊", h.composer().commands.libraryStatus);
+            chat.remove("library_mcp_selection"); h.call("updateComposer");
+            assertEquals("[\"project\"]", selection(h).getJSONArray("ids").toString());
+            assertNotNull("旧响应的生效配置也应显示", h.composer().commands.libraryStatus);
+            chat.put("library_mcp_selection", new JSONObject("{ids:['project']}")); h.call("updateComposer");
+            assertNotNull("显式选择同一默认配置时仍显示", h.composer().commands.libraryStatus);
+            assertSame(h.composer().box, h.composer().commands.libraryStatus.getParent());
+            chat.put("library_mcp_selection", new JSONObject("{ids:[]}")); h.call("updateComposer");
+            assertNull("显式空选择应隐藏", h.composer().commands.libraryStatus);
+            assertEquals("[]", selection(h).getJSONArray("ids").toString());
+            chat.put("library_mcp_selection", JSONObject.NULL); h.call("updateComposer");
+            assertNotNull("恢复项目默认配置后重新显示", h.composer().commands.libraryStatus);
+            catalog.put("default_mcp_ids", new JSONArray()); h.call("updateComposer");
+            assertNull("没有项目配置和会话选择时隐藏", h.composer().commands.libraryStatus);
+            chat.put("library_mcp_selection", new JSONObject("{ids:['extra']}")); h.call("updateComposer");
+            assertNotNull("没有项目默认配置时仍显示会话选择", h.composer().commands.libraryStatus);
+            assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty());
+        }
+    }
+
     @Test public void restoringMcpsAdoptsChangedProjectDefaultsInPickerAndNextDraft() throws Exception {
         try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
             JSONObject catalog = library(h), chat = h.get("chat");
@@ -218,6 +458,34 @@ public class MainActivityCommandsTest {
                     assertTrue(h.io.jobs.isEmpty()); assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty());
                 }
             }
+    }
+
+    @Test public void emptyDraftSteerSkipsCommandsPendingAndFailedAndRejectsStaleActions() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            JSONObject chat = h.get("chat"); JSONArray queued = new JSONArray("[{id:'command',message:'/plan'},{id:'reserved',message:'/library:bad/path'},"
+                    + "{id:'failed',message:'普通消息',send_error:'Failed'},{id:'pending',message:'普通消息',delivery_status:'sending'},{id:'voice-command',message:'/goal',voice:{duration_ms:2000}}]");
+            chat.put("status", "running").put("turns", new JSONArray("[{id:'live',status:'running'}]")).put("queued_messages", queued);
+            h.composer().input.requestFocus(); h.composer().input.setText(""); h.call("updateComposer");
+            android.view.KeyEvent down = new android.view.KeyEvent(0, 0, android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_ENTER, 0, android.view.KeyEvent.META_CTRL_ON);
+            assertTrue(h.composer().input.dispatchKeyEvent(down));
+            assertTrue(h.composer().input.dispatchKeyEvent(android.view.KeyEvent.changeAction(down, android.view.KeyEvent.ACTION_UP)));
+            assertTrue("空草稿不能偷偷提升 slash 或未完成项", h.io.jobs.isEmpty()); assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty());
+            for (String id : List.of("command", "voice-command")) {
+                org.robolectric.util.ReflectionHelpers.callInstanceMethod(h.activity, "queueAction",
+                        org.robolectric.util.ReflectionHelpers.ClassParameter.from(String.class, id),
+                        org.robolectric.util.ReflectionHelpers.ClassParameter.from(String.class, "steer"));
+                assertTrue("过期的命令按钮不能绕过正文判断，语音也不例外", h.io.jobs.isEmpty());
+            }
+            queued.put(new JSONObject("{id:'thread',message:'#12 跟进'}")); h.call("updateComposer");
+            MainActivityGoalTest.ShadowClient.response = response(200, chat); h.composer().commands.steer.run(); complete(h);
+            JSONObject payload = new JSONObject(MainActivityGoalTest.ShadowClient.calls.get(0).get(2));
+            assertEquals("thread", payload.getString("id")); assertEquals("steer", payload.getString("action"));
+            MainActivityGoalTest.ShadowClient.calls.clear(); chat = h.get("chat"); chat.put("status", "completed").put("turns", new JSONArray()); h.call("updateComposer");
+            org.robolectric.util.ReflectionHelpers.callInstanceMethod(h.activity, "queueAction",
+                    org.robolectric.util.ReflectionHelpers.ClassParameter.from(String.class, "command"),
+                    org.robolectric.util.ReflectionHelpers.ClassParameter.from(String.class, "steer"));
+            complete(h); assertEquals("空闲时命令仍可 Send now", 1, MainActivityGoalTest.ShadowClient.calls.stream().filter(call -> call.get(1).endsWith("/queue")).count());
+        }
     }
 
     @Test public void mcpsKeepsAttachmentsAndPostingDoesNotDispatchTheCommand() throws Exception {
@@ -562,20 +830,26 @@ public class MainActivityCommandsTest {
         }
     }
 
-    @Test public void slashCommandsCannotBeQueuedSteeredOrSentWithFilesAndPathsStayOrdinary() throws Exception {
-        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+    @Test public void unknownCommandsClientsAndSlashAttachmentsStayProtectedAndPathsStayOrdinary() throws Exception {
+        for (String text : List.of("/unknown", "/library:bad/path", "/rename Updated")) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            commands(h, "[{name:'rename',kind:'client'}]");
             h.<JSONObject>get("chat").put("status", "running").put("turns", new JSONArray("[{id:'live',status:'running',part_start:0,part_end:0}]"));
-            h.send("/review");
-            assertEquals("Wait for the running response before using agent commands", h.<String>get("goalError")); assertTrue(h.io.jobs.isEmpty());
-            h.call("updateComposer"); assertFalse(h.composer().commands.menu.isShowing());
+            h.composer().input.setText(text); h.call("updateComposer");
+            for (Runnable delivery : List.of(h.composer().commands.queue, h.composer().commands.steer)) {
+                delivery.run(); assertEquals(text.startsWith("/rename") ? "Wait for the running response before using agent commands" : "No matching agent commands", h.<String>get("goalError"));
+                assertEquals(text, h.composer().input.getText().toString()); assertTrue(h.io.jobs.isEmpty());
+                assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty()); assertTrue(h.<List<?>>get("localDeliveries").isEmpty());
+            }
         }
         try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
             h.send("/unknown"); assertEquals("No matching agent commands", h.<String>get("goalError")); assertTrue(h.io.jobs.isEmpty());
+            h.send("/library:bad/path"); assertEquals("No matching agent commands", h.<String>get("goalError")); assertTrue(h.io.jobs.isEmpty());
             MainActivityGoalTest.ShadowClient.response = response(409, new JSONObject().put("error", "Fixture rejection"));
             h.send("/tmp/file"); complete(h);
             assertEquals("/tmp/file", new JSONObject(MainActivityGoalTest.ShadowClient.calls.get(0).get(2)).getString("message"));
         }
-        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+        for (boolean running : new boolean[] {false, true}) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            if (running) h.<JSONObject>get("chat").put("status", "running").put("turns", new JSONArray("[{id:'live',status:'running'}]"));
             Class<?> type = Class.forName("com.cloudgeek.spool.android.MainActivity$Attachment");
             Object file = org.robolectric.util.ReflectionHelpers.callConstructor(type,
                     org.robolectric.util.ReflectionHelpers.ClassParameter.from(String.class, "note.txt"),

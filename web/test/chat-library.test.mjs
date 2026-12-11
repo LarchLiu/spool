@@ -183,7 +183,8 @@ test("MCP checked selection is separate from keyboard active highlighting", () =
   assert.match(row(html, "extra"), /aria-selected="false"/);
   assert.match(row(html, "extra"), /data-active="true"/);
   assert.match(html, /Restore project defaults/);
-  assert.match(html, /Changes apply on the next turn/);
+  assert.doesNotMatch(html, /Changes apply on the next turn/);
+  assert.match(html, />Done<\/button>/);
 });
 
 test("unavailable selected MCPs stay removable while unavailable new selections and pending saves are disabled", () => {
@@ -281,6 +282,56 @@ test("production resource hook only writes IDs, supports draft-only choice, and 
     renderToStaticMarkup(createElement(Probe));
     return result;
   }
+  for (const [selection, visible] of [
+    [undefined, true],
+    [null, true],
+    [{ ids: [] }, false],
+    [{ ids: ["project"] }, true],
+    [{ ids: ["extra"] }, true],
+    [{ ids: ["missing", "disabled"] }, true],
+  ]) {
+    const state = hook({ chatID: "", selection });
+    assert.equal(state.visible, visible);
+    assert.equal(
+      state.available,
+      true,
+      "hidden chips must not remove the MCP picker",
+    );
+    assert.deepEqual(state.ids, libraryMCPIDs(catalog, selection));
+  }
+  const unboundCatalog = {
+    ...catalog,
+    default_mcp_ids: [],
+    selected_mcp_ids: [],
+  };
+  for (const selection of [undefined, null, { ids: [] }]) {
+    const state = hook({ chatID: "", catalog: unboundCatalog, selection });
+    assert.equal(state.visible, false, "没有项目配置或会话选择时应隐藏胶囊");
+    assert.equal(state.available, true, "资源库有候选不等于会话已配置 MCP");
+  }
+  assert.equal(
+    hook({ chatID: "", catalog: unboundCatalog, selection: { ids: ["extra"] } })
+      .visible,
+    true,
+  );
+  const unavailable = hook({
+    chatID: "",
+    catalog: undefined,
+    selection: { ids: ["extra"] },
+  });
+  assert.equal(unavailable.visible, false);
+  assert.equal(unavailable.available, false);
+  const empty = hook({
+    chatID: "",
+    catalog: {
+      ...catalog,
+      mcps: [],
+      default_mcp_ids: [],
+      selected_mcp_ids: [],
+    },
+  });
+  assert.equal(empty.visible, false);
+  assert.equal(empty.available, false);
   const drafts = [],
     writes = [];
   globalThis.fetch = async (...args) => {

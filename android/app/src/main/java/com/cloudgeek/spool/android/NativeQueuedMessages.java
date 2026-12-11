@@ -368,7 +368,9 @@ final class NativeQueuedMessages extends ScrollView {
                 list.addView(row, new LinearLayout.LayoutParams(-1, -2));
                 continue;
             }
-            if (deliveryStatus.isEmpty() && sendError.isEmpty()) {
+            // 运行中不能提升 slash 正文；普通消息和非 slash 语音保留原操作，空闲时仍可立即发送。
+            if (deliveryStatus.isEmpty() && sendError.isEmpty()
+                    && (!running || NativeSlashCommand.supportsSteer(message.optString("message")))) {
                 TextView action = ui.text(ui.t(running ? "Steer" : "Send now"), 12, ui.muted);
                 action.setSingleLine(true); ui.cssNormalLabel(action);
                 ui.setButtonIcon(action, "corner_down_right", 14, false);

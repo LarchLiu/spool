@@ -120,6 +120,7 @@ func (a *App) stopTurn(chat chatmodel.Session, turnID string, user string) (chat
 	}
 	latest.NativeSessionID = ""
 	latest.Queued = a.queuedMessages(chat.ID)
+	latest.CommandResults = a.chatCommandResults(chat.ID)
 	a.store.setChatCapabilities(&latest, user)
 	return latest, nil
 }
