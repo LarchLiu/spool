@@ -287,6 +287,23 @@ function messageURL(url: string) {
 }
 
 const plugins = [remarkGfm, remarkCodexFileCitations];
+// Pasted markup in user prompts is source text. Keep HTML blocks in paragraphs
+// so their whitespace follows the same rules as other message text.
+const literalHtml: ComponentPropsWithoutRef<
+  typeof ReactMarkdown
+>["remarkRehypeOptions"] = {
+  handlers: {
+    html(_state, node, parent) {
+      const text = { type: "text" as const, value: node.value };
+      return parent &&
+        ["root", "blockquote", "listItem", "footnoteDefinition"].includes(
+          parent.type,
+        )
+        ? { type: "element", tagName: "p", properties: {}, children: [text] }
+        : text;
+    },
+  },
+};
 const components: Components = {
   a: MarkdownLink,
   pre: MarkdownCodeBlock,
@@ -364,10 +381,12 @@ export const MarkdownMessage = memo(function MarkdownMessage({
   children,
   t = defaultTranslator,
   components: overrides,
+  preserveRawHtml = false,
 }: {
   children: string;
   t?: CodeTranslator;
   components?: Components;
+  preserveRawHtml?: boolean;
 }) {
   return (
     <div className="markdown">
@@ -377,6 +396,7 @@ export const MarkdownMessage = memo(function MarkdownMessage({
         <MarkdownTranslator.Provider value={t}>
           <ReactMarkdown
             remarkPlugins={plugins}
+            remarkRehypeOptions={preserveRawHtml ? literalHtml : undefined}
             components={
               overrides ? { ...components, ...overrides } : components
             }

@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createElement } from "react";
+import { createElement, Fragment } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
   observeUserMessageOverflow,
   hasUserMessage,
   UserMessage,
 } from "../.test-build/components/web/src/user-message.js";
+import { userMessageMarkdown } from "../.test-build/components/web/src/user-markdown.js";
 
 test("filtered provider-only input hides the whole row while attachment-only input remains visible", () => {
   assert.equal(hasUserMessage("", []), false);
@@ -66,6 +67,85 @@ test("user messages preserve full Markdown and start collapsed without a prematu
   assert.match(html, /<strong>Keep formatting<\/strong>/);
   assert.equal((html.match(/Message line/g) || []).length, 30);
   assert.doesNotMatch(html, /user-message-toggle|Show more|Show less/);
+});
+
+test("user messages display pasted SVG and XML source instead of dropping raw markup", () => {
+  const svg =
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">\n  <path fill="currentColor" d="M3 7h18v10H3Z" />\n</svg>';
+  for (const source of [
+    svg,
+    '<?xml version="1.0"?>\n' + svg,
+    '<svg\n  viewBox="0 0 24 24"\n>\n  <path d="M3 7h18" />\n</svg>',
+  ]) {
+    const html = renderToStaticMarkup(
+      createElement(UserMessage, {
+        text: "**Use this icon**\n\n" + source + "\n\nKeep the detail.",
+        t: (key) => key,
+      }),
+    );
+    assert.match(html, /<strong>Use this icon<\/strong>/);
+    for (const part of source.split(/(?=<svg)/i)) {
+      assert.ok(
+        html.includes(
+          renderToStaticMarkup(createElement(Fragment, null, part.trimEnd())),
+        ),
+      );
+    }
+    assert.match(html, /<p>Keep the detail\.<\/p>/);
+    assert.doesNotMatch(
+      html,
+      /<svg[^>]*viewBox="0 0 24 24"[^>]*>\s*<path fill=/,
+    );
+  }
+});
+
+test("raw markup stays inert while inline and fenced source remain visible", () => {
+  const source =
+    '<svg onload="alert(1)"><image href="https://example.com/track.svg" /></svg>';
+  for (const text of [
+    source,
+    "Use " + source + " here.",
+    "```svg\n" + source + "\n```",
+    "<script>alert(1)</script>",
+  ]) {
+    const html = renderToStaticMarkup(
+      createElement(UserMessage, { text, t: (key) => key }),
+    );
+    assert.ok(
+      html.includes(
+        renderToStaticMarkup(
+          createElement(
+            Fragment,
+            null,
+            text.startsWith("<script") ? text : source,
+          ),
+        ),
+      ),
+    );
+    assert.doesNotMatch(html, /<script|<image|<svg[^>]*onload=/);
+  }
+});
+
+test("SVG source handling preserves existing code, escaped markup and fence characters", () => {
+  const svg = '<svg viewBox="0 0 24 24"><text>```</text></svg>';
+  for (const text of [
+    "`" + "<svg />" + "`",
+    "```xml\n" + svg + "\n```",
+    "    " + svg,
+    "\\" + svg,
+  ]) {
+    assert.equal(userMessageMarkdown(text), text);
+  }
+  const source = "Before.\n\n" + svg + "\n\nAfter.";
+  const html = renderToStaticMarkup(
+    createElement(UserMessage, { text: source, t: (key) => key }),
+  );
+  assert.match(html, /<p>Before\.<\/p>/);
+  assert.ok(
+    html.includes(renderToStaticMarkup(createElement(Fragment, null, svg))),
+  );
+  assert.match(html, /<p>After\.<\/p>/);
+  assert.equal((html.match(/class="markdown-code-block"/g) || []).length, 1);
 });
 
 test("only messages taller than eight lines overflow, allowing for pixel rounding", async (t) => {

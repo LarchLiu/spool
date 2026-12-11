@@ -38,6 +38,66 @@ import org.robolectric.annotation.GraphicsMode;
 @Config(sdk = {26, 35})
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 public class NativeMessageTest {
+    private TextView sourceView(View view, String source) {
+        if (view instanceof TextView && ((TextView) view).getText().toString().equals(source)) return (TextView) view;
+        if (view instanceof ViewGroup) for (int i = 0; i < ((ViewGroup) view).getChildCount(); i++) {
+            TextView found = sourceView(((ViewGroup) view).getChildAt(i), source);
+            if (found != null) return found;
+        }
+        return null;
+    }
+
+    @Test public void userSvgSourceIsSelectableSurvivesRebindAndCopiesTheOriginalMessage() {
+        String svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\">\n  <path d=\"M3 7h18v10H3Z\" />\n</svg>";
+        try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
+            NativeUi ui = new NativeUi(controller.get(), false, "en");
+            String source = "**Use this icon**\n\n" + svg + "\n\nKeep the detail.";
+            NativeMessage message = new NativeMessage(ui, source, true, "User", 0, false, ignored -> fail("Source must stay inert"));
+            controller.get().setContentView(message);
+            sceneLayout(message, ui.dp(360));
+            TextView literal = sourceView(message.content, svg);
+            assertNotNull("Pasted SVG is visible rather than skipped", literal);
+            assertTrue(literal.isTextSelectable());
+            assertNotNull(sourceView(message.content, "Use this icon"));
+            assertNotNull(sourceView(message.content, "Keep the detail."));
+            message.footer.copy.performClick();
+            android.content.ClipboardManager clipboard = (android.content.ClipboardManager) ui.context.getSystemService(android.content.Context.CLIPBOARD_SERVICE);
+            assertEquals(source, clipboard.getPrimaryClip().getItemAt(0).getText().toString());
+
+            for (String next : new String[] {
+                    "<?xml version=\"1.0\"?>\n" + svg,
+                    "Use <svg onload=\"alert(1)\"><image href=\"https://example.com/track.svg\" /></svg> here.",
+                    "<svg\n  viewBox=\"0 0 24 24\"\n>\n  <path d=\"M3 7h18\" />\n</svg>",
+                    "<script>alert(1)</script>"}) {
+                message.bindSource(next);
+                sceneLayout(message, ui.dp(360));
+                String literalSource = next.startsWith("<?xml") ? svg : next.startsWith("Use ") ? next.substring(4, next.length() - 6) : next;
+                assertNotNull("Updated source remains visible: " + next, sourceView(message.content, literalSource));
+                if (next.startsWith("<?xml")) assertNotNull(sourceView(message.content, "<?xml version=\"1.0\"?>"));
+            }
+            message.bindSource("```svg\n" + svg + "\n```");
+            assertNotNull(sourceView(message.content, svg));
+            LinearLayout assistant = NativeMarkdown.view(ui, svg, false, ignored -> fail());
+            assertEquals("Assistant HTML policy stays unchanged", 0, assistant.getChildCount());
+        }
+    }
+
+    @Test public void svgSourceHandlingPreservesExistingCodeEscapesAndFenceCharacters() {
+        org.commonmark.parser.Parser parser = org.commonmark.parser.Parser.builder()
+                .includeSourceSpans(org.commonmark.parser.IncludeSourceSpans.BLOCKS_AND_INLINES).build();
+        String svg = "<svg viewBox=\"0 0 24 24\"><text>```</text></svg>";
+        for (String source : new String[] {"`<svg />`", "```xml\n" + svg + "\n```", "    " + svg, "\\" + svg}) {
+            assertEquals(source, NativeUserMarkdown.source(source, parser));
+        }
+        try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
+            NativeUi ui = new NativeUi(controller.get(), false, "en");
+            NativeMessage message = new NativeMessage(ui, "Before.\n\n" + svg + "\n\nAfter.", true, "User", 0, false, ignored -> fail());
+            assertNotNull(sourceView(message.content, "Before."));
+            assertNotNull(sourceView(message.content, svg));
+            assertNotNull(sourceView(message.content, "After."));
+        }
+    }
+
     @Test public void filteredEmptyInputHidesUserRowsButTextFilesAndImagesRemainVisible() throws Exception {
         JSONArray empty = new JSONArray();
         assertFalse(NativeUserRow.hasContent("", empty, empty, 0, 0));

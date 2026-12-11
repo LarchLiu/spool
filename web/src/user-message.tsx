@@ -1,7 +1,8 @@
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronUp } from "lucide-react";
 import type { Translator } from "./i18n";
 import { MarkdownMessage } from "./markdown-message.js";
+import { userMessageMarkdown } from "./user-markdown.js";
 
 export function hasUserMessage(text: string, files: readonly unknown[]) {
   return !!text.trim() || files.length > 0;
@@ -28,6 +29,7 @@ export function UserMessage({ text, t }: { text: string; t: Translator }) {
   const content = useRef<HTMLDivElement>(null);
   const [overflow, setOverflow] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const markdown = useMemo(() => userMessageMarkdown(text), [text]);
 
   useLayoutEffect(
     () => observeUserMessageOverflow(content.current!, setOverflow),
@@ -42,7 +44,9 @@ export function UserMessage({ text, t }: { text: string; t: Translator }) {
         ref={content}
         data-expanded={expanded}
       >
-        <MarkdownMessage t={t}>{text}</MarkdownMessage>
+        <MarkdownMessage t={t} preserveRawHtml>
+          {markdown}
+        </MarkdownMessage>
       </div>
       {overflow && (
         <button

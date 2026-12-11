@@ -1,5 +1,12 @@
 # Markdown and Mermaid
 
+User message bubbles show pasted SVG documents as selectable `svg` source blocks
+with a copy action, including documents whose opening tag spans several lines.
+Existing fenced and inline code samples keep their original Markdown handling.
+Other raw HTML/XML in user messages remains literal text; the message copy action
+still copies the original prompt. This behavior is shared by Web, Desktop and
+Android.
+
 Web, Desktop and Android render fenced `mermaid` blocks as diagrams in messages,
 expanded Markdown details and Markdown file previews. For example:
 

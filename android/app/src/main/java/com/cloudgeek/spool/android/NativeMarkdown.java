@@ -35,7 +35,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
 
-/** CommonMark/GFM AST to native views. HTML is skipped; images are explicit links, never requests. */
+/** CommonMark/GFM AST to native views. User HTML stays literal; images are explicit links. */
 final class NativeMarkdown {
     private static final List<Extension> EXTENSIONS = Arrays.asList(TablesExtension.create(),
             StrikethroughExtension.create(), TaskListItemsExtension.create());
@@ -48,9 +48,11 @@ final class NativeMarkdown {
     private final int fontSize;
     private final int codeContainerSize;
     private boolean preview;
+    private boolean preserveRawHtml;
     private boolean normalWhitespace;
     private boolean wikiQuestion;
     private String source;
+    private String inputSource;
     private int sourceOffset;
     private NativeMarkdownBlocks.NativeBlock boundBlock;
     private final Map<Node, TextView> preparedCells = new java.util.IdentityHashMap<>();
@@ -75,7 +77,11 @@ final class NativeMarkdown {
         Map<String, Bound> children = new HashMap<>();
     }
 
-    private Node parse(String source) { this.source = source; sourceOffset = 0; return PARSER.parse(source); }
+    private Node parse(String source) {
+        this.source = preserveRawHtml ? NativeUserMarkdown.source(source, PARSER) : source;
+        sourceOffset = 0;
+        return PARSER.parse(this.source);
+    }
 
     private NativeMarkdown(NativeUi ui, boolean mine, Consumer<String> open) {
         this(ui, mine, open, 14);
@@ -83,6 +89,7 @@ final class NativeMarkdown {
 
     private NativeMarkdown(NativeUi ui, boolean mine, Consumer<String> open, int fontSize) {
         this(ui, open, fontSize, mine ? 1.75f : 1.85f);
+        preserveRawHtml = mine;
     }
 
     private NativeMarkdown(NativeUi ui, Consumer<String> open, int fontSize, float lineHeight) {
@@ -168,7 +175,8 @@ final class NativeMarkdown {
     }
 
     private void update(String value) {
-        if (boundBlock == null && value.equals(source)) return;
+        if (boundBlock == null && value.equals(inputSource)) return;
+        inputSource = value;
         boundBlock = null;
         blocks(parse(value), ui.text, false, document);
     }
@@ -208,7 +216,7 @@ final class NativeMarkdown {
                 bound.signature = signature;
             }
             View block = bound.view;
-            if (node instanceof Paragraph && !tight) element(block, "p");
+            if (node instanceof Paragraph && !tight || node instanceof HtmlBlock) element(block, "p");
             if (node instanceof Heading) element(block, "h" + ((Heading) node).getLevel());
             float before = before(node), after = after(node);
             if (node instanceof Paragraph && parent instanceof ListItem) after = tight ? 0 : fontSize * .35f;
@@ -263,6 +271,7 @@ final class NativeMarkdown {
         key.append('/').append(node.getClass().getName());
         String value = node instanceof Link ? ((Link) node).getDestination() : node instanceof Image ? ((Image) node).getDestination()
                 : node instanceof Text ? ((Text) node).getLiteral() : node instanceof Code ? ((Code) node).getLiteral()
+                : node instanceof HtmlInline ? ((HtmlInline) node).getLiteral() : node instanceof HtmlBlock ? ((HtmlBlock) node).getLiteral()
                 : node instanceof FencedCodeBlock ? ((FencedCodeBlock) node).getLiteral()
                 : node instanceof IndentedCodeBlock ? ((IndentedCodeBlock) node).getLiteral() : "";
         // Reference definitions can change a destination outside the block's own source spans.
@@ -274,8 +283,9 @@ final class NativeMarkdown {
     }
 
     // ReactMarkdown's generated sibling keys count occurrences of each HTML tag.
-    private static String kind(Node node, boolean tight) {
+    private String kind(Node node, boolean tight) {
         if (node instanceof Paragraph) return tight ? "inline" : "p";
+        if (node instanceof HtmlBlock && preserveRawHtml) return "p";
         if (node instanceof Heading) return "h" + ((Heading) node).getLevel();
         if (node instanceof FencedCodeBlock || node instanceof IndentedCodeBlock) return "pre";
         if (node instanceof BlockQuote) return "blockquote";
@@ -314,7 +324,7 @@ final class NativeMarkdown {
     }
 
     private View block(Node node, int color, Bound bound) {
-        if (node instanceof Paragraph || node instanceof Heading) {
+        if (node instanceof Paragraph || node instanceof Heading || node instanceof HtmlBlock && preserveRawHtml) {
             return inline(node, color, (TextView) bound.view);
         }
         if (node instanceof FencedCodeBlock || node instanceof IndentedCodeBlock) {
@@ -493,7 +503,8 @@ final class NativeMarkdown {
         boolean oldWhitespace = normalWhitespace;
         normalWhitespace = !(parent instanceof Paragraph) || parent.getParent() instanceof ListItem
                 && parent.getParent().getParent() instanceof ListBlock && ((ListBlock) parent.getParent().getParent()).isTight();
-        appendChildren(parent, out, true);
+        if (parent instanceof HtmlBlock) out.append(((HtmlBlock) parent).getLiteral());
+        else appendChildren(parent, out, true);
         normalWhitespace = oldWhitespace;
         float multiplier = inlineLineHeight(text, out, parent instanceof Heading ? 1.4f : lineHeight);
         float density = ui.context.getResources().getDisplayMetrics().density;
@@ -574,7 +585,10 @@ final class NativeMarkdown {
             // React emits <br> plus a newline, which pre-wrap paragraphs preserve as a second break.
             out.append(preview ? " " : normalWhitespace ? "\n" : "\n\n");
         } else if (preview && node instanceof ThematicBreak) out.append(' ');
-        else if (node instanceof HtmlInline || node instanceof HtmlBlock || node instanceof TaskListItemMarker) return;
+        else if (node instanceof HtmlInline || node instanceof HtmlBlock) {
+            if (preserveRawHtml) out.append(node instanceof HtmlInline ? ((HtmlInline) node).getLiteral() : ((HtmlBlock) node).getLiteral());
+        }
+        else if (node instanceof TaskListItemMarker) return;
         else {
             appendChildren(node, out, autolinks && !(node instanceof Link || node instanceof Image));
             if (node instanceof StrongEmphasis || preview && node instanceof Heading) span(out, new StyleSpan(Typeface.BOLD), start, out.length());
