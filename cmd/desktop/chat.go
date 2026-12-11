@@ -98,6 +98,7 @@ func (p *panel) openChat() {
 func chatWebViewOptions() mygo.WebViewOptions {
 	preload := desktopWindowPreload + `
 Object.defineProperty(window, "spoolDesktopViewAck", {value: true});
+Object.defineProperty(window, "spoolDownloadControls", {value: true});
 ` + desktopRemoteDesktopPreload
 	return mygo.WebViewOptions{
 		BackgroundColor: "light-dark(#ffffff, #242423)",
@@ -170,7 +171,7 @@ func (p *panel) loadDesktopServerChat(id, address string) error {
 			p.chatView = view
 		}
 		page := view.Page()
-		observeDesktopDownloads(page)
+		state.downloads = observeDesktopDownloads(page)
 		// Keep microphone grants separate from MyGo's native bridge trust. Read
 		// the chat and committed document at request time: cached views can be
 		// reused after an address change, and not all navigations are vetoable.
@@ -181,6 +182,9 @@ func (p *panel) loadDesktopServerChat(id, address string) error {
 		// Register guards before the first navigation. Never trust additional
 		// origins or load external content into a privileged desktop window.
 		page.OnWillNavigate(func(e *mygo.NavigateEvent) {
+			if p.handleDesktopDownloadNavigation(id, state, page, e) {
+				return
+			}
 			if chatReservedNavigation(state.address, e.URL, desktopServerHeartbeatPath) {
 				e.PreventDefault()
 				p.window.Update(func() {
@@ -430,6 +434,8 @@ func (p *panel) loadDesktopServerChat(id, address string) error {
 		})
 		page.OnDidNavigate(func(address string) {
 			if p.serverChats[id] == state {
+				state.downloads.newDocument()
+				_ = desktopDownloadScopeChanged.EmitPage(page, state.downloads.scope)
 				state.notificationChat, state.notificationViewRevision = "", 0
 				state.committedAddress = address
 				closeDesktopWebPanel(state)
@@ -441,6 +447,7 @@ func (p *panel) loadDesktopServerChat(id, address string) error {
 			if p.serverChats[id] != state {
 				return
 			}
+			_ = desktopDownloadScopeChanged.EmitPage(page, state.downloads.scope)
 			p.sendWindowChrome(view)
 			p.sendDesktopAppearance(view)
 			p.sendUpdateAvailability(view)
@@ -464,7 +471,7 @@ func (p *panel) loadDesktopServerChat(id, address string) error {
 		})
 		page.OnDidFailLoad(func(err *mygo.LoadError) {
 			if download, ok := desktopDownloadLoadError(state.address, err); ok {
-				_ = desktopDownloadChanged.EmitPage(page, download)
+				state.downloads.finish(&mygo.Download{URL: download.URL, Err: fmt.Errorf("%s", download.Error)})
 				return
 			}
 			if p.serverChats[id] != state {
@@ -479,6 +486,7 @@ func (p *panel) loadDesktopServerChat(id, address string) error {
 			}
 		})
 		page.OnRenderProcessGone(func(reason string) {
+			state.downloads.newDocument()
 			p.desktopChatRendererGone(id, state, reason)
 		})
 	}

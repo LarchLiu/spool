@@ -32,6 +32,7 @@ type desktopServerChat struct {
 	remoteDesktop             *mygo.Window
 	projectPlugins            map[string]*mygo.Window
 	webPanel                  *desktopWebPanel
+	downloads                 *desktopDownloads
 	address                   string
 	committedAddress          string // last committed chat document, used for WebView permissions
 	loaded                    bool
@@ -318,6 +319,7 @@ func (p *panel) setDesktopServers(next desktopServers) error {
 			if p.chatPresentedView == chat.view {
 				p.chatPresentedView = nil
 			}
+			chat.downloads.close()
 			if chat.view != nil {
 				chat.view.Destroy()
 			}

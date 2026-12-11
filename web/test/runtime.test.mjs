@@ -20,6 +20,9 @@ import {
   desktopFileAccessURL,
   subscribeDesktopFileAccess,
   subscribeDesktopDownload,
+  desktopDownloadScope,
+  desktopDownloadRequest,
+  cancelDesktopDownload,
   notifyDesktopSessionChanged,
   notifyDesktopViewChanged,
   selectDesktopServer,
@@ -206,6 +209,51 @@ test("attachment access results validate native event payloads and unsubscribe",
   subscribeDesktopFileAccess(() => assert.fail("browser subscribed"), {})();
 });
 
+test("download request identities are opt-in and preserve file query parameters", () => {
+  const url = "http://localhost/file?download=1&path=report.bin&workspace=%2Frepo";
+  for (const surface of [{}, { spoolDesktop: true }, { spoolDesktop: true, spoolDownloadControls: true }]) {
+    assert.equal(desktopDownloadScope(surface), undefined);
+    assert.deepEqual(desktopDownloadRequest(url, surface), { url });
+  }
+  const native = { spoolDesktop: true, spoolDownloadControls: true, spoolDownloadScope: "A".repeat(26) };
+  const first = desktopDownloadRequest(url, native), next = desktopDownloadRequest(url, native);
+  assert.match(first.id, /^[A-Za-z0-9]{26}_[0-9a-f-]{36}$/);
+  assert.notEqual(first.id, next.id, "same-file retries must have different identities");
+  const target = new URL(first.url);
+  assert.equal(target.searchParams.get("path"), "report.bin");
+  assert.equal(target.searchParams.get("workspace"), "/repo");
+  assert.equal(target.searchParams.get("download"), "1");
+  assert.equal(target.searchParams.get("__desktop_download"), first.id);
+});
+
+test("download cancellation retries are independent and release listeners on acknowledgements, terminal results and pagehide", () => {
+  const events = new EventTarget(), listeners = new Set(), paths = [];
+  const native = { spoolDesktop: true, spoolDownloadControls: true, spoolDownloadScope: "A".repeat(26),
+    location: { assign: value => paths.push(value) },
+    addEventListener(name, fn) { listeners.add(fn); events.addEventListener(name, fn); },
+    removeEventListener(name, fn) { listeners.delete(fn); events.removeEventListener(name, fn); },
+  };
+  const first = desktopDownloadRequest("http://localhost/file?download=1", native).id;
+  const second = desktopDownloadRequest("http://localhost/file?download=1", native).id;
+  cancelDesktopDownload(first, native);
+  cancelDesktopDownload(second, native);
+  assert.equal(paths.length, 2);
+  assert.equal(new URL(paths[0], "http://localhost").searchParams.get("id"), first);
+  assert.equal(listeners.size, 6);
+  events.dispatchEvent(new CustomEvent("spool:server-navigation-ack", { detail: paths[0] }));
+  assert.equal(listeners.size, 3, "one cancellation consumed another's subscription");
+  events.dispatchEvent(new CustomEvent("spool:download", { detail: { id: first, url: "/file", state: "cancelled" } }));
+  assert.equal(listeners.size, 3);
+  events.dispatchEvent(new CustomEvent("spool:download", { detail: { id: second, url: "/file", state: "cancelled" } }));
+  assert.equal(listeners.size, 0);
+  cancelDesktopDownload(first, native);
+  events.dispatchEvent(new Event("pagehide"));
+  assert.equal(listeners.size, 0);
+  cancelDesktopDownload(first.replace(/^A/, "B"), native);
+  cancelDesktopDownload(first, { spoolDesktop: true });
+  assert.equal(paths.length, 3, "another document or old host accepted controls");
+});
+
 test("native downloads cross the preload bridge, validate results and unsubscribe", async () => {
   const source = await readFile(new URL("../../cmd/desktop/window_chrome.go", import.meta.url), "utf8");
   const preload = source.match(/const desktopWindowPreload = `([\s\S]*?)`/)[1];
@@ -214,17 +262,21 @@ test("native downloads cross the preload bridge, validate results and unsubscrib
     mygo: { platform: "linux", on: (name, listener) => listeners.set(name, listener) },
   });
   vm.runInNewContext(preload, { window: surface, Event, CustomEvent });
+  listeners.get("spool:download-scope")("A".repeat(26));
+  assert.equal(surface.spoolDownloadScope, "A".repeat(26));
+  listeners.get("spool:download-scope")("invalid scope");
+  assert.equal(surface.spoolDownloadScope, "A".repeat(26));
   const received = [];
   const off = subscribeDesktopDownload(result => received.push(result), surface);
   const send = listeners.get("spool:download");
   assert.equal(typeof send, "function", "the native preload must forward download events");
-  for (const invalid of [null, {}, { url: 7, state: "failed" }, { url: "/file", state: "saved" }, { url: "/file", state: "saved", path: "" }, { url: "/file", state: "failed", error: 7 }]) send(invalid);
+  for (const invalid of [null, {}, { url: 7, state: "failed" }, { url: "/file", state: "saved" }, { url: "/file", state: "saved", path: "" }, { url: "/file", state: "failed", error: 7 }, { url: "/file", state: "downloading", received: -1 }, { url: "/file", state: "saved", path: "/Downloads/file", total: Infinity }, { url: "/file", state: "downloading", id: "bad/id" }]) send(invalid);
   assert.deepEqual(received, []);
-  const results = [{ url: "/file", state: "downloading" }, { url: "/file", state: "saved", path: "/Downloads/报告 (2).pdf" }, { url: "/file", state: "failed", error: "disk full" }];
+  const results = [{ url: "/file", state: "downloading" }, { url: "/file", state: "saved", path: "/Downloads/报告 (2).pdf" }, { url: "/file", state: "failed", error: "disk full" }, { id: "A".repeat(26) + "_00000000-0000-0000-0000-000000000001", url: "", state: "cancelled", received: 0, total: 0 }];
   results.forEach(send);
   assert.deepEqual(received, results);
   off(); send(results[0]);
-  assert.equal(received.length, 3);
+  assert.equal(received.length, results.length);
 });
 
 test("desktop notification navigation buffers cold clicks and consumes only native account-scoped targets", () => {

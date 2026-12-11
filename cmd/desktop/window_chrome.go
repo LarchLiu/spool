@@ -64,6 +64,9 @@ window.mygo?.on("spool:attachment-drag", state => {
 window.mygo?.on("spool:screenshot", result => {
   window.dispatchEvent(new CustomEvent("spool:screenshot", {detail: result}));
 });
+window.mygo?.on("spool:download-scope", scope => {
+  if (typeof scope === "string" && /^[A-Za-z0-9]{26}$/.test(scope)) window.spoolDownloadScope = scope;
+});
 window.mygo?.on("spool:download", result => {
   window.dispatchEvent(new CustomEvent("spool:download", {detail: result}));
 });

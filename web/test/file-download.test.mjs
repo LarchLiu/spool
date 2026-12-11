@@ -4,6 +4,57 @@ import { fetchDownload, saveBrowserDownload } from "../src/file-download.ts";
 
 const translate = (key) => key;
 
+test("streamed saves report received bytes without treating compressed or invalid lengths as totals", async (t) => {
+  environment(t);
+  for (const [headers, total] of [[{ "Content-Length": "5" }, 5], [{}, 0], [{ "Content-Length": "5", "Content-Encoding": "gzip" }, 0], [{ "Content-Length": "9007199254740992" }, 0]]) {
+    const progress = [], bytes = [];
+    globalThis.fetch = async () => new Response(new ReadableStream({ start(controller) {
+      controller.enqueue(new Uint8Array([1, 2, 3])); controller.enqueue(new Uint8Array([4, 5])); controller.close();
+    } }), { headers });
+    const handle = { name: "report (2).bin", createWritable: async () => new WritableStream({ write(chunk) { bytes.push(...chunk); } }) };
+    assert.deepEqual(await saveBrowserDownload("/file", "report.bin", translate, new AbortController().signal, Promise.resolve(handle), value => progress.push(value)), { state: "saved", path: handle.name });
+    assert.deepEqual(bytes, [1, 2, 3, 4, 5]);
+    assert.deepEqual(progress, [{ received: 0, total }, { received: 3, total }, { received: 5, total }]);
+  }
+});
+
+test("cancel stops the network stream and aborts the selected partial writer", { timeout: 3000 }, async (t) => {
+  environment(t);
+  let sourceCancelled = false, aborted = false, wrote;
+  const written = new Promise(resolve => wrote = resolve);
+  globalThis.fetch = async () => new Response(new ReadableStream({
+    start(controller) { controller.enqueue(new Uint8Array([1, 2, 3])); },
+    cancel() { sourceCancelled = true; },
+  }));
+  const handle = { name: "partial.bin", createWritable: async () => new WritableStream({ write() { wrote(); }, abort() { aborted = true; } }) };
+  const controller = new AbortController();
+  const saving = saveBrowserDownload("/file", handle.name, translate, controller.signal, Promise.resolve(handle), () => {});
+  await written;
+  controller.abort();
+  await assert.rejects(saving, error => error.name === "AbortError");
+  assert.equal(sourceCancelled, true);
+  assert.equal(aborted, true);
+});
+
+test("progress accounting retains backpressure while the disk writer is blocked", { timeout: 3000 }, async (t) => {
+  environment(t);
+  let sent = 0, entered, release;
+  const writing = new Promise(resolve => entered = resolve);
+  const barrier = new Promise(resolve => release = resolve);
+  globalThis.fetch = async () => new Response(new ReadableStream({ pull(controller) {
+    if (sent === 32) controller.close();
+    else { sent++; controller.enqueue(new Uint8Array(1024)); }
+  } }));
+  const handle = { name: "stream.bin", createWritable: async () => new WritableStream({ async write() { entered(); await barrier; } }) };
+  const saving = saveBrowserDownload("/file", handle.name, translate, new AbortController().signal, Promise.resolve(handle), () => {});
+  t.after(() => release());
+  await writing;
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.ok(sent <= 8, `blocked writer buffered ${sent} chunks`);
+  release();
+  assert.equal((await saving).state, "saved");
+});
+
 function environment(t) {
   const previous = { fetch: globalThis.fetch, document: globalThis.document, window: globalThis.window };
   globalThis.document = { documentElement: { lang: "zh-CN" } };

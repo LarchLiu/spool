@@ -5239,6 +5239,21 @@ option {
   font-size: 12px;
   line-height: 1.7;
 }
+.file-download-copy {
+  flex: 1;
+  min-width: 0;
+}
+.file-download-progress progress {
+  display: block;
+  width: 100%;
+  height: 5px;
+  margin: 6px 0 2px;
+  accent-color: var(--color-primary);
+}
+.file-download-progress span {
+  color: var(--muted);
+  font-size: 11px;
+}
 .file-download-status p {
   flex: 1;
   min-width: 0;

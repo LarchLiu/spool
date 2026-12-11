@@ -197,6 +197,7 @@ func runDesktop() (runErr error) {
 			_ = logs.Close()
 		}
 	}()
+	mygo.Intercept(desktopIPCDiagnostics(log.Default()))
 	if signedUpdatesError != nil {
 		log.Printf("Signed updates disabled: %v", signedUpdatesError)
 	}
@@ -297,6 +298,9 @@ func runDesktop() (runErr error) {
 		cancelGitHub()
 		close(done)
 		p.updates.Close()
+		for _, chat := range p.serverChats {
+			chat.downloads.close()
+		}
 		devFrontend.close()
 		p.serverGateway.close()
 		if p.serverPairing != nil {

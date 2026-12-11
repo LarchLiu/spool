@@ -236,7 +236,9 @@ export function notifyDesktopServerState(
   );
 }
 
-export function notifyDesktopServerHeartbeat(surface: unknown = globalThis): void {
+export function notifyDesktopServerHeartbeat(
+  surface: unknown = globalThis,
+): void {
   desktopNavigationHint("/__desktop/server-heartbeat", surface);
 }
 
@@ -395,7 +397,8 @@ export async function notifyDesktopViewChanged(
   if (
     !isDesktopChat(surface) ||
     (chat && !/^[a-zA-Z0-9_][a-zA-Z0-9_-]{7,127}$/.test(chat))
-  ) return;
+  )
+    return;
   const previous = pendingDesktopView.get(surface);
   // 切换所查看的会话时，保留尚未确认的账号刷新。
   sessionChanged ||= previous?.sessionChanged === true;
@@ -530,11 +533,111 @@ export type DesktopFileAccessResult = {
 };
 
 export type DesktopDownload = {
+  id?: string;
   url: string;
-  state: "downloading" | "saved" | "failed";
+  state: "downloading" | "cancelling" | "cancelled" | "saved" | "failed";
   path?: string;
   error?: string;
+  received?: number;
+  total?: number;
 };
+
+export function desktopDownloadScope(
+  surface: unknown = globalThis,
+): string | undefined {
+  if (
+    !isDesktopChat(surface) ||
+    !("spoolDownloadControls" in surface) ||
+    surface.spoolDownloadControls !== true ||
+    !("spoolDownloadScope" in surface) ||
+    typeof surface.spoolDownloadScope !== "string" ||
+    !/^[A-Za-z0-9]{26}$/.test(surface.spoolDownloadScope) ||
+    typeof globalThis.crypto?.randomUUID !== "function"
+  )
+    return;
+  return surface.spoolDownloadScope;
+}
+
+export function desktopDownloadRequest(
+  url: string,
+  surface: unknown = globalThis,
+): { url: string; id?: string } {
+  const scope = desktopDownloadScope(surface);
+  if (!scope) return { url };
+  const id = `${scope}_${crypto.randomUUID()}`;
+  const target = new URL(url);
+  // 文件 GET 忽略该关联标识；旧宿主不发送它，不需要服务器升级。
+  target.searchParams.set("__desktop_download", id);
+  return { url: target.href, id };
+}
+
+const pendingDownloadCancellations = new WeakMap<
+  object,
+  Map<string, () => void>
+>();
+
+export function cancelDesktopDownload(
+  id: string,
+  surface: unknown = globalThis,
+): () => void {
+  const scope = desktopDownloadScope(surface);
+  if (
+    !scope ||
+    !id.startsWith(`${scope}_`) ||
+    !/^[A-Za-z0-9]{26}_[0-9a-f-]{36}$/.test(id)
+  )
+    return () => {};
+  const target = surface as object;
+  const requests =
+    pendingDownloadCancellations.get(target) ?? new Map<string, () => void>();
+  requests.get(id)?.();
+  pendingDownloadCancellations.set(target, requests);
+  const path = "/__desktop/download-cancel?" + new URLSearchParams({ id });
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  let attempts = 0,
+    stopped = false;
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    clearTimeout(retry);
+    offAck();
+    offResult();
+    offPageHide();
+    if (requests.get(id) === stop) requests.delete(id);
+    if (!requests.size && pendingDownloadCancellations.get(target) === requests)
+      pendingDownloadCancellations.delete(target);
+  };
+  const offAck = subscribeDesktopEvent(
+    "spool:server-navigation-ack",
+    (event) => {
+      if ((event as CustomEvent).detail === path) stop();
+    },
+    surface,
+  );
+  const offResult = subscribeDesktopDownload((result) => {
+    if (
+      result.id === id &&
+      result.state !== "downloading" &&
+      result.state !== "cancelling"
+    )
+      stop();
+  }, surface);
+  const offPageHide = subscribeDesktopEvent("pagehide", stop, surface);
+  const send = () => {
+    if (stopped) return;
+    try {
+      desktopNavigationHint(path, surface);
+    } catch {
+      stop();
+      return;
+    }
+    if (!stopped && ++attempts < 20) retry = setTimeout(send, 100);
+    else if (!stopped) stop();
+  };
+  requests.set(id, stop);
+  send();
+  return stop;
+}
 
 export function subscribeDesktopDownload(
   listener: (result: DesktopDownload) => void,
@@ -545,13 +648,33 @@ export function subscribeDesktopDownload(
     (event) => {
       const result: unknown = (event as CustomEvent).detail;
       if (
-        typeof result === "object" && result !== null &&
-        "url" in result && typeof result.url === "string" &&
+        typeof result === "object" &&
+        result !== null &&
+        "url" in result &&
+        typeof result.url === "string" &&
         "state" in result &&
-        (result.state === "downloading" || result.state === "failed" ||
-          (result.state === "saved" && "path" in result && typeof result.path === "string" && !!result.path)) &&
+        (result.state === "downloading" ||
+          result.state === "cancelling" ||
+          result.state === "cancelled" ||
+          result.state === "failed" ||
+          (result.state === "saved" &&
+            "path" in result &&
+            typeof result.path === "string" &&
+            !!result.path)) &&
+        (!("id" in result) ||
+          (typeof result.id === "string" &&
+            /^[A-Za-z0-9_-]{1,96}$/.test(result.id))) &&
+        (!("received" in result) ||
+          (typeof result.received === "number" &&
+            Number.isSafeInteger(result.received) &&
+            result.received >= 0)) &&
+        (!("total" in result) ||
+          (typeof result.total === "number" &&
+            Number.isSafeInteger(result.total) &&
+            result.total >= 0)) &&
         (!("error" in result) || typeof result.error === "string")
-      ) listener(result as DesktopDownload);
+      )
+        listener(result as DesktopDownload);
     },
     surface,
   );
@@ -662,9 +785,12 @@ export function isSessionNotification(
     "user" in value &&
     typeof value.user === "string" &&
     validID.test(value.user) &&
-    (!("id" in value) || (typeof value.id === "string" && validID.test(value.id))) &&
+    (!("id" in value) ||
+      (typeof value.id === "string" && validID.test(value.id))) &&
     (!("sent_at" in value) ||
-      (typeof value.sent_at === "number" && Number.isSafeInteger(value.sent_at) && value.sent_at >= 0)) &&
+      (typeof value.sent_at === "number" &&
+        Number.isSafeInteger(value.sent_at) &&
+        value.sent_at >= 0)) &&
     "kind" in value &&
     (value.kind === "completed" ||
       value.kind === "failed" ||
@@ -712,12 +838,19 @@ export function subscribeDesktopSessionView(
 }
 
 export function desktopSessionForeground(): boolean | undefined {
-  const focused = (globalThis as { spoolSessionForeground?: unknown }).spoolSessionForeground;
+  const focused = (globalThis as { spoolSessionForeground?: unknown })
+    .spoolSessionForeground;
   return typeof focused === "boolean" ? focused : undefined;
 }
 
-export function subscribeDesktopSessionForeground(listener: () => void): () => void {
-  return subscribeDesktopEvent("spool:session-foreground-changed", listener, globalThis);
+export function subscribeDesktopSessionForeground(
+  listener: () => void,
+): () => void {
+  return subscribeDesktopEvent(
+    "spool:session-foreground-changed",
+    listener,
+    globalThis,
+  );
 }
 
 export function takeDesktopNotification(

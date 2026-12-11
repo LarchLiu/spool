@@ -156,7 +156,12 @@ export function FileSidebar(props: Props) {
           />
         )}
       </div>
-      <FileDownloadStatus notice={download.notice} dismiss={download.dismiss} t={props.t} />
+      <FileDownloadStatus
+        notice={download.notice}
+        dismiss={download.dismiss}
+        cancel={download.cancel}
+        t={props.t}
+      />
       <PanelResizeHandle
         side="right"
         width={props.width}

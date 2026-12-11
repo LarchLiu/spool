@@ -148,3 +148,40 @@ The desktop and capture packages
 also cross-compile for Windows/Linux amd64 and arm64. Cross-compilation and
 unit tests do not replace native Windows/Linux or physical multi-monitor
 validation.
+
+## 合成截图基准
+
+从仓库根目录运行后端处理基准：
+
+```sh
+sh tools/run.sh screenshot-baseline go test ./cmd/desktop -run '^$' \
+  -bench '^BenchmarkScreenshotExport$' -benchmem
+```
+
+样本覆盖小裁剪、1080p、4K 和接近 4 MiB 的合成 PNG。图片构造和编码在计时外，
+基准分别报告严格 base64 解码、PNG 尺寸读取、完整 PNG 解码和生产导出校验的耗时及
+分配量。`json-roundtrip` 仅测合成 JSON envelope，不代表真实 MyGo IPC。
+输出中的 `png-B` 和 `base64-B` 表示实际传输尺寸。
+
+macOS 上可选择运行真实 MyGo/WKWebView 往返基准：
+
+```sh
+sh tools/run.sh screenshot-ipc sh -eu -c '
+  go test -c -tags screenshotbench -o "$SPOOL_RUN_ROOT/screenshot-ipc" ./cmd/desktop
+  SPOOL_SCREENSHOT_IPC_BENCH=1 "$SPOOL_RUN_ROOT/screenshot-ipc"
+'
+```
+
+这个独立测试进程使用隐藏的原生窗口、临时应用数据和合成 canvas，不捕获屏幕或加载
+工作区。它需要可用的 macOS 图形会话。每个样本预热后交错测量完整载荷的空方法、生产
+`Stage` 和 256 KiB 的 `Source[string]` 分块调用；分块仍在完整接收后调用相同的生产校验。
+页面往返耗时、真实桥接的 JSON 编码耗时和 Go 方法耗时分别报告，不能相加；
+canvas 构造、PNG 编码和 FileReader 的准备耗时另列，不包含在往返耗时中。
+默认测量 11 轮，可通过 `SPOOL_SCREENSHOT_IPC_ITERATIONS` 调整。
+
+在 Apple M4、macOS arm64、MyGo 0.11.1 的一次 11 轮测量中，4,192,884 字节的 PNG
+使用现有 `Stage` 的页面往返中位数为 17 ms，256 KiB 分块为 16 ms。页面时钟分辨率为
+1 ms；从原生端观察的 `Page.Eval` 墙时 p90 则分别约为 18.0 ms 和 20.7 ms。
+这不构成明确的分块收益，因此生产接口继续使用 `Stage`。该测量不包含 canvas 编码和
+FileReader 准备，也没有测量整个 WebKit 进程的峰值内存；应在相同平台上复测后再评估
+其他传输方案。
