@@ -204,6 +204,29 @@ test("command result metadata handles empty chats and preserves legacy frames an
   }
 });
 
+test("control metadata updates empty chats without turns and distinguishes absent from explicitly empty settings", () => {
+  const previous = { ...chat([], 10), backend: "claude", model: "old-model", reasoning_effort: "high", permission_mode: "acceptEdits" };
+  const plan = reconcileMetadata(previous, { id: previous.id, updated_at: 10, permission_mode: "plan" });
+  assert.equal(plan.permission_mode, "plan");
+  assert.equal(plan.backend, "claude");
+  assert.equal(plan.model, "old-model");
+  assert.equal(plan.reasoning_effort, "high");
+  const model = reconcileMetadata(plan, { id: previous.id, updated_at: 11, backend: "claude", model: "new-model", reasoning_effort: "", permission_mode: "plan" });
+  assert.equal(model.model, "new-model");
+  assert.equal(model.reasoning_effort, "");
+  const cleared = reconcileMetadata(model, { id: previous.id, updated_at: 12, model: "", reasoning_effort: "", permission_mode: "" });
+  for (const key of ["model", "reasoning_effort", "permission_mode"]) assert.equal(cleared[key], "");
+  assert.equal(cleared.backend, "claude");
+  assert.equal(cleared.turns, previous.turns);
+  assert.equal(cleared.transcript, previous.transcript);
+  assert.deepEqual(cleared.turns, []);
+  const legacy = reconcileMetadata(cleared, { id: previous.id, updated_at: 13, title: "Renamed" });
+  for (const key of ["model", "reasoning_effort", "permission_mode"]) assert.equal(legacy[key], "");
+  assert.equal(reconcileMetadata(legacy, { ...previous, updated_at: 12 }), legacy);
+  assert.equal(reconcileMetadata(legacy, { ...previous, id: "other", updated_at: 20 }), legacy);
+  assert.equal(reconcile(legacy, JSON.parse(JSON.stringify(legacy))), legacy);
+});
+
 test("equivalent snapshot revisions keep detail and history references without hiding live updates", () => {
   const current = chat([running], 10, helloTranscript);
   const duplicate = JSON.parse(JSON.stringify(current));

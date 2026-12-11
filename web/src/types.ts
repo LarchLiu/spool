@@ -396,7 +396,7 @@ export type ChatMetadata = Pick<
   | "can_delete"
   | "library_mcp_selection"
   | "command_results"
-> & { title?: string };
+> & Partial<Pick<Chat, "backend" | "model" | "reasoning_effort" | "permission_mode">> & { title?: string };
 export type Online = {
   id: string;
   state: string;

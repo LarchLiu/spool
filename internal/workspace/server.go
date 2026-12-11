@@ -127,13 +127,18 @@ type chatMetadata struct {
 	CanDelete       *bool                       `json:"can_delete,omitempty"`
 	Participants    []chatmodel.ChatParticipant `json:"participants,omitempty"`
 	ID              string                      `json:"id"`
-	Title           string                      `json:"title"`
-	UpdatedAt       int64                       `json:"updated_at"`
-	AutomationChat  bool                        `json:"automation_chat,omitempty"`
-	ProjectPlugin   string                      `json:"project_plugin,omitempty"`
-	CollaboratorIDs []string                    `json:"collaborator_ids,omitempty"`
-	Artifacts       []chatmodel.Artifact        `json:"artifacts,omitempty"`
-	OriginKind      string                      `json:"origin_kind,omitempty"`
+	// 空值表示恢复 CLI 默认设置，必须显式发送以清除客户端的旧选择。
+	Backend         chatmodel.Backend    `json:"backend"`
+	Model           string               `json:"model"`
+	ReasoningEffort string               `json:"reasoning_effort"`
+	PermissionMode  string               `json:"permission_mode"`
+	Title           string               `json:"title"`
+	UpdatedAt       int64                `json:"updated_at"`
+	AutomationChat  bool                 `json:"automation_chat,omitempty"`
+	ProjectPlugin   string               `json:"project_plugin,omitempty"`
+	CollaboratorIDs []string             `json:"collaborator_ids,omitempty"`
+	Artifacts       []chatmodel.Artifact `json:"artifacts,omitempty"`
+	OriginKind      string               `json:"origin_kind,omitempty"`
 }
 
 func sessionMetadata(chat chatmodel.Session) chatMetadata {
@@ -142,6 +147,7 @@ func sessionMetadata(chat chatmodel.Session) chatMetadata {
 		LibraryMCPSelection: chat.LibraryMCPSelection,
 		CanControl:          chat.CanControl, CanEdit: chat.CanEdit, CanStop: chat.CanStop, CanDelete: chat.CanDelete,
 		Participants: chat.Participants, ID: chat.ID, Title: chat.Title, UpdatedAt: chat.UpdatedAt,
+		Backend: chat.Backend, Model: chat.Model, ReasoningEffort: chat.ReasoningEffort, PermissionMode: chat.PermissionMode,
 		AutomationChat: chat.AutomationChat, ProjectPlugin: chat.ProjectPlugin, CollaboratorIDs: chat.CollaboratorIDs,
 		Artifacts: chat.Artifacts, OriginKind: chat.OriginKind, KanbanThreadIDs: append([]string{}, chat.KanbanThreadIDs...),
 	}

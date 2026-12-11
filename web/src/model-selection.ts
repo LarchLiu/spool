@@ -71,11 +71,37 @@ export function chatSelection(agents: Agent[], chat: Chat): ModelSelection {
     };
   const selected = chooseModel(
     agent,
-    chat.model ||
+    chat.model ?? (
       agent.catalog.defaultModel ||
       agent.catalog.models?.[0]?.model ||
-      "",
+      ""
+    ),
   );
-  if (chat.reasoning_effort) selected.effort = chat.reasoning_effort;
+  selected.effort = chat.reasoning_effort ?? selected.effort;
   return selected;
+}
+
+// 仅同步已接受快照中真正变化的设置，不覆盖尚未提交的模型或代理选择。
+export function reconcileChatSelection(
+  agents: Agent[],
+  previous: Chat | null,
+  next: Chat | null,
+  composer: ModelSelection,
+): ModelSelection {
+  if (!next || next.turns.at(-1)?.id.startsWith("pending-")) return composer;
+  if (previous?.id !== next.id) return chatSelection(agents, next);
+  if (previous.updated_at > next.updated_at) return composer;
+  // 仍跟随旧权威代理时采用远端切换；本地已主动切换代理时保留未提交选择。
+  if (previous.backend !== next.backend)
+    return composer.backend === previous.backend ? chatSelection(agents, next) : composer;
+  if (next.backend !== composer.backend) return composer;
+  const modelChanged = previous.model !== next.model;
+  const effortChanged = previous.reasoning_effort !== next.reasoning_effort;
+  if (!modelChanged && !effortChanged) return composer;
+  const selected = chatSelection(agents, next);
+  return {
+    backend: composer.backend,
+    model: modelChanged ? selected.model : composer.model,
+    effort: effortChanged ? selected.effort : composer.effort,
+  };
 }

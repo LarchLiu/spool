@@ -9903,8 +9903,8 @@
       },
       "expected": {
         "backend": "codex",
-        "model": "gpt-6.1-codex",
-        "effort": "high"
+        "model": "",
+        "effort": ""
       }
     }
   ],

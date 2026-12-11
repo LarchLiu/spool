@@ -41,9 +41,14 @@ public class MainActivityChatEventsTest {
     private void error(int status) throws Exception { event("transport_error", new JSONObject().put("status", status)); }
     private void retry() { Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(3000)); }
     private void run(MainActivityGoalTest.Harness h, int index) { h.io.jobs.remove(index).run(); idle(); }
-    private void permissions(MainActivityGoalTest.Harness h) throws Exception {
-        MainActivityGoalTest.ShadowClient.response = envelope(200, new JSONObject("{current:'ask',modes:[{id:'ask',available:true}]}"));
+    private void permissions(MainActivityGoalTest.Harness h) throws Exception { permissions(h, "ask"); }
+    private void permissions(MainActivityGoalTest.Harness h, String mode) throws Exception {
+        MainActivityGoalTest.ShadowClient.response = envelope(200, new JSONObject().put("current", mode)
+                .put("modes", new JSONArray().put(new JSONObject().put("id", mode).put("available", true))));
         while (!h.io.jobs.isEmpty()) run(h, 0);
+    }
+    private JSONObject emptyChat(String id, int version) throws Exception {
+        return chat(id, version).put("turns", new JSONArray()).put("transcript", new JSONObject().put("parts", new JSONArray()));
     }
     private long reads(String path) { return MainActivityGoalTest.ShadowClient.calls.stream().filter(call -> call.get(1).equals(path)).count(); }
 
@@ -205,6 +210,98 @@ public class MainActivityChatEventsTest {
             NativeSidebar sidebar = h.get("sidebar");
             assertTrue(sidebar.chatRows.stream().anyMatch(row -> row.open.getContentDescription().toString().contains("Renamed live")));
             assertEquals(0, reads("/api/chats/chat-one"));
+        }
+    }
+
+    @Test public void emptyChatControlMetadataUpdatesActualComposerAndTheNextMessageRequest() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            open(h, "chat-two"); event("snapshot", emptyChat("chat-two", 20)); permissions(h);
+            h.composer().input.setText("Preserved draft"); Object document = h.composer().input.getText();
+            event("metadata", new JSONObject().put("id", "chat-two").put("updated_at", 21).put("backend", "codex")
+                    .put("model", "new-model").put("reasoning_effort", "high").put("permission_mode", "plan"));
+            assertEquals("new-model", h.<String>get("model")); assertEquals("high", h.<String>get("effort"));
+            assertTrue(h.composer().model.getContentDescription().toString().contains("new-model"));
+            assertSame(document, h.composer().input.getText()); assertEquals("Preserved draft", h.composer().input.getText().toString());
+            assertEquals(0, h.<JSONObject>get("chat").getJSONArray("turns").length());
+            assertEquals(0, h.<JSONObject>get("chat").getJSONObject("transcript").getJSONArray("parts").length());
+            permissions(h, "plan"); assertEquals("plan", h.<String>get("permission"));
+            event("metadata", new JSONObject().put("id", "chat-two").put("updated_at", 22).put("model", "").put("reasoning_effort", ""));
+            assertEquals("", h.<String>get("model")); assertEquals("", h.<String>get("effort"));
+            assertTrue(h.composer().model.getContentDescription().toString().contains("CLI default"));
+            h.send("Next task");
+            MainActivityGoalTest.ShadowClient.response = envelope(200, emptyChat("chat-two", 23).put("model", "").put("reasoning_effort", "").put("permission_mode", "plan"));
+            while (!h.io.jobs.isEmpty()) run(h, 0);
+            List<String> sent = MainActivityGoalTest.ShadowClient.calls.stream().filter(call -> call.get(1).equals("/api/chats/chat-two/messages")).findFirst().orElseThrow();
+            JSONObject payload = new JSONObject(sent.get(2));
+            assertEquals("codex", payload.getString("backend")); assertEquals("", payload.getString("model"));
+            assertEquals("", payload.getString("reasoning_effort")); assertEquals("plan", payload.getString("permission_mode"));
+            assertEquals("Next task", payload.getString("message"));
+        }
+    }
+
+    @Test public void unrelatedMetadataReconnectAndCatalogRefreshDoNotOverwriteAnUnsentSelection() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            open(h, "chat-two"); JSONObject snapshot = emptyChat("chat-two", 20);
+            event("snapshot", snapshot); permissions(h);
+            h.set("model", "unsent-model"); h.set("effort", "low"); h.call("updateComposer");
+            event("metadata", new JSONObject().put("id", "chat-two").put("updated_at", 21).put("title", "Renamed")
+                    .put("backend", "codex").put("model", "model-one").put("reasoning_effort", "medium").put("permission_mode", "ask"));
+            assertEquals("unsent-model", h.<String>get("model")); assertEquals("low", h.<String>get("effort"));
+            event("snapshot", emptyChat("chat-two", 21));
+            assertEquals("unsent-model", h.<String>get("model")); assertEquals("low", h.<String>get("effort"));
+            h.<JSONArray>get("agents").getJSONObject(0).getJSONObject("catalog").put("defaultModel", "refreshed-default").put("defaultEffort", "high");
+            h.call("adoptModel"); assertEquals("unsent-model", h.<String>get("model")); assertEquals("low", h.<String>get("effort"));
+            event("metadata", new JSONObject().put("id", "chat-two").put("updated_at", 22).put("model", "new-model"));
+            assertEquals("new-model", h.<String>get("model")); assertEquals("low", h.<String>get("effort"));
+            event("metadata", new JSONObject().put("id", "chat-two").put("updated_at", 21).put("model", "stale").put("reasoning_effort", ""));
+            assertEquals("new-model", h.<String>get("model")); assertEquals("low", h.<String>get("effort"));
+            h.set("backend", "claude"); h.set("model", "unsent-claude"); h.set("effort", "high");
+            event("metadata", new JSONObject().put("id", "chat-two").put("updated_at", 23).put("model", "new-codex").put("reasoning_effort", ""));
+            assertEquals("claude", h.<String>get("backend")); assertEquals("unsent-claude", h.<String>get("model")); assertEquals("high", h.<String>get("effort"));
+        }
+    }
+
+    @Test public void remoteBackendSwitchFollowsThePreviousAgentButPreservesAnExplicitLocalAgentChoice() throws Exception {
+        for (String kind : new String[] {"metadata", "snapshot"}) for (boolean localChoice : new boolean[] {false, true})
+            try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+                h.<JSONArray>get("agents").put(new JSONObject().put("backend", "claude").put("enabled", true).put("installed", true)
+                        .put("catalog", new JSONObject().put("defaultModel", "catalog-claude").put("defaultEffort", "high")));
+                open(h, "chat-two"); event("snapshot", emptyChat("chat-two", 20).put("status", "ready")); permissions(h);
+                h.set("model", "unsent-model"); h.set("effort", "low");
+                if (localChoice) { h.set("backend", "claude"); h.set("model", "local-claude"); h.set("effort", "high"); }
+                h.call("updateComposer"); h.composer().input.setText("Preserved draft"); Object document = h.composer().input.getText();
+                JSONObject changed = kind.equals("snapshot") ? emptyChat("chat-two", 21) : new JSONObject().put("id", "chat-two").put("updated_at", 21);
+                changed.put("backend", "claude").put("model", "remote-claude").put("reasoning_effort", "").put("permission_mode", "acceptEdits");
+                event(kind, changed);
+                String expectedModel = localChoice ? "local-claude" : "remote-claude", expectedEffort = localChoice ? "high" : "";
+                assertEquals("claude", h.<String>get("backend")); assertEquals(expectedModel, h.<String>get("model"));
+                assertEquals(expectedEffort, h.<String>get("effort")); assertSame(document, h.composer().input.getText());
+                assertTrue(h.composer().model.getContentDescription().toString().contains(expectedModel));
+                permissions(h, "acceptEdits");
+                assertTrue(MainActivityGoalTest.ShadowClient.calls.stream().anyMatch(call -> call.get(1).startsWith("/api/permissions?") && call.get(1).contains("backend=claude")));
+                h.send("Next task");
+                MainActivityGoalTest.ShadowClient.response = envelope(200, emptyChat("chat-two", 22).put("backend", "claude")
+                        .put("model", expectedModel).put("reasoning_effort", expectedEffort).put("permission_mode", "acceptEdits"));
+                while (!h.io.jobs.isEmpty()) run(h, 0);
+                List<String> sent = MainActivityGoalTest.ShadowClient.calls.stream().filter(call -> call.get(1).equals("/api/chats/chat-two/messages")).findFirst().orElseThrow();
+                JSONObject payload = new JSONObject(sent.get(2));
+                assertEquals("claude", payload.getString("backend")); assertEquals(expectedModel, payload.getString("model"));
+                assertEquals(expectedEffort, payload.getString("reasoning_effort")); assertEquals("acceptEdits", payload.getString("permission_mode"));
+            }
+    }
+
+    @Test public void initialExplicitDefaultsAndPermissionDiscoveryRemainAuthoritative() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            h.<JSONArray>get("agents").getJSONObject(0).getJSONObject("catalog").put("defaultModel", "catalog-default").put("defaultEffort", "high");
+            open(h, "chat-two"); event("snapshot", emptyChat("chat-two", 20).put("model", "").put("reasoning_effort", ""));
+            assertEquals("", h.<String>get("model")); assertEquals("", h.<String>get("effort"));
+            permissions(h);
+            event("metadata", new JSONObject().put("id", "chat-two").put("updated_at", 21).put("permission_mode", "plan"));
+            permissions(h, "ask"); assertEquals("plan", h.<JSONObject>get("chat").getString("permission_mode"));
+            assertEquals("ask", h.<String>get("permission"));
+            event("metadata", new JSONObject().put("id", "chat-two").put("updated_at", 22).put("permission_mode", ""));
+            permissions(h, "ask"); assertEquals("", h.<JSONObject>get("chat").getString("permission_mode"));
+            assertEquals("ask", h.<String>get("permission"));
         }
     }
 

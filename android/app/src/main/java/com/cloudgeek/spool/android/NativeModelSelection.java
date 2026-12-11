@@ -48,14 +48,15 @@ final class NativeModelSelection {
             JSONObject agent = agents.optJSONObject(i);
             if (agent == null || !agent.optString("backend").equals(backend)) continue;
             JSONObject catalog = agent.optJSONObject("catalog");
-            if (id.isEmpty() && catalog != null) {
+            // 显式空值恢复 CLI 默认设置；只有旧服务端缺字段时才推导目录默认值。
+            if (!chat.has("model") && catalog != null) {
                 id = catalog.optString("defaultModel");
                 JSONArray models = catalog.optJSONArray("models");
                 JSONObject first = models == null ? null : models.optJSONObject(0);
                 if (id.isEmpty() && first != null) id = first.optString("model");
             }
             NativeModelSelection selection = choose(agent, id);
-            return chat.optString("reasoning_effort").isEmpty() ? selection : selection.withEffort(chat.optString("reasoning_effort"));
+            return chat.has("reasoning_effort") ? selection.withEffort(chat.optString("reasoning_effort")) : selection;
         }
         return new NativeModelSelection(backend, id, chat.optString("reasoning_effort"));
     }

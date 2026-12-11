@@ -36,9 +36,13 @@ func (r *nativeCommandResultRunner) Run(ctx context.Context, request agent.Agent
 	if request.Prompt == "/plan" {
 		permission = "plan"
 	}
+	model := request.Model
+	if strings.HasPrefix(request.Prompt, "/model ") {
+		model = strings.TrimSpace(strings.TrimPrefix(request.Prompt, "/model "))
+	}
 	return agent.AgentResult{
 		SessionID: "native-session-123", Text: "result: " + request.Prompt,
-		Model: request.Model, ReasoningEffort: request.ReasoningEffort, PermissionMode: permission,
+		Model: model, ReasoningEffort: request.ReasoningEffort, PermissionMode: permission,
 	}, nil
 }
 

@@ -124,6 +124,9 @@ final class NativeChatState {
         // Missing means legacy server; explicit null restores project inheritance.
         if (next.has("library_mcp_selection")) nullable(result, next, "library_mcp_selection");
         if (next.has("command_results")) nullable(result, next, "command_results");
+        // 缺失兼容旧服务端；显式空字符串清除上一次控制命令的设置。
+        for (String key : new String[] {"backend", "model", "reasoning_effort", "permission_mode"})
+            if (next.has(key)) nullable(result, next, key);
         put(result, "automation_chat", coalesce(next, "automation_chat", false));
         put(result, "project_plugin", coalesce(next, "project_plugin", previous.opt("project_plugin")));
         put(result, "origin_kind", coalesce(next, "origin_kind", previous.opt("origin_kind")));

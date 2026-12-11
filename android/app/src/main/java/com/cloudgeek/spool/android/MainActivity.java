@@ -6656,9 +6656,23 @@ public final class MainActivity extends Activity {
             permission = chat.optString("permission_mode");
             renderFiles();
         } else {
+            JSONArray turns = array(chat, "turns");
+            boolean backendChanged = !previous.optString("backend").equals(chat.optString("backend")), followedBackend = false;
+            if (!at(turns, turns.length() - 1).optString("id").startsWith("pending-")) {
+                if (backendChanged && backend.equals(previous.optString("backend"))) {
+                    // 仍跟随旧权威代理时采用远端切换；已主动切换时保留本地选择。
+                    NativeModelSelection selection = NativeModelSelection.chat(agents, chat);
+                    backend = selection.backend; model = selection.model; effort = selection.effort;
+                    followedBackend = true;
+                } else if (!backendChanged && backend.equals(chat.optString("backend"))) {
+                    // 只回填权威设置的变化；无关元数据和重连不能覆盖未提交的选择。
+                    if (!NativeChatState.equivalent(previous.opt("model"), chat.opt("model"))) model = chat.optString("model");
+                    if (!NativeChatState.equivalent(previous.opt("reasoning_effort"), chat.opt("reasoning_effort"))) effort = chat.optString("reasoning_effort");
+                }
+            }
             String nextPermission = backend.equals(chat.optString("backend")) ? chat.optString("permission_mode") : "";
             // 不直接采用会话模式，重新发现以保留服务端的项目默认值优先规则。
-            if (!previousPermission.equals(nextPermission)) invalidatePermissions();
+            if (followedBackend || !previousPermission.equals(nextPermission)) invalidatePermissions();
         }
         ensurePermissions();
         if (!merge.unchanged) { pendingRebinds = merge.changedTurns; renderChat(); }

@@ -5,7 +5,9 @@ import {
   effortChoices,
   chatSelection,
   ModelSelectionMemory,
+  reconcileChatSelection,
 } from "../.test-build/model-selection.js";
+import { reconcile, reconcileMetadata } from "../.test-build/chat-state.js";
 
 const codex = {
   backend: "codex",
@@ -109,6 +111,73 @@ test("an undiscovered catalog still allows a safe CLI-default selection", () => 
     model: "",
     effort: "",
   });
+});
+
+test("explicit chat defaults remain empty instead of being inferred from the catalog", () => {
+  for (const agent of [codex, claude]) {
+    assert.deepEqual(chatSelection([agent], { backend: agent.backend, model: "", reasoning_effort: "" }), {
+      backend: agent.backend, model: "", effort: "",
+    });
+    assert.deepEqual(chatSelection([agent], { backend: agent.backend, model: "shared-id", reasoning_effort: "" }), {
+      backend: agent.backend, model: "shared-id", effort: "",
+    });
+  }
+});
+
+function emptyChat(settings = {}) {
+  return { id: "chat", backend: "claude", model: "shared-id", reasoning_effort: "high", updated_at: 10,
+    title: "Chat", status: "ready", project_id: "project", turns: [], transcript: { parts: [] }, ...settings };
+}
+
+test("accepted control metadata synchronizes only changed composer settings and preserves explicit clears", () => {
+  const previous = emptyChat();
+  const composer = { backend: "claude", model: "unsent-model", effort: "low" };
+  const plan = reconcileMetadata(previous, { id: previous.id, updated_at: 10, permission_mode: "plan" });
+  assert.equal(reconcileChatSelection([claude], previous, plan, composer), composer);
+  const model = reconcileMetadata(plan, { id: previous.id, updated_at: 10, model: "new-model" });
+  assert.deepEqual(reconcileChatSelection([claude], plan, model, composer), { ...composer, model: "new-model" });
+  const effort = reconcileMetadata(model, { id: previous.id, updated_at: 11, reasoning_effort: "" });
+  assert.deepEqual(reconcileChatSelection([claude], model, effort, composer), { ...composer, effort: "" });
+  const cleared = reconcileMetadata(effort, { id: previous.id, updated_at: 12, model: "", reasoning_effort: "" });
+  assert.deepEqual(reconcileChatSelection([claude], effort, cleared, composer), { ...composer, model: "" });
+  assert.deepEqual(reconcileChatSelection([claude], previous, cleared, composer), { backend: "claude", model: "", effort: "" });
+  assert.deepEqual(reconcileChatSelection([claude], null, cleared, composer), { backend: "claude", model: "", effort: "" });
+});
+
+test("metadata, reconnects, legacy frames and catalog refreshes keep an unsent composer choice", () => {
+  const previous = emptyChat();
+  const composer = { backend: "claude", model: "unsent-model", effort: "low" };
+  const refreshed = { ...claude, catalog: { ...claude.catalog, defaultModel: "other", defaultEffort: "high" } };
+  for (const next of [
+    reconcileMetadata(previous, { id: previous.id, updated_at: 11, title: "Renamed" }),
+    reconcile(previous, JSON.parse(JSON.stringify(previous))),
+    reconcileMetadata(previous, { id: previous.id, updated_at: 9, model: "stale", reasoning_effort: "" }),
+    reconcileMetadata(previous, { id: "other", updated_at: 20, model: "foreign" }),
+  ]) assert.equal(reconcileChatSelection([refreshed], previous, next, composer), composer);
+  assert.equal(reconcileChatSelection([refreshed], previous, { ...previous, updated_at: 9, model: "stale" }, composer), composer);
+  const otherBackend = { backend: "codex", model: "shared-id", effort: "medium" };
+  const changed = reconcileMetadata(previous, { id: previous.id, updated_at: 11, model: "new-model", reasoning_effort: "" });
+  assert.equal(reconcileChatSelection([codex, claude], previous, changed, otherBackend), otherBackend);
+  assert.equal(reconcileChatSelection([claude], previous, { ...changed, turns: [{ id: "pending-send" }] }, composer), composer);
+});
+
+test("a remote backend switch follows the previous authoritative agent without overriding a local agent choice", () => {
+  const previous = emptyChat();
+  const following = { backend: "claude", model: "unsent-model", effort: "low" };
+  const localChoice = { backend: "codex", model: "local-codex", effort: "medium" };
+  const settings = { backend: "codex", model: "remote-codex", reasoning_effort: "" };
+  for (const next of [
+    reconcileMetadata(previous, { id: previous.id, updated_at: 11, ...settings }),
+    reconcile(previous, { ...previous, updated_at: 11, ...settings }),
+  ]) {
+    assert.deepEqual(reconcileChatSelection([claude, codex], previous, next, following), {
+      backend: "codex", model: "remote-codex", effort: "",
+    });
+    assert.equal(reconcileChatSelection([claude, codex], previous, next, localChoice), localChoice);
+  }
+  const cleared = reconcileMetadata(previous, { id: previous.id, updated_at: 11, backend: "codex", model: "", reasoning_effort: "" });
+  assert.deepEqual(reconcileChatSelection([claude, codex], previous, cleared, following), { backend: "codex", model: "", effort: "" });
+  assert.equal(reconcileChatSelection([claude, codex], previous, { ...cleared, updated_at: 9 }, following), following);
 });
 
 test("switching agents restores each model's effort, including matching model IDs", () => {

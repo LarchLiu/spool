@@ -72,6 +72,11 @@ export function reconcileMetadata(
     can_edit: next.can_edit ?? previous.can_edit,
     can_stop: next.can_stop ?? previous.can_stop,
     can_delete: next.can_delete ?? previous.can_delete,
+    // 旧服务端缺少这些字段时保留本地快照；显式空值则清除旧设置。
+    ...(next.backend !== undefined && { backend: next.backend }),
+    ...(next.model !== undefined && { model: next.model }),
+    ...(next.reasoning_effort !== undefined && { reasoning_effort: next.reasoning_effort }),
+    ...(next.permission_mode !== undefined && { permission_mode: next.permission_mode }),
     ...(next.command_results !== undefined && { command_results: next.command_results }),
     ...libraryMCPMetadata(next),
   };

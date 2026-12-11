@@ -15,6 +15,9 @@ const pierreRoot=path.join(root,'web/node_modules/@pierre/diffs');
 const pierre=JSON.parse(fs.readFileSync(path.join(pierreRoot,'package.json'),'utf8'));
 for(const [key,specifier] of [['.','@pierre/diffs'],['./react','@pierre/diffs/react']])
  imports.set(specifier,{...await import(pathToFileURL(path.join(pierreRoot,pierre.exports[key].import)).href),__esModule:true});
+// esbuild 的 CJS 默认导入包装整个 require 结果，图标需直接提供组件而非 ESM 命名空间。
+const mcpSpecifier='@lobehub/icons/es/MCP/components/Mono.js';
+imports.set(mcpSpecifier,(await import(pathToFileURL(require.resolve(mcpSpecifier)).href)).default);
 function web(file, globals={}) {
  const built=buildSync({entryPoints:[path.join(root,'web/src',file)],bundle:true,write:false,format:'cjs',platform:'node',packages:'external',logLevel:'error'});
  const module={exports:{}};

@@ -77,6 +77,21 @@ public class NativeBehaviorTest {
         }
     }
 
+    @Test public void chatModelSelectionDistinguishesExplicitDefaultsFromLegacyMissingFields() throws Exception {
+        JSONObject agent = new JSONObject().put("backend", "codex").put("catalog", new JSONObject()
+                .put("defaultModel", "catalog-model").put("defaultEffort", "high")
+                .put("models", new JSONArray().put(new JSONObject().put("model", "catalog-model").put("defaultReasoningEffort", "medium"))));
+        JSONArray agents = new JSONArray().put(agent);
+        NativeModelSelection legacy = NativeModelSelection.chat(agents, new JSONObject().put("backend", "codex"));
+        assertEquals("catalog-model", legacy.model); assertEquals("high", legacy.effort);
+        NativeModelSelection cleared = NativeModelSelection.chat(agents, new JSONObject().put("backend", "codex").put("model", "").put("reasoning_effort", ""));
+        assertEquals("", cleared.model); assertEquals("", cleared.effort);
+        NativeModelSelection modelOnly = NativeModelSelection.chat(agents, new JSONObject().put("backend", "codex").put("model", ""));
+        assertEquals("", modelOnly.model); assertEquals("", modelOnly.effort);
+        NativeModelSelection effortOnly = NativeModelSelection.chat(agents, new JSONObject().put("backend", "codex").put("reasoning_effort", ""));
+        assertEquals("catalog-model", effortOnly.model); assertEquals("", effortOnly.effort);
+    }
+
     @Test public void activityClassificationPairingLabelsAndStatsMatchActualWebInBothLanguages() throws Exception {
         JSONArray cases = fixtures().getJSONArray("activities");
         try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {

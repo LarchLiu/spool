@@ -120,6 +120,29 @@ public class NativeChatStateChangesTest {
         assertEquals(0, NativeChatState.event(previous, "snapshot", snapshot).getJSONArray("command_results").length());
     }
 
+    @Test public void controlMetadataPreservesMissingSettingsAndClearsExplicitDefaultsWithoutRebindingTurns() throws Exception {
+        for (JSONObject previous : new JSONObject[] {chat(), chat().put("turns", new JSONArray()).put("transcript", new JSONObject().put("parts", new JSONArray()))}) {
+            previous.put("backend", "claude").put("model", "old-model").put("reasoning_effort", "high").put("permission_mode", "acceptEdits");
+            JSONObject plan = NativeChatState.event(previous, "metadata", new JSONObject().put("id", "c").put("updated_at", 10).put("permission_mode", "plan"));
+            assertEquals("plan", plan.getString("permission_mode")); assertEquals("old-model", plan.getString("model"));
+            assertEquals("high", plan.getString("reasoning_effort")); assertEquals("claude", plan.getString("backend"));
+            JSONObject metadata = new JSONObject().put("id", "c").put("updated_at", 11).put("backend", "claude").put("model", "new-model").put("reasoning_effort", "");
+            NativeChatState.Merge changed = NativeChatState.eventTracked(plan, "metadata", metadata);
+            assertFalse(changed.unchanged); assertTrue(changed.changedTurns.isEmpty()); assertFalse(changed.reordered);
+            assertEquals("new-model", changed.chat.getString("model")); assertEquals("", changed.chat.getString("reasoning_effort"));
+            assertEquals("plan", changed.chat.getString("permission_mode"));
+            assertSame(previous.getJSONArray("turns"), changed.chat.getJSONArray("turns"));
+            assertSame(previous.getJSONObject("transcript"), changed.chat.getJSONObject("transcript"));
+            JSONObject cleared = NativeChatState.event(changed.chat, "metadata", new JSONObject().put("id", "c").put("updated_at", 12)
+                    .put("model", "").put("reasoning_effort", "").put("permission_mode", ""));
+            JSONObject legacy = NativeChatState.event(cleared, "metadata", new JSONObject().put("id", "c").put("updated_at", 13).put("title", "Renamed"));
+            for (String key : new String[] {"model", "reasoning_effort", "permission_mode"}) assertEquals(key, "", legacy.getString(key));
+            assertSame(legacy, NativeChatState.event(legacy, "metadata", metadata));
+            assertSame(legacy, NativeChatState.event(legacy, "metadata", copy(metadata).put("id", "other").put("updated_at", 20)));
+            assertTrue(NativeChatState.eventTracked(legacy, "snapshot", copy(legacy)).unchanged);
+        }
+    }
+
     @Test public void prependedPagesAndMetadataReportTheirScope() throws Exception {
         JSONObject chat = chat();
         JSONArray turns = new JSONArray(), parts = new JSONArray();

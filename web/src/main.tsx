@@ -201,7 +201,7 @@ import { ErrorNotice, TurnError } from "./turn-error";
 import { TurnResponse } from "./tool-activity";
 import { exchangeFiles, turnExchanges } from "./turn-exchanges";
 import { TurnWorkSummary } from "./turn-work-summary";
-import { chatSelection, chooseModel, ModelSelectionMemory } from "./model-selection";
+import { chatSelection, chooseModel, ModelSelectionMemory, reconcileChatSelection } from "./model-selection";
 import type { Translator } from "./i18n";
 import { parsePreferences, preferencesStorageKey, type UIPreferences } from "./preferences";
 import { usePresentation } from "./use-presentation";
@@ -663,6 +663,7 @@ function App() {
     () => new ModelSelectionMemory(),
     [serverSelection, user?.id],
   );
+  const authoritativeSelectionChat = useRef<Chat | null>(null);
   const [install, setInstall] = useState<BeforeInstallPromptEvent | null>(null),
     [update, setUpdate] = useState(false);
   const composerDrafts = useRef(new Map<string, ComposerDraft>());
@@ -1817,13 +1818,16 @@ function App() {
     selectedAvailable &&
     suggestions !== null;
   useEffect(() => {
-    if (!chat || chat.turns.at(-1)?.id.startsWith("pending-")) return;
-    const selected = chatSelection(agents, chat);
+    const previous = authoritativeSelectionChat.current;
+    if (!chat || !chat.turns.at(-1)?.id.startsWith("pending-")) authoritativeSelectionChat.current = chat;
+    const composer = { backend, model, effort };
+    const selected = reconcileChatSelection(agents, previous, chat, composer);
+    if (selected === composer) return;
     setBackend(selected.backend);
     setModel(selected.model);
     setEffort(selected.effort);
-    // Catalog refreshes must not discard an unsent model/agent choice.
-  }, [chat?.id, chat?.backend]);
+    // 目录刷新和本地选择不触发同步，只有已接受的会话设置变化才回填。
+  }, [chat]);
   useEffect(() => {
     if (!canCreate && chat && backend !== chat.backend) {
       const selected = chatSelection(agents, chat);
