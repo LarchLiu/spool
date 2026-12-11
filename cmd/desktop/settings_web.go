@@ -136,6 +136,7 @@ type settingsPerson struct {
 	Nickname      string `json:"nickname"`
 	Password      string `json:"password"`
 	Disabled      bool   `json:"disabled"`
+	Admin         *bool  `json:"admin,omitempty"`
 	RemoteDesktop bool   `json:"remote_desktop"`
 	ADBBridge     bool   `json:"adb_bridge"`
 }
@@ -150,6 +151,7 @@ type settingsSnapshot struct {
 	UpdatePreferences      workspace.UpdatePreferences            `json:"update_preferences"`
 	Status                 workspace.ServiceStatus                `json:"status"`
 	Users                  []workspace.User                       `json:"users"`
+	NewPersonAdmin         bool                                   `json:"new_person_admin"`
 	Projects               []settingsProject                      `json:"projects"`
 	Library                []library.Summary                      `json:"library"`
 	LibraryDetail          *settingsLibraryDetail                 `json:"library_detail,omitempty"`
@@ -421,6 +423,9 @@ func (s *desktopSettings) Snapshot(ctx context.Context) (settingsSnapshot, error
 		return v, err
 	}
 	if v.Users, err = store.Users(); err != nil {
+		return v, err
+	}
+	if v.NewPersonAdmin, err = store.DefaultNewUserAdmin(); err != nil {
 		return v, err
 	}
 	projects, err := store.Projects()
@@ -910,7 +915,7 @@ func (s *desktopSettings) Execute(ctx context.Context, command settingsCommand) 
 	case "save-person":
 		person := command.Person
 		var saved workspace.User
-		saved, err = store.SaveUser(workspace.UserInput{ID: person.ID, Username: person.Username, Nickname: person.Nickname, Password: person.Password, Disabled: person.Disabled, RemoteDesktop: person.RemoteDesktop, ADBBridge: person.ADBBridge})
+		saved, err = store.SaveUser(workspace.UserInput{ID: person.ID, Username: person.Username, Nickname: person.Nickname, Password: person.Password, Disabled: person.Disabled, Admin: person.Admin, RemoteDesktop: person.RemoteDesktop, ADBBridge: person.ADBBridge})
 		savedID = saved.ID
 	case "delete-person":
 		err = store.RemoveDisabledUser(command.Target)

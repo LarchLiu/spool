@@ -254,6 +254,7 @@ export type SettingsSnapshot = {
     };
   };
   users: Person[];
+  new_person_admin?: boolean;
   projects: ManagedProject[];
   library: LibrarySummary[];
   library_detail?: LibraryDetail;
@@ -458,16 +459,28 @@ export function subscribeSettingsVisibility(
     ) ?? (() => {})
   );
 }
-export function newPerson(): PersonDraft {
+export function newPerson(firstLocalPerson = false): PersonDraft {
   return {
     id: "",
     username: "",
     nickname: "",
     password: "",
     disabled: false,
+    admin: firstLocalPerson,
     remote_desktop: false,
     adb_bridge: false,
   };
+}
+export function personForSave(draft: PersonDraft, original: PersonDraft) {
+  const { admin, ...person } = draft;
+  // Preserve compatibility with older hosts for ordinary member edits. An
+  // explicit false is needed only to clear an existing administrator role.
+  const role = admin || original.admin ? { admin: !!admin } : {};
+  if (draft.source_server_id) {
+    const { id, disabled, remote_desktop, adb_bridge } = person;
+    return { id, disabled, remote_desktop, adb_bridge };
+  }
+  return { ...person, ...role };
 }
 export function newProject(): ManagedProject {
   return {

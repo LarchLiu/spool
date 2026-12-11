@@ -69,6 +69,7 @@ export function settingsPageDataEqual(
     case "People":
       return (
         a.users === b.users &&
+        a.new_person_admin === b.new_person_admin &&
         a.status.RemoteDesktopConnections === b.status.RemoteDesktopConnections
       );
     case "Projects":

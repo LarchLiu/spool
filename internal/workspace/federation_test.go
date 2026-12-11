@@ -456,6 +456,7 @@ func TestSaveFederationUserRejectsIdentityEditsWithoutRevokingSession(t *testing
 		t.Fatal(err)
 	}
 	user := identity.User
+	admin := true
 	for _, tc := range []struct {
 		name  string
 		input UserInput
@@ -463,6 +464,7 @@ func TestSaveFederationUserRejectsIdentityEditsWithoutRevokingSession(t *testing
 		{"username", UserInput{Username: "new-name"}},
 		{"display name", UserInput{Nickname: "Other name"}},
 		{"password", UserInput{Password: "new-test-password"}},
+		{"administrator", UserInput{Admin: &admin}},
 		{"mixed update", UserInput{Nickname: "Other name", Disabled: true, RemoteDesktop: true, ADBBridge: true}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

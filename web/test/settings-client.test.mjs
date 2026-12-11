@@ -6,6 +6,7 @@ import {
   settingsCallWith,
   subscribeSettingsSection,
   newPerson,
+  personForSave,
   newProject,
   projectDraft,
   projectMembers,
@@ -124,6 +125,42 @@ test("new entities do not share mutable state or passwords", () => {
   assert.deepEqual(second.member_upload, {});
   assert.equal(second.shared_local_chats, false);
   assert.equal(second.allow_external_files, true);
+});
+
+test("member roles default only for the first local person and survive compatible edits", () => {
+  assert.equal(newPerson().admin, false);
+  const first = newPerson(true);
+  assert.equal(first.admin, true);
+  assert.equal(personForSave(first, first).admin, true);
+  assert.equal(personForSave({ ...first, admin: false }, first).admin, false);
+
+  const ordinary = { ...newPerson(), id: "ordinary", nickname: "Ordinary" };
+  assert.equal("admin" in personForSave(ordinary, ordinary), false);
+  const legacy = { ...ordinary };
+  delete legacy.admin;
+  assert.equal("admin" in personForSave(legacy, legacy), false);
+  assert.equal(
+    personForSave({ ...ordinary, admin: true }, ordinary).admin,
+    true,
+  );
+  const administrator = { ...ordinary, admin: true };
+  assert.equal(
+    personForSave({ ...administrator, nickname: "Renamed" }, administrator)
+      .admin,
+    true,
+  );
+  assert.equal(
+    personForSave({ ...administrator, admin: false }, administrator).admin,
+    false,
+  );
+
+  const external = { ...ordinary, source_server_id: "source", admin: true };
+  assert.deepEqual(personForSave(external, external), {
+    id: external.id,
+    disabled: false,
+    remote_desktop: false,
+    adb_bridge: false,
+  });
 });
 
 test("project edit drafts are independent from polling snapshots and support legacy assignees", () => {

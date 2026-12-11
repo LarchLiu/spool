@@ -77,6 +77,7 @@ CREATE INDEX IF NOT EXISTS kanban_item_chats_session ON kanban_item_chats(sessio
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY,username TEXT NOT NULL UNIQUE COLLATE NOCASE,nickname TEXT NOT NULL,password_hash TEXT NOT NULL,disabled INTEGER NOT NULL DEFAULT 0,created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS deleted_users(user_id TEXT PRIMARY KEY REFERENCES users(id));
+CREATE TABLE IF NOT EXISTS user_administrators(user_id TEXT PRIMARY KEY REFERENCES users(id),enabled INTEGER NOT NULL DEFAULT 0 CHECK(enabled IN (0,1)));
 CREATE TABLE IF NOT EXISTS user_avatars(user_id TEXT PRIMARY KEY REFERENCES users(id),style TEXT NOT NULL,seed TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS user_remote_desktop(user_id TEXT PRIMARY KEY REFERENCES users(id),enabled INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS user_adb_bridge(user_id TEXT PRIMARY KEY REFERENCES users(id),enabled INTEGER NOT NULL DEFAULT 0);
@@ -192,6 +193,9 @@ func OpenStore(root string) (*Store, error) {
 	}
 	if err = kanban.InitializeNumbers(db); err != nil {
 		return fail(err)
+	}
+	if err = migrateUserAdministrators(db); err != nil {
+		return fail(fmt.Errorf("migrate user administrators: %w", err))
 	}
 	if _, err = db.Exec(kanbanChatLinkSchema); err != nil {
 		return fail(err)

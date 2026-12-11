@@ -46,6 +46,7 @@ func addUsers(root *command, out io.Writer) {
 	nickname := add.flags.String("nickname", "", "Display name; defaults to username")
 	remoteDesktop := add.flags.Bool("remote-desktop", false, "Grant access to the host desktop when remote desktop is enabled")
 	adbBridge := add.flags.Bool("adb-bridge", false, "Allow sharing Android devices with this host's adb when the ADB bridge is enabled")
+	admin := add.flags.Bool("admin", false, "Administrator role; defaults to true for the first local account (--admin=true/false)")
 	add.validate = func() error {
 		if err := required("username", *username); err != nil {
 			return err
@@ -59,25 +60,30 @@ func addUsers(root *command, out io.Writer) {
 			name = *username
 		}
 		password, _ := envRequired("SPOOL_NEW_PASSWORD")
-		v, err := s.Store.SaveUser(workspace.UserInput{Username: *username, Nickname: name, Password: password, RemoteDesktop: *remoteDesktop, ADBBridge: *adbBridge})
+		input := workspace.UserInput{Username: *username, Nickname: name, Password: password, RemoteDesktop: *remoteDesktop, ADBBridge: *adbBridge}
+		if changed(add, "admin") {
+			input.Admin = admin
+		}
+		v, err := s.Store.SaveUser(input)
 		if err != nil {
 			return err
 		}
 		return writeJSON(out, v)
 	}
-	update := c.add("update", "Change account details, password, remote desktop or ADB bridge access", "Only supplied fields change. Use --password to read the new password from SPOOL_NEW_PASSWORD.\nRemote desktop grants allow control of the host's full desktop, independently of project permissions.\nADB bridge grants let the user add Android devices to this host's adb, where every agent can use them.")
+	update := c.add("update", "Change account details, administrator role, password, remote desktop or ADB bridge access", "Only supplied fields change. Use --password to read the new password from SPOOL_NEW_PASSWORD.\nRemote desktop grants allow control of the host's full desktop, independently of project permissions.\nADB bridge grants let the user add Android devices to this host's adb, where every agent can use them.")
 	ref := update.flags.String("user", "", "Current username or ID (required)")
 	newName := update.flags.String("username", "", "New login name")
 	newNick := update.flags.String("nickname", "", "New display name")
 	password := update.flags.Bool("password", false, "Reset password from SPOOL_NEW_PASSWORD")
 	newRemoteDesktop := update.flags.Bool("remote-desktop", false, "Grant or revoke host desktop access (--remote-desktop=true/false)")
 	newADBBridge := update.flags.Bool("adb-bridge", false, "Grant or revoke sharing Android devices with this host's adb (--adb-bridge=true/false)")
+	newAdmin := update.flags.Bool("admin", false, "Grant or revoke the administrator role for a local account (--admin=true/false)")
 	update.validate = func() error {
 		if err := required("user", *ref); err != nil {
 			return err
 		}
-		if !changed(update, "username") && !changed(update, "nickname") && !*password && !changed(update, "remote-desktop") && !changed(update, "adb-bridge") {
-			return usage("supply --username, --nickname, --password, --remote-desktop or --adb-bridge")
+		if !changed(update, "username") && !changed(update, "nickname") && !*password && !changed(update, "remote-desktop") && !changed(update, "adb-bridge") && !changed(update, "admin") {
+			return usage("supply --username, --nickname, --password, --admin, --remote-desktop or --adb-bridge")
 		}
 		if *password {
 			_, err := envRequired("SPOOL_NEW_PASSWORD")
@@ -94,6 +100,9 @@ func addUsers(root *command, out io.Writer) {
 			return fmt.Errorf("federated usernames, display names and passwords cannot be edited locally")
 		}
 		v := userInput(u)
+		if changed(update, "admin") {
+			v.Admin = newAdmin
+		}
 		if changed(update, "username") {
 			v.Username = *newName
 		}

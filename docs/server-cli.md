@@ -253,7 +253,7 @@ across recordings.
 | --- | --- |
 | `config show`, `config set` | HTTP, public origin, idle timeout, history cache, proxy, Tailscale, Relay and remote desktop settings |
 | `voxl status/install` | Local remote desktop helper installation, upgrades and saved enablement |
-| `user list/add/update/enable/disable` | Login accounts, password resets and remote desktop grants |
+| `user list/add/update/enable/disable` | Login accounts, administrator roles (`--admin=true/false`), password resets and device grants |
 | `project list/show/add/update/archive/unarchive` | Local directories, sharing and file access |
 | `project member set/remove` | Individual membership, shared/personal chat permissions and file upload grants |
 | `agent list/set/refresh` | Codex/Claude enablement, executable paths and discovery |
@@ -264,6 +264,9 @@ across recordings.
 
 Use command help for every available option and its defaults. For optional local
 speaker labels on finished meetings, see [Meeting speaker diarization](#meeting-speaker-diarization).
+The first local account defaults to administrator; upgrades initialize the earliest
+remaining local account by creation time once. Later role changes survive startup.
+See [member and administrator configuration](members.zh-CN.md) for migration and access boundaries.
 Project selectors
 accept an ID or an unambiguous name. User selectors accept a username or ID.
 `project list` includes local paths, member IDs and the `member_access`,

@@ -28,6 +28,7 @@ type User struct {
 	Username         string `json:"username"`
 	Nickname         string `json:"nickname"`
 	Disabled         bool   `json:"disabled"`
+	Admin            bool   `json:"admin"`
 	CreatedAt        int64  `json:"created_at"`
 	Avatar           Avatar `json:"avatar"`
 	RemoteDesktop    bool   `json:"remote_desktop"`
@@ -42,6 +43,7 @@ type UserInput struct {
 	Nickname      string
 	Password      string
 	Disabled      bool
+	Admin         *bool // Nil preserves the role, or defaults the first local user to admin.
 	RemoteDesktop bool
 	ADBBridge     bool
 }
@@ -246,7 +248,7 @@ func (s *Store) setHistoryCacheMiB(size int) {
 }
 
 func (s *Store) Users() ([]User, error) {
-	rows, err := s.db.Query(`SELECT u.id,u.username,u.nickname,u.disabled,u.created_at,COALESCE(a.style,?),COALESCE(a.seed,''),COALESCE(rd.enabled,0),COALESCE(ab.enabled,0),COALESCE(fu.peer_id,''),COALESCE(json_extract(fp.config,'$.name'),''),COALESCE(fu.subject,'') FROM users u LEFT JOIN user_avatars a ON a.user_id=u.id LEFT JOIN user_remote_desktop rd ON rd.user_id=u.id LEFT JOIN user_adb_bridge ab ON ab.user_id=u.id LEFT JOIN federation_users fu ON fu.user_id=u.id LEFT JOIN federation_peers fp ON fp.id=fu.peer_id WHERE NOT EXISTS(SELECT 1 FROM deleted_users WHERE user_id=u.id) ORDER BY u.username`, DefaultAvatar().Style)
+	rows, err := s.db.Query(`SELECT u.id,u.username,u.nickname,u.disabled,u.created_at,COALESCE(a.style,?),COALESCE(a.seed,''),COALESCE(rd.enabled,0),COALESCE(ab.enabled,0),COALESCE(fu.peer_id,''),COALESCE(json_extract(fp.config,'$.name'),''),COALESCE(fu.subject,''),COALESCE(admin.enabled,0) FROM users u LEFT JOIN user_avatars a ON a.user_id=u.id LEFT JOIN user_remote_desktop rd ON rd.user_id=u.id LEFT JOIN user_adb_bridge ab ON ab.user_id=u.id LEFT JOIN federation_users fu ON fu.user_id=u.id LEFT JOIN federation_peers fp ON fp.id=fu.peer_id LEFT JOIN user_administrators admin ON admin.user_id=u.id WHERE NOT EXISTS(SELECT 1 FROM deleted_users WHERE user_id=u.id) ORDER BY u.username`, DefaultAvatar().Style)
 	if err != nil {
 		return nil, err
 	}
@@ -254,7 +256,7 @@ func (s *Store) Users() ([]User, error) {
 	out := []User{}
 	for rows.Next() {
 		var v User
-		if err = rows.Scan(&v.ID, &v.Username, &v.Nickname, &v.Disabled, &v.CreatedAt, &v.Avatar.Style, &v.Avatar.Seed, &v.RemoteDesktop, &v.ADBBridge, &v.SourceServerID, &v.SourceServerName, &v.SourceUserID); err != nil {
+		if err = rows.Scan(&v.ID, &v.Username, &v.Nickname, &v.Disabled, &v.CreatedAt, &v.Avatar.Style, &v.Avatar.Seed, &v.RemoteDesktop, &v.ADBBridge, &v.SourceServerID, &v.SourceServerName, &v.SourceUserID, &v.Admin); err != nil {
 			return nil, err
 		}
 		out = append(out, v)
@@ -308,9 +310,14 @@ func (s *Store) saveUserWithPasswordCost(v UserInput, passwordCost int) (User, e
 		return User{}, err
 	}
 	defer tx.Rollback()
+	var admin bool
 	if v.ID == "" {
 		if hash == "" {
 			return User{}, fmt.Errorf("password is required for new users")
+		}
+		admin, err = defaultNewUserAdmin(tx.QueryRow)
+		if err != nil {
+			return User{}, err
 		}
 		v.ID = chatmodel.NewID()
 		_, err = tx.Exec(`INSERT INTO users VALUES(?,?,?,?,?,?)`, v.ID, v.Username, v.Nickname, hash, v.Disabled, now)
@@ -319,7 +326,7 @@ func (s *Store) saveUserWithPasswordCost(v UserInput, passwordCost int) (User, e
 			return User{}, fmt.Errorf("invalid user ID")
 		}
 		var existing string
-		if err = tx.QueryRow(`SELECT password_hash,created_at FROM users WHERE id=? AND NOT EXISTS(SELECT 1 FROM deleted_users WHERE user_id=users.id)`, v.ID).Scan(&existing, &now); err != nil {
+		if err = tx.QueryRow(`SELECT password_hash,created_at,COALESCE((SELECT enabled FROM user_administrators WHERE user_id=users.id),0) FROM users WHERE id=? AND NOT EXISTS(SELECT 1 FROM deleted_users WHERE user_id=users.id)`, v.ID).Scan(&existing, &now, &admin); err != nil {
 			return User{}, err
 		}
 		if hash == "" {
@@ -334,6 +341,12 @@ func (s *Store) saveUserWithPasswordCost(v UserInput, passwordCost int) (User, e
 		}
 	}
 	if err != nil {
+		return User{}, err
+	}
+	if v.Admin != nil {
+		admin = *v.Admin
+	}
+	if _, err = tx.Exec(`INSERT INTO user_administrators(user_id,enabled) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET enabled=excluded.enabled`, v.ID, admin); err != nil {
 		return User{}, err
 	}
 	if _, err = tx.Exec(`INSERT INTO user_remote_desktop(user_id,enabled) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET enabled=excluded.enabled`, v.ID, v.RemoteDesktop); err != nil {
@@ -356,7 +369,7 @@ func (s *Store) saveUserWithPasswordCost(v UserInput, passwordCost int) (User, e
 	}
 	err = tx.Commit()
 	s.notify(err, changeNavigation|changePresence|changeAuth|changeProfiles)
-	return User{ID: v.ID, Username: v.Username, Nickname: v.Nickname, Disabled: v.Disabled, CreatedAt: now, Avatar: avatar, RemoteDesktop: v.RemoteDesktop, ADBBridge: v.ADBBridge}, err
+	return User{ID: v.ID, Username: v.Username, Nickname: v.Nickname, Disabled: v.Disabled, Admin: admin, CreatedAt: now, Avatar: avatar, RemoteDesktop: v.RemoteDesktop, ADBBridge: v.ADBBridge}, err
 }
 func (s *Store) DeleteUser(id string) error {
 	tx, err := s.db.Begin()

@@ -92,6 +92,7 @@ test("page dependencies distinguish presence, membership, settings and appearanc
     ],
     [(next) => (next.library[0].enabled = false), ["Library", "Projects"]],
     [(next) => (next.library[0].revision = "rev-two"), ["Library", "Projects"]],
+    [(next) => (next.new_person_admin = true), ["People"]],
     [(next) => (next.library_detail = { id: "mcp-one", mcp: { command: "local" } }), []],
     [(next) => next.status.Online.push({ id: "person" }), ["Online"]],
     [

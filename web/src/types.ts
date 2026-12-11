@@ -4,6 +4,7 @@ import type { NamedPerson } from "./user-name";
 export type Backend = "codex" | "claude";
 export type User = NamedPerson & {
   username: string;
+  admin?: boolean;
   avatar?: AvatarConfig;
 };
 export type LibrarySummary = {

@@ -21,7 +21,7 @@ Wiki 已提供六项会话操作：创建、更新、修订、重新生成、询
 
 ## 用户角色与权限矩阵
 
-系统没有在账号上设置“管理员、运营、普通用户”等固定业务角色字段。以下角色按操作入口与实际授权归纳；主机管理者通过 Desktop 管理页面或服务器管理命令配置账号、项目和连接。[ref: internal/workspace/management.go:25] [ref: cmd/desktop/settings_web.go:694] [ref: cmd/server/cli_users.go:34]
+本地账号支持可配置的管理员标记，首个本地成员默认启用；升级时一次性按创建时间选择最早的未删除本地成员。管理员角色与项目、设备授权分别保存。以下操作角色仍按入口与实际授权归纳；主机管理者通过 Desktop 管理页面或服务器管理命令配置账号、项目和连接。参见[成员与管理员配置](../members.zh-CN.md)。[ref: internal/workspace/management.go:25] [ref: internal/workspace/user_administrators.go:20] [ref: cmd/server/cli_users.go:34]
 
 | 参与角色 | 核心职责 | 能力边界 | 依据 |
 | --- | --- | --- | --- |

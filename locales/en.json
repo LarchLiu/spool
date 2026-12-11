@@ -708,6 +708,7 @@
   "Personal": "Personal",
   "System": "System",
   "Administrator": "Administrator",
+  "The first local person is an administrator by default.": "The first local person is an administrator by default.",
   "Project": "Project",
   "Create a person first to grant project access.": "Create a user first to grant project access.",
   "Resolved executable": "Resolved executable",

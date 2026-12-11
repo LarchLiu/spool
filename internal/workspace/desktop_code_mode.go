@@ -52,7 +52,7 @@ func (s *Service) ConfigureDesktopCodeMode(version string, confirm func(context.
 // SetDesktopCodeModeSession accepts the current HttpOnly cookie read from
 // Desktop's native WebView cookie store, never a user ID or a frontend hint.
 // Desktop Settings authority belongs to the person operating the native app;
-// the workspace account schema has no host-administrator role.
+// the member administrator flag does not replace this native session binding.
 func (s *Service) SetDesktopCodeModeSession(token string) {
 	hash := ""
 	if token != "" && len(token) <= 128 {

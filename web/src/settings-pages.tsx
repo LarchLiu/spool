@@ -19,6 +19,7 @@ import { UserAvatar } from "./user-avatar";
 import { languages, type UIPreferences } from "./preferences";
 import {
   newPerson,
+  personForSave,
   settingsCall,
   type PersonDraft,
   type Person,
@@ -946,6 +947,17 @@ export function PeoplePage({ data, run, t }: PageProps) {
     const person = data.users.find((person) => person.id === id);
     if (person) edit({ ...person, password: "" });
   };
+  const administratorIcon = (person: Person) =>
+    person.admin && (
+      <span
+        className="settings-person-remote-icon"
+        role="img"
+        aria-label={t("Administrator")}
+        title={t("Administrator")}
+      >
+        <ShieldCheck size={17} aria-hidden="true" />
+      </span>
+    );
   const disabledItem = (person: Person) => ({
     id: person.id,
     title: userName(person),
@@ -959,18 +971,21 @@ export function PeoplePage({ data, run, t }: PageProps) {
       .join(" · "),
     icon: <UserAvatar person={person} size={34} />,
     action: (
-      <button
-        type="button"
-        className="settings-destructive"
-        disabled={deletePending}
-        aria-label={t("Delete person {name}", {
-          name: userName(person),
-        })}
-        onClick={() => setDeleting(person.id)}
-      >
-        <Trash2 size={15} aria-hidden="true" />
-        {t("Delete")}
-      </button>
+      <div className="settings-person-remote">
+        {administratorIcon(person)}
+        <button
+          type="button"
+          className="settings-destructive"
+          disabled={deletePending}
+          aria-label={t("Delete person {name}", {
+            name: userName(person),
+          })}
+          onClick={() => setDeleting(person.id)}
+        >
+          <Trash2 size={15} aria-hidden="true" />
+          {t("Delete")}
+        </button>
+      </div>
     ),
     details: deleting === person.id && (
       <div
@@ -1026,10 +1041,9 @@ export function PeoplePage({ data, run, t }: PageProps) {
     setEditing(true);
   };
   const save = async () => {
-    const { id, disabled, remote_desktop, adb_bridge } = draft;
     const next = await run({
       kind: "save-person",
-      person: source ? { id, disabled, remote_desktop, adb_bridge } : draft,
+      person: personForSave(draft, original),
     });
     const person = next?.users.find((person) => person.id === next.saved_id);
     if (person) edit({ ...person, password: "" });
@@ -1075,8 +1089,11 @@ export function PeoplePage({ data, run, t }: PageProps) {
                 })
               : person.username,
             status: person.source_server_id ? t("Federated sign-in") : "",
-            action: (person.remote_desktop || person.adb_bridge) && (
+            action: (person.admin ||
+              person.remote_desktop ||
+              person.adb_bridge) && (
               <div className="settings-person-remote">
+                {administratorIcon(person)}
                 {person.adb_bridge && (
                   <span
                     className="settings-person-remote-icon"
@@ -1140,7 +1157,7 @@ export function PeoplePage({ data, run, t }: PageProps) {
               type="button"
               className="settings-primary"
               data-new-entity
-              onClick={() => edit(newPerson())}
+              onClick={() => edit(newPerson(data.new_person_admin ?? false))}
             >
               <Plus size={15} />
               {t("New person")}
@@ -1222,6 +1239,18 @@ export function PeoplePage({ data, run, t }: PageProps) {
                 />
               </Row>
             </>
+          )}
+          {!source && (
+            <Row
+              title={t("Administrator")}
+              help={t("The first local person is an administrator by default.")}
+            >
+              <Toggle
+                label={t("Administrator")}
+                value={!!draft.admin}
+                onChange={(admin) => setDraft({ ...draft, admin })}
+              />
+            </Row>
           )}
           <Row
             title={t("Allow remote desktop connection")}

@@ -212,6 +212,9 @@ func (s *Store) federationRefresh(peer FederationPeer, ref string, started time.
 }
 
 func (s *Store) saveFederationUser(input UserInput, source string) (User, error) {
+	if input.Admin != nil && *input.Admin {
+		return User{}, errors.New("Only local accounts can be administrators")
+	}
 	if input.Password != "" {
 		return User{}, errors.New("external users cannot be assigned a password")
 	}

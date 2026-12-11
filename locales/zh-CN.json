@@ -708,6 +708,7 @@
   "Personal": "个人",
   "System": "系统",
   "Administrator": "管理员",
+  "The first local person is an administrator by default.": "第一个创建的本地成员默认为管理员。",
   "Project": "项目",
   "Create a person first to grant project access.": "请先创建成员，再分配项目权限。",
   "Resolved executable": "实际可执行文件",
