@@ -9,6 +9,7 @@ import {
   Network,
   Radio,
   RefreshCw,
+  Repeat,
   Server,
   ShieldCheck,
   SlidersHorizontal,
@@ -87,7 +88,7 @@ const SettingsPageBody = memo(
 
 const icons = {
   Service: Server,
-  "Server trust": ShieldCheck,
+  "Server trust": Repeat,
   People: Users,
   Projects: FolderOpen,
   Library,

@@ -15,6 +15,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { AgentIcon } from "./agent-icon";
+import { TailscaleIcon } from "./tailscale-icon";
 import { UserAvatar } from "./user-avatar";
 import { languages, type UIPreferences } from "./preferences";
 import {
@@ -157,7 +158,7 @@ export function NetworkPage({ data, run, t }: PageProps) {
 const serviceTabs = [
   { key: "web", label: "Web", icon: Globe },
   { key: "relay", label: "Relay", icon: Radio },
-  { key: "tsnet", label: "Tailscale", icon: ShieldCheck },
+  { key: "tsnet", label: "Tailscale", icon: TailscaleIcon },
   { key: "desktop", label: "Remote desktop", icon: MonitorUp },
   { key: "asr", label: "Voice input", icon: Mic },
   { key: "adb", label: "ADB bridge", icon: Smartphone },
