@@ -98,6 +98,21 @@ public class NativeMessageTest {
         }
     }
 
+    @Test public void unterminatedSvgOpeningsNearMessageLimitPreserveTheirSource() {
+        org.commonmark.parser.Parser parser = org.commonmark.parser.Parser.builder()
+                .includeSourceSpans(org.commonmark.parser.IncludeSourceSpans.BLOCKS_AND_INLINES).build();
+        String tail = "<svg>".repeat(128 * 1024 / 5);
+        assertEquals(tail, NativeUserMarkdown.source(tail, parser));
+        String svg = "<svg viewBox=\"0 0 24 24\"><path d=\"M3 7h18\" /></svg>";
+        String source = svg + "\n\n" + tail;
+        assertEquals("\n\n```svg\n" + svg + "\n```\n\n\n\n" + tail, NativeUserMarkdown.source(source, parser));
+        try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
+            NativeUi ui = new NativeUi(controller.get(), false, "en");
+            NativeMessage message = new NativeMessage(ui, source, true, "User", 0, false, ignored -> fail());
+            assertNotNull(sourceView(message.content, svg));
+        }
+    }
+
     @Test public void filteredEmptyInputHidesUserRowsButTextFilesAndImagesRemainVisible() throws Exception {
         JSONArray empty = new JSONArray();
         assertFalse(NativeUserRow.hasContent("", empty, empty, 0, 0));

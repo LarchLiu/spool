@@ -18,16 +18,19 @@ export function userMessageMarkdown(source: string): string {
   collect(fromMarkdown(source));
   let result = "";
   let cursor = 0;
+  let codeIndex = 0;
   for (let match; (match = opening.exec(source));) {
     const start = match.index;
-    if (code.some((range) => start >= range.start && start < range.end))
-      continue;
-    const escapes = source.slice(0, start).match(/\\+$/)?.[0].length ?? 0;
+    while (codeIndex < code.length && code[codeIndex].end <= start) codeIndex++;
+    if (codeIndex < code.length && code[codeIndex].start <= start) continue;
+    let escapes = 0;
+    for (let i = start - 1; i >= 0 && source[i] === "\\"; i--) escapes++;
     if (escapes % 2) continue;
     const closing = /<\/svg\s*>/gi;
     closing.lastIndex = opening.lastIndex;
     const end = closing.exec(source);
-    if (!end) continue;
+    // 后面没有闭合标签时，后续 opening 也不可能找到，不重复扫描后缀。
+    if (!end) break;
     const stop = closing.lastIndex;
     const svg = source.slice(start, stop);
     let fenceLength = 3;

@@ -19,18 +19,18 @@ final class NativeUserMarkdown {
         List<int[]> code = new ArrayList<>();
         collect(parser.parse(source), code);
         StringBuilder result = new StringBuilder();
-        int cursor = 0, scan = 0;
+        int cursor = 0, scan = 0, codeIndex = 0;
         while (opening.find(scan)) {
             int start = opening.start();
             scan = opening.end();
-            boolean excluded = false;
-            for (int[] range : code) if (start >= range[0] && start < range[1]) { excluded = true; break; }
-            if (excluded) continue;
+            while (codeIndex < code.size() && code.get(codeIndex)[1] <= start) codeIndex++;
+            if (codeIndex < code.size() && code.get(codeIndex)[0] <= start) continue;
             int escapes = 0;
             for (int i = start - 1; i >= 0 && source.charAt(i) == '\\'; i--) escapes++;
             if (escapes % 2 != 0) continue;
             Matcher closing = CLOSE.matcher(source);
-            if (!closing.find(scan)) continue;
+            // 后面没有闭合标签时，后续 opening 也不可能找到。
+            if (!closing.find(scan)) break;
             int stop = closing.end();
             String svg = source.substring(start, stop);
             int length = 3;

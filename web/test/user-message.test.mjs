@@ -148,6 +148,24 @@ test("SVG source handling preserves existing code, escaped markup and fence char
   assert.equal((html.match(/class="markdown-code-block"/g) || []).length, 1);
 });
 
+test("unterminated SVG openings near the message limit preserve their source", () => {
+  const tail = "<svg>".repeat(Math.floor((128 * 1024) / 5));
+  assert.equal(userMessageMarkdown(tail), tail);
+  const svg = '<svg viewBox="0 0 24 24"><path d="M3 7h18" /></svg>';
+  const source = svg + "\n\n" + tail;
+  const prepared = userMessageMarkdown(source);
+  assert.equal(prepared, `\n\n\`\`\`svg\n${svg}\n\`\`\`\n\n\n\n${tail}`);
+  const html = renderToStaticMarkup(
+    createElement(UserMessage, { text: source, t: (key) => key }),
+  );
+  assert.equal((html.match(/class="markdown-code-block"/g) || []).length, 1);
+  assert.ok(
+    html.includes(renderToStaticMarkup(createElement(Fragment, null, svg))),
+  );
+  assert.equal((html.match(/&lt;svg&gt;/g) || []).length, tail.length / 5);
+  assert.equal(html.includes(svg), false);
+});
+
 test("only messages taller than eight lines overflow, allowing for pixel rounding", async (t) => {
   for (const [height, expected] of [
     [24, false],
