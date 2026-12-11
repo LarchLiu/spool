@@ -1303,7 +1303,7 @@
   "Connection path": "接続経路",
   "LAN direct": "LAN 直接接続",
   "Public relay": "パブリックリレー",
-  "Pair Android phone": "Pair Android phone",
+  "Device pairing": "デバイスのペアリング",
   "Relay registration token": "Relay registration token",
   "Registration token saved locally.": "Registration token saved locally.",
   "Register this Spool server with the relay. Leave empty if automatic registration is allowed.": "この Spool サーバーをリレーに登録するためのトークンです。自動登録が許可されている場合は空欄にできます。",

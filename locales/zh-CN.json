@@ -1303,7 +1303,7 @@
   "Connection path": "连接方式",
   "LAN direct": "局域网直连",
   "Public relay": "公网中继",
-  "Pair Android phone": "配对 Android 手机",
+  "Device pairing": "设备配对",
   "Relay registration token": "中继注册令牌",
   "Registration token saved locally.": "注册令牌已保存在本机。",
   "Register this Spool server with the relay. Leave empty if automatic registration is allowed.": "用于将本机 Spool Server 注册到中继；中继允许自动注册时可留空。",
