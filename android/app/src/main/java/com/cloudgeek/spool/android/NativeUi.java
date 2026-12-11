@@ -398,7 +398,7 @@ final class NativeUi extends WebPalette {
     static final class IconButton extends ImageView {
         private final NativeUi ui;
         private String kind;
-        private final int size;
+        private int size;
         private final boolean send;
         private android.animation.ValueAnimator spin;
         private float glyphRotation;
@@ -411,8 +411,12 @@ final class NativeUi extends WebPalette {
             setKind(kind);
         }
         void setKind(String kind) {
-            if (kind.equals(this.kind)) return;
+            setKind(kind, size);
+        }
+        void setKind(String kind, int size) {
+            if (kind.equals(this.kind) && size == this.size) return;
             this.kind = kind;
+            this.size = size;
             int glyphSize = send ? kind.equals("stop") ? 14 : kind.equals("spinner") ? 18 : 20 : size;
             setImageDrawable(NativeIcons.drawable(ui.context, kind, send ? 0xffffffff : ui.muted, ui.dp(glyphSize)));
             // CENTER uses intrinsic size; FIT_CENTER respects the requested CSS glyph size.
@@ -765,7 +769,7 @@ final class NativeUi extends WebPalette {
                 voiceBar = new NativeVoiceBar(NativeUi.this, cancelVoice, playVoice);
                 voiceBar.setVisibility(GONE);
                 box.addView(voiceBar, new LinearLayout.LayoutParams(-1, -2));
-                voice = icon("mic", 18, t("Switch to voice input"), toggleVoice);
+                voice = icon("voice-message", 20, t("Switch to voice input"), toggleVoice);
                 voice.setVisibility(GONE);
             } else {
                 voiceBar = null;
@@ -843,7 +847,7 @@ final class NativeUi extends WebPalette {
             voiceMic = mode && !recording && !hasVoiceClip;
             voiceFinishing = recording;
             voice.setVisibility(available ? VISIBLE : GONE);
-            voice.setKind(mode ? "keyboard" : "mic");
+            voice.setKind(mode ? "keyboard" : "voice-message", mode ? 18 : 20);
             voice.setContentDescription(t(mode ? "Switch to text input" : "Switch to voice input"));
             voiceBar.bind(mode, recording, clip);
             input.setVisibility(mode ? GONE : VISIBLE);

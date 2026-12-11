@@ -3,7 +3,7 @@ package com.cloudgeek.spool.android;
 import android.content.Context;
 import android.graphics.drawable.Drawable;
 
-/** Generated from the Web client's Lucide and LobeHub SVGs; see android/THIRD_PARTY_NOTICES. */
+/** Generated from shared Web icons; see android/THIRD_PARTY_NOTICES. */
 final class NativeIcons {
     static Drawable drawable(Context context, String name, int color, int size) {
         int resource;
@@ -56,6 +56,7 @@ final class NativeIcons {
             case "play": resource = R.drawable.web_icon_play; break;
             case "pause": resource = R.drawable.web_icon_pause; break;
             case "mic": resource = R.drawable.web_icon_mic; break;
+            case "voice_message": resource = R.drawable.web_icon_voice_message; break;
             case "voice_play": resource = R.drawable.web_icon_voice_play; break;
             case "voice_pause": resource = R.drawable.web_icon_voice_pause; break;
             case "file_code": resource = R.drawable.web_icon_file_code; break;

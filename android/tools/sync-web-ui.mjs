@@ -6,11 +6,12 @@ import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
 import { labMix } from './css-lab.mjs';
+import { VoiceMessageIcon } from '../../web/src/voice-message-icon.tsx';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const require = createRequire(path.join(root, 'web/package.json'));
 const React = require('react');
 const { renderToStaticMarkup } = require('react-dom/server');
-const lucide = require('lucide-react');
+const lucide = { ...require('lucide-react'), VoiceMessageIcon };
 const postcss = require('postcss');
 const check = process.argv.includes('--check');
 const generated = [];
@@ -33,7 +34,7 @@ const icons = {
   plus:'Plus', square_pen:'SquarePen', folder:'Folder', folder_open:'FolderOpen', files:'PanelRightOpen', file_list:'FolderTree',
   project_folder:'Folder', project_folder_open:'FolderOpen', columns:'Columns3', hash:'Hash', audio_lines:'AudioLines', list_todo:'ListTodo', list_tree:'ListTree',messages_square:'MessagesSquare',
   people:'Users', user_plus:'UserPlus', attach:'Paperclip', bell:'Bell', settings:'Settings2', settings_gear:'Settings', file_text:'FileText', clipboard_list:'ClipboardList', play:'Play', pause:'Pause', mic:'Mic',
-  voice_play:'Play', voice_pause:'Pause',
+  voice_message:'VoiceMessageIcon', voice_play:'Play', voice_pause:'Pause',
   file_code:'FileCode2', chevron_down:'ChevronDown', chevron_up:'ChevronUp',
   chevron_left:'ChevronLeft', chevron_right:'ChevronRight', download:'Download', upload:'Upload', log_out:'LogOut', key_round:'KeyRound', scan_qr_code:'ScanQrCode',
   monitor:'Monitor', monitor_up:'MonitorUp', smartphone:'Smartphone', palette:'Palette', sun:'Sun', moon:'Moon', check:'Check', command:'Command',
@@ -103,7 +104,7 @@ function vector(svg, filled=false, stroked=!filled) {
 }
 for (const [key,name] of Object.entries(icons))
   write(`android/app/src/main/res/drawable/web_icon_${key}.xml`, vector(renderToStaticMarkup(React.createElement(lucide[name],
-    key.startsWith('project_') ? {strokeWidth:1.4} : ['brain','wrench','workflow','bot','terminal','globe','list','book_open','file_pen','file_plus','file_x'].includes(key) ? {strokeWidth:1.6} : {})), key==='stop'||key.startsWith('voice_'), !key.startsWith('voice_')));
+    key.startsWith('project_') ? {strokeWidth:1.4} : ['brain','wrench','workflow','bot','terminal','globe','list','book_open','file_pen','file_plus','file_x'].includes(key) ? {strokeWidth:1.6} : {})), ['stop','voice_play','voice_pause'].includes(key), !['voice_play','voice_pause'].includes(key)));
 for (const name of ['Codex','Claude']) {
   const source=path.join(root,`web/node_modules/@lobehub/icons/es/${name}/components`);
   const module=fs.existsSync(path.join(source,'Mono.mjs')) ? 'Mono.mjs' : 'Mono.js';
@@ -129,7 +130,7 @@ for(const symbol of tree.getBuiltInSpriteSheet('standard').matchAll(/<symbol\b([
 const treeMap=map=>Object.entries(map).filter(([,token])=>tree.STANDARD_TIER_TOKENS.has(token));
 const javaCases=map=>treeMap(map).map(([key,token])=>`            case ${JSON.stringify(key.toLowerCase())}: return "tree-${token}";`).join('\n');
 write('android/app/src/main/java/com/cloudgeek/spool/android/NativeTreeIcons.java',`package com.cloudgeek.spool.android;\n\n/** Generated from Pierre Trees' standard icon resolver and exact SVG sprite. */\nfinal class NativeTreeIcons {\n    static String file(String path) {\n        String name = path.substring(path.lastIndexOf('/') + 1).toLowerCase(java.util.Locale.ROOT);\n        switch (name) {\n${javaCases(tree.BUILT_IN_FILE_NAME_TOKENS)}\n            default: break;\n        }\n        for (int dot = name.indexOf('.'); dot >= 0; dot = name.indexOf('.', dot + 1)) {\n            switch (name.substring(dot + 1)) {\n${javaCases(tree.BUILT_IN_FILE_EXTENSION_TOKENS)}\n                default: break;\n            }\n        }\n        return "tree-default";\n    }\n}\n`);
-write('android/app/src/main/java/com/cloudgeek/spool/android/NativeIcons.java', `package com.cloudgeek.spool.android;\n\nimport android.content.Context;\nimport android.graphics.drawable.Drawable;\n\n/** Generated from the Web client's Lucide and LobeHub SVGs; see android/THIRD_PARTY_NOTICES. */\nfinal class NativeIcons {\n    static Drawable drawable(Context context, String name, int color, int size) {\n        int resource;\n        switch (name.replace('-', '_')) {\n${Object.keys(icons).map(key => `            case "${key}": resource = R.drawable.web_icon_${key}; break;`).join('\n')}\n            default: throw new IllegalArgumentException("Unknown Web icon: " + name);\n        }\n        Drawable icon = context.getDrawable(resource).mutate();\n        icon.setTint(color);\n        icon.setBounds(0, 0, size, size);\n        return icon;\n    }\n}\n`);
+write('android/app/src/main/java/com/cloudgeek/spool/android/NativeIcons.java', `package com.cloudgeek.spool.android;\n\nimport android.content.Context;\nimport android.graphics.drawable.Drawable;\n\n/** Generated from shared Web icons; see android/THIRD_PARTY_NOTICES. */\nfinal class NativeIcons {\n    static Drawable drawable(Context context, String name, int color, int size) {\n        int resource;\n        switch (name.replace('-', '_')) {\n${Object.keys(icons).map(key => `            case "${key}": resource = R.drawable.web_icon_${key}; break;`).join('\n')}\n            default: throw new IllegalArgumentException("Unknown Web icon: " + name);\n        }\n        Drawable icon = context.getDrawable(resource).mutate();\n        icon.setTint(color);\n        icon.setBounds(0, 0, size, size);\n        return icon;\n    }\n}\n`);
 const css=postcss.parse(fs.readFileSync(path.join(root,'web/src/style.css'),'utf8'));
 function palette(selector) {
   const result={};

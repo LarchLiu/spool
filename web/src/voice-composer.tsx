@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode } from "react";
-import { Keyboard, Mic, X } from "lucide-react";
+import { Keyboard, X } from "lucide-react";
 import type { Translator } from "./i18n";
+import { VoiceMessageIcon } from "./voice-message-icon";
 import {
   VOICE_MAX_DURATION_MS,
   VOICE_MIN_DURATION_MS,
@@ -221,7 +222,7 @@ export function ComposerInputModeButton({ voice, onClick, t }: {
   const label = t(voice ? "Switch to text input" : "Switch to voice input");
   return (
     <button type="button" className="icon composer-mode-toggle" aria-label={label} title={label} onClick={onClick}>
-      {voice ? <Keyboard size={18} /> : <Mic size={18} />}
+      {voice ? <Keyboard size={18} /> : <VoiceMessageIcon size={20} />}
     </button>
   );
 }
