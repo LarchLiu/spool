@@ -708,6 +708,7 @@
   "Personal": "個人",
   "System": "システム",
   "Administrator": "管理者",
+  "Update queued. Waiting for all chats to finish.": "更新は待機中です。すべてのチャットの完了を待っています。",
   "The first local person is an administrator by default.": "最初に作成したローカルメンバーは、デフォルトで管理者になります。",
   "Project": "プロジェクト",
   "Create a person first to grant project access.": "まずユーザーを作成して、プロジェクトへのアクセスを許可してください。",

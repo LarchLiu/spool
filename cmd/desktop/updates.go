@@ -39,6 +39,13 @@ func (p *panel) initUpdates() {
 		Acquire: p.service.AcquireUpdate,
 		Events:  p.service.UpdateEvents(),
 		Restart: func() { p.window.Update(p.autoRestartForUpdate) },
+		RequestedRestart: func(prepare func() (func(), error)) {
+			p.window.Update(func() {
+				if !p.quitting && p.updateRelease == nil {
+					_ = p.restartForUpdateWith(prepare)
+				}
+			})
+		},
 		ReleaseNotes: func(ctx context.Context, current, target string) ([]appupdate.ReleaseNotes, error) {
 			return appupdate.FetchReleaseNotes(ctx, http.DefaultClient, appupdate.Repository(), current, target)
 		},
@@ -97,8 +104,10 @@ func (p *panel) updatesView(c *ui.Context) {
 		if state.Total > 0 {
 			ui.Text(c, fmt.Sprintf("%.0f%% (%d / %d MB)", float64(state.Downloaded)*100/float64(state.Total), state.Downloaded/(1024*1024), state.Total/(1024*1024))).FontSize(12)
 		}
+	case state.RequestedVersion != "" && !state.Installed:
+		ui.Text(c, p.tr("Update queued. Waiting for all chats to finish.")).Wrap()
 	case state.Installed:
-		if p.updatePreferences.AutomaticInstalls {
+		if p.updatePreferences.AutomaticInstalls || state.RequestedRestart {
 			ui.Text(c, p.tr("Update installed. The app will restart automatically when no chats are running.")).Wrap()
 		} else {
 			ui.Text(c, p.tr("Update installed. Restart when all chats have finished, or use it on the next launch.")).Wrap()
@@ -108,7 +117,7 @@ func (p *panel) updatesView(c *ui.Context) {
 	case !state.LastCheck.IsZero():
 		ui.Text(c, p.tr("You are up to date.")).Wrap()
 	}
-	busy := state.Checking || state.Installing
+	busy := state.Checking || state.Installing || state.RequestedVersion != ""
 	ui.Row(c).Gap(10).Children(func() {
 		if ui.Button(c, p.tr("Check for updates")).Disabled(busy || state.Installed).Clicked() {
 			go p.updates.Check()
@@ -178,10 +187,14 @@ func (p *panel) autoRestartForUpdate() {
 }
 
 func (p *panel) restartForUpdate() error {
+	return p.restartForUpdateWith(p.updates.PrepareRestart)
+}
+
+func (p *panel) restartForUpdateWith(prepare func() (func(), error)) error {
 	if p.updateRelease != nil {
 		return fmt.Errorf("update restart is already in progress")
 	}
-	release, err := p.updates.PrepareRestart()
+	release, err := prepare()
 	if err != nil {
 		return err
 	}

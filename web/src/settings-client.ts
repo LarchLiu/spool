@@ -271,6 +271,9 @@ export type SettingsSnapshot = {
     LastCheck: string;
     Downloaded: number;
     Total: number;
+    RequestedVersion?: string;
+    RequestedRestart?: boolean;
+    WaitingForIdle?: boolean;
   };
   version: string;
   database: string;

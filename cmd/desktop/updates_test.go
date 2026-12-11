@@ -41,6 +41,26 @@ func updateTestPanel(t *testing.T) (*panel, *int) {
 	return p, &relaunches
 }
 
+func TestRequestedRestartDoesNotFallBackAfterBoundPreparationFails(t *testing.T) {
+	p, relaunches := updateTestPanel(t)
+	p.updates.Install()
+	revoked := errors.New("administrator revoked")
+	if err := p.restartForUpdateWith(func() (func(), error) { return nil, revoked }); !errors.Is(err, revoked) {
+		t.Fatalf("bound preparation error was ignored: %v", err)
+	}
+	if *relaunches != 0 || p.updateRelease != nil {
+		t.Fatal("failed explicit preparation fell back to the local restart path")
+	}
+	if _, err := os.Stat(filepath.Join(p.service.Store.Root(), "update-pending.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("rejected restart wrote its journal: %v", err)
+	}
+	release, err := p.service.AcquireUpdate()
+	if err != nil {
+		t.Fatalf("rejected restart retained a lease: %v", err)
+	}
+	release()
+}
+
 func saveAutomaticUpdates(t *testing.T, p *panel, enabled bool) {
 	t.Helper()
 	if err := p.service.Store.SaveUpdatePreferences(workspace.UpdatePreferences{AutomaticInstalls: enabled}); err != nil {

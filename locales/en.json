@@ -708,6 +708,7 @@
   "Personal": "Personal",
   "System": "System",
   "Administrator": "Administrator",
+  "Update queued. Waiting for all chats to finish.": "Update queued. Waiting for all chats to finish.",
   "The first local person is an administrator by default.": "The first local person is an administrator by default.",
   "Project": "Project",
   "Create a person first to grant project access.": "Create a user first to grant project access.",

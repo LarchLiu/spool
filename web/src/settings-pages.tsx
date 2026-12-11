@@ -1560,22 +1560,25 @@ export function AboutPage({ data, run, t }: PageProps) {
         ...change,
       },
     }));
-  const busy = state.Checking || state.Installing;
+  const busy = state.Checking || state.Installing || !!state.RequestedVersion;
   const message = state.Checking
     ? t("Checking for updates...")
     : state.Installing
       ? t("Installing update. New chat responses are temporarily paused.")
-      : state.Installed
-        ? t(
-            data.update_preferences.automatic_installs
-              ? "Update installed. The app will restart automatically when no chats are running."
-              : "Update installed. Restart when all chats have finished, or use it on the next launch.",
-          )
-        : state.Version
-          ? t("Update {version} is available.", { version: state.Version })
-          : state.LastCheck && !state.LastCheck.startsWith("0001")
-            ? t("You are up to date.")
-            : t("Check for updates");
+      : state.RequestedVersion && !state.Installed
+        ? t("Update queued. Waiting for all chats to finish.")
+        : state.Installed
+          ? t(
+              data.update_preferences.automatic_installs ||
+                state.RequestedRestart
+                ? "Update installed. The app will restart automatically when no chats are running."
+                : "Update installed. Restart when all chats have finished, or use it on the next launch.",
+            )
+          : state.Version
+            ? t("Update {version} is available.", { version: state.Version })
+            : state.LastCheck && !state.LastCheck.startsWith("0001")
+              ? t("You are up to date.")
+              : t("Check for updates");
   return (
     <>
       <Card title="Spool">
