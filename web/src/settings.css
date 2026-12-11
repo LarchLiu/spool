@@ -707,11 +707,13 @@
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
+.settings-group-title,
 .settings-relay-devices-title {
   display: flex;
   align-items: center;
   gap: 6px;
 }
+.settings-group-help,
 .settings-relay-devices-help {
   display: inline-flex;
   flex-shrink: 0;

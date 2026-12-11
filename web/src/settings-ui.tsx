@@ -5,7 +5,7 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react";
-import { Check, CircleAlert, Copy, FolderOpen, X } from "lucide-react";
+import { Check, CircleAlert, Copy, FolderOpen, Info, X } from "lucide-react";
 import en from "../../locales/en.json";
 import type { MessageKey, Translator } from "./i18n";
 import { settingsCall, type SettingsSnapshot } from "./settings-client";
@@ -58,14 +58,30 @@ export function SettingsError({
 }
 export function Card({
   title,
+  help,
   children,
 }: {
   title?: string;
+  help?: string;
   children: ReactNode;
 }) {
   return (
     <section className="settings-group">
-      {title && <h2>{title}</h2>}
+      {title && (
+        <h2 className={help ? "settings-group-title" : undefined}>
+          {title}
+          {help && (
+            <span
+              className="settings-group-help"
+              title={help}
+              role="img"
+              aria-label={help}
+            >
+              <Info size={14} aria-hidden="true" />
+            </span>
+          )}
+        </h2>
+      )}
       <div className="settings-card">{children}</div>
     </section>
   );

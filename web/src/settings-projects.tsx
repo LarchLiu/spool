@@ -220,6 +220,47 @@ export function ProjectsPage({ data, run, t }: PageProps) {
             }}
             t={t}
           />
+          <Row
+            title={t("Share in-app sessions")}
+            help={t(
+              "Choose whether each project member can only view or also control other people's shared chats.",
+            )}
+          >
+            <Toggle
+              label={t("Share in-app sessions")}
+              value={draft.shared_chats}
+              onChange={(shared_chats) => setDraft({ ...draft, shared_chats })}
+            />
+          </Row>
+          <Row
+            title={t("Share local sessions")}
+            help={t(
+              "Share the latest 20 Codex and Claude sessions started outside Spool. Chats started by Spool, including issue automation, do not count. Updates sync automatically about every 10 seconds.",
+            )}
+          >
+            <Toggle
+              label={t("Share local sessions")}
+              value={!!draft.shared_local_chats}
+              disabled={!draft.shared_chats}
+              onChange={(shared_local_chats) =>
+                setDraft({ ...draft, shared_local_chats })
+              }
+            />
+          </Row>
+          <Row
+            title={t("Allow viewing external files referenced in sessions")}
+            help={t(
+              "Members can preview and download external files referenced by the agent in chats they can access. External directories are not browsable. Agent permissions are unchanged.",
+            )}
+          >
+            <Toggle
+              label={t("Allow viewing external files referenced in sessions")}
+              value={draft.allow_external_files ?? true}
+              onChange={(allow_external_files) =>
+                setDraft({ ...draft, allow_external_files })
+              }
+            />
+          </Row>
           <Row title={t("Archive project (deny new access, keep history)")}>
             <Toggle
               label={t("Archive project (deny new access, keep history)")}
@@ -228,93 +269,12 @@ export function ProjectsPage({ data, run, t }: PageProps) {
             />
           </Row>
         </Card>
-        <Card title={t("Library")}>
-          {(["mcp", "skill"] as const).map((kind) => {
-            const key = kind === "mcp" ? "mcps" : "skills";
-            const selected = projectLibraryBindings(draft);
-            const items = (data.library ?? []).filter(
-              (item) => item.kind === kind,
-            );
-            const missing = selected[key].filter(
-              (id) => !items.some((item) => item.id === id),
-            );
-            return (
-              <Row
-                key={kind}
-                title={t(kind === "mcp" ? "MCPs" : "Skills")}
-                wide
-              >
-                <div className="settings-check-list">
-                  {items.map((item) => (
-                    <label key={item.id} title={item.description}>
-                      <input
-                        type="checkbox"
-                        checked={selected[key].includes(item.id)}
-                        onChange={(event) =>
-                          setDraft({
-                            ...draft,
-                            library_bindings: {
-                              ...selected,
-                              [key]: event.target.checked
-                                ? [...selected[key], item.id]
-                                : selected[key].filter((id) => id !== item.id),
-                            },
-                          })
-                        }
-                      />
-                      {item.name}
-                      {!item.enabled && ` · ${t("Disabled")}`}
-                    </label>
-                  ))}
-                  {missing.map((id) => (
-                    <label key={id}>
-                      <input
-                        type="checkbox"
-                        checked
-                        onChange={() =>
-                          setDraft({
-                            ...draft,
-                            library_bindings: {
-                              ...selected,
-                              [key]: selected[key].filter(
-                                (value) => value !== id,
-                              ),
-                            },
-                          })
-                        }
-                      />
-                      {t("Unavailable Library item: {id}", { id })}
-                    </label>
-                  ))}
-                  {!items.length && !missing.length && (
-                    <span>{t("No Library items yet.")}</span>
-                  )}
-                </div>
-              </Row>
-            );
-          })}
-        </Card>
-        <Hint>
-          {t(
-            "References take effect on the next safe turn. Existing skill context is not removed when unbound.",
+        <Card
+          title={t("People allowed to use this project")}
+          help={t(
+            "In-app permissions: read-only allows viewing existing chats; Can create also allows creating and controlling personal chats. Shared session permissions separately control other people's shared chats and shared local sessions. Assigned task permissions are unchanged.",
           )}
-        </Hint>
-        <DescriptionEditor
-          key={draft.id || "new"}
-          data={data}
-          run={run}
-          t={t}
-          target={{ kind: "project", target: draft.id }}
-          disabled={!draft.id}
-          fields={[
-            {
-              id: "project",
-              label: t("Project description"),
-              summary: live?.summary,
-            },
-          ]}
-        />
-        <Card title={t("People allowed to use this project")}>
+        >
           {people.length ? (
             people.map((person) => (
               <Row key={person.id} title={userName(person)}>
@@ -417,55 +377,91 @@ export function ProjectsPage({ data, run, t }: PageProps) {
             <Row title={t("Create a person first to grant project access.")} />
           )}
         </Card>
-        <Hint>
-          {t(
-            "In-app permissions: read-only allows viewing existing chats; Can create also allows creating and controlling personal chats. Shared session permissions separately control other people's shared chats and shared local sessions. Assigned task permissions are unchanged.",
+        <DescriptionEditor
+          key={draft.id || "new"}
+          data={data}
+          run={run}
+          t={t}
+          target={{ kind: "project", target: draft.id }}
+          disabled={!draft.id}
+          fields={[
+            {
+              id: "project",
+              label: t("Project description"),
+              summary: live?.summary,
+            },
+          ]}
+        />
+        <Card
+          title={t("Library")}
+          help={t(
+            "References take effect on the next safe turn. Existing skill context is not removed when unbound.",
           )}
-        </Hint>
-        <Card>
-          <Row
-            title={t("Share in-app sessions")}
-            help={t(
-              "Choose whether each project member can only view or also control other people's shared chats.",
-            )}
-          >
-            <Toggle
-              label={t("Share in-app sessions")}
-              value={draft.shared_chats}
-              onChange={(shared_chats) => setDraft({ ...draft, shared_chats })}
-            />
-          </Row>
-          <Row
-            title={t("Share local sessions")}
-            help={t(
-              "Share the latest 20 Codex and Claude sessions started outside Spool. Chats started by Spool, including issue automation, do not count. Updates sync automatically about every 10 seconds.",
-            )}
-          >
-            <Toggle
-              label={t("Share local sessions")}
-              value={!!draft.shared_local_chats}
-              disabled={!draft.shared_chats}
-              onChange={(shared_local_chats) =>
-                setDraft({ ...draft, shared_local_chats })
-              }
-            />
-          </Row>
-        </Card>
-        <Card>
-          <Row
-            title={t("Allow viewing external files referenced in sessions")}
-            help={t(
-              "Members can preview and download external files referenced by the agent in chats they can access. External directories are not browsable. Agent permissions are unchanged.",
-            )}
-          >
-            <Toggle
-              label={t("Allow viewing external files referenced in sessions")}
-              value={draft.allow_external_files ?? true}
-              onChange={(allow_external_files) =>
-                setDraft({ ...draft, allow_external_files })
-              }
-            />
-          </Row>
+        >
+          {(["mcp", "skill"] as const).map((kind) => {
+            const key = kind === "mcp" ? "mcps" : "skills";
+            const selected = projectLibraryBindings(draft);
+            const items = (data.library ?? []).filter(
+              (item) => item.kind === kind,
+            );
+            const missing = selected[key].filter(
+              (id) => !items.some((item) => item.id === id),
+            );
+            return (
+              <Row
+                key={kind}
+                title={t(kind === "mcp" ? "MCPs" : "Skills")}
+                wide
+              >
+                <div className="settings-check-list">
+                  {items.map((item) => (
+                    <label key={item.id} title={item.description}>
+                      <input
+                        type="checkbox"
+                        checked={selected[key].includes(item.id)}
+                        onChange={(event) =>
+                          setDraft({
+                            ...draft,
+                            library_bindings: {
+                              ...selected,
+                              [key]: event.target.checked
+                                ? [...selected[key], item.id]
+                                : selected[key].filter((id) => id !== item.id),
+                            },
+                          })
+                        }
+                      />
+                      {item.name}
+                      {!item.enabled && ` · ${t("Disabled")}`}
+                    </label>
+                  ))}
+                  {missing.map((id) => (
+                    <label key={id}>
+                      <input
+                        type="checkbox"
+                        checked
+                        onChange={() =>
+                          setDraft({
+                            ...draft,
+                            library_bindings: {
+                              ...selected,
+                              [key]: selected[key].filter(
+                                (value) => value !== id,
+                              ),
+                            },
+                          })
+                        }
+                      />
+                      {t("Unavailable Library item: {id}", { id })}
+                    </label>
+                  ))}
+                  {!items.length && !missing.length && (
+                    <span>{t("No Library items yet.")}</span>
+                  )}
+                </div>
+              </Row>
+            );
+          })}
         </Card>
         <Card title={t("Scheduled GitHub issues")}>
           <Row title={t("Enable issue automation")}>
