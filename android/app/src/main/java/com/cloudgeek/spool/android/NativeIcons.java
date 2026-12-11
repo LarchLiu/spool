@@ -130,6 +130,7 @@ final class NativeIcons {
             case "github": resource = R.drawable.web_icon_github; break;
             case "codex": resource = R.drawable.web_icon_codex; break;
             case "claude": resource = R.drawable.web_icon_claude; break;
+            case "mcp": resource = R.drawable.web_icon_mcp; break;
             case "diff_symbol_added": resource = R.drawable.web_icon_diff_symbol_added; break;
             case "diff_symbol_deleted": resource = R.drawable.web_icon_diff_symbol_deleted; break;
             case "diff_symbol_modified": resource = R.drawable.web_icon_diff_symbol_modified; break;

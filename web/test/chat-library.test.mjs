@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import MCP from "@lobehub/icons/es/MCP/components/Mono.js";
 import {
   libraryMCPIDs,
   libraryMCPItems,
@@ -168,7 +169,9 @@ test("MCP root stays before Skills and Library skill tokens remain unambiguous",
     }),
   );
   assert.match(html, /data-command="mcps"/);
-  assert.match(html, /lucide-plug/);
+  assert.ok(html.includes(renderToStaticMarkup(
+    createElement(MCP, { size: 18, "aria-hidden": true, focusable: "false" }),
+  )));
   assert.match(html, /data-command="library:skill-id"/);
   assert.match(html, /slash-command-source[^>]*>Library/);
   assert.doesNotMatch(html, /From skill-id/);

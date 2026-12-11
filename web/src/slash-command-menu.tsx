@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useRef } from "react";
+import MCP from "@lobehub/icons/es/MCP/components/Mono.js";
 import {
   Bug,
   Goal,
@@ -10,7 +11,6 @@ import {
   ChevronRight,
   BookOpen,
   ArrowLeft,
-  Plug,
   Check,
 } from "lucide-react";
 import type { MessageKey, Translator } from "./i18n";
@@ -104,7 +104,7 @@ export function SlashCommandMenu({
             onClick={() => onSelect(command)}
           >
             {mcps || command.name === "mcps" ? (
-              <Plug size={18} aria-hidden="true" />
+              <MCP size={18} aria-hidden="true" focusable="false" />
             ) : command.name === "wiki" || wiki ? (
               <BookOpen size={18} aria-hidden="true" />
             ) : command.kind === "skill" ? (

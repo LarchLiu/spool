@@ -11,6 +11,7 @@ import React, {
   type CSSProperties,
 } from "react";
 import { createRoot } from "react-dom/client";
+import MCP from "@lobehub/icons/es/MCP/components/Mono.js";
 import { ApplicationBoundary } from "./application-boundary";
 import {
   ArrowUp,
@@ -31,7 +32,6 @@ import {
   SquarePen,
   MessageCircle,
   ListTodo,
-  Plug,
 } from "lucide-react";
 import { api, APIError, getCSRF, setCSRF } from "./api";
 import { ADBPairingInvitations } from "./adb-pairing-dialog";
@@ -3861,7 +3861,7 @@ function App() {
             )}
             {!remote.target && chatLibrary.visible && composerWritable && (
               <div className="composer-library-mcps" role="group" aria-label={t("MCPs")}>
-                <button type="button" aria-label={t("Select MCPs for this chat")} title={t("{count} MCPs selected", { count: String(chatLibrary.ids.length) })} disabled={chatLibrary.pending || (posting && !chatID)} onClick={() => openMCPMenu()}><Plug size={14} aria-hidden="true" />{t("MCPs")} · {chatLibrary.ids.length}</button>
+                <button type="button" aria-label={t("Select MCPs for this chat")} title={t("{count} MCPs selected", { count: String(chatLibrary.ids.length) })} disabled={chatLibrary.pending || (posting && !chatID)} onClick={() => openMCPMenu()}><MCP size={14} aria-hidden="true" focusable="false" />{t("MCPs")} · {chatLibrary.ids.length}</button>
                 {chatLibrary.items.filter(item => chatLibrary.ids.includes(item.id)).map(item => (
                   <span key={item.id} className="composer-library-mcp">
                     <span>{item.name || item.id}{!item.enabled && ` · ${t("Unavailable")}`}</span>

@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { Package, Plug, Plus, Trash2 } from "lucide-react";
+import MCP from "@lobehub/icons/es/MCP/components/Mono.js";
+import { Package, Plus, Trash2 } from "lucide-react";
 import type { Translator } from "./i18n";
 import {
   projectLibraryBindings,
@@ -454,7 +455,11 @@ export function LibraryPage({ data, run, t }: PageProps) {
                 description: item.description ?? "",
                 status: t(item.enabled ? "Enabled" : "Disabled"),
                 icon:
-                  kind === "mcp" ? <Plug size={18} /> : <Package size={18} />,
+                  kind === "mcp" ? (
+                    <MCP size={18} aria-hidden="true" focusable="false" />
+                  ) : (
+                    <Package size={18} />
+                  ),
               }))}
               onSelect={(id) => {
                 const entry = entries[`item:${id}`];

@@ -146,8 +146,8 @@ final class NativeComposerCommands {
         NativeComposerChips.Pill open = new NativeComposerChips.Pill(ui); open.setContentDescription(ui.t("Select MCPs for this chat"));
         open.setTooltipText(ui.t("{count} MCPs selected", "count", String.valueOf(librarySelected.length())));
         open.setFocusable(true); open.setOnClickListener(view -> openLibrary()); open.setEnabled(!libraryPending); open.setAlpha(libraryPending ? .45f : 1);
-        LinearLayout.LayoutParams plug = new LinearLayout.LayoutParams(ui.dp(14), ui.dp(14)); plug.rightMargin = ui.dp(5);
-        open.addView(ui.decorativeIcon("plug", 14), plug);
+        LinearLayout.LayoutParams icon = new LinearLayout.LayoutParams(ui.dp(14), ui.dp(14)); icon.rightMargin = ui.dp(5);
+        open.addView(ui.decorativeIcon("mcp", 14), icon);
         TextView label = ui.text(ui.t("MCPs") + " · " + librarySelected.length(), 12, ui.muted); label.setSingleLine(true);
         label.setEllipsize(android.text.TextUtils.TruncateAt.END);
         label.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO); open.label(label, new LinearLayout.LayoutParams(-2, -2));
@@ -210,7 +210,7 @@ final class NativeComposerCommands {
         if (wikiMenu) suggestions = NativeWikiCommands.suggestions(text);
         if (suggestions == null) {
             java.util.List<NativeSlashCommand> root = new java.util.ArrayList<>(catalog);
-            if (libraryAvailable()) root.add(new NativeSlashCommand(NativeLibraryMcps.ROOT, ui.t("MCPs"), ui.t("Select MCPs for this chat"), "plug", true, true));
+            if (libraryAvailable()) root.add(new NativeSlashCommand(NativeLibraryMcps.ROOT, ui.t("MCPs"), ui.t("Select MCPs for this chat"), "mcp", true, true));
             suggestions = NativeSlashCommand.suggestions(text, root);
         }
         if (!libraryMenu && !localMenu && clientMenu != null && !clientMenu.commandsEnabled()) suggestions = null;

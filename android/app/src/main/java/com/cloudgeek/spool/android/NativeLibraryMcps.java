@@ -74,7 +74,7 @@ final class NativeLibraryMcps {
             boolean enabled = resource != null && resource.optBoolean("enabled");
             String detail = enabled ? resource.optString("description") : ui.t("Unavailable");
             String source = contains(library.optJSONArray("default_mcp_ids"), id) ? ui.t("Project default") : ui.t("Library");
-            result.add(new NativeSlashCommand(ITEM + id, name(library, id), detail, "plug", !pending && (enabled || contains(selected, id)), false, source));
+            result.add(new NativeSlashCommand(ITEM + id, name(library, id), detail, "mcp", !pending && (enabled || contains(selected, id)), false, source));
         }
         result.add(new NativeSlashCommand(RESTORE, ui.t("Restore project defaults"), "", "repeat-2", !pending, false));
         return result;
