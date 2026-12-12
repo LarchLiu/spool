@@ -78,8 +78,8 @@ func TestExecuteJSONAndErrors(t *testing.T) {
 		{"invalid source", `return }`, "", "SyntaxError"},
 		{"invalid UTF-8", "\xff", "", "UTF-8"},
 		{"oversize source", strings.Repeat(" ", maxSource+1), "", "source exceeds"},
-		{"oversize result", `return "a".repeat(128 * 1024);`, "", "result exceeds"},
-		{"maximum result", `return "a".repeat(128 * 1024 - 2);`, `"` + strings.Repeat("a", maxResult-2) + `"`, ""},
+		{"oversize result", fmt.Sprintf(`return "a".repeat(%d);`, maxResult-1), "", "result exceeds"},
+		{"maximum result", fmt.Sprintf(`return "a".repeat(%d);`, maxResult-2), `"` + strings.Repeat("a", maxResult-2) + `"`, ""},
 		{"pending", `await new Promise(() => {});`, "", "unresolved promise"},
 		{"cyclic result", `const obj = {}; obj.cycle = obj; return obj;`, "", "circular"},
 		{"invalid result", `return 1n;`, "", "bigint"},
@@ -109,7 +109,7 @@ func TestExecuteBridgeBounds(t *testing.T) {
 		{"name", `await api.call(5);`, "name must be a string", 0},
 		{"null byte name", `await api.call("hello\0world");`, "invalid api.call name", 0},
 		{"oversize name", `await api.call("n".repeat(129));`, "invalid api.call name", 0},
-		{"oversize arguments", `await api.call("tool", "a".repeat(64 * 1024));`, "arguments exceed", 0},
+		{"oversize arguments", fmt.Sprintf(`await api.call("tool", "a".repeat(%d));`, maxMessage-1), "arguments exceed", 0},
 		{"oversize response", `await api.call("large");`, "result exceeds", 1},
 		{"invalid response", `await api.call("invalid");`, "must be JSON-serializable", 1},
 		{"rejected response", `await api.call("fault");`, "callback error", 1},
@@ -117,7 +117,8 @@ func TestExecuteBridgeBounds(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := 0
-			_, err := Execute(t.Context(), tc.code, func(_ context.Context, name string, _ json.RawMessage) (any, error) {
+			// 大参数的编码边界独立于 race 下的解释器速度；真实时间预算由资源限制测试覆盖。
+			_, err := execute(t.Context(), tc.code, func(_ context.Context, name string, _ json.RawMessage) (any, error) {
 				calls++
 				switch name {
 				case "large":
@@ -129,11 +130,55 @@ func TestExecuteBridgeBounds(t *testing.T) {
 				default:
 					return nil, nil
 				}
-			})
+			}, 10*time.Second)
 			if err == nil || !strings.Contains(err.Error(), tc.want) || calls != tc.calls {
 				t.Fatalf("err = %v, calls = %d; want %q and %d", err, calls, tc.want, tc.calls)
 			}
 		})
+	}
+}
+
+func TestExecuteExpandedBridgeBudget(t *testing.T) {
+	for _, test := range []struct {
+		name, char string
+		count      int
+	}{
+		{"previous-limit", "x", 96 << 10},
+		{"maximum", "x", MaxCallBytes - 2},
+		{"unicode", "密", (MaxCallBytes - 2) / 3},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			text := strings.Repeat(test.char, test.count)
+			code := fmt.Sprintf(`return await api.call("echo", %q.repeat(%d));`, test.char, test.count)
+			result, err := execute(t.Context(), code, func(_ context.Context, name string, args json.RawMessage) (any, error) {
+				var received string
+				if name != "echo" || json.Unmarshal(args, &received) != nil || received != text || len(args) > MaxCallBytes {
+					return nil, fmt.Errorf("桥接参数被改变：%d 字节", len(args))
+				}
+				return received, nil
+			}, 10*time.Second)
+			var received string
+			if err != nil || json.Unmarshal(result, &received) != nil || received != text {
+				t.Fatalf("扩大后的参数/响应往返失败：%d 字节，%v", len(result), err)
+			}
+		})
+	}
+}
+
+func TestInvokeExpandedByteBounds(t *testing.T) {
+	for _, size := range []int{MaxCallBytes - 2, MaxCallBytes - 1} {
+		data, rejected, err := invoke(t.Context(), func(context.Context, string, json.RawMessage) (any, error) {
+			return strings.Repeat("x", size), nil
+		}, "response", json.RawMessage(`{}`))
+		if err != nil || (size == MaxCallBytes-2 && (rejected != 0 || len(data) != MaxCallBytes)) || (size == MaxCallBytes-1 && (rejected != 1 || !strings.Contains(string(data), "256 KiB"))) {
+			t.Fatalf("宿主编码边界错误：%d %d %v", len(data), rejected, err)
+		}
+	}
+	data, rejected, err := invoke(t.Context(), func(context.Context, string, json.RawMessage) (any, error) {
+		return nil, errors.New(strings.Repeat("x", MaxCallBytes+1))
+	}, "error", json.RawMessage(`{}`))
+	if err != nil || rejected != 1 || !strings.Contains(string(data), "256 KiB") {
+		t.Fatalf("超长错误没有保持有界：%d %d %v", len(data), rejected, err)
 	}
 }
 

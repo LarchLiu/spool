@@ -16,11 +16,13 @@ The editor shows project references. Unbind an entry from every project before
 deleting it; archived projects also protect referenced entries from deletion.
 Validation and import failures leave the editable draft intact.
 
-Only the exact local Desktop settings WebView can manage this Library. There is
-no HTTP administration fallback or remote Library manager. Web/PWA and Android
-show non-sensitive summaries and offer chat resource selection, not Library management. Android server
-settings remain connection settings, not a server administration page. Regular
-settings MCP capabilities do not expose or modify Library entries.
+The Library editor is available only in the exact local Desktop settings WebView;
+there is no HTTP administration fallback. Administrators can also manage MCP entries
+from Desktop, Web/PWA, or Android chats through built-in MCP capabilities; see
+[Manage MCP services in a chat](#manage-mcp-services-in-a-chat). Skill management
+still uses the local editor or CLI. Ordinary members can view non-sensitive
+summaries and choose chat resources. Android server settings remain connection
+settings, not a server administration page.
 
 ### MCP configuration
 
@@ -93,6 +95,91 @@ The Library display name and description are independent of this native metadata
 for example, a display name may differ from the native command name in `SKILL.md`.
 Saving replaces `SKILL.md` while retaining other imported files and executable
 markers. Importing a directory again replaces the Skill from that directory.
+
+## Manage MCP services in a chat
+
+Active local administrators can manage MCP resources on **the current chat's server**
+through `admin.settings.library.mcp.*`. Ordinary members, federated identities, and
+delegated child agents do not receive these capabilities; plan mode is read-only.
+Every write requires the originating administrator's in-chat confirmation, without
+stopping the server.
+
+Discover capabilities and schemas with `search`, then use `api.call` in `execute`:
+
+- `list`: safe MCP summaries and resource revisions. Supports `offset` and `limit`
+  (default 50, maximum 100), with `next_offset` when more items remain. Pages also
+  obey an encoded-byte budget, so they may contain fewer than `limit` items.
+- `read`: pass `id` for the revision, transport, configuration flags, argument count,
+  and credential key names. Use `env_offset` / `header_offset` to follow the returned
+  `mcp.next_env_offset` / `mcp.next_header_offset`; `limit` defaults to 100 and is at
+  most 100. Counts include all keys; an individually oversized key is explicitly
+  counted in `env_keys_omitted` / `header_keys_omitted` rather than silently truncated.
+  Full URLs, commands, arguments, and credential values are never returned.
+- `create`: pass a unique `request_id` and `item` with a name and MCP configuration.
+  Entries default to enabled and receive a server-generated ID. No host or catalog
+  revision is required.
+- `update`: pass `request_id`, `id`, the latest resource `revision`, and a nonempty
+  `patch`. Only explicitly supplied fields change.
+- `delete`: pass `request_id`, `id`, and the resource `revision`. References from any
+  project, including archived projects, block deletion.
+
+A minimal HTTP configuration:
+
+```javascript
+return await api.call("admin.settings.library.mcp.create", {
+  request_id: "add-project-tools",
+  item: {
+    name: "Project tools",
+    mcp: {transport: "http", url: "https://mcp.example.com/mcp"},
+  },
+});
+```
+
+For a token, add `private_credentials: {bearer_token: true}` to `item` or `patch`.
+Enter the token itself in the private approval field; Spool adds `Bearer`. Custom
+headers and environment variables use key-name arrays in
+`private_credentials.headers` / `.env`. Do not send secrets in ordinary chat.
+A credential key cannot appear in both a normal patch and private input; Bearer
+Token input cannot conflict with `Authorization` header input. HTTP/stdio field
+and credential restrictions match the local editor. Private environment inputs
+preserve line breaks and are hidden by default on Desktop, Web/PWA, and Android.
+An explicitly submitted empty environment/header value is valid; Bearer Token must
+not be blank. Each credential is at most 32768 UTF-8 bytes, and the private answer's
+JSON encoding is at most 1 MiB in total. Invalid answers leave the same approval
+form open for correction; only that pending private request has a matching bounded
+HTTP decoding limit.
+
+Credentials explicitly supplied by the user can also use per-key patches in
+`credentials.headers` / `.env`: omission preserves a key, `null` removes it, and
+`""` explicitly sets an empty value. These are not whole-map replacements. Transport
+changes clear incompatible fields and credentials from the old transport. Omitted
+metadata stays unchanged; `enabled: false`, an empty description, or an empty
+argument array explicitly changes that state.
+
+Only the originating administrator sees the approval preview. It shows safe
+configuration flags, changed fields, and the HTTP service origin, without URL
+paths/queries or environment/header credential values. For stdio it also shows the
+complete command and argument array, including the previous configuration on an
+update, so executable replacements are reviewable. Commands or arguments may themselves
+contain secrets; they stay in this private preview, not shared audit or Agent results.
+A configuration too large to preview completely is rejected rather than truncated.
+
+The resource change and redacted success record commit in one transaction. A
+successful call synchronously returns a `status: "succeeded"` operation; failures
+raise an error and roll back, without an unfinished `accepted` result. Success
+records are compact and checked against the transport budget before commit; use
+`read` for the full description and further key pages. Recover successful results
+with `admin.settings.operations.get/list` after disconnecting. Lock waits are
+cancellable, and the original administrator login must remain valid through commit. The same administrator's
+same `request_id` and arguments return the original result without adding twice;
+different arguments cannot reuse the ID. If the resource changes during approval,
+read its revision and confirm again. Do not use the host revision from
+`admin.settings.get`.
+
+Saving does not connect the service, execute its command, bind projects, or select
+it in a chat. Select it from **/ → MCP** or bind it in project Library settings after
+saving. Running configurations still change at the next safe turn. See
+[Administrator MCP](admin-mcp.zh-CN.md) for authorization and private approvals.
 
 ## Storage and backups
 

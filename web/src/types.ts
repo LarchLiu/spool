@@ -165,6 +165,7 @@ export type ApprovalField = {
   description?: string;
   type: "string" | "boolean" | "integer" | "number" | "array" | "json";
   format?: string;
+  /** 只要求字段存在；非空约束须显式使用 min_length。 */
   required?: boolean;
   options?: { value: string; label: string; description?: string }[];
   default?: unknown;
@@ -176,6 +177,7 @@ export type ApprovalField = {
   max_items?: number;
   allow_other?: boolean;
   secret?: boolean;
+  /** 仅用于展示；私密多行值必须保留换行。 */
   multiline?: boolean;
   step?: number;
 };

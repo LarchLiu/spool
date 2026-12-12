@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -28,6 +29,31 @@ func DefaultDataDir(development bool) string {
 
 func databasePath(root string) string {
 	return filepath.Join(root, "db", "spool.sqlite")
+}
+
+// 仅在调用方 goroutine 中重试非阻塞加锁；取消后不会留下后台等待者，
+// 防止已返回的请求随后取得锁而无法释放。
+func waitForStorageLock(ctx context.Context, tryLock func() (bool, error)) error {
+	var retry *time.Timer
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if locked, err := tryLock(); err != nil || locked {
+			return err
+		}
+		if retry == nil {
+			retry = time.NewTimer(10 * time.Millisecond)
+			defer retry.Stop()
+		} else {
+			retry.Reset(10 * time.Millisecond)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-retry.C:
+		}
+	}
 }
 
 func prepareDatabase(root string) (string, error) {

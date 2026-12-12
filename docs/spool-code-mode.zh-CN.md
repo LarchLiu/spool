@@ -1,6 +1,6 @@
 # Spool Code Mode MCP
 
-支持 Code Mode 的服务端会为符合条件的交互回合自动接入 Spool MCP。接入不会覆盖个人、项目或托管 MCP：Codex 优先使用未占用的 `spool`，冲突时改用独立名称；Claude 使用单独的 `spool_code_mode_*` 实例名称。Desktop、Web/PWA 和 Android 均不再提供 `/mcp` 选择入口；连接旧服务端时不会启用这套能力。用户仍可以直接用 `@服务器/项目` 发起跨服调用，这不依赖 Code Mode。
+支持 Code Mode 的服务端会为符合条件的交互回合自动接入 Spool MCP。接入不会覆盖个人、项目或托管 MCP：Codex 优先使用未占用的 `spool`，冲突时改用独立名称；Claude 使用单独的 `spool_code_mode_*` 实例名称。内置 Spool MCP 自动接入，无需从 **/ → MCP** 菜单选择；该菜单用于选择资源库 MCP 服务。连接旧服务端时不会启用这套内置能力。用户仍可以直接用 `@服务器/项目` 发起跨服调用，这不依赖 Code Mode。
 
 ## 两个入口
 
@@ -27,6 +27,7 @@ return await api.call("kanban.create", {
 | 当前项目看板 | `kanban.list`、`kanban.read`、`kanban.create`、`kanban.update` | 按状态筛选，按版本读取完整需求；使用项目创建权限维护 Thread，状态由用户手动更新。 |
 | 当前项目会议 | `meetings.search`、`meetings.status`、`meetings.generate_dialogue`、`meetings.generate_notes` | 授权成员可查会议和进度；只有会议创建者能在完整转录后发起生成，须由回合发起人确认。沿用当前聊天回合的 Agent、模型和思考等级，不接受脚本指定。纪要和建议待办一起生成，不自动存入看板。 |
 | 管理员远程主机管理 | `admin.settings.*` | 本地管理员可从 Desktop、Web/PWA 和 Android 管理主机 Desktop 主题、语言和开机自启、空闲超时、缓存、ASR 安装/启停/修复/卸载、代理、HTTP/Tailscale/Relay、中继设备配对和查询、远程桌面、ADB、更新策略、检查与执行升级、主机通知。写操作需发起管理员在聊天内确认，后台操作提供持久化 ID，凭据支持私密输入。参见[管理员 MCP](admin-mcp.zh-CN.md)。 |
+| 管理员 MCP 资源库 | `admin.settings.library.mcp.list/read/create/update/delete` | 管理当前服务器的 HTTP/stdio MCP，不开放 Skill 管理。写入须由发起管理员确认；更新/删除使用条目 revision，成功时同步返回 `succeeded`。凭据支持私密输入，保存不代表已连接、绑定项目或选入对话。参见[资源库](library.zh-CN.md#在对话中管理-mcp-服务)。 |
 | Agent 委派 | `federation.*` | 本机和远端共用发现、委派、查询及停止。宿主按父会话和目标项目授权校验，远端还须满足互信配置。委派、停止及主 Agent 发留言须由本轮发起人确认。参见[委派接口](remote-agents.zh-CN.md#agent-使用-mcp)。 |
 
 **默认接入不等于默认授权。** 宿主在发现及每次调用时复核身份和作用域。凭据隔离不同登录和 Desktop 私有入口；原生控制命令可以提前建立 MCP 连接，但只有绑定的活动回合能调用工具。不同登录发来的插话在送达结果未决时会暂停宿主能力，明确拒收后才可恢复；已接收的插话不会继承该回合的宿主能力。计划或普通审查回合限制宿主写能力；中途进入计划模式时，本回合的写能力也会收紧。纪要、对话稿校对、描述摘要、项目插件和后台 Issue 自动化不接入这套 MCP。委派子回合只获得绑定父子任务及所属协作组的留言能力，不能继续委派。未升级的远端仍可按原方式接受委派，但不支持组内留言。
@@ -66,8 +67,8 @@ Agent 的原生工具审批与 Spool 宿主审批是两层。共享会话中的 
 
 宿主嵌入 QuickJS/WASM，由 wazero 执行；普通构建不用 Node、CGO 或额外运行一个 `spool-server`。脚本不能直接访问文件、网络、环境变量、进程或模块加载器，只能通过 JSON 桥调用已注册的 Spool 能力。这些限制针对 `execute`，不改变原生 Agent 已有工具的权限配置。
 
-每个脚本使用独立的 WASM 实例，限制为 32 MiB 线性内存（其中 QuickJS 堆上限 16 MiB）、256 KiB JavaScript 栈、累计 2 秒 guest 执行时间和最多 16 次 `api.call` 尝试。单份代码最多 32 KiB，桥接单次参数和响应最多 64 KiB，最终 JSON 最多 128 KiB。每个会话同时间只运行一个脚本，每个 Spool 服务实例最多四个；等待宿主（含人工确认）不计入 guest 时间，但仍占用一个名额，整个执行调用最多 4 分钟。
+每个脚本使用独立的 WASM 实例，限制为 32 MiB 线性内存（其中 QuickJS 堆上限 16 MiB）、256 KiB JavaScript 栈、累计 2 秒 guest 执行时间和最多 16 次 `api.call` 尝试。单份代码最多 32 KiB，桥接单次参数和响应最多 256 KiB，最终 JSON 最多 512 KiB（均按编码后的字节数）。能力可以采用更小的业务分页预算，写操作仍须在提交前确保成功结果可传输。每个会话同时间只运行一个脚本，每个 Spool 服务实例最多四个；等待宿主（含人工确认）不计入 guest 时间，但仍占用一个名额，整个执行调用最多 4 分钟。
 
-开发者需要重建嵌入产物时，从仓库根目录执行 `sh tools/run.sh codemode-guest sh internal/codemode/guest/build.sh`。构建脚本固定并校验 QuickJS 源码和默认 WASI SDK；其他宿主可通过 `WASI_SDK_PATH` 指向自己的 WASI SDK 29.0。嵌入产物的 SHA-256 为 `3d37089c9cb045bd7d88e6f6433d964a3d0beb92a93f1d56b9655ff269aaf0de`。
+开发者需要重建嵌入产物时，从仓库根目录执行 `sh tools/run.sh codemode-guest sh internal/codemode/guest/build.sh`。构建脚本固定并校验 QuickJS 源码和默认 WASI SDK；其他宿主可通过 `WASI_SDK_PATH` 指向自己的 WASI SDK 29.0。嵌入产物的 SHA-256 为 `4437ea573c2c7b692a6183040c2a69c11773a24a8ea8d9adb2c443a84f2452ad`。
 
 看板 Thread 使用项目内的 `#编号`。`kanban.list` 返回稳定的 `number` 及 Thread ID，后续读取或更新仍使用 Thread ID。基于 Thread 创建的聊天，以及在 `#` 菜单明确选择 Thread 并发送的普通聊天，都会由宿主注入关联 Thread 的最新信息；单独出现在正文中的 `#编号` 只是字符串，不会自动关联。可直接处理关联 Thread，也可沿用现有委托能力。详见[Thread 编号与关联会话](kanban-guide.zh-CN.md#thread-编号与关联会话)。

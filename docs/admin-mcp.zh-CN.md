@@ -22,6 +22,7 @@
 | 自动更新 | `admin.settings.updates.get` | `admin.settings.updates.preferences` 设置自动检查、检查周期、空闲时自动安装与重启 |
 | 检查与执行升级 | `admin.settings.updates.get` | `admin.settings.updates.check`、`admin.settings.updates.install`、`admin.settings.updates.restart` |
 | 主机 Desktop 通知 | `admin.settings.notifications.get` | `admin.settings.notifications.set` 开关和 `admin.settings.notifications.test` 测试 |
+| MCP 资源库 | `admin.settings.library.mcp.list/read` | `admin.settings.library.mcp.create/update/delete`：管理当前服务器的 HTTP/stdio MCP，使用资源自身 revision，成功时同步返回 `succeeded` |
 | 操作结果 | `admin.settings.operations.get`、`admin.settings.operations.list` | 按 ID 查询，或恢复该管理员最近 10 次操作 |
 
 远程桌面和 ADB 的成员许可仍独立配置，开启主机功能不会自动授予任何成员访问权。通知能力修改的是服务器所在 Desktop 的系统通知偏好，不修改手机或浏览器的 OS 通知权限。主题和语言修改主机 Desktop 的外观，不修改 Web/PWA 或 Android 的个人偏好。所有原有和新增管理能力都在 `admin.settings.*` 下，旧的 `settings.*`、顶层 `asr.*` 和临时 `admin.settings_get` 等命名不再暴露；本机 Desktop 的 MCP 调用也要求管理员身份和聊天确认。
@@ -38,9 +39,29 @@
 
 应用入口可能断开正在使用它的客户端，但不会重建共享 App 或停止正在运行的任务。重新连接后，可按操作 ID 查询，或用 `admin.settings.operations.list` 恢复最近操作。应用失败沿用现有入口回退机制；取消只还原所选入口，不清除其他设置。
 
-审批期间或实际应用前配置发生变化时，操作拒绝覆盖新值。主题、语言和服务配置在同一事务中保存，不会在审批过期后部分落盘。相同 `request_id` 和相同参数返回原操作；重试不重复执行。一个 ID 不能用于不同参数。主机同一时间只运行一项管理操作，忙时应先查看现有操作再重试。进程重启后，未结束的操作标为 `interrupted`，不会自动重放。
+审批期间或实际应用前配置发生变化时，操作拒绝覆盖新值。主题、语言和服务配置在同一事务中保存，不会在审批过期后部分落盘。相同 `request_id` 和相同参数返回原操作；重试不重复执行。一个 ID 不能用于不同参数。主机同一时间只运行一项后台管理操作，忙时应先查看现有操作再重试；MCP 资源库操作采用单独的同步事务，不进入后台队列。进程重启后，未结束的操作标为 `interrupted`，不会自动重放。
 
 语音设置区分首次安装、资源修复、可选说话人分离资源安装、卸载和启停。`admin.settings.asr.install` 沿用官方安装器并要求会议转写组件；安装完成后通过 `asr.set` 启用，关闭开关保留资源，卸载则同时关闭。`asr.request_repair` 仅在已有安装且会议转写资源缺失或损坏时使用；它不会重新安装独立的说话人分离资源。安装审批说明替换范围，后台下载受服务生命周期、登录到期和管理员撤权取消。通过 `admin.settings.asr.status` 看进度，通过操作 ID 看最终结果。
+
+## MCP 资源库管理
+
+`admin.settings.library.mcp.list/read/create/update/delete` 支持当前服务器的 MCP 条目，
+不开放 Skill 导入。可从 Desktop、Web/PWA、Android 的管理员对话调用，不新增普通 HTTP
+管理接口，也不要求停止正在运行的服务。详细参数与示例见[资源库指南](library.zh-CN.md#在对话中管理-mcp-服务)。
+
+更新和删除先读取目标条目的 `revision`，不要使用主机设置 revision；创建只需要稳定的
+`request_id` 和新条目配置。写入始终由发起管理员确认，最终事务重新核对身份、条目版本、
+传输字段及项目引用。修改与脱敏成功 operation 一起提交，成功时同步返回 `succeeded`，
+不是后台任务的 `accepted`；失败直接报错并回滚。断线后仍可用已有操作查询恢复成功结果。
+
+使用 `private_credentials` 请求 Token、自定义请求头或环境变量的私密输入；同键不可同时
+提供普通凭据 patch 和私密输入。查询和操作结果不回显秘密。仅发起管理员可见的审批展示
+HTTP 服务 origin（不含路径/query），或 stdio 的完整命令、参数及修改前配置，但不展示环境
+变量或请求头凭据值；可执行详情不进入共享审计。私密环境输入保留换行并支持显式空值，
+Bearer Token 必须非空白；非法答案保留原表单供修正。私密答案 JSON 总量最多 1 MiB，只有
+对应的活跃审批使用匹配的有界请求解码预算。查询按编码字节分页，成功 operation 在提交前
+校验传输预算；资源锁等待可取消，原登录有效期覆盖至提交。保存配置不连接服务或执行命令、
+不自动绑定项目或选入对话；后续使用仍遵循资源库的下一安全轮次语义。
 
 ## Desktop 开机自启
 

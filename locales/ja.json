@@ -1120,6 +1120,8 @@
   "Enable full screen": "全画面表示を有効化",
   "Feedback for denial (optional)": "拒否の理由（任意）",
   "Form values (JSON)": "フォームの値（JSON）",
+  "Hide secret": "秘密の値を隠す",
+  "Show secret": "秘密の値を表示",
   "Install plugin": "プラグインをインストール",
   "Keep current mode": "現在のモードを維持",
   "Keep current model": "現在のモデルを維持",

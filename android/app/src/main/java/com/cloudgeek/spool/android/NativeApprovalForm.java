@@ -1,6 +1,9 @@
 package com.cloudgeek.spool.android;
 
+import android.text.Editable;
 import android.text.InputType;
+import android.text.TextWatcher;
+import android.text.method.PasswordTransformationMethod;
 import android.view.View;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -127,26 +130,69 @@ final class NativeApprovalForm extends LinearLayout {
                 if (other != null) { controls.add(other); addView(other); other.setContentDescription(label + ": " + ui.t("Other answer")); }
                 values.put(name, () -> other != null && other.length() > 0 ? other.getText().toString() : selected[0].isEmpty() ? null : selected[0]);
             } else {
-                EditText input = field.optBoolean("multiline") || type.equals("json") ? multiline(ui, label) : ui.field(label, false);
+                boolean multipleLines = field.optBoolean("multiline") || type.equals("json");
+                EditText input = multipleLines ? multiline(ui, label) : ui.field(label, false);
                 input.setContentDescription(label);
                 if (!field.isNull("default")) input.setText(field.optString("default"));
                 boolean numeric = type.equals("integer") || type.equals("number");
-                if (type.equals("json")) { input.setTypeface(android.graphics.Typeface.MONOSPACE); input.setMinLines(3); }
-                if (field.optBoolean("secret")) input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+                if (multipleLines) input.setMinLines(3);
+                if (type.equals("json")) input.setTypeface(android.graphics.Typeface.MONOSPACE);
+                if (field.optBoolean("secret")) {
+                    input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD
+                            | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS | (multipleLines ? InputType.TYPE_TEXT_FLAG_MULTI_LINE : 0));
+                    // setInputType/setSingleLine 会重置遮罩和换行行为。
+                    // 最后仅设置显示遮罩，不改变实际输入值。
+                    input.setSingleLine(!multipleLines);
+                    input.setTransformationMethod(PasswordTransformationMethod.getInstance());
+                }
                 if (numeric) input.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_SIGNED
                         | (type.equals("number") ? InputType.TYPE_NUMBER_FLAG_DECIMAL : 0));
                 controls.add(input); addView(input);
+                if (field.optBoolean("secret") && multipleLines) addSecretToggle(ui, input, label);
+                // 字段存在性与字符串长度独立：未触碰的可选字段省略，
+                // 提供默认值或编辑（包括清空）表示显式提供值；必填字段
+                // 始终提供字段名，非空要求由 min_length 明确指定。
+                boolean[] provided = {field.optBoolean("required") || !field.isNull("default")};
+                input.addTextChangedListener(new TextWatcher() {
+                    @Override public void beforeTextChanged(CharSequence value, int start, int count, int after) {}
+                    @Override public void onTextChanged(CharSequence value, int start, int before, int count) { provided[0] = true; }
+                    @Override public void afterTextChanged(Editable value) {}
+                });
                 values.put(name, () -> {
                     String value = input.getText().toString();
-                    if (value.isEmpty() && !field.optBoolean("required")) return null;
+                    if (numeric || type.equals("json")) {
+                        if (value.isEmpty() && !field.optBoolean("required")) return null;
+                    } else if (!provided[0]) return null;
                     if (type.equals("json")) try { return new JSONObject(value); } catch (org.json.JSONException invalid) { input.setError(label); throw new IllegalArgumentException(invalid); }
-                    if (!numeric) return value;
+                    if (!numeric) {
+                        int length = value.codePointCount(0, value.length());
+                        if ((!field.isNull("min_length") && length < field.optInt("min_length"))
+                                || (!field.isNull("max_length") && length > field.optInt("max_length"))) {
+                            input.setError(label); throw new IllegalArgumentException(label);
+                        }
+                        input.setError(null); return value;
+                    }
                     try { return Double.valueOf(value); }
                     catch (NumberFormatException invalid) { input.setError(label); throw invalid; }
                 });
             }
             addView(ui.space(10));
         }
+    }
+
+    private void addSecretToggle(NativeUi ui, EditText input, String label) {
+        android.widget.Button toggle = ui.quietButton(ui.t("Show secret"), () -> {});
+        toggle.setContentDescription(label + ": " + ui.t("Show secret"));
+        toggle.setOnClickListener(view -> {
+            int start = input.getSelectionStart(), end = input.getSelectionEnd();
+            boolean show = input.getTransformationMethod() != null;
+            input.setTransformationMethod(show ? null : PasswordTransformationMethod.getInstance());
+            if (start >= 0 && end >= 0) input.setSelection(start, end);
+            String title = show ? ui.t("Hide secret") : ui.t("Show secret");
+            toggle.setText(title); toggle.setContentDescription(label + ": " + title);
+            toggle.setSelected(show);
+        });
+        controls.add(toggle); addView(toggle);
     }
 
     private static NativeCheckbox checkbox(NativeUi ui) {

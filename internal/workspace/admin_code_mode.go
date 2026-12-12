@@ -234,7 +234,7 @@ func (a *App) adminCodeModeCapabilities(grant agentMCPGrant) []codeModeCapabilit
 	write("startup.set", "Enable or disable this host Desktop app at user login. 开机自启、启动项设置。 Read admin.settings.startup.get first and supply its startup-specific revision, not admin.settings.get's revision. Changes the OS login item, not service auto_start or client settings; no hidden-start behavior is added.", map[string]any{"enabled": boolean, "revision": revision}, "enabled", "revision")
 	write("notifications.set", "Set host Desktop notifications. This does not grant browser/Android OS notification permission.", map[string]any{"enabled": boolean}, "enabled")
 	write("notifications.test", "Show a test system notification on the host Desktop.", nil)
-	return caps
+	return append(caps, a.adminLibraryCodeModeCapabilities(grant)...)
 }
 
 func adminSettingsPatchSchema() map[string]any {

@@ -7,8 +7,9 @@
 
 #define MAX_CALLS 16
 #define MAX_NAME 128
-#define MAX_MESSAGE (64 * 1024)
-#define MAX_RESULT (128 * 1024)
+// 与宿主的 MaxCallBytes 和最终结果预算保持一致。
+#define MAX_MESSAGE (256 * 1024)
+#define MAX_RESULT (512 * 1024)
 #define HEAP_LIMIT (16 * 1024 * 1024)
 #define STACK_LIMIT (256 * 1024)
 
@@ -146,7 +147,7 @@ static JSValue enqueue(JSContext *ctx, JSValueConst self, int argc, JSValueConst
     if (args_len > MAX_MESSAGE) {
         JS_FreeCString(ctx, name);
         JS_FreeCString(ctx, args);
-        return JS_ThrowRangeError(ctx, "api.call arguments exceed 64 KiB");
+        return JS_ThrowRangeError(ctx, "api.call arguments exceed 256 KiB");
     }
 
     // Stringification can call enqueue recursively through user-defined toJSON,

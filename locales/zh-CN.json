@@ -1120,6 +1120,8 @@
   "Enable full screen": "启用全屏",
   "Feedback for denial (optional)": "拒绝原因（可选）",
   "Form values (JSON)": "表单内容（JSON）",
+  "Hide secret": "隐藏私密值",
+  "Show secret": "显示私密值",
   "Install plugin": "安装插件",
   "Keep current mode": "保持当前模式",
   "Keep current model": "保持当前模型",

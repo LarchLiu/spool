@@ -18,12 +18,15 @@ import (
 	"github.com/tetratelabs/wazero/imports/wasi_snapshot_preview1"
 )
 
+// MaxCallBytes 是单次 JSON 桥接参数或响应的编码字节上限，宿主能力可据此分页。
+const MaxCallBytes = 256 << 10
+
 const (
 	memoryPages = 512 // 32 MiB of WASM linear memory, including the QuickJS heap.
 	guestTime   = 2 * time.Second
 	maxSource   = 64 << 10
-	maxMessage  = 64 << 10
-	maxResult   = 128 << 10
+	maxMessage  = MaxCallBytes
+	maxResult   = 512 << 10
 	maxName     = 128
 	maxCalls    = 16
 )
@@ -98,8 +101,8 @@ func prepareWASI(ctx context.Context, runtime wazero.Runtime, compiled wazero.Co
 //
 // Each run is limited to 32 MiB of Wasm linear memory (including a 16 MiB
 // QuickJS heap), a 256 KiB QuickJS stack, and two seconds of cumulative guest
-// wall time. At most 16 api.call attempts are allowed. Source and each call
-// argument or response are limited to 64 KiB; the final result to 128 KiB.
+// wall time. At most 16 api.call attempts are allowed.
+// 源码上限仍为 64 KiB；每次调用的参数或响应上限为 256 KiB，最终 JSON 上限为 512 KiB。
 // No filesystem, environment, network, process or module loader is available.
 //
 // Time spent in the trusted callback does not use guest time. The callback
@@ -173,7 +176,7 @@ func execute(ctx context.Context, code string, call func(context.Context, string
 		case guestCallLimit:
 			return nil, errors.New("JavaScript api.call limit exceeded")
 		case guestResultLimit:
-			return nil, errors.New("JavaScript result exceeds 128 KiB")
+			return nil, errors.New("JavaScript result exceeds 512 KiB")
 		case guestCall:
 			if calls >= maxCalls {
 				return nil, errors.New("JavaScript api.call limit exceeded")
@@ -239,7 +242,7 @@ func invoke(ctx context.Context, call func(context.Context, string, json.RawMess
 	if err != nil {
 		message := err.Error()
 		if len(message) > maxMessage {
-			return []byte("api.call failed (error exceeds 64 KiB)"), 1, nil
+			return []byte("api.call failed (error exceeds 256 KiB)"), 1, nil
 		}
 		return []byte(message), 1, nil
 	}
@@ -248,7 +251,7 @@ func invoke(ctx context.Context, call func(context.Context, string, json.RawMess
 		return []byte("api.call result must be JSON-serializable"), 1, nil
 	}
 	if len(data) > maxMessage {
-		return []byte("api.call result exceeds 64 KiB"), 1, nil
+		return []byte("api.call result exceeds 256 KiB"), 1, nil
 	}
 	return data, 0, nil
 }

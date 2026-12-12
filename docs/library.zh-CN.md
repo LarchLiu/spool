@@ -13,10 +13,11 @@
 项目。删除前需从所有项目解绑；已归档项目的引用也会阻止删除。校验或导入失败时，
 可继续修改当前草稿。
 
-只有确切的本机 Desktop 设置 WebView 可以管理此资源库，没有 HTTP 管理 fallback
-或远端资源库管理入口。普通 Web/PWA 和 Android 显示非敏感摘要并提供对话资源选择，
-不能管理资源库。Android 的服务器设置仍然只是连接配置，不是服务器管理页。现有 settings MCP
-能力不会读取或修改资源库。
+资源库编辑器仅在确切的本机 Desktop 设置 WebView 中提供，不设 HTTP 管理 fallback。
+管理员还可以从 Desktop、Web/PWA 或 Android 的对话中通过内置 MCP 管理 MCP 条目，
+见[在对话中管理 MCP 服务](#在对话中管理-mcp-服务)；Skill 管理仍使用本机编辑器或 CLI。
+普通成员只能查看非敏感摘要和选择对话资源。Android 的服务器设置仍然只是连接配置，
+不是服务器管理页。
 
 ### MCP 配置
 
@@ -77,6 +78,66 @@ MCP 命令、凭据或 Skill 资源。
 （包括名称和说明）。资源库显示名称与说明独立于正文的原生元数据，例如显示名称可以是
 “项目检查”，而 `SKILL.md` 的原生命令名是 `inspect-library`。保存只替换 `SKILL.md`，
 保留原有其他文件与可执行标记。再次从目录导入时，以该目录内容重新导入整个 Skill。
+
+## 在对话中管理 MCP 服务
+
+有效的本地管理员可以通过 `admin.settings.library.mcp.*` 管理**当前对话所在服务器**的
+MCP 资源。普通成员、联邦映射账号和委派子 Agent 不提供这些能力；计划模式只提供读取。
+所有写操作都由本轮发起管理员在聊天中确认，不需要停止服务器。
+
+先用 `search` 发现能力和 Schema，再用 `execute` 中的 `api.call` 调用：
+
+- `list`：返回 MCP 安全摘要和条目 `revision`；支持 `offset`、`limit`（默认 50，最大 100），
+  还有后续条目时返回 `next_offset`。分页同时遵守 JSON 编码字节预算，可能少于 `limit`。
+- `read`：传 `id`，读取条目版本、传输方式、配置状态、参数数量及凭据键名；不返回完整
+  URL、命令、参数或凭据值。用 `env_offset` / `header_offset` 继续读取返回的
+  `mcp.next_env_offset` / `mcp.next_header_offset`，`limit` 默认及最大均为 100。
+  总数包含所有键；单个超长键明确计入 `env_keys_omitted` / `header_keys_omitted`，不静默截断。
+- `create`：传唯一的 `request_id` 和 `item`；名称与 MCP 配置必填，默认启用，由服务器
+  生成 ID。不要求主机或全库 revision。
+- `update`：传 `request_id`、`id`、刚读取的资源 `revision` 和非空 `patch`；只修改显式字段。
+- `delete`：传 `request_id`、`id` 和资源 `revision`；仍被项目（包括归档项目）引用时拒绝。
+
+最小 HTTP 配置示例：
+
+```javascript
+return await api.call("admin.settings.library.mcp.create", {
+  request_id: "add-project-tools",
+  item: {
+    name: "Project tools",
+    mcp: {transport: "http", url: "https://mcp.example.com/mcp"},
+  },
+});
+```
+
+需要 Token 时，在 `item` 或 `patch` 中提供 `private_credentials: {bearer_token: true}`，
+管理员在私密审批框填写 Token 本身，Spool 添加 `Bearer` 前缀。自定义请求头和环境变量
+使用 `private_credentials.headers` / `.env` 的键名数组；不要在普通聊天中发送秘密。
+同一凭据键不能同时出现在普通 patch 和私密输入中，Bearer Token 不能与 `Authorization`
+请求头输入冲突。HTTP/stdio 的字段与凭据限制和本机编辑器相同。Desktop、Web/PWA、Android
+的私密环境变量输入保留换行并默认隐藏；环境变量和请求头可显式提交空字符串，Bearer Token
+必须非空白。单个凭据最多 32768 个 UTF-8 字节，私密答案 JSON 编码总量最多 1 MiB。
+非法答案会保留原审批表单供修正，只有对应的活跃私密审批使用匹配的有界 HTTP 解码预算。
+
+已明确提供的凭据也可以放入 `credentials.headers` / `.env` 逐键 patch：省略保留、
+`null` 删除、`""` 显式设置空值，不表示整组替换。切换传输方式会清除旧传输的不兼容字段和
+凭据。省略的元数据保持不变；`enabled: false`、空说明或空参数数组明确修改对应状态。
+
+审批仅发起管理员可见，展示安全配置状态、修改字段及 HTTP 服务 origin，不展示 URL
+路径/query、环境变量或请求头凭据值。stdio 同时展示完整命令和参数数组，更新时展示修改前
+的可执行配置，让命令及参数替换可审查。命令或参数自身可能包含秘密，仅出现在这份私密
+审批中，不进入共享审计或 Agent 结果；配置过大而无法完整预览时拒绝操作，不截断后批准。
+
+资源修改与脱敏成功记录在同一事务提交，成功时同步返回 `status: "succeeded"` 的 operation；
+失败直接报错并回滚，不返回尚未完成的 `accepted`。成功记录保持紧凑并在提交前验证传输预算，
+完整说明及后续键名页通过 `read` 获取。资源锁等待可取消，原管理员登录必须在提交时仍有效。
+断线后可通过 `admin.settings.operations.get/list` 恢复成功结果。相同管理员的相同 `request_id` 与参数
+返回原结果，不重复添加；不同参数不能复用 ID。审批期间目标资源变化时，重新读取其
+revision 并重新确认，不能使用 `admin.settings.get` 的主机 revision。
+
+保存不连接服务、不执行命令，也不会自动绑定项目或选入对话。保存后从 **/ → MCP** 选择，
+或在项目资源库中绑定；运行中的配置仍在下一个安全轮次生效。关于权限和私密审批，参见
+[管理员 MCP](admin-mcp.zh-CN.md)。
 
 ## 存储与备份
 

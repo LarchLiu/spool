@@ -357,6 +357,7 @@ final class NativeText {
             case "Group message": return "群聊消息";
             case "Group name": return "群聊名称";
             case "Group operation status unknown. Check your conversation list before trying again.": return "群聊操作结果未知，请先检查聊天列表，避免重复操作。";
+            case "Hide secret": return "隐藏私密值";
             case "Hide transcript": return "收起转录文字";
             case "High": return "高";
             case "Historical remote call. Open the original server to refresh or continue.": return "这是历史调用记录。请打开原服务器刷新状态或继续对话。";
@@ -424,13 +425,13 @@ final class NativeText {
             case "Local agent workspace": return "本地 agent 工作空间";
             case "Local documents": return "项目内文档";
             case "Local session": return "本地会话";
-            case "Loop": return "循环任务";
             default: return null;
         }
     }
 
     private static String chinese2(String key) {
         switch (key) {
+            case "Loop": return "循环任务";
             case "Lorelei": return "Lorelei";
             case "Low": return "低";
             case "MCPs": return "MCP";
@@ -630,13 +631,13 @@ final class NativeText {
             case "Remove reference to {thread}": return "移除对 {thread} 的引用";
             case "Remove remote target": return "移除远端目标";
             case "Remove {name}": return "移除 {name}";
-            case "Removed": return "删除";
             default: return null;
         }
     }
 
     private static String chinese3(String key) {
         switch (key) {
+            case "Removed": return "删除";
             case "Rename": return "重命名";
             case "Rename chat": return "重命名对话";
             case "Rendering diagram…": return "正在渲染图表…";
@@ -721,6 +722,7 @@ final class NativeText {
             case "Show less": return "收起";
             case "Show more": return "显示更多";
             case "Show project chats": return "显示项目会话";
+            case "Show secret": return "显示私密值";
             case "Show threads": return "显示 Thread";
             case "Show transcript": return "查看转录文字";
             case "Showing bytes {start}–{end} of {total}": return "显示第 {start}–{end} 字节，共 {total} 字节";
@@ -835,14 +837,14 @@ final class NativeText {
             case "Transcribing…": return "正在转写…";
             case "Trusted server": return "互信服务器";
             case "Turn on Wireless debugging in Developer options, then try again.": return "请在开发者选项中打开“无线调试”，然后重试。";
-            case "Turn plan mode on": return "开启计划模式";
-            case "Unable to load threads": return "无法加载 Thread";
             default: return null;
         }
     }
 
     private static String chinese4(String key) {
         switch (key) {
+            case "Turn plan mode on": return "开启计划模式";
+            case "Unable to load threads": return "无法加载 Thread";
             case "Unassigned": return "未分配";
             case "Unavailable": return "不可用";
             case "Unpin chat": return "取消置顶聊天";
@@ -1041,14 +1043,14 @@ final class NativeText {
             case "meetings.statusPaused": return "已暂停";
             case "meetings.statusPausing": return "正在暂停录音…";
             case "meetings.statusProcessing": return "正在转写";
-            case "meetings.statusRecording": return "正在录音";
-            case "meetings.statusResuming": return "正在恢复录音…";
             default: return null;
         }
     }
 
     private static String chinese5(String key) {
         switch (key) {
+            case "meetings.statusRecording": return "正在录音";
+            case "meetings.statusResuming": return "正在恢复录音…";
             case "meetings.statusStopping": return "正在结束";
             case "meetings.statusUploading": return "上传中";
             case "meetings.stop": return "结束录音";
@@ -1430,6 +1432,7 @@ final class NativeText {
             case "Group message": return "グループメッセージ";
             case "Group name": return "グループ名";
             case "Group operation status unknown. Check your conversation list before trying again.": return "グループ操作の結果が不明です。再試行する前にチャット一覧を確認してください。";
+            case "Hide secret": return "秘密の値を隠す";
             case "Hide transcript": return "文字起こしを隠す";
             case "High": return "高";
             case "Historical remote call. Open the original server to refresh or continue.": return "過去の呼び出し記録です。状態の更新や会話の続行には元のサーバーを開いてください。";
@@ -1497,13 +1500,13 @@ final class NativeText {
             case "Local agent workspace": return "ローカルエージェントのワークスペース";
             case "Local documents": return "ローカルドキュメント";
             case "Local session": return "ローカルセッション";
-            case "Loop": return "繰り返しタスク";
             default: return null;
         }
     }
 
     private static String japanese2(String key) {
         switch (key) {
+            case "Loop": return "繰り返しタスク";
             case "Lorelei": return "Lorelei";
             case "Low": return "低";
             case "MCPs": return "MCP";
@@ -1703,13 +1706,13 @@ final class NativeText {
             case "Remove reference to {thread}": return "{thread} の参照を削除";
             case "Remove remote target": return "リモート送信先を解除";
             case "Remove {name}": return "{name}を削除";
-            case "Removed": return "削除";
             default: return null;
         }
     }
 
     private static String japanese3(String key) {
         switch (key) {
+            case "Removed": return "削除";
             case "Rename": return "名前を変更";
             case "Rename chat": return "チャット名を変更";
             case "Rendering diagram…": return "図を描画しています…";
@@ -1794,6 +1797,7 @@ final class NativeText {
             case "Show less": return "折りたたむ";
             case "Show more": return "さらに表示";
             case "Show project chats": return "プロジェクトのチャットを表示";
+            case "Show secret": return "秘密の値を表示";
             case "Show threads": return "Thread を表示";
             case "Show transcript": return "文字起こしを表示";
             case "Showing bytes {start}–{end} of {total}": return "{total} バイト中 {start}–{end} バイトを表示";
@@ -1908,14 +1912,14 @@ final class NativeText {
             case "Transcribing…": return "文字起こし中…";
             case "Trusted server": return "信頼済みサーバー";
             case "Turn on Wireless debugging in Developer options, then try again.": return "開発者向けオプションで「ワイヤレスデバッグ」をオンにしてから、もう一度お試しください。";
-            case "Turn plan mode on": return "プランモードを有効にする";
-            case "Unable to load threads": return "Thread を読み込めません";
             default: return null;
         }
     }
 
     private static String japanese4(String key) {
         switch (key) {
+            case "Turn plan mode on": return "プランモードを有効にする";
+            case "Unable to load threads": return "Thread を読み込めません";
             case "Unassigned": return "未割り当て";
             case "Unavailable": return "利用不可";
             case "Unpin chat": return "チャットのピン留めを解除";
@@ -2114,14 +2118,14 @@ final class NativeText {
             case "meetings.statusPaused": return "一時停止中";
             case "meetings.statusPausing": return "録音を一時停止しています…";
             case "meetings.statusProcessing": return "文字起こし中";
-            case "meetings.statusRecording": return "録音中";
-            case "meetings.statusResuming": return "録音を再開しています…";
             default: return null;
         }
     }
 
     private static String japanese5(String key) {
         switch (key) {
+            case "meetings.statusRecording": return "録音中";
+            case "meetings.statusResuming": return "録音を再開しています…";
             case "meetings.statusStopping": return "終了中";
             case "meetings.statusUploading": return "アップロード中";
             case "meetings.stop": return "録音を終了";

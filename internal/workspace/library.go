@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -124,15 +125,6 @@ func (s *Store) saveLibraryItem(entry library.Entry, patch *LibraryCredentialPat
 		return entry, err
 	}
 	defer unlock()
-	if patch != nil {
-		if err := validateLibraryCredentialPatch(entry, *patch); err != nil {
-			return entry, err
-		}
-	}
-	if entry.MCP != nil {
-		config := *entry.MCP
-		entry.MCP = &config
-	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return entry, err
@@ -147,12 +139,31 @@ func (s *Store) saveLibraryItem(entry library.Entry, patch *LibraryCredentialPat
 			}
 		}
 	}()
+	entry, err = s.saveLibraryItemInTransaction(context.Background(), tx, entry, patch, &fileTransaction)
+	if err != nil {
+		return entry, err
+	}
+	return entry, s.notify(tx.Commit(), changeNavigation)
+}
+
+// 调用方持有资源存储锁，负责提交、通知及 Skill 文件事务收尾。
+func (s *Store) saveLibraryItemInTransaction(ctx context.Context, tx *sql.Tx, entry library.Entry, patch *LibraryCredentialPatch, fileTransaction *bool) (library.Entry, error) {
+	if patch != nil {
+		if err := validateLibraryCredentialPatch(entry, *patch); err != nil {
+			return entry, err
+		}
+	}
+	if entry.MCP != nil {
+		config := *entry.MCP
+		entry.MCP = &config
+	}
+	var err error
 	var old *storedLibraryItem
 	if entry.ID == "" {
 		entry.ID = chatmodel.NewID()
 	} else {
 		var body string
-		if err = tx.QueryRow(`SELECT body FROM library_items WHERE id=?`, entry.ID).Scan(&body); err != nil {
+		if err = tx.QueryRowContext(ctx, `SELECT body FROM library_items WHERE id=?`, entry.ID).Scan(&body); err != nil {
 			return entry, err
 		}
 		old = new(storedLibraryItem)
@@ -188,7 +199,7 @@ func (s *Store) saveLibraryItem(entry library.Entry, patch *LibraryCredentialPat
 	if entry.Kind == library.KindSkill {
 		// 标准目录名必须唯一；停用条目也拥有自己的目录。
 		var duplicates int
-		if err := tx.QueryRow(`SELECT count(*) FROM library_items WHERE kind='skill' AND id<>? AND json_extract(body,'$.skill.name')=?`, entry.ID, entry.Skill.Name).Scan(&duplicates); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM library_items WHERE kind='skill' AND id<>? AND json_extract(body,'$.skill.name')=?`, entry.ID, entry.Skill.Name).Scan(&duplicates); err != nil {
 			return entry, err
 		}
 		if duplicates != 0 {
@@ -199,16 +210,16 @@ func (s *Store) saveLibraryItem(entry library.Entry, patch *LibraryCredentialPat
 				return entry, err
 			}
 		} else {
-			fileTransaction = true
+			*fileTransaction = true
 			if err := s.prepareLibrarySkillTransaction(old, &entry, body); err != nil {
 				return entry, err
 			}
 		}
 	}
-	if _, err = tx.Exec(`INSERT INTO library_items(id,kind,name,description,enabled,revision,body) VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,description=excluded.description,enabled=excluded.enabled,revision=excluded.revision,body=excluded.body`, entry.ID, entry.Kind, entry.Name, entry.Description, entry.Enabled, entry.Revision, string(body)); err != nil {
+	if _, err = tx.ExecContext(ctx, `INSERT INTO library_items(id,kind,name,description,enabled,revision,body) VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,description=excluded.description,enabled=excluded.enabled,revision=excluded.revision,body=excluded.body`, entry.ID, entry.Kind, entry.Name, entry.Description, entry.Enabled, entry.Revision, string(body)); err != nil {
 		return entry, err
 	}
-	return entry, s.notify(tx.Commit(), changeNavigation)
+	return entry, nil
 }
 
 func (s *Store) ImportLibrarySkill(entry library.Entry, directory string) (library.Entry, error) {
@@ -250,7 +261,15 @@ func (s *Store) DeleteLibraryItem(id string) error {
 			}
 		}
 	}()
-	rows, err := tx.Query(`SELECT p.id,p.name FROM projects p JOIN project_library_bindings b ON b.project_id=p.id WHERE b.item_id=? ORDER BY p.name,p.id`, id)
+	if err := s.deleteLibraryItemInTransaction(context.Background(), tx, id, &fileTransaction); err != nil {
+		return err
+	}
+	return s.notify(tx.Commit(), changeNavigation)
+}
+
+// 调用方持有资源存储锁，负责提交、通知及 Skill 文件事务收尾。
+func (s *Store) deleteLibraryItemInTransaction(ctx context.Context, tx *sql.Tx, id string, fileTransaction *bool) error {
+	rows, err := tx.QueryContext(ctx, `SELECT p.id,p.name FROM projects p JOIN project_library_bindings b ON b.project_id=p.id WHERE b.item_id=? ORDER BY p.name,p.id`, id)
 	if err != nil {
 		return err
 	}
@@ -272,7 +291,7 @@ func (s *Store) DeleteLibraryItem(id string) error {
 		return fmt.Errorf("library 条目仍被以下项目引用：%s", strings.Join(projects, "、"))
 	}
 	var body string
-	if err := tx.QueryRow(`SELECT body FROM library_items WHERE id=?`, id).Scan(&body); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT body FROM library_items WHERE id=?`, id).Scan(&body); err != nil {
 		return err
 	}
 	var old storedLibraryItem
@@ -280,12 +299,12 @@ func (s *Store) DeleteLibraryItem(id string) error {
 		return err
 	}
 	if old.Kind == library.KindSkill {
-		fileTransaction = true
+		*fileTransaction = true
 		if err := s.prepareLibrarySkillTransaction(&old, nil, nil); err != nil {
 			return err
 		}
 	}
-	result, err := tx.Exec(`DELETE FROM library_items WHERE id=?`, id)
+	result, err := tx.ExecContext(ctx, `DELETE FROM library_items WHERE id=?`, id)
 	if err != nil {
 		return err
 	}
@@ -296,7 +315,7 @@ func (s *Store) DeleteLibraryItem(id string) error {
 	if count == 0 {
 		return sql.ErrNoRows
 	}
-	return s.notify(tx.Commit(), changeNavigation)
+	return nil
 }
 
 // projectLibraryMetadata 在调用者事务内取得同一版本的绑定与安全摘要。

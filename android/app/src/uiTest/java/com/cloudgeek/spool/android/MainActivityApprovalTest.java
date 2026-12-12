@@ -219,6 +219,71 @@ public class MainActivityApprovalTest {
         }
     }
 
+    @Test public void privateMultilineInputsPreserveTextAndExplicitEmptyValues() throws Exception {
+        for (boolean recycler : new boolean[] {false, true}) {
+            try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true, recycler)) {
+                JSONObject approval = request().put("fields", new JSONArray()
+                        .put(new JSONObject().put("name", "env").put("label", "Env").put("type", "string").put("required", true).put("secret", true).put("multiline", true))
+                        .put(new JSONObject().put("name", "header").put("label", "Header").put("type", "string").put("required", true).put("secret", true))
+                        .put(new JSONObject().put("name", "optional").put("label", "Optional").put("type", "string").put("secret", true))
+                        .put(new JSONObject().put("name", "cleared").put("label", "Cleared").put("type", "string").put("secret", true).put("multiline", true))
+                        .put(new JSONObject().put("name", "default_empty").put("label", "Default empty").put("type", "string").put("default", "")));
+                show(h, approval, false);
+                View root = h.get("root");
+                EditText env = (EditText) description(root, "Env"), cleared = (EditText) description(root, "Cleared");
+                assertNotNull(env); assertNotNull(cleared);
+                assertTrue((env.getInputType() & InputType.TYPE_TEXT_FLAG_MULTI_LINE) != 0);
+                assertFalse(env.isSingleLine());
+                assertNotNull("Secrets start masked", env.getTransformationMethod());
+                String value = "\nfirst\n\nlast\n";
+                env.setText(value); env.setSelection(2, 5);
+                assertEquals(value, env.getText().toString());
+                assertNotEquals(value, env.getTransformationMethod().getTransformation(env.getText(), env).toString());
+                Button toggle = (Button) description(root, "Env: 显示私密值");
+                assertNotNull(toggle); assertTrue(toggle.performClick());
+                assertNull(env.getTransformationMethod()); assertTrue(toggle.isSelected());
+                assertEquals(value, env.getText().toString());
+                assertEquals(2, env.getSelectionStart()); assertEquals(5, env.getSelectionEnd());
+                assertTrue(toggle.performClick()); assertNotNull(env.getTransformationMethod());
+                assertFalse(toggle.isSelected()); assertEquals(value, env.getText().toString());
+                assertEquals(2, env.getSelectionStart()); assertEquals(5, env.getSelectionEnd());
+                cleared.setText("temporary\nvalue"); cleared.setText("");
+                assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty());
+                assertTrue(text(root, "仅允许一次").performClick());
+                JSONObject content = submitApproval(h).getJSONObject("content");
+                assertEquals(value, content.getString("env"));
+                assertEquals("", content.getString("header")); assertEquals("", content.getString("cleared"));
+                assertEquals("", content.getString("default_empty")); assertFalse(content.has("optional"));
+                assertFalse(toggle.isEnabled());
+            }
+        }
+    }
+
+    @Test public void requiredPrivateStringsMayBeEmptyAndOnlyMinLengthRequiresNonempty() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            JSONObject approval = request().put("fields", new JSONArray()
+                    .put(new JSONObject().put("name", "env").put("label", "Env").put("type", "string").put("required", true).put("secret", true).put("multiline", true))
+                    .put(new JSONObject().put("name", "header").put("label", "Header").put("type", "string").put("required", true).put("secret", true)));
+            show(h, approval, false);
+            assertTrue(text(h.get("root"), "仅允许一次").performClick());
+            JSONObject content = submitApproval(h).getJSONObject("content");
+            assertEquals("", content.getString("env")); assertEquals("", content.getString("header"));
+        }
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            JSONObject approval = request().put("fields", new JSONArray().put(new JSONObject()
+                    .put("name", "token").put("label", "Bearer Token").put("type", "string").put("required", true).put("secret", true).put("min_length", 1)));
+            show(h, approval, false);
+            View root = h.get("root"); EditText token = (EditText) description(root, "Bearer Token");
+            assertNotNull(token);
+            View allow = text(root, "仅允许一次"); assertTrue(allow.performClick());
+            assertTrue("Rejected input keeps the form available for retry", allow.isEnabled());
+            assertNotNull(token.getError());
+            assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty());
+            token.setText("private-token"); assertTrue(allow.performClick());
+            assertEquals("private-token", submitApproval(h).getJSONObject("content").getString("token"));
+        }
+    }
+
     @Test public void legacyTaskApprovalPreservesUnknownTitleAndFallsBackToServerDetail() throws Exception {
         try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
             // 旧任务审批键已移除，旧服务器的未知标题与 detail 回退仍应正常显示。

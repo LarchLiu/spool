@@ -1120,6 +1120,8 @@
   "Enable full screen": "Enable full screen",
   "Feedback for denial (optional)": "Feedback for denial (optional)",
   "Form values (JSON)": "Form values (JSON)",
+  "Hide secret": "Hide secret",
+  "Show secret": "Show secret",
   "Install plugin": "Install plugin",
   "Keep current mode": "Keep current mode",
   "Keep current model": "Keep current model",

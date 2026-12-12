@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -72,6 +73,35 @@ func encodeStoredLibraryItem(entry library.Entry) ([]byte, error) {
 // 所有文件读取、发布、数据库提交和清理共用跨进程锁，始终先于 SQL 事务。
 func (s *Store) lockLibraryStorage() (func(), error) {
 	s.libraryMu.Lock()
+	return s.lockLibraryStorageLocked(context.Background(), lockDatabaseLayout)
+}
+
+// MCP 调用可取消进程内 mutex、跨进程文件锁及恢复时的数据库查询等待。
+// 取得两层锁后仍先恢复再访问资源；文件恢复步骤不被取消打断，避免留下半份 Skill。
+func (s *Store) lockLibraryStorageContext(ctx context.Context) (func(), error) {
+	if err := waitForStorageLock(ctx, func() (bool, error) {
+		return s.libraryMu.TryLock(), nil
+	}); err != nil {
+		return nil, err
+	}
+	unlock, err := s.lockLibraryStorageLocked(ctx, func(file *os.File) error {
+		if err := lockDatabaseLayoutContext(ctx, file); err != nil {
+			return err
+		}
+		return ctx.Err()
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		unlock()
+		return nil, err
+	}
+	return unlock, nil
+}
+
+// 调用者已持有 libraryMu；普通和可取消操作共用锁文件校验、恢复及失败清理路径。
+func (s *Store) lockLibraryStorageLocked(ctx context.Context, lockFile func(*os.File) error) (func(), error) {
 	base, err := os.OpenRoot(s.root)
 	if err != nil {
 		s.libraryMu.Unlock()
@@ -93,11 +123,11 @@ func (s *Store) lockLibraryStorage() (func(), error) {
 		if statErr != nil || linkErr != nil || !actual.Mode().IsRegular() || !current.Mode().IsRegular() || !os.SameFile(actual, current) {
 			err = errLibrarySkillStorage
 		} else {
-			err = lockDatabaseLayout(guard)
+			err = lockFile(guard)
 		}
 	}
 	if err == nil {
-		err = s.recoverLibrarySkillTransaction(base)
+		err = s.recoverLibrarySkillTransactionContext(ctx, base)
 	}
 	if err != nil {
 		if guard != nil {
@@ -423,6 +453,10 @@ func readLibrarySkillTransaction(txn *os.Root) (librarySkillTransaction, error) 
 
 // 仅恢复固定的、带合法日志的当前事务，不扫描历史资源，也不是旧数据库迁移。
 func (s *Store) recoverLibrarySkillTransaction(base *os.Root) error {
+	return s.recoverLibrarySkillTransactionContext(context.Background(), base)
+}
+
+func (s *Store) recoverLibrarySkillTransactionContext(ctx context.Context, base *os.Root) error {
 	txn, err := openLibrarySkillDir(base, librarySkillTransactionDir, false)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -457,7 +491,8 @@ func (s *Store) recoverLibrarySkillTransaction(base *os.Root) error {
 	}
 	defer txn.Close()
 	var revision string
-	err = s.db.QueryRow(`SELECT revision FROM library_items WHERE id=?`, state.ID).Scan(&revision)
+	// 文件恢复发布及清理开始前，允许取消数据库等待。
+	err = s.db.QueryRowContext(ctx, `SELECT revision FROM library_items WHERE id=?`, state.ID).Scan(&revision)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}

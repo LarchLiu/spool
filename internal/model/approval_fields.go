@@ -17,6 +17,9 @@ type ApprovalOption struct {
 }
 
 // ApprovalField is the primitive form subset defined by MCP elicitation.
+// Required 只要求响应包含字段；空字符串也是合法值。
+// MinLength 显式约束字符串的 Unicode 码点数，非空字段应设为 1。
+// Multiline 仅用于展示，也适用于 Secret 字段，不参与校验。
 type ApprovalField struct {
 	Name        string           `json:"name"`
 	Label       string           `json:"label"`

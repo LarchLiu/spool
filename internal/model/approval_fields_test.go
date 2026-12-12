@@ -1,6 +1,7 @@
 package model
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -60,6 +61,65 @@ func TestApprovalContentValidation(t *testing.T) {
 	}
 	if err := request.ValidateResponse(ApprovalResponse{}); err != nil {
 		t.Fatal("declining requires no form content")
+	}
+}
+
+func TestApprovalStringPresenceAndMinimumLength(t *testing.T) {
+	one, two := 1, 2
+	for _, test := range []struct {
+		name      string
+		required  bool
+		minLength *int
+		content   map[string]any
+		valid     bool
+	}{
+		{"optional absent", false, nil, nil, true},
+		{"optional explicitly empty", false, nil, map[string]any{"value": ""}, true},
+		{"required absent", true, nil, nil, false},
+		{"required explicitly empty", true, nil, map[string]any{"value": ""}, true},
+		{"required multiline", true, nil, map[string]any{"value": "\nfirst\n\nlast\n"}, true},
+		{"null is not a string", true, nil, map[string]any{"value": nil}, false},
+		{"optional constrained absent", false, &one, nil, true},
+		{"optional constrained empty", false, &one, map[string]any{"value": ""}, false},
+		{"nonempty required empty", true, &one, map[string]any{"value": ""}, false},
+		{"nonempty required value", true, &one, map[string]any{"value": "token"}, true},
+		{"minimum counts code points", true, &two, map[string]any{"value": "😀"}, false},
+		{"minimum accepts two code points", true, &two, map[string]any{"value": "😀好"}, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			request := ApprovalRequest{Fields: []ApprovalField{{Name: "value", Label: "Value", Type: "string", Required: test.required,
+				Secret: true, Multiline: true, MinLength: test.minLength}}}
+			if err := request.ValidateResponse(ApprovalResponse{Allow: true, Content: test.content}); (err == nil) != test.valid {
+				t.Fatalf("validation=%v, want valid=%v", err, test.valid)
+			}
+		})
+	}
+}
+
+func TestApprovalFieldOptionalPresentationContract(t *testing.T) {
+	field := ApprovalField{Name: "value", Label: "Value", Type: "string"}
+	encode := func() map[string]any {
+		t.Helper()
+		data, err := json.Marshal(field)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var result map[string]any
+		if err := json.Unmarshal(data, &result); err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	for _, key := range []string{"multiline", "secret", "min_length", "required"} {
+		if _, exists := encode()[key]; exists {
+			t.Fatalf("default field must omit %s", key)
+		}
+	}
+	zero := 0
+	field.Multiline, field.Secret, field.Required, field.MinLength = true, true, true, &zero
+	result := encode()
+	if result["multiline"] != true || result["secret"] != true || result["required"] != true || result["min_length"] != float64(0) {
+		t.Fatalf("explicit presentation and zero minimum were lost: %#v", result)
 	}
 }
 

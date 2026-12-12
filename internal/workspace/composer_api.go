@@ -304,17 +304,21 @@ func (a *App) permissionResponse(w http.ResponseWriter, r *http.Request, user, p
 	apiJSON(w, 200, catalog)
 }
 
+// 仅内部调用可指定特定 pending approval 的有界解码预算。
+type approvalBodyLimitKey struct{}
+
 type pendingApproval struct {
-	chatID   string
-	turnID   string
-	actor    string
-	ctx      context.Context
-	grant    agentMCPGrant
-	request  chatmodel.ApprovalRequest
-	decision chan chatmodel.ApprovalResponse
-	finished chan struct{}
-	validate func(chatmodel.ApprovalResponse) error
-	decided  bool
+	bodyLimit int64
+	chatID    string
+	turnID    string
+	actor     string
+	ctx       context.Context
+	grant     agentMCPGrant
+	request   chatmodel.ApprovalRequest
+	decision  chan chatmodel.ApprovalResponse
+	finished  chan struct{}
+	validate  func(chatmodel.ApprovalResponse) error
+	decided   bool
 }
 
 // projectApprovalLocked changes only the outgoing copy of a turn. Provider
@@ -350,7 +354,8 @@ func (a *App) requestScopedApproval(ctx context.Context, chatID, turnID, actor s
 func (a *App) requestValidatedScopedApproval(ctx context.Context, chatID, turnID, actor string, request chatmodel.ApprovalRequest, validate func(chatmodel.ApprovalResponse) error) (chatmodel.ApprovalResponse, error) {
 	grant, _ := ctx.Value(codeModeApprovalGrantKey{}).(agentMCPGrant)
 	request.ID = chatmodel.NewID()
-	pending := &pendingApproval{chatID: chatID, turnID: turnID, actor: actor, ctx: ctx, grant: grant, request: request, decision: make(chan chatmodel.ApprovalResponse, 1), finished: make(chan struct{}), validate: validate}
+	bodyLimit, _ := ctx.Value(approvalBodyLimitKey{}).(int64)
+	pending := &pendingApproval{bodyLimit: bodyLimit, chatID: chatID, turnID: turnID, actor: actor, ctx: ctx, grant: grant, request: request, decision: make(chan chatmodel.ApprovalResponse, 1), finished: make(chan struct{}), validate: validate}
 	for {
 		a.liveMu.Lock()
 		current, exists := a.live[chatID]
@@ -410,8 +415,18 @@ type approvalInput struct {
 }
 
 func (a *App) approvalResponse(w http.ResponseWriter, r *http.Request, chat chatmodel.Session, user string) {
+	// 默认上限不变；只匹配仍活跃且属于本发起人的内部私密审批。
+	limit := int64(chatmodel.MaxMessageBytes + 16384)
+	a.liveMu.Lock()
+	if turn, ok := a.live[chat.ID]; ok && turn.PendingApproval != nil && turn.Status == chatmodel.StatusRunning {
+		pending := a.approvals[turn.PendingApproval.ID]
+		if pending != nil && pending.chatID == chat.ID && pending.turnID == turn.ID && !pending.decided && pending.actor == user && pending.ctx != nil && pending.ctx.Err() == nil && pending.bodyLimit > limit {
+			limit = pending.bodyLimit
+		}
+	}
+	a.liveMu.Unlock()
 	var input approvalInput
-	if !decodeJSON(w, r, &input) {
+	if !decodeJSONLimit(w, r, &input, limit) {
 		return
 	}
 	status, err := a.resolveChatApproval(chat, user, input)

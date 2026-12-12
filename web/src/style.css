@@ -3648,6 +3648,13 @@ a.attachment-open {
   font: inherit;
 }
 .approval-field textarea[spellcheck="false"] { font-family: monospace; font-size: 11px; }
+.approval-field textarea.approval-secret-hidden { -webkit-text-security: disc; }
+/* 不支持 textarea 密码遮罩的引擎也必须默认隐藏私密值。 */
+@supports not (-webkit-text-security: disc) {
+  .approval-field textarea.approval-secret-hidden,
+  .approval-field textarea.approval-secret-hidden::selection { color: transparent; }
+  .approval-field textarea.approval-secret-hidden { caret-color: var(--text); }
+}
 .approval-field details { width: 100%; }
 .approval-choice > input:not([type="hidden"]) { margin-top: 6px; }
 .custom-select-description { display: block; margin-top: 4px; color: var(--muted); font-size: 11px; white-space: pre-wrap; overflow-wrap: anywhere; }

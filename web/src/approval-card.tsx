@@ -16,7 +16,13 @@ export function approvalContent(fields: ApprovalField[], data: FormData) {
         return value === null || value === ""
           ? []
           : [[field.name, JSON.parse(String(value))]];
-      if (value === null || (value === "" && !field.required)) return [];
+      if (
+        value === null ||
+        (value === "" &&
+          !field.required &&
+          (field.type !== "string" || !!field.options?.length))
+      )
+        return [];
       return [
         [
           field.name,
@@ -32,6 +38,14 @@ export function approvalContent(fields: ApprovalField[], data: FormData) {
 function ApprovalInput({ field, t }: { field: ApprovalField; t: Translator }) {
   const [selected, setSelected] = useState(String(field.default ?? ""));
   const [other, setOther] = useState("");
+  // 未触碰的可选字符串不提供字段；编辑或清空表示显式提供值。
+  // 必填字符串始终提供字段，空字符串不等于缺失。
+  const [provided, setProvided] = useState(
+    !!field.required || field.default != null,
+  );
+  const [showSecret, setShowSecret] = useState(false);
+  const stringName = provided ? field.name : undefined;
+  const nonempty = (field.min_length ?? 0) > 0 && provided;
   const freeAnswer = field.allow_other && (
     <input
       aria-label={`${field.label}: ${t("Other answer")}`}
@@ -122,13 +136,36 @@ function ApprovalInput({ field, t }: { field: ApprovalField; t: Translator }) {
   }
   if (field.multiline)
     return (
-      <textarea
-        name={field.name}
-        aria-label={field.label}
-        required={field.required}
-        defaultValue={String(field.default ?? "")}
-        rows={3}
-      />
+      <>
+        <textarea
+          name={stringName}
+          aria-label={field.label}
+          className={
+            field.secret && !showSecret ? "approval-secret-hidden" : undefined
+          }
+          required={nonempty}
+          defaultValue={String(field.default ?? "")}
+          onChange={() => setProvided(true)}
+          minLength={field.min_length}
+          maxLength={field.max_length}
+          autoComplete={field.secret ? "off" : undefined}
+          autoCapitalize={field.secret ? "none" : undefined}
+          autoCorrect={field.secret ? "off" : undefined}
+          spellCheck={field.secret ? false : undefined}
+          rows={3}
+        />
+        {field.secret && (
+          <button
+            type="button"
+            className="quiet"
+            aria-label={`${field.label}: ${t(showSecret ? "Hide secret" : "Show secret")}`}
+            aria-pressed={showSecret}
+            onClick={() => setShowSecret(!showSecret)}
+          >
+            {t(showSecret ? "Hide secret" : "Show secret")}
+          </button>
+        )}
+      </>
     );
   const numeric = field.type === "integer" || field.type === "number";
   const type = numeric
@@ -142,11 +179,12 @@ function ApprovalInput({ field, t }: { field: ApprovalField; t: Translator }) {
           : "text";
   return (
     <input
-      name={field.name}
+      name={numeric ? field.name : stringName}
       aria-label={field.label}
       type={type}
-      required={field.required}
+      required={numeric ? field.required : nonempty}
       defaultValue={String(field.default ?? "")}
+      onChange={() => setProvided(true)}
       min={field.minimum}
       max={field.maximum}
       step={
@@ -208,9 +246,10 @@ export function ApprovalCard({
     const line = t(key as MessageKey, args);
     return line === key ? "" : line;
   });
-  const detail = localizedDetail?.length && localizedDetail.every(Boolean)
-    ? localizedDetail.join("\n")
-    : request.detail;
+  const detail =
+    localizedDetail?.length && localizedDetail.every(Boolean)
+      ? localizedDetail.join("\n")
+      : request.detail;
   async function decide(choice: ApprovalDecision) {
     if (sending || resolved || !form.current) return;
     const allow = needsContent(choice);
