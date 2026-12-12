@@ -39,7 +39,7 @@ func TestAdminSettingsNamespaceAndRemoteAppearance(t *testing.T) {
 		}
 		seen[cap.ID] = true
 	}
-	for _, name := range []string{"get", "update", "asr.status", "asr.request_repair", "tailscale.login", "updates.check", "notifications.set", "operations.list"} {
+	for _, name := range []string{"get", "update", "startup.get", "startup.set", "asr.status", "asr.request_repair", "tailscale.login", "updates.check", "notifications.set", "operations.list"} {
 		if !seen["admin.settings."+name] {
 			t.Fatalf("missing unified settings capability: %s", name)
 		}

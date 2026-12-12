@@ -25,6 +25,7 @@ import {
   settingsCallWith,
   settingsSectionGroups,
   settingsSections,
+  settingsSectionLabel,
   subscribeSettingsSection,
   subscribeSettingsVisibility,
   type SettingsSection,
@@ -291,7 +292,7 @@ export function SettingsApp() {
                       data-section={key}
                     >
                       <Icon size={17} />
-                      <span>{t(key)}</span>
+                      <span>{t(settingsSectionLabel(key))}</span>
                       {key === "About" &&
                         data?.updates.Enabled &&
                         data.updates.Version && <UpdateIndicator t={t} />}
@@ -326,7 +327,7 @@ export function SettingsApp() {
         <main ref={content} className="settings-main" id="settings-content">
           <div className="settings-page">
             <header className="settings-page-header">
-              <h1>{t(section)}</h1>
+              <h1>{t(settingsSectionLabel(section))}</h1>
               <p>{t(descriptions[section])}</p>
             </header>
             <SettingsError message={data?.message} t={t} />

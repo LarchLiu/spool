@@ -11,7 +11,8 @@ import (
 // overwrite a newer manual edit, even when the service settings stayed equal.
 type adminSettingsState struct {
 	Settings
-	Desktop UIPreferences `json:"desktop"`
+	Desktop UIPreferences      `json:"desktop"`
+	Startup *adminStartupState `json:"startup,omitempty"`
 }
 
 func readAdminSettings(query func(context.Context, string, ...any) *sql.Row, ctx context.Context) (adminSettingsState, error) {
@@ -21,7 +22,7 @@ func readAdminSettings(query func(context.Context, string, ...any) *sql.Row, ctx
 		return adminSettingsState{}, err
 	}
 	prefs, err := readUIPreferences(row, "")
-	return adminSettingsState{settings, prefs}, err
+	return adminSettingsState{Settings: settings, Desktop: prefs}, err
 }
 
 func (s *Service) readAdminSettings(ctx context.Context) (adminSettingsState, error) {

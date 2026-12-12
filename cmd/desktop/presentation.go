@@ -16,6 +16,13 @@ func (p *panel) tr(key string, values ...string) string {
 	return i18n.Translate(locale, key, values...)
 }
 
+func settingsSectionLabel(section string) string {
+	if section == "Appearance" {
+		return "General"
+	}
+	return section
+}
+
 func (p *panel) applyPresentation() {
 	if p.appliedPreferences == p.preferences {
 		return
@@ -115,4 +122,10 @@ func (p *panel) appearanceView(c *ui.Context) {
 			}
 		}
 	}
+	ui.Text(c, p.tr("Startup")).Bold()
+	enabled := p.loginItem().OpenAtLogin()
+	if ui.Checkbox(c, &enabled, p.tr("Open at login")).Disabled(p.busy).Changed() {
+		p.action(func() error { return p.setOpenAtLogin(enabled) })
+	}
+	ui.Text(c, p.tr("Start Spool automatically when you log in to your computer.")).Wrap()
 }

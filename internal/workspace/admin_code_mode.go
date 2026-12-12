@@ -26,11 +26,16 @@ type AdminHost struct {
 	NotificationsChanged   func(bool)
 	TestNotification       func(context.Context) error
 	SettingsChanged        func()
+	StartupGet             func(context.Context) (bool, error)
+	// 宿主在 UI 线程比较 expected，再由 apply 的保护区执行系统修改。
+	StartupSet func(ctx context.Context, enabled, expected bool, apply func(func() error) error) error
+	generation uint64
 }
 
 func (s *Service) ConfigureAdminHost(host AdminHost) {
 	s.adminHostMu.Lock()
 	defer s.adminHostMu.Unlock()
+	host.generation = s.adminHost.generation + 1
 	s.adminHost = host
 }
 
@@ -183,6 +188,9 @@ func (a *App) adminCodeModeCapabilities(grant agentMCPGrant) []codeModeCapabilit
 		return out, rows.Err()
 	})
 	read("updates.get", "Read native signed updater status and automatic update policy. Installation and restart requests wait until every chat has finished.", nil, nil, func(ctx context.Context, raw json.RawMessage) (any, error) { return a.adminService.adminUpdates() })
+	read("startup.get", "Read host Desktop login startup support, actual system state and a startup-specific revision. 开机自启、启动项查询。 This starts the app when the host user logs in, not the Spool service on application launch. Headless hosts report unsupported.", nil, nil, func(ctx context.Context, raw json.RawMessage) (any, error) {
+		return a.adminService.adminStartup(ctx)
+	})
 	read("notifications.get", "Read this host Desktop notification preference and support. Browser and Android OS notification permissions belong to each client.", nil, nil, func(ctx context.Context, raw json.RawMessage) (any, error) {
 		return a.adminService.adminNotifications()
 	})
@@ -223,6 +231,7 @@ func (a *App) adminCodeModeCapabilities(grant agentMCPGrant) []codeModeCapabilit
 	write("updates.check", "Check the official signed release source in the background. Development/read-only installations report unavailable.", nil)
 	write("updates.install", "Queue installation of the exact advertised version. Waits for all chats to finish; end this turn after acceptance. restart=true also requests restart when idle. Never bypasses signature checks.", map[string]any{"version": id, "restart": boolean}, "version")
 	write("updates.restart", "Queue restart into the exact installed version after all chats finish. End this turn after acceptance.", map[string]any{"version": id}, "version")
+	write("startup.set", "Enable or disable this host Desktop app at user login. 开机自启、启动项设置。 Read admin.settings.startup.get first and supply its startup-specific revision, not admin.settings.get's revision. Changes the OS login item, not service auto_start or client settings; no hidden-start behavior is added.", map[string]any{"enabled": boolean, "revision": revision}, "enabled", "revision")
 	write("notifications.set", "Set host Desktop notifications. This does not grant browser/Android OS notification permission.", map[string]any{"enabled": boolean}, "enabled")
 	write("notifications.test", "Show a test system notification on the host Desktop.", nil)
 	return caps

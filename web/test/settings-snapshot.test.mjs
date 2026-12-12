@@ -30,8 +30,15 @@ function snapshot() {
     update_preferences: { automatic_checks: true },
     notifications_enabled: true,
     notifications_supported: true,
+    open_at_login: false,
   };
 }
+
+test("login startup changes disable only the Appearance scope", () => {
+  const command = { kind: "save-open-at-login", enabled: false };
+  assert.equal(settingsCommandScope(command), "Appearance");
+  assert.equal(isSettingsAction(command), false);
+});
 
 test("identical polling DTOs keep the entire snapshot, arrays and drafts stable", () => {
   const previous = snapshot();
@@ -126,6 +133,7 @@ test("page dependencies distinguish presence, membership, settings and appearanc
       ["Service", "Network"],
     ],
     [(next) => (next.preferences.theme = "dark"), ["Appearance"]],
+    [(next) => (next.open_at_login = true), ["Appearance"]],
     [(next) => (next.notifications_enabled = false), ["Appearance"]],
     [(next) => (next.database = "/fixture/spool.db"), ["About"]],
     [(next) => (next.settings.idle_minutes = 30), ["Service", "About"]],

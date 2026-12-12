@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
+	"errors"
 	"net/http/httptest"
 	"reflect"
 	"strings"
@@ -72,12 +73,81 @@ func TestSettingsOnlyAllowsExactPrivateDocument(t *testing.T) {
 	}
 }
 
+func TestSettingsStartupRevalidatesCanceledOrInvalidPageBeforeSystemWrite(t *testing.T) {
+	// 验证 settingsUI 在 UI 线程使用的执行边界，不模拟原生调度。
+	for _, scenario := range []string{"canceled", "stopping", "failed", "no-caller", "no-current", "stale-page", "navigated", "nil-panel"} {
+		t.Run(scenario, func(t *testing.T) {
+			for _, enabled := range []bool{false, true} {
+				item := &testDesktopLoginItem{enabled: !enabled}
+				target := &panel{startup: item}
+				p := target
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				caller := &mygo.Page{}
+				current := caller
+				address := settingsPageURL
+				if accepted, err := settingsUIRequest(ctx, p, caller, current, address, func() (bool, error) { return true, nil }); err != nil || !accepted {
+					t.Fatalf("initial private page validation failed: %v", err)
+				}
+				// 模拟请求已通过预检，但在等待修改执行时失效。
+				switch scenario {
+				case "canceled":
+					cancel()
+				case "stopping":
+					p.quitting = true
+				case "failed":
+					p.settingsFailed = true
+				case "no-caller":
+					caller = nil
+				case "no-current":
+					current = nil
+				case "stale-page":
+					current = &mygo.Page{}
+				case "navigated":
+					address = "mygo://localhost/chat.html"
+				case "nil-panel":
+					p = nil
+				}
+				calls := 0
+				applied, err := settingsUIRequest(ctx, p, caller, current, address, func() (bool, error) {
+					calls++
+					return true, target.setOpenAtLogin(enabled)
+				})
+				if err == nil || applied || scenario == "canceled" && !errors.Is(err, context.Canceled) {
+					t.Fatalf("invalidated page request was not rejected: applied=%v err=%v", applied, err)
+				}
+				if calls != 0 || len(item.writes) != 0 || item.enabled != !enabled {
+					t.Fatalf("invalidated request reached the startup setter: calls=%d writes=%v enabled=%v", calls, item.writes, item.enabled)
+				}
+			}
+		})
+	}
+}
+
+func TestSettingsStartupPrivatePageGatePreservesResultsAndNativeErrors(t *testing.T) {
+	for _, address := range []string{settingsPageURL, "http://mygo.localhost/desktop.html"} {
+		for _, nativeError := range []error{nil, errors.New("login item registration failed")} {
+			item := &testDesktopLoginItem{err: nativeError}
+			p := &panel{startup: item}
+			page := &mygo.Page{}
+			calls := 0
+			applied, err := settingsUIRequest(t.Context(), p, page, page, address, func() (bool, error) {
+				calls++
+				return true, p.setOpenAtLogin(true)
+			})
+			if !applied || !errors.Is(err, nativeError) || calls != 1 || !reflect.DeepEqual(item.writes, []bool{true}) || item.enabled != (nativeError == nil) {
+				t.Fatalf("private page gate changed startup behavior: address=%s applied=%v calls=%d writes=%v enabled=%v err=%v", address, applied, calls, item.writes, item.enabled, err)
+			}
+		}
+	}
+}
+
 func TestSettingsBridgeRejectsCallsWithoutDesktopPage(t *testing.T) {
 	for _, bridge := range []*desktopSettings{{}, {panel: &panel{}}} {
 		if _, err := bridge.Snapshot(context.Background()); err == nil {
 			t.Fatal("snapshot allowed without calling page")
 		}
-		for _, kind := range []string{"stop-service", "save-tsnet-auth-key", "tsnet-login", "copy-tsnet-url", "install-voxl", "set-remote-desktop", "install-asr", "install-asr-dialogue", "uninstall-asr", "set-asr", "disconnect-remote-desktop", "set-adb-bridge", "set-relay-egress", "unregister-relay", "detect-web-proxy", "delete-person", "save-descriptions", "save-description-prompt", "read-library", "save-library", "import-library-skill", "delete-library"} {
+		for _, kind := range []string{"stop-service", "save-open-at-login", "save-tsnet-auth-key", "tsnet-login", "copy-tsnet-url", "install-voxl", "set-remote-desktop", "install-asr", "install-asr-dialogue", "uninstall-asr", "set-asr", "disconnect-remote-desktop", "set-adb-bridge", "set-relay-egress", "unregister-relay", "detect-web-proxy", "delete-person", "save-descriptions", "save-description-prompt", "read-library", "save-library", "import-library-skill", "delete-library"} {
 			if _, err := bridge.Execute(context.Background(), settingsCommand{Kind: kind}); err == nil {
 				t.Fatal("mutation allowed without calling page", kind)
 			}

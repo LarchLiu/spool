@@ -54,6 +54,9 @@ export const settingsSections = settingsSectionGroups.flatMap(
   ({ sections }) => [...sections],
 );
 export type SettingsSection = (typeof settingsSections)[number];
+export function settingsSectionLabel(section: SettingsSection) {
+  return section === "Appearance" ? "General" : section;
+}
 export type Backend = "codex" | "claude";
 export type ServerSettings = {
   server_name?: string;
@@ -176,6 +179,7 @@ export type SettingsSnapshot = {
   message: string;
   settings: ServerSettings;
   preferences: UIPreferences;
+  open_at_login?: boolean;
   notifications_enabled?: boolean;
   notifications_supported?: boolean;
   update_preferences: UpdatePreferences;
@@ -301,6 +305,7 @@ export type SettingsCommand =
   | { kind: "detect-web-proxy"; address: string }
   | { kind: "save-tsnet-auth-key"; auth_key: string }
   | { kind: "save-appearance"; preferences_patch: Partial<UIPreferences> }
+  | { kind: "save-open-at-login"; enabled: boolean }
   | { kind: "save-notifications"; enabled: boolean }
   | { kind: "set-remote-desktop"; enabled: boolean }
   | { kind: "set-asr"; enabled: boolean }

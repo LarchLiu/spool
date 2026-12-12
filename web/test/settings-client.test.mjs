@@ -71,6 +71,34 @@ test("management calls use the native methods and propagate native failures", as
   );
 });
 
+test("login startup commands preserve false and propagate system approval errors", async (t) => {
+  const calls = [];
+  mockRuntime(t, {
+    call: async (method, command) => {
+      calls.push([method, command]);
+      return { open_at_login: command.enabled };
+    },
+    on() {},
+  });
+  for (const enabled of [true, false]) {
+    assert.deepEqual(
+      await settingsCall("Execute", { kind: "save-open-at-login", enabled }),
+      { open_at_login: enabled },
+    );
+  }
+  assert.deepEqual(calls, [
+    ["DesktopSettings.Execute", { kind: "save-open-at-login", enabled: true }],
+    ["DesktopSettings.Execute", { kind: "save-open-at-login", enabled: false }],
+  ]);
+  globalThis.mygo.call = async () => {
+    throw new Error("Allow Spool in System Settings > General > Login Items");
+  };
+  await assert.rejects(
+    settingsCall("Execute", { kind: "save-open-at-login", enabled: true }),
+    /System Settings > General > Login Items/,
+  );
+});
+
 test("native navigation accepts only known settings sections", (t) => {
   let handler,
     removed = false;

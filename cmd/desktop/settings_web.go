@@ -146,6 +146,7 @@ type settingsSnapshot struct {
 	Message                string                                 `json:"message"`
 	Settings               workspace.Settings                     `json:"settings"`
 	Preferences            workspace.UIPreferences                `json:"preferences"`
+	OpenAtLogin            bool                                   `json:"open_at_login"`
 	NotificationsEnabled   bool                                   `json:"notifications_enabled"`
 	NotificationsSupported bool                                   `json:"notifications_supported"`
 	UpdatePreferences      workspace.UpdatePreferences            `json:"update_preferences"`
@@ -376,12 +377,15 @@ func settingsUI[T any](ctx context.Context, p *panel, fn func() (T, error)) (T, 
 			return
 		}
 		caller := mygo.CallerPage(ctx)
-		if p.quitting || p.settingsView == nil || p.settingsFailed || caller == nil ||
-			caller != p.settingsView.Page() || !p.settingsDocumentAllowed(caller.URL()) {
-			reply <- result{err: errors.New("only the desktop settings page may manage this workspace")}
-			return
+		var current *mygo.Page
+		if p.settingsView != nil {
+			current = p.settingsView.Page()
 		}
-		value, err := fn()
+		address := ""
+		if !p.quitting && !p.settingsFailed && caller != nil && caller == current {
+			address = caller.URL()
+		}
+		value, err := settingsUIRequest(ctx, p, caller, current, address, fn)
 		reply <- result{value, err}
 	})
 	select {
@@ -392,10 +396,23 @@ func settingsUI[T any](ctx context.Context, p *panel, fn func() (T, error)) (T, 
 	}
 }
 
+// 在 UI 线程执行设置操作前立即核对请求状态和私有页面。
+func settingsUIRequest[T any](ctx context.Context, p *panel, caller, current *mygo.Page, address string, fn func() (T, error)) (T, error) {
+	var zero T
+	if err := ctx.Err(); err != nil {
+		return zero, err
+	}
+	if p == nil || p.quitting || p.settingsFailed || caller == nil || current == nil ||
+		caller != current || !p.settingsDocumentAllowed(address) {
+		return zero, errors.New("only the desktop settings page may manage this workspace")
+	}
+	return fn()
+}
+
 func (s *desktopSettings) Snapshot(ctx context.Context) (settingsSnapshot, error) {
 	p := s.panel
 	v, err := settingsUI(ctx, p, func() (settingsSnapshot, error) {
-		v := settingsSnapshot{Section: p.tab, Message: p.message, Updates: p.updates.State(), Version: desktopVersion(), NotificationsSupported: p.notificationsSupported}
+		v := settingsSnapshot{Section: p.tab, Message: p.message, Updates: p.updates.State(), Version: desktopVersion(), OpenAtLogin: p.loginItem().OpenAtLogin(), NotificationsSupported: p.notificationsSupported}
 		v.GitHubState, v.GitHubLogin = string(p.github.status.State), p.github.status.Login
 		v.GitHubMessage = p.tr(p.github.message(), "user", p.github.status.Login)
 		if p.runtimeDiagnostics != nil {
@@ -901,6 +918,8 @@ func (s *desktopSettings) Execute(ctx context.Context, command settingsCommand) 
 		} else {
 			err = store.SaveUIPreferences("", command.Preferences) // legacy full replacement
 		}
+	case "save-open-at-login":
+		_, err = settingsUI(ctx, p, func() (bool, error) { return true, p.setOpenAtLogin(command.Enabled) })
 	case "save-notifications":
 		if command.Enabled {
 			err = p.testSystemNotification(ctx)

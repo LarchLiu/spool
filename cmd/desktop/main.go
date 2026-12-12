@@ -74,6 +74,7 @@ type panel struct {
 	tray                   *mygo.Tray
 	logo                   *ui.Bitmap
 	preferences            workspace.UIPreferences
+	startup                desktopLoginItem
 	appliedPreferences     workspace.UIPreferences
 	tab                    string
 	message                string
@@ -559,7 +560,7 @@ func (p *panel) mainContent(c *ui.Context) {
 				if p.tab == tab {
 					button = ui.PrimaryButton
 				}
-				if button(c, p.tr(tab)).FillWidth().Clicked() {
+				if button(c, p.tr(settingsSectionLabel(tab))).FillWidth().Clicked() {
 					if tab == "Chat" {
 						p.openChat()
 					} else {
@@ -571,7 +572,7 @@ func (p *panel) mainContent(c *ui.Context) {
 		})
 		ui.Scroll(c).Fill().Children(func() {
 			ui.Column(c).FillWidth().Padding(28).Gap(16).Children(func() {
-				ui.Text(c, p.tr(p.tab)).Bold().FontSize(27)
+				ui.Text(c, p.tr(settingsSectionLabel(p.tab))).Bold().FontSize(27)
 				if p.message != "" {
 					ui.Text(c, p.tr(p.message)).Wrap().FontSize(12)
 				}

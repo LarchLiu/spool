@@ -1510,6 +1510,24 @@ export function AppearancePage({ data, run, t }: PageProps) {
           />
         </Row>
       </Card>
+      {typeof data.open_at_login === "boolean" && (
+        <Card title={t("Startup")}>
+          <Row
+            title={t("Open at login")}
+            help={t(
+              "Start Spool automatically when you log in to your computer.",
+            )}
+          >
+            <Toggle
+              label={t("Open at login")}
+              value={data.open_at_login}
+              onChange={(enabled) =>
+                void run({ kind: "save-open-at-login", enabled })
+              }
+            />
+          </Row>
+        </Card>
+      )}
       <Card title={t("System notifications")}>
         <Row
           title={t("Enable notifications")}

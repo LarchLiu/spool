@@ -9,6 +9,7 @@
 | 范围 | 读取 | 操作 |
 | --- | --- | --- |
 | 主机 Desktop 外观和版本 | `admin.settings.get` | `admin.settings.update`：主题、界面语言；`version` 返回当前安装版本，无需联网检查 |
+| 主机 Desktop 开机自启 | `admin.settings.startup.get` | `admin.settings.startup.set`：控制主机用户登录后启动 Desktop；使用 `startup.get` 返回的专用 `revision` |
 | 主机语音设置 | `admin.settings.asr.status` | `asr.install` 首次安装或重装、`asr.set` 启停、`asr.uninstall` 卸载、`asr.install_dialogue` 安装/更新说话人分离资源、`asr.request_repair` 修复既有会议转写；以上均加 `admin.settings.` 前缀 |
 | 代理、网络和运行参数 | `admin.settings.get` | `admin.settings.update`：代理开关、系统/自定义代理、绕过列表、主机名称、自启动、Agent 空闲释放时间、历史缓存上限 |
 | HTTP/Web 入口 | `admin.settings.get`、`admin.settings.status` | 保存监听地址、端口、公网 URL、可信代理；`admin.settings.web.detect_proxy` 验证公网 HTTPS 转发 |
@@ -25,7 +26,7 @@
 
 远程桌面和 ADB 的成员许可仍独立配置，开启主机功能不会自动授予任何成员访问权。通知能力修改的是服务器所在 Desktop 的系统通知偏好，不修改手机或浏览器的 OS 通知权限。主题和语言修改主机 Desktop 的外观，不修改 Web/PWA 或 Android 的个人偏好。所有原有和新增管理能力都在 `admin.settings.*` 下，旧的 `settings.*`、顶层 `asr.*` 和临时 `admin.settings_get` 等命名不再暴露；本机 Desktop 的 MCP 调用也要求管理员身份和聊天确认。
 
-无界面的 Spool Server 可以执行代理、网络入口、设备、语音资源和策略管理。Desktop 外观、检查/安装应用升级及原生通知依赖 Desktop 宿主；开发构建、只读安装或没有对应宿主时返回不可用，不会改用未签名下载或 shell 命令。
+无界面的 Spool Server 可以执行代理、网络入口、设备、语音资源和策略管理。Desktop 外观、开机自启、检查/安装应用升级及原生通知依赖 Desktop 宿主；开发构建、只读安装或没有对应宿主时返回不可用，不会改用未签名下载或 shell 命令。
 
 ## 保存、确认与应用
 
@@ -40,6 +41,18 @@
 审批期间或实际应用前配置发生变化时，操作拒绝覆盖新值。主题、语言和服务配置在同一事务中保存，不会在审批过期后部分落盘。相同 `request_id` 和相同参数返回原操作；重试不重复执行。一个 ID 不能用于不同参数。主机同一时间只运行一项管理操作，忙时应先查看现有操作再重试。进程重启后，未结束的操作标为 `interrupted`，不会自动重放。
 
 语音设置区分首次安装、资源修复、可选说话人分离资源安装、卸载和启停。`admin.settings.asr.install` 沿用官方安装器并要求会议转写组件；安装完成后通过 `asr.set` 启用，关闭开关保留资源，卸载则同时关闭。`asr.request_repair` 仅在已有安装且会议转写资源缺失或损坏时使用；它不会重新安装独立的说话人分离资源。安装审批说明替换范围，后台下载受服务生命周期、登录到期和管理员撤权取消。通过 `admin.settings.asr.status` 看进度，通过操作 ID 看最终结果。
+
+## Desktop 开机自启
+
+`admin.settings.startup.get` 返回 `supported`、系统实际的 `enabled`、`scope: "host_desktop"` 和启动项专用 `revision`。它控制当前主机用户登录系统后启动 Desktop，不是服务配置中的 `auto_start`（应用启动时开启 Spool 服务），也不改变浏览器或手机的启动行为。无 Desktop 原生回调时返回 `supported: false`，不能执行开关写入。
+
+修改先读取 `startup.get`，再调用 `startup.set`，必须提供其返回的 `revision`、稳定的 `request_id` 和明确的 `enabled: true` 或 `enabled: false`；不能使用 `admin.settings.get` 的 revision。审批展示主机、当前值和目标值，管理员确认后返回 operation ID；只有 `succeeded` 且实际状态读回匹配才表示修改完成。重复相同请求不会重复注册或移除系统启动项。
+
+Desktop 或系统设置在审批期间手动切换启动项、主机配置变化或原生宿主被替换，都会使旧 revision 失效；重新读取并用新的 `request_id` 请求。
+
+最终执行在 UI 回调中核对管理员权限和配置，并保持本进程的配置、授权写入及宿主替换保护直到系统修改结束。配置锁或数据库连接繁忙时快速拒绝，不让 UI 长时间等待；查询操作失败状态后重新读取，再用新的 `request_id` 重试。
+
+系统注册失败、需要系统批准或未使用打包 Desktop 时，操作失败并提供固定检查指引，不回显可能含本地路径的原生错误。macOS、Windows 和 Linux 沿用 MyGo 的本机登录启动机制，不新增隐藏窗口启动行为；系统接口没有跨外部工具的事务保证。
 
 ## 凭据与权限撤销
 

@@ -93,6 +93,7 @@ export function settingsPageDataEqual(
     case "Appearance":
       return (
         a.preferences === b.preferences &&
+        a.open_at_login === b.open_at_login &&
         a.notifications_enabled === b.notifications_enabled &&
         a.notifications_supported === b.notifications_supported
       );
@@ -165,6 +166,7 @@ export function settingsCommandScope(
     case "save-agent":
     case "refresh-agents":
       return "Agents";
+    case "save-open-at-login":
     case "test-notification":
       return "Appearance";
     case "restart-update":

@@ -22,6 +22,8 @@ func (p *panel) configureAdminHost() {
 			})
 		},
 		TestNotification: p.testAdminNotification,
+		StartupGet:       p.getAdminStartup,
+		StartupSet:       p.setAdminStartup,
 		SettingsChanged: func() {
 			p.window.Update(func() {
 				if p.quitting {

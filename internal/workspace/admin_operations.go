@@ -89,6 +89,7 @@ func (s *Service) adminStatus() (any, error) {
 		"remote_desktop": map[string]any{"enabled": s.desktop != nil && s.desktop.Available(), "installed": v.Voxl.Installed, "installing": v.Voxl.Installing, "install_step": v.Voxl.InstallStep, "upgrade_available": v.Voxl.UpgradeAvailable, "running": v.Voxl.Running, "error": v.Voxl.Error != "", "connections": v.RemoteDesktopConnections},
 		"adb":            map[string]any{"installed": v.ADB.Path != "", "shared_devices": len(v.ADB.Devices)},
 		"version":        host.Version, "native_updates_supported": host.Updates != nil, "notifications_supported": host.NotificationsSupported,
+		"startup_supported": adminStartupSupported(host),
 	}, nil
 }
 
@@ -219,12 +220,19 @@ func (a *App) requestAdminOperation(ctx context.Context, grant agentMCPGrant, ki
 	if v, ok, err := existingAdminOperation(ctx, a.store.db.QueryRowContext, grant.identity.User.ID, input.RequestID, digest); err != nil || ok {
 		return v, err
 	}
-	before, err := s.readAdminSettings(ctx)
+	before, err := s.readAdminOperationSettings(ctx, kind)
 	if err != nil {
 		return nil, err
 	}
+	if kind == "startup.set" && !before.Startup.Supported {
+		return nil, errors.New("Native startup is unavailable on this host")
+	}
+	settingsRead := "admin.settings.get"
+	if kind == "startup.set" {
+		settingsRead = "admin.settings.startup.get"
+	}
 	if input.Revision != "" && adminDigest(before) != input.Revision {
-		return nil, errors.New("Settings changed; read admin.settings.get and retry")
+		return nil, fmt.Errorf("Settings changed; read %s and retry", settingsRead)
 	}
 	if kind == "update" {
 		next := before
@@ -326,6 +334,12 @@ func (a *App) requestAdminOperation(ctx context.Context, grant agentMCPGrant, ki
 		preview["current_desktop"] = before.Desktop
 		preview["new_desktop"] = next.Desktop
 		preview["appearance_scope"] = "host_desktop"
+	}
+	if kind == "startup.set" {
+		preview["current_startup"] = before.Startup
+		preview["new_startup"] = map[string]bool{"enabled": input.Enabled}
+		preview["startup_scope"] = "host_desktop"
+		preview["startup_notice"] = "Start this host Desktop app when its user logs in. This does not change service auto_start or the requesting client's settings."
 	}
 	if kind == "asr.request_repair" {
 		preview["repair_notice"] = "Download and reinstall the host ASR runtime, SenseVoiceSmall and Silero VAD models. This replaces existing voice input resources. Separate speaker diarization resources are not reinstalled."
@@ -435,6 +449,15 @@ func (a *App) requestAdminOperation(ctx context.Context, grant agentMCPGrant, ki
 		encoded, _ := json.Marshal(u.String())
 		input.Patch["proxy_url"] = encoded
 	}
+	// 在 Service 锁和单连接事务之外读取原生状态，避免 UI 与数据库互相等待。
+	var confirmedStartup *adminStartupState
+	if kind == "startup.set" {
+		state, err := s.readAdminStartup(ctx)
+		if err != nil {
+			return nil, err
+		}
+		confirmedStartup = &state
+	}
 	// Reserve while holding the service lock, preventing Add/Wait races during
 	// shutdown. Never wait for this lock from an MCP worker: Stop holds it while
 	// waiting for MCP calls to unwind.
@@ -465,8 +488,9 @@ func (a *App) requestAdminOperation(ctx context.Context, grant agentMCPGrant, ki
 		if err != nil {
 			return nil, err
 		}
+		current.Startup = confirmedStartup
 		if adminDigest(current) != input.Revision {
-			return nil, errors.New("Settings changed during confirmation; read admin.settings.get and retry")
+			return nil, fmt.Errorf("Settings changed during confirmation; read %s and retry", settingsRead)
 		}
 	}
 	var active bool
@@ -532,7 +556,7 @@ func (s *Service) runAdminOperation(operation adminOperation, identity authIdent
 	}
 	if err == nil && input.Revision != "" {
 		var current adminSettingsState
-		current, err = s.readAdminSettings(ctx)
+		current, err = s.readAdminOperationSettings(ctx, operation.Kind)
 		if err == nil && adminDigest(current) != input.Revision {
 			err = errors.New("settings_changed")
 		}
@@ -560,6 +584,13 @@ func (s *Service) runAdminOperation(operation adminOperation, identity authIdent
 		if strings.Contains(err.Error(), "Settings changed") || strings.Contains(err.Error(), "settings_changed") {
 			code = "settings_changed"
 			detail = "Settings changed during confirmation. Read admin.settings.get and retry with a new request_id."
+		}
+		if operation.Kind == "startup.set" {
+			if code == "settings_changed" {
+				detail = "Startup or host settings changed during confirmation. Read admin.settings.startup.get and retry with a new request_id."
+			} else if code == "operation_failed" {
+				detail = "Desktop login startup did not complete. Check the host system's login items, approve Spool if required, and use the packaged Desktop app. Read admin.settings.startup.get before retrying."
+			}
 		}
 		// Only fixed, host-owned messages can leave the diagnostic boundary.
 		// Arbitrary installer/network errors may include paths or credentials.
@@ -745,6 +776,8 @@ func (s *Service) performAdminOperation(ctx context.Context, identity authIdenti
 		if err == nil {
 			return map[string]any{"queued": true, "version": input.Version, "wait_for_idle": true}, nil
 		}
+	case "startup.set":
+		return s.setAdminStartup(ctx, identity, input, before, host)
 	case "notifications.set":
 		if input.Enabled {
 			err = host.TestNotification(ctx)
