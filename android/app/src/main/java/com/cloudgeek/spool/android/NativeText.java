@@ -365,6 +365,7 @@ final class NativeText {
             case "Hold to record": return "按住录音";
             case "Host administration request: {details}": return "主机管理请求：\n{details}";
             case "Ideas, brought to life.": return "想法，在这里落地。";
+            case "Idle": return "空闲";
             case "Image access denied": return "无权读取此图片";
             case "Image could not be loaded. Try again.": return "图片加载失败，请重试。";
             case "Image unavailable: {name}": return "图片不可用：{name}";
@@ -424,13 +425,13 @@ final class NativeText {
             case "Local": return "本地";
             case "Local agent workspace": return "本地 agent 工作空间";
             case "Local documents": return "项目内文档";
-            case "Local session": return "本地会话";
             default: return null;
         }
     }
 
     private static String chinese2(String key) {
         switch (key) {
+            case "Local session": return "本地会话";
             case "Loop": return "循环任务";
             case "Lorelei": return "Lorelei";
             case "Low": return "低";
@@ -630,13 +631,13 @@ final class NativeText {
             case "Remote history": return "远端历史";
             case "Remove reference to {thread}": return "移除对 {thread} 的引用";
             case "Remove remote target": return "移除远端目标";
-            case "Remove {name}": return "移除 {name}";
             default: return null;
         }
     }
 
     private static String chinese3(String key) {
         switch (key) {
+            case "Remove {name}": return "移除 {name}";
             case "Removed": return "删除";
             case "Rename": return "重命名";
             case "Rename chat": return "重命名对话";
@@ -836,13 +837,13 @@ final class NativeText {
             case "Tracked files will be restored to their staged version. Untracked files will be deleted. Staged changes are kept. This cannot be undone.": return "已跟踪文件将恢复到暂存区的版本，未跟踪文件将被删除。已暂存的修改会保留。此操作无法撤销。";
             case "Transcribing…": return "正在转写…";
             case "Trusted server": return "互信服务器";
-            case "Turn on Wireless debugging in Developer options, then try again.": return "请在开发者选项中打开“无线调试”，然后重试。";
             default: return null;
         }
     }
 
     private static String chinese4(String key) {
         switch (key) {
+            case "Turn on Wireless debugging in Developer options, then try again.": return "请在开发者选项中打开“无线调试”，然后重试。";
             case "Turn plan mode on": return "开启计划模式";
             case "Unable to load threads": return "无法加载 Thread";
             case "Unassigned": return "未分配";
@@ -887,6 +888,7 @@ final class NativeText {
             case "Wait for dialogue generation and speaker review to finish before generating notes and tasks": return "请等对话稿生成和说话人校对结束，再生成纪要和待办。";
             case "Wait for the running response before using agent commands": return "请等待当前回复结束后再使用 Agent 命令";
             case "Waiting for MCP authorization": return "等待 MCP 授权";
+            case "Waiting for action": return "等待操作";
             case "Waiting for project access": return "等待项目授权";
             case "Waiting for the person who started this turn": return "等待本轮发起者回应";
             case "Web address": return "网页地址";
@@ -1041,14 +1043,14 @@ final class NativeText {
             case "meetings.statusComplete": return "已完成";
             case "meetings.statusInterrupted": return "已中断";
             case "meetings.statusPaused": return "已暂停";
-            case "meetings.statusPausing": return "正在暂停录音…";
-            case "meetings.statusProcessing": return "正在转写";
             default: return null;
         }
     }
 
     private static String chinese5(String key) {
         switch (key) {
+            case "meetings.statusPausing": return "正在暂停录音…";
+            case "meetings.statusProcessing": return "正在转写";
             case "meetings.statusRecording": return "正在录音";
             case "meetings.statusResuming": return "正在恢复录音…";
             case "meetings.statusStopping": return "正在结束";
@@ -1440,6 +1442,7 @@ final class NativeText {
             case "Hold to record": return "長押しして録音";
             case "Host administration request: {details}": return "ホスト管理のリクエスト：\n{details}";
             case "Ideas, brought to life.": return "アイデアを、かたちに。";
+            case "Idle": return "待機中";
             case "Image access denied": return "この画像へのアクセスが拒否されました";
             case "Image could not be loaded. Try again.": return "画像を読み込めませんでした。再試行してください。";
             case "Image unavailable: {name}": return "画像を表示できません: {name}";
@@ -1499,13 +1502,13 @@ final class NativeText {
             case "Local": return "ローカル";
             case "Local agent workspace": return "ローカルエージェントのワークスペース";
             case "Local documents": return "ローカルドキュメント";
-            case "Local session": return "ローカルセッション";
             default: return null;
         }
     }
 
     private static String japanese2(String key) {
         switch (key) {
+            case "Local session": return "ローカルセッション";
             case "Loop": return "繰り返しタスク";
             case "Lorelei": return "Lorelei";
             case "Low": return "低";
@@ -1705,13 +1708,13 @@ final class NativeText {
             case "Remote history": return "リモート履歴";
             case "Remove reference to {thread}": return "{thread} の参照を削除";
             case "Remove remote target": return "リモート送信先を解除";
-            case "Remove {name}": return "{name}を削除";
             default: return null;
         }
     }
 
     private static String japanese3(String key) {
         switch (key) {
+            case "Remove {name}": return "{name}を削除";
             case "Removed": return "削除";
             case "Rename": return "名前を変更";
             case "Rename chat": return "チャット名を変更";
@@ -1911,13 +1914,13 @@ final class NativeText {
             case "Tracked files will be restored to their staged version. Untracked files will be deleted. Staged changes are kept. This cannot be undone.": return "追跡済みファイルをステージ済みの内容に戻し、未追跡ファイルを削除します。ステージ済みの変更は保持されます。この操作は元に戻せません。";
             case "Transcribing…": return "文字起こし中…";
             case "Trusted server": return "信頼済みサーバー";
-            case "Turn on Wireless debugging in Developer options, then try again.": return "開発者向けオプションで「ワイヤレスデバッグ」をオンにしてから、もう一度お試しください。";
             default: return null;
         }
     }
 
     private static String japanese4(String key) {
         switch (key) {
+            case "Turn on Wireless debugging in Developer options, then try again.": return "開発者向けオプションで「ワイヤレスデバッグ」をオンにしてから、もう一度お試しください。";
             case "Turn plan mode on": return "プランモードを有効にする";
             case "Unable to load threads": return "Thread を読み込めません";
             case "Unassigned": return "未割り当て";
@@ -1962,6 +1965,7 @@ final class NativeText {
             case "Wait for dialogue generation and speaker review to finish before generating notes and tasks": return "対話稿の生成と話者の校正が終わってから、議事録とタスクを作成してください。";
             case "Wait for the running response before using agent commands": return "現在の応答が完了してからエージェントコマンドを使用してください";
             case "Waiting for MCP authorization": return "MCP の承認を待機中";
+            case "Waiting for action": return "操作待ち";
             case "Waiting for project access": return "プロジェクトへのアクセスを待機中";
             case "Waiting for the person who started this turn": return "このターンを開始したユーザーの応答待ち";
             case "Web address": return "Web アドレス";
@@ -2116,14 +2120,14 @@ final class NativeText {
             case "meetings.statusComplete": return "完了";
             case "meetings.statusInterrupted": return "中断";
             case "meetings.statusPaused": return "一時停止中";
-            case "meetings.statusPausing": return "録音を一時停止しています…";
-            case "meetings.statusProcessing": return "文字起こし中";
             default: return null;
         }
     }
 
     private static String japanese5(String key) {
         switch (key) {
+            case "meetings.statusPausing": return "録音を一時停止しています…";
+            case "meetings.statusProcessing": return "文字起こし中";
             case "meetings.statusRecording": return "録音中";
             case "meetings.statusResuming": return "録音を再開しています…";
             case "meetings.statusStopping": return "終了中";

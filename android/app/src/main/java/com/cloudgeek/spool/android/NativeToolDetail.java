@@ -114,14 +114,16 @@ final class NativeToolDetail extends LinearLayout {
                 stepsSource = null;
             }
             // Statuses are worded here, so the wording is part of what was rendered.
-            String source = ui.t("Running") + '\n' + list;
+            // 活动状态也属于渲染缓存键，避免重绑后留下旧的实时运行徽标。
+            boolean live = progress.optString("work_state").isEmpty() || NativeActivityModel.taskState(activity).equals("running");
+            String source = ui.t("Running") + '\n' + live + '\n' + list;
             if (!source.equals(stepsSource)) {
                 stepsSource = source; steps.removeAllViews();
                 for (int i = 0; i < list.length(); i++) {
                     org.json.JSONObject step = list.optJSONObject(i);
                     if (step == null) continue;
                     boolean message = step.optString("kind").equals("message");
-                    String label = NativeActivityModel.taskStepLabel(ui, step), outcome = NativeActivityModel.taskStepOutcome(ui, step);
+                    String label = NativeActivityModel.taskStepLabel(ui, step), outcome = NativeActivityModel.taskStepOutcome(ui, step, live);
                     // The layout of an activity row, without its disclosure.
                     LinearLayout row = ui.row();
                     row.addView(ui.decorativeIcon(message ? "message" : NativeActivityModel.icon(step.optString("kind")), 12));

@@ -57,12 +57,24 @@ export function activityOutcome(activity: Pick<Activity, "use" | "result">) {
   return { status: failed || result?.status || use?.status, exitCode: use?.exit_code ?? result?.exit_code };
 }
 
+// 已知工作结果优先；会话空闲、等待操作或失去观测不能伪造完成或实时运行。
+function taskState(activity: Pick<Activity, "use" | "result">) {
+  const status = activityOutcome(activity).status;
+  const workState = activity.use?.tool?.task?.work_state;
+  if (!workState || ["completed", "stopped", "failed", "declined"].includes(status || "")) return status;
+  if (workState === "running") return status;
+  return workState === "idle" || workState === "requires_action" ? workState : "unknown";
+}
+
 function outcomeLabel(activity: Pick<Activity, "use" | "result">, t: Translator) {
-  const { status, exitCode } = activityOutcome(activity);
+  const { exitCode } = activityOutcome(activity);
+  const status = activity.use?.tool?.kind === "task" ? taskState(activity) : activityOutcome(activity).status;
   if (activity.use?.tool?.kind === "task") {
     if (status === "running") return t("Running");
     if (status === "completed") return t("Completed");
     if (status === "stopped") return t("Stopped");
+    if (status === "idle") return t("Idle");
+    if (status === "requires_action") return t("Waiting for action");
     if (status === "unknown") return t("Status unavailable");
   }
   if (status === "declined") return t("Declined");
@@ -724,7 +736,7 @@ function LiveTaskDuration({ startedAt, prefix, t }: { startedAt: number; prefix:
 
 function taskFacts(activity: Activity, t: Translator) {
   const tool = activity.use?.tool, task = tool?.task;
-  const running = activityOutcome(activity).status === "running";
+  const running = taskState(activity) === "running";
   const calls = task?.tool_uses || 0;
   return {
     running,
@@ -778,8 +790,10 @@ function TaskDetail({ activity, t }: { activity: Activity; t: Translator }) {
       <ol className="tool-task-steps">
         {steps.map((step, index) => {
           const Icon = step.kind === "message" ? MessageCircle : iconFor(step.kind);
-          const outcome = step.status === "running" ? t("Running") : step.status === "failed" ? t("Failed") : step.status === "declined" ? t("Declined") : "";
-          return <li key={index} className={`tool-task-step tool-task-step-${step.kind === "message" ? "message" : "call"}${step.status === "running" ? " tool-task-step-running" : ""}`}>
+          // 只隐藏未确认的实时徽标，保留最后上报的步骤与失败事实。
+          const running = step.status === "running" && (!task.work_state || facts.running);
+          const outcome = running ? t("Running") : step.status === "failed" ? t("Failed") : step.status === "declined" ? t("Declined") : "";
+          return <li key={index} className={`tool-task-step tool-task-step-${step.kind === "message" ? "message" : "call"}${running ? " tool-task-step-running" : ""}`}>
             <Icon size={12} strokeWidth={1.6} />
             <span className="tool-task-step-label">{taskStepLabel(step, t)}</span>
             {outcome && <span className="tool-activity-outcome">{outcome}</span>}
@@ -843,7 +857,7 @@ function ActivityItem({
     </div>
   );
   return (
-    <div className={"tool-activity-item " + (activity.kind === "task" ? `tool-task tool-task-${activityOutcome(activity).status || "unknown"} ` : "") + (open ? "expanded" : "")}>
+    <div className={"tool-activity-item " + (activity.kind === "task" ? `tool-task tool-task-${taskState(activity) || "unknown"} ` : "") + (open ? "expanded" : "")}>
       <button
         type="button"
         className="tool-activity-item-summary"

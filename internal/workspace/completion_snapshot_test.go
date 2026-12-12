@@ -1,7 +1,9 @@
 package workspace
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -11,6 +13,132 @@ import (
 	"spool/internal/agent"
 	chatmodel "spool/internal/model"
 )
+
+type finalSnapshotRunner struct {
+	fakeRunner
+	run func(context.Context, agent.AgentRequest, func(agent.AgentEvent) error) (agent.AgentResult, error)
+}
+
+func (r *finalSnapshotRunner) Run(ctx context.Context, request agent.AgentRequest, emit func(agent.AgentEvent) error) (agent.AgentResult, error) {
+	return r.run(ctx, request, emit)
+}
+
+func TestFinalPartsSnapshotSurvivesCancelledEventCallback(t *testing.T) {
+	localSessionHomes(t)
+	for _, final := range []bool{true, false} {
+		for _, empty := range []bool{false, true} {
+			name := "final"
+			if !final {
+				name = "incremental"
+			}
+			if empty {
+				name += "/empty"
+			}
+			t.Run(name, func(t *testing.T) {
+				s := testStore(t)
+				chat, err := s.createSession("", "", chatmodel.BackendCodex)
+				if err != nil {
+					t.Fatal(err)
+				}
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				live := []chatmodel.Part{
+					{ID: "reply", Role: "assistant", Kind: "text", Text: "partial"},
+					{ID: "tool", Role: "assistant", Kind: "tool_use", Name: "Read", Text: "{}", Native: &chatmodel.ToolNative{Kind: "read", Status: chatmodel.ToolRunning}},
+					{ID: "tool", Role: "tool", Kind: "tool_result", Text: "long running output", Native: &chatmodel.ToolNative{Kind: "read", Status: chatmodel.ToolRunning}},
+				}
+				settled := []chatmodel.Part{
+					{ID: "reply", Role: "assistant", Kind: "text", Text: "partial finished"},
+					{ID: "tool", Role: "assistant", Kind: "tool_use", Name: "Read", Text: "{}", Native: &chatmodel.ToolNative{Kind: "read", Status: chatmodel.ToolFailed}},
+					{ID: "tool", Role: "tool", Kind: "tool_result", Text: "x", Native: &chatmodel.ToolNative{Kind: "read", Status: chatmodel.ToolFailed}},
+					{ID: "steered", Role: "user", Kind: "text", Text: "follow up"},
+				}
+				if empty {
+					settled = nil
+				}
+				rejected := false
+				runner := &finalSnapshotRunner{run: func(ctx context.Context, request agent.AgentRequest, emit func(agent.AgentEvent) error) (agent.AgentResult, error) {
+					if err := emit(agent.AgentEvent{Type: "turn", TurnID: "native-turn"}); err != nil {
+						t.Fatal(err)
+					}
+					for _, part := range live {
+						event := agent.AgentEvent{Type: "part", Part: &part}
+						if part.Kind == "text" {
+							event.Type, event.Text = "delta", part.Text
+						}
+						if err := emit(event); err != nil {
+							t.Fatal(err)
+						}
+					}
+					cancel()
+					part := chatmodel.Part{ID: "tool", Role: "assistant", Kind: "tool_use", Native: &chatmodel.ToolNative{Kind: "read", Status: chatmodel.ToolFailed}}
+					rejected = errors.Is(emit(agent.AgentEvent{Type: "tool", Part: &part}), context.Canceled)
+					result := agent.AgentResult{Parts: settled, PartsFinal: final}
+					if !empty {
+						result.Text, result.Steered = "partial finished", 1
+					}
+					return result, ctx.Err()
+				}}
+				a := NewApp(s, runner, "", "")
+				t.Cleanup(func() { _ = a.Close() })
+				result, err := a.runTurn(ctx, chat.ID, "Run checks", nil)
+				if !errors.Is(err, context.Canceled) || !rejected {
+					t.Fatalf("fixture did not reject cancelled settlement: %v, rejected=%v", err, rejected)
+				}
+				want := live
+				if final {
+					want = settled
+				}
+				got := append([]chatmodel.Part(nil), result.Parts...)
+				for i := range got {
+					got[i].Tool = nil
+				}
+				if !reflect.DeepEqual(got, want) {
+					t.Fatalf("terminal result replaced its parts: got %#v, want %#v", result.Parts, want)
+				}
+				a.liveMu.Lock()
+				completed := a.completed[chat.ID]
+				a.liveMu.Unlock()
+				if completed.spans != 1+result.Steered || completed.turn.NativeTurnID != "native-turn" {
+					t.Fatalf("terminal settlement changed steering/native binding: %+v", completed)
+				}
+				current, ok := s.Get(chat.ID)
+				if !ok {
+					t.Fatal("chat missing")
+				}
+				snapshot := a.snapshot(current)
+				if len(snapshot.Turns) != 1 {
+					t.Fatalf("terminal turn missing: %+v", snapshot.Turns)
+				}
+				turn := snapshot.Turns[0]
+				if turn.Status != chatmodel.StatusStopped || turn.InputEnd-turn.PartStart != 1 || turn.PartEnd != len(snapshot.Transcript.Parts) {
+					t.Fatalf("terminal status or input/output ranges changed: %+v", turn)
+				}
+				parts := snapshot.Transcript.Parts[turn.PartStart:turn.PartEnd]
+				if len(parts) == 0 || parts[0].Role != "user" || parts[0].Text != "Run checks" {
+					t.Fatalf("terminal snapshot lost its input prefix: %+v", parts)
+				}
+				if final {
+					if !reflect.DeepEqual(parts[1:], completed.turn.Parts[1:]) || len(parts) != 1+len(settled) || turn.Reply != result.Text {
+						t.Fatalf("terminal snapshot retained stale output: %+v", turn)
+					}
+					for i, part := range parts[1:] {
+						if part.ID != settled[i].ID || part.Kind != settled[i].Kind || part.Text != settled[i].Text {
+							t.Fatalf("terminal snapshot changed complete output: %+v", part)
+						}
+						if toolPart(part) && (part.Tool == nil || part.Tool.Status != chatmodel.ToolFailed) {
+							t.Fatalf("cancelled terminal tool is still running: %+v", part)
+						}
+					}
+				} else {
+					if parts[2].Tool == nil || parts[2].Tool.Status != chatmodel.ToolRunning || parts[3].Text != live[2].Text {
+						t.Fatalf("incremental runner behavior changed: %+v", parts)
+					}
+				}
+			})
+		}
+	}
+}
 
 func TestCompletedSnapshotWaitsForAllStreamedOutput(t *testing.T) {
 	t.Parallel()

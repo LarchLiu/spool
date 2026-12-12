@@ -284,6 +284,46 @@ func TestNativeFileChangeSummary(t *testing.T) {
 	}
 }
 
+func TestLiveToolCallFullReplacementKeepsCompleteMetadata(t *testing.T) {
+	t.Parallel()
+	for _, scenario := range []string{"replace", "clear", "partial"} {
+		t.Run(scenario, func(t *testing.T) {
+			initial := chatmodel.Part{ID: "a", Role: "assistant", Kind: "tool_use", Name: "Old", Text: "old input", Model: "old model",
+				Native: &chatmodel.ToolNative{Kind: "read", Path: "old.txt", Status: chatmodel.ToolRunning}}
+			turn := chatmodel.Turn{}
+			appendTurnPart(&turn, initial)
+			appendTurnPart(&turn, chatmodel.Part{ID: "b", Role: "assistant", Kind: "tool_use", Name: "Other", Text: "other input", Model: "other model",
+				Native: &chatmodel.ToolNative{Status: chatmodel.ToolRunning}})
+			appendTurnPart(&turn, chatmodel.Part{ID: "a", Role: "tool", Kind: "tool_result", Text: "previous output"})
+			other, result := turn.Parts[1], turn.Parts[2]
+			update := chatmodel.Part{ID: "a", Role: "assistant", Kind: "tool_use", Name: "New", Text: "new input", Model: "new model", Replace: true,
+				Native: &chatmodel.ToolNative{Kind: "search", Path: "new.txt", Query: "needle", Status: chatmodel.ToolCompleted}}
+			want := update
+			want.Replace = false
+			switch scenario {
+			case "clear":
+				update.Name, update.Text, update.Model, update.Native = "", "", "", nil
+				want = update
+				want.Replace = false
+			case "partial":
+				update.Replace, update.Text = false, ""
+				want = initial
+				want.Native = update.Native
+			}
+			want.Tool = summarizeTool(want)
+			if !updateTurnTool(&turn, update) {
+				t.Fatal("tool call was not found")
+			}
+			if !reflect.DeepEqual(turn.Parts[0], want) {
+				t.Fatalf("tool metadata did not follow its update contract: got %+v, want %+v", turn.Parts[0], want)
+			}
+			if len(turn.Parts) != 3 || turn.PartEnd != 3 || !reflect.DeepEqual(turn.Parts[1], other) || !reflect.DeepEqual(turn.Parts[2], result) {
+				t.Fatalf("tool update changed another call or its result: %+v", turn.Parts)
+			}
+		})
+	}
+}
+
 // Output of calls running at once interleaves; each chunk names its call.
 func TestLiveToolOutputAndOutcomeJoinTheirCall(t *testing.T) {
 	t.Parallel()

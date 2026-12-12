@@ -1026,6 +1026,12 @@ func updateTurnTool(turn *chatmodel.Turn, update chatmodel.Part) bool {
 		if part.Kind != "tool_use" || part.ID != update.ID {
 			continue
 		}
+		if update.Replace {
+			update.Replace = false
+			*part = update
+			part.Tool = summarizeTool(*part)
+			return true
+		}
 		if update.Text != "" {
 			part.Text = update.Text
 		}

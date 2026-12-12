@@ -131,6 +131,8 @@ type AgentEvent struct {
 	WorkingDirectory string `json:"-"`
 	// Verified Codex receiver carried on the session event for this live turn.
 	MeetingReceiver string `json:"-"`
+	// ACPState 仅用于内部 ACP 元信息，不进入公共事件 JSON。
+	ACPState *ACPStateSnapshot `json:"-"`
 }
 
 type AgentResult struct {
@@ -142,10 +144,15 @@ type AgentResult struct {
 	Text            string
 	Activities      []string
 	Parts           []chatmodel.Part
+	// PartsFinal 表示 Parts 是完整终态输出，包含实时回调可能拒收的结算结果。
+	// 消费方应优先采用它，而不是累积的实时输出；false 保留原来的增量契约。
+	PartsFinal bool `json:"-"`
 	// Steered counts the steering messages the model took in. A provider may
 	// record one as a turn of its own, so the native session holds up to that
 	// many turns after the one this request began.
 	Steered int
+	// ACPState 仅用于内部 ACP 元信息，不进入公共结果 JSON。
+	ACPState *ACPStateSnapshot `json:"-"`
 }
 
 type AgentRunner interface {

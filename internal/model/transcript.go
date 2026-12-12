@@ -62,7 +62,9 @@ type ToolNative struct {
 // TaskProgress is a live child-task snapshot. Native history keeps the
 // provider's original tool records rather than these synthetic activities.
 type TaskProgress struct {
-	ID         string `json:"id"`
+	ID string `json:"id"`
+	// WorkState 是子任务会话的当前活动状态；零值保留原生任务语义。
+	WorkState  string `json:"work_state,omitempty"`
 	ParentID   string `json:"parent_id,omitempty"`
 	AgentType  string `json:"agent_type,omitempty"`
 	Background bool   `json:"background,omitempty"`

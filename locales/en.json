@@ -1534,6 +1534,8 @@
   "Conversation not found": "Conversation not found",
   "Select this chat's current agent to run session commands": "Select this chat's current agent to run session commands",
   "Enter a conversation name": "Enter a conversation name",
+  "Idle": "Idle",
+  "Waiting for action": "Waiting for action",
   "Status unavailable": "Status unavailable",
   "Background": "Background",
   "Prompt": "Prompt",

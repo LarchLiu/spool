@@ -102,6 +102,72 @@ public class MainActivitySubagentTest {
         }
     }
 
+    @Test public void acpWorkStateRebindClearsUnconfirmedLiveActivityWithoutLosingRecentSteps() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true, false)) {
+            NativeUi ui = h.get("ui");
+            JSONObject part = task("child", "Inspect parser", "Latest report");
+            JSONObject tool = part.getJSONObject("tool");
+            JSONObject progress = tool.getJSONObject("task").put("parent_id", "parent").put("prompt", "Check syntax")
+                    .put("agent_type", "Explore").put("tool_uses", 3).put("started_at", System.currentTimeMillis() - 65_000)
+                    .put("last_tool", "Bash").put("steps", new JSONArray()
+                            .put(new JSONObject("{kind:'search',name:'Grep',query:'TODO',status:'failed'}"))
+                            .put(new JSONObject("{kind:'shell',name:'Bash',text:'go test ./...',status:'running'}")));
+            List<JSONObject> parts = List.of(part);
+            NativeActivityList list = new NativeActivityList(ui, parts, "claude", null, true, new NativeActivityList.State(), link -> {});
+            h.activity.setContentView(list);
+            NativeDisclosureRow row = views(list, NativeDisclosureRow.class).get(0);
+            NativeToolDetail detail = new NativeToolDetail(ui, NativeActivityModel.fromParts(ui, parts, "claude").get(0), link -> {});
+            assertEquals(1, occurrences(row, "Running"));
+            assertEquals(1, occurrences(detail, "Running"));
+            String[][] cases = {
+                    {"idle", "unknown", "Idle"}, {"requires_action", "running", "Waiting for action"},
+                    {"unknown", "running", "Status unavailable"}, {"unset", "running", "Status unavailable"},
+                    {"future_state", "running", "Status unavailable"}, {"running", "unknown", "Status unavailable"},
+                    {"running", "running", "Running"}, {"", "running", "Running"}
+            };
+            for (String[] value : cases) {
+                progress.put("work_state", value[0]); tool.put("status", value[1]);
+                String before = part.toString();
+                list.bindParts(parts, "claude", null, true);
+                assertSame(row, views(list, NativeDisclosureRow.class).get(0));
+                NativeActivityModel.Activity activity = NativeActivityModel.fromParts(ui, parts, "claude").get(0);
+                detail.bind(activity);
+                boolean running = value[2].equals("Running");
+                assertEquals(value[0], 1, occurrences(row, value[2]));
+                assertEquals(value[0], running ? 1 : 0, occurrences(row, "Ran command"));
+                assertEquals(value[0], running, NativeActivityModel.taskStartedAt(activity) > 0);
+                assertEquals(value[0], running ? 1 : 0, occurrences(detail, "Running"));
+                assertEquals(1, occurrences(row, "Latest report")); assertEquals(1, occurrences(row, "3 tool uses"));
+                assertEquals(1, occurrences(detail, "LATEST UPDATE")); assertEquals(0, occurrences(detail, "RESULT"));
+                assertEquals(1, occurrences(detail, "Ran command · go test ./...")); assertEquals(1, occurrences(detail, "Failed"));
+                assertEquals(before, part.toString());
+            }
+        }
+    }
+
+    @Test public void knownAcpWorkResultWinsOverSessionStateAndHasNoLiveStepBadge() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true, false)) {
+            NativeUi ui = h.get("ui");
+            JSONObject part = task("child", "Inspect parser", "Work report");
+            JSONObject tool = part.getJSONObject("tool").put("duration_ms", 8000);
+            JSONObject progress = tool.getJSONObject("task").put("started_at", System.currentTimeMillis() - 65_000)
+                    .put("steps", new JSONArray().put(new JSONObject("{kind:'shell',name:'Bash',text:'go test ./...',status:'running'}")));
+            for (String state : new String[] {"idle", "requires_action", "unknown", "unset", "future_state"}) {
+                progress.put("work_state", state);
+                for (String[] value : new String[][] {{"completed", "Completed"}, {"stopped", "Stopped"}, {"failed", "Failed"}, {"declined", "Declined"}}) {
+                    tool.put("status", value[0]);
+                    NativeActivityModel.Activity activity = NativeActivityModel.fromParts(ui, List.of(part), "claude").get(0);
+                    assertEquals(state + "/" + value[0], value[1], activity.outcome);
+                    assertEquals(0, NativeActivityModel.taskStartedAt(activity));
+                    assertEquals("8s", NativeActivityModel.taskFacts(ui, activity, false).label(ui, System.currentTimeMillis()));
+                    NativeToolDetail detail = new NativeToolDetail(ui, activity, link -> {});
+                    assertEquals(0, occurrences(detail, "Running"));
+                    assertEquals(1, occurrences(detail, value[0].matches("completed|failed") ? "RESULT" : "LATEST UPDATE"));
+                }
+            }
+        }
+    }
+
     @Test public void collapsedSubagentKeepsSeparateLinesWithBackgroundAndStatus() throws Exception {
         try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true, false)) {
             NativeUi ui = h.get("ui");

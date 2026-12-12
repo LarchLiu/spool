@@ -707,3 +707,66 @@ test("late task updates do not hide an unphased main answer on completion", () =
   const parts = [message("Main report", undefined, "report"), { ...tool("Inspect parser", "Done"), tool: { kind: "task", status: "completed", version: "1", bytes: 4 } }];
   assert.equal(turnPresentation(parts, false).answer, "Main report");
 });
+
+
+test("ACP work state distinguishes waiting, idle and unobserved children without stale live activity", () => {
+  const cases = [
+    ["idle", "unknown", "Idle", false],
+    ["requires_action", "running", "Waiting for action", false],
+    ["unknown", "running", "Status unavailable", false],
+    ["unset", "running", "Status unavailable", false],
+    ["future_state", "running", "Status unavailable", false],
+    ["running", "unknown", "Status unavailable", false],
+    ["running", "running", "Running", true],
+    [undefined, "running", "Running", true],
+    ["", "running", "Running", true],
+  ];
+  for (const [workState, status, label, running] of cases) {
+    const part = {
+      ...tool("Inspect parser", "Latest report"), id: "child",
+      tool: { kind: "task", version: "1", bytes: 20, status,
+        task: { id: "child", parent_id: "parent", ...(workState === undefined ? {} : { work_state: workState }),
+          prompt: "Check syntax", summary: "Latest report", agent_type: "Explore", tool_uses: 3,
+          started_at: Date.now() - 65_000, last_tool: "Bash", steps: [
+            { kind: "search", name: "Grep", query: "TODO", status: "failed" },
+            { kind: "shell", name: "Bash", text: "go test ./...", status: "running" },
+          ] },
+      },
+    };
+    const original = JSON.stringify(part);
+    const row = renderToStaticMarkup(createElement(ToolActivityList, { parts: [part], t, live: true }));
+    const detail = renderToStaticMarkup(createElement(ActivityDetail, { activity: displayActivity(part, undefined, t), t }));
+    assert.ok(row.includes('class="tool-activity-outcome">' + label + '</span>'), String(workState));
+    assert.match(row, /Latest report/);
+    assert.match(row, /3 tool uses/);
+    assert.match(detail, /Ran command · go test \.\/\.\.\./);
+    assert.match(detail, /Searched for TODO<\/span><span class="tool-activity-outcome">Failed/);
+    assert.match(detail, /Latest update/);
+    assert.doesNotMatch(row + detail, /tool-activity-outcome">Completed|tool-detail-label">Result/);
+    if (running) {
+      assert.match(row, /tool-task-running/);
+      assert.match(row, /Explore · Ran command · go test \.\/\.\.\. · 3 tool uses · 1m \ds/);
+      assert.match(detail, /tool-task-step-running/);
+    } else {
+      assert.doesNotMatch(row, /tool-task-running|Ran command|Bash|1m \ds/);
+      assert.doesNotMatch(detail, /tool-task-step-running|tool-activity-outcome">Running|1m \ds/);
+    }
+    assert.equal(JSON.stringify(part), original);
+  }
+});
+
+test("known ACP work results win over session state without retaining live step indicators", () => {
+  for (const workState of ["idle", "requires_action", "unknown", "unset", "future_state"]) {
+    for (const [status, label] of [["completed", "Completed"], ["stopped", "Stopped"], ["failed", "Failed"], ["declined", "Declined"]]) {
+      const part = { ...tool("Inspect parser", "Work report"), tool: { kind: "task", version: "1", bytes: 10, status, duration_ms: 8000,
+        task: { id: "child", work_state: workState, summary: "Work report", started_at: Date.now() - 65_000,
+          steps: [{ kind: "shell", name: "Bash", text: "go test ./...", status: "running" }] } } };
+      const row = renderToStaticMarkup(createElement(ToolActivityList, { parts: [part], t, live: true }));
+      const detail = renderToStaticMarkup(createElement(ActivityDetail, { activity: displayActivity(part, undefined, t), t }));
+      assert.ok(row.includes('class="tool-activity-outcome">' + label + '</span>'), workState + '/' + status);
+      assert.match(row, /8s/);
+      assert.doesNotMatch(row + detail, /tool-task-running|tool-task-step-running|tool-activity-outcome">Running|Waiting for action|Status unavailable|tool-activity-outcome">Idle/);
+      assert.ok(detail.includes(status === "completed" || status === "failed" ? '>Result</span>' : '>Latest update</span>'));
+    }
+  }
+});

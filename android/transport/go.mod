@@ -6,6 +6,8 @@ replace spool => ../..
 
 replace spool/relay => ../../relay
 
+replace spool/sdk/acp => ../../sdk/acp
+
 require (
 	github.com/coder/websocket v1.8.15
 	golang.org/x/mobile v0.0.0-20261011034528-197770444867

@@ -104,6 +104,12 @@ func Run(t *testing.T) {
 			return
 		}
 	}
+	for _, arg := range os.Args {
+		if arg == "--spool-acp-fixture" {
+			runACPFixture(send, log)
+			return
+		}
+	}
 	codex := false
 	for _, arg := range os.Args {
 		if arg == "app-server" {

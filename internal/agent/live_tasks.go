@@ -162,13 +162,20 @@ func sameTaskProgress(a, b chatmodel.TaskProgress) bool {
 }
 
 func (task *liveTask) event() (AgentEvent, bool) {
+	running := task.running()
+	finished := !running && task.status != "unknown"
+	if task.progress.WorkState != "" {
+		// ACP 的等待操作、空闲与未知状态都不表示已确认正在执行或工作结束。
+		running = running && task.progress.WorkState == "running"
+		finished = task.status == chatmodel.ToolCompleted || task.status == chatmodel.ToolFailed || task.status == chatmodel.ToolDeclined || task.status == "stopped"
+	}
 	// A child given more work is timed from then, not from its earlier run.
-	if task.running() && task.measured {
+	if running && task.measured {
 		task.duration, task.measured = 0, false
 		task.progress.StartedAt = time.Now().UnixMilli()
 	}
 	// Nothing is known of a child that stopped reporting, least of all when it ended.
-	if !task.running() && task.status != "unknown" && task.duration == 0 && task.progress.StartedAt > 0 {
+	if finished && task.duration == 0 && task.progress.StartedAt > 0 {
 		task.duration, task.measured = max(1, time.Now().UnixMilli()-task.progress.StartedAt), true
 	}
 	lines := []string{task.part.Name}

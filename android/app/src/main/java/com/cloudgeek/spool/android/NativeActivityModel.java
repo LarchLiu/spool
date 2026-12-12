@@ -285,14 +285,26 @@ final class NativeActivityModel {
         return resultStatus.isEmpty() ? useStatus : resultStatus;
     }
 
+    /** 已知结果优先；会话空闲、等待操作或失去观测不能伪造实时运行。 */
+    static String taskState(Activity activity) {
+        String status = status(activity);
+        JSONObject progress = task(activity);
+        String state = progress == null ? "" : progress.optString("work_state");
+        if (state.isEmpty() || status.matches("completed|stopped|failed|declined")) return status;
+        if (state.equals("running")) return status;
+        return state.equals("idle") || state.equals("requires_action") ? state : "unknown";
+    }
+
     /** A short localized note for a call that failed or was declined; otherwise empty. */
     static String outcome(NativeUi ui, Activity activity) {
-        String status = status(activity);
+        String status = "task".equals(activity.kind) ? taskState(activity) : status(activity);
         // A subagent outlives the call that started it, so every state of it is told.
         if ("task".equals(activity.kind)) switch (status) {
             case "running": return ui.t("Running");
             case "completed": return ui.t("Completed");
             case "stopped": return ui.t("Stopped");
+            case "idle": return ui.t("Idle");
+            case "requires_action": return ui.t("Waiting for action");
             case "unknown": return ui.t("Status unavailable");
             default: break;
         }
@@ -323,9 +335,9 @@ final class NativeActivityModel {
     }
 
     /** How a step went, where that is worth telling: still running, failed or declined. */
-    static String taskStepOutcome(NativeUi ui, JSONObject step) {
+    static String taskStepOutcome(NativeUi ui, JSONObject step, boolean live) {
         switch (step.optString("status")) {
-            case "running": return ui.t("Running");
+            case "running": return live ? ui.t("Running") : "";
             case "failed": return ui.t("Failed");
             case "declined": return ui.t("Declined");
             default: return "";
@@ -346,7 +358,7 @@ final class NativeActivityModel {
 
     static long taskStartedAt(Activity activity) {
         JSONObject task = task(activity);
-        return task != null && status(activity).equals("running") ? task.optLong("started_at") : 0;
+        return task != null && taskState(activity).equals("running") ? task.optLong("started_at") : 0;
     }
 
     static final class TaskFacts {
@@ -370,7 +382,7 @@ final class NativeActivityModel {
         String type = task.optString("agent_type");
         if (!type.isEmpty()) facts.add(type);
         if (detail && task.optBoolean("background")) facts.add(ui.t("Background"));
-        if (!detail && status(activity).equals("running")) {
+        if (!detail && taskState(activity).equals("running")) {
             String doing = taskDoing(ui, task);
             if (!doing.isEmpty()) facts.add(doing);
         }

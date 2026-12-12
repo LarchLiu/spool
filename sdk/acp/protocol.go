@@ -1,0 +1,246 @@
+// Package acp 提供 ACP v1 协议子集、双向 JSON-RPC 连接和通用客户端。
+// Agent 进程、业务授权和事件投影由调用方管理。
+package acp
+
+import (
+	"encoding/json"
+	"fmt"
+)
+
+const (
+	// ProtocolVersion 是 initialize 握手使用的 ACP wire 协议版本，不是 schema 版本。
+	ProtocolVersion = 1
+	// SchemaVersion 是当前已实现 ACP 子集所对齐的 schema 发布版本。
+	// 它不表示 SDK 已实现该 schema 的全部能力。
+	SchemaVersion = "1.38.0"
+	// SDKVersion 跟随实现时的 schema 基线，便于对应上游协议更新。
+	SDKVersion = SchemaVersion
+)
+
+// RPCError 保留结构化协议错误，不把完整原始消息复制到诊断。
+type RPCError struct {
+	Code    int             `json:"code"`
+	Message string          `json:"message"`
+	Data    json.RawMessage `json:"data,omitempty"`
+}
+
+func (e *RPCError) Error() string { return fmt.Sprintf("ACP RPC error %d: %s", e.Code, e.Message) }
+
+const (
+	InvalidRequest = -32600
+	MethodNotFound = -32601
+	InvalidParams  = -32602
+	InternalError  = -32603
+)
+
+type Implementation struct {
+	Name    string `json:"name"`
+	Version string `json:"version"`
+	Title   string `json:"title,omitempty"`
+}
+
+type InitializeParams struct {
+	ProtocolVersion    int                `json:"protocolVersion"`
+	ClientCapabilities ClientCapabilities `json:"clientCapabilities"`
+	ClientInfo         Implementation     `json:"clientInfo"`
+}
+
+type AgentCapabilities struct {
+	SessionCapabilities SessionCapabilities   `json:"sessionCapabilities,omitempty"`
+	Auth                AgentAuthCapabilities `json:"auth,omitempty"`
+	UnstableQuota       *Capability           `json:"quota,omitempty"`
+	LoadSession         bool                  `json:"loadSession"`
+	PromptCapabilities  struct {
+		Image           bool `json:"image"`
+		Audio           bool `json:"audio"`
+		EmbeddedContext bool `json:"embeddedContext"`
+	} `json:"promptCapabilities"`
+	MCPCapabilities struct {
+		HTTP bool `json:"http"`
+		SSE  bool `json:"sse"`
+	} `json:"mcpCapabilities"`
+	Meta json.RawMessage `json:"_meta,omitempty"`
+}
+
+type InitializeResult struct {
+	ProtocolVersion   int               `json:"protocolVersion"`
+	AgentCapabilities AgentCapabilities `json:"agentCapabilities"`
+	AgentInfo         Implementation    `json:"agentInfo"`
+	AuthMethods       []json.RawMessage `json:"authMethods"`
+	Meta              json.RawMessage   `json:"_meta,omitempty"`
+}
+
+type HTTPHeader struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
+
+type HTTPMCPServer struct {
+	Type    string       `json:"type"`
+	Name    string       `json:"name"`
+	URL     string       `json:"url"`
+	Headers []HTTPHeader `json:"headers"`
+}
+
+type NewSessionParams struct {
+	CWD        string          `json:"cwd"`
+	MCPServers []HTTPMCPServer `json:"mcpServers"`
+}
+
+type NewSessionResult struct {
+	SessionID     string            `json:"sessionId"`
+	ConfigOptions []json.RawMessage `json:"configOptions,omitempty"`
+	Modes         json.RawMessage   `json:"modes,omitempty"`
+	Models        json.RawMessage   `json:"models,omitempty"`
+	Meta          json.RawMessage   `json:"_meta,omitempty"`
+}
+
+type ContentBlock struct {
+	Type string `json:"type"`
+	Text string `json:"text,omitempty"`
+	// Raw 保留媒体／资源与未来内容；SDK 不读取资源或执行 payload。
+	Raw json.RawMessage `json:"-"`
+}
+
+func (b *ContentBlock) UnmarshalJSON(raw []byte) error {
+	type plain ContentBlock
+	var p plain
+	if err := json.Unmarshal(raw, &p); err != nil || p.Type == "" {
+		return fmt.Errorf("invalid ACP content block")
+	}
+	var fields map[string]json.RawMessage
+	_ = json.Unmarshal(raw, &fields)
+	if p.Type == "text" {
+		var text string
+		if len(fields["text"]) == 0 || string(fields["text"]) == "null" || json.Unmarshal(fields["text"], &text) != nil {
+			return fmt.Errorf("invalid ACP text content")
+		}
+	}
+	*b = ContentBlock(p)
+	if b.Type != "text" || len(fields) > 2 {
+		b.Raw = append(json.RawMessage(nil), raw...)
+	}
+	return nil
+}
+
+func (b ContentBlock) MarshalJSON() ([]byte, error) {
+	if len(b.Raw) != 0 {
+		return append([]byte(nil), b.Raw...), nil
+	}
+	if b.Type == "text" {
+		return json.Marshal(struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		}{b.Type, b.Text})
+	}
+	type plain ContentBlock
+	return json.Marshal(plain(b))
+}
+
+type PromptParams struct {
+	SessionID string         `json:"sessionId"`
+	Prompt    []ContentBlock `json:"prompt"`
+}
+
+type CancelParams struct {
+	SessionID string `json:"sessionId"`
+}
+
+type StopReason string
+
+const (
+	EndTurn         StopReason = "end_turn"
+	MaxTokens       StopReason = "max_tokens"
+	MaxTurnRequests StopReason = "max_turn_requests"
+	Refusal         StopReason = "refusal"
+	Cancelled       StopReason = "cancelled"
+)
+
+type PromptResult struct {
+	StopReason StopReason      `json:"stopReason"`
+	Meta       json.RawMessage `json:"_meta,omitempty"`
+}
+
+// StopError 保留输出限制、拒绝与未知原因，避免误判为成功回合。
+// 具体终态与取消错误映射由调用方决定。
+type StopError struct{ Reason StopReason }
+
+func (e *StopError) Error() string { return "ACP prompt stopped: " + string(e.Reason) }
+
+type SessionUpdate struct {
+	SessionID string          `json:"sessionId"`
+	Update    json.RawMessage `json:"update"`
+}
+
+type MessageChunk struct {
+	SessionUpdate string       `json:"sessionUpdate"`
+	MessageID     string       `json:"messageId,omitempty"`
+	Content       ContentBlock `json:"content"`
+}
+
+type Location struct {
+	Path string  `json:"path"`
+	Line *uint32 `json:"line,omitempty"`
+}
+
+type ToolContent struct {
+	Type       string        `json:"type"`
+	Content    *ContentBlock `json:"content,omitempty"`
+	Path       string        `json:"path,omitempty"`
+	OldText    *string       `json:"oldText,omitempty"`
+	NewText    string        `json:"newText,omitempty"`
+	TerminalID string        `json:"terminalId,omitempty"`
+	SessionID  string        `json:"sessionId,omitempty"`
+}
+
+func (c ToolContent) MarshalJSON() ([]byte, error) {
+	type plain ToolContent
+	if c.Type == "diff" {
+		// 空 newText 表示删除文本，diff schema 仍要求保留该字段。
+		return json.Marshal(struct {
+			plain
+			NewText string `json:"newText"`
+		}{plain(c), c.NewText})
+	}
+	return json.Marshal(plain(c))
+}
+
+// 指针区分省略的部分更新与显式替换，包括空 content/location 列表。
+// null raw input/output 表示保留原值。
+type ToolCall struct {
+	SessionUpdate string          `json:"sessionUpdate,omitempty"`
+	ToolCallID    string          `json:"toolCallId"`
+	Title         *string         `json:"title,omitempty"`
+	Kind          *string         `json:"kind,omitempty"`
+	Status        *string         `json:"status,omitempty"`
+	Content       *[]ToolContent  `json:"content,omitempty"`
+	Locations     *[]Location     `json:"locations,omitempty"`
+	RawInput      json.RawMessage `json:"rawInput,omitempty"`
+	RawOutput     json.RawMessage `json:"rawOutput,omitempty"`
+	Meta          json.RawMessage `json:"_meta,omitempty"`
+}
+
+type PermissionOption struct {
+	OptionID string `json:"optionId"`
+	Name     string `json:"name"`
+	Kind     string `json:"kind"`
+}
+
+type PermissionParams struct {
+	SessionID string             `json:"sessionId"`
+	ToolCall  ToolCall           `json:"toolCall"`
+	Options   []PermissionOption `json:"options"`
+}
+
+type PermissionOutcome struct {
+	Outcome  string `json:"outcome"`
+	OptionID string `json:"optionId,omitempty"`
+}
+
+type PermissionResult struct {
+	Outcome PermissionOutcome `json:"outcome"`
+}
+
+func CancelledPermission() PermissionResult {
+	return PermissionResult{Outcome: PermissionOutcome{Outcome: "cancelled"}}
+}

@@ -4,6 +4,8 @@ replace spool/relay => ./relay
 
 replace spool/android/transport => ./android/transport
 
+replace spool/sdk/acp => ./sdk/acp
+
 go 1.27.3
 
 require (
@@ -33,6 +35,7 @@ require (
 	modernc.org/sqlite v1.61.0
 	spool/android/transport v0.0.0
 	spool/relay v0.0.0
+	spool/sdk/acp v1.38.0
 	tailscale.com v1.104.4
 )
 

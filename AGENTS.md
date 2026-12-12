@@ -121,7 +121,12 @@ the affected dependencies or a failure warrant it. Do not use `make test`,
 Scoped entry points (Go paths are repository-relative; Web paths are relative to
 `web/`):
 
+ACP SDK 是 `sdk/acp/` 下的独立模块，根模块的 `./...` 不会跨越模块边界。
+默认 Make 和 Build／Release 的 Go 检查包含 `spool/sdk/acp/...`；修改 SDK 时，
+显式 scoped 检查也应包含该 import pattern，并按影响加入 `internal/agent`。
+
 ```sh
+make test-go GO_PACKAGES='spool/sdk/acp/... ./internal/agent'
 make test-go GO_PACKAGES=./internal/agent
 make vet-go GO_PACKAGES=./internal/agent
 make test-race GO_PACKAGES=./internal/agent

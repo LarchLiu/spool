@@ -255,6 +255,8 @@ export type ToolSummary = {
   files?: ToolFile[];
   task?: {
     id: string;
+    // 当前活动状态；省略时保留原生任务行为，未知未来值按不可用展示。
+    work_state?: string;
     parent_id?: string;
     agent_type?: string;
     background?: boolean;

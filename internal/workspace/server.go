@@ -1455,7 +1455,7 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 				a.live[id] = current
 			}
 			inputCount := max(0, min(current.InputEnd-current.PartStart, len(current.Parts)))
-			if len(current.Parts) > inputCount {
+			if !result.PartsFinal && len(current.Parts) > inputCount {
 				result.Parts = append([]chatmodel.Part(nil), current.Parts[inputCount:]...)
 			}
 		}
@@ -1485,7 +1485,19 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 			if runErr != nil {
 				terminal.Error = chatmodel.Clip(runErr.Error(), 8192)
 			}
-			if result.Text != "" {
+			if result.PartsFinal {
+				// 即使取消导致实时回调拒收末尾事件，runner 也已结算完整输出。
+				// 保留本回合的输入前缀，只替换 provider 提供的输出。
+				inputCount := max(0, min(terminal.InputEnd-terminal.PartStart, len(terminal.Parts)))
+				terminal.Parts = append(append([]chatmodel.Part(nil), terminal.Parts[:inputCount]...), result.Parts...)
+				for i := inputCount; i < len(terminal.Parts); i++ {
+					if toolPart(terminal.Parts[i]) {
+						terminal.Parts[i].Tool = summarizeTool(terminal.Parts[i])
+					}
+				}
+				terminal.PartEnd = terminal.PartStart + len(terminal.Parts)
+				terminal.Reply = result.Text
+			} else if result.Text != "" {
 				missing := result.Text
 				if strings.HasPrefix(result.Text, terminal.Reply) {
 					missing = result.Text[len(terminal.Reply):]

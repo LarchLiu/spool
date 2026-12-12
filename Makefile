@@ -1,6 +1,6 @@
 version ?= patch
 mode ?= debug
-GO_PACKAGES ?= ./...
+GO_PACKAGES ?= ./... spool/sdk/acp/...
 GO_TEST_FLAGS ?=
 TOOLS_TESTS ?= tools/*.test.mjs
 WEB_TESTS ?= ./test
@@ -56,7 +56,7 @@ vet-go:
 	sh tools/run.sh go-vet go vet $(GO_PACKAGES)
 
 auto-format:
-	gofmt -w resources.go cmd internal tools
+	gofmt -w resources.go cmd internal tools sdk/acp
 	bun run --bun --cwd web format
 
 package: web
