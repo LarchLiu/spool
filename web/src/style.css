@@ -463,7 +463,8 @@ input[type="checkbox"]:disabled {
   margin-right: 9px;
 }
 .project-row:hover .project-chat-status,
-.project-row:has(:focus-visible) .project-chat-status {
+.project-row:has(:focus-visible) .project-chat-status,
+.project-row:has(.project-plugin-menu[open]) .project-chat-status {
   opacity: 0;
 }
 .project-actions {
@@ -531,14 +532,19 @@ input[type="checkbox"]:disabled {
   box-shadow: 0 8px 20px var(--shadow);
 }
 @container project-group (max-width: 274px) {
-  .project-row { grid-template-columns: minmax(0, 1fr) auto auto; }
-  .project-actions { grid-area: 1 / 3; }
-  .project-row .project-chat-status { opacity: 1; margin-right: 0; }
   .project-plugin-links { display: none; }
   .project-plugin-menu { display: block; }
 }
 @media (hover: none) and (pointer: coarse) {
+  .sidebar:not([data-desktop]) .project-row {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+  }
+  .sidebar:not([data-desktop]) .project-row .project-chat-status {
+    opacity: 1;
+    margin-right: 0;
+  }
   .sidebar:not([data-desktop]) .project-actions {
+    grid-area: 1 / 3;
     opacity: 1;
     pointer-events: auto;
   }
