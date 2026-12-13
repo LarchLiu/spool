@@ -30,11 +30,11 @@
 
 | 能力 | SDK | Spool 内部宿主 | 公共三端 UI |
 | --- | --- | --- | --- |
-| 文本、工具、审批、取消、多轮 | typed API／传输 | 已接线 | ACP 入口尚未开放 |
-| items／Markdown 计划、删除、usage | typed 更新／状态 | 内部结构化快照 | 未开放 |
-| 标题、select／boolean／speed | typed setter／状态 | 可信 Go 配置／调用 | 未开放 |
-| auth status／logout | 显式 typed 方法 | 仅按需 status，不自动登录／退出 | 未开放 |
-| 子 Agent、会话间消息、session 工具引用 | 状态树、partial 合并、受限 mutation | 首次启动前装配 chat hooks 后接线 | 共享任务卡语义已同步；ACP 入口未开放 |
+| 文本、工具、审批、取消、多轮 | typed API／传输 | 已接线、自有持久历史 | 首批 Antigravity 入口已接线 |
+| items／Markdown 计划、删除、usage | typed 更新／状态 | 内部结构化快照 | 专用 UI 未开放 |
+| 标题、select／boolean／speed | typed setter／状态 | 可信 Go 配置／调用 | 动态配置；rename 未开放 |
+| auth status／logout | 显式 typed 方法 | 仅按需 status，不自动登录／退出 | 安全的认证需要状态 |
+| 子 Agent、会话间消息、session 工具引用 | 状态树、partial 合并、受限 mutation | 稳定 chat hooks 与跨 Run 归属 | 共享任务卡与独立后台审批 |
 | quota／options／cursor／fork／rewind | 显式 unstable facade；rewind 需历史协调器 | 不启用 | 未开放 |
 
 能力声明默认仍为空，不因版本号或存在类型就声明 plan／subagents／boolean／rewind。
@@ -114,7 +114,7 @@ func prompt(ctx context.Context, reader io.ReadCloser, writer io.WriteCloser,
 
 每 session 独立合并文本、工具和消息；child 内容投影到已有 `TaskProgress`，不追加 root `AgentResult.Text`。`work_state` 在 Desktop／Web/PWA／Android 共用任务卡中区分 `running`、`requires_action`（等待操作）、`idle`（无明确结果时为空闲）和 `unknown`／`unset`／未来值（状态不可用），不把未知状态或 idle 伪造为 completed。保留 `ParentID`，但没有新增嵌套树形 UI。
 
-这是内部宿主接线，不等于公共 ACP backend、catalog、HTTP 或聊天选择器已开放，也不提供 ACP 持久正文或 rewind。真实 agy／dsh／OpenCode 的这些路径仍须独立验收；Codex／Claude 原生连接器不变。macOS／其他不具备可靠 owned-process 所有权的平台仍在启动前 fail-closed。
+公共 App 现已装配这些 hooks，首批内置 Antigravity 具有公共入口与自有持久正文；rewind、子会话持久恢复及 dsh／OpenCode 接入仍未开放。真实 agy 已完成隔离握手／认证门控，真实模型路径仍须另外授权验收。Codex／Claude 原生连接器不变。macOS 通用自定义 ACP 仍 fail-closed，只有管理员显式启用的内置 agy 使用有明确限制的 process-group-limited；这不是完整 owned tree 或沙箱，SDK 本身不管理该策略。
 
 ## 生命周期与回调契约
 

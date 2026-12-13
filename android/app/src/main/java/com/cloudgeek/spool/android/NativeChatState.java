@@ -50,9 +50,18 @@ final class NativeChatState {
         return result;
     }
     static JSONObject runningTurn(JSONObject chat) {
+        if (chat == null) return null;
         JSONArray turns = array(chat, "turns");
+        // ACP 后台消息的 ready turn 可能排在前台 turn 之后。
+        if (NativeAgentPresentation.isACP(chat.optString("backend"))) {
+            for (int i = turns.length() - 1; i >= 0; i--) {
+                JSONObject turn = turns.optJSONObject(i);
+                if (turn != null && turn.optString("status").equals("running")) return turn;
+            }
+            return null;
+        }
         JSONObject turn = turns.optJSONObject(turns.length() - 1);
-        return chat != null && chat.optString("status").equals("running") && turn != null && turn.optString("status").equals("running") ? turn : null;
+        return chat.optString("status").equals("running") && turn != null && turn.optString("status").equals("running") ? turn : null;
     }
 
     /** View identity survives optimistic/server/native IDs; actions still use the server id. */
@@ -104,7 +113,9 @@ final class NativeChatState {
     static boolean delegatedChild(JSONObject chat) { return chat != null && "agent_delegation".equals(chat.optString("origin_kind")); }
 
     static boolean canEdit(JSONObject chat) { return capability(chat, "can_edit"); }
-    static boolean canDelete(JSONObject chat) { return chat != null && chat.optBoolean("can_delete", canEdit(chat)); }
+    // ACP 删除只处理 Spool 本地聊天，不能用 Agent 原生 delete 能力代替应用权限。
+    static boolean canDelete(JSONObject chat) { return chat != null && (NativeAgentPresentation.isACP(chat.optString("backend"))
+            ? chat.optBoolean("can_delete") : chat.optBoolean("can_delete", canEdit(chat))); }
     static boolean canStop(JSONObject chat) { return capability(chat, "can_stop"); }
 
     private static boolean capability(JSONObject chat, String key) {
@@ -124,6 +135,7 @@ final class NativeChatState {
         // Missing means legacy server; explicit null restores project inheritance.
         if (next.has("library_mcp_selection")) nullable(result, next, "library_mcp_selection");
         if (next.has("command_results")) nullable(result, next, "command_results");
+        if (next.has("agent_state")) nullable(result, next, "agent_state");
         // 缺失兼容旧服务端；显式空字符串清除上一次控制命令的设置。
         for (String key : new String[] {"backend", "model", "reasoning_effort", "permission_mode"})
             if (next.has(key)) nullable(result, next, key);
@@ -150,6 +162,7 @@ final class NativeChatState {
         // Older servers do not send the queue; keep whatever the snapshot held.
         if (data.has("queued_messages")) nullable(next, data, "queued_messages");
         if (data.has("command_results")) nullable(next, data, "command_results");
+        if (data.has("agent_state")) nullable(next, data, "agent_state");
         if (data.has("library_mcp_selection")) nullable(next, data, "library_mcp_selection");
         JSONArray supplied = data.optJSONArray("turns");
         JSONArray turns = supplied == null ? null : slice(supplied, 0, supplied.length());
@@ -179,11 +192,13 @@ final class NativeChatState {
                 next = shallow(previous);
                 for (String key : new String[] {"title", "participants", "kanban_item_ids"}) nullable(next, data, key);
                 if (data.has("library_mcp_selection")) nullable(next, data, "library_mcp_selection");
+                if (data.has("agent_state")) nullable(next, data, "agent_state");
                 copyCapabilities(next, data);
             } else if (kind.equals("turn") && previous.optString("id").equals(chatID)
                     && previous.optDouble("updated_at", 0) <= data.optDouble("updated_at", 0)) {
                 next = shallow(previous);
                 for (String key : new String[] {"title", "backend", "model", "reasoning_effort", "status", "updated_at"}) nullable(next, data, key);
+                if (data.has("agent_state")) nullable(next, data, "agent_state");
             }
             result.put(next);
         }
@@ -342,6 +357,16 @@ final class NativeChatState {
         return parts;
     }
 
+    /** ACP 权威正文允许缩短或清空；仅完整相同时复用原有引用。 */
+    private static JSONArray replaceParts(JSONArray old, JSONArray next) {
+        JSONArray parts = slice(next, 0, next.length());
+        for (int i = 0; i < Math.min(old.length(), next.length()); i++) {
+            if (!equivalent(old.opt(i), next.opt(i))) continue;
+            try { parts.put(i, old.opt(i)); } catch (Exception error) { throw new IllegalArgumentException(error); }
+        }
+        return parts;
+    }
+
     private static JSONObject mergeTurn(JSONObject before, JSONObject after) {
         if (before == null) return after;
         if (!before.optString("status").equals("running") && after.optString("status").equals("running")) return before;
@@ -379,6 +404,7 @@ final class NativeChatState {
         List<String> incomingIDs = new ArrayList<>(); boolean newServerTurn = false;
         JSONObject transcript = next.optJSONObject("transcript");
         boolean nativeSource = transcript != null && transcript.optString("source").endsWith("-native");
+        boolean canonicalACP = transcript != null && transcript.optString("source").equals("acp-spool");
         for (int i = 0; i < incoming.length(); i++) {
             JSONObject turn = part(incoming, i); String id = turn.optString("id"); incomingIDs.add(id);
             String oldID = entries.containsKey(id) ? id : aliases.get(turn.optString("native_turn_id"));
@@ -389,10 +415,13 @@ final class NativeChatState {
             boolean complete = !turn.optString("status").equals("running") && nativeSource && parts.length() > 0;
             // No message waits on a turn that has ended.
             JSONArray shown = old == null ? null : turn.optString("status").equals("running") ? old.parts : settled(old.parts);
-            if (old != null && !complete) parts = mergeParts(shown, parts);
+            if (old != null) {
+                if (canonicalACP) parts = replaceParts(old.parts, parts);
+                else if (!complete) parts = mergeParts(shown, parts);
+            }
             int inputs = old != null && parts == shown ?old.turn.optInt("input_end") - old.turn.optInt("part_start") : turn.optInt("input_end") - turn.optInt("part_start");
             JSONObject before = old == null ? null : put(shallow(old.turn), "id", id);
-            JSONObject merged = shallow(mergeTurn(before, turn)); put(merged, "part_start", 0); put(merged, "input_end", inputs);
+            JSONObject merged = shallow(canonicalACP ? turn : mergeTurn(before, turn)); put(merged, "part_start", 0); put(merged, "input_end", inputs);
             String renderKey = old != null ? renderKey(old.turn) : turn == acknowledged ? renderKey(pending) : "";
             if (!renderKey.isEmpty() && !renderKey.equals(id)) put(merged, "render_key", renderKey);
             // Rebased ranges are not data changes; renamed, new, re-sliced or edited turns are.
@@ -437,7 +466,10 @@ final class NativeChatState {
         Object sourceID = transcriptSourceID(next);
         put(mergedTranscript, "source_id", sourceID instanceof String ? sourceID : transcriptSourceID(previous));
         put(result, "transcript", mergedTranscript);
-        if (turns.length() > 0) put(result, "status", part(turns, turns.length() - 1).optString("status"));
+        if (turns.length() > 0) {
+            boolean foregroundRunning = NativeAgentPresentation.isACP(result.optString("backend")) && hasRunningTurn(result);
+            put(result, "status", foregroundRunning ? "running" : part(turns, turns.length() - 1).optString("status"));
+        }
         List<String> oldOrder = new ArrayList<>();
         for (int i = 0; i < oldTurns.length(); i++) { String id = part(oldTurns, i).optString("id"); oldOrder.add(renamed.containsKey(id) ? renamed.get(id) : id); }
         boolean reordered = !oldOrder.equals(sequence);

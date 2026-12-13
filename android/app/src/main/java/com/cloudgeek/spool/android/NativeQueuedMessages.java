@@ -240,9 +240,11 @@ final class NativeQueuedMessages extends ScrollView {
         super.onMeasure(widthSpec, MeasureSpec.makeMeasureSpec(limit, MeasureSpec.AT_MOST));
     }
 
-    void bind(JSONArray messages, boolean running, boolean busy) {
+    void bind(JSONArray messages, boolean running, boolean busy) { bind(messages, running, busy, true); }
+
+    void bind(JSONArray messages, boolean running, boolean busy, boolean canSteer) {
         int count = messages == null ? 0 : messages.length();
-        String state = count == 0 ? "" : messages + "|" + running + "|" + busy;
+        String state = count == 0 ? "" : messages + "|" + running + "|" + busy + "|" + canSteer;
         if (state.equals(shown)) return;
         shown = state;
         this.busy = busy;
@@ -370,7 +372,7 @@ final class NativeQueuedMessages extends ScrollView {
             }
             // 运行中不能提升 slash 正文；普通消息和非 slash 语音保留原操作，空闲时仍可立即发送。
             if (deliveryStatus.isEmpty() && sendError.isEmpty()
-                    && (!running || NativeSlashCommand.supportsSteer(message.optString("message")))) {
+                    && (!running || canSteer && NativeSlashCommand.supportsSteer(message.optString("message")))) {
                 TextView action = ui.text(ui.t(running ? "Steer" : "Send now"), 12, ui.muted);
                 action.setSingleLine(true); ui.cssNormalLabel(action);
                 ui.setButtonIcon(action, "corner_down_right", 14, false);

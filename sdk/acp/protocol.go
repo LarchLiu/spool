@@ -31,6 +31,8 @@ const (
 	MethodNotFound = -32601
 	InvalidParams  = -32602
 	InternalError  = -32603
+	// AuthRequired 是 ACP 会话建立／认证状态的标准认证门控错误。
+	AuthRequired = -32000
 )
 
 type Implementation struct {

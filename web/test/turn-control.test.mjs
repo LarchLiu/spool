@@ -38,6 +38,21 @@ test("running-chat refresh follows any running turn, not only the last active tu
   assert.equal(runningTurn(earlierRunning), undefined);
 });
 
+test("ACP 后台 ready 回合不遮蔽前台停止目标", async () => {
+  const foreground = { ...turn, part_start: 0, input_end: 0, part_end: 0 };
+  const background = { ...foreground, id: "background", status: "ready" };
+  const current = { ...chat, backend: "acp:antigravity", transcript: { source: "acp-spool", parts: [] }, turns: [foreground, background] };
+  const calls = [];
+  assert.equal(runningTurn(current), foreground);
+  const merged = reconcile(current, { ...current, updated_at: 11 });
+  assert.equal(merged.status, "running");
+  await stopReply(merged, undefined, async (...args) => { calls.push(args); return stopped; });
+  assert.deepEqual(calls, [[chat.id, turn.id]]);
+  const finished = reconcile(merged, { ...merged, updated_at: 12, status: "ready", turns: [{ ...foreground, status: "stopped" }, background] });
+  assert.equal(finished.status, "ready");
+  assert.equal(runningTurn(finished), undefined);
+});
+
 test("stop targets the exact active server turn and preserves the partial reply", async () => {
   assert.equal(runningTurn(chat), turn);
   assert.equal(runningTurn(stopped), undefined);

@@ -1,7 +1,10 @@
 import type { AvatarConfig } from "./avatar";
 import type { NamedPerson } from "./user-name";
 
-export type Backend = "codex" | "claude";
+export type Backend = "codex" | "claude" | `acp:${string}`;
+export type AgentCapabilities = { config: boolean; resume: boolean; rename: boolean; delete: boolean; mcp: boolean; media: boolean; steering: boolean; fork: boolean; library_mcp?: boolean };
+export type ACPConfigOption = { id: string; name: string; description?: string; category?: string; type: string; current_value: string | boolean; options?: { value: string; name: string; group?: string }[] };
+export type AgentState = { status: string; connected: boolean; cleanup?: string; capabilities: AgentCapabilities; config_options: ACPConfigOption[]; error?: string; pending_approval?: ApprovalRequest };
 export type User = NamedPerson & {
   username: string;
   admin?: boolean;
@@ -14,6 +17,7 @@ export type LibrarySummary = {
   description?: string;
   enabled: boolean;
   revision: string;
+  transport?: string;
 };
 export type Project = {
   id: string;
@@ -97,6 +101,11 @@ export type AgentCommand = {
 };
 export type Agent = {
   backend: Backend;
+  display_name?: string;
+  transport?: string;
+  capabilities?: AgentCapabilities;
+  discovery_state?: string;
+  cleanup?: string;
   summary?: EntitySummary;
   enabled: boolean;
   installed: boolean;
@@ -335,6 +344,7 @@ export type TurnAction = {
   created_at: number;
 };
 export type Chat = {
+  agent_state?: AgentState;
   library_mcp_selection?: LibraryMCPSelection | null;
   kanban_item_ids?: string[];
   origin_kind?: "user" | "local" | "project_plugin" | "agent_delegation";
@@ -400,6 +410,7 @@ export type ChatMetadata = Pick<
   | "can_delete"
   | "library_mcp_selection"
   | "command_results"
+  | "agent_state"
 > & Partial<Pick<Chat, "backend" | "model" | "reasoning_effort" | "permission_mode">> & { title?: string };
 export type Online = {
   id: string;

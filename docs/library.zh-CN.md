@@ -193,6 +193,18 @@ Desktop、Web/PWA 和 Android 的 **/ → MCP** 子菜单可以多选对话所�
 目标服务器解析资源，不复制来源服务器的凭据或来源对话的选择。旧服务器没有目录扩展
 时，保留原菜单并隐藏新增的 MCP 选择入口。
 
+### Antigravity HTTP MCP
+
+Antigravity 对话复用项目默认、聊天覆盖、显式清空及恢复默认。客户端要求独立的
+`library_mcp` 能力和明确的 `transport: "http"` 摘要；旧 `mcp` 字段不能证明支持第三方
+资源。缺失或不支持的 transport 不允许新增，但已有选择仍可移除。当前 ACP 不支持
+Skills、stdio／SSE。
+
+保存和浏览目录不连接服务。显式准备通过 `session/load` 和空列表清空 MCP；下一条消息
+以完整的当前 HTTP 配置恢复同一 session。资源或凭据变化先停止并等待旧连接，再恢复。
+第三方服务使用自身凭据，**不接收 Spool bearer，也不受 Spool Code Mode 审批或每回合
+令牌撤销约束**。plan／review 等 Agent mode 名称不能证明第三方服务只读。
+
 ## 本机 Server CLI
 
 也可以通过 `spool-server library list/show/add/update/import/delete` 管理资源。

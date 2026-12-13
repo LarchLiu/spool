@@ -29,14 +29,17 @@ type AgentRequest struct {
 	NativeSessionID     string
 	NativeSessionPath   string
 	// ForkThroughTurn is a native turn identity, inclusive; empty forks all history.
-	ForkThroughTurn string
-	Prompt          string
-	Model           string
-	ReasoningEffort string
-	PermissionMode  string
-	Attachments     []chatmodel.AgentAttachment
-	Files           []chatmodel.AgentAttachment
-	Approve         chatmodel.ApprovalHandler
+	ForkThroughTurn  string
+	Prompt           string
+	Model            string
+	ReasoningEffort  string
+	PermissionMode   string
+	ACPConfigOptions chatmodel.ACPConfigSettings
+	// 仅由 Prepare 使用，不能通过公共请求选择。
+	acpPrepare  bool
+	Attachments []chatmodel.AgentAttachment
+	Files       []chatmodel.AgentAttachment
+	Approve     chatmodel.ApprovalHandler
 	// SummaryOnly uses a fresh, non-persistent session with no write grants.
 	SummaryOnly bool
 	// NotesOnly summarizes an untrusted transcript in a fresh, restricted
@@ -161,6 +164,9 @@ type AgentRunner interface {
 }
 
 func (r *CLIRunner) Binary(backend chatmodel.Backend) (string, error) {
+	if !backend.Native() {
+		return "", fmt.Errorf("unsupported native agent backend")
+	}
 	r.mu.Lock()
 	override := r.binaryOverrides[backend]
 	r.mu.Unlock()

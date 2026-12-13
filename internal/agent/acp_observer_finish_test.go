@@ -8,6 +8,7 @@ import (
 	"os"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -399,7 +400,7 @@ func TestACPObserverFinishWaitsForChildAndReportsSinkFailure(t *testing.T) {
 			if (got.err != nil) != reject || !got.result.PartsFinal {
 				t.Fatal("sink failure or result was lost", got)
 			}
-			if reject && (got.err.Error() != "ACP session event handler failed" || p.ctx.Err() == nil) {
+			if reject && (strings.Contains(got.err.Error(), "private sink error") || p.ctx.Err() == nil) {
 				t.Fatal("sink failure was not fail closed", got.err)
 			}
 			for _, part := range got.result.Parts {

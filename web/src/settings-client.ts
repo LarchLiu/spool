@@ -57,7 +57,7 @@ export type SettingsSection = (typeof settingsSections)[number];
 export function settingsSectionLabel(section: SettingsSection) {
   return section === "Appearance" ? "General" : section;
 }
-export type Backend = "codex" | "claude";
+export type Backend = import("./types").Backend;
 export type ServerSettings = {
   server_name?: string;
   web_enabled?: boolean;

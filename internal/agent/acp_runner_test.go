@@ -116,8 +116,8 @@ func TestACPRunnerTextToolsAndReuse(t *testing.T) {
 			t.Fatal("Spool client identity changed", info)
 		}
 	}
-	if request.Backend.Valid() {
-		t.Fatal("private ACP became a public backend")
+	if !request.Backend.Valid() {
+		t.Fatal("registered ACP identity is not a valid public backend")
 	}
 	if _, err := runner.Binary(chatmodel.BackendCodex); err == nil {
 		t.Fatal("ACP runner fell back to native")
@@ -334,7 +334,6 @@ func TestACPRunnerReplacementWaitsAndProfileRevisionIsolated(t *testing.T) {
 func TestACPRunnerUnsupportedRequestsNeverStart(t *testing.T) {
 	for _, change := range []func(*AgentRequest){
 		func(r *AgentRequest) { r.StageReadOnly = true }, func(r *AgentRequest) { r.SystemPrompt = "system" },
-		func(r *AgentRequest) { r.Model = "model" }, func(r *AgentRequest) { r.ReasoningEffort = "off" },
 		func(r *AgentRequest) { r.PermissionMode = "fullAccess" }, func(r *AgentRequest) { r.WritableDirectories = []string{"/tmp"} },
 		func(r *AgentRequest) { r.Prompt = "/goal do work" }, func(r *AgentRequest) { r.NativeSessionID = "old:session" },
 		func(r *AgentRequest) { r.Backend = chatmodel.Backend("acp:unknown") }, func(r *AgentRequest) { r.Binary = "/untrusted" },

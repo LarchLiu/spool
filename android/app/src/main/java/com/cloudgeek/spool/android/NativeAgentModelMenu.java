@@ -113,13 +113,14 @@ final class NativeAgentModelMenu extends LinearLayout {
             }
             LinearLayout heading = ui.row();
             heading.setPadding(ui.dp(7), 0, ui.dp(7), 0);
-            heading.addView(ui.decorativeIcon(backend.equals("claude") ? "claude" : "codex", 14));
-            TextView label = ui.text(backend.equals("claude") ? "Claude" : "Codex", 11, ui.muted);
+            heading.addView(ui.decorativeIcon(NativeAgentPresentation.icon(backend), 14));
+            TextView label = ui.text(NativeAgentPresentation.name(agent), 11, ui.muted);
             ui.typography(label, 11, ui.muted, 700);
             LinearLayout.LayoutParams title = new LinearLayout.LayoutParams(0, -2, 1);
             title.setMarginStart(ui.dp(7));
             heading.addView(label, title);
-            boolean available = agent.optBoolean("enabled") && agent.optBoolean("installed");
+            boolean available = NativeAgentPresentation.available(agent) && (currentBackend.isEmpty() || currentBackend.equals(backend)
+                    || NativeAgentPresentation.nativeAgent(currentBackend) && NativeAgentPresentation.nativeAgent(backend));
             heading.addView(ui.text(!agent.optBoolean("enabled") ? ui.t("Disabled")
                     : !agent.optBoolean("installed") ? ui.t("Not installed") : "", 11, ui.muted));
             LinearLayout.LayoutParams headingParams = new LinearLayout.LayoutParams(-1, -2);
@@ -131,7 +132,8 @@ final class NativeAgentModelMenu extends LinearLayout {
             }
             List<JSONObject> models = new ArrayList<>();
             JSONObject data = agent.optJSONObject("catalog");
-            JSONArray entries = data == null ? null : data.optJSONArray("models");
+            // ACP 的模型选项由 Agent 设置中的 config_options 提供。
+            JSONArray entries = data == null || NativeAgentPresentation.isACP(backend) ? null : data.optJSONArray("models");
             boolean discovered = false;
             if (entries != null) for (int j = 0; j < entries.length(); j++) {
                 JSONObject entry = entries.optJSONObject(j);
@@ -181,7 +183,7 @@ final class NativeAgentModelMenu extends LinearLayout {
         catalog.addView(groups);
         addView(catalog, new LinearLayout.LayoutParams(-1, -2));
         catalog.post(() -> catalog.scrollTo(0, scrollY));
-        List<String> levels = NativeModelSelection.levels(selection.backend, chosen);
+        List<String> levels = NativeAgentPresentation.isACP(selection.backend) ? java.util.Collections.emptyList() : NativeModelSelection.levels(selection.backend, chosen);
         if (!levels.isEmpty()) {
             LinearLayout.LayoutParams border = new LinearLayout.LayoutParams(-1, ui.dp(1));
             border.topMargin = ui.dp(13);
@@ -216,10 +218,10 @@ final class NativeAgentModelMenu extends LinearLayout {
             captions.addView(ui.text(ui.t(selection.backend.equals("claude") ? "Default" : "Less"), 9, ui.muted), new LinearLayout.LayoutParams(0, -2, 1));
             captions.addView(ui.text(ui.t("More"), 9, ui.muted));
             addView(captions);
-        } else if (!selection.backend.isEmpty() || !standalone) note(ui.t("This model has no adjustable reasoning level."));
+        } else if (!NativeAgentPresentation.isACP(selection.backend) && (!selection.backend.isEmpty() || !standalone)) note(ui.t("This model has no adjustable reasoning level."));
         if (!standalone) {
             note(ui.t("Applies to the next message. Context is preserved."));
-            if (!remote) note(ui.t(!currentBackend.isEmpty() && !currentBackend.equals(selection.backend)
+            if (!remote && NativeAgentPresentation.nativeAgent(selection.backend)) note(ui.t(!currentBackend.isEmpty() && !currentBackend.equals(selection.backend)
                     ? "The next message creates a new chat with the selected agent and converted context."
                     : "Only sending with another agent creates a new chat. The original chat stays unchanged."));
         }

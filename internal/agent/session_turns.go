@@ -106,7 +106,7 @@ func IndexSessionTurnsTo(backend chatmodel.Backend, path string, offset, end int
 }
 
 func (t *SessionTranscript) withIndexInput(ctx context.Context, offset, end int64, use func(io.Reader, bool) error) error {
-	if !t.backend.Valid() || offset < 0 || (end > 0 && end < offset) {
+	if !t.backend.Native() || offset < 0 || (end > 0 && end < offset) {
 		return fmt.Errorf("invalid native history request")
 	}
 	if !t.compressed {
@@ -297,7 +297,7 @@ func genuineUserText(text string) bool {
 }
 
 func ReadSessionTurn(backend chatmodel.Backend, path string, turn NativeTurn) (chatmodel.Transcript, error) {
-	if !backend.Valid() || turn.Start < 0 || turn.End < turn.Start {
+	if !backend.Native() || turn.Start < 0 || turn.End < turn.Start {
 		return chatmodel.Transcript{}, fmt.Errorf("invalid native turn boundary")
 	}
 	file, err := openResolvedTranscript(backend, path)
@@ -322,7 +322,7 @@ func ReadSessionTurn(backend chatmodel.Backend, path string, turn NativeTurn) (c
 
 // ReadSessionTurnAt reads turn ranges from the same snapshot used to index them.
 func ReadSessionTurnAt(backend chatmodel.Backend, file io.ReaderAt, turn NativeTurn) (chatmodel.Transcript, error) {
-	if !backend.Valid() || turn.Start < 0 || turn.End < turn.Start {
+	if !backend.Native() || turn.Start < 0 || turn.End < turn.Start {
 		return chatmodel.Transcript{}, fmt.Errorf("invalid native turn boundary")
 	}
 	if len(turn.Ranges) > 0 {

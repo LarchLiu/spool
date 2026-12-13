@@ -22,6 +22,7 @@ import type { Translator } from "./i18n";
 import type { Backend, Chat, Project, User } from "./types";
 import type { AvatarIdentity } from "./avatar";
 import { AgentIcon } from "./agent-icon";
+import { agentControl, isACP } from "./agent-presentation";
 import { UserAvatar } from "./user-avatar";
 import { ChatOperatorAvatars } from "./turn-identity";
 import { PanelResizeHandle } from "./panel-resize-handle";
@@ -35,7 +36,7 @@ import {
   isMacDesktop,
   type DesktopServerStatus,
 } from "./runtime";
-import { canEditChat } from "./chat-state";
+import { canDeleteChat, canEditChat } from "./chat-state";
 import { ChatActionMenu } from "./chat-title-menu";
 import {
   sortedSidebarChats,
@@ -156,6 +157,8 @@ export function Sidebar(props: Props) {
     const title = chat.title === "New chat" ? t("New chat") : chat.title;
     const pinned = hasSidebarPin(props, chat.id);
     const canManage = canEditChat(chat, props.user?.id || "");
+    const canRename = canManage && agentControl(chat.backend, chat.agent_state, "rename");
+    const canArchive = canManage && !isACP(chat.backend);
     const notification = props.notifications[chat.id];
     const backend =
       chat.id === chatID && props.activeBackend
@@ -176,6 +179,9 @@ export function Sidebar(props: Props) {
         t={t}
         pinned={pinned}
         canManage={canManage}
+        canRename={canRename}
+        canArchive={canArchive}
+        canDelete={canDeleteChat(chat, props.user?.id || "")}
         onTogglePin={() => props.onTogglePin(chat.id)}
         onRename={(title) => props.onRename(chat, title)}
         onArchive={() => props.onArchive(chat)}
@@ -249,7 +255,7 @@ export function Sidebar(props: Props) {
               >
                 {pinned ? <PinOff size={14} /> : <Pin size={14} />}
               </button>
-              {canManage && (
+              {canArchive && (
                 <button
                   type="button"
                   className="icon"

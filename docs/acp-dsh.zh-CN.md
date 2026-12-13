@@ -4,7 +4,7 @@
 遵循 [通用 ACP 设计](acp-integration-design.zh-CN.md)，保留 Codex／Claude 原生适配。
 同级方案：[Antigravity](acp-antigravity.zh-CN.md)、[OpenCode](acp-opencode.zh-CN.md)。
 
-共用 SDK 基线为 schema／SDK `1.38.0`（wire 协议仍为 `1`），提供计划、受限子会话／消息、标题、配置／speed、usage、auth 和显式 unstable 扩展。内部 runner 已接线计划／usage／标题／配置、按需 auth status，以及显式 chat hooks 装配后的 subagents；rewind、ACP 持久正文和三端公共 ACP 入口仍未开放。这不代表 dsh 已广告或通过这些能力；接入时按实际 initialize／config 和目标版本逐项验收。详见 [能力分层](acp-integration-design.zh-CN.md#21-独立-acp-sdk-与连接器边界)及 [内部 subagents 装配](acp-integration-design.zh-CN.md#22-内部-subagents-装配与状态)。
+共用 SDK 基线为 schema／SDK `1.38.0`（wire 协议仍为 `1`），提供计划、受限子会话／消息、标题、配置／speed、usage、auth 和显式 unstable 扩展。内部 runner 已接线计划／usage／标题／配置、按需 auth status，以及显式 chat hooks 装配后的 subagents；通用公共层、ACP 持久正文和三端入口已为首批 Antigravity 接线，但 dsh 自身尚未接入，rewind 仍未开放。这不代表 dsh 已广告或通过这些能力；接入时按实际 initialize／config 和目标版本逐项验收。详见 [能力分层](acp-integration-design.zh-CN.md#21-独立-acp-sdk-与连接器边界)及 [内部 subagents 装配](acp-integration-design.zh-CN.md#22-内部-subagents-装配与状态)。
 
 ## 1. 范围与证据基线
 
@@ -197,7 +197,7 @@ Spool 的 `acp:deepseek-harness` 是宿主注册身份；Harness 的 `acp` 是 C
 
 parent response 后等待已确认 `running`／`requires_action` 子工作与已接受审批；真正 Run 返回后观察器仍接收后台内容。每 session 独立合并，child 投影到已有 `TaskProgress`，不追加 root Text；会话间消息不生成 prompt。三端共享 `work_state`，区分等待操作、无明确结果的空闲与未知／unset／未来值的状态不可用，不伪造 completed；保留 ParentID，但不新增树形 UI。
 
-通用内部接线不证明 dsh 实际支持标准 subagent 更新。Stop 在 grace 内不能确认安全停工时回收 owned 进程；确认活动或 pending 审批不按 idle 清理。公共 backend／catalog／HTTP／选择器、ACP 持久正文与 rewind 仍未开放，Codex／Claude 不变；macOS／其他平台的 ACP 启动仍 fail-closed。
+通用内部接线不证明 dsh 实际支持标准 subagent 更新。Stop 在 grace 内不能确认安全停工时回收 owned 进程；确认活动或 pending 审批不按 idle 清理。通用公共入口与持久正文已为 Antigravity 接线，但 dsh profile 与 rewind 未开放，Codex／Claude 不变；macOS 仅内置 agy 使用明确的限策略，dsh 不借用该例外。
 
 ## 8. HTTP MCP 与 Code Mode
 

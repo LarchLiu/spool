@@ -117,6 +117,15 @@ func (t *acpTurn) streamText(kind, messageID, text string) error {
 	return t.emitText(stream, stream.redact(text, t.protected))
 }
 
+// 调用方持 turn.mu；新匿名 Part 继承同 session 的未决脱敏前缀，不 flush／丢弃它。
+func (t *acpTurn) beginAnonymousPart(previous *acpTextStream) {
+	t.textSequence++
+	part := previous.part
+	part.ID = t.id(part.Kind, "segment:"+strconv.FormatUint(t.textSequence, 10))
+	part.Model = t.result.Model
+	t.textStream = &acpTextStream{part: part, pending: previous.pending}
+}
+
 func (t *acpTurn) emitText(stream *acpTextStream, text string) error {
 	if text == "" {
 		return nil

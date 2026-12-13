@@ -79,7 +79,7 @@ function fixture() {
     ),
     {
       open: (path) => {
-        assert.equal(path, "/api/chats/chat-1/events?tool_details=lazy");
+        assert.equal(path, "/api/chats/chat-1/events?tool_details=lazy&agent_profiles=1");
         return source;
       },
       snapshot: (signal) =>

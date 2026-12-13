@@ -8,6 +8,7 @@ import {
   type ModelSelection,
 } from "./model-selection";
 import { AgentIcon } from "./agent-icon";
+import { agentName, availableAgent, isACP } from "./agent-presentation";
 
 export function AgentModelMenu({
   agents,
@@ -18,7 +19,7 @@ export function AgentModelMenu({
   onChange,
   inline = false,
 }: {
-  agents: Pick<Agent, "backend" | "catalog" | "enabled" | "installed">[];
+  agents: Pick<Agent, "backend" | "catalog" | "enabled" | "installed" | "display_name">[];
   selection?: ModelSelection;
   inline?: boolean;
   currentBackend?: ModelSelection["backend"];
@@ -49,7 +50,7 @@ export function AgentModelMenu({
     >
       <div className="agent-model-groups">
         {agents.map((item) => {
-          const available = item.enabled && item.installed;
+          const available = availableAgent(item) && (!currentBackend || currentBackend === item.backend || (!isACP(currentBackend) && !isACP(item.backend)));
           const models = [...(item.catalog.models || [])];
           if (
             item.backend === selection?.backend &&
@@ -67,12 +68,12 @@ export function AgentModelMenu({
             <section
               key={item.backend}
               role="group"
-              aria-label={item.backend === "codex" ? "Codex" : "Claude"}
+              aria-label={agentName(item.backend, item.display_name)}
             >
               <h3>
                 <span className="agent-group-name">
                   <AgentIcon backend={item.backend} decorative />
-                  {item.backend === "codex" ? "Codex" : "Claude"}
+                  {agentName(item.backend, item.display_name)}
                 </span>
                 <small>
                   {!item.enabled
@@ -125,7 +126,7 @@ export function AgentModelMenu({
           );
         })}
       </div>
-      {selection && (levels.length ? (
+      {selection && !isACP(selection.backend) && (levels.length ? (
         <div className="model-effort">
           <strong className="effort-heading">
             {effortLabel(selection.effort, t)}
@@ -168,7 +169,7 @@ export function AgentModelMenu({
       ) : (
         <p>{t("This model has no adjustable reasoning level.")}</p>
       ))}
-      {!inline && selection && (
+      {!inline && selection && !isACP(selection.backend) && (
         <>
           <p>{t("Applies to the next message. Context is preserved.")}</p>
           <p>

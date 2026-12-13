@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -15,17 +16,22 @@ import (
 )
 
 type AgentInfo struct {
-	Backend       chatmodel.Backend        `json:"backend"`
-	Summary       *chatmodel.EntitySummary `json:"summary,omitempty"`
-	Enabled       bool                     `json:"enabled"`
-	Executable    string                   `json:"-"`
-	ResolvedPath  string                   `json:"-"`
-	Installed     bool                     `json:"installed"`
-	Version       string                   `json:"version"`
-	Catalog       chatmodel.CodexCatalog   `json:"catalog"`
-	CheckedAt     int64                    `json:"checked_at"`
-	LastSuccessAt int64                    `json:"last_success_at"`
-	Error         string                   `json:"error,omitempty"`
+	DisplayName    string                       `json:"display_name,omitempty"`
+	Transport      string                       `json:"transport,omitempty"`
+	DiscoveryState string                       `json:"discovery_state,omitempty"`
+	Cleanup        string                       `json:"cleanup,omitempty"`
+	Capabilities   *chatmodel.AgentCapabilities `json:"capabilities,omitempty"`
+	Backend        chatmodel.Backend            `json:"backend"`
+	Summary        *chatmodel.EntitySummary     `json:"summary,omitempty"`
+	Enabled        bool                         `json:"enabled"`
+	Executable     string                       `json:"-"`
+	ResolvedPath   string                       `json:"-"`
+	Installed      bool                         `json:"installed"`
+	Version        string                       `json:"version"`
+	Catalog        chatmodel.CodexCatalog       `json:"catalog"`
+	CheckedAt      int64                        `json:"checked_at"`
+	LastSuccessAt  int64                        `json:"last_success_at"`
+	Error          string                       `json:"error,omitempty"`
 }
 
 // agentRecord keeps private executable paths in SQLite without exposing them over the chat API.
@@ -47,7 +53,7 @@ func (s *Store) Agents() ([]AgentInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, backend := range localAgentBackends {
+	for _, backend := range []chatmodel.Backend{chatmodel.BackendCodex, chatmodel.BackendClaude, chatmodel.BackendAntigravity} {
 		var body string
 		err := s.db.QueryRow(`SELECT body FROM agents WHERE backend=?`, backend).Scan(&body)
 		if err != nil && err != sql.ErrNoRows {
@@ -59,6 +65,20 @@ func (s *Store) Agents() ([]AgentInfo, error) {
 		} else {
 			if err = json.Unmarshal([]byte(body), &v); err != nil {
 				return nil, err
+			}
+		}
+		if backend.IsACP() {
+			v.Enabled = err != sql.ErrNoRows && v.Enabled
+			v.DisplayName, v.Transport = backend.Label(), "acp-stdio"
+			v.Cleanup = "owned-process"
+			if runtime.GOOS == "darwin" {
+				v.Cleanup = "process-group-limited"
+			}
+			if v.Capabilities == nil {
+				v.Capabilities = &chatmodel.AgentCapabilities{}
+			}
+			if v.DiscoveryState == "" {
+				v.DiscoveryState = "not_discovered"
 			}
 		}
 		v.AgentInfo.Executable = v.Executable
@@ -106,7 +126,7 @@ func (s *Store) ConfigureAgent(backend chatmodel.Backend, enabled bool, path str
 			return s.saveAgent(v)
 		}
 	}
-	return nil
+	return fmt.Errorf("agent is not registered")
 }
 
 type Registry struct {
@@ -128,6 +148,12 @@ func (r *Registry) Refresh(ctx context.Context) error {
 	for _, v := range all {
 		if err = ctx.Err(); err != nil {
 			return err
+		}
+		if v.Backend.IsACP() {
+			if err = r.refreshACP(ctx, v); err != nil {
+				return err
+			}
+			continue
 		}
 		previousError := v.Error
 		v.CheckedAt = time.Now().UnixMilli()

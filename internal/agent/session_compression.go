@@ -28,6 +28,9 @@ func LogicalSessionTranscriptPath(backend chatmodel.Backend, path string) string
 // ResolveSessionTranscriptPath follows Codex's logical JSONL path across cold
 // compression and materialization. Prefer the plain file when both exist.
 func ResolveSessionTranscriptPath(backend chatmodel.Backend, path string) (string, error) {
+	if !backend.Native() {
+		return "", errNativeSessionAddress
+	}
 	if path == "" {
 		return "", os.ErrNotExist
 	}
@@ -65,6 +68,9 @@ type SessionTranscript struct {
 }
 
 func OpenSessionTranscript(backend chatmodel.Backend, path string) (*SessionTranscript, error) {
+	if !backend.Native() {
+		return nil, errNativeSessionAddress
+	}
 	info, err := os.Lstat(path)
 	if err != nil {
 		return nil, err

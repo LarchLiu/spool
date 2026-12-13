@@ -20,12 +20,15 @@ type ACPChatHooks struct {
 
 type ACPChatEvent struct {
 	ChatID, RootSessionID, SessionID string
+	Generation, TurnID, EntityID     string
+	Replay                           bool
 	Event                            AgentEvent
 	State                            *ACPStateSnapshot
 	Message                          *acp.SessionMessageSnapshot
 }
 
 type ACPPermissionRequest struct {
+	Generation                       string
 	ChatID, RootSessionID, SessionID string
 	Request                          chatmodel.ApprovalRequest
 }
@@ -55,15 +58,20 @@ type acpObservedSession struct {
 	task  *liveTask
 	state *ACPStateSnapshot
 	// nil owner 仍表示已知实体；结束后不保留旧回合回调，也不迁到新回合。
-	owners map[string]*acpTurn
-	events []AgentEvent
+	owners   map[string]*acpTurn
+	entities map[string]acpEntityIdentity
+	events   []AgentEvent
 }
 
+type acpEntityIdentity struct{ id, turnID string }
+
 type acpObservedEvent struct {
-	session string
-	event   AgentEvent
-	state   *ACPStateSnapshot
-	message *acp.SessionMessageSnapshot
+	session          string
+	entityID, turnID string
+	replay           bool
+	event            AgentEvent
+	state            *ACPStateSnapshot
+	message          *acp.SessionMessageSnapshot
 }
 
 type acpObserver struct {
@@ -119,6 +127,7 @@ func (o *acpObserver) fail(message string) error {
 func (o *acpObserver) publish(ctx context.Context, events []acpObservedEvent) error {
 	for _, e := range events {
 		if err := o.hooks.OnEvent(ctx, ACPChatEvent{ChatID: o.chatID, RootSessionID: o.p.sessionID(), SessionID: e.session,
+			Generation: o.generation, TurnID: e.turnID, EntityID: e.entityID, Replay: e.replay,
 			Event: cloneACPEvent(e.event), State: cloneACPState(e.state), Message: e.message}); err != nil {
 			return o.fail("ACP session event handler failed")
 		}
@@ -344,6 +353,7 @@ func (o *acpObserver) preparePermission(ctx context.Context, params acp.Permissi
 	pending := &acpObservedPermission{cancel: cancel, session: params.SessionID, owner: owner}
 	o.requests[pending] = struct{}{}
 	delivery := o.admitLocked(owner)
+	s.rememberEntity(&params.ToolCall, owner)
 	approval, rpcErr := s.turn.preparePermission(params, size)
 	if s.task != nil {
 		approval.Title = s.task.part.Name + ": " + approval.Title
@@ -384,7 +394,7 @@ func (o *acpObserver) preparePermission(ctx context.Context, params acp.Permissi
 				approve = owner.request.Approve
 			} else if o.hooks.Approve != nil {
 				approve = func(c context.Context, a chatmodel.ApprovalRequest) (chatmodel.ApprovalResponse, error) {
-					return o.hooks.Approve(c, ACPPermissionRequest{ChatID: o.chatID, RootSessionID: o.p.sessionID(), SessionID: params.SessionID, Request: a})
+					return o.hooks.Approve(c, ACPPermissionRequest{Generation: o.generation, ChatID: o.chatID, RootSessionID: o.p.sessionID(), SessionID: params.SessionID, Request: a})
 				}
 			}
 			if approve == nil || len(approval.Decisions) == 0 {

@@ -1,6 +1,20 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+test("API 通过 header 协商公共 Agent 身份，不向旧 JSON 请求注入默认字段", async t => {
+  const navigator = Object.getOwnPropertyDescriptor(globalThis, "navigator"), fetch = globalThis.fetch;
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: { languages: ["en"] } });
+  t.after(() => { globalThis.fetch = fetch; if (navigator) Object.defineProperty(globalThis, "navigator", navigator); else delete globalThis.navigator; });
+  const { api } = await import("../src/api.ts");
+  const requests = [];
+  globalThis.fetch = async (url, options) => { requests.push(options); return Response.json({}); };
+  await api("/chats", { project_id: "project", backend: "codex" });
+  await api("/chats/chat/agent/config", { config_options: { thinking: false } });
+  assert.equal(requests[0].headers["X-Spool-Client-Capabilities"], "agent-profiles-v1");
+  assert.deepEqual(JSON.parse(requests[0].body), { project_id: "project", backend: "codex" });
+  assert.deepEqual(JSON.parse(requests[1].body), { config_options: { thinking: false } });
+});
+
 test("API errors preserve permission codes and status while retaining sign-in expiry events", async (t) => {
   const previousNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");
   const previousWindow = globalThis.window;

@@ -35,7 +35,7 @@ type Service struct {
 	openTCPListener     func(network, address string) (net.Listener, error)
 	relayError          string
 	app                 *App
-	runner              *agent.CLIRunner
+	runner              *agent.Runner
 	ctx                 context.Context
 	cancel              context.CancelFunc
 	workers             sync.WaitGroup
@@ -283,9 +283,14 @@ func (s *Service) startWithSettingsLocked(settings Settings) error {
 		localListener.Close()
 		return err
 	}
-	runner := agent.NewCLIRunner()
+	acpRunner, err := agent.NewACPRunner(acpProfiles(agents)...)
+	if err != nil {
+		localListener.Close()
+		return err
+	}
+	runner := agent.NewRunner(agent.NewCLIRunner(), acpRunner)
 	runner.ConfigureBinaries(agentBinaries(agents))
-	runner.IdleTimeout = time.Duration(settings.IdleMinutes) * time.Minute
+	runner.SetIdleTimeout(time.Duration(settings.IdleMinutes) * time.Minute)
 	app := NewApp(s.Store, runner, "", "")
 	app.settings = settings
 	app.configureRelayWeb(settings)
@@ -577,9 +582,25 @@ func (s *Service) SaveAgent(backend chatmodel.Backend, enabled bool, path string
 	s.mu.Lock()
 	if s.runner != nil {
 		s.runner.ConfigureBinaries(agentBinaries(all))
+		if err = s.runner.ConfigureProfiles(acpProfiles(all)); err != nil {
+			s.mu.Unlock()
+			return err
+		}
 	}
 	s.mu.Unlock()
-	return s.Registry.Refresh(s.ctx)
+	if err = s.Registry.Refresh(s.ctx); err != nil {
+		return err
+	}
+	all, err = s.Store.Agents()
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.runner != nil {
+		return s.runner.ConfigureProfiles(acpProfiles(all))
+	}
+	return nil
 }
 func (s *Service) Close() error {
 	s.mu.Lock()

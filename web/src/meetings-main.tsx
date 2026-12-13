@@ -99,7 +99,10 @@ async function findMeetingProject(id: string, signal: AbortSignal) {
 const notesAgentNames = {
   codex: "Codex",
   claude: "Claude Code",
-} as const satisfies Record<Backend, string>;
+} as const satisfies Record<"codex" | "claude", string>;
+function notesAgentName(backend: Backend) {
+  return backend === "codex" || backend === "claude" ? notesAgentNames[backend] : undefined;
+}
 
 function usePoll<T>(
   load: (signal: AbortSignal) => Promise<T>,
@@ -1167,12 +1170,12 @@ function Detail({
     <>
       {notesInputLabel && <p className="meeting-muted">{t(notesInputLabel)}</p>}
       {notesBackend &&
-        notesAgentNames[notesBackend] &&
+        notesAgentName(notesBackend) &&
         notes?.status === "completed" && (
           <p className="meeting-muted">
             {t("meetings.notesGeneratedBy", {
               agent: [
-                notesAgentNames[notesBackend],
+                notesAgentName(notesBackend),
                 notesModel,
                 notesEffort && effortLabel(notesEffort, t),
               ].filter(Boolean).join(" · "),
@@ -2022,7 +2025,7 @@ function MeetingAgentDialog({
     >
       <p id={description} aria-live="polite">
         {choice
-          ? t(`meetings.${disclosure}SendTo`, { agent: notesAgentNames[choice.backend] })
+          ? t(`meetings.${disclosure}SendTo`, { agent: notesAgentName(choice.backend) || choice.backend })
           : t(`meetings.${disclosure}Confirm`)}
       </p>
       {children}

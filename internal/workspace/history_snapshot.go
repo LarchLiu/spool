@@ -52,6 +52,9 @@ func (s *Store) readHistory(chat chatmodel.Session) (chatmodel.Session, error) {
 }
 
 func (s *Store) readHistoryContext(ctx context.Context, chat chatmodel.Session) (chatmodel.Session, error) {
+	if chat.Backend.IsACP() {
+		return s.readACPHistory(ctx, chat)
+	}
 	return s.readNativeHistory(ctx, chat, true)
 }
 

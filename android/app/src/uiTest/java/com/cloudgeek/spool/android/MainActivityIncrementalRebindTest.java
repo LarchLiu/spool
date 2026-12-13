@@ -36,6 +36,32 @@ public class MainActivityIncrementalRebindTest {
         throw new AssertionError("Missing text " + value);
     }
 
+    @Test public void canonicalACPBodyReplacementRemovesOldRenderedTextInBothHistoryViews() throws Exception {
+        for (boolean markwon : new boolean[] {false, true}) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true, markwon)) {
+            h.set("backend", "acp:test"); h.set("agents", new JSONArray("[{backend:'acp:test',enabled:true,installed:true}]"));
+            JSONObject previous = new JSONObject("{id:'chat-one',project_id:'project-one',backend:'acp:test',can_control:true,status:'running',updated_at:1,turns:[{id:'foreground',backend:'acp:test',status:'running',part_start:0,input_end:1,part_end:2}],transcript:{source:'acp-spool',source_id:'chat-one',parts:[{id:'prompt',role:'user',kind:'text',text:'Prompt'},{id:'answer',role:'assistant',kind:'text',phase:'final_answer',text:'Original longer answer'}]}}");
+            h.set("chat", previous); h.call("renderChat"); idle(); MainActivityTranscriptPrepareTest.settle(h);
+            assertNotNull(text(h.get("root"), "Original longer answer"));
+            Object editor = h.composer().input.getText(); h.composer().input.setText("Next draft");
+            editor = h.composer().input.getText(); h.composer().input.setSelection(2, 5);
+            long revision = 2;
+            for (String body : new String[] {"short", ""}) {
+                JSONObject next = NativeChatState.copy(h.get("chat")).put("updated_at", revision++);
+                next.getJSONObject("transcript").getJSONArray("parts").getJSONObject(1).put("text", body);
+                ReflectionHelpers.callInstanceMethod(h.activity, "reconcileChatUpdate",
+                        ReflectionHelpers.ClassParameter.from(String.class, "snapshot"), ReflectionHelpers.ClassParameter.from(JSONObject.class, next), ReflectionHelpers.ClassParameter.from(boolean.class, false));
+                idle(); MainActivityTranscriptPrepareTest.settle(h);
+                assertEquals(body, h.<JSONObject>get("chat").getJSONObject("transcript").getJSONArray("parts").getJSONObject(1).getString("text"));
+                for (TextView view : MainActivityTranscriptPrepareTest.views(h.get("root"), TextView.class)) {
+                    assertFalse(view.getText().toString().contains("Original longer answer"));
+                    if (body.isEmpty()) assertNotEquals("short", view.getText().toString());
+                }
+                if (!body.isEmpty()) assertNotNull(text(h.get("root"), body));
+                assertSame(editor, h.composer().input.getText()); assertEquals(2, h.composer().input.getSelectionStart()); assertEquals(5, h.composer().input.getSelectionEnd());
+            }
+        }
+    }
+
     @Test public void turnEventsRebindOnlyTheirTurnAndUnchangedSnapshotsRebindNothing() throws Exception {
         try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true, false)) {
             JSONObject value = MainActivityTranscriptPrepareTest.longChat(100);

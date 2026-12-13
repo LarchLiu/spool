@@ -28,6 +28,7 @@ export function QueuedMessages({
   messages,
   project,
   running,
+  canSteer = true,
   busy,
   t,
   onSteer,
@@ -41,6 +42,7 @@ export function QueuedMessages({
   messages: readonly QueuedMessage[];
   project?: string;
   running: boolean;
+  canSteer?: boolean;
   busy: boolean;
   t: Translator;
   onSteer: (id: string) => void;
@@ -385,7 +387,7 @@ export function QueuedMessages({
             {(message.delivery_status || message.send_error) && (
               <DeliveryStatus status={message.delivery_status || "failed"} t={t} reason={message.send_error} />
             )}
-            {!message.delivery_status && !message.send_error && (!running || canSteerMessage(message.message)) && (
+            {!message.delivery_status && !message.send_error && (!running || canSteer && canSteerMessage(message.message)) && (
               <button
                 type="button"
                 className="queued-message-steer"

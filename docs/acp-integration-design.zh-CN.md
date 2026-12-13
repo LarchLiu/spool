@@ -1,6 +1,6 @@
 # 通用 ACP Agent 接入设计
 
-状态：通用 ACP 内部内核已实现，公共接入按 **通用 ACP → Antigravity／agy → DeepSeek Harness／dsh → OpenCode** 分步推进。当前只由可信 Go 宿主调用，以 mock 子进程验收，未注册公共 backend、目录或聊天入口；本文中的公共 API、持久历史、三端 ACP 入口及其余高级能力仍是后续设计。Codex／Claude 原生后端保持不变。
+状态：通用 ACP 公共契约与首个内置 `acp:antigravity` profile 已接线，包含生产分发、ACP 自有持久历史、动态配置及 Desktop／Web/PWA／Android 入口。agy 已接入第三方 HTTP 资源库 MCP。实施仍按 **通用 ACP → Antigravity／agy → DeepSeek Harness／dsh → OpenCode** 分步推进，dsh／OpenCode 尚未注册。真实 agy 已完成隔离握手与未登录认证门控，真实登录后的模型流程未验收。Codex／Claude 原生后端保持兼容；下文未开放的高级能力仍是后续设计。
 
 三种 Agent 的独立接入细则：
 
@@ -68,9 +68,9 @@ internal/agent/
 └── acp_approval.go # 精确 permission option 和失效审批处理
 ```
 
-`ACPRunner` 独立实现现有 `AgentRunner`，不替换或扩展当前 `CLIRunner` 的公共分发。支持新连接 `session/new`、存活连接内多轮，以及可信 Go 宿主的计划／usage／标题／配置快照、profile 默认配置和按需 auth status。SDK 提供额外生命周期和显式 unstable 方法，但 runner 不开放 load／resume／list、媒体、elicitation、fs／terminal、Skills、fork、rewind 或 steering。公共请求的非默认模型／effort／权限、系统提示、附加写目录及隔离工作流仍在启动前明确拒绝，`BeforeTranscript` 在配置应用后、真正提交 prompt 前重新检查。
+`ACPRunner` 保持独立，显式组合 `Runner` 持有 native 与 ACP 实例并统一准入；原生可选接口显式转发，不通过匿名嵌入让 ACP 误调用 native 方法。支持 session/new、存活多轮、显式 prepare，以及 profile／Agent 允许的 resume／load；媒体、elicitation、fs／terminal、Skills、fork、rewind、steering 和外部 list 尚未开放。模型与 thought level 使用真实配置而非 native 白名单，系统提示、附加写目录及强制隔离工作流明确拒绝。`BeforeTranscript` 在配置应用后、真正提交 prompt 前重新检查。
 
-输出按现有 `AgentEvent`／`AgentResult` 投影并保留异常时的部分结果，但尚未写入 ACP 自有持久历史。当前 Store 依赖原生 transcript，不能把事件投影当作重启后可读的 ACP 正文；首次公开 agy 前必须补齐独立存储与只读读取。
+`workspace/acp_store.go` 以独立 SQLite 表和私有正文／工具 DTO 持久化 canonical observer 流、原始实体归属、终态和审批审计；`acp_config.go` 保存用户显式确认的选择，重建时重新验证。Run.emit 只是前台兼容视图，不双写；ACP 读取／完成／停止不走 native locator，不清正文，重启后仍可查看。
 
 协议层与 Agent 特例分离。Go 服务端承载传输，不引入常驻 Bun／Node 中间代理；某个第三方 CLI 自己需要的运行时属于该 Agent 的安装前提。
 
@@ -86,16 +86,16 @@ ACP 不进入 Codex／Claude 的协议 switch 默认分支。生命周期入口�
 
 | 功能层 | SDK | Spool 内部宿主 | 公共 Desktop／Web/PWA／Android |
 | --- | --- | --- | --- |
-| 文本、工具、审批、取消、多轮 | typed API 与传输 | 已接线 | ACP 入口未开放 |
-| 多计划 items／Markdown、替换／删除、usage | typed 更新与有界快照 | `ACPState` 内部事件／结果 | 未开放 |
-| 标题、boolean／select／speed | typed 方法与配置状态 | 可信 Go 入口／profile 默认值 | 未开放 |
-| 认证状态 | 连接级 typed 快照、显式 status／logout | 仅按需 status，不保存账号到聊天 | 未开放 |
-| 子 Agent、会话间消息、session 工具内容 | 受限状态树与 partial 合并 | 首次启动前装配 chat hooks 后接线 | 共享任务卡语义已同步；ACP 入口未开放 |
+| 文本、工具、审批、取消、多轮 | typed API 与传输 | 已接线、canonical 持久历史 | 首批 Antigravity 已接线 |
+| 多计划 items／Markdown、替换／删除、usage | typed 更新与有界快照 | `ACPState` 内部事件／结果 | 专用计划／usage UI 未开放 |
+| 标题、boolean／select／speed | typed 方法与配置状态 | 可信 Go 入口／profile 默认值 | 动态 select／boolean／speed；rename 未开放 |
+| 认证状态 | 连接级 typed 快照、显式 status／logout | 仅按需 status，不保存账号到聊天 | 安全的认证需要状态；不自动登录／退出 |
+| 子 Agent、会话间消息、session 工具内容 | 受限状态树与 partial 合并 | 稳定 chat hooks、跨 Run 归属 | 共享任务卡与独立后台审批 |
 | quota、options、cursor、fork、rewind | 显式 unstable；rewind 需本地历史协调器 | 不启用 | 未开放 |
 
 计划与 usage 不伪装成正文／工具；内部 `AgentEvent`／`AgentResult.ACPState` 不序列化，不新增 public SSE 或 Chat 字段。SDK 的 root／child 各自保留 usage，不重复汇总已包含 child 的父费用。标题使用 Agent 返回的规范化值；speed 使用实际 configId，不能通过配置提升宿主权限。
 
-子 Agent 的完整契约包括父 prompt 返回后持续的 parent／child 文本、工具与审批，以及跨回合复用。内部宿主通过稳定 chat hooks 接收完整 session 流；只用 `Run` callback 的旧调用仍不声明 subagents。rewind 必须删除本地未上报 prompt、entities 和失效 cursors；当前无 ACP 自有持久正文，Spool 不声明或自动调用，SDK 协调 hook 不替代业务历史存储。
+子 Agent 的完整契约包括父 prompt 返回后持续的 parent／child 文本、工具与审批，以及跨回合复用。内部宿主通过稳定 chat hooks 接收完整 session 流；只用 `Run` callback 的旧调用仍不声明 subagents。rewind 必须删除本地未上报 prompt、entities 和失效 cursors；虽然已有 ACP 自有持久正文，该协调流程尚未接线，Spool 仍不声明或自动调用，SDK 协调 hook 不替代业务历史存储。
 
 - **SDK**：协议类型、结构化错误、通用 Client、有界 session registry、有序通知／响应、异步反向请求及连接清理。Client 身份和能力显式配置，不硬编码 Spool 或某个 Agent；默认 capability 仍为空。
 - **Spool 宿主**：可信 profile、启动命令与环境、owned 进程、chat／回合所有权、审批和 grants、MCP token、秘密脱敏、事件投影、持久历史及公共分发。SDK 支持某项方法不代表宿主已授权或开放对应能力。
@@ -127,9 +127,18 @@ SDK 是父子拓扑与 child mutation 门控的唯一来源：先宣告 child，
 
 已有工具状态仅在明确工作结果时显示完成／失败／停止／拒绝；stop reason 保留内部快照。`TaskProgress.work_state` 仅由 ACP 填写，零值维持 Codex／Claude 原生行为。Desktop 使用共享 Web UI，Android 原生任务卡使用同样语义；保留 `ParentID`，但不新增嵌套树形 UI。
 
-上述装配仅供内部 Go 宿主，不开放公共 ACP backend、catalog、HTTP 或聊天选择器，不提供 ACP 持久正文、子会话持久恢复或 rewind，也不代表真实 agy／dsh／OpenCode 已通过验收。
+公共 App 在首次启动前装配上述 hooks，首批只注册 Antigravity；parent／child 的脱敏实体与任务卡进入自有存储。子会话持久恢复和 rewind 尚未开放，真实 agy 的标准 subagents 流仍需登录后的独立验收，dsh／OpenCode 尚未接入。
 
 ## 3. Agent 身份与注册
+
+### 3.0 首批公共实现
+
+- 注册表只注册默认关闭的内置 `acp:antigravity`；格式合法不等于 registered／enabled／installed。发现只做有界 initialize，不创建／恢复项目 session。
+- 新客户端使用 `X-Spool-Client-Capabilities: agent-profiles-v1`，SSE／WS 使用 `agent_profiles=1`；响应设置 Vary。旧客户端只收到 native 可操作目录／导航／聊天，直接访问 ACP 返回 `409 agent_profiles_required`。标识不是权限凭证。
+- `GET /api/chats/:id/agent` 只读状态；`POST /agent` 与 `/agent/config` 经严格 JSON、CSRF、CanControl 后显式准备／恢复／配置。空／默认新字段省略；boolean false 保留。
+- Spool 自身 HTTP MCP 每轮新令牌，准备时仅握手，prompt 提交前复核再激活，结束永久撤销。agy 同时接入第三方 HTTP ChatLibrary MCP，保留项目默认／聊天覆盖和资源修订；第三方凭据不使用 Spool bearer，不受 Code Mode 审批约束。Skills、stdio／SSE 发送前明确拒绝，不静默丢弃。
+- 本地 delete 先 `StopAndWait` 确认清理，只删除 Spool 记录，不承诺删除 Agent 原生存档。rename／archive／native 转换／fork、媒体、steering 和强制只读工作流未开放。
+- federation 当前仅广告 native 可委派目录，明确拒绝 ACP 委派；完整 ACP federation 目录／历史协商仍是后续项。
 
 ### 3.1 稳定身份
 
@@ -227,7 +236,8 @@ SDK 是父子拓扑与 child mutation 门控的唯一来源：先宣告 child，
 
 - **Linux**：每次启动覆盖并注入独立随机 ownership 环境标记，以同 UID、完整标记和 `/proc` 启动身份识别后代；停止时反复扫描并等待其不再运行。保留标记的后代即使 `setsid`／独立进程组、double-fork、重定向全部 stdio，或初始父进程已经退出／被等待，仍可清理。先取得 pidfd 再核对身份并发信号，避免旧 PID 重用误杀；不具备 pidfd 或相应系统调用权限时在启动前拒绝，不回退到有重用竞态的 `kill(pid)`。
 - **Windows**：进程挂起启动，进入独占且禁止 breakaway 的 Job 后才恢复；退出／停止关闭 Job，包含已失去父进程或使用 detached flags 的后代。取消早于启动发布时也清理后来出现的挂起进程，不按进程名清理。
-- **macOS／其他平台**：当前在 `cmd.Start` 前明确拒绝 ACP 启动，不宣称有完整 owned tree。macOS 的 SIP 系统程序可能隐藏环境；不可观测的短命中间父退出后，其已脱离进程组的后代不能安全归属，且 Darwin 不支持 `NOTE_TRACK`。因此不采用可能残留或误杀的 best-effort 跟踪，也不增加已弃用的 `sandbox-exec` 模式。该限制不改变 Codex／Claude 原生后端。
+- **macOS**：通用自定义 profile 仍 fail-closed；只为管理员明确启用的内置 agy 使用 `process-group-limited`。受管 Go launcher 保持独立进程组 leader 身份，经控制管道终止自己的组，不对 Wait 后旧 PGID 重试。不能保证回收 setsid／double-fork／脱离组的后代，不是完整 owned tree 或沙箱；锚点异常消失返回 `cleanup_unverified` 并禁止自动重建。启用界面明确说明，不按进程名杀 agy，也不增加 `sandbox-exec`。
+- **其他不支持的平台**：在启动前拒绝。Linux／Windows 强所有权策略不降级，Codex／Claude 原生后端不变。
 - Linux 环境标记不是 OS 安全隔离：主动清空／替换标记、切换 UID／凭据导致环境不可读，或交给外部服务启动的 worker 不在保证范围；需要这些行为的 profile 不能被当作可强制完全回收的配置。清理从不仅依靠 UID、进程名、旧 PID 或已退出父的旧 PGID。
 
 启动只使用有效 profile 环境中的 PATH，并以宿主 cwd 解析相对 executable，随后固定为绝对路径；项目 cwd 只交给已选定的子进程，不参与重新搜索或替换 executable。prompt 提交有明确屏障：只有请求进入发送顺序后才允许 `session/cancel`，取消不能超车到尚未提交的回合。
@@ -360,7 +370,7 @@ Codeg 的参考点是“原生 parser＋自有 transcript＋数据库”，而�
 
 权限、模型和能力文案来自一致的服务端契约及 locale catalog。服务端禁止的操作，三端都不得仍显示为可用。没有 permission mode 的 ACP 必须支持合法的“Agent 默认／无选择器”请求，不能强制填入 Claude／Codex 的权限值。Android 必须检查独立原生实现和生成／打包图标，不能只改 Web。
 
-当前内部切片没有公共身份、API 或目录变化，三端仍未开放 ACP 入口。共享任务卡已为可选 `work_state` 同步状态标签与动态表现，Android 文案从共享 locales 生成；原生 Codex／Claude 零值行为保留。首次公开 agy 时，上述身份、API、平台实现和生成资源仍须完整验收，不能直接暴露内部 runner。
+首批三端已接线 Antigravity 身份、显式准备、动态配置、空 native permission mode、后台审批和本地删除；不支持的能力隐藏或说明。共享任务卡的可选 `work_state` 使用同样标签与动态表现，Android 图标／文案由生成器同步并检查 notices；Codex／Claude 原生行为保留。真实模型流程仍需另外授权，不能用 fixture 或握手结果代替。
 
 不要求 Web／Android 在本机安装 CLI；执行和登录状态属于连接的服务主机。远程客户端只展示状态及安全的管理员操作入口。
 
@@ -377,7 +387,7 @@ Codeg 的参考点是“原生 parser＋自有 transcript＋数据库”，而�
 
 该顺序是实施分批，不改变三种 Agent 在最终架构中的同级地位。每个 profile 独立记录验收状态，可以分别开放已通过的基础能力；某个未完成认证／实机验收的 profile 保持不可用或待验证，不用另一种 Agent 的成功代替它的验收，也不自动降为另一种 Agent。
 
-前期基线不同：agy 完成 initialize，但未登录 session/new 返回认证错误；dsh 完成 initialize／空 session；OpenCode 尚未完成本机握手。三者都未完成真实 prompt、审批、MCP 与恢复验收；官方支持声明不能代替这些检查。
+阶段 A 已实现，阶段 B 的公共层与 agy profile 已接线，真实登录后的验收仍待授权。2026-12-13 隔离 agy 1.5.29 完成 initialize、声明 load／resume／HTTP MCP，未登录 session/new 返回结构化认证错误；help stdout 为空，不能据固定参数启动成功断言遥测／worker 内部效果已验证。dsh 前期完成 initialize／空 session，OpenCode 尚未完成本机握手。三者都未完成真实 prompt、审批、MCP 与恢复验收；官方声明、fixture 和握手成功不能代替这些检查。
 
 ## 12. 验证与验收
 

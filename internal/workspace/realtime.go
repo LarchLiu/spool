@@ -186,7 +186,7 @@ func (a *App) realtimeStream(w http.ResponseWriter, r *http.Request, identity au
 		}
 		if changes&changeNavigation != 0 {
 			navigation, err := a.store.UserNavigation(identity.User.ID)
-			if err != nil || send("navigation", navigation) != nil {
+			if err != nil || send("navigation", navigationForClient(r, navigation)) != nil {
 				return false
 			}
 		}
@@ -200,7 +200,7 @@ func (a *App) realtimeStream(w http.ResponseWriter, r *http.Request, identity au
 					agents[i].Error = i18n.Translate(w.Header().Get("Content-Language"), "Model discovery failed. The last successful list is retained. Contact your administrator.")
 				}
 			}
-			if send("agents", agents) != nil {
+			if send("agents", agentsForClient(r, agents)) != nil {
 				return false
 			}
 		}

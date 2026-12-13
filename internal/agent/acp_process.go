@@ -30,6 +30,7 @@ type acpProcess struct {
 	initialized        bool
 	observer           *acpObserver
 	creatingSession    bool
+	replaying          bool
 	pendingConfig      []acpPendingConfig
 	pendingConfigBytes int
 }
@@ -45,15 +46,20 @@ type acpProcessControl struct {
 }
 
 func startACPProcess(profile ACPProfile, binary, directory string, env []string, observers ...*acpObserver) (*acpProcess, error) {
+	return startACPProcessProtected(profile, binary, directory, env, nil, observers...)
+}
+
+// 凭据集在连接开始读取之前固定，覆盖 initialize／恢复阶段的通知和诊断。
+func startACPProcessProtected(profile ACPProfile, binary, directory string, env []string, protected []string, observers ...*acpObserver) (*acpProcess, error) {
 	ctx, cancel := context.WithCancel(context.Background())
-	p := &acpProcess{ctx: ctx, cancel: cancel, done: make(chan struct{}), profile: profile}
+	p := &acpProcess{ctx: ctx, cancel: cancel, done: make(chan struct{}), profile: profile, protected: protected}
 	if len(observers) != 0 && observers[0] != nil {
 		p.observer = observers[0]
 		p.observer.p = p
 	}
 	cmd := exec.CommandContext(ctx, binary, profile.Args...)
 	cmd.Dir, cmd.Env = directory, env
-	control, err := configureACPCommand(cmd)
+	control, err := configureACPProfileCommand(cmd, profile)
 	if err != nil {
 		cancel()
 		return nil, err
@@ -143,6 +149,9 @@ func (p *acpProcess) bindSession(session acp.NewSessionResult) error {
 	}
 	p.session = session
 	p.creatingSession = p.observer != nil
+	if p.observer == nil {
+		p.replaying = false
+	}
 	p.pendingConfig, p.pendingConfigBytes = nil, 0
 	if p.client.Registry != nil {
 		snapshot, err := p.client.Registry.Snapshot(session.SessionID)
@@ -150,6 +159,7 @@ func (p *acpProcess) bindSession(session acp.NewSessionResult) error {
 			return err
 		}
 		p.state = acpStateFromSnapshot(snapshot, p.protectedValues())
+		p.decorateACPState(p.state)
 		if raw, err := rawACPConfigOptions(snapshot.ConfigOptions); err != nil {
 			return err
 		} else if raw != nil {

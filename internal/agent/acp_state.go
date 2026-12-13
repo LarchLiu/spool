@@ -25,6 +25,8 @@ type ACPStateSnapshot struct {
 	UpdatedAt     *string
 	ConfigOptions []acp.ConfigOption
 	Usage         *acp.UsageUpdate
+	Capabilities  chatmodel.AgentCapabilities
+	Cleanup       string
 }
 
 func cloneACPState(value *ACPStateSnapshot) *ACPStateSnapshot {
@@ -70,7 +72,7 @@ func (value *ACPStateSnapshot) sanitize(protected []string) *ACPStateSnapshot {
 	if value == nil {
 		return nil
 	}
-	return acpStateFromSnapshot(acp.SessionSnapshot{
+	result := acpStateFromSnapshot(acp.SessionSnapshot{
 		SessionID:     value.SessionID,
 		Revision:      value.Revision,
 		ParentID:      value.ParentID,
@@ -84,6 +86,8 @@ func (value *ACPStateSnapshot) sanitize(protected []string) *ACPStateSnapshot {
 		ConfigOptions: value.ConfigOptions,
 		Usage:         value.Usage,
 	}, protected)
+	result.Capabilities, result.Cleanup = value.Capabilities, value.Cleanup
+	return result
 }
 
 func cloneACPWorkState(value *acp.StateUpdate, protected []string) *acp.StateUpdate {
@@ -207,6 +211,7 @@ func cleanACPConfigOptions(value []acp.ConfigOption, protected []string) {
 	for i := range value {
 		value[i].ID = cleanACPVisible(value[i].ID, protected)
 		value[i].Name = cleanACPVisible(value[i].Name, protected)
+		value[i].Description = cleanACPVisible(value[i].Description, protected)
 		value[i].Category = cleanACPVisible(value[i].Category, protected)
 		value[i].Type = cleanACPVisible(value[i].Type, protected)
 		value[i].CurrentValue.String = cleanACPVisible(value[i].CurrentValue.String, protected)
@@ -292,6 +297,7 @@ func (p *acpProcess) refreshStateLocked() error {
 		return err
 	}
 	p.state = acpStateFromSnapshot(s, p.protectedValues())
+	p.decorateACPState(p.state)
 	raw, err := rawACPConfigOptions(s.ConfigOptions)
 	if err != nil {
 		return err

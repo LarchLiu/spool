@@ -58,6 +58,7 @@ export function usePermissionModes(
   request: PermissionRequest = permissionRequest,
 ) {
   const key = `${project}/${chatID}/${backend}`;
+  const acp = backend.startsWith("acp:");
   const [result, setResult] = useState<{
     key: string;
     catalog?: PermissionCatalog;
@@ -70,7 +71,7 @@ export function usePermissionModes(
   activeKey.current = key;
   const [revision, setRevision] = useState(0);
   useEffect(() => {
-    if (!project || !enabled) return;
+    if (!project || !enabled || acp) return;
     let cancelled = false;
     let attempt = 0;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -110,7 +111,7 @@ export function usePermissionModes(
     };
   }, [key, enabled, revision, savedMode, request]);
   const catalog = result.key === key ? result.catalog : undefined;
-  const mode =
+  const mode = acp ? "" :
     catalog?.current ||
     (choice.key === key ? choice.mode : savedMode) ||
     catalog?.default ||
@@ -118,15 +119,15 @@ export function usePermissionModes(
   return {
     catalog,
     mode,
-    loading: !catalog && !(result.key === key && result.failed),
+    loading: !acp && !catalog && !(result.key === key && result.failed),
     failed: result.key === key && !!result.failed,
     saving: save.pending,
     saveError: save.key === key ? save.error : "",
     ready:
       !save.pending &&
-      !!catalog?.modes?.some((item) => item.id === mode && item.available),
+      (acp || !!catalog?.modes?.some((item) => item.id === mode && item.available)),
     choose: async (mode: string) => {
-      if (saving.current) return false;
+      if (acp || saving.current) return false;
       saving.current = true;
       setSave({ key, pending: true, error: "" });
       const params = new URLSearchParams({ project_id: project, backend });

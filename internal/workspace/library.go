@@ -775,7 +775,7 @@ func (s *Store) LibraryCatalog(projectID, chatID string) (*chatmodel.LibraryPerm
 		return nil, nil, err
 	}
 	catalog := &chatmodel.LibraryPermissionCatalog{Version: 1, MCPs: []library.Summary{}, DefaultMCPIDs: bindings.MCPs, SelectedMCPIDs: state.SelectedMCPIDs}
-	rows, err := tx.Query(`SELECT id,kind,name,description,enabled,revision,CASE WHEN kind='skill' AND enabled=1 THEN body ELSE '' END FROM library_items ORDER BY kind,name,id`)
+	rows, err := tx.Query(`SELECT id,kind,name,description,enabled,revision,CASE WHEN kind='mcp' AND json_valid(body) THEN COALESCE(json_extract(body,'$.mcp.transport'),'') ELSE '' END,CASE WHEN kind='skill' AND enabled=1 THEN body ELSE '' END FROM library_items ORDER BY kind,name,id`)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -784,7 +784,7 @@ func (s *Store) LibraryCatalog(projectID, chatID string) (*chatmodel.LibraryPerm
 	for rows.Next() {
 		var item library.Summary
 		var body string
-		if err = rows.Scan(&item.ID, &item.Kind, &item.Name, &item.Description, &item.Enabled, &item.Revision, &body); err != nil {
+		if err = rows.Scan(&item.ID, &item.Kind, &item.Name, &item.Description, &item.Enabled, &item.Revision, &item.Transport, &body); err != nil {
 			rows.Close()
 			return nil, nil, err
 		}

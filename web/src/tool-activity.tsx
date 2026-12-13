@@ -228,7 +228,7 @@ export function displayActivity(
   const data = part.tool ? undefined : payload(part.text);
   const images = viewedImagePaths(part);
   const kind = images.length ? "image" : part.tool?.kind || classify(part, data);
-  const name = part.name?.trim() || (backend === "claude" ? "Claude tool" : "Codex tool");
+  const name = part.name?.trim() || (backend === "claude" ? "Claude tool" : backend === "codex" ? "Codex tool" : "Agent tool");
   const path = part.tool?.path || extractPath(part, data);
   const query = part.tool?.query || extractQuery(part, data);
   let label = "";

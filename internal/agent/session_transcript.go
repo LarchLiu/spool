@@ -26,7 +26,7 @@ func ParseSessionTranscriptFrom(backend chatmodel.Backend, path string, offset i
 	if path == "" {
 		return transcript, errors.New("session transcript path is empty")
 	}
-	if !backend.Valid() {
+	if !backend.Native() {
 		return transcript, fmt.Errorf("unsupported session backend %q", backend)
 	}
 	file, err := openResolvedTranscript(backend, path)

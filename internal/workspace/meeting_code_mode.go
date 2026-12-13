@@ -333,7 +333,7 @@ func (a *App) checkMeetingSource(ctx context.Context, tx *sql.Tx, grant agentMCP
 	}
 	current, err := meetingSelectionFromTurn(a.live[grant.chat], grant, backend)
 	a.liveMu.Unlock()
-	if err != nil || current != selection {
+	if err != nil || current.backend != selection.backend || current.receiver != selection.receiver || current.options.Model != selection.options.Model || current.options.ReasoningEffort != selection.options.ReasoningEffort {
 		return errMeetingForbidden
 	}
 	return nil

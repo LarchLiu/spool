@@ -44,6 +44,8 @@ export function canStopChat(chat: Chat, userID: string): boolean {
 }
 
 export function canDeleteChat(chat: Chat, userID: string): boolean {
+  // ACP 的删除是 Spool 本地操作，不依赖 Agent 原生 delete 能力。
+  if (chat.backend?.startsWith("acp:")) return chat.can_delete === true;
   return chat.can_delete ?? canEditChat(chat, userID);
 }
 
@@ -78,6 +80,7 @@ export function reconcileMetadata(
     ...(next.reasoning_effort !== undefined && { reasoning_effort: next.reasoning_effort }),
     ...(next.permission_mode !== undefined && { permission_mode: next.permission_mode }),
     ...(next.command_results !== undefined && { command_results: next.command_results }),
+    ...(next.agent_state !== undefined && { agent_state: next.agent_state }),
     ...libraryMCPMetadata(next),
   };
 }
@@ -225,6 +228,7 @@ function transcriptSourceChanged(previous: Chat, next: Chat): boolean {
 // Live and native normalization can yield different part layouts for the same
 // turn. Merge by identity, then rebase every range onto the resulting transcript.
 function reconcileTurns(previous: Chat, next: Chat, older = false): Chat {
+  const canonicalACP = !older && next.transcript.source === "acp-spool";
   const byID = new Map<string, { turn: Turn; parts: TranscriptPart[] }>();
   const aliases = new Map<string, string>();
   for (const turn of previous.turns) {
@@ -274,14 +278,15 @@ function reconcileTurns(previous: Chat, next: Chat, older = false): Chat {
     const before =
       old && turn.status !== "running" ? settledParts(old.parts) : old?.parts;
     const parts =
-      before && !nativeComplete
+      before && !nativeComplete && !canonicalACP
         ? mergeTranscript({ parts: before }, { parts: incoming }).parts
         : incoming;
     const inputs =
       old && parts === before
         ? old.turn.input_end - old.turn.part_start
         : turn.input_end - turn.part_start;
-    const merged = mergeTurn(
+    // ACP 是 Spool 的权威快照；Replace 可以缩短正文或清空整段回合。
+    const merged = canonicalACP ? turn : mergeTurn(
       old ? { ...old.turn, id: turn.id } : undefined,
       turn,
     );
@@ -362,7 +367,9 @@ function reconcileTurns(previous: Chat, next: Chat, older = false): Chat {
       ...(sourceID && { source_id: sourceID }),
       parts,
     },
-    status: turns.at(-1)?.status || (older ? previous : next).status,
+    status: next.backend?.startsWith("acp:")
+      ? (turns.some(turn => turn.status === "running") ? "running" : (older ? previous : next).status)
+      : turns.at(-1)?.status || (older ? previous : next).status,
   };
 }
 

@@ -242,6 +242,14 @@ func (a *App) receiveFederationAgent(ctx context.Context, peer FederationPeer, t
 		}
 		var agents []AgentInfo
 		agents, err = a.store.Agents()
+		// ACP 的受限委派工作流尚未开放；旧 peer 不接收未知身份。
+		native := make([]AgentInfo, 0, len(agents))
+		for _, info := range agents {
+			if info.Backend.Native() {
+				native = append(native, info)
+			}
+		}
+		agents = native
 		result = agents
 		if err == nil && request.Operation == federationAgentsPage {
 			result, err = federationCodeModeAgents(agents, request)
@@ -345,6 +353,9 @@ func federationDelegationFingerprint(request federationAgentPayload) string {
 
 func (a *App) delegateFederationAgent(ctx context.Context, peer FederationPeer, identity authIdentity, request federationAgentPayload, source federationSubject, checked time.Time, authorizeWrite func(context.Context) error) (remoteAgentTask, error) {
 	var empty remoteAgentTask
+	if request.Backend.IsACP() {
+		return empty, errors.New("ACP delegation is unavailable for this workflow")
+	}
 	if !chatmodel.ValidID(request.RequestID) || !request.Backend.Valid() || len(request.Context) > 64<<10 {
 		return empty, errors.New("Invalid remote agent request")
 	}

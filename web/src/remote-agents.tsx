@@ -36,7 +36,7 @@ export type RemoteTask = {
   turn_id?: string;
   project_id: string;
   project_name?: string;
-  agent: "codex" | "claude";
+  agent: Chat["backend"];
   model?: string;
   reasoning_effort?: string;
   status: string;

@@ -111,6 +111,9 @@ func (r *CLIRunner) scheduleIdleLocked(chatID string, chat *chatProcess) {
 }
 
 func (r *CLIRunner) reserve(request AgentRequest) (*chatProcess, error) {
+	if !request.Backend.Native() {
+		return nil, fmt.Errorf("unsupported native agent backend")
+	}
 	proxyEnvironment, err := netproxy.Environment([]string{})
 	if err != nil {
 		return nil, err
@@ -237,7 +240,7 @@ func (r *CLIRunner) Run(ctx context.Context, request AgentRequest, emit func(Age
 	if (len(request.Prompt) == 0 && len(request.Attachments) == 0) || len(request.Prompt) > chatmodel.MaxMessageBytes {
 		return AgentResult{}, fmt.Errorf("message must be nonempty and at most 128 KB")
 	}
-	if !request.Backend.Valid() {
+	if !request.Backend.Native() {
 		return AgentResult{}, fmt.Errorf("unsupported agent backend")
 	}
 	if err := chatmodel.ValidatePermissionMode(request.Backend, request.PermissionMode); err != nil {

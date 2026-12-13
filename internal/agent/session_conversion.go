@@ -30,6 +30,9 @@ type ConvertedSession struct{ ID, Path string }
 // into another provider's session. Instructions and signed/encrypted reasoning
 // are intentionally excluded, as in Magpie. This never submits a model prompt.
 func ConvertSession(from, to chatmodel.Backend, path, directory, codexProvider string) (ConvertedSession, error) {
+	if !from.Native() || !to.Native() {
+		return ConvertedSession{}, errors.New("unsupported native session conversion")
+	}
 	file, err := openResolvedTranscript(from, path)
 	if err != nil {
 		return ConvertedSession{}, err
@@ -39,7 +42,7 @@ func ConvertSession(from, to chatmodel.Backend, path, directory, codexProvider s
 }
 
 func (t *SessionTranscript) Convert(ctx context.Context, to chatmodel.Backend, directory, codexProvider string) (ConvertedSession, error) {
-	if !t.backend.Valid() || !to.Valid() || t.backend == to {
+	if !t.backend.Native() || !to.Native() || t.backend == to {
 		return ConvertedSession{}, errors.New("unsupported session conversion")
 	}
 	directory, err := WorkingDirectory(directory)
@@ -74,6 +77,9 @@ func (t *SessionTranscript) Convert(ctx context.Context, to chatmodel.Backend, d
 }
 
 func nativeSessionHome(backend chatmodel.Backend) (string, error) {
+	if !backend.Native() {
+		return "", errors.New("unsupported native session backend")
+	}
 	variable, folder := "CODEX_HOME", ".codex"
 	if backend == chatmodel.BackendClaude {
 		variable, folder = "CLAUDE_CONFIG_DIR", ".claude"

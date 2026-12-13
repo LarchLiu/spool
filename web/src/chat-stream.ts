@@ -1,4 +1,4 @@
-import type { Chat, ChatMetadata, Turn } from "./types";
+import type { Backend, Chat, ChatMetadata, Turn } from "./types";
 
 export type ChatTurnEvent = {
   turn: Turn;
@@ -8,7 +8,8 @@ export type ChatTurnEvent = {
   status: string;
   title: string;
   updated_at: number;
-  backend: "codex" | "claude";
+  backend: Backend;
+  agent_state?: Chat["agent_state"];
   model?: string;
   reasoning_effort?: string;
   permission_mode?: string;
@@ -96,7 +97,7 @@ export function subscribeChatEvents(
     checkAuth: (signal: AbortSignal) => Promise<unknown>;
   },
 ): () => void {
-  const source = transport.open("/api/chats/" + chatID + "/events?tool_details=lazy");
+  const source = transport.open("/api/chats/" + chatID + "/events?tool_details=lazy&agent_profiles=1");
   const controller = new AbortController();
   let initialized = false;
   let fallback: AbortController | undefined;

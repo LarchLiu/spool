@@ -6,11 +6,13 @@ import (
 	"errors"
 	"io"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"spool/internal/library"
 	"spool/sdk/acp"
 )
 
@@ -123,6 +125,105 @@ func TestACPStateConfigAndPublicJSON(t *testing.T) {
 		t.Fatal(string(b), err)
 	}
 }
+func TestACPStateConfigurationDescriptionsRedactCompleteCredentials(t *testing.T) {
+	p := stateProcess(t)
+	t.Setenv("SPOOL_TEST_INHERITED_TOKEN", "inherited-credential")
+	env, err := acpEnvironment(p.profile, "fixture", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.profile.Env = env
+	resources := library.Runtime{MCPs: []library.Entry{{MCP: &library.MCPConfig{
+		Transport: "http", URL: "https://example.invalid/mcp?credential=query%20credential%2Fv1",
+		Headers: map[string]string{"X-Arbitrary": "header-credential", "Authorization": "Bearer bearer-credential", "X-Basic": "Basic basic-credential"},
+		Env:     map[string]string{"ORDINARY_NAME": "mcp-env-credential"},
+	}}}}
+	secrets := []string{"fixture-secret", "inherited-credential", "application-credential", "header-credential", "Bearer bearer-credential", "bearer-credential", "Basic basic-credential", "basic-credential", "mcp-env-credential", "query credential/v1", "query+credential%2Fv1", "credential=query%20credential%2Fv1"}
+	protected := protectedACPValues(p.profile, MCPServer{Token: "application-credential"}, resources)
+	for _, secret := range secrets {
+		if !slices.Contains(protected, secret) {
+			t.Fatalf("credential collection omitted %q", secret)
+		}
+	}
+	p.protected, err = mergeACPProtection([]string{"previous-credential"}, protected)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secrets = append(secrets, "previous-credential")
+	description := "Configuration help: " + strings.Join(secrets, " | ")
+	want := "Configuration help: " + strings.TrimSuffix(strings.Repeat("[redacted] | ", len(secrets)), " | ")
+	options := []acp.ConfigOption{
+		{ID: "fast", Name: "Fast", Description: description, Type: "boolean", CurrentValue: acp.BooleanValue(false)},
+		{ID: "flat", Name: "Flat", Description: description, Type: "select", CurrentValue: acp.SelectValue("one"), Options: &acp.SelectOptions{Values: []acp.SelectOption{{Value: "one", Name: "One"}}}},
+		{ID: "grouped", Name: "Grouped", Description: description, Type: "select", CurrentValue: acp.SelectValue("two"), Options: &acp.SelectOptions{Groups: []acp.SelectGroup{{Group: "models", Name: "Models", Options: []acp.SelectOption{{Value: "two", Name: "Two"}}}}}},
+		{ID: "empty", Name: "Empty", Type: "boolean", CurrentValue: acp.BooleanValue(true)},
+	}
+	assertState := func(label string, state *ACPStateSnapshot) {
+		t.Helper()
+		if state == nil || len(state.ConfigOptions) != len(options) {
+			t.Fatalf("%s lost configuration options", label)
+		}
+		public := PublicAgentState(state)
+		for i := range options {
+			expected := want
+			if i == len(options)-1 {
+				expected = ""
+			}
+			if state.ConfigOptions[i].Description != expected || public.ConfigOptions[i].Description != expected {
+				t.Fatalf("%s option %s did not redact its help text", label, options[i].ID)
+			}
+		}
+		for _, value := range []any{state, public} {
+			body, err := json.Marshal(value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, secret := range secrets {
+				if strings.Contains(string(body), secret) {
+					t.Fatalf("%s serialized state leaked %q", label, secret)
+				}
+			}
+		}
+		if public.ConfigOptions[0].CurrentValue != false || public.ConfigOptions[2].Options[0].Group != "Models" {
+			t.Fatalf("%s changed boolean or grouped selection semantics", label)
+		}
+	}
+	// 初始会话响应和之后的完整配置更新使用相同的投影。
+	if err := p.client.Registry.SetConfig("root", options); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.bindSession(acp.NewSessionResult{SessionID: "root"}); err != nil {
+		t.Fatal(err)
+	}
+	assertState("initial session", p.state)
+	var events []AgentEvent
+	turn := newACPTurn(p.ctx, p.cancel, AgentRequest{}, func(e AgentEvent) error { events = append(events, e); return nil }, p)
+	p.active = turn
+	update, err := json.Marshal(map[string]any{"sessionUpdate": "config_option_update", "configOptions": options})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := applyState(t, p, "root", string(update)); err != nil {
+		t.Fatal(err)
+	}
+	assertState("updated session", p.state)
+	assertState("turn result", turn.snapshot().ACPState)
+	stateEvents := 0
+	for _, event := range events {
+		if event.Type == "acp_state" {
+			stateEvents++
+			assertState("state event", event.ACPState)
+		}
+	}
+	if stateEvents != 1 {
+		t.Fatalf("configuration update published %d state events", stateEvents)
+	}
+	raw, err := p.client.Registry.Snapshot("root")
+	if err != nil || raw.ConfigOptions[0].Description != description || options[0].Description != description {
+		t.Fatal("redaction mutated the SDK configuration", err)
+	}
+}
+
 func TestACPStateProfileConfigIsolation(t *testing.T) {
 	profile := ACPProfile{Backend: "acp:state", Executable: "fixture", SessionConfig: []acp.ConfigSetting{{ConfigID: "speed", Value: acp.BooleanValue(false)}}}
 	r, err := NewACPRunner(profile)

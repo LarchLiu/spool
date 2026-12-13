@@ -25,7 +25,10 @@ func runACPFixture(send func(any), rawLog func(map[string]any)) {
 	var active, background *acpFixtureTurn
 	subagents := false
 	permissions := make(map[string]chan map[string]any)
-	const session = "opaque:session/中文 value"
+	session := os.Getenv("SPOOL_TEST_ACP_SESSION")
+	if session == "" {
+		session = "opaque:session/中文 value"
+	}
 	token := ""
 	features := os.Getenv("SPOOL_TEST_ACP_FEATURES") == "1"
 	fast := true
@@ -302,8 +305,17 @@ func runACPFixture(send func(any), rawLog func(map[string]any)) {
 				capabilities["sessionCapabilities"] = map[string]any{"title": map[string]any{}}
 				capabilities["auth"] = map[string]any{"status": map[string]any{}}
 			}
+			if os.Getenv("SPOOL_TEST_ACP_RESUME") == "1" {
+				capabilities["loadSession"] = true
+				sessionCapabilities, _ := capabilities["sessionCapabilities"].(map[string]any)
+				if sessionCapabilities == nil {
+					sessionCapabilities = map[string]any{}
+				}
+				sessionCapabilities["resume"] = map[string]any{}
+				capabilities["sessionCapabilities"] = sessionCapabilities
+			}
 			response(id, map[string]any{"protocolVersion": version, "agentInfo": map[string]any{"name": "fixture-acp", "version": "1"}, "authMethods": []any{}, "agentCapabilities": capabilities})
-		case "session/new":
+		case "session/new", "session/resume", "session/load":
 			if servers, ok := params["mcpServers"].([]any); ok && len(servers) != 0 {
 				server, _ := servers[0].(map[string]any)
 				headers, _ := server["headers"].([]any)

@@ -90,6 +90,30 @@ public class MainActivityApprovalTest {
         } finally { image.recycle(); }
     }
 
+    @Test public void backgroundACPApprovalUsesEmptyTurnAndRejectsStaleRequest() throws Exception {
+        for (boolean recycler : new boolean[] {false, true}) {
+            try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true, recycler)) {
+                show(h, null, false);
+                JSONObject chat = h.get("chat"), approval = request();
+                chat.put("backend", "acp:antigravity").put("agent_state", new JSONObject().put("pending_approval", approval));
+                h.call("renderChat");
+                NativeMarkwonHistory history = h.get("markwonHistory");
+                if (history != null) NativeMarkwonHistoryTest.await(history);
+                View root = h.get("root"); NativeMarkwonHistoryTest.layout(root);
+                Button deny = (Button) text(root, "拒绝");
+                assertNotNull(deny); assertEquals(0, approvalCount());
+                chat.getJSONObject("agent_state").put("pending_approval", new JSONObject().put("id", "new-approval"));
+                deny.performClick(); assertEquals(0, approvalCount());
+                chat.getJSONObject("agent_state").put("pending_approval", approval);
+                deny.performClick();
+                JSONObject body = submitApproval(h);
+                assertEquals("approval-one", body.getString("id"));
+                assertEquals("", body.getString("turn_id")); assertFalse(body.getBoolean("allow"));
+                assertEquals(1, approvalCount());
+            }
+        }
+    }
+
     @Test public void appApprovalRendersAndBothDecisionsUseTheCurrentRequest() throws Exception {
         for (boolean dark : new boolean[] {false, true}) {
             try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {

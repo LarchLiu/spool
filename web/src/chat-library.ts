@@ -1,5 +1,6 @@
 import type {
   AgentCommand,
+  Backend,
   Chat,
   ChatLibraryCatalog,
   LibraryMCPResponse,
@@ -104,10 +105,18 @@ export function applyLibraryMCPResponse(
   };
 }
 
-export function optionalLibraryMCPIDs(selection?: LibraryMCPSelection | null): {
+export function optionalLibraryMCPIDs(selection?: LibraryMCPSelection | null, backend?: Backend, supported = false): {
   library_mcp_ids?: string[];
 } {
-  return selection ? { library_mcp_ids: [...selection.ids] } : {};
+  // 旧服务器的 mcp 能力仅表示 Spool MCP；第三方选择需单独协商。
+  return selection && (!backend?.startsWith("acp:") || supported) ? { library_mcp_ids: [...selection.ids] } : {};
+}
+
+export function libraryMCPTransportCatalog(catalog: ChatLibraryCatalog | undefined, backend: Backend, reason: string): ChatLibraryCatalog | undefined {
+  if (!catalog || !backend.startsWith("acp:")) return catalog;
+  return { ...catalog, mcps: catalog.mcps.map(item => item.transport === "http" ? item : {
+    ...item, enabled: false, description: reason,
+  }) };
 }
 
 // 旧服务器缺字段时保留原状态；null 和空数组是明确的服务器状态，不能用 ?? 合并。

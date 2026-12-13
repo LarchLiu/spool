@@ -32,17 +32,23 @@ func (o *acpObserver) sessionLocked(id string) (*acpObservedSession, error) {
 	if s == nil {
 		turn := &acpTurn{ctx: o.p.ctx, cancel: func() {}, seed: o.generation + "\x00" + id, tools: make(map[string]acp.ToolCall), protected: append([]string(nil), protected...)}
 		turn.result.SessionID = id
-		s = &acpObservedSession{turn: turn, owners: make(map[string]*acpTurn)}
+		s = &acpObservedSession{turn: turn, owners: make(map[string]*acpTurn), entities: make(map[string]acpEntityIdentity)}
 		if snapshot.ParentID != "" {
 			s.task = newLiveTask(turn.id("task", id), "Subagent")
 			s.task.progress.ID = id
 			s.task.progress.ParentID = snapshot.ParentID
+			origin := ""
+			if o.p.active != nil {
+				origin = o.p.active.request.TurnID
+			}
+			s.entities[s.task.part.ID] = acpEntityIdentity{id: id, turnID: origin}
 		}
 		// turn 内部回调只收集事件，不在投影锁内调用宿主。
 		turn.emit = func(e AgentEvent) error { s.events = append(s.events, cloneACPEvent(e)); return nil }
 		o.sessions[id] = s
 	}
 	s.state = acpStateFromSnapshot(snapshot, protected)
+	o.p.decorateACPState(s.state)
 	options, err := rawACPConfigOptions(snapshot.ConfigOptions)
 	if err != nil {
 		return nil, err
@@ -238,6 +244,8 @@ func (o *acpObserver) projectLocked(update acp.SessionUpdate, decoded any) ([]ac
 		if err = s.turn.update(update.Update); err != nil {
 			return nil, nil, err
 		}
+		// update 创建实际 canonical 文本段后才记录匿名实体，排空前固定其原始归属。
+		s.rememberEntity(decoded, owner)
 		events = o.drainLocked(update.SessionID, s)
 	case *acp.ConfigOptionUpdate:
 		s.events = append(s.events, AgentEvent{Type: "model", Model: s.turn.result.Model, ReasoningEffort: s.turn.result.ReasoningEffort})
@@ -263,6 +271,7 @@ func (o *acpObserver) projectLocked(update acp.SessionUpdate, decoded any) ([]ac
 	} else {
 		events = append(events, o.taskEventLocked(update.SessionID, s)...)
 	}
+	o.identifyLocked(events)
 	return events, front, nil
 }
 
@@ -299,6 +308,7 @@ func (o *acpObserver) drainLocked(id string, s *acpObservedSession) []acpObserve
 	}
 	s.events = nil
 	events = append(events, o.taskEventLocked(id, s)...)
+	o.identifyLocked(events)
 	return events
 }
 
@@ -311,7 +321,9 @@ func (o *acpObserver) taskEventLocked(id string, s *acpObservedSession) []acpObs
 		return nil
 	}
 	e.SessionID = id
-	return []acpObservedEvent{{session: id, event: cloneACPEvent(e), state: cloneACPState(s.state)}}
+	events := []acpObservedEvent{{session: id, event: cloneACPEvent(e), state: cloneACPState(s.state)}}
+	o.identifyLocked(events)
+	return events
 }
 
 func (o *acpObserver) forward(front *acpTurn, update acp.SessionUpdate, decoded any, events []acpObservedEvent) error {
@@ -440,6 +452,10 @@ func (o *acpObserver) messageLocked(id string, s *acpObservedSession, decoded an
 		// 跨 content block 的凭据也要在合并后的展示文本中遮蔽。
 		clean := safe(text.String())
 		part := chatmodel.Part{ID: s.turn.id("session_message", messageID), Role: "assistant", Kind: "text", Text: clean, Replace: true}
+		if s.entities == nil {
+			s.entities = make(map[string]acpEntityIdentity)
+		}
+		s.entities[part.ID] = acpEntityIdentity{id: messageID}
 		if visible.SenderSessionID != nil {
 			part.Name = safe(*visible.SenderSessionID)
 		}
@@ -476,6 +492,7 @@ func (o *acpObserver) bind(ctx context.Context) error {
 		o.mu.Lock()
 		if !first && len(o.initial) == 0 {
 			o.p.creatingSession = false
+			o.p.replaying = false
 			o.mu.Unlock()
 			o.p.mu.Unlock()
 			return nil
@@ -510,6 +527,7 @@ func (o *acpObserver) bind(ctx context.Context) error {
 			}
 		}
 		first = false
+		o.identifyLocked(events)
 		o.mu.Unlock()
 		o.p.mu.Unlock()
 		if err != nil {
@@ -520,6 +538,26 @@ func (o *acpObserver) bind(ctx context.Context) error {
 			return err
 		}
 	}
+}
+
+// 调用方持 p.mu；新 prompt 只切换匿名 Part 身份，保留同 session 的未决脱敏前缀。
+// 有 messageId 的旧实体不切段；前台副本也继承前缀，不能泄漏下一 Run 的凭据后半段。
+func (o *acpObserver) beginFrontLocked(front *acpTurn) ([]acpObservedEvent, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	s := o.sessions[o.p.session.SessionID]
+	if s == nil {
+		return nil, nil
+	}
+	s.turn.mu.Lock()
+	if stream := s.turn.textStream; stream != nil && stream.messageID == "" {
+		s.turn.beginAnonymousPart(stream)
+		front.mu.Lock()
+		front.beginAnonymousPart(stream)
+		front.mu.Unlock()
+	}
+	s.turn.mu.Unlock()
+	return nil, nil
 }
 
 func (o *acpObserver) frontTasks(turn *acpTurn) error {

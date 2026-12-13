@@ -58,10 +58,12 @@ type Store struct {
 	localSources map[chatmodel.Backend]agent.SessionLister
 	localContext context.Context
 	localCancel  context.CancelFunc
-	root         string
-	db           *sql.DB
-	runtimeMu    sync.Mutex
-	runtimeTurns map[string]chatmodel.Turn
+	// 启动时冻结已有 canonical chat；未知旧凭据的 load replay 不覆盖其正文。
+	acpPersistedChats map[string]bool
+	root              string
+	db                *sql.DB
+	runtimeMu         sync.Mutex
+	runtimeTurns      map[string]chatmodel.Turn
 	// Serializes voice uploads with the sweep of an old App's queue.
 	voiceMu          sync.Mutex
 	voiceSubmissions keyedMutex
@@ -189,7 +191,7 @@ func OpenStore(root string) (*Store, error) {
 	if _, err = db.Exec(`PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;`); err != nil {
 		return fail(err)
 	}
-	if _, err = db.Exec(schema + federationSchema + kanban.Schema + meetingSchema + meetingDraftSchema + meetingDialogueSchema + meetingDialogueReviewSchema); err != nil {
+	if _, err = db.Exec(schema + acpSchema + federationSchema + kanban.Schema + meetingSchema + meetingDraftSchema + meetingDialogueSchema + meetingDialogueReviewSchema); err != nil {
 		return fail(err)
 	}
 	if err = kanban.InitializeNumbers(db); err != nil {
@@ -245,6 +247,10 @@ func OpenStore(root string) (*Store, error) {
 	}
 	store.historyCache.setMaxBytes(settings.HistoryCacheMiB * 1024 * 1024)
 	store.codexHistory.setMaxBytes(settings.HistoryCacheMiB * 1024 * 1024)
+	if err = store.captureACPReplayGuards(); err != nil {
+		store.localCancel()
+		return fail(err)
+	}
 	return store, nil
 }
 func (s *Store) Close() error {
@@ -350,6 +356,9 @@ func (s *Store) getContext(ctx context.Context, id string) (chatmodel.Session, b
 			s.changes.publish(changeNavigation)
 		}
 	}
+	if v.Backend.IsACP() {
+		return v, true
+	}
 	v = s.withRuntimeTurnContext(ctx, v)
 	if err := s.attributeTurnsContext(ctx, &v); err != nil {
 		v.History = &chatmodel.HistoryState{Error: "Turn attribution is unavailable"}
@@ -413,6 +422,11 @@ func (s *Store) createSessionWithPlugin(user, project string, backend chatmodel.
 func (s *Store) createSessionWithLibrary(user, project string, backend chatmodel.Backend, plugin string, selection *chatmodel.LibraryMCPSelection, itemIDs ...string) (chatmodel.Session, error) {
 	if !backend.Valid() {
 		return chatmodel.Session{}, fmt.Errorf("unsupported agent backend")
+	}
+	if backend.IsACP() {
+		if !s.acpEnabled(backend) || plugin != "" {
+			return chatmodel.Session{}, fmt.Errorf("ACP profile is unavailable")
+		}
 	}
 	v := chatmodel.Session{ID: chatmodel.NewID(), UserID: user, ProjectID: project, Title: "New chat", Backend: backend, CreatedAt: time.Now().UnixMilli(), UpdatedAt: time.Now().UnixMilli(), Status: chatmodel.StatusReady, Transcript: chatmodel.Transcript{Parts: []chatmodel.Part{}}, Turns: []chatmodel.Turn{}}
 	v.ProjectPlugin = plugin
@@ -512,7 +526,7 @@ func (s *Store) beginSubmittedTurn(ctx context.Context, id string, backend chatm
 	if !backend.Valid() {
 		return chatmodel.Turn{}, fmt.Errorf("unsupported agent backend")
 	}
-	if backend != v.Backend && (v.NativeSessionID != "" || v.Status != chatmodel.StatusReady) {
+	if backend != v.Backend && (backend.IsACP() || v.Backend.IsACP() || v.NativeSessionID != "" || v.Status != chatmodel.StatusReady) {
 		return chatmodel.Turn{}, errSessionConversion
 	}
 	if err := validateMessage(prompt, len(files)); err != nil {
@@ -525,7 +539,11 @@ func (s *Store) beginSubmittedTurn(ctx context.Context, id string, backend chatm
 	if len(options) > 0 {
 		choice = options[0]
 	}
-	if err := chatmodel.ValidateCodexOptions(choice); err != nil {
+	validateOptions := chatmodel.ValidateCodexOptions
+	if backend.IsACP() {
+		validateOptions = chatmodel.ValidateACPOptions
+	}
+	if err := validateOptions(choice); err != nil {
 		return chatmodel.Turn{}, err
 	}
 	if backend == chatmodel.BackendClaude {
@@ -547,6 +565,7 @@ func (s *Store) beginSubmittedTurn(ctx context.Context, id string, backend chatm
 	if t.UserID == "" {
 		t.UserID = v.UserID
 	}
+	t.ConfigOptions = choice.ConfigOptions
 	t.Prompt = prompt
 	// Where this request's records begin in the rollout, saved with its actor.
 	// It is unknown (-1) for a session resumed before its rollout was located;
@@ -564,6 +583,9 @@ func (s *Store) beginSubmittedTurn(ctx context.Context, id string, backend chatm
 	input := chatmodel.Transcript{}
 	if strings.TrimSpace(prompt) != "" {
 		part := chatmodel.Part{Role: "user", Kind: "text", Text: prompt}
+		if backend.IsACP() {
+			part.ClientMessageID = message.ClientMessageID
+		}
 		if voice != nil {
 			cloned := voice.Clone()
 			if cloned.URL == "" {
@@ -600,6 +622,11 @@ func (s *Store) beginSubmittedTurn(ctx context.Context, id string, backend chatm
 	n, _ := res.RowsAffected()
 	if n != 1 {
 		return chatmodel.Turn{}, fmt.Errorf("this chat already has a running turn")
+	}
+	if backend.IsACP() {
+		if err = saveACPTurn(tx, id, t); err != nil {
+			return chatmodel.Turn{}, err
+		}
 	}
 	actorUser, actorKind := t.UserID, "user"
 	if t.UserID == chatmodel.SpoolBotID {
@@ -722,6 +749,9 @@ func (s *Store) finishTurn(id, turnID string, result agent.AgentResult, runErr e
 	}
 	if t.Status != chatmodel.StatusRunning {
 		return nil
+	}
+	if v.Backend.IsACP() {
+		return s.finishACPTurnLocked(v, turnID, result, runErr, status, stoppedBy)
 	}
 	t.Parts, t.Prompt, t.Reply, t.Activities = nil, "", "", nil
 	t.PartStart, t.InputEnd, t.PartEnd = 0, 0, 0
@@ -1166,6 +1196,12 @@ func (s *Store) SetInterrupted() error {
 		return err
 	}
 	defer tx.Rollback()
+	if _, err = tx.Exec(`UPDATE acp_turns SET status=?,finished_at=? WHERE status=?`, chatmodel.StatusInterrupted, time.Now().UnixMilli(), chatmodel.StatusRunning); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(`UPDATE acp_chat_state SET body=json_set(body,'$.connected',json('false'),'$.status','disconnected')`); err != nil {
+		return err
+	}
 	// The caller owns the runtime lease. Pending steering belonged to the old
 	// process, even if its turn finished before the steering RPC returned.
 	if _, err := tx.Exec(`UPDATE sessions SET status=CASE WHEN status=?1 THEN ?2 ELSE status END,updated_at=MAX(updated_at+1,?3)

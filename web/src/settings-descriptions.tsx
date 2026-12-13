@@ -7,6 +7,7 @@ import {
   type ModelSelection,
 } from "./model-selection";
 import { effortLabel } from "./i18n";
+import { agentName } from "./agent-presentation";
 import { usePendingSettingsSave } from "./settings-pending";
 import {
   settingsCall,
@@ -356,7 +357,7 @@ function DescriptionGenerator({
           value={selection.backend}
           options={agents.map((item) => ({
             value: item.backend,
-            label: item.backend === "codex" ? "Codex" : "Claude Code",
+            label: agentName(item.backend, item.display_name),
           }))}
           onChange={(value) => {
             const selected = agents.find((item) => item.backend === value);

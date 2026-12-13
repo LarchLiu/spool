@@ -208,7 +208,7 @@ func (c *Client) SubscribeWorkspace(csrf, language string, listener EventListene
 	// Return a cancelable handle before dialing, just as WebSocket creation does.
 	go func() {
 		defer stream.Close()
-		headers := http.Header{"Origin": {c.origin.String()}, "X-UI-Language": {language}}
+		headers := http.Header{"Origin": {c.origin.String()}, "X-UI-Language": {language}, "X-Spool-Client-Capabilities": {"agent-profiles-v1"}}
 		conn, resp, err := websocket.Dial(ctx, "wss://"+c.origin.Host+"/api/events", &websocket.DialOptions{HTTPClient: c.http, HTTPHeader: headers})
 		if err != nil {
 			status := 0

@@ -13,6 +13,8 @@ import java.util.function.Consumer;
 final class NativeChatMenu {
     interface Actions {
         boolean canManage();
+        default boolean canRename() { return canManage(); }
+        default boolean canArchive() { return canManage(); }
         boolean canDelete();
         boolean hasPin();
         void togglePin();
@@ -31,7 +33,7 @@ final class NativeChatMenu {
     NativeChatMenu(NativeUi ui, String title, Actions actions, Consumer<Exception> failed) {
         this.ui = ui; this.title = title; this.actions = actions; this.failed = failed;
         popup = NativePopover.actions(ui);
-        if (actions.canManage()) option("Rename", "pencil", false, this::rename);
+        if (actions.canRename()) option("Rename", "pencil", false, this::rename);
         boolean hasPin = actions.hasPin();
         option(hasPin ? "Unpin chat" : "Pin chat", hasPin ? "pin-off" : "pin", false, actions::togglePin);
         if (actions.canManage() || actions.canDelete()) {
@@ -41,7 +43,7 @@ final class NativeChatMenu {
             spacing.topMargin = spacing.bottomMargin = ui.dp(4);
             popup.content.addView(separator, spacing);
         }
-        if (actions.canManage()) option("Archive", "archive", false, () -> actions.archive(error -> { if (error != null) failed.accept(error); }));
+        if (actions.canArchive()) option("Archive", "archive", false, () -> actions.archive(error -> { if (error != null) failed.accept(error); }));
         if (actions.canDelete()) option("Delete", "trash", true, this::delete);
     }
 

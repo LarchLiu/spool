@@ -100,6 +100,7 @@ type panel struct {
 	members                map[string]bool
 	agentPaths             map[chatmodel.Backend]string
 	agentEnabled           map[chatmodel.Backend]bool
+	agentCleanupAccepted   map[chatmodel.Backend]bool
 	updates                *appupdate.Controller
 	updatePreferences      workspace.UpdatePreferences
 	updateRelease          func()
@@ -1069,10 +1070,20 @@ func (p *panel) agentView(c *ui.Context) {
 			enabled := p.agentEnabled[a.Backend]
 			ui.Checkbox(c, &enabled, p.tr("Enabled"))
 			p.agentEnabled[a.Backend] = enabled
+			if p.agentCleanupAccepted == nil {
+				p.agentCleanupAccepted = map[chatmodel.Backend]bool{}
+			}
+			limited := a.Cleanup == "process-group-limited" && enabled && !a.Enabled
+			if limited {
+				ui.Text(c, p.tr("Detached agent processes cannot be fully cleaned up.")).Wrap().FontSize(12)
+				accepted := p.agentCleanupAccepted[a.Backend]
+				ui.Checkbox(c, &accepted, p.tr("Enable this trusted agent with limited process cleanup?"))
+				p.agentCleanupAccepted[a.Backend] = accepted
+			}
 			path := p.agentPaths[a.Backend]
 			p.field(c, "CLI executable (blank = auto-detect)", &path)
 			p.agentPaths[a.Backend] = path
-			if ui.Button(c, p.tr("Save {agent}", "agent", string(a.Backend))).Disabled(p.busy).Clicked() {
+			if ui.Button(c, p.tr("Save {agent}", "agent", a.Backend.Label())).Disabled(p.busy || limited && !p.agentCleanupAccepted[a.Backend]).Clicked() {
 				p.action(func() error { return p.service.SaveAgent(a.Backend, enabled, path) })
 			}
 			ui.Text(c, a.Version).FontSize(12)

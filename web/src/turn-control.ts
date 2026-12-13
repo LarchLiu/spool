@@ -5,6 +5,7 @@ export function hasRunningTurn(chat: Chat | null): boolean {
 }
 
 export function runningTurn(chat: Chat | null): Turn | undefined {
+  if (chat?.backend.startsWith("acp:")) return chat.turns.find((turn) => turn.status === "running");
   const turn = chat?.turns.at(-1);
   return chat?.status === "running" && turn?.status === "running"
     ? turn

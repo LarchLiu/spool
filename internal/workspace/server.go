@@ -72,6 +72,10 @@ type App struct {
 	gitBusy         map[string]*workspaceGitLock
 	filesRoot       string
 	uploads         map[string]temporaryAttachment
+	acpMu           sync.Mutex
+	acpHooked       map[string]bool
+	acpAdmissions   map[string]authIdentity
+	acpSources      map[string]map[string]authIdentity
 	approvals       map[string]*pendingApproval
 	shutdown        chan struct{}
 	closeOnce       sync.Once
@@ -126,17 +130,18 @@ type chatMetadata struct {
 	Participants    []chatmodel.ChatParticipant `json:"participants,omitempty"`
 	ID              string                      `json:"id"`
 	// 空值表示恢复 CLI 默认设置，必须显式发送以清除客户端的旧选择。
-	Backend         chatmodel.Backend    `json:"backend"`
-	Model           string               `json:"model"`
-	ReasoningEffort string               `json:"reasoning_effort"`
-	PermissionMode  string               `json:"permission_mode"`
-	Title           string               `json:"title"`
-	UpdatedAt       int64                `json:"updated_at"`
-	AutomationChat  bool                 `json:"automation_chat,omitempty"`
-	ProjectPlugin   string               `json:"project_plugin,omitempty"`
-	CollaboratorIDs []string             `json:"collaborator_ids,omitempty"`
-	Artifacts       []chatmodel.Artifact `json:"artifacts,omitempty"`
-	OriginKind      string               `json:"origin_kind,omitempty"`
+	Backend         chatmodel.Backend     `json:"backend"`
+	Model           string                `json:"model"`
+	ReasoningEffort string                `json:"reasoning_effort"`
+	PermissionMode  string                `json:"permission_mode"`
+	AgentState      *chatmodel.AgentState `json:"agent_state,omitempty"`
+	Title           string                `json:"title"`
+	UpdatedAt       int64                 `json:"updated_at"`
+	AutomationChat  bool                  `json:"automation_chat,omitempty"`
+	ProjectPlugin   string                `json:"project_plugin,omitempty"`
+	CollaboratorIDs []string              `json:"collaborator_ids,omitempty"`
+	Artifacts       []chatmodel.Artifact  `json:"artifacts,omitempty"`
+	OriginKind      string                `json:"origin_kind,omitempty"`
 }
 
 func sessionMetadata(chat chatmodel.Session) chatMetadata {
@@ -145,7 +150,8 @@ func sessionMetadata(chat chatmodel.Session) chatMetadata {
 		LibraryMCPSelection: chat.LibraryMCPSelection,
 		CanControl:          chat.CanControl, CanEdit: chat.CanEdit, CanStop: chat.CanStop, CanDelete: chat.CanDelete,
 		Participants: chat.Participants, ID: chat.ID, Title: chat.Title, UpdatedAt: chat.UpdatedAt,
-		Backend: chat.Backend, Model: chat.Model, ReasoningEffort: chat.ReasoningEffort, PermissionMode: chat.PermissionMode,
+		AgentState: chat.AgentState,
+		Backend:    chat.Backend, Model: chat.Model, ReasoningEffort: chat.ReasoningEffort, PermissionMode: chat.PermissionMode,
 		AutomationChat: chat.AutomationChat, ProjectPlugin: chat.ProjectPlugin, CollaboratorIDs: chat.CollaboratorIDs,
 		Artifacts: chat.Artifacts, OriginKind: chat.OriginKind, KanbanThreadIDs: append([]string{}, chat.KanbanThreadIDs...),
 	}
@@ -163,6 +169,8 @@ func sessionCapabilities(chat chatmodel.Session, user string, allowed bool) chat
 		return chatCapabilities{stop: allowed && chat.UserID == user}
 	case chat.OriginKind == localAgentOrigin:
 		return chatCapabilities{control: allowed, stop: allowed, delete: allowed && chat.UserID == user}
+	case chat.Backend.IsACP():
+		return chatCapabilities{control: allowed, edit: allowed, stop: allowed, delete: allowed && chat.UserID == user}
 	default:
 		return chatCapabilities{control: allowed, edit: allowed, stop: allowed, delete: allowed}
 	}
@@ -476,7 +484,8 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 			apiError(w, 500, "Could not load navigation")
 			return
 		}
-		apiJSON(w, 200, navigation)
+		varyAgentProfiles(w)
+		apiJSON(w, 200, navigationForClient(r, navigation))
 	case path == "/api/logout" && r.Method == "POST":
 		if err = a.store.logout(id.TokenHash); err != nil {
 			apiError(w, 500, "退出失败")
@@ -510,7 +519,8 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 				agents[i].Error = i18n.Translate(w.Header().Get("Content-Language"), "Model discovery failed. The last successful list is retained. Contact your administrator.")
 			}
 		}
-		apiJSON(w, 200, agents)
+		varyAgentProfiles(w)
+		apiJSON(w, 200, agentsForClient(r, agents))
 	case path == "/api/presence" && r.Method == "POST":
 		var input struct {
 			ClientID string `json:"client_id"`
@@ -536,7 +546,8 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 		for i := range sessions {
 			sessions[i].NativeSessionID = ""
 		}
-		apiJSON(w, 200, sessions)
+		varyAgentProfiles(w)
+		apiJSON(w, 200, chatsForClient(r, sessions))
 	case path == "/api/chats" && r.Method == "POST":
 		var input struct {
 			ProjectID      string            `json:"project_id"`
@@ -549,6 +560,10 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 		}
 		if input.Backend == "" {
 			input.Backend = chatmodel.BackendCodex
+		}
+		if input.Backend.IsACP() && !clientAgentProfiles(r) {
+			agentProfilesRequired(w)
+			return
 		}
 		chat, err := a.store.CreateKanbanChatWithLibrary(id.User.ID, input.ProjectID, input.Backend, input.KanbanThreadID, input.LibraryMCPIDs)
 		if err != nil {
@@ -651,6 +666,13 @@ func (a *App) snapshotForViewer(chat chatmodel.Session, viewer string) chatmodel
 func (a *App) chatSnapshot(chat chatmodel.Session, viewer string, projectApprovals bool) chatmodel.Session {
 	a.liveMu.Lock()
 	defer a.liveMu.Unlock()
+	if chat.Backend.IsACP() {
+		chat = a.acpSnapshotLocked(chat, viewer)
+		chat.NativeSessionID = ""
+		chat.Queued = a.queuedMessages(chat.ID)
+		chat.CommandResults = a.chatCommandResults(chat.ID)
+		return chat
+	}
 	if t, ok := a.live[chat.ID]; ok && chat.Status == chatmodel.StatusRunning {
 		t = a.refreshLiveBaseLocked(chat, t)
 		t = a.withSteeringLocked(chat.ID, t)
@@ -815,7 +837,7 @@ func nativeOutputCovers(native, live []chatmodel.Part) bool {
 func (a *App) chatRoute(w http.ResponseWriter, r *http.Request, id authIdentity, path string) {
 	started := time.Now()
 	chatID, action, hasAction := strings.Cut(strings.TrimPrefix(path, "/api/chats/"), "/")
-	if hasAction && (action == "" || strings.Contains(action, "/")) || !chatmodel.ValidID(chatID) {
+	if hasAction && (action == "" || strings.Contains(action, "/") && action != "agent/config") || !chatmodel.ValidID(chatID) {
 		apiError(w, 404, "聊天不存在")
 		return
 	}
@@ -828,12 +850,25 @@ func (a *App) chatRoute(w http.ResponseWriter, r *http.Request, id authIdentity,
 		apiError(w, 404, "聊天不存在")
 		return
 	}
+	varyAgentProfiles(w)
+	if chat.Backend.IsACP() && !clientAgentProfiles(r) {
+		agentProfilesRequired(w)
+		return
+	}
 	a.chatAction(w, r, id, chat, action, started)
 }
 
 // Both the ordinary chat route and project-plugin routes dispatch an already
 // authorized chat here. Plugins must allowlist their supported actions first.
 func (a *App) chatAction(w http.ResponseWriter, r *http.Request, id authIdentity, chat chatmodel.Session, action string, started time.Time) {
+	if chat.Backend.IsACP() && (action == "agent" || action == "agent/config") {
+		a.acpAgentResponse(w, r, id, chat, action)
+		return
+	}
+	if chat.Backend.IsACP() && (action == "rename" || action == "delete" || action == "archive" || action == "fork") {
+		a.acpManageResponse(w, r, id, chat, action)
+		return
+	}
 	if isMeetingNotesChat(chat) {
 		read := (r.Method == http.MethodGet || r.Method == http.MethodHead) && (action == "" || action == "history" || action == "events")
 		if !read && !(r.Method == http.MethodPost && action == "stop" && chat.UserID == id.User.ID) {
@@ -968,6 +1003,10 @@ func (a *App) chatAction(w http.ResponseWriter, r *http.Request, id authIdentity
 		selection := chat
 		selection.Backend = input.Backend
 		options := chatmodel.CodexOptions{Model: input.Model, ReasoningEffort: input.Effort}
+		if input.Backend.IsACP() {
+			apiError(w, 409, "ACP conversion is unavailable")
+			return
+		}
 		if !a.enabled(input.Backend) {
 			apiError(w, 409, "agent 未启用或尚未安装")
 			return
@@ -1072,6 +1111,10 @@ func (a *App) submitChatMessage(w http.ResponseWriter, r *http.Request, id authI
 		return
 	}
 	source := chat
+	if input.Backend != "" && input.Backend != chat.Backend && (input.Backend.IsACP() || chat.Backend.IsACP()) {
+		apiError(w, 409, "ACP Agent conversion is unavailable; create a separate chat")
+		return
+	}
 	if input.Backend != "" {
 		if input.Backend != chat.Backend {
 			chat.PermissionMode = ""
@@ -1082,7 +1125,7 @@ func (a *App) submitChatMessage(w http.ResponseWriter, r *http.Request, id authI
 		apiError(w, 409, "agent 未启用或尚未安装")
 		return
 	}
-	options := chatmodel.CodexOptions{Model: input.Model, ReasoningEffort: input.Effort}
+	options := chatmodel.CodexOptions{Model: input.Model, ReasoningEffort: input.Effort, ConfigOptions: input.ConfigOptions}
 	if err := a.validateSelection(r.Context(), chat, options); err != nil {
 		apiError(w, 400, err.Error())
 		return
@@ -1213,6 +1256,9 @@ func (a *App) submitChatMessage(w http.ResponseWriter, r *http.Request, id authI
 	a.acceptedMessage(w, r, id.User.ID, chat.ID)
 }
 func (a *App) validateSelection(ctx context.Context, chat chatmodel.Session, options chatmodel.CodexOptions) error {
+	if chat.Backend.IsACP() {
+		return chatmodel.ValidateACPOptions(options)
+	}
 	if err := chatmodel.ValidateCodexOptions(options); err != nil {
 		return err
 	}
@@ -1260,6 +1306,9 @@ func (a *App) startTurnWithInput(chat chatmodel.Session, input messageInput, opt
 }
 
 func (a *App) startMessageWithQueue(chat chatmodel.Session, input messageInput, options chatmodel.CodexOptions, entry *queuedMessage) error {
+	if err := a.validateACPInput(chat, input, options); err != nil {
+		return err
+	}
 	if (input.Delivery == "queue" || input.Delivery == "steer") && runningMessageIsCommand(input.Message) {
 		if err := validateMessage(input.Message, len(input.files)); err != nil {
 			return queuedCommandAdmissionError(err)
@@ -1430,6 +1479,9 @@ func (a *App) runTurn(ctx context.Context, id, prompt string, emit func(agent.Ag
 }
 func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel.Turn, emit func(agent.AgentEvent) error, files []uploadedAttachment, writableDirectories []string) (agent.AgentResult, error) {
 	chat, _ := a.store.Get(id)
+	if chat.Backend.IsACP() {
+		return a.executeACPTurn(ctx, chat, turn, emit, files, writableDirectories)
+	}
 	isNotes := isMeetingNotesChat(chat)
 	finish := func(result agent.AgentResult, runErr error) (agent.AgentResult, error) {
 		if isNotes || chat.OriginKind == localAgentOrigin {
@@ -1879,6 +1931,28 @@ func chatStreamSignature(turn chatmodel.Turn, status chatmodel.SessionStatus, tr
 	return sha256.Sum256(data)
 }
 
+func chatStreamTurn(chat chatmodel.Session) chatmodel.Turn {
+	if chat.Backend.IsACP() || chat.Transcript.Source == "acp-spool" {
+		for _, turn := range chat.Turns {
+			if turn.Status == chatmodel.StatusRunning {
+				return turn
+			}
+		}
+	}
+	if len(chat.Turns) > 0 {
+		return chat.Turns[len(chat.Turns)-1]
+	}
+	return chatmodel.Turn{}
+}
+
+func chatStreamWindow(r *http.Request, chat chatmodel.Session) chatmodel.Session {
+	if chat.Transcript.Source == "acp-spool" {
+		// 已补载的旧回合仍可被 ACP 更新；窗口不能长期遮蔽这些权威修订。
+		return transportSession(r, chat)
+	}
+	return transportWindow(r, chat)
+}
+
 func (a *App) chatStream(w http.ResponseWriter, r *http.Request, user, id string) {
 	// Subscribe before the snapshot so a turn starting during initialization
 	// cannot leave an idle stream asleep after its initial state is sent.
@@ -1893,7 +1967,7 @@ func (a *App) chatStream(w http.ResponseWriter, r *http.Request, user, id string
 		return
 	}
 	chat = a.snapshotForViewer(chat, user)
-	initial := transportWindow(r, chat)
+	initial := chatStreamWindow(r, chat)
 	if err := writeSSE(w, "snapshot", initial); err != nil {
 		return
 	}
@@ -1902,7 +1976,7 @@ func (a *App) chatStream(w http.ResponseWriter, r *http.Request, user, id string
 	streamHistory := chat.History
 	baseTranscript := chat.Transcript
 	a.liveMu.Lock()
-	if hydrated, exists := a.liveBase[id]; exists {
+	if hydrated, exists := a.liveBase[id]; exists && !chat.Backend.IsACP() {
 		baseTranscript = hydrated
 	}
 	a.liveMu.Unlock()
@@ -1916,10 +1990,9 @@ func (a *App) chatStream(w http.ResponseWriter, r *http.Request, user, id string
 	heart := time.NewTicker(a.streamHeartbeat)
 	defer heart.Stop()
 	var previous [sha256.Size]byte
-	var cached chatmodel.Turn
-	if len(chat.Turns) > 0 {
-		cached = chat.Turns[len(chat.Turns)-1]
-		previous = chatStreamSignature(initial.Turns[len(initial.Turns)-1], initial.Status, initial.Transcript, initial.UpdatedAt, initial.Queued...)
+	cached := chatStreamTurn(chat)
+	if cached.ID != "" {
+		previous = chatStreamSignature(chatStreamTurn(initial), initial.Status, initial.Transcript, initial.UpdatedAt, initial.Queued...)
 	}
 	cachedUpdated := chat.UpdatedAt
 	cachedPath := chat.NativeSessionPath
@@ -1970,7 +2043,7 @@ func (a *App) chatStream(w http.ResponseWriter, r *http.Request, user, id string
 			meta = latest
 			if sourceChanged && len(latest.Turns) == 0 {
 				// A turn frame cannot represent an empty transcript revision.
-				if err := writeSSE(w, "snapshot", transportWindow(r, latest)); err != nil {
+				if err := writeSSE(w, "snapshot", chatStreamWindow(r, latest)); err != nil {
 					return
 				}
 				previous = [sha256.Size]byte{}
@@ -1989,11 +2062,7 @@ func (a *App) chatStream(w http.ResponseWriter, r *http.Request, user, id string
 			}
 			transcriptSnapshot = latest.Transcript
 			baseTranscript = latest.Transcript
-			if len(latest.Turns) > 0 {
-				cached = latest.Turns[len(latest.Turns)-1]
-			} else {
-				cached = chatmodel.Turn{}
-			}
+			cached = chatStreamTurn(latest)
 			cachedUpdated = meta.UpdatedAt
 			cachedPath = meta.NativeSessionPath
 			cachedTitle = meta.Title
@@ -2001,6 +2070,8 @@ func (a *App) chatStream(w http.ResponseWriter, r *http.Request, user, id string
 		}
 		a.liveMu.Lock()
 		current, live := a.live[id]
+		// ACP 的完整历史已经由 OnEvent 持久化；native overlays 会丢失旧回合的迟到更新。
+		live = live && !meta.Backend.IsACP()
 		if live {
 			// Read the overlay and its matching base together. A GET may have
 			// rebased the live turn since the previous streaming frame.
@@ -2028,9 +2099,9 @@ func (a *App) chatStream(w http.ResponseWriter, r *http.Request, user, id string
 			if len(window.Turns) > 0 && window.Turns[len(window.Turns)-1].ID == current.ID {
 				window.Turns[len(window.Turns)-1] = current
 			}
-			window = transportWindow(r, window)
+			window = chatStreamWindow(r, window)
 			if len(window.Turns) > 0 {
-				current = window.Turns[len(window.Turns)-1]
+				current = chatStreamTurn(window)
 			}
 			// Resend at the new revision if metadata overtook an older turn event.
 			queued := a.queuedMessages(id)

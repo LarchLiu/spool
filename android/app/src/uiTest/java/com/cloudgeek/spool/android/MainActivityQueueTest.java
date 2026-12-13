@@ -116,6 +116,44 @@ public class MainActivityQueueTest {
         } finally { image.recycle(); }
     }
 
+    @Test public void acpBackgroundReadyUpdatesKeepForegroundStopAndQueueButtonSemantics() throws Exception {
+        for (boolean writable : new boolean[] {true, false}) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            h.set("backend", "acp:test"); h.set("agents", new JSONArray("[{backend:'acp:test',enabled:true,installed:true}]"));
+            JSONObject previous = running(0).put("backend", "acp:test").put("can_edit", writable).put("can_stop", true);
+            previous.getJSONObject("transcript").put("source", "acp-spool");
+            previous.getJSONArray("turns").getJSONObject(0).put("backend", "acp:test");
+            show(h, previous); h.set("chats", new JSONArray().put(NativeChatState.copy(previous)));
+            JSONObject next = NativeChatState.copy(previous).put("updated_at", 21).put("status", "ready");
+            JSONObject background = new JSONObject("{id:'background-generation',backend:'acp:test',status:'ready',part_start:2,input_end:2,part_end:3}");
+            next.getJSONArray("turns").put(background);
+            next.getJSONObject("transcript").getJSONArray("parts").put(new JSONObject("{role:'assistant',kind:'text',text:'Background notice'}"));
+            next.put("turn", background);
+            ReflectionHelpers.callInstanceMethod(h.activity, "reconcileChatUpdate",
+                    ReflectionHelpers.ClassParameter.from(String.class, "turn"), ReflectionHelpers.ClassParameter.from(JSONObject.class, next), ReflectionHelpers.ClassParameter.from(boolean.class, true));
+            assertEquals("running", h.<JSONObject>get("chat").getString("status"));
+            assertEquals("running", h.<JSONArray>get("chats").getJSONObject(0).getString("status"));
+            assertEquals("Stop response", h.composer().send.getContentDescription()); assertTrue(h.composer().send.isEnabled());
+            h.composer().input.setText("Next draft");
+            assertEquals(writable ? "Send message" : "Stop response", h.composer().send.getContentDescription());
+            assertTrue(h.composer().send.isEnabled());
+            assertEquals(writable, h.composer().input.isEnabled());
+            if (writable) h.composer().input.setText("");
+            h.<JSONObject>get("chat").put("can_stop", false); h.call("updateComposer"); assertFalse(h.composer().send.isEnabled());
+            h.<JSONObject>get("chat").put("can_stop", true); h.call("updateComposer");
+            assertTrue(h.composer().send.performClick());
+            assertEquals("Stopping…", h.composer().send.getContentDescription()); assertFalse(h.composer().send.isEnabled());
+            assertEquals(1, h.io.jobs.size());
+            JSONObject stopped = NativeChatState.copy(next).put("updated_at", 22).put("status", "ready");
+            stopped.getJSONArray("turns").getJSONObject(0).put("status", "stopped");
+            MainActivityGoalTest.ShadowClient.response = envelope(stopped); h.io.run();
+            List<String> request = MainActivityGoalTest.ShadowClient.calls.get(0);
+            assertEquals("/api/chats/chat-one/stop", request.get(1));
+            assertEquals("server-turn", new JSONObject(request.get(2)).getString("turn_id"));
+            assertNull(NativeChatState.runningTurn(h.get("chat")));
+            assertEquals("Send message", h.composer().send.getContentDescription());
+        }
+    }
+
     @Test public void queueAppearsBeforeTheRequestRunsAndAStreamReceiptReplacesIt() throws Exception {
         try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
             h.set("theme", "dark"); h.call("render");

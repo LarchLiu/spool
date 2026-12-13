@@ -40,6 +40,9 @@ type PermissionCatalog struct {
 }
 
 func DefaultPermissionMode(backend Backend) string {
+	if backend.IsACP() {
+		return ""
+	}
 	if backend == BackendClaude {
 		return "acceptEdits"
 	}

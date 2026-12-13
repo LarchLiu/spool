@@ -143,6 +143,74 @@ public class NativeChatStateChangesTest {
         }
     }
 
+    @Test public void canonicalACPSnapshotsReplaceShorterEmptyAndRemovedParts() throws Exception {
+        for (String status : new String[] {"running", "ready"}) {
+            JSONObject previous = chat().put("backend", "acp:test").put("status", status);
+            previous.getJSONObject("transcript").put("source", "acp-spool").put("source_id", "c");
+            previous.getJSONArray("turns").getJSONObject(2).put("status", status);
+            JSONObject body = previous.getJSONObject("transcript").getJSONArray("parts").getJSONObject(5);
+            body.put("text", "Original longer body").put("cut", true);
+            for (String replacement : new String[] {"short", ""}) {
+                JSONObject next = copy(previous).put("updated_at", 11);
+                JSONObject replaced = next.getJSONObject("transcript").getJSONArray("parts").getJSONObject(5);
+                replaced.put("text", replacement); replaced.remove("phase"); replaced.remove("cut");
+                NativeChatState.Merge merge = NativeChatState.reconcileTracked(previous, next);
+                assertEquals(Set.of("t2"), merge.changedTurns);
+                JSONObject actual = merge.chat.getJSONObject("transcript").getJSONArray("parts").getJSONObject(5);
+                assertEquals(replacement, actual.getString("text"));
+                assertFalse(actual.has("phase")); assertFalse(actual.has("cut"));
+                assertSame(previous.getJSONObject("transcript").getJSONArray("parts").get(0), merge.chat.getJSONObject("transcript").getJSONArray("parts").get(0));
+                assertTrue(NativeChatState.reconcileTracked(merge.chat, copy(merge.chat)).unchanged);
+            }
+            JSONObject cleared = copy(previous).put("updated_at", 12);
+            cleared.getJSONObject("transcript").getJSONArray("parts").remove(5);
+            cleared.getJSONObject("transcript").getJSONArray("parts").remove(4);
+            cleared.getJSONArray("turns").getJSONObject(2).put("input_end", 4).put("part_end", 4);
+            JSONObject actual = NativeChatState.reconcile(previous, cleared);
+            assertEquals(4, actual.getJSONObject("transcript").getJSONArray("parts").length());
+            assertEquals(4, actual.getJSONArray("turns").getJSONObject(2).getInt("part_end"));
+            assertEquals("Original longer body", body.getString("text"));
+        }
+    }
+
+    @Test public void nativeRunningHistoryStillRetainsLongerPartialText() throws Exception {
+        for (String source : new String[] {"codex-native", "claude-native", "antigravity-native"}) {
+            JSONObject previous = chat().put("backend", source.startsWith("antigravity") ? "acp:antigravity" : source.split("-")[0]);
+            previous.getJSONObject("transcript").put("source", source);
+            previous.getJSONArray("turns").getJSONObject(2).put("status", "running");
+            JSONObject next = copy(previous).put("updated_at", 11);
+            next.getJSONObject("transcript").getJSONArray("parts").getJSONObject(5).put("text", "");
+            assertEquals("Answer 2", NativeChatState.reconcile(previous, next).getJSONObject("transcript").getJSONArray("parts").getJSONObject(5).getString("text"));
+        }
+    }
+
+    @Test public void acpBackgroundReadyTurnsDoNotHideTheForegroundRunningTurn() throws Exception {
+        JSONObject previous = chat().put("backend", "acp:test").put("status", "running");
+        previous.getJSONObject("transcript").put("source", "acp-spool");
+        previous.getJSONArray("turns").getJSONObject(2).put("status", "running");
+        JSONObject next = copy(previous).put("updated_at", 11).put("status", "ready");
+        JSONObject background = new JSONObject("{id:'background-generation',status:'ready',part_start:6,input_end:6,part_end:7}");
+        next.getJSONArray("turns").put(background);
+        next.getJSONObject("transcript").getJSONArray("parts").put(part("assistant", "Background notice"));
+        assertEquals("t2", NativeChatState.runningTurn(next).getString("id"));
+        for (String kind : new String[] {"snapshot", "turn"}) {
+            JSONObject event = copy(next).put("turn", background);
+            JSONObject merged = NativeChatState.event(previous, kind, event);
+            assertEquals("running", merged.getString("status"));
+            assertEquals("t2", NativeChatState.runningTurn(merged).getString("id"));
+            assertEquals("background-generation", merged.getJSONArray("turns").getJSONObject(3).getString("id"));
+            JSONObject finished = copy(merged).put("updated_at", 12).put("status", "ready");
+            finished.getJSONArray("turns").getJSONObject(2).put("status", "stopped");
+            assertNull(NativeChatState.runningTurn(NativeChatState.reconcile(merged, finished)));
+        }
+        // 原生历史继续保留有意不同的末尾 turn 停止规则。
+        for (String backend : new String[] {"codex", "claude"}) {
+            JSONObject nativeChat = copy(next).put("backend", backend).put("status", "running");
+            assertNull(NativeChatState.runningTurn(nativeChat));
+            nativeChat.put("status", "stopped"); assertNull(NativeChatState.runningTurn(nativeChat));
+        }
+    }
+
     @Test public void prependedPagesAndMetadataReportTheirScope() throws Exception {
         JSONObject chat = chat();
         JSONArray turns = new JSONArray(), parts = new JSONArray();

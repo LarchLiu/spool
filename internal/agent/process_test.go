@@ -41,7 +41,7 @@ func waitProcessExit(t *testing.T, process *agentProcess) {
 func TestSetIdleTimeoutReschedulesExistingIdleChats(t *testing.T) {
 	runner := newTestRunner(t)
 	runner.SetIdleTimeout(3 * time.Minute)
-	chat, err := runner.reserve(AgentRequest{ChatID: "idle"})
+	chat, err := runner.reserve(AgentRequest{ChatID: "idle", Backend: chatmodel.BackendCodex})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +117,7 @@ func TestSetIdleTimeoutDoesNotInterruptRunningTurns(t *testing.T) {
 
 func TestSetIdleTimeoutAppliesAfterRunningTurnCompletes(t *testing.T) {
 	runner := newTestRunner(t)
-	chat, err := runner.reserve(AgentRequest{ChatID: "busy"})
+	chat, err := runner.reserve(AgentRequest{ChatID: "busy", Backend: chatmodel.BackendCodex})
 	if err != nil {
 		t.Fatal(err)
 	}

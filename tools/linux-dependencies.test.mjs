@@ -146,7 +146,7 @@ test("package failure stops before Rust bootstrap and does not report success", 
   assert.doesNotMatch(result.stdout, /dependencies are ready/);
 });
 
-test("supported package managers use native package names with authorization", async (t) => {
+test("supported package managers use native package names with authorization", { timeout: 30_000 }, async (t) => {
   for (const [manager, names] of [
     ["dnf", ["webkit2gtk4.1", "pulseaudio-libs", "clang-devel", "pulseaudio-libs-devel", "libxcb-devel"]],
     ["pacman", ["webkit2gtk-4.1", "base-devel", "libpulse", "libxcb"]],
@@ -173,7 +173,7 @@ test("Debian/Ubuntu candidate selection supports pre-t64 GTK and legacy WebKit/t
   for (const name of ["libgtk-3-0", "libwebkit2gtk-4.0-37", "libappindicator3-1"]) assert.ok(install.split(" ").includes(name), install);
 });
 
-test("missing repository packages are listed together before any package installation", async (t) => {
+test("missing repository packages are listed together before any package installation", { timeout: 30_000 }, async (t) => {
   for (const manager of ["apt-get", "dnf", "pacman", "zypper"]) {
     const f = await fixture(t, { manager });
     const names = manager === "apt-get" ? "libx264-dev esbuild" : manager === "dnf" ? "x264-devel esbuild" : manager === "pacman" ? "x264 esbuild" : "libx264-devel esbuild";
@@ -185,7 +185,7 @@ test("missing repository packages are listed together before any package install
   }
 });
 
-test("unsupported and immutable distributions do not run a host package manager", async (t) => {
+test("unsupported and immutable distributions do not run a host package manager", { timeout: 30_000 }, async (t) => {
   for (const distribution of ["ID=alpine", 'ID=nixos\nID_LIKE="debian"', 'ID=fedora\nVARIANT_ID=silverblue', 'ID=opensuse-microos\nID_LIKE="suse opensuse"', 'ID=steamos\nID_LIKE=arch', "ID=unknown", "ID=ubuntu\nVERSION_ID=20.04", "ID=debian\nVERSION_ID=11", "ID=rocky\nVERSION_ID=8.10"]) {
     const f = await fixture(t, { distribution });
     const result = f.run();

@@ -21,7 +21,7 @@ var errNativeSessionAddress = errors.New("native session is not addressable")
 // paths and renamed transcripts. Callers that need to establish project ownership
 // should inspect the returned file rather than treating its filename as evidence.
 func FindSessionTranscript(backend chatmodel.Backend, nativeID, workingDirectory string) (string, error) {
-	if !backend.Valid() || strings.TrimSpace(nativeID) == "" {
+	if !backend.Native() || strings.TrimSpace(nativeID) == "" {
 		return "", errNativeSessionAddress
 	}
 	if info, err := os.Stat(nativeID); err == nil && info.Mode().IsRegular() {
@@ -45,7 +45,7 @@ func FindSessionTranscript(backend chatmodel.Backend, nativeID, workingDirectory
 
 // SessionTranscriptRoot returns the configured provider's native history directory.
 func SessionTranscriptRoot(backend chatmodel.Backend) (string, error) {
-	if !backend.Valid() {
+	if !backend.Native() {
 		return "", errNativeSessionAddress
 	}
 	home, err := nativeSessionHome(backend)
@@ -290,7 +290,7 @@ func sameTranscriptDirectory(want, recorded string) bool {
 
 // IsStandardSessionTranscript tests the basename only, without filesystem I/O.
 func IsStandardSessionTranscript(backend chatmodel.Backend, nativeID, path string) bool {
-	if !backend.Valid() || !nativeSessionName(nativeID) {
+	if !backend.Native() || !nativeSessionName(nativeID) {
 		return false
 	}
 	name := filepath.Base(path)
@@ -308,7 +308,7 @@ func InspectSessionTranscript(backend chatmodel.Backend, nativeID, path string) 
 }
 
 func inspectSessionTranscript(backend chatmodel.Backend, nativeID, path string, identityOnly bool) (string, error) {
-	if !backend.Valid() || !nativeSessionName(nativeID) {
+	if !backend.Native() || !nativeSessionName(nativeID) {
 		return "", errNativeSessionAddress
 	}
 	file, err := OpenSessionTranscript(backend, path)
@@ -324,7 +324,7 @@ func (t *SessionTranscript) Inspect(ctx context.Context, nativeID string) (strin
 }
 
 func (t *SessionTranscript) inspect(ctx context.Context, nativeID string, identityOnly bool) (string, error) {
-	if !t.backend.Valid() || !nativeSessionName(nativeID) {
+	if !t.backend.Native() || !nativeSessionName(nativeID) {
 		return "", errNativeSessionAddress
 	}
 	if !t.compressed {

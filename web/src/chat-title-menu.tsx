@@ -24,6 +24,8 @@ type ChatActionProps = {
   onTogglePin: () => void;
   canManage?: boolean;
   canDelete?: boolean;
+  canRename?: boolean;
+  canArchive?: boolean;
   tooltipSide?: "below" | "right";
   tooltipSession?: ChatTitleTooltipSession;
   onRename: (title: string) => Promise<void>;
@@ -69,6 +71,8 @@ export function ChatActionMenu({
   onTogglePin,
   canManage = true,
   canDelete = canManage,
+  canRename = canManage,
+  canArchive = canManage,
   tooltipSide,
   tooltipSession,
   onRename,
@@ -113,7 +117,7 @@ export function ChatActionMenu({
     if (restoreFocus) trigger.current?.focus({ preventScroll: true });
   }
   async function archive() {
-    if (!canManage || archivePending.current) return;
+    if (!canArchive || archivePending.current) return;
     archivePending.current = true;
     setArchiving(true);
     try {
@@ -148,7 +152,7 @@ export function ChatActionMenu({
           point={point}
           onClose={close}
         >
-          {canManage && (
+          {canRename && (
             <button
               type="button"
               role="menuitem"
@@ -178,10 +182,10 @@ export function ChatActionMenu({
             )}
             {t(pinned ? "Unpin chat" : "Pin chat")}
           </button>
-          {(canManage || canDelete) && (
+          {(canArchive || canDelete) && (
             <div className="chat-title-menu-separator" role="separator" />
           )}
-          {canManage && (
+          {canArchive && (
             <button
               type="button"
               role="menuitem"

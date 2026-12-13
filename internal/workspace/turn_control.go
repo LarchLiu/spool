@@ -70,6 +70,23 @@ func (a *App) stopTurn(chat chatmodel.Session, turnID string, user string) (chat
 	if !ok {
 		return chatmodel.Session{}, fmt.Errorf("chat disappeared while stopping")
 	}
+	if chat.Backend.IsACP() {
+		// ACP 正文已由 observer 持久化，不能再叠加 native 的 live window。
+		a.liveMu.Lock()
+		if live, exists := a.live[chat.ID]; exists && live.ID == turnID {
+			delete(a.live, chat.ID)
+			delete(a.liveBase, chat.ID)
+			delete(a.liveBasePath, chat.ID)
+			delete(a.liveHistory, chat.ID)
+			delete(a.liveTurns, chat.ID)
+		}
+		a.liveMu.Unlock()
+		latest.NativeSessionID = ""
+		latest.Queued = a.queuedMessages(chat.ID)
+		latest.CommandResults = a.chatCommandResults(chat.ID)
+		a.store.setChatCapabilities(&latest, user)
+		return latest, nil
+	}
 
 	// Keep complete partial output until the native session catches up, just
 	// as for a normally completed turn.

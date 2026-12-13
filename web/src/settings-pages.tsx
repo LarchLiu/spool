@@ -15,6 +15,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { AgentIcon } from "./agent-icon";
+import { agentName } from "./agent-presentation";
 import { TailscaleIcon } from "./tailscale-icon";
 import { UserAvatar } from "./user-avatar";
 import { languages, type UIPreferences } from "./preferences";
@@ -1315,7 +1316,7 @@ export function AgentsPage(props: PageProps) {
           empty={props.t("No agents available.")}
           items={props.data.agents.map((agent) => ({
             id: agent.backend,
-            title: agent.backend === "codex" ? "Codex" : "Claude Code",
+            title: agentName(agent.backend, agent.display_name),
             description:
               [agent.version, agent.resolved_path || agent.executable]
                 .filter(Boolean)
@@ -1357,13 +1358,15 @@ function AgentCard({
     enabled: agent.enabled,
   });
   const form = useRef<HTMLFormElement>(null);
-  const name = agent.backend === "codex" ? "Codex" : "Claude Code";
+  const name = agentName(agent.backend, agent.display_name);
   const reset = (value: ManagedAgent) => {
     setPath(value.executable);
     setEnabled(value.enabled);
     setOriginal({ path: value.executable, enabled: value.enabled });
   };
   const save = async () => {
+    if (enabled && !original.enabled && agent.cleanup === "process-group-limited" &&
+        !window.confirm(t("Enable this trusted agent with limited process cleanup?") + "\n" + t("Detached agent processes cannot be fully cleaned up."))) return;
     const next = await run({
       kind: "save-agent",
       backend: agent.backend,
@@ -1384,7 +1387,7 @@ function AgentCard({
   });
   return (
     <form ref={form} onSubmit={(e) => submit(e, () => void save())}>
-      <Card title={agent.backend === "codex" ? "Codex" : "Claude Code"}>
+      <Card title={name}>
         <Row
           title={t("Enabled")}
           help={`${t(agent.installed ? "Installed" : "Not installed")}${agent.version ? ` · ${agent.version}` : ""}`}

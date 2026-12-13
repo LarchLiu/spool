@@ -42,7 +42,7 @@ func (s *Store) createFork(ctx context.Context, id string, backend chatmodel.Bac
 	if source.Status == chatmodel.StatusRunning {
 		return source, fmt.Errorf("this chat already has a running turn")
 	}
-	if !backend.Valid() || backend == source.Backend {
+	if !source.Backend.Native() || !backend.Native() || backend == source.Backend {
 		return source, fmt.Errorf("unsupported session conversion")
 	}
 	if source.AutomationChat {

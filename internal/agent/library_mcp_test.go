@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -166,12 +167,44 @@ func TestLibraryMCPPendingCancelledBeforeInference(t *testing.T) {
 			first, _ := runFixture(t, runner, request)
 			request.NativeSessionID = first.SessionID
 			writeLibraryMCPFixture(t, request, map[string]any{"status": "starting"})
-			ctx, cancel := context.WithTimeout(t.Context(), 250*time.Millisecond)
+			checks := func() int {
+				count := 0
+				for _, event := range fixtureLog(t, request) {
+					value, _ := event["value"].(map[string]any)
+					if event["method"] == "mcpServerStatus/list" || event["method"] == "control_request" && nestedString(value, "request", "subtype") == "mcp_status" {
+						count++
+					}
+				}
+				return count
+			}
+			before := checks()
+			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			started := time.Now()
-			_, err := runner.Run(ctx, request, nil)
-			if err == nil || !strings.Contains(err.Error(), "timed out") || time.Since(started) > time.Second {
-				t.Fatalf("pending MCP did not honor cancellation: %v", err)
+			done := make(chan error, 1)
+			go func() { _, err := runner.Run(ctx, request, nil); done <- err }()
+			ticker := time.NewTicker(10 * time.Millisecond)
+			defer ticker.Stop()
+			ready := time.NewTimer(5 * time.Second)
+			defer ready.Stop()
+			for checks() == before {
+				select {
+				case err := <-done:
+					t.Fatalf("pending MCP finished before cancellation: %v", err)
+				case <-ready.C:
+					t.Fatal("pending MCP status was not requested")
+				case <-ticker.C:
+				}
+			}
+			cancel()
+			stopped := time.NewTimer(5 * time.Second)
+			defer stopped.Stop()
+			select {
+			case err := <-done:
+				if !errors.Is(err, context.Canceled) {
+					t.Fatalf("pending MCP did not honor cancellation: %v", err)
+				}
+			case <-stopped.C:
+				t.Fatal("pending MCP did not stop after cancellation")
 			}
 			if backend == chatmodel.BackendClaude && fixtureCount(t, request, "user") != 1 || backend == chatmodel.BackendCodex && fixtureCount(t, request, "turn/start") != 1 {
 				t.Fatal("pending MCP sent more model input before cancellation")

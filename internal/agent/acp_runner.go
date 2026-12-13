@@ -2,9 +2,11 @@ package agent
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"spool/internal/library"
 	chatmodel "spool/internal/model"
 	"spool/internal/netproxy"
 	"spool/sdk/acp"
@@ -27,21 +30,28 @@ type ACPProfile struct {
 	Env        []string
 	RemoveEnv  []string
 	Revision   string
+	// 恢复是可信 profile 的策略，仍须通过当前 Agent 的能力门控。
+	AllowResume         bool
+	AllowLoad           bool
+	trustedProcessGroup bool
 	// SessionConfig 仅由可信 Go 宿主配置，不接收公共请求中的任意配置。
 	SessionConfig []acp.ConfigSetting
 }
 
 type ACPRunner struct {
-	mu          sync.Mutex
-	profiles    map[chatmodel.Backend]ACPProfile
-	chats       map[string]*acpChat
-	hooks       map[string]ACPChatHooks
-	closed      bool
-	runs        sync.WaitGroup
-	processes   sync.WaitGroup
-	cleanupErr  error
-	idle        time.Duration
-	cancelGrace time.Duration
+	mu             sync.Mutex
+	profiles       map[chatmodel.Backend]ACPProfile
+	chats          map[string]*acpChat
+	hooks          map[string]ACPChatHooks
+	closed         bool
+	runs           sync.WaitGroup
+	processes      sync.WaitGroup
+	cleanupErr     error
+	cleanupBlocked map[string]error
+	// 仅保留有界的已知私有值用于恢复 replay 脱敏，不保存或重新激活 grant。
+	protectedChats map[string][]string
+	idle           time.Duration
+	cancelGrace    time.Duration
 }
 
 type acpChat struct {
@@ -49,6 +59,8 @@ type acpChat struct {
 	binary, directory string
 	env               []string
 	mcp               MCPServer
+	libraryKey        string
+	protected         []string
 	process           *acpProcess
 	busy              bool
 	cancelTurn        context.CancelFunc
@@ -114,8 +126,29 @@ func (r *ACPRunner) ConfigureProfiles(profiles []ACPProfile) error {
 	if r.closed {
 		return errors.New("ACP runner is closed")
 	}
+	previousProfiles := r.profiles
 	r.profiles = configured
-	return nil
+	var stopping []*acpProcess
+	for _, chat := range r.chats {
+		profile, exists := configured[chat.profile.Backend]
+		previousProfile := previousProfiles[chat.profile.Backend]
+		if !chat.busy && chat.process != nil && (!exists || !sameACPProfile(previousProfile, profile)) {
+			if chat.process.observer != nil {
+				chat.process.observer.stopRequests()
+			}
+			chat.process.cancel()
+			stopping = append(stopping, chat.process)
+		}
+	}
+	// 等待不持 reservation 锁；已取消的实例不能被新回合复用。
+	r.mu.Unlock()
+	var cleanupErr error
+	for _, p := range stopping {
+		<-p.done
+		cleanupErr = errors.Join(cleanupErr, p.cleanupErr)
+	}
+	r.mu.Lock()
+	return cleanupErr
 }
 
 func (r *ACPRunner) profile(backend chatmodel.Backend) (ACPProfile, error) {
@@ -231,42 +264,120 @@ func validateACPRequest(request AgentRequest) error {
 	if !chatmodel.ValidID(request.ChatID) {
 		return errors.New("invalid ACP chat ID")
 	}
-	if request.Prompt == "" || len(request.Prompt) > chatmodel.MaxMessageBytes {
+	if !request.acpPrepare && request.Prompt == "" || len(request.Prompt) > chatmodel.MaxMessageBytes {
 		return errors.New("ACP message must be nonempty and at most 128 KB")
 	}
 	if request.NativeSessionID != "" && !acp.ValidSessionID(request.NativeSessionID) {
 		return errors.New("invalid ACP session ID")
 	}
-	if request.Model != "" || request.ReasoningEffort != "" || request.PermissionMode != "" {
-		return errors.New("ACP config selection is not implemented yet; no message was sent")
+	if request.PermissionMode != "" {
+		return errors.New("ACP permission modes are unavailable; no message was sent")
+	}
+	if err := chatmodel.ValidateACPOptions(chatmodel.CodexOptions{Model: request.Model, ReasoningEffort: request.ReasoningEffort, ConfigOptions: request.ACPConfigOptions}); err != nil {
+		return err
 	}
 	if request.StageReadOnly || request.NotesOnly || request.SummaryOnly || request.DialogueReview || request.EphemeralNotes || request.MeetingReceiver != "" {
 		return errors.New("unsupported_bot_policy: ACP has no verified isolated workflow; no message was sent")
 	}
-	if request.SystemPrompt != "" || len(request.WritableDirectories) != 0 || request.ForkThroughTurn != "" || request.NativeSessionPath != "" || len(request.Attachments) != 0 || len(request.Files) != 0 || len(request.Library.MCPs) != 0 || len(request.Library.Skills) != 0 {
+	if request.SystemPrompt != "" || len(request.WritableDirectories) != 0 || request.ForkThroughTurn != "" || request.NativeSessionPath != "" || len(request.Attachments) != 0 || len(request.Files) != 0 {
 		return errors.New("ACP request contains unsupported context or input; no message was sent")
 	}
 	if chatmodel.ParseSlashCommand(request.Prompt) != nil {
 		return errors.New("ACP agent commands are not implemented; no message was sent")
 	}
+	if err := ValidateACPHTTPMCP(request.Library); err != nil {
+		return err
+	}
 	return validateMCP(requestMCP(request))
+}
+
+// ValidateACPHTTPMCP 校验本批已接线的 HTTP 资源；不静默忽略 Skills 或其它 transport。
+func ValidateACPHTTPMCP(value library.Runtime) error {
+	_, err := acpLibraryHTTPServers(value)
+	return err
+}
+
+func acpLibraryHTTPServers(value library.Runtime) ([]acp.HTTPMCPServer, error) {
+	if err := library.ValidateRuntimeSize(value); err != nil {
+		return nil, err
+	}
+	if len(value.Skills) != 0 {
+		return nil, errors.New("ACP Library Skills are unavailable; no message was sent")
+	}
+	servers := make([]acp.HTTPMCPServer, 0, len(value.MCPs))
+	seen := make(map[string]bool, len(value.MCPs))
+	for _, entry := range value.MCPs {
+		if !chatmodel.ValidID(entry.ID) || entry.Kind != library.KindMCP || !entry.Enabled || entry.MCP == nil || seen[entry.ID] {
+			return nil, errors.New("Invalid ACP Library MCP resource; no message was sent")
+		}
+		seen[entry.ID] = true
+		if err := library.ValidateMCP(*entry.MCP); err != nil {
+			return nil, err
+		}
+		if entry.MCP.Transport != "http" {
+			return nil, errors.New("ACP Library MCP requires HTTP transport; no message was sent")
+		}
+		identity := sha256.Sum256([]byte(entry.ID))
+		server := acp.HTTPMCPServer{Type: "http", Name: fmt.Sprintf("spool_library_%x", identity[:16]), URL: entry.MCP.URL, Headers: []acp.HTTPHeader{}}
+		keys := make([]string, 0, len(entry.MCP.Headers))
+		for key := range entry.MCP.Headers {
+			keys = append(keys, key)
+		}
+		slices.Sort(keys)
+		for _, key := range keys {
+			server.Headers = append(server.Headers, acp.HTTPHeader{Name: key, Value: entry.MCP.Headers[key]})
+		}
+		servers = append(servers, server)
+	}
+	// 留出 cwd、session ID 和协议封装空间，不到提交时才撞上 SDK 的 2 MiB 帧限制。
+	body, err := json.Marshal(servers)
+	if err != nil || len(body) > 1<<20 {
+		return nil, errors.New("ACP Library MCP configuration exceeds the 1 MiB limit; no message was sent")
+	}
+	return servers, nil
+}
+
+func acpLibraryRuntimeKey(value library.Runtime) (string, error) {
+	servers, err := acpLibraryHTTPServers(value)
+	if err != nil {
+		return "", err
+	}
+	if value.Revision == "" && len(servers) == 0 {
+		return "", nil
+	}
+	body, _ := json.Marshal(struct {
+		Revision string
+		Servers  []acp.HTTPMCPServer
+	}{value.Revision, servers})
+	return fmt.Sprintf("%x", sha256.Sum256(body)), nil
 }
 
 func sameACPProfile(a, b ACPProfile) bool {
 	left, _ := json.Marshal(a.SessionConfig)
 	right, _ := json.Marshal(b.SessionConfig)
-	return a.Backend == b.Backend && a.Executable == b.Executable && a.Revision == b.Revision && slices.Equal(a.Args, b.Args) && slices.Equal(a.Env, b.Env) && slices.Equal(a.RemoveEnv, b.RemoveEnv) && string(left) == string(right)
+	return a.Backend == b.Backend && a.Executable == b.Executable && a.Revision == b.Revision && a.AllowResume == b.AllowResume && a.AllowLoad == b.AllowLoad && a.trustedProcessGroup == b.trustedProcessGroup && slices.Equal(a.Args, b.Args) && slices.Equal(a.Env, b.Env) && slices.Equal(a.RemoveEnv, b.RemoveEnv) && string(left) == string(right)
 }
 
 func (r *ACPRunner) reserve(request AgentRequest, profile ACPProfile, binary string, env []string, cancel context.CancelFunc) (*acpChat, *acpProcess, error) {
+	libraryKey, err := acpLibraryRuntimeKey(request.Library)
+	if err != nil {
+		return nil, nil, err
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.closed {
 		return nil, nil, errors.New("ACP runner is closed")
 	}
+	if r.cleanupBlocked[request.ChatID] != nil {
+		return nil, nil, errors.New("ACP cleanup_unverified prevents rebuilding this chat")
+	}
 	chat := r.chats[request.ChatID]
 	if chat != nil && chat.busy {
 		return nil, nil, errors.New("chat already has a running ACP turn")
+	}
+	protected, err := mergeACPProtection(r.protectedChats[request.ChatID], protectedACPValues(profile, requestMCP(request), request.Library))
+	if err != nil {
+		return nil, nil, err
 	}
 	var previous *acpProcess
 	if chat != nil {
@@ -279,9 +390,9 @@ func (r *ACPRunner) reserve(request AgentRequest, profile ACPProfile, binary str
 			default:
 			}
 		}
-		matches := alive && sameACPProfile(chat.profile, profile) && chat.binary == binary && chat.directory == request.WorkingDirectory && slices.Equal(chat.env, env) && chat.mcp == requestMCP(request)
-		if request.NativeSessionID != "" && (!matches || request.NativeSessionID != p.sessionID()) {
-			return nil, nil, errors.New("ACP session cannot be restored by this first-stage runner; no message was sent")
+		matches := alive && sameACPProfile(chat.profile, profile) && chat.binary == binary && chat.directory == request.WorkingDirectory && slices.Equal(chat.env, env) && chat.mcp == requestMCP(request) && chat.libraryKey == libraryKey
+		if request.NativeSessionID != "" && (matches && request.NativeSessionID != p.sessionID() || !matches && !profile.AllowResume && !profile.AllowLoad) {
+			return nil, nil, errors.New("ACP session cannot be restored by this profile; no message was sent")
 		}
 		if chat.timer != nil {
 			chat.timer.Stop()
@@ -291,13 +402,17 @@ func (r *ACPRunner) reserve(request AgentRequest, profile ACPProfile, binary str
 			chat.process = nil
 		}
 	} else {
-		if request.NativeSessionID != "" {
-			return nil, nil, errors.New("ACP session cannot be restored by this first-stage runner; no message was sent")
+		if request.NativeSessionID != "" && !profile.AllowResume && !profile.AllowLoad {
+			return nil, nil, errors.New("ACP session cannot be restored by this profile; no message was sent")
 		}
 		chat = &acpChat{}
 		r.chats[request.ChatID] = chat
 	}
-	chat.profile, chat.binary, chat.directory, chat.env, chat.mcp = profile, binary, request.WorkingDirectory, env, requestMCP(request)
+	if r.protectedChats == nil {
+		r.protectedChats = make(map[string][]string)
+	}
+	r.protectedChats[request.ChatID] = protected
+	chat.profile, chat.binary, chat.directory, chat.env, chat.mcp, chat.libraryKey, chat.protected = profile, binary, request.WorkingDirectory, env, requestMCP(request), libraryKey, protected
 	chat.busy, chat.cancelTurn = true, cancel
 	r.runs.Add(1)
 	return chat, previous, nil
@@ -383,6 +498,7 @@ func (r *ACPRunner) Close() error {
 	r.processes.Wait()
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.protectedChats = nil
 	return r.cleanupErr
 }
 
@@ -449,6 +565,12 @@ func (r *ACPRunner) Run(ctx context.Context, request AgentRequest, emit func(Age
 				runErr = errors.Join(runErr, p.cleanupErr)
 			}
 			r.mu.Lock()
+			if p != nil && p.cleanupErr != nil {
+				if r.cleanupBlocked == nil {
+					r.cleanupBlocked = make(map[string]error)
+				}
+				r.cleanupBlocked[request.ChatID] = p.cleanupErr
+			}
 			if r.chats[request.ChatID] == chat {
 				delete(r.chats, request.ChatID)
 			}
@@ -456,7 +578,7 @@ func (r *ACPRunner) Run(ctx context.Context, request AgentRequest, emit func(Age
 			r.mu.Unlock()
 		}
 		if runErr != nil {
-			runErr = sanitizeACPError(runErr, profile, requestMCP(request), p)
+			runErr = sanitizeACPError(runErr, profile, requestMCP(request), p, request.Library)
 		}
 		r.runs.Done()
 	}()
@@ -464,6 +586,12 @@ func (r *ACPRunner) Run(ctx context.Context, request AgentRequest, emit func(Age
 		previous.cancel()
 		<-previous.done
 		if previous.cleanupErr != nil {
+			r.mu.Lock()
+			if r.cleanupBlocked == nil {
+				r.cleanupBlocked = make(map[string]error)
+			}
+			r.cleanupBlocked[request.ChatID] = previous.cleanupErr
+			r.mu.Unlock()
 			return result, previous.cleanupErr
 		}
 	}
@@ -479,7 +607,7 @@ func (r *ACPRunner) Run(ctx context.Context, request AgentRequest, emit func(Age
 		if observed {
 			observer = newACPObserver(r, request.ChatID, hooks)
 		}
-		p, err = startACPProcess(profile, binary, request.WorkingDirectory, env, observer)
+		p, err = startACPProcessProtected(profile, binary, request.WorkingDirectory, env, chat.protected, observer)
 		if err != nil {
 			return result, err
 		}
@@ -492,6 +620,12 @@ func (r *ACPRunner) Run(ctx context.Context, request AgentRequest, emit func(Age
 			<-p.done
 			r.mu.Lock()
 			r.cleanupErr = errors.Join(r.cleanupErr, p.cleanupErr)
+			if p.cleanupErr != nil {
+				if r.cleanupBlocked == nil {
+					r.cleanupBlocked = make(map[string]error)
+				}
+				r.cleanupBlocked[request.ChatID] = p.cleanupErr
+			}
 			if r.chats[request.ChatID] == chat && chat.process == p && !chat.busy {
 				if chat.timer != nil {
 					chat.timer.Stop()
@@ -500,28 +634,32 @@ func (r *ACPRunner) Run(ctx context.Context, request AgentRequest, emit func(Age
 			}
 			r.mu.Unlock()
 		}()
-		p.mu.Lock()
-		p.protected = protectedACPValues(p.profile, chat.mcp)
-		p.mu.Unlock()
 		if err := p.client.Initialize(turnCtx); err != nil {
 			return result, err
 		}
 		p.mu.Lock()
 		p.initialized = true
 		p.mu.Unlock()
-		servers := []acp.HTTPMCPServer{}
+		libraryServers, err := acpLibraryHTTPServers(request.Library)
+		if err != nil {
+			return result, err
+		}
+		servers := make([]acp.HTTPMCPServer, 0, len(libraryServers)+1)
 		if chat.mcp != (MCPServer{}) {
 			servers = append(servers, acp.HTTPMCPServer{Type: "http", Name: applicationMCPName + "_code_mode_" + strings.ReplaceAll(newUUID(), "-", ""), URL: chat.mcp.URL,
 				Headers: []acp.HTTPHeader{{Name: "Authorization", Value: "Bearer " + chat.mcp.Token}}})
 		}
+		servers = append(servers, libraryServers...)
 		p.mu.Lock()
 		p.creatingSession = true
 		p.mu.Unlock()
-		session, err := p.client.NewSession(turnCtx, request.WorkingDirectory, servers)
+		// idle／Stop 后没有旧 process 可供检查；空配置恢复仍必须显式清除宿主注入。
+		clearMCP := request.acpPrepare || request.NativeSessionID != "" && len(servers) == 0
+		session, err := p.openSession(turnCtx, request.NativeSessionID, request.WorkingDirectory, servers, clearMCP)
 		if err != nil {
 			return result, err
 		}
-		if sanitizeACPText(session.SessionID, p.profile, chat.mcp) != session.SessionID {
+		if sanitizeACPText(session.SessionID, p.profile, chat.mcp, request.Library) != session.SessionID {
 			return result, errors.New("ACP session ID contains a protected value")
 		}
 		if err := p.bindSession(session); err != nil {
@@ -540,14 +678,30 @@ func (r *ACPRunner) Run(ctx context.Context, request AgentRequest, emit func(Age
 	if err := p.applySessionConfig(turnCtx, profile.SessionConfig, request); err != nil {
 		return result, err
 	}
+	if err := p.applyRequestConfig(turnCtx, request); err != nil {
+		return result, err
+	}
 	if err := request.checkBeforeTranscript(turnCtx); err != nil {
 		return result, err
 	}
+	if request.acpPrepare {
+		p.mu.Lock()
+		result.ACPState = cloneACPState(p.state)
+		p.mu.Unlock()
+		reusable = true
+		return result, nil
+	}
 	turn := newACPTurn(turnCtx, cancel, request, emit, p)
+	var boundary []acpObservedEvent
+	var boundaryErr error
 	p.mu.Lock()
-	// 将构造期间到达的完整配置与 active 绑定原子排序。
+	// 将构造期间到达的完整配置与 active 绑定原子排序；前台使用连接完整凭据集。
+	turn.protected = slices.Clone(p.protectedValues())
 	turn.readConfig(p.session.ConfigOptions)
 	turn.result.ACPState = p.state.sanitize(turn.protected)
+	if p.observer != nil {
+		boundary, boundaryErr = p.observer.beginFrontLocked(turn)
+	}
 	p.active = turn
 	p.mu.Unlock()
 	defer func() {
@@ -582,7 +736,13 @@ func (r *ACPRunner) Run(ctx context.Context, request AgentRequest, emit func(Age
 			}
 		}
 	}()
+	if boundaryErr != nil {
+		return result, boundaryErr
+	}
 	if p.observer != nil {
+		if err := p.observer.publish(p.ctx, boundary); err != nil {
+			return result, err
+		}
 		if err := p.observer.frontTasks(turn); err != nil {
 			return result, err
 		}
@@ -690,7 +850,27 @@ type acpRunError struct {
 func (e *acpRunError) Error() string { return e.message }
 func (e *acpRunError) Unwrap() error { return e.cause }
 
-func protectedACPValues(profile ACPProfile, mcp MCPServer) []string {
+// 不淘汰旧值后继续恢复，否则原生 replay 可能重新暴露旧凭据。超限需明确停止准入。
+func mergeACPProtection(previous, current []string) ([]string, error) {
+	values := append(slices.Clone(previous), current...)
+	slices.SortFunc(values, func(a, b string) int {
+		if len(a) != len(b) {
+			return len(b) - len(a)
+		}
+		return strings.Compare(a, b)
+	})
+	values = slices.Compact(values)
+	bytes := 0
+	for _, value := range values {
+		bytes += len(value)
+	}
+	if len(values) > 4096 || bytes > 2<<20 {
+		return nil, errors.New("ACP private redaction history exceeds its bound; no message was sent")
+	}
+	return values, nil
+}
+
+func protectedACPValues(profile ACPProfile, mcp MCPServer, resources ...library.Runtime) []string {
 	values := []string{}
 	if mcp.Token != "" {
 		values = append(values, mcp.Token)
@@ -702,6 +882,37 @@ func protectedACPValues(profile ACPProfile, mcp MCPServer) []string {
 			values = append(values, value)
 		}
 	}
+	for _, resource := range resources {
+		for _, entry := range resource.MCPs {
+			if entry.MCP == nil {
+				continue
+			}
+			// 私有 HTTP headers 无论名称都保护；标准认证还保护不带 scheme 的凭据。
+			for _, value := range entry.MCP.Headers {
+				if value != "" {
+					values = append(values, value)
+				}
+				if scheme, credential, ok := strings.Cut(value, " "); ok && (strings.EqualFold(scheme, "Bearer") || strings.EqualFold(scheme, "Basic")) && credential != "" {
+					values = append(values, credential)
+				}
+			}
+			for _, value := range entry.MCP.Env {
+				if value != "" {
+					values = append(values, value)
+				}
+			}
+			if target, err := url.Parse(entry.MCP.URL); err == nil && target.RawQuery != "" {
+				values = append(values, target.String(), target.RawQuery)
+				for _, entries := range target.Query() {
+					for _, value := range entries {
+						if value != "" {
+							values = append(values, value, url.QueryEscape(value))
+						}
+					}
+				}
+			}
+		}
+	}
 	slices.SortFunc(values, func(a, b string) int {
 		if len(a) != len(b) {
 			return len(b) - len(a)
@@ -711,18 +922,20 @@ func protectedACPValues(profile ACPProfile, mcp MCPServer) []string {
 	return slices.Compact(values)
 }
 
-func sanitizeACPText(text string, profile ACPProfile, mcp MCPServer) string {
-	for _, value := range protectedACPValues(profile, mcp) {
+func sanitizeACPText(text string, profile ACPProfile, mcp MCPServer, resources ...library.Runtime) string {
+	for _, value := range protectedACPValues(profile, mcp, resources...) {
 		text = strings.ReplaceAll(text, value, "[redacted]")
 	}
 	return text
 }
 
-func sanitizeACPError(err error, profile ACPProfile, mcp MCPServer, p *acpProcess) error {
+func sanitizeACPError(err error, profile ACPProfile, mcp MCPServer, p *acpProcess, resources ...library.Runtime) error {
+	protected := protectedACPValues(profile, mcp, resources...)
 	if p != nil {
-		profile = p.profile
+		p.mu.Lock()
+		protected = slices.Clone(p.protectedValues())
+		p.mu.Unlock()
 	}
-	protected := protectedACPValues(profile, mcp)
 	text := redactACPDiagnostic(err.Error(), protected)
 	if p != nil {
 		if stderr := p.stderr.String(); stderr != "" {

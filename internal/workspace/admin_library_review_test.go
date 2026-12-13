@@ -197,6 +197,8 @@ func TestAdminLibraryPrivateBudgetDoesNotExpandOrdinaryApproval(t *testing.T) {
 
 func TestAdminLibraryEncodedPaginationAndRecoverableResults(t *testing.T) {
 	f := newAdminCodeModeFixture(t)
+	// Exercise the production dispatcher for the boundary matrix; dedicated
+	// transport tests cover the guest without repeating its wall-time budget.
 	for i := 0; i < 20; i++ {
 		_, err := f.service.Store.SaveLibraryItem(library.Entry{Kind: library.KindMCP, Name: fmt.Sprintf("Page %02d", i), Description: strings.Repeat("<", 4096), Enabled: true, MCP: &library.MCPConfig{Transport: "http", URL: "https://example.test/mcp"}})
 		if err != nil {
@@ -205,7 +207,7 @@ func TestAdminLibraryEncodedPaginationAndRecoverableResults(t *testing.T) {
 	}
 	offset, seen := 0, 0
 	for {
-		value, err := f.execute(t, "library.mcp.list", map[string]any{"offset": offset}, nil, true)
+		value, err := f.execute(t, "library.mcp.list", map[string]any{"offset": offset}, nil, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -242,7 +244,7 @@ func TestAdminLibraryEncodedPaginationAndRecoverableResults(t *testing.T) {
 	keys := []string{}
 	offset = 0
 	for {
-		value, err := f.execute(t, "library.mcp.read", map[string]any{"id": entry.ID, "env_offset": offset}, nil, true)
+		value, err := f.execute(t, "library.mcp.read", map[string]any{"id": entry.ID, "env_offset": offset}, nil, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -264,7 +266,7 @@ func TestAdminLibraryEncodedPaginationAndRecoverableResults(t *testing.T) {
 		t.Fatalf("键名丢失：%d", len(keys))
 	}
 	for i := 0; i < 10; i++ {
-		value, err := f.execute(t, "library.mcp.update", map[string]any{"request_id": fmt.Sprintf("compact-result-%d", i), "id": entry.ID, "revision": entry.Revision, "patch": map[string]any{"enabled": i%2 == 0}}, allowAdminLibrary, true)
+		value, err := f.execute(t, "library.mcp.update", map[string]any{"request_id": fmt.Sprintf("compact-result-%d", i), "id": entry.ID, "revision": entry.Revision, "patch": map[string]any{"enabled": i%2 == 0}}, allowAdminLibrary, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -273,12 +275,12 @@ func TestAdminLibraryEncodedPaginationAndRecoverableResults(t *testing.T) {
 		if len(body) > adminLibraryOperationBytes {
 			t.Fatal("成功结果超出提交前预算")
 		}
-		retry, err := f.execute(t, "operations.get", map[string]any{"id": adminOperationID(t, value)}, nil, true)
+		retry, err := f.execute(t, "operations.get", map[string]any{"id": adminOperationID(t, value)}, nil, false)
 		if err != nil || adminOperationID(t, retry) != adminOperationID(t, value) {
 			t.Fatalf("成功结果无法恢复：%v", err)
 		}
 	}
-	value, err := f.execute(t, "operations.list", map[string]any{}, nil, true)
+	value, err := f.execute(t, "operations.list", map[string]any{}, nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}

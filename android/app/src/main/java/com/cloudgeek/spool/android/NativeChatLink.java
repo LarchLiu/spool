@@ -40,7 +40,7 @@ final class NativeChatLink extends LinearLayout {
         open = ui.row(); open.setFocusable(true); open.setOnClickListener(view -> select.run());
         LayoutParams button = new LayoutParams(0, -1, 1); if (operators != null) button.setMarginStart(ui.dp(9)); addView(open, button);
         if (operators == null) {
-            agent = new FrameLayout(ui.context); String backend = selected && !activeBackend.isEmpty() ? activeBackend : chat.optString("backend"); android.widget.ImageView icon = ui.decorativeIcon(backend.equals("claude") ? "claude" : "codex", 14); icon.setColorFilter(ui.text); agent.addView(icon, new FrameLayout.LayoutParams(ui.dp(14), ui.dp(14), Gravity.CENTER)); open.addView(agent, new LayoutParams(ui.dp(16), ui.dp(16)));
+            agent = new FrameLayout(ui.context); String backend = selected && !activeBackend.isEmpty() ? activeBackend : chat.optString("backend"); android.widget.ImageView icon = ui.decorativeIcon(NativeAgentPresentation.icon(backend), 14); icon.setColorFilter(ui.text); agent.addView(icon, new FrameLayout.LayoutParams(ui.dp(14), ui.dp(14), Gravity.CENTER)); open.addView(agent, new LayoutParams(ui.dp(16), ui.dp(16)));
         } else agent = null;
         String label = chat.optString("title"); if (label.equals("New chat")) label = ui.t("New chat");
         title = ui.text(label, 13, ui.text); ui.fixedLineHeight(title, 21f / 13); ui.preciseText(title); title.setSingleLine(true); title.setEllipsize(android.text.TextUtils.TruncateAt.END);

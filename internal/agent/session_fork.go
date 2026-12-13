@@ -15,7 +15,7 @@ type ForkedSession struct {
 
 // ForkNativeSession preserves provider-owned records without starting inference.
 func (r *CLIRunner) ForkNativeSession(ctx context.Context, request AgentRequest) (ForkedSession, error) {
-	if !request.Backend.Valid() || !chatmodel.ValidID(request.NativeSessionID) {
+	if !request.Backend.Native() || !chatmodel.ValidID(request.NativeSessionID) {
 		return ForkedSession{}, fmt.Errorf("native session forking is unavailable")
 	}
 	directory, err := WorkingDirectory(request.WorkingDirectory)

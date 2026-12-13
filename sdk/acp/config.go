@@ -122,6 +122,7 @@ func (s *SelectOptions) UnmarshalJSON(b []byte) error {
 type ConfigOption struct {
 	ID           string          `json:"id"`
 	Name         string          `json:"name"`
+	Description  string          `json:"description,omitempty"`
 	Category     string          `json:"category,omitempty"`
 	Type         string          `json:"type"`
 	CurrentValue ConfigValue     `json:"currentValue"`

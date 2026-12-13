@@ -168,6 +168,32 @@ function chat(turns, updated_at = 10, transcript = { parts: [] }) {
   };
 }
 
+test("ACP canonical 快照接受同一稳定消息的缩短和清空替换", () => {
+  const previous = { ...chat([{ ...running, status: "ready" }], 10, { source: "acp-spool", parts: [userPart, { ...answerPart, id: "stable", text: "long previous reply" }] }), backend: "acp:antigravity" };
+  for (const text of ["short", ""]) {
+    const parts = [userPart, { ...answerPart, id: "stable", text }];
+    const next = { ...previous, updated_at: 11, transcript: { source: "acp-spool", parts } };
+    const merged = reconcile(previous, next);
+    assert.deepEqual(merged.transcript.parts, parts);
+    assert.equal(merged.turns[0].part_end, 2);
+    assert.equal(reconcile(merged, previous), merged, "较旧的快照不能恢复替换前正文");
+  }
+  const empty = reconcile(previous, { ...previous, updated_at: 11, transcript: { source: "acp-spool", parts: [] }, turns: [{ ...previous.turns[0], input_end: 0, part_end: 0 }] });
+  assert.deepEqual(empty.transcript.parts, []);
+  assert.equal(empty.turns[0].input_end, 0);
+  assert.equal(empty.turns[0].part_end, 0);
+});
+
+test("ACP 替换不会丢失已补载的早先分页回合", () => {
+  const previous = { ...chat([{ ...running, status: "ready" }], 10, { source: "acp-spool", parts: [userPart, answerPart] }), backend: "acp:antigravity" };
+  const page = { ...previous, turns: [{ ...running, id: "older", status: "ready", started_at: 1 }], transcript: { source: "acp-spool", parts: [userPart, { ...answerPart, text: "older reply" }] } };
+  const loaded = prependHistory(previous, page);
+  const next = { ...previous, updated_at: 11, transcript: { source: "acp-spool", parts: [userPart, { ...answerPart, text: "" }] } };
+  const merged = reconcile(loaded, next);
+  assert.deepEqual(merged.turns.map(turn => turn.id), ["older", "turn-1"]);
+  assert.deepEqual(merged.transcript.parts.map(part => part.text), ["Hello", "older reply", "Hello", ""]);
+});
+
 test("command result snapshots replace the notice list without creating transcript parts or turns", () => {
   const current = { ...chat([], 10), command_results: [], queued_messages: [] };
   const results = [

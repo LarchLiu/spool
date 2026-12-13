@@ -176,7 +176,7 @@ final class NativeTurn extends LinearLayout {
         }
         List<String> metadata = new ArrayList<>();
         String backend = turn.optString("backend");
-        if (backend.equals("codex") || backend.equals("claude")) metadata.add(backend.equals("claude") ? "Claude" : "Codex");
+        if (!backend.isEmpty()) metadata.add(NativeAgentPresentation.name(backend));
         if (!turn.optString("model").isEmpty()) metadata.add(turn.optString("model"));
         if (!turn.optString("reasoning_effort").isEmpty()) metadata.add(NativeAgentModelMenu.effortLabel(ui, turn.optString("reasoning_effort")));
         SpannableStringBuilder text = new SpannableStringBuilder(label);

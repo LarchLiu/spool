@@ -248,6 +248,23 @@ calls resolve resources on the target server without copying source credentials
 or source chat selections. Older servers without this directory extension retain
 the existing menu and hide the new MCP selection controls.
 
+### Antigravity HTTP MCPs
+
+Antigravity chats use the same project defaults, per-chat override, empty selection,
+and reset controls. Clients require the separate `library_mcp` capability and an
+explicit `transport: "http"` summary; the older `mcp` flag alone does not enable
+third-party resources. Unsupported or missing transports cannot be added, but an
+existing selection can be removed. Skills and stdio/SSE are not supported by the
+current ACP integration.
+
+Saving or browsing the directory does not connect to a server. An explicit Prepare
+clears MCPs with `session/load` and an empty list; the next message restores the
+same session with the complete current HTTP configuration. Resource or credential
+changes stop and wait for the old connection before restoring it. Third-party
+services receive their own credentials, never Spool's bearer, and are **not governed
+by Spool Code Mode approvals or its per-turn token revocation**. Agent modes named
+plan/review do not prove these services are read-only.
+
 ## Local Server CLI
 
 Use `spool-server library list/show/add/update/import/delete` for local management.

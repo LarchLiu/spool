@@ -1,4 +1,5 @@
 import { effortLabel } from "./i18n";
+import { agentName } from "./agent-presentation";
 import type { Translator } from "./i18n";
 import { turnWorkLabel } from "./turn-presentation.js";
 import type { Turn } from "./types";
@@ -12,7 +13,7 @@ function TurnWorkDuration({ turn, t, answered }: { turn: Turn; t: Translator; an
 
 export function TurnWorkSummary({ turn, t, answered }: { turn: Turn; t: Translator; answered: boolean }) {
   const metadata = [
-    turn.backend === "codex" ? "Codex" : turn.backend === "claude" ? "Claude" : "",
+    turn.backend ? agentName(turn.backend) : "",
     turn.model,
     turn.reasoning_effort ? effortLabel(turn.reasoning_effort, t) : "",
   ].filter(Boolean);

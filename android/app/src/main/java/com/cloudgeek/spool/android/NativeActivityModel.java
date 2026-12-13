@@ -158,7 +158,7 @@ final class NativeActivityModel {
                 query = summary != null ? summary.optString("query") : target != null && !target[1].isEmpty() ? target[1]
                         : field(data, "pattern", "query", "search_query", "searchTerm", "glob", "include");
         String name = part.optString("name").trim();
-        if (name.isEmpty()) name = backend.equals("claude") ? "Claude tool" : "Codex tool";
+        if (name.isEmpty()) name = backend.equals("claude") ? "Claude tool" : backend.equals("codex") ? "Codex tool" : "Agent tool";
         switch (item.kind) {
             case "task": item.label = name; break;
             case "image": item.label = imageLabel(ui, item.images.size()); break;

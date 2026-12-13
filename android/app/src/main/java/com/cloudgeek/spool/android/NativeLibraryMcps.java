@@ -13,6 +13,19 @@ final class NativeLibraryMcps {
         JSONObject library = permissions == null ? null : permissions.optJSONObject("library");
         return library != null && library.optInt("version") == 1 ? library : null;
     }
+    static JSONObject forBackend(JSONObject library, String backend) {
+        if (library == null || !NativeAgentPresentation.isACP(backend)) return library;
+        JSONObject result = NativeChatState.copy(library);
+        JSONArray mcps = result.optJSONArray("mcps");
+        if (mcps != null) for (int i = 0; i < mcps.length(); i++) {
+            JSONObject resource = mcps.optJSONObject(i);
+            if (resource != null && !"http".equals(resource.optString("transport"))) {
+                NativeChatState.put(resource, "enabled", false);
+                NativeChatState.put(resource, "unsupported_transport", true);
+            }
+        }
+        return result;
+    }
     static JSONArray ids(JSONArray values) {
         LinkedHashSet<String> ids = new LinkedHashSet<>();
         if (values != null) for (int i = 0; i < values.length(); i++) {
@@ -72,7 +85,8 @@ final class NativeLibraryMcps {
         for (String id : ordered) {
             JSONObject resource = find(library, id);
             boolean enabled = resource != null && resource.optBoolean("enabled");
-            String detail = enabled ? resource.optString("description") : ui.t("Unavailable");
+            String detail = resource != null && resource.optBoolean("unsupported_transport") ? ui.t("Only HTTP MCP is supported by this agent")
+                    : enabled ? resource.optString("description") : ui.t("Unavailable");
             String source = contains(library.optJSONArray("default_mcp_ids"), id) ? ui.t("Project default") : ui.t("Library");
             result.add(new NativeSlashCommand(ITEM + id, name(library, id), detail, "mcp", !pending && (enabled || contains(selected, id)), false, source));
         }

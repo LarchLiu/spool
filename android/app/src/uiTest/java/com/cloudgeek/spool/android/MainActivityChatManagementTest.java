@@ -55,6 +55,56 @@ public class MainActivityChatManagementTest {
         return menu;
     }
 
+    @Test public void acpLocalDeleteUsesChatGrantRatherThanNativeAgentDelete() throws Exception {
+        for (boolean granted : new boolean[] {false, true}) {
+            try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+                seed(h, "acp:antigravity");
+                JSONObject chat = h.get("chat");
+                chat.put("can_delete", granted).put("can_edit", true).put("can_control", true)
+                        .put("agent_state", new JSONObject().put("capabilities", new JSONObject().put("delete", false)));
+                h.call("updateComposer");
+                NativeUi.Header header = h.get("workspaceHeader");
+                assertTrue(header.titleAction.performClick());
+                NativeChatMenu menu = h.get("chatMenu");
+                NativeUi ui = h.get("ui");
+                boolean delete = false;
+                for (int i = 0; i < menu.popup.content.getChildCount(); i++) {
+                    CharSequence label = menu.popup.content.getChildAt(i).getContentDescription();
+                    assertNotEquals(ui.t("Rename"), label); assertNotEquals(ui.t("Archive"), label);
+                    if (ui.t("Delete").contentEquals(label == null ? "" : label)) delete = true;
+                }
+                assertEquals(granted, delete);
+            }
+        }
+    }
+
+    @Test public void deletingACPAcceptsNavigationWithoutReintroducingTheDeletedChat() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            seed(h, "acp:antigravity");
+            h.<JSONObject>get("chat").put("can_delete", true).put("can_edit", true);
+            h.call("updateComposer");
+            assertTrue(h.<NativeUi.Header>get("workspaceHeader").titleAction.performClick());
+            NativeChatMenu menu = h.get("chatMenu");
+            NativeUi ui = h.get("ui");
+            View delete = null;
+            for (int i = 0; i < menu.popup.content.getChildCount(); i++) {
+                View option = menu.popup.content.getChildAt(i);
+                if (ui.t("Delete").contentEquals(option.getContentDescription() == null ? "" : option.getContentDescription())) delete = option;
+            }
+            assertNotNull(delete); delete.performClick(); assertTrue(h.io.jobs.isEmpty());
+            menu.dialog.submit.performClick();
+            JSONObject result = navigation(h, new JSONArray());
+            MainActivityGoalTest.ShadowClient.response = envelope(200, result); h.io.run();
+            assertEquals("/api/chats/chat-one/delete", MainActivityGoalTest.ShadowClient.calls.get(0).get(1));
+            assertEquals("", h.<String>get("chatID")); assertNull(h.get("chat"));
+            assertEquals("project-one", h.<String>get("projectID")); assertEquals(0, h.<JSONArray>get("chats").length());
+            assertFalse(menu.dialog.isShowing());
+            org.robolectric.util.ReflectionHelpers.callInstanceMethod(h.activity, "acceptNavigation",
+                    org.robolectric.util.ReflectionHelpers.ClassParameter.from(JSONObject.class, result));
+            assertEquals("", h.<String>get("chatID")); assertEquals(0, h.<JSONArray>get("chats").length());
+        }
+    }
+
     @Test public void projectHeadingCreatesASameProjectDraftAndRespectsCreatePermission() throws Exception {
         for (boolean markwon : new boolean[] {false, true}) {
             try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true, markwon)) {

@@ -1,0 +1,80 @@
+package model
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"unicode/utf8"
+)
+
+// AgentCapabilities 是宿主已接线的能力，不是 Agent 广告能力或用户授权。
+type AgentCapabilities struct {
+	Config     bool `json:"config"`
+	Resume     bool `json:"resume"`
+	Rename     bool `json:"rename"`
+	Delete     bool `json:"delete"`
+	MCP        bool `json:"mcp"`
+	Media      bool `json:"media"`
+	Steering   bool `json:"steering"`
+	Fork       bool `json:"fork"`
+	LibraryMCP bool `json:"library_mcp,omitempty"`
+}
+
+// ACPConfigOption 只发布当前可编辑的字段，不透传 SDK 的 Raw／Meta。
+type ACPConfigOption struct {
+	ID           string            `json:"id"`
+	Name         string            `json:"name"`
+	Description  string            `json:"description,omitempty"`
+	Category     string            `json:"category,omitempty"`
+	Type         string            `json:"type"`
+	CurrentValue any               `json:"current_value"`
+	Options      []ACPConfigChoice `json:"options,omitempty"`
+}
+
+type ACPConfigChoice struct {
+	Value string `json:"value"`
+	Name  string `json:"name"`
+	Group string `json:"group,omitempty"`
+}
+
+// AgentState 属于聊天，空的选项快照必须清除客户端的旧配置。
+type AgentState struct {
+	Status          string            `json:"status"`
+	Connected       bool              `json:"connected"`
+	Cleanup         string            `json:"cleanup,omitempty"`
+	Capabilities    AgentCapabilities `json:"capabilities"`
+	ConfigOptions   []ACPConfigOption `json:"config_options"`
+	Error           string            `json:"error,omitempty"`
+	PendingApproval *ApprovalRequest  `json:"pending_approval,omitempty"`
+}
+
+// ACPConfigSettings 保留 false；客户端仅在实际使用配置时发送该字段。
+type ACPConfigSettings map[string]json.RawMessage
+
+// ValidateACPOptions 仅检查输入边界，当前配置允许值由 runner 重新核对。
+func ValidateACPOptions(options CodexOptions) error {
+	if len(options.Model) > 4096 || len(options.ReasoningEffort) > 4096 || !utf8.ValidString(options.Model) || !utf8.ValidString(options.ReasoningEffort) || strings.ContainsAny(options.Model+options.ReasoningEffort, "\x00\r\n") || len(options.ConfigOptions) > 64 {
+		return fmt.Errorf("Invalid ACP configuration")
+	}
+	bytes := 0
+	for id, raw := range options.ConfigOptions {
+		bytes += len(id) + len(raw)
+		if id == "" || len(id) > 4096 || !utf8.ValidString(id) || strings.ContainsAny(id, "\x00\r\n") || len(raw) > 8192 || bytes > 65536 {
+			return fmt.Errorf("Invalid ACP configuration")
+		}
+		var value any
+		if json.Unmarshal(raw, &value) != nil {
+			return fmt.Errorf("Invalid ACP configuration")
+		}
+		switch v := value.(type) {
+		case string:
+			if !utf8.ValidString(v) || strings.ContainsRune(v, 0) {
+				return fmt.Errorf("Invalid ACP configuration")
+			}
+		case bool:
+		default:
+			return fmt.Errorf("ACP configuration requires a string or boolean")
+		}
+	}
+	return nil
+}

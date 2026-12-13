@@ -60,6 +60,7 @@ type Summary struct {
 	Description string `json:"description,omitempty"`
 	Enabled     bool   `json:"enabled"`
 	Revision    string `json:"revision"`
+	Transport   string `json:"transport,omitempty"`
 }
 
 type Bindings struct {
@@ -129,7 +130,11 @@ func ValidateRuntimeSize(runtime Runtime) error {
 }
 
 func (e Entry) Summary() Summary {
-	return Summary{ID: e.ID, Kind: e.Kind, Name: e.Name, Description: e.Description, Enabled: e.Enabled, Revision: e.Revision}
+	result := Summary{ID: e.ID, Kind: e.Kind, Name: e.Name, Description: e.Description, Enabled: e.Enabled, Revision: e.Revision}
+	if e.Kind == KindMCP && e.MCP != nil {
+		result.Transport = e.MCP.Transport
+	}
+	return result
 }
 
 var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)

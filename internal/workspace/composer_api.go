@@ -31,11 +31,12 @@ type messageInput struct {
 	// Remote tasks return native goal get/clear output through their task result.
 	// Local composer messages use the separate native goal control endpoint.
 	allowGoalControl bool
-	Message          string            `json:"message"`
-	Model            string            `json:"model"`
-	Effort           string            `json:"reasoning_effort"`
-	Backend          chatmodel.Backend `json:"backend"`
-	PermissionMode   string            `json:"permission_mode"`
+	Message          string                      `json:"message"`
+	Model            string                      `json:"model"`
+	Effort           string                      `json:"reasoning_effort"`
+	Backend          chatmodel.Backend           `json:"backend"`
+	PermissionMode   string                      `json:"permission_mode"`
+	ConfigOptions    chatmodel.ACPConfigSettings `json:"config_options,omitempty"`
 	// Only explicit composer selections add project Kanban context. Message text
 	// (including #numbers) is never used to infer a selection.
 	KanbanThreadIDs []string `json:"kanban_item_ids,omitempty"`
@@ -78,6 +79,8 @@ func readMessageInput(w http.ResponseWriter, r *http.Request) (messageInput, boo
 	var backend string
 	var selectedMCP string
 	var selectedKanban string
+	var selectedConfig string
+	fields["config_options"] = &selectedConfig
 	var voiceDurationRaw string
 	var voiceWaveformRaw string
 	fields["backend"] = &backend
@@ -149,6 +152,10 @@ func readMessageInput(w http.ResponseWriter, r *http.Request) (messageInput, boo
 		}
 	}
 	input.Backend = chatmodel.Backend(backend)
+	if selectedConfig != "" && json.Unmarshal([]byte(selectedConfig), &input.ConfigOptions) != nil {
+		apiError(w, 400, "Invalid ACP configuration")
+		return input, false
+	}
 	if selectedKanban != "" && json.Unmarshal([]byte(selectedKanban), &input.KanbanThreadIDs) != nil {
 		apiError(w, 400, "Invalid Kanban selection")
 		return input, false
@@ -267,6 +274,28 @@ func (a *App) permissionResponse(w http.ResponseWriter, r *http.Request, user, p
 		apiError(w, 409, "agent 未启用或尚未安装")
 		return
 	}
+	if chat.Backend.IsACP() {
+		if !clientAgentProfiles(r) {
+			agentProfilesRequired(w)
+			return
+		}
+		if r.Method != http.MethodGet || chat.Backend != chatmodel.BackendAntigravity || chat.LocalSession {
+			apiError(w, 409, "ACP permission modes are unavailable")
+			return
+		}
+		catalog, _, err := a.store.LibraryCatalog(chat.ProjectID, chat.ID)
+		if err != nil {
+			permissionDiscoveryUnavailable(w)
+			return
+		}
+		if !a.store.CanAccessProject(user, chat.ProjectID) || chat.ID != "" && !a.store.CanControlChat(user, chat.ID) {
+			apiError(w, 403, "Library access denied")
+			return
+		}
+		varyAgentProfiles(w)
+		apiJSON(w, 200, chatmodel.PermissionCatalog{Backend: chat.Backend, Modes: []chatmodel.PermissionMode{}, Library: catalog})
+		return
+	}
 	var input struct {
 		Mode string `json:"mode"`
 	}
@@ -308,17 +337,19 @@ func (a *App) permissionResponse(w http.ResponseWriter, r *http.Request, user, p
 type approvalBodyLimitKey struct{}
 
 type pendingApproval struct {
-	bodyLimit int64
-	chatID    string
-	turnID    string
-	actor     string
-	ctx       context.Context
-	grant     agentMCPGrant
-	request   chatmodel.ApprovalRequest
-	decision  chan chatmodel.ApprovalResponse
-	finished  chan struct{}
-	validate  func(chatmodel.ApprovalResponse) error
-	decided   bool
+	bodyLimit     int64
+	acpGeneration string
+	source        authIdentity
+	chatID        string
+	turnID        string
+	actor         string
+	ctx           context.Context
+	grant         agentMCPGrant
+	request       chatmodel.ApprovalRequest
+	decision      chan chatmodel.ApprovalResponse
+	finished      chan struct{}
+	validate      func(chatmodel.ApprovalResponse) error
+	decided       bool
 }
 
 // projectApprovalLocked changes only the outgoing copy of a turn. Provider
@@ -443,6 +474,11 @@ func (a *App) resolveChatApproval(chat chatmodel.Session, user string, input app
 	}
 	a.liveMu.Lock()
 	pending, ok := a.approvals[input.ID]
+	if ok && pending.chatID == chat.ID && pending.acpGeneration != "" {
+		status, err := a.resolveACPBackgroundLocked(chat, user, input, pending)
+		a.liveMu.Unlock()
+		return status, err
+	}
 	current, running := a.live[chat.ID]
 	if !ok || pending.chatID != chat.ID || pending.turnID != input.TurnID || pending.decided || (pending.ctx != nil && pending.ctx.Err() != nil) || chat.Status != chatmodel.StatusRunning || !running || current.ID != input.TurnID || current.Status != chatmodel.StatusRunning {
 		a.liveMu.Unlock()

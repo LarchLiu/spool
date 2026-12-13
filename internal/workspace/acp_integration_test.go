@@ -1,0 +1,255 @@
+package workspace
+
+import (
+	"context"
+	"encoding/json"
+	"net/http/httptest"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"spool/internal/agent"
+	chatmodel "spool/internal/model"
+	"spool/internal/testutil/agentfixture"
+)
+
+func TestACPPublicProductionRunnerPrepareTwoTurnsStopAndHistory(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("requires an executable POSIX process fixture")
+	}
+	fixture := agentfixture.New(t)
+	profile := agent.AntigravityProfile(fixture.Binary)
+	profile.Args = []string{"--spool-acp-fixture"}
+	profile.Env = []string{"HOME=" + fixture.Directory, "SPOOL_TEST_ACP_FEATURES=1", "SPOOL_TEST_ACP_RESUME=1"}
+	profile.RemoveEnv = []string{"OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "DEEPSEEK_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS"}
+	acpRunner, err := agent.NewACPRunner(profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner := agent.NewRunner(agent.NewCLIRunner(), acpRunner)
+	s := testStore(t)
+	chat := acpStoreChat(t, s)
+	a := NewApp(s, runner, "", "")
+	t.Cleanup(func() { _ = a.Close() })
+	cookie, csrf := loginRequest(t, a, "acp-owner")
+	request := func(method, path, body string) *httptest.ResponseRecorder {
+		r := localRequest(method, path, strings.NewReader(body))
+		r.AddCookie(cookie)
+		r.Header.Set("X-CSRF-Token", csrf)
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("X-Spool-Client-Capabilities", "agent-profiles-v1")
+		w := httptest.NewRecorder()
+		a.ServeHTTP(w, r)
+		return w
+	}
+	path := "/api/chats/" + chat.ID
+	if _, err := s.db.Exec(`UPDATE sessions SET model='stale-model',reasoning_effort='stale-effort' WHERE id=?`, chat.ID); err != nil {
+		t.Fatal(err)
+	}
+	if w := request("POST", path+"/agent/config", `{"config_options":{"actual-speed-id":false,"model":"provider/模型","effort":"off"}}`); w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if w := request("POST", path+"/agent/config", `{"config_options":{"actual-speed-id":"invalid"}}`); w.Code != 409 {
+		t.Fatal("invalid dynamic choice was accepted", w.Code, w.Body.String())
+	}
+	confirmed, _ := s.Get(chat.ID)
+	var compatible chatmodel.Session
+	if w := request("GET", path, ""); w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &compatible) != nil || compatible.Model != "provider/模型" || compatible.ReasoningEffort != "off" {
+		t.Fatal("effective Agent settings did not replace stale legacy selections", w.Code, w.Body.String())
+	}
+	for _, option := range confirmed.AgentState.ConfigOptions {
+		if option.ID == "actual-speed-id" && option.CurrentValue != false {
+			t.Fatal("failed configuration replaced confirmed value", option)
+		}
+	}
+	if agentfixture.Count(t, fixture.Directory, "session/prompt") != 0 {
+		t.Fatal("prepare submitted a prompt")
+	}
+	identity, err := s.authenticate(cookie.Value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.WithValue(t.Context(), agentIdentityKey{}, identity)
+	for _, message := range []string{"first", "second"} {
+		result, err := a.runTurn(ctx, chat.ID, message, nil)
+		if err != nil || result.Text != "Hello "+message+" tail" {
+			t.Fatalf("result=%+v err=%v", result, err)
+		}
+	}
+	if agentfixture.Count(t, fixture.Directory, "session/new") != 1 || agentfixture.Count(t, fixture.Directory, "session/resume") != 2 {
+		t.Fatal("MCP rotation did not restore the same session")
+	}
+	latest, ok := s.Get(chat.ID)
+	if !ok || len(latest.Turns) != 2 || latest.Turns[0].Reply != "Hello first tail" || latest.Turns[1].Reply != "Hello second tail" {
+		t.Fatal("canonical history mismatch", latest)
+	}
+	for _, option := range latest.AgentState.ConfigOptions {
+		if option.ID == "actual-speed-id" && option.CurrentValue != false {
+			t.Fatal("confirmed configuration lost during credential rotation", option)
+		}
+	}
+	if latest.NativeSessionID != "opaque:session/中文 value" {
+		t.Fatal("opaque session identity lost", latest.NativeSessionID)
+	}
+	for _, turn := range latest.Turns {
+		seen := map[[3]string]bool{}
+		for _, part := range turn.Parts {
+			key := [3]string{part.ID, part.Kind, part.Role}
+			if seen[key] {
+				t.Fatal("double event persistence", key)
+			}
+			seen[key] = true
+		}
+	}
+	approved := make(chan error, 1)
+	go func() {
+		result, err := a.runTurn(ctx, chat.ID, "approval", nil)
+		if err == nil && result.Text != "Hello approval tail" {
+			err = context.Canceled
+		}
+		approved <- err
+	}()
+	approvalDeadline := time.NewTimer(5 * time.Second)
+	defer approvalDeadline.Stop()
+	approvalTick := time.NewTicker(5 * time.Millisecond)
+	defer approvalTick.Stop()
+	var approvalTurn string
+approvalWait:
+	for {
+		a.liveMu.Lock()
+		current := a.live[chat.ID]
+		var pending *chatmodel.ApprovalRequest
+		if current.PendingApproval != nil {
+			copy := *current.PendingApproval
+			pending = &copy
+		}
+		a.liveMu.Unlock()
+		if pending != nil {
+			approvalTurn = current.ID
+			body, _ := json.Marshal(map[string]any{"id": pending.ID, "turn_id": current.ID, "decision": "once:opaque"})
+			if w := request("POST", path+"/approvals", string(body)); w.Code != 200 {
+				t.Fatal("production approval failed", w.Code, w.Body.String())
+			}
+			break approvalWait
+		}
+		select {
+		case <-approvalTick.C:
+		case <-approvalDeadline.C:
+			t.Fatal("production approval did not appear")
+		}
+	}
+	select {
+	case err := <-approved:
+		if err != nil {
+			t.Fatal("approved production turn failed", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("approved turn did not finish")
+	}
+	latest, _ = s.Get(chat.ID)
+	var actionCount int
+	for _, turn := range latest.Turns {
+		if turn.ID == approvalTurn {
+			actionCount = len(turn.Actions)
+		}
+	}
+	if actionCount != 1 {
+		t.Fatal("foreground approval audit lost after further output", actionCount)
+	}
+	done := make(chan error, 1)
+	go func() { _, err := a.runTurn(ctx, chat.ID, "block", nil); done <- err }()
+	deadline := time.NewTimer(5 * time.Second)
+	defer deadline.Stop()
+	tick := time.NewTicker(5 * time.Millisecond)
+	defer tick.Stop()
+	var live chatmodel.Turn
+wait:
+	for {
+		a.liveMu.Lock()
+		live = a.live[chat.ID]
+		a.liveMu.Unlock()
+		if live.ID != "" && live.Reply == "Hello " {
+			break wait
+		}
+		select {
+		case <-tick.C:
+		case <-deadline.C:
+			t.Fatal("blocking production turn did not start")
+		}
+	}
+	body, _ := json.Marshal(map[string]string{"turn_id": live.ID})
+	w := request("POST", path+"/stop", string(body))
+	if w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("stopped turn reported success")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("production stop did not wait")
+	}
+	latest, _ = s.Get(chat.ID)
+	var stopped chatmodel.Turn
+	for _, turn := range latest.Turns {
+		if turn.ID == live.ID {
+			stopped = turn
+		}
+	}
+	if stopped.Status != chatmodel.StatusStopped || !strings.HasPrefix(stopped.Reply, "Hello ") {
+		t.Fatal("partial stop history lost", stopped)
+	}
+	w = request("GET", path, "")
+	var public chatmodel.Session
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &public) != nil {
+		t.Fatal("read history failed", w.Body.String())
+	}
+	var text strings.Builder
+	for _, part := range public.Transcript.Parts {
+		if part.Role == "assistant" && part.Kind == "text" {
+			text.WriteString(part.Text)
+		}
+	}
+	if !strings.Contains(text.String(), "Hello first tail") {
+		t.Fatal("public canonical reply lost", text.String())
+	}
+	if err := s.saveACPConfigChoices(chat.ID, chatmodel.ACPConfigSettings{"expired-option-id": json.RawMessage(`"old-choice"`)}); err != nil {
+		t.Fatal(err)
+	}
+	if w := request("POST", path+"/agent/config", `{"config_options":{}}`); w.Code != 200 {
+		t.Fatal("could not clear expired saved settings", w.Code, w.Body.String())
+	}
+	if settings, err := s.acpConfigChoices(chat.ID); err != nil || len(settings) != 0 {
+		t.Fatal("explicit empty config did not clear saved choices", settings, err)
+	}
+	if result, err := a.runTurn(ctx, chat.ID, "after clear", nil); err != nil || result.Text != "Hello after clear tail" {
+		t.Fatal("cleared configuration blocked next turn", result, err)
+	}
+	before := agentfixture.Count(t, fixture.Directory, "initialize")
+	if w = request("GET", path+"/history", ""); w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if agentfixture.Count(t, fixture.Directory, "initialize") != before {
+		t.Fatal("reading history started an Agent")
+	}
+	if w = request("POST", path+"/delete", `{"unknown":true}`); w.Code != 400 {
+		t.Fatal("delete accepted unknown fields", w.Code)
+	}
+	if w = request("POST", path+"/delete", `{}`); w.Code != 200 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	var navigation Navigation
+	if err := json.Unmarshal(w.Body.Bytes(), &navigation); err != nil || len(navigation.Projects) != 1 || navigation.Chats == nil {
+		t.Fatal("ACP deletion did not return shared Navigation", w.Body.String(), err)
+	}
+	for _, listed := range navigation.Chats {
+		if listed.ID == chat.ID {
+			t.Fatal("deleted ACP chat remained in Navigation")
+		}
+	}
+	if _, ok = s.Get(chat.ID); ok {
+		t.Fatal("local chat was not deleted after cleanup")
+	}
+}
