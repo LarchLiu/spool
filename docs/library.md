@@ -31,6 +31,11 @@ Use the form; no JSON knowledge is required:
 - **Service address (HTTP)**: enter the MCP URL and, if required, a **Bearer Token**.
   Enter the token itself; Spool adds the `Bearer` prefix. Add custom request headers
   for services that use another authentication scheme.
+- **Legacy service (SSE)**: uses the same URL/header fields but preserves the SSE
+  transport. New Desktop snapshots explicitly advertise SSE storage support and
+  allow creation. With an older or unknown snapshot, only existing SSE entries are
+  editable. Agent SSE support is checked separately when selecting resources.
+  Prefer Streamable HTTP for new services.
 - **Local command (stdio)**: enter a command name or choose a local executable.
   Add arguments one at a time; spaces and empty arguments are preserved without
   shell splitting. Add environment variables when the process needs a token.
@@ -248,18 +253,30 @@ calls resolve resources on the target server without copying source credentials
 or source chat selections. Older servers without this directory extension retain
 the existing menu and hide the new MCP selection controls.
 
-### Antigravity HTTP MCPs
+### Antigravity MCPs and Skills
 
 Antigravity chats use the same project defaults, per-chat override, empty selection,
-and reset controls. Clients require the separate `library_mcp` capability and an
-explicit `transport: "http"` summary; the older `mcp` flag alone does not enable
-third-party resources. Unsupported or missing transports cannot be added, but an
-existing selection can be removed. Skills and stdio/SSE are not supported by the
-current ACP integration.
+and reset controls. Clients independently require `library_stdio`, `library_mcp`,
+or `library_sse` for an explicit `stdio`, `http`, or `sse` summary. The older `mcp`
+flag alone does not enable third-party resources. Missing capabilities disable new
+ACP paths; unsupported selections can still be removed. SSE here is the deprecated
+MCP transport, not the chat event stream. Native Codex/Claude retain existing
+stdio/HTTP behavior; Codex rejects SSE, while Claude requires explicit SSE support.
+
+`library_skills` enables **Spool MCP-backed Skills**, not native agy discovery.
+The prompt contains a bounded metadata catalog, not the complete `SKILL.md`.
+`library.skills` and `library.skill` load authorized current-revision instructions
+and files on demand, including references, executable scripts and binary chunks.
+The complete tree is materialized in an owned temporary directory without changing
+project or provider Skill directories; it is removed after confirmed process
+cleanup. Each read rechecks the live turn grant, resource selection and revision.
+The loader does not execute scripts or grant extra file/network/admin permissions.
+An invalid explicit `/library:<id>` selection fails instead of becoming a plain
+prompt. This path requires Spool HTTP MCP.
 
 Saving or browsing the directory does not connect to a server. An explicit Prepare
 clears MCPs with `session/load` and an empty list; the next message restores the
-same session with the complete current HTTP configuration. Resource or credential
+same session with the complete current MCP/Skill configuration. Resource or credential
 changes stop and wait for the old connection before restoring it. Third-party
 services receive their own credentials, never Spool's bearer, and are **not governed
 by Spool Code Mode approvals or its per-turn token revocation**. Agent modes named

@@ -4,7 +4,7 @@ Go's `agent.SessionLister` returns provider-owned session metadata through
 `ListSessions(context.Context, ListSessionsOptions)`. Transcript bodies remain
 in the provider history store. Spool applies project/worktree ownership, sharing
 permissions, exclusion of Spool-created sessions, and the latest-20 window across
-both providers after discovery. The existing 10-second refresh interval remains.
+enabled providers after discovery. The existing 10-second refresh interval remains.
 
 Only enabled providers are listed. Discovery also refreshes native metadata for
 Spool-created chats, even when sharing local sessions is disabled. Discovery runs outside the lock used by page
@@ -90,6 +90,39 @@ before closing the database.
 For large Claude histories, sampled AI titles remain provisional so they cannot
 replace a custom title confirmed by reading the complete history. Opening a chat
 also checks current tail/sidecar rename metadata independently of cached turns.
+
+## Antigravity
+
+`AntigravitySessionLister` reads metadata without starting agy. It uses
+`GEMINI_HOME` (default `~/.gemini`) and supports the current SQLite summaries and
+conversation DB layout plus legacy `.meta` sidecars. DB/WAL snapshots belong to
+the current owned temporary run; the source is not opened for writing.
+
+Only an enabled Antigravity profile participates in discovery. Shared views obey
+project/worktree and private nested-directory boundaries and are keyed by source
+path/format as well as native ID. Users with project/local-source control permission
+can continue the original chat/native session directly, without a personal copy.
+Reading history never starts agy; sending or explicit preparation revalidates the
+source and resumes/loads that session, never silently replacing it with a new one.
+
+Navigation suppresses a local counterpart only when the current viewer can see a
+canonical Spool chat with matching project, native ID, path/cwd, instance, identity,
+format and effective profile. Discovery and source handles remain intact. A prepared
+zero-turn session also has one entry once its source is located; different instances
+or private canonical chats invisible to that viewer do not hide shared sources.
+**Connect to Spool** remains an optional metadata binding via
+`POST /api/chats/native-bind` when `history_bind=true`, not a continuation prerequisite.
+External and connected views both read native records
+through ACP and the shared display projection, without a history body copy. Missing
+sources are unavailable, not empty chats or SQLite fallbacks. Live batches show
+the pre-send native prefix plus one live view, not a duplicate native tail. Known
+unconfirmed step/output writes report `pending`; missing message IDs alone do
+not block basic chat. An idle full history reload replaces the display with a
+standalone native view, without guessing actors or persisting live bodies.
+Body search and agy rewind
+are unavailable; ordinary sidebar title filtering and native full fork remain.
+dsh/OpenCode readers are future entry points; Codex/Claude remain unchanged. See
+[Antigravity history and binding](agent-session-history.md#antigravity-native-history-and-binding).
 
 ## Native archive actions
 

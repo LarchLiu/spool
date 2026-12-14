@@ -1,6 +1,6 @@
 # 通用 ACP Agent 接入设计
 
-状态：通用 ACP 公共契约与首个内置 `acp:antigravity` profile 已接线，包含生产分发、ACP 自有持久历史、动态配置及 Desktop／Web/PWA／Android 入口。agy 已接入第三方 HTTP 资源库 MCP。实施仍按 **通用 ACP → Antigravity／agy → DeepSeek Harness／dsh → OpenCode** 分步推进，dsh／OpenCode 尚未注册。真实 agy 已完成隔离握手与未登录认证门控，真实登录后的模型流程未验收。Codex／Claude 原生后端保持兼容；下文未开放的高级能力仍是后续设计。
+状态：通用 ACP 公共契约与首个内置 `acp:antigravity` profile 已接线，包含生产分发、动态配置、唯一原生权威历史及 Desktop／Web/PWA／Android 入口。agy 支持显式元信息绑定、第三方 stdio／HTTP／SSE 资源库 MCP、MCP-backed Library Skills 和按能力开放的 rename／完整 native fork；暂不支持正文搜索或 agy rewind。按 **通用 ACP → Antigravity／agy → DeepSeek Harness／dsh → OpenCode** 推进，dsh／OpenCode 尚未注册，reader 是后续入口。Codex／Claude 原生后端保持兼容；真实模型流程需独立验收，不用 SDK 类型或 fixture 代替。
 
 三种 Agent 的独立接入细则：
 
@@ -46,7 +46,7 @@ Desktop／Web/PWA／Android → Spool API → 上述服务端适配器
 | `internal/agent/runner.go`、`process.go` | AgentRunner、CLIRunner、进程生命周期 | 保留兼容入口，向独立 ACP runner 分发 |
 | `internal/workspace/registry.go` | CLI 设置、发现和模型 catalog | 注册 ACP profiles，返回能力和就绪状态 |
 | `internal/workspace/composer_api.go`、`message_queue.go` | 权限、命令、队列与 steering | 按有效能力校验，不套用原生二选一分支 |
-| `internal/workspace/history_*.go` | 历史投影、分页、详情与授权 | 增加 ACP 自有历史来源，不改变原生读取 |
+| `internal/workspace/history_*.go` | 历史投影、分页、详情与授权 | 增加原生 → ACP → 公共投影入口，保留 Codex／Claude 原生读取 |
 
 当前内部内核的实现分层：
 
@@ -68,9 +68,9 @@ internal/agent/
 └── acp_approval.go # 精确 permission option 和失效审批处理
 ```
 
-`ACPRunner` 保持独立，显式组合 `Runner` 持有 native 与 ACP 实例并统一准入；原生可选接口显式转发，不通过匿名嵌入让 ACP 误调用 native 方法。支持 session/new、存活多轮、显式 prepare，以及 profile／Agent 允许的 resume／load；媒体、elicitation、fs／terminal、Skills、fork、rewind、steering 和外部 list 尚未开放。模型与 thought level 使用真实配置而非 native 白名单，系统提示、附加写目录及强制隔离工作流明确拒绝。`BeforeTranscript` 在配置应用后、真正提交 prompt 前重新检查。
+`ACPRunner` 保持独立，显式组合 `Runner` 持有 native 与 ACP 实例并统一准入；原生可选接口显式转发，不通过匿名嵌入让 ACP 误调用 native 方法。支持 session/new、存活多轮、显式 prepare，以及 profile／Agent 允许的 resume／load；MCP-backed Skills、rename 和完整同 Agent native fork 已接线；agy rewind 因原生 step／cursor 映射不可靠而关闭。媒体、elicitation、fs／terminal、agy 原生 Skill 临时 discovery、逐回合 fork、steering 和外部 list 尚未开放。模型与 thought level 使用真实配置而非 native 白名单，系统提示、附加写目录及强制隔离工作流明确拒绝。`BeforeTranscript` 在配置应用后、真正提交 prompt 前重新检查。
 
-`workspace/acp_store.go` 以独立 SQLite 表和私有正文／工具 DTO 持久化 canonical observer 流、原始实体归属、终态和审批审计；`acp_config.go` 保存用户显式确认的选择，重建时重新验证。Run.emit 只是前台兼容视图，不双写；ACP 读取／完成／停止不走 native locator，不清正文，重启后仍可查看。
+workspace 只持久保存必要的 session／profile／cwd 绑定、状态、操作者归属、审批审计和显式确认配置；重建时重新验证选择。ACP prompt、reply、thinking、工具正文和完整 transcript 不另存 Spool SQLite／JSONL。`OnEvent` 是完整实时事件权威，`Run.emit` 仅为前台兼容视图；正文投影和运行 overlay 保存在有界内存。所有 agy 聊天历史从原生 reader 恢复，重启后的正文只依赖原生记录。
 
 协议层与 Agent 特例分离。Go 服务端承载传输，不引入常驻 Bun／Node 中间代理；某个第三方 CLI 自己需要的运行时属于该 Agent 的安装前提。
 
@@ -86,19 +86,21 @@ ACP 不进入 Codex／Claude 的协议 switch 默认分支。生命周期入口�
 
 | 功能层 | SDK | Spool 内部宿主 | 公共 Desktop／Web/PWA／Android |
 | --- | --- | --- | --- |
-| 文本、工具、审批、取消、多轮 | typed API 与传输 | 已接线、canonical 持久历史 | 首批 Antigravity 已接线 |
+| 文本、工具、审批、取消、多轮 | typed API 与传输 | 已接线、原生权威历史与瞬态投影 | 首批 Antigravity 已接线 |
 | 多计划 items／Markdown、替换／删除、usage | typed 更新与有界快照 | `ACPState` 内部事件／结果 | 专用计划／usage UI 未开放 |
-| 标题、boolean／select／speed | typed 方法与配置状态 | 可信 Go 入口／profile 默认值 | 动态 select／boolean／speed；rename 未开放 |
+| 标题、boolean／select／speed | typed 方法与配置状态 | 确认标题／动态配置 | 动态 select／boolean／speed；rename 按能力开放 |
 | 认证状态 | 连接级 typed 快照、显式 status／logout | 仅按需 status，不保存账号到聊天 | 安全的认证需要状态；不自动登录／退出 |
 | 子 Agent、会话间消息、session 工具内容 | 受限状态树与 partial 合并 | 稳定 chat hooks、跨 Run 归属 | 共享任务卡与独立后台审批 |
-| quota、options、cursor、fork、rewind | 显式 unstable；rewind 需本地历史协调器 | 不启用 | 未开放 |
+| cursor、fork、rewind | 显式 unstable；有序 rewind 协调 | 原生完整 fork／可靠映射门控 | 完整 fork 按能力开放；agy rewind=false |
+| quota、options | 显式 unstable 类型 | 不启用独立控制 | 未开放 |
+| Library MCP／Skills | stdio／HTTP／SSE union | transport 门控／按需 loader | 分能力选择 MCP／MCP-backed Skills |
 
 计划与 usage 不伪装成正文／工具；内部 `AgentEvent`／`AgentResult.ACPState` 不序列化，不新增 public SSE 或 Chat 字段。SDK 的 root／child 各自保留 usage，不重复汇总已包含 child 的父费用。标题使用 Agent 返回的规范化值；speed 使用实际 configId，不能通过配置提升宿主权限。
 
-子 Agent 的完整契约包括父 prompt 返回后持续的 parent／child 文本、工具与审批，以及跨回合复用。内部宿主通过稳定 chat hooks 接收完整 session 流；只用 `Run` callback 的旧调用仍不声明 subagents。rewind 必须删除本地未上报 prompt、entities 和失效 cursors；虽然已有 ACP 自有持久正文，该协调流程尚未接线，Spool 仍不声明或自动调用，SDK 协调 hook 不替代业务历史存储。
+子 Agent 的完整契约包括父 prompt 返回后持续的 parent／child 文本、工具与审批及跨回合复用。稳定 chat hooks 接收完整 session 流，只用 Run callback 的旧调用不声明 subagents。SDK 保留有序 rewind 协调，但公共 agy rewind=false；只有可靠的原生身份／cursor 映射才能开放，SDK hook 不替代业务授权或自动触发操作。
 
 - **SDK**：协议类型、结构化错误、通用 Client、有界 session registry、有序通知／响应、异步反向请求及连接清理。Client 身份和能力显式配置，不硬编码 Spool 或某个 Agent；默认 capability 仍为空。
-- **Spool 宿主**：可信 profile、启动命令与环境、owned 进程、chat／回合所有权、审批和 grants、MCP token、秘密脱敏、事件投影、持久历史及公共分发。SDK 支持某项方法不代表宿主已授权或开放对应能力。
+- **Spool 宿主**：可信 profile、启动命令与环境、owned 进程、chat／回合所有权、审批和 grants、MCP token、秘密脱敏、原生历史适配与瞬态事件投影、必要元信息及公共分发。SDK 支持某项方法不代表宿主已授权或开放对应能力。
 - **Agent 连接器**：agy、dsh、OpenCode 和其他兼容 Agent 复用同一 SDK，各自维护启动／认证／配置／能力差异；Codex／Claude 保留原生连接器。独立模块不等于这些 Agent 已完成真实接入。
 
 通知屏障保证此前通知先于响应交付，但 prompt 完成不代表异步审批已结算。`PreparedRequest` 允许宿主在有序分发时捕获原回合；`Run` 异步执行，`Done` 在执行结束且回复写出或连接失效后结算宿主资源。
@@ -127,7 +129,7 @@ SDK 是父子拓扑与 child mutation 门控的唯一来源：先宣告 child，
 
 已有工具状态仅在明确工作结果时显示完成／失败／停止／拒绝；stop reason 保留内部快照。`TaskProgress.work_state` 仅由 ACP 填写，零值维持 Codex／Claude 原生行为。Desktop 使用共享 Web UI，Android 原生任务卡使用同样语义；保留 `ParentID`，但不新增嵌套树形 UI。
 
-公共 App 在首次启动前装配上述 hooks，首批只注册 Antigravity；parent／child 的脱敏实体与任务卡进入自有存储。子会话持久恢复和 rewind 尚未开放，真实 agy 的标准 subagents 流仍需登录后的独立验收，dsh／OpenCode 尚未接入。
+公共 App 首次启动前装配上述 hooks，首批只注册 Antigravity；parent／child 的脱敏实体与任务卡保存在有界实时状态中，不持久化为第二份历史。agy rewind 和独立子会话持久恢复未开放；真实 agy subagents 流仍需独立验收，dsh／OpenCode 尚未接入。
 
 ## 3. Agent 身份与注册
 
@@ -135,9 +137,10 @@ SDK 是父子拓扑与 child mutation 门控的唯一来源：先宣告 child，
 
 - 注册表只注册默认关闭的内置 `acp:antigravity`；格式合法不等于 registered／enabled／installed。发现只做有界 initialize，不创建／恢复项目 session。
 - 新客户端使用 `X-Spool-Client-Capabilities: agent-profiles-v1`，SSE／WS 使用 `agent_profiles=1`；响应设置 Vary。旧客户端只收到 native 可操作目录／导航／聊天，直接访问 ACP 返回 `409 agent_profiles_required`。标识不是权限凭证。
-- `GET /api/chats/:id/agent` 只读状态；`POST /agent` 与 `/agent/config` 经严格 JSON、CSRF、CanControl 后显式准备／恢复／配置。空／默认新字段省略；boolean false 保留。
-- Spool 自身 HTTP MCP 每轮新令牌，准备时仅握手，prompt 提交前复核再激活，结束永久撤销。agy 同时接入第三方 HTTP ChatLibrary MCP，保留项目默认／聊天覆盖和资源修订；第三方凭据不使用 Spool bearer，不受 Code Mode 审批约束。Skills、stdio／SSE 发送前明确拒绝，不静默丢弃。
-- 本地 delete 先 `StopAndWait` 确认清理，只删除 Spool 记录，不承诺删除 Agent 原生存档。rename／archive／native 转换／fork、媒体、steering 和强制只读工作流未开放。
+- `GET /api/chats/:id/agent` 只读状态；`config_catalog` 门控 `GET /api/agents/config`，按用户／project／cwd／profile／版本预取已确认目录或无当前值的候选。冷目录显示 Agent 默认，可直接发送；不以隐式 prepare 获取目录。`POST /agent` 与 `/agent/config` 经严格 JSON、CSRF、CanControl 后显式准备／恢复／配置，准备与清除保存配置置于已有聊天标题菜单，不在正文／草稿常驻连接管理区域；模型／thought／speed 在模型菜单，权限配置／执行 mode 使用独立权限入口，复用 native 的位置、盾牌和弹层；两个入口共享目录与完整草稿，分区操作不清除另一分区选择。空／默认新字段省略；boolean false 保留。
+- agy 原始 Local 会话按项目／来源实际控制权限直接继续原 chat/native ID，不强制绑定个人行。读历史保持无 CLI；发送／准备复核来源身份与登录，不能回退新会话。同来源两入口互斥执行；导航在当前查看者可见的完整来源匹配下抑制副入口，不删除原始记录。零回合 prepared session 保持合法空数组合同，首次客户端快照须统一验证。
+- Spool 自身 HTTP MCP 每轮新令牌，准备时仅握手，prompt 提交前复核再激活，结束永久撤销。agy 接入 stdio／HTTP／SSE ChatLibrary MCP，分别由 `library_stdio`／`library_mcp`／`library_sse` 门控；第三方凭据不使用 Spool bearer，不受 Code Mode 审批约束。`library_skills` 只开放 Spool MCP-backed 按需 loader，不冒充 agy 原生 discovery；未知／失效选择发送前拒绝，不静默丢弃。
+- 本地 delete 先 `StopAndWait` 确认清理，只删除 Spool 记录，不承诺删除 Agent 原生存档。rename 等待 SDK 确认；完整 fork 创建新 native ID 并独立验证，只复制必要元信息。agy rewind=false，三端按能力隐藏；native archive／转换、逐回合 fork、媒体、steering 和强制只读工作流未开放。
 - federation 当前仅广告 native 可委派目录，明确拒绝 ACP 委派；完整 ACP federation 目录／历史协商仍是后续项。
 
 ### 3.1 稳定身份
@@ -259,7 +262,7 @@ SDK 是父子拓扑与 child mutation 门控的唯一来源：先宣告 child，
 | plan update | 内部 `ACPState` 已支持 items／Markdown 替换与删除；公共展示在三端完成相应 UI 后开放 |
 | usage／cost 信息 | 按实际字段和作用域保存；不能把账户额度、context usage、单轮用量混为一谈 |
 
-稳定的 Spool turn／part ID 由服务端生成并持久化。若 Agent 提供 message ID，保留映射；没有 ID 时用连接代次、回合和已持久化的分段序号生成，不能依赖消息文本或刷新次数。
+原生历史 turn／part ID 以 provider／instance／native session／step／kind／role 的确定性命名空间生成，工具优先保留真实 callID。实时 ID 保持连接代次和实体归属；合成 step-N 不冒充 ACP message／cursor，不套用 JSONL offset，也不按正文／时间猜配。转换和投影不持久保存正文。
 
 response 与 update 分开处理；parent response 不结算子任务。前台结束在 admission 锁内 detach 原 owner，再取消其 context、等待已接受审批并生成最终快照；此后新事件归 chat 观察器，已知旧工具／消息不会迁给下一 Run，已返回的 `AgentResult` 不再回写。恢复 replay 与新 prompt 有明确阶段，不能把 replay 当作新回答或重复写入用户输入。
 
@@ -279,15 +282,15 @@ subagents 使用明确的状态契约和独立观察器，而不是依据一段�
 | 图片／音频／embedded context | 按声明和适配验证开放，不支持则提交前阻止 |
 | MCP | 按 transport 能力和注入就绪验证开放 |
 | load／resume／list／close | 可选、独立门控，不推断为同一个能力 |
-| fork／精确历史锚点 | 后续扩展，标准能力与私有精确锚点分别验证 |
-| steering | 首版保持排队；后续必须确认真正消费，而非仅写入成功 |
-| Skills | 保留原生发现与通用 MCP 能力，临时 Skill 物化单独适配 |
+| fork／精确历史锚点 | 完整同 Agent native fork 已接线；agy rewind 因缺少可靠原生映射而关闭，逐回合 fork 未开放 |
+| steering | 保持排队；没有已确认接口时不以第二次 prompt 冒充 |
+| Skills | Spool MCP-backed 临时树／按需 loader；agy 原生 discovery 不冒充 |
 | 强制只读审查／隔离会议处理 | 默认不可用，`StageReadOnly` 等请求必须在启动前拒绝 |
-| 原生归档／删除／重命名／固定 | 不伪造；分别验证原生操作的副作用与一致性 |
+| 原生归档／删除／重命名／固定 | rename 确认 SDK 标题；delete／pin 是 Spool 本地操作，不冒充 native archive |
 
-config options 保存 option ID、value、类别、候选项、当前值及作用域。model／thought level 可投影到既有选择器，其他选项在通用配置区展示；不把所有“mode”都命名为权限模式。
+config options 保存 option ID、value、类别、候选项、当前值及作用域。model／thought level／speed 投影到模型选择器，权限配置与执行 mode 展示在独立权限入口，未知配置保留为 Other settings。模型与权限复用各自原生选项行；thought level 的 select 使用列表外的等级区域，以真实 choice name／value／顺序驱动，不移植 native effort 枚举，不将缺失或未知值自动选为首档；boolean 与分组仍按真实 schema 展示。正常模型／thinking／权限菜单不显示顶部“设置草稿 → Agent 默认”，聚焦选项，不堆叠说明或清理风险提示，不新增折叠说明区。权限只展示真实 choices；未选摘要为 Default，不假选默认项；真实 Default 使用原 config ID／value，stale 的“清除选择”仅清本地权限草稿；必要状态简洁展示，权限选择成功关闭、失败保持。category 优先，缺失／other 时只能由有官方契约证据的精确 profile＋ID 适配，不从任意名称、描述或值猜权限。两个入口只过滤展示，共享完整目录、待提交选择与确认值；分区保存或恢复默认不能丢弃其他分区。执行 mode 仍是 Agent 行为，不命名成宿主权限，也不转换为 native permission_mode。
 
-按当前 session 返回的值校验并等待 Agent 确认后更新 UI。模型／选项目录缓存按 profile、项目 cwd、认证上下文和配置修订隔离；全局 catalog 只提供候选或历史快照，不能覆盖项目／会话的实际目录。全局发现不在任意目录偷偷创建会话以获取配置。
+按当前 session 返回的值校验并等待 Agent 确认后更新 UI。模型／选项目录缓存按 profile、项目 cwd、认证上下文和配置修订隔离；全局 catalog 只提供候选或历史快照，不能覆盖项目／会话的实际目录。Desktop 私有本机设置快照为每个 Agent 提供一份最新有效的缓存模型列表，按真实模型 ID 去重，不按项目分组，也不合并旧目录。真实会话返回新目录后更新缓存展示；快照仅包含模型 value／name／group，不返回项目、操作者、cwd、会话 ID、确认值、正文或凭据，不设置全局默认模型；普通 HTTP Agent 目录不附加这些宿主数据。Web/PWA 与 Android 不新增本机管理页。全局发现不在任意目录偷偷创建会话以获取配置。
 
 恢复时重新验证旧值；选项移除或改名明确提示，不能静默选择更高权限。空目录、尚未发现、认证缺失和发现失败必须区分。
 
@@ -321,41 +324,39 @@ Agent 内部工具的文件／网络访问由宿主安装信任和 Agent 原生�
 - token 留在宿主与 Agent 通道，不进入客户端响应、Spool 自有历史、诊断或持久化 CLI 配置；沿用当前回合授权边界，回合结束／停止后不再允许业务调用。
 - 第三方 Agent 可能自行保存 session 参数，不能承诺其原生存储永不记录秘密；采用受限凭据、失效／撤销和单独兼容评估。
 - session 级 MCP 配置发生变更时在空闲处重建连接或使用已验证动态接口，不在运行中扩大权限。
-- 工具可用不代表 Skill 临时注入可用；不能将 Skills 的完整指令偷偷作为普通用户消息添加到历史。
+- MCP 配置为严格 stdio／HTTP／SSE union：stdio 不带 wire `type`，使用 command／args／env 数组；HTTP／SSE 需要 Agent 显式 transport 能力。各 session entry point 统一验证，不混合字段，不拼 shell。
+- 工具可用不代表原生 Skill discovery 可用。Spool MCP-backed Skills 完整物化文件树及执行位，prompt 只带有界 metadata catalog 和 loader 指令；`library.skills`／`library.skill` 每次复核当前 turn、选择、revision 和真实 grant。正文／脚本／二进制按需分块读取，不执行脚本、不增加宿主权限；不能将完整 Skills 指令偷偷作为普通用户输入保存。
+- 资源／凭据／Skills revision 和实际配置参与恢复复用键；旧进程停止并确认清理后才删除物化树。Prepare 使用 load 的显式 MCP 空数组，避免 resume 的省略字段残留资源。
 
-## 9. 历史、发现与搜索
+## 9. 原生历史、发现与绑定
 
-分开三件事：Spool 已记录的会话、Agent 外部原生历史、恢复执行。
+### 9.1 唯一原生权威与公共投影
 
-### 9.1 Spool 自有 ACP 历史
+持久历史来自 Agent 自身记录，不来自 Spool 的 ACP 正文表。读取链路是 **原始 history → SDK ACP 表示 → 公共展示投影 → model／前端**，实时 ACP 事件复用同一消息／工具展示核心。转换只在有界内存内执行，不启动 CLI、不 load／resume／prompt，不触发业务 hooks 或历史正文写入。SDK 仅依赖标准库，不引入 provider DB、Spool 业务或 model 依赖。
 
-以 SQLite 中规范化 turn／message／part 记录作为唯一展示来源，增量持久化输入、文本段、工具状态、审批审计、终态及必要的原生 ID 映射。历史分页沿用既有聊天授权与不透明 cursor。
+Spool 只保存 session／profile／cwd 关联、配置、状态、step 身份、操作者和审批审计等必要元信息；运行 overlay 保持 session／generation／owner 归属，不将晚更新迁入下一回合。正文展示不依赖精确归属：未接管的实时批次只显示发送前原生前缀与实时回合，不追加原生尾部副本；baseline 只作展示分界。agy 的 canonical `messageId=step-<idx>` 经非 replay、root session、固定 owner、成功原生投影及唯一一致归属检查后提供身份依据，不按正文、时间或唯一新步骤猜操作者。
 
-保存 profile 身份、原生 session ID、连接／历史代次、配置来源和版本信息，不保存秘密或完整环境。实时状态与持久化历史采用同一投影；部分输出在异常退出后仍应可读。
+自动接管还须确认完整快照、原生终态、实时结束、最新消息／思考／工具正文覆盖及读取期间 generation／内存修订不变；wire 身份不是完整落盘证明。已知 step／输出未确认显示 pending，缺少 messageId 本身不阻塞基本聊天，也不强制 pending。空闲显式完整 GET/history 返回独立原生视图，不追加实时正文；有界未确认内存保留，但已替换视图不被后续普通快照／新发送复活。实时批次 source_id 稳定，切换来源原子替换，三端拒绝旧页；分页不触发整体切换。重启后只读原生记录。Spool 不创建历史正文表或全文索引，也不通过 JSONL 镜像或 metadata JSON 保存正文。
 
-新连接若 replay：明确标记恢复阶段，只填补可证明缺失的记录。没有可靠锚点时不能仅按文本猜测去重；保持已有历史权威，阻止重复回放成为新回合。
+全部 agy 聊天——外部 Local、新建、已绑定——均走原生 SQLite／protobuf reader，再转 ACP 和公共展示。原生 step 与 ACP cursor 身份明确区分；locator 验证有效 profile 环境、instance／identity、native ID 与 cwd，同 ID 多候选／来源冲突拒绝。源 DB／WAL 使用 owned 私有一致性快照，源文件只读。missing／unavailable／partial／pending 分别报告；缺源不静默显示空聊天，不建立 Spool 正文副本。查看、分页、工具详情不取得执行会话所有权。
 
-浏览、分页和搜索 Spool 已记录的 ACP 历史，不启动推理、不 resume／load Agent。不能为了展示聊天而拿执行会话所有权。
+### 9.2 外部发现与元信息绑定
 
-### 9.2 外部原生会话
+发现遵守项目／worktree、共享及归属检查；只读权限不等于恢复／执行权限，不能仅凭相同 session ID 替换来源。agy reader 本轮实现；dsh／OpenCode 后续接各自 reader，复用原生 → ACP → 公共投影入口。无 reader 的 ACP profile 只有实时交互，不默认建立持久正文存储；Codex／Claude 原生连接器不变。
 
-`session/list` 仅在声明和兼容验证通过时用于元数据发现，仍应用项目目录／worktree、共享和归属检查；不能仅凭相同 session ID 读取另一项目的会话。发现路径不创建／恢复执行会话，不注入正在使用的业务 MCP grant；若 Agent 在发现阶段要求未授权交互，明确返回不可用，不自动批准。
+外部 agy local_session 按实际项目／本地共享控制权限直接续聊，沿用原行／native ID／cwd；读取权限不自动授予执行权限，发送前后复核登录和来源，运行投影不能被 Local 只读历史遮蔽。同来源连接互斥但不锁外部 CLI。`POST /api/chats/native-bind` 仅作可选服务端元信息绑定保留，普通聊天 UI 不暴露“接入 Spool”按钮，只有 history_bind=true 才开放该接口，body 仍为 `{project_id,source_id,source_version}`；opaque source 不暴露宿主路径，不新增空／默认字段。提交前复核当前登录、可读来源、项目创建权、版本和 profile／cwd／identity，绑定幂等且不启动 Agent。Prepare／继续仍为显式执行动作，恢复失败不能偷偷新建。
 
-通用 ACP 不提供通用磁盘 parser。外部会话的只读详情需要 Agent 专属 reader；没有 reader 时只能展示可发现的元数据，并对显式“继续会话”另行说明恢复操作。不能把后台 load/replay 伪装成无副作用的只读查看。
-
-Codeg 的参考点是“原生 parser＋自有 transcript＋数据库”，而非认为接入 ACP 就自动获得全部 CLI 历史。Antigravity、dsh、OpenCode 的原生 reader 都属于独立后续阶段，分别见各 Agent 文档；不因某个 Agent 已有参考 reader 就承诺其当前存储格式已经兼容。
+native_history 保持 source_id／version／status／skipped_steps?，新增 pending 表示原生写入未确认。源删除后即不可用，重启只读取原生记录。详见[agy 原生历史与限制](acp-antigravity.zh-CN.md#6-历史与当前未开放能力)。
 
 ### 9.3 搜索
 
-首版让 ACP 已记录会话进入现有元信息查询／列表，不把接入 ACP 与新建全站全文搜索绑定。
+暂不支持 agy 历史正文搜索，不广告 history_search；三端移除全文按钮、弹窗、请求及专用定位状态，保留普通 sidebar 标题筛选。不创建正文索引或注册正文搜索 API。
 
-若以后增加正文搜索，独立设计规范化文本索引、权限过滤、增量更新、删除与未完成索引提示；不为每次搜索调用 Agent 或模型。Codeg 的 FTS5 trigram 方案可参考，但不是 ACP 接入前提。
+### 9.4 完整 fork 与 rewind 门控
 
-### 9.4 恢复、fork 与转换
+完整 native fork 先停止源连接，在独立短命连接 initialize → load 原 session（MCP 空数组）→ unstable fork，不 prompt。新 native ID 独立定位和验证，只复制必要配置、项目／cwd 和资源选择元信息，不复制 DTO／实体正文、源 path、collaborators／审批／grants 或无证据的 actor 映射。remote_created_local_unsaved 明确表示远端已创建但本地保存失败，不盲重试或偷偷删除远端；逐回合／逐游标 fork 和跨 Agent 转换未开放。
 
-显式继续已有 ACP 会话时，按有效能力选择已验证的 load／resume 路径；认证失败、会话不存在、版本不兼容分别处理。不可恢复时保留原聊天，提示用户选择新会话，不能自动 `session/new` 后声称无损恢复。
-
-精确 fork 必须验证锚点语义与版本；基础 fork 能力不保证任意历史轮次分叉。跨 Agent 转换、原生后台任务恢复及高保真迁移不属于首版。
+agy rewind 本轮明确关闭：原生 step／ACP cursor 尚无可靠映射，后端 rewind=false，GET／POST 在调用 runner 前拒绝，客户端未暴露 rewind UI。SDK／runner 的协议支持保留，但不能据此广告公共功能；其他无可靠 reader／映射的 ACP profile 同样不承诺持久历史回退。工作文件不回滚，Codex／Claude 不受影响。原生后台任务恢复、steering／native archive 仍未接线。
 
 ## 10. 三端一致性
 
@@ -379,7 +380,7 @@ Codeg 的参考点是“原生 parser＋自有 transcript＋数据库”，而�
 | 阶段 | 内容 | 出口条件 |
 | --- | --- | --- |
 | A：通用内部内核 | 独立 SDK、有界传输、owned 进程、文本／工具、审批、停止、HTTP MCP 参数；内部计划／usage／标题／配置；可信 chat hooks 与跨 Run subagents／消息／任务卡；SDK unstable 显式装配 | mock 契约、lifecycle race、跨端任务卡和原生回归；不注册公共 backend／API，不宣称持久正文、真实 Agent 或 rewind 可用 |
-| B：公共契约与 agy | 公共注册／显式分发、opaque session 绑定、ACP 正文持久化／只读历史、跨 runner 所有权、三端升级协商；再接入 agy 启动、认证、选项、MCP 与显式恢复 | 原生请求不变；三端不误标 Agent；真实 dispatcher／grants 验收；agy 在隔离环境完成独立短流程 |
+| B：公共契约与 agy | 公共分发、opaque session 元信息绑定、原生 → ACP → 公共投影历史、瞬态运行 overlay、跨 runner 所有权和三端升级协商；agy 启动、认证、配置、MCP 与显式恢复 | 原生请求不变；三端不误标 Agent；真实 dispatcher／grants 与原生只读／不保存正文合同验收 |
 | C：dsh | 复用公共层，接入 `--profile acp`、app launcher、Harness 配置、模型／effort、媒体拒绝和恢复差异 | dsh 独立完成认证、多轮、审批、MCP、停止与已开放恢复能力验收 |
 | D：OpenCode | 复用公共层，接入 `opencode acp`、认证分支、primary Agent、同 cwd MCP、配置与恢复 | OpenCode 独立验收；child／表单等扩展另行门控 |
 | E：通用扩展 | 管理员自定义 profile、更多媒体／命令与表单 | 不改公共传输即可增加 profile；各扩展按能力与三端支持门控 |
@@ -412,7 +413,7 @@ Codeg 的参考点是“原生 parser＋自有 transcript＋数据库”，而�
 1. **高能力声明、低实际兼容性**：分离 advertised 与 verified，不提前开放高风险能力。
 2. **身份与旧客户端二选一假设**：显式支持协商，三端同步，不伪装 Agent。
 3. **原生可选接口在包装后丢失**：保留兼容入口并加原生行为回归。
-4. **历史读取与执行恢复混淆**：自有记录只读；外部 reader 与 load／resume 独立。
+4. **历史读取与执行恢复混淆**：原生 reader 只读，metadata 绑定与 load／resume 独立；缺源不可用，不建立正文副本。
 5. **宿主回调扩大权限**：首版不宣告 fs／terminal；强制只读工作流默认拒绝 ACP。
 6. **运行中输入与 fork 私有扩展**：首版排队，高级能力逐项验证。
 7. **CLI 升级影响能力／认证／存储**：记录实际版本与 profile 修订，重发现且保留可读历史，不自动升级。

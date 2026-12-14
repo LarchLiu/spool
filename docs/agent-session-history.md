@@ -29,6 +29,81 @@ indexing its history. An initialization hint or a recorded directory does not
 change the configured execution directory or grant file access; file requests
 still apply the project's existing workspace and permission checks.
 
+## Antigravity native history and binding
+
+Native Antigravity SQLite/protobuf records are the **only persistent authority**
+for all agy chats: external local views, Spool-created chats and connected chats.
+The read path is **native history → SDK ACP representation → shared display
+projection → client**; live ACP output uses the same projection with bounded,
+transient state. Spool stores necessary session/profile/cwd bindings,
+configuration, status, actor metadata and approval audit, not completed prompts,
+replies, thinking, tool bodies or a transcript mirror.
+
+The reader supports current summaries/conversations and legacy
+`antigravity-acp` metadata, using read-only owned snapshots of DB and live WAL.
+It does not modify source DB/WAL/SHM or start/load/resume/prompt an Agent.
+Malformed, unknown or oversized steps report partial history. Source identity,
+profile, cwd and project/worktree permissions are checked for each view; native
+steps are not JSONL offsets or automatically ACP cursors.
+
+Users with project/local-source control permission can continue an external view
+directly, retaining its chat ID, native ID and cwd. Reading remains side-effect-free;
+sending or explicit preparation rechecks login, sharing, effective profile, source
+identity and cwd before resuming/loading, never silently creating a new session.
+Live projection and confirmed configuration apply to the original row without
+changing its owner. Two Spool entry points for one verified source cannot hold
+concurrent execution connections; this does not lock an external CLI.
+
+**Connect to Spool** remains an optional metadata binding, gated by
+`history_bind=true`, not a prerequisite for continuation. `POST /api/chats/native-bind`
+takes only `{project_id,source_id,source_version}`, never a host path or default
+feature key. The response is `{chat,binding:{status,skipped_steps}}`. Bindings are
+idempotent and recheck readable source, project creation permission, version and
+identity before commit. Viewer-scoped navigation hides only a fully verified local
+counterpart of a visible canonical chat; it does not delete sources or globally
+merge equal native IDs. A prepared zero-turn native history is a valid empty chat,
+with arrays for `turns` and `transcript.parts`, not null. First SSE/GET snapshots
+are validated before they enter client state.
+
+`native_history` retains `source_id/version/status/skipped_steps?`.
+`pending` means a native write is unconfirmed, `partial` describes unread steps,
+and `unavailable` means a missing/unreadable source. Source removal makes history
+unavailable, including after restart: no Spool transcript mirror or silent empty
+chat. Spool does not create history body tables or full-text indexes.
+
+Body display does not depend on precise actor attribution. While a live batch
+remains, the snapshot contains the native prefix captured before sending plus
+live turns, not an additional native copy of the tail. The step baseline is a
+display boundary, never evidence of ownership. Missing `messageId` alone does not
+force `pending` or prevent basic chat.
+
+Canonical `messageId=step-<idx>` from non-replay, root-session messages with a fixed
+foreground owner supplies metadata-only evidence. Every observed step must have
+been displayed by the native projection, refer to one native turn and have no
+competing claims. Matching text, timing or a unique new user step cannot assign
+an actor. Automatic handoff also needs a complete snapshot, a native terminal
+state, a finished live turn and coverage of the latest message/thinking/tool
+output, with unchanged live generation and memory revision during the read.
+Identity is not evidence that the body has flushed; known incomplete output stays
+`pending`, while malformed or clipped history remains `partial`.
+
+An explicit idle full `GET /api/chats/:id/history` returns a standalone native
+view, without appending live bodies or assigning actors without evidence. The
+unconfirmed bodies remain bounded in memory, but subsequent snapshots/new sends
+do not resurrect their replaced display. Paging does not trigger this switch.
+Live batches have a stable transcript source ID; switching to native changes it
+and advances the in-memory client snapshot version so all clients atomically
+replace the view and reject old snapshots/pages. The transport version does not
+replace persistent `updated_at` in commit checks or change stored conversation
+activity merely by reading history. Transient bodies and view choices do not
+survive restart.
+
+agy body search is unsupported; dedicated buttons, dialog and requests are removed
+while ordinary sidebar title filtering remains. ACP profiles without readers have
+live interaction only, not persistent history. dsh/OpenCode readers are future
+entry points; Codex/Claude are unchanged. See
+[Antigravity setup and limits](acp-antigravity.zh-CN.md).
+
 ## Tool items
 
 `internal/agent/codex_items.go` converts one native Codex tool item into a call
@@ -241,6 +316,27 @@ chat. Clients omit it when forking the complete conversation. Codex uses native
 including new message UUIDs and `forkedFrom` provenance. Both operations preserve
 provider records without sending a model prompt. Claude forks start without
 file undo history or copied subagent processes.
+
+## ACP conversation operations
+
+ACP rename and complete same-Agent fork are independently capability-gated.
+Rename waits for the Agent's title confirmation. Complete forks use the heading/menu,
+not the per-reply icon: `POST /api/chats/{id}/fork` sends only an optional matching
+`backend`, without model, effort or nonempty `turn_id`. It stops the parent
+connection, loads the original session on a short-lived connection, and performs
+the native full fork without a model prompt. The new native session is independently
+located and verified. Spool copies necessary configuration, project/cwd and resource
+selection metadata, not history bodies, source paths, grants, approvals,
+collaborators or unproven actor mappings. `remote_created_local_unsaved` means the
+native fork exists; do not retry blindly or automatically delete the remote session.
+
+**agy rewind is disabled**: native steps cannot yet be reliably mapped to ACP cursors.
+The server advertises `rewind=false` and rejects GET/POST before invoking the runner;
+clients do not expose rewind UI. SDK/runner protocol support
+remains for future reliable mapping, not as an enabled public feature. Other ACP
+profiles without reliable readers/mapping cannot promise persistent-history rewind.
+Working files are not restored. Codex/Claude are unaffected. Turn/cursor-specific forks, cross-Agent
+conversion, steering and native archive remain unsupported by the ACP host.
 
 ## Verification
 

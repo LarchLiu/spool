@@ -26,6 +26,9 @@
 - **服务地址（HTTP）**：填写 MCP URL；需要认证时，在 **Bearer Token** 密码框中
   填写 Token 本身，Spool 自动添加 `Bearer` 前缀。使用其他认证方式的服务可以添加
   自定义请求头。
+- **旧式服务（SSE）**：使用相同 URL／请求头字段，但保留 SSE transport。新 Desktop
+  设置快照显式广告 SSE 存储能力后允许新建；旧版或未知快照只允许编辑已有 SSE 条目。
+  聊天选择时再独立核对 Agent 的 SSE 能力。新服务优先使用 Streamable HTTP。
 - **本机命令（stdio）**：填写命令名或选择本机可执行文件。逐项添加参数，空格和
   空参数原样保留，不经过 shell 拆分。进程需要 Token 时，可以添加环境变量。
 
@@ -193,15 +196,24 @@ Desktop、Web/PWA 和 Android 的 **/ → MCP** 子菜单可以多选对话所�
 目标服务器解析资源，不复制来源服务器的凭据或来源对话的选择。旧服务器没有目录扩展
 时，保留原菜单并隐藏新增的 MCP 选择入口。
 
-### Antigravity HTTP MCP
+### Antigravity MCP 与 Skills
 
-Antigravity 对话复用项目默认、聊天覆盖、显式清空及恢复默认。客户端要求独立的
-`library_mcp` 能力和明确的 `transport: "http"` 摘要；旧 `mcp` 字段不能证明支持第三方
-资源。缺失或不支持的 transport 不允许新增，但已有选择仍可移除。当前 ACP 不支持
-Skills、stdio／SSE。
+Antigravity 对话复用项目默认、聊天覆盖、显式清空及恢复默认。客户端分别要求
+`library_stdio`／`library_mcp`／`library_sse` 能力与明确的 `stdio`／`http`／`sse` 摘要；
+旧 `mcp` 字段不能证明支持第三方资源，缺字段不开放 ACP 新路径。不支持的已有选择仍可
+移除。这里的 SSE 是已弃用的 MCP transport，不是聊天事件流。原生 Codex／Claude 保留
+既有 stdio／HTTP 行为；Codex 拒绝 SSE，Claude 需要明确的 SSE 支持。
+
+`library_skills` 开放 **Spool MCP-backed Skills**，不冒充 agy 原生 discovery。prompt
+只有有界 metadata catalog，不展开完整 `SKILL.md`；`library.skills`／`library.skill`
+按需加载当前授权 revision 的指令和文件，包括 references、可执行脚本及二进制分块。
+完整文件树在 owned 临时目录物化，不改变项目／provider Skill 目录；确认进程清理后
+删除。每次读取复核实时 turn grant、资源选择与 revision。loader 不执行脚本，不额外
+授予文件／网络／管理员权限；非法显式 `/library:<id>` 选择拒绝，不退化为普通 prompt。
+该路径要求 Spool HTTP MCP。
 
 保存和浏览目录不连接服务。显式准备通过 `session/load` 和空列表清空 MCP；下一条消息
-以完整的当前 HTTP 配置恢复同一 session。资源或凭据变化先停止并等待旧连接，再恢复。
+以完整的当前 MCP／Skill 配置恢复同一 session。资源或凭据变化先停止并等待旧连接，再恢复。
 第三方服务使用自身凭据，**不接收 Spool bearer，也不受 Spool Code Mode 审批或每回合
 令牌撤销约束**。plan／review 等 Agent mode 名称不能证明第三方服务只读。
 

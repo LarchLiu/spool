@@ -18,7 +18,7 @@ stay on that machine; install and sign in to Codex or Claude Code there before u
 
 - **Desktop, Web/PWA, and Android** — Continue the same projects and chats across devices; Desktop and Android support multiple servers.
 - **Codex and Claude Code** — Independent native sessions, model and reasoning selection, [agent slash commands](docs/agent-commands.md), streaming output, stop, and resume.
-- **ACP / Antigravity** — Optional agy connector with dynamic configuration, approvals, and HTTP Library MCPs. [Setup and limitations (Chinese)](docs/acp-antigravity.zh-CN.md).
+- **ACP / Antigravity** — Optional agy connector with dynamic configuration, approvals, native history, Library MCPs/Skills, and capability-gated conversation operations. [Setup and limitations (Chinese)](docs/acp-antigravity.zh-CN.md).
 - **Rich chat and files** — Markdown, code, diffs, tool activity, images, [screenshots](docs/screenshots.md), attachments, project files, Git worktrees, and [Word/Excel previews](docs/office-preview.md).
 - **Library** — Manage local MCPs and Skills on Desktop and reference them from projects. [Library guide](docs/library.md).
 - **Collaboration** — Project members, shared sessions, private messages, group chats, and online presence.
