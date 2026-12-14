@@ -51,17 +51,13 @@ func (a *App) installACPChat(chat string, identity authIdentity) error {
 			if err := a.store.saveACPEvent(event); err != nil {
 				return err
 			}
-			if latest, found := a.store.Get(chat); found {
+			// 实时回调只同步内存前台，不为每个 delta 重新解码整份原生历史。
+			if turn, found := a.store.acpRuntimeTurn(chat); found {
 				a.liveMu.Lock()
-				if current, active := a.live[chat]; active {
-					for _, turn := range latest.Turns {
-						if turn.ID == current.ID {
-							turn.PendingApproval = current.PendingApproval
-							turn.ConfigOptions = current.ConfigOptions
-							a.live[chat] = turn
-							break
-						}
-					}
+				if current, active := a.live[chat]; active && turn.ID == current.ID {
+					turn.PendingApproval = current.PendingApproval
+					turn.ConfigOptions = current.ConfigOptions
+					a.live[chat] = turn
 				}
 				a.liveMu.Unlock()
 			}
@@ -133,12 +129,24 @@ func (a *App) acpAgentResponse(w http.ResponseWriter, r *http.Request, identity 
 		apiError(w, 503, "ACP host is unavailable")
 		return
 	}
+	if err := a.checkACPSource(r.Context(), identity, chat.ID); err != nil {
+		apiError(w, 403, "Conversation source or access is unavailable")
+		return
+	}
+	chat, _ = a.store.getSession(chat.ID)
 	a.turnMu.Lock()
 	if a.closing || a.updating || a.activeTurns[chat.ID] != nil || chat.Status == chatmodel.StatusRunning {
 		a.turnMu.Unlock()
 		apiError(w, 409, "Wait for the running response")
 		return
 	}
+	releaseSource, err := a.acquireACPNativeSource(chat)
+	if err != nil {
+		a.turnMu.Unlock()
+		apiError(w, 409, err.Error())
+		return
+	}
+	defer releaseSource()
 	ctx, control := a.registerTurn(r.Context(), chat.ID, "command:"+chatmodel.NewID())
 	a.turns.Add(1)
 	a.turnMu.Unlock()
@@ -181,15 +189,28 @@ func (a *App) acpAgentResponse(w http.ResponseWriter, r *http.Request, identity 
 		return
 	}
 	public := agent.PublicAgentState(state)
+	root := ""
+	if state != nil {
+		root = state.SessionID
+	}
 	if input.ConfigOptions != nil {
 		if err = a.store.saveACPConfigChoices(chat.ID, settings); err != nil {
 			apiError(w, 500, "Could not save Agent configuration")
 			return
 		}
 	}
-	if err = a.store.setACPState(chat.ID, "", public); err != nil {
+	if err = a.store.setACPState(chat.ID, root, public); err != nil {
 		apiError(w, 500, "Could not save Agent state")
 		return
+	}
+	// A new provider session may not have a native file yet. Locate metadata
+	// when available, without making preparation depend on its first write.
+	if chat.Backend == chatmodel.BackendAntigravity && chat.NativeSessionPath == "" {
+		if current, ok := a.store.getSession(chat.ID); ok && current.NativeSessionID != "" {
+			if _, locateErr := a.store.resolveAntigravitySession(ctx, current); locateErr == nil {
+				_ = a.rememberACPNativeConnection(chat.ID)
+			}
+		}
 	}
 	apiJSON(w, 200, public)
 }
@@ -205,7 +226,11 @@ func (a *App) checkACPSource(ctx context.Context, identity authIdentity, chat st
 	if err != nil || current.User.ID != identity.User.ID {
 		return errors.New("Source login is no longer active")
 	}
-	return nil
+	session, ok := a.store.getSession(chat)
+	if !ok || !a.enabled(session.Backend) {
+		return errors.New("ACP profile is unavailable")
+	}
+	return a.store.checkAntigravityBinding(ctx, chat)
 }
 func (a *App) acpAuthenticationError(err error) bool {
 	// SDK 结构化原因由 runtime 保留；只映射认证错误，不把私人诊断发布到客户端。
@@ -219,8 +244,14 @@ func (a *App) validateACPInput(chat chatmodel.Session, input messageInput, optio
 	if err := chatmodel.ValidateACPOptions(options); err != nil {
 		return err
 	}
-	if chat.ProjectPlugin != "" || chat.AutomationChat || chat.OriginKind == localAgentOrigin || len(input.files) > 0 || len(input.writableDirectories) > 0 || input.PermissionMode != "" || len(input.KanbanThreadIDs) > 0 || len(chat.KanbanThreadIDs) > 0 || input.Delivery == "steer" || chatmodel.ParseSlashCommand(input.Message) != nil {
+	if chat.ProjectPlugin != "" || chat.AutomationChat || chat.OriginKind == localAgentOrigin && (!chat.LocalSession || chat.Delegated) || len(input.files) > 0 || len(input.writableDirectories) > 0 || input.PermissionMode != "" || len(input.KanbanThreadIDs) > 0 || len(chat.KanbanThreadIDs) > 0 || input.Delivery == "steer" {
 		return errors.New("ACP does not support this input or workflow; no message was sent")
+	}
+	if command := chatmodel.ParseSlashCommand(input.Message); command != nil {
+		id, err := chatmodel.ParseLibrarySkillCommand(input.Message)
+		if err != nil || id == "" {
+			return errors.New("ACP agent command is unavailable; no message was sent")
+		}
 	}
 	resources, err := a.store.ChatLibrary(chat.ProjectID, chat.ID, input.Message)
 	if err != nil {
@@ -314,6 +345,9 @@ func (a *App) executeACPTurn(ctx context.Context, chat chatmodel.Session, turn c
 		if err := checkResources(); err != nil {
 			return err
 		}
+		if err := a.store.captureAntigravityTurn(ctx, chat.ID, turn.ID); err != nil {
+			return err
+		}
 		return lease.activate()
 	}
 	request.Approve = func(ctx context.Context, approval chatmodel.ApprovalRequest) (chatmodel.ApprovalResponse, error) {
@@ -348,6 +382,10 @@ func (a *App) executeACPTurn(ctx context.Context, chat chatmodel.Session, turn c
 }
 
 func (a *App) acpManageResponse(w http.ResponseWriter, r *http.Request, identity authIdentity, chat chatmodel.Session, action string) {
+	if action == "rename" || action == "fork" {
+		a.acpOperationResponse(w, r, identity, chat, action)
+		return
+	}
 	if !a.store.CanControlChat(identity.User.ID, chat.ID) || chat.UserID != identity.User.ID {
 		apiError(w, 403, "Chat is read-only")
 		return
@@ -398,6 +436,12 @@ func (a *App) acpManageResponse(w http.ResponseWriter, r *http.Request, identity
 	delete(a.acpHooked, chat.ID)
 	delete(a.acpAdmissions, chat.ID)
 	delete(a.acpSources, chat.ID)
+	if key, ok := a.acpNativeByChat[chat.ID]; ok {
+		delete(a.acpNativeByChat, chat.ID)
+		if owner := a.acpNativeOwners[key]; owner != nil && owner.chat == chat.ID && !owner.busy {
+			delete(a.acpNativeOwners, key)
+		}
+	}
 	a.acpMu.Unlock()
 	a.clearDeletedChatResult(chat.ID)
 	navigation, err := a.store.UserNavigation(identity.User.ID)

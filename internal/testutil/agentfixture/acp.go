@@ -31,6 +31,13 @@ func runACPFixture(send func(any), rawLog func(map[string]any)) {
 	}
 	token := ""
 	features := os.Getenv("SPOOL_TEST_ACP_FEATURES") == "1"
+	// 按输入选择真实 wire 身份；由宿主测试独立准备对应的原生记录。
+	messageIDs := make(map[string]string)
+	if value := os.Getenv("SPOOL_TEST_ACP_MESSAGE_IDS"); value != "" {
+		if err := json.Unmarshal([]byte(value), &messageIDs); err != nil {
+			panic(err)
+		}
+	}
 	fast := true
 	config := func() []any {
 		options := []any{
@@ -63,6 +70,13 @@ func runACPFixture(send func(any), rawLog func(map[string]any)) {
 		end(turn, "cancelled")
 	}
 	prompt := func(turn *acpFixtureTurn) {
+		text := func(value string) {
+			chunk := map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": value}}
+			if id := messageIDs[turn.text]; id != "" {
+				chunk["messageId"] = id
+			}
+			update(chunk)
+		}
 		if turn.text == "subagents" || turn.text == "subagents-background" || turn.text == "subagents-ignore-cancel" || turn.text == "subagents-split-background" {
 			if !subagents {
 				text("root-only")
@@ -206,8 +220,12 @@ func runACPFixture(send func(any), rawLog func(map[string]any)) {
 			return
 		}
 		text("Hello ")
+		toolID := "tool:1"
+		if id := messageIDs[turn.text]; id != "" {
+			toolID = "tool:" + id
+		}
 		update(map[string]any{"sessionUpdate": "agent_thought_chunk", "content": map[string]any{"type": "text", "text": "thinking"}})
-		update(map[string]any{"sessionUpdate": "tool_call", "toolCallId": "tool:1", "title": "Run tests", "kind": "execute", "status": "in_progress", "rawInput": map[string]any{"command": "echo hello"}, "locations": []any{map[string]any{"path": "/fixture/file", "line": 3}}})
+		update(map[string]any{"sessionUpdate": "tool_call", "toolCallId": toolID, "title": "Run tests", "kind": "execute", "status": "in_progress", "rawInput": map[string]any{"command": "echo hello"}, "locations": []any{map[string]any{"path": "/fixture/file", "line": 3}}})
 		if turn.text == "block" || turn.text == "ignore-cancel" {
 			if turn.text == "ignore-cancel" {
 				select {}
@@ -259,9 +277,14 @@ func runACPFixture(send func(any), rawLog func(map[string]any)) {
 				return
 			}
 		}
-		update(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "tool:1", "status": "completed", "rawInput": nil, "content": []any{map[string]any{"type": "content", "content": map[string]any{"type": "text", "text": "output"}}}})
+		update(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": toolID, "status": "completed", "rawInput": nil, "content": []any{map[string]any{"type": "content", "content": map[string]any{"type": "text", "text": "output"}}}})
 		text(turn.text)
-		text(" tail")
+		suffix := " tail"
+		if messageIDs[turn.text] != "" {
+			// 完整消息边界避免随机 MCP token 前缀碰巧截住 fixture 的末字母。
+			suffix += "\n"
+		}
+		text(suffix)
 		end(turn, "end_turn")
 	}
 	decoder := json.NewDecoder(os.Stdin)

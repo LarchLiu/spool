@@ -87,6 +87,9 @@ func prepareAgentLibrary(ctx context.Context, request AgentRequest) (*agentLibra
 		if err := library.ValidateMCP(*entry.MCP); err != nil {
 			return nil, nil, err
 		}
+		if request.Backend == chatmodel.BackendCodex && entry.MCP.Transport == "sse" {
+			return nil, nil, fmt.Errorf("Codex Library MCP does not support SSE; no message was sent")
+		}
 		value.servers = append(value.servers, entry)
 		if request.Backend == chatmodel.BackendCodex && len(entry.MCP.Headers) != 0 {
 			names := map[string]string{}

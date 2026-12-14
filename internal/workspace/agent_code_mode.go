@@ -226,6 +226,7 @@ func (a *App) codeModeCapabilities(grant agentMCPGrant) ([]codeModeCapability, e
 		return a.childAgentMessageCapabilities(grant), nil
 	}
 	capabilities := a.projectCodeModeCapabilities(grant)
+	capabilities = append(capabilities, a.librarySkillCodeModeCapabilities(grant)...)
 	capabilities = append(capabilities, a.meetingCodeModeCapabilities(grant, chat.ProjectID)...)
 	capabilities = append(capabilities, a.adminCodeModeCapabilities(grant)...)
 	capabilities = append(capabilities, a.federationCodeModeCapabilities(grant)...)

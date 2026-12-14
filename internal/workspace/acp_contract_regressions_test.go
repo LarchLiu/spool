@@ -149,8 +149,8 @@ func TestACPStreamPreservesCanonicalLateReplacementsAndForeground(t *testing.T) 
 				if value.UpdatedAt < latest.UpdatedAt {
 					continue
 				}
-				if value.Transcript.Source != "acp-spool" || value.Status != chatmodel.StatusRunning || value.Turn.ID != current.ID || len(value.Turns) != turns {
-					t.Fatal("canonical history or foreground identity lost", frame)
+				if value.Transcript.Source != "antigravity-native" || value.Status != chatmodel.StatusRunning || value.Turn.ID != current.ID || len(value.Turns) != turns {
+					t.Fatalf("history or foreground identity lost: source=%q status=%q foreground=%q want=%q turns=%d want=%d", value.Transcript.Source, value.Status, value.Turn.ID, current.ID, len(value.Turns), turns)
 				}
 				byID := map[string]chatmodel.Turn{}
 				for _, turn := range value.Turns {
@@ -170,7 +170,7 @@ func TestACPStreamPreservesCanonicalLateReplacementsAndForeground(t *testing.T) 
 					return text.String()
 				}
 				if reply(old.ID) != wantOld || reply(current.ID) != wantCurrent {
-					t.Fatal("late delta or replacement was overwritten by native overlays", frame)
+					t.Fatalf("late delta or replacement was overwritten: old=%q current=%q", chatmodel.Clip(reply(old.ID), 256), chatmodel.Clip(reply(current.ID), 256))
 				}
 				if turns == 3 && (value.Turns[2].Status != chatmodel.StatusReady || reply(value.Turns[2].ID) != backgroundText) {
 					t.Fatal("background turn acquired foreground running state or lost its canonical body")
@@ -232,6 +232,14 @@ func TestACPHistoryPersistsTaskDetailsAndForegroundAudit(t *testing.T) {
 	if err = s.FinishTurn(chat.ID, turn.ID, agent.AgentResult{SessionID: "root"}, nil, chatmodel.StatusCompleted); err != nil {
 		t.Fatal(err)
 	}
+	live, found := s.Get(chat.ID)
+	if !found || len(live.Turns) != 1 || len(live.Turns[0].Actions) != 1 || len(live.Turns[0].Parts) != 2 {
+		t.Fatal("live task or audit missing", live)
+	}
+	part := live.Turns[0].Parts[1]
+	if part.Native == nil || part.Native.Task.Steps[0].ID != "step" || part.Native.Task.Steps[0].Input != `{"command":"bun test"}` {
+		t.Fatal("private task details lost in live projection", part)
+	}
 	path := s.root
 	if err = s.Close(); err != nil {
 		t.Fatal(err)
@@ -242,11 +250,12 @@ func TestACPHistoryPersistsTaskDetailsAndForegroundAudit(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = reopened.Close() })
 	got, ok := reopened.Get(chat.ID)
-	if !ok || len(got.Turns) != 1 || len(got.Turns[0].Actions) != 1 || got.Turns[0].Actions[0].ApprovalID != "approval-id" {
-		t.Fatal("foreground audit missing after restart", got)
+	if !ok || len(got.Turns) != 0 || got.History == nil || got.History.Error == "" {
+		t.Fatal("non-native task body restored after restart", got)
 	}
-	part := got.Turns[0].Parts[1]
-	if part.Native == nil || part.Native.Task.Steps[0].ID != "step" || part.Native.Task.Steps[0].Input != `{"command":"bun test"}` {
-		t.Fatal("private task details lost", part)
+	var approval, summary string
+	if err = reopened.db.QueryRow(`SELECT approval_id,summary FROM turn_actions WHERE session_id=? AND turn_id=?`, chat.ID, turn.ID).Scan(&approval, &summary); err != nil || approval != "approval-id" || summary != "Only public title" {
+		t.Fatal("foreground audit metadata missing", approval, summary, err)
 	}
+	assertNoACPBodyTables(t, reopened)
 }

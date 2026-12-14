@@ -28,6 +28,8 @@ type acpProcess struct {
 	protected          []string
 	state              *ACPStateSnapshot
 	initialized        bool
+	library            *agentLibrary
+	libraryCleanup     func()
 	observer           *acpObserver
 	creatingSession    bool
 	replaying          bool
@@ -51,8 +53,12 @@ func startACPProcess(profile ACPProfile, binary, directory string, env []string,
 
 // 凭据集在连接开始读取之前固定，覆盖 initialize／恢复阶段的通知和诊断。
 func startACPProcessProtected(profile ACPProfile, binary, directory string, env []string, protected []string, observers ...*acpObserver) (*acpProcess, error) {
+	return startACPProcessWithLibrary(profile, binary, directory, env, protected, nil, nil, observers...)
+}
+
+func startACPProcessWithLibrary(profile ACPProfile, binary, directory string, env []string, protected []string, value *agentLibrary, cleanup func(), observers ...*acpObserver) (*acpProcess, error) {
 	ctx, cancel := context.WithCancel(context.Background())
-	p := &acpProcess{ctx: ctx, cancel: cancel, done: make(chan struct{}), profile: profile, protected: protected}
+	p := &acpProcess{ctx: ctx, cancel: cancel, done: make(chan struct{}), profile: profile, protected: protected, library: value, libraryCleanup: cleanup}
 	if len(observers) != 0 && observers[0] != nil {
 		p.observer = observers[0]
 		p.observer.p = p
@@ -125,6 +131,9 @@ func startACPProcessProtected(profile ACPProfile, binary, directory string, env 
 		cancel()
 		p.waitErr = waitErr
 		p.cleanupErr = errors.Join(cleanupErr, stopErr)
+		if p.libraryCleanup != nil && p.cleanupErr == nil {
+			p.libraryCleanup()
+		}
 		close(p.done)
 	}()
 	// reader／writer 故障同样必须停止 owned 进程，不能只关闭协议留下子进程。

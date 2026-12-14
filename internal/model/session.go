@@ -105,7 +105,16 @@ type LibraryMCPSelection struct {
 	IDs []string `json:"ids"`
 }
 
+// NativeHistorySource 标识只读来源，不向客户端暴露宿主路径。
+type NativeHistorySource struct {
+	SourceID     string `json:"source_id"`
+	Version      string `json:"version"`
+	Status       string `json:"status"`
+	SkippedSteps int    `json:"skipped_steps,omitempty"`
+}
+
 type Session struct {
+	NativeHistory       *NativeHistorySource `json:"native_history,omitempty"`
 	AgentState          *AgentState          `json:"agent_state,omitempty"`
 	LibraryMCPSelection *LibraryMCPSelection `json:"library_mcp_selection"`
 	KanbanThreadIDs     []string             `json:"kanban_item_ids,omitempty"`
@@ -134,9 +143,11 @@ type Session struct {
 	PermissionMode      string               `json:"permission_mode,omitempty"`
 	CreatedAt           int64                `json:"created_at"`
 	UpdatedAt           int64                `json:"updated_at"`
-	Status              SessionStatus        `json:"status"`
-	Transcript          Transcript           `json:"transcript"`
-	Turns               []Turn               `json:"turns"`
+	// 仅用于客户端快照排序；不能替代持久 UpdatedAt 的提交检查。
+	SnapshotUpdatedAt int64         `json:"-"`
+	Status            SessionStatus `json:"status"`
+	Transcript        Transcript    `json:"transcript"`
+	Turns             []Turn        `json:"turns"`
 	// Messages waiting for the running turn to end, oldest first.
 	Queued []QueuedMessage `json:"queued_messages,omitempty"`
 	// 进程内原生控制反馈，不属于模型回合或提供方历史。

@@ -282,27 +282,50 @@ func validateACPRequest(request AgentRequest) error {
 	if request.SystemPrompt != "" || len(request.WritableDirectories) != 0 || request.ForkThroughTurn != "" || request.NativeSessionPath != "" || len(request.Attachments) != 0 || len(request.Files) != 0 {
 		return errors.New("ACP request contains unsupported context or input; no message was sent")
 	}
-	if chatmodel.ParseSlashCommand(request.Prompt) != nil {
-		return errors.New("ACP agent commands are not implemented; no message was sent")
+	if command := chatmodel.ParseSlashCommand(request.Prompt); command != nil {
+		id, err := chatmodel.ParseLibrarySkillCommand(request.Prompt)
+		if err != nil || id == "" {
+			return errors.New("ACP agent command is unavailable; no message was sent")
+		}
 	}
-	if err := ValidateACPHTTPMCP(request.Library); err != nil {
+	if err := ValidateACPLibrary(request.Library); err != nil {
 		return err
+	}
+	if err := validateLibrarySkillRequest(request); err != nil {
+		return err
+	}
+	if len(request.Library.Skills) != 0 && requestMCP(request) == (MCPServer{}) {
+		return errors.New("ACP Library Skills require Spool HTTP MCP; no message was sent")
 	}
 	return validateMCP(requestMCP(request))
 }
 
-// ValidateACPHTTPMCP 校验本批已接线的 HTTP 资源；不静默忽略 Skills 或其它 transport。
-func ValidateACPHTTPMCP(value library.Runtime) error {
-	_, err := acpLibraryHTTPServers(value)
-	return err
+// ValidateACPHTTPMCP 保留原 Go 调用入口；校验全部已接线的资源，不静默丢弃。
+func ValidateACPHTTPMCP(value library.Runtime) error { return ValidateACPLibrary(value) }
+
+func ValidateACPLibrary(value library.Runtime) error {
+	if _, err := acpLibraryHTTPServers(value); err != nil {
+		return err
+	}
+	seen := map[string]bool{}
+	for _, entry := range value.MCPs {
+		seen[entry.ID] = true
+	}
+	for _, entry := range value.Skills {
+		if !chatmodel.ValidID(entry.ID) || entry.Kind != library.KindSkill || !entry.Enabled || entry.Skill == nil || seen[entry.ID] {
+			return errors.New("Invalid ACP Library Skill resource; no message was sent")
+		}
+		seen[entry.ID] = true
+		if _, err := library.NormalizeEntry(entry); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func acpLibraryHTTPServers(value library.Runtime) ([]acp.HTTPMCPServer, error) {
 	if err := library.ValidateRuntimeSize(value); err != nil {
 		return nil, err
-	}
-	if len(value.Skills) != 0 {
-		return nil, errors.New("ACP Library Skills are unavailable; no message was sent")
 	}
 	servers := make([]acp.HTTPMCPServer, 0, len(value.MCPs))
 	seen := make(map[string]bool, len(value.MCPs))
@@ -314,18 +337,30 @@ func acpLibraryHTTPServers(value library.Runtime) ([]acp.HTTPMCPServer, error) {
 		if err := library.ValidateMCP(*entry.MCP); err != nil {
 			return nil, err
 		}
-		if entry.MCP.Transport != "http" {
-			return nil, errors.New("ACP Library MCP requires HTTP transport; no message was sent")
-		}
 		identity := sha256.Sum256([]byte(entry.ID))
-		server := acp.HTTPMCPServer{Type: "http", Name: fmt.Sprintf("spool_library_%x", identity[:16]), URL: entry.MCP.URL, Headers: []acp.HTTPHeader{}}
-		keys := make([]string, 0, len(entry.MCP.Headers))
-		for key := range entry.MCP.Headers {
-			keys = append(keys, key)
-		}
-		slices.Sort(keys)
-		for _, key := range keys {
-			server.Headers = append(server.Headers, acp.HTTPHeader{Name: key, Value: entry.MCP.Headers[key]})
+		server := acp.MCPServer{Name: fmt.Sprintf("spool_library_%x", identity[:16])}
+		if entry.MCP.Transport == "stdio" {
+			server.Command = entry.MCP.Command
+			server.Args = slices.Clone(entry.MCP.Args)
+			server.Env = []acp.EnvVariable{}
+			keys := make([]string, 0, len(entry.MCP.Env))
+			for key := range entry.MCP.Env {
+				keys = append(keys, key)
+			}
+			slices.Sort(keys)
+			for _, key := range keys {
+				server.Env = append(server.Env, acp.EnvVariable{Name: key, Value: entry.MCP.Env[key]})
+			}
+		} else {
+			server.Type, server.URL, server.Headers = entry.MCP.Transport, entry.MCP.URL, []acp.HTTPHeader{}
+			keys := make([]string, 0, len(entry.MCP.Headers))
+			for key := range entry.MCP.Headers {
+				keys = append(keys, key)
+			}
+			slices.Sort(keys)
+			for _, key := range keys {
+				server.Headers = append(server.Headers, acp.HTTPHeader{Name: key, Value: entry.MCP.Headers[key]})
+			}
 		}
 		servers = append(servers, server)
 	}
@@ -342,13 +377,23 @@ func acpLibraryRuntimeKey(value library.Runtime) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if value.Revision == "" && len(servers) == 0 {
+	if value.Revision == "" && len(servers) == 0 && len(value.Skills) == 0 {
 		return "", nil
+	}
+	skills := make([]library.Summary, 0, len(value.Skills))
+	for _, entry := range value.Skills {
+		normalized, err := library.NormalizeEntry(entry)
+		if err != nil {
+			return "", err
+		}
+		skills = append(skills, normalized.Summary())
 	}
 	body, _ := json.Marshal(struct {
 		Revision string
-		Servers  []acp.HTTPMCPServer
-	}{value.Revision, servers})
+		Servers  []acp.MCPServer
+		Skills   []library.Summary
+		Adapter  string
+	}{value.Revision, servers, skills, "mcp-backed-skills-v1"})
 	return fmt.Sprintf("%x", sha256.Sum256(body)), nil
 }
 
@@ -607,8 +652,13 @@ func (r *ACPRunner) Run(ctx context.Context, request AgentRequest, emit func(Age
 		if observed {
 			observer = newACPObserver(r, request.ChatID, hooks)
 		}
-		p, err = startACPProcessProtected(profile, binary, request.WorkingDirectory, env, chat.protected, observer)
+		value, cleanup, err := prepareAgentLibrary(turnCtx, AgentRequest{Backend: request.Backend, Library: library.Runtime{Skills: request.Library.Skills}})
 		if err != nil {
+			return result, err
+		}
+		p, err = startACPProcessWithLibrary(profile, binary, request.WorkingDirectory, env, chat.protected, value, cleanup, observer)
+		if err != nil {
+			cleanup()
 			return result, err
 		}
 		r.mu.Lock()
@@ -685,6 +735,11 @@ func (r *ACPRunner) Run(ctx context.Context, request AgentRequest, emit func(Age
 		return result, err
 	}
 	if request.acpPrepare {
+		if request.acpOperation != nil {
+			if err := request.acpOperation(turnCtx, p); err != nil {
+				return result, err
+			}
+		}
 		p.mu.Lock()
 		result.ACPState = cloneACPState(p.state)
 		p.mu.Unlock()
@@ -753,10 +808,14 @@ func (r *ACPRunner) Run(ctx context.Context, request AgentRequest, emit func(Age
 	if err := turn.publishACPState(); err != nil {
 		return result, err
 	}
+	prompt, err := acpLibraryPrompt(request)
+	if err != nil {
+		return result, err
+	}
 	finished := make(chan acpPromptResponse, 1)
 	submitted := make(chan error, 1)
 	go func() {
-		response, err := p.client.PromptWithSubmission(p.ctx, turnCtx, result.SessionID, request.Prompt, func(err error) { submitted <- err })
+		response, err := p.client.PromptWithSubmission(p.ctx, turnCtx, result.SessionID, prompt, func(err error) { submitted <- err })
 		finished <- acpPromptResponse{response, err}
 	}()
 	var answer acpPromptResponse

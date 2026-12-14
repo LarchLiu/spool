@@ -237,3 +237,30 @@ func TestACPLibraryHTTPRechecksBeforePromptAndApproval(t *testing.T) {
 		})
 	}
 }
+
+func TestACPLibraryNativeHistoryRequiresValidSourceAdmission(t *testing.T) {
+	s, _, _, chat, _ := nativeAgyStore(t, 1)
+	runner := &publicACPRunner{}
+	a := NewApp(s, runner, "", "")
+	t.Cleanup(func() { _ = a.Close() })
+	_, identity, err := s.login("agy-history-owner", "test-password-2026")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.db.Exec(`UPDATE local_sessions SET directory=? WHERE session_id=?`, t.TempDir(), chat.ID); err != nil {
+		t.Fatal(err)
+	}
+	request := localRequest("POST", "/api/chats/"+chat.ID+"/agent", strings.NewReader(`{}`))
+	request.Header.Set("Content-Type", "application/json")
+	response := httptest.NewRecorder()
+	a.acpAgentResponse(response, request, identity, chat, "agent")
+	if response.Code != 403 || runner.prepared != 0 {
+		t.Fatal("invalid native source prepared", response.Code, response.Body.String())
+	}
+	if err := a.validateACPInput(chat, messageInput{Message: "continue"}, chatmodel.CodexOptions{}); err != nil {
+		t.Fatal("valid ordinary input has an agy-only local gate", err)
+	}
+	if err := a.startTurnWithInput(chat, messageInput{Message: "continue", userID: identity.User.ID, agentIdentity: &identity}, chatmodel.CodexOptions{}); err == nil {
+		t.Fatal("invalid native source submitted")
+	}
+}

@@ -126,9 +126,10 @@ func (o *acpObserver) fail(message string) error {
 
 func (o *acpObserver) publish(ctx context.Context, events []acpObservedEvent) error {
 	for _, e := range events {
-		if err := o.hooks.OnEvent(ctx, ACPChatEvent{ChatID: o.chatID, RootSessionID: o.p.sessionID(), SessionID: e.session,
+		event := ACPChatEvent{ChatID: o.chatID, RootSessionID: o.p.sessionID(), SessionID: e.session,
 			Generation: o.generation, TurnID: e.turnID, EntityID: e.entityID, Replay: e.replay,
-			Event: cloneACPEvent(e.event), State: cloneACPState(e.state), Message: e.message}); err != nil {
+			Event: cloneACPEvent(e.event), State: cloneACPState(e.state), Message: e.message}
+		if err := o.hooks.OnEvent(ctx, event); err != nil {
 			return o.fail("ACP session event handler failed")
 		}
 	}

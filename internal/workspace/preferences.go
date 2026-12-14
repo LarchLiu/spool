@@ -124,12 +124,17 @@ func (s *Store) UserNavigation(user string) (Navigation, error) {
 		if s.nativeSessionArchived(chat.Backend, chat.NativeSessionID) {
 			continue
 		}
-		chat.NativeSessionID = ""
 		chats = append(chats, chat)
 	}
 	err = rows.Err()
 	rows.Close()
 	if err == nil {
+		chats, err = s.filterAntigravityNavigation(chats)
+	}
+	if err == nil {
+		for i := range chats {
+			chats[i].NativeSessionID = ""
+		}
 		err = populateParticipants(s.db, chats)
 		s.setSessionControls(user, chats)
 	}
@@ -146,7 +151,9 @@ const qualifiedSessionColumns = `s.id,COALESCE(s.user_id,''),COALESCE(s.project_
 // joining the main workspace's chat lists, recents or automatic selection.
 const mainSessionSQL = `NOT EXISTS(SELECT 1 FROM project_plugin_chats WHERE session_id=s.id) AND NOT EXISTS(SELECT 1 FROM local_delegation_chats WHERE chat_id=s.id)`
 
-const visibleSessionSQL = `(NOT EXISTS(SELECT 1 FROM local_sessions WHERE session_id=s.id) OR (p.shared_chats=1 AND EXISTS(SELECT 1 FROM project_local_sharing WHERE project_id=p.id AND enabled=1) AND EXISTS(SELECT 1 FROM local_sessions WHERE session_id=s.id AND visible=1) AND NOT EXISTS(SELECT 1 FROM spool_native_sessions owned WHERE owned.backend=s.backend AND owned.native_session_id=s.native_session_id)))`
+// Antigravity handles remain addressable regardless of a counterpart. Its
+// viewer/source-aware secondary-entry filter runs only on navigation lists.
+const visibleSessionSQL = `(NOT EXISTS(SELECT 1 FROM local_sessions WHERE session_id=s.id) OR (p.shared_chats=1 AND EXISTS(SELECT 1 FROM project_local_sharing WHERE project_id=p.id AND enabled=1) AND EXISTS(SELECT 1 FROM local_sessions WHERE session_id=s.id AND visible=1) AND (s.backend='acp:antigravity' OR NOT EXISTS(SELECT 1 FROM spool_native_sessions owned WHERE owned.backend=s.backend AND owned.native_session_id=s.native_session_id))))`
 
 // Ownership selects the independent personal-chat permission, so project-wide
 // sharing cannot bypass a personal read-only policy. Task assignment is separate.
@@ -154,6 +161,7 @@ const controllableSessionSQL = `(CASE WHEN s.user_id=u.id AND NOT EXISTS(SELECT 
 
 func (s *Store) setSessionControls(user string, chats []chatmodel.Session) {
 	for i := range chats {
+		_ = populateAntigravityHistory(s.db, &chats[i])
 		sessionCapabilities(chats[i], user, false).apply(&chats[i])
 	}
 	for start := 0; start < len(chats); start += 200 {

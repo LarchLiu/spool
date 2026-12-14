@@ -58,12 +58,12 @@ type Store struct {
 	localSources map[chatmodel.Backend]agent.SessionLister
 	localContext context.Context
 	localCancel  context.CancelFunc
-	// 启动时冻结已有 canonical chat；未知旧凭据的 load replay 不覆盖其正文。
-	acpPersistedChats map[string]bool
-	root              string
-	db                *sql.DB
-	runtimeMu         sync.Mutex
-	runtimeTurns      map[string]chatmodel.Turn
+	// ACP 正文仅属于当前进程的有界运行视图，重启后只读原生记录。
+	acpMemory    map[string]*acpMemoryHistory
+	root         string
+	db           *sql.DB
+	runtimeMu    sync.Mutex
+	runtimeTurns map[string]chatmodel.Turn
 	// Serializes voice uploads with the sweep of an old App's queue.
 	voiceMu          sync.Mutex
 	voiceSubmissions keyedMutex
@@ -191,7 +191,7 @@ func OpenStore(root string) (*Store, error) {
 	if _, err = db.Exec(`PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;`); err != nil {
 		return fail(err)
 	}
-	if _, err = db.Exec(schema + acpSchema + federationSchema + kanban.Schema + meetingSchema + meetingDraftSchema + meetingDialogueSchema + meetingDialogueReviewSchema); err != nil {
+	if _, err = db.Exec(schema + acpSchema + antigravityWorkspaceSchema + federationSchema + kanban.Schema + meetingSchema + meetingDraftSchema + meetingDialogueSchema + meetingDialogueReviewSchema); err != nil {
 		return fail(err)
 	}
 	if err = kanban.InitializeNumbers(db); err != nil {
@@ -236,6 +236,7 @@ func OpenStore(root string) (*Store, error) {
 	store := &Store{
 		root: root, db: db, runtimeTurns: make(map[string]chatmodel.Turn), updateEvents: make(chan struct{}, 1), localClaude: agent.NewClaudeSessionLister(),
 		meetingAudioReads: make(chan struct{}, 8), meetingAudioWrites: make(chan struct{}, 1),
+		acpMemory: make(map[string]*acpMemoryHistory),
 	}
 	store.localContext, store.localCancel = context.WithCancel(context.Background())
 	settings, err := store.Settings()
@@ -247,16 +248,14 @@ func OpenStore(root string) (*Store, error) {
 	}
 	store.historyCache.setMaxBytes(settings.HistoryCacheMiB * 1024 * 1024)
 	store.codexHistory.setMaxBytes(settings.HistoryCacheMiB * 1024 * 1024)
-	if err = store.captureACPReplayGuards(); err != nil {
-		store.localCancel()
-		return fail(err)
-	}
 	return store, nil
 }
 func (s *Store) Close() error {
 	s.localCancel()
 	s.localScanMu.Lock()
 	defer s.localScanMu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.localMu.Lock()
 	defer s.localMu.Unlock()
 	// WAL/SHM files are expected while SQLite is open. Checkpoint on a clean
@@ -266,6 +265,10 @@ func (s *Store) Close() error {
 	closeErr := s.db.Close()
 	s.historyCache.clear()
 	s.codexHistory.close()
+	s.acpMemory = nil
+	s.runtimeMu.Lock()
+	clear(s.runtimeTurns)
+	s.runtimeMu.Unlock()
 	return errors.Join(checkpointErr, closeErr)
 }
 func (s *Store) Root() string         { return s.root }
@@ -390,6 +393,9 @@ func (s *Store) getSession(id string) (chatmodel.Session, bool) {
 		return chatmodel.Session{}, false
 	}
 	v.Participants = chats[0].Participants
+	if err = populateAntigravityHistory(tx, &v); err != nil {
+		return chatmodel.Session{}, false
+	}
 	return v, true
 }
 func (s *Store) Sessions() []chatmodel.Session {
@@ -489,6 +495,11 @@ func (s *Store) beginSubmittedTurn(ctx context.Context, id string, backend chatm
 		if !ok {
 			return chatmodel.Turn{}, os.ErrNotExist
 		}
+		if history.Backend == chatmodel.BackendAntigravity && history.LocalSession {
+			if err := s.checkAntigravityBinding(ctx, id); err != nil {
+				return chatmodel.Turn{}, err
+			}
+		}
 		// 冷会话的解压和边界定位可能耗时，在持有写锁之前完成。
 		offset, sourcePath, anchor = s.captureTranscriptBoundary(ctx, history)
 		if err := ctx.Err(); err != nil {
@@ -576,6 +587,11 @@ func (s *Store) beginSubmittedTurn(ctx context.Context, id string, backend chatm
 	} else if v.NativeSessionID == "" {
 		t.SourceOffset = 0
 	}
+	if backend.IsACP() {
+		t.SourceOffset = -1
+		t.SourcePath = ""
+		t.SourceAnchor = ""
+	}
 	t.PermissionMode = permission
 	for _, file := range files {
 		t.Attachments = append(t.Attachments, file.Attachment)
@@ -624,7 +640,7 @@ func (s *Store) beginSubmittedTurn(ctx context.Context, id string, backend chatm
 		return chatmodel.Turn{}, fmt.Errorf("this chat already has a running turn")
 	}
 	if backend.IsACP() {
-		if err = saveACPTurn(tx, id, t); err != nil {
+		if err = saveACPTurnMetadata(tx, id, t); err != nil {
 			return chatmodel.Turn{}, err
 		}
 	}
@@ -635,7 +651,7 @@ func (s *Store) beginSubmittedTurn(ctx context.Context, id string, backend chatm
 	if _, err = tx.Exec(`INSERT INTO turn_actors(session_id,turn_id,user_id,actor_kind,native_session_id,source_offset,source_path,source_anchor,started_at) VALUES(?,?,NULLIF(?,''),?,?,?,?,?,?)`, id, t.ID, actorUser, actorKind, v.NativeSessionID, t.SourceOffset, t.SourcePath, t.SourceAnchor, t.StartedAt); err != nil {
 		return chatmodel.Turn{}, err
 	}
-	if voice != nil {
+	if voice != nil && !backend.IsACP() {
 		record := storedVoiceRecord{voice: *voice, turnID: t.ID, transcript: prompt, digest: inputDigest(t.Parts), occurrence: 1}
 		if err = saveVoiceRecord(tx, id, actorUser, record); err != nil {
 			return chatmodel.Turn{}, err
@@ -1196,7 +1212,7 @@ func (s *Store) SetInterrupted() error {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err = tx.Exec(`UPDATE acp_turns SET status=?,finished_at=? WHERE status=?`, chatmodel.StatusInterrupted, time.Now().UnixMilli(), chatmodel.StatusRunning); err != nil {
+	if _, err = tx.Exec(`UPDATE acp_turn_metadata SET status=?,finished_at=? WHERE status=?`, chatmodel.StatusInterrupted, time.Now().UnixMilli(), chatmodel.StatusRunning); err != nil {
 		return err
 	}
 	if _, err = tx.Exec(`UPDATE acp_chat_state SET body=json_set(body,'$.connected',json('false'),'$.status','disconnected')`); err != nil {

@@ -178,6 +178,8 @@ func (s *Store) localSessionSources() (map[chatmodel.Backend]agent.SessionLister
 			sources[provider.Backend] = agent.CodexSessionLister{Binary: provider.Executable}
 		case chatmodel.BackendClaude:
 			sources[provider.Backend] = s.localClaude
+		case chatmodel.BackendAntigravity:
+			sources[provider.Backend] = agent.AntigravitySessionLister{}
 		}
 	}
 	return sources, nil
@@ -221,6 +223,9 @@ func (s *Store) syncLocalSessionsContext(ctx context.Context, force bool) error 
 	if err != nil {
 		return err
 	}
+	if err = s.associateAntigravitySources(ctx); err != nil {
+		return err
+	}
 	native := make(map[string]agent.LocalSession)
 	for _, session := range s.localIndex.Snapshot() {
 		native[string(session.Backend)+":"+session.ID] = session
@@ -247,6 +252,53 @@ func (s *Store) syncLocalSessionsContext(ctx context.Context, force bool) error 
 	if projects, err = s.Projects(); err != nil || !sharesLocalSessions(projects) {
 		return err
 	}
+	titleCleaners := map[string]func(string) string{}
+	if sources[chatmodel.BackendAntigravity] != nil {
+		scopes := []chatmodel.Session{}
+		shared := map[string]bool{}
+		for _, project := range projects {
+			if project.Archived || !project.SharedChats || !project.SharedLocalChats {
+				continue
+			}
+			shared[project.ID] = true
+			scopes = append(scopes, chatmodel.Session{ProjectID: project.ID})
+		}
+		// 在开启发现事务前解析已有源会话的资源覆盖；
+		// 新源会话仍继承项目默认资源。
+		rows, e := s.db.QueryContext(ctx, `SELECT s.id,s.project_id FROM sessions s JOIN local_sessions l ON l.session_id=s.id JOIN chat_mcp_overrides c ON c.session_id=s.id WHERE s.backend=?`, chatmodel.BackendAntigravity)
+		if e != nil {
+			return e
+		}
+		for rows.Next() {
+			var chat chatmodel.Session
+			if e = rows.Scan(&chat.ID, &chat.ProjectID); e != nil {
+				break
+			}
+			if shared[chat.ProjectID] {
+				scopes = append(scopes, chat)
+			}
+		}
+		if e == nil {
+			e = rows.Err()
+		}
+		rows.Close()
+		if e != nil {
+			return e
+		}
+		for _, chat := range scopes {
+			resources, e := s.ChatLibrary(chat.ProjectID, chat.ID, "")
+			if e != nil {
+				return e
+			}
+			key := chat.ID
+			if key == "" {
+				key = chat.ProjectID
+			}
+			titleCleaners[key] = func(title string) string {
+				return localSessionTitle(agent.RedactACPText(title, resources))
+			}
+		}
+	}
 	// Serialize with native-session adoption/conversion so discovery cannot
 	// race a provider ID being bound to a newly-created Spool chat.
 	s.mu.Lock()
@@ -266,7 +318,11 @@ func (s *Store) syncLocalSessionsContext(ctx context.Context, force bool) error 
 		if err = rows.Scan(&backend, &id); err != nil {
 			break
 		}
-		known[backend+":"+id] = true
+		if backend != string(chatmodel.BackendAntigravity) {
+			// Antigravity sources stay indexed; their complete provenance is
+			// deduplicated only in the current viewer's list projection.
+			known[backend+":"+id] = true
+		}
 	}
 	if err == nil {
 		err = rows.Err()
@@ -306,6 +362,9 @@ func (s *Store) syncLocalSessionsContext(ctx context.Context, force bool) error 
 			native.CreatedAt = native.UpdatedAt
 		}
 		key := string(native.Backend) + ":" + native.ID
+		if native.Backend == chatmodel.BackendAntigravity {
+			key = antigravitySourceKey(native.ID, native.Path)
+		}
 		if known[key] {
 			continue
 		}
@@ -322,11 +381,20 @@ func (s *Store) syncLocalSessionsContext(ctx context.Context, force bool) error 
 			continue
 		}
 		known[key] = true
+		sum := sha256.Sum256([]byte(match.ID + ":" + key))
+		id := fmt.Sprintf("local-%x", sum[:16])
+		if native.Backend == chatmodel.BackendAntigravity {
+			clean := titleCleaners[id]
+			if clean == nil {
+				clean = titleCleaners[match.ID]
+			}
+			if clean != nil {
+				native.Title = clean(native.Title)
+			}
+		}
 		if !native.Pinned {
 			counts[match.ID]++
 		}
-		sum := sha256.Sum256([]byte(match.ID + ":" + key))
-		id := fmt.Sprintf("local-%x", sum[:16])
 		var generation string
 		if err = tx.QueryRow(`SELECT generation FROM local_session_files WHERE session_id=?`, id).Scan(&generation); err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
@@ -348,6 +416,20 @@ func (s *Store) syncLocalSessionsContext(ctx context.Context, force bool) error 
 		delete(previous, id)
 		if _, err = tx.Exec(`INSERT INTO local_sessions(session_id,visible,directory) VALUES(?,1,?) ON CONFLICT(session_id) DO UPDATE SET visible=1,directory=excluded.directory`, id, directory); err != nil {
 			return err
+		}
+		if native.Backend == chatmodel.BackendAntigravity {
+			var bound bool
+			if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM antigravity_native_bindings WHERE chat_id=?)`, id).Scan(&bound); err != nil {
+				return err
+			}
+			if !bound {
+				if source, e := agent.StatAntigravityHistory(ctx, native.Path); e == nil && source.SessionID == native.ID && canonicalDirectory(source.Directory) == directory {
+					chat := chatmodel.Session{ID: id, ProjectID: match.ID, Backend: native.Backend, NativeSessionID: native.ID, NativeSessionPath: native.Path, LocalSession: true}
+					// Sources from other installed instances remain discoverable,
+					// but only the effective profile can validate a continuation.
+					_ = s.saveAntigravityBinding(tx, chat, source, directory)
+				}
+			}
 		}
 		if !wasVisible && native.Backend == chatmodel.BackendCodex {
 			if err := remapLocalNativePinChoices(ctx, tx, id, native.ID, match.ID); err != nil {

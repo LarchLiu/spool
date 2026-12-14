@@ -1,0 +1,462 @@
+package workspace
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"unicode/utf8"
+
+	"spool/internal/agent"
+	"spool/internal/library"
+	chatmodel "spool/internal/model"
+)
+
+// 原生接入仅保存来源关联；正文和索引不属于 Spool 的历史存储。
+const antigravityWorkspaceSchema = `
+CREATE TABLE IF NOT EXISTS antigravity_history_bindings(source_id TEXT PRIMARY KEY,project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,chat_id TEXT NOT NULL UNIQUE REFERENCES sessions(id) ON DELETE CASCADE,source_version TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS antigravity_native_bindings(chat_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,native_id TEXT NOT NULL,path TEXT NOT NULL,directory TEXT NOT NULL,instance TEXT NOT NULL,identity TEXT NOT NULL,format TEXT NOT NULL,profile_revision TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS antigravity_history_state(chat_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,version TEXT NOT NULL,status TEXT NOT NULL,skipped_steps INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS acp_native_turns(chat_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,turn_id TEXT NOT NULL,native_id TEXT NOT NULL,identity TEXT NOT NULL,before_step INTEGER NOT NULL,turn_step INTEGER NOT NULL DEFAULT -1,PRIMARY KEY(chat_id,turn_id));
+CREATE TABLE IF NOT EXISTS acp_native_messages(chat_id TEXT NOT NULL,turn_id TEXT NOT NULL,native_id TEXT NOT NULL,generation TEXT NOT NULL,step INTEGER NOT NULL CHECK(step>=0),PRIMARY KEY(chat_id,turn_id,step),FOREIGN KEY(chat_id,turn_id) REFERENCES acp_native_turns(chat_id,turn_id) ON DELETE CASCADE);
+INSERT OR REPLACE INTO meta(key,value) VALUES('acp_history_storage','native');
+`
+
+func validHistoryVersion(version string) bool {
+	if version == "" || len(version) > 512 || !utf8.ValidString(version) {
+		return false
+	}
+	for _, c := range version {
+		if c == 0 || c == '\r' || c == '\n' {
+			return false
+		}
+	}
+	return true
+}
+
+type historyMetadataReader interface{ QueryRow(string, ...any) *sql.Row }
+
+func populateAntigravityHistory(reader historyMetadataReader, chat *chatmodel.Session) error {
+	if !chat.Backend.IsACP() {
+		return nil
+	}
+	var body string
+	err := reader.QueryRow(`SELECT body FROM acp_chat_state WHERE chat_id=?`, chat.ID).Scan(&body)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	var state *chatmodel.AgentState
+	if body != "" {
+		state = &chatmodel.AgentState{}
+		if err = json.Unmarshal([]byte(body), state); err != nil {
+			return err
+		}
+	}
+	chat.AgentState = acpMetadataState(state, chat.Backend)
+	if chat.Backend != chatmodel.BackendAntigravity {
+		return nil
+	}
+	origin := &chatmodel.NativeHistorySource{SourceID: chat.ID, Status: "pending"}
+	if chat.LocalSession {
+		if state == nil {
+			chat.AgentState.Status = "native_history"
+		}
+		_ = reader.QueryRow(`SELECT generation FROM local_session_files WHERE session_id=?`, chat.ID).Scan(&origin.Version)
+	}
+	var source string
+	if err = reader.QueryRow(`SELECT source_id FROM antigravity_history_bindings WHERE chat_id=?`, chat.ID).Scan(&source); err == nil {
+		origin.SourceID = source
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	err = reader.QueryRow(`SELECT version,status,skipped_steps FROM antigravity_history_state WHERE chat_id=?`, chat.ID).Scan(&origin.Version, &origin.Status, &origin.SkippedSteps)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	chat.NativeHistory = origin
+	return nil
+}
+
+type antigravityHistorySnapshot struct {
+	agent.AntigravityHistory
+	resourcesRevision string
+	liveRevision      uint64
+	liveGeneration    string
+}
+
+func antigravityProfileFromReader(reader historyMetadataReader) (agent.ACPProfile, error) {
+	var body string
+	if err := reader.QueryRow(`SELECT body FROM agents WHERE backend=?`, chatmodel.BackendAntigravity).Scan(&body); err != nil {
+		return agent.ACPProfile{}, os.ErrPermission
+	}
+	var value agentRecord
+	if err := json.Unmarshal([]byte(body), &value); err != nil {
+		return agent.ACPProfile{}, err
+	}
+	if !value.Enabled {
+		return agent.ACPProfile{}, os.ErrPermission
+	}
+	value.AgentInfo.Executable, value.AgentInfo.ResolvedPath = value.Executable, value.ResolvedPath
+	return agent.AntigravityProfile(acpExecutable(value.AgentInfo)), nil
+}
+
+func antigravityProfileFingerprint(profile agent.ACPProfile, directory string) (string, error) {
+	root, err := agent.AntigravityHistoryRoot(profile, directory)
+	if err != nil {
+		return "", err
+	}
+	body, err := json.Marshal(struct {
+		Profile agent.ACPProfile
+		Root    string
+	}{profile, root})
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(body)
+	return fmt.Sprintf("%x", sum[:]), nil
+}
+
+func (s *Store) locateAntigravityHistory(ctx context.Context, native, directory string) (string, agent.AntigravityHistorySource, error) {
+	profile, err := antigravityProfileFromReader(s.db)
+	if err != nil {
+		return "", agent.AntigravityHistorySource{}, err
+	}
+	return agent.LocateAntigravityHistory(ctx, profile, native, directory)
+}
+
+// 调用方已经在事务外定位；提交时重新验证文件身份及事务内 profile，而非读取正文。
+func (s *Store) saveAntigravityBinding(tx *sql.Tx, chat chatmodel.Session, source agent.AntigravityHistorySource, directory string) error {
+	profile, err := antigravityProfileFromReader(tx)
+	if err != nil {
+		return err
+	}
+	root, err := agent.AntigravityHistoryRoot(profile, directory)
+	if err != nil {
+		return err
+	}
+	path := filepath.Clean(chat.NativeSessionPath)
+	rel, err := filepath.Rel(root, path)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return os.ErrPermission
+	}
+	current, err := agent.StatAntigravityHistory(context.Background(), path)
+	if err != nil || current.SessionID != chat.NativeSessionID || current.Identity != source.Identity || current.Instance != source.Instance || current.Format != source.Format || canonicalDirectory(current.Directory) != canonicalDirectory(directory) {
+		return errAntigravitySourceChanged
+	}
+	revision, err := antigravityProfileFingerprint(profile, directory)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(`INSERT INTO antigravity_native_bindings VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(chat_id) DO UPDATE SET native_id=excluded.native_id,path=excluded.path,directory=excluded.directory,instance=excluded.instance,identity=excluded.identity,format=excluded.format,profile_revision=excluded.profile_revision`, chat.ID, chat.NativeSessionID, path, canonicalDirectory(directory), source.Instance, source.Identity, source.Format, revision)
+	return err
+}
+
+func (s *Store) resolveAntigravitySession(ctx context.Context, chat chatmodel.Session) (chatmodel.Session, error) {
+	if chat.Backend != chatmodel.BackendAntigravity {
+		return chat, os.ErrPermission
+	}
+	if chat.NativeSessionID == "" {
+		if chat.LocalSession {
+			return chat, os.ErrPermission
+		}
+		return chat, nil
+	}
+	directory, err := s.sessionDirectory(chat)
+	if err != nil {
+		return chat, err
+	}
+	profile, err := antigravityProfileFromReader(s.db)
+	if err != nil {
+		return chat, err
+	}
+	path, source, err := agent.LocateAntigravityHistory(ctx, profile, chat.NativeSessionID, directory)
+	if err != nil {
+		return chat, err
+	}
+	cleanPath := filepath.Clean(path)
+	if chat.NativeSessionPath != "" && filepath.Clean(chat.NativeSessionPath) != cleanPath {
+		return chat, errAntigravitySourceChanged
+	}
+	var native, storedPath, storedDir, instance, identity, format, revision string
+	boundErr := s.db.QueryRowContext(ctx, `SELECT native_id,path,directory,instance,identity,format,profile_revision FROM antigravity_native_bindings WHERE chat_id=?`, chat.ID).Scan(&native, &storedPath, &storedDir, &instance, &identity, &format, &revision)
+	if boundErr != nil && !errors.Is(boundErr, sql.ErrNoRows) {
+		return chat, boundErr
+	}
+	if boundErr == nil && (native != chat.NativeSessionID || filepath.Clean(storedPath) != cleanPath || canonicalDirectory(storedDir) != canonicalDirectory(directory) || instance != source.Instance || identity != source.Identity || format != source.Format) {
+		return chat, errAntigravitySourceChanged
+	}
+	currentRevision, err := antigravityProfileFingerprint(profile, directory)
+	if err != nil {
+		return chat, err
+	}
+	if revision != "" && revision != currentRevision {
+		return chat, errAntigravitySourceChanged
+	}
+	if err = s.checkAntigravitySource(ctx, chat, source.Directory); err != nil {
+		return chat, err
+	}
+	// 路径和绑定记录都已一致时保持只读，不开启写事务。
+	if boundErr == nil && chat.NativeSessionPath == path {
+		return chat, nil
+	}
+	oldPath := chat.NativeSessionPath
+	chat.NativeSessionPath = path
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return chat, err
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, `UPDATE sessions SET native_session_path=? WHERE id=? AND backend=? AND native_session_id=? AND native_session_path=?`, path, chat.ID, chat.Backend, chat.NativeSessionID, oldPath)
+	if err != nil {
+		return chat, err
+	}
+	count, err := result.RowsAffected()
+	if err != nil {
+		return chat, err
+	}
+	if count != 1 {
+		return chat, errAntigravitySourceChanged
+	}
+	if err = s.saveAntigravityBinding(tx, chat, source, directory); err != nil {
+		return chat, err
+	}
+	if err = tx.Commit(); err != nil {
+		return chat, err
+	}
+	if oldPath != path {
+		s.changes.publish(changeNavigation)
+	}
+	return chat, nil
+}
+
+func (s *Store) readAntigravityLocal(ctx context.Context, chat chatmodel.Session) (antigravityHistorySnapshot, error) {
+	if chat.Backend != chatmodel.BackendAntigravity || chat.NativeSessionPath == "" {
+		return antigravityHistorySnapshot{}, os.ErrPermission
+	}
+	resources, err := s.ChatLibrary(chat.ProjectID, chat.ID, "")
+	if err != nil {
+		return antigravityHistorySnapshot{}, err
+	}
+	profile, err := antigravityProfileFromReader(s.db)
+	if err != nil {
+		return antigravityHistorySnapshot{}, err
+	}
+	if chat.LocalSession {
+		var directory string
+		if err = s.db.QueryRowContext(ctx, `SELECT directory FROM local_sessions WHERE session_id=?`, chat.ID).Scan(&directory); err != nil {
+			return antigravityHistorySnapshot{}, os.ErrPermission
+		}
+		root, e := agent.AntigravityHistoryRoot(profile, directory)
+		if e != nil {
+			return antigravityHistorySnapshot{}, e
+		}
+		rel, e := filepath.Rel(root, filepath.Clean(chat.NativeSessionPath))
+		if e != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+			return antigravityHistorySnapshot{}, errAntigravitySourceChanged
+		}
+	}
+	native, err := agent.ReadAntigravityHistoryForProfile(ctx, chat.NativeSessionPath, profile, resources)
+	history := antigravityHistorySnapshot{AntigravityHistory: native}
+	if err != nil {
+		return history, err
+	}
+	if history.SessionID != chat.NativeSessionID {
+		return history, os.ErrPermission
+	}
+	if err = s.checkAntigravitySource(ctx, chat, history.Directory); err != nil {
+		return history, err
+	}
+	history.resourcesRevision, err = antigravityHistoryResourceFingerprint(resources)
+	if err != nil {
+		return history, err
+	}
+	return history, nil
+}
+
+func (s *Store) checkAntigravitySource(ctx context.Context, chat chatmodel.Session, directory string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	actual := canonicalDirectory(directory)
+	if actual == "" {
+		return os.ErrPermission
+	}
+	if chat.LocalSession {
+		var shared, local, visible bool
+		var recorded string
+		if err := s.db.QueryRowContext(ctx, `SELECT p.shared_chats,COALESCE((SELECT enabled FROM project_local_sharing WHERE project_id=p.id),0),l.visible,l.directory FROM sessions s JOIN projects p ON p.id=s.project_id JOIN local_sessions l ON l.session_id=s.id WHERE s.id=? AND p.archived=0 AND s.native_session_id=? AND s.native_session_path=?`, chat.ID, chat.NativeSessionID, chat.NativeSessionPath).Scan(&shared, &local, &visible, &recorded); err != nil {
+			return os.ErrPermission
+		}
+		if !shared || !local || !visible || actual != canonicalDirectory(recorded) {
+			return os.ErrPermission
+		}
+	} else {
+		latest, ok := s.getSession(chat.ID)
+		if !ok || latest.NativeSessionID != chat.NativeSessionID || latest.NativeSessionPath != chat.NativeSessionPath || latest.ProjectID != chat.ProjectID {
+			return os.ErrPermission
+		}
+		working, err := s.sessionDirectory(chat)
+		if err != nil || actual != canonicalDirectory(working) {
+			return os.ErrPermission
+		}
+	}
+	projects, err := s.Projects()
+	if err != nil {
+		return err
+	}
+	if match := matchLocalSessionProject(actual, localSessionProjects(projects)); match.ID != chat.ProjectID {
+		return os.ErrPermission
+	}
+	return nil
+}
+
+func indexChatTranscript(chat *chatmodel.Session, summarize bool) {
+	chat.Transcript.Parts = make([]chatmodel.Part, 0, len(chat.Turns)*2)
+	for i := range chat.Turns {
+		turn := &chat.Turns[i]
+		turn.PartStart = len(chat.Transcript.Parts)
+		turn.InputEnd = turn.PartStart
+		for j, part := range turn.Parts {
+			if summarize && toolPart(part) {
+				part.Tool = summarizeTool(part)
+				turn.Parts[j] = part
+			}
+			chat.Transcript.Parts = append(chat.Transcript.Parts, part)
+			if part.Role == "user" {
+				turn.InputEnd = len(chat.Transcript.Parts)
+			}
+		}
+		turn.PartEnd = len(chat.Transcript.Parts)
+	}
+	chat.Transcript.Captured = len(chat.Transcript.Parts)
+}
+
+func (s *Store) attachTurnActions(ctx context.Context, chat *chatmodel.Session) error {
+	rows, err := s.db.QueryContext(ctx, `SELECT turn_id,id,user_id,kind,approval_id,summary,created_at FROM turn_actions WHERE session_id=? ORDER BY created_at,id`, chat.ID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	actions := map[string][]chatmodel.TurnAction{}
+	for rows.Next() {
+		var id string
+		var action chatmodel.TurnAction
+		if err = rows.Scan(&id, &action.ID, &action.UserID, &action.Kind, &action.ApprovalID, &action.Summary, &action.CreatedAt); err != nil {
+			return err
+		}
+		actions[id] = append(actions[id], action)
+	}
+	for i := range chat.Turns {
+		chat.Turns[i].Actions = actions[chat.Turns[i].ID]
+	}
+	return rows.Err()
+}
+
+func (s *Store) readAntigravityHistory(ctx context.Context, chat chatmodel.Session) (chatmodel.Session, error) {
+	chat.Turns = []chatmodel.Turn{}
+	chat.Transcript = chatmodel.Transcript{Parts: []chatmodel.Part{}, Source: "antigravity-native", SourceID: chat.ID}
+	resolved, err := s.resolveAntigravitySession(ctx, chat)
+	if err != nil {
+		// Prepare 可以先返回 ACP 身份，再创建原生记录；仅在尚未绑定且从未运行过回合时视为 pending。
+		if !chat.LocalSession && chat.NativeSessionPath == "" && errors.Is(err, agent.ErrAntigravityHistoryUnavailable) {
+			var hasHistory bool
+			if checkErr := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM antigravity_native_bindings WHERE chat_id=?) OR EXISTS(SELECT 1 FROM acp_turn_metadata WHERE chat_id=?)`, chat.ID, chat.ID).Scan(&hasHistory); checkErr != nil {
+				chat.NativeHistory = &chatmodel.NativeHistorySource{SourceID: chat.ID, Status: "unavailable"}
+				return chat, checkErr
+			}
+			if !hasHistory {
+				chat.NativeHistory = &chatmodel.NativeHistorySource{SourceID: chat.ID, Status: "pending"}
+				return s.withACPTransient(ctx, chat)
+			}
+		}
+		chat.NativeHistory = &chatmodel.NativeHistorySource{SourceID: chat.ID, Status: "unavailable"}
+		return chat, err
+	}
+	chat = resolved
+	chat.Turns = []chatmodel.Turn{}
+	chat.Transcript = chatmodel.Transcript{Parts: []chatmodel.Part{}, Source: "antigravity-native", SourceID: chat.ID}
+	if chat.NativeSessionID == "" {
+		chat.NativeHistory = &chatmodel.NativeHistorySource{SourceID: chat.ID, Status: "pending"}
+		return s.withACPTransient(ctx, chat)
+	}
+	revision, generation, err := s.antigravityReadStamp(chat.ID)
+	if err != nil {
+		return chat, err
+	}
+	history, err := s.readAntigravityLocal(ctx, chat)
+	if err != nil {
+		chat.NativeHistory = &chatmodel.NativeHistorySource{SourceID: chat.ID, Status: "unavailable"}
+		return chat, err
+	}
+	history.liveRevision, history.liveGeneration = revision, generation
+	chat.Turns = history.Turns
+	sum := sha256.Sum256([]byte(chat.ID + "\x00" + history.Instance + "\x00" + history.Generation))
+	chat.Transcript.SourceID = fmt.Sprintf("%x", sum[:16])
+	for i := range chat.Turns {
+		chat.Turns[i].Backend = chat.Backend
+		chat.Turns[i].PendingApproval = nil
+	}
+	indexChatTranscript(&chat, true)
+	origin := &chatmodel.NativeHistorySource{SourceID: chat.ID, Version: history.Generation, Status: history.Status, SkippedSteps: history.SkippedSteps}
+	if chat.NativeHistory != nil {
+		origin.SourceID = chat.NativeHistory.SourceID
+	}
+	chat.NativeHistory = origin
+	if title := localSessionTitle(history.Title); title != "" && (chat.LocalSession || chat.Title == "" || chat.Title == "New chat") {
+		chat.Title = title
+	}
+	if err = s.cacheAntigravityHistory(ctx, chat, history); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return chat, err
+	}
+	chat, nativeView, err := s.reconcileAntigravityTransient(ctx, chat, history)
+	if err != nil {
+		return chat, err
+	}
+	if nativeView {
+		return chat, nil
+	}
+	return s.withACPTransient(ctx, chat)
+}
+
+// 只保存来源版本和读取状态；没有正文索引、定时解析 worker 或数据库 transcript cache。
+func (s *Store) cacheAntigravityHistory(ctx context.Context, chat chatmodel.Session, history antigravityHistorySnapshot) error {
+	latest, err := agent.StatAntigravityHistory(ctx, chat.NativeSessionPath)
+	if err != nil {
+		return err
+	}
+	if latest.Generation != history.Generation || latest.Identity != history.Identity {
+		return errAntigravitySourceChanged
+	}
+	if err = s.checkAntigravitySource(ctx, chat, history.Directory); err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `INSERT INTO antigravity_history_state VALUES(?,?,?,?) ON CONFLICT(chat_id) DO UPDATE SET version=excluded.version,status=excluded.status,skipped_steps=excluded.skipped_steps`, chat.ID, history.Generation, history.Status, history.SkippedSteps)
+	return err
+}
+
+func (s *Store) antigravityHistoryResourceRevision(project, chat string) (string, error) {
+	resources, err := s.ChatLibrary(project, chat, "")
+	if err != nil {
+		return "", err
+	}
+	return antigravityHistoryResourceFingerprint(resources)
+}
+
+func antigravityHistoryResourceFingerprint(resources library.Runtime) (string, error) {
+	body, err := json.Marshal(resources)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(body)
+	return fmt.Sprintf("%x", sum[:]), nil
+}
+
+func antigravitySourceKey(id, path string) string {
+	sum := sha256.Sum256([]byte(filepath.Clean(path)))
+	return string(chatmodel.BackendAntigravity) + ":" + id + ":" + fmt.Sprintf("%x", sum[:16])
+}

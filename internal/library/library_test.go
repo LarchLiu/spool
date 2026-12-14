@@ -14,13 +14,14 @@ func TestLibraryMCPValidation(t *testing.T) {
 		{Transport: "stdio", Command: "tool", Args: []string{"--flag", "a b"}, Env: map[string]string{"API_KEY": "secret"}},
 		{Transport: "http", URL: "https://example.test/mcp", Headers: map[string]string{"Authorization": "Bearer secret"}},
 		{Transport: "http", URL: "http://127.0.0.1:9000/mcp"},
+		{Transport: "sse", URL: "https://example.test/events", Headers: map[string]string{"X-Credential": "secret"}},
 	} {
 		if err := ValidateMCP(config); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for _, config := range []MCPConfig{
-		{}, {Transport: "sse", URL: "https://example.test/mcp"},
+		{}, {Transport: "sse", URL: "https://example.test/mcp", Command: "tool"},
 		{Transport: "stdio"}, {Transport: "stdio", Command: "tool\nsecond"},
 		{Transport: "stdio", Command: "tool", URL: "https://example.test/mcp"},
 		{Transport: "stdio", Command: "tool", Headers: map[string]string{"Authorization": "secret"}},

@@ -277,14 +277,15 @@ func saveVoiceRecord(db voiceRecordWriter, chatID, userID string, record storedV
 	if err != nil {
 		return err
 	}
+	// ACP 转写仍可用于当前输入，但不能作为完成历史的旁路副本保存。
 	result, err := db.Exec(
 		`INSERT INTO voice_messages(id,session_id,turn_id,input_id,native_input_id,user_id,media_type,size_bytes,duration_ms,waveform,transcript,language,digest,occurrence,created_at)
-		 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+		 SELECT ?,?,?,?,?,?,?,?,?,?,CASE WHEN substr(backend,1,4)='acp:' THEN '' ELSE ? END,?,?,?,? FROM sessions WHERE id=?
 		 ON CONFLICT(id) DO UPDATE SET turn_id=excluded.turn_id,input_id=excluded.input_id,
 		 native_input_id=excluded.native_input_id,transcript=excluded.transcript,digest=excluded.digest,occurrence=excluded.occurrence
 		 WHERE voice_messages.session_id=excluded.session_id AND voice_messages.turn_id=''`,
 		voice.ID, chatID, record.turnID, record.inputID, record.nativeID, userID, voice.MediaType, voice.Size, voice.DurationMs,
-		string(waveformJSON), record.transcript, voice.Language, record.digest, record.occurrence, time.Now().UnixMilli(),
+		string(waveformJSON), record.transcript, voice.Language, record.digest, record.occurrence, time.Now().UnixMilli(), chatID,
 	)
 	return requireVoiceRecord(result, err)
 }

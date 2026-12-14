@@ -323,10 +323,16 @@ func (r *Runner) PermissionModesWithLibrary(ctx context.Context, b chatmodel.Bac
 	if _, err := r.Binary(b); err != nil {
 		return chatmodel.PermissionCatalog{}, err
 	}
-	if len(l.Skills) != 0 {
-		return chatmodel.PermissionCatalog{}, errors.New("ACP Skills are unavailable")
+	if err := ValidateACPLibrary(l); err != nil {
+		return chatmodel.PermissionCatalog{}, err
 	}
-	return chatmodel.PermissionCatalog{Backend: b, Modes: []chatmodel.PermissionMode{}, Commands: []chatmodel.SlashCommand{}}, nil
+	commands := []chatmodel.SlashCommand{}
+	for _, entry := range l.Skills {
+		if library.UserInvocable(*entry.Skill) {
+			commands = append(commands, chatmodel.SlashCommand{Name: libraryToken(entry.ID), DisplayName: entry.Name, Description: entry.Description, Kind: "skill", Scope: "library", PluginID: entry.ID})
+		}
+	}
+	return chatmodel.PermissionCatalog{Backend: b, Modes: []chatmodel.PermissionMode{}, Commands: commands}, nil
 }
 func (r *Runner) ForkNativeSession(ctx context.Context, q AgentRequest) (ForkedSession, error) {
 	if !q.Backend.Native() {
@@ -372,4 +378,32 @@ func (r *Runner) RenameSession(ctx context.Context, q AgentRequest, title string
 	}
 	_, err = r.ACP.SetSessionTitle(ctx, q.ChatID, title)
 	return err
+}
+func (r *Runner) LibrarySkillDirectory(chat, id, revision string) (string, error) {
+	if r.ACP == nil {
+		return "", errors.New("ACP Library Skill runtime is unavailable")
+	}
+	return r.ACP.LibrarySkillDirectory(chat, id, revision)
+}
+func (r *Runner) RenameACP(ctx context.Context, request AgentRequest, title string) (*ACPStateSnapshot, error) {
+	if r.ACP == nil || !request.Backend.IsACP() {
+		return nil, errors.New("ACP rename is unavailable")
+	}
+	ctx, release, err := r.admit(ctx, request)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	return r.ACP.RenameACP(ctx, request, title)
+}
+func (r *Runner) ForkACP(ctx context.Context, request AgentRequest) (ForkedSession, error) {
+	if r.ACP == nil || !request.Backend.IsACP() {
+		return ForkedSession{}, errors.New("ACP fork is unavailable")
+	}
+	ctx, release, err := r.admit(ctx, request)
+	if err != nil {
+		return ForkedSession{}, err
+	}
+	defer release()
+	return r.ACP.ForkACP(ctx, request)
 }

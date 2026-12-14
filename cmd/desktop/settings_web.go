@@ -126,8 +126,9 @@ func decodeSettingsLibraryItem(raw json.RawMessage, previous *library.Entry) (li
 
 type settingsAgent struct {
 	workspace.AgentInfo
-	Executable   string `json:"executable"`
-	ResolvedPath string `json:"resolved_path"`
+	Executable   string                       `json:"executable"`
+	ResolvedPath string                       `json:"resolved_path"`
+	CachedModels []workspace.CachedAgentModel `json:"cached_models,omitempty"`
 }
 
 type settingsPerson struct {
@@ -463,9 +464,13 @@ func (s *desktopSettings) Snapshot(ctx context.Context) (settingsSnapshot, error
 	if err != nil {
 		return v, err
 	}
+	cachedModels, err := store.AgentCachedModelsForHost()
+	if err != nil {
+		return v, err
+	}
 	v.Agents = []settingsAgent{}
 	for _, agent := range agents {
-		v.Agents = append(v.Agents, settingsAgent{agent, agent.Executable, agent.ResolvedPath})
+		v.Agents = append(v.Agents, settingsAgent{AgentInfo: agent, Executable: agent.Executable, ResolvedPath: agent.ResolvedPath, CachedModels: cachedModels[agent.Backend]})
 	}
 	if v.DescriptionPrompts, err = store.DescriptionPrompts(); err != nil {
 		return v, err

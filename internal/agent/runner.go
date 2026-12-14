@@ -36,10 +36,11 @@ type AgentRequest struct {
 	PermissionMode   string
 	ACPConfigOptions chatmodel.ACPConfigSettings
 	// 仅由 Prepare 使用，不能通过公共请求选择。
-	acpPrepare  bool
-	Attachments []chatmodel.AgentAttachment
-	Files       []chatmodel.AgentAttachment
-	Approve     chatmodel.ApprovalHandler
+	acpPrepare   bool
+	acpOperation func(context.Context, *acpProcess) error
+	Attachments  []chatmodel.AgentAttachment
+	Files        []chatmodel.AgentAttachment
+	Approve      chatmodel.ApprovalHandler
 	// SummaryOnly uses a fresh, non-persistent session with no write grants.
 	SummaryOnly bool
 	// NotesOnly summarizes an untrusted transcript in a fresh, restricted

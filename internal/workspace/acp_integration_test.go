@@ -3,6 +3,7 @@ package workspace
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http/httptest"
 	"runtime"
 	"strings"
@@ -19,9 +20,13 @@ func TestACPPublicProductionRunnerPrepareTwoTurnsStopAndHistory(t *testing.T) {
 		t.Skip("requires an executable POSIX process fixture")
 	}
 	fixture := agentfixture.New(t)
+	t.Setenv("HOME", fixture.Directory)
+	t.Setenv("GEMINI_HOME", t.TempDir())
 	profile := agent.AntigravityProfile(fixture.Binary)
 	profile.Args = []string{"--spool-acp-fixture"}
-	profile.Env = []string{"HOME=" + fixture.Directory, "SPOOL_TEST_ACP_FEATURES=1", "SPOOL_TEST_ACP_RESUME=1"}
+	// Complete fixture message boundaries keep a random MCP token prefix from
+	// holding the final ordinary letter in the production streaming redactor.
+	profile.Env = []string{"HOME=" + fixture.Directory, "SPOOL_TEST_ACP_FEATURES=1", "SPOOL_TEST_ACP_RESUME=1", `SPOOL_TEST_ACP_MESSAGE_IDS={"first":"first-message","second":"second-message","approval":"approval-message","after clear":"after-clear-message"}`}
 	profile.RemoveEnv = []string{"OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "DEEPSEEK_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS"}
 	acpRunner, err := agent.NewACPRunner(profile)
 	if err != nil {
@@ -73,7 +78,7 @@ func TestACPPublicProductionRunnerPrepareTwoTurnsStopAndHistory(t *testing.T) {
 	ctx := context.WithValue(t.Context(), agentIdentityKey{}, identity)
 	for _, message := range []string{"first", "second"} {
 		result, err := a.runTurn(ctx, chat.ID, message, nil)
-		if err != nil || result.Text != "Hello "+message+" tail" {
+		if err != nil || result.Text != "Hello "+message+" tail\n" {
 			t.Fatalf("result=%+v err=%v", result, err)
 		}
 	}
@@ -81,7 +86,7 @@ func TestACPPublicProductionRunnerPrepareTwoTurnsStopAndHistory(t *testing.T) {
 		t.Fatal("MCP rotation did not restore the same session")
 	}
 	latest, ok := s.Get(chat.ID)
-	if !ok || len(latest.Turns) != 2 || latest.Turns[0].Reply != "Hello first tail" || latest.Turns[1].Reply != "Hello second tail" {
+	if !ok || len(latest.Turns) != 2 || latest.Turns[0].Reply != "Hello first tail\n" || latest.Turns[1].Reply != "Hello second tail\n" {
 		t.Fatal("canonical history mismatch", latest)
 	}
 	for _, option := range latest.AgentState.ConfigOptions {
@@ -105,8 +110,8 @@ func TestACPPublicProductionRunnerPrepareTwoTurnsStopAndHistory(t *testing.T) {
 	approved := make(chan error, 1)
 	go func() {
 		result, err := a.runTurn(ctx, chat.ID, "approval", nil)
-		if err == nil && result.Text != "Hello approval tail" {
-			err = context.Canceled
+		if err == nil && result.Text != "Hello approval tail\n" {
+			err = fmt.Errorf("approval reply=%q, want %q", result.Text, "Hello approval tail\n")
 		}
 		approved <- err
 	}()
@@ -212,7 +217,7 @@ wait:
 			text.WriteString(part.Text)
 		}
 	}
-	if !strings.Contains(text.String(), "Hello first tail") {
+	if !strings.Contains(text.String(), "Hello first tail\n") {
 		t.Fatal("public canonical reply lost", text.String())
 	}
 	if err := s.saveACPConfigChoices(chat.ID, chatmodel.ACPConfigSettings{"expired-option-id": json.RawMessage(`"old-choice"`)}); err != nil {
@@ -224,11 +229,12 @@ wait:
 	if settings, err := s.acpConfigChoices(chat.ID); err != nil || len(settings) != 0 {
 		t.Fatal("explicit empty config did not clear saved choices", settings, err)
 	}
-	if result, err := a.runTurn(ctx, chat.ID, "after clear", nil); err != nil || result.Text != "Hello after clear tail" {
+	if result, err := a.runTurn(ctx, chat.ID, "after clear", nil); err != nil || result.Text != "Hello after clear tail\n" {
 		t.Fatal("cleared configuration blocked next turn", result, err)
 	}
 	before := agentfixture.Count(t, fixture.Directory, "initialize")
-	if w = request("GET", path+"/history", ""); w.Code != 200 {
+	// fixture 的合法 opaque ACP 身份没有原生文件；分页不能退回 Spool 正文副本。
+	if w = request("GET", path+"/history", ""); w.Code != 503 || !strings.Contains(w.Body.String(), "Native session history is unavailable") {
 		t.Fatal(w.Code, w.Body.String())
 	}
 	if agentfixture.Count(t, fixture.Directory, "initialize") != before {

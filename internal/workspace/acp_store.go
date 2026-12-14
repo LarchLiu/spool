@@ -8,6 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
+	"sort"
+	"strings"
 	"time"
 
 	"spool/internal/agent"
@@ -18,150 +21,380 @@ import (
 const acpSchema = `
 CREATE TABLE IF NOT EXISTS acp_chat_state(chat_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,root_id TEXT NOT NULL DEFAULT '',generation TEXT NOT NULL DEFAULT '',body TEXT NOT NULL DEFAULT '{}');
 CREATE TABLE IF NOT EXISTS acp_generations(chat_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,generation TEXT NOT NULL,PRIMARY KEY(chat_id,generation));
-CREATE TABLE IF NOT EXISTS acp_turns(chat_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,id TEXT NOT NULL,started_at INTEGER NOT NULL,status TEXT NOT NULL,finished_at INTEGER NOT NULL DEFAULT 0,body TEXT NOT NULL,PRIMARY KEY(chat_id,id));
-CREATE INDEX IF NOT EXISTS acp_turns_order ON acp_turns(chat_id,started_at,id);
-CREATE TABLE IF NOT EXISTS acp_entities(chat_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,session_id TEXT NOT NULL,entity_id TEXT NOT NULL,kind TEXT NOT NULL,role TEXT NOT NULL,part_id TEXT NOT NULL,turn_id TEXT NOT NULL,generation TEXT NOT NULL,body TEXT NOT NULL,PRIMARY KEY(chat_id,session_id,entity_id,kind,role));
+CREATE TABLE IF NOT EXISTS acp_turn_metadata(chat_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,id TEXT NOT NULL,started_at INTEGER NOT NULL,status TEXT NOT NULL,finished_at INTEGER NOT NULL DEFAULT 0,model TEXT NOT NULL DEFAULT '',reasoning_effort TEXT NOT NULL DEFAULT '',PRIMARY KEY(chat_id,id));
 CREATE TABLE IF NOT EXISTS acp_approval_actions(chat_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,generation TEXT NOT NULL,approval_id TEXT NOT NULL,user_id TEXT NOT NULL REFERENCES users(id),kind TEXT NOT NULL,summary TEXT NOT NULL,created_at INTEGER NOT NULL,PRIMARY KEY(chat_id,approval_id));
 CREATE TABLE IF NOT EXISTS acp_chat_config(chat_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,body TEXT NOT NULL);
-INSERT OR IGNORE INTO meta(key,value) VALUES('acp_schema_version','1');
+CREATE TABLE IF NOT EXISTS acp_config_scope(chat_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,fingerprint TEXT NOT NULL,generation TEXT NOT NULL);
+DROP TABLE IF EXISTS acp_entities;
+DROP TABLE IF EXISTS acp_turns;
+INSERT OR REPLACE INTO meta(key,value) VALUES('acp_schema_version','2');
 `
 
-func (s *Store) captureACPReplayGuards() error {
-	rows, err := s.db.Query(`SELECT id FROM sessions s WHERE backend='acp:antigravity' AND EXISTS(SELECT 1 FROM acp_entities WHERE chat_id=s.id)`)
-	if err != nil {
-		return err
+func cloneTaskProgress(task *chatmodel.TaskProgress) *chatmodel.TaskProgress {
+	if task == nil {
+		return nil
 	}
-	defer rows.Close()
-	s.acpPersistedChats = map[string]bool{}
-	for rows.Next() {
-		var id string
-		if err = rows.Scan(&id); err != nil {
-			return err
-		}
-		s.acpPersistedChats[id] = true
-	}
-	return rows.Err()
+	copy := *task
+	copy.Steps = slices.Clone(task.Steps)
+	return &copy
 }
 
-// 正文与 Native 的 json:"-" 字段使用私有 DTO 持久化，不能复用公开 Turn 编码。
-type acpStoredPart struct {
-	chatmodel.Part
-	Native     *chatmodel.ToolNative `json:"native,omitempty"`
-	StepIDs    []string              `json:"step_ids,omitempty"`
-	StepInputs []string              `json:"step_inputs,omitempty"`
+func cloneToolNative(native *chatmodel.ToolNative) *chatmodel.ToolNative {
+	if native == nil {
+		return nil
+	}
+	copy := *native
+	if native.ExitCode != nil {
+		code := *native.ExitCode
+		copy.ExitCode = &code
+	}
+	copy.Operations = slices.Clone(native.Operations)
+	copy.Files = slices.Clone(native.Files)
+	copy.Task = cloneTaskProgress(native.Task)
+	return &copy
 }
 
-func storedACPPart(part chatmodel.Part) acpStoredPart {
-	stored := acpStoredPart{Part: part, Native: part.Native}
-	if part.Native != nil && part.Native.Task != nil {
-		for _, step := range part.Native.Task.Steps {
-			stored.StepIDs = append(stored.StepIDs, step.ID)
-			stored.StepInputs = append(stored.StepInputs, step.Input)
-		}
+func cloneToolSummary(tool *chatmodel.ToolSummary) *chatmodel.ToolSummary {
+	if tool == nil {
+		return nil
 	}
-	return stored
+	copy := *tool
+	copy.ImagePaths = slices.Clone(tool.ImagePaths)
+	copy.ImageURLs = slices.Clone(tool.ImageURLs)
+	if tool.Changes != nil {
+		changes := *tool.Changes
+		copy.Changes = &changes
+	}
+	copy.Operations = slices.Clone(tool.Operations)
+	if tool.ExitCode != nil {
+		code := *tool.ExitCode
+		copy.ExitCode = &code
+	}
+	copy.Files = slices.Clone(tool.Files)
+	copy.Task = cloneTaskProgress(tool.Task)
+	copy.SourceNative = cloneToolNative(tool.SourceNative)
+	return &copy
 }
-func restoredACPPart(stored acpStoredPart) chatmodel.Part {
-	part := stored.Part
-	part.Native = stored.Native
-	if part.Native != nil && part.Native.Task != nil {
-		for i := range part.Native.Task.Steps {
-			if i < len(stored.StepIDs) {
-				part.Native.Task.Steps[i].ID = stored.StepIDs[i]
-			}
-			if i < len(stored.StepInputs) {
-				part.Native.Task.Steps[i].Input = stored.StepInputs[i]
-			}
-		}
+
+func cloneACPPart(part chatmodel.Part) chatmodel.Part {
+	part.Images = slices.Clone(part.Images)
+	if part.Voice != nil {
+		voice := *part.Voice
+		part.Voice = &voice
 	}
+	part.Tool = cloneToolSummary(part.Tool)
+	part.Native = cloneToolNative(part.Native)
 	return part
 }
 
-type acpStoredTurn struct {
-	chatmodel.Turn
-	Prompt     string          `json:"prompt"`
-	Reply      string          `json:"reply"`
-	Activities []string        `json:"activities"`
-	Parts      []acpStoredPart `json:"parts"`
+func cloneACPTurn(turn chatmodel.Turn) chatmodel.Turn {
+	turn.PendingApproval = nil
+	turn.Actions = slices.Clone(turn.Actions)
+	turn.NativeTurnIDs = slices.Clone(turn.NativeTurnIDs)
+	turn.Attachments = slices.Clone(turn.Attachments)
+	turn.Activities = slices.Clone(turn.Activities)
+	if len(turn.ConfigOptions) > 0 {
+		copied := make(chatmodel.ACPConfigSettings, len(turn.ConfigOptions))
+		for k, v := range turn.ConfigOptions {
+			copied[k] = slices.Clone(v)
+		}
+		turn.ConfigOptions = copied
+	}
+	if turn.Parts != nil {
+		parts := make([]chatmodel.Part, len(turn.Parts))
+		for i, part := range turn.Parts {
+			parts[i] = cloneACPPart(part)
+		}
+		turn.Parts = parts
+	}
+	return turn
 }
 
-func encodeACPTurn(turn chatmodel.Turn) ([]byte, error) {
-	stored := acpStoredTurn{Turn: turn, Prompt: turn.Prompt, Reply: turn.Reply, Activities: turn.Activities, Parts: make([]acpStoredPart, 0, len(turn.Parts))}
-	stored.Turn.PendingApproval = nil // 审批只属于当前连接，不能在重启后复活。
-	for _, part := range turn.Parts {
-		stored.Parts = append(stored.Parts, storedACPPart(part))
+func acpPartBytes(part chatmodel.Part) int {
+	n := 64 + len(part.ID) + len(part.Phase) + len(part.InputID) + len(part.UserID) + len(part.ClientMessageID) +
+		len(part.Role) + len(part.Kind) + len(part.Name) + len(part.Text) + len(part.Model) + len(part.ImageURL) + len(part.FilePath)
+	for _, img := range part.Images {
+		n += len(img)
 	}
-	return json.Marshal(stored)
+	if part.Native != nil {
+		n += 32 + len(part.Native.Kind) + len(part.Native.Path) + len(part.Native.Query) + len(part.Native.Status)
+		for _, op := range part.Native.Operations {
+			n += len(op.Kind) + len(op.Path) + len(op.Query) + len(op.Command)
+		}
+		for _, f := range part.Native.Files {
+			n += len(f.Kind) + len(f.Path)
+		}
+		if task := part.Native.Task; task != nil {
+			n += 32 + len(task.ID) + len(task.WorkState) + len(task.ParentID) + len(task.AgentType) + len(task.Prompt) + len(task.Summary) + len(task.LastTool)
+			for _, step := range task.Steps {
+				n += len(step.ID) + len(step.Kind) + len(step.Name) + len(step.Path) + len(step.Query) + len(step.Text) + len(step.Status) + len(step.Input)
+			}
+		}
+	}
+	return n
 }
-func decodeACPTurn(body string) (chatmodel.Turn, error) {
-	var stored acpStoredTurn
-	if err := json.Unmarshal([]byte(body), &stored); err != nil {
-		return chatmodel.Turn{}, err
+
+func acpTurnBytes(turn chatmodel.Turn) int {
+	n := 128 + len(turn.ID) + len(turn.UserID) + len(turn.NativeTurnID) + len(turn.NativePromptID) +
+		len(turn.Model) + len(turn.RequestedModel) + len(turn.ReasoningEffort) + len(turn.Error) +
+		len(turn.Prompt) + len(turn.Reply)
+	for _, a := range turn.Activities {
+		n += len(a)
 	}
-	turn := stored.Turn
-	turn.Prompt, turn.Reply, turn.Activities = stored.Prompt, stored.Reply, stored.Activities
-	turn.Parts = make([]chatmodel.Part, 0, len(stored.Parts))
-	for _, part := range stored.Parts {
-		turn.Parts = append(turn.Parts, restoredACPPart(part))
+	for _, p := range turn.Parts {
+		n += acpPartBytes(p)
 	}
-	return turn, nil
+	return n
 }
-func saveACPTurn(tx *sql.Tx, chat string, turn chatmodel.Turn) error {
-	body, err := encodeACPTurn(turn)
-	if err != nil {
-		return err
-	}
-	_, err = tx.Exec(`INSERT INTO acp_turns(chat_id,id,started_at,status,finished_at,body) VALUES(?,?,?,?,?,?) ON CONFLICT(chat_id,id) DO UPDATE SET status=excluded.status,finished_at=excluded.finished_at,body=excluded.body`, chat, turn.ID, turn.StartedAt, turn.Status, turn.FinishedAt, string(body))
+
+func saveACPTurnMetadata(tx *sql.Tx, chat string, turn chatmodel.Turn) error {
+	_, err := tx.Exec(`INSERT INTO acp_turn_metadata VALUES(?,?,?,?,?,?,?) ON CONFLICT(chat_id,id) DO UPDATE SET status=excluded.status,finished_at=excluded.finished_at,model=excluded.model,reasoning_effort=excluded.reasoning_effort`, chat, turn.ID, turn.StartedAt, turn.Status, turn.FinishedAt, turn.Model, turn.ReasoningEffort)
 	return err
 }
-func readACPTurn(tx *sql.Tx, chat, id string) (chatmodel.Turn, error) {
-	var body, status string
-	var finished int64
-	if err := tx.QueryRow(`SELECT body,status,finished_at FROM acp_turns WHERE chat_id=? AND id=?`, chat, id).Scan(&body, &status, &finished); err != nil {
-		return chatmodel.Turn{}, err
+
+type acpMemoryEntity struct {
+	part  chatmodel.Part
+	owner string
+	bytes int
+}
+type acpMemoryHistory struct {
+	root        string
+	turns       map[string]chatmodel.Turn
+	turnBytes   map[string]int
+	entities    map[string]acpMemoryEntity
+	entityBytes int
+	totalTurn   int
+	revision    uint64
+	// 显式空闲原生重载已替换的视图；正文仍留在有界内存，等待可靠接管。
+	nativeViewed map[string]bool
+	// 只提升已替换视图的快照版本，不改动持久会话的活动时间。
+	viewUpdatedAt int64
+}
+
+func (m *acpMemoryHistory) advanceView(updated int64) {
+	if m.viewUpdatedAt != 0 {
+		m.viewUpdatedAt = nextSessionTime(max(updated, m.viewUpdatedAt))
 	}
-	turn, err := decodeACPTurn(body)
-	turn.Status = chatmodel.SessionStatus(status)
-	turn.FinishedAt = finished
-	return turn, err
+}
+
+func (m *acpMemoryHistory) setTurn(turn chatmodel.Turn, bytes int) {
+	if m.turnBytes == nil {
+		m.turnBytes = map[string]int{}
+	}
+	m.totalTurn += bytes - m.turnBytes[turn.ID]
+	m.turnBytes[turn.ID] = bytes
+	m.turns[turn.ID] = turn
+}
+
+func (m *acpMemoryHistory) forgetTurn(id string) {
+	m.revision++
+	delete(m.turns, id)
+	if b, ok := m.turnBytes[id]; ok {
+		m.totalTurn -= b
+		delete(m.turnBytes, id)
+	}
+	delete(m.nativeViewed, id)
+	for key, entity := range m.entities {
+		if entity.owner == id {
+			m.entityBytes -= entity.bytes
+			delete(m.entities, key)
+		}
+	}
+}
+
+const acpMemoryBytes = 8 << 20
+const acpMemoryEntities = 2048
+const acpMemoryTurns = 8
+
+func (m *acpMemoryHistory) trimTurns(owner string) {
+	for len(m.turns) > acpMemoryTurns {
+		var oldest string
+		var stamp int64
+		for id, turn := range m.turns {
+			if turn.Status != chatmodel.StatusRunning && id != owner && (oldest == "" || turn.StartedAt < stamp || turn.StartedAt == stamp && id < oldest) {
+				oldest, stamp = id, turn.StartedAt
+			}
+		}
+		if oldest == "" {
+			return
+		}
+		m.forgetTurn(oldest)
+	}
+}
+
+func (s *Store) acpMemoryLocked(chat string, root string) *acpMemoryHistory {
+	if s.acpMemory == nil {
+		s.acpMemory = map[string]*acpMemoryHistory{}
+	}
+	value := s.acpMemory[chat]
+	if value == nil || root != "" && value.root != "" && value.root != root {
+		value = &acpMemoryHistory{root: root, turns: map[string]chatmodel.Turn{}, turnBytes: map[string]int{}, entities: map[string]acpMemoryEntity{}, nativeViewed: map[string]bool{}}
+		s.acpMemory[chat] = value
+	}
+	if root != "" {
+		value.root = root
+	}
+	return value
+}
+
+func (s *Store) saveACPPartLocked(chat chatmodel.Session, observed agent.ACPChatEvent) error {
+	if observed.Event.Part == nil || observed.Replay {
+		return nil
+	} // 恢复回放不是历史存储来源。
+	memory := s.acpMemoryLocked(chat.ID, observed.RootSessionID)
+	part := cloneACPPart(*observed.Event.Part)
+	entity := observed.EntityID
+	if entity == "" {
+		entity = observed.Generation + ":" + part.ID
+	}
+	key := observed.SessionID + "\x00" + entity + "\x00" + part.Kind + "\x00" + part.Role
+	old, exists := memory.entities[key]
+	if !exists && len(memory.entities) >= acpMemoryEntities {
+		return errors.New("ACP live entity limit exceeded")
+	}
+	owner := old.owner
+	if exists {
+		part.ID = old.part.ID
+	} else {
+		owner = observed.TurnID
+	}
+	if exists && !part.Replace && (part.Kind == "text" || part.Kind == "thinking" || part.Kind == "tool_result") {
+		part.Text = old.part.Text + part.Text
+	}
+	part.Replace = false
+	if owner == "" && (observed.SessionID == observed.RootSessionID || part.Native != nil && part.Native.Task != nil) {
+		sum := sha256.Sum256([]byte(observed.Generation))
+		owner = fmt.Sprintf("background-%x", sum[:16])
+	}
+	partSize := acpPartBytes(part)
+	entityBytes := memory.entityBytes - old.bytes + partSize
+	if entityBytes > acpMemoryBytes {
+		return errors.New("ACP live entity bytes limit exceeded")
+	}
+	var proposed *chatmodel.Turn
+	proposedBytes := 0
+	if observed.SessionID == observed.RootSessionID || part.Native != nil && part.Native.Task != nil {
+		turn, found := memory.turns[owner]
+		if !found {
+			if current, ok := s.runtimeTurn(chat.ID); ok && current.ID == owner {
+				turn = current
+			} else {
+				turn = chatmodel.Turn{ID: owner, Backend: chat.Backend, StartedAt: time.Now().UnixMilli(), Status: chatmodel.StatusReady}
+			}
+		}
+		// 创建独立副本，不能改动已发布的快照。
+		turn = cloneACPTurn(turn)
+		found = false
+		for i := range turn.Parts {
+			if turn.Parts[i].ID == part.ID && turn.Parts[i].Kind == part.Kind && turn.Parts[i].Role == part.Role {
+				turn.Parts[i] = part
+				found = true
+				break
+			}
+		}
+		if !found {
+			turn.Parts = append(turn.Parts, part)
+		}
+		var reply strings.Builder
+		for _, p := range turn.Parts {
+			if p.Kind == "text" && p.Role == "assistant" {
+				reply.WriteString(p.Text)
+			}
+		}
+		turn.Reply = reply.String()
+		proposedBytes = acpTurnBytes(turn)
+		proposed = &turn
+	}
+	total := entityBytes + memory.totalTurn
+	if proposed != nil {
+		total += proposedBytes - memory.turnBytes[proposed.ID]
+	}
+	if current, ok := s.runtimeTurn(chat.ID); ok {
+		if _, inMemory := memory.turns[current.ID]; !inMemory && (proposed == nil || current.ID != proposed.ID) {
+			total += acpTurnBytes(current)
+		}
+	}
+	if total > acpMemoryBytes {
+		return errors.New("ACP live history limit exceeded")
+	}
+	if proposed != nil {
+		memory.setTurn(*proposed, proposedBytes)
+		if current, ok := s.runtimeTurn(chat.ID); ok && current.ID == owner {
+			s.setRuntimeTurn(chat.ID, *proposed)
+		}
+	}
+	memory.entities[key] = acpMemoryEntity{part: part, owner: owner, bytes: partSize}
+	memory.entityBytes = entityBytes
+	memory.revision++
+	memory.advanceView(chat.UpdatedAt)
+	memory.trimTurns(owner)
+	return nil
 }
 
 func (s *Store) readACPHistory(ctx context.Context, chat chatmodel.Session) (chatmodel.Session, error) {
 	chat.Turns = []chatmodel.Turn{}
-	chat.Transcript = chatmodel.Transcript{Parts: []chatmodel.Part{}, Source: "acp-spool", SourceID: chat.ID}
-	chat.History = nil
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
+	chat.Transcript = chatmodel.Transcript{Parts: []chatmodel.Part{}, Source: "acp-native-unavailable", SourceID: chat.ID}
+	chat.NativeHistory = &chatmodel.NativeHistorySource{SourceID: chat.ID, Status: "unavailable"}
+	chat.History = &chatmodel.HistoryState{Error: "Native history is unavailable for this ACP profile"}
+	return s.withACPTransient(ctx, chat)
+}
+
+func (s *Store) acpRuntimeTurn(chat string) (chatmodel.Turn, bool) {
+	s.runtimeMu.Lock()
+	defer s.runtimeMu.Unlock()
+	turn, ok := s.runtimeTurns[chat]
+	if !ok {
+		return chatmodel.Turn{}, false
+	}
+	return cloneACPTurn(turn), true
+}
+
+func (s *Store) withACPTransient(ctx context.Context, chat chatmodel.Session) (chatmodel.Session, error) {
+	if err := ctx.Err(); err != nil {
 		return chat, err
 	}
-	defer tx.Rollback()
-	var state string
-	err = tx.QueryRowContext(ctx, `SELECT body FROM acp_chat_state WHERE chat_id=?`, chat.ID).Scan(&state)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return chat, err
-	}
-	if state != "" {
-		chat.AgentState = &chatmodel.AgentState{}
-		if err = json.Unmarshal([]byte(state), chat.AgentState); err != nil {
-			return chat, err
+	s.mu.Lock()
+	var transient []chatmodel.Turn
+	if memory := s.acpMemory[chat.ID]; memory != nil {
+		chat.SnapshotUpdatedAt = memory.viewUpdatedAt
+		for _, turn := range memory.turns {
+			if memory.nativeViewed[turn.ID] && turn.Status != chatmodel.StatusRunning {
+				continue
+			}
+			transient = append(transient, cloneACPTurn(turn))
 		}
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT body,status,finished_at FROM acp_turns WHERE chat_id=? ORDER BY started_at,id`, chat.ID)
-	if err != nil {
-		return chat, err
+	current, running := s.acpRuntimeTurn(chat.ID)
+	if memory := s.acpMemory[chat.ID]; memory != nil && memory.nativeViewed[current.ID] && current.Status != chatmodel.StatusRunning {
+		running = false
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var body, status string
-		var finished int64
-		if err = rows.Scan(&body, &status, &finished); err != nil {
-			return chat, err
+	s.mu.Unlock()
+	if running {
+		found := false
+		for i := range transient {
+			if transient[i].ID == current.ID {
+				transient[i] = current
+				found = true
+			}
 		}
-		turn, e := decodeACPTurn(body)
-		if e != nil {
-			return chat, e
+		if !found {
+			transient = append(transient, current)
 		}
-		turn.Status, turn.FinishedAt = chatmodel.SessionStatus(status), finished
+	}
+	sort.Slice(transient, func(i, j int) bool {
+		if transient[i].StartedAt == transient[j].StartedAt {
+			return transient[i].ID < transient[j].ID
+		}
+		return transient[i].StartedAt < transient[j].StartedAt
+	})
+	known := map[string]bool{}
+	for _, turn := range chat.Turns {
+		known[turn.ID] = true
+	}
+	for _, turn := range transient {
+		if known[turn.ID] {
+			continue
+		}
 		turn.PartStart = len(chat.Transcript.Parts)
 		turn.InputEnd = turn.PartStart
 		for i, part := range turn.Parts {
@@ -177,40 +410,25 @@ func (s *Store) readACPHistory(ctx context.Context, chat chatmodel.Session) (cha
 		turn.PartEnd = len(chat.Transcript.Parts)
 		chat.Turns = append(chat.Turns, turn)
 	}
-	if err = rows.Err(); err != nil {
-		return chat, err
-	}
-	if err = rows.Close(); err != nil {
-		return chat, err
-	}
-	actions, err := tx.QueryContext(ctx, `SELECT turn_id,id,user_id,kind,approval_id,summary,created_at FROM turn_actions WHERE session_id=? ORDER BY created_at,id`, chat.ID)
-	if err != nil {
-		return chat, err
-	}
-	defer actions.Close()
-	byTurn := map[string][]chatmodel.TurnAction{}
-	for actions.Next() {
-		var turn string
-		var action chatmodel.TurnAction
-		if err = actions.Scan(&turn, &action.ID, &action.UserID, &action.Kind, &action.ApprovalID, &action.Summary, &action.CreatedAt); err != nil {
-			return chat, err
-		}
-		byTurn[turn] = append(byTurn[turn], action)
-	}
-	for i := range chat.Turns {
-		chat.Turns[i].Actions = byTurn[chat.Turns[i].ID]
-	}
 	chat.Transcript.Captured = len(chat.Transcript.Parts)
-	return chat, actions.Err()
+	return chat, s.attachTurnActions(ctx, &chat)
 }
 
+func acpMetadataState(state *chatmodel.AgentState, backend chatmodel.Backend) *chatmodel.AgentState {
+	if state == nil {
+		state = &chatmodel.AgentState{Status: "not_prepared", ConfigOptions: []chatmodel.ACPConfigOption{}}
+	}
+	copy := *state
+	copy.PendingApproval = nil
+	copy.Capabilities.HistoryBind = backend == chatmodel.BackendAntigravity
+	if backend != chatmodel.BackendAntigravity {
+		copy.Capabilities.Fork = false
+	}
+	return &copy
+}
 func (s *Store) setACPState(chatID, root string, state *chatmodel.AgentState) error {
 	if root != "" && !acp.ValidSessionID(root) {
 		return errors.New("invalid ACP session identity")
-	}
-	body, err := json.Marshal(state)
-	if err != nil {
-		return err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -218,18 +436,31 @@ func (s *Store) setACPState(chatID, root string, state *chatmodel.AgentState) er
 	if !ok || !chat.Backend.IsACP() {
 		return os.ErrNotExist
 	}
+	state = acpMetadataState(state, chat.Backend)
+	fingerprint := s.acpConfigFingerprint(chat)
+	body, err := json.Marshal(state)
+	if err != nil {
+		return err
+	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	_, err = tx.Exec(`INSERT INTO acp_chat_state(chat_id,root_id,body) VALUES(?,?,?) ON CONFLICT(chat_id) DO UPDATE SET root_id=CASE WHEN excluded.root_id='' THEN root_id ELSE excluded.root_id END,body=excluded.body`, chatID, root, string(body))
-	if err != nil {
+	if _, err = tx.Exec(`INSERT INTO acp_chat_state(chat_id,root_id,body) VALUES(?,?,?) ON CONFLICT(chat_id) DO UPDATE SET root_id=CASE WHEN excluded.root_id='' THEN root_id ELSE excluded.root_id END,body=excluded.body`, chatID, root, string(body)); err != nil {
 		return err
 	}
+	if state.Connected && state.Status == "ready" {
+		var generation string
+		if err = tx.QueryRow(`SELECT generation FROM acp_chat_state WHERE chat_id=?`, chatID).Scan(&generation); err != nil {
+			return err
+		}
+		if err = recordACPConfigScope(tx, chatID, fingerprint, generation, state); err != nil {
+			return err
+		}
+	}
 	model, effort := acpLegacyChoices(state)
-	_, err = tx.Exec(`UPDATE sessions SET native_session_id=CASE WHEN ?='' THEN native_session_id ELSE ? END,native_session_path='',updated_at=?,model=?,reasoning_effort=? WHERE id=?`, root, root, nextSessionTime(chat.UpdatedAt), model, effort, chatID)
-	if err != nil {
+	if _, err = tx.Exec(`UPDATE sessions SET native_session_path=CASE WHEN ?='' OR native_session_id=? THEN native_session_path ELSE '' END,native_session_id=CASE WHEN ?='' THEN native_session_id ELSE ? END,updated_at=?,model=?,reasoning_effort=? WHERE id=?`, root, root, root, root, nextSessionTime(chat.UpdatedAt), model, effort, chatID); err != nil {
 		return err
 	}
 	return s.notify(tx.Commit(), changeNavigation)
@@ -237,7 +468,6 @@ func (s *Store) setACPState(chatID, root string, state *chatmodel.AgentState) er
 
 var errACPGeneration = errors.New("ACP connection generation is obsolete")
 
-// 独立审批审计不伪造用户 turn；只保留决定类型和公开标题。
 func (s *Store) recordACPApproval(chat, generation, approval, user, kind, summary string) error {
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -261,8 +491,6 @@ func (s *Store) recordACPApproval(chat, generation, approval, user, kind, summar
 	}
 	return s.notify(tx.Commit(), changeNavigation)
 }
-
-// saveACPEvent 保存全 session 权威流；前台 Run 的其它 ID 不能再次写入。
 func (s *Store) saveACPEvent(observed agent.ACPChatEvent) error {
 	if observed.Generation == "" || len(observed.Generation) > 256 || !acp.ValidSessionID(observed.RootSessionID) || !acp.ValidSessionID(observed.SessionID) {
 		return errors.New("invalid ACP event identity")
@@ -273,13 +501,20 @@ func (s *Store) saveACPEvent(observed agent.ACPChatEvent) error {
 	if !ok || !chat.Backend.IsACP() {
 		return os.ErrNotExist
 	}
+	fingerprint := ""
+	if observed.State != nil && observed.State.Connected && observed.State.Capabilities.Config && len(observed.State.ConfigOptions) > 0 {
+		var scopedGeneration string
+		if err := s.db.QueryRow(`SELECT generation FROM acp_config_scope WHERE chat_id=?`, chat.ID).Scan(&scopedGeneration); err != nil || scopedGeneration != observed.Generation {
+			fingerprint = s.acpConfigFingerprint(chat)
+		}
+	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	var generation string
-	err = tx.QueryRow(`SELECT generation FROM acp_chat_state WHERE chat_id=?`, chat.ID).Scan(&generation)
+	var generation, previous string
+	err = tx.QueryRow(`SELECT generation,body FROM acp_chat_state WHERE chat_id=?`, chat.ID).Scan(&generation, &previous)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
@@ -295,21 +530,17 @@ func (s *Store) saveACPEvent(observed agent.ACPChatEvent) error {
 			return err
 		}
 	}
-	var previousBody string
-	_ = tx.QueryRow(`SELECT body FROM acp_chat_state WHERE chat_id=?`, chat.ID).Scan(&previousBody)
 	var state *chatmodel.AgentState
 	if observed.SessionID == observed.RootSessionID && observed.State != nil {
 		state = agent.PublicAgentState(observed.State)
 	}
-	if state == nil && previousBody != "" {
+	if state == nil && previous != "" {
 		state = &chatmodel.AgentState{}
-		if err = json.Unmarshal([]byte(previousBody), state); err != nil {
+		if err = json.Unmarshal([]byte(previous), state); err != nil {
 			return err
 		}
 	}
-	if state == nil {
-		state = &chatmodel.AgentState{Status: "ready", ConfigOptions: []chatmodel.ACPConfigOption{}}
-	}
+	state = acpMetadataState(state, chat.Backend)
 	if observed.Event.Type == "acp_disconnected" {
 		state.Connected = false
 		state.Status = "disconnected"
@@ -321,93 +552,31 @@ func (s *Store) saveACPEvent(observed agent.ACPChatEvent) error {
 	if _, err = tx.Exec(`INSERT INTO acp_chat_state(chat_id,root_id,generation,body) VALUES(?,?,?,?) ON CONFLICT(chat_id) DO UPDATE SET root_id=excluded.root_id,generation=excluded.generation,body=excluded.body`, chat.ID, observed.RootSessionID, observed.Generation, string(body)); err != nil {
 		return err
 	}
-	if part := observed.Event.Part; part != nil {
-		key := observed.EntityID
-		if key == "" {
-			key = observed.Generation + ":" + part.ID
-		}
-		var oldID, owner, oldBody string
-		e := tx.QueryRow(`SELECT part_id,turn_id,body FROM acp_entities WHERE chat_id=? AND session_id=? AND entity_id=? AND kind=? AND role=?`, chat.ID, observed.SessionID, key, part.Kind, part.Role).Scan(&oldID, &owner, &oldBody)
-		if e != nil && !errors.Is(e, sql.ErrNoRows) {
-			return e
-		}
-		// 只接纳已知实体的完整回放替换；无可靠身份或增量回放不能猜归属。
-		// 重启后未知旧凭据的 replay 不能覆盖已保存正文。
-		if !observed.Replay || !s.acpPersistedChats[chat.ID] && oldID != "" && part.Replace {
-			copy := *part
-			if oldID != "" {
-				copy.ID = oldID
-			} else {
-				owner = observed.TurnID
-			}
-			var stored acpStoredPart
-			if oldBody != "" {
-				if err = json.Unmarshal([]byte(oldBody), &stored); err != nil {
-					return err
-				}
-			}
-			if oldBody != "" && !copy.Replace && (copy.Kind == "text" || copy.Kind == "thinking" || copy.Kind == "tool_result") {
-				copy.Text = stored.Text + copy.Text
-			}
-			copy.Replace = false
-			if owner == "" && (observed.SessionID == observed.RootSessionID || copy.Native != nil && copy.Native.Task != nil) {
-				sum := sha256.Sum256([]byte(observed.Generation))
-				owner = fmt.Sprintf("background-%x", sum[:16])
-			}
-			encoded, err := json.Marshal(storedACPPart(copy))
-			if err != nil {
-				return err
-			}
-			if _, err = tx.Exec(`INSERT INTO acp_entities VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(chat_id,session_id,entity_id,kind,role) DO UPDATE SET body=excluded.body`, chat.ID, observed.SessionID, key, copy.Kind, copy.Role, copy.ID, owner, observed.Generation, string(encoded)); err != nil {
-				return err
-			}
-			// child 原文属于 child；root 只保留已投影的任务卡。
-			if observed.SessionID == observed.RootSessionID || copy.Native != nil && copy.Native.Task != nil {
-				turn, e := readACPTurn(tx, chat.ID, owner)
-				if errors.Is(e, sql.ErrNoRows) {
-					turn = chatmodel.Turn{ID: owner, Backend: chat.Backend, StartedAt: time.Now().UnixMilli(), Status: chatmodel.StatusReady}
-				} else if e != nil {
-					return e
-				}
-				found := false
-				for i := range turn.Parts {
-					if turn.Parts[i].ID == copy.ID && turn.Parts[i].Kind == copy.Kind && turn.Parts[i].Role == copy.Role {
-						turn.Parts[i] = copy
-						found = true
-						break
-					}
-				}
-				if !found {
-					turn.Parts = append(turn.Parts, copy)
-				}
-				turn.Reply = ""
-				for _, p := range turn.Parts {
-					if p.Role == "assistant" && p.Kind == "text" {
-						turn.Reply += p.Text
-					}
-				}
-				if err = saveACPTurn(tx, chat.ID, turn); err != nil {
-					return err
-				}
-			}
+	if observed.SessionID == observed.RootSessionID && observed.State != nil {
+		if err = recordACPConfigScope(tx, chat.ID, fingerprint, observed.Generation, state); err != nil {
+			return err
 		}
 	}
 	model, effort := acpLegacyChoices(state)
-	if _, err = tx.Exec(`UPDATE sessions SET native_session_id=?,native_session_path='',updated_at=?,model=?,reasoning_effort=? WHERE id=?`, observed.RootSessionID, nextSessionTime(chat.UpdatedAt), model, effort, chat.ID); err != nil {
+	if _, err = tx.Exec(`UPDATE sessions SET native_session_path=CASE WHEN native_session_id=? THEN native_session_path ELSE '' END,native_session_id=?,updated_at=?,model=?,reasoning_effort=? WHERE id=?`, observed.RootSessionID, observed.RootSessionID, nextSessionTime(chat.UpdatedAt), model, effort, chat.ID); err != nil {
 		return err
 	}
-	return s.notify(tx.Commit(), changeNavigation)
+	if err = recordAntigravityMessage(tx, chat, observed, s.acpMemory[chat.ID]); err != nil {
+		return err
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	if err = s.saveACPPartLocked(chat, observed); err != nil {
+		return err
+	}
+	s.changes.publish(changeNavigation)
+	return nil
 }
-
 func (s *Store) finishACPTurnLocked(chat chatmodel.Session, turnID string, result agent.AgentResult, runErr error, status chatmodel.SessionStatus, stoppedBy string) error {
-	tx, err := s.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	turn, err := readACPTurn(tx, chat.ID, turnID)
-	if err != nil {
-		return err
+	turn, ok := s.runtimeTurn(chat.ID)
+	if !ok || turn.ID != turnID {
+		return errTurnChanged
 	}
 	if turn.Status != chatmodel.StatusRunning {
 		return nil
@@ -418,6 +587,11 @@ func (s *Store) finishACPTurnLocked(chat chatmodel.Session, turnID string, resul
 	if runErr != nil {
 		turn.Error = chatmodel.Clip(runErr.Error(), 8192)
 	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
 	if stoppedBy != "" {
 		action, e := insertTurnAction(tx, chat.ID, turnID, stoppedBy, "stop", "", "")
 		if e != nil {
@@ -425,7 +599,7 @@ func (s *Store) finishACPTurnLocked(chat chatmodel.Session, turnID string, resul
 		}
 		turn.Actions = append(turn.Actions, action)
 	}
-	if err = saveACPTurn(tx, chat.ID, turn); err != nil {
+	if err = saveACPTurnMetadata(tx, chat.ID, turn); err != nil {
 		return err
 	}
 	root := chat.NativeSessionID
@@ -435,13 +609,18 @@ func (s *Store) finishACPTurnLocked(chat chatmodel.Session, turnID string, resul
 		}
 		root = result.SessionID
 	}
-	if _, err = tx.Exec(`UPDATE sessions SET status=?,updated_at=?,native_session_id=?,native_session_path='',model=?,reasoning_effort=? WHERE id=?`, status, turn.FinishedAt, root, turn.Model, turn.ReasoningEffort, chat.ID); err != nil {
+	if _, err = tx.Exec(`UPDATE sessions SET status=?,updated_at=?,native_session_path=CASE WHEN native_session_id=? THEN native_session_path ELSE '' END,native_session_id=?,model=?,reasoning_effort=? WHERE id=?`, status, turn.FinishedAt, root, root, turn.Model, turn.ReasoningEffort, chat.ID); err != nil {
 		return err
 	}
 	if err = tx.Commit(); err != nil {
 		return err
 	}
 	s.setRuntimeTurn(chat.ID, turn)
+	memory := s.acpMemoryLocked(chat.ID, root)
+	memory.setTurn(turn, acpTurnBytes(turn))
+	memory.revision++
+	memory.advanceView(turn.FinishedAt)
+	memory.trimTurns(turn.ID)
 	s.changes.publish(changeNavigation)
 	return nil
 }

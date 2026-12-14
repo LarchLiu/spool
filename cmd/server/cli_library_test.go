@@ -95,7 +95,7 @@ func TestLibraryCLIManagementBindingsAndRedaction(t *testing.T) {
 func TestLibraryCLIRejectsInvalidConfigAndHonorsLease(t *testing.T) {
 	root := t.TempDir()
 	for _, config := range []string{
-		`{"transport":"sse","url":"https://example.test/mcp"}`,
+		`{"transport":"sse","url":"https://example.test/mcp","command":"mixed-transport"}`,
 		`{"transport":"http","url":"https://example.test/mcp","unknown":"private-secret"}`,
 		`{"transport":"stdio","command":"tool","headers":{"Authorization":"private-secret"}}`,
 		`{"transport":"stdio","command":"tool"} {}`,
@@ -125,6 +125,25 @@ func TestLibraryCLIRejectsInvalidConfigAndHonorsLease(t *testing.T) {
 		if _, err := invoke(t, root, args...); err == nil {
 			t.Fatalf("CLI 未遵守本机租约：%v", args)
 		}
+	}
+}
+
+func TestLibraryCLISSEPreservesTransportAndCredentials(t *testing.T) {
+	root := t.TempDir()
+	item := decode[localLibrary](t, cliOK(t, root, "library", "add", "--name", "Legacy MCP", "--transport", "sse", "--url", "https://example.test/events?token=private-url", "--headers", libraryCLIFile(t, `{"X-Credential":"private-header"}`)))
+	out := cliOK(t, root, "library", "show", "--library", item.ID)
+	got := decode[localLibrary](t, out)
+	if got.MCP == nil || got.MCP.Transport != "sse" || !got.MCP.HasURL || strings.Contains(out, "private-url") || strings.Contains(out, "private-header") {
+		t.Fatal("SSE transport 丢失或摘要泄露凭据", out)
+	}
+	service, err := workspace.OpenAdministration(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer service.Close()
+	stored, err := service.Store.LibraryItem(item.ID)
+	if err != nil || stored.MCP.Transport != "sse" || stored.MCP.Headers["X-Credential"] != "private-header" {
+		t.Fatal(stored, err)
 	}
 }
 

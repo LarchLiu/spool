@@ -500,7 +500,7 @@ func (a *App) requestAdminLibraryOperation(ctx context.Context, grant agentMCPGr
 		}
 		detail := adminLibraryDetail(after)
 		preview["resource"] = map[string]any{"name": detail.Name, "description": detail.Description, "enabled": detail.Enabled, "mcp": detail.MCP}
-		if after.MCP.Transport == "http" {
+		if after.MCP.Transport == "http" || after.MCP.Transport == "sse" {
 			address, _ := url.Parse(after.MCP.URL)
 			preview["service_origin"] = address.Scheme + "://" + address.Host
 		}

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"strings"
 
 	chatmodel "spool/internal/model"
 	"spool/sdk/acp"
@@ -283,28 +282,7 @@ func (o *acpObserver) drainLocked(id string, s *acpObservedSession) []acpObserve
 		if s.task == nil || e.Part == nil {
 			continue
 		}
-		part := e.Part
-		if part.Kind == "text" || part.Kind == "thinking" {
-			text := part.Text
-			for _, step := range s.task.steps {
-				if step.ID == part.ID {
-					text = step.Text + text
-					break
-				}
-			}
-			text = chatmodel.Clip(text, taskStepBytes)
-			s.task.progress.Summary = text
-			s.task.step(chatmodel.TaskStep{ID: part.ID, Kind: chatmodel.TaskStepMessage, Text: text})
-		} else if part.Kind == "tool_use" || part.Kind == "tool_result" {
-			status := ""
-			if part.Native != nil {
-				status = part.Native.Status
-			}
-			if part.Kind == "tool_use" {
-				s.task.tool(part.ID, part.Name)
-			}
-			s.task.step(chatmodel.TaskStep{ID: part.ID, Kind: "tool", Name: part.Name, Text: part.Text, Status: status})
-		}
+		projectACPTaskPart(s.task, *e.Part)
 	}
 	s.events = nil
 	events = append(events, o.taskEventLocked(id, s)...)
@@ -399,69 +377,17 @@ func (o *acpObserver) messageLocked(id string, s *acpObservedSession, decoded an
 		if message.MessageID != messageID {
 			continue
 		}
-		// 完整替换仍可能以凭据前缀结尾，不能先发布前缀再等待下一 chunk。
-		safe := func(text string) string {
-			stream := acpTextStream{}
-			clean := stream.redact(text, s.turn.protected)
-			if stream.pending != "" {
-				clean += "[redacted]"
-			}
-			return clean
+		visible, part, err := projectACPMessage(message, s.turn.id("session_message", messageID), s.turn.protected)
+		if err != nil {
+			return nil, err
 		}
-		b, _ := json.Marshal(message)
-		b = sanitizeACPJSON(b, s.turn.protected)
-		var visible acp.SessionMessageSnapshot
-		if json.Unmarshal(b, &visible) != nil {
-			return nil, errors.New("ACP message cannot be projected")
-		}
-		var text strings.Builder
-		if visible.Content != nil {
-			stream := acpTextStream{}
-			lastText := -1
-			for i := range *visible.Content {
-				block := &(*visible.Content)[i]
-				if block.Type == "text" {
-					block.Text = stream.redact(block.Text, s.turn.protected)
-					lastText = i
-				}
-			}
-			if stream.pending != "" && lastText >= 0 {
-				(*visible.Content)[lastText].Text += "[redacted]"
-			}
-			for i := range *visible.Content {
-				block := &(*visible.Content)[i]
-				if block.Type == "text" {
-					// 扩展 text block 序列化优先使用 Raw，必须同步脱敏正文。
-					if len(block.Raw) != 0 {
-						var fields map[string]json.RawMessage
-						if json.Unmarshal(block.Raw, &fields) != nil {
-							return nil, errors.New("ACP message content cannot be projected")
-						}
-						fields["text"], _ = json.Marshal(block.Text)
-						block.Raw, err = json.Marshal(fields)
-						if err != nil {
-							return nil, errors.New("ACP message content cannot be projected")
-						}
-					}
-					text.WriteString(block.Text)
-				} else {
-					text.WriteString("[Unsupported ACP message content]")
-				}
-			}
-		}
-		// 跨 content block 的凭据也要在合并后的展示文本中遮蔽。
-		clean := safe(text.String())
-		part := chatmodel.Part{ID: s.turn.id("session_message", messageID), Role: "assistant", Kind: "text", Text: clean, Replace: true}
 		if s.entities == nil {
 			s.entities = make(map[string]acpEntityIdentity)
 		}
 		s.entities[part.ID] = acpEntityIdentity{id: messageID}
-		if visible.SenderSessionID != nil {
-			part.Name = safe(*visible.SenderSessionID)
-		}
 		events := []acpObservedEvent{{session: id, event: AgentEvent{Type: "acp_message", SessionID: id, Part: &part}, state: cloneACPState(s.state), message: &visible}}
 		if s.task != nil {
-			step := chatmodel.TaskStep{ID: part.ID, Kind: chatmodel.TaskStepMessage, Text: chatmodel.Clip(clean, taskStepBytes)}
+			step := chatmodel.TaskStep{ID: part.ID, Kind: chatmodel.TaskStepMessage, Text: chatmodel.Clip(part.Text, taskStepBytes)}
 			found := false
 			for i := range s.task.steps {
 				if s.task.steps[i].ID == part.ID {

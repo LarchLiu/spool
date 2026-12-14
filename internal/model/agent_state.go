@@ -9,15 +9,20 @@ import (
 
 // AgentCapabilities 是宿主已接线的能力，不是 Agent 广告能力或用户授权。
 type AgentCapabilities struct {
-	Config     bool `json:"config"`
-	Resume     bool `json:"resume"`
-	Rename     bool `json:"rename"`
-	Delete     bool `json:"delete"`
-	MCP        bool `json:"mcp"`
-	Media      bool `json:"media"`
-	Steering   bool `json:"steering"`
-	Fork       bool `json:"fork"`
-	LibraryMCP bool `json:"library_mcp,omitempty"`
+	Config        bool `json:"config"`
+	ConfigCatalog bool `json:"config_catalog,omitempty"`
+	Resume        bool `json:"resume"`
+	Rename        bool `json:"rename"`
+	Delete        bool `json:"delete"`
+	MCP           bool `json:"mcp"`
+	Media         bool `json:"media"`
+	Steering      bool `json:"steering"`
+	Fork          bool `json:"fork"`
+	LibraryMCP    bool `json:"library_mcp,omitempty"`
+	LibraryStdio  bool `json:"library_stdio,omitempty"`
+	LibrarySSE    bool `json:"library_sse,omitempty"`
+	LibrarySkills bool `json:"library_skills,omitempty"`
+	HistoryBind   bool `json:"history_bind,omitempty"`
 }
 
 // ACPConfigOption 只发布当前可编辑的字段，不透传 SDK 的 Raw／Meta。

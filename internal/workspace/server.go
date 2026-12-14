@@ -76,6 +76,8 @@ type App struct {
 	acpHooked       map[string]bool
 	acpAdmissions   map[string]authIdentity
 	acpSources      map[string]map[string]authIdentity
+	acpNativeOwners map[string]*acpNativeOwner // guarded by acpMu
+	acpNativeByChat map[string]string          // chatID -> sourceKey, guarded by acpMu
 	approvals       map[string]*pendingApproval
 	shutdown        chan struct{}
 	closeOnce       sync.Once
@@ -130,18 +132,19 @@ type chatMetadata struct {
 	Participants    []chatmodel.ChatParticipant `json:"participants,omitempty"`
 	ID              string                      `json:"id"`
 	// 空值表示恢复 CLI 默认设置，必须显式发送以清除客户端的旧选择。
-	Backend         chatmodel.Backend     `json:"backend"`
-	Model           string                `json:"model"`
-	ReasoningEffort string                `json:"reasoning_effort"`
-	PermissionMode  string                `json:"permission_mode"`
-	AgentState      *chatmodel.AgentState `json:"agent_state,omitempty"`
-	Title           string                `json:"title"`
-	UpdatedAt       int64                 `json:"updated_at"`
-	AutomationChat  bool                  `json:"automation_chat,omitempty"`
-	ProjectPlugin   string                `json:"project_plugin,omitempty"`
-	CollaboratorIDs []string              `json:"collaborator_ids,omitempty"`
-	Artifacts       []chatmodel.Artifact  `json:"artifacts,omitempty"`
-	OriginKind      string                `json:"origin_kind,omitempty"`
+	Backend         chatmodel.Backend              `json:"backend"`
+	Model           string                         `json:"model"`
+	ReasoningEffort string                         `json:"reasoning_effort"`
+	PermissionMode  string                         `json:"permission_mode"`
+	AgentState      *chatmodel.AgentState          `json:"agent_state,omitempty"`
+	NativeHistory   *chatmodel.NativeHistorySource `json:"native_history"`
+	Title           string                         `json:"title"`
+	UpdatedAt       int64                          `json:"updated_at"`
+	AutomationChat  bool                           `json:"automation_chat,omitempty"`
+	ProjectPlugin   string                         `json:"project_plugin,omitempty"`
+	CollaboratorIDs []string                       `json:"collaborator_ids,omitempty"`
+	Artifacts       []chatmodel.Artifact           `json:"artifacts,omitempty"`
+	OriginKind      string                         `json:"origin_kind,omitempty"`
 }
 
 func sessionMetadata(chat chatmodel.Session) chatMetadata {
@@ -149,9 +152,9 @@ func sessionMetadata(chat chatmodel.Session) chatMetadata {
 		CommandResults:      append([]chatmodel.CommandResult{}, chat.CommandResults...),
 		LibraryMCPSelection: chat.LibraryMCPSelection,
 		CanControl:          chat.CanControl, CanEdit: chat.CanEdit, CanStop: chat.CanStop, CanDelete: chat.CanDelete,
-		Participants: chat.Participants, ID: chat.ID, Title: chat.Title, UpdatedAt: chat.UpdatedAt,
-		AgentState: chat.AgentState,
-		Backend:    chat.Backend, Model: chat.Model, ReasoningEffort: chat.ReasoningEffort, PermissionMode: chat.PermissionMode,
+		Participants: chat.Participants, ID: chat.ID, Title: chat.Title, UpdatedAt: max(chat.UpdatedAt, chat.SnapshotUpdatedAt),
+		AgentState: chat.AgentState, NativeHistory: chat.NativeHistory,
+		Backend: chat.Backend, Model: chat.Model, ReasoningEffort: chat.ReasoningEffort, PermissionMode: chat.PermissionMode,
 		AutomationChat: chat.AutomationChat, ProjectPlugin: chat.ProjectPlugin, CollaboratorIDs: chat.CollaboratorIDs,
 		Artifacts: chat.Artifacts, OriginKind: chat.OriginKind, KanbanThreadIDs: append([]string{}, chat.KanbanThreadIDs...),
 	}
@@ -169,6 +172,8 @@ func sessionCapabilities(chat chatmodel.Session, user string, allowed bool) chat
 		return chatCapabilities{stop: allowed && chat.UserID == user}
 	case chat.OriginKind == localAgentOrigin:
 		return chatCapabilities{control: allowed, stop: allowed, delete: allowed && chat.UserID == user}
+	case chat.Backend == chatmodel.BackendAntigravity && chat.LocalSession:
+		return chatCapabilities{control: allowed, edit: allowed, stop: allowed}
 	case chat.Backend.IsACP():
 		return chatCapabilities{control: allowed, edit: allowed, stop: allowed, delete: allowed && chat.UserID == user}
 	default:
@@ -508,6 +513,8 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 		a.projectFileRoute(w, r, id.User.ID, path)
 	case path == "/api/permissions" && (r.Method == "GET" || r.Method == "POST"):
 		a.permissionResponse(w, r, id.User.ID, r.URL.Query().Get("project_id"), "")
+	case path == "/api/agents/config" && r.Method == "GET":
+		a.acpConfigCatalogResponse(w, r, id.User.ID)
 	case path == "/api/agents" && r.Method == "GET":
 		agents, err := a.store.Agents()
 		if err != nil {
@@ -537,6 +544,8 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 		apiJSON(w, 200, a.presence.List(a.store))
 	case path == "/api/presence/events" && r.Method == "GET":
 		a.presenceStream(w, r)
+	case path == "/api/chats/native-bind":
+		a.antigravityBindResponse(w, r, id)
 	case path == "/api/chats" && r.Method == "GET":
 		sessions, err := a.store.UserSessions(id.User.ID, r.URL.Query().Get("project_id"))
 		if err != nil {
@@ -876,7 +885,7 @@ func (a *App) chatAction(w http.ResponseWriter, r *http.Request, id authIdentity
 			return
 		}
 	}
-	if chat.OriginKind == localAgentOrigin && r.Method != http.MethodGet && r.Method != http.MethodHead && action != "approvals" && action != "stop" && action != "delete" {
+	if chat.OriginKind == localAgentOrigin && (!chat.LocalSession || chat.Delegated) && r.Method != http.MethodGet && r.Method != http.MethodHead && action != "approvals" && action != "stop" && action != "delete" {
 		apiError(w, http.StatusConflict, "Continue a child agent through its parent conversation")
 		return
 	}
@@ -925,6 +934,16 @@ func (a *App) chatAction(w http.ResponseWriter, r *http.Request, id authIdentity
 				apiJSON(w, 200, transportSession(r, page))
 			}
 			return
+		}
+		if before == "" && chat.Backend == chatmodel.BackendAntigravity && chat.Status != chatmodel.StatusRunning {
+			// 完整原生重载是独立视图，不把未确认的实时尾部当成原生正文。
+			ctx := context.WithValue(r.Context(), antigravityNativeViewKey{}, true)
+			var err error
+			chat, err = a.store.readHistoryContext(ctx, chat)
+			if err != nil {
+				apiError(w, 503, "Native session history is unavailable")
+				return
+			}
 		}
 		current := a.snapshotForViewer(chat, id.User.ID)
 		if current.History != nil && current.History.Error != "" {
@@ -1240,7 +1259,7 @@ func (a *App) submitChatMessage(w http.ResponseWriter, r *http.Request, id authI
 	if err := a.startTurnWithInput(chat, input, options); err != nil {
 		cleanupVoice(chat.ID)
 		status := 400
-		if strings.Contains(err.Error(), "running turn") || errors.Is(err, errSessionConversion) || errors.Is(err, issues.ErrLocked) || errors.Is(err, issues.ErrLockOwnerUnknown) {
+		if strings.Contains(err.Error(), "running turn") || errors.Is(err, errACPNativeBusy) || errors.Is(err, errSessionConversion) || errors.Is(err, issues.ErrLocked) || errors.Is(err, issues.ErrLockOwnerUnknown) {
 			status = 409
 		}
 		if errors.Is(err, ErrUpdateInProgress) {
@@ -1357,6 +1376,16 @@ func (a *App) startTurnWithContext(parent context.Context, chat chatmodel.Sessio
 	if err := validateGoalInput(input); err != nil {
 		return err
 	}
+	if chat.Backend.IsACP() {
+		if input.agentIdentity != nil {
+			if err := a.checkACPSource(parent, *input.agentIdentity, chat.ID); err != nil {
+				return err
+			}
+		} else if err := a.store.checkAntigravityBinding(parent, chat.ID); err != nil {
+			return err
+		}
+		chat, _ = a.store.getSession(chat.ID)
+	}
 	a.turnMu.Lock()
 	defer a.turnMu.Unlock()
 	_, remoteDelegation := parent.Value(federationDelegationGuardKey{}).(federationDelegationGuard)
@@ -1379,8 +1408,13 @@ func (a *App) startTurnWithContext(parent context.Context, chat chatmodel.Sessio
 	if err := parent.Err(); err != nil {
 		return err
 	}
+	releaseSource, err := a.acquireACPNativeSource(chat)
+	if err != nil {
+		return err
+	}
 	turn, err := a.store.beginSubmittedTurn(parent, chat.ID, chat.Backend, input, options)
 	if err != nil {
+		releaseSource()
 		return err
 	}
 	for i := range turn.Parts {
@@ -1402,10 +1436,12 @@ func (a *App) startTurnWithContext(parent context.Context, chat chatmodel.Sessio
 	a.turns.Add(1)
 	go func() {
 		defer a.turns.Done()
+		defer releaseSource()
 		result, err := a.executeTurn(ctx, chat.ID, input.Message, turn, nil, input.files, input.writableDirectories)
 		if input.agentFinished != nil {
 			input.agentFinished(result, err)
 		}
+		releaseSource()
 		a.releaseTurn(chat.ID, control)
 		if finished != nil {
 			finished(err)
@@ -1463,7 +1499,43 @@ func (a *App) runTurn(ctx context.Context, id, prompt string, emit func(agent.Ag
 		a.turnMu.Unlock()
 		return agent.AgentResult{}, ErrUpdateInProgress
 	}
-	chat, _ := a.store.Get(id)
+	a.turnMu.Unlock()
+	if meta, ok := a.store.getSession(id); ok && meta.Backend.IsACP() {
+		identity, authenticated := ctx.Value(agentIdentityKey{}).(authIdentity)
+		if authenticated {
+			if err := a.checkACPSource(ctx, identity, id); err != nil {
+				return agent.AgentResult{}, err
+			}
+		} else if err := a.store.checkAntigravityBinding(ctx, id); err != nil {
+			return agent.AgentResult{}, err
+		}
+	}
+	chat, _ := a.store.getContext(ctx, id)
+	a.turnMu.Lock()
+	if a.nativeCommandRunning(id) {
+		a.turnMu.Unlock()
+		return agent.AgentResult{}, fmt.Errorf("this chat already has a running turn")
+	}
+	if a.closing {
+		a.turnMu.Unlock()
+		return agent.AgentResult{}, fmt.Errorf("agent service is stopping")
+	}
+	if a.updating {
+		a.turnMu.Unlock()
+		return agent.AgentResult{}, ErrUpdateInProgress
+	}
+	if chat.Backend.IsACP() {
+		if latest, ok := a.store.getSession(id); ok {
+			chat.NativeSessionID = latest.NativeSessionID
+			chat.NativeSessionPath = latest.NativeSessionPath
+		}
+	}
+	releaseSource, err := a.acquireACPNativeSource(chat)
+	if err != nil {
+		a.turnMu.Unlock()
+		return agent.AgentResult{}, err
+	}
+	defer releaseSource()
 	turn, err := a.store.BeginTurn(id, prompt, options...)
 	if err != nil {
 		a.turnMu.Unlock()
@@ -1932,7 +2004,7 @@ func chatStreamSignature(turn chatmodel.Turn, status chatmodel.SessionStatus, tr
 }
 
 func chatStreamTurn(chat chatmodel.Session) chatmodel.Turn {
-	if chat.Backend.IsACP() || chat.Transcript.Source == "acp-spool" {
+	if chat.Backend.IsACP() {
 		for _, turn := range chat.Turns {
 			if turn.Status == chatmodel.StatusRunning {
 				return turn
@@ -1946,8 +2018,8 @@ func chatStreamTurn(chat chatmodel.Session) chatmodel.Turn {
 }
 
 func chatStreamWindow(r *http.Request, chat chatmodel.Session) chatmodel.Session {
-	if chat.Transcript.Source == "acp-spool" {
-		// 已补载的旧回合仍可被 ACP 更新；窗口不能长期遮蔽这些权威修订。
+	if chat.Backend.IsACP() {
+		// 原生历史与有界实时叠加层均可更新；窗口不能遮蔽旧回合或实际前台回合。
 		return transportSession(r, chat)
 	}
 	return transportWindow(r, chat)
@@ -1992,7 +2064,7 @@ func (a *App) chatStream(w http.ResponseWriter, r *http.Request, user, id string
 	var previous [sha256.Size]byte
 	cached := chatStreamTurn(chat)
 	if cached.ID != "" {
-		previous = chatStreamSignature(chatStreamTurn(initial), initial.Status, initial.Transcript, initial.UpdatedAt, initial.Queued...)
+		previous = chatStreamSignature(chatStreamTurn(initial), initial.Status, initial.Transcript, max(initial.UpdatedAt, initial.SnapshotUpdatedAt), initial.Queued...)
 	}
 	cachedUpdated := chat.UpdatedAt
 	cachedPath := chat.NativeSessionPath
@@ -2070,7 +2142,7 @@ func (a *App) chatStream(w http.ResponseWriter, r *http.Request, user, id string
 		}
 		a.liveMu.Lock()
 		current, live := a.live[id]
-		// ACP 的完整历史已经由 OnEvent 持久化；native overlays 会丢失旧回合的迟到更新。
+		// ACP 已由原生历史与 OnEvent 内存投影合并；再次叠加前台缓存会覆盖迟到更新。
 		live = live && !meta.Backend.IsACP()
 		if live {
 			// Read the overlay and its matching base together. A GET may have
@@ -2095,7 +2167,7 @@ func (a *App) chatStream(w http.ResponseWriter, r *http.Request, user, id string
 			if live && meta.Status == chatmodel.StatusRunning {
 				status = current.Status
 			}
-			window := chatmodel.Session{ID: id, History: streamHistory, Turns: append([]chatmodel.Turn(nil), streamTurns...), Transcript: transcriptSnapshot}
+			window := chatmodel.Session{ID: id, Backend: meta.Backend, History: streamHistory, Turns: append([]chatmodel.Turn(nil), streamTurns...), Transcript: transcriptSnapshot}
 			if len(window.Turns) > 0 && window.Turns[len(window.Turns)-1].ID == current.ID {
 				window.Turns[len(window.Turns)-1] = current
 			}
@@ -2108,7 +2180,8 @@ func (a *App) chatStream(w http.ResponseWriter, r *http.Request, user, id string
 			if queued == nil {
 				queued = []chatmodel.QueuedMessage{}
 			}
-			signature := chatStreamSignature(current, status, window.Transcript, meta.UpdatedAt, queued...)
+			updatedAt := max(meta.UpdatedAt, meta.SnapshotUpdatedAt)
+			signature := chatStreamSignature(current, status, window.Transcript, updatedAt, queued...)
 			if signature != previous {
 				value := struct {
 					Turn       chatmodel.Turn          `json:"turn"`
@@ -2125,7 +2198,7 @@ func (a *App) chatStream(w http.ResponseWriter, r *http.Request, user, id string
 					// Always present, so an emptied queue clears the copy a client holds.
 					Queued         []chatmodel.QueuedMessage `json:"queued_messages"`
 					CommandResults []chatmodel.CommandResult `json:"command_results"`
-				}{current, window.Turns, window.History, window.Transcript, status, meta.Title, meta.UpdatedAt, meta.Backend, meta.Model, meta.ReasoningEffort, meta.PermissionMode, queued, a.chatCommandResults(id)}
+				}{current, window.Turns, window.History, window.Transcript, status, meta.Title, updatedAt, meta.Backend, meta.Model, meta.ReasoningEffort, meta.PermissionMode, queued, a.chatCommandResults(id)}
 				if err := writeSSE(w, "turn", value); err != nil {
 					return
 				}

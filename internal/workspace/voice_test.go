@@ -203,6 +203,64 @@ func TestASRReportsDialogueCapabilitySeparately(t *testing.T) {
 	}
 }
 
+func TestVoiceACPSubmissionDoesNotPersistTranscript(t *testing.T) {
+	store := testStore(t)
+	chat := acpStoreChat(t, store)
+	app := NewApp(store, &publicACPRunner{}, "", "")
+	t.Cleanup(func() { _ = app.Close() })
+	prompt := "私有语音转写只作为 ACP 当前输入"
+	app.asr = asr.New(filepath.Join(store.Root(), "asr"), nil)
+	app.asr.SetTranscriber(&stubTranscriber{res: asr.Result{Text: prompt, Language: "zh"}})
+	app.asr.SetEnabled(true)
+	cookie, csrf := loginRequest(t, app, "acp-owner")
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	part, err := writer.CreateFormFile("voice", "voice.wav")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = part.Write(sampleVoiceWAV(0.5)); err != nil {
+		t.Fatal(err)
+	}
+	if err = writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	request := localRequest(http.MethodPost, "/api/chats/"+chat.ID+"/messages", &body)
+	request.Header.Set("Content-Type", writer.FormDataContentType())
+	request.Header.Set("X-CSRF-Token", csrf)
+	request.Header.Set("X-Spool-Client-Capabilities", "agent-profiles-v1")
+	request.AddCookie(cookie)
+	response := httptest.NewRecorder()
+	app.ServeHTTP(response, request)
+	if response.Code != http.StatusAccepted {
+		t.Fatal(response.Code, response.Body.String())
+	}
+	deadline := time.NewTimer(3 * time.Second)
+	defer deadline.Stop()
+	tick := time.NewTicker(5 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		got, _ := store.Get(chat.ID)
+		if len(got.Turns) == 1 && got.Turns[0].Status == chatmodel.StatusCompleted {
+			if got.Turns[0].Prompt != prompt {
+				t.Fatal("语音转写未到达实时输入", got.Turns[0].Prompt)
+			}
+			break
+		}
+		select {
+		case <-tick.C:
+		case <-deadline.C:
+			t.Fatal("ACP 语音输入没有完成")
+		}
+	}
+	var count int
+	var transcript string
+	if err = store.db.QueryRow(`SELECT count(*),COALESCE(MAX(transcript),'') FROM voice_messages WHERE session_id=?`, chat.ID).Scan(&count, &transcript); err != nil || count != 1 || transcript != "" {
+		t.Fatal("ACP 语音转写被持久保存", count, transcript, err)
+	}
+	assertNoACPBodyTables(t, store)
+}
+
 func TestVoiceMessagePureAndWithImageAndPlaybackAndReload(t *testing.T) {
 	runner := &voiceCaptureRunner{}
 	stub := &stubTranscriber{res: asr.Result{Text: "帮我检查一下接口超时", Language: "zh"}}

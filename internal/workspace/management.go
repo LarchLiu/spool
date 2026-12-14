@@ -55,6 +55,7 @@ type Project struct {
 	Name               string                   `json:"name"`
 	Summary            *chatmodel.EntitySummary `json:"summary,omitempty"`
 	Path               string                   `json:"-"`
+	DirectoryRevision  string                   `json:"directory_revision,omitempty"`
 	Archived           bool                     `json:"archived"`
 	SharedChats        bool                     `json:"shared_chats"`
 	SharedLocalChats   bool                     `json:"shared_local_chats"`
@@ -427,6 +428,7 @@ func (s *Store) Projects() ([]Project, error) {
 			rows.Close()
 			return nil, err
 		}
+		v.DirectoryRevision = projectDirectoryRevision(v.Path)
 		out = append(out, v)
 	}
 	err = rows.Err()
@@ -477,6 +479,7 @@ func (s *Store) Project(id string) (Project, error) {
 	var v Project
 	err := s.db.QueryRow(`SELECT id,name,path,archived,shared_chats,created_at,COALESCE((SELECT enabled FROM project_local_sharing WHERE project_id=projects.id),0),COALESCE((SELECT allow_external_files FROM project_file_access WHERE project_id=projects.id),1) FROM projects WHERE id=?`, id).Scan(&v.ID, &v.Name, &v.Path, &v.Archived, &v.SharedChats, &v.CreatedAt, &v.SharedLocalChats, &v.AllowExternalFiles)
 	if err == nil {
+		v.DirectoryRevision = projectDirectoryRevision(v.Path)
 		v.Summary, err = s.entitySummary("project", id)
 	}
 	if err == nil {
@@ -499,6 +502,7 @@ func (s *Store) SaveProject(v Project) (Project, error) {
 		return v, err
 	}
 	v.Path = path
+	v.DirectoryRevision = projectDirectoryRevision(path)
 	v.Issues.Labels = v.Issues.IssueLabels()
 	if v.Issues.Enabled {
 		v.Issues.Repository, err = issues.DetectRepository(context.Background(), issues.Run, v.Path)
@@ -740,6 +744,9 @@ func (s *Store) UserSessions(user, project string) ([]chatmodel.Session, error) 
 	}
 	err = rows.Err()
 	rows.Close()
+	if err == nil {
+		out, err = s.filterAntigravityNavigation(out)
+	}
 	if err == nil {
 		err = populateParticipants(s.db, out)
 		s.setSessionControls(user, out)

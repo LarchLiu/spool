@@ -28,6 +28,13 @@ func lazyToolDetails(r *http.Request) bool {
 }
 
 func transportSession(r *http.Request, chat chatmodel.Session) chatmodel.Session {
+	chat.UpdatedAt = max(chat.UpdatedAt, chat.SnapshotUpdatedAt)
+	if chat.Turns == nil {
+		chat.Turns = []chatmodel.Turn{}
+	}
+	if chat.Transcript.Parts == nil {
+		chat.Transcript.Parts = []chatmodel.Part{}
+	}
 	if lazyToolDetails(r) {
 		return slimToolDetails(chat)
 	}

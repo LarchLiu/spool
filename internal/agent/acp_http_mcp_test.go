@@ -61,14 +61,14 @@ func TestACPHTTPMCPAgentHelper(t *testing.T) {
 				_ = encoder.Encode(map[string]any{"jsonrpc": "2.0", "id": request.ID, "error": map[string]any{"code": -32603, "message": value}})
 				goto next
 			}
-			response(request.ID, map[string]any{"protocolVersion": 1, "agentInfo": map[string]string{"name": "http-fixture", "version": "1"}, "authMethods": []any{}, "agentCapabilities": map[string]any{"mcpCapabilities": map[string]bool{"http": os.Getenv("SPOOL_TEST_HTTP_MCP_NO_HTTP") != "1"}, "loadSession": os.Getenv("SPOOL_TEST_HTTP_MCP_NO_LOAD") != "1", "sessionCapabilities": map[string]any{"resume": map[string]any{}}}})
+			response(request.ID, map[string]any{"protocolVersion": 1, "agentInfo": map[string]string{"name": "http-fixture", "version": "1"}, "authMethods": []any{}, "agentCapabilities": map[string]any{"mcpCapabilities": map[string]bool{"http": os.Getenv("SPOOL_TEST_HTTP_MCP_NO_HTTP") != "1", "sse": os.Getenv("SPOOL_TEST_HTTP_MCP_NO_SSE") != "1"}, "loadSession": os.Getenv("SPOOL_TEST_HTTP_MCP_NO_LOAD") != "1", "sessionCapabilities": map[string]any{"resume": map[string]any{}}}})
 		case "session/new", "session/resume", "session/load":
 			var params acp.NewSessionParams
 			_ = json.Unmarshal(request.Params, &params)
 			servers = params.MCPServers
 			var current []string
 			for _, server := range servers {
-				if _, err := acpHTTPFixtureCall(server, "initialize"); err != nil {
+				if _, err := acpTransportFixtureCall(server, "initialize"); err != nil {
 					_ = encoder.Encode(map[string]any{"jsonrpc": "2.0", "id": request.ID, "error": map[string]any{"code": -32603, "message": err.Error()}})
 					goto next
 				}
@@ -97,7 +97,7 @@ func TestACPHTTPMCPAgentHelper(t *testing.T) {
 				if !strings.HasPrefix(server.Name, "spool_library_") {
 					continue
 				}
-				text, err := acpHTTPFixtureCall(server, "tools/call")
+				text, err := acpTransportFixtureCall(server, "tools/call")
 				if err != nil {
 					_ = encoder.Encode(map[string]any{"jsonrpc": "2.0", "id": request.ID, "error": map[string]any{"code": -32603, "message": err.Error()}})
 					goto next

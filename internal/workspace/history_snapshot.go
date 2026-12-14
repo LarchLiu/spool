@@ -40,6 +40,14 @@ func (s *Store) hydrateSession(ctx context.Context, chat chatmodel.Session) chat
 	snapshot, err := s.readHistoryContext(ctx, chat)
 	if err != nil {
 		snapshot.History = &chatmodel.HistoryState{Error: "Native session history is unavailable"}
+		if snapshot.Backend.IsACP() {
+			if live, liveErr := s.withACPTransient(ctx, snapshot); liveErr == nil {
+				snapshot = live
+			}
+		}
+		if snapshot.Backend == chatmodel.BackendAntigravity && snapshot.LocalSession && snapshot.NativeHistory != nil {
+			snapshot.NativeHistory.Status = "unavailable"
+		}
 		if snapshot.LocalSession && snapshot.NativeSessionPath == "" {
 			snapshot.Transcript = nativeTranscriptSource(snapshot)
 		}
@@ -52,6 +60,9 @@ func (s *Store) readHistory(chat chatmodel.Session) (chatmodel.Session, error) {
 }
 
 func (s *Store) readHistoryContext(ctx context.Context, chat chatmodel.Session) (chatmodel.Session, error) {
+	if chat.Backend == chatmodel.BackendAntigravity {
+		return s.readAntigravityHistory(ctx, chat)
+	}
 	if chat.Backend.IsACP() {
 		return s.readACPHistory(ctx, chat)
 	}

@@ -239,6 +239,7 @@ func (s *Store) removeDeletedSession(chat chatmodel.Session) error {
 	if err = tx.Commit(); err != nil {
 		return err
 	}
+	delete(s.acpMemory, chat.ID)
 	s.localIndex.Forget(chat.Backend, chat.NativeSessionID)
 	s.nativeMu.Lock()
 	delete(s.nativeSessions, string(chat.Backend)+":"+chat.NativeSessionID)

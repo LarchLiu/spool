@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -214,41 +213,7 @@ func (t *acpTurn) update(body json.RawMessage) error {
 func acpRawProvided(raw json.RawMessage) bool { return len(raw) != 0 && string(raw) != "null" }
 
 func (t *acpTurn) mergedTool(update acp.ToolCall) (acp.ToolCall, error) {
-	if update.ToolCallID == "" || len(update.ToolCallID) > 4096 {
-		return acp.ToolCall{}, errors.New("invalid ACP tool ID")
-	}
-	call, exists := t.tools[update.ToolCallID]
-	if !exists {
-		if len(t.tools) >= 1024 {
-			return acp.ToolCall{}, errors.New("too many ACP tools")
-		}
-		call.ToolCallID = update.ToolCallID
-	}
-	if update.Title != nil {
-		call.Title = update.Title
-	}
-	if update.Kind != nil {
-		call.Kind = update.Kind
-	}
-	if update.Status != nil {
-		call.Status = update.Status
-	}
-	if update.Content != nil {
-		call.Content = update.Content
-	}
-	if update.Locations != nil {
-		call.Locations = update.Locations
-	}
-	if acpRawProvided(update.RawInput) {
-		call.RawInput = update.RawInput
-	}
-	if acpRawProvided(update.RawOutput) {
-		call.RawOutput = update.RawOutput
-	}
-	if acpRawProvided(update.Meta) {
-		call.Meta = update.Meta
-	}
-	return call, nil
+	return mergeACPTool(t.tools, update)
 }
 
 func (t *acpTurn) mergeTool(update acp.ToolCall) error {
@@ -256,87 +221,24 @@ func (t *acpTurn) mergeTool(update acp.ToolCall) error {
 	if err != nil {
 		return err
 	}
-	status := chatmodel.ToolRunning
-	if call.Status != nil {
-		switch *call.Status {
-		case "pending", "in_progress":
-		case "completed":
-			status = chatmodel.ToolCompleted
-		case "failed":
-			status = chatmodel.ToolFailed
-		default:
-			return errors.New("unknown ACP tool status")
-		}
-	}
-	if t.ctx.Err() != nil && status == chatmodel.ToolRunning {
-		status = chatmodel.ToolFailed
+	if t.ctx.Err() != nil && (call.Status == nil || *call.Status == "pending" || *call.Status == "in_progress") {
 		failed := "failed"
 		call.Status = &failed
 	}
-	t.tools[call.ToolCallID] = call
-	name := "Tool"
-	if call.Title != nil {
-		name = t.clean(*call.Title)
-	}
-	native := &chatmodel.ToolNative{Status: status}
-	if call.Kind != nil {
-		native.Kind = t.clean(*call.Kind)
-	}
-	if call.Locations != nil && len(*call.Locations) != 0 {
-		native.Path = t.clean((*call.Locations)[0].Path)
-	}
-	input := name
-	if acpRawProvided(call.RawInput) {
-		input = t.cleanJSON(call.RawInput)
-	}
-	var output []string
-	if acpRawProvided(call.RawOutput) {
-		output = append(output, t.cleanJSON(call.RawOutput))
-	}
-	if call.Content != nil {
-		for _, item := range *call.Content {
-			switch item.Type {
-			case "content":
-				if item.Content != nil && item.Content.Type == "text" {
-					output = append(output, t.clean(item.Content.Text))
-				} else {
-					output = append(output, "[Unsupported ACP tool content]")
-				}
-			case "diff":
-				before := ""
-				kind := "create"
-				if item.OldText != nil {
-					before = *item.OldText
-					kind = "write"
-				}
-				output = append(output, t.clean(fmt.Sprintf("--- %s\n[before]\n%s\n[after]\n%s", item.Path, before, item.NewText)))
-				native.Files = append(native.Files, chatmodel.ToolFile{Path: t.clean(item.Path), Kind: kind})
-			case "session":
-				// SDK 已验证该引用；这里只显示，不建立拓扑或提升权限。
-				output = append(output, "Session: "+t.clean(item.SessionID))
-			case "terminal":
-				output = append(output, "[ACP terminal output is unavailable]")
-			default:
-				output = append(output, "[Unsupported ACP tool content]")
-			}
-		}
-	}
-	id := t.id("tool", call.ToolCallID)
-	part := chatmodel.Part{ID: id, Role: "assistant", Kind: "tool_use", Name: name, Text: input, Model: t.result.Model, Native: native}
-	event, err := t.storeToolPart(part)
+	parts, err := projectACPTool(call, t.id("tool", call.ToolCallID), t.result.Model, t.protected)
 	if err != nil {
 		return err
 	}
-	events := []AgentEvent{event}
-	if len(output) != 0 || status != chatmodel.ToolRunning || call.Content != nil || acpRawProvided(call.RawOutput) {
-		part = chatmodel.Part{ID: id, Role: "tool", Kind: "tool_result", Text: strings.Join(output, "\n"), Native: native, Replace: true}
-		event, err = t.storeToolPart(part)
+	t.tools[call.ToolCallID] = call
+	var events []AgentEvent
+	for _, part := range parts {
+		event, err := t.storeToolPart(part)
 		if err != nil {
 			return err
 		}
 		events = append(events, event)
 	}
-	// 消费方在取消后可以拒收事件，但不能阻止完整终态快照物化。
+	// Cancellation may reject publication but must not prevent the final snapshot.
 	var emitErr error
 	for _, event := range events {
 		if err := t.emit(event); err != nil && emitErr == nil {
@@ -347,22 +249,7 @@ func (t *acpTurn) mergeTool(update acp.ToolCall) error {
 }
 
 func (t *acpTurn) storeToolPart(part chatmodel.Part) (AgentEvent, error) {
-	for i := range t.result.Parts {
-		if t.result.Parts[i].ID == part.ID && t.result.Parts[i].Kind == part.Kind {
-			t.result.Parts[i] = part
-			if part.Kind == "tool_result" {
-				part.Replace = true
-				return AgentEvent{Type: "part", Part: &part}, nil
-			}
-			part.Replace = true
-			return AgentEvent{Type: "tool", Part: &part}, nil
-		}
-	}
-	if len(t.result.Parts) >= 4096 {
-		return AgentEvent{}, errors.New("too many ACP transcript parts")
-	}
-	t.result.Parts = append(t.result.Parts, part)
-	return AgentEvent{Type: "part", Part: &part}, nil
+	return storeACPToolPart(&t.result.Parts, part)
 }
 
 func (t *acpTurn) finish() {

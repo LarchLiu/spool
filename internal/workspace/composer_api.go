@@ -279,11 +279,11 @@ func (a *App) permissionResponse(w http.ResponseWriter, r *http.Request, user, p
 			agentProfilesRequired(w)
 			return
 		}
-		if r.Method != http.MethodGet || chat.Backend != chatmodel.BackendAntigravity || chat.LocalSession {
+		if r.Method != http.MethodGet || chat.Backend != chatmodel.BackendAntigravity {
 			apiError(w, 409, "ACP permission modes are unavailable")
 			return
 		}
-		catalog, _, err := a.store.LibraryCatalog(chat.ProjectID, chat.ID)
+		catalog, commands, err := a.store.LibraryCatalog(chat.ProjectID, chat.ID)
 		if err != nil {
 			permissionDiscoveryUnavailable(w)
 			return
@@ -293,7 +293,7 @@ func (a *App) permissionResponse(w http.ResponseWriter, r *http.Request, user, p
 			return
 		}
 		varyAgentProfiles(w)
-		apiJSON(w, 200, chatmodel.PermissionCatalog{Backend: chat.Backend, Modes: []chatmodel.PermissionMode{}, Library: catalog})
+		apiJSON(w, 200, chatmodel.PermissionCatalog{Backend: chat.Backend, Modes: []chatmodel.PermissionMode{}, Library: catalog, Commands: commands})
 		return
 	}
 	var input struct {

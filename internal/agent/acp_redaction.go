@@ -4,14 +4,31 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"os"
 	"strconv"
 	"strings"
 
+	"spool/internal/library"
 	chatmodel "spool/internal/model"
 )
 
+// RedactACPText 复用运行时的文本脱敏，不通过 JSON 往返处理纯字符串。
+func RedactACPText(text string, resources library.Runtime) string {
+	return cleanACPVisible(text, protectedACPValues(ACPProfile{Env: os.Environ()}, MCPServer{}, resources))
+}
+
+// RedactACPHistoryJSON 复用运行时的结构化脱敏，不发布原始历史中的已知凭据。
+func RedactACPHistoryJSON(body string, resources library.Runtime) string {
+	return cleanACPJSON([]byte(body), protectedACPValues(ACPProfile{Env: os.Environ()}, MCPServer{}, resources))
+}
+
 // rawInput/rawOutput 和审批详情中的 JSON 转义不能绕过凭据匹配。
 func (t *acpTurn) cleanJSON(raw json.RawMessage) string {
+	return cleanACPJSON(raw, t.protected)
+}
+
+func cleanACPJSON(raw json.RawMessage, protected []string) string {
+	cleanText := func(value string) string { return cleanACPVisible(value, protected) }
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
 	var value any
@@ -22,10 +39,10 @@ func (t *acpTurn) cleanJSON(raw json.RawMessage) string {
 	clean = func(value any) any {
 		switch value := value.(type) {
 		case string:
-			return t.clean(value)
+			return cleanText(value)
 		case json.Number:
 			// 命中凭据的数值改为安全字符串；其余数值保留原始表示和精度。
-			if cleaned := t.clean(value.String()); cleaned != value.String() {
+			if cleaned := cleanText(value.String()); cleaned != value.String() {
 				return cleaned
 			}
 		case []any:
@@ -35,7 +52,7 @@ func (t *acpTurn) cleanJSON(raw json.RawMessage) string {
 		case map[string]any:
 			result := make(map[string]any, len(value))
 			for key, item := range value {
-				result[t.clean(key)] = clean(item)
+				result[cleanText(key)] = clean(item)
 			}
 			return result
 		}
@@ -111,7 +128,7 @@ func (t *acpTurn) streamText(kind, messageID, text string) error {
 			t.textSequence++
 			nativeID = "segment:" + strconv.FormatUint(t.textSequence, 10)
 		}
-		stream = &acpTextStream{part: chatmodel.Part{ID: t.id(kind, nativeID), Role: "assistant", Kind: kind, Model: t.result.Model}, messageID: messageID}
+		stream = &acpTextStream{part: acpTextPart(t.id(kind, nativeID), "assistant", kind, t.result.Model), messageID: messageID}
 		t.textStream = stream
 	}
 	return t.emitText(stream, stream.redact(text, t.protected))

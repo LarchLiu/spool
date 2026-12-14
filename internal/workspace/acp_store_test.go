@@ -11,6 +11,7 @@ import (
 
 func acpStoreChat(t *testing.T, s *Store) chatmodel.Session {
 	t.Helper()
+	t.Setenv("GEMINI_HOME", t.TempDir())
 	u := testUser(t, s, "acp-owner")
 	p := testProject(t, s, u)
 	if err := s.saveAgent(AgentInfo{Backend: chatmodel.BackendAntigravity, Enabled: true, Installed: true}); err != nil {
@@ -52,6 +53,11 @@ func TestACPHistoryPersistsOpaqueSessionAndLateEntities(t *testing.T) {
 	if err = s.FinishTurn(chat.ID, next.ID, agent.AgentResult{SessionID: root}, errors.New("stopped"), chatmodel.StatusFailed); err != nil {
 		t.Fatal(err)
 	}
+	live, liveOK := s.Get(chat.ID)
+	if !liveOK || len(live.Turns) != 2 || live.Turns[0].Prompt != "exact user input" || live.Turns[0].Reply != "first late" || live.Turns[1].Reply != "" {
+		t.Fatal("transient ownership lost", live)
+	}
+	assertNoACPBodyTables(t, s)
 	path := s.root
 	if err = s.Close(); err != nil {
 		t.Fatal(err)
@@ -65,16 +71,10 @@ func TestACPHistoryPersistsOpaqueSessionAndLateEntities(t *testing.T) {
 	if !ok {
 		t.Fatal("history unavailable")
 	}
-	if got.NativeSessionID != root || got.Transcript.Source != "acp-spool" || len(got.Turns) != 2 || got.Turns[0].Prompt != "exact user input" || got.Turns[0].Reply != "first late" || got.Turns[1].Reply != "" {
-		t.Fatalf("history or ownership lost: %+v", got)
+	if got.NativeSessionID != root || len(got.Turns) != 0 || len(got.Transcript.Parts) != 0 || got.History == nil || got.History.Error == "" {
+		t.Fatal("restarted store restored a body or hid missing native history", got)
 	}
-	if len(got.Transcript.Parts) != 3 {
-		t.Fatalf("duplicate parts: %+v", got.Transcript.Parts)
-	}
-	page, err := historyPage(got, "")
-	if err != nil || len(page.Turns) != 2 {
-		t.Fatalf("page=%+v err=%v", page, err)
-	}
+	assertNoACPBodyTables(t, s)
 }
 func TestACPConfigSnapshotSynchronizesLegacyChoices(t *testing.T) {
 	s := testStore(t)

@@ -300,6 +300,22 @@ func TestACPPublicUnknownCapabilitiesAndBoolean(t *testing.T) {
 	}
 }
 
+func TestACPPublicAntigravityAdvertisesNativeBinding(t *testing.T) {
+	p, _ := observedProcess(t, ACPChatHooks{OnEvent: func(context.Context, ACPChatEvent) error { return nil }})
+	p.profile.Backend = chatmodel.BackendAntigravity
+	state := &ACPStateSnapshot{}
+	p.decorateACPState(state)
+	public := PublicAgentState(state)
+	if !public.Capabilities.HistoryBind {
+		t.Fatal(public.Capabilities)
+	}
+	p.profile.Backend = chatmodel.Backend("fixture-acp")
+	p.decorateACPState(state)
+	if state.Capabilities.HistoryBind {
+		t.Fatal(state.Capabilities)
+	}
+}
+
 func TestACPPublicIdentitySurvivesDetachAndReplay(t *testing.T) {
 	log := &acpObservedLog{}
 	p, _ := observedProcess(t, ACPChatHooks{OnEvent: log.emit})

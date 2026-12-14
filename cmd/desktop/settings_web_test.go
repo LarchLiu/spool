@@ -237,21 +237,69 @@ func TestManagementDTOsDoNotChangeChatAPIProjection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, secret := range []string{"/private/", `"members"`, `"member_access"`, `"member_own_access"`, `"member_upload"`, `"issues"`, `"executable"`, `"resolved_path"`} {
+	for _, secret := range []string{"/private/", `"members"`, `"member_access"`, `"member_own_access"`, `"member_upload"`, `"issues"`, `"executable"`, `"resolved_path"`, `"cached_models"`} {
 		if strings.Contains(string(public), secret) {
 			t.Fatalf("chat projection exposes %s: %s", secret, public)
 		}
 	}
 	private, err := json.Marshal([]any{
 		settingsProject{Project: project, Path: project.Path, Members: project.Members, MemberAccess: project.MemberAccess, MemberOwnAccess: project.MemberOwnAccess, MemberUpload: project.MemberUpload, Issues: project.Issues},
-		settingsAgent{AgentInfo: agent, Executable: agent.Executable, ResolvedPath: agent.ResolvedPath},
+		settingsAgent{AgentInfo: agent, Executable: agent.Executable, ResolvedPath: agent.ResolvedPath, CachedModels: []workspace.CachedAgentModel{{Value: "model-one", Name: "First", Group: "Provider"}}},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{`"path":"/private/project"`, `"members":["person"]`, `"member_access":{"person":"read-only"}`, `"member_own_access":{"person":"read-only"}`, `"member_upload":{"person":true}`, `"issues":`, `"executable":"/private/agent"`, `"resolved_path":"/private/resolved"`} {
+	for _, key := range []string{`"path":"/private/project"`, `"members":["person"]`, `"member_access":{"person":"read-only"}`, `"member_own_access":{"person":"read-only"}`, `"member_upload":{"person":true}`, `"issues":`, `"executable":"/private/agent"`, `"resolved_path":"/private/resolved"`, `"cached_models":[{"value":"model-one","name":"First","group":"Provider"}]`} {
 		if !strings.Contains(string(private), key) {
 			t.Fatalf("management projection missing %s: %s", key, private)
+		}
+	}
+}
+
+func TestSettingsCachedModelsStayInPrivateSnapshot(t *testing.T) {
+	cached := []workspace.CachedAgentModel{{Value: "cached-model", Name: "Cached"}}
+	for _, scenario := range []string{"private", "chat", "no-caller", "stale-page"} {
+		t.Run(scenario, func(t *testing.T) {
+			p := &panel{}
+			page := &mygo.Page{}
+			caller, current, address := page, page, settingsPageURL
+			switch scenario {
+			case "chat":
+				address = "mygo://localhost/chat.html"
+			case "no-caller":
+				caller = nil
+			case "stale-page":
+				current = &mygo.Page{}
+			}
+			calls := 0
+			snapshot, err := settingsUIRequest(t.Context(), p, caller, current, address, func() (settingsSnapshot, error) {
+				calls++
+				return settingsSnapshot{Agents: []settingsAgent{{CachedModels: cached}}}, nil
+			})
+			if scenario == "private" {
+				if err != nil || calls != 1 || !reflect.DeepEqual(snapshot.Agents[0].CachedModels, cached) {
+					t.Fatal("private settings page did not receive Agent cached models", err)
+				}
+			} else if err == nil || calls != 0 || len(snapshot.Agents) != 0 {
+				t.Fatal("non-settings caller reached the private snapshot", scenario, err)
+			}
+		})
+	}
+	for _, marshal := range []func(any) ([]byte, error){json.Marshal, func(value any) ([]byte, error) { return jsonv2.Marshal(value) }} {
+		data, err := marshal(settingsSnapshot{Agents: []settingsAgent{{CachedModels: cached}}})
+		if err != nil || !strings.Contains(string(data), `"cached_models"`) || !strings.Contains(string(data), `"value":"cached-model","name":"Cached"`) {
+			t.Fatal("private snapshot lost cached model metadata", string(data), err)
+		}
+		for _, forbidden := range []string{`"owner_id"`, `"project_id"`, `"cwd"`, `"current_value"`, `"default"`, `"chat_id"`, `"native_session_id"`, `"credentials"`, `"group"`} {
+			if strings.Contains(string(data), forbidden) {
+				t.Fatal("cached model DTO includes non-model or absent metadata", forbidden, string(data))
+			}
+		}
+		for _, models := range [][]workspace.CachedAgentModel{nil, {}} {
+			data, err = marshal(settingsAgent{CachedModels: models})
+			if err != nil || strings.Contains(string(data), "cached_models") {
+				t.Fatal("empty cached models should be absent in legacy-compatible snapshots", string(data), err)
+			}
 		}
 	}
 }
@@ -376,9 +424,9 @@ func TestSettingsLibraryCredentialPatchUsesLatestStoreValuesAndRedactsDetails(t 
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	for _, transport := range []string{"http", "stdio"} {
+	for _, transport := range []string{"http", "stdio", "sse"} {
 		t.Run(transport, func(t *testing.T) {
-			config := library.MCPConfig{Transport: "http", URL: "https://example.test/mcp", Headers: map[string]string{"Authorization": "private-original", "X-Keep": "private-original-keep"}}
+			config := library.MCPConfig{Transport: transport, URL: "https://example.test/mcp", Headers: map[string]string{"Authorization": "private-original", "X-Keep": "private-original-keep"}}
 			if transport == "stdio" {
 				config = library.MCPConfig{Transport: "stdio", Command: "tool", Env: map[string]string{"TOKEN": "private-original", "KEEP": "private-original-keep"}}
 			}

@@ -139,12 +139,12 @@ func addLibrary(root *command, out io.Writer) {
 		description := n.flags.String("description", "", "条目描述，显式空值清除")
 		enabled := n.flags.Bool("enabled", true, "是否启用，停用后保留项目绑定")
 		mcpFile := n.flags.String("mcp", "", "完整 MCP 配置 JSON 文件")
-		transport := n.flags.String("transport", "", "stdio 或 http（Streamable HTTP）")
+		transport := n.flags.String("transport", "", "stdio、http（Streamable HTTP）或 sse")
 		command := n.flags.String("command", "", "stdio 可执行命令，不经 shell 解释")
 		args := n.flags.String("args", "", "stdio 参数 JSON 字符串数组")
 		env := n.flags.String("env", "", "stdio 环境变量 JSON 对象文件")
-		url := n.flags.String("url", "", "Streamable HTTP 地址")
-		headers := n.flags.String("headers", "", "HTTP headers JSON 对象文件")
+		url := n.flags.String("url", "", "Streamable HTTP／SSE 地址")
+		headers := n.flags.String("headers", "", "HTTP／SSE headers JSON 对象文件")
 		n.validate = func() error {
 			if action == "add" {
 				if *kind != "mcp" {

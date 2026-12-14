@@ -130,7 +130,7 @@ type LocalSessionIndex struct {
 // Failing reports providers whose latest listing failed, for diagnostics.
 func (index *LocalSessionIndex) Failing() []chatmodel.Backend {
 	var failing []chatmodel.Backend
-	for _, backend := range []chatmodel.Backend{chatmodel.BackendCodex, chatmodel.BackendClaude} {
+	for _, backend := range []chatmodel.Backend{chatmodel.BackendCodex, chatmodel.BackendClaude, chatmodel.BackendAntigravity} {
 		if provider := index.providers[backend]; provider != nil && !provider.failedAt.IsZero() {
 			failing = append(failing, backend)
 		}
@@ -146,7 +146,7 @@ func (index *LocalSessionIndex) Discover(ctx context.Context, sources map[chatmo
 	if index.now != nil {
 		now = index.now()
 	}
-	for _, backend := range []chatmodel.Backend{chatmodel.BackendCodex, chatmodel.BackendClaude} {
+	for _, backend := range []chatmodel.Backend{chatmodel.BackendCodex, chatmodel.BackendClaude, chatmodel.BackendAntigravity} {
 		source := sources[backend]
 		if source == nil {
 			// A provider that is no longer listed (disabled) owns no snapshot.
@@ -215,16 +215,21 @@ func (index *LocalSessionIndex) Discover(ctx context.Context, sources map[chatmo
 			}
 			v.Backend = backend
 			key := string(backend) + ":" + v.ID
+			if backend == chatmodel.BackendAntigravity {
+				key += ":" + v.Path
+			}
 			var info os.FileInfo
 			if v.Path != "" {
 				info, _ = os.Stat(v.Path)
 			}
 			cached, ok := index.files[key]
 			sameFile := info == nil && cached.info == nil || info != nil && cached.info != nil && info.Size() == cached.info.Size() && info.ModTime().Equal(cached.info.ModTime()) && os.SameFile(info, cached.info)
-			if ok && sameFile && v.Path == cached.session.Path && v.UpdatedAt == cached.session.UpdatedAt {
-				v.Generation = cached.session.Generation
-			} else {
-				v.Generation = chatmodel.NewID()
+			if backend != chatmodel.BackendAntigravity {
+				if ok && sameFile && v.Path == cached.session.Path && v.UpdatedAt == cached.session.UpdatedAt {
+					v.Generation = cached.session.Generation
+				} else {
+					v.Generation = chatmodel.NewID()
+				}
 			}
 			files[key] = localSessionFile{info: info, session: v}
 			sessions = append(sessions, v)

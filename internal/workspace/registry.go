@@ -28,6 +28,7 @@ type AgentInfo struct {
 	ResolvedPath   string                       `json:"-"`
 	Installed      bool                         `json:"installed"`
 	Version        string                       `json:"version"`
+	ConfigRevision string                       `json:"config_revision,omitempty"`
 	Catalog        chatmodel.CodexCatalog       `json:"catalog"`
 	CheckedAt      int64                        `json:"checked_at"`
 	LastSuccessAt  int64                        `json:"last_success_at"`
@@ -77,12 +78,24 @@ func (s *Store) Agents() ([]AgentInfo, error) {
 			if v.Capabilities == nil {
 				v.Capabilities = &chatmodel.AgentCapabilities{}
 			}
+			if backend == chatmodel.BackendAntigravity {
+				v.Capabilities.HistoryBind = true
+				v.Capabilities.ConfigCatalog = true
+			}
 			if v.DiscoveryState == "" {
 				v.DiscoveryState = "not_discovered"
 			}
 		}
+		if backend.Native() {
+			if v.Capabilities == nil {
+				v.Capabilities = &chatmodel.AgentCapabilities{}
+			}
+			v.Capabilities.LibraryMCP, v.Capabilities.LibraryStdio, v.Capabilities.LibrarySkills = true, true, true
+			v.Capabilities.LibrarySSE = backend == chatmodel.BackendClaude
+		}
 		v.AgentInfo.Executable = v.Executable
 		v.AgentInfo.ResolvedPath = v.ResolvedPath
+		v.ConfigRevision = acpPublicConfigRevision(v.AgentInfo)
 		v.Summary = summaries[string(backend)]
 		for i := range v.Catalog.Models {
 			v.Catalog.Models[i].Summary = models[string(backend)+":"+v.Catalog.Models[i].Model]

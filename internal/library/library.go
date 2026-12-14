@@ -153,7 +153,7 @@ func ValidateMCP(c MCPConfig) error {
 		if c.URL != "" || len(c.Headers) != 0 {
 			return fmt.Errorf("stdio MCP 不允许 URL 或 headers")
 		}
-	case "http":
+	case "http", "sse":
 		if c.Command != "" || len(c.Args) != 0 || len(c.Env) != 0 {
 			return fmt.Errorf("远程 MCP 不允许 command、args 或 env")
 		}
@@ -165,7 +165,7 @@ func ValidateMCP(c MCPConfig) error {
 			return fmt.Errorf("远程 MCP URL 无效")
 		}
 	default:
-		return fmt.Errorf("MCP transport 必须为 stdio 或 http（Streamable HTTP）")
+		return fmt.Errorf("MCP transport 必须为 stdio、http（Streamable HTTP）或 sse")
 	}
 	for _, arg := range c.Args {
 		if len(arg) > 32768 || strings.ContainsRune(arg, 0) || !utf8.ValidString(arg) {

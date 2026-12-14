@@ -349,9 +349,15 @@ func TestACPSubagentsDisconnectedDoesNotComplete(t *testing.T) {
 	subagentUpdate(t, p, "root", `{"sessionUpdate":"subagent_update","sessionId":"child","state":{"state":"running"}}`)
 	p.client.Disconnect()
 	p.observer.disconnected()
-	last := log.snapshot()
-	e := last[len(last)-1]
-	if e.State.Connected || e.Event.Part.Native.Task.WorkState != "unknown" || e.Event.Part.Native.Status != "unknown" {
-		t.Fatal(e)
+	// Disconnect 的异步通知可能在工具更新之后再发布状态事件，不能假定末项有 Part。
+	for _, e := range log.snapshot() {
+		part := e.Event.Part
+		if part != nil && part.Native != nil && part.Native.Task != nil && part.Native.Task.WorkState == "unknown" {
+			if e.State == nil || e.State.Connected || part.Native.Status != "unknown" {
+				t.Fatal(e)
+			}
+			return
+		}
 	}
+	t.Fatal("断连未将子任务标记为 unknown")
 }

@@ -143,7 +143,10 @@ func (p *acpProcess) decorateACPState(state *ACPStateSnapshot) {
 	for _, option := range state.ConfigOptions {
 		config = config || option.Type == "select" || option.Type == "boolean"
 	}
-	state.Capabilities = chatmodel.AgentCapabilities{Config: config, Resume: p.profile.AllowResume && caps.SessionCapabilities.Resume != nil || p.profile.AllowLoad && caps.LoadSession, MCP: caps.MCPCapabilities.HTTP, LibraryMCP: caps.MCPCapabilities.HTTP}
+	state.Capabilities = chatmodel.AgentCapabilities{Config: config, Resume: p.profile.AllowResume && caps.SessionCapabilities.Resume != nil || p.profile.AllowLoad && caps.LoadSession, MCP: caps.MCPCapabilities.HTTP, LibraryMCP: caps.MCPCapabilities.HTTP,
+		LibraryStdio: p.initialized, LibrarySSE: caps.MCPCapabilities.SSE, LibrarySkills: caps.MCPCapabilities.HTTP,
+		Rename: caps.SessionCapabilities.Title != nil, Fork: caps.SessionCapabilities.UnstableFork != nil && p.profile.AllowLoad && caps.LoadSession,
+		HistoryBind: p.profile.Backend == chatmodel.BackendAntigravity}
 }
 
 // PublicAgentState 仅投影宿主已实现的数据，不发布原始 SDK 元信息或账号。
