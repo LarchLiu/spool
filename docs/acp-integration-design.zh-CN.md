@@ -68,7 +68,7 @@ internal/agent/
 └── acp_approval.go # 精确 permission option 和失效审批处理
 ```
 
-`ACPRunner` 保持独立，显式组合 `Runner` 持有 native 与 ACP 实例并统一准入；原生可选接口显式转发，不通过匿名嵌入让 ACP 误调用 native 方法。支持 session/new、存活多轮、显式 prepare，以及 profile／Agent 允许的 resume／load；MCP-backed Skills、rename 和完整同 Agent native fork、agy AIR 指定回复 fork 已接线；agy rewind 因原生 step／cursor 映射不可靠而关闭。媒体、elicitation、fs／terminal、agy 原生 Skill 临时 discovery、通用 cursor fork、steering 和外部 list 尚未开放。模型与 thought level 使用真实配置而非 native 白名单，系统提示、附加写目录及强制隔离工作流明确拒绝。`BeforeTranscript` 在配置应用后、真正提交 prompt 前重新检查。
+`ACPRunner` 保持独立，显式组合 `Runner` 持有 native 与 ACP 实例并统一准入；原生可选接口显式转发，不通过匿名嵌入让 ACP 误调用 native 方法。支持 session/new、存活多轮、显式 prepare，以及 profile／Agent 允许的 resume／load；MCP-backed Skills、rename 和完整同 Agent native fork、agy AIR 指定回复 fork 已接线；agy rewind 因原生 step／cursor 映射不可靠而关闭。图片与文件附件已接入通用 ACP 管线；原生 audio、elicitation、fs／terminal、agy 原生 Skill 临时 discovery、通用 cursor fork、steering 和外部 list 尚未开放。模型与 thought level 使用真实配置而非 native 白名单，系统提示、附加写目录及强制隔离工作流明确拒绝。`BeforeTranscript` 在配置应用后、真正提交 prompt 前重新检查。
 
 workspace 只持久保存必要的 session／profile／cwd 绑定、状态、操作者归属、审批审计和显式确认配置；重建时重新验证选择。ACP prompt、reply、thinking、工具正文和完整 transcript 不另存 Spool SQLite／JSONL。`OnEvent` 是完整实时事件权威，`Run.emit` 仅为前台兼容视图；正文投影和运行 overlay 保存在有界内存。所有 agy 聊天历史从原生 reader 恢复，重启后的正文只依赖原生记录。
 
@@ -140,7 +140,7 @@ SDK 是父子拓扑与 child mutation 门控的唯一来源：先宣告 child，
 - `GET /api/chats/:id/agent` 只读状态；`config_catalog` 门控 `GET /api/agents/config`，按用户／project／cwd／profile／版本预取已确认目录或无当前值的候选。冷目录显示 Agent 默认，可直接发送；不以隐式 prepare 获取目录。`POST /agent` 与 `/agent/config` 经严格 JSON、CSRF、CanControl 后显式准备／恢复／配置，准备与清除保存配置置于已有聊天标题菜单，不在正文／草稿常驻连接管理区域；模型／thought／speed 在模型菜单，权限配置／执行 mode 使用独立权限入口，复用 native 的位置、盾牌和弹层；两个入口共享目录与完整草稿，分区操作不清除另一分区选择。空／默认新字段省略；boolean false 保留。
 - agy 原始 Local 会话按项目／来源实际控制权限直接继续原 chat/native ID，不强制绑定个人行。读历史保持无 CLI；发送／准备复核来源身份与登录，不能回退新会话。同来源两入口互斥执行；导航在当前查看者可见的完整来源匹配下抑制副入口，不删除原始记录。零回合 prepared session 保持合法空数组合同，首次客户端快照须统一验证。
 - Spool 自身 HTTP MCP 每轮新令牌，准备时仅握手，prompt 提交前复核再激活，结束永久撤销。agy 接入 stdio／HTTP／SSE ChatLibrary MCP，分别由 `library_stdio`／`library_mcp`／`library_sse` 门控；第三方凭据不使用 Spool bearer，不受 Code Mode 审批约束。`library_skills` 只开放 Spool MCP-backed 按需 loader，不冒充 agy 原生 discovery；未知／失效选择发送前拒绝，不静默丢弃。
-- 本地 delete 先 `StopAndWait` 确认清理，只删除 Spool 记录，不承诺删除 Agent 原生存档。rename 等待 SDK 确认；fork 创建新 native ID 并独立验证，只复制必要元信息。三端入口统一在回复下方；Local 会话也按来源控制与项目创建权限开放。agy AIR 回复 fork 要求运行版本至少 1.5.28 和真实 step 锚点；调用过子智能体时只开放末尾完整 fork。agy rewind=false，三端按能力隐藏；native archive／转换、通用 cursor fork、媒体、steering 和强制只读工作流未开放。
+- 本地 delete 先 `StopAndWait` 确认清理，只删除 Spool 记录，不承诺删除 Agent 原生存档。rename 等待 SDK 确认；fork 创建新 native ID 并独立验证，只复制必要元信息。三端入口统一在回复下方；Local 会话也按来源控制与项目创建权限开放。agy AIR 回复 fork 要求运行版本至少 1.5.28 和真实 step 锚点；调用过子智能体时只开放末尾完整 fork。agy rewind=false，三端按能力隐藏；native archive／转换、通用 cursor fork、原生 audio、steering 和强制只读工作流未开放。
 - federation 当前仅广告 native 可委派目录，明确拒绝 ACP 委派；完整 ACP federation 目录／历史协商仍是后续项。
 
 ### 3.1 稳定身份
@@ -367,7 +367,7 @@ agy rewind 本轮明确关闭：原生 step／ACP cursor 尚无可靠映射，�
 | Android | NativeAgentModelMenu、NativeModelSelection、NativePermissionMenu、附件门控、工具／审批／历史渲染、图标资源 |
 | 共享契约 | Backend、Agent catalog、config options、能力状态、错误与文案、请求省略 |
 
-**通用 ACP 会话附件**：ACP 附件发送与准入位于通用 ACP 层，由 `initialize` 的 `promptCapabilities.image` 派生公共 `capabilities.media`（注册表 catalog 与会话 `agent_state` 均发布，未准备／`native_history` 状态回退 catalog，连接后以会话实测为准）。出站 JSON-RPC 连接使用独立的 `OutgoingMessageBytes`（32 MiB）以容纳 Spool 上限内的多张图片，入站仍维持 2 MiB 限制；图片附件以 `ContentBlock(type="image")`（含 `file://` URI 与 base64）发送，非图片附件以 `ContentBlock(type="resource_link")` 发送并在文本块末尾附带统一附件标记。未来接入的新 ACP Agent（如 OpenCode、dsh 或自定义 profile）只需广告标准 `promptCapabilities`，即可自动复用完整的发送管线与三端附件 UI，无需逐个重做；仅当为其编写独立原生历史 reader 时，才按各自原生格式解码历史附件。
+**通用 ACP 会话附件**：ACP 附件发送与准入位于通用 ACP 层，由 `initialize` 的 `promptCapabilities.image` 派生公共 `capabilities.media`（注册表 catalog 与会话 `agent_state` 均发布，新建／未准备／`native_history` 及断线状态使用当前 catalog 的媒体发现值，已连接时以会话实测为准；实际发送再验证本次连接，旧快照不修改其它已协商能力）。出站 JSON-RPC 连接使用独立的 `OutgoingMessageBytes`（32 MiB）以容纳 Spool 上限内的多张图片，入站仍维持 2 MiB 限制；图片附件以 `ContentBlock(type="image")`（含 `file://` URI 与 base64）发送，非图片附件以 `ContentBlock(type="resource_link")` 发送并在文本块末尾附带统一附件标记。未来接入的新 ACP Agent（如 OpenCode、dsh 或自定义 profile）只需广告标准 `promptCapabilities`，即可自动复用完整的发送管线与三端附件 UI，无需逐个重做；仅当为其编写独立原生历史 reader 时，才按各自原生格式解码历史附件。
 
 新的 ACP Agent 不得被二选一逻辑显示为 Codex／Claude。未知身份用安全通用图标和实际展示名；不能因未匹配 Claude 就默认使用 Codex 图标，也不能把所有非 Codex 的 unrestricted 模式设为 bypassPermissions。
 

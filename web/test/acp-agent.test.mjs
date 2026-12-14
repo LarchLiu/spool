@@ -593,9 +593,14 @@ test("ACP media 能力在未准备与原生历史占位时回退目录，已连�
   assert.equal(agentControl("acp:antigravity", { status: "native_history", capabilities: {} }, "media", catalogWithMedia), true);
   assert.equal(agentControl("acp:antigravity", { status: "auth_required", capabilities: { history_bind: true } }, "media", catalogWithMedia), true);
   assert.equal(agentControl("acp:antigravity", { status: "unavailable", capabilities: { history_bind: true, media: false } }, "media", catalogWithMedia), true);
-  assert.equal(agentControl("acp:antigravity", { status: "auth_required", capabilities: { mcp: true, media: false } }, "media", catalogWithMedia), false);
-  assert.equal(agentControl("acp:antigravity", { status: "ready", capabilities: { media: false } }, "media", catalogWithMedia), false);
-  assert.equal(agentControl("acp:antigravity", { status: "ready", capabilities: { media: true } }, "media", catalogWithoutMedia), true);
+  for (const status of ["auth_required", "unavailable", "disconnected", "ready"]) {
+    assert.equal(agentControl("acp:antigravity", { status, connected: false, capabilities: { config: true, mcp: true, media: false } }, "media", catalogWithMedia), true);
+    assert.equal(agentControl("acp:antigravity", { status, connected: false, capabilities: { media: true } }, "media", catalogWithoutMedia), false);
+    assert.equal(agentControl("acp:antigravity", { status, connected: false, capabilities: { media: true } }, "media"), true);
+  }
+  assert.equal(agentControl("acp:antigravity", { status: "ready", connected: true, capabilities: { media: false } }, "media", catalogWithMedia), false);
+  assert.equal(agentControl("acp:antigravity", { status: "ready", connected: true, capabilities: { media: true } }, "media", catalogWithoutMedia), true);
+  assert.equal(agentControl("acp:antigravity", { status: "unavailable", connected: false, capabilities: { mcp:true, config:false } }, "config", {capabilities:{config:true}}), false);
   assert.equal(agentControl("acp:antigravity", undefined, "media", catalogWithoutMedia), false);
   let prevented = false, added = 0;
   const fakeEvent = {
@@ -608,6 +613,64 @@ test("ACP media 能力在未准备与原生历史占位时回退目录，已连�
   pasteAttachments(fakeEvent, () => { added++; }, true);
   assert.equal(prevented, true);
   assert.equal(added, 1);
+});
+
+test("断线旧媒体快照不禁用附件与截图，连接后仍服从真实能力", {
+  timeout: 30_000, skip: !process.env.CHROME_BIN && "需要 CHROME_BIN",
+}, async context => {
+  const id = "virtual:acp-media-controls";
+  const fixture = `
+    import { createElement as h, useState } from "react";
+    import { createRoot } from "react-dom/client";
+    import { ComposerAttachmentTools } from "/src/chat-composer.tsx";
+    import { agentControl } from "/src/agent-presentation.ts";
+    import "/src/style.css";
+    function App() {
+      const [state, setState] = useState({status:"unavailable",connected:false,error:"ACP preparation failed",capabilities:{config:true,mcp:true,media:false}});
+      const [media, setMedia] = useState(true), [files, setFiles] = useState([]), [error, setError] = useState("");
+      window.mediaState = (connected, saved, current) => { setMedia(current); setState({status:connected?"ready":"disconnected",connected,capabilities:{config:true,mcp:true,media:saved}}); };
+      const enabled = agentControl("acp:antigravity",state,"media",{capabilities:{media}});
+      return h("div", null, h("output", {id:"files"}, JSON.stringify(files)), h("output", {id:"error"},error),
+        h(ComposerAttachmentTools, {enabled,context:"account/project/chat",onFiles:batch=>setFiles(files=>[...files,...batch.map(file=>file.name)]),
+          onError:setError,onComplete:()=>{},t:key=>key}));
+    }
+    createRoot(document.getElementById("root")).render(h(App));`;
+  const server = await createTestViteServer(context, {
+    root:fileURLToPath(new URL("..", import.meta.url)),configFile:false,logLevel:"error",appType:"custom",
+    server:{host:"127.0.0.1",port:0,watch:null,hmr:false},esbuild:{jsx:"automatic"},
+    plugins:[{name:id,resolveId(source){if(source===id)return "\0"+id;},load(source){if(source==="\0"+id)return fixture;},
+      configureServer(server){server.middlewares.use((request,response,next)=>{if(request.url!=="/media")return next();response.setHeader("Content-Type","text/html");response.end('<div id="root"></div><script type="module" src="/@id/'+id+'"></script>');});}}],
+  });
+  await server.listen();
+  const { chromium } = await import("playwright");
+  const browser = await chromium.launch({executablePath:process.env.CHROME_BIN,headless:true});
+  context.after(()=>browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(8_000);
+  await page.addInitScript(()=>{window.spoolDesktop=true;window.mygo={platform:"darwin"};});
+  const errors = [];
+  page.on("pageerror",error=>errors.push(error.message));
+  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/media`);
+  const attachment = page.getByRole("button",{name:"Add files or images",exact:true});
+  const screenshot = page.getByRole("button",{name:"Take screenshot",exact:true});
+  await attachment.waitFor();
+  assert.equal(await attachment.isEnabled(),true); assert.equal(await screenshot.getAttribute("aria-disabled"),null);
+  await page.locator('input[type="file"]').setInputFiles({name:"notes.txt",mimeType:"text/plain",buffer:Buffer.from("notes")});
+  assert.deepEqual(JSON.parse(await page.locator("#files").textContent()),["notes.txt"]);
+  // 仅替代原生截图交付，不请求操作系统权限或捕获真实屏幕。
+  await screenshot.evaluate(link=>link.addEventListener("click",event=>{
+    event.preventDefault(); window.screenshotToken=new URL(link.href).searchParams.get("token");
+  }));
+  await screenshot.click();
+  await page.evaluate(()=>window.dispatchEvent(new CustomEvent("spool:screenshot",{detail:{token:window.screenshotToken,files:[{name:"shot.png",type:"image/png",data:"AQID",modified:1}]}})));
+  await page.waitForFunction(()=>JSON.parse(document.querySelector("#files").textContent).includes("shot.png"));
+  await page.evaluate(()=>window.mediaState(true,false,true));
+  assert.equal(await attachment.isEnabled(),false); assert.equal(await screenshot.getAttribute("aria-disabled"),"true");
+  await page.evaluate(()=>window.mediaState(false,true,false));
+  assert.equal(await attachment.isEnabled(),false); assert.equal(await screenshot.getAttribute("aria-disabled"),"true");
+  await page.evaluate(()=>window.mediaState(false,false,true));
+  assert.equal(await attachment.isEnabled(),true); assert.equal(await screenshot.getAttribute("aria-disabled"),null);
+  assert.equal(await page.locator("#error").textContent(),""); assert.deepEqual(errors,[]);
 });
 
 test("目录 schema 明确区分已确认值、候选 schema 和不可用，false 与默认省略保留", () => {

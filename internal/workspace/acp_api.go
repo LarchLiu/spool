@@ -257,7 +257,24 @@ func (s *Store) effectiveACPCapabilities(chat chatmodel.Session) chatmodel.Agent
 		status := chat.AgentState.Status
 		if status != "" && status != "not_prepared" && status != "native_history" {
 			if (status != "auth_required" && status != "unavailable") || hasNegotiatedACPCapabilities(chat.AgentState.Capabilities) {
-				return chat.AgentState.Capabilities
+				capabilities := chat.AgentState.Capabilities
+				if !chat.AgentState.Connected {
+					// 媒体是初始化能力，不属于保存的配置。断线快照可能早于宿主媒体支持或 CLI 升级。
+					// 只更新下次发送的准入；runner 仍按真实连接的 promptCapabilities 再验证。
+					if infos, err := s.Agents(); err == nil {
+						for _, info := range infos {
+							if info.Backend == chat.Backend && info.Capabilities != nil {
+								capabilities.Media = info.Capabilities.Media
+								// AIR 回复分叉同样随 CLI 版本更新，不沿用断线旧快照。
+								if chat.Backend == chatmodel.BackendAntigravity {
+									capabilities.ForkFromReply = capabilities.Fork && info.Capabilities.ForkFromReply
+								}
+								break
+							}
+						}
+					}
+				}
+				return capabilities
 			}
 		}
 	}

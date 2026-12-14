@@ -110,7 +110,11 @@ func TestACPAttachmentsEndToEndAndQueueAdmission(t *testing.T) {
 		return w
 	}
 
-	// 1) First turn on unprepared ACP chat succeeds using catalog Media capability.
+	// 模拟附件支持上线前留下的准备失败快照；有其它协商能力也不能永久锁死媒体入口。
+	if err := s.setACPState(chat.ID, "", &chatmodel.AgentState{Status: "unavailable", Error: "ACP preparation failed", Capabilities: chatmodel.AgentCapabilities{Config: true, MCP: true, Media: false}, ConfigOptions: []chatmodel.ACPConfigOption{}}); err != nil {
+		t.Fatal(err)
+	}
+	// 首次发送以当前发现能力准入，再由真实连接验证图片支持。
 	w := send(map[string]string{"message": "inspect image"}, []struct {
 		name string
 		data []byte
@@ -283,6 +287,37 @@ func TestAntigravityArchivedImageRecoveryAndGeminiHomeProtection(t *testing.T) {
 	}
 }
 
+func TestACPDisconnectedMediaUsesCurrentProbe(t *testing.T) {
+	s := testStore(t)
+	chat := acpStoreChat(t, s)
+	for _, status := range []string{"ready", "disconnected", "unavailable", "auth_required"} {
+		for _, connected := range []bool{false, true} {
+			for _, saved := range []bool{false, true} {
+				for _, probed := range []bool{false, true} {
+					t.Run(fmt.Sprintf("%s/connected=%v/saved=%v/probed=%v", status, connected, saved, probed), func(t *testing.T) {
+						if err := s.saveAgent(AgentInfo{Backend: chat.Backend, Enabled: true, Installed: true, Capabilities: &chatmodel.AgentCapabilities{Media: probed, MCP: false}}); err != nil {
+							t.Fatal(err)
+						}
+						state := &chatmodel.AgentState{Status: status, Connected: connected, Capabilities: chatmodel.AgentCapabilities{Media: saved, MCP: true}, ConfigOptions: []chatmodel.ACPConfigOption{}}
+						if err := s.setACPState(chat.ID, "", state); err != nil {
+							t.Fatal(err)
+						}
+						latest, _ := s.getSession(chat.ID)
+						got := s.effectiveACPCapabilities(latest)
+						want := probed
+						if connected {
+							want = saved
+						}
+						if got.Media != want || !got.MCP || latest.AgentState.Capabilities.Media != saved {
+							t.Fatalf("媒体准入未按连接状态选择来源，或修改了原快照: got=%+v state=%+v", got, latest.AgentState)
+						}
+					})
+				}
+			}
+		}
+	}
+}
+
 func TestRegistryRefreshACPPublishesMediaCapability(t *testing.T) {
 	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
 		t.Skip("requires an executable POSIX process fixture")
@@ -359,7 +394,7 @@ func TestACPBrowserVoiceCapabilitiesQueueRecoveryAndLibraryErrors(t *testing.T) 
 		t.Fatalf("expected plain browser GET /voice to return 200 on ACP chat, got %d: %s", voiceResp.Code, voiceResp.Body.String())
 	}
 
-	// 2) Finding 9: auth_required / unavailable without negotiated capabilities falls back to catalog; negotiated capabilities stay authoritative.
+	// 准备失败回退当前媒体发现值；其它已协商能力仍保留原会话的约束。
 	if err := s.setACPState(chat.ID, "", &chatmodel.AgentState{Status: "auth_required", ConfigOptions: []chatmodel.ACPConfigOption{}}); err != nil {
 		t.Fatal(err)
 	}
@@ -371,8 +406,8 @@ func TestACPBrowserVoiceCapabilitiesQueueRecoveryAndLibraryErrors(t *testing.T) 
 		t.Fatal(err)
 	}
 	latest, _ = s.getSession(chat.ID)
-	if a.acpEffectiveCapabilities(latest).Media || !a.acpEffectiveCapabilities(latest).MCP {
-		t.Fatalf("expected preserved negotiated capabilities to remain authoritative: %+v", a.acpEffectiveCapabilities(latest))
+	if !a.acpEffectiveCapabilities(latest).Media || !a.acpEffectiveCapabilities(latest).MCP {
+		t.Fatalf("断线后应使用当前媒体发现值并保留其它能力: %+v", a.acpEffectiveCapabilities(latest))
 	}
 	// Reset to unprepared so first turn uses catalog Media=true.
 	if err := s.setACPState(chat.ID, "", &chatmodel.AgentState{Status: "not_prepared", ConfigOptions: []chatmodel.ACPConfigOption{}}); err != nil {

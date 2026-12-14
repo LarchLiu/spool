@@ -141,7 +141,7 @@ agy 专属 AIR 适配仅在实际运行的 `initialize.agentInfo.version >= 1.5.
 
 ### 会话附件与原生媒体历史
 
-Antigravity ACP 在 `initialize` 中广告 `promptCapabilities.image: true`，注册表与会话状态据此派生 `capabilities.media: true`。三端（Desktop、Web/PWA、Android）在新建草稿、未准备聊天及原生历史绑定聊天中先回退读取 catalog 能力，连接后以会话实测为准；发送时由通用 ACP 附件管线将图片封装为 `image` `ContentBlock`、非图片文件封装为 `resource_link` 并在文本块末尾附加标准附件路径标记。
+Antigravity ACP 在 `initialize` 中广告 `promptCapabilities.image: true`，注册表与会话状态据此派生 `capabilities.media: true`。三端（Desktop、Web/PWA、Android）在新建草稿、未准备聊天、原生历史绑定聊天及断线状态下，按当前 catalog 的媒体能力决定附件准入，不让旧会话的 `media=false` 快照永久禁用附件与 Desktop 截图入口；已连接时以会话实测为准，实际发送仍重新验证本次连接的 `promptCapabilities.image`。发送时由通用 ACP 附件管线将图片封装为 `image` `ContentBlock`、非图片文件封装为 `resource_link` 并在文本块末尾附加标准附件路径标记。
 
 Antigravity 原生历史 reader 解码 `UserInput.media`（protobuf tag 9：`mime_type` + `data`），仅接受合法且像素数与字节数受限的 PNG／JPEG／GIF／WebP 图片，并按原始媒体槽位配对附件文件名与本地路径（同时剥离 Spool 注入的 Library Skills 目录前缀及显式调用包装）；忽略未来扩展的未知 protobuf 子字段以保持前向兼容，畸形、非图片或超限媒体仍保持 `partial` 标记，不把原始字节写入正文。单步读取上限提升至 24 MiB 并为投影媒体设置独立预算，超限时仅跳过多余图片并标为 `partial`，不截断后续文本与工具回合。服务重启清理临时上传目录后，`/api/chats/:id/attachments` 与 `/api/chats/:id/file?image=1` 可直接从 Antigravity 原生 SQLite 历史按精确附件路径安全恢复图片预览，同时严格禁止读取 `GEMINI_HOME` 与 `~/.gemini` 下的文件。
 

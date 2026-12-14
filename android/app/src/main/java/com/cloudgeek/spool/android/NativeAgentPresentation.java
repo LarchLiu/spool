@@ -30,6 +30,10 @@ final class NativeAgentPresentation {
     }
     static boolean control(String backend, JSONObject state, JSONObject agent, String capability) {
         if (nativeAgent(backend)) return true;
+        // 断线快照可能早于媒体支持或 CLI 升级；下次发送使用当前发现值，连接后仍以实测值为准。
+        JSONObject catalog = agent == null ? null : agent.optJSONObject("capabilities");
+        if ("media".equals(capability) && state != null && !state.optBoolean("connected") && catalog != null
+                && catalog.opt("media") instanceof Boolean) return Boolean.TRUE.equals(catalog.opt("media"));
         JSONObject capabilities = NativeLibraryMcps.capabilities(state, agent);
         if (capabilities == null && state != null) capabilities = state.optJSONObject("capabilities");
         return capabilities != null && capabilities.optBoolean(capability);

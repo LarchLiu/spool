@@ -187,10 +187,35 @@ public class NativeAgentConfigTest {
         assertTrue(NativeAgentPresentation.control("acp:antigravity", new JSONObject("{status:'native_history',capabilities:{}}"), catalogWithMedia, "media"));
         assertTrue(NativeAgentPresentation.control("acp:antigravity", new JSONObject("{status:'auth_required',capabilities:{history_bind:true}}"), catalogWithMedia, "media"));
         assertTrue(NativeAgentPresentation.control("acp:antigravity", new JSONObject("{status:'unavailable',capabilities:{history_bind:true,media:false}}"), catalogWithMedia, "media"));
-        assertFalse(NativeAgentPresentation.control("acp:antigravity", new JSONObject("{status:'auth_required',capabilities:{mcp:true,media:false}}"), catalogWithMedia, "media"));
-        assertFalse(NativeAgentPresentation.control("acp:antigravity", new JSONObject("{status:'ready',capabilities:{media:false}}"), catalogWithMedia, "media"));
-        assertTrue(NativeAgentPresentation.control("acp:antigravity", new JSONObject("{status:'ready',capabilities:{media:true}}"), catalogWithoutMedia, "media"));
+        for (String status : new String[] {"auth_required", "unavailable", "disconnected", "ready"}) {
+            JSONObject stale = new JSONObject("{connected:false,capabilities:{config:true,mcp:true,media:false}}").put("status", status);
+            assertTrue(NativeAgentPresentation.control("acp:antigravity", stale, catalogWithMedia, "media"));
+            assertTrue(NativeAgentPresentation.control("acp:antigravity", new JSONObject("{connected:false,capabilities:{media:true}}").put("status", status), "media"));
+            stale.getJSONObject("capabilities").put("media", true);
+            assertFalse(NativeAgentPresentation.control("acp:antigravity", stale, catalogWithoutMedia, "media"));
+        }
+        assertFalse(NativeAgentPresentation.control("acp:antigravity", new JSONObject("{status:'ready',connected:true,capabilities:{media:false}}"), catalogWithMedia, "media"));
+        assertTrue(NativeAgentPresentation.control("acp:antigravity", new JSONObject("{status:'ready',connected:true,capabilities:{media:true}}"), catalogWithoutMedia, "media"));
         assertFalse(NativeAgentPresentation.control("acp:antigravity", null, catalogWithoutMedia, "media"));
+    }
+
+    @Test @Config(shadows = {MainActivityGoalTest.ShadowClient.class, MainActivityGoalTest.ShadowSeq.class})
+    @GraphicsMode(GraphicsMode.Mode.NATIVE) @LooperMode(LooperMode.Mode.PAUSED)
+    public void staleDisconnectedMediaDoesNotDisableAttachmentButton() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            catalogAgent(h, false);
+            JSONObject agent = h.<JSONArray>get("agents").getJSONObject(0);
+            agent.getJSONObject("capabilities").put("media", true);
+            JSONObject state = new JSONObject("{status:'unavailable',connected:false,error:'ACP preparation failed',capabilities:{config:true,mcp:true,media:false},config_options:[]}");
+            h.<JSONObject>get("chat").put("agent_state", state);
+            h.call("updateComposer"); assertTrue(h.composer().add.isEnabled());
+            state.put("status", "ready").put("connected", true);
+            h.call("updateComposer"); assertFalse(h.composer().add.isEnabled());
+            state.put("connected", false); agent.getJSONObject("capabilities").put("media", false);
+            state.getJSONObject("capabilities").put("media", true);
+            h.call("updateComposer"); assertFalse(h.composer().add.isEnabled());
+            assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty()); assertTrue(h.io.jobs.isEmpty());
+        }
     }
 
     @Test public void acpSelectionIgnoresLegacyCompatibilityFieldsAndCatalogDefaults() throws Exception {

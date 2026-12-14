@@ -45,6 +45,37 @@ func TestAntigravityReplyForkModesBeforePagination(t *testing.T) {
 	}
 }
 
+func TestAntigravityDisconnectedReplyForkUsesCurrentProbe(t *testing.T) {
+	s, _, _, source, _ := nativeAgyStore(t, 2)
+	for _, tc := range []struct {
+		name                               string
+		connected, savedReply, probedReply bool
+		want                               string
+	}{
+		{name: "disconnected snapshot before AIR adapter", probedReply: true, want: "reply"},
+		{name: "disconnected snapshot after downgrade", savedReply: true},
+		{name: "connected old CLI", connected: true, probedReply: true},
+		{name: "connected new CLI", connected: true, savedReply: true, want: "reply"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := s.saveAgent(AgentInfo{Backend: source.Backend, Enabled: true, Installed: true, Executable: "fixture-agy", Capabilities: &chatmodel.AgentCapabilities{Fork: true, ForkFromReply: tc.probedReply}}); err != nil {
+				t.Fatal(err)
+			}
+			state := &chatmodel.AgentState{Status: "disconnected", Connected: tc.connected, Capabilities: chatmodel.AgentCapabilities{Fork: true, ForkFromReply: tc.savedReply}}
+			if tc.connected {
+				state.Status = "ready"
+			}
+			if err := s.setACPState(source.ID, source.NativeSessionID, state); err != nil {
+				t.Fatal(err)
+			}
+			chat, ok := s.Get(source.ID)
+			if !ok || len(chat.Turns) != 2 || chat.Turns[0].ForkMode != tc.want || chat.Turns[1].ForkMode != "session" {
+				t.Fatalf("reply fork did not use the appropriate CLI capability: found=%v state=%+v turns=%+v", ok, chat.AgentState, chat.Turns)
+			}
+		})
+	}
+}
+
 func TestAntigravityReplyForkHTTPNativeAndLocal(t *testing.T) {
 	for _, local := range []bool{false, true} {
 		for _, mode := range []string{"reply", "alias", "session", "old-reply", "missing"} {

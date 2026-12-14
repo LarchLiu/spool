@@ -37,6 +37,10 @@ export function agentControl(
   agent?: Pick<Agent, "capabilities">,
 ): boolean {
   if (nativeAgent(backend)) return true;
+  // 断线快照可能早于媒体支持或 CLI 升级；下一次发送按当前发现能力准入，连接后仍以实际协商为准。
+  if (capability === "media" && state && !state.connected && typeof agent?.capabilities?.media === "boolean") {
+    return agent.capabilities.media;
+  }
   return effectiveAgentCapabilities(state, agent)?.[capability] === true;
 }
 export function chatAgentControl(
