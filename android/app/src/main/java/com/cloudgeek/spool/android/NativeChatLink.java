@@ -47,7 +47,12 @@ final class NativeChatLink extends LinearLayout {
         LayoutParams copy = new LayoutParams(0, -1, 1); if (operators == null) copy.setMarginStart(ui.dp(9)); open.addView(title, copy);
         spinner = chat.optString("status").equals("running") ? new NativeSpinner(ui, 11, ui.t("Working"), true) : null;
         if (spinner != null) { LayoutParams at = new LayoutParams(ui.dp(11), ui.dp(11)); at.setMarginStart(ui.dp(13)); at.setMarginEnd(ui.dp(4)); open.addView(spinner, at); }
-        description = label + (chat.optBoolean("local_session") ? ", " + ui.t("Local session") : "") + (spinner == null ? "" : ", " + ui.t("Working"));
+        JSONObject source = chat.optJSONObject("native_history");
+        String origin = source == null ? chat.optBoolean("local_session") ? ui.t("Local session") : ""
+                : ui.t(chat.optBoolean("local_session") ? "Native history · Read only" : "Native history")
+                    + (NativeChatState.nativeHistoryStatusKey(source).isEmpty() ? "" : ", " + ui.t(NativeChatState.nativeHistoryStatusKey(source)));
+        description = label + (origin.isEmpty() ? "" : ", " + origin) + (spinner == null ? "" : ", " + ui.t("Working"));
+        if (source != null) title.setTooltipText(description);
         age = NativeMessageTime.sidebarAge(updatedAt, System.currentTimeMillis()) == null ? null : ui.text("", 11, ui.muted);
         if (age != null) {
             age.setTag("chat-updated-at"); age.setSingleLine(true); age.setGravity(Gravity.CENTER_VERTICAL); age.setFontFeatureSettings("tnum");

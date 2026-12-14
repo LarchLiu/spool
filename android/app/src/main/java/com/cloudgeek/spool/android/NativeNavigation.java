@@ -45,6 +45,9 @@ final class NativeNavigation {
                 next = NativeChatState.copy(before);
                 NativeChatState.copyCapabilities(next, incoming.optJSONObject(i));
             }
+            if (before != null && !next.has("native_history") && before.has("native_history")) {
+                next = NativeChatState.copy(next); NativeChatState.put(next, "native_history", before.opt("native_history"));
+            }
             result.put(next);
         }
         return result;

@@ -103,7 +103,14 @@ final class NativePermissionMenu extends FrameLayout implements NativeMarkdownFl
         if (modes != null) for (int i = 0; i < modes.length(); i++) {
             JSONObject mode = modes.optJSONObject(i); if (mode == null) continue;
             String id = mode.optString("id"), reason = mode.optString("reason");
-            Option row = new Option(id, reason.isEmpty() ? description(ui, id) : ui.t(reason), mode.optBoolean("available") && !loading);
+            NativePopover.PermissionOption row = new NativePopover.PermissionOption(
+                    ui, label(ui, backend, id), id.equals(unrestrictedMode()) ? ui.primary : ui.text,
+                    reason.isEmpty() ? description(ui, id) : ui.t(reason), selected.equals(id),
+                    mode.optBoolean("available") && !loading, () -> {
+                        if (id.equals(unrestrictedMode()) && !selected.equals(id)) {
+                            if (!confirmBypass) { confirmBypass = true; render(); }
+                        } else select(id);
+                    });
             row.setTag("option:" + id); flow.add(row, 0, 0);
         }
         if (confirmBypass) {
@@ -239,59 +246,5 @@ final class NativePermissionMenu extends FrameLayout implements NativeMarkdownFl
             int y = message.getBaseline() - layout.getLineBaseline(0) + layout.getLineBaseline(line) - button.getBaseline();
             button.layout(x, y, x + button.getMeasuredWidth(), y + button.getMeasuredHeight());
         }
-    }
-
-    final class Option extends FrameLayout implements NativeMarkdownFlowBox {
-        final TextView title, detail;
-        final ImageView check;
-        final String id;
-        private float height, titleHeight;
-        Option(String id, String description, boolean available) {
-            super(ui.context); this.id = id;
-            title = text(label(ui, backend, id), 12, id.equals(unrestrictedMode()) ? ui.primary : ui.text);
-            ui.typography(title, 12, id.equals(unrestrictedMode()) ? ui.primary : ui.text, 500);
-            ui.normalFallbackLineSpacing(title);
-            detail = text(description, 10, ui.muted); ui.fixedLineHeight(detail, 1.5f);
-            addView(title); addView(detail);
-            check = selected.equals(id) ? ui.decorativeIcon("check", 15) : null;
-            if (check != null) { check.setImageTintList(android.content.res.ColorStateList.valueOf(ui.text)); addView(check); }
-            setSelected(selected.equals(id)); setEnabled(available); setAlpha(available ? 1 : .5f);
-            setBackground(ui.states(isSelected() ? ui.soft : 0, 7, 0, ui.soft, isSelected() ? ui.soft : 0));
-            ui.focusOnPress(this); setContentDescription(title.getText() + ", " + detail.getText());
-            ui.buttonKeys(this);
-            setOnClickListener(view -> {
-                if (!isEnabled()) return;
-                if (id.equals(unrestrictedMode()) && !selected.equals(id)) {
-                    if (!confirmBypass) { confirmBypass = true; render(); }
-                } else select(id);
-            });
-            setAccessibilityDelegate(new AccessibilityDelegate() {
-                @Override public void onInitializeAccessibilityNodeInfo(View view, AccessibilityNodeInfo info) {
-                    super.onInitializeAccessibilityNodeInfo(view, info);
-                    info.setClassName(Button.class.getName()); info.setCheckable(true); info.setChecked(isSelected());
-                }
-            });
-            for (int i = 0; i < getChildCount(); i++) getChildAt(i).setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
-        }
-        @Override protected void onMeasure(int widthSpec, int heightSpec) {
-            int width = MeasureSpec.getSize(widthSpec), copyWidth = Math.max(0, width - ui.dp(18) - (check == null ? 0 : ui.dp(25)));
-            int copy = MeasureSpec.makeMeasureSpec(copyWidth, MeasureSpec.EXACTLY), natural = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED);
-            title.measure(copy, natural); detail.measure(copy, natural);
-            titleHeight = NativeUi.cssTextHeight(title);
-            height = titleHeight + ui.dp(3) + NativeUi.cssTextHeight(detail) + ui.dp(18);
-            if (check != null) check.measure(MeasureSpec.makeMeasureSpec(ui.dp(15), MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(ui.dp(15), MeasureSpec.EXACTLY));
-            setMeasuredDimension(width, resolveSize(Math.round(height), heightSpec));
-        }
-        @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
-            int x = ui.dp(9), y = ui.dp(9);
-            title.layout(x, y, x + title.getMeasuredWidth(), y + title.getMeasuredHeight());
-            int detailY = Math.round(y + titleHeight + ui.dp(3));
-            detail.layout(x, detailY, x + detail.getMeasuredWidth(), detailY + detail.getMeasuredHeight());
-            if (check != null) {
-                int left = getWidth() - ui.dp(24), top = (getHeight() - ui.dp(15)) / 2;
-                check.layout(left, top, left + ui.dp(15), top + ui.dp(15));
-            }
-        }
-        @Override public float cssHeight() { return height; }
     }
 }

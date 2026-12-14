@@ -173,6 +173,104 @@ public class NativeChatStateChangesTest {
         }
     }
 
+    @Test public void historyContinuationKeepsRenderIdentityWhileSourceReplacesBodiesAndPages() throws Exception {
+        JSONObject baseline = chat().put("backend", "acp:antigravity")
+                .put("native_history", new JSONObject("{source_id:'native-session',status:'complete'}"));
+        baseline.getJSONObject("transcript").put("source", "antigravity-native").put("source_id", "native-v1");
+        JSONObject pending = copy(baseline);
+        pending.getJSONObject("transcript").remove("source"); // 乐观输入只保留原生 source_id。
+        pending.getJSONArray("turns").getJSONObject(2).put("id", "pending-follow").put("status", "running");
+        JSONObject live = copy(baseline).put("updated_at", 11).put("history", new JSONObject("{before:'live-page',has_more:true}"));
+        live.getJSONObject("transcript").put("source", "acp-spool").put("source_id", "live-batch");
+        live.getJSONArray("turns").getJSONObject(2).put("id", "live-follow").put("status", "running");
+        JSONObject accepted = NativeChatState.reconcile(pending, live);
+        assertEquals("pending-follow", NativeChatState.renderKey(turnById(accepted, "live-follow")));
+        assertSame(live.getJSONObject("transcript"), accepted.getJSONObject("transcript"));
+        assertFalse(live.getJSONArray("turns").getJSONObject(2).has("render_key"));
+        JSONObject nativeHistory = copy(live).put("updated_at", 12).put("history", new JSONObject("{before:'native-page',has_more:false}"));
+        nativeHistory.getJSONObject("transcript").put("source", "antigravity-native").put("source_id", "native-v2");
+        nativeHistory.getJSONArray("turns").getJSONObject(2).put("status", "completed");
+        JSONObject settled = NativeChatState.reconcile(accepted, nativeHistory);
+        assertEquals("pending-follow", NativeChatState.renderKey(turnById(settled, "live-follow")));
+        assertSame(nativeHistory.getJSONObject("transcript"), settled.getJSONObject("transcript"));
+        assertSame(nativeHistory.getJSONObject("history"), settled.getJSONObject("history"));
+        JSONObject empty = copy(nativeHistory).put("updated_at", 13);
+        empty.getJSONObject("transcript").put("source_id", "native-v3").put("parts", new JSONArray());
+        empty.put("turns", new JSONArray().put(copy(empty.getJSONArray("turns").getJSONObject(2))
+                .put("part_start", 0).put("input_end", 0).put("part_end", 0)));
+        JSONObject replaced = NativeChatState.reconcile(settled, empty);
+        assertEquals(1, replaced.getJSONArray("turns").length());
+        assertEquals("pending-follow", NativeChatState.renderKey(turnById(replaced, "live-follow")));
+        assertSame(empty.getJSONObject("transcript"), replaced.getJSONObject("transcript"));
+    }
+
+    @Test public void differentNativeSessionDoesNotAcknowledgePendingRenderIdentity() throws Exception {
+        JSONObject previous = chat().put("backend", "acp:antigravity")
+                .put("native_history", new JSONObject("{source_id:'native-old'}"));
+        previous.getJSONObject("transcript").put("source", "antigravity-native").put("source_id", "native-v1");
+        previous.getJSONArray("turns").getJSONObject(2).put("id", "pending-follow");
+        JSONObject next = copy(previous).put("updated_at", 11).put("native_history", new JSONObject("{source_id:'native-other'}"));
+        next.getJSONObject("transcript").put("source", "acp-spool").put("source_id", "live-batch");
+        next.getJSONArray("turns").getJSONObject(2).put("id", "foreign-turn");
+        assertSame(next, NativeChatState.reconcile(previous, next));
+        assertFalse(turnById(next, "foreign-turn").has("render_key"));
+    }
+
+    @Test public void antigravityLiveBatchIsSingleCopyUntilNativeSourceReplacesEveryRowAndRejectsStaleReplies() throws Exception {
+        JSONObject baseline = chat().put("backend", "acp:antigravity");
+        baseline.getJSONObject("transcript").put("source", "antigravity-native").put("source_id", "native-baseline");
+        JSONObject live = copy(baseline).put("updated_at", 11).put("status", "running")
+                .put("history", new JSONObject("{before:'live-page',has_more:true}"));
+        live.getJSONObject("transcript").put("source", "acp-spool").put("source_id", "live-batch");
+        live.getJSONArray("turns").getJSONObject(2).put("id", "live-turn").put("status", "running").put("user_id", "alice");
+        live.getJSONObject("transcript").getJSONArray("parts").getJSONObject(4).put("user_id", "alice");
+        live.getJSONObject("transcript").getJSONArray("parts").getJSONObject(5).put("id", "live-message").put("text", "Long streamed answer");
+        JSONObject current = NativeChatState.event(baseline, "snapshot", live);
+        JSONObject progress = copy(live).put("updated_at", 12);
+        progress.getJSONObject("transcript").getJSONArray("parts").getJSONObject(5).put("text", "short");
+        JSONObject turnEvent = copy(progress).put("turn", progress.getJSONArray("turns").getJSONObject(2));
+        current = NativeChatState.event(current, "turn", turnEvent);
+        assertEquals("live-batch", current.getJSONObject("transcript").getString("source_id"));
+        assertEquals(3, current.getJSONArray("turns").length());
+        assertEquals(6, current.getJSONObject("transcript").getJSONArray("parts").length());
+        assertEquals("live-turn", current.getJSONArray("turns").getJSONObject(2).getString("id"));
+        assertEquals("short", current.getJSONObject("transcript").getJSONArray("parts").getJSONObject(5).getString("text"));
+        assertTrue("Replayed live snapshots do not duplicate rows or parts", NativeChatState.eventTracked(current, "snapshot", copy(progress)).unchanged);
+
+        JSONObject oldPage = copy(live).put("updated_at", 10).put("history", new JSONObject("{has_more:false}"));
+        oldPage.put("turns", new JSONArray().put(copy(baseline.getJSONArray("turns").getJSONObject(0)).put("id", "older-spool")));
+        oldPage.getJSONObject("transcript").put("parts", new JSONArray()
+                .put(baseline.getJSONObject("transcript").getJSONArray("parts").get(0))
+                .put(baseline.getJSONObject("transcript").getJSONArray("parts").get(1)));
+        current = NativeChatState.prepend(current, oldPage);
+        assertEquals(4, current.getJSONArray("turns").length());
+        assertEquals("older-spool", current.getJSONArray("turns").getJSONObject(0).getString("id"));
+        JSONObject nativeHistory = copy(baseline).put("updated_at", 13)
+                .put("history", new JSONObject("{before:'native-page',has_more:true}"));
+        nativeHistory.getJSONObject("transcript").put("source_id", "native-complete");
+        nativeHistory.getJSONArray("turns").getJSONObject(2).put("id", "native-after");
+        nativeHistory.getJSONObject("transcript").getJSONArray("parts").getJSONObject(5).put("text", "Native final answer");
+        NativeChatState.Merge takeover = NativeChatState.eventTracked(current, "snapshot", nativeHistory);
+        assertSame("The new source replaces live content, loaded pages and cursor together", nativeHistory, takeover.chat);
+        assertNull("Source replacement must rebind even unchanged native rows", takeover.changedTurns);
+        assertTrue(takeover.reordered); assertFalse(takeover.unchanged);
+        current = takeover.chat;
+        assertEquals(3, current.getJSONArray("turns").length());
+        assertEquals("native-after", current.getJSONArray("turns").getJSONObject(2).getString("id"));
+        assertNotEquals("Unmapped native actors do not inherit the live operator", "alice", current.getJSONArray("turns").getJSONObject(2).optString("user_id"));
+        assertNotEquals("alice", current.getJSONObject("transcript").getJSONArray("parts").getJSONObject(4).optString("user_id"));
+        for (JSONObject stale : new JSONObject[] {baseline, live, progress}) {
+            NativeChatState.Merge ignored = NativeChatState.eventTracked(current, "snapshot", stale);
+            assertSame(current, ignored.chat); assertTrue(ignored.unchanged); assertTrue(ignored.changedTurns.isEmpty());
+        }
+        assertSame(current, NativeChatState.event(current, "turn", turnEvent));
+        for (int revision : new int[] {10, 14}) {
+            NativeChatState.Merge ignored = NativeChatState.prependTracked(current, copy(oldPage).put("updated_at", revision));
+            assertSame("Retired source pages are rejected regardless of revision", current, ignored.chat);
+            assertTrue(ignored.unchanged); assertTrue(ignored.changedTurns.isEmpty());
+        }
+    }
+
     @Test public void nativeRunningHistoryStillRetainsLongerPartialText() throws Exception {
         for (String source : new String[] {"codex-native", "claude-native", "antigravity-native"}) {
             JSONObject previous = chat().put("backend", source.startsWith("antigravity") ? "acp:antigravity" : source.split("-")[0]);

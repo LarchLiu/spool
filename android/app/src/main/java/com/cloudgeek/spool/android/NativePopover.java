@@ -179,6 +179,13 @@ final class NativePopover {
     }
 
     LinearLayout selectOption(String title, String description, boolean selected, Runnable click) {
+        LinearLayout row = optionRow(title, description, selected, click);
+        content.addView(row, new LinearLayout.LayoutParams(-1, -2));
+        return row;
+    }
+
+    /** 同样用于分组选择器，键盘导航遵循实际选项行。 */
+    LinearLayout optionRow(String title, String description, boolean selected, Runnable click) {
         LinearLayout row = ui.row();
         row.setMinimumHeight(ui.dp(36));
         row.setPadding(ui.dp(8), ui.dp(8), ui.dp(8), ui.dp(8));
@@ -215,15 +222,12 @@ final class NativePopover {
         row.setOnClickListener(view -> click.run());
         row.setOnKeyListener((view, code, event) -> {
             if (event.getAction() != android.view.KeyEvent.ACTION_DOWN) return false;
-            if (code == android.view.KeyEvent.KEYCODE_ESCAPE || code == android.view.KeyEvent.KEYCODE_TAB) {
+            if (code == android.view.KeyEvent.KEYCODE_ESCAPE || code == android.view.KeyEvent.KEYCODE_BACK || code == android.view.KeyEvent.KEYCODE_TAB) {
                 dismiss();
                 return true;
             }
             java.util.List<View> items = new java.util.ArrayList<>();
-            for (int i = 0; i < content.getChildCount(); i++) {
-                View item = content.getChildAt(i);
-                if (item.isFocusable() && item.isEnabled()) items.add(item);
-            }
+            focusableRows(content, items);
             int count = items.size(), index = items.indexOf(row), next = -1;
             if (count == 0) return false;
             if (code == android.view.KeyEvent.KEYCODE_DPAD_DOWN) next = (index + 1) % count;
@@ -250,8 +254,109 @@ final class NativePopover {
             items.get(next).requestFocus();
             return true;
         });
-        content.addView(row, new LinearLayout.LayoutParams(-1, -2));
         return row;
+    }
+
+    /** 原生和 Agent 目录共用单行模型几何。 */
+    static LinearLayout modelOptionRow(NativeUi ui, String title, String description, boolean remote,
+            boolean selected, Runnable click) {
+        LinearLayout row = ui.row();
+        row.setPadding(ui.dp(28), ui.dp(8), ui.dp(8), ui.dp(8));
+        row.setBackground(ui.states(selected ? ui.selected : 0, 7, 0, ui.selected, 0));
+        TextView name = ui.text(title, 12, ui.text);
+        LinearLayout copy = ui.column();
+        if (remote) {
+            copy.addView(name);
+            if (!description.isEmpty()) copy.addView(ui.text(description, 11, ui.muted));
+        }
+        row.addView(remote ? copy : name, new LinearLayout.LayoutParams(0, -2, 1));
+        if (selected) {
+            LinearLayout.LayoutParams check = new LinearLayout.LayoutParams(ui.dp(14), ui.dp(14));
+            check.setMarginStart(ui.dp(10));
+            row.addView(ui.decorativeIcon("check", 14), check);
+        }
+        row.setContentDescription(description.isEmpty() ? title : title + ", " + description);
+        row.setTooltipText(description.isEmpty() ? null : description);
+        row.setFocusable(true); row.setDefaultFocusHighlightEnabled(false); row.setSelected(selected);
+        row.setOnClickListener(view -> { if (view.isEnabled()) click.run(); });
+        return row;
+    }
+
+    static void checkableButtonAccessibility(View row) {
+        row.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+            @Override public void onInitializeAccessibilityNodeInfo(View view, android.view.accessibility.AccessibilityNodeInfo info) {
+                super.onInitializeAccessibilityNodeInfo(view, info);
+                info.setClassName("android.widget.Button"); info.setCheckable(true); info.setChecked(view.isSelected());
+            }
+        });
+        if (row instanceof android.view.ViewGroup) {
+            android.view.ViewGroup group = (android.view.ViewGroup) row;
+            for (int i = 0; i < group.getChildCount(); i++) group.getChildAt(i).setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        }
+    }
+
+    /** Agent 权限采用原生权限行，不套通用设置行。 */
+    View permissionOptionRow(String title, String description, boolean selected, Runnable click) {
+        return new PermissionOption(ui, title, ui.text, description, selected, true, click);
+    }
+
+    /** Shared permission option row used by both native PermissionPicker and ACP permission popover. */
+    static final class PermissionOption extends android.widget.FrameLayout implements NativeMarkdownFlowBox {
+        private final NativeUi ui;
+        final TextView title, detail;
+        final android.widget.ImageView check;
+        private float height, titleHeight;
+
+        PermissionOption(NativeUi ui, String name, int titleColor, String description, boolean selected, boolean enabled, Runnable click) {
+            super(ui.context);
+            this.ui = ui;
+            title = ui.text(name, 12, titleColor);
+            ui.normalFallbackLineSpacing(title); ui.preciseText(title, true); ui.typography(title, 12, titleColor, 500);
+            ui.normalFallbackLineSpacing(title);
+            detail = ui.text(description, 10, ui.muted);
+            ui.normalFallbackLineSpacing(detail); ui.preciseText(detail, true); ui.fixedLineHeight(detail, 1.5f);
+            addView(title); addView(detail);
+            check = selected ? ui.decorativeIcon("check", 15) : null;
+            if (check != null) { check.setImageTintList(android.content.res.ColorStateList.valueOf(ui.text)); addView(check); }
+            setSelected(selected); setEnabled(enabled); setAlpha(enabled ? 1f : .5f);
+            setBackground(ui.states(selected ? ui.soft : 0, 7, 0, ui.soft, selected ? ui.soft : 0));
+            ui.focusOnPress(this); ui.buttonKeys(this);
+            setContentDescription(description.isEmpty() ? name : name + ", " + description);
+            setOnClickListener(view -> { if (view.isEnabled()) click.run(); });
+            checkableButtonAccessibility(this);
+        }
+
+        @Override protected void onMeasure(int widthSpec, int heightSpec) {
+            int width = MeasureSpec.getSize(widthSpec), copyWidth = Math.max(0, width - ui.dp(18) - (check == null ? 0 : ui.dp(25)));
+            int copy = MeasureSpec.makeMeasureSpec(copyWidth, MeasureSpec.EXACTLY), natural = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED);
+            title.measure(copy, natural); detail.measure(copy, natural);
+            titleHeight = NativeUi.cssTextHeight(title);
+            height = titleHeight + ui.dp(3) + NativeUi.cssTextHeight(detail) + ui.dp(18);
+            if (check != null) check.measure(MeasureSpec.makeMeasureSpec(ui.dp(15), MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(ui.dp(15), MeasureSpec.EXACTLY));
+            setMeasuredDimension(width, resolveSize(Math.round(height), heightSpec));
+        }
+
+        @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
+            int x = ui.dp(9), y = ui.dp(9);
+            title.layout(x, y, x + title.getMeasuredWidth(), y + title.getMeasuredHeight());
+            int detailY = Math.round(y + titleHeight + ui.dp(3));
+            detail.layout(x, detailY, x + detail.getMeasuredWidth(), detailY + detail.getMeasuredHeight());
+            if (check != null) {
+                int left = getWidth() - ui.dp(24), top = (getHeight() - ui.dp(15)) / 2;
+                check.layout(left, top, left + ui.dp(15), top + ui.dp(15));
+            }
+        }
+
+        @Override public float cssHeight() { return height; }
+    }
+
+    private static void focusableRows(View view, java.util.List<View> items) {
+        if (!view.isEnabled() || view.getVisibility() != View.VISIBLE) return;
+        if (view.isFocusable()) { items.add(view); return; }
+        if (view instanceof android.view.ViewGroup) {
+            android.view.ViewGroup group = (android.view.ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) focusableRows(group.getChildAt(i), items);
+        }
     }
 
     void showSelect(View anchor, int initial) {

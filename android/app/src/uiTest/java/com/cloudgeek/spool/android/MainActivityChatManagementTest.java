@@ -55,6 +55,39 @@ public class MainActivityChatManagementTest {
         return menu;
     }
 
+    @Test public void acpPrepareAndClearAreExplicitChatMenuActionsNotComposerManagement() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            seed(h, "acp:antigravity"); h.set("backend", "acp:antigravity");
+            h.set("agents", new JSONArray("[{backend:'acp:antigravity',enabled:true,installed:true,capabilities:{}}]"));
+            JSONObject chat = h.get("chat"); chat.put("can_edit", true).put("agent_state", new JSONObject("{status:'ready',connected:false,capabilities:{config:true},config_options:[]}"));
+            h.call("updateComposer"); h.composer().input.setText("Keep this message");
+            assertEquals(View.VISIBLE, h.<View>get("permissionButton").getVisibility());
+            assertTrue(h.<NativeUi.Header>get("workspaceHeader").titleAction.performClick());
+            NativeChatMenu menu = h.get("chatMenu"); View prepare = null, clear = null;
+            for (int i = 0; i < menu.popup.content.getChildCount(); i++) {
+                View item = menu.popup.content.getChildAt(i);
+                if ("Prepare agent".contentEquals(item.getContentDescription() == null ? "" : item.getContentDescription())) prepare = item;
+                if ("Clear saved agent settings".contentEquals(item.getContentDescription() == null ? "" : item.getContentDescription())) clear = item;
+                assertNotEquals("Connect to Spool", item.getContentDescription()); assertNotEquals("Connection management", item.getContentDescription());
+            }
+            assertNotNull(prepare); assertNotNull(clear); assertTrue(prepare.isEnabled());
+            java.util.ArrayList<View> explanation = new java.util.ArrayList<>();
+            prepare.findViewsWithText(explanation, "Prepare creates or resumes an agent session.", View.FIND_VIEWS_WITH_TEXT); assertFalse(explanation.isEmpty());
+            assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty()); assertTrue(h.io.jobs.isEmpty());
+            prepare.performClick(); MainActivityGoalTest.ShadowClient.response = envelope(200, new JSONObject("{status:'ready',connected:true,capabilities:{config:true},config_options:[]}")); h.io.run();
+            List<String> request = MainActivityGoalTest.ShadowClient.calls.get(0);
+            assertEquals("/api/chats/chat-one/agent", request.get(1)); assertEquals(0, new JSONObject(request.get(2)).length());
+            assertEquals("Keep this message", h.composer().input.getText().toString()); assertEquals("chat-one", h.<String>get("chatID"));
+            assertEquals(1, MainActivityGoalTest.ShadowClient.calls.size());
+            chat.put("can_edit", false); h.call("updateComposer"); h.<NativeUi.Header>get("workspaceHeader").titleAction.performClick();
+            menu = h.get("chatMenu");
+            for (int i = 0; i < menu.popup.content.getChildCount(); i++) {
+                assertNotEquals("Prepare agent", menu.popup.content.getChildAt(i).getContentDescription());
+                assertNotEquals("Clear saved agent settings", menu.popup.content.getChildAt(i).getContentDescription());
+            }
+        }
+    }
+
     @Test public void acpLocalDeleteUsesChatGrantRatherThanNativeAgentDelete() throws Exception {
         for (boolean granted : new boolean[] {false, true}) {
             try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {

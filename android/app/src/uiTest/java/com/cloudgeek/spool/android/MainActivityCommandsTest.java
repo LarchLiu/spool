@@ -44,7 +44,7 @@ public class MainActivityCommandsTest {
     }
 
     private JSONObject library(MainActivityGoalTest.Harness h) throws Exception {
-        JSONObject library = new JSONObject("{version:1,mcps:[{id:'project',kind:'mcp',name:'Project tools',enabled:true},{id:'extra',kind:'mcp',name:'Extra tools',enabled:true},{id:'off',kind:'mcp',name:'Disabled',enabled:false}],default_mcp_ids:['project'],selected_mcp_ids:['project']}");
+        JSONObject library = new JSONObject("{version:1,mcps:[{id:'project',kind:'mcp',name:'Project tools',enabled:true,transport:'http'},{id:'extra',kind:'mcp',name:'Extra tools',enabled:true,transport:'http'},{id:'off',kind:'mcp',name:'Disabled',enabled:false,transport:'http'}],default_mcp_ids:['project'],selected_mcp_ids:['project']}");
         h.<JSONObject>get("permissionCatalog").put("library", library);
         JSONObject chat = h.get("chat"); if (chat != null) chat.put("library_mcp_selection", JSONObject.NULL);
         h.call("updateComposer"); return library;
@@ -328,7 +328,9 @@ public class MainActivityCommandsTest {
         }
         JSONArray cases = fixture.getJSONArray("libraryMcpCases"); assertTrue(cases.length() >= 3);
         for (int c = 0; c < cases.length(); c++) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
-            JSONObject sample = cases.getJSONObject(c), catalog = sample.getJSONObject("catalog"), expected = sample.getJSONObject("expected");
+            JSONObject sample = cases.getJSONObject(c), catalog = NativeChatState.copy(sample.getJSONObject("catalog")), expected = sample.getJSONObject("expected");
+            JSONArray resources = catalog.getJSONArray("mcps");
+            for (int i = 0; i < resources.length(); i++) resources.getJSONObject(i).put("transport", "http");
             h.<JSONObject>get("permissionCatalog").put("library", catalog);
             if (sample.has("selection")) h.<JSONObject>get("chat").put("library_mcp_selection", sample.get("selection"));
             else h.<JSONObject>get("chat").remove("library_mcp_selection");

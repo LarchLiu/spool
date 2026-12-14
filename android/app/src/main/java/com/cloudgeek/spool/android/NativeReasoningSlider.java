@@ -4,9 +4,13 @@ import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.drawable.GradientDrawable;
+import android.view.Gravity;
+import android.widget.LinearLayout;
 import android.widget.SeekBar;
+import android.widget.TextView;
+import java.util.function.IntFunction;
 
-/** Web's 22px range track, 24px thumb and tick geometry, with native keyboard/a11y handling. */
+/** Web's 22px range track, 24px thumb and tick geometry, with native keyboard/a1y handling. */
 final class NativeReasoningSlider extends SeekBar {
     private final NativeUi ui;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -27,6 +31,46 @@ final class NativeReasoningSlider extends SeekBar {
         setContentDescription(ui.t("Reasoning level"));
         setDefaultFocusHighlightEnabled(false);
         setBackground(null);
+    }
+
+    /** Shared divider + blue value label + track + start/end captions for native and ACP menus. */
+    static NativeReasoningSlider addSection(NativeUi ui, LinearLayout parent, String valueText, String description,
+            String tooltip, String startCaption, String endCaption, int levels, int selected, boolean enabled,
+            IntFunction<String> onChange) {
+        LinearLayout.LayoutParams border = new LinearLayout.LayoutParams(-1, ui.dp(1));
+        border.topMargin = ui.dp(13); border.bottomMargin = ui.dp(13);
+        parent.addView(ui.divider(), border);
+        TextView label = ui.text(valueText, 13, 0xff2778b9);
+        ui.typography(label, 13, 0xff2778b9, 700);
+        label.setGravity(Gravity.CENTER);
+        if (!tooltip.isEmpty()) label.setTooltipText(tooltip);
+        parent.addView(label, new LinearLayout.LayoutParams(-1, -2));
+        NativeReasoningSlider slider = new NativeReasoningSlider(ui, levels, selected);
+        if (!description.isEmpty()) slider.setContentDescription(description);
+        slider.setEnabled(slider.isEnabled() && enabled);
+        if (!tooltip.isEmpty()) slider.setTooltipText(tooltip);
+        if (android.os.Build.VERSION.SDK_INT >= 30) slider.setStateDescription(label.getText());
+        slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar view, int progress, boolean fromUser) {
+                if (!fromUser || !view.isEnabled()) return;
+                String next = onChange.apply(progress);
+                if (next != null) {
+                    label.setText(next);
+                    if (android.os.Build.VERSION.SDK_INT >= 30) view.setStateDescription(next);
+                }
+            }
+            @Override public void onStartTrackingTouch(SeekBar view) { view.getParent().requestDisallowInterceptTouchEvent(true); }
+            @Override public void onStopTrackingTouch(SeekBar view) { view.getParent().requestDisallowInterceptTouchEvent(false); }
+        });
+        LinearLayout.LayoutParams sliderParams = new LinearLayout.LayoutParams(-1, ui.dp(26));
+        sliderParams.topMargin = ui.dp(18); sliderParams.bottomMargin = ui.dp(12);
+        sliderParams.setMarginStart(ui.dp(1)); sliderParams.setMarginEnd(ui.dp(1));
+        parent.addView(slider, sliderParams);
+        LinearLayout captions = ui.row();
+        captions.addView(ui.text(startCaption, 9, ui.muted), new LinearLayout.LayoutParams(0, -2, 1));
+        captions.addView(ui.text(endCaption, 9, ui.muted));
+        parent.addView(captions);
+        return slider;
     }
 
     @Override protected synchronized void onDraw(Canvas canvas) {

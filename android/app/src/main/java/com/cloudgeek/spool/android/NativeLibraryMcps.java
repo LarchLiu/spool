@@ -13,16 +13,47 @@ final class NativeLibraryMcps {
         JSONObject library = permissions == null ? null : permissions.optJSONObject("library");
         return library != null && library.optInt("version") == 1 ? library : null;
     }
-    static JSONObject forBackend(JSONObject library, String backend) {
-        if (library == null || !NativeAgentPresentation.isACP(backend)) return library;
+    static JSONObject capabilities(JSONObject state, JSONObject agent) {
+        // 只有未准备或原生历史占位状态可以回退到 Agent 声明；已准备会话以协商能力为准。
+        if (state != null && !"not_prepared".equals(state.optString("status")) && !"native_history".equals(state.optString("status")))
+            return state.optJSONObject("capabilities");
+        return agent == null ? null : agent.optJSONObject("capabilities");
+    }
+    static boolean capability(JSONObject capabilities, String name) {
+        return capabilities != null && capabilities.optBoolean(name);
+    }
+    static boolean supported(String backend, JSONObject capabilities) {
+        return NativeAgentPresentation.nativeAgent(backend) || capability(capabilities, "library_mcp")
+                || capability(capabilities, "library_stdio") || !"codex".equals(backend) && capability(capabilities, "library_sse");
+    }
+    static boolean transportSupported(String backend, String transport, JSONObject capabilities) {
+        if ("http".equals(transport)) return NativeAgentPresentation.nativeAgent(backend) || capability(capabilities, "library_mcp");
+        if ("stdio".equals(transport)) return NativeAgentPresentation.nativeAgent(backend) || capability(capabilities, "library_stdio");
+        return "sse".equals(transport) && !"codex".equals(backend) && capability(capabilities, "library_sse");
+    }
+    static JSONObject forBackend(JSONObject library, String backend, JSONObject capabilities) {
+        if (library == null) return null;
         JSONObject result = NativeChatState.copy(library);
         JSONArray mcps = result.optJSONArray("mcps");
         if (mcps != null) for (int i = 0; i < mcps.length(); i++) {
             JSONObject resource = mcps.optJSONObject(i);
-            if (resource != null && !"http".equals(resource.optString("transport"))) {
+            if (resource != null && !transportSupported(backend, resource.optString("transport"), capabilities)) {
                 NativeChatState.put(resource, "enabled", false);
                 NativeChatState.put(resource, "unsupported_transport", true);
             }
+        }
+        return result;
+    }
+    static JSONArray skills(JSONObject permissions, boolean supported, String notice) {
+        JSONArray result = new JSONArray(), commands = permissions == null ? null : permissions.optJSONArray("commands");
+        if (supported && commands != null) for (int i = 0; i < commands.length(); i++) {
+            JSONObject command = commands.optJSONObject(i);
+            if (command == null || !"skill".equals(command.optString("kind")) || !"library".equals(command.optString("scope"))
+                    || !command.optString("name").startsWith("library:") || command.optString("name").length() <= "library:".length()) continue;
+            JSONObject copy = NativeChatState.copy(command);
+            String description = copy.optString("description");
+            NativeChatState.put(copy, "description", description.isEmpty() ? notice : description + " · " + notice);
+            result.put(copy);
         }
         return result;
     }
@@ -85,7 +116,7 @@ final class NativeLibraryMcps {
         for (String id : ordered) {
             JSONObject resource = find(library, id);
             boolean enabled = resource != null && resource.optBoolean("enabled");
-            String detail = resource != null && resource.optBoolean("unsupported_transport") ? ui.t("Only HTTP MCP is supported by this agent")
+            String detail = resource != null && resource.optBoolean("unsupported_transport") ? ui.t("This MCP transport is not supported by this agent")
                     : enabled ? resource.optString("description") : ui.t("Unavailable");
             String source = contains(library.optJSONArray("default_mcp_ids"), id) ? ui.t("Project default") : ui.t("Library");
             result.add(new NativeSlashCommand(ITEM + id, name(library, id), detail, "mcp", !pending && (enabled || contains(selected, id)), false, source));

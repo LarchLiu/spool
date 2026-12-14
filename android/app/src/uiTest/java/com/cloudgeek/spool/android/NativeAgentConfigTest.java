@@ -27,6 +27,21 @@ public class NativeAgentConfigTest {
         if (view instanceof ViewGroup) for (int i = 0; i < ((ViewGroup) view).getChildCount(); i++) result.addAll(views(((ViewGroup) view).getChildAt(i), type));
         return result;
     }
+    private List<View> rows(View root) {
+        List<View> result = views(root, View.class);
+        if (root instanceof NativeAgentConfigMenu && ((NativeAgentConfigMenu) root).modelChoicesHost != null)
+            result.addAll(views(((NativeAgentConfigMenu) root).modelChoicesHost, View.class));
+        return result;
+    }
+    private NativeAcpConfigController acpConfig(MainActivityGoalTest.Harness h) { return h.get("acpConfig"); }
+    private boolean named(View view, String label) {
+        String name = String.valueOf(view.getContentDescription());
+        return view.isFocusable() && (label.equals(name) || name.startsWith(label + ", "));
+    }
+    private View row(View root, String label) { return rows(root).stream().filter(view -> named(view, label)).findFirst().orElseThrow(); }
+    private boolean hasRow(View root, String label) { return rows(root).stream().anyMatch(view -> named(view, label)); }
+    private View clearButton(MainActivityGoalTest.Harness h) { h.call("openChatOptions"); return row(h.<NativeChatMenu>get("chatMenu").popup.content, "Clear saved agent settings"); }
+
     @Test public void identityAndCapabilitiesDoNotFallBackToNativeAgents() throws Exception {
         assertEquals("Antigravity", NativeAgentPresentation.name("acp:antigravity"));
         assertEquals("acp:other", NativeAgentPresentation.name("acp:other"));
@@ -41,44 +56,115 @@ public class NativeAgentConfigTest {
         chat.put("can_control", true).put("can_edit", false); assertFalse(NativeChatState.canEdit(chat));
         chat.put("can_control", false).put("can_edit", true); assertTrue(NativeChatState.canEdit(chat));
     }
+    @Test public void libraryTransportCapabilitiesAreIndependentAndUnsupportedSelectionsStayRemovable() throws Exception {
+        JSONObject source = new JSONObject("{version:1,mcps:[{id:'http',name:'HTTP',kind:'mcp',enabled:true,transport:'http'},{id:'stdio',name:'stdio',kind:'mcp',enabled:true,transport:'stdio'},{id:'sse',name:'SSE',kind:'mcp',enabled:true,transport:'sse'},{id:'missing',kind:'mcp',enabled:true}],default_mcp_ids:[]}");
+        for (String field : new String[] {"", "mcp", "library_mcp", "library_stdio", "library_sse", "library_skills"}) {
+            JSONObject capabilities = new JSONObject(); if (!field.isEmpty()) capabilities.put(field, true);
+            String expected = field.equals("library_mcp") ? "http" : field.equals("library_stdio") ? "stdio" : field.equals("library_sse") ? "sse" : "";
+            JSONObject gated = NativeLibraryMcps.forBackend(source, "acp:test", capabilities);
+            for (String id : new String[] {"http", "stdio", "sse", "missing"}) assertEquals(field + "/" + id, expected.equals(id), NativeLibraryMcps.find(gated, id).getBoolean("enabled"));
+            assertEquals(!expected.isEmpty(), NativeLibraryMcps.supported("acp:test", capabilities));
+            List<NativeSlashCommand> options = NativeLibraryMcps.options(new NativeUi(RuntimeEnvironment.getApplication(), false, "en"), gated, new JSONArray("['missing']"), false);
+            assertTrue(options.stream().filter(option -> option.name.equals("library-mcp:missing")).findFirst().orElseThrow().enabled);
+            assertTrue(NativeLibraryMcps.find(source, "missing").getBoolean("enabled"));
+        }
+        for (String backend : new String[] {"codex", "claude"}) {
+            assertTrue(NativeLibraryMcps.transportSupported(backend, "http", null));
+            assertTrue(NativeLibraryMcps.transportSupported(backend, "stdio", null));
+            assertFalse(NativeLibraryMcps.transportSupported(backend, "", new JSONObject("{library_mcp:true}")));
+            assertFalse(NativeLibraryMcps.transportSupported(backend, "sse", null));
+        }
+        assertFalse(NativeLibraryMcps.transportSupported("codex", "sse", new JSONObject("{library_sse:true}")));
+        assertTrue(NativeLibraryMcps.transportSupported("claude", "sse", new JSONObject("{library_sse:true}")));
+        JSONObject agent = new JSONObject("{capabilities:{library_stdio:true}}");
+        assertEquals(0, NativeLibraryMcps.capabilities(new JSONObject("{status:'ready',capabilities:{}}"), agent).length());
+        assertTrue(NativeLibraryMcps.capabilities(new JSONObject("{status:'not_prepared',capabilities:{}}"), agent).getBoolean("library_stdio"));
+    }
+
+    @Test public void historyOnlyCapabilitiesUseCatalogUntilRealAgentNegotiation() throws Exception {
+        JSONObject agent = new JSONObject("{capabilities:{library_stdio:true,library_sse:true,library_skills:true}}");
+        JSONObject placeholder = new JSONObject("{status:'native_history',connected:false,capabilities:{history_bind:true,library_stdio:false}}");
+        assertSame(agent.getJSONObject("capabilities"), NativeLibraryMcps.capabilities(placeholder, agent));
+        for (String status : new String[] {"ready", "unavailable"}) {
+            placeholder.put("status", status);
+            for (Object capabilities : new Object[] {null, JSONObject.NULL, new JSONObject(), new JSONObject("{library_stdio:false,library_skills:false}")}) {
+                placeholder.put("capabilities", capabilities);
+                assertSame(placeholder.optJSONObject("capabilities"), NativeLibraryMcps.capabilities(placeholder, agent));
+                assertFalse(NativeLibraryMcps.capability(NativeLibraryMcps.capabilities(placeholder, agent), "library_skills"));
+                assertFalse(NativeLibraryMcps.supported("acp:antigravity", NativeLibraryMcps.capabilities(placeholder, agent)));
+            }
+        }
+    }
+
+    @Test @Config(shadows = {MainActivityGoalTest.ShadowClient.class, MainActivityGoalTest.ShadowSeq.class})
+    @GraphicsMode(GraphicsMode.Mode.NATIVE) @LooperMode(LooperMode.Mode.PAUSED)
+    public void localNativeHistoryExposesDeclaredMcpsAndSkillsWithoutPreparing() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            catalogAgent(h, false);
+            h.<JSONArray>get("agents").getJSONObject(0).put("capabilities", new JSONObject("{library_stdio:true,library_skills:true}"));
+            h.<JSONObject>get("chat").put("local_session", true).put("agent_state", new JSONObject("{status:'native_history',connected:false,capabilities:{history_bind:true}}"));
+            h.set("permissionCatalog", new JSONObject("{commands:[{name:'library:checks',displayName:'Checks',kind:'skill',scope:'library'}],library:{version:1,mcps:[{id:'tools',kind:'mcp',enabled:true,transport:'stdio'}],default_mcp_ids:[]}}"));
+            h.call("updateComposer");
+            assertTrue(org.robolectric.util.ReflectionHelpers.<Boolean>callInstanceMethod(h.activity, "canReadPermissions"));
+            assertTrue(org.robolectric.util.ReflectionHelpers.<Boolean>callInstanceMethod(h.activity, "canUseLibraryMcps"));
+            JSONObject library = org.robolectric.util.ReflectionHelpers.callInstanceMethod(h.activity, "libraryMcpCatalog");
+            assertTrue(NativeLibraryMcps.find(library, "tools").getBoolean("enabled"));
+            JSONArray commands = org.robolectric.util.ReflectionHelpers.callInstanceMethod(h.activity, "nativeAgentCommands");
+            assertEquals("library:checks", commands.getJSONObject(0).getString("name"));
+            for (Object capabilities : new Object[] {null, JSONObject.NULL, new JSONObject()}) {
+                h.<JSONObject>get("chat").put("agent_state", new JSONObject().put("status", "ready").put("capabilities", capabilities));
+                h.call("updateComposer");
+                assertFalse(org.robolectric.util.ReflectionHelpers.<Boolean>callInstanceMethod(h.activity, "canReadPermissions"));
+                assertFalse(org.robolectric.util.ReflectionHelpers.<Boolean>callInstanceMethod(h.activity, "canUseLibraryMcps"));
+                assertNull(org.robolectric.util.ReflectionHelpers.callInstanceMethod(h.activity, "libraryMcpCatalog"));
+                assertEquals(0, org.robolectric.util.ReflectionHelpers.<JSONArray>callInstanceMethod(h.activity, "nativeAgentCommands").length());
+            }
+            assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty()); assertTrue(h.io.jobs.isEmpty());
+        }
+    }
+
+    @Test public void librarySkillsRequireExplicitCapabilityAndKeepHostTokensAndNotice() throws Exception {
+        JSONObject permissions = new JSONObject("{commands:[{name:'library:checks',displayName:'Checks',description:'Check project',kind:'skill',scope:'library',pluginId:'checks'},{name:'native',kind:'skill',scope:'user'},{name:'library:',kind:'skill',scope:'library'},{name:'library:prompt',kind:'prompt',scope:'library'}]}");
+        assertEquals(0, NativeLibraryMcps.skills(permissions, false, "Via MCP").length());
+        JSONArray allowed = NativeLibraryMcps.skills(permissions, true, "Spool Skill via MCP (not native discovery)");
+        assertEquals(1, allowed.length()); assertEquals("library:checks", allowed.getJSONObject(0).getString("name"));
+        NativeSlashCommand command = new NativeSlashCommand(allowed.getJSONObject(0));
+        assertEquals("package", command.icon()); assertEquals("Library", command.source(new NativeUi(RuntimeEnvironment.getApplication(), false, "en")));
+        assertEquals("Check project · Spool Skill via MCP (not native discovery)", allowed.getJSONObject(0).getString("description"));
+        assertEquals("Check project", permissions.getJSONArray("commands").getJSONObject(0).getString("description"));
+    }
+
     @Test public void dynamicBooleanFalseAndSelectUseAgentValuesAndExplicitActions() throws Exception {
         NativeUi ui = new NativeUi(RuntimeEnvironment.getApplication(), false);
         JSONObject state = new JSONObject("{status:'ready',capabilities:{config:true},config_options:[{id:'thinking',name:'Thinking',type:'boolean',current_value:true},{id:'model',name:'Agent model',type:'select',current_value:'one',options:[{value:'one',name:'One'},{value:'two',name:'Two'}]}]}");
-        List<JSONObject> writes = new ArrayList<>(); int[] prepares = {0};
-        NativeAgentConfigMenu menu = new NativeAgentConfigMenu(ui, state, true, new NativeAgentConfigMenu.Actions() {
-            public void prepare(Consumer<Exception> done) { prepares[0]++; done.accept(null); }
-            public void change(JSONObject settings, Consumer<Exception> done) { writes.add(settings); done.accept(null); }
-        }, error -> { throw new AssertionError(error); });
-        assertEquals(0, prepares[0]); assertTrue(writes.isEmpty());
-        views(menu, CheckBox.class).get(0).performClick();
+        List<JSONObject> writes = new ArrayList<>();
+        NativeAgentConfigMenu menu = new NativeAgentConfigMenu(ui, NativePopover.model(ui), "acp:test", NativeAcpConfig.Partition.MODEL, state, true,
+                (settings, done) -> { writes.add(settings); done.accept(null); }, error -> { throw new AssertionError(error); });
+        assertTrue(writes.isEmpty());
+        assertTrue(views(menu, Button.class).isEmpty());
+        assertTrue(row(menu, "On").isSelected()); row(menu, "Off").performClick();
         assertEquals(false, writes.get(0).getBoolean("thinking"));
-        for (Button button : views(menu, Button.class)) if (button.getText().toString().equals("Two")) button.performClick();
+        row(menu, "Two").performClick();
         assertEquals("two", writes.get(1).getString("model"));
-        views(menu, Button.class).get(0).performClick(); assertEquals(1, prepares[0]);
+        assertFalse(hasRow(menu, "Prepare agent")); assertFalse(hasRow(menu, "Connection management"));
         menu.bind(new JSONObject("{capabilities:{config:false},config_options:[]}"), false);
         assertTrue(views(menu, CheckBox.class).isEmpty());
-        assertFalse(views(menu, Button.class).get(0).isEnabled());
     }
-    private Button clearButton(NativeAgentConfigMenu menu) {
-        NativeUi ui = new NativeUi(RuntimeEnvironment.getApplication(), false);
-        return views(menu, Button.class).stream().filter(button -> button.getText().toString().equals(ui.t("Clear saved agent settings"))).findFirst().orElseThrow();
-    }
-
-    @Test public void savedSettingsCanBeClearedWhenConfigSupportOrSavedIDsDisappear() throws Exception {
-        NativeUi ui = new NativeUi(RuntimeEnvironment.getApplication(), false);
-        List<JSONObject> writes = new ArrayList<>();
-        NativeAgentConfigMenu.Actions actions = new NativeAgentConfigMenu.Actions() {
-            public void prepare(Consumer<Exception> done) { throw new AssertionError("No implicit prepare"); }
-            public void change(JSONObject settings, Consumer<Exception> done) { writes.add(settings); done.accept(null); }
-        };
+    @Test @Config(shadows = {MainActivityGoalTest.ShadowClient.class, MainActivityGoalTest.ShadowSeq.class})
+    @GraphicsMode(GraphicsMode.Mode.NATIVE) @LooperMode(LooperMode.Mode.PAUSED)
+    public void savedSettingsCanBeClearedFromChatMenuWhenConfigSupportOrSavedIDsDisappear() throws Exception {
         for (JSONObject state : new JSONObject[] {new JSONObject("{status:'unavailable',error:'Unknown saved config ID'}"), new JSONObject("{status:'ready',capabilities:{config:false},config_options:[]}")}) {
-            NativeAgentConfigMenu menu = new NativeAgentConfigMenu(ui, state, true, actions, error -> { throw new AssertionError(error); });
-            assertTrue(clearButton(menu).isEnabled()); clearButton(menu).performClick();
-            assertEquals(0, writes.get(writes.size() - 1).length());
-            menu.bind(state, false); assertFalse(clearButton(menu).isEnabled());
+            try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+                acp(h); h.<JSONObject>get("chat").put("agent_state", state); h.<View>get("modelButton").performClick();
+                assertFalse(hasRow(h.get("acpModelMenu"), "Clear saved agent settings"));
+                assertFalse(hasRow(h.get("acpModelMenu"), "Prepare agent"));
+                View clear = clearButton(h); assertTrue(clear.isEnabled()); clear.performClick();
+                MainActivityGoalTest.ShadowClient.response = response(state); h.io.run();
+                JSONObject body = new JSONObject(MainActivityGoalTest.ShadowClient.calls.get(0).get(2));
+                assertEquals(0, body.getJSONObject("config_options").length());
+                assertEquals("/api/chats/chat-one/agent/config", MainActivityGoalTest.ShadowClient.calls.get(0).get(1));
+            }
         }
-        NativeAgentConfigMenu draft = new NativeAgentConfigMenu(ui, null, true, actions, error -> { throw new AssertionError(error); });
-        assertFalse(clearButton(draft).isEnabled()); assertEquals(2, writes.size());
     }
 
     @Test public void acpSelectionIgnoresLegacyCompatibilityFieldsAndCatalogDefaults() throws Exception {
@@ -111,14 +197,32 @@ public class NativeAgentConfigTest {
 
     @Test @Config(shadows = {MainActivityGoalTest.ShadowClient.class, MainActivityGoalTest.ShadowSeq.class})
     @GraphicsMode(GraphicsMode.Mode.NATIVE) @LooperMode(LooperMode.Mode.PAUSED)
+    public void acpComposerDoesNotExposeNativeCommandsOrReadUnnegotiatedLibrary() throws Exception {
+        for (String field : new String[] {"", "mcp", "library_stdio", "library_sse", "library_skills"}) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(false)) {
+            acp(h);
+            JSONObject capabilities = new JSONObject(); if (!field.isEmpty()) capabilities.put(field, true);
+            h.set("agents", new JSONArray().put(new JSONObject().put("backend", "acp:test").put("enabled", true).put("installed", true).put("capabilities", capabilities)
+                    .put("catalog", new JSONObject("{commands:[{name:'native',kind:'skill',scope:'user'}]}"))));
+            h.set("permissionCatalog", new JSONObject("{backend:'acp:test',modes:[],commands:[{name:'library:checks',displayName:'Checks',kind:'skill',scope:'library'},{name:'native',kind:'skill',scope:'user'}],library:{version:1,mcps:[{id:'stdio',kind:'mcp',enabled:true,transport:'stdio'},{id:'sse',kind:'mcp',enabled:true,transport:'sse'}],default_mcp_ids:[],selected_mcp_ids:[]}}"));
+            JSONArray commands = org.robolectric.util.ReflectionHelpers.callInstanceMethod(h.activity, "nativeAgentCommands");
+            assertEquals(field.equals("library_skills") ? 1 : 0, commands.length());
+            if (commands.length() > 0) assertEquals("library:checks", commands.getJSONObject(0).getString("name"));
+            h.call("updateComposer");
+            assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty());
+            if (field.isEmpty() || field.equals("mcp")) assertFalse(org.robolectric.util.ReflectionHelpers.<Boolean>callInstanceMethod(h.activity, "canReadPermissions"));
+        }
+    }
+
+    @Test @Config(shadows = {MainActivityGoalTest.ShadowClient.class, MainActivityGoalTest.ShadowSeq.class})
+    @GraphicsMode(GraphicsMode.Mode.NATIVE) @LooperMode(LooperMode.Mode.PAUSED)
     public void composerOmitsLegacyFieldsAndExplicitClearUsesAnEmptyConfigObject() throws Exception {
         try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
             acp(h);
             assertEquals("", h.<String>get("model")); assertEquals("", h.<String>get("effort"));
-            h.call("showACPSettings");
-            NativeAgentConfigMenu menu = h.get("acpConfigMenu");
+            h.<View>get("modelButton").performClick();
+            NativeAgentConfigMenu menu = h.get("acpModelMenu");
             assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty());
-            clearButton(menu).performClick();
+            clearButton(h).performClick();
             assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty());
             JSONObject state = new JSONObject("{status:'ready',capabilities:{config:false},config_options:[]}");
             MainActivityGoalTest.ShadowClient.response = response(state); h.io.run();
@@ -139,29 +243,892 @@ public class NativeAgentConfigTest {
 
     @Test @Config(shadows = {MainActivityGoalTest.ShadowClient.class, MainActivityGoalTest.ShadowSeq.class})
     @GraphicsMode(GraphicsMode.Mode.NATIVE) @LooperMode(LooperMode.Mode.PAUSED)
-    public void preparePreservesExplicitEmptyAndNonemptyMcpSelectionsWithoutSendingDefaultFields() throws Exception {
+    public void draftSettingsNeverOfferPrepareRegardlessOfMcpSelection() throws Exception {
         for (JSONArray ids : new JSONArray[] {null, new JSONArray(), new JSONArray("['http-tools']")}) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(false)) {
             acp(h);
             h.<JSONObject>get("permissionCatalog").put("library", new JSONObject("{version:1,mcps:[{id:'http-tools',enabled:true,transport:'http'}],default_mcp_ids:['http-tools'],selected_mcp_ids:['http-tools']}"));
             Object draft = org.robolectric.util.ReflectionHelpers.callInstanceMethod(h.activity, "draft");
             if (ids != null) org.robolectric.util.ReflectionHelpers.setField(draft, "libraryMcpSelection", NativeLibraryMcps.selection(ids));
-            h.composer().input.setText("Keep the prepared draft");
-            h.call("showACPSettings"); views(h.<NativeAgentConfigMenu>get("acpConfigMenu"), Button.class).get(0).performClick();
-            MainActivityGoalTest.ShadowClient.responder = call -> {
-                try { return response(call.get(1).equals("/api/chats") ? h.chat("prepared").put("backend", "acp:test") : new JSONObject("{status:'ready',capabilities:{config:true},config_options:[]}")); }
-                catch (Exception error) { throw new AssertionError(error); }
-            };
-            complete(h);
-            List<String> create = MainActivityGoalTest.ShadowClient.calls.stream().filter(call -> call.get(1).equals("/api/chats")).findFirst().orElseThrow();
-            JSONObject creation = new JSONObject(create.get(2));
-            if (ids == null) assertFalse(creation.has("library_mcp_ids"));
-            else assertEquals(ids.toString(), creation.getJSONArray("library_mcp_ids").toString());
-            JSONObject prepare = new JSONObject(MainActivityGoalTest.ShadowClient.calls.stream().filter(call -> call.get(1).equals("/api/chats/prepared/agent")).findFirst().orElseThrow().get(2));
-            assertEquals(0, prepare.length());
-            assertFalse(creation.has("config_options"));
-            assertEquals("prepared", h.<String>get("chatID"));
-            assertEquals("Keep the prepared draft", h.composer().input.getText().toString());
+            h.composer().input.setText("Keep the draft"); h.call("showModelMenu");
+            NativeAgentModelMenu menu = h.get("modelMenu");
+            for (String key : new String[] {"Prepare agent", "Clear saved agent settings", "Connection management", "Connect to Spool"}) assertFalse(hasRow(menu, key));
+            assertEquals(View.VISIBLE, h.<View>get("permissionButton").getVisibility());
+            assertEquals(View.VISIBLE, h.<View>get("modelButton").getVisibility());
+            assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty()); assertTrue(h.io.jobs.isEmpty());
+            assertEquals("", h.<String>get("chatID")); assertEquals("Keep the draft", h.composer().input.getText().toString());
         }
+    }
+
+    private JSONObject candidate() throws Exception {
+        return new JSONObject("{source:'candidate',config_options:[{id:'actual/model',name:'Agent model',category:'model',type:'select',current_value:null,options:[{value:'real-model',name:'Real model',group:'Provider',description:'Actual choice'}]},{id:'actual/thought',name:'Thinking',category:'thought_level',type:'boolean',current_value:null}]}");
+    }
+    private void catalogAgent(MainActivityGoalTest.Harness h, boolean advertised) throws Exception {
+        h.set("backend", "acp:antigravity");
+        h.set("agents", new JSONArray().put(new JSONObject("{backend:'acp:antigravity',version:'one',enabled:true,installed:true,catalog:{models:[{model:'legacy'}]},capabilities:{}}")
+                .put("capabilities", advertised ? new JSONObject("{config_catalog:true}") : new JSONObject())));
+        h.set("permissionCatalog", null);
+        if (h.<JSONObject>get("chat") != null) h.<JSONObject>get("chat").put("backend", "acp:antigravity");
+        h.call("updateComposer");
+    }
+    private void selectCandidate(MainActivityGoalTest.Harness h) {
+        h.<View>get("modelButton").performClick(); NativeAgentConfigMenu menu = h.get("acpModelMenu");
+        row(h.get("modelMenu"), "Real model").performClick();
+        row(menu, "Off").performClick();
+    }
+
+    @Test @Config(shadows = {MainActivityGoalTest.ShadowClient.class, MainActivityGoalTest.ShadowSeq.class})
+    @GraphicsMode(GraphicsMode.Mode.NATIVE) @LooperMode(LooperMode.Mode.PAUSED)
+    public void draftAgentSelectionAndOpenCloseMenusNeverCreateOrPrepare() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(false)) {
+            h.set("agents", new JSONArray("[{backend:'acp:antigravity',version:'one',enabled:true,installed:true,capabilities:{config_catalog:true},catalog:{models:[{model:'legacy'}]}}]"));
+            h.call("showModelMenu"); row(h.get("modelMenu"), "Agent default").performClick();
+            assertEquals("acp:antigravity", h.<String>get("backend")); assertEquals(1, h.io.jobs.size());
+            MainActivityGoalTest.ShadowClient.response = response(candidate()); h.io.run();
+            h.<NativePopover>get("modelPopover").dismiss(); h.call("showModelMenu"); h.<NativePopover>get("modelPopover").dismiss();
+            assertTrue(h.io.jobs.isEmpty()); assertNull(h.get("chat")); assertEquals("", h.<String>get("chatID"));
+            assertTrue(MainActivityGoalTest.ShadowClient.calls.stream().allMatch(call -> call.get(0).equals("GET")));
+            assertEquals(1, MainActivityGoalTest.ShadowClient.calls.size());
+        }
+    }
+
+    @Test @Config(shadows = {MainActivityGoalTest.ShadowClient.class, MainActivityGoalTest.ShadowSeq.class})
+    @GraphicsMode(GraphicsMode.Mode.NATIVE) @LooperMode(LooperMode.Mode.PAUSED)
+    public void currentACPConfigReplacesBackendDefaultRowAfterPrefetch() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(false)) {
+            catalogAgent(h, true);
+            h.<JSONArray>get("agents").put(new JSONObject("{backend:'codex',enabled:true,installed:true,catalog:{models:[]}}"));
+            h.call("showModelMenu"); NativeAgentModelMenu menu = h.get("modelMenu");
+            assertTrue(row(menu.catalog, "Agent default").isSelected()); assertTrue(hasRow(menu.catalog, "CLI default"));
+            MainActivityGoalTest.ShadowClient.response = response(candidate()); h.io.run();
+            assertEquals("config:actual/model:default", row(menu.catalog, "Agent default").getTag());
+            assertTrue(hasRow(menu.catalog, "CLI default"));
+            assertTrue(hasRow(menu.catalog, "Real model")); assertFalse(hasRow(menu, "Agent model"));
+            assertTrue(MainActivityGoalTest.ShadowClient.calls.stream().allMatch(call -> call.get(0).equals("GET")));
+            acpConfig(h).directory = new JSONObject("{source:'unavailable',config_options:[]}"); h.call("updateComposer");
+            assertTrue(row(menu.catalog, "Agent default").isSelected());
+        }
+    }
+
+    @Test @Config(shadows = {MainActivityGoalTest.ShadowClient.class, MainActivityGoalTest.ShadowSeq.class})
+    @GraphicsMode(GraphicsMode.Mode.NATIVE) @LooperMode(LooperMode.Mode.PAUSED)
+    public void candidatePrefetchAndMenuSelectionsStayLocalUntilFirstSendWithFalse() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(false)) {
+            catalogAgent(h, true);
+            assertEquals(1, h.io.jobs.size()); assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty());
+            MainActivityGoalTest.ShadowClient.response = response(candidate()); h.io.run();
+            assertEquals(List.of("GET", "/api/agents/config?project_id=project-one&backend=acp%3Aantigravity"), MainActivityGoalTest.ShadowClient.calls.get(0).subList(0, 2));
+            selectCandidate(h);
+            assertTrue(h.io.jobs.isEmpty()); assertEquals(1, MainActivityGoalTest.ShadowClient.calls.size());
+            assertNull(h.<JSONObject>get("chat"));
+            JSONObject directory = acpConfig(h).directory; assertTrue(directory.getJSONArray("config_options").getJSONObject(0).isNull("current_value"));
+            h.<View>get("modelButton").performClick(); h.<View>get("modelButton").performClick(); h.<View>get("modelButton").performClick();
+            assertTrue(h.io.jobs.isEmpty());
+            MainActivityGoalTest.ShadowClient.responder = call -> {
+                try {
+                    if (call.get(1).equals("/api/agents/config?project_id=project-one&backend=acp%3Aantigravity&chat_id=created")) return response(new JSONObject("{source:'unavailable',config_options:[]}"));
+                    return response(h.chat("created").put("project_id", "project-one").put("backend", "acp:antigravity"));
+                } catch (Exception error) { throw new AssertionError(error); }
+            };
+            h.send("First actual send"); complete(h);
+            JSONObject creation = new JSONObject(MainActivityGoalTest.ShadowClient.calls.stream().filter(call -> call.get(0).equals("POST") && call.get(1).equals("/api/chats")).findFirst().orElseThrow().get(2));
+            assertFalse(creation.has("config_options"));
+            JSONObject message = new JSONObject(MainActivityGoalTest.ShadowClient.calls.stream().filter(call -> call.get(1).endsWith("/messages")).findFirst().orElseThrow().get(2));
+            assertEquals("real-model", message.getJSONObject("config_options").getString("actual/model"));
+            assertFalse(message.getJSONObject("config_options").getBoolean("actual/thought"));
+            assertFalse(message.has("model")); assertFalse(message.has("permission_mode"));
+            assertTrue(MainActivityGoalTest.ShadowClient.calls.stream().noneMatch(call -> call.get(1).endsWith("/agent")));
+        }
+    }
+
+    @Test @Config(shadows = {MainActivityGoalTest.ShadowClient.class, MainActivityGoalTest.ShadowSeq.class})
+    @GraphicsMode(GraphicsMode.Mode.NATIVE) @LooperMode(LooperMode.Mode.PAUSED)
+    public void oldServerAndUnavailableCatalogAllowDefaultSendWithoutPrepare() throws Exception {
+        for (boolean modern : new boolean[] {false, true}) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            catalogAgent(h, modern);
+            if (modern) { MainActivityGoalTest.ShadowClient.response = response(new JSONObject("{source:'unavailable',config_options:[]}")); h.io.run(); }
+            h.<View>get("modelButton").performClick(); NativeAgentConfigMenu menu = h.get("acpModelMenu");
+            assertTrue(views(menu, android.widget.TextView.class).stream().anyMatch(view -> view.getText().toString().equals("Configuration not discovered yet")));
+            assertFalse(views(menu, android.widget.TextView.class).stream().anyMatch(view -> view.getText().toString().equals("Permissions are managed by the agent")));
+            assertTrue(h.io.jobs.isEmpty());
+            MainActivityGoalTest.ShadowClient.response = response(NativeChatState.copy(h.get("chat"))); h.send("Default is allowed"); complete(h);
+            JSONObject message = new JSONObject(MainActivityGoalTest.ShadowClient.calls.stream().filter(call -> call.get(1).endsWith("/messages")).findFirst().orElseThrow().get(2));
+            assertFalse(message.has("config_options")); assertFalse(message.has("permission_mode"));
+            assertTrue(MainActivityGoalTest.ShadowClient.calls.stream().noneMatch(call -> call.get(1).equals("/api/chats") || call.get(1).endsWith("/agent")));
+            assertEquals(modern ? 1 : 0, MainActivityGoalTest.ShadowClient.calls.stream().filter(call -> call.get(0).equals("GET") && call.get(1).startsWith("/api/agents/config")).count());
+        }
+    }
+
+    @Test @Config(shadows = {MainActivityGoalTest.ShadowClient.class, MainActivityGoalTest.ShadowSeq.class})
+    @GraphicsMode(GraphicsMode.Mode.NATIVE) @LooperMode(LooperMode.Mode.PAUSED)
+    public void directoryRepliesAndChoicesAreFencedBySelectionAndProviderVersion() throws Exception {
+        for (String change : new String[] {"selectionEpoch", "projectID", "backend", "account", "version", "server"}) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(false)) {
+            catalogAgent(h, true); MainActivityGoalTest.ShadowClient.response = response(candidate());
+            h.io.jobs.remove(0).run();
+            if (change.equals("selectionEpoch")) h.set(change, h.<Integer>get(change) + 1);
+            else if (change.equals("projectID")) h.set(change, "other-project");
+            else if (change.equals("backend")) h.set(change, "acp:other");
+            else if (change.equals("account")) h.<JSONObject>get("user").put("id", "other-owner");
+            else if (change.equals("version")) h.<JSONArray>get("agents").getJSONObject(0).put("version", "two");
+            else h.<ServerProfiles>get("serverProfiles").selected = "other-server";
+            Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+            assertNull(acpConfig(h).directory);
+        }
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(false)) {
+            catalogAgent(h, true); MainActivityGoalTest.ShadowClient.response = response(candidate()); h.io.run(); selectCandidate(h);
+            JSONObject before = choices(h); assertEquals(2, before.length());
+            h.<JSONArray>get("agents").getJSONObject(0).put("version", "two");
+            JSONObject next = choices(h); assertEquals(0, next.length());
+            h.send("Keep after settings changed");
+            assertEquals("Keep after settings changed", h.composer().input.getText().toString());
+            assertTrue(MainActivityGoalTest.ShadowClient.calls.stream().noneMatch(call -> call.get(0).equals("POST")));
+            h.io.run();
+            h.<NativePopover>get("modelPopover").dismiss(); h.<View>get("modelButton").performClick();
+            row(h.get("acpModelMenu"), "Agent default").performClick();
+            assertFalse(acpConfig(h).stale());
+            assertTrue(MainActivityGoalTest.ShadowClient.calls.stream().noneMatch(call -> call.get(0).equals("POST")));
+            // 显式默认清除失效草稿，不再静默提交旧作用域选择。
+            h.<JSONArray>get("agents").getJSONObject(0).put("version", "one");
+            assertEquals(0, choices(h).length());
+        }
+    }
+
+    @Test @Config(shadows = {MainActivityGoalTest.ShadowClient.class, MainActivityGoalTest.ShadowSeq.class})
+    @GraphicsMode(GraphicsMode.Mode.NATIVE) @LooperMode(LooperMode.Mode.PAUSED)
+    public void directoryAndProviderRevisionsKeepOldChoicesStaleUntilTheirSafeScopeReturns() throws Exception {
+        for (String change : new String[] {"directory_revision", "config_revision", "native_history", "workspace"}) {
+            try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+                h.<JSONObject>get("chat").put("native_history", new JSONObject("{source_id:'source',version:'v1'}"));
+                NativeFileModel files = new NativeFileModel("project-one", "chat-one");
+                files.receiveWorkspace(new JSONObject("{path:'/execution/one',available:true}")); h.set("fileState", files);
+                catalogAgent(h, true); MainActivityGoalTest.ShadowClient.response = response(candidate().put("scope", "safe-one")); h.io.run();
+                selectCandidate(h); assertEquals(2, choices(h).length()); assertTrue(h.io.jobs.isEmpty());
+                JSONObject metadata = change.equals("directory_revision") ? h.<JSONArray>get("projects").getJSONObject(0)
+                        : change.equals("config_revision") ? h.<JSONArray>get("agents").getJSONObject(0)
+                        : change.equals("native_history") ? h.<JSONObject>get("chat").getJSONObject("native_history") : files.latestWorkspace;
+                String field = change.equals("native_history") ? "source_id" : change.equals("workspace") ? "path" : change;
+                Object previous = metadata.opt(field); metadata.put(field, "changed"); h.call("updateComposer");
+                assertTrue(change, acpConfig(h).stale());
+                assertEquals(0, choices(h).length()); h.send("Retain stale choices and message");
+                assertEquals("Retain stale choices and message", h.composer().input.getText().toString());
+                assertTrue(MainActivityGoalTest.ShadowClient.calls.stream().noneMatch(call -> call.get(0).equals("POST")));
+                MainActivityGoalTest.ShadowClient.response = response(candidate().put("scope", "safe-two")); h.io.run();
+                assertEquals(0, choices(h).length()); assertTrue(h.io.jobs.isEmpty());
+                if (previous == null) metadata.remove(field); else metadata.put(field, previous);
+                h.call("updateComposer"); assertEquals(0, choices(h).length());
+                MainActivityGoalTest.ShadowClient.response = response(candidate().put("scope", "safe-one")); h.io.run();
+                assertEquals(change, 2, choices(h).length()); assertEquals("real-model", choices(h).getString("actual/model"));
+                assertFalse(choices(h).getBoolean("actual/thought")); assertTrue(h.io.jobs.isEmpty());
+                assertEquals(3, MainActivityGoalTest.ShadowClient.calls.size());
+            }
+        }
+    }
+
+    @Test @Config(shadows = {MainActivityGoalTest.ShadowClient.class, MainActivityGoalTest.ShadowSeq.class})
+    @GraphicsMode(GraphicsMode.Mode.NATIVE) @LooperMode(LooperMode.Mode.PAUSED)
+    public void manualFileBrowsingDoesNotChangeAgentExecutionScopeAndUnloadedCatalogDoesNotDeleteChoices() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            NativeFileModel files = new NativeFileModel("project-one", "chat-one");
+            files.receiveWorkspace(new JSONObject("{path:'/execution/current',available:true,workspaces:[{path:'/execution/current',available:true},{path:'/browse/other',available:true}]}"));
+            h.set("fileState", files);
+            h.<JSONObject>get("chat").put("native_history", new JSONObject("{source_id:'stable-source',version:'body-one'}"));
+            catalogAgent(h, true);
+            MainActivityGoalTest.ShadowClient.response = response(candidate().put("scope", "stable-safe-scope")); h.io.run(); selectCandidate(h);
+            h.<JSONObject>get("chat").getJSONObject("native_history").put("version", "body-two");
+            assertTrue(files.selectWorkspace("/browse/other")); h.call("updateComposer");
+            assertEquals(2, choices(h).length()); assertTrue(h.io.jobs.isEmpty());
+            acpConfig(h).directory = null; acpConfig(h).directoryScope = null; h.call("updateComposer");
+            assertEquals(0, choices(h).length()); assertTrue(acpConfig(h).stale());
+            MainActivityGoalTest.ShadowClient.response = response(candidate().put("scope", "stable-safe-scope")); h.io.run();
+            assertEquals(2, choices(h).length()); assertEquals(2, MainActivityGoalTest.ShadowClient.calls.size()); assertTrue(h.io.jobs.isEmpty());
+        }
+    }
+
+    private JSONObject connectedModelState(String value) throws Exception {
+        JSONObject state = new JSONObject("{status:'ready',connected:true,capabilities:{config:true},config_options:[{id:'actual/model',name:'Agent model',category:'model',type:'select',current_value:'confirmed',options:[{value:'confirmed',name:'Confirmed model'},{value:'other',name:'Other model'}]}]}");
+        state.getJSONArray("config_options").getJSONObject(0).put("current_value", value); return state;
+    }
+    private void saveOtherModel(MainActivityGoalTest.Harness h) {
+        NativePopover old = h.get("modelPopover"); if (old != null) old.dismiss();
+        h.call("showModelMenu"); row(h.get("modelMenu"), "Other model").performClick();
+        assertFalse(h.<View>get("modelButton").isEnabled()); assertFalse(h.<View>get("permissionButton").isEnabled());
+    }
+
+    @Test @Config(shadows = {MainActivityGoalTest.ShadowClient.class, MainActivityGoalTest.ShadowSeq.class})
+    @GraphicsMode(GraphicsMode.Mode.NATIVE) @LooperMode(LooperMode.Mode.PAUSED)
+    public void connectionLoginAndSelectionHandoffsReleaseSavingAndOldRepliesCannotReleaseNewSave() throws Exception {
+        for (String change : new String[] {"network", "server", "account", "selection", "streams"}) for (boolean posted : new boolean[] {false, true}) {
+            try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+                h.<JSONObject>get("chat").put("agent_state", connectedModelState("confirmed")); catalogAgent(h, false);
+                saveOtherModel(h); Runnable old = h.io.jobs.remove(0);
+                MainActivityGoalTest.ShadowClient.response = response(connectedModelState("other"));
+                if (posted) old.run();
+                if (change.equals("network")) {
+                    h.call("beginNetworkHandoff");
+                    assertNull(acpConfig(h).save);
+                    h.set("client", new spoolnet.Client("unused", "https://fixture.invalid")); h.set("busy", false); h.set("connected", true);
+                } else if (change.equals("server")) {
+                    h.set("generation", h.<Integer>get("generation") + 1);
+                    h.<ServerProfiles>get("serverProfiles").selected = "another-server";
+                } else if (change.equals("account")) {
+                    h.set("authEpoch", h.<Integer>get("authEpoch") + 1); h.<JSONObject>get("user").put("id", "bob");
+                } else if (change.equals("streams")) {
+                    h.call("stopStreams"); assertNull(acpConfig(h).save);
+                } else {
+                    h.set("selectionEpoch", h.<Integer>get("selectionEpoch") + 1);
+                    h.set("chatID", "chat-two"); h.<JSONObject>get("chat").put("id", "chat-two");
+                }
+                h.call("updateComposer");
+                assertTrue(change, h.<View>get("modelButton").isEnabled()); assertTrue(change, h.<View>get("permissionButton").isEnabled());
+                h.composer().input.setText("Keep new session message"); saveOtherModel(h);
+                if (!posted) old.run();
+                Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+                assertFalse(change, h.<View>get("modelButton").isEnabled()); assertFalse(change, h.<View>get("permissionButton").isEnabled());
+                assertEquals("confirmed", h.<JSONObject>get("chat").getJSONObject("agent_state").getJSONArray("config_options").getJSONObject(0).getString("current_value"));
+                assertEquals("Keep new session message", h.composer().input.getText().toString());
+                MainActivityGoalTest.ShadowClient.response = response(connectedModelState("other")); h.io.run();
+                assertTrue(h.<View>get("modelButton").isEnabled()); assertTrue(h.<View>get("permissionButton").isEnabled());
+                assertEquals("other", h.<JSONObject>get("chat").getJSONObject("agent_state").getJSONArray("config_options").getJSONObject(0).getString("current_value"));
+                assertEquals(posted || change.equals("selection") || change.equals("streams") ? 2 : 1, MainActivityGoalTest.ShadowClient.calls.size());
+            }
+        }
+    }
+
+    @Test @Config(shadows = {MainActivityGoalTest.ShadowClient.class, MainActivityGoalTest.ShadowSeq.class})
+    @GraphicsMode(GraphicsMode.Mode.NATIVE) @LooperMode(LooperMode.Mode.PAUSED)
+    public void firstCatalogFingerprintKeepsSavingButKnownFingerprintChangesFenceItsReply() throws Exception {
+        for (boolean known : new boolean[] {false, true}) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            h.<JSONObject>get("chat").put("agent_state", connectedModelState("confirmed")); catalogAgent(h, true);
+            if (known) { MainActivityGoalTest.ShadowClient.response = response(candidate().put("scope", "safe-one")); h.io.run(); }
+            saveOtherModel(h);
+            if (known) acpConfig(h).loadDirectory();
+            Runnable catalog = h.io.jobs.remove(known ? 1 : 0);
+            MainActivityGoalTest.ShadowClient.response = response(candidate().put("scope", known ? "safe-two" : "safe-one"));
+            catalog.run(); Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+            assertEquals(known, h.<View>get("modelButton").isEnabled()); assertEquals(known, h.<View>get("permissionButton").isEnabled());
+            MainActivityGoalTest.ShadowClient.response = response(connectedModelState("other")); h.io.run();
+            assertEquals(known ? "confirmed" : "other", h.<JSONObject>get("chat").getJSONObject("agent_state").getJSONArray("config_options").getJSONObject(0).getString("current_value"));
+            assertTrue(h.<View>get("modelButton").isEnabled()); assertTrue(h.<View>get("permissionButton").isEnabled());
+            assertEquals(known ? 3 : 2, MainActivityGoalTest.ShadowClient.calls.size());
+        }
+    }
+
+    @Test @Config(shadows = {MainActivityGoalTest.ShadowClient.class, MainActivityGoalTest.ShadowSeq.class})
+    @GraphicsMode(GraphicsMode.Mode.NATIVE) @LooperMode(LooperMode.Mode.PAUSED)
+    public void nativeHistoryBodyRevisionDoesNotCancelAnInFlightConfigSave() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            h.<JSONObject>get("chat").put("agent_state", connectedModelState("confirmed"))
+                    .put("native_history", new JSONObject("{source_id:'stable-source',version:'body-one'}"));
+            catalogAgent(h, false); saveOtherModel(h);
+            h.<JSONObject>get("chat").getJSONObject("native_history").put("version", "body-two"); h.call("updateComposer");
+            assertFalse(h.<View>get("modelButton").isEnabled()); assertFalse(h.<View>get("permissionButton").isEnabled());
+            MainActivityGoalTest.ShadowClient.response = response(connectedModelState("other")); h.io.run();
+            assertEquals("other", h.<JSONObject>get("chat").getJSONObject("agent_state").getJSONArray("config_options").getJSONObject(0).getString("current_value"));
+            assertTrue(h.<View>get("modelButton").isEnabled()); assertTrue(h.<View>get("permissionButton").isEnabled());
+            assertEquals(1, MainActivityGoalTest.ShadowClient.calls.size());
+        }
+    }
+
+    @Test @Config(shadows = {MainActivityGoalTest.ShadowClient.class, MainActivityGoalTest.ShadowSeq.class})
+    @GraphicsMode(GraphicsMode.Mode.NATIVE) @LooperMode(LooperMode.Mode.PAUSED)
+    public void confirmedChatValuesOverrideCandidatesAndFailureRetainsConfirmedValuesAndMessage() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            JSONObject state = new JSONObject("{status:'ready',connected:true,capabilities:{config:true},config_options:[{id:'actual/model',name:'Agent model',category:'model',type:'select',current_value:'confirmed',options:[{value:'confirmed',name:'Confirmed model'},{value:'other',name:'Other model'}]}]}");
+            h.<JSONObject>get("chat").put("agent_state", state);
+            catalogAgent(h, true); MainActivityGoalTest.ShadowClient.response = response(candidate()); h.io.run();
+            h.composer().input.setText("Keep this message"); h.<View>get("modelButton").performClick();
+            NativeAgentConfigMenu menu = h.get("acpModelMenu"); assertFalse(hasRow(menu, "Agent model"));
+            assertTrue(row(menu, "Confirmed model").isSelected()); row(menu, "Other model").performClick();
+            MainActivityGoalTest.ShadowClient.response = new JSONObject().put("status", 409).put("body", "{error:'Cannot apply choice'}").toString(); h.io.run();
+            assertEquals("confirmed", h.<JSONObject>get("chat").getJSONObject("agent_state").getJSONArray("config_options").getJSONObject(0).getString("current_value"));
+            assertEquals("Keep this message", h.composer().input.getText().toString());
+            assertTrue(MainActivityGoalTest.ShadowClient.calls.stream().noneMatch(call -> call.get(1).endsWith("/agent")));
+        }
+    }
+
+    @Test @Config(shadows = {MainActivityGoalTest.ShadowClient.class, MainActivityGoalTest.ShadowSeq.class})
+    @GraphicsMode(GraphicsMode.Mode.NATIVE) @LooperMode(LooperMode.Mode.PAUSED)
+    public void disconnectedConfirmedSettingsShowPendingDraftWithoutPreparing() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            JSONObject state = new JSONObject("{status:'ready',connected:false,capabilities:{config:true},config_options:[{id:'actual/model',name:'Agent model',category:'model',type:'select',current_value:'confirmed',options:[{value:'confirmed',name:'Confirmed model'},{value:'real-model',name:'Real model'}]},{id:'actual/thought',name:'Thinking',category:'thought_level',type:'boolean',current_value:true}]}");
+            h.<JSONObject>get("chat").put("agent_state", state); catalogAgent(h, true);
+            MainActivityGoalTest.ShadowClient.response = response(candidate()); h.io.run(); selectCandidate(h);
+            h.call("showModelMenu"); assertTrue(hasRow(h.<NativeAgentModelMenu>get("modelMenu").catalog, "Clear selection"));
+            assertFalse(hasRow(h.<NativeAgentModelMenu>get("modelMenu").catalog, "Agent default"));
+            assertNotNull(h.<NativeAgentConfigMenu>get("acpModelMenu").findViewWithTag("config:actual/thought:default"));
+            assertEquals("confirmed", state.getJSONArray("config_options").getJSONObject(0).getString("current_value"));
+            assertTrue(state.getJSONArray("config_options").getJSONObject(1).getBoolean("current_value"));
+            assertTrue(MainActivityGoalTest.ShadowClient.calls.stream().noneMatch(call -> call.get(0).equals("POST"))); assertTrue(h.io.jobs.isEmpty());
+            NativeAgentConfigMenu menu = h.get("acpModelMenu");
+            List<android.widget.TextView> labels = views(menu, android.widget.TextView.class);
+            assertFalse(labels.stream().anyMatch(view -> view.getText().toString().equals("Settings draft")));
+            assertEquals("Confirmed: Confirmed model", row(menu, "Real model").getTooltipText());
+            assertEquals("Confirmed: On", row(menu, "Off").getTooltipText());
+            assertFalse(labels.stream().anyMatch(view -> view.getText().toString().contains("Confirmed:")));
+            assertTrue(row(menu, "Off").isSelected());
+            assertEquals("Real model", NativeAcpConfig.label(new NativeUi(RuntimeEnvironment.getApplication(), false, "en"), "acp:antigravity", NativeAcpConfig.Partition.MODEL, state, candidate(), choices(h)));
+            MainActivityGoalTest.ShadowClient.response = response(NativeChatState.copy(h.get("chat"))); h.send("Apply pending settings"); complete(h);
+            JSONObject message = new JSONObject(MainActivityGoalTest.ShadowClient.calls.stream().filter(call -> call.get(1).endsWith("/messages")).findFirst().orElseThrow().get(2));
+            assertEquals("real-model", message.getJSONObject("config_options").getString("actual/model")); assertFalse(message.getJSONObject("config_options").getBoolean("actual/thought"));
+            assertTrue(MainActivityGoalTest.ShadowClient.calls.stream().noneMatch(call -> call.get(1).endsWith("/agent")));
+        }
+    }
+
+    @Test @Config(shadows = {MainActivityGoalTest.ShadowClient.class, MainActivityGoalTest.ShadowSeq.class})
+    @GraphicsMode(GraphicsMode.Mode.NATIVE) @LooperMode(LooperMode.Mode.PAUSED)
+    public void realDefaultKeepsThinkingDraftAndSubmitsOriginalAgentValueWithoutDuplicateRows() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            JSONObject state = new JSONObject("{status:'ready',connected:false,capabilities:{config:true},config_options:[{id:'actual/model',name:'Agent model',category:'model',type:'select',current_value:'confirmed',options:[{value:'confirmed',name:'Confirmed model'},{value:'real-model',name:'Real model'}]},{id:'actual/thought',name:'Thinking',category:'thought_level',type:'boolean',current_value:true},{id:'mode',name:'Execution choice',type:'select',current_value:'base-wire',options:[{value:'base-wire',name:'Default'},{value:'plan',name:'Plan'}]}]}");
+            h.<JSONObject>get("chat").put("agent_state", state); catalogAgent(h, false); selectCandidate(h);
+            NativeAgentConfigMenu menu = permissions(h); row(menu, "Plan").performClick();
+            menu = permissions(h);
+            assertFalse(hasRow(menu, "Agent default")); assertFalse(texts(menu).contains("Settings draft"));
+            assertEquals(1, views(menu, android.widget.TextView.class).stream().filter(view -> view.getText().toString().equals("Default")).count());
+            row(menu, "Default").performClick();
+            assertEquals("base-wire", choices(h).getString("mode"));
+            assertEquals("real-model", choices(h).getString("actual/model")); assertFalse(choices(h).getBoolean("actual/thought"));
+            assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty()); assertTrue(h.io.jobs.isEmpty());
+            state.put("connected", true); h.call("updateComposer");
+            menu = permissions(h); row(menu, "Default").performClick();
+            MainActivityGoalTest.ShadowClient.response = response(state); h.io.run();
+            JSONObject payload = new JSONObject(MainActivityGoalTest.ShadowClient.calls.get(0).get(2)).getJSONObject("config_options");
+            assertEquals(1, payload.length()); assertEquals("base-wire", payload.getString("mode"));
+            assertEquals(2, choices(h).length()); assertFalse(choices(h).getBoolean("actual/thought"));
+            assertFalse(h.<NativePopover>get("acpPermissionPopover").isShowing());
+        }
+    }
+
+    private JSONObject mixedCandidate() throws Exception {
+        JSONObject directory = candidate();
+        directory.getJSONArray("config_options")
+                .put(new JSONObject("{id:'mode',name:'Execution choice',category:'other',type:'select',current_value:null,options:[{value:'default',name:'Default execution'},{value:'plan',name:'Plan execution'}]}"))
+                .put(new JSONObject("{id:'actual/permission',name:'Agent approval',category:'permissions',type:'boolean',current_value:null}"))
+                .put(new JSONObject("{id:'custom',name:'Plan permissions',category:'custom',type:'select',current_value:null,options:[{value:'plan',name:'Plan'}]}"));
+        return directory;
+    }
+    private JSONObject choices(MainActivityGoalTest.Harness h) {
+        return acpConfig(h).choices();
+    }
+    private NativeAgentConfigMenu permissions(MainActivityGoalTest.Harness h) {
+        NativePopover popup = h.get("acpPermissionPopover"); if (popup != null && popup.isShowing()) popup.dismiss();
+        h.<View>get("permissionButton").performClick(); return h.get("acpPermissionMenu");
+    }
+    private void selectPermissions(MainActivityGoalTest.Harness h) {
+        NativeAgentConfigMenu menu = permissions(h);
+        row(menu, "Plan execution").performClick();
+        assertFalse(h.<NativePopover>get("acpPermissionPopover").isShowing());
+        menu = permissions(h); row(menu, "Off").performClick();
+        assertFalse(h.<NativePopover>get("acpPermissionPopover").isShowing());
+    }
+
+    @Test public void realCategoryHasPriorityAndOnlyExactAgyIDsFallbackWithoutGuessing() throws Exception {
+        for (String backend : new String[] {"acp:antigravity", "acp:other"}) {
+            for (String id : new String[] {"model", "thought_level", "mode", "mode/other", "speed"}) {
+                JSONObject option = new JSONObject().put("id", id).put("name", "Permissions plan").put("description", "approval mode")
+                        .put("type", "select").put("options", new JSONArray("[{value:'plan'}]"));
+                boolean fallback = backend.equals("acp:antigravity") && List.of("model", "thought_level", "mode").contains(id);
+                assertEquals(fallback ? id : "", NativeAcpConfig.category(backend, option));
+                option.put("category", "other"); assertEquals(fallback ? id : "other", NativeAcpConfig.category(backend, option));
+                option.put("category", "speed"); assertEquals(NativeAcpConfig.Partition.MODEL, NativeAcpConfig.partition(backend, option));
+                option.put("category", "permissions"); assertEquals(NativeAcpConfig.Partition.PERMISSION, NativeAcpConfig.partition(backend, option));
+                option.put("category", "custom"); assertEquals("custom", NativeAcpConfig.category(backend, option));
+                assertEquals(NativeAcpConfig.Partition.MODEL, NativeAcpConfig.partition(backend, option));
+            }
+        }
+    }
+
+    @Test @Config(shadows = {MainActivityGoalTest.ShadowClient.class, MainActivityGoalTest.ShadowSeq.class})
+    @GraphicsMode(GraphicsMode.Mode.NATIVE) @LooperMode(LooperMode.Mode.PAUSED)
+    public void independentMenusShareCandidateChoicesAndDefaultsPreserveOtherPartitionWithFalse() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(false)) {
+            catalogAgent(h, true); MainActivityGoalTest.ShadowClient.response = response(mixedCandidate()); h.io.run();
+            selectCandidate(h); NativeAgentConfigMenu modelMenu = h.get("acpModelMenu");
+            assertFalse(hasRow(modelMenu, "Execution choice")); assertFalse(hasRow(modelMenu, "Agent approval"));
+            assertTrue(texts(modelMenu).contains("Plan permissions")); assertTrue(hasRow(modelMenu, "Plan"));
+            selectPermissions(h); NativeAgentConfigMenu permissionMenu = h.get("acpPermissionMenu");
+            assertNotSame(modelMenu, permissionMenu); assertSame(modelMenu, h.get("acpModelMenu"));
+            assertFalse(hasRow(permissionMenu, "Agent model")); assertFalse(hasRow(permissionMenu, "Plan permissions"));
+            assertEquals(4, choices(h).length()); assertFalse(choices(h).getBoolean("actual/permission"));
+            assertEquals("Real model", h.<NativeUi.ChoiceButton>get("modelButton").label.getText().toString());
+            assertEquals("Off", h.<NativeUi.ChoiceButton>get("permissionButton").label.getText().toString());
+            permissionMenu = permissions(h); permissionMenu.findViewWithTag("config:mode:default").performClick();
+            assertEquals("default", choices(h).getString("mode")); assertFalse(choices(h).getBoolean("actual/permission"));
+            assertFalse(hasRow(permissionMenu, "Agent default")); assertFalse(texts(permissionMenu).contains("Settings draft"));
+            assertEquals("real-model", choices(h).getString("actual/model"));
+            h.<View>get("modelButton").performClick(); modelMenu = h.get("acpModelMenu");
+            modelMenu.modelChoicesHost.findViewWithTag("config:actual/model:default").performClick();
+            assertFalse(choices(h).has("actual/model")); assertFalse(choices(h).getBoolean("actual/permission"));
+            selectCandidate(h); selectPermissions(h);
+            assertEquals(1, MainActivityGoalTest.ShadowClient.calls.size()); assertTrue(h.io.jobs.isEmpty()); assertNull(h.get("chat"));
+            MainActivityGoalTest.ShadowClient.responder = call -> {
+                try {
+                    if (call.get(0).equals("GET")) return response(new JSONObject("{source:'unavailable',config_options:[]}"));
+                    return response(h.chat("created").put("backend", "acp:antigravity").put("project_id", "project-one"));
+                } catch (Exception error) { throw new AssertionError(error); }
+            };
+            h.send("Both partitions on first message"); complete(h);
+            JSONObject creation = new JSONObject(MainActivityGoalTest.ShadowClient.calls.stream().filter(call -> call.get(1).equals("/api/chats")).findFirst().orElseThrow().get(2));
+            assertFalse(creation.has("config_options"));
+            JSONObject payload = new JSONObject(MainActivityGoalTest.ShadowClient.calls.stream().filter(call -> call.get(1).endsWith("/messages")).findFirst().orElseThrow().get(2));
+            assertEquals(4, payload.getJSONObject("config_options").length());
+            assertEquals("plan", payload.getJSONObject("config_options").getString("mode"));
+            assertFalse(payload.getJSONObject("config_options").getBoolean("actual/permission"));
+            assertFalse(payload.has("permission_mode"));
+            assertTrue(MainActivityGoalTest.ShadowClient.calls.stream().noneMatch(call -> call.get(1).endsWith("/agent")));
+        }
+    }
+
+    @Test @Config(shadows = {MainActivityGoalTest.ShadowClient.class, MainActivityGoalTest.ShadowSeq.class})
+    @GraphicsMode(GraphicsMode.Mode.NATIVE) @LooperMode(LooperMode.Mode.PAUSED)
+    public void disconnectedRealChoicesAndConnectedSaveKeepOtherPendingIDs() throws Exception {
+        for (boolean saveModel : new boolean[] {true, false}) for (boolean fail : new boolean[] {false, true}) {
+            try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+                JSONObject state = new JSONObject("{status:'ready',connected:false,capabilities:{config:true},config_options:[{id:'actual/model',name:'Agent model',category:'model',type:'select',current_value:'confirmed',options:[{value:'confirmed',name:'Confirmed model'},{value:'real-model',name:'Real model'}]},{id:'actual/thought',name:'Thinking',category:'thought_level',type:'boolean',current_value:true},{id:'mode',name:'Execution choice',type:'select',current_value:'default',options:[{value:'default',name:'Default execution'},{value:'plan',name:'Plan execution'}]},{id:'actual/permission',name:'Agent approval',category:'permissions',type:'boolean',current_value:true}]}");
+                h.<JSONObject>get("chat").put("agent_state", state); catalogAgent(h, false);
+                selectCandidate(h); selectPermissions(h); assertEquals(4, choices(h).length()); assertTrue(h.io.jobs.isEmpty());
+                NativeAgentConfigMenu permissionMenu = h.get("acpPermissionMenu");
+                assertEquals("Confirmed: Default execution", row(permissionMenu, "Plan execution").getTooltipText());
+                assertFalse(views(permissionMenu, android.widget.TextView.class).stream().anyMatch(view -> view.getText().toString().contains("Confirmed:")));
+                assertFalse(hasRow(permissionMenu, "Agent default")); assertFalse(texts(permissionMenu).contains("Settings draft"));
+                row(permissionMenu, "Default execution").performClick();
+                assertEquals(4, choices(h).length()); assertEquals("default", choices(h).getString("mode"));
+                assertEquals("real-model", choices(h).getString("actual/model")); assertFalse(choices(h).getBoolean("actual/thought"));
+                selectPermissions(h); h.<View>get("modelButton").performClick();
+                NativeAgentConfigMenu modelMenu = h.get("acpModelMenu");
+                assertNotNull(modelMenu.modelChoicesHost.findViewWithTag("config:actual/model:default")); assertFalse(texts(modelMenu).contains("Settings draft"));
+                row(modelMenu, "Confirmed model").performClick(); row(modelMenu, "On").performClick();
+                assertEquals(4, choices(h).length()); assertEquals("plan", choices(h).getString("mode"));
+                selectCandidate(h); state.put("connected", true); h.call("updateComposer");
+                h.composer().input.setText("Keep pending and message");
+                if (saveModel) {
+                    h.<View>get("modelButton").performClick(); row(h.get("modelMenu"), "Real model").performClick();
+                } else {
+                    NativeAgentConfigMenu menu = permissions(h); row(menu, "Off").performClick();
+                }
+                assertFalse(h.<View>get("modelButton").isEnabled()); assertFalse(h.<View>get("permissionButton").isEnabled());
+                MainActivityGoalTest.ShadowClient.response = fail ? new JSONObject().put("status", 409).put("body", "{error:'Cannot apply'}").toString() : response(state);
+                h.io.run();
+                JSONObject submitted = new JSONObject(MainActivityGoalTest.ShadowClient.calls.get(0).get(2)).getJSONObject("config_options");
+                assertEquals(1, submitted.length()); assertTrue(submitted.has(saveModel ? "actual/model" : "actual/permission"));
+                assertEquals(fail ? 4 : 3, choices(h).length());
+                assertEquals(fail, choices(h).has(saveModel ? "actual/model" : "actual/permission"));
+                assertEquals("plan", choices(h).getString("mode")); assertFalse(choices(h).getBoolean("actual/thought"));
+                if (saveModel) assertFalse(choices(h).getBoolean("actual/permission")); else assertEquals("real-model", choices(h).getString("actual/model"));
+                assertEquals("Keep pending and message", h.composer().input.getText().toString());
+                assertEquals("confirmed", state.getJSONArray("config_options").getJSONObject(0).getString("current_value"));
+                assertTrue(h.<View>get("permissionButton").isEnabled()); assertEquals(1, MainActivityGoalTest.ShadowClient.calls.size());
+            }
+        }
+    }
+
+    @Test @Config(shadows = {MainActivityGoalTest.ShadowClient.class, MainActivityGoalTest.ShadowSeq.class})
+    @GraphicsMode(GraphicsMode.Mode.NATIVE) @LooperMode(LooperMode.Mode.PAUSED)
+    public void staleMenusMatchOnlyTheirRecordedPartitionAndClearingRestoresDefaultSend() throws Exception {
+        for (boolean permission : new boolean[] {false, true}) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            catalogAgent(h, true); MainActivityGoalTest.ShadowClient.response = response(mixedCandidate()); h.io.run();
+            if (permission) selectPermissions(h); else selectCandidate(h);
+            h.<JSONArray>get("agents").getJSONObject(0).put("version", "two"); h.call("updateComposer");
+            MainActivityGoalTest.ShadowClient.response = response(new JSONObject("{source:'unavailable',config_options:[]}")); h.io.run();
+            NativeAgentConfigMenu permissionMenu = permissions(h);
+            assertEquals(permission, texts(permissionMenu).contains("Agent settings changed."));
+            assertEquals(permission, hasRow(permissionMenu, "Clear selection"));
+            h.<View>get("modelButton").performClick(); NativeAgentConfigMenu modelMenu = h.get("acpModelMenu");
+            assertEquals(!permission, texts(modelMenu).contains("Agent settings changed."));
+            h.send("Keep stale message"); assertEquals("Keep stale message", h.composer().input.getText().toString());
+            assertTrue(MainActivityGoalTest.ShadowClient.calls.stream().allMatch(call -> call.get(0).equals("GET")));
+            if (permission) row(permissions(h), "Clear selection").performClick(); else row(modelMenu, "Agent default").performClick();
+            assertFalse(acpConfig(h).stale());
+            assertFalse(texts(permissions(h)).contains("Agent settings changed."));
+            h.<View>get("modelButton").performClick(); assertFalse(texts(h.get("acpModelMenu")).contains("Agent settings changed."));
+            h.<JSONArray>get("agents").getJSONObject(0).put("version", "one"); h.call("updateComposer");
+            MainActivityGoalTest.ShadowClient.response = response(mixedCandidate()); h.io.run(); assertEquals(0, choices(h).length());
+            MainActivityGoalTest.ShadowClient.response = response(NativeChatState.copy(h.get("chat"))); h.send("Default send after clear"); complete(h);
+            JSONObject message = new JSONObject(MainActivityGoalTest.ShadowClient.calls.stream().filter(call -> call.get(1).endsWith("/messages")).findFirst().orElseThrow().get(2));
+            assertFalse(message.has("config_options")); assertFalse(message.has("permission_mode"));
+            assertTrue(MainActivityGoalTest.ShadowClient.calls.stream().noneMatch(call -> call.get(1).endsWith("/agent/config") || call.get(1).endsWith("/agent")));
+        }
+    }
+
+    @Test @Config(shadows = {MainActivityGoalTest.ShadowClient.class, MainActivityGoalTest.ShadowSeq.class})
+    @GraphicsMode(GraphicsMode.Mode.NATIVE) @LooperMode(LooperMode.Mode.PAUSED)
+    public void permissionClearIsCompactLocalAndPreservesModelThinkingAndFocus() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(false)) {
+            catalogAgent(h, true); MainActivityGoalTest.ShadowClient.response = response(mixedCandidate()); h.io.run();
+            selectCandidate(h); NativeAgentConfigMenu menu = permissions(h);
+            assertFalse(hasRow(menu, "Clear selection")); selectPermissions(h); menu = permissions(h);
+            View clear = row(menu, "Clear selection"); layout(menu, 302);
+            assertSame(clear, menu.getChildAt(menu.getChildCount() - 1)); assertTrue(clear.getHeight() < 48);
+            assertEquals(1, views(clear, android.widget.TextView.class).size());
+            assertFalse(hasRow(menu, "Agent default")); assertFalse(texts(menu).contains("Settings draft"));
+            View anchor = h.get("permissionButton"); anchor.setFocusableInTouchMode(true); assertTrue(clear.requestFocus()); clear.performClick();
+            assertFalse(h.<NativePopover>get("acpPermissionPopover").isShowing()); assertTrue(anchor.hasFocus());
+            assertEquals(2, choices(h).length()); assertEquals("real-model", choices(h).getString("actual/model"));
+            assertFalse(choices(h).getBoolean("actual/thought")); assertEquals("Default", h.<NativeUi.ChoiceButton>get("permissionButton").label.getText().toString());
+            menu = permissions(h); assertFalse(hasRow(menu, "Clear selection"));
+            assertFalse(row(menu, "Plan execution").isSelected()); assertFalse(row(menu, "Off").isSelected());
+            assertEquals(1, MainActivityGoalTest.ShadowClient.calls.size()); assertTrue(h.io.jobs.isEmpty()); assertNull(h.get("chat"));
+        }
+    }
+
+    @Test @Config(shadows = {MainActivityGoalTest.ShadowClient.class, MainActivityGoalTest.ShadowSeq.class})
+    @GraphicsMode(GraphicsMode.Mode.NATIVE) @LooperMode(LooperMode.Mode.PAUSED)
+    public void modelAndFalseOtherDefaultsResetOnlyTheirLocalIDEvenAfterConnecting() throws Exception {
+        for (boolean connected : new boolean[] {false, true}) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            JSONObject state = connectedModelState("confirmed").put("connected", false);
+            state.getJSONArray("config_options").getJSONObject(0).getJSONArray("options").put(new JSONObject("{value:'real-model',name:'Real model'}"));
+            state.getJSONArray("config_options").put(new JSONObject("{id:'actual/thought',name:'Thinking',category:'thought_level',type:'boolean',current_value:true}"))
+                    .put(new JSONObject("{id:'mode',name:'Execution choice',category:'mode',type:'select',current_value:'default',options:[{value:'plan',name:'Plan execution'}]}"))
+                    .put(new JSONObject("{id:'actual/permission',name:'Agent approval',category:'permissions',type:'boolean',current_value:true}"))
+                    .put(new JSONObject("{id:'custom',name:'Custom flag',category:'other',type:'boolean',current_value:true}"));
+            h.<JSONObject>get("chat").put("agent_state", state); catalogAgent(h, false);
+            selectCandidate(h); NativeAgentConfigMenu config = h.get("acpModelMenu");
+            config.findViewWithTag("config:custom:false").performClick();
+            selectPermissions(h); state.put("connected", connected); h.call("updateComposer");
+            h.<View>get("modelButton").performClick(); NativeAgentConfigMenu menu = h.get("acpModelMenu");
+            View modelDefault = menu.modelChoicesHost.findViewWithTag("config:actual/model:default"); assertNotNull(modelDefault); modelDefault.performClick();
+            assertEquals(4, choices(h).length()); assertFalse(choices(h).has("actual/model"));
+            assertTrue(row(menu, "Confirmed model").isSelected()); assertFalse(hasRow(menu.modelChoicesHost, "Agent default"));
+            View thoughtDefault = menu.findViewWithTag("config:actual/thought:default"); assertNotNull(thoughtDefault); thoughtDefault.performClick();
+            assertEquals(3, choices(h).length()); assertFalse(choices(h).has("actual/thought")); assertTrue(menu.findViewWithTag("config:actual/thought:true").isSelected());
+            assertTrue(menu.findViewWithTag("config:custom:false").isSelected());
+            menu.findViewWithTag("config:custom:default").performClick();
+            assertEquals(2, choices(h).length()); assertFalse(choices(h).has("custom"));
+            assertTrue(menu.findViewWithTag("config:custom:true").isSelected()); assertNull(menu.findViewWithTag("config:custom:default"));
+            assertFalse(hasRow(menu, "Agent default")); assertEquals("plan", choices(h).getString("mode")); assertFalse(choices(h).getBoolean("actual/permission"));
+            assertEquals("confirmed", state.getJSONArray("config_options").getJSONObject(0).getString("current_value"));
+            assertTrue(state.getJSONArray("config_options").getJSONObject(1).getBoolean("current_value"));
+            row(permissions(h), "Clear selection").performClick(); assertEquals(0, choices(h).length());
+            assertFalse(h.<NativePopover>get("acpPermissionPopover").isShowing());
+            assertEquals("default", state.getJSONArray("config_options").getJSONObject(2).getString("current_value"));
+            assertTrue(state.getJSONArray("config_options").getJSONObject(3).getBoolean("current_value"));
+            assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty()); assertTrue(h.io.jobs.isEmpty());
+        }
+    }
+
+    @Test @Config(shadows = {MainActivityGoalTest.ShadowClient.class, MainActivityGoalTest.ShadowSeq.class})
+    @GraphicsMode(GraphicsMode.Mode.NATIVE) @LooperMode(LooperMode.Mode.PAUSED)
+    public void stalePartitionDefaultsDoNotDiscardTheOtherPartitionsOpaqueIDs() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(false)) {
+            catalogAgent(h, true); MainActivityGoalTest.ShadowClient.response = response(mixedCandidate()); h.io.run();
+            selectCandidate(h); selectPermissions(h);
+            h.<JSONArray>get("agents").getJSONObject(0).put("version", "two"); h.call("updateComposer");
+            MainActivityGoalTest.ShadowClient.response = response(new JSONObject("{source:'unavailable',config_options:[]}")); h.io.run();
+            NativeAgentConfigMenu menu = permissions(h);
+            assertEquals(1, views(menu, android.widget.TextView.class).stream().filter(view -> view.getText().toString().equals("Clear selection")).count());
+            row(menu, "Clear selection").performClick();
+            assertFalse(texts(menu).contains("Agent settings changed.")); assertFalse(hasRow(menu, "Clear selection"));
+            assertTrue(acpConfig(h).stale());
+            h.send("Retain message while old model choice needs reset"); assertEquals("Retain message while old model choice needs reset", h.composer().input.getText().toString());
+            h.<View>get("modelButton").performClick(); row(h.get("acpModelMenu"), "Agent default").performClick();
+            assertFalse(acpConfig(h).stale());
+            h.<JSONArray>get("agents").getJSONObject(0).put("version", "one"); assertEquals(0, choices(h).length());
+            assertTrue(MainActivityGoalTest.ShadowClient.calls.stream().allMatch(call -> call.get(0).equals("GET")));
+        }
+    }
+
+    @Test @Config(shadows = {MainActivityGoalTest.ShadowClient.class, MainActivityGoalTest.ShadowSeq.class})
+    @GraphicsMode(GraphicsMode.Mode.NATIVE) @LooperMode(LooperMode.Mode.PAUSED)
+    public void modeOnlyDirectoryKeepsModelDefaultAndPermissionSummaryPrefersPendingMode() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            JSONObject state = new JSONObject("{status:'ready',connected:false,capabilities:{config:true},config_options:[{id:'approval',name:'Approval',category:'permission',type:'select',current_value:'ask',options:[{value:'ask',name:'Confirmed approval'}]},{id:'mode',name:'Execution choice',type:'select',current_value:'default',options:[{value:'plan',name:'Plan execution'},{value:'default',name:'Default execution'}]}]}");
+            h.<JSONObject>get("chat").put("agent_state", state); catalogAgent(h, false);
+            h.<View>get("modelButton").performClick(); NativeAgentModelMenu modelMenu = h.get("modelMenu");
+            assertTrue(row(modelMenu.catalog, "Agent default").isSelected()); assertFalse(hasRow(modelMenu, "Execution choice"));
+            assertFalse(h.<NativeAgentConfigMenu>get("acpModelMenu").hasConfigOptions());
+            NativeAgentConfigMenu menu = permissions(h); row(menu, "Plan execution").performClick();
+            assertEquals("Plan execution", h.<NativeUi.ChoiceButton>get("permissionButton").label.getText().toString());
+            assertEquals("Agent default", h.<NativeUi.ChoiceButton>get("modelButton").label.getText().toString());
+            assertEquals("default", state.getJSONArray("config_options").getJSONObject(1).getString("current_value"));
+            assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty()); assertTrue(h.io.jobs.isEmpty());
+        }
+    }
+
+    @Test @Config(shadows = {MainActivityGoalTest.ShadowClient.class, MainActivityGoalTest.ShadowSeq.class})
+    @GraphicsMode(GraphicsMode.Mode.NATIVE) @LooperMode(LooperMode.Mode.PAUSED)
+    public void partialConnectedCapabilitiesCannotConfigureEvenWithConfirmedDirectoryButCandidatesStayLocal() throws Exception {
+        for (Object capabilities : new Object[] {null, JSONObject.NULL, new JSONObject(), new JSONObject("{config:false}")}) {
+            for (String source : new String[] {"unavailable", "confirmed", "candidate"}) {
+                try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+                    JSONObject state = new JSONObject("{status:'ready',connected:true,config_options:[{id:'model',name:'Agent model',category:'model',type:'select',current_value:'one',options:[{value:'one',name:'One'},{value:'two',name:'Two'}]},{id:'mode',name:'Execution choice',category:'mode',type:'select',current_value:'default',options:[{value:'default',name:'Default execution'},{value:'plan',name:'Plan execution'}]}]}")
+                            .put("capabilities", capabilities);
+                    assertFalse(NativeAcpConfig.confirmed(state)); h.<JSONObject>get("chat").put("agent_state", state);
+                    catalogAgent(h, true);
+                    JSONArray options = source.equals("unavailable") ? new JSONArray() : new JSONArray(state.getJSONArray("config_options").toString());
+                    if (source.equals("candidate")) for (int i = 0; i < options.length(); i++) options.getJSONObject(i).put("current_value", JSONObject.NULL);
+                    JSONObject directory = new JSONObject().put("source", source).put("config_options", options);
+                    MainActivityGoalTest.ShadowClient.response = response(directory); h.io.run();
+                    h.composer().input.setText("Keep partial-state draft"); NativeAgentConfigMenu menu = permissions(h);
+                    if (source.equals("unavailable")) {
+                        assertFalse(hasRow(menu, "Execution choice"));
+                        assertTrue(views(menu, android.widget.TextView.class).stream().anyMatch(view -> view.getText().toString().equals("Configuration not discovered yet")));
+                    } else {
+                        assertFalse(hasRow(menu, "Execution choice")); View plan = row(menu, "Plan execution");
+                        assertEquals(source.equals("candidate"), plan.isEnabled()); plan.performClick();
+                        h.<View>get("modelButton").performClick(); NativeAgentConfigMenu model = h.get("acpModelMenu");
+                        assertFalse(hasRow(model, "Agent model")); View two = row(h.get("modelMenu"), "Two");
+                        assertEquals(source.equals("candidate"), two.isEnabled()); two.performClick();
+                    }
+                    assertTrue(h.io.jobs.isEmpty()); assertEquals(1, MainActivityGoalTest.ShadowClient.calls.size());
+                    assertTrue(MainActivityGoalTest.ShadowClient.calls.stream().noneMatch(call -> call.get(0).equals("POST")));
+                    assertEquals(source.equals("candidate") ? 2 : 0, choices(h).length());
+                    if (source.equals("candidate")) { assertEquals("plan", choices(h).getString("mode")); assertEquals("two", choices(h).getString("model")); }
+                    assertEquals("default", state.getJSONArray("config_options").getJSONObject(1).getString("current_value"));
+                    assertEquals("Keep partial-state draft", h.composer().input.getText().toString()); assertEquals("chat-one", h.<String>get("chatID"));
+                }
+            }
+        }
+    }
+
+    private JSONObject thinkingOption() throws Exception {
+        return new JSONObject("{id:'actual/thought',name:'Depth',category:'thought_level',type:'select',current_value:'amber',options:[{name:'Gentle',value:'violet'},{name:'Balanced',value:'amber'},{name:'Deep',value:'teal'}]}");
+    }
+    private void layout(View view, int width) {
+        view.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        view.layout(0, 0, view.getMeasuredWidth(), view.getMeasuredHeight());
+    }
+    private boolean inside(View view, View ancestor) {
+        for (android.view.ViewParent parent = view.getParent(); parent != null; parent = parent.getParent()) if (parent == ancestor) return true;
+        return false;
+    }
+    private String texts(View view) {
+        return views(view, android.widget.TextView.class).stream().map(text -> text.getText().toString()).collect(java.util.stream.Collectors.joining("\n"));
+    }
+
+    @Test @Config(shadows = {MainActivityGoalTest.ShadowClient.class, MainActivityGoalTest.ShadowSeq.class})
+    @GraphicsMode(GraphicsMode.Mode.NATIVE) @LooperMode(LooperMode.Mode.PAUSED)
+    public void thinkingSliderClearRemovesOnlyItsDraftAndReturnsToCandidateOrConfirmedValue() throws Exception {
+        for (boolean candidate : new boolean[] {true, false}) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(!candidate)) {
+            JSONObject directory = mixedCandidate(), option = thinkingOption(); option.put("current_value", JSONObject.NULL);
+            directory.getJSONArray("config_options").put(1, option);
+            if (!candidate) {
+                JSONArray options = new JSONArray(directory.getJSONArray("config_options").toString());
+                for (int i = 0; i < options.length(); i++) {
+                    JSONObject setting = options.getJSONObject(i);
+                    setting.put("current_value", setting.getString("type").equals("boolean") ? true : setting.getJSONArray("options").getJSONObject(0).getString("value"));
+                }
+                options.getJSONObject(1).put("current_value", "amber");
+                h.<JSONObject>get("chat").put("agent_state", new JSONObject("{status:'ready',connected:false,capabilities:{config:true}}").put("config_options", options));
+            }
+            catalogAgent(h, true); MainActivityGoalTest.ShadowClient.response = response(directory); h.io.run();
+            h.<View>get("modelButton").performClick(); NativeAgentConfigMenu menu = h.get("acpModelMenu");
+            assertFalse(hasRow(menu, "Clear selection")); row(menu, "Real model").performClick();
+            if (candidate) row(menu, "Deep").performClick();
+            else {
+                NativeReasoningSlider slider = views(menu, NativeReasoningSlider.class).get(0);
+                slider.onKeyDown(android.view.KeyEvent.KEYCODE_DPAD_RIGHT, new android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DPAD_RIGHT));
+            }
+            assertEquals("teal", choices(h).getString("actual/thought")); selectPermissions(h);
+            if (!candidate) { h.<JSONObject>get("chat").getJSONObject("agent_state").put("connected", true); h.call("updateComposer"); }
+            h.<View>get("modelButton").performClick(); menu = h.get("acpModelMenu");
+            View clear = row(menu, "Clear selection"); layout(menu, 288); assertTrue(clear.getHeight() < 48);
+            assertEquals(1, views(clear, android.widget.TextView.class).size());
+            NativeReasoningSlider slider = views(menu, NativeReasoningSlider.class).get(0); assertEquals(2, slider.getProgress());
+            clear.performClick(); assertFalse(choices(h).has("actual/thought")); assertEquals(3, choices(h).length());
+            assertEquals("real-model", choices(h).getString("actual/model")); assertEquals("plan", choices(h).getString("mode")); assertFalse(choices(h).getBoolean("actual/permission"));
+            assertFalse(views(menu, View.class).stream().anyMatch(view -> named(view, "Clear selection"))); assertTrue(h.<NativePopover>get("modelPopover").isShowing());
+            if (!candidate) assertTrue(hasRow(h.<NativeAgentModelMenu>get("modelMenu").catalog, "Clear selection"));
+            if (candidate) {
+                assertTrue(views(menu, NativeReasoningSlider.class).isEmpty());
+                assertTrue(menu.findViewWithTag("config:actual/thought:default").isSelected());
+            } else {
+                assertEquals(1, views(menu, NativeReasoningSlider.class).get(0).getProgress());
+                assertEquals("amber", h.<JSONObject>get("chat").getJSONObject("agent_state").getJSONArray("config_options").getJSONObject(1).getString("current_value"));
+            }
+            assertEquals(1, MainActivityGoalTest.ShadowClient.calls.size()); assertTrue(h.io.jobs.isEmpty());
+        }
+    }
+
+    @Test public void localResetActionsKeepBusyDisabledCapabilityAndFailureGuards() throws Exception {
+        NativeUi ui = new NativeUi(RuntimeEnvironment.getApplication(), false, "en");
+        for (NativeAcpConfig.Partition partition : NativeAcpConfig.Partition.values()) {
+            JSONObject state = new JSONObject("{status:'ready',connected:true,capabilities:{config:true}}")
+                    .put("config_options", new JSONArray().put(thinkingOption()).put(new JSONObject("{id:'approval',name:'Approval',category:'permission',type:'boolean',current_value:true}")));
+            JSONObject draft = new JSONObject("{'actual/thought':'teal',approval:false}");
+            List<String> resets = new ArrayList<>(); List<Consumer<Exception>> callbacks = new ArrayList<>(); List<Exception> failures = new ArrayList<>();
+            NativeAgentConfigMenu menu = new NativeAgentConfigMenu(ui, NativePopover.model(ui), "acp:antigravity", partition, state, true,
+                    new NativeAgentConfigMenu.Actions() {
+                        public void change(JSONObject settings, Consumer<Exception> done) { fail("Local clear must not call change"); }
+                        public void resetDraft(String id, Consumer<Exception> done) { resets.add(id); callbacks.add(done); }
+                        public void resetDraft(Consumer<Exception> done) { resets.add("partition"); callbacks.add(done); }
+                    }, failures::add);
+            menu.bind(state, null, draft, false, "", true);
+            if (partition == NativeAcpConfig.Partition.MODEL) {
+                menu.draftStale(true);
+                assertFalse(hasRow(menu, "Clear selection"));
+                assertTrue(hasRow(menu, "Agent default"));
+                menu.draftStale(false);
+            }
+            View clear = row(menu, "Clear selection"); clear.performClick();
+            assertEquals(List.of(partition == NativeAcpConfig.Partition.MODEL ? "actual/thought" : "partition"), resets);
+            assertTrue(texts(menu).contains("Saving…")); assertFalse(row(menu, "Clear selection").isEnabled()); clear.performClick(); assertEquals(1, resets.size());
+            callbacks.get(0).accept(new Exception("Local clear failed"));
+            assertEquals(1, failures.size()); assertTrue(texts(menu).contains("Local clear failed")); assertEquals(2, draft.length());
+            menu.bind(state, null, draft, false, "", false); assertFalse(row(menu, "Clear selection").isEnabled()); row(menu, "Clear selection").performClick(); assertEquals(1, resets.size());
+            state.put("capabilities", new JSONObject("{config:false}"));
+            JSONObject directory = new JSONObject().put("source", "confirmed").put("config_options", state.getJSONArray("config_options"));
+            menu.bind(state, directory, draft, false, "", true); assertFalse(row(menu, "Clear selection").isEnabled()); row(menu, "Clear selection").performClick(); assertEquals(1, resets.size());
+        }
+        JSONObject state = new JSONObject("{status:'ready',capabilities:{config:true}}").put("config_options", new JSONArray().put(thinkingOption()));
+        List<JSONObject> writes = new ArrayList<>(); List<Exception> failures = new ArrayList<>();
+        NativeAgentConfigMenu menu = new NativeAgentConfigMenu(ui, NativePopover.model(ui), "acp:test", NativeAcpConfig.Partition.MODEL, state, true,
+                (settings, done) -> { writes.add(settings); done.accept(null); }, failures::add);
+        menu.bind(state, null, new JSONObject("{'actual/thought':'teal'}"), false, "", true); row(menu, "Clear selection").performClick();
+        assertTrue(writes.isEmpty()); assertEquals(1, failures.size());
+    }
+
+    @Test @Config(shadows = {MainActivityGoalTest.ShadowClient.class, MainActivityGoalTest.ShadowSeq.class})
+    @GraphicsMode(GraphicsMode.Mode.NATIVE) @LooperMode(LooperMode.Mode.PAUSED)
+    public void localIDResetRejectsOldMenuScopeAndCannotInterruptConnectedSave() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            JSONObject state = connectedModelState("confirmed").put("connected", false);
+            h.<JSONObject>get("chat").put("agent_state", state); catalogAgent(h, false);
+            h.call("showModelMenu"); NativeAgentConfigMenu menu = h.get("acpModelMenu"); row(menu, "Other model").performClick();
+            View clear = row(menu, "Clear selection"); int selection = h.get("selectionEpoch"); h.set("selectionEpoch", selection + 1); clear.performClick();
+            assertEquals("other", choices(h).getString("actual/model")); assertTrue(texts(menu).contains("Chat session changed. Try again."));
+            assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty()); assertTrue(h.io.jobs.isEmpty());
+            h.set("selectionEpoch", selection); state.put("connected", true); h.call("updateComposer"); row(menu, "Confirmed model").performClick();
+            assertFalse(row(menu, "Clear selection").isEnabled()); clear.performClick();
+            assertEquals("other", choices(h).getString("actual/model")); assertEquals(1, h.io.jobs.size());
+            MainActivityGoalTest.ShadowClient.response = new JSONObject().put("status", 409).put("body", "{error:'Save failed'}").toString(); h.io.run();
+            assertEquals(1, MainActivityGoalTest.ShadowClient.calls.size());
+            assertEquals("confirmed", new JSONObject(MainActivityGoalTest.ShadowClient.calls.get(0).get(2)).getJSONObject("config_options").getString("actual/model"));
+            assertEquals("other", choices(h).getString("actual/model"));
+        }
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void acpModelRowsUseNativeGeometryNameOnlySelectionAndOnlyRealModelsReplaceDefault() throws Exception {
+        for (boolean dark : new boolean[] {false, true}) {
+            NativeUi ui = new NativeUi(RuntimeEnvironment.getApplication(), dark, "en");
+            JSONObject option = new JSONObject("{id:'actual/model',name:'Repeated model title',category:'model',type:'select',current_value:'real',options:[{value:'real',name:'Same model',description:'Tooltip only'}]}");
+            JSONObject state = new JSONObject("{status:'ready',capabilities:{config:true},cleanup:'process-group-limited'}").put("config_options", new JSONArray().put(option));
+            NativeAgentConfigMenu config = new NativeAgentConfigMenu(ui, NativePopover.model(ui), "acp:antigravity", NativeAcpConfig.Partition.MODEL, state, true,
+                    (settings, done) -> done.accept(null), error -> fail(error.toString()));
+            NativeAgentModelMenu acp = new NativeAgentModelMenu(ui, new JSONArray("[{backend:'acp:antigravity',installed:true,enabled:true}]"), new NativeModelSelection("acp:antigravity", "", ""), "", value -> {});
+            acp.bindACPSettings(config); layout(acp, ui.dp(290));
+            NativeAgentModelMenu nativeMenu = new NativeAgentModelMenu(ui, new JSONArray("[{backend:'codex',installed:true,enabled:true,catalog:{models:[{model:'real',displayName:'Same model',supportedReasoningEfforts:[]}]}}]"), new NativeModelSelection("codex", "real", ""), "", value -> {});
+            layout(nativeMenu, ui.dp(290));
+            View actual = row(acp.catalog, "Same model"), expected = row(nativeMenu.catalog, "Same model");
+            assertTrue(actual.isSelected()); assertFalse(hasRow(acp.catalog, "Agent default")); assertFalse(hasRow(acp, "Repeated model title"));
+            assertEquals(ui.dp(28), actual.getPaddingLeft()); assertEquals(expected.getHeight(), actual.getHeight()); assertEquals(expected.getWidth(), actual.getWidth());
+            assertEquals(1, views(actual, android.widget.TextView.class).size());
+            android.widget.TextView name = views(actual, android.widget.TextView.class).get(0), nativeName = views(expected, android.widget.TextView.class).get(0);
+            assertEquals(12f * ui.context.getResources().getDisplayMetrics().scaledDensity, name.getTextSize(), .01f);
+            assertEquals(nativeName.getLeft(), name.getLeft()); assertEquals(nativeName.getTop(), name.getTop()); assertEquals(nativeName.getHeight(), name.getHeight());
+            android.widget.ImageView check = views(actual, android.widget.ImageView.class).get(0), nativeCheck = views(expected, android.widget.ImageView.class).get(0);
+            assertEquals(ui.dp(14), check.getWidth()); assertEquals(nativeCheck.getLeft(), check.getLeft()); assertEquals(nativeCheck.getTop(), check.getTop());
+            android.graphics.Bitmap bitmap = android.graphics.Bitmap.createBitmap(actual.getWidth(), actual.getHeight(), android.graphics.Bitmap.Config.ARGB_8888);
+            actual.draw(new android.graphics.Canvas(bitmap)); assertEquals(ui.selected, bitmap.getPixel(ui.dp(20), actual.getHeight() / 2)); bitmap.recycle();
+            assertEquals("Tooltip only", actual.getTooltipText());
+            assertFalse(texts(acp).contains("Tooltip only")); assertFalse(texts(acp).contains("Limited process cleanup")); assertFalse(texts(acp).contains("Context is preserved"));
+            assertTrue(actual.createAccessibilityNodeInfo().isCheckable()); assertTrue(actual.createAccessibilityNodeInfo().isChecked());
+            int shortHeight = actual.getHeight();
+            String longName = "A model name with enough words to wrap without clipping the provider supplied name";
+            option.getJSONArray("options").getJSONObject(0).put("name", longName); config.bind(state, true);
+            JSONObject nativeAgent = new JSONObject("{backend:'codex',installed:true,enabled:true,catalog:{models:[{model:'real',supportedReasoningEfforts:[]}]}}");
+            nativeAgent.getJSONObject("catalog").getJSONArray("models").getJSONObject(0).put("displayName", longName);
+            nativeMenu.bindAgents(new JSONArray().put(nativeAgent));
+            layout(acp, ui.dp(290)); layout(nativeMenu, ui.dp(290));
+            actual = row(acp.catalog, longName); expected = row(nativeMenu.catalog, longName);
+            assertTrue(actual.getHeight() > shortHeight); assertEquals(expected.getHeight(), actual.getHeight());
+            assertTrue(views(actual, android.widget.TextView.class).get(0).getLineCount() > 1);
+            assertEquals(longName, views(actual, android.widget.TextView.class).get(0).getText().toString());
+            state.put("config_options", new JSONArray().put(thinkingOption())); config.bind(state, true); acp.refreshACPSettings();
+            assertTrue(row(acp.catalog, "Agent default").isSelected()); assertFalse(views(acp, NativeReasoningSlider.class).isEmpty());
+        }
+    }
+
+    @Test public void thinkingSelectKeepsRealNamesValuesOrderPendingAndUnknownWithoutDefaultingFirst() throws Exception {
+        NativeUi ui = new NativeUi(RuntimeEnvironment.getApplication(), false, "en");
+        for (String mode : new String[] {"confirmed", "pending", "candidate", "unknown", "groups", "single"}) {
+            JSONObject option = thinkingOption();
+            if (mode.equals("candidate")) option.put("current_value", JSONObject.NULL);
+            if (mode.equals("unknown")) option.put("current_value", "not-advertised");
+            if (mode.equals("groups")) { option.getJSONArray("options").getJSONObject(0).put("group", "A"); option.getJSONArray("options").getJSONObject(1).put("group", "B"); }
+            if (mode.equals("single")) option.put("options", new JSONArray().put(option.getJSONArray("options").getJSONObject(1)));
+            JSONObject directory = new JSONObject().put("source", mode.equals("candidate") ? "candidate" : "confirmed").put("config_options", new JSONArray().put(option));
+            NativeAcpConfig.validateDirectoryResponse(directory);
+            JSONObject state = mode.equals("candidate") ? null : new JSONObject("{status:'ready',connected:false,capabilities:{config:true}}").put("config_options", directory.getJSONArray("config_options"));
+            JSONObject draft = mode.equals("pending") ? new JSONObject("{'actual/thought':'teal'}") : new JSONObject();
+            List<JSONObject> writes = new ArrayList<>();
+            NativeAgentConfigMenu config = new NativeAgentConfigMenu(ui, NativePopover.model(ui), "acp:antigravity", NativeAcpConfig.Partition.MODEL, state, true,
+                    (settings, done) -> { writes.add(settings); done.accept(null); }, error -> fail(error.toString()));
+            config.bind(state, directory, draft, false, "", true);
+            List<NativeReasoningSlider> sliders = views(config, NativeReasoningSlider.class);
+            assertTrue(writes.isEmpty());
+            if (mode.equals("confirmed") || mode.equals("pending")) {
+                NativeReasoningSlider slider = sliders.get(0); assertEquals(2, slider.getMax()); assertEquals(mode.equals("pending") ? 2 : 1, slider.getProgress());
+                assertTrue(texts(config).contains(mode.equals("pending") ? "Deep" : "Balanced"));
+                assertTrue(texts(config).contains("Gentle")); assertTrue(texts(config).contains("Deep")); assertEquals("Depth", slider.getContentDescription());
+                if (mode.equals("pending")) { assertEquals("Confirmed: Balanced", slider.getTooltipText()); assertFalse(texts(config).contains("Settings draft")); assertFalse(hasRow(config, "Agent default")); }
+                assertTrue(slider.onKeyDown(android.view.KeyEvent.KEYCODE_DPAD_LEFT, new android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DPAD_LEFT)));
+                assertEquals(mode.equals("pending") ? "amber" : "violet", writes.get(0).getString("actual/thought"));
+            } else {
+                assertTrue(mode, sliders.isEmpty());
+                if (mode.equals("unknown")) { assertTrue(texts(config).contains("Unknown: not-advertised")); assertFalse(row(config, "Gentle").isSelected()); assertFalse(row(config, "Balanced").isSelected()); }
+                if (mode.equals("candidate")) { assertTrue(row(config, "Agent default").isSelected()); assertFalse(row(config, "Gentle").isSelected()); }
+                row(config, mode.equals("single") ? "Balanced" : "Gentle").performClick();
+                assertEquals(mode.equals("single") ? "amber" : "violet", writes.get(0).getString("actual/thought"));
+            }
+            assertEquals(mode.equals("unknown") ? "not-advertised" : mode.equals("candidate") ? JSONObject.NULL : "amber", option.get("current_value"));
+        }
+    }
+
+    @Test @Config(shadows = {MainActivityGoalTest.ShadowClient.class, MainActivityGoalTest.ShadowSeq.class})
+    @GraphicsMode(GraphicsMode.Mode.NATIVE) @LooperMode(LooperMode.Mode.PAUSED)
+    public void thinkingRangeIsOutsideCatalogSubmitsRealValueAndKeepsTheModelMenuOpen() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            JSONObject option = thinkingOption(), state = new JSONObject("{status:'ready',connected:true,capabilities:{config:true}}").put("config_options", new JSONArray().put(option));
+            h.<JSONObject>get("chat").put("agent_state", state); catalogAgent(h, false);
+            h.<View>get("modelButton").performClick(); NativeAgentModelMenu menu = h.get("modelMenu");
+            NativeReasoningSlider slider = views(menu, NativeReasoningSlider.class).get(0);
+            assertFalse(inside(slider, menu.catalog)); assertTrue(row(menu.catalog, "Agent default").isSelected());
+            assertTrue(slider.onKeyDown(android.view.KeyEvent.KEYCODE_DPAD_RIGHT, new android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DPAD_RIGHT)));
+            MainActivityGoalTest.ShadowClient.response = response(state); h.io.run();
+            JSONObject payload = new JSONObject(MainActivityGoalTest.ShadowClient.calls.get(0).get(2));
+            assertEquals(1, payload.length()); assertEquals("teal", payload.getJSONObject("config_options").getString("actual/thought"));
+            assertEquals(1, payload.getJSONObject("config_options").length()); assertEquals("amber", option.getString("current_value"));
+            assertTrue(h.<NativePopover>get("modelPopover").isShowing());
+        }
+    }
+
+    @Test public void genericChoicesKeepLoadingErrorsRetryAndDraftStateVisible() throws Exception {
+        NativeUi ui = new NativeUi(RuntimeEnvironment.getApplication(), false, "en");
+        JSONObject state = new JSONObject("{status:'auth_required',error:'Agent error',capabilities:{config:true},config_options:[{id:'custom',name:'Custom',type:'select',current_value:'a',options:[{name:'A',value:'a'},{name:'B',value:'b'}]}]}");
+        NativeAgentConfigMenu menu = new NativeAgentConfigMenu(ui, NativePopover.model(ui), "acp:test", NativeAcpConfig.Partition.MODEL, state, true,
+                (settings, done) -> done.accept(new Exception("Save failed")), error -> {});
+        menu.bind(state, null, new JSONObject("{custom:'b'}"), true, "Directory failed", true);
+        assertTrue(texts(menu).contains("Custom"));
+        assertTrue(texts(menu).contains("Loading agent settings…")); assertTrue(texts(menu).contains("Directory failed")); assertTrue(texts(menu).contains("Agent error"));
+        assertFalse(texts(menu).contains("Settings draft")); assertTrue(hasRow(menu, "Retry"));
+        row(menu, "B").performClick(); assertTrue(texts(menu).contains("Save failed"));
+    }
+
+    @Test public void unknownConfigTypesKeepMetadataButNeverExposeEditableChoices() throws Exception {
+        NativeUi ui = new NativeUi(RuntimeEnvironment.getApplication(), false, "en");
+        for (String source : new String[] {"candidate", "confirmed"}) {
+            JSONObject option = new JSONObject("{id:'future-setting',name:'Future setting',description:'Future setting metadata',category:'custom',type:'future',options:[{name:'One',value:'one'},{name:'Two',value:'two'}]}")
+                    .put("current_value", source.equals("candidate") ? JSONObject.NULL : "one");
+            JSONObject directory = new JSONObject().put("source", source).put("config_options", new JSONArray().put(option));
+            JSONObject state = new JSONObject("{status:'ready',connected:true,capabilities:{config:true}}");
+            List<JSONObject> writes = new ArrayList<>();
+            NativeAgentConfigMenu menu = new NativeAgentConfigMenu(ui, NativePopover.model(ui), "acp:antigravity", NativeAcpConfig.Partition.MODEL, state, true,
+                    (settings, done) -> { writes.add(settings); done.accept(null); }, error -> fail(error.toString()));
+            menu.bind(state, directory, new JSONObject(), false, "", true);
+            assertEquals(1, NativeAcpConfig.allOptions(state, directory).length());
+            assertTrue(texts(menu).contains("Future setting")); assertTrue(texts(menu).contains("Future setting metadata"));
+            assertFalse(hasRow(menu, "One")); assertFalse(hasRow(menu, "Two")); assertFalse(hasRow(menu, "Agent default"));
+            assertTrue(writes.isEmpty());
+        }
+    }
+
+    @Test public void configurationCatalogValidatesCandidateNullAndEmptySnapshots() throws Exception {
+        JSONObject candidate = candidate();
+        assertSame(candidate, NativeAcpConfig.validateDirectoryResponse(candidate));
+        candidate.getJSONArray("config_options").getJSONObject(1).put("current_value", false);
+        try { NativeAcpConfig.validateDirectoryResponse(candidate); fail(); } catch (java.io.IOException expected) {}
+        assertTrue(NativeChatState.isChatSnapshot(new JSONObject("{id:'empty',turns:[],transcript:{parts:[]},agent_state:{status:'ready'}}")));
+        assertFalse(NativeChatState.isChatSnapshot(new JSONObject("{id:'empty',turns:null,transcript:{parts:[]}}")));
+        assertFalse(NativeChatState.isChatSnapshot(new JSONObject("{id:'empty',turns:[],transcript:{parts:null}}")));
     }
 
     @Test public void metadataRetainsLegacyAgentStateAndReplacesExplicitApproval() throws Exception {
@@ -170,5 +1137,32 @@ public class NativeAgentConfigTest {
         assertEquals("approval", legacy.getJSONObject("agent_state").getJSONObject("pending_approval").getString("id"));
         JSONObject updated = NativeChatState.metadata(legacy, new JSONObject("{id:'chat',updated_at:3,agent_state:{status:'ready'}}"));
         assertFalse(updated.getJSONObject("agent_state").has("pending_approval"));
+    }
+
+    @Test @Config(shadows = {MainActivityGoalTest.ShadowClient.class, MainActivityGoalTest.ShadowSeq.class})
+    @GraphicsMode(GraphicsMode.Mode.NATIVE) @LooperMode(LooperMode.Mode.PAUSED)
+    public void prepareAndClearSettingsSerializeWithActiveSaveAndReleaseOnScopeChange() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            JSONObject state = connectedModelState("confirmed");
+            h.<JSONObject>get("chat").put("agent_state", state); catalogAgent(h, false);
+            NativeAcpConfigController acpConfig = h.get("acpConfig");
+            List<Exception> prepareResults = new ArrayList<>(), clearResults = new ArrayList<>();
+            acpConfig.prepare(prepareResults::add);
+            assertTrue(acpConfig.saving());
+            assertEquals(1, h.io.jobs.size());
+            // prepare 在途时 clearSettings 应被序列化互斥阻止。
+            acpConfig.clearSettings(clearResults::add);
+            assertEquals(1, h.io.jobs.size());
+            assertEquals(1, clearResults.size());
+            assertNotNull(clearResults.get(0));
+            // 在途期间切换 chat 作用域，回复到达后必须释放 active 保存状态且不覆盖新聊天。
+            int epoch = h.get("selectionEpoch");
+            h.set("selectionEpoch", epoch + 1);
+            MainActivityGoalTest.ShadowClient.response = response(state);
+            h.io.run();
+            assertFalse(acpConfig.saving());
+            assertEquals(1, prepareResults.size());
+            assertNotNull(prepareResults.get(0));
+        }
     }
 }

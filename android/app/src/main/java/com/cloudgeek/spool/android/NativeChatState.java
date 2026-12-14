@@ -113,6 +113,14 @@ final class NativeChatState {
     static boolean delegatedChild(JSONObject chat) { return chat != null && "agent_delegation".equals(chat.optString("origin_kind")); }
 
     static boolean canEdit(JSONObject chat) { return capability(chat, "can_edit"); }
+
+    /** REST/SSE 初始化成功前验证快照，空数组是合法状态。 */
+    static boolean isChatSnapshot(JSONObject value) {
+        if (value == null || value.optString("id").isEmpty() || value.optJSONArray("turns") == null) return false;
+        if (!value.has("transcript")) return true;
+        JSONObject transcript = value.optJSONObject("transcript");
+        return transcript != null && transcript.optJSONArray("parts") != null;
+    }
     // ACP 删除只处理 Spool 本地聊天，不能用 Agent 原生 delete 能力代替应用权限。
     static boolean canDelete(JSONObject chat) { return chat != null && (NativeAgentPresentation.isACP(chat.optString("backend"))
             ? chat.optBoolean("can_delete") : chat.optBoolean("can_delete", canEdit(chat))); }
@@ -136,6 +144,7 @@ final class NativeChatState {
         if (next.has("library_mcp_selection")) nullable(result, next, "library_mcp_selection");
         if (next.has("command_results")) nullable(result, next, "command_results");
         if (next.has("agent_state")) nullable(result, next, "agent_state");
+        if (next.has("native_history")) nullable(result, next, "native_history");
         // 缺失兼容旧服务端；显式空字符串清除上一次控制命令的设置。
         for (String key : new String[] {"backend", "model", "reasoning_effort", "permission_mode"})
             if (next.has(key)) nullable(result, next, key);
@@ -163,6 +172,7 @@ final class NativeChatState {
         if (data.has("queued_messages")) nullable(next, data, "queued_messages");
         if (data.has("command_results")) nullable(next, data, "command_results");
         if (data.has("agent_state")) nullable(next, data, "agent_state");
+        if (data.has("native_history")) nullable(next, data, "native_history");
         if (data.has("library_mcp_selection")) nullable(next, data, "library_mcp_selection");
         JSONArray supplied = data.optJSONArray("turns");
         JSONArray turns = supplied == null ? null : slice(supplied, 0, supplied.length());
@@ -193,12 +203,14 @@ final class NativeChatState {
                 for (String key : new String[] {"title", "participants", "kanban_item_ids"}) nullable(next, data, key);
                 if (data.has("library_mcp_selection")) nullable(next, data, "library_mcp_selection");
                 if (data.has("agent_state")) nullable(next, data, "agent_state");
+                if (data.has("native_history")) nullable(next, data, "native_history");
                 copyCapabilities(next, data);
             } else if (kind.equals("turn") && previous.optString("id").equals(chatID)
                     && previous.optDouble("updated_at", 0) <= data.optDouble("updated_at", 0)) {
                 next = shallow(previous);
                 for (String key : new String[] {"title", "backend", "model", "reasoning_effort", "status", "updated_at"}) nullable(next, data, key);
                 if (data.has("agent_state")) nullable(next, data, "agent_state");
+                if (data.has("native_history")) nullable(next, data, "native_history");
             }
             result.put(next);
         }
@@ -265,7 +277,10 @@ final class NativeChatState {
     private static Merge reconcileTracked(JSONObject previous, JSONObject next, boolean tailWindow) {
         if (previous == null || !previous.optString("id").equals(next.optString("id"))) return Merge.all(next);
         if (previous.optDouble("updated_at") > next.optDouble("updated_at")) return Merge.same(previous);
-        if (transcriptSourceChanged(previous, next)) return Merge.all(next);
+        if (!next.has("native_history") && previous.has("native_history")) {
+            next = shallow(next); nullable(next, previous, "native_history");
+        }
+        if (transcriptSourceChanged(previous, next)) return Merge.all(reconcileSourceRenderKeys(previous, next));
         // With no turn ranges, the transcript cannot be rebased; render it as a single row.
         if (tailWindow && array(previous, "turns").length() == 0 && array(next, "turns").length() == 0)
             return equivalent(previous, next) ? Merge.same(previous) : Merge.all(next);
@@ -277,6 +292,37 @@ final class NativeChatState {
     static Merge prependTracked(JSONObject previous, JSONObject page) {
         if (previous == null || !previous.optString("id").equals(page.optString("id")) || transcriptSourceChanged(previous, page)) return Merge.same(previous);
         return mergeTurnsTracked(previous, page, true, false);
+    }
+
+    // 来源切换仍整体替换正文与分页，只保留精确回合身份及同一原生会话的续聊确认 key。
+    private static JSONObject reconcileSourceRenderKeys(JSONObject previous, JSONObject next) {
+        Map<String, JSONObject> byID = new LinkedHashMap<>();
+        JSONArray before = array(previous, "turns"), incoming = array(next, "turns");
+        for (int i = 0; i < before.length(); i++) { JSONObject turn = part(before, i); byID.put(turn.optString("id"), turn); }
+        JSONObject pending = part(before, before.length() - 1), acknowledged = null;
+        JSONObject from = previous.optJSONObject("transcript"), to = next.optJSONObject("transcript");
+        JSONObject oldOrigin = previous.optJSONObject("native_history"), newOrigin = next.optJSONObject("native_history");
+        boolean resuming = previous.optString("backend").equals(next.optString("backend"))
+                && from != null && (from.optString("source").endsWith("-native") || !from.has("source"))
+                && to != null && to.optString("source").equals("acp-spool")
+                && oldOrigin != null && newOrigin != null && !oldOrigin.optString("source_id").isEmpty()
+                && oldOrigin.optString("source_id").equals(newOrigin.optString("source_id"));
+        if (resuming && pending.optString("id").startsWith("pending-")) {
+            for (int i = 0; i < incoming.length(); i++) {
+                JSONObject turn = part(incoming, i); String id = turn.optString("id");
+                if (!id.startsWith("pending-") && !byID.containsKey(id)) acknowledged = turn;
+            }
+        }
+        JSONArray turns = new JSONArray(); boolean changed = false;
+        for (int i = 0; i < incoming.length(); i++) {
+            JSONObject turn = part(incoming, i), old = byID.get(turn.optString("id"));
+            String key = old != null ? old.optString("render_key") : turn == acknowledged ? renderKey(pending) : "";
+            if (!key.isEmpty() && !key.equals(turn.optString("id")) && !key.equals(turn.optString("render_key"))) {
+                turn = put(shallow(turn), "render_key", key); changed = true;
+            }
+            turns.put(turn);
+        }
+        return changed ? put(shallow(next), "turns", turns) : next;
     }
 
     private static Object transcriptSourceID(JSONObject chat) {
@@ -474,5 +520,28 @@ final class NativeChatState {
         for (int i = 0; i < oldTurns.length(); i++) { String id = part(oldTurns, i).optString("id"); oldOrder.add(renamed.containsKey(id) ? renamed.get(id) : id); }
         boolean reordered = !oldOrder.equals(sequence);
         return new Merge(result, changedIDs, reordered, changedIDs.isEmpty() && !reordered && !topChanged(previous, result));
+    }
+
+    static String nativeHistoryStatusKey(JSONObject source) {
+        if (source == null) return "Native history is unavailable";
+        switch (source.optString("status")) {
+            case "complete": return "";
+            case "partial": return "Some history steps could not be read";
+            case "pending": return "Native history is waiting to sync";
+            default: return "Native history is unavailable";
+        }
+    }
+
+    static boolean nativeHistoryNoticeVisible(JSONObject chat) {
+        JSONObject source = chat == null ? null : chat.optJSONObject("native_history");
+        return source != null && ("partial".equals(source.optString("status")) || "unavailable".equals(source.optString("status")));
+    }
+
+    static String nativeHistoryNoticeText(NativeUi ui, JSONObject chat) {
+        JSONObject source = chat == null ? null : chat.optJSONObject("native_history");
+        if (!nativeHistoryNoticeVisible(chat)) return "";
+        return ui.t(nativeHistoryStatusKey(source))
+                + ("partial".equals(source.optString("status")) && source.optInt("skipped_steps") > 0
+                    ? " · " + source.optInt("skipped_steps") : "");
     }
 }

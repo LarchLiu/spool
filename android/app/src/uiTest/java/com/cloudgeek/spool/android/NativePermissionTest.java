@@ -61,6 +61,148 @@ public class NativePermissionTest {
                 item.optBoolean("loading"), item.optBoolean("failed"), choose, retry);
     }
 
+    private View acpRow(View root, String label) {
+        String description = String.valueOf(root.getContentDescription());
+        if (root.isFocusable() && (label.equals(description) || description.startsWith(label + ", "))) return root;
+        if (root instanceof ViewGroup) for (int i = 0; i < ((ViewGroup) root).getChildCount(); i++) {
+            View result = acpRow(((ViewGroup) root).getChildAt(i), label); if (result != null) return result;
+        }
+        return null;
+    }
+    private boolean containsText(View root, String text) {
+        java.util.ArrayList<View> views = new java.util.ArrayList<>(); root.findViewsWithText(views, text, View.FIND_VIEWS_WITH_TEXT); return !views.isEmpty();
+    }
+    private void acp(MainActivityGoalTest.Harness h, boolean catalog) throws Exception {
+        h.set("backend", "acp:antigravity");
+        h.set("agents", new JSONArray().put(new JSONObject("{backend:'acp:antigravity',enabled:true,installed:true}")
+                .put("capabilities", new JSONObject().put("config_catalog", catalog))));
+        h.set("permissionCatalog", null);
+        if (h.<JSONObject>get("chat") != null) h.<JSONObject>get("chat").put("backend", "acp:antigravity");
+        h.call("updateComposer"); Shadows.shadowOf(Looper.getMainLooper()).idle();
+    }
+
+    @Test @Config(sdk = {26, 35}, shadows = {MainActivityGoalTest.ShadowClient.class, MainActivityGoalTest.ShadowSeq.class})
+    @org.robolectric.annotation.LooperMode(org.robolectric.annotation.LooperMode.Mode.PAUSED)
+    public void acpUsesRealPermissionButtonShieldAnchorMutualDismissalAndKeyboardFocus() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(false)) {
+            acp(h, true);
+            MainActivityGoalTest.ShadowClient.response = new JSONObject().put("status", 200).put("body", "{source:'candidate',config_options:[{id:'model',name:'Agent model',type:'select',current_value:null,options:[{value:'one',name:'One'}]},{id:'mode',name:'Execution choice',type:'select',current_value:null,options:[{value:'plan',name:'Plan execution'}]}]}").toString();
+            h.io.run(); NativeUi ui = h.get("ui");
+            NativeUi.ChoiceButton anchor = h.get("permissionButton"), model = h.get("modelButton");
+            assertEquals(View.VISIBLE, anchor.getVisibility()); assertTrue(anchor.permission); assertEquals("shield-question", anchor.kind);
+            assertEquals("Default", anchor.label.getText().toString());
+            int modelIndex = ((ViewGroup) model.getParent()).indexOfChild(model);
+            assertEquals(modelIndex - 1, ((ViewGroup) anchor.getParent()).indexOfChild(anchor));
+            assertTrue(anchor.getRight() <= model.getLeft());
+            model.performClick(); NativePopover modelPopup = h.get("modelPopover"); assertTrue(modelPopup.isShowing());
+            NativeAgentConfigMenu modelContent = h.get("acpModelMenu");
+            anchor.setFocusableInTouchMode(true); assertTrue(anchor.performClick()); Shadows.shadowOf(Looper.getMainLooper()).idle();
+            NativePopover popup = h.get("acpPermissionPopover"); assertTrue(popup.isShowing()); assertFalse(modelPopup.isShowing());
+            assertTrue(anchor.isActivated()); assertFalse(model.isActivated()); assertSame(modelContent, h.get("acpModelMenu"));
+            NativeAgentConfigMenu content = h.get("acpPermissionMenu");
+            assertNull(acpRow(content, "Agent model")); assertNull(acpRow(content, "Execution choice"));
+            assertNotNull(acpRow(content, "Plan execution"));
+            assertFalse(containsText(content, "Execution choice"));
+            assertFalse(containsText(content, "Agent execution mode · Does not change Spool permissions"));
+            assertFalse(containsText(content, "Candidate settings")); assertFalse(containsText(content, "Confirmed agent setting"));
+            NativePopupFrame frame = (NativePopupFrame) popup.panel().getParent();
+            int[] position = new int[2]; anchor.getLocationOnScreen(position);
+            assertEquals(position[0] - ui.dp(35), frame.window.left + frame.panel.left);
+            assertEquals(position[1] - frame.panel.height() - ui.dp(12), frame.window.top + frame.panel.top);
+            Rect viewport = new Rect(); anchor.getWindowVisibleDisplayFrame(viewport);
+            assertEquals(Math.min(ui.dp(320), viewport.width() - ui.dp(48)), frame.panel.width());
+            View execution = acpRow(content, "Plan execution"); assertTrue(execution.requestFocus());
+            assertTrue(frame.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ESCAPE)));
+            assertFalse(popup.isShowing()); assertTrue(anchor.hasFocus()); assertFalse(anchor.isActivated());
+            anchor.performClick(); popup = h.get("acpPermissionPopover"); content = h.get("acpPermissionMenu");
+            acpRow(content, "Plan execution").performClick();
+            assertFalse(popup.isShowing()); assertTrue(anchor.hasFocus());
+            anchor.performClick(); content = h.get("acpPermissionMenu");
+            View selected = acpRow(content, "Plan execution");
+            assertTrue(selected.isSelected()); assertTrue(selected.createAccessibilityNodeInfo().isCheckable()); assertTrue(selected.createAccessibilityNodeInfo().isChecked());
+            assertFalse(containsText(content, "Settings draft")); assertNull(acpRow(content, "Agent default"));
+            anchor.performClick(); popup = h.get("acpPermissionPopover"); model.performClick();
+            assertFalse(popup.isShowing()); assertTrue(h.<NativePopover>get("modelPopover").isShowing());
+            anchor.performClick(); popup = h.get("acpPermissionPopover"); anchor.performClick(); assertFalse(popup.isShowing());
+            assertNull(h.get("permissionMenu")); assertEquals("", h.<String>get("permission"));
+            assertEquals(1, MainActivityGoalTest.ShadowClient.calls.size()); assertTrue(h.io.jobs.isEmpty()); assertNull(h.get("chat"));
+        }
+    }
+
+    @Test @Config(sdk = {26, 35}, shadows = {MainActivityGoalTest.ShadowClient.class, MainActivityGoalTest.ShadowSeq.class})
+    @org.robolectric.annotation.LooperMode(org.robolectric.annotation.LooperMode.Mode.PAUSED)
+    public void coldAndPartialAcpPermissionsUseDefaultAndDiscoveryRetryWithoutNativeModes() throws Exception {
+        for (boolean modern : new boolean[] {false, true}) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            h.<JSONObject>get("chat").put("agent_state", new JSONObject("{status:'not_prepared',capabilities:{},config_options:[]}"));
+            acp(h, modern);
+            if (modern) {
+                MainActivityGoalTest.ShadowClient.response = new JSONObject().put("status", 500).put("body", "{error:'Directory unavailable'}").toString(); h.io.run();
+            }
+            NativeUi.ChoiceButton anchor = h.get("permissionButton"); assertEquals("Default", anchor.label.getText().toString());
+            anchor.performClick(); NativeAgentConfigMenu content = h.get("acpPermissionMenu");
+            assertTrue(containsText(content, "Configuration not discovered yet"));
+            assertFalse(containsText(content, "Permissions are managed by the agent"));
+            assertNull(acpRow(content, "Prepare agent")); assertNull(acpRow(content, "Full access")); assertNull(acpRow(content, "Accept edits"));
+            assertTrue(h.io.jobs.isEmpty()); assertEquals(modern ? 1 : 0, MainActivityGoalTest.ShadowClient.calls.size());
+            if (modern) {
+                assertNotNull(acpRow(content, "Retry")); acpRow(content, "Retry").performClick(); assertEquals(1, h.io.jobs.size());
+                MainActivityGoalTest.ShadowClient.response = new JSONObject().put("status", 200).put("body", "{source:'unavailable',config_options:[]}").toString(); h.io.run();
+                assertNull(acpRow(content, "Retry")); assertTrue(containsText(content, "Configuration not discovered yet"));
+            }
+            assertTrue(MainActivityGoalTest.ShadowClient.calls.stream().allMatch(call -> call.get(0).equals("GET")));
+            assertEquals("chat-one", h.<String>get("chatID"));
+        }
+    }
+
+    @Test @Config(sdk = {26, 35}) public void acpPermissionChoiceMatchesNativeViewGeometryAndKeepsOnlyChoiceDescription() throws Exception {
+        for (boolean dark : new boolean[] {false, true}) {
+            NativeUi ui = new NativeUi(RuntimeEnvironment.getApplication(), dark, "en");
+            String description = NativePermissionMenu.description(ui, "plan");
+            JSONObject option = new JSONObject("{id:'mode',name:'Execution mode',description:'Repeated option description',category:'mode',type:'select',current_value:'plan'}")
+                    .put("options", new JSONArray().put(new JSONObject().put("value", "plan").put("name", "Plan").put("description", description)));
+            JSONObject state = new JSONObject("{status:'ready',capabilities:{config:true},cleanup:'process-group-limited'}").put("config_options", new JSONArray().put(option));
+            NativeAgentConfigMenu acp = new NativeAgentConfigMenu(ui, NativePopover.permission(ui), "acp:antigravity", NativeAcpConfig.Partition.PERMISSION, state, true,
+                    (settings, done) -> done.accept(null), error -> fail(error.toString()));
+            NativePermissionMenu nativeMenu = new NativePermissionMenu(ui, "claude", "plan", new JSONObject("{modes:[{id:'plan',available:true}]}"), false, false, value -> {}, () -> {});
+            layout(acp, ui.dp(302)); layout(nativeMenu, ui.dp(302));
+            ViewGroup actual = (ViewGroup) acpRow(acp, "Plan"), expected = (ViewGroup) nativeMenu.findViewWithTag("option:plan");
+            assertEquals(expected.getWidth(), actual.getWidth()); assertEquals(expected.getHeight(), actual.getHeight());
+            assertEquals(3, actual.getChildCount());
+            for (int i = 0; i < actual.getChildCount(); i++) {
+                View item = actual.getChildAt(i), original = expected.getChildAt(i);
+                assertEquals(original.getLeft(), item.getLeft()); assertEquals(original.getTop(), item.getTop());
+                assertEquals(original.getWidth(), item.getWidth()); assertEquals(original.getHeight(), item.getHeight());
+                if (item instanceof TextView) { assertEquals(((TextView) original).getTextSize(), ((TextView) item).getTextSize(), .01); assertEquals(((TextView) original).getText().toString(), ((TextView) item).getText().toString()); }
+            }
+            assertTrue(actual.createAccessibilityNodeInfo().isCheckable()); assertTrue(actual.createAccessibilityNodeInfo().isChecked());
+            assertTrue(containsText(acp, description)); assertFalse(containsText(acp, "Execution mode")); assertFalse(containsText(acp, "Repeated option description"));
+            assertFalse(containsText(acp, "Limited process cleanup")); assertFalse(containsText(acp, "Detached agent processes"));
+            assertTrue(containsText(acp, "Permissions")); assertTrue(containsText(acp, "Antigravity"));
+        }
+    }
+
+    @Test @Config(sdk = {26, 35}, shadows = {MainActivityGoalTest.ShadowClient.class, MainActivityGoalTest.ShadowSeq.class})
+    @org.robolectric.annotation.LooperMode(org.robolectric.annotation.LooperMode.Mode.PAUSED)
+    public void connectedAcpPermissionSuccessClosesAndFailureKeepsMenuAndError() throws Exception {
+        for (boolean fail : new boolean[] {false, true}) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            JSONObject state = new JSONObject("{status:'ready',connected:true,capabilities:{config:true},config_options:[{id:'mode',name:'Execution mode',category:'mode',type:'select',current_value:'default',options:[{value:'default',name:'Default execution'},{value:'plan',name:'Plan execution'}]}]}");
+            h.<JSONObject>get("chat").put("agent_state", state); acp(h, false);
+            View anchor = h.get("permissionButton"); anchor.setFocusableInTouchMode(true); anchor.performClick();
+            NativePopover popup = h.get("acpPermissionPopover"); NativeAgentConfigMenu content = h.get("acpPermissionMenu");
+            acpRow(content, "Plan execution").performClick(); assertTrue(popup.isShowing());
+            assertTrue(containsText(content, "Saving…"));
+            MainActivityGoalTest.ShadowClient.response = fail ? new JSONObject().put("status", 409).put("body", "{error:'Permission save failed'}").toString()
+                    : new JSONObject().put("status", 200).put("body", state.toString()).toString();
+            h.io.run();
+            assertEquals(fail, popup.isShowing());
+            if (fail) { assertTrue(containsText(content, "Permission save failed")); assertTrue(acpRow(content, "Default execution").isSelected()); }
+            else assertTrue(anchor.hasFocus());
+            JSONObject payload = new JSONObject(MainActivityGoalTest.ShadowClient.calls.get(0).get(2));
+            assertEquals(1, payload.length()); assertEquals("plan", payload.getJSONObject("config_options").getString("mode"));
+            assertFalse(payload.has("permission_mode")); assertEquals(1, MainActivityGoalTest.ShadowClient.calls.size());
+        }
+    }
+
     @Test @Config(sdk = {26, 35}) public void fullAccessRequiresOneExplicitConfirmationAndCanBeCancelledOrDismissed() throws Exception {
         RuntimeEnvironment.setQualifiers("w360dp-h800dp-mdpi");
         try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
@@ -106,7 +248,7 @@ public class NativePermissionTest {
                 tagged(menu, "option:plan").performClick(); assertEquals("plan", chosen.get());
                 assertEquals(ui.t("Auto"), NativePermissionMenu.label(ui, "claude", "auto"));
                 assertEquals(ui.t("Approve for me"), NativePermissionMenu.label(ui, "codex", "auto"));
-                NativePermissionMenu.Option selected = (NativePermissionMenu.Option) tagged(menu, "option:plan");
+                NativePopover.PermissionOption selected = (NativePopover.PermissionOption) tagged(menu, "option:plan");
                 android.view.accessibility.AccessibilityNodeInfo info = selected.createAccessibilityNodeInfo();
                 assertTrue(info.isCheckable()); assertTrue(info.isChecked()); assertEquals("android.widget.Button", info.getClassName().toString());
             }

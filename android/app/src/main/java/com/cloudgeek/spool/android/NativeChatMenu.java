@@ -15,6 +15,13 @@ final class NativeChatMenu {
         boolean canManage();
         default boolean canRename() { return canManage(); }
         default boolean canArchive() { return canManage(); }
+        default boolean canFork() { return false; }
+        default boolean operationsEnabled() { return true; }
+        default void fork() {}
+        default boolean canPrepareAgent() { return false; }
+        default boolean canClearAgentSettings() { return false; }
+        default void prepareAgent(Consumer<Exception> done) {}
+        default void clearAgentSettings(Consumer<Exception> done) {}
         boolean canDelete();
         boolean hasPin();
         void togglePin();
@@ -34,8 +41,19 @@ final class NativeChatMenu {
         this.ui = ui; this.title = title; this.actions = actions; this.failed = failed;
         popup = NativePopover.actions(ui);
         if (actions.canRename()) option("Rename", "pencil", false, this::rename);
+        if (actions.canFork()) popup.actionOption(ui.t("Fork conversation"), "split", false, actions.operationsEnabled(), actions::fork);
         boolean hasPin = actions.hasPin();
         option(hasPin ? "Unpin chat" : "Pin chat", hasPin ? "pin-off" : "pin", false, actions::togglePin);
+        if (actions.canPrepareAgent()) {
+            LinearLayout prepare = popup.selectOption(ui.t("Prepare agent"), ui.t("Prepare creates or resumes an agent session."), false,
+                    () -> { popup.dismiss(); actions.prepareAgent(error -> { if (error != null) failed.accept(error); }); });
+            LinearLayout.LayoutParams icon = new LinearLayout.LayoutParams(ui.dp(15), ui.dp(15)); icon.setMarginEnd(ui.dp(10));
+            prepare.addView(ui.decorativeIcon("refresh", 15), 0, icon);
+            prepare.setMinimumHeight(ui.dp(48)); prepare.setEnabled(actions.operationsEnabled());
+            prepare.setAlpha(prepare.isEnabled() ? 1f : .5f);
+        }
+        if (actions.canClearAgentSettings()) popup.actionOption(ui.t("Clear saved agent settings"), "settings", false,
+                actions.operationsEnabled(), () -> actions.clearAgentSettings(error -> { if (error != null) failed.accept(error); }));
         if (actions.canManage() || actions.canDelete()) {
             View separator = ui.divider();
             separator.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
