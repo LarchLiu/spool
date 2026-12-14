@@ -56,7 +56,11 @@ SSE / WebSocket: agent_profiles=1
 
 真实 session 的 `configOptions` 是权威：select／group／boolean／speed 使用实际 configId 与值，boolean `false` 不能被当成缺省。model／thought level 可映射已有字段，但不使用 native 模型字符或 effort 白名单。Desktop／Web/PWA 与 Android 复用原生选择器的分组、描述和选中语义。失败保留确认值；用户显式确认的选择单独持久保存，重建后重新验证和应用，失效要求重选，不默默改为高权限模式。
 
-`initialize` 不提供完整模型／配置目录。只读目录按当前用户、project／cwd、profile／环境根与版本隔离，复用已确认的安全配置元信息：`source=confirmed` 是当前聊天的确认值；`candidate` 只提供候选，`current_value=null`，不是新会话的当前选择；`unavailable` 返回空数组。客户端只在服务端广告 `config_catalog` 时预取，旧服务端不接收新请求。草稿选择仅保存在本地，首次发送仅在实际有选择时携带 `config_options`，prompt 前按真实返回目录再验证。首次完全没有目录时显示“Agent 默认／配置尚未发现”，仍可直接发送；不为预取偷偷执行 `session/new`。配置变化或 cwd／profile／版本变化使旧候选失效。
+`initialize` 不提供完整模型／配置目录。`GET /api/agents/config` 先检查当前用户在目标项目／聊天的使用权限：草稿需要创建权限，已有聊天需要控制权限。安全候选 schema 属于 Agent，不按来源用户或来源项目访问权限隔离；优先级为当前聊天的有效确认目录（`source=confirmed`）→ 同 project／cwd 作用域的最新有效候选 → 同一有效 Antigravity profile／环境根与版本的跨项目／worktree／cwd 最新有效候选。候选始终整份复用同一次 `config_options` 快照，模型、thought level、speed、权限和执行 mode 一起刷新，不拼接不同旧目录；`source=candidate` 的所有 `current_value` 均为 `null`，不共享来源选择、正文、账号、路径或来源身份，也不代表新会话的当前配置／全局默认。`scope` 始终是目标执行作用域的不透明指纹，不是来源指纹；没有有效快照时 `unavailable` 返回空数组。
+
+每份来源快照仍须通过状态与作用域记录的 generation 匹配，并以当前 profile／环境根／版本、来源项目及实际 local／worktree／项目目录重算完整 fingerprint。管理员改 profile／环境根／版本、来源目录移动／消失／失效均不能继续复用旧缓存；旧连接的后续更新不能把旧目录重新标成新作用域，须由新的真实连接重新确认。目标 cwd 变化会改变目标 `scope`，此时可重新取得有效来源的候选，不继承旧确认值。该接口不借用宿主管理页的全局 `cached_models`，也不 prepare 或执行 `session/new`。
+
+客户端只在服务端广告 `config_catalog` 时预取，旧服务端不接收新请求。草稿选择仅保存在本地，首次发送仅在实际有选择时携带 `config_options`，prompt 前按真实返回目录再验证。首次完全没有目录时显示“Agent 默认／配置尚未发现”，仍可直接发送；不为预取偷偷执行 `session/new`。配置变化或 cwd／profile／版本变化使旧候选失效。
 
 Desktop 本机 Agent 设置页只读展示一份 Agent 级缓存模型列表，取最新有效的真实目录并按模型 ID 去重，不按项目、操作者或 cwd 分组，也不合并陈旧目录。后续真实会话返回新目录时更新展示；缓存不是当前会话的选择或全局默认模型。没有缓存时显示空状态，不启动 Agent 或创建探测会话。Web/PWA 与 Android 不新增同款本机管理页。
 

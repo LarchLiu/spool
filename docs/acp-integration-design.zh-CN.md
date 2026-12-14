@@ -137,7 +137,7 @@ SDK 是父子拓扑与 child mutation 门控的唯一来源：先宣告 child，
 
 - 注册表只注册默认关闭的内置 `acp:antigravity`；格式合法不等于 registered／enabled／installed。发现只做有界 initialize，不创建／恢复项目 session。
 - 新客户端使用 `X-Spool-Client-Capabilities: agent-profiles-v1`，SSE／WS 使用 `agent_profiles=1`；响应设置 Vary。旧客户端只收到 native 可操作目录／导航／聊天，直接访问 ACP 返回 `409 agent_profiles_required`。标识不是权限凭证。
-- `GET /api/chats/:id/agent` 只读状态；`config_catalog` 门控 `GET /api/agents/config`，按用户／project／cwd／profile／版本预取已确认目录或无当前值的候选。冷目录显示 Agent 默认，可直接发送；不以隐式 prepare 获取目录。`POST /agent` 与 `/agent/config` 经严格 JSON、CSRF、CanControl 后显式准备／恢复／配置，准备与清除保存配置置于已有聊天标题菜单，不在正文／草稿常驻连接管理区域；模型／thought／speed 在模型菜单，权限配置／执行 mode 使用独立权限入口，复用 native 的位置、盾牌和弹层；两个入口共享目录与完整草稿，分区操作不清除另一分区选择。空／默认新字段省略；boolean false 保留。
+- `GET /api/chats/:id/agent` 只读状态；`config_catalog` 门控 `GET /api/agents/config`，当前用户须有目标项目的创建权或目标聊天的控制权。优先当前聊天有效确认目录、同 project／cwd 作用域候选，再回退同一有效 profile／环境根与版本的跨用户／跨项目／cwd 候选；候选只共享完整 schema，所有当前值为 null，不要求访问来源聊天。冷目录显示 Agent 默认，可直接发送；不以隐式 prepare 获取目录。`POST /agent` 与 `/agent/config` 经严格 JSON、CSRF、CanControl 后显式准备／恢复／配置，准备与清除保存配置置于已有聊天标题菜单，不在正文／草稿常驻连接管理区域；模型／thought／speed 在模型菜单，权限配置／执行 mode 使用独立权限入口，复用 native 的位置、盾牌和弹层；两个入口共享目录与完整草稿，分区操作不清除另一分区选择。空／默认新字段省略；boolean false 保留。
 - agy 原始 Local 会话按项目／来源实际控制权限直接继续原 chat/native ID，不强制绑定个人行。读历史保持无 CLI；发送／准备复核来源身份与登录，不能回退新会话。同来源两入口互斥执行；导航在当前查看者可见的完整来源匹配下抑制副入口，不删除原始记录。零回合 prepared session 保持合法空数组合同，首次客户端快照须统一验证。
 - Spool 自身 HTTP MCP 每轮新令牌，准备时仅握手，prompt 提交前复核再激活，结束永久撤销。agy 接入 stdio／HTTP／SSE ChatLibrary MCP，分别由 `library_stdio`／`library_mcp`／`library_sse` 门控；第三方凭据不使用 Spool bearer，不受 Code Mode 审批约束。`library_skills` 只开放 Spool MCP-backed 按需 loader，不冒充 agy 原生 discovery；未知／失效选择发送前拒绝，不静默丢弃。
 - 本地 delete 先 `StopAndWait` 确认清理，只删除 Spool 记录，不承诺删除 Agent 原生存档。rename 等待 SDK 确认；fork 创建新 native ID 并独立验证，只复制必要元信息。三端入口统一在回复下方；Local 会话也按来源控制与项目创建权限开放。agy AIR 回复 fork 要求运行版本至少 1.5.28 和真实 step 锚点；调用过子智能体时只开放末尾完整 fork。agy rewind=false，三端按能力隐藏；native archive／转换、通用 cursor fork、原生 audio、steering 和强制只读工作流未开放。
@@ -290,7 +290,11 @@ subagents 使用明确的状态契约和独立观察器，而不是依据一段�
 
 config options 保存 option ID、value、类别、候选项、当前值及作用域。model／thought level／speed 投影到模型选择器，权限配置与执行 mode 展示在独立权限入口，未知配置保留为 Other settings。模型与权限复用各自原生选项行；thought level 的 select 使用列表外的等级区域，以真实 choice name／value／顺序驱动，不移植 native effort 枚举，不将缺失或未知值自动选为首档；boolean 与分组仍按真实 schema 展示。正常模型／thinking／权限菜单不显示顶部“设置草稿 → Agent 默认”，聚焦选项，不堆叠说明或清理风险提示，不新增折叠说明区。权限只展示真实 choices；未选摘要为 Default，不假选默认项；真实 Default 使用原 config ID／value，stale 的“清除选择”仅清本地权限草稿；必要状态简洁展示，权限选择成功关闭、失败保持。category 优先，缺失／other 时只能由有官方契约证据的精确 profile＋ID 适配，不从任意名称、描述或值猜权限。两个入口只过滤展示，共享完整目录、待提交选择与确认值；分区保存或恢复默认不能丢弃其他分区。执行 mode 仍是 Agent 行为，不命名成宿主权限，也不转换为 native permission_mode。
 
-按当前 session 返回的值校验并等待 Agent 确认后更新 UI。模型／选项目录缓存按 profile、项目 cwd、认证上下文和配置修订隔离；全局 catalog 只提供候选或历史快照，不能覆盖项目／会话的实际目录。Desktop 私有本机设置快照为每个 Agent 提供一份最新有效的缓存模型列表，按真实模型 ID 去重，不按项目分组，也不合并旧目录。真实会话返回新目录后更新缓存展示；快照仅包含模型 value／name／group，不返回项目、操作者、cwd、会话 ID、确认值、正文或凭据，不设置全局默认模型；普通 HTTP Agent 目录不附加这些宿主数据。Web/PWA 与 Android 不新增本机管理页。全局发现不在任意目录偷偷创建会话以获取配置。
+按当前 session 返回的值校验并等待 Agent 确认后更新 UI。只读配置目录首先验证当前用户在**目标**项目的创建权限或目标聊天的控制权限；来源的安全 schema 是 Agent 级候选，可跨用户、项目及 cwd 复用，不以来源聊天可见性作为隔离条件。检索顺序为当前聊天的有效 `confirmed` → 同 project／cwd 作用域最新有效 `candidate` → 同一有效 Antigravity profile／环境根及版本的跨项目／worktree／cwd 最新有效 `candidate`。候选整份选取一个 `config_options` 快照，model／thought level／speed／permission／mode 同步更新，不能从其它旧快照补齐字段；所有 `current_value=null`，不共享来源当前选择、正文、账号、路径或来源身份。返回的 `scope` 始终绑定目标执行作用域，不能使用来源 fingerprint；没有有效快照则返回 `unavailable` 和空数组。该行为不改变既有 API 请求 schema。
+
+每份来源缓存仍以 `acp_config_scope` 与状态正文的 generation 一致为前提，按当前 profile／环境根／版本及来源项目、实际 local／worktree／项目目录重算完整 fingerprint。来源目录移动、消失或失效，管理员修改 profile／环境根／版本，或 generation 不匹配时均拒绝旧快照；旧连接后续事件不能重贴新作用域，需新的真实连接重新确认。目标 cwd 变化使目标 `scope` 改变，只能重新取候选，不能沿用旧确认值。候选不覆盖真实会话目录，发送前仍按会话真实返回值重新验证；目录读取不 prepare、new／load／resume session，也不借用只含模型的宿主管理 `cached_models`。
+
+Desktop 私有本机设置快照另外为每个 Agent 提供一份最新有效的缓存模型列表，按真实模型 ID 去重，不按项目分组，也不合并旧目录。真实会话返回新目录后更新缓存展示；快照仅包含模型 value／name／group，不返回项目、操作者、cwd、会话 ID、确认值、正文或凭据，不设置全局默认模型；普通 HTTP Agent 目录不附加这些宿主数据。Web/PWA 与 Android 不新增本机管理页。全局发现不在任意目录偷偷创建会话以获取配置。
 
 恢复时重新验证旧值；选项移除或改名明确提示，不能静默选择更高权限。空目录、尚未发现、认证缺失和发现失败必须区分。
 

@@ -76,7 +76,10 @@ func acpConfigScopeFingerprint(profile agent.ACPProfile, version, project, direc
 	if err != nil {
 		return "", ""
 	}
-	cwd := canonicalDirectory(directory)
+	cwd, err := agent.WorkingDirectory(directory)
+	if err != nil {
+		return "", ""
+	}
 	value, err := json.Marshal(struct {
 		Profile, Version, Project, Directory string
 	}{fingerprint, version, project, cwd})
@@ -194,6 +197,10 @@ func (s *Store) acpConfigurationCatalog(user string, chat chatmodel.Session) (ac
 	if chat.Backend != chatmodel.BackendAntigravity {
 		return result, nil
 	}
+	// 用户决定是否可在目标作用域使用配置，不隔离 Agent 的候选 schema。
+	if chat.ID == "" && !s.CanCreateChat(user, chat.ProjectID) || chat.ID != "" && !s.CanControlChat(user, chat.ID) {
+		return result, nil
+	}
 	profile, version, ok, err := s.antigravityAgentProfile()
 	if err != nil || !ok {
 		return result, err
@@ -207,47 +214,47 @@ func (s *Store) acpConfigurationCatalog(user string, chat chatmodel.Session) (ac
 	if fingerprint == "" {
 		return result, nil
 	}
-	// 当前聊天优先；候选仅取当前用户自己的同作用域聊天，不泄露共享用户配置。
-	rows, err := s.db.Query(`SELECT s.id,a.body FROM acp_config_scope c JOIN sessions s ON s.id=c.chat_id JOIN acp_chat_state a ON a.chat_id=s.id AND a.generation=c.generation WHERE c.fingerprint=? AND s.project_id=? AND s.backend=? AND (s.id=? OR s.user_id=?) ORDER BY CASE WHEN s.id=? THEN 0 ELSE 1 END,s.updated_at DESC,s.id LIMIT 64`, fingerprint, chat.ProjectID, chat.Backend, chat.ID, user, chat.ID)
+	// 当前聊天确认值 > 同作用域候选 > 跨项目／cwd 的最新有效候选。
+	// 候选 schema 可跨用户共享；来源选择与正文不随目录返回。
+	rows, err := s.db.Query(`SELECT s.id,COALESCE(s.project_id,''),
+		CASE WHEN l.session_id IS NOT NULL THEN COALESCE(l.directory,'') ELSE COALESCE(w.directory,p.path,'') END,
+		c.fingerprint,a.body
+		FROM acp_config_scope c
+		JOIN sessions s ON s.id=c.chat_id
+		JOIN acp_chat_state a ON a.chat_id=s.id AND a.generation=c.generation
+		LEFT JOIN local_sessions l ON l.session_id=s.id
+		LEFT JOIN session_workspaces w ON w.session_id=s.id
+		LEFT JOIN projects p ON p.id=s.project_id
+		WHERE s.backend=?
+		ORDER BY CASE WHEN s.id=? THEN 0 WHEN c.fingerprint=? THEN 1 ELSE 2 END,s.updated_at DESC,s.id`, chat.Backend, chat.ID, fingerprint)
 	if err != nil {
 		return result, err
 	}
-	type entry struct{ id, body string }
-	entries := []entry{}
+	defer rows.Close()
+	type directoryScope struct{ project, directory string }
+	// 只在本次读取内复用指纹（包括失败）；同作用域的每份正文仍须独立检查。
+	current := map[directoryScope]string{{chat.ProjectID, directory}: fingerprint}
 	for rows.Next() {
-		var value entry
-		if err = rows.Scan(&value.id, &value.body); err != nil {
-			rows.Close()
+		var id, project, directory, savedFingerprint, body string
+		if err = rows.Scan(&id, &project, &directory, &savedFingerprint, &body); err != nil {
 			return result, err
 		}
-		entries = append(entries, value)
-	}
-	err = rows.Err()
-	rows.Close()
-	if err != nil {
-		return result, err
-	}
-	for _, value := range entries {
-		if !s.CanAccessChat(user, value.id) {
-			continue
+		// 以来源自身的当前目录验证旧指纹，不能把来源指纹冒充目标 scope。
+		key := directoryScope{project, directory}
+		currentFP, cached := current[key]
+		if !cached {
+			currentFP, _ = acpConfigScopeFingerprint(profile, version, project, directory)
+			current[key] = currentFP
 		}
-		current, exists := s.getSession(value.id)
-		if !exists {
-			continue
-		}
-		currentDir, e := s.sessionDirectory(current)
-		if e != nil {
-			continue
-		}
-		if currentFP, _ := acpConfigScopeFingerprint(profile, version, current.ProjectID, currentDir); currentFP != fingerprint {
+		if currentFP == "" || currentFP != savedFingerprint || id == chat.ID && currentFP != fingerprint {
 			continue
 		}
 		var state chatmodel.AgentState
-		if json.Unmarshal([]byte(value.body), &state) != nil || !state.Capabilities.Config || len(state.ConfigOptions) == 0 {
+		if json.Unmarshal([]byte(body), &state) != nil || !state.Capabilities.Config || len(state.ConfigOptions) == 0 {
 			continue
 		}
 		result.Source, result.ConfigOptions = "confirmed", state.ConfigOptions
-		if value.id != chat.ID {
+		if id != chat.ID {
 			result.Source = "candidate"
 			for i := range result.ConfigOptions {
 				result.ConfigOptions[i].CurrentValue = nil
@@ -255,7 +262,7 @@ func (s *Store) acpConfigurationCatalog(user string, chat chatmodel.Session) (ac
 		}
 		return result, nil
 	}
-	return result, nil
+	return result, rows.Err()
 }
 
 func (a *App) acpConfigCatalogResponse(w http.ResponseWriter, r *http.Request, user string) {
