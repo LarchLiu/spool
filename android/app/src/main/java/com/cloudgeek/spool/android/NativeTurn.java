@@ -28,6 +28,7 @@ final class NativeTurn extends LinearLayout {
     private Runnable activityRowsChanged;
     private Runnable forkAction;
     private boolean forkDisabled;
+    private String forkLabel = "Fork from here";
 
     NativeTurn(NativeUi ui, JSONArray parts, int start, int end, JSONObject turn,
             boolean chinese, Consumer<String> open) {
@@ -106,6 +107,7 @@ final class NativeTurn extends LinearLayout {
             message.bindSource(value.answer); message.bindActions(value.actions);
             message.footer.bindTimestamp(current.optLong("finished_at"));
             message.footer.fork(running ? null : forkAction, forkDisabled);
+            message.footer.forkLabel(forkLabel);
         } else if (value.answer.isEmpty() && value.actions.length() > 0 && activityRowsChanged == null) {
             NativeTurnActions audit = (NativeTurnActions) children.use("actions", "actions", () -> new NativeTurnActions(ui));
             audit.bind(value.actions);
@@ -124,6 +126,12 @@ final class NativeTurn extends LinearLayout {
         forkAction = action; forkDisabled = disabled;
         for (int i = 0; i < getChildCount(); i++) if (getChildAt(i) instanceof NativeMessage)
             ((NativeMessage) getChildAt(i)).footer.fork(running ? null : action, disabled);
+    }
+
+    void forkLabel(String label) {
+        forkLabel = label;
+        for (int i = 0; i < getChildCount(); i++) if (getChildAt(i) instanceof NativeMessage)
+            ((NativeMessage) getChildAt(i)).footer.forkLabel(label);
     }
 
     void activityRowsChanged(Runnable changed) {

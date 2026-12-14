@@ -18,6 +18,7 @@ type AgentCapabilities struct {
 	Media         bool `json:"media"`
 	Steering      bool `json:"steering"`
 	Fork          bool `json:"fork"`
+	ForkFromReply bool `json:"fork_from_reply,omitempty"`
 	LibraryMCP    bool `json:"library_mcp,omitempty"`
 	LibraryStdio  bool `json:"library_stdio,omitempty"`
 	LibrarySSE    bool `json:"library_sse,omitempty"`

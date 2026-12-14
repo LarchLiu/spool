@@ -1168,3 +1168,30 @@ func TestAntigravityHistoryMediaBudgetKeepsSubsequentTurnsAndSlotPairing(t *test
 		t.Fatalf("expected unknown media tag to remain forward-compatible complete history, got status=%s skipped=%d err=%v", compatHist.Status, compatHist.SkippedSteps, err)
 	}
 }
+
+func TestAntigravityHistoryForkUsesRealLastStepIndex(t *testing.T) {
+	_, path, _, db := agyTestHistory(t, "fork-anchors")
+	tool := agyTestProto(agyTestProtoText(1, "late-call"), agyTestProtoText(2, "run_command"), agyTestProtoText(3, `{}`))
+	rows := map[int64][]byte{
+		0:  agyTestStep(19, agyTestProtoText(1, "one")),
+		1:  {0xff, 0xff},
+		2:  agyTestStep(20, agyTestProtoBytes(7, tool)),
+		8:  agyTestStep(20, agyTestProtoText(1, "first reply")),
+		10: agyTestStep(19, agyTestProtoText(1, "two")),
+		17: agyTestStep(20, agyTestProtoText(1, "second reply")),
+		18: agyTestProto(agyTestProtoInteger(4, 3), agyTestProtoBytes(5, agyTestProtoBytes(4, tool)), agyTestProtoBytes(28, agyTestProtoText(4, "late output"))),
+	}
+	for idx, payload := range rows {
+		agyTestExec(t, db, `INSERT INTO steps VALUES(?,?)`, idx, payload)
+	}
+	history, err := ReadAntigravityHistory(t.Context(), path)
+	if err != nil || len(history.Turns) != 2 || history.Turns[0].ForkMessageID != "step-8" || history.Turns[1].ForkMessageID != "step-17" {
+		t.Fatal(history, err)
+	}
+	call := agyTestProto(agyTestProtoText(1, "child-call"), agyTestProtoText(2, "invoke_subagent"), agyTestProtoText(3, `{}`))
+	agyTestExec(t, db, `INSERT INTO steps VALUES(?,?)`, 19, agyTestStep(20, agyTestProtoBytes(7, call)))
+	history, err = ReadAntigravityHistory(t.Context(), path)
+	if err != nil || !history.InvokedSubagents || history.Turns[1].ForkMessageID != "step-19" {
+		t.Fatal(history, err)
+	}
+}

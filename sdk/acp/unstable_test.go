@@ -357,3 +357,25 @@ func TestUnstableForkIsExplicitNewSession(t *testing.T) {
 	default:
 	}
 }
+
+func TestUnstableForkPreservesExtensionMetadata(t *testing.T) {
+	p := newFeaturePeer(t, func(c *acp.Client) { acp.NewUnstableClient(c, nil) }, func(_ *featurePeer, m clientMessage) any { return acp.NewSessionResult{SessionID: "forked"} })
+	p.client.InitializeResult.AgentCapabilities.SessionCapabilities.UnstableFork = &acp.Capability{}
+	meta := json.RawMessage(`{"jetbrains":{"air":{"fork":{"version":1,"messageId":"step-7"}}}}`)
+	if _, err := p.client.Unstable.Fork(t.Context(), acp.UnstableForkParams{SessionID: "root", CWD: "/fixture", Meta: meta}); err != nil {
+		t.Fatal(err)
+	}
+	frame := decodeMap(t, p.next(t, "session/fork").Params)
+	var got any
+	if json.Unmarshal(frame["_meta"], &got) != nil {
+		t.Fatal(frame)
+	}
+	var want any
+	_ = json.Unmarshal(meta, &want)
+	if !reflect.DeepEqual(got, want) {
+		t.Fatal(got)
+	}
+	if _, ok := frame["cursorId"]; ok {
+		t.Fatal("metadata manufactured a cursor")
+	}
+}

@@ -2,6 +2,7 @@ package agent
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"os"
@@ -43,7 +44,7 @@ func TestACPOperationsAgentHelper(t *testing.T) {
 		_, _ = log.Write(append(append([]byte(nil), scanner.Bytes()...), '\n'))
 		switch request.Method {
 		case "initialize":
-			response(request.ID, map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{"loadSession": true, "sessionCapabilities": map[string]any{"title": map[string]any{}, "fork": map[string]any{}}}, "authMethods": []any{}})
+			response(request.ID, map[string]any{"protocolVersion": 1, "agentInfo": map[string]any{"name": "agy-fixture", "version": os.Getenv("SPOOL_TEST_ACP_AGENT_VERSION")}, "agentCapabilities": map[string]any{"loadSession": true, "sessionCapabilities": map[string]any{"title": map[string]any{}, "fork": map[string]any{}}}, "authMethods": []any{}})
 		case "session/new":
 			response(request.ID, map[string]any{"sessionId": "root:/opaque", "configOptions": []any{}})
 		case "session/load":
@@ -119,5 +120,58 @@ func TestACPOperationsRenameAndFullForkWithoutPrompt(t *testing.T) {
 	request.TurnID = "middle-turn"
 	if _, err = runner.ForkACP(t.Context(), request); err == nil {
 		t.Fatal("middle-turn fork accepted")
+	}
+}
+
+func TestACPOperationsAntigravityAIRReplyForkVersionAndWire(t *testing.T) {
+	for _, version := range []string{"1.5.28", "1.5.30", "1.5.27", "", "unknown", "1.5.28-beta.1"} {
+		t.Run(version, func(t *testing.T) {
+			request, profile := acpOperationsFixture(t, "SPOOL_TEST_ACP_AGENT_VERSION="+version)
+			request.NativeSessionID, request.ForkThroughTurn = "root:/opaque", "step-13"
+			runner := acpTestRunner(t, profile)
+			fork, err := runner.ForkACP(t.Context(), request)
+			supported := version == "1.5.28" || version == "1.5.30"
+			if supported && (err != nil || fork.ID == "") {
+				t.Fatal(fork, err)
+			}
+			if !supported && !errors.Is(err, ErrACPReplyForkUnavailable) {
+				t.Fatal("unsafe version accepted", err)
+			}
+			data, err := os.ReadFile(filepath.Join(request.WorkingDirectory, "operations.jsonl"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			found := false
+			for _, line := range bytes.Split(data, []byte("\n")) {
+				var frame struct {
+					Method string
+					Params map[string]json.RawMessage
+				}
+				if json.Unmarshal(line, &frame) != nil || frame.Method != "session/fork" {
+					continue
+				}
+				found = true
+				var got any
+				if json.Unmarshal(frame.Params["_meta"], &got) != nil {
+					t.Fatal("missing AIR fork anchor")
+				}
+				want := map[string]any{"jetbrains": map[string]any{"air": map[string]any{"fork": map[string]any{"version": float64(1), "messageId": "step-13"}}}}
+				if !reflect.DeepEqual(got, want) {
+					t.Fatal(got)
+				}
+				if len(frame.Params["cursorId"]) != 0 {
+					t.Fatal("AIR anchor was treated as a cursor")
+				}
+			}
+			if found != supported {
+				t.Fatal("version gate did not guard remote fork", found)
+			}
+			if !supported {
+				request.ForkThroughTurn = ""
+				if _, err := runner.ForkACP(t.Context(), request); err != nil {
+					t.Fatal("tail fork requires no version", err)
+				}
+			}
+		})
 	}
 }

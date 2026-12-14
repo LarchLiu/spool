@@ -2,7 +2,7 @@ import type { AvatarConfig } from "./avatar";
 import type { NamedPerson } from "./user-name";
 
 export type Backend = "codex" | "claude" | `acp:${string}`;
-export type AgentCapabilities = { config?: boolean; config_catalog?: boolean; resume?: boolean; rename?: boolean; delete?: boolean; mcp?: boolean; media?: boolean; steering?: boolean; fork?: boolean; history_bind?: boolean; library_mcp?: boolean; library_stdio?: boolean; library_sse?: boolean; library_skills?: boolean };
+export type AgentCapabilities = { config?: boolean; config_catalog?: boolean; resume?: boolean; rename?: boolean; delete?: boolean; mcp?: boolean; media?: boolean; steering?: boolean; fork?: boolean; fork_from_reply?: boolean; history_bind?: boolean; library_mcp?: boolean; library_stdio?: boolean; library_sse?: boolean; library_skills?: boolean };
 export type ACPConfigOption = { id: string; name: string; description?: string; category?: string; type: string; current_value: string | boolean | null; options?: { value: string; name: string; group?: string; description?: string }[] };
 export type ACPConfigCatalog = { source: "confirmed" | "candidate" | "unavailable"; config_options: ACPConfigOption[]; scope?: string };
 export type ACPConfigSelection = { backend: Backend; scope?: string; values: Record<string, string | boolean> };
@@ -316,6 +316,7 @@ export type Transcript = {
 };
 export type Turn = {
   id: string;
+  fork_mode?: "reply" | "session";
   // Client-only identity retained when optimistic/live IDs become server/native IDs.
   render_key?: string;
   user_id?: string;

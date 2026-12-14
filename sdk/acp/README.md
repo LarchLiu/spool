@@ -37,7 +37,7 @@
 | 标题、select／boolean／speed | typed setter／状态 | 可信 Go 配置／调用 | 动态配置；rename 未开放 |
 | auth status／logout | 显式 typed 方法 | 仅按需 status，不自动登录／退出 | 安全的认证需要状态 |
 | 子 Agent、会话间消息、session 工具引用 | 状态树、partial 合并、受限 mutation | 稳定 chat hooks 与跨 Run 归属 | 共享任务卡与独立后台审批 |
-| quota／options／cursor／fork／rewind | 显式 unstable facade；rewind 需历史协调器 | 不启用 | 未开放 |
+| quota／options／cursor／fork／rewind | 显式 unstable facade；fork 保留 `_meta`，rewind 需历史协调器 | 完整 fork 与 agy 专属 AIR 回复分叉；其余不启用 | 回复底部分叉入口；通用 cursor／rewind 未开放 |
 
 能力声明默认仍为空，不因版本号或存在类型就声明 plan／subagents／boolean／rewind。
 
@@ -125,7 +125,7 @@ session, err := client.NewSession(ctx, cwd, servers)
 - `SetSessionConfigOption` 按实际 configId 操作。select 发送字符串且省略 type；boolean 必须显式声明支持并发送 `type:"boolean"`，包括 false。返回的是全量 config options，不是单选项 patch。speed 使用 Agent 公布的选项，不假定固定 ID。
 - `SetSessionTitle` 使用 Agent 返回的规范化标题；`AuthStatus` 和 `ListSessions` 是显式查询，不创建会话。`auth/status_update` 是连接级完整快照；账号仅供展示，不据此推断稳定身份、登录需求或自动登录。`Logout`、load／resume／close／delete 均需显式调用并通过相应能力门控。
 - 开启 subagents 必须装配 registry／通知入口，并由宿主支持父 prompt 返回后的后台输出和独立审批生命周期。typed 方法拒绝 child prompt／load／resume／close／delete／set config／set title／fork／rewind；仅当前 child 明确声明 cancel 才可取消，通知写出不代表停工确认。父回合结束不结算 child，消息参与方或 session 工具引用不建立所有权或授权。SDK 不提供业务事件存储或审批策略；Spool 的 chat hooks 属于内部宿主层。
-- `NewUnstableClient(client, historyCoordinator)` 显式装配扩展。quota／options 按 Agent 能力门控；不会打开 URL、购买额度或连接 MCP。cursor 与 list 分页 token 不同，只能使用同 session 当前有效且具备对应能力的 cursor；无 cursor 的 fork 返回独立新 session，不自动 load／resume。
+- `NewUnstableClient(client, historyCoordinator)` 显式装配扩展。quota／options 按 Agent 能力门控；不会打开 URL、购买额度或连接 MCP。`UnstableForkParams.Meta` 仅透传扩展元数据，不把 Agent 专属 AIR 锚点当作通用 cursor；宿主负责版本、原生身份及业务门控。cursor 与 list 分页 token 不同，只能使用同 session 当前有效且具备对应能力的 cursor；无 cursor 的 fork 返回独立新 session，不自动 load／resume。
 - rewind 还须声明 cursors、提供 `HistoryCoordinator` 并使用有序通知入口。只有对应用户 `Rewind` 请求仍 pending、session 当前 live 且非 replay、目标 cursor 当前明确具有 rewind capability 和 anchor 时，`session_rewound` 才能调用协调器。unsolicited、已取消／已结束请求、重复或 replay 通知均拒绝，不修改本地历史／registry／cursors。协调器同步删除回退点后的 entities 和本地未上报 prompts，返回被删除 anchors；SDK 失效目标 cursor 及这些 anchors 上的 cursors，随后才交付 RPC 响应。不恢复文件，不自动重发 prompt。没有协调器不可声明 rewind。
 - 断连后调用 `Client.Disconnect()` 清除当前控制状态和认证快照；仍须 `Connection.Close()` 完整回收 I/O。不要跨连接复用 registry 或 unstable 状态，历史 replay 不能提升旧 child 控制权。
 

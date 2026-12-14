@@ -62,7 +62,7 @@ Desktop 本机 Agent 设置页只读展示一份 Agent 级缓存模型列表，�
 
 模型／thought level／speed 放入模型选择菜单；真实权限配置与执行 mode 放入独立权限选择菜单，位置、盾牌图标和弹层交互与 Codex／Claude 一致。模型使用原生单行选项；thought level 的 select 使用模型列表外的等级区域，按真实 choices 的顺序、名称与值选择，不套用 native effort 枚举。尚未选择或当前值不在目录时不自动选中首档；boolean 与分组选项保留真实类型。正常模型／thinking／权限菜单不显示顶部“设置草稿 → Agent 默认”操作。权限仅展示真实 choices，不生成额外 Agent default；未选摘要使用 Default，点击 Agent 的真实 Default 保留原 value，不清除模型／thinking 草稿。stale 权限草稿以“清除选择”明确恢复本地状态。权限成功后关闭，失败保留选择与错误；菜单不堆叠候选／执行模式说明，不显示清理风险提示或新增折叠说明区，必要加载、错误和待提交状态仍可识别。未知配置保留在模型菜单的 Other settings，不按名称或值猜权限。category 优先；仅对 Antigravity 的缺失／other 类别使用官方已公布的精确 model／thought_level／mode ID 适配，不覆盖明确类别、不泛化其他 profiles。两个入口共享缓存与草稿，选择、逐项恢复默认或保存一个分区不清除另一分区的待提交值。冷目录的模型摘要显示 Agent 默认，权限摘要显示 Default；菜单提示配置尚未发现，仍可直接发送。
 
-不另设常驻“连接管理”或“Agent settings”区域。完整／pending 原生历史不显示来源标签；partial／unavailable 只提示读取异常。显式准备与清除保存配置是已有聊天标题菜单中的次级动作，普通 UI 不暴露 native-bind 接入操作。标题中的完整会话分叉使用与原生回复分叉同款 Split 图标，但保留完整历史分叉语义，不变成“从此处分叉”。
+不另设常驻“连接管理”或“Agent settings”区域。完整／pending 原生历史不显示来源标签；partial／unavailable 只提示读取异常。显式准备与清除保存配置是已有聊天标题菜单中的次级动作，普通 UI 不暴露 native-bind 接入操作。分叉统一使用回复下方、复制按钮旁的 Split 图标，标题与菜单不再提供入口。服务端逐回复返回 `fork_mode=reply|session`：可按回复分叉时在对应回复显示；完整会话分叉仅在最后一条可见回复显示，标签为“分叉会话”，请求不携带 `turn_id`。模式在分页前计算，不将某一页的末条当作整个会话的末条。
 
 ACP 没有 native permission mode 时使用合法空值，不注入 ask／acceptEdits／bypassPermissions。有真实模式目录时按 Agent 返回值提供选择，不用“权限由 Agent 管理”替代可用选项。Agent mode 与宿主权限不同；plan／review 只可降低 Spool MCP 写权限，名称本身不授予权限。
 
@@ -129,7 +129,13 @@ Prepare／继续是独立的显式动作，仍须复核授权和原生身份；�
 
 rename 按能力调用 `POST /api/chats/:id/rename {title}`，待 Agent 确认标题后更新元信息。
 
-完整同 Agent fork 保留 `POST /api/chats/:id/fork {backend}`，backend 必须相同且可省略。停止父连接后，以独立短命连接 load 原 session、调用原生完整 fork，不发模型 prompt。新 native ID 独立定位并验证，只复制必要配置、项目／cwd 和资源选择等元信息，不复制历史 DTO／实体正文、源 path、审批、grants、collaborators 或无证据的 actor 映射。需要源聊天控制和项目创建权限；逐回合／逐游标 fork 和跨 Agent 转换不开放。远端创建后本地保存失败返回 `remote_created_local_unsaved`，不能盲重试或偷偷删除远端。
+同 Agent fork 使用 `POST /api/chats/:id/fork {backend,turn_id?}`，backend 必须相同且可省略。完整分叉省略 `turn_id`；指定回复时仅增加实际选择的 `turn_id`，不发送空 model／effort。停止父连接后，以独立短命连接 load 原 session、调用原生 fork，不发模型 prompt。新 native ID 独立定位并验证，只复制必要配置、项目／cwd 和资源选择等元信息，不复制历史 DTO／实体正文、源 path、审批、grants、collaborators 或无证据的 actor 映射。
+
+需要源聊天控制和项目创建权限；Local／本地发现的 agy 会话也可分叉，结果是当前用户的独立 Spool 会话，来源记录不变。
+
+agy 专属 AIR 适配仅在实际运行的 `initialize.agentInfo.version >= 1.5.28` 且回复具有经原生历史验证的 `step-<idx>` 时发送 `_meta.jetbrains.air.fork={version:1,messageId}`。未知／旧版本、缺失锚点或来源变化明确拒绝，不回退末尾。调用过子智能体的会话只开放末尾完整分叉；末尾始终省略 AIR 锚点。公共 `fork_from_reply` 表示已适配的版本能力，逐回复 `fork_mode` 进一步限定具体历史位置。通用 ACP cursor 分叉与跨 Agent 转换仍未开放。
+
+远端创建后本地保存失败返回 `remote_created_local_unsaved`，不能盲重试或偷偷删除远端。
 
 **agy rewind 本轮关闭**：原生 step 与 ACP cursor 尚无可靠映射，后端 `rewind=false`，GET／POST 在调用 runner 前拒绝，客户端未暴露 rewind UI。SDK／runner 协议支持保留，不代表公共能力可用；没有可靠 reader／映射的其他 ACP profile 同样不能宣称持久历史回退可用。工作文件不回滚，Codex／Claude 不受影响。
 

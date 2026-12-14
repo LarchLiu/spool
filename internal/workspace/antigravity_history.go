@@ -394,6 +394,7 @@ func (s *Store) readAntigravityHistory(ctx context.Context, chat chatmodel.Sessi
 		return chat, err
 	}
 	history.liveRevision, history.liveGeneration = revision, generation
+	setAntigravityForkModes(&history.AntigravityHistory, s.effectiveACPCapabilities(chat))
 	chat.Turns = history.Turns
 	sum := sha256.Sum256([]byte(chat.ID + "\x00" + history.Instance + "\x00" + history.Generation))
 	chat.Transcript.SourceID = fmt.Sprintf("%x", sum[:16])
@@ -421,6 +422,140 @@ func (s *Store) readAntigravityHistory(ctx context.Context, chat chatmodel.Sessi
 		return chat, nil
 	}
 	return s.withACPTransient(ctx, chat)
+}
+
+var (
+	errAntigravityForkUnavailable = errors.New("Cannot fork the selected reply; refresh native history")
+	errAntigravityForkSubagents   = errors.New("Antigravity conversations that invoked subagents support only a complete fork")
+)
+
+// Match the reply footer: final-answer text, or unphased text after the last
+// non-task activity once the turn is no longer running. Progress text folded
+// into the process has no reply footer.
+func acpForkReplyVisible(turn chatmodel.Turn) bool {
+	running := turn.Status == chatmodel.StatusRunning
+	if len(turn.Parts) == 0 {
+		return !running && strings.TrimSpace(turn.Reply) != ""
+	}
+	lastUser, lastActivity := -1, -1
+	for i, part := range turn.Parts {
+		if part.Role == "user" {
+			lastUser = i
+		}
+		if part.Role != "user" && (part.Kind == "tool_use" || part.Kind == "tool_result" || part.Kind == "thinking") &&
+			!(part.Tool != nil && part.Tool.Kind == "task" || part.Native != nil && (part.Native.Kind == "task" || part.Native.Task != nil)) {
+			lastActivity = i
+		}
+	}
+	if lastActivity < lastUser {
+		lastActivity = lastUser
+	}
+	for i, part := range turn.Parts {
+		if i > lastUser && part.Role == "assistant" && part.Kind == "text" && strings.TrimSpace(part.Text) != "" &&
+			(part.Phase == "final_answer" || !running && part.Phase == "" && i > lastActivity) {
+			return true
+		}
+	}
+	return false
+}
+
+// Modes are assigned before pagination and retain their meaning after live/native
+// turn IDs are reconciled. A page's last row is not necessarily the session tail,
+// and only a turn with no later native turn (ForkMessageID != "") may omit turn_id.
+func setAntigravityForkModes(history *agent.AntigravityHistory, caps chatmodel.AgentCapabilities) {
+	lastNative := -1
+	for i := range history.Turns {
+		history.Turns[i].ForkMode = ""
+		if history.Turns[i].ForkMessageID != "" {
+			lastNative = i
+		}
+	}
+	if !caps.Fork || history.Status != "complete" {
+		return
+	}
+	for i := range history.Turns {
+		turn := &history.Turns[i]
+		if turn.ForkMessageID == "" || turn.Status == chatmodel.StatusRunning || !acpForkReplyVisible(*turn) {
+			continue
+		}
+		if i == lastNative {
+			turn.ForkMode = "session"
+		} else if caps.ForkFromReply && !history.InvokedSubagents {
+			turn.ForkMode = "reply"
+		}
+	}
+}
+
+func isAntigravityForkStateError(err error) bool {
+	return errors.Is(err, agent.ErrAntigravityHistoryUnavailable) ||
+		errors.Is(err, errAntigravitySourceChanged) ||
+		errors.Is(err, os.ErrPermission) ||
+		errors.Is(err, os.ErrNotExist)
+}
+
+// Resolve only against the source's native history, including older pages and
+// verified app/native ID mappings. Never accept a client-provided step index.
+func (s *Store) antigravityForkPoint(ctx context.Context, source chatmodel.Session, id string) (string, string, error) {
+	source, err := s.resolveAntigravitySession(ctx, source)
+	if err != nil {
+		if isAntigravityForkStateError(err) {
+			return "", "", fmt.Errorf("%w: %v", errAntigravityForkUnavailable, err)
+		}
+		return "", "", err
+	}
+	history, err := s.readAntigravityLocal(ctx, source)
+	if err != nil {
+		if isAntigravityForkStateError(err) {
+			return "", "", fmt.Errorf("%w: %v", errAntigravityForkUnavailable, err)
+		}
+		return "", "", err
+	}
+	if history.Status != "complete" {
+		return "", "", fmt.Errorf("%w: Cannot locate the selected reply in complete native history", errAntigravityForkUnavailable)
+	}
+	// Resolve proven app/native aliases without changing the live history view.
+	s.mu.Lock()
+	records, err := s.antigravityTurnRecords(ctx, source.ID)
+	s.mu.Unlock()
+	if err != nil {
+		return "", "", err
+	}
+	claims := map[int64]int{}
+	for _, record := range records {
+		if record.native == history.SessionID && (record.identity == history.Identity || record.identity == "" && record.before == -1) {
+			for _, step := range record.steps {
+				claims[step]++
+			}
+		}
+	}
+	aliases, counts := map[string]string{}, map[string]int{}
+	for _, record := range records {
+		if native, ok := antigravityBindingTurn(record, history, claims); ok {
+			aliases[record.id] = native
+			counts[native]++
+		}
+	}
+	if native := aliases[id]; native != "" && counts[native] == 1 {
+		id = native
+	}
+	last := ""
+	for _, turn := range history.Turns {
+		if turn.ForkMessageID != "" {
+			last = turn.ID
+		}
+	}
+	for _, turn := range history.Turns {
+		if turn.ID == id && turn.ForkMessageID != "" && turn.Status != chatmodel.StatusRunning && acpForkReplyVisible(turn) {
+			if id == last {
+				return "", history.Generation, nil // bare tail fork also supports subagents
+			}
+			if history.InvokedSubagents {
+				return "", "", errAntigravityForkSubagents
+			}
+			return turn.ForkMessageID, history.Generation, nil
+		}
+	}
+	return "", "", fmt.Errorf("%w: Cannot locate the selected reply in native history", errAntigravityForkUnavailable)
 }
 
 // 只保存来源版本和读取状态；没有正文索引、定时解析 worker 或数据库 transcript cache。

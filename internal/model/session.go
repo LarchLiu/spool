@@ -53,6 +53,8 @@ const (
 
 type Turn struct {
 	NativeHistory   bool              `json:"-"`
+	ForkMessageID   string            `json:"-"`                   // verified Agent-specific fork anchor, never a client-supplied ID
+	ForkMode        string            `json:"fork_mode,omitempty"` // ACP: reply or session; absent means unavailable
 	SourceOffset    int64             `json:"-"`
 	SourcePath      string            `json:"-"`
 	SourceAnchor    string            `json:"-"`

@@ -4115,10 +4115,7 @@ public final class MainActivity extends Activity {
                 chatActionPending.isEmpty() && connected, this::openChatOptions);
     }
 
-    private NativeACPChatOperations acpChatOperation;
-
     private void closeChatMenu() {
-        if (acpChatOperation != null) { acpChatOperation.dismiss(); acpChatOperation = null; }
         if (chatMenu != null) chatMenu.dismiss();
         chatMenu = null;
         chatMenuTarget = "";
@@ -4158,9 +4155,7 @@ public final class MainActivity extends Activity {
                 return canManage() && (NativeAgentPresentation.isACP(value.optString("backend"))
                         ? NativeACPChatOperations.canRename(value) : NativeAgentPresentation.control(value, "rename"));
             }
-            public boolean canFork() { return canManage() && NativeACPChatOperations.canFork(current(), canCreateChatProject(current())); }
             public boolean operationsEnabled() { return !busy && !delivering() && chatActionPending.isEmpty() && NativeACPChatOperations.idle(current()); }
-            public void fork() { if (canFork() && operationsEnabled()) openACPFork(current()); }
             private boolean agentSettingsAvailable() {
                 JSONObject value = current();
                 return target.equals(chatID) && value != null && backend.equals(value.optString("backend"))
@@ -4219,79 +4214,6 @@ public final class MainActivity extends Activity {
             }
         }, this::toast);
         chatMenu.show(anchor);
-    }
-
-    private JSONObject managedChat(String id) {
-        if (id.equals(chatID)) return chat;
-        for (int i = 0; i < chats.length(); i++) if (id.equals(at(chats, i).optString("id"))) return at(chats, i);
-        return null;
-    }
-
-    private boolean canCreateChatProject(JSONObject target) {
-        if (target == null) return false;
-        for (int i = 0; i < projects.length(); i++) {
-            JSONObject project = at(projects, i);
-            if (project.optString("id").equals(target.optString("project_id"))) return project.optBoolean("can_create", true);
-        }
-        return false;
-    }
-
-    private boolean canForkACPChat(JSONObject target) {
-        if (destroyed || user == null || client == null || routeLoginRequired || !connected || busy || delivering()
-                || !chatActionPending.isEmpty() || !NativeACPChatOperations.idle(target)) return false;
-        return NativeACPChatOperations.canFork(target, canCreateChatProject(target));
-    }
-
-    private void openACPFork(JSONObject targetChat) {
-        if (!canForkACPChat(targetChat)) return;
-        final String target = targetChat.optString("id"), scope = permissionScope(), server = serverProfiles.selected, owner = user.optString("id");
-        final Client captured = client;
-        final String auth = csrf, language = locale();
-        final int token = generation, session = authEpoch, selected = selectionEpoch;
-        java.util.function.BooleanSupplier current = () -> captured == client && scope.equals(permissionScope())
-                && server.equals(serverProfiles.selected) && user != null && owner.equals(user.optString("id"))
-                && canForkACPChat(managedChat(target));
-        if (acpChatOperation != null) acpChatOperation.dismiss();
-        acpChatOperation = new NativeACPChatOperations(ui, targetChat, (path, body, done, failed) -> {
-            java.util.concurrent.atomic.AtomicBoolean canceled = new java.util.concurrent.atomic.AtomicBoolean();
-            if (!current.getAsBoolean()) {
-                canceled.set(true);
-                return () -> canceled.set(true);
-            }
-            io.execute(() -> {
-                if (canceled.get() || destroyed || token != generation || session != authEpoch || selected != selectionEpoch) return;
-                try {
-                    JSONObject snapshot = (JSONObject) request(captured, path, body, auth, language);
-                    main.post(() -> { if (!canceled.get() && current.getAsBoolean()) done.accept(snapshot); });
-                } catch (Exception error) {
-                    main.post(() -> {
-                        if (canceled.get() || !current.getAsBoolean()) return;
-                        if (error instanceof ApiFailure && ((ApiFailure) error).status == 401) expire();
-                        else failed.accept(error);
-                    });
-                }
-            });
-            return () -> canceled.set(true);
-        }, snapshot -> {
-            if (!current.getAsBoolean() || snapshot.optString("id").isEmpty()
-                    || !targetChat.optString("backend").equals(snapshot.optString("backend"))) return;
-            if (workspaceData != null) workspaceData.navigationChanged();
-            chats = replaceACPChat(chats, snapshot);
-            openChat(snapshot.optString("id"), snapshot.optString("project_id"));
-            chat = snapshot; renderChat(); renderNavigation(); startChat();
-        }, current);
-        acpChatOperation.show();
-    }
-
-    private static JSONArray replaceACPChat(JSONArray previous, JSONObject snapshot) {
-        JSONArray next = new JSONArray(); boolean found = false;
-        for (int i = 0; i < previous.length(); i++) {
-            JSONObject item = at(previous, i);
-            if (item.optString("id").equals(snapshot.optString("id"))) { next.put(snapshot); found = true; }
-            else next.put(item);
-        }
-        if (!found) next.put(snapshot);
-        return next;
     }
 
     private void restoreSidebarPreferences() {
@@ -4585,7 +4507,9 @@ public final class MainActivity extends Activity {
         response.rebindForTurn(activityState, images);
         response.activityRowsChanged(renderAnswer ? null : () -> requestActivityRender(owner, key));
         response.bind(value);
-        response.fork(canForkTurn(page, turn) ? () -> forkFromTurn(page, turn) : null, forkState.disabled());
+        String targetChatID = page.optString("id"), targetTurnID = turn.optString("id");
+        response.fork(canForkTurn(page, turn) ? () -> forkFromTurn(targetChatID, targetTurnID) : null, forkState.disabled());
+        response.forkLabel("session".equals(NativeACPChatOperations.forkMode(page, turn)) ? "Fork conversation" : "Fork from here");
         for (int i = 0; i < response.getChildCount(); i++) if (response.getChildAt(i) instanceof NativeMessage)
             ((NativeMessage) response.getChildAt(i)).footer.forkState(forkState);
         response.userInput(turnUserInput(page, value));
@@ -6631,7 +6555,8 @@ public final class MainActivity extends Activity {
                     chats.put(i, NativeChatState.metadata(at(chats, i), (JSONObject) value));
                 heading.setText(chatTitle()); updateComposer();
             } else if (name.equals("fork")) {
-                chats = NativeChatState.reconcileList(chats, (JSONObject) value); openChat(((JSONObject) value).optString("id"));
+                JSONObject fork = (JSONObject) value;
+                chats = NativeChatState.prependList(chats, fork); openChat(fork.optString("id"));
             } else acceptNavigation((JSONObject) value, target);
         }, failure -> {
             busy = false;
@@ -6640,32 +6565,49 @@ public final class MainActivity extends Activity {
     }
 
     private boolean canForkTurn(JSONObject page, JSONObject turn) {
-        String nativeID = turn.optString("native_turn_id");
-        return !NativeAgentPresentation.isACP(page.optString("backend")) && NativeAgentPresentation.control(page, "fork") && !nativeID.isEmpty() && !nativeID.startsWith("record-") && !turn.optString("status").equals("running")
+        return page != null && turn != null && !NativeACPChatOperations.forkMode(page, turn).isEmpty()
+                && !turn.optString("status").equals("running")
                 && !page.optBoolean("automation_chat") && NativeChatState.canEdit(page) && canCreateInProject();
     }
 
     private boolean forkDisabled(JSONObject page) {
-        return busy || page.optString("status").equals("running") || NativeChatState.hasRunningTurn(page);
+        return busy || !connected || delivering() || !chatActionPending.isEmpty()
+                || page == null || page.optString("status").equals("running")
+                || NativeChatState.hasRunningTurn(page) || !NativeACPChatOperations.idle(page);
     }
 
     private void bindFork(NativeMessageFooter footer, JSONObject page, JSONObject turn) {
+        String targetChatID = page.optString("id"), targetTurnID = turn.optString("id");
         footer.forkState(forkState);
-        footer.fork(canForkTurn(page, turn) ? () -> forkFromTurn(page, turn) : null, forkState.disabled());
+        footer.forkLabel("session".equals(NativeACPChatOperations.forkMode(page, turn)) ? "Fork conversation" : "Fork from here");
+        footer.fork(canForkTurn(page, turn) ? () -> forkFromTurn(targetChatID, targetTurnID) : null, forkState.disabled());
     }
 
-    private void forkFromTurn(JSONObject page, JSONObject turn) {
-        if (!page.optString("id").equals(chatID) || !canForkTurn(page, turn) || forkDisabled(chat)) return;
+    private JSONObject findTurn(JSONObject page, String targetTurnID) {
+        if (page == null || targetTurnID.isEmpty()) return null;
+        JSONArray turns = array(page, "turns");
+        for (int i = 0; i < turns.length(); i++) {
+            JSONObject item = at(turns, i);
+            if (targetTurnID.equals(item.optString("id"))) return item;
+        }
+        return null;
+    }
+
+    private void forkFromTurn(String targetChatID, String targetTurnID) {
+        JSONObject currentChat = chat;
+        if (currentChat == null || !targetChatID.equals(chatID) || !targetChatID.equals(currentChat.optString("id"))) return;
+        JSONObject currentTurn = findTurn(currentChat, targetTurnID);
+        if (currentTurn == null || !canForkTurn(currentChat, currentTurn) || forkDisabled(currentChat)) return;
         NativeGoalRequest origin = new NativeGoalRequest(authEpoch, selectionEpoch, selectionKey(), "");
         String target = chatID;
         busy = true; goalNotice = goalError = ""; renderChat();
-        api("/chats/" + Uri.encode(target) + "/fork", composerOptions(page.optString("backend"), object("backend", page.optString("backend"),
-                "model", page.optString("model"), "reasoning_effort", page.optString("reasoning_effort"), "turn_id", turn.optString("id"))), value -> {
+        api("/chats/" + Uri.encode(target) + "/fork", NativeACPChatOperations.forkRequest(currentChat, currentTurn), value -> {
             busy = false;
             if (!origin.current(authEpoch, selectionEpoch, selectionKey())) { renderChat(); return; }
             if (workspaceData != null) workspaceData.navigationChanged();
-            chats = NativeChatState.reconcileList(chats, (JSONObject) value);
-            openChat(((JSONObject) value).optString("id"));
+            JSONObject fork = (JSONObject) value;
+            chats = NativeChatState.prependList(chats, fork);
+            openChat(fork.optString("id"));
         }, failure -> {
             busy = false;
             if (origin.current(authEpoch, selectionEpoch, selectionKey())) commandFailed(failure);
@@ -6927,7 +6869,6 @@ public final class MainActivity extends Activity {
     }
 
     private void stopChat() {
-        if (acpChatOperation != null) { acpChatOperation.dismiss(); acpChatOperation = null; }
         if (chatRefresh != null) chatRefresh.stop();
         if (historyLoader != null) historyLoader.suspend();
         if (chatEvents != null) chatEvents.stop();

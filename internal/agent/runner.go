@@ -28,7 +28,8 @@ type AgentRequest struct {
 	WritableDirectories []string
 	NativeSessionID     string
 	NativeSessionPath   string
-	// ForkThroughTurn is a native turn identity, inclusive; empty forks all history.
+	// ForkThroughTurn is an inclusive native turn identity (agy: a verified AIR
+	// message ID). Empty forks all history.
 	ForkThroughTurn  string
 	Prompt           string
 	Model            string

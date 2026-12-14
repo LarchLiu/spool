@@ -15,9 +15,7 @@ final class NativeChatMenu {
         boolean canManage();
         default boolean canRename() { return canManage(); }
         default boolean canArchive() { return canManage(); }
-        default boolean canFork() { return false; }
         default boolean operationsEnabled() { return true; }
-        default void fork() {}
         default boolean canPrepareAgent() { return false; }
         default boolean canClearAgentSettings() { return false; }
         default void prepareAgent(Consumer<Exception> done) {}
@@ -41,7 +39,6 @@ final class NativeChatMenu {
         this.ui = ui; this.title = title; this.actions = actions; this.failed = failed;
         popup = NativePopover.actions(ui);
         if (actions.canRename()) option("Rename", "pencil", false, this::rename);
-        if (actions.canFork()) popup.actionOption(ui.t("Fork conversation"), "split", false, actions.operationsEnabled(), actions::fork);
         boolean hasPin = actions.hasPin();
         option(hasPin ? "Unpin chat" : "Pin chat", hasPin ? "pin-off" : "pin", false, actions::togglePin);
         if (actions.canPrepareAgent()) {

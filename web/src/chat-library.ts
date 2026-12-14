@@ -115,7 +115,7 @@ export function libraryCapabilities(state?: AgentState, agent?: Agent): LibraryC
   const status = state?.status;
   if (status && status !== "not_prepared" && status !== "native_history") {
     const negotiated = state.capabilities;
-    const hasAny = !!negotiated && Object.entries(negotiated).some(([key, value]) => key !== "history_bind" && value === true);
+    const hasAny = !!negotiated && Object.entries(negotiated).some(([key, value]) => key !== "history_bind" && key !== "config_catalog" && value === true);
     if ((status !== "auth_required" && status !== "unavailable") || hasAny) {
       return negotiated;
     }

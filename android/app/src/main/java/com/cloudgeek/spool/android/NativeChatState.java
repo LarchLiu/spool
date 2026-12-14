@@ -105,6 +105,17 @@ final class NativeChatState {
         return result;
     }
 
+    static JSONArray prependList(JSONArray chats, JSONObject next) {
+        JSONArray result = new JSONArray();
+        String id = next == null ? "" : next.optString("id");
+        if (!id.isEmpty()) result.put(next);
+        if (chats != null) for (int i = 0; i < chats.length(); i++) {
+            JSONObject item = part(chats, i);
+            if (!id.equals(item.optString("id"))) result.put(item);
+        }
+        return result;
+    }
+
     private static void nullable(JSONObject target, JSONObject source, String key) { put(target, key, source.opt(key)); }
     private static Object coalesce(JSONObject value, String key, Object fallback) {
         Object item = value.opt(key); return item == null || item == JSONObject.NULL ? fallback : item;
@@ -163,7 +174,9 @@ final class NativeChatState {
         if (kind.equals("snapshot")) return reconcileTracked(previous, data);
         if (kind.equals("metadata")) {
             JSONObject next = metadata(previous, data);
-            return new Merge(next, java.util.Collections.emptySet(), false, !topChanged(previous, next));
+            boolean unchanged = !topChanged(previous, next);
+            boolean rebindFooters = !unchanged && forkMetadataChanged(previous, next);
+            return new Merge(next, rebindFooters ? null : java.util.Collections.emptySet(), false, unchanged);
         }
         if (!kind.equals("turn") || previous == null) return Merge.same(previous);
         JSONObject next = shallow(previous);
@@ -358,6 +371,15 @@ final class NativeChatState {
     private static JSONObject stripRanges(JSONObject turn) {
         JSONObject copy = shallow(turn); copy.remove("part_start"); copy.remove("input_end"); copy.remove("part_end"); return copy;
     }
+    private static boolean forkMetadataChanged(JSONObject previous, JSONObject next) {
+        if (previous == null || next == null) return true;
+        return canEdit(previous) != canEdit(next)
+                || previous.optBoolean("automation_chat") != next.optBoolean("automation_chat")
+                || !previous.optString("project_plugin").equals(next.optString("project_plugin"))
+                || !previous.optString("backend").equals(next.optString("backend"))
+                || !equivalent(previous.opt("agent_state"), next.opt("agent_state"));
+    }
+
     private static boolean topChanged(JSONObject previous, JSONObject next) {
         if (previous == next) return false;
         if (previous == null || next == null) return true;

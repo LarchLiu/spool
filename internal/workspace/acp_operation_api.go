@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 	"unicode"
@@ -21,7 +22,7 @@ type acpOperationsRunner interface {
 
 // 高级操作使用同一聊天准入，修改必须显式提交。
 func (a *App) acpOperationResponse(w http.ResponseWriter, r *http.Request, identity authIdentity, chat chatmodel.Session, action string) {
-	if chat.LocalSession || chat.AutomationChat || chat.ProjectPlugin != "" || chat.OriginKind == localAgentOrigin || !a.store.CanControlChat(identity.User.ID, chat.ID) {
+	if action != "fork" && chat.LocalSession || chat.AutomationChat || chat.ProjectPlugin != "" || chat.OriginKind == localAgentOrigin || !a.store.CanControlChat(identity.User.ID, chat.ID) {
 		apiError(w, 403, "Chat is read-only")
 		return
 	}
@@ -38,7 +39,7 @@ func (a *App) acpOperationResponse(w http.ResponseWriter, r *http.Request, ident
 		apiError(w, 405, "Method not allowed")
 		return
 	}
-	var title string
+	var title, turnID string
 	switch action {
 	case "rename":
 		var input struct {
@@ -62,10 +63,11 @@ func (a *App) acpOperationResponse(w http.ResponseWriter, r *http.Request, ident
 		if !decodeJSON(w, r, &input) {
 			return
 		}
-		if input.Backend != "" && input.Backend != chat.Backend || input.Model != "" || input.Effort != "" || input.TurnID != "" {
-			apiError(w, 409, "ACP supports a complete same-Agent fork; conversion and turn-specific forks are unavailable")
+		if input.Backend != "" && input.Backend != chat.Backend || input.Model != "" || input.Effort != "" {
+			apiError(w, 409, "ACP supports same-Agent forks without model conversion")
 			return
 		}
+		turnID = input.TurnID
 		if !a.store.CanCreateChat(identity.User.ID, chat.ProjectID) {
 			apiError(w, 403, "Cannot create a chat in this project")
 			return
@@ -78,7 +80,7 @@ func (a *App) acpOperationResponse(w http.ResponseWriter, r *http.Request, ident
 	defer a.metadataMu.Unlock()
 	a.turnMu.Lock()
 	current, exists := a.store.getSession(chat.ID)
-	if !exists || current.NativeSessionID == "" || current.LocalSession || !a.enabled(current.Backend) || action == "fork" && current.Backend != chatmodel.BackendAntigravity || current.Status == chatmodel.StatusRunning || a.closing || a.updating || a.activeTurns[chat.ID] != nil || len(a.queuedMessages(chat.ID)) != 0 {
+	if !exists || action != "fork" && current.LocalSession || current.NativeSessionID == "" || !a.enabled(current.Backend) || action == "fork" && current.Backend != chatmodel.BackendAntigravity || current.Status == chatmodel.StatusRunning || a.closing || a.updating || a.activeTurns[chat.ID] != nil || len(a.queuedMessages(chat.ID)) != 0 {
 		a.turnMu.Unlock()
 		apiError(w, 409, "Prepare this chat and finish its response; remove queued messages before this operation")
 		return
@@ -109,6 +111,7 @@ func (a *App) acpOperationResponse(w http.ResponseWriter, r *http.Request, ident
 		return
 	}
 	current, _ = a.store.getSession(chat.ID)
+	acquiredPath := current.NativeSessionPath
 	releaseSource, err := a.acquireACPNativeSource(current)
 	if err != nil {
 		apiError(w, 409, err.Error())
@@ -129,12 +132,48 @@ func (a *App) acpOperationResponse(w http.ResponseWriter, r *http.Request, ident
 		apiError(w, 500, "Could not read Agent configuration")
 		return
 	}
+	var forkMessage, forkGeneration string
+	if turnID != "" {
+		forkMessage, forkGeneration, err = a.store.antigravityForkPoint(ctx, current, turnID)
+		if err != nil {
+			if errors.Is(err, errAntigravityForkSubagents) {
+				apiJSON(w, 409, map[string]string{"code": "acp_reply_fork_unavailable", "error": errAntigravityForkSubagents.Error()})
+				return
+			}
+			if errors.Is(err, errAntigravityForkUnavailable) {
+				apiJSON(w, 409, map[string]string{"code": "acp_reply_fork_unavailable", "error": errAntigravityForkUnavailable.Error()})
+				return
+			}
+			apiError(w, 500, "Could not resolve the selected reply")
+			return
+		}
+		current, _ = a.store.getSession(chat.ID)
+		if current.NativeSessionPath != "" && current.NativeSessionPath != acquiredPath {
+			releaseResolved, lockErr := a.acquireACPNativeSource(current)
+			if lockErr != nil {
+				apiError(w, 409, lockErr.Error())
+				return
+			}
+			defer releaseResolved()
+			acquiredPath = current.NativeSessionPath
+		}
+	}
 	request := agent.AgentRequest{ChatID: chat.ID, Backend: current.Backend, NativeSessionID: current.NativeSessionID, WorkingDirectory: directory, ACPConfigOptions: settings,
+		ForkThroughTurn: forkMessage,
 		BeforeTranscript: func(ctx context.Context) error {
 			if !a.enabled(current.Backend) {
 				return errors.New("ACP profile is unavailable")
 			}
-			return a.checkACPSource(ctx, identity, chat.ID)
+			if err := a.checkACPSource(ctx, identity, chat.ID); err != nil {
+				return err
+			}
+			if forkGeneration != "" {
+				latest, err := agent.StatAntigravityHistory(ctx, current.NativeSessionPath)
+				if err != nil || latest.Generation != forkGeneration {
+					return errAntigravitySourceChanged
+				}
+			}
+			return nil
 		}}
 	var state *agent.ACPStateSnapshot
 	switch action {
@@ -160,6 +199,14 @@ func (a *App) acpOperationResponse(w http.ResponseWriter, r *http.Request, ident
 			}
 		}
 	case "fork":
+		if preflightErr := a.store.preflightACPFullFork(ctx, chat.ID, identity.User.ID, directory, identity); preflightErr != nil {
+			if errors.Is(preflightErr, os.ErrPermission) {
+				apiError(w, 403, "Chat is read-only")
+				return
+			}
+			apiError(w, 409, "Prepare this chat and finish its response; remove queued messages before this operation")
+			return
+		}
 		if err = host.StopAndWait(ctx, chat.ID); err != nil {
 			break
 		}
@@ -172,13 +219,22 @@ func (a *App) acpOperationResponse(w http.ResponseWriter, r *http.Request, ident
 				apiJSON(w, 409, map[string]string{"code": "remote_created_local_unsaved", "error": "Agent created a fork, but Spool could not save it; do not retry blindly"})
 				return
 			}
-			fork, _ = a.store.Get(fork.ID)
+			fork, found := a.store.Get(fork.ID)
+			if !found {
+				apiError(w, 404, "Chat no longer exists")
+				return
+			}
+			fork = a.snapshotForViewer(fork, identity.User.ID)
 			a.store.setChatCapabilities(&fork, identity.User.ID)
 			apiJSON(w, 201, transportWindow(r, fork))
 			return
 		}
 	}
 	if err != nil {
+		if errors.Is(err, agent.ErrACPReplyForkUnavailable) {
+			apiJSON(w, 409, map[string]string{"code": "acp_reply_fork_unavailable", "error": agent.ErrACPReplyForkUnavailable.Error()})
+			return
+		}
 		apiJSON(w, 409, map[string]string{"code": "acp_operation_failed", "error": "ACP operation could not be confirmed; refresh history and current controls before retrying"})
 		return
 	}

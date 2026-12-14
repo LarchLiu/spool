@@ -50,6 +50,7 @@ type antigravityProjection struct {
 	mediaBytes        int
 	limited           bool
 	mediaLimited      bool
+	invokedSubagents  bool
 }
 
 func newAntigravityProjection(session string, instance ...string) *antigravityProjection {
@@ -77,6 +78,14 @@ func antigravityToolInput(input string, protected []string) string {
 }
 
 func (p *antigravityProjection) add(index int64, step antigravityStep) {
+	if step.child != nil || step.toolName == "invoke_subagent" || step.call != nil && step.call.name == "invoke_subagent" {
+		p.invokedSubagents = true
+	}
+	for _, call := range step.announced {
+		if call.name == "invoke_subagent" {
+			p.invokedSubagents = true
+		}
+	}
 	if p.limited {
 		return
 	}
@@ -316,6 +325,7 @@ func (p *antigravityProjection) projectUserRecord(record antigravityRecord, prot
 	}
 	return out
 }
+
 // project 直接将原生 step 投影到公共 Turn/Part，复用统一脱敏函数，不绕道合成 ACP wire 事件。
 func (p *antigravityProjection) project(protected []string) ([]chatmodel.Turn, map[string]int64) {
 	turns := make([]chatmodel.Turn, len(p.turns))
@@ -411,6 +421,7 @@ func (p *antigravityProjection) project(protected []string) ([]chatmodel.Turn, m
 				native.DurationMs = record.finished - record.started
 			}
 			if tr.child != nil {
+				native.Kind = "task"
 				native.Task = &chatmodel.TaskProgress{ID: cleanACPVisible(tr.child.ID, protected), Summary: cleanACPVisible(tr.child.Summary, protected), AgentType: cleanACPVisible(tr.child.AgentType, protected)}
 			}
 			parts = []chatmodel.Part{{ID: id, Role: "assistant", Kind: "tool_use", Name: name, Text: input, Timestamp: record.started, Native: native}}
@@ -445,6 +456,12 @@ func (p *antigravityProjection) project(protected []string) ([]chatmodel.Turn, m
 			break
 		}
 		outputBytes += cost
+		// A late tool result can update an older bubble after a new user step.
+		// Such a step belongs to a later native turn and cannot anchor this one.
+		withinTurn := record.owner+1 >= len(p.turns) || record.step < p.turns[record.owner+1].step
+		if withinTurn && (record.role == "assistant" || record.tool != nil) {
+			turn.ForkMessageID = fmt.Sprintf("step-%d", record.step)
+		}
 		if record.tool == nil {
 			step, exists := p.steps[record.step]
 			if !exists {

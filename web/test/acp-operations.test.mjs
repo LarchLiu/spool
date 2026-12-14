@@ -4,52 +4,46 @@ import { createElement as h } from "react";
 import { renderToStaticMarkup as render } from "react-dom/server";
 import { fileURLToPath } from "node:url";
 import { createTestViteServer } from "./vite-fixture.mjs";
-import { agentControl, chatAgentControl } from "../src/agent-presentation.ts";
+import { turnForkMode, turnForkRequest, chatHasPendingApproval, chatAgentControl } from "../src/agent-presentation.ts";
 
 const t = key => key;
 const chat = { id: "chat", project_id: "project", backend: "acp:antigravity", title: "ACP operations", status: "ready", updated_at: 1, can_edit: true, can_delete: true,
   agent_state: { status: "ready", connected: true, capabilities: { fork: true } },
   transcript: { source: "acp-spool", parts: [{ id: "p1", kind: "text", role: "assistant", text: "Retained answer" }] },
-  turns: [{ id: "turn1", status: "completed", part_start: 0, input_end: 0, part_end: 1 }],
+  turns: [{ id: "turn1", fork_mode: "session", status: "completed", part_start: 0, input_end: 0, part_end: 1 }],
 };
 
-test("高级操作按独立能力隐藏；渲染不调用Agent", async context => {
+test("回复分叉使用服务端位置能力，Local会话保留fork，完整fork省略空字段", async context => {
   const previous = Object.getOwnPropertyDescriptor(globalThis, "navigator");
   Object.defineProperty(globalThis, "navigator", { configurable: true, value: { languages: ["en"] } });
   context.after(() => { if (previous) Object.defineProperty(globalThis, "navigator", previous); else delete globalThis.navigator; });
-  const { ACPChatOperations } = await import("../src/acp-chat-operations.tsx");
-  let calls = 0;
-  const props = { chat, disabled: false, t, onFork: () => calls++ };
-  assert.equal(render(h(ACPChatOperations, { ...props, canFork: false })), "");
-  const html = render(h(ACPChatOperations, { ...props, canFork: true, disabled: true }));
-  assert.match(html, /aria-label="Fork conversation"/);
   const { MessageFooter } = await import("../src/message-footer.tsx");
-  const footer = render(h(MessageFooter, { role: "assistant", text: "Native reply", t, onFork: props.onFork, forkDisabled: true }));
-  const glyph = (markup, label) => {
-    const button = markup.match(new RegExp(`<button[^>]*aria-label="${label}"[^>]*>([\\s\\S]*?)</button>`));
-    assert.ok(button, "分叉动作必须保留原来的可访问名称");
-    const svg = button[1].match(/<svg\b[^>]*>([\s\S]*?)<\/svg>/);
-    assert.ok(svg, "分叉动作必须有实际渲染的图标");
-    return svg[1];
-  };
-  // 比较渲染后的图形，不匹配组件源码；标题操作仍是完整会话分叉。
-  assert.equal(glyph(html, "Fork conversation"), glyph(footer, "Fork from here"));
-  assert.equal((html.match(/disabled=""/g) || []).length, 1);
-  assert.equal(calls, 0);
-  const native = { ...chat, native_history: { source_id: "native", version: "v1", status: "complete" },
-    agent_state: { ...chat.agent_state, capabilities: { fork: true } } };
-  const nativeHTML = render(h(ACPChatOperations, { ...props, chat: native,
-    canFork: agentControl(native.backend, native.agent_state, "fork") }));
-  assert.match(nativeHTML, /aria-label="Fork conversation"/);
-  for (const local of [{ local_session: true }, { origin_kind: "local" }]) {
-    const localChat = { ...chat, ...local, agent_state: { ...chat.agent_state, capabilities: { fork: true, rename: true, config: true } } };
-    const operations = render(h(ACPChatOperations, { ...props, chat: localChat, canFork: true }));
-    assert.equal(operations, "", "本地会话不能展示服务端禁止的高级操作");
-    assert.equal(chatAgentControl(localChat, "config"), true, "保留本地会话配置入口");
-    assert.equal(chatAgentControl(localChat, "rename"), false);
+  const tail = chat.turns[0], earlier = { ...tail, id: "earlier", fork_mode: undefined };
+  for (const origin of [{}, {local_session:true}, {origin_kind:"local"}]) {
+    const value = { ...chat, ...origin, turns:[earlier,tail] };
+    assert.equal(turnForkMode(value, earlier), undefined);
+    assert.equal(turnForkMode(value, tail), "session");
+    assert.equal(turnForkMode(value, { ...tail, fork_mode: "future" }), undefined);
+    assert.deepEqual(turnForkRequest(value, tail), {backend:chat.backend});
+    const reply = {...earlier, fork_mode:"reply"};
+    assert.equal(turnForkMode(value,reply), "reply");
+    assert.deepEqual(turnForkRequest(value,reply), {backend:chat.backend,turn_id:"earlier"});
+    // A page ending at an earlier reply must not acquire a full-session action.
+    assert.equal(turnForkMode({...value,turns:[earlier]},earlier), undefined);
+    assert.equal(turnForkMode({...value,automation_chat:true},tail), undefined);
+    assert.equal(turnForkMode({...value,project_plugin:"wiki"},tail), undefined);
+    if (origin.local_session || origin.origin_kind) assert.equal(chatAgentControl(value,"rename"),false);
   }
-  assert.equal(chatAgentControl({ ...chat, agent_state: { ...chat.agent_state, capabilities: { rename: true } } }, "rename"), true);
-  assert.equal(calls, 0);
+  const reply = render(h(MessageFooter,{role:"assistant",text:"Answer",t,onFork:()=>{},forkMode:"reply"}));
+  const full = render(h(MessageFooter,{role:"assistant",text:"Answer",t,onFork:()=>{},forkMode:"session",forkDisabled:true}));
+  assert.match(reply,/aria-label="Fork from here"/);
+  assert.match(full,/aria-label="Fork conversation"/);
+  assert.match(full,/disabled=""/);
+  assert.match(full,/lucide-split/);
+  assert.equal(turnForkMode({...chat,backend:"codex"},{...tail,fork_mode:undefined,native_turn_id:"native"}),"reply");
+  assert.equal(chatHasPendingApproval(chat), false);
+  assert.equal(chatHasPendingApproval({...chat, agent_state: {...chat.agent_state, pending_approval: {id: "a1"}}}), true);
+  assert.equal(chatHasPendingApproval({...chat, turns: [{...tail, pending_approval: {id: "a2"}}]}), true);
 });
 
 async function browserFixture(context, fixture) {
@@ -176,10 +170,10 @@ test("Desktop新SSE资源保存且请求无新增默认键", { timeout: 30_000, 
   for (const key of ["library_sse", "supportsSSE", "credentials"]) assert.equal(Object.hasOwn(command, key), false);
 });
 
-test("真实聊天完整fork不发turn/model字段", { timeout: 60_000, skip: !process.env.CHROME_BIN && "需要 CHROME_BIN" }, async context => {
+for (const mode of ["session", "reply"]) test(`真实聊天回复底部分叉 ${mode}`, { timeout: 60_000, skip: !process.env.CHROME_BIN && "需要 CHROME_BIN" }, async context => {
   const { page, url } = await browserFixture(context);
   const requests = [], errors = [];
-  const current = { ...chat };
+  const current = { ...chat, local_session:true, turns: [{ ...chat.turns[0], id:"earlier", fork_mode:mode === "reply" ? "reply" : undefined, part_end:1 },{...chat.turns[0],id:"tail",part_start:1,input_end:1,part_end:2}], transcript:{...chat.transcript,parts:[...chat.transcript.parts,{id:"p2",kind:"text",role:"assistant",text:"Latest answer"}]} };
   page.on("pageerror", error => errors.push(error.message));
   page.on("dialog", dialog => dialog.accept());
   await page.addInitScript(initial => {
@@ -209,10 +203,12 @@ test("真实聊天完整fork不发turn/model字段", { timeout: 60_000, skip: !p
   });
   await page.goto(url + "/?chat=chat");
   await page.getByText("Retained answer", { exact: true }).waitFor();
-  assert.equal(await page.getByRole("button", { name: "Fork conversation", exact: true }).count(), 1, "ACP只提供完整会话fork，不提供逐回复fork");
+  assert.equal(await page.locator("header").getByRole("button", { name: /Fork/ }).count(), 0);
+  assert.equal(await page.getByRole("button", { name: "Fork conversation", exact: true }).count(), 1);
+  assert.equal(await page.getByRole("button", { name: "Fork from here", exact: true }).count(), mode === "reply" ? 1 : 0);
   assert.equal(requests.some(request => /\/(?:fork|agent|messages)$/.test(request.path)), false);
-  await page.getByRole("button", { name: "Fork conversation", exact: true }).click();
+  await page.getByRole("button", { name: mode === "reply" ? "Fork from here" : "Fork conversation", exact: true }).click();
   await page.getByRole("button", { name: "Forked conversation" }).first().waitFor();
-  assert.deepEqual(requests.find(request => request.path.endsWith("/fork")).body, { backend: chat.backend });
+  assert.deepEqual(requests.find(request => request.path.endsWith("/fork")).body, { backend: chat.backend, ...(mode === "reply" ? {turn_id:"earlier"} : {}) });
   assert.deepEqual(errors, []);
 });

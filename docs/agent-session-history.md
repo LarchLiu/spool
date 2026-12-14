@@ -319,12 +319,24 @@ file undo history or copied subagent processes.
 
 ## ACP conversation operations
 
-ACP rename and complete same-Agent fork are independently capability-gated.
-Rename waits for the Agent's title confirmation. Complete forks use the heading/menu,
-not the per-reply icon: `POST /api/chats/{id}/fork` sends only an optional matching
-`backend`, without model, effort or nonempty `turn_id`. It stops the parent
-connection, loads the original session on a short-lived connection, and performs
-the native full fork without a model prompt. The new native session is independently
+ACP rename and same-Agent fork are independently capability-gated.
+Rename waits for the Agent's title confirmation. Forks use the reply footer beside
+Copy across Desktop, Web/PWA and Android; the heading/menu has no fork action.
+The server assigns `fork_mode: "reply" | "session"` before pagination. A complete
+fork appears only below the last visible reply and sends an optional matching
+`backend`, without model, effort or `turn_id`. An earlier-reply fork also sends
+`turn_id`, scoped to the source chat. Both ordinary Spool and visible, controllable
+Local Antigravity sessions can be forked. The result is an independent Spool chat
+owned by the requesting user, subject to project creation permission.
+
+The host stops the parent connection and loads the original session on a
+short-lived connection. Antigravity CLI 1.5.28+ supports the AIR extension:
+`_meta.jetbrains.air.fork = {version: 1, messageId: "step-<idx>"}`. The host
+resolves the selected reply against native history, including older pages and
+proven app/native aliases, and checks the actual running CLI version. Missing
+anchors, unknown/older versions and changed sources fail without a tail fallback.
+Sessions that invoked subagents expose only the complete fork. Complete forks
+always omit the AIR anchor. No fork submits a model prompt. The new native session is independently
 located and verified. Spool copies necessary configuration, project/cwd and resource
 selection metadata, not history bodies, source paths, grants, approvals,
 collaborators or unproven actor mappings. `remote_created_local_unsaved` means the
@@ -335,8 +347,8 @@ The server advertises `rewind=false` and rejects GET/POST before invoking the ru
 clients do not expose rewind UI. SDK/runner protocol support
 remains for future reliable mapping, not as an enabled public feature. Other ACP
 profiles without reliable readers/mapping cannot promise persistent-history rewind.
-Working files are not restored. Codex/Claude are unaffected. Turn/cursor-specific forks, cross-Agent
-conversion, steering and native archive remain unsupported by the ACP host.
+Working files are not restored. Codex/Claude are unaffected. Generic cursor forks,
+cross-Agent conversion, steering and native archive remain unsupported by the ACP host.
 
 ## Verification
 

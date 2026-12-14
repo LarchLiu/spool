@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -2008,14 +2009,49 @@ func writeSSE(w http.ResponseWriter, event string, v any) error {
 	return controller.Flush()
 }
 
-func chatStreamSignature(turn chatmodel.Turn, status chatmodel.SessionStatus, transcript chatmodel.Transcript, updated int64, queued ...chatmodel.QueuedMessage) [sha256.Size]byte {
+type chatStreamForkMode struct {
+	ID   string `json:"id"`
+	Mode string `json:"mode,omitempty"`
+}
+
+func chatStreamForkModes(turns []chatmodel.Turn) []chatStreamForkMode {
+	var modes []chatStreamForkMode
+	for _, turn := range turns {
+		if turn.ForkMode != "" {
+			modes = append(modes, chatStreamForkMode{ID: turn.ID, Mode: turn.ForkMode})
+		}
+	}
+	return modes
+}
+
+func (s *Store) acpAgentCapabilitiesMap() map[chatmodel.Backend]chatmodel.AgentCapabilities {
+	caps := map[chatmodel.Backend]chatmodel.AgentCapabilities{}
+	if infos, err := s.Agents(); err == nil {
+		for _, info := range infos {
+			if info.Backend.IsACP() && info.Capabilities != nil {
+				caps[info.Backend] = *info.Capabilities
+			}
+		}
+	}
+	return caps
+}
+
+func (s *Store) acpAgentCapabilities(backend chatmodel.Backend) chatmodel.AgentCapabilities {
+	if !backend.IsACP() {
+		return chatmodel.AgentCapabilities{}
+	}
+	return s.acpAgentCapabilitiesMap()[backend]
+}
+
+func chatStreamSignature(turn chatmodel.Turn, turns []chatmodel.Turn, status chatmodel.SessionStatus, transcript chatmodel.Transcript, updated int64, queued ...chatmodel.QueuedMessage) [sha256.Size]byte {
 	data, _ := json.Marshal(struct {
 		Turn       chatmodel.Turn
+		ForkModes  []chatStreamForkMode `json:",omitempty"`
 		Status     chatmodel.SessionStatus
 		Transcript chatmodel.Transcript
 		UpdatedAt  int64
 		Queued     []chatmodel.QueuedMessage `json:",omitempty"`
-	}{turn, status, transcript, updated, queued})
+	}{turn, chatStreamForkModes(turns), status, transcript, updated, queued})
 	return sha256.Sum256(data)
 }
 
@@ -2042,10 +2078,11 @@ func chatStreamWindow(r *http.Request, chat chatmodel.Session) chatmodel.Session
 }
 
 func (a *App) chatStream(w http.ResponseWriter, r *http.Request, user, id string) {
-	// Subscribe before the snapshot so a turn starting during initialization
-	// cannot leave an idle stream asleep after its initial state is sent.
+	// Subscribe and capture agent capabilities before the snapshot so neither a
+	// turn start nor a discovery refresh during initialization can be missed.
 	sub := a.store.changes.subscribe()
 	defer sub.close()
+	initialAgentCaps := a.store.acpAgentCapabilitiesMap()
 	chat, ok := a.accessibleChatContext(r.Context(), user, id)
 	if !ok {
 		apiError(w, 404, "聊天不存在")
@@ -2080,13 +2117,14 @@ func (a *App) chatStream(w http.ResponseWriter, r *http.Request, user, id string
 	var previous [sha256.Size]byte
 	cached := chatStreamTurn(chat)
 	if cached.ID != "" {
-		previous = chatStreamSignature(chatStreamTurn(initial), initial.Status, initial.Transcript, max(initial.UpdatedAt, initial.SnapshotUpdatedAt), initial.Queued...)
+		previous = chatStreamSignature(chatStreamTurn(initial), initial.Turns, initial.Status, initial.Transcript, max(initial.UpdatedAt, initial.SnapshotUpdatedAt), initial.Queued...)
 	}
 	cachedUpdated := chat.UpdatedAt
 	cachedPath := chat.NativeSessionPath
 	var nextTranscriptProbe time.Time
 	cachedTitle := chat.Title
 	cachedCapabilities := chatCapabilities{control: *chat.CanControl, edit: *chat.CanEdit, stop: *chat.CanStop, delete: *chat.CanDelete}
+	cachedAgentCaps := initialAgentCaps[chat.Backend]
 	previousMetadata, _ := json.Marshal(sessionMetadata(chat))
 	for {
 		// Poll only indexed metadata. Never decode an entire conversation on every
@@ -2117,9 +2155,12 @@ func (a *App) chatStream(w http.ResponseWriter, r *http.Request, user, id string
 		}
 		revisionChanged := cachedUpdated != meta.UpdatedAt
 		pathChanged := cachedPath != meta.NativeSessionPath
+		currentAgentCaps := a.store.acpAgentCapabilities(meta.Backend)
+		agentCapsChanged := meta.Backend.IsACP() && cachedAgentCaps != currentAgentCaps
+		forkModesChanged := false
 		// Shared histories can become unavailable without a metadata update.
 		// Recheck at the heartbeat so a connected client also drops that view.
-		if revisionChanged || pathChanged || meta.LocalSession || cachedTitle != meta.Title || cachedCapabilities != capabilities {
+		if revisionChanged || pathChanged || agentCapsChanged || meta.LocalSession || cachedTitle != meta.Title || cachedCapabilities != capabilities {
 			latest, ok := a.store.getContext(r.Context(), id)
 			if !ok {
 				return
@@ -2128,6 +2169,7 @@ func (a *App) chatStream(w http.ResponseWriter, r *http.Request, user, id string
 			capabilities = sessionCapabilities(latest, user, allowed)
 			capabilities.apply(&latest)
 			sourceChanged := transcriptSnapshot.SourceID != latest.Transcript.SourceID
+			forkModesChanged = !slices.Equal(chatStreamForkModes(streamTurns), chatStreamForkModes(latest.Turns))
 			meta = latest
 			if sourceChanged && len(latest.Turns) == 0 {
 				// A turn frame cannot represent an empty transcript revision.
@@ -2155,6 +2197,7 @@ func (a *App) chatStream(w http.ResponseWriter, r *http.Request, user, id string
 			cachedPath = meta.NativeSessionPath
 			cachedTitle = meta.Title
 			cachedCapabilities = capabilities
+			cachedAgentCaps = currentAgentCaps
 		}
 		a.liveMu.Lock()
 		current, live := a.live[id]
@@ -2178,7 +2221,7 @@ func (a *App) chatStream(w http.ResponseWriter, r *http.Request, user, id string
 		}
 		// Idle history already went out in the snapshot. Only live or revised
 		// state needs a window/signature; do not serialize it every 100 ms.
-		if current.ID != "" && (revisionChanged || pathChanged || (live && meta.Status == chatmodel.StatusRunning)) {
+		if current.ID != "" && (revisionChanged || pathChanged || agentCapsChanged || forkModesChanged || (live && meta.Status == chatmodel.StatusRunning)) {
 			status := meta.Status
 			if live && meta.Status == chatmodel.StatusRunning {
 				status = current.Status
@@ -2197,7 +2240,7 @@ func (a *App) chatStream(w http.ResponseWriter, r *http.Request, user, id string
 				queued = []chatmodel.QueuedMessage{}
 			}
 			updatedAt := max(meta.UpdatedAt, meta.SnapshotUpdatedAt)
-			signature := chatStreamSignature(current, status, window.Transcript, updatedAt, queued...)
+			signature := chatStreamSignature(current, window.Turns, status, window.Transcript, updatedAt, queued...)
 			if signature != previous {
 				value := struct {
 					Turn       chatmodel.Turn          `json:"turn"`
@@ -2236,7 +2279,7 @@ func (a *App) chatStream(w http.ResponseWriter, r *http.Request, user, id string
 						return
 					}
 				}
-				waiting = changes&(changeNavigation|changeAuth) == 0
+				waiting = changes&(changeNavigation|changeAuth|changeAgents) == 0
 			case <-heart.C:
 				if _, err := a.identity(r); err != nil {
 					return

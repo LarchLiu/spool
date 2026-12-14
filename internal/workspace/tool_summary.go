@@ -55,7 +55,7 @@ func summarizeTool(part chatmodel.Part) *chatmodel.ToolSummary {
 	}
 	summary.Status, summary.ExitCode, summary.DurationMs = native.Status, native.ExitCode, native.DurationMs
 	summary.Task = native.Task
-	if native.Kind == "task" {
+	if native.Kind == "task" || native.Task != nil {
 		// A task's name is the title its author gave it and its text is prose
 		// about the work: neither names a tool, a path or a change.
 		summary.Kind = "task"

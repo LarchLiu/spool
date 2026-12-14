@@ -1,4 +1,4 @@
-import type { Agent, AgentCapabilities, AgentState, Backend, Chat } from "./types";
+import type { Agent, AgentCapabilities, AgentState, Backend, Chat, Turn } from "./types";
 export { libraryMCPAvailable } from "./chat-library";
 
 export function isACP(backend: string): boolean {
@@ -16,7 +16,7 @@ export function agentName(backend: string, displayName?: string): string {
 }
 function hasNegotiatedCapabilities(capabilities?: AgentCapabilities): boolean {
   if (!capabilities) return false;
-  return Object.entries(capabilities).some(([key, value]) => key !== "history_bind" && value === true);
+  return Object.entries(capabilities).some(([key, value]) => key !== "history_bind" && key !== "config_catalog" && value === true);
 }
 export function effectiveAgentCapabilities(
   state?: AgentState,
@@ -44,10 +44,28 @@ export function chatAgentControl(
   capability: keyof NonNullable<AgentState["capabilities"]>,
   agent?: Pick<Agent, "capabilities">,
 ): boolean {
-  // 本地历史视图可续聊，但高级操作尚未开放；不能只看 Agent 的协议能力。
   if (isACP(chat.backend) && ["rename", "fork"].includes(capability) &&
-    (chat.local_session || chat.origin_kind === "local" || chat.automation_chat || chat.project_plugin)) return false;
+    (chat.automation_chat || chat.project_plugin || capability === "rename" && (chat.local_session || chat.origin_kind === "local"))) return false;
   return agentControl(chat.backend, chat.agent_state, capability, agent);
+}
+
+export function chatHasPendingApproval(chat?: Pick<Chat, "agent_state" | "turns"> | null): boolean {
+  return Boolean(chat?.agent_state?.pending_approval || chat?.turns?.some((turn) => Boolean(turn.pending_approval)));
+}
+
+export function turnForkMode(chat: Chat, turn: Turn): "reply" | "session" | undefined {
+  if (chat.automation_chat || turn.status === "running") return;
+  if (isACP(chat.backend)) {
+    if (chat.project_plugin) return;
+    // The server resolves capability and the real tail before pagination.
+    return turn.fork_mode === "reply" || turn.fork_mode === "session" ? turn.fork_mode : undefined;
+  }
+  if (agentControl(chat.backend, chat.agent_state, "fork") && turn.native_turn_id && !turn.native_turn_id.startsWith("record-")) return "reply";
+}
+
+export function turnForkRequest(chat: Chat, turn: Turn) {
+  if (isACP(chat.backend)) return { backend: chat.backend, ...(turnForkMode(chat, turn) === "reply" ? { turn_id: turn.id } : {}) };
+  return { backend: chat.backend, model: chat.model || "", reasoning_effort: chat.reasoning_effort || "", turn_id: turn.id };
 }
 // ACP 配置由 Agent settings 管理，不能把旧 composer 选择作为新一轮配置回传。
 export function nativeMessageOptions(backend: Backend, model: string, effort: string, permissionMode: string): {

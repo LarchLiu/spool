@@ -108,6 +108,7 @@ export function MessageFooter({
   leading,
   onFork,
   forkDisabled,
+  forkMode,
   t,
 }: {
   role: "user" | "assistant";
@@ -118,6 +119,7 @@ export function MessageFooter({
   leading?: ReactNode;
   onFork?: () => void;
   forkDisabled?: boolean;
+  forkMode?: "reply" | "session";
   t: Translator;
 }) {
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">(
@@ -170,8 +172,8 @@ export function MessageFooter({
         <button
           type="button"
           className="message-fork"
-          aria-label={t("Fork from here")}
-          title={t("Fork from here")}
+          aria-label={t(forkMode === "session" ? "Fork conversation" : "Fork from here")}
+          title={t(forkMode === "session" ? "Fork conversation" : "Fork from here")}
           disabled={forkDisabled}
           onClick={onFork}
         >

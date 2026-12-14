@@ -33,6 +33,7 @@ final class NativeMessageFooter extends LinearLayout {
     private Runnable forkAction;
     private ForkState forkState;
     private boolean forkDisabled;
+    private String forkLabel = "Fork from here";
     private final NativeUi ui;
     private final boolean mine;
     private final Runnable reset;
@@ -104,6 +105,19 @@ final class NativeMessageFooter extends LinearLayout {
         if (fork != null) fork.setEnabled(!(forkState == null ? forkDisabled : forkState.disabled));
     }
 
+    void forkLabel(String label) {
+        forkLabel = label == null || label.isEmpty() ? "Fork from here" : label;
+        applyForkLabel();
+    }
+
+    private void applyForkLabel() {
+        if (fork != null) {
+            String value = ui.t(forkLabel);
+            fork.setContentDescription(value);
+            fork.setTooltipText(value);
+        }
+    }
+
     void fork(Runnable action, boolean disabled) {
         forkAction = action; forkDisabled = disabled;
         if (mine || action == null) {
@@ -111,7 +125,7 @@ final class NativeMessageFooter extends LinearLayout {
             return;
         }
         if (fork == null) {
-            fork = ui.icon("split", 13, ui.t("Fork from here"), () -> { if (forkAction != null) forkAction.run(); });
+            fork = ui.icon("split", 13, ui.t(forkLabel), () -> { if (forkAction != null) forkAction.run(); });
             int gap = ui.dp(28) - ui.dp(13);
             fork.setPadding(gap / 2, gap / 2, gap - gap / 2, gap - gap / 2);
             fork.setBackground(ui.states(0, 6, 0, ui.soft, 0));
@@ -120,6 +134,7 @@ final class NativeMessageFooter extends LinearLayout {
             addView(fork, indexOfChild(copy) + 1, new LayoutParams(ui.dp(28), ui.dp(28)));
             metadataMargins();
         }
+        applyForkLabel();
         updateForkDisabled();
     }
 

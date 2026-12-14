@@ -28,7 +28,7 @@ func acpOperationSource(ctx context.Context, tx *sql.Tx, sourceID, user string, 
 	if err != nil {
 		return chat, err
 	}
-	if !chat.Backend.IsACP() || chat.LocalSession || chat.ProjectPlugin != "" || chat.Delegated || chat.Status == chatmodel.StatusRunning || !acp.ValidSessionID(chat.NativeSessionID) {
+	if !chat.Backend.IsACP() || chat.ProjectPlugin != "" || chat.Delegated || chat.Status == chatmodel.StatusRunning || !acp.ValidSessionID(chat.NativeSessionID) {
 		return chat, agent.ErrACPOperationConflict
 	}
 	if create {
@@ -61,23 +61,45 @@ func acpFullForkSource(ctx context.Context, tx *sql.Tx, sourceID, nativeID, user
 	if source.Backend != chatmodel.BackendAntigravity {
 		return source, "", "", errACPHistoryUnavailable
 	}
-	if nativeID == source.NativeSessionID {
+	if nativeID != "" && nativeID == source.NativeSessionID {
 		return source, "", "", errors.New("ACP fork must have a new native identity")
 	}
 	var root, state, cwd string
-	if err = tx.QueryRowContext(ctx, `SELECT root_id,body FROM acp_chat_state WHERE chat_id=?`, sourceID).Scan(&root, &state); err != nil {
+	if err = tx.QueryRowContext(ctx, `SELECT root_id,body FROM acp_chat_state WHERE chat_id=?`, sourceID).Scan(&root, &state); errors.Is(err, sql.ErrNoRows) && source.LocalSession {
+		root, state, err = source.NativeSessionID, "{}", nil
+	} else if err == nil && source.LocalSession && root == "" {
+		root = source.NativeSessionID
+		if state == "" {
+			state = "{}"
+		}
+	}
+	if err != nil {
 		return source, "", "", err
 	}
 	if root != source.NativeSessionID {
 		return source, "", "", agent.ErrACPOperationConflict
 	}
-	if err = tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT directory FROM session_workspaces WHERE session_id=s.id),p.path) FROM sessions s JOIN projects p ON p.id=s.project_id WHERE s.id=?`, sourceID).Scan(&cwd); err != nil {
+	if err = tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT directory FROM local_sessions WHERE session_id=s.id),(SELECT directory FROM session_workspaces WHERE session_id=s.id),p.path) FROM sessions s JOIN projects p ON p.id=s.project_id WHERE s.id=?`, sourceID).Scan(&cwd); err != nil {
 		return source, "", "", err
 	}
 	if directory != "" && directory != cwd {
 		return source, "", "", agent.ErrACPOperationConflict
 	}
 	return source, cwd, state, nil
+}
+
+func (s *Store) preflightACPFullFork(ctx context.Context, sourceID, user, directory string, identity authIdentity) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, _, _, err = acpFullForkSource(ctx, tx, sourceID, "", user, directory); err != nil {
+		return err
+	}
+	return acpOperationLogin(ctx, tx, identity)
 }
 
 // Remote fork creation has already succeeded. Only metadata is saved here;
@@ -111,6 +133,7 @@ func (s *Store) copyACPFullFork(ctx context.Context, sourceID, nativeID, user, d
 	if path == "" || native.SessionID != nativeID || canonicalDirectory(native.Directory) != canonicalDirectory(cwd) {
 		return chat, agent.ErrACPOperationConflict
 	}
+	fallbackCaps := s.effectiveACPCapabilities(source)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -138,7 +161,16 @@ func (s *Store) copyACPFullFork(ctx context.Context, sourceID, nativeID, user, d
 	if err = json.Unmarshal([]byte(body), &previous); err != nil {
 		return chat, err
 	}
-	state := &chatmodel.AgentState{Status: "disconnected", ConfigOptions: previous.ConfigOptions, Capabilities: previous.Capabilities}
+	status := "disconnected"
+	unnegotiated := body == "{}" || previous.Status == "" || previous.Status == "not_prepared" || previous.Status == "native_history" ||
+		(previous.Status == "auth_required" || previous.Status == "unavailable") && !hasNegotiatedACPCapabilities(previous.Capabilities)
+	if unnegotiated {
+		previous.Capabilities = fallbackCaps
+		if !hasNegotiatedACPCapabilities(previous.Capabilities) {
+			status = "not_prepared"
+		}
+	}
+	state := &chatmodel.AgentState{Status: status, ConfigOptions: previous.ConfigOptions, Capabilities: previous.Capabilities}
 	state.Capabilities.HistoryBind = current.Backend == chatmodel.BackendAntigravity
 	encoded, err := json.Marshal(state)
 	if err != nil {

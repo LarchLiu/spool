@@ -41,10 +41,11 @@ type UnstableSessionOptionsParams struct {
 	AdditionalDirectories []string `json:"additionalDirectories,omitempty"`
 }
 type UnstableForkParams struct {
-	SessionID  string      `json:"sessionId"`
-	CWD        string      `json:"cwd"`
-	CursorID   string      `json:"cursorId,omitempty"`
-	MCPServers []MCPServer `json:"mcpServers,omitempty"`
+	SessionID  string          `json:"sessionId"`
+	CWD        string          `json:"cwd"`
+	CursorID   string          `json:"cursorId,omitempty"`
+	MCPServers []MCPServer     `json:"mcpServers,omitempty"`
+	Meta       json.RawMessage `json:"_meta,omitempty"`
 }
 type UnstableCursorCapabilities struct {
 	Fork   *Capability     `json:"fork,omitempty"`

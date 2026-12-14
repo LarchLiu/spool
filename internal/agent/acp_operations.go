@@ -7,6 +7,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	chatmodel "spool/internal/model"
 	"spool/sdk/acp"
 )
 
@@ -35,11 +36,24 @@ func (r *ACPRunner) RenameACP(ctx context.Context, request AgentRequest, title s
 	return r.Prepare(ctx, request)
 }
 
-// ForkACP forks all native history on a short-lived owned connection. Admission
+// ForkACP forks native history on a short-lived owned connection. Admission
 // requires the caller to StopAndWait(parent), never replacing a live connection.
 func (r *ACPRunner) ForkACP(ctx context.Context, request AgentRequest) (fork ForkedSession, runErr error) {
-	if request.TurnID != "" || request.ForkThroughTurn != "" || request.Prompt != "" || !acp.ValidSessionID(request.NativeSessionID) {
-		return fork, errors.New("ACP supports only a complete session fork without input or a turn/cursor boundary")
+	if request.TurnID != "" || request.Prompt != "" || !acp.ValidSessionID(request.NativeSessionID) {
+		return fork, errors.New("ACP fork requires a native session without input")
+	}
+	message := request.ForkThroughTurn
+	request.ForkThroughTurn = ""
+	var meta []byte
+	if message != "" {
+		if request.Backend != chatmodel.BackendAntigravity {
+			return fork, ErrACPReplyForkUnavailable
+		}
+		var err error
+		meta, err = antigravityForkMeta(message)
+		if err != nil {
+			return fork, err
+		}
 	}
 	request.acpPrepare = true
 	if err := validateACPRequest(request); err != nil {
@@ -128,6 +142,9 @@ func (r *ACPRunner) ForkACP(ctx context.Context, request AgentRequest) (fork For
 	if err = p.client.Initialize(operationCtx); err != nil {
 		return fork, err
 	}
+	if message != "" && !AntigravityReplyForkSupported(p.client.InitializeResult.AgentInfo.Version) {
+		return fork, ErrACPReplyForkUnavailable
+	}
 	if p.client.Unstable == nil {
 		acp.NewUnstableClient(&p.client, nil)
 	}
@@ -150,7 +167,7 @@ func (r *ACPRunner) ForkACP(ctx context.Context, request AgentRequest) (fork For
 	if err = request.checkBeforeTranscript(operationCtx); err != nil {
 		return fork, err
 	}
-	created, err := p.client.Unstable.Fork(operationCtx, acp.UnstableForkParams{SessionID: request.NativeSessionID, CWD: request.WorkingDirectory})
+	created, err := p.client.Unstable.Fork(operationCtx, acp.UnstableForkParams{SessionID: request.NativeSessionID, CWD: request.WorkingDirectory, Meta: meta})
 	if err != nil {
 		return fork, err
 	}

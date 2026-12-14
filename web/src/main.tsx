@@ -122,8 +122,7 @@ import type { FloatingWindowBounds } from "./floating-window";
 import { PeopleGroupPicker } from "./people-group-picker";
 import { OnlinePeopleMenu } from "./online-people-menu";
 import { ChatTitleMenu } from "./chat-title-menu";
-import { ACPChatOperations } from "./acp-chat-operations";
-import { agentControl, chatAgentControl, agentName, isACP, nativeMessageOptions } from "./agent-presentation";
+import { turnForkMode, turnForkRequest, chatHasPendingApproval, agentControl, chatAgentControl, agentName, isACP, nativeMessageOptions } from "./agent-presentation";
 import { nativeHistoryMetadata } from "./native-history";
 import { NativeHistoryNotice } from "./native-history-notice";
 import { useACPLibrary } from "./use-acp-library";
@@ -2151,19 +2150,14 @@ function App() {
     }
   }
   async function forkFromTurn(target: Chat, turn: Turn) {
-    if (submission.current || posting || !agentControl(target.backend, target.agent_state, "fork") || hasRunningTurn(target) || target.automation_chat || !user || !canCreate || !canEditChat(target, user.id)) return;
+    if (submission.current || posting || delivering || !turnForkMode(target, turn) || target.status === "running" || hasRunningTurn(target) || target.queued_messages?.length || chatHasPendingApproval(target) || target.automation_chat || !user || !canCreate || !canEditChat(target, user.id)) return;
     const owner = user.id, session = composerSession.current;
     const current = () => activeUser.current === owner && composerSession.current === session && activeID.current === target.id;
     submission.current = true;
     setPosting(true);
     setError("");
     try {
-      const fork = await api<Chat>(`/chats/${target.id}/fork`, {
-        backend: target.backend,
-        model: target.model || "",
-        reasoning_effort: target.reasoning_effort || "",
-        turn_id: turn.id,
-      });
+      const fork = await api<Chat>(`/chats/${target.id}/fork`, turnForkRequest(target, turn));
       if (activeUser.current === owner) setChats(old => [fork, ...old.filter(item => item.id !== fork.id)]);
       if (current()) openChat(fork);
     } catch (error) {
@@ -3485,12 +3479,6 @@ function App() {
                       (serverStart ? desktopServerName : chatID ? t("Loading conversation…") : project ? t("New chat") : t("Workspace"))}
                   </strong>
                 )}
-                {selectedChat && user && isACP(selectedChat.backend) && canEditChat(selectedChat, user.id) && <ACPChatOperations
-                  key={`${user.id}/${selectedChat.id}`} chat={selectedChat} t={t}
-                  disabled={posting || hasRunningTurn(selectedChat) || !!selectedChat.queued_messages?.length}
-                  canFork={canCreate && chatAgentControl(selectedChat, "fork")}
-                  onFork={fork => { if (activeUser.current !== user.id) return; setChats(old => [fork, ...old.filter(item => item.id !== fork.id)]); if (activeID.current === selectedChat.id) openChat(fork); }}
-                />}
               </div>
               <span className="heading-project">
                 <span
@@ -3792,9 +3780,10 @@ function App() {
                       timestamp={turn.finished_at}
                       renderUser={renderInput}
                       locale={locale}
-                      onFork={!isACP(chat.backend) && agentControl(chat.backend, chat.agent_state, "fork") && turn.native_turn_id && !turn.native_turn_id.startsWith("record-") && !chat.automation_chat && user && canCreate && canEditChat(chat, user.id)
+                      onFork={turnForkMode(chat, turn) && user && canCreate && canEditChat(chat, user.id)
                         ? () => void forkFromTurn(chat, turn) : undefined}
-                      forkDisabled={posting || hasRunningTurn(chat) || chat.status === "running"}
+                      forkMode={turnForkMode(chat, turn)}
+                      forkDisabled={posting || delivering || hasRunningTurn(chat) || chat.status === "running" || !!chat.queued_messages?.length || chatHasPendingApproval(chat)}
                       actions={
                         <TurnActions
                           chat={chat}

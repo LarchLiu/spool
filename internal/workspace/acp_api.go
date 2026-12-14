@@ -244,10 +244,15 @@ func (e acpInputError) Unwrap() error { return e.err }
 
 func hasNegotiatedACPCapabilities(c chatmodel.AgentCapabilities) bool {
 	c.HistoryBind = false
+	c.ConfigCatalog = false
 	return c != (chatmodel.AgentCapabilities{})
 }
 
 func (a *App) acpEffectiveCapabilities(chat chatmodel.Session) chatmodel.AgentCapabilities {
+	return a.store.effectiveACPCapabilities(chat)
+}
+
+func (s *Store) effectiveACPCapabilities(chat chatmodel.Session) chatmodel.AgentCapabilities {
 	if chat.AgentState != nil {
 		status := chat.AgentState.Status
 		if status != "" && status != "not_prepared" && status != "native_history" {
@@ -256,7 +261,7 @@ func (a *App) acpEffectiveCapabilities(chat chatmodel.Session) chatmodel.AgentCa
 			}
 		}
 	}
-	if infos, err := a.store.Agents(); err == nil {
+	if infos, err := s.Agents(); err == nil {
 		for _, info := range infos {
 			if info.Backend == chat.Backend && info.Capabilities != nil {
 				return *info.Capabilities

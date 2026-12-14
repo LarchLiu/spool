@@ -29,11 +29,11 @@ import (
 )
 
 const (
-	antigravityMaxSnapshotBytes        = 256 << 20
-	antigravityMaxStepBytes            = 24 << 20
-	antigravityMaxSteps                = 100000
-	antigravityMaxMetadataBytes        = 64 << 10
-	antigravityMaxProjectedMediaBytes  = 32 << 20
+	antigravityMaxSnapshotBytes       = 256 << 20
+	antigravityMaxStepBytes           = 24 << 20
+	antigravityMaxSteps               = 100000
+	antigravityMaxMetadataBytes       = 64 << 10
+	antigravityMaxProjectedMediaBytes = 32 << 20
 )
 
 var (
@@ -60,10 +60,11 @@ type AntigravityHistoryStep struct {
 // AntigravityHistory 保留原生 step 身份；未知记录只计入部分读取状态，不伪造正文。
 type AntigravityHistory struct {
 	AntigravityHistorySource
-	Turns        []chatmodel.Turn
-	Status       string
-	SkippedSteps int
-	LastIndex    int64
+	Turns            []chatmodel.Turn
+	Status           string
+	SkippedSteps     int
+	LastIndex        int64
+	InvokedSubagents bool
 	// TurnSteps maps display turn IDs only to verified native user-step indices.
 	// It is not a JSONL offset or an ACP message/cursor identity.
 	TurnSteps map[string]int64
@@ -280,6 +281,7 @@ func readAntigravityHistory(ctx context.Context, path string, protected []string
 		return AntigravityHistory{}, ErrAntigravityHistoryChanged
 	}
 	history.Turns, history.TurnSteps = projection.project(protected)
+	history.InvokedSubagents = projection.invokedSubagents
 	history.Steps = projection.steps
 	history.TurnStarts = projection.starts
 	if projection.limited || projection.mediaLimited {

@@ -407,6 +407,7 @@ func (s *Store) withACPTransient(ctx context.Context, chat chatmodel.Session) (c
 				turn.InputEnd = len(chat.Transcript.Parts)
 			}
 		}
+		turn.ForkMode = ""
 		turn.PartEnd = len(chat.Transcript.Parts)
 		chat.Turns = append(chat.Turns, turn)
 	}
@@ -423,6 +424,7 @@ func acpMetadataState(state *chatmodel.AgentState, backend chatmodel.Backend) *c
 	copy.Capabilities.HistoryBind = backend == chatmodel.BackendAntigravity
 	if backend != chatmodel.BackendAntigravity {
 		copy.Capabilities.Fork = false
+		copy.Capabilities.ForkFromReply = false
 	}
 	return &copy
 }

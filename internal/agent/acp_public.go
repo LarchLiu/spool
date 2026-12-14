@@ -147,6 +147,7 @@ func (p *acpProcess) decorateACPState(state *ACPStateSnapshot) {
 		LibraryStdio: p.initialized, LibrarySSE: caps.MCPCapabilities.SSE, LibrarySkills: caps.MCPCapabilities.HTTP,
 		Rename: caps.SessionCapabilities.Title != nil, Fork: caps.SessionCapabilities.UnstableFork != nil && p.profile.AllowLoad && caps.LoadSession,
 		HistoryBind: p.profile.Backend == chatmodel.BackendAntigravity}
+	state.Capabilities.ForkFromReply = state.Capabilities.Fork && p.profile.Backend == chatmodel.BackendAntigravity && AntigravityReplyForkSupported(p.client.InitializeResult.AgentInfo.Version)
 }
 
 // PublicAgentState 仅投影宿主已实现的数据，不发布原始 SDK 元信息或账号。

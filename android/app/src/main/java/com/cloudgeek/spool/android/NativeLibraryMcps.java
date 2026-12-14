@@ -18,7 +18,7 @@ final class NativeLibraryMcps {
         java.util.Iterator<String> keys = capabilities.keys();
         while (keys.hasNext()) {
             String key = keys.next();
-            if (!"history_bind".equals(key) && capabilities.optBoolean(key)) return true;
+            if (!"history_bind".equals(key) && !"config_catalog".equals(key) && capabilities.optBoolean(key)) return true;
         }
         return false;
     }

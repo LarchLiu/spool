@@ -340,7 +340,23 @@ func runACPFixture(send func(any), rawLog func(map[string]any)) {
 				sessionCapabilities["resume"] = map[string]any{}
 				capabilities["sessionCapabilities"] = sessionCapabilities
 			}
-			response(id, map[string]any{"protocolVersion": version, "agentInfo": map[string]any{"name": "fixture-acp", "version": "1"}, "authMethods": []any{}, "agentCapabilities": capabilities})
+			agentVersion := "1"
+			if os.Getenv("SPOOL_TEST_ACP_FORK_ID") != "" {
+				caps, _ := capabilities["sessionCapabilities"].(map[string]any)
+				if caps == nil {
+					caps = map[string]any{}
+				}
+				caps["fork"] = map[string]any{}
+				capabilities["sessionCapabilities"] = caps
+				agentVersion = os.Getenv("SPOOL_TEST_ACP_AGENT_VERSION")
+			}
+			response(id, map[string]any{"protocolVersion": version, "agentInfo": map[string]any{"name": "fixture-acp", "version": agentVersion}, "authMethods": []any{}, "agentCapabilities": capabilities})
+		case "session/fork":
+			if fork := os.Getenv("SPOOL_TEST_ACP_FORK_ID"); fork != "" {
+				response(id, map[string]any{"sessionId": fork})
+			} else {
+				send(map[string]any{"jsonrpc": "2.0", "id": id, "error": map[string]any{"code": -32601, "message": "fork unavailable"}})
+			}
 		case "session/new", "session/resume", "session/load":
 			if servers, ok := params["mcpServers"].([]any); ok && len(servers) != 0 {
 				server, _ := servers[0].(map[string]any)
