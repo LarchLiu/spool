@@ -256,6 +256,152 @@ func TestClientHTTPMCPCapability(t *testing.T) {
 	}
 }
 
+func callMCPSession(ctx context.Context, client *acp.Client, method string, servers []acp.MCPServer) error {
+	switch method {
+	case "session/new":
+		_, err := client.NewSession(ctx, "/fixture", servers)
+		return err
+	case "session/load":
+		_, err := client.LoadSession(ctx, acp.LoadSessionParams{SessionID: clientSessionID, CWD: "/fixture", MCPServers: servers})
+		return err
+	case "session/resume":
+		_, err := client.ResumeSession(ctx, acp.ResumeSessionParams{SessionID: clientSessionID, CWD: "/fixture", MCPServers: servers})
+		return err
+	default:
+		_, err := client.Unstable.Fork(ctx, acp.UnstableForkParams{SessionID: clientSessionID, CWD: "/fixture", MCPServers: servers})
+		return err
+	}
+}
+
+func mcpClientResult(caps map[string]bool, message clientMessage) any {
+	switch message.Method {
+	case "initialize":
+		agent := map[string]any{"loadSession": true, "sessionCapabilities": map[string]any{"resume": map[string]any{}, "fork": map[string]any{}}}
+		if caps != nil {
+			agent["mcpCapabilities"] = caps
+		}
+		return map[string]any{"protocolVersion": 1, "agentCapabilities": agent}
+	case "session/fork":
+		return acp.NewSessionResult{SessionID: "forked"}
+	case "session/new":
+		return acp.NewSessionResult{SessionID: clientSessionID}
+	default:
+		return acp.SessionLifecycleResult{}
+	}
+}
+
+func TestClientMCPTransportsAllSessionEntrypoints(t *testing.T) {
+	stdio := acp.MCPServer{Name: "local", Command: "/fixture/mcp"}
+	http := acp.HTTPMCPServer{Type: "http", Name: "remote", URL: "https://example.invalid/mcp"}
+	sse := acp.MCPServer{Type: "sse", Name: "events", URL: "https://example.invalid/sse"}
+	stdioWire := `{"name":"local","command":"/fixture/mcp","args":[],"env":[]}`
+	httpWire := `{"type":"http","name":"remote","url":"https://example.invalid/mcp","headers":[]}`
+	sseWire := `{"type":"sse","name":"events","url":"https://example.invalid/sse","headers":[]}`
+	for _, method := range []string{"session/new", "session/load", "session/resume", "session/fork"} {
+		for _, test := range []struct {
+			name    string
+			caps    map[string]bool
+			servers []acp.MCPServer
+			wire    string
+			gate    string
+		}{
+			{"stdio-default", nil, []acp.MCPServer{stdio}, "[" + stdioWire + "]", ""},
+			{"stdio-false", map[string]bool{"http": false, "sse": false}, []acp.MCPServer{stdio}, "[" + stdioWire + "]", ""},
+			{"http-default", nil, []acp.HTTPMCPServer{http}, "", "HTTP"},
+			{"sse-default", nil, []acp.MCPServer{sse}, "", "SSE"},
+			{"http-false-sse-true", map[string]bool{"http": false, "sse": true}, []acp.MCPServer{http}, "", "HTTP"},
+			{"sse-false-http-true", map[string]bool{"http": true, "sse": false}, []acp.MCPServer{sse}, "", "SSE"},
+			{"http-enabled", map[string]bool{"http": true}, []acp.HTTPMCPServer{http}, "[" + httpWire + "]", ""},
+			{"sse-enabled", map[string]bool{"sse": true}, []acp.MCPServer{sse}, "[" + sseWire + "]", ""},
+			{"mixed-enabled", map[string]bool{"http": true, "sse": true}, []acp.MCPServer{stdio, http, sse}, "[" + stdioWire + "," + httpWire + "," + sseWire + "]", ""},
+			{"mixed-http-only", map[string]bool{"http": true}, []acp.MCPServer{stdio, http, sse}, "", "SSE"},
+			{"mixed-sse-only", map[string]bool{"sse": true}, []acp.MCPServer{stdio, http, sse}, "", "HTTP"},
+			{"nil", nil, nil, "[]", ""},
+			{"empty", nil, []acp.MCPServer{}, "[]", ""},
+		} {
+			t.Run(method+"/"+test.name, func(t *testing.T) {
+				peer := newClientPeer(t, func(message clientMessage) any { return mcpClientResult(test.caps, message) })
+				acp.NewUnstableClient(peer.client, nil)
+				ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+				defer cancel()
+				if err := peer.client.Initialize(ctx); err != nil {
+					t.Fatal(err)
+				}
+				peer.next(t, "initialize")
+				err := callMCPSession(ctx, peer.client, method, test.servers)
+				if test.gate != "" {
+					if err == nil || !strings.Contains(err.Error(), "does not support "+test.gate+" MCP") {
+						t.Fatal("MCP transport gate was bypassed", err)
+					}
+					select {
+					case message := <-peer.frames:
+						t.Fatal("unsupported MCP transport reached wire", message)
+					default:
+					}
+					return
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				params := decodeMap(t, peer.next(t, method).Params)
+				want := test.wire
+				if len(test.servers) == 0 && (method == "session/resume" || method == "session/fork") {
+					want = ""
+				}
+				if string(params["mcpServers"]) != want {
+					t.Fatalf("MCP wire = %s, want %s", params["mcpServers"], want)
+				}
+			})
+		}
+	}
+}
+
+func TestClientRejectsInvalidMCPAllSessionEntrypoints(t *testing.T) {
+	for _, method := range []string{"session/new", "session/load", "session/resume", "session/fork"} {
+		for _, test := range []struct {
+			name   string
+			server acp.MCPServer
+		}{
+			{"unknown", acp.MCPServer{Type: "future", Name: "bad", URL: "https://example.invalid"}},
+			{"stdio-type", acp.MCPServer{Type: "stdio", Name: "bad", Command: "/fixture/mcp"}},
+			{"stdio-url", acp.MCPServer{Name: "bad", Command: "/fixture/mcp", URL: "https://example.invalid"}},
+			{"stdio-empty-headers", acp.MCPServer{Name: "bad", Command: "/fixture/mcp", Headers: []acp.HTTPHeader{}}},
+			{"http-command", acp.MCPServer{Type: "http", Name: "bad", URL: "https://example.invalid", Command: "/fixture/mcp"}},
+			{"http-empty-args", acp.MCPServer{Type: "http", Name: "bad", URL: "https://example.invalid", Args: []string{}}},
+			{"sse-empty-env", acp.MCPServer{Type: "sse", Name: "bad", URL: "https://example.invalid", Env: []acp.EnvVariable{}}},
+			{"missing-name", acp.MCPServer{Command: "/fixture/mcp"}},
+			{"missing-command", acp.MCPServer{Name: "bad"}},
+			{"missing-url", acp.MCPServer{Type: "http", Name: "bad"}},
+			{"invalid-env", acp.MCPServer{Name: "bad", Command: "/fixture/mcp", Env: []acp.EnvVariable{{Value: "value"}}}},
+			{"invalid-header", acp.MCPServer{Type: "sse", Name: "bad", URL: "https://example.invalid", Headers: []acp.HTTPHeader{{Value: "value"}}}},
+		} {
+			t.Run(method+"/"+test.name, func(t *testing.T) {
+				if _, err := json.Marshal(test.server); err == nil {
+					t.Fatal("marshaled invalid MCP union")
+				}
+				peer := newClientPeer(t, func(message clientMessage) any {
+					return mcpClientResult(map[string]bool{"http": true, "sse": true}, message)
+				})
+				acp.NewUnstableClient(peer.client, nil)
+				ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+				defer cancel()
+				if err := peer.client.Initialize(ctx); err != nil {
+					t.Fatal(err)
+				}
+				peer.next(t, "initialize")
+				if err := callMCPSession(ctx, peer.client, method, []acp.MCPServer{test.server}); err == nil {
+					t.Fatal("accepted invalid MCP union")
+				}
+				select {
+				case message := <-peer.frames:
+					t.Fatal("invalid MCP union reached wire", message)
+				default:
+				}
+			})
+		}
+	}
+}
+
 func TestClientInvalidSessionAndMissingStopReason(t *testing.T) {
 	for _, id := range []string{"", strings.Repeat("s", 4097)} {
 		peer := newClientPeer(t, func(clientMessage) any { return acp.NewSessionResult{SessionID: id} })

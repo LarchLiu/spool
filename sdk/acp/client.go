@@ -67,12 +67,31 @@ func (c *Client) Initialize(ctx context.Context) error {
 
 func ValidSessionID(id string) bool { return len(id) > 0 && len(id) <= 4096 }
 
-func (c *Client) NewSession(ctx context.Context, cwd string, servers []HTTPMCPServer) (result NewSessionResult, err error) {
-	if len(servers) != 0 && !c.InitializeResult.AgentCapabilities.MCPCapabilities.HTTP {
-		return NewSessionResult{}, errors.New("ACP agent does not support HTTP MCP")
+func (c *Client) validateMCPServers(servers []MCPServer) error {
+	for _, server := range servers {
+		if err := server.validate(); err != nil {
+			return err
+		}
+		switch server.Type {
+		case "http":
+			if !c.InitializeResult.AgentCapabilities.MCPCapabilities.HTTP {
+				return errors.New("ACP agent does not support HTTP MCP")
+			}
+		case "sse":
+			if !c.InitializeResult.AgentCapabilities.MCPCapabilities.SSE {
+				return errors.New("ACP agent does not support SSE MCP")
+			}
+		}
+	}
+	return nil
+}
+
+func (c *Client) NewSession(ctx context.Context, cwd string, servers []MCPServer) (result NewSessionResult, err error) {
+	if err := c.validateMCPServers(servers); err != nil {
+		return result, err
 	}
 	if servers == nil {
-		servers = []HTTPMCPServer{}
+		servers = []MCPServer{}
 	}
 	if c.Registry != nil {
 		if err = c.beginNewSession(); err != nil {

@@ -58,14 +58,14 @@ type ListSessionsResult struct {
 	Meta       json.RawMessage `json:"_meta,omitempty"`
 }
 type LoadSessionParams struct {
-	SessionID  string          `json:"sessionId"`
-	CWD        string          `json:"cwd"`
-	MCPServers []HTTPMCPServer `json:"mcpServers"`
+	SessionID  string      `json:"sessionId"`
+	CWD        string      `json:"cwd"`
+	MCPServers []MCPServer `json:"mcpServers"`
 }
 type ResumeSessionParams struct {
-	SessionID  string          `json:"sessionId"`
-	CWD        string          `json:"cwd"`
-	MCPServers []HTTPMCPServer `json:"mcpServers,omitempty"`
+	SessionID  string      `json:"sessionId"`
+	CWD        string      `json:"cwd"`
+	MCPServers []MCPServer `json:"mcpServers,omitempty"`
 }
 type SessionLifecycleResult struct {
 	ConfigOptions []json.RawMessage `json:"configOptions,omitempty"`
@@ -221,11 +221,11 @@ func (c *Client) LoadSession(ctx context.Context, p LoadSessionParams) (SessionL
 	if err := featureGate(c.InitializeResult.AgentCapabilities.LoadSession, "session/load"); err != nil {
 		return r, err
 	}
-	if len(p.MCPServers) != 0 && !c.InitializeResult.AgentCapabilities.MCPCapabilities.HTTP {
-		return r, errors.New("ACP agent does not support HTTP MCP")
+	if err := c.validateMCPServers(p.MCPServers); err != nil {
+		return r, err
 	}
 	if p.MCPServers == nil {
-		p.MCPServers = []HTTPMCPServer{}
+		p.MCPServers = []MCPServer{}
 	}
 	if err := c.beginReplay(p.SessionID); err != nil {
 		return r, err
@@ -242,8 +242,8 @@ func (c *Client) ResumeSession(ctx context.Context, p ResumeSessionParams) (Sess
 	if err := featureGate(c.InitializeResult.AgentCapabilities.SessionCapabilities.Resume != nil, "session/resume"); err != nil {
 		return r, err
 	}
-	if len(p.MCPServers) != 0 && !c.InitializeResult.AgentCapabilities.MCPCapabilities.HTTP {
-		return r, errors.New("ACP agent does not support HTTP MCP")
+	if err := c.validateMCPServers(p.MCPServers); err != nil {
+		return r, err
 	}
 	if err := c.beginReplay(p.SessionID); err != nil {
 		return r, err

@@ -20,7 +20,7 @@
 ## 支持范围
 
 - `initialize`、`session/new`、文本 `session/prompt`、`session/cancel` notification。
-- Agent 能力、HTTP MCP 参数、opaque session ID、stop reason 与结构化 RPC 错误。
+- Agent 能力、stdio／HTTP／SSE MCP union 参数、opaque session ID、stop reason 与结构化 RPC 错误。
 - `session/update`、工具部分更新、permission option 等协议类型，以及通用反向请求回调。
 - 计划替换／删除、受限子会话、会话间消息、标题、select／boolean／speed 配置、精确 usage 和认证状态的 typed API 与有界 session registry。
 - 显式 `UnstableClient`：quota、session/options、cursor、fork、rewind；不自动启用。
@@ -90,7 +90,28 @@ func prompt(ctx context.Context, reader io.ReadCloser, writer io.WriteCloser,
 }
 ```
 
-`cwd` 由调用方提供绝对路径。`NewSession` 把 nil MCP 列表编码为必需的空数组，并在发送非空 HTTP MCP 参数前检查 Agent 能力。session ID 是 opaque 值，不能自行当作 UUID 或文件路径。
+`cwd` 由调用方提供绝对路径。session ID 是 opaque 值，不能自行当作 UUID 或文件路径。
+
+### MCP transport 与 wire 契约
+
+按照 [ACP session-setup](https://agentclientprotocol.com/protocol/session-setup#mcp-servers)，`MCPServer` 使用以下 union；`HTTPMCPServer` 是其 type alias，已有 HTTP 字面量和 `[]HTTPMCPServer` 调用仍兼容。
+
+- stdio：`Type` 留空，wire 只有 `name`、`command`、`args`、`env`，不发送 `type`。所有 Agent 必须默认支持，不需要 HTTP／SSE capability。宿主提供可执行文件的绝对路径；`Args` 保持逐项参数，`Env` 为 `[]EnvVariable{Name, Value}`，允许空 value，不拼接 shell 命令。
+- HTTP／SSE：分别设置 `Type:"http"`／`Type:"sse"`，wire 为 `type`、`name`、`url`、`headers`；发送前分别要求 Agent 显式广告 `mcpCapabilities.http:true`／`mcpCapabilities.sse:true`，缺失或 false 均拒绝，不能相互替代。
+- `NewSession`、`LoadSession`、`ResumeSession`、`UnstableClient.Fork` 使用同一 transport／字段验证与能力门控。未知 `Type`（包括字面值 `"stdio"`）、缺少非空 name／command／url 或混用 transport 字段均拒绝；stdio 的 `Headers`、HTTP／SSE 的 `Args`／`Env` 即便为空 slice 也不可混用。
+- 编码时 stdio 的 nil `Args`／`Env` 和 HTTP／SSE 的 nil `Headers` 规范化为 `[]`。解码要求相应必填字段存在、数组非 null，name/value 必须是字符串，不接受 env 对象映射或混合字段（包括空值／null）。
+- nil `MCPServers` 在 new／load 仍显式发送 `mcpServers:[]`；resume／fork 保持 `omitempty`，nil 或空列表不发送该 key。SDK 只传递配置，不启动 MCP 进程或连接服务器。
+
+```go
+servers := []acp.MCPServer{
+    {Name: "local", Command: "/absolute/path/to/mcp", Args: []string{"--workspace", "/path with spaces"},
+        Env: []acp.EnvVariable{{Name: "MODE", Value: "readonly"}}},
+    {Type: "http", Name: "remote", URL: "https://example.invalid/mcp"},
+    {Type: "sse", Name: "events", URL: "https://example.invalid/sse"},
+}
+// 同时包含 HTTP／SSE 时，两项 Agent capability 都必须显式为 true。
+session, err := client.NewSession(ctx, cwd, servers)
+```
 
 `ClientInfo` 在初始化前设置；空 Name／Version 分别使用 `acp-go-client`／`SDKVersion`（当前为 `1.38.0`），不修改调用方配置。自定义 Version 保持调用方提供的值；Spool 显式传入自己的身份。
 
@@ -103,7 +124,7 @@ func prompt(ctx context.Context, reader io.ReadCloser, writer io.WriteCloser,
 - `SetSessionTitle` 使用 Agent 返回的规范化标题；`AuthStatus` 和 `ListSessions` 是显式查询，不创建会话。`auth/status_update` 是连接级完整快照；账号仅供展示，不据此推断稳定身份、登录需求或自动登录。`Logout`、load／resume／close／delete 均需显式调用并通过相应能力门控。
 - 开启 subagents 必须装配 registry／通知入口，并由宿主支持父 prompt 返回后的后台输出和独立审批生命周期。typed 方法拒绝 child prompt／load／resume／close／delete／set config／set title／fork／rewind；仅当前 child 明确声明 cancel 才可取消，通知写出不代表停工确认。父回合结束不结算 child，消息参与方或 session 工具引用不建立所有权或授权。SDK 不提供业务事件存储或审批策略；Spool 的 chat hooks 属于内部宿主层。
 - `NewUnstableClient(client, historyCoordinator)` 显式装配扩展。quota／options 按 Agent 能力门控；不会打开 URL、购买额度或连接 MCP。cursor 与 list 分页 token 不同，只能使用同 session 当前有效且具备对应能力的 cursor；无 cursor 的 fork 返回独立新 session，不自动 load／resume。
-- rewind 还须声明 cursors、提供 `HistoryCoordinator` 并使用有序通知入口。协调器同步删除回退点后的 entities 和本地未上报 prompts，返回被删除 anchors；SDK 失效目标 cursor 及这些 anchors 上的 cursors，随后才交付 RPC 响应。Agent 主动回退也走同一协调器；不恢复文件，不自动重发 prompt。没有协调器不可声明 rewind。
+- rewind 还须声明 cursors、提供 `HistoryCoordinator` 并使用有序通知入口。只有对应用户 `Rewind` 请求仍 pending、session 当前 live 且非 replay、目标 cursor 当前明确具有 rewind capability 和 anchor 时，`session_rewound` 才能调用协调器。unsolicited、已取消／已结束请求、重复或 replay 通知均拒绝，不修改本地历史／registry／cursors。协调器同步删除回退点后的 entities 和本地未上报 prompts，返回被删除 anchors；SDK 失效目标 cursor 及这些 anchors 上的 cursors，随后才交付 RPC 响应。不恢复文件，不自动重发 prompt。没有协调器不可声明 rewind。
 - 断连后调用 `Client.Disconnect()` 清除当前控制状态和认证快照；仍须 `Connection.Close()` 完整回收 I/O。不要跨连接复用 registry 或 unstable 状态，历史 replay 不能提升旧 child 控制权。
 
 ### Spool 内部 subagents 装配

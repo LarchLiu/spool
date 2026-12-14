@@ -3,6 +3,7 @@
 package acp
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 )
@@ -77,16 +78,151 @@ type HTTPHeader struct {
 	Value string `json:"value"`
 }
 
-type HTTPMCPServer struct {
-	Type    string       `json:"type"`
-	Name    string       `json:"name"`
-	URL     string       `json:"url"`
-	Headers []HTTPHeader `json:"headers"`
+type EnvVariable struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
+
+// MCPServer 是 stdio／HTTP／SSE union。空 Type 选择 stdio，wire 不带 type；
+// HTTP／SSE 分别使用 "http"／"sse"。不得混用不同 transport 的字段。
+// Command 是可执行文件路径，Args 和 Env 保持独立参数，不拼接 shell 命令。
+type MCPServer struct {
+	Type    string        `json:"type,omitempty"`
+	Name    string        `json:"name"`
+	URL     string        `json:"url,omitempty"`
+	Headers []HTTPHeader  `json:"headers,omitempty"`
+	Command string        `json:"command,omitempty"`
+	Args    []string      `json:"args,omitempty"`
+	Env     []EnvVariable `json:"env,omitempty"`
+}
+
+// HTTPMCPServer 保留旧 HTTP 字面量和 []HTTPMCPServer 调用的源码兼容性。
+type HTTPMCPServer = MCPServer
+
+func (s MCPServer) validate() error {
+	if s.Name == "" {
+		return fmt.Errorf("ACP MCP server is missing name")
+	}
+	switch s.Type {
+	case "":
+		if s.Command == "" || s.URL != "" || s.Headers != nil {
+			return fmt.Errorf("invalid ACP stdio MCP fields")
+		}
+		for _, v := range s.Env {
+			if v.Name == "" {
+				return fmt.Errorf("invalid ACP MCP environment variable")
+			}
+		}
+	case "http", "sse":
+		if s.URL == "" || s.Command != "" || s.Args != nil || s.Env != nil {
+			return fmt.Errorf("invalid ACP HTTP/SSE MCP fields")
+		}
+		for _, h := range s.Headers {
+			if h.Name == "" {
+				return fmt.Errorf("invalid ACP MCP header")
+			}
+		}
+	default:
+		return fmt.Errorf("unknown ACP MCP transport")
+	}
+	return nil
+}
+
+func (s MCPServer) MarshalJSON() ([]byte, error) {
+	if err := s.validate(); err != nil {
+		return nil, err
+	}
+	if s.Type == "" {
+		args, env := s.Args, s.Env
+		if args == nil {
+			args = []string{}
+		}
+		if env == nil {
+			env = []EnvVariable{}
+		}
+		return json.Marshal(struct {
+			Name    string        `json:"name"`
+			Command string        `json:"command"`
+			Args    []string      `json:"args"`
+			Env     []EnvVariable `json:"env"`
+		}{s.Name, s.Command, args, env})
+	}
+	headers := s.Headers
+	if headers == nil {
+		headers = []HTTPHeader{}
+	}
+	return json.Marshal(struct {
+		Type    string       `json:"type"`
+		Name    string       `json:"name"`
+		URL     string       `json:"url"`
+		Headers []HTTPHeader `json:"headers"`
+	}{s.Type, s.Name, s.URL, headers})
+}
+
+func (s *MCPServer) UnmarshalJSON(raw []byte) error {
+	type plain MCPServer
+	var p plain
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil || fields == nil || json.Unmarshal(raw, &p) != nil {
+		return fmt.Errorf("invalid ACP MCP server")
+	}
+	required, forbidden := []string{"name", "command", "args", "env"}, []string{"type", "url", "headers"}
+	arrays := []string{"args", "env"}
+	if _, typed := fields["type"]; typed {
+		if p.Type != "http" && p.Type != "sse" {
+			return fmt.Errorf("unknown ACP MCP transport")
+		}
+		required, forbidden = []string{"type", "name", "url", "headers"}, []string{"command", "args", "env"}
+		arrays = []string{"headers"}
+	}
+	if err := requireMCPFields(fields, required...); err != nil {
+		return err
+	}
+	for _, name := range forbidden {
+		if _, exists := fields[name]; exists {
+			return fmt.Errorf("mixed ACP MCP transport fields")
+		}
+	}
+	for _, name := range arrays {
+		var items []json.RawMessage
+		if json.Unmarshal(fields[name], &items) != nil {
+			return fmt.Errorf("invalid ACP MCP array")
+		}
+		for _, item := range items {
+			if bytes.Equal(bytes.TrimSpace(item), []byte("null")) {
+				return fmt.Errorf("invalid ACP MCP array item")
+			}
+			if name != "args" {
+				var pair map[string]json.RawMessage
+				if json.Unmarshal(item, &pair) != nil {
+					return fmt.Errorf("invalid ACP MCP name/value pair")
+				}
+				if err := requireMCPFields(pair, "name", "value"); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	candidate := MCPServer(p)
+	if err := candidate.validate(); err != nil {
+		return err
+	}
+	*s = candidate
+	return nil
+}
+
+func requireMCPFields(fields map[string]json.RawMessage, names ...string) error {
+	for _, name := range names {
+		if raw, exists := fields[name]; !exists || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+			return fmt.Errorf("missing or null ACP MCP field")
+		}
+	}
+	return nil
 }
 
 type NewSessionParams struct {
-	CWD        string          `json:"cwd"`
-	MCPServers []HTTPMCPServer `json:"mcpServers"`
+	CWD        string      `json:"cwd"`
+	MCPServers []MCPServer `json:"mcpServers"`
 }
 
 type NewSessionResult struct {

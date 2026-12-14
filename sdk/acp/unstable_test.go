@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -133,7 +134,7 @@ func TestUnstableRewindOrdersHistoryAndInvalidates(t *testing.T) {
 		t.Fatal("reset retained cursors")
 	}
 }
-func TestUnstableRewindMissingUpdateAndAgentInitiated(t *testing.T) {
+func TestUnstableRewindMissingUpdateRejectsUnsolicited(t *testing.T) {
 	h := &historyFixture{}
 	p := newFeaturePeer(t, func(c *acp.Client) {
 		c.Registry = acp.NewSessionRegistry(acp.RegistryLimits{})
@@ -146,12 +147,163 @@ func TestUnstableRewindMissingUpdateAndAgentInitiated(t *testing.T) {
 		t.Fatal("success without rewind update")
 	}
 	p.next(t, "session/rewind")
-	applyUnstable(t, p.client, "root", `{"sessionUpdate":"cursor_update","cursorId":"target","capabilities":null}`)
-	applyUnstable(t, p.client, "root", `{"sessionUpdate":"session_rewound","cursorId":"target"}`)
-	if len(h.called) != 1 {
-		t.Fatal("agent-initiated rewind not applied")
+	before := p.client.Unstable.CursorSnapshot("root")
+	request := acp.Request{Method: "session/update", Params: json.RawMessage(`{"sessionId":"root","update":{"sessionUpdate":"session_rewound","cursorId":"target"}}`)}
+	if err := p.client.HandleNotification(t.Context(), request); err == nil {
+		t.Fatal("accepted unsolicited rewind after pending request ended")
+	}
+	if len(h.called) != 0 || !reflect.DeepEqual(before, p.client.Unstable.CursorSnapshot("root")) {
+		t.Fatal("unsolicited rewind changed local history or cursors")
 	}
 }
+func TestUnstableRewindRequiresPendingLiveCursor(t *testing.T) {
+	for _, condition := range []string{"unsolicited", "wrong-cursor", "wrong-session", "cleared-capabilities", "revoked-rewind", "missing-anchor", "replay", "closed", "disconnected", "cancelled"} {
+		t.Run(condition, func(t *testing.T) {
+			h := &historyFixture{}
+			client := &acp.Client{Registry: acp.NewSessionRegistry(acp.RegistryLimits{})}
+			client.Capabilities.Session = &acp.ClientSessionCapabilities{UnstableCursors: &acp.Capability{}, UnstableRewind: &acp.Capability{}}
+			unstable := acp.NewUnstableClient(client, h)
+			for _, session := range []string{"root", "other"} {
+				if err := client.Registry.RegisterRoot(session, "/fixture", nil); err != nil {
+					t.Fatal(err)
+				}
+				applyUnstable(t, client, session, `{"sessionUpdate":"cursor_update","cursorId":"target","capabilities":{"rewind":{}},"anchor":{"type":"agent_message","messageId":"kept","position":"after"}}`)
+			}
+			applyUnstable(t, client, "root", `{"sessionUpdate":"cursor_update","cursorId":"other-cursor","capabilities":{"rewind":{}},"anchor":{"type":"agent_message","messageId":"removed","position":"after"}}`)
+			p := newRegressionPeer(t, client, acp.Handler{}, acp.Limits{})
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			returned := make(chan error, 1)
+			var pending clientMessage
+			if condition != "unsolicited" {
+				go func() { returned <- unstable.Rewind(ctx, "root", "target") }()
+				pending = p.next(t, "session/rewind")
+			}
+			session, cursor := "root", "target"
+			switch condition {
+			case "wrong-cursor":
+				cursor = "other-cursor"
+			case "wrong-session":
+				session = "other"
+			case "cleared-capabilities":
+				applyUnstable(t, client, "root", `{"sessionUpdate":"cursor_update","cursorId":"target","capabilities":null}`)
+			case "revoked-rewind":
+				applyUnstable(t, client, "root", `{"sessionUpdate":"cursor_update","cursorId":"target","capabilities":{"fork":{}}}`)
+			case "missing-anchor":
+				applyUnstable(t, client, "root", `{"sessionUpdate":"cursor_update","cursorId":"target","anchor":null}`)
+			case "replay":
+				if err := client.Registry.BeginReplay("root"); err != nil {
+					t.Fatal(err)
+				}
+			case "closed":
+				if err := client.Registry.MarkClosed("root"); err != nil {
+					t.Fatal(err)
+				}
+			case "disconnected":
+				client.Registry.Disconnect()
+			case "cancelled":
+				cancel()
+				if err := regressionReceive(t, returned); !errors.Is(err, context.Canceled) {
+					t.Fatal("rewind did not cancel", err)
+				}
+			}
+			cursorSnapshot := func() []acp.UnstableCursor {
+				cursors := unstable.CursorSnapshot(session)
+				slices.SortFunc(cursors, func(a, b acp.UnstableCursor) int { return strings.Compare(a.CursorID, b.CursorID) })
+				return cursors
+			}
+			before := cursorSnapshot()
+			registryBefore, err := client.Registry.Snapshot(session)
+			if err != nil {
+				t.Fatal(err)
+			}
+			params, err := json.Marshal(acp.SessionUpdate{SessionID: session, Update: json.RawMessage(`{"sessionUpdate":"session_rewound","cursorId":"` + cursor + `"}`)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := client.HandleNotification(t.Context(), acp.Request{Method: "session/update", Params: params}); err == nil {
+				t.Fatal("accepted rewind without pending/live rewind capability")
+			}
+			h.mu.Lock()
+			calls := len(h.called)
+			h.mu.Unlock()
+			registryAfter, err := client.Registry.Snapshot(session)
+			if err != nil || calls != 0 || !reflect.DeepEqual(before, cursorSnapshot()) || !reflect.DeepEqual(registryBefore, registryAfter) {
+				t.Fatal("rejected rewind mutated history, cursors or registry", calls, err)
+			}
+			if condition != "unsolicited" && condition != "cancelled" {
+				p.reply(t, pending, struct{}{}, nil)
+				if err := regressionReceive(t, returned); err == nil {
+					t.Fatal("rejected rewind update satisfied pending request")
+				}
+			}
+		})
+	}
+}
+
+func TestUnstableReplayedRewindDoesNotApplyHistory(t *testing.T) {
+	for _, method := range []string{"session/load", "session/resume"} {
+		t.Run(method, func(t *testing.T) {
+			h := &historyFixture{}
+			client := &acp.Client{Registry: acp.NewSessionRegistry(acp.RegistryLimits{})}
+			client.Capabilities.Session = &acp.ClientSessionCapabilities{UnstableCursors: &acp.Capability{}, UnstableRewind: &acp.Capability{}}
+			client.InitializeResult.AgentCapabilities.LoadSession = true
+			client.InitializeResult.AgentCapabilities.SessionCapabilities.Resume = &acp.Capability{}
+			unstable := acp.NewUnstableClient(client, h)
+			if err := client.Registry.RegisterRoot(clientSessionID, "/fixture", nil); err != nil {
+				t.Fatal(err)
+			}
+			p := newRegressionPeer(t, client, acp.Handler{}, acp.Limits{})
+			returned := make(chan error, 1)
+			go func() { returned <- callMCPSession(t.Context(), client, method, nil) }()
+			p.next(t, method)
+			p.notify(t, "session/update", acp.SessionUpdate{SessionID: clientSessionID, Update: json.RawMessage(`{"sessionUpdate":"cursor_update","cursorId":"target","capabilities":{"rewind":{}},"anchor":{"type":"agent_message","messageId":"kept","position":"after"}}`)})
+			p.notify(t, "session/update", acp.SessionUpdate{SessionID: clientSessionID, Update: json.RawMessage(`{"sessionUpdate":"session_rewound","cursorId":"target"}`)})
+			if err := regressionReceive(t, returned); err == nil {
+				t.Fatal("replayed rewind did not fail lifecycle")
+			}
+			h.mu.Lock()
+			calls := len(h.called)
+			h.mu.Unlock()
+			cursors := unstable.CursorSnapshot(clientSessionID)
+			if calls != 0 || len(cursors) != 1 || cursors[0].Capabilities != nil || cursors[0].Anchor == nil {
+				t.Fatal("replayed rewind changed history or removed replayed descriptor", calls, cursors)
+			}
+		})
+	}
+}
+
+func TestUnstableDuplicateRewindDoesNotApplyTwice(t *testing.T) {
+	h := &historyFixture{}
+	client := &acp.Client{Registry: acp.NewSessionRegistry(acp.RegistryLimits{})}
+	client.Capabilities.Session = &acp.ClientSessionCapabilities{UnstableCursors: &acp.Capability{}, UnstableRewind: &acp.Capability{}}
+	unstable := acp.NewUnstableClient(client, h)
+	if err := client.Registry.RegisterRoot("root", "/fixture", nil); err != nil {
+		t.Fatal(err)
+	}
+	grant := `{"sessionUpdate":"cursor_update","cursorId":"target","capabilities":{"rewind":{}},"anchor":{"type":"agent_message","messageId":"kept","position":"after"}}`
+	applyUnstable(t, client, "root", grant)
+	p := newRegressionPeer(t, client, acp.Handler{}, acp.Limits{})
+	returned := make(chan error, 1)
+	go func() { returned <- unstable.Rewind(t.Context(), "root", "target") }()
+	pending := p.next(t, "session/rewind")
+	applyUnstable(t, client, "root", `{"sessionUpdate":"session_rewound","cursorId":"target"}`)
+	applyUnstable(t, client, "root", grant)
+	request := acp.Request{Method: "session/update", Params: json.RawMessage(`{"sessionId":"root","update":{"sessionUpdate":"session_rewound","cursorId":"target"}}`)}
+	if err := client.HandleNotification(t.Context(), request); err == nil {
+		t.Fatal("accepted duplicate rewind update with renewed cursor")
+	}
+	p.reply(t, pending, struct{}{}, nil)
+	if err := regressionReceive(t, returned); err != nil {
+		t.Fatal("original applied rewind failed", err)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.called) != 1 || len(unstable.CursorSnapshot("root")) != 1 {
+		t.Fatal("duplicate rewind applied history twice or removed renewed cursor", h.called)
+	}
+}
+
 func TestUnstableHistoryFailureDoesNotReportSuccess(t *testing.T) {
 	h := &historyFixture{fail: true}
 	p := newFeaturePeer(t, func(c *acp.Client) {

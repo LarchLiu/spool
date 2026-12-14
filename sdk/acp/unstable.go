@@ -41,10 +41,10 @@ type UnstableSessionOptionsParams struct {
 	AdditionalDirectories []string `json:"additionalDirectories,omitempty"`
 }
 type UnstableForkParams struct {
-	SessionID  string          `json:"sessionId"`
-	CWD        string          `json:"cwd"`
-	CursorID   string          `json:"cursorId,omitempty"`
-	MCPServers []HTTPMCPServer `json:"mcpServers,omitempty"`
+	SessionID  string      `json:"sessionId"`
+	CWD        string      `json:"cwd"`
+	CursorID   string      `json:"cursorId,omitempty"`
+	MCPServers []MCPServer `json:"mcpServers,omitempty"`
 }
 type UnstableCursorCapabilities struct {
 	Fork   *Capability     `json:"fork,omitempty"`
@@ -200,8 +200,8 @@ func (u *UnstableClient) Fork(ctx context.Context, p UnstableForkParams) (r NewS
 			return r, err
 		}
 	}
-	if len(p.MCPServers) != 0 && !u.Client.InitializeResult.AgentCapabilities.MCPCapabilities.HTTP {
-		return r, errors.New("ACP agent does not support HTTP MCP")
+	if err := u.Client.validateMCPServers(p.MCPServers); err != nil {
+		return r, err
 	}
 	if u.Client.Registry != nil {
 		if err = u.Client.beginNewSession(); err != nil {
@@ -361,19 +361,31 @@ func (u *UnstableClient) handleUpdate(ctx context.Context, v SessionUpdate) (boo
 	if s.UnstableRewind == nil || u.History == nil {
 		return true, errors.New("ACP rewind has no history coordinator")
 	}
+	if replaying {
+		return true, errors.New("ACP replay cannot apply rewind")
+	}
 	var p struct {
 		CursorID string `json:"cursorId"`
 	}
-	if json.Unmarshal(v.Update, &p) != nil {
+	if json.Unmarshal(v.Update, &p) != nil || !ValidSessionID(p.CursorID) {
 		return true, errors.New("invalid ACP rewind update")
 	}
+	key := unstableRewindKey{v.SessionID, p.CursorID}
 	u.mu.Lock()
+	applied, pending := u.rewinds[key]
 	c, ok := u.cursors[v.SessionID][p.CursorID]
+	c = cloneCursor(c)
 	u.mu.Unlock()
+	if !pending || applied {
+		return true, errors.New("ACP rewind update has no pending request")
+	}
 	if !ok || c.Anchor == nil {
 		return true, errors.New("ACP rewind names an unknown cursor")
 	}
-	removed, err := u.History.ApplyRewind(ctx, v.SessionID, cloneCursor(c))
+	if c.Capabilities == nil || c.Capabilities.Rewind == nil {
+		return true, errors.New("ACP cursor does not permit rewind")
+	}
+	removed, err := u.History.ApplyRewind(ctx, v.SessionID, c)
 	if err != nil {
 		return true, errors.New("ACP local history rewind failed")
 	}
@@ -399,7 +411,6 @@ func (u *UnstableClient) handleUpdate(ctx context.Context, v SessionUpdate) (boo
 			}
 		}
 	}
-	key := unstableRewindKey{v.SessionID, p.CursorID}
 	if _, pending := u.rewinds[key]; pending {
 		u.rewinds[key] = true
 	}
