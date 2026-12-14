@@ -565,14 +565,12 @@ func decodeAntigravityTool(step *antigravityStep, tag int, p antigravityProto) e
 		}
 		step.toolName = "tool"
 	case 148:
-		id, title := r.text(p, 1), r.text(p, 7)
-		step.toolName, step.toolOutput = "task", title
-		if id != "" {
-			if !safeAntigravityNativeID(id) {
-				step.unknown = true
-			} else {
-				step.child = &antigravityChild{ID: id, Summary: title}
-			}
+		// NativeTask.id is an opaque background-task ID (session/task-N),
+		// not a child conversation. The task can accompany a GenericTool;
+		// preserve that command's result and use the title only as a fallback.
+		title := r.text(p, 7)
+		if step.toolName == "" {
+			step.toolName, step.toolOutput = "task", title
 		}
 	case 154:
 		step.toolName = "ask_question"

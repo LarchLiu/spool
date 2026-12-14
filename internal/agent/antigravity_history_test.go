@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -730,7 +731,7 @@ func TestAntigravityProjectionDistinctSyntheticToolIDsAndSanitizesCallID(t *test
 	}
 }
 
-func TestAntigravityProtoValidatesRepeatedWireTypeJoins116AndChecks148ChildID(t *testing.T) {
+func TestAntigravityProtoValidatesRepeatedWireTypeJoins116AndReads148Tasks(t *testing.T) {
 	if _, err := decodeAntigravityStep(agyTestStep(19, agyTestProtoInteger(3, 1))); err == nil {
 		t.Fatal("input[3] accepted non-bytes wire type")
 	}
@@ -764,17 +765,59 @@ func TestAntigravityProtoValidatesRepeatedWireTypeJoins116AndChecks148ChildID(t 
 	if err != nil || step.toolOutput != "preserved-body" {
 		t.Fatalf("case 116 dropped earlier any[2] fragment: step=%+v err=%v", step, err)
 	}
-	emptyChild, err := decodeAntigravityStep(agyTestStep(148, agyTestProtoText(7, "task title")))
-	if err != nil || emptyChild.child != nil || emptyChild.unknown {
-		t.Fatalf("case 148 empty ID should not create child: %+v err=%v", emptyChild, err)
+	emptyTask, err := decodeAntigravityStep(agyTestStep(148, agyTestProtoText(7, "task title")))
+	if err != nil || emptyTask.child != nil || emptyTask.unknown {
+		t.Fatalf("case 148 empty ID should not create child: %+v err=%v", emptyTask, err)
 	}
-	unsafeChild, err := decodeAntigravityStep(agyTestStep(148, agyTestProto(agyTestProtoText(1, "../escape"), agyTestProtoText(7, "bad"))))
-	if err != nil || unsafeChild.child != nil || !unsafeChild.unknown {
-		t.Fatalf("case 148 unsafe ID should mark unknown without child: %+v err=%v", unsafeChild, err)
+	for _, id := range []string{"session-one/task-23", "../escape", "child-123"} {
+		task, err := decodeAntigravityStep(agyTestStep(148, agyTestProto(agyTestProtoText(1, id), agyTestProtoText(7, "background command"))))
+		if err != nil || task.child != nil || task.unknown || task.toolName != "task" || task.toolOutput != "background command" {
+			t.Fatalf("case 148 opaque task ID %q became a child conversation: %+v err=%v", id, task, err)
+		}
 	}
-	safeChild, err := decodeAntigravityStep(agyTestStep(148, agyTestProto(agyTestProtoText(1, "child-123"), agyTestProtoText(7, "good"))))
-	if err != nil || safeChild.child == nil || safeChild.child.ID != "child-123" || safeChild.unknown {
-		t.Fatalf("case 148 safe ID failed: %+v err=%v", safeChild, err)
+}
+
+func TestAntigravityHistoryBackgroundCommandsPreserveResultsAndForkAnchors(t *testing.T) {
+	_, path, _, db := agyTestHistory(t, "background-commands")
+	agyTestExec(t, db, `INSERT INTO steps VALUES(?,?)`, 0, agyTestStep(19, agyTestProtoText(1, "run a command")))
+	for _, idx := range []int{23, 68} {
+		call := agyTestProto(agyTestProtoText(1, "command-call-"+strconv.Itoa(idx)), agyTestProtoText(2, "run_command"), agyTestProtoText(3, `{"command":"fixture"}`))
+		task := agyTestProto(
+			agyTestProtoText(1, "background-commands/task-"+strconv.Itoa(idx)),
+			agyTestProtoText(7, "Background command"),
+			agyTestProtoBytes(8, agyTestProtoInteger(1, 1700000000)),
+		)
+		payload := agyTestProto(
+			agyTestProtoInteger(4, 3),
+			agyTestProtoBytes(5, agyTestProtoBytes(4, call)),
+			agyTestProtoBytes(140, agyTestProtoBytes(2, agyTestProtoText(1, "command result"))),
+			agyTestProtoBytes(148, task),
+		)
+		agyTestExec(t, db, `INSERT INTO steps VALUES(?,?)`, idx, payload)
+	}
+	agyTestExec(t, db, `INSERT INTO steps VALUES(?,?)`, 84, agyTestStep(20, agyTestProtoText(1, "done")))
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	history, err := ReadAntigravityHistory(t.Context(), path)
+	if err != nil || history.Status != "complete" || history.SkippedSteps != 0 || history.InvokedSubagents || len(history.Turns) != 1 {
+		t.Fatalf("background tasks made the history incomplete or invoked subagents: status=%s skipped=%d subagents=%v turns=%d err=%v", history.Status, history.SkippedSteps, history.InvokedSubagents, len(history.Turns), err)
+	}
+	turn := history.Turns[0]
+	if turn.Reply != "done" || turn.ForkMessageID != "step-84" {
+		t.Fatalf("background tasks changed the reply or fork anchor: %+v", turn)
+	}
+	results := 0
+	for _, part := range turn.Parts {
+		if part.Kind == "tool_result" {
+			results++
+			if !strings.HasPrefix(part.ID, "command-call-") || part.Text != "command result" || part.Native == nil || part.Native.Task != nil {
+				t.Fatalf("background task replaced the command result or became a subagent: %+v", part)
+			}
+		}
+	}
+	if results != 2 {
+		t.Fatalf("expected both background command results, got %d", results)
 	}
 }
 

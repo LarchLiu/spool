@@ -3,10 +3,12 @@ package workspace
 import (
 	"bufio"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"reflect"
 	"strings"
@@ -42,6 +44,32 @@ func TestAntigravityReplyForkModesBeforePagination(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestAntigravityBackgroundCommandsKeepReplyAndSessionForkModes(t *testing.T) {
+	s, _, _, source, path := nativeAgyStore(t, 2)
+	if err := s.saveAgent(AgentInfo{Backend: source.Backend, Enabled: true, Installed: true, Executable: "fixture-agy", Version: "1.5.30", Capabilities: &chatmodel.AgentCapabilities{Fork: true, ForkFromReply: true}}); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: path}).String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, idx := range []int{2, 12} {
+		task := append(nativeAgyField(1, []byte(fmt.Sprintf("native-source/task-%d", idx))), nativeAgyField(7, []byte("Background command"))...)
+		payload := append(nativeAgyField(140, nativeAgyField(2, nativeAgyField(1, []byte("command result")))), nativeAgyField(148, task)...)
+		if _, err := db.Exec(`INSERT INTO steps VALUES(?,?)`, idx, payload); err != nil {
+			t.Fatal(err)
+		}
+	}
+	chat, err := s.readAntigravityHistory(t.Context(), source)
+	if err != nil || chat.NativeHistory == nil || chat.NativeHistory.Status != "complete" || chat.NativeHistory.SkippedSteps != 0 || len(chat.Turns) != 2 {
+		t.Fatalf("background commands broke native history: history=%+v turns=%d err=%v", chat.NativeHistory, len(chat.Turns), err)
+	}
+	if chat.Turns[0].ForkMode != "reply" || chat.Turns[1].ForkMode != "session" {
+		t.Fatalf("background commands hid fork actions: earlier=%q tail=%q", chat.Turns[0].ForkMode, chat.Turns[1].ForkMode)
 	}
 }
 
