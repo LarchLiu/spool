@@ -9,6 +9,8 @@ import {
 } from "./model-selection";
 import { AgentIcon } from "./agent-icon";
 import { agentName, availableAgent, isACP } from "./agent-presentation";
+import { ACPAgentControls, ACPThinkingControls, acpModelOptions, type ACPConfigControls } from "./acp-agent-controls";
+import { ModelEffort } from "./model-effort";
 
 export function AgentModelMenu({
   agents,
@@ -18,6 +20,8 @@ export function AgentModelMenu({
   t,
   onChange,
   inline = false,
+  acpConfig,
+  onConfigError = () => {},
 }: {
   agents: Pick<Agent, "backend" | "catalog" | "enabled" | "installed" | "display_name">[];
   selection?: ModelSelection;
@@ -26,6 +30,8 @@ export function AgentModelMenu({
   memory?: ModelSelectionMemory;
   t: Translator;
   onChange: (selection: ModelSelection) => void;
+  acpConfig?: ACPConfigControls;
+  onConfigError?: (error: unknown) => void;
 }) {
   const localMemory = useRef(new ModelSelectionMemory());
   const selections = memory || localMemory.current;
@@ -34,9 +40,9 @@ export function AgentModelMenu({
     onChange(next);
   };
   const agent = agents.find((item) => item.backend === selection?.backend);
-  const model = agent?.catalog.models?.find(
+  const model = agent && !isACP(agent.backend) ? agent.catalog.models?.find(
     (item) => item.model === selection?.model,
-  );
+  ) : undefined;
   const levels = selection ? effortChoices(selection.backend, model) : [];
   const levelIndex = Math.max(
     0,
@@ -51,9 +57,10 @@ export function AgentModelMenu({
       <div className="agent-model-groups">
         {agents.map((item) => {
           const available = availableAgent(item) && (!currentBackend || currentBackend === item.backend || (!isACP(currentBackend) && !isACP(item.backend)));
-          const models = [...(item.catalog.models || [])];
+          const acp = isACP(item.backend);
+          const models = acp ? [] : [...(item.catalog.models || [])];
           if (
-            item.backend === selection?.backend &&
+            !acp && item.backend === selection?.backend &&
             selection.model &&
             !models.some((model) => model.model === selection.model)
           ) {
@@ -83,12 +90,14 @@ export function AgentModelMenu({
                       : ""}
                 </small>
               </h3>
-              {(models.length
+              {(acp && item.backend === selection?.backend && acpConfig && acpModelOptions(item.backend, acpConfig.options).length > 0
+                ? []
+                : models.length
                 ? models
                 : [
                     {
                       model: "",
-                      displayName: t("CLI default"),
+                      displayName: t(acp ? "Agent default" : "CLI default"),
                       description: "",
                       summary: undefined,
                     },
@@ -96,7 +105,7 @@ export function AgentModelMenu({
               ).map((model) => {
                 const active =
                   item.backend === selection?.backend &&
-                  model.model === selection.model;
+                  (acp || model.model === selection.model);
                 return (
                   <button
                     type="button"
@@ -108,7 +117,7 @@ export function AgentModelMenu({
                     disabled={!available}
                     onClick={() => {
                       if (selection) selections.remember(selection);
-                      change(selections.choose(item, model.model));
+                      change(acp ? { backend: item.backend, model: "", effort: "" } : selections.choose(item, model.model));
                     }}
                   >
                     <span
@@ -122,49 +131,20 @@ export function AgentModelMenu({
                   </button>
                 );
               })}
+              {acp && item.backend === selection?.backend && acpConfig && <ACPAgentControls config={acpConfig} backend={item.backend}
+                disabled={!available} t={t} onError={onConfigError} />}
             </section>
           );
         })}
       </div>
+      {selection && isACP(selection.backend) && acpConfig && <ACPThinkingControls config={acpConfig} backend={selection.backend}
+        disabled={!agent || !availableAgent(agent) || !!currentBackend && currentBackend !== selection.backend} t={t} onError={onConfigError} />}
       {selection && !isACP(selection.backend) && (levels.length ? (
         <div className="model-effort">
-          <strong className="effort-heading">
-            {effortLabel(selection.effort, t)}
-          </strong>
-          <div className="effort-track">
-            <input
-              aria-label={t("Reasoning level")}
-              aria-valuetext={effortLabel(selection.effort, t)}
-              type="range"
-              min={0}
-              max={Math.max(0, levels.length - 1)}
-              value={levelIndex}
-              disabled={levels.length < 2}
-              onChange={(event) =>
-                change({
-                  ...selection,
-                  effort: levels[Number(event.target.value)].reasoningEffort,
-                })
-              }
-              style={{
-                background: `linear-gradient(to right,#369bea ${levels.length < 2 ? 100 : (levelIndex / (levels.length - 1)) * 100}%,var(--track) 0)`,
-              }}
-            />
-            <div className="effort-ticks" aria-hidden="true">
-              {(levels.length ? levels : [{}]).map((_, index) => (
-                <i
-                  key={index}
-                  className={index === levelIndex ? "selected" : undefined}
-                />
-              ))}
-            </div>
-          </div>
-          <div className="effort-caption">
-            <span>
-              {t(selection.backend === "claude" ? "Default" : "Less")}
-            </span>
-            <span>{t("More")}</span>
-          </div>
+          <ModelEffort label={effortLabel(selection.effort, t)} ariaLabel={t("Reasoning level")}
+            names={levels.map(level => effortLabel(level.reasoningEffort, t))} index={levelIndex}
+            onChange={index => change({ ...selection, effort: levels[index].reasoningEffort })}
+            captions={[t(selection.backend === "claude" ? "Default" : "Less"), t("More")]} />
         </div>
       ) : (
         <p>{t("This model has no adjustable reasoning level.")}</p>

@@ -19,6 +19,7 @@ export class ModelSelectionMemory {
   }
 
   choose(agent: Pick<Agent, "backend" | "catalog">, model: string): ModelSelection {
+    if (agent.backend.startsWith("acp:")) return { backend: agent.backend, model: "", effort: "" };
     const selected = chooseModel(agent, model);
     const effort = this.efforts.get(agent.backend)?.get(model);
     const entry = agent.catalog.models?.find((item) => item.model === model);
@@ -35,6 +36,7 @@ export class ModelSelectionMemory {
 }
 
 export function chooseModel(agent: Pick<Agent, "backend" | "catalog">, model: string): ModelSelection {
+  if (agent.backend.startsWith("acp:")) return { backend: agent.backend, model: "", effort: "" };
   const entry = agent.catalog.models?.find((item) => item.model === model);
   const effort =
     (model && model === agent.catalog.defaultModel ? agent.catalog.defaultEffort : "") ||
@@ -62,6 +64,7 @@ export function effortChoices(backend: Backend, model?: Model) {
 }
 
 export function chatSelection(agents: Agent[], chat: Chat): ModelSelection {
+  if (chat.backend.startsWith("acp:")) return { backend: chat.backend, model: "", effort: "" };
   const agent = agents.find((item) => item.backend === chat.backend);
   if (!agent)
     return {

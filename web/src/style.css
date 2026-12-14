@@ -3382,41 +3382,64 @@ a.attachment-open {
   gap: 10px;
   padding: 0 11px 9px 17px;
 }
-.acp-agent-controls {
-  position: relative;
-  font-size: 12px;
-}
-.acp-agent-controls summary {
-  cursor: pointer;
-  white-space: nowrap;
+.chat-agent-action-description {
+  display: block;
+  max-width: 250px;
+  margin-top: 4px;
   color: var(--muted);
+  font-size: 10px;
+  line-height: 1.5;
 }
-.acp-agent-panel {
-  position: absolute;
-  bottom: calc(100% + 12px);
-  left: 0;
-  z-index: 8;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  width: min(280px, calc(100vw - 48px));
-  max-height: min(420px, 60vh);
-  overflow: auto;
-  padding: 12px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  background: var(--elevated);
-  box-shadow: 0 8px 28px var(--shadow);
+.acp-config-section h4 {
+  margin: 8px 9px 4px;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 500;
 }
-.acp-agent-panel label {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
+.acp-config-section + .acp-config-section {
+  border-top: 1px solid var(--line);
+  margin-top: 8px;
+  padding-top: 8px;
 }
-.acp-agent-panel select {
-  max-width: 100%;
-  min-width: 0;
+.acp-config-draft button {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.acp-config-clear {
+  border: 0;
+  border-radius: 7px;
+  padding: 6px 9px;
+  margin-top: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+.acp-config-clear:hover:not(:disabled),
+.acp-config-clear:focus-visible {
+  background: var(--soft);
+}
+.acp-config-clear:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.model-effort > .acp-config-clear {
+  display: block;
+  margin: 6px auto 0;
+}
+.acp-config-section .permission-option small {
+  overflow-wrap: anywhere;
+}
+.acp-config-section h3 {
+  margin: 8px 9px;
+  padding: 0;
+}
+.acp-config-section p {
+  margin: 7px 9px;
 }
 .composer-hint {
   display: flex;
@@ -3592,7 +3615,8 @@ a.attachment-open {
   flex-shrink: 0;
 }
 .permission-option:hover:not(:disabled),
-.permission-option[aria-pressed="true"] {
+.permission-option[aria-pressed="true"],
+.permission-option[aria-checked="true"] {
   background: var(--soft);
 }
 .permission-option:disabled {

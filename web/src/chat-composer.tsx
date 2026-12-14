@@ -9,6 +9,7 @@ import { ChevronDown, Plus } from "lucide-react";
 import { AutosizeTextarea } from "./autosize-textarea";
 import { ComposerScreenshot } from "./composer-screenshot";
 import { AgentModelMenu } from "./agent-model-menu";
+import { acpModelLabel } from "./acp-agent-controls";
 import { AgentIcon } from "./agent-icon";
 import { effortLabel, type Translator } from "./i18n";
 import { composerEnterAction, inputMethodKey } from "./queued-messages";
@@ -137,7 +138,7 @@ export function ComposerModelPicker({
       if (!root.current?.contains(event.target as Node)) onOpen(false);
     };
     const key = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onOpen(false);
+      if (event.key === "Escape") { onOpen(false); root.current?.querySelector("button")?.focus(); }
     };
     document.addEventListener("pointerdown", click);
     document.addEventListener("keydown", key);
@@ -147,11 +148,12 @@ export function ComposerModelPicker({
     };
   }, [open, onOpen]);
   const { selection, t } = props;
-  const model = props.agents
+  const acp = selection.backend.startsWith("acp:");
+  const model = !acp ? props.agents
     .find((a) => a.backend === selection.backend)
-    ?.catalog.models?.find((m) => m.model === selection.model);
-  const name = model?.displayName || selection.model || t("CLI default");
-  const effort = selection.effort ? effortLabel(selection.effort, t) : "";
+    ?.catalog.models?.find((m) => m.model === selection.model) : undefined;
+  const name = acp ? acpModelLabel(props.acpConfig, t, selection.backend) : model?.displayName || selection.model || t("CLI default");
+  const effort = !acp && selection.effort ? effortLabel(selection.effort, t) : "";
   return (
     <div className="model-picker" ref={root}>
       <button
@@ -160,7 +162,7 @@ export function ComposerModelPicker({
         aria-label={t("Choose agent and model")}
         title={`${name}${effort ? ` · ${effort}` : ""}`}
         aria-expanded={open}
-        disabled={disabled}
+        disabled={disabled || props.acpConfig?.saving}
         onClick={() => onOpen(!open)}
       >
         <AgentIcon backend={selection.backend} size={14} />

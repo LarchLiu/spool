@@ -105,7 +105,7 @@ export function parseMCPJSON(text: string): LibraryMCP {
     !config ||
     typeof config !== "object" ||
     Array.isArray(config) ||
-    !["stdio", "http"].includes(config.transport)
+    !["stdio", "http", "sse"].includes(config.transport)
   )
     throw new Error("Invalid MCP configuration.");
   const keys = ["transport", "command", "args", "env", "url", "headers"];
@@ -130,7 +130,7 @@ export function parseMCPJSON(text: string): LibraryMCP {
   if (
     (config.transport === "stdio" &&
       (config.url || Object.keys(config.headers ?? {}).length)) ||
-    (config.transport === "http" &&
+    (config.transport !== "stdio" &&
       (config.command ||
         config.args?.length ||
         Object.keys(config.env ?? {}).length))
@@ -369,7 +369,7 @@ export function saveMCPDraft(draft: MCPDraft): {
       }
     }
     mcp = {
-      transport: "http",
+      transport: draft.transport,
       url: draft.http.url,
       ...(headers.values !== undefined ? { headers: headers.values } : {}),
     };
@@ -566,10 +566,11 @@ export function MCPForm({
           options={[
             { value: "stdio", label: t("Local command (stdio)") },
             { value: "http", label: t("Service address (HTTP)") },
+            { value: "sse", label: t("Service address (SSE)") },
           ]}
-          onChange={(value) =>
-            change({ ...draft, transport: value as MCPDraft["transport"] })
-          }
+          onChange={(value) => {
+            change({ ...draft, transport: value as MCPDraft["transport"] });
+          }}
         />
       </Row>
       {draft.existing && draft.transport !== draft.baselineTransport && (

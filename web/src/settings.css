@@ -1190,9 +1190,17 @@
   padding-top: 12px;
   font-size: 11px;
 }
+.settings-models > p {
+  margin: 12px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+}
 .settings-models small {
   color: var(--muted);
   text-align: right;
+}
+.settings-cached-model-row span {
+  overflow-wrap: anywhere;
 }
 .settings-descriptions {
   padding: 0 19px 18px;

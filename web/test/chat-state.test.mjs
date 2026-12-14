@@ -51,6 +51,15 @@ test("server-projected permissions override owner and task defaults, including l
   );
 });
 
+test("Antigravity Local 续聊只依赖服务器真实权限，不要求转换或Connect", () => {
+  const local = { local_session: true, backend: "acp:antigravity", user_id: "owner" };
+  assert.equal(canEditChat(local, "owner"), false);
+  assert.equal(canEditChat({ ...local, can_control: true }, "other"), true);
+  assert.equal(canEditChat({ ...local, can_edit: true }, "other"), true);
+  assert.equal(canEditChat({ ...local, can_control: true, can_edit: false }, "owner"), false);
+  assert.equal(canEditChat({ ...local, can_control: false }, "owner"), false);
+});
+
 test("meeting notes retain stop-only controls through detail and metadata updates", () => {
   const legacy = { ...chat([running], 10, helloTranscript), project_plugin: "meetings", can_control: true };
   assert.equal(canEditChat(legacy, "alice"), false);
@@ -192,6 +201,98 @@ test("ACP 替换不会丢失已补载的早先分页回合", () => {
   const merged = reconcile(loaded, next);
   assert.deepEqual(merged.turns.map(turn => turn.id), ["older", "turn-1"]);
   assert.deepEqual(merged.transcript.parts.map(part => part.text), ["Hello", "older reply", "Hello", ""]);
+});
+
+test("历史续聊来源切换保留确认回合的展示身份，但正文和分页仍完全采用新来源", () => {
+  const baselineTurn = { ...running, id: "native-before", status: "completed" };
+  const baseline = { ...chat([baselineTurn], 10, { source: "antigravity-native", source_id: "native-v1", parts: helloTranscript.parts }),
+    backend: "acp:antigravity", native_history: { source_id: "native-session", status: "complete" } };
+  const pending = optimisticChat(baseline, baseline.project_id, { ...running, id: "pending-follow" }, [{ ...userPart, text: "Follow up" }]);
+  const live = { ...baseline, updated_at: 11, status: "running",
+    turns: [baselineTurn, { ...running, id: "live-follow", part_start: 2, input_end: 3, part_end: 4 }],
+    transcript: { source: "acp-spool", source_id: "live-batch", parts: [...helloTranscript.parts, { ...userPart, text: "Follow up" }, { ...answerPart, text: "Live answer" }] },
+    history: { before: "live-page", has_more: true } };
+  const accepted = reconcile(pending, live);
+  assert.equal(accepted.turns.at(-1).render_key, "pending-follow");
+  assert.equal(accepted.transcript, live.transcript);
+  assert.equal(accepted.history, live.history);
+  assert.equal(live.turns.at(-1).render_key, undefined, "不修改收到的快照");
+  const native = { ...live, updated_at: 12, status: "completed", turns: [live.turns[1]],
+    transcript: { source: "antigravity-native", source_id: "native-v2", parts: live.transcript.parts.slice(2) },
+    history: { before: "native-page", has_more: false } };
+  native.turns = [{ ...native.turns[0], status: "completed", part_start: 0, input_end: 1, part_end: 2 }];
+  const settled = reconcile(accepted, native);
+  assert.deepEqual(settled.turns.map(turn => [turn.id, turn.render_key]), [["live-follow", "pending-follow"]]);
+  assert.equal(settled.transcript, native.transcript, "不恢复新来源未包含的旧正文");
+  assert.equal(settled.history, native.history);
+  const empty = { ...native, updated_at: 13, transcript: { ...native.transcript, source_id: "native-v3", parts: [] },
+    turns: [{ ...native.turns[0], input_end: 0, part_end: 0 }] };
+  const replaced = reconcile(settled, empty);
+  assert.equal(replaced.turns[0].render_key, "pending-follow");
+  assert.equal(replaced.transcript, empty.transcript, "合法清空仍立即生效");
+});
+
+test("不同原生会话或未知来源不把乐观回合绑定到新来源", () => {
+  const baseline = { ...chat([{ ...running, status: "completed" }], 10, { source: "antigravity-native", source_id: "old-source", parts: helloTranscript.parts }),
+    backend: "acp:antigravity", native_history: { source_id: "native-old", status: "complete" } };
+  const pending = optimisticChat(baseline, baseline.project_id, { ...running, id: "pending-follow" }, [userPart]);
+  for (const source of ["acp-spool", "codex-native"]) {
+    const next = { ...baseline, updated_at: 11, native_history: { source_id: "native-other", status: "pending" },
+      turns: [{ ...running, id: "foreign-turn" }], transcript: { source, source_id: "new-source", parts: helloTranscript.parts } };
+    assert.equal(reconcile(pending, next), next);
+    assert.equal(next.turns[0].render_key, undefined);
+  }
+});
+
+test("Antigravity live batches stay single-copy until native history atomically replaces them", () => {
+  const baselineTurn = { ...running, id: "native-before", status: "completed" };
+  const baseline = {
+    ...chat([baselineTurn], 10, { source: "antigravity-native", source_id: "native-baseline", parts: helloTranscript.parts }),
+    backend: "acp:antigravity",
+  };
+  const liveTurn = { ...running, id: "live-turn", user_id: "alice", part_start: 2, input_end: 3, part_end: 4 };
+  const live = {
+    ...baseline, updated_at: 11, status: "running", turns: [baselineTurn, liveTurn],
+    transcript: { source: "acp-spool", source_id: "live-batch", parts: [
+      ...helloTranscript.parts,
+      { ...userPart, text: "Follow up", user_id: "alice" },
+      { ...answerPart, id: "live-message", text: "Long streamed answer" },
+    ] },
+    history: { before: "live-page", has_more: true },
+  };
+  let current = reconcile(baseline, live);
+  const progress = {
+    ...live, updated_at: 12,
+    transcript: { ...live.transcript, parts: [...live.transcript.parts.slice(0, 3), { ...live.transcript.parts[3], text: "short" }] },
+  };
+  current = reconcile(current, progress);
+  assert.equal(current.transcript.source_id, "live-batch");
+  assert.deepEqual(current.turns.map(turn => turn.id), ["native-before", "live-turn"]);
+  assert.deepEqual(current.transcript.parts.map(part => part.text), ["Hello", "Hi", "Follow up", "short"]);
+  assert.equal(reconcile(current, JSON.parse(JSON.stringify(progress))), current, "replayed live snapshots do not duplicate turns or parts");
+
+  const oldPage = {
+    ...baseline, turns: [{ ...baselineTurn, id: "older-spool" }],
+    transcript: { source: "acp-spool", source_id: "live-batch", parts: helloTranscript.parts },
+    history: { has_more: false },
+  };
+  current = prependHistory(current, oldPage);
+  assert.deepEqual(current.turns.map(turn => turn.id), ["older-spool", "native-before", "live-turn"]);
+  const native = {
+    ...baseline, updated_at: 13, status: "completed",
+    turns: [baselineTurn, { ...running, id: "native-after", status: "completed", part_start: 2, input_end: 3, part_end: 4 }],
+    transcript: { source: "antigravity-native", source_id: "native-complete", parts: [
+      ...helloTranscript.parts, { ...userPart, text: "Follow up" }, { ...answerPart, text: "Native final answer" },
+    ] },
+    history: { before: "native-page", has_more: true },
+  };
+  current = reconcile(current, native);
+  assert.equal(current, native, "the new source replaces loaded pages, live content, turn IDs and cursor together");
+  assert.deepEqual(current.turns.map(turn => turn.id), ["native-before", "native-after"]);
+  assert.equal(current.turns.some(turn => turn.user_id === "alice"), false, "unmapped native actors do not inherit the live operator");
+  assert.equal(current.transcript.parts.some(part => part.user_id === "alice"), false);
+  for (const stale of [baseline, live, progress]) assert.equal(reconcile(current, stale), current, "older snapshots cannot revive a retired source");
+  for (const updated_at of [10, 14]) assert.equal(prependHistory(current, { ...oldPage, updated_at }), current, "retired source pages are rejected regardless of revision");
 });
 
 test("command result snapshots replace the notice list without creating transcript parts or turns", () => {

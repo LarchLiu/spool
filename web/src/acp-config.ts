@@ -1,0 +1,68 @@
+import { isACP } from "./agent-presentation";
+import type { ACPConfigCatalog, ACPConfigOption, ACPConfigSelection, Backend } from "./types";
+
+export function isACPConfigCatalog(value: unknown): value is ACPConfigCatalog {
+  if (!value || typeof value !== "object") return false;
+  const catalog = value as ACPConfigCatalog;
+  if (!["confirmed", "candidate", "unavailable"].includes(catalog.source) || !Array.isArray(catalog.config_options) ||
+    (catalog.scope !== undefined && typeof catalog.scope !== "string")) return false;
+  if (catalog.source === "unavailable" && catalog.config_options.length) return false;
+  const ids = new Set<string>();
+  return catalog.config_options.every(option => {
+    if (!option || typeof option.id !== "string" || !option.id || ids.has(option.id) ||
+      typeof option.name !== "string" || typeof option.type !== "string" ||
+      (option.category !== undefined && typeof option.category !== "string") ||
+      (option.description !== undefined && typeof option.description !== "string")) return false;
+    ids.add(option.id);
+    // 候选目录只是 schema，不得带入其他会话的当前选择。
+    if (catalog.source === "candidate" ? option.current_value !== null :
+      !["string", "boolean"].includes(typeof option.current_value)) return false;
+    if (catalog.source === "confirmed" && ((option.type === "select" && typeof option.current_value !== "string") ||
+      (option.type === "boolean" && typeof option.current_value !== "boolean"))) return false;
+    return option.options === undefined || Array.isArray(option.options) && option.options.every(choice => choice &&
+      typeof choice.value === "string" && typeof choice.name === "string" &&
+      (choice.group === undefined || typeof choice.group === "string") &&
+      (choice.description === undefined || typeof choice.description === "string"));
+  });
+}
+
+export type ACPConfigSection = "model" | "permission" | "other";
+
+export function acpConfigCategory(backend: string, option: ACPConfigOption): string {
+  const category = option.category || "";
+  // 官方 AGY profile 明确这三个精确 ID，但未公布 category；显式分类始终优先。
+  if (backend === "acp:antigravity" && (!category || category === "other") &&
+    ["model", "thought_level", "mode"].includes(option.id)) return option.id;
+  return category;
+}
+
+export function acpConfigSection(backend: string, option: ACPConfigOption): ACPConfigSection {
+  const category = acpConfigCategory(backend, option);
+  if (["model", "thought_level", "speed"].includes(category)) return "model";
+  if (["permission", "permissions", "mode"].includes(category)) return "permission";
+  return "other";
+}
+
+export function acpConfigOptions(backend: string, options: ACPConfigOption[], section: "model" | "permission") {
+  return options.filter(option => section === "model"
+    ? acpConfigSection(backend, option) !== "permission"
+    : acpConfigSection(backend, option) === "permission");
+}
+
+export function acpConfigResetIDs(backend: string, options: ACPConfigOption[], draftIDs: readonly string[], section: "model" | "permission") {
+  const ids = new Set(acpConfigOptions(backend, options, section).map(option => option.id));
+  for (const id of draftIDs) {
+    const option = options.find(option => option.id === id) || { id, name: id, type: "unknown", current_value: null };
+    if ((acpConfigSection(backend, option) === "permission") === (section === "permission")) ids.add(id);
+  }
+  return [...ids];
+}
+
+export function optionalACPConfigOptions(backend: Backend, selection?: ACPConfigSelection) {
+  return isACP(backend) && selection?.backend === backend && Object.keys(selection.values).length
+    ? { config_options: selection.values } : {};
+}
+
+export function acpConfigValue(option: ACPConfigOption, source: ACPConfigCatalog["source"]) {
+  return source === "candidate" ? null : option.current_value;
+}

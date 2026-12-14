@@ -3,6 +3,9 @@ import { Check, ChevronDown, ShieldCheck, ShieldQuestion } from "lucide-react";
 import { api, APIError } from "./api";
 import type { Backend, PermissionCatalog } from "./types";
 import type { MessageKey, Translator } from "./i18n";
+import { agentName, isACP } from "./agent-presentation";
+import { acpConfigOptions, acpConfigResetIDs } from "./acp-config";
+import { ACPConfigOptions, ACPConfigStatus, acpPermissionLabel, type ACPConfigControls } from "./acp-agent-controls";
 
 export { ApprovalCard } from "./approval-card";
 
@@ -207,6 +210,8 @@ export function PermissionPicker({
   open,
   onOpen,
   t,
+  acpConfig,
+  onConfigError = () => {},
 }: {
   backend: Backend;
   value: ReturnType<typeof usePermissionModes>;
@@ -214,13 +219,22 @@ export function PermissionPicker({
   open: boolean;
   onOpen: (open: boolean) => void;
   t: Translator;
+  acpConfig?: ACPConfigControls;
+  onConfigError?: (error: unknown) => void;
 }) {
   const root = useRef<HTMLDivElement>(null);
+  const focusACP = useRef(false);
   const [confirmBypass, setConfirmBypass] = useState(false);
   const unrestrictedMode = backend === "codex" ? "fullAccess" : "bypassPermissions";
   useEffect(() => {
     if (!open) setConfirmBypass(false);
   }, [open]);
+  useEffect(() => {
+    if (!open && focusACP.current && !acpConfig?.saving) {
+      focusACP.current = false;
+      root.current?.querySelector<HTMLButtonElement>(".permission-summary")?.focus();
+    }
+  }, [open, acpConfig?.saving]);
   useEffect(() => {
     if (!open) return;
     const click = (event: PointerEvent) => {
@@ -239,17 +253,24 @@ export function PermissionPicker({
       document.removeEventListener("keydown", key);
     };
   }, [open]);
-  const label = permissionLabel(backend, value.mode, t);
+  const acp = isACP(backend);
+  const options = acpConfig ? acpConfigOptions(backend, acpConfig.options, "permission") : [];
+  const closeACP = () => {
+    focusACP.current = true;
+    onOpen(false);
+  };
+  const resetIDs = acpConfig ? acpConfigResetIDs(backend, acpConfig.options, acpConfig.draftIDs || Object.keys(acpConfig.choices), "permission") : [];
+  const label = acp ? acpPermissionLabel(backend, acpConfig, t) : permissionLabel(backend, value.mode, t);
   const Icon =
-    value.mode === "ask" || value.mode === "manual"
+    acp || value.mode === "ask" || value.mode === "manual"
       ? ShieldQuestion
       : ShieldCheck;
   return (
     <div className="permission-picker" ref={root}>
       <button
         type="button"
-        className={`permission-summary${value.mode === unrestrictedMode ? " danger" : ""}`}
-        disabled={disabled || value.saving}
+        className={`permission-summary${!acp && value.mode === unrestrictedMode ? " danger" : ""}`}
+        disabled={disabled || value.saving || acpConfig?.saving}
         aria-label={`${t("Permissions")}: ${label}`}
         title={`${t("Permissions")}: ${label}`}
         aria-expanded={open}
@@ -267,8 +288,15 @@ export function PermissionPicker({
         >
           <h3>
             {t("Permissions")}
-            <small>{backend === "codex" ? "Codex" : "Claude"}</small>
+            <small>{agentName(backend)}</small>
           </h3>
+          {acp ? acpConfig ? <>
+            <ACPConfigStatus config={acpConfig} resetIDs={resetIDs} empty={!options.length} allowDefault={false} disabled={disabled} t={t} onReset={closeACP} />
+            <ACPConfigOptions config={acpConfig} options={options} backend={backend} showHeading={options.length > 1} allowDefault={false} disabled={disabled} t={t} onError={onConfigError} onChoose={closeACP} />
+            {!acpConfig.staleDraft && resetIDs.some(id => Object.hasOwn(acpConfig.choices, id)) && <button type="button" className="acp-config-clear"
+              disabled={disabled || !acpConfig.editable || acpConfig.saving} onClick={() => { acpConfig.resetDraft(resetIDs); closeACP(); }}>{t("Clear selection")}</button>}
+          </>
+            : <p>{t("Configuration not discovered yet")}</p> : <>
           {value.loading && <p>{t("Checking project permissions…")}</p>}
           {value.saving && <p>{t("Saving…")}</p>}
           {value.failed && (
@@ -344,6 +372,7 @@ export function PermissionPicker({
               )}
             </p>
           )}
+          </>}
         </div>
       )}
     </div>

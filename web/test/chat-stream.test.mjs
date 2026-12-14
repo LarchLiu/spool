@@ -96,13 +96,13 @@ const settle = () => new Promise((resolve) => setImmediate(resolve));
 test("SSE initializes and reconnects without a redundant history GET", () => {
   const f = fixture();
   assert.equal(f.requests.length, 0);
-  const snapshot = { id: "chat-1", turns: [{ id: "turn-1" }] };
-  f.source.emit("snapshot", snapshot);
+  const chat = snapshot("Initial");
+  f.source.emit("snapshot", chat);
   f.source.emit("metadata", { id: "chat-1", updated_at: 2 });
   f.source.emit("turn", { turn: { id: "turn-2" } });
   f.source.onerror();
   assert.equal(f.auth.length, 1);
-  f.source.emit("snapshot", { ...snapshot, updated_at: 3 });
+  f.source.emit("snapshot", { ...chat, updated_at: 3 });
   assert.equal(f.requests.length, 0);
   assert.equal(f.received.filter(([name]) => name === "snapshot").length, 2);
   assert.equal(f.received.filter(([name]) => name === "turn").length, 1);
@@ -116,7 +116,7 @@ test("snapshot, metadata and turn frames carry full command results through reco
   const f = fixture();
   try {
     const command_results = [{ id: "queued-goal", command: "/goal", message: "No goal set.", created_at: 1 }];
-    const chat = { id: "chat-1", turns: [], command_results };
+    const chat = { ...snapshot("Commands"), command_results };
     f.source.emit("snapshot", chat);
     assert.deepEqual(f.received.at(-1), ["snapshot", chat]);
     f.source.emit("metadata", { id: "chat-1", command_results });
@@ -133,16 +133,16 @@ test("snapshot, metadata and turn frames carry full command results through reco
 test("invalid relay event JSON keeps the last snapshot and accepts a later reconnect", () => {
   const f = fixture();
   try {
-    const snapshot = { id: "chat-1", turns: [{ id: "turn-1" }] };
-    f.source.emit("snapshot", snapshot);
+    const chat = snapshot("Initial");
+    f.source.emit("snapshot", chat);
     const before = f.received.filter(([kind]) => kind === "snapshot").length;
     assert.doesNotThrow(() => f.source.emit("snapshot", undefined));
     assert.equal(f.received.filter(([kind]) => kind === "snapshot").length, before);
     assert.deepEqual(f.received.at(-2), ["connected", false]);
     assert.ok(f.received.at(-1)[1] instanceof SyntaxError);
     f.source.onerror();
-    f.source.emit("snapshot", { ...snapshot, updated_at: 3 });
-    assert.deepEqual(f.received.at(-1), ["snapshot", { ...snapshot, updated_at: 3 }]);
+    f.source.emit("snapshot", { ...chat, updated_at: 3 });
+    assert.deepEqual(f.received.at(-1), ["snapshot", { ...chat, updated_at: 3 }]);
     assert.equal(f.requests.length, 0, "a bad frame cannot discard the initialized conversation");
   } finally {
     f.close();
@@ -160,9 +160,9 @@ test("failed initialization fetches once to surface HTTP/auth errors and can ret
   assert.deepEqual(f.received.at(-1), ["error", error]);
   f.source.onerror();
   assert.equal(f.requests.length, 2);
-  f.requests[1].resolve({ id: "chat-1" });
+  f.requests[1].resolve(snapshot("Recovered"));
   await settle();
-  assert.deepEqual(f.received.at(-1), ["snapshot", { id: "chat-1" }]);
+  assert.deepEqual(f.received.at(-1), ["snapshot", snapshot("Recovered")]);
   f.source.onerror();
   assert.equal(f.auth.length, 1);
   assert.equal(f.requests.length, 2);
@@ -173,17 +173,58 @@ test("an SSE snapshot cancels an outstanding fallback and cannot be overwritten"
   for (const fail of [false, true]) {
     const f = fixture();
     f.source.onerror();
-    f.source.emit("snapshot", { id: "chat-1", updated_at: 2 });
+    f.source.emit("snapshot", snapshot("SSE", 2));
     assert.equal(f.requests[0].signal.aborted, true);
     if (fail) f.requests[0].reject(new Error("stale request"));
-    else f.requests[0].resolve({ id: "chat-1", updated_at: 1 });
+    else f.requests[0].resolve(snapshot("Stale", 1));
     await settle();
     assert.deepEqual(f.received.at(-1), [
       "snapshot",
-      { id: "chat-1", updated_at: 2 },
+      snapshot("SSE", 2),
     ]);
     f.close();
   }
+});
+
+test("首次 SSE 的无效快照不进入 state、不取消 fallback，合法空会话可恢复", async () => {
+  const f = fixture();
+  try {
+    f.source.onerror();
+    for (const invalid of [
+      { ...snapshot("Null turns"), turns: null },
+      { ...snapshot("Null parts"), transcript: { parts: null } },
+      { ...snapshot("Other chat"), id: "other" },
+      { error: "Unavailable" },
+    ]) {
+      assert.doesNotThrow(() => f.source.emit("snapshot", invalid));
+      assert.equal(f.requests[0].signal.aborted, false);
+      assert.equal(f.received.filter(([kind]) => kind === "snapshot").length, 0);
+      assert.deepEqual(f.received.at(-2), ["connected", false]);
+      assert.ok(f.received.at(-1)[1] instanceof Error);
+    }
+    f.requests[0].resolve(snapshot("Prepared empty"));
+    await settle();
+    assert.deepEqual(f.received.at(-1), ["snapshot", snapshot("Prepared empty")]);
+    f.source.onerror();
+    assert.equal(f.requests.length, 1);
+    assert.equal(f.auth.length, 1);
+  } finally { f.close(); }
+});
+
+test("首次 GET 的错误或不完整快照被拒绝，下一次可接收合法空 SSE", async () => {
+  const f = fixture();
+  try {
+    f.source.onerror();
+    f.requests[0].resolve({ ...snapshot("Malformed"), turns: null });
+    await settle();
+    assert.equal(f.received.filter(([kind]) => kind === "snapshot").length, 0);
+    assert.equal(f.received.at(-1)[0], "error");
+    f.source.onerror();
+    assert.equal(f.requests.length, 2);
+    f.source.emit("snapshot", snapshot("Recovered empty"));
+    assert.equal(f.requests[1].signal.aborted, true);
+    assert.deepEqual(f.received.at(-1), ["snapshot", snapshot("Recovered empty")]);
+  } finally { f.close(); }
 });
 
 test("navigation cancels pending fallback, auth checks and stale stream events", async () => {
@@ -195,7 +236,7 @@ test("navigation cancels pending fallback, auth checks and stale stream events",
     const count = f.received.length;
     if (fail) f.requests[0].reject(new Error("old chat"));
     else f.requests[0].resolve({ id: "chat-1" });
-    f.source.emit("snapshot", { id: "chat-1" });
+    f.source.emit("snapshot", snapshot("Initial"));
     f.source.emit("metadata", { id: "chat-1" });
     f.source.emit("turn", { turn: { id: "old-turn" } });
     f.source.onerror();
@@ -203,7 +244,7 @@ test("navigation cancels pending fallback, auth checks and stale stream events",
     assert.equal(f.received.length, count);
   }
   const f = fixture();
-  f.source.emit("snapshot", { id: "chat-1" });
+  f.source.emit("snapshot", snapshot("Initial"));
   f.source.onerror();
   f.close();
   assert.equal(f.auth[0].aborted, true);

@@ -7,6 +7,8 @@ import {
   Pencil,
   Pin,
   PinOff,
+  RefreshCw,
+  Settings2,
   Trash2,
   X,
 } from "lucide-react";
@@ -26,6 +28,9 @@ type ChatActionProps = {
   canDelete?: boolean;
   canRename?: boolean;
   canArchive?: boolean;
+  onPrepareAgent?: () => Promise<void>;
+  onClearAgentSettings?: () => Promise<void>;
+  agentActionDisabled?: boolean;
   tooltipSide?: "below" | "right";
   tooltipSession?: ChatTitleTooltipSession;
   onRename: (title: string) => Promise<void>;
@@ -73,6 +78,9 @@ export function ChatActionMenu({
   canDelete = canManage,
   canRename = canManage,
   canArchive = canManage,
+  onPrepareAgent,
+  onClearAgentSettings,
+  agentActionDisabled = false,
   tooltipSide,
   tooltipSession,
   onRename,
@@ -98,17 +106,19 @@ export function ChatActionMenu({
   const [renaming, setRenaming] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [archiving, setArchiving] = useState(false);
+  const [agentBusy, setAgentBusy] = useState(false);
+  const busy = archiving || agentBusy;
   const { tooltip, tooltipProps } = useChatTitleTooltip(
     title,
     trigger,
-    open || renaming || deleting || archiving,
+    open || renaming || deleting || busy,
     tooltipSide,
     tooltipSession,
   );
-  const archivePending = useRef(false);
+  const actionPending = useRef(false);
   const [point, setPoint] = useState<{ left?: number; top?: number }>({});
   function show(origin?: { left: number; top: number }) {
-    if (archivePending.current) return;
+    if (actionPending.current) return;
     setPoint(origin ?? {});
     setOpen(true);
   }
@@ -117,8 +127,8 @@ export function ChatActionMenu({
     if (restoreFocus) trigger.current?.focus({ preventScroll: true });
   }
   async function archive() {
-    if (!canArchive || archivePending.current) return;
-    archivePending.current = true;
+    if (!canArchive || actionPending.current) return;
+    actionPending.current = true;
     setArchiving(true);
     try {
       await onArchive();
@@ -127,9 +137,16 @@ export function ChatActionMenu({
       close(true);
       onError(error);
     } finally {
-      archivePending.current = false;
+      actionPending.current = false;
       setArchiving(false);
     }
+  }
+  async function agentAction(call: () => Promise<void>) {
+    if (!canManage || agentActionDisabled || actionPending.current) return;
+    actionPending.current = true;
+    setAgentBusy(true);
+    try { await call(); close(true); } catch (error) { close(true); onError(error); }
+    finally { actionPending.current = false; setAgentBusy(false); }
   }
   return (
     <>
@@ -137,7 +154,7 @@ export function ChatActionMenu({
         trigger,
         id,
         open,
-        archiving,
+        archiving: busy,
         show,
         close,
         archive,
@@ -156,7 +173,7 @@ export function ChatActionMenu({
             <button
               type="button"
               role="menuitem"
-              disabled={archiving}
+              disabled={busy}
               onClick={() => {
                 close();
                 setRenaming(true);
@@ -169,7 +186,7 @@ export function ChatActionMenu({
           <button
             type="button"
             role="menuitem"
-            disabled={archiving}
+            disabled={busy}
             onClick={(event) => {
               onTogglePin();
               close(event.detail === 0);
@@ -182,6 +199,15 @@ export function ChatActionMenu({
             )}
             {t(pinned ? "Unpin chat" : "Pin chat")}
           </button>
+          {canManage && (onPrepareAgent || onClearAgentSettings) && <div className="chat-title-menu-separator" role="separator" />}
+          {canManage && onPrepareAgent && <button type="button" role="menuitem" disabled={busy || agentActionDisabled}
+            aria-busy={agentBusy} title={t("Prepare creates or resumes an agent session.")}
+            onClick={() => void agentAction(onPrepareAgent)}>
+            <RefreshCw size={15} aria-hidden="true" /><span>{t("Prepare agent")}<small className="chat-agent-action-description">{t("Prepare creates or resumes an agent session.")}</small></span>
+          </button>}
+          {canManage && onClearAgentSettings && <button type="button" role="menuitem" disabled={busy || agentActionDisabled}
+            aria-busy={agentBusy}
+            onClick={() => void agentAction(onClearAgentSettings)}><Settings2 size={15} aria-hidden="true" />{t("Clear saved agent settings")}</button>}
           {(canArchive || canDelete) && (
             <div className="chat-title-menu-separator" role="separator" />
           )}
@@ -189,7 +215,7 @@ export function ChatActionMenu({
             <button
               type="button"
               role="menuitem"
-              disabled={archiving}
+              disabled={busy}
               aria-busy={archiving}
               onClick={archive}
             >
@@ -202,7 +228,7 @@ export function ChatActionMenu({
               type="button"
               role="menuitem"
               className="destructive"
-              disabled={archiving}
+              disabled={busy}
               onClick={() => {
                 close();
                 setDeleting(true);

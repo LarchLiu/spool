@@ -48,6 +48,26 @@ test("identical polling DTOs keep the entire snapshot, arrays and drafts stable"
     assert.equal(settingsPageDataEqual(section, previous, next), true, section);
 });
 
+test("Agent cached models invalidate Agents on insertion, change and removal", () => {
+  let previous = snapshot();
+  for (const models of [
+    [{ value: "alpha", name: "Alpha" }],
+    [{ value: "beta", name: "Beta" }],
+    undefined,
+  ]) {
+    const incoming = structuredClone(previous);
+    if (models) incoming.agents[0].cached_models = models;
+    else delete incoming.agents[0].cached_models;
+    const next = shareSettingsSnapshot(previous, incoming);
+    assert.notEqual(next.agents, previous.agents);
+    assert.equal(settingsPageDataEqual("Agents", previous, next), false);
+    assert.equal(next.projects, previous.projects);
+    assert.equal(next.users, previous.users);
+    assert.equal(shareSettingsSnapshot(next, structuredClone(next)), next);
+    previous = next;
+  }
+});
+
 test("changed status shares unrelated nested references without mutating either input", () => {
   const previous = snapshot();
   const incoming = structuredClone(previous);
@@ -73,6 +93,17 @@ test("changed status shares unrelated nested references without mutating either 
       section !== "About",
       section,
     );
+});
+
+test("Agent model list does not depend on project or owner names", () => {
+  const previous = snapshot();
+  previous.agents[0].cached_models = [{ value: "alpha", name: "Alpha" }];
+  for (const edit of [next => { next.projects[0].name = "Renamed project"; }, next => { next.users[0].nickname = "Renamed owner"; }]) {
+    const incoming = structuredClone(previous); edit(incoming);
+    const next = shareSettingsSnapshot(previous, incoming);
+    assert.equal(next.agents, previous.agents);
+    assert.equal(settingsPageDataEqual("Agents", previous, next), true);
+  }
 });
 
 test("page dependencies distinguish presence, membership, settings and appearance changes", () => {

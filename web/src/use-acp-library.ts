@@ -31,6 +31,9 @@ export function useACPLibrary(
       controller.signal,
     )
       .then((catalog) => {
+        if (catalog.backend !== backend || !Array.isArray(catalog.modes) || catalog.modes.length !== 0 ||
+          catalog.library?.version !== 1)
+          throw new Error("Invalid ACP Library catalog");
         if (!controller.signal.aborted && current.current === key)
           setState({ key, catalog, loading: false });
       })

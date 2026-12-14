@@ -7,6 +7,7 @@ import type {
 } from "./types";
 import type { AvatarIdentity } from "./avatar";
 import { libraryMCPMetadata } from "./chat-library";
+import { nativeHistoryMetadata } from "./native-history";
 
 export function turnOperator(
   chat: Chat,
@@ -82,6 +83,7 @@ export function reconcileMetadata(
     ...(next.command_results !== undefined && { command_results: next.command_results }),
     ...(next.agent_state !== undefined && { agent_state: next.agent_state }),
     ...libraryMCPMetadata(next),
+    ...nativeHistoryMetadata(next),
   };
 }
 
@@ -211,9 +213,10 @@ function sameSnapshotValue(a: unknown, b: unknown): boolean {
 export function reconcile(previous: Chat | null, next: Chat): Chat {
   if (previous?.id !== next.id) return next;
   if (previous.updated_at > next.updated_at) return previous;
+  if (!Object.hasOwn(next, "native_history") && Object.hasOwn(previous, "native_history")) next = { ...next, native_history: previous.native_history };
   const sameRevision = previous.updated_at === next.updated_at;
   if (sameRevision && sameSnapshotValue(previous, next)) return previous;
-  if (transcriptSourceChanged(previous, next)) return next;
+  if (transcriptSourceChanged(previous, next)) return reconcileSourceRenderKeys(previous, next);
   const merged = reconcileTurns(previous, next);
   // 保留补载的历史和较长的流式内容；若归并后没变化，不触发视图更新。
   return sameRevision && sameSnapshotValue(previous, merged) ? previous : merged;
@@ -223,6 +226,31 @@ function transcriptSourceChanged(previous: Chat, next: Chat): boolean {
   const from = previous.transcript.source_id;
   const to = next.transcript.source_id;
   return !!from && !!to && from !== to;
+}
+
+// 来源变化仍整体采用新正文和分页窗口，只延续已有回合的展示身份。
+// 原生历史续聊确认会切到实时来源；不能因此让已经显示的乐观输入再次入场。
+function reconcileSourceRenderKeys(previous: Chat, next: Chat): Chat {
+  const byID = new Map(previous.turns.map(turn => [turn.id, turn]));
+  const pending = previous.turns.at(-1);
+  const resuming = previous.backend === next.backend &&
+    // 乐观回合保留 source_id，但不声称追加的输入已属于原生正文。
+    (previous.transcript.source?.endsWith("-native") || !previous.transcript.source) &&
+    next.transcript.source === "acp-spool" &&
+    !!previous.native_history?.source_id &&
+    previous.native_history.source_id === next.native_history?.source_id;
+  const acknowledged = resuming && pending?.id.startsWith("pending-")
+    ? next.turns.filter(turn => !turn.id.startsWith("pending-") && !byID.has(turn.id)).at(-1)
+    : undefined;
+  let changed = false;
+  const turns = next.turns.map(turn => {
+    const renderKey = byID.get(turn.id)?.render_key ||
+      (turn === acknowledged ? pending?.render_key || pending?.id : undefined);
+    if (!renderKey || renderKey === turn.id || renderKey === turn.render_key) return turn;
+    changed = true;
+    return { ...turn, render_key: renderKey };
+  });
+  return changed ? { ...next, turns } : next;
 }
 
 // Live and native normalization can yield different part layouts for the same

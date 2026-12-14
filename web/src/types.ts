@@ -2,9 +2,11 @@ import type { AvatarConfig } from "./avatar";
 import type { NamedPerson } from "./user-name";
 
 export type Backend = "codex" | "claude" | `acp:${string}`;
-export type AgentCapabilities = { config: boolean; resume: boolean; rename: boolean; delete: boolean; mcp: boolean; media: boolean; steering: boolean; fork: boolean; library_mcp?: boolean };
-export type ACPConfigOption = { id: string; name: string; description?: string; category?: string; type: string; current_value: string | boolean; options?: { value: string; name: string; group?: string }[] };
-export type AgentState = { status: string; connected: boolean; cleanup?: string; capabilities: AgentCapabilities; config_options: ACPConfigOption[]; error?: string; pending_approval?: ApprovalRequest };
+export type AgentCapabilities = { config?: boolean; config_catalog?: boolean; resume?: boolean; rename?: boolean; delete?: boolean; mcp?: boolean; media?: boolean; steering?: boolean; fork?: boolean; history_bind?: boolean; library_mcp?: boolean; library_stdio?: boolean; library_sse?: boolean; library_skills?: boolean };
+export type ACPConfigOption = { id: string; name: string; description?: string; category?: string; type: string; current_value: string | boolean | null; options?: { value: string; name: string; group?: string; description?: string }[] };
+export type ACPConfigCatalog = { source: "confirmed" | "candidate" | "unavailable"; config_options: ACPConfigOption[]; scope?: string };
+export type ACPConfigSelection = { backend: Backend; scope?: string; values: Record<string, string | boolean> };
+export type AgentState = { status: string; connected: boolean; cleanup?: string; capabilities?: AgentCapabilities; config_options?: ACPConfigOption[]; error?: string; pending_approval?: ApprovalRequest };
 export type User = NamedPerson & {
   username: string;
   admin?: boolean;
@@ -25,6 +27,7 @@ export type Project = {
   summary?: EntitySummary;
   library?: LibrarySummary[];
   archived: boolean;
+  directory_revision?: string;
   shared_chats: boolean;
   shared_local_chats?: boolean;
   allow_external_files?: boolean;
@@ -110,6 +113,7 @@ export type Agent = {
   enabled: boolean;
   installed: boolean;
   version: string;
+  config_revision?: string;
   catalog: Catalog;
   error?: string;
   checked_at: number;
@@ -343,7 +347,15 @@ export type TurnAction = {
   summary?: string;
   created_at: number;
 };
+export type NativeHistory = {
+  source_id: string;
+  version: string;
+  status: "complete" | "partial" | "unavailable" | "pending";
+  skipped_steps?: number;
+  /** Legacy metadata only; does not imply a stored copy of history bodies. */
+};
 export type Chat = {
+  native_history?: NativeHistory | null;
   agent_state?: AgentState;
   library_mcp_selection?: LibraryMCPSelection | null;
   kanban_item_ids?: string[];
@@ -411,6 +423,7 @@ export type ChatMetadata = Pick<
   | "library_mcp_selection"
   | "command_results"
   | "agent_state"
+  | "native_history"
 > & Partial<Pick<Chat, "backend" | "model" | "reasoning_effort" | "permission_mode">> & { title?: string };
 export type Online = {
   id: string;

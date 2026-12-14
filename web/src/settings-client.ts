@@ -9,7 +9,7 @@ import type {
 
 export type LibraryBindings = { mcps: string[]; skills: string[] };
 export type LibraryMCP = {
-  transport: "stdio" | "http";
+  transport: "stdio" | "http" | "sse";
   command?: string;
   args?: string[];
   env?: Record<string, string>;
@@ -126,7 +126,9 @@ export type ManagedProject = {
   last_error?: string;
   last_chat?: string;
 };
+export type CachedAgentModel = { value: string; name: string; group?: string };
 export type ManagedAgent = Agent & {
+  cached_models?: CachedAgentModel[];
   executable: string;
   resolved_path: string;
   version: string;

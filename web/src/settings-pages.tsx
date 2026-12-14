@@ -15,7 +15,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { AgentIcon } from "./agent-icon";
-import { agentName } from "./agent-presentation";
+import { agentName, isACP } from "./agent-presentation";
 import { TailscaleIcon } from "./tailscale-icon";
 import { UserAvatar } from "./user-avatar";
 import { languages, type UIPreferences } from "./preferences";
@@ -1411,7 +1411,7 @@ function AgentCard({
         {agent.error && (
           <Row title={t("Status")} help={knownMessage(agent.error, t)} />
         )}
-        <details className="settings-models">
+        {isACP(agent.backend) ? <CachedAgentModels agent={agent} t={t} /> : <details className="settings-models">
           <summary>
             {t("{count} models · checked {time}", {
               count: agent.catalog.models?.length ?? 0,
@@ -1430,7 +1430,7 @@ function AgentCard({
               </small>
             </div>
           ))}
-        </details>
+        </details>}
       </Card>
       <DescriptionEditor
         key={agent.backend}
@@ -1452,6 +1452,27 @@ function AgentCard({
     </form>
   );
 }
+
+// 展示 Agent 级模型目录，不按项目分组，也不改变会话选择或默认模型。
+export function CachedAgentModels({ agent, t }: {
+  agent: ManagedAgent; t: PageProps["t"];
+}) {
+  const seen = new Set<string>();
+  const models = (agent.cached_models || []).filter(model => {
+    if (!model.value || seen.has(model.value)) return false;
+    seen.add(model.value);
+    return true;
+  });
+  return <details className="settings-models">
+    <summary>{t("{count} cached models", { count: models.length })}</summary>
+    {!models.length && <p>{t("No cached models available.")}</p>}
+    {models.map(model => <div className="settings-cached-model-row" key={model.value}>
+      <span title={model.value}>{model.name || model.value}</span>
+      {model.group && <small>{model.group}</small>}
+    </div>)}
+  </details>;
+}
+
 export function OnlinePage({ data, t }: PageProps) {
   const online = data.status.Online ?? [];
   return (

@@ -22,7 +22,8 @@ import type { Translator } from "./i18n";
 import type { Backend, Chat, Project, User } from "./types";
 import type { AvatarIdentity } from "./avatar";
 import { AgentIcon } from "./agent-icon";
-import { agentControl, isACP } from "./agent-presentation";
+import { chatAgentControl, isACP } from "./agent-presentation";
+import { nativeHistoryStatusKey } from "./native-history";
 import { UserAvatar } from "./user-avatar";
 import { ChatOperatorAvatars } from "./turn-identity";
 import { PanelResizeHandle } from "./panel-resize-handle";
@@ -155,9 +156,11 @@ export function Sidebar(props: Props) {
   }, [project, chatID]);
   function chatButton(chat: Chat, nested: boolean) {
     const title = chat.title === "New chat" ? t("New chat") : chat.title;
-    const pinned = hasSidebarPin(props, chat.id);
     const canManage = canEditChat(chat, props.user?.id || "");
-    const canRename = canManage && agentControl(chat.backend, chat.agent_state, "rename");
+    const sourceStatus = chat.native_history && nativeHistoryStatusKey(chat.native_history);
+    const sourceLabel = chat.native_history ? `${title} · ${t(chat.local_session && !canManage ? "Native history · Read only" : "Native history")}${sourceStatus ? ` · ${t(sourceStatus)}` : ""}` : undefined;
+    const pinned = hasSidebarPin(props, chat.id);
+    const canRename = canManage && chatAgentControl(chat, "rename");
     const canArchive = canManage && !isACP(chat.backend);
     const notification = props.notifications[chat.id];
     const backend =
@@ -212,6 +215,7 @@ export function Sidebar(props: Props) {
               ref={trigger}
               type="button"
               className="nav-chat-open"
+              aria-label={sourceLabel}
               aria-current={chat.id === chatID ? "page" : undefined}
               aria-haspopup="menu"
               aria-expanded={open}
@@ -235,7 +239,7 @@ export function Sidebar(props: Props) {
                   <AgentIcon backend={backend} />
                 </span>
               )}
-              <span className="nav-chat-title">{title}</span>
+              <span className="nav-chat-title" title={sourceLabel}>{title}</span>
               {chat.status === "running" && (
                 <span
                   className="task-spinner"

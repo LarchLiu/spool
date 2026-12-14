@@ -1,4 +1,5 @@
-import type { Agent, AgentState, Backend } from "./types";
+import type { Agent, AgentState, Backend, Chat } from "./types";
+export { libraryMCPAvailable } from "./chat-library";
 
 export function isACP(backend: string): boolean {
   return /^acp:[a-z0-9._-]{1,128}$/.test(backend);
@@ -13,11 +14,14 @@ export function agentName(backend: string, displayName?: string): string {
   if (backend === "acp:antigravity") return "Antigravity";
   return backend || "Agent";
 }
-export function agentControl(backend: Backend, state: AgentState | undefined, capability: keyof AgentState["capabilities"]): boolean {
+export function agentControl(backend: Backend, state: AgentState | undefined, capability: keyof NonNullable<AgentState["capabilities"]>): boolean {
   return nativeAgent(backend) || state?.capabilities?.[capability] === true;
 }
-export function libraryMCPAvailable(backend: Backend, state?: AgentState, agent?: Agent): boolean {
-  return nativeAgent(backend) || (state?.status !== "not_prepared" ? state?.capabilities?.library_mcp ?? agent?.capabilities?.library_mcp : agent?.capabilities?.library_mcp) === true;
+export function chatAgentControl(chat: Chat, capability: keyof NonNullable<AgentState["capabilities"]>): boolean {
+  // 本地历史视图可续聊，但高级操作尚未开放；不能只看 Agent 的协议能力。
+  if (isACP(chat.backend) && ["rename", "fork"].includes(capability) &&
+    (chat.local_session || chat.origin_kind === "local" || chat.automation_chat || chat.project_plugin)) return false;
+  return agentControl(chat.backend, chat.agent_state, capability);
 }
 // ACP 配置由 Agent settings 管理，不能把旧 composer 选择作为新一轮配置回传。
 export function nativeMessageOptions(backend: Backend, model: string, effort: string, permissionMode: string): {

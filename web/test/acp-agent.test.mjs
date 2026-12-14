@@ -5,7 +5,8 @@ import { renderToStaticMarkup as render } from "react-dom/server";
 import { agentName, agentControl, availableAgent, nativeMessageOptions } from "../src/agent-presentation.ts";
 import { AgentIcon } from "../src/agent-icon.tsx";
 import { AgentModelMenu } from "../src/agent-model-menu.tsx";
-import { ACPAgentControls } from "../src/acp-agent-controls.tsx";
+import { ACPAgentControls, ACPThinkingControls, ACPConfigOptions, acpModelLabel, acpPermissionLabel } from "../src/acp-agent-controls.tsx";
+import { acpConfigCategory, acpConfigOptions, acpConfigResetIDs, acpConfigSection, acpConfigValue, isACPConfigCatalog, optionalACPConfigOptions } from "../src/acp-config.ts";
 import { canDeleteChat, canEditChat, reconcileMetadata } from "../src/chat-state.ts";
 import { fileURLToPath } from "node:url";
 import { optionalLibraryMCPIDs } from "../src/chat-library.ts";
@@ -20,19 +21,22 @@ test("浏览器显式准备和 boolean false 配置，后台审批只在真实�
     import "/src/style.css";
     import { createElement as h, useState } from "react";
     import { createRoot } from "react-dom/client";
-    import { ACPAgentControls } from "/src/acp-agent-controls.tsx";
+    import { ChatTitleMenu } from "/src/chat-title-menu.tsx";
+    import { ComposerModelPicker } from "/src/chat-composer.tsx";
     import { ApprovalCard } from "/src/approval-card.tsx";
     import { api } from "/src/api.ts";
     import { usePermissionModes } from "/src/permission-picker.tsx";
     window.permissionReads = 0;
     function App() {
-      const [state, update] = useState(${JSON.stringify(initial)});
+      const [state, update] = useState(${JSON.stringify(initial)}), [open, setOpen] = useState(false);
+      const change = async config_options => update(await api("/chats/chat/agent/config", { config_options }));
+      const config = { source: "confirmed", options: state.capabilities?.config ? state.config_options : [], choices: {}, editable: !!state.capabilities?.config, error: state.error, change, resetDraft: () => {}, retry: () => {} };
       const permission = usePermissionModes("project", "chat", "acp:antigravity", true, "fullAccess", async () => { window.permissionReads++; return { modes: [] }; });
       return h("div", { style: { padding: "16px", paddingTop: "400px" } },
         h("output", { "data-testid": "permission-state" }, String(permission.ready) + "/" + String(permission.loading) + "/" + permission.mode),
-        h(ACPAgentControls, { state, disabled: false, t: key => key,
-          onPrepare: async () => update(await api("/chats/chat/agent", {})),
-          onChange: async config_options => update(await api("/chats/chat/agent/config", { config_options })), onError: error => { throw error; } }),
+        h(ChatTitleMenu, { title: "ACP chat", pinned: false, onTogglePin: () => {}, canRename: false, canArchive: false, canDelete: false, t: key => key,
+          onPrepareAgent: async () => update(await api("/chats/chat/agent", {})), onClearAgentSettings: () => change({}), onRename: async () => {}, onArchive: async () => {}, onDelete: async () => {}, onError: error => { throw error; } }),
+        h(ComposerModelPicker, { open, onOpen: setOpen, disabled: false, acpConfig: config, agents: [{ backend: "acp:antigravity", enabled: true, installed: true, catalog: { models: [] } }], selection: { backend: "acp:antigravity", model: "", effort: "" }, t: key => key, onChange: () => {} }),
         h(ApprovalCard, { request: { id: "background-approval", title: "Background tool" }, chatID: "chat", turnID: "", t: key => key, onError: error => { throw error; } }));
     }
     createRoot(document.getElementById("root")).render(h(App));`;
@@ -58,33 +62,40 @@ test("浏览器显式准备和 boolean false 配置，后台审批只在真实�
     await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(result) });
   });
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/acp-controls`);
-  await page.locator("summary").click();
-  await page.getByLabel("Thinking", { exact: true }).waitFor();
+  assert.equal(await page.getByRole("button", { name: "Agent settings", exact: true }).count(), 0);
+  assert.equal(await page.getByRole("menuitem", { name: /^Prepare agent/ }).count(), 0);
+  await page.getByRole("button", { name: "Choose agent and model", exact: true }).click();
+  await page.getByRole("radiogroup", { name: "Thinking", exact: true }).waitFor();
   assert.deepEqual(requests, []);
   assert.equal(await page.getByTestId("permission-state").textContent(), "true/false/");
   assert.equal(await page.evaluate(() => window.permissionReads), 0);
-  const bounds = await page.locator(".acp-agent-panel").boundingBox();
+  const bounds = await page.getByRole("region", { name: "Choose agent and model", exact: true }).boundingBox();
   assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 360, "窄屏配置面板不应越过视口");
   await Promise.all([
     page.waitForResponse(response => new URL(response.url()).pathname.endsWith("/agent/config") && response.status() === 200),
-    page.getByLabel("Thinking", { exact: true }).click(),
+    page.getByRole("radiogroup", { name: "Thinking", exact: true }).getByRole("radio", { name: "Off", exact: true }).click(),
   ]);
-  await page.waitForFunction(() => !document.querySelector('input[type="checkbox"]').checked);
+  await page.waitForFunction(() => document.querySelector('[data-config-id="thinking"] [role="radio"][aria-checked="true"]')?.textContent === "Off");
   assert.deepEqual(requests[0].body, { config_options: { thinking: false } });
   assert.equal(requests[0].capability, "agent-profiles-v1");
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Chat options: ACP chat", exact: true }).click();
+  await page.getByText("Prepare creates or resumes an agent session.", { exact: true }).waitFor();
   await Promise.all([
     page.waitForResponse(response => new URL(response.url()).pathname.endsWith("/agent") && response.status() === 200),
-    page.getByRole("button", { name: "Prepare agent", exact: true }).click(),
+    page.getByRole("menuitem", { name: /^Prepare agent/ }).click(),
   ]);
   assert.deepEqual(requests[1].body, {});
+  await page.getByRole("button", { name: "Choose agent and model", exact: true }).click();
   await page.getByText("saved configuration is unavailable").waitFor();
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Chat options: ACP chat", exact: true }).click();
   await Promise.all([
     page.waitForResponse(response => new URL(response.url()).pathname.endsWith("/agent/config") && response.status() === 200),
-    page.getByRole("button", { name: "Clear saved agent settings", exact: true }).click(),
+    page.getByRole("menuitem", { name: "Clear saved agent settings", exact: true }).click(),
   ]);
   assert.deepEqual(requests[2].body, { config_options: {} });
-  await page.getByLabel("Thinking", { exact: true }).waitFor();
-  await page.locator("summary").click();
+  await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Deny", exact: true }).click();
   await page.waitForFunction(() => document.querySelector(".approval-card").classList.contains("resolved") || [...document.querySelectorAll(".approval-card button")].every(button => button.disabled));
   assert.equal(requests[3].body.id, "background-approval");
@@ -92,7 +103,7 @@ test("浏览器显式准备和 boolean false 配置，后台审批只在真实�
   assert.equal(requests[3].body.allow, false);
 });
 
-test("真实 composer Prepare 保留显式 MCP 选择，配置清除和后续发送不会回传旧模型", {
+test("真实 composer 模型与权限独立入口共享候选，Prepare和默认字段仍按原合同", {
   timeout: 60_000, skip: !process.env.CHROME_BIN && "需要 CHROME_BIN",
 }, async context => {
   const server = await createTestViteServer(context, {
@@ -105,27 +116,38 @@ test("真实 composer Prepare 保留显式 MCP 选择，配置清除和后续发
   context.after(() => browser.close());
   for (const selected of [[], ["http-extra"]]) {
     const page = await browser.newPage();
-    const requests = [], pageErrors = [];
+    const requests = [], reads = [], pageErrors = [];
     page.on("pageerror", error => pageErrors.push(error.message));
     page.on("console", message => { if (message.type() === "error") pageErrors.push(message.text()); });
-    const capabilities = { config: true, library_mcp: true };
+    const capabilities = { config: true, config_catalog: true, library_mcp: true };
     let created = false;
-    let agentState = { ...state, capabilities, config_options: [{ id: "model", name: "Agent model", type: "select", current_value: "old-model", options: [{ value: "old-model", name: "Old model" }, { value: "new-model", name: "New model" }] }] };
+    let agentState = { ...state, capabilities, config_options: [
+      { id: "model", name: "Agent model", type: "select", current_value: "old-model", options: [{ value: "old-model", name: "Old model" }, { value: "new-model", name: "New model" }] },
+      { id: "thought_level", name: "Thinking", type: "boolean", current_value: true },
+      { id: "mode", name: "Agent mode", type: "select", current_value: "ask", options: [{ value: "ask", name: "Ask" }, { value: "plan", name: "Plan" }] },
+    ] };
     let current = { id: "chat", project_id: "project", backend: "acp:antigravity", title: "ACP chat", status: "ready", updated_at: 1, model: "old-model", reasoning_effort: "high", turns: [], transcript: { source: "acp-spool", parts: [] }, agent_state: agentState, can_edit: true, can_delete: true };
+    await page.routeWebSocket("**/api/events?*", () => {});
     await page.route("**/api/**", async route => {
       const request = route.request(), path = new URL(request.url()).pathname;
       const body = request.method() === "POST" ? request.postDataJSON() : undefined;
-      if (body) requests.push({ path, body });
+      if (body && path.startsWith("/api/chats")) requests.push({ path, body });
+      if (!body) reads.push({ path, params: new URL(request.url()).searchParams.toString() });
+      if (path.endsWith("/events")) return route.fulfill({ contentType: "text/event-stream", body: "event: snapshot\ndata: " + JSON.stringify(current) + "\n\n" });
       let result = {};
       if (path === "/api/version") result = { version: "test" };
       else if (path === "/api/me") result = { user: { id: "owner", nickname: "Owner" }, csrf: "fixture" };
       else if (path === "/api/navigation") result = { projects: [{ id: "project", name: "Project", archived: false }], chats: created ? [current] : [], sidebar: {} };
       else if (path === "/api/agents") result = [{ backend: current.backend, enabled: true, installed: true, version: "test", capabilities, catalog: { models: [], defaultModel: "old-model", defaultEffort: "high" } }];
       else if (path === "/api/profiles") result = { revision: 1, people: [] };
-      else if (path === "/api/permissions") result = { modes: [], library: { version: 1, mcps: ["http-default", "http-extra"].map(id => ({ id, name: id, kind: "mcp", enabled: true, transport: "http" })), default_mcp_ids: ["http-default"], selected_mcp_ids: current.library_mcp_selection?.ids || ["http-default"] } };
+      else if (path === "/api/agents/config") result = { source: created ? "confirmed" : "candidate", config_options: agentState.config_options.map(option => created ? option : { ...option, current_value: null }) };
+      else if (path === "/api/permissions") result = { backend: current.backend, modes: [], library: { version: 1, mcps: ["http-default", "http-extra"].map(id => ({ id, name: id, kind: "mcp", enabled: true, transport: "http" })), default_mcp_ids: ["http-default"], selected_mcp_ids: current.library_mcp_selection?.ids || ["http-default"] } };
       else if (path === "/api/chats") { created = true; current = { ...current, library_mcp_selection: { ids: body.library_mcp_ids || ["http-default"] } }; result = current; }
       else if (path === "/api/chats/chat/agent/config") {
-        agentState = { ...agentState, config_options: agentState.config_options.map(option => ({ ...option, current_value: body.config_options.model || "old-model" })) };
+        agentState = { ...agentState, config_options: agentState.config_options.map(option => ({ ...option, current_value: Object.keys(body.config_options).length
+          ? Object.hasOwn(body.config_options, option.id) ? body.config_options[option.id] : option.current_value
+          : option.id === "model" ? "old-model" : option.id === "thought_level" ? true : "ask" })) };
+        current = { ...current, agent_state: agentState };
         result = agentState;
       } else if (path === "/api/chats/chat/agent") result = agentState;
       else if (path === "/api/chats/chat" || path === "/api/chats/chat/messages") result = current;
@@ -142,37 +164,350 @@ test("真实 composer Prepare 保留显式 MCP 选择，配置清除和后续发
       await page.getByRole("button", { name: "Done", exact: true }).click();
     }
     await page.getByRole("button", { name: "Remove http-default", exact: true }).click();
-    await page.locator(".acp-agent-controls summary").click();
-    await page.getByRole("button", { name: "Prepare agent", exact: true }).click();
-    const modelSelect = page.locator(".acp-agent-panel").getByRole("combobox");
-    await modelSelect.waitFor({ state: "attached" });
-    if (!await modelSelect.isVisible()) await page.locator(".acp-agent-controls summary").click();
+    await page.getByRole("button", { name: "Choose agent and model", exact: true }).click();
+    await page.getByRole("radiogroup", { name: "Agent model", exact: true }).waitFor();
+    assert.equal(reads.filter(value => value.path === "/api/agents/config").length, 1, "菜单展开前已预取目录");
+    assert.equal(new URLSearchParams(reads.find(value => value.path === "/api/agents/config").params).has("chat_id"), false);
+    assert.equal(await page.getByRole("radiogroup", { name: "Agent model", exact: true }).getByRole("radio", { name: "Agent default", exact: true }).getAttribute("aria-checked"), "true");
+    assert.equal(await page.getByRole("radiogroup", { name: "Agent mode", exact: true }).count(), 0);
+    assert.equal(await page.locator('.permission-picker').evaluate(element => !!element.closest('.composer-tools')), true);
+    const permissionButton = page.getByRole("button", { name: "Permissions: Default", exact: true });
+    assert.equal(await permissionButton.locator('svg.lucide-shield-question').count(), 1);
+    assert.deepEqual(requests, [], "新建/选择Agent/打开关闭菜单不会POST");
+    if (!selected.length) {
+      await page.getByRole("radio", { name: "New model", exact: true }).click();
+      await page.getByRole("radiogroup", { name: "Thinking", exact: true }).getByRole("radio", { name: "Off", exact: true }).click();
+      await permissionButton.click();
+      const permissionMenu = page.getByRole("region", { name: "Permissions", exact: true });
+      await permissionMenu.waitFor();
+      assert.equal(await page.getByRole("region", { name: "Choose agent and model", exact: true }).count(), 0);
+      assert.equal(await permissionMenu.getByRole("radiogroup", { name: "Agent model", exact: true }).count(), 0);
+      assert.equal(await permissionMenu.locator("h3").count(), 1, "单 mode ID 只保留 Permissions + Agent 标题");
+      await permissionMenu.getByRole("radio", { name: "Plan", exact: true }).click();
+      assert.deepEqual(requests, [], "两个菜单的候选配置选择只更改同一份本地草稿");
+      assert.equal(await page.getByRole("button", { name: "Permissions: Plan", exact: true }).count(), 1);
+      await page.waitForFunction(() => !document.querySelector('.permission-popover'));
+      assert.equal(await page.getByRole("button", { name: "Permissions: Plan", exact: true }).evaluate(button => button === document.activeElement), true, "本地草稿也关闭并归还焦点");
+      await page.getByRole("button", { name: "Choose agent and model", exact: true }).click();
+      assert.equal(await page.getByRole("radio", { name: "New model", exact: true }).getAttribute("aria-checked"), "true");
+      await page.getByRole("radiogroup", { name: "Agent model", exact: true }).getByRole("radio", { name: "Agent default", exact: true }).click();
+      assert.equal(await page.getByRole("button", { name: "Permissions: Plan", exact: true }).count(), 1, "模型逐项默认不清模式草稿");
+      assert.equal(await page.getByRole("radiogroup", { name: "Thinking", exact: true }).getByRole("radio", { name: "Off", exact: true }).getAttribute("aria-checked"), "true");
+      await page.getByRole("radio", { name: "New model", exact: true }).click();
+      await page.keyboard.press("Escape");
+      await page.locator("#chat-message").fill("Hello with candidate configuration");
+      await Promise.all([page.waitForResponse(response => new URL(response.url()).pathname.endsWith("/messages")), page.locator("#chat-message").press("Enter")]);
+      assert.deepEqual(requests.find(value => value.path.endsWith("/messages")).body.config_options, { thought_level: false, mode: "plan", model: "new-model" });
+      assert.equal(requests.some(value => /\/agent(?:\/config)?$/.test(value.path)), false, "正常first send无需Prepare或配置POST");
+      await page.reload();
+      await page.locator("#chat-message").waitFor();
+    } else {
+      await page.keyboard.press("Escape");
+      await page.locator("#chat-message").fill("Hello with default configuration");
+      await Promise.all([page.waitForResponse(response => new URL(response.url()).pathname.endsWith("/messages")), page.locator("#chat-message").press("Enter")]);
+      assert.equal(Object.hasOwn(requests.find(value => value.path.endsWith("/messages")).body, "config_options"), false);
+      await page.reload();
+      await page.locator("#chat-message").waitFor();
+    }
+    await page.waitForFunction(() => document.querySelector('#chat-message')?.disabled === false);
+    assert.equal(await page.getByRole("button", { name: "Agent settings", exact: true }).count(), 0);
+    assert.equal(await page.getByText("Connection management", { exact: true }).count(), 0);
+    await page.getByRole("button", { name: "Chat options: ACP chat", exact: true }).click();
+    await page.getByRole("menuitem", { name: /^Prepare agent/ }).click();
+    await page.waitForFunction(() => !document.querySelector('[role="menu"]'));
+    assert.equal(await page.locator(".application-error").count(), 0);
+    assert.equal(await page.locator("#chat-message").isEnabled(), true);
+    await page.getByRole("button", { name: "Chat options: ACP chat", exact: true }).click();
     assert.deepEqual(requests.find(value => value.path === "/api/chats").body, { project_id: "project", backend: current.backend, library_mcp_ids: selected });
     try {
-      await page.getByRole("button", { name: "Clear saved agent settings", exact: true }).click({ timeout: 5_000 });
+      await page.getByRole("menuitem", { name: "Clear saved agent settings", exact: true }).click({ timeout: 5_000 });
     } catch (error) {
       throw new Error(JSON.stringify({ pageErrors, requests, visible: await page.locator("body").innerText() }), { cause: error });
     }
-    await page.waitForFunction(() => document.querySelector('.acp-agent-panel button')?.disabled === false);
+    await page.waitForFunction(() => !document.querySelector('[role="menu"]'));
     assert.deepEqual(requests.find(value => value.path.endsWith("/agent/config")).body, { config_options: {} });
-    await modelSelect.selectOption("new-model");
-    await page.waitForFunction(() => document.querySelector('.acp-agent-panel select')?.value === 'new-model' && !document.querySelector('.acp-agent-panel select').disabled);
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Choose agent and model", exact: true }).click();
+    await page.getByRole("radio", { name: "New model", exact: true }).click();
+    await page.waitForFunction(() => document.querySelector('[data-config-id="model"] [aria-checked="true"]')?.textContent === 'New model');
+    await page.keyboard.press("Escape");
     await page.locator("#chat-message").fill("Hello after changing agent model");
     await Promise.all([
       page.waitForResponse(response => new URL(response.url()).pathname.endsWith("/messages")),
       page.locator("#chat-message").press("Enter"),
     ]);
-    const message = requests.find(value => value.path.endsWith("/messages")).body;
+    const message = requests.findLast(value => value.path.endsWith("/messages")).body;
     assert.equal(message.message, "Hello after changing agent model");
     for (const field of ["model", "reasoning_effort", "permission_mode", "config_options"]) assert.equal(Object.hasOwn(message, field), false, field);
+    if (!selected.length) for (const partial of [{}, { status: "ready", capabilities: null }]) {
+      current = { ...current, agent_state: partial };
+      await page.reload();
+      await page.locator("#chat-message").waitFor();
+      await page.waitForFunction(() => document.querySelector('#chat-message')?.disabled === false);
+      assert.equal(await page.locator(".application-error").count(), 0);
+      await page.getByRole("button", { name: "Choose agent and model", exact: true }).click();
+      await page.getByRole("region", { name: "Choose agent and model", exact: true }).waitFor();
+      await page.keyboard.press("Escape");
+      assert.equal(await page.getByRole("button", { name: "Agent settings", exact: true }).count(), 0);
+      assert.equal(await page.getByText("Connection management", { exact: true }).count(), 0);
+    }
+    if (!selected.length) for (const canEdit of [true, false]) {
+      current = { ...current, local_session: true, native_history: { source_id: "local-source", version: "v1", status: "complete" }, can_control: canEdit, can_edit: canEdit };
+      await page.reload();
+      const label = `ACP chat · Native history${canEdit ? "" : " · Read only"}`;
+      const sourceRow = page.getByRole("button", { name: label, exact: true }).first();
+      await sourceRow.waitFor();
+      assert.equal(await sourceRow.getAttribute("aria-label"), label);
+      assert.equal(await sourceRow.locator(".nav-chat-title").getAttribute("title"), label);
+      assert.equal(await page.locator(".application-error").count(), 0);
+    }
+    assert.deepEqual(pageErrors, []);
     await page.close();
   }
 });
 
-const t = key => key;
+test("真实 ACP composer 仅协商相应 MCP transport 与宿主 Skills，旧 server 不读取新目录", {
+  timeout: 60_000, skip: !process.env.CHROME_BIN && "需要 CHROME_BIN",
+}, async context => {
+  const server = await createTestViteServer(context, {
+    root: fileURLToPath(new URL("..", import.meta.url)), configFile: false, logLevel: "error",
+    server: { host: "127.0.0.1", port: 0, watch: null, hmr: false }, esbuild: { jsx: "automatic" },
+  });
+  await server.listen();
+  const { chromium } = await import("playwright");
+  const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN, headless: true });
+  context.after(() => browser.close());
+  const hostSkill = { name: "library:checks", displayName: "Project checks", kind: "skill", scope: "library", pluginId: "checks", description: "Check the project" };
+  for (const capabilities of [undefined, { mcp: true }, { library_stdio: true }, { library_sse: true }, { library_mcp: true }, { library_skills: true }]) {
+    const page = await browser.newPage();
+    const reads = [], errors = [];
+    page.on("pageerror", error => errors.push(error.message));
+    await page.route("**/api/**", async route => {
+      const path = new URL(route.request().url()).pathname;
+      reads.push(path);
+      let result = {};
+      if (path === "/api/version") result = { version: "test" };
+      else if (path === "/api/me") result = { user: { id: "owner", nickname: "Owner" }, csrf: "fixture" };
+      else if (path === "/api/navigation") result = { projects: [{ id: "project", name: "Project", archived: false }], chats: [], sidebar: {} };
+      else if (path === "/api/agents") result = [{ backend: "acp:test", enabled: true, installed: true, capabilities, catalog: { models: [], commands: [{ ...hostSkill, name: "native", scope: "user" }], defaultModel: "stale-model", defaultEffort: "high" } }];
+      else if (path === "/api/profiles") result = { revision: 1, people: [] };
+      else if (path === "/api/permissions") result = { backend: "acp:test", modes: [], commands: [hostSkill, { ...hostSkill, name: "native", scope: "user" }], library: { version: 1, mcps: ["http", "stdio", "sse", "missing"].map(transport => ({ id: transport, name: transport + " tools", kind: "mcp", enabled: true, ...(transport === "missing" ? {} : { transport }) })), default_mcp_ids: [], selected_mcp_ids: [] } };
+      else if (path.endsWith("/files")) result = { path: ".", entries: [] };
+      else if (path === "/api/federation/agents" || /\/(?:online|people|federation|remote-agents|commands|kanban-items)$/.test(path)) result = [];
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(result) });
+    });
+    await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/`);
+    await page.locator("#chat-message").fill("/");
+    await page.locator('[data-command="wiki"]').waitFor();
+    const negotiated = !!(capabilities?.library_stdio || capabilities?.library_mcp || capabilities?.library_sse || capabilities?.library_skills);
+    if (negotiated) await page.waitForFunction(() => !!document.querySelector('[data-command="mcps"], [data-command="library:checks"]'));
+    assert.equal(reads.includes("/api/permissions"), negotiated);
+    assert.equal(await page.locator('[data-command="native"]').count(), 0);
+    assert.equal(await page.locator('[data-command="library:checks"]').count(), capabilities?.library_skills ? 1 : 0);
+    if (capabilities?.library_skills) assert.match(await page.locator('[data-command="library:checks"]').innerText(), /Spool Skill via MCP \(not native discovery\)/);
+    const transport = capabilities?.library_stdio ? "stdio" : capabilities?.library_sse ? "sse" : capabilities?.library_mcp ? "http" : undefined;
+    assert.equal(await page.locator('[data-command="mcps"]').count(), transport ? 1 : 0);
+    if (transport) {
+      await page.locator('[data-command="mcps"]').click();
+      for (const option of ["http", "stdio", "sse", "missing"]) assert.equal(await page.locator(`[data-command="library-mcp:${option}"]`).isEnabled(), option === transport);
+      assert.match(await page.locator('[data-command="library-mcp:missing"]').innerText(), /Unavailable/);
+    }
+    assert.deepEqual(errors, []);
+    await page.close();
+  }
+});
+
+test("配置只读预取：两分区草稿、false、scope、保存保持与原生权限确认", {
+  timeout: 40_000, skip: !process.env.CHROME_BIN && "需要 CHROME_BIN",
+}, async context => {
+  const id = "virtual:acp-config-catalog";
+  const confirmed = { ...state, connected: false, config_options: [
+    ...state.config_options.map(option => option.id === "thinking" ? { ...option, current_value: true } : option),
+    { id: "mode", name: "Agent mode", type: "select", current_value: "ask", options: [{ value: "ask", name: "Ask" }, { value: "plan", name: "Plan" }] },
+  ] };
+  const options = confirmed.config_options.filter(option => option.type !== "future").map(option => ({ ...option, current_value: null }));
+  const fixture = `
+    import "/src/style.css";
+    import { createElement as h, useState } from "react";
+    import { createRoot } from "react-dom/client";
+    import { useACPConfig } from "/src/use-acp-config.ts";
+    import { optionalACPConfigOptions } from "/src/acp-config.ts";
+    import { ChatTitleMenu } from "/src/chat-title-menu.tsx";
+    import { ChatComposerControls, ComposerModelPicker } from "/src/chat-composer.tsx";
+    import { PermissionPicker } from "/src/permission-picker.tsx";
+    window.nativeChoices = [];
+    const t = (key, vars) => vars ? key.replace("{value}", vars.value) : key;
+    function App() {
+      const [mode, setMode] = useState("candidate"), [selection, setSelection] = useState(), [actual, setActual] = useState(), [open, setOpen] = useState(false), [permissionOpen, setPermissionOpen] = useState(false);
+      const [native, setNative] = useState(""), [nativeMode, setNativeMode] = useState("ask");
+      window.setMode = mode => { setMode(mode); setOpen(false); setPermissionOpen(false); setActual(mode === "confirmed" ? ${JSON.stringify(confirmed)} : undefined); };
+      window.connect = () => setActual(value => ({ ...value, connected: true }));
+      window.disconnect = () => setActual(value => ({ ...value, connected: false }));
+      window.setNative = backend => { setNative(backend); setOpen(false); setPermissionOpen(false); setNativeMode(backend === "claude" ? "acceptEdits" : "ask"); };
+      const agent = { backend: "acp:antigravity", version: "v1", enabled: true, installed: true, capabilities: mode === "legacy" ? {} : { config_catalog: true }, catalog: { models: [{ model: "stale", displayName: "Stale model" }], defaultModel: "stale" } };
+      const config = useACPConfig({ scope: "account/server", projectID: mode, chatID: actual ? "chat" : "", backend: agent.backend, enabled: !native, agent, state: actual, selection, onDraft: setSelection, onState: setActual });
+      const value = { mode: native ? nativeMode : "fullAccess", ready: true, loading: false, failed: false, saving: false, saveError: "", retry: () => {}, catalog: { modes: ["ask", "auto", "acceptEdits", "plan", "fullAccess", "bypassPermissions"].map(id => ({ id, available: true })) }, choose: async id => { window.nativeChoices.push({ backend: native || agent.backend, mode: id }); setNativeMode(id); return true; } };
+      return h("div", { style: { padding: "16px", paddingTop: "400px" } },
+        h("output", { "data-testid": "config-source" }, config.source),
+        h("output", { "data-testid": "draft-payload" }, JSON.stringify(optionalACPConfigOptions(agent.backend, selection))),
+        h("output", { "data-testid": "confirmed" }, JSON.stringify(actual?.config_options)),
+        actual && !native && h(ChatTitleMenu, { title: "ACP chat", pinned: false, onTogglePin: () => {}, canRename: false, canArchive: false, canDelete: false, t, onClearAgentSettings: () => config.change({}), onRename: async () => {}, onArchive: async () => {}, onDelete: async () => {}, onError: () => {} }),
+        h(ChatComposerControls, {
+          tools: h(PermissionPicker, { backend: native || agent.backend, value, disabled: config.saving, open: permissionOpen, onOpen: open => { setPermissionOpen(open); if (open) setOpen(false); }, acpConfig: native ? undefined : config, onConfigError: () => {}, t }),
+          actions: !native && h(ComposerModelPicker, { open, onOpen: open => { setOpen(open); if (open) setPermissionOpen(false); }, disabled: config.saving, agents: [agent], selection: { backend: agent.backend, model: "", effort: "" }, acpConfig: config, onConfigError: () => {}, t, onChange: () => {} }),
+        }));
+    }
+    createRoot(document.getElementById("root")).render(h(App));`;
+  const server = await createTestViteServer(context, {
+    root: fileURLToPath(new URL("..", import.meta.url)), configFile: false, logLevel: "error", appType: "custom",
+    server: { host: "127.0.0.1", port: 0, watch: null, hmr: false }, esbuild: { jsx: "automatic" },
+    plugins: [{ name: id, resolveId(source) { if (source === id) return "\0" + id; }, load(source) { if (source === "\0" + id) return fixture; },
+      configureServer(server) { server.middlewares.use((request, response, next) => { if (request.url !== "/acp-config") return next(); response.setHeader("Content-Type", "text/html"); response.end('<div id="root"></div><script type="module" src="/@id/' + id + '"></script>'); }); } }],
+  });
+  await server.listen();
+  const { chromium } = await import("playwright");
+  const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN, headless: true }); context.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 360, height: 850 } });
+  const requests = [], reads = [], errors = [];
+  let failSave = true, releaseSlow, savedState = confirmed;
+  page.on("pageerror", error => errors.push(error.message));
+  await page.route("**/api/**", async route => {
+    const request = route.request(), url = new URL(request.url());
+    if (request.method() === "POST") {
+      const body = request.postDataJSON();
+      requests.push({ path: url.pathname, body });
+      if (!failSave) savedState = { ...savedState, connected: true, config_options: savedState.config_options.map(option => ({ ...option, current_value: Object.keys(body.config_options).length
+        ? Object.hasOwn(body.config_options, option.id) ? body.config_options[option.id] : option.current_value
+        : confirmed.config_options.find(initial => initial.id === option.id).current_value })) };
+      await route.fulfill({ status: failSave ? 409 : 200, contentType: "application/json", body: JSON.stringify(failSave ? { error: "configuration rejected" } : savedState) });
+      return;
+    }
+    const project = url.searchParams.get("project_id"); reads.push(project);
+    if (project === "slow") await new Promise(resolve => { releaseSlow = resolve; });
+    const result = project === "cold" ? { source: "unavailable", config_options: [] } : project === "confirmed" ? { source: "confirmed", config_options: confirmed.config_options } : { source: "candidate", config_options: options };
+    await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(result) }).catch(() => {});
+  });
+  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/acp-config`);
+  await page.waitForFunction(() => document.querySelector('[data-testid="config-source"]').textContent === "candidate");
+  assert.deepEqual(reads, ["candidate"], "打开草稿就预取，不等待菜单");
+  await page.getByRole("button", { name: "Choose agent and model", exact: true }).click();
+  assert.equal(await page.getByText("Stale model", { exact: true }).count(), 0);
+  const thinking = page.getByRole("radiogroup", { name: "Thinking", exact: true });
+  await thinking.getByRole("radio", { name: "Off", exact: true }).focus();
+  await page.keyboard.press("Home");
+  assert.equal(await page.evaluate(() => document.activeElement.textContent), "Agent default");
+  await thinking.getByRole("radio", { name: "Off", exact: true }).click();
+  await page.waitForFunction(() => document.querySelector('[data-testid="draft-payload"]').textContent === '{"config_options":{"thinking":false}}');
+  assert.equal(await thinking.getByRole("radio", { name: "Off", exact: true }).getAttribute("aria-checked"), "true");
+  assert.deepEqual(requests, []);
+  const bounds = await page.getByRole("region", { name: "Choose agent and model", exact: true }).boundingBox();
+  assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 360);
+  await page.keyboard.press("Escape");
+  assert.equal(await page.getByRole("button", { name: "Choose agent and model", exact: true }).evaluate(button => button === document.activeElement), true);
+  await page.getByRole("button", { name: "Permissions: Default", exact: true }).click();
+  await page.getByRole("radio", { name: "Plan", exact: true }).click();
+  assert.equal(await page.getByRole("button", { name: "Permissions: Plan", exact: true }).count(), 1);
+  assert.deepEqual(JSON.parse(await page.getByTestId("draft-payload").textContent()), { config_options: { thinking: false, mode: "plan" } });
+  assert.equal(await page.getByText("Configuration not discovered yet", { exact: true }).count(), 0, "mode-only 权限分区不显示冷目录提示");
+  assert.deepEqual(requests, []);
+  await page.getByRole("button", { name: "Permissions: Plan", exact: true }).click();
+  const candidatePermission = page.getByRole("region", { name: "Permissions", exact: true });
+  assert.equal(await candidatePermission.getByRole("radio", { name: "Default", exact: true }).count(), 0, "Ask/Plan 目录没有虚构 Default choice");
+  await candidatePermission.getByRole("button", { name: "Clear selection", exact: true }).click();
+  await page.waitForFunction(() => !document.querySelector('.permission-popover'));
+  assert.deepEqual(JSON.parse(await page.getByTestId("draft-payload").textContent()), { config_options: { thinking: false } });
+  assert.equal(await page.getByRole("button", { name: "Permissions: Default", exact: true }).evaluate(button => button === document.activeElement), true);
+  await page.getByRole("button", { name: "Permissions: Default", exact: true }).click();
+  assert.equal(await candidatePermission.getByRole("button", { name: "Clear selection", exact: true }).count(), 0);
+  await candidatePermission.getByRole("radio", { name: "Plan", exact: true }).click();
+  assert.deepEqual(requests, [], "本地撤回不产生配置 API");
+  await page.evaluate(() => window.setMode("cold"));
+  await page.waitForFunction(() => document.querySelector('[data-testid="config-source"]').textContent === "unavailable");
+  await page.getByRole("button", { name: "Choose agent and model", exact: true }).click();
+  await page.getByText("Agent settings changed. Choose settings again or use Agent default.", { exact: false }).waitFor();
+  await page.getByRole("region", { name: "Choose agent and model", exact: true }).getByRole("button", { name: "Agent default", exact: true }).last().click();
+  await page.waitForFunction(() => document.querySelector('[data-testid="draft-payload"]').textContent === '{"config_options":{"mode":"plan"}}');
+  await page.getByText("Configuration not discovered yet", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Permissions: Default", exact: true }).click();
+  await page.getByRole("region", { name: "Permissions", exact: true }).getByRole("button", { name: "Clear selection", exact: true }).click();
+  await page.waitForFunction(() => document.querySelector('[data-testid="draft-payload"]').textContent === "{}");
+  await page.waitForFunction(() => !document.querySelector('.permission-popover'));
+  await page.getByRole("button", { name: "Permissions: Default", exact: true }).click();
+  await page.getByRole("region", { name: "Permissions", exact: true }).getByText("Configuration not discovered yet", { exact: true }).waitFor();
+  await page.evaluate(() => window.setMode("legacy"));
+  await page.getByRole("button", { name: "Choose agent and model", exact: true }).click();
+  await page.getByText("Configuration not discovered yet", { exact: true }).waitFor();
+  assert.equal(reads.includes("legacy"), false);
+  const slowRequest = page.waitForRequest(request => new URL(request.url()).searchParams.get("project_id") === "slow");
+  await page.evaluate(() => window.setMode("slow"));
+  await slowRequest;
+  await page.evaluate(() => window.setMode("cold"));
+  releaseSlow?.();
+  await page.waitForFunction(() => document.querySelector('[data-testid="config-source"]').textContent === "unavailable");
+  await page.evaluate(() => window.setMode("confirmed"));
+  await page.waitForFunction(() => document.querySelector('[data-testid="config-source"]').textContent === "confirmed");
+  await page.getByRole("button", { name: "Choose agent and model", exact: true }).click();
+  await page.getByRole("radiogroup", { name: "Thinking", exact: true }).getByRole("radio", { name: "Off", exact: true }).click();
+  assert.equal(await page.locator('[data-config-id="thinking"][title]').getAttribute('title'), 'Confirmed: On');
+  assert.equal(await page.getByText("Settings draft", { exact: false }).count(), 0);
+  assert.equal(await page.getByRole("radiogroup", { name: "Thinking", exact: true }).getByRole("radio", { name: "Off", exact: true }).getAttribute("aria-checked"), "true");
+  assert.deepEqual(requests, [], "disconnected修改只draft，确认值保持true");
+  assert.equal(JSON.parse(await page.getByTestId("confirmed").textContent()).find(option => option.id === "thinking").current_value, true);
+  await page.getByRole("button", { name: "Permissions: Ask", exact: true }).click();
+  await page.getByRole("radio", { name: "Plan", exact: true }).click();
+  await page.waitForFunction(() => !document.querySelector('.permission-popover'));
+  await page.getByRole("button", { name: "Permissions: Plan", exact: true }).click();
+  assert.equal(await page.locator('[data-config-id="mode"]').getAttribute('title'), 'Confirmed: Ask');
+  await page.getByRole("button", { name: "Choose agent and model", exact: true }).click();
+  await page.getByRole("radiogroup", { name: "Thinking", exact: true }).getByRole("radio", { name: "Agent default", exact: true }).click();
+  assert.deepEqual(JSON.parse(await page.getByTestId("draft-payload").textContent()), { config_options: { mode: "plan" } }, "thinking 逐项本地默认保留另一分区的 pending");
+  await page.evaluate(() => window.connect());
+  await page.getByRole("radiogroup", { name: "Thinking", exact: true }).getByRole("radio", { name: "Off", exact: true }).click();
+  await page.getByText("configuration rejected", { exact: false }).waitFor();
+  assert.equal(await page.getByRole("radiogroup", { name: "Thinking", exact: true }).getByRole("radio", { name: "On", exact: true }).getAttribute("aria-checked"), "true");
+  assert.deepEqual(JSON.parse(await page.getByTestId("draft-payload").textContent()), { config_options: { mode: "plan" } }, "失败保留另一分区草稿和原确认值");
+  failSave = false;
+  await page.getByRole("radiogroup", { name: "Thinking", exact: true }).getByRole("radio", { name: "Off", exact: true }).click();
+  await page.waitForFunction(() => JSON.parse(document.querySelector('[data-testid="confirmed"]').textContent).find(option => option.id === "thinking").current_value === false);
+  assert.deepEqual(JSON.parse(await page.getByTestId("draft-payload").textContent()), { config_options: { mode: "plan" } }, "模型保存成功仅清理已提交 ID");
+  await page.evaluate(() => window.disconnect());
+  await page.getByRole("radiogroup", { name: "Thinking", exact: true }).getByRole("radio", { name: "On", exact: true }).click();
+  await page.getByRole("button", { name: "Permissions: Plan", exact: true }).click();
+  await page.evaluate(() => window.connect());
+  await page.getByRole("radio", { name: "Plan", exact: true }).click();
+  await page.waitForFunction(() => JSON.parse(document.querySelector('[data-testid="confirmed"]').textContent).find(option => option.id === "mode").current_value === "plan");
+  assert.deepEqual(JSON.parse(await page.getByTestId("draft-payload").textContent()), { config_options: { thinking: true } }, "权限保存成功保留模型分区草稿");
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Chat options: ACP chat", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Clear saved agent settings", exact: true }).click();
+  await page.waitForFunction(() => document.querySelector('[data-testid="draft-payload"]').textContent === "{}");
+  assert.deepEqual(requests.map(request => request.body), [{ config_options: { thinking: false } }, { config_options: { thinking: false } }, { config_options: { mode: "plan" } }, { config_options: {} }]);
+  assert.equal(await page.evaluate(() => window.nativeChoices.length), 0, "ACP 选项不进入 native choose 路径");
+  for (const backend of ["codex", "claude"]) {
+    await page.evaluate(backend => window.setNative(backend), backend);
+    const initialLabel = backend === "codex" ? "Ask for approval" : "Accept edits";
+    await page.getByRole("button", { name: "Permissions: " + initialLabel, exact: true }).click();
+    const unrestricted = backend === "codex" ? "Full access" : "Bypass permissions";
+    const confirmation = backend === "codex" ? "Enable full access" : "Enable bypass";
+    const menu = page.getByRole("region", { name: "Permissions", exact: true });
+    assert.equal(await menu.getByRole("button", { name: /^Approve for me/ }).count(), backend === "codex" ? 1 : 0);
+    assert.equal(await menu.getByRole("group", { name: "Execution mode", exact: true }).count(), 0);
+    const before = await page.evaluate(() => window.nativeChoices.length);
+    await menu.getByRole("button", { name: new RegExp("^" + unrestricted) }).click();
+    await menu.getByRole("alert").waitFor();
+    assert.equal(await page.evaluate(() => window.nativeChoices.length), before, "原生危险模式保持显式确认");
+    await menu.getByRole("button", { name: confirmation, exact: true }).click();
+    assert.equal(await page.getByRole("region", { name: "Permissions", exact: true }).count(), 0);
+    assert.equal(await page.getByRole("button", { name: "Permissions: " + unrestricted, exact: true }).locator("svg.lucide-shield-check").count(), 1);
+    assert.deepEqual(await page.evaluate(() => window.nativeChoices.at(-1)), { backend, mode: backend === "codex" ? "fullAccess" : "bypassPermissions" });
+  }
+  assert.deepEqual(errors, []);
+});
+
+const t = (key, vars) => vars ? key.replace("{value}", vars.value) : key;
 const state = { status: "ready", connected: true, capabilities: { config: true }, config_options: [
-  { id: "model", name: "Agent model", type: "select", current_value: "provider/model", options: [{ value: "provider/model", name: "Model", group: "Provider" }] },
-  { id: "thinking", name: "Thinking", type: "boolean", current_value: false },
+  { id: "model", name: "Agent model", category: "model", type: "select", current_value: "provider/model", options: [{ value: "provider/model", name: "Model", group: "Provider", description: "Provider model" }] },
+  { id: "thinking", name: "Thinking", category: "thought_level", type: "boolean", current_value: false },
   { id: "future", name: "Future option", type: "future", current_value: "opaque" },
 ] };
 
@@ -199,25 +534,32 @@ test("公共 Agent 身份不伪装成原生连接器，ACP 控件按能力默认
 
 test("动态配置保留实际模型值与 boolean false，渲染不会准备或配置 Agent", () => {
   let calls = 0;
-  const html = render(h(ACPAgentControls, { state, disabled: false, t,
-    onPrepare: async () => calls++, onChange: async () => calls++, onError: assert.fail }));
-  assert.match(html, /Prepare agent/);
-  assert.match(html, /value="provider\/model" selected/);
-  assert.match(html, /Provider · Model/);
-  assert.match(html, /type="checkbox"/);
-  assert.doesNotMatch(html, /checked=""|Future option/);
+  const controls = { source: "confirmed", options: state.config_options, choices: {}, editable: true, change: async () => calls++, resetDraft: assert.fail, retry: assert.fail };
+  const html = render(h(ACPAgentControls, { config: controls, disabled: false, t, onError: assert.fail }));
+  assert.doesNotMatch(html, /Permissions are managed by the agent/);
+  assert.doesNotMatch(html, /Prepare agent|Connection management|<select|checkbox|Future option/);
+  const options = render(h(ACPConfigOptions, { config: { source: "confirmed", options: state.config_options, choices: {}, editable: true, change: async () => calls++, resetDraft: assert.fail, retry: assert.fail }, t, onError: assert.fail }));
+  assert.match(options, /role="radiogroup" aria-label="Agent model"/);
+  assert.match(options, /role="group" aria-label="Provider"/);
+  assert.match(options, /Provider model/);
+  assert.match(options, /aria-checked="true"[^>]*><span><strong>Off/);
+  assert.doesNotMatch(options, /select|checkbox|Future option/);
   assert.equal(calls, 0);
-  const unavailable = render(h(ACPAgentControls, { state: { ...state, capabilities: { config: false } }, disabled: true, t,
-    onPrepare: async () => calls++, onChange: async () => calls++, onError: assert.fail }));
+  const unavailable = render(h(ACPAgentControls, { config: { ...controls, source: "unavailable", options: [], editable: false }, disabled: true, t, onError: assert.fail }));
   assert.doesNotMatch(unavailable, /<select|checkbox/);
 });
 
 test("ACP 菜单禁用跨连接器转换，不展示原生 effort 或转换提示", () => {
-  const agents = ["codex", "acp:antigravity", "acp:other"].map(backend => ({ backend, enabled: true, installed: true, catalog: { models: [] } }));
+  const agents = ["codex", "acp:antigravity", "acp:other"].map(backend => ({ backend, enabled: true, installed: true, catalog: { models: backend.startsWith("acp:") ? [{ model: "stale-native-model", displayName: "Stale model" }] : [], defaultModel: "stale-native-model", defaultEffort: "high" } }));
   const html = render(h(AgentModelMenu, { agents, selection: { backend: "acp:antigravity", model: "", effort: "" }, currentBackend: "acp:antigravity", t, onChange: assert.fail }));
   assert.match(html, /Antigravity/);
-  assert.doesNotMatch(html, /type="range"|no adjustable reasoning|converted context|Only sending with another agent/);
+  assert.doesNotMatch(html, /stale-native-model|Stale model|type="range"|no adjustable reasoning|converted context|Only sending with another agent/);
   assert.equal((html.match(/disabled=""/g) || []).length, 2);
+  const configured = render(h(AgentModelMenu, { agents, selection: { backend: "acp:antigravity", model: "", effort: "" }, currentBackend: "acp:antigravity", t, onChange: assert.fail,
+    acpConfig: { source: "confirmed", options: state.config_options, choices: {}, editable: true, change: assert.fail, resetDraft: assert.fail, retry: assert.fail } }));
+  assert.match(configured, /role="radiogroup" aria-label="Agent model"/);
+  assert.match(configured, /aria-checked="true" class="agent-model-option selected"/);
+  assert.doesNotMatch(configured, /aria-pressed="true"/);
 });
 
 test("ACP 消息不回传过时的原生选择，原生 Agent 保留原有请求字段", () => {
@@ -232,12 +574,434 @@ test("ACP 消息不回传过时的原生选择，原生 Agent 保留原有请求
   assert.deepEqual(optionalLibraryMCPIDs(undefined, "acp:antigravity", true), {});
 });
 
-test("已失效配置的清除入口不依赖 Agent 仍公布 config 能力", () => {
-  const html = render(h(ACPAgentControls, { state: { ...state, status: "error", capabilities: { config: false }, config_options: [], error: "unavailable configuration" }, disabled: false, t,
-    onPrepare: assert.fail, onChange: assert.fail, onError: assert.fail }));
-  assert.match(html, /<button type="button">Clear saved agent settings<\/button>/);
-  const draft = render(h(ACPAgentControls, { disabled: false, t, onPrepare: assert.fail, onChange: assert.fail, onError: assert.fail }));
-  assert.match(draft, /<button type="button" disabled="">Clear saved agent settings<\/button>/);
+test("partial 或未知 Agent 状态按不支持处理，正常空聊天渲染不触发操作", () => {
+  for (const partial of [undefined, {}, { status: "ready" }, { ...state, capabilities: {} }, { ...state, capabilities: undefined }]) {
+    assert.equal(agentControl("acp:antigravity", partial, "config"), false);
+    const html = render(h(ACPAgentControls, { config: { source: "unavailable", options: [], choices: {}, editable: false, change: assert.fail, resetDraft: assert.fail, retry: assert.fail }, disabled: false, t, onError: assert.fail }));
+    assert.doesNotMatch(html, /Permissions are managed by the agent/);
+    assert.doesNotMatch(html, /select|checkbox|Prepare agent|Clear saved agent settings/);
+  }
+});
+
+test("目录 schema 明确区分已确认值、候选 schema 和不可用，false 与默认省略保留", () => {
+  assert.equal(isACPConfigCatalog({ source: "confirmed", config_options: state.config_options }), true);
+  const options = state.config_options.map(option => ({ ...option, current_value: null }));
+  const candidate = { source: "candidate", config_options: options };
+  assert.equal(isACPConfigCatalog(candidate), true);
+  for (const malformed of [null, {}, { source: "unknown", config_options: [] }, { source: "candidate", config_options: state.config_options }, { source: "unavailable", config_options: options }, { source: "confirmed", config_options: null }, { source: "confirmed", config_options: [{ ...state.config_options[0], options: [{ value: false, name: "Invalid" }] }] }, { ...candidate, config_options: [options[0], options[0]] }])
+    assert.equal(isACPConfigCatalog(malformed), false);
+  assert.equal(isACPConfigCatalog({ source: "unavailable", config_options: [] }), true);
+  assert.equal(acpConfigValue(options[1], "candidate"), null);
+  assert.equal(acpConfigValue({ ...options[1], current_value: true }, "confirmed"), true);
+  for (const selection of [undefined, { backend: "acp:antigravity", values: {} }, { backend: "acp:other", values: { thinking: false } }])
+    assert.deepEqual(optionalACPConfigOptions("acp:antigravity", selection), {});
+  assert.deepEqual(optionalACPConfigOptions("acp:antigravity", { backend: "acp:antigravity", values: { thinking: false } }), { config_options: { thinking: false } });
+  assert.deepEqual(optionalACPConfigOptions("codex", { backend: "codex", values: { model: "stale" } }), {});
+  const config = { source: "candidate", options, choices: {}, editable: true, change: assert.fail, resetDraft: assert.fail, retry: assert.fail };
+  assert.equal(acpModelLabel(config, t), "Agent default");
+  const html = render(h(ACPConfigOptions, { config, t, onError: assert.fail }));
+  assert.doesNotMatch(html, /Candidate settings|Pending settings|Confirmed agent setting|Agent execution mode/);
+  assert.match(html, /aria-checked="false"[^>]*><span><strong>Model/);
+  assert.match(html, /aria-checked="true"[^>]*><span><strong>Agent default/);
+  assert.doesNotMatch(html, /select|checkbox/);
+});
+
+test("ACP 分区以明确 category 为准，仅精确 AGY profile 允许三个文档 ID 回退", () => {
+  const option = (id, category) => ({ id, category, name: "Permissions plan model", description: "full access", type: "select", current_value: null, options: [{ value: "plan", name: "Plan" }] });
+  for (const backend of ["acp:antigravity", "acp:other"]) {
+    for (const category of ["model", "thought_level", "speed"])
+      assert.equal(acpConfigSection(backend, option("mode", category)), "model");
+    for (const category of ["permission", "permissions", "mode"])
+      assert.equal(acpConfigSection(backend, option("model", category)), "permission");
+    assert.equal(acpConfigSection(backend, option("mode", "custom")), "other", "不覆盖其他明确分类");
+    assert.equal(acpConfigSection(backend, option("MODE")), "other", "ID 不做模糊匹配");
+    assert.equal(acpConfigSection(backend, option("unrelated")), "other", "不从名称、描述或 plan 值猜权限");
+  }
+  for (const id of ["model", "thought_level", "mode"]) for (const category of [undefined, "", "other"]) {
+    assert.equal(acpConfigCategory("acp:antigravity", option(id, category)), id);
+    assert.equal(acpConfigSection("acp:antigravity", option(id, category)), id === "mode" ? "permission" : "model");
+    assert.equal(acpConfigSection("acp:other", option(id, category)), "other");
+  }
+  const options = [option("model"), option("thought_level"), option("mode"), option("grant", "permissions"), option("opaque", "custom")];
+  assert.deepEqual(acpConfigOptions("acp:antigravity", options, "model").map(value => value.id), ["model", "thought_level", "opaque"]);
+  assert.deepEqual(acpConfigOptions("acp:antigravity", options, "permission").map(value => value.id), ["mode", "grant"]);
+  assert.deepEqual(acpConfigResetIDs("acp:antigravity", options, ["model", "mode", "stale"], "model"), ["model", "thought_level", "opaque", "stale"]);
+  assert.deepEqual(acpConfigResetIDs("acp:antigravity", [], ["model", "thought_level", "mode"], "permission"), ["mode"]);
+  assert.deepEqual(acpConfigResetIDs("acp:antigravity", [], ["model", "thought_level", "mode"], "model"), ["model", "thought_level"]);
+  const config = { source: "candidate", options, choices: {}, editable: true, change: assert.fail, resetDraft: assert.fail, retry: assert.fail };
+  const html = render(h(ACPAgentControls, { backend: "acp:antigravity", config, t, onError: assert.fail }));
+  assert.match(html, /Other settings/);
+  assert.match(html, /data-config-id="opaque"/);
+  assert.doesNotMatch(html, /data-config-id="mode"|data-config-id="grant"/);
+  const confirmedWithDraft = render(h(ACPConfigOptions, {
+    options: [{ id: "custom", name: "Custom", type: "select", current_value: "a", options: [{ value: "a", name: "A" }, { value: "b", name: "B" }] }],
+    config: { source: "confirmed", options: [], choices: { custom: "b" }, editable: true, change: assert.fail, resetDraft: assert.fail, retry: assert.fail },
+    t, onError: assert.fail,
+  }));
+  assert.match(confirmedWithDraft, />Clear selection</);
+  assert.doesNotMatch(confirmedWithDraft, />Agent default</);
+  const candidateWithDraft = render(h(ACPConfigOptions, {
+    options: [{ id: "custom", name: "Custom", type: "select", current_value: null, options: [{ value: "a", name: "A" }, { value: "b", name: "B" }] }],
+    config: { source: "candidate", options: [], choices: { custom: "b" }, editable: true, change: assert.fail, resetDraft: assert.fail, retry: assert.fail },
+    t, onError: assert.fail,
+  }));
+  assert.match(candidateWithDraft, />Agent default</);
+  assert.doesNotMatch(candidateWithDraft, />Clear selection</);
+});
+
+test("ACP 权限只展示真实 Default，不生成顶部草稿操作或假选默认值", async context => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: { languages: ["en"] } });
+  context.after(() => { if (previous) Object.defineProperty(globalThis, "navigator", previous); else delete globalThis.navigator; });
+  const { PermissionPicker } = await import("../src/permission-picker.tsx");
+  const option = { id: "mode", name: "Agent mode", type: "select", current_value: "base-wire", options: [{ value: "base-wire", name: "Default" }, { value: "plan", name: "Plan" }] };
+  const value = { mode: "ask", saving: false, loading: false, choose: assert.fail };
+  for (const source of ["candidate", "confirmed"]) for (const pending of [false, true]) {
+    const config = { source, options: [{ ...option, current_value: source === "candidate" ? null : option.current_value }], choices: pending ? { mode: "plan" } : {}, editable: true, change: assert.fail, resetDraft: assert.fail, retry: assert.fail };
+    const html = render(h(PermissionPicker, { backend: "acp:antigravity", value, open: true, onOpen: assert.fail, disabled: false, acpConfig: config, t }));
+    assert.equal((html.match(/<strong>Default<\/strong>/g) || []).length, 1);
+    assert.equal((html.match(/role="radio"/g) || []).length, 2);
+    assert.doesNotMatch(html, /Settings draft|Agent default|<p(?:\s|>)|<details/);
+    assert.equal((html.match(/>Clear selection<\/button>/g) || []).length, pending ? 1 : 0, "只为本地草稿提供非 radio 撤回入口");
+    assert.match(html, new RegExp('aria-checked="' + (!pending && source === "confirmed") + '"[^>]*><span><strong>Default'));
+    assert.match(html, new RegExp('aria-checked="' + pending + '"[^>]*><span><strong>Plan'));
+  }
+  const renderPermission = config => render(h(PermissionPicker, { backend: "acp:antigravity", value, open: true, onOpen: assert.fail, disabled: false, acpConfig: config, t }));
+  const controls = { source: "candidate", options: [{ ...option, current_value: null }], choices: { mode: "plan" }, editable: true, change: assert.fail, resetDraft: assert.fail, retry: assert.fail };
+  for (const flags of [{ saving: true }, { editable: false }]) {
+    assert.match(renderPermission({ ...controls, ...flags }), /<button[^>]*disabled=""[^>]*>Clear selection<\/button>/);
+  }
+  assert.doesNotMatch(renderPermission({ ...controls, choices: { thought_level: "budget-a" } }), /Clear selection/, "另一分区草稿不产生权限清除入口");
+  const stale = renderPermission({ ...controls, choices: {}, draftIDs: ["mode"], staleDraft: true });
+  assert.equal((stale.match(/>Clear selection<\/button>/g) || []).length, 1, "过期草稿只使用异常恢复入口");
+  const boolean = renderPermission({ ...controls, options: [{ id: "guard", name: "Guard", category: "permission", type: "boolean", current_value: null }], choices: { guard: false } });
+  assert.match(boolean, />Clear selection<\/button>/, "false 也是可撤回的实际草稿");
+  const cold = render(h(PermissionPicker, { backend: "acp:antigravity", value, open: false, onOpen: assert.fail, disabled: false, t }));
+  assert.match(cold, /aria-label="Permissions: Default"/);
+});
+
+test("ACP 摘要优先有效 pending、保留 false 和确认值，冷权限使用 Default", () => {
+  const options = [
+    { id: "model", name: "Agent model", type: "select", current_value: "old", options: [{ value: "old", name: "Old model" }, { value: "new", name: "New model" }] },
+    { id: "mode", name: "Agent mode", type: "select", current_value: "ask", options: [{ value: "ask", name: "Ask" }, { value: "plan", name: "Plan" }] },
+    { id: "guard", name: "Guard", category: "permission", type: "boolean", current_value: true },
+  ];
+  const config = { source: "confirmed", options, choices: { model: "new", mode: "plan" }, editable: true, change: assert.fail, resetDraft: assert.fail, retry: assert.fail };
+  assert.equal(acpModelLabel(config, t, "acp:antigravity"), "New model");
+  assert.equal(acpPermissionLabel("acp:antigravity", config, t), "Plan");
+  assert.equal(acpPermissionLabel("acp:antigravity", { ...config, choices: { guard: false } }, t), "Off");
+  assert.equal(acpModelLabel({ ...config, choices: { model: "invalid" } }, t, "acp:antigravity"), "Old model");
+  assert.equal(acpPermissionLabel("acp:antigravity", { ...config, choices: { mode: "invalid", guard: "false" } }, t), "Ask");
+  for (const source of ["candidate", "unavailable"]) {
+    const cold = { ...config, source, options: [], choices: {} };
+    assert.equal(acpModelLabel(cold, t, "acp:antigravity"), "Agent default");
+    assert.equal(acpPermissionLabel("acp:antigravity", cold, t), "Default");
+  }
+  const html = render(h(ACPConfigOptions, { config, backend: "acp:antigravity", options: options.slice(1), t: (key, vars) => vars ? key.replace("{value}", vars.value) : key, onError: assert.fail }));
+  assert.match(html, /title="Confirmed: Ask"/);
+  assert.match(html, /aria-checked="true"[^>]*><span><strong>Plan/);
+  assert.doesNotMatch(html, /Agent execution mode|Candidate settings|Pending settings|Confirmed agent setting/);
+  const agents = [{ backend: "acp:antigravity", enabled: true, installed: true, catalog: { models: [] } }];
+  const modeOnly = render(h(AgentModelMenu, { agents, selection: { backend: "acp:antigravity", model: "", effort: "" }, t, onChange: assert.fail, acpConfig: { ...config, options: [options[1]], choices: {} } }));
+  assert.match(modeOnly, /agent-model-option selected/);
+  assert.match(modeOnly, /Agent default/);
+  assert.match(modeOnly, /Configuration not discovered yet/);
+  assert.doesNotMatch(modeOnly, /data-config-id="mode"/);
+});
+
+test("ACP 菜单生产CSS几何对齐原生，thinking真实选择与权限成功关闭/失败保留", {
+  timeout: 60_000, skip: !process.env.CHROME_BIN && "需要 CHROME_BIN",
+}, async context => {
+  const id = "virtual:acp-menu-parity";
+  const modelOption = { id: "model", name: "Agent model", type: "select", current_value: "alpha", description: "Do not repeat this model description", options: [{ value: "alpha", name: "Model Alpha", description: "Model tooltip detail" }, { value: "beta", name: "Model Beta" }] };
+  const thought = { id: "thought_level", name: "Thinking depth", type: "select", current_value: "budget-a", options: thoughtChoices };
+  const modeOption = { id: "mode", name: "Agent mode", type: "select", current_value: "ask", description: "Do not repeat this permission description", options: [{ value: "base-wire", name: "Default" }, { value: "ask", name: "Ask", description: "You approve requests outside the sandbox." }, { value: "plan", name: "Plan", description: "Plan before making changes." }] };
+  const initial = { status: "ready", connected: true, capabilities: { config: true }, config_options: [modelOption, thought, modeOption] };
+  const fixture = `
+    import "/src/style.css";
+    import { createElement as h, useState } from "react";
+    import { createRoot } from "react-dom/client";
+    import { ComposerModelPicker, ChatComposerControls } from "/src/chat-composer.tsx";
+    import { PermissionPicker } from "/src/permission-picker.tsx";
+    import { useACPConfig } from "/src/use-acp-config.ts";
+    import { api } from "/src/api.ts";
+    const request = (path, body, signal) => api(path, body, window.ignoreSaveAbort && body ? undefined : signal);
+    window.saveResults = [];
+    const initial = ${JSON.stringify(initial)};
+    const t = (key, vars) => vars ? key.replace("{value}", vars.value) : key;
+    function App() {
+      const [scenario, setScenario] = useState("known"), [backend, setBackend] = useState("acp:antigravity");
+      const [actual, setActual] = useState(initial), [draft, setDraft] = useState(), [modelOpen, setModelOpen] = useState(false), [permissionOpen, setPermissionOpen] = useState(false);
+      window.scenario = next => {
+        setScenario(next); setBackend("acp:antigravity"); setModelOpen(false); setPermissionOpen(false);
+        setDraft(next === "pending" ? { backend: "acp:antigravity", values: { thought_level: "budget-m", mode: "plan" } } : undefined);
+        setActual(next === "candidate" ? undefined : { ...initial, connected: next !== "pending", capabilities: { config: next === "cap-missing" ? undefined : next === "cap-null" ? null : next === "cap-false" ? false : true },
+          config_options: initial.config_options.map(option => option.id === "thought_level" ? { ...option, current_value: next === "unknown" ? "unlisted" : option.current_value,
+            options: next === "grouped" ? option.options.map((choice, index) => ({ ...choice, group: index ? "Review" : "Quick" })) : next === "singleton" ? [option.options[1]] : option.options } : option) });
+      };
+      window.backend = next => { setBackend(next); setModelOpen(false); setPermissionOpen(false); };
+      window.connect = () => setActual(previous => ({ ...previous, connected: true }));
+      const agent = { backend: "acp:antigravity", enabled: true, installed: true, version: "v1", capabilities: { config_catalog: true }, catalog: { models: [] } };
+      const shared = useACPConfig({ scope: "test", projectID: scenario, chatID: actual ? "chat" : "", backend, enabled: backend === agent.backend, agent, state: actual, selection: draft, onDraft: setDraft, onState: setActual, request });
+      const config = { ...shared, change: async values => { const success = await shared.change(values); window.saveResults.push(success); return success; } };
+      const agents = [agent, ...["codex", "claude"].map(backend => ({ backend, enabled: true, installed: true, catalog: { models: [{ model: "native", displayName: "Native model", supportedReasoningEfforts: [{ reasoningEffort: "low" }, { reasoningEffort: "medium" }, { reasoningEffort: "high" }] }] } }))];
+      const value = { mode: "ask", saving: false, loading: false, failed: false, retry: () => {}, catalog: { modes: [{ id: "ask", available: true }] }, choose: async () => true };
+      return h("div", { style: { padding: "16px", paddingTop: "440px", width: "360px" } },
+        h("output", { "data-testid": "source" }, config.source),
+        h("output", { "data-testid": "draft" }, JSON.stringify(draft?.values || {})),
+        h(ChatComposerControls, { tools: h(PermissionPicker, { backend, value, disabled: false, open: permissionOpen, onOpen: next => { setPermissionOpen(next); if (next) setModelOpen(false); }, acpConfig: config, onConfigError: () => {}, t }),
+          actions: h(ComposerModelPicker, { open: modelOpen, onOpen: next => { setModelOpen(next); if (next) setPermissionOpen(false); }, disabled: false, agents, selection: { backend, model: backend === agent.backend ? "" : "native", effort: "medium" }, acpConfig: config, onConfigError: () => {}, onChange: () => {}, t }) }));
+    }
+    createRoot(document.getElementById("root")).render(h(App));`;
+  const server = await createTestViteServer(context, {
+    root: fileURLToPath(new URL("..", import.meta.url)), configFile: false, logLevel: "error", appType: "custom",
+    server: { host: "127.0.0.1", port: 0, watch: null, hmr: false }, esbuild: { jsx: "automatic" },
+    plugins: [{ name: id, resolveId(source) { if (source === id) return "\0" + id; }, load(source) { if (source === "\0" + id) return fixture; },
+      configureServer(server) { server.middlewares.use((request, response, next) => { if (request.url !== "/menu-parity") return next(); response.setHeader("Content-Type", "text/html"); response.end('<div id="root"></div><script type="module" src="/@id/' + id + '"></script>'); }); } }],
+  });
+  await server.listen();
+  const { chromium } = await import("playwright");
+  const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN, headless: true }); context.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 360, height: 900 } });
+  const requests = [], errors = []; let reject = false, releaseSave, signalSave;
+  const saveStarted = new Promise(resolve => { signalSave = resolve; });
+  context.after(() => { if (typeof releaseSave === 'function') releaseSave(); });
+  page.on("pageerror", error => errors.push(error.message));
+  await page.route("**/api/**", async route => {
+    const request = route.request(), url = new URL(request.url());
+    if (request.method() !== "POST") {
+      const candidate = url.searchParams.get("project_id") === "candidate";
+      const catalog = { source: candidate ? "candidate" : "confirmed", config_options: initial.config_options.map(option => candidate ? { ...option, current_value: null } : option) };
+      assert.equal(isACPConfigCatalog(catalog), true, "fixture 走合法生产 schema，不代表真实账号目录");
+      return route.fulfill({ contentType: "application/json", body: JSON.stringify(catalog) });
+    }
+    const body = request.postDataJSON(); requests.push({ path: url.pathname, body });
+    if (releaseSave === "wait") await new Promise(resolve => { releaseSave = resolve; signalSave(); });
+    await route.fulfill({ status: reject ? 409 : 200, contentType: "application/json", body: JSON.stringify(reject ? { error: "configuration rejected" } : { ...initial, config_options: initial.config_options.map(option => ({ ...option, current_value: body.config_options[option.id] ?? option.current_value })) }) }).catch(() => {});
+  });
+  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/menu-parity`);
+  const openModel = async () => { await page.getByRole("button", { name: "Choose agent and model", exact: true }).click(); await page.getByRole("region", { name: "Choose agent and model", exact: true }).waitFor(); };
+  const metrics = locator => locator.evaluate(element => {
+    const style = getComputedStyle(element), box = element.getBoundingClientRect(), name = element.querySelector('span'), icon = element.querySelector('svg');
+    const text = name && getComputedStyle(name.querySelector('strong') || name);
+    return { height: box.height, width: box.width, padding: style.padding, font: text?.fontSize || style.fontSize, weight: text?.fontWeight || style.fontWeight,
+      background: style.backgroundColor, inset: name ? name.getBoundingClientRect().x - box.x : undefined, icon: icon?.getBoundingClientRect().width };
+  });
+  await openModel();
+  const modelRow = page.getByRole("radio", { name: "Model Alpha", exact: true });
+  assert.equal(await modelRow.locator("small, strong").count(), 0);
+  assert.equal(await modelRow.getAttribute("title"), "Model tooltip detail");
+  const acpModel = await metrics(modelRow);
+  const slider = page.getByRole("slider", { name: "Thinking depth", exact: true });
+  assert.equal(await slider.getAttribute("aria-valuetext"), "Deep review");
+  assert.equal(await slider.inputValue(), "1");
+  assert.equal(await slider.evaluate(element => !!element.closest('.agent-model-groups')), false, "thinking 在滚动列表外");
+  assert.deepEqual(await page.locator('.effort-caption span').allTextContents(), ["Quick pass", "Full analysis"]);
+  const acpRange = await metrics(slider), acpEffort = await metrics(page.locator('.model-effort'));
+  await slider.focus(); await page.keyboard.press("ArrowRight");
+  await page.waitForFunction(() => document.querySelector('[aria-label="Thinking depth"]')?.getAttribute('aria-valuetext') === 'Full analysis');
+  assert.deepEqual(requests.at(-1).body, { config_options: { thought_level: "budget-m" } });
+  assert.equal(await page.getByRole("region", { name: "Choose agent and model", exact: true }).count(), 1);
+  try {
+    await Promise.all([page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/agent/config')), page.getByRole("radio", { name: "Model Beta", exact: true }).click()]);
+  } catch (error) {
+    throw new Error(JSON.stringify({ requests, errors, visible: await page.locator('body').innerText() }), { cause: error });
+  }
+  assert.deepEqual(requests.at(-1).body, { config_options: { model: "beta" } });
+  assert.equal(await page.getByRole("region", { name: "Choose agent and model", exact: true }).count(), 1);
+  await page.getByRole("button", { name: "Permissions: Ask", exact: true }).click();
+  const permissionMenu = page.getByRole("region", { name: "Permissions", exact: true });
+  assert.equal(await permissionMenu.locator('h3').count(), 1);
+  assert.equal(await permissionMenu.locator('p, details').count(), 0, "正常权限菜单无顶部说明、重复描述或折叠说明");
+  assert.doesNotMatch(await permissionMenu.innerText(), /candidate|pending|confirmed|cleanup|process|Spool permissions|Do not repeat/i);
+  const acpPermission = await metrics(permissionMenu.getByRole('radio', { name: /^Ask/ }));
+  const acpHeader = await metrics(permissionMenu.locator('h3'));
+  for (const backend of ["codex", "claude"]) {
+    await page.evaluate(backend => window.backend(backend), backend); await openModel();
+    assert.deepEqual(await metrics(page.getByRole('group', { name: backend === 'codex' ? 'Codex' : 'Claude', exact: true }).getByRole('button', { name: 'Native model', exact: true })), acpModel, backend + ' 模型行几何/背景一致');
+    assert.deepEqual(await metrics(page.getByRole('slider', { name: 'Reasoning level', exact: true })), acpRange, backend + ' range 几何一致');
+    assert.deepEqual(await metrics(page.locator('.model-effort')), acpEffort, backend + ' thinking 区域几何一致');
+    await page.getByRole('button', { name: 'Permissions: Ask for approval', exact: true }).click();
+    assert.deepEqual(await metrics(page.getByRole('region', { name: 'Permissions', exact: true }).getByRole('button', { name: /^Ask for approval/ })), acpPermission, backend + ' 权限行几何/背景一致');
+    assert.deepEqual(await metrics(page.locator('.permission-popover h3')), acpHeader);
+  }
+  await page.evaluate(() => window.scenario('candidate'));
+  await page.waitForFunction(() => document.querySelector('[data-testid="source"]').textContent === 'candidate');
+  await openModel();
+  assert.equal(await page.getByRole('slider').count(), 0, '候选未选不假设第一级');
+  assert.equal(await page.locator('.model-effort .effort-heading').textContent(), 'Agent default');
+  const beforeCandidate = requests.length;
+  await page.getByRole('radio', { name: 'Quick pass', exact: true }).click();
+  await page.waitForFunction(() => document.querySelector('[data-testid="draft"]').textContent.includes('budget-z'));
+  assert.equal(await page.getByRole('slider', { name: 'Thinking depth' }).inputValue(), '0');
+  await page.getByRole('slider', { name: 'Thinking depth' }).focus(); await page.keyboard.press('ArrowRight');
+  await page.waitForFunction(() => document.querySelector('[data-testid="draft"]').textContent.includes('budget-a'));
+  await page.getByRole('button', { name: 'Permissions: Default', exact: true }).click();
+  await page.getByRole('radio', { name: /^Plan/ }).click();
+  await page.waitForFunction(() => !document.querySelector('.permission-popover'));
+  assert.equal(await page.getByRole('button', { name: 'Permissions: Plan', exact: true }).evaluate(button => button === document.activeElement), true);
+  assert.deepEqual(JSON.parse(await page.getByTestId('draft').textContent()), { thought_level: 'budget-a', mode: 'plan' });
+  assert.equal(requests.length, beforeCandidate);
+  await page.getByRole('button', { name: 'Permissions: Plan', exact: true }).click();
+  assert.equal(await permissionMenu.getByRole('radio', { name: 'Default', exact: true }).count(), 1);
+  assert.equal(await permissionMenu.getByRole('radio', { name: 'Agent default', exact: true }).count(), 0);
+  assert.equal(await permissionMenu.locator('p, details').count(), 0);
+  await page.getByRole('radio', { name: 'Default', exact: true }).click();
+  await page.waitForFunction(() => !document.querySelector('.permission-popover'));
+  assert.deepEqual(JSON.parse(await page.getByTestId('draft').textContent()), { thought_level: 'budget-a', mode: 'base-wire' }, '真实 Default 保留原值及 thinking 草稿，不是清除操作');
+  await page.getByRole('button', { name: 'Permissions: Default', exact: true }).click();
+  await permissionMenu.getByRole('button', { name: 'Clear selection', exact: true }).click();
+  await page.waitForFunction(() => !document.querySelector('.permission-popover'));
+  assert.deepEqual(JSON.parse(await page.getByTestId('draft').textContent()), { thought_level: 'budget-a' });
+  assert.equal(await page.getByRole('button', { name: 'Permissions: Default', exact: true }).evaluate(button => button === document.activeElement), true);
+  await page.getByRole('button', { name: 'Permissions: Default', exact: true }).click();
+  await permissionMenu.getByRole('radio', { name: /^Plan/ }).click();
+  await openModel();
+  await page.locator('.model-effort').getByRole('button', { name: 'Clear selection', exact: true }).click();
+  assert.deepEqual(JSON.parse(await page.getByTestId('draft').textContent()), { mode: 'plan' }, '滑块撤回只清 thinking ID');
+  assert.equal(await page.getByRole('slider').count(), 0, 'candidate 清除后回到未指定列表');
+  assert.equal(await page.locator('.model-effort .effort-heading').textContent(), 'Agent default');
+  assert.equal(await page.locator('.model-effort').getByRole('radio', { name: 'Agent default', exact: true }).getAttribute('aria-checked'), 'true');
+  assert.equal(await page.getByText('Settings draft', { exact: false }).count(), 0);
+  assert.equal(requests.length, beforeCandidate);
+  for (const scenario of ['pending', 'unknown', 'grouped']) {
+    await page.evaluate(scenario => window.scenario(scenario), scenario); await openModel();
+    if (scenario === 'pending') {
+      assert.equal(await page.getByRole('slider').getAttribute('aria-valuetext'), 'Full analysis');
+      assert.equal(await page.locator('.effort-heading').getAttribute('title'), 'Confirmed: Deep review');
+      assert.equal(await page.getByText('Settings draft', { exact: false }).count(), 0);
+      const beforeReset = requests.length;
+      await page.locator('.model-effort').getByRole('button', { name: 'Clear selection', exact: true }).click();
+      assert.equal(await page.getByRole('slider').getAttribute('aria-valuetext'), 'Deep review', 'confirmed 断连撤回恢复真实确认值');
+      assert.deepEqual(JSON.parse(await page.getByTestId('draft').textContent()), { mode: 'plan' });
+      assert.equal(await page.locator('.model-effort').getByRole('button', { name: 'Clear selection', exact: true }).count(), 0);
+      await page.getByRole('slider').focus(); await page.keyboard.press('ArrowLeft');
+      await page.waitForFunction(() => document.querySelector('[data-testid="draft"]').textContent.includes('budget-z'));
+      await page.evaluate(() => window.connect());
+      await page.locator('.model-effort').getByRole('button', { name: 'Clear selection', exact: true }).click();
+      assert.equal(await page.getByRole('slider').getAttribute('aria-valuetext'), 'Deep review');
+      assert.deepEqual(JSON.parse(await page.getByTestId('draft').textContent()), { mode: 'plan' }, '断连草稿即使重连，撤回仍只删除本地 ID');
+      await page.getByRole('button', { name: 'Permissions: Plan', exact: true }).click();
+      await permissionMenu.getByRole('button', { name: 'Clear selection', exact: true }).click();
+      await page.waitForFunction(() => !document.querySelector('.permission-popover'));
+      assert.deepEqual(JSON.parse(await page.getByTestId('draft').textContent()), {});
+      assert.equal(await page.getByRole('button', { name: 'Permissions: Ask', exact: true }).evaluate(button => button === document.activeElement), true);
+      assert.equal(requests.length, beforeReset, '断连撤回没有空 config_options 请求');
+    } else {
+      assert.equal(await page.getByRole('slider').count(), 0);
+      if (scenario === 'unknown') {
+        assert.equal(await page.locator('.effort-heading').textContent(), 'Unknown: unlisted');
+        assert.equal(await page.getByRole('radio', { name: 'Quick pass', exact: true }).getAttribute('aria-checked'), 'false');
+      } else {
+        await page.getByRole('group', { name: 'Quick', exact: true }).waitFor();
+        await page.getByRole('group', { name: 'Review', exact: true }).waitFor();
+      }
+      await Promise.all([page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/agent/config')), page.getByRole('radio', { name: 'Full analysis', exact: true }).click()]);
+      assert.deepEqual(requests.at(-1).body, { config_options: { thought_level: 'budget-m' } });
+    }
+  }
+  await page.evaluate(() => window.scenario('singleton')); await openModel();
+  assert.equal(await page.getByRole('slider').count(), 0, '单choice保持真实选择路径，与Android一致');
+  assert.equal(await page.getByRole('radio', { name: 'Deep review', exact: true }).getAttribute('aria-checked'), 'true');
+  for (const scenario of ['cap-missing', 'cap-null', 'cap-false']) {
+    await page.evaluate(scenario => window.scenario(scenario), scenario); await openModel();
+    assert.equal(await page.getByRole('radio', { name: 'Model Alpha', exact: true }).isDisabled(), true, 'confirmed目录不绕过明确config=true门控');
+    assert.equal(await page.getByRole('slider').isDisabled(), true);
+    await page.getByRole('button', { name: 'Permissions: Ask', exact: true }).click();
+    assert.equal(await page.getByRole('radio', { name: /^Plan/ }).isDisabled(), true);
+  }
+  await page.evaluate(() => window.scenario('known'));
+  await page.getByRole('button', { name: 'Permissions: Ask', exact: true }).click();
+  reject = true;
+  await page.getByRole('radio', { name: /^Plan/ }).click();
+  await page.getByRole('alert').waitFor();
+  assert.match(await page.getByRole('alert').innerText(), /configuration rejected/);
+  assert.equal(await permissionMenu.count(), 1, '保存失败保持菜单');
+  reject = false; releaseSave = 'wait';
+  await page.getByRole('radio', { name: /^Plan/ }).click();
+  await page.getByText('Saving…', { exact: true }).waitFor();
+  await saveStarted;
+  assert.equal(await page.getByRole('radio', { name: /^Plan/ }).isDisabled(), true);
+  releaseSave();
+  await page.waitForFunction(() => !document.querySelector('.permission-popover'));
+  assert.equal(await page.getByRole('button', { name: 'Permissions: Plan', exact: true }).evaluate(button => button === document.activeElement), true);
+  assert.deepEqual(requests.at(-1).body, { config_options: { mode: 'plan' } });
+  await page.getByRole('button', { name: 'Permissions: Plan', exact: true }).click();
+  await page.getByRole('radio', { name: 'Default', exact: true }).click();
+  await page.waitForFunction(() => !document.querySelector('.permission-popover'));
+  assert.deepEqual(requests.at(-1).body, { config_options: { mode: 'base-wire' } }, '已连接 Default 提交真实 Agent 值，不提交空设置');
+  await page.getByRole('button', { name: 'Permissions: Default', exact: true }).click();
+  await page.getByRole('radio', { name: /^Plan/ }).click();
+  await page.waitForFunction(() => !document.querySelector('.permission-popover'));
+  await page.evaluate(() => { window.ignoreSaveAbort = true; });
+  releaseSave = 'wait';
+  const oldStarted = new Promise(resolve => { signalSave = resolve; });
+  await page.getByRole('button', { name: 'Permissions: Plan', exact: true }).click();
+  await page.getByRole('radio', { name: /^Plan/ }).click(); await oldStarted;
+  await page.evaluate(() => window.scenario('scope-next'));
+  await page.getByRole('button', { name: 'Permissions: Ask', exact: true }).click();
+  await permissionMenu.waitFor();
+  const oldResponse = page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/agent/config'));
+  releaseSave(); await oldResponse;
+  await page.waitForFunction(() => window.saveResults.at(-1) === false);
+  assert.equal(await permissionMenu.count(), 1, '旧scope请求完成不关闭新scope的权限菜单');
+  assert.equal(await permissionMenu.getByRole('radio', { name: /^Ask/ }).getAttribute('aria-checked'), 'true', '不采用旧scope配置');
+  assert.equal(await permissionMenu.getByRole('alert').count(), 0, '正常取消不显示错误');
+  assert.deepEqual(errors, []);
+});
+
+const thoughtChoices = [
+  { value: "budget-z", name: "Quick pass" },
+  { value: "budget-a", name: "Deep review" },
+  { value: "budget-m", name: "Full analysis" },
+];
+
+test("thinking select 使用真实 name/value/目录顺序，未知与候选不假选第一级", () => {
+  const backend = "acp:antigravity";
+  const option = { id: "thought_level", name: "Thinking depth", type: "select", current_value: "budget-a", options: thoughtChoices };
+  const controls = { source: "confirmed", options: [option], choices: {}, editable: true, change: assert.fail, resetDraft: assert.fail, retry: assert.fail };
+  const html = render(h(ACPThinkingControls, { config: controls, backend, t, onError: assert.fail }));
+  assert.match(html, /aria-label="Thinking depth" aria-valuetext="Deep review"/);
+  assert.match(html, /max="2"[^>]*value="1"/);
+  assert.match(html, /<span>Quick pass<\/span><span>Full analysis<\/span>/);
+  assert.doesNotMatch(html, /Low|Medium|High|Maximum|radiogroup|Clear selection/);
+  const draft = render(h(ACPThinkingControls, { config: { ...controls, choices: { thought_level: "budget-m" } }, backend, t, onError: assert.fail }));
+  assert.match(draft, /title="Confirmed: Deep review"/);
+  assert.match(draft, /aria-valuetext="Full analysis"/);
+  assert.match(draft, /max="2"[^>]*value="2"/);
+  assert.match(draft, />Clear selection<\/button>/);
+  for (const flags of [{ saving: true }, { editable: false }]) {
+    const blocked = render(h(ACPThinkingControls, { config: { ...controls, choices: { thought_level: "budget-m" }, ...flags }, backend, t, onError: assert.fail }));
+    assert.match(blocked, /<button[^>]*disabled=""[^>]*>Clear selection<\/button>/);
+  }
+  const stale = render(h(ACPThinkingControls, { config: { ...controls, choices: { thought_level: "budget-m" }, staleDraft: true }, backend, t, onError: assert.fail }));
+  assert.doesNotMatch(stale, /Clear selection/);
+  for (const config of [
+    { ...controls, source: "candidate", options: [{ ...option, current_value: null }] },
+    { ...controls, options: [{ ...option, current_value: "unlisted" }] },
+  ]) {
+    const fallback = render(h(ACPThinkingControls, { config, backend, t, onError: assert.fail }));
+    assert.doesNotMatch(fallback, /type="range"/);
+    assert.match(fallback, /role="radiogroup" aria-label="Thinking depth"/);
+    assert.doesNotMatch(fallback, /aria-checked="true"[^>]*><span>Quick pass/);
+    if (config.source === "confirmed") assert.match(fallback, /Unknown: unlisted/);
+    else assert.match(fallback, /aria-checked="true" class="agent-model-option selected"[^>]*><span>Agent default/);
+  }
+  const singleton = render(h(ACPThinkingControls, { config: { ...controls, options: [{ ...option, options: [thoughtChoices[1]] }] }, backend, t, onError: assert.fail }));
+  assert.doesNotMatch(singleton, /type="range"/);
+  assert.match(singleton, /aria-checked="true" class="agent-model-option selected"[^>]*><span>Deep review/);
+  const grouped = render(h(ACPThinkingControls, { config: { ...controls, options: [{ ...option, options: thoughtChoices.map((choice, index) => ({ ...choice, group: index ? "Review" : "Quick" })) }] }, backend, t, onError: assert.fail }));
+  assert.doesNotMatch(grouped, /type="range"/);
+  assert.match(grouped, /role="group" aria-label="Quick"/);
+  assert.match(grouped, /role="group" aria-label="Review"/);
+  const agents = [{ backend, enabled: true, installed: true, catalog: { models: [] } }];
+  const menu = render(h(AgentModelMenu, { agents, selection: { backend, model: "", effort: "" }, acpConfig: controls, t, onChange: assert.fail }));
+  assert.match(menu, /agent-model-option selected[^>]*aria-pressed="true"/);
+  assert.match(menu, /Agent default/);
+  const emptyModel = render(h(AgentModelMenu, { agents, selection: { backend, model: "", effort: "" }, acpConfig: { ...controls, source: "candidate", options: [{ ...option, current_value: null }, { id: "model", name: "Empty models", type: "select", current_value: null, options: [] }] }, t, onChange: assert.fail }));
+  assert.match(emptyModel, /agent-model-option selected[^>]*aria-pressed="true"/);
+  assert.doesNotMatch(emptyModel, /radiogroup" aria-label="Empty models"/);
+  assert.equal(acpModelLabel({ ...controls, options: [{ ...option, id: "model", current_value: "unlisted" }] }, t, backend), "Unknown: unlisted");
 });
 
 test("Agent 状态与后台审批在旧服务端 metadata 缺失时保留，在新状态时替换", () => {

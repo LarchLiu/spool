@@ -84,6 +84,29 @@ test("MCP editor shows configured key names and references without serializing s
   });
 });
 
+test("SSE keeps its canonical transport and credentials without extra request fields", () => {
+  const json = JSON.stringify({ transport: "sse", url: "https://example.test/events" });
+  const fresh = libraryDraft(newLibraryEntry("mcp"));
+  fresh.entry.name = "Legacy tools";
+  fresh.mcp = applyMCPJSON(fresh.mcp, json);
+  const freshCommand = librarySaveCommand(fresh);
+  assert.deepEqual(freshCommand.item.mcp, { transport: "sse", url: "https://example.test/events" });
+  assert.equal(Object.hasOwn(freshCommand, "library_sse"), false);
+  assert.equal(Object.hasOwn(freshCommand.item, "supportsSSE"), false);
+  assert.equal(Object.hasOwn(freshCommand.item.mcp, "supportsSSE"), false);
+  const existing = libraryDraft({ ...newLibraryEntry("mcp"), id: "events", mcp: { transport: "sse", url: "https://example.test/events" }, header_keys: ["Authorization"] });
+  const saved = librarySaveCommand(existing);
+  assert.deepEqual(saved.item.mcp, { transport: "sse", url: "https://example.test/events" });
+  assert.equal("credentials" in saved, false, "hidden headers remain omitted");
+  assert.match(render(LibraryEditor, { draft: existing, onChange() {}, t }), /Service address \(SSE\)/);
+  assert.match(render(LibraryEditor, { draft: existing, onChange() {}, t }), /Bearer Token/);
+  existing.mcp = applyMCPJSON(existing.mcp, json);
+  existing.mcp = setBearerToken(existing.mcp, "updated-token");
+  assert.equal(librarySaveCommand(existing).item.mcp.transport, "sse");
+  assert.deepEqual(librarySaveCommand(existing).credentials, { headers: { Authorization: "Bearer updated-token" } });
+  assert.throws(() => parseMCPJSON(JSON.stringify({ transport: "sse", url: "https://example.test/events", command: "local" })), /Invalid MCP configuration/);
+});
+
 test("invalid MCP JSON remains a validation failure, not a partial save", () => {
   for (const config of [
     "broken",

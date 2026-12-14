@@ -1,5 +1,8 @@
 import type {
+  Agent,
+  AgentCapabilities,
   AgentCommand,
+  AgentState,
   Backend,
   Chat,
   ChatLibraryCatalog,
@@ -105,16 +108,46 @@ export function applyLibraryMCPResponse(
   };
 }
 
+export type LibraryCapabilities = Pick<AgentCapabilities, "library_mcp" | "library_stdio" | "library_sse" | "library_skills">;
+
+export function libraryCapabilities(state?: AgentState, agent?: Agent): LibraryCapabilities | undefined {
+  // 已协商会话才是权威来源；原生历史占位状态尚未连接 Agent。
+  return state && !["not_prepared", "native_history"].includes(state.status)
+    ? state.capabilities : agent?.capabilities;
+}
+
+export function libraryMCPAvailable(backend: Backend, state?: AgentState, agent?: Agent): boolean {
+  if (backend === "codex" || backend === "claude") return true;
+  const capabilities = libraryCapabilities(state, agent);
+  return capabilities?.library_mcp === true || capabilities?.library_stdio === true || capabilities?.library_sse === true;
+}
+
+export function libraryMCPTransportSupported(backend: Backend, transport?: string, capabilities?: LibraryCapabilities): boolean {
+  switch (transport) {
+    case "http": return backend === "codex" || backend === "claude" || capabilities?.library_mcp === true;
+    case "stdio": return backend === "codex" || backend === "claude" || capabilities?.library_stdio === true;
+    case "sse": return backend !== "codex" && capabilities?.library_sse === true;
+    default: return false;
+  }
+}
+
+export function librarySkillCommands(commands: AgentCommand[] | undefined, supported: boolean, notice: string): AgentCommand[] {
+  if (!supported) return [];
+  return (commands || []).filter(command => command.kind === "skill" && command.scope === "library" &&
+    command.name.startsWith("library:") && command.name.length > "library:".length)
+    .map(command => ({ ...command, description: command.description ? `${command.description} · ${notice}` : notice }));
+}
+
 export function optionalLibraryMCPIDs(selection?: LibraryMCPSelection | null, backend?: Backend, supported = false): {
   library_mcp_ids?: string[];
 } {
-  // 旧服务器的 mcp 能力仅表示 Spool MCP；第三方选择需单独协商。
+  // The negotiated capability and Library catalog must both exist on this server.
   return selection && (!backend?.startsWith("acp:") || supported) ? { library_mcp_ids: [...selection.ids] } : {};
 }
 
-export function libraryMCPTransportCatalog(catalog: ChatLibraryCatalog | undefined, backend: Backend, reason: string): ChatLibraryCatalog | undefined {
-  if (!catalog || !backend.startsWith("acp:")) return catalog;
-  return { ...catalog, mcps: catalog.mcps.map(item => item.transport === "http" ? item : {
+export function libraryMCPTransportCatalog(catalog: ChatLibraryCatalog | undefined, backend: Backend, reason: string, capabilities?: LibraryCapabilities): ChatLibraryCatalog | undefined {
+  if (!catalog) return catalog;
+  return { ...catalog, mcps: catalog.mcps.map(item => libraryMCPTransportSupported(backend, item.transport, capabilities) ? item : {
     ...item, enabled: false, description: reason,
   }) };
 }

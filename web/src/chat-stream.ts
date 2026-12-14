@@ -10,6 +10,7 @@ export type ChatTurnEvent = {
   updated_at: number;
   backend: Backend;
   agent_state?: Chat["agent_state"];
+  native_history?: Chat["native_history"];
   model?: string;
   reasoning_effort?: string;
   permission_mode?: string;
@@ -101,7 +102,7 @@ export function subscribeChatEvents(
   const controller = new AbortController();
   let initialized = false;
   let fallback: AbortController | undefined;
-  const listen = <T>(name: string, receive: (value: T) => void) => {
+  const listen = <T>(name: string, receive: (value: T) => void, valid?: (value: T) => boolean) => {
     source.addEventListener(name, (event) => {
       if (controller.signal.aborted) return;
       let value: T;
@@ -114,6 +115,11 @@ export function subscribeChatEvents(
         handlers.error(error);
         return;
       }
+      if (valid && !valid(value)) {
+        handlers.connected(false);
+        handlers.error(new Error("Invalid chat snapshot"));
+        return;
+      }
       handlers.connected(true);
       receive(value);
     });
@@ -122,7 +128,7 @@ export function subscribeChatEvents(
     initialized = true;
     fallback?.abort();
     handlers.snapshot(chat);
-  });
+  }, (chat) => isChatSnapshot(chat, chatID));
   listen<ChatMetadata>("metadata", handlers.metadata);
   listen<ChatTurnEvent>("turn", handlers.turn);
   source.onerror = () => {
@@ -142,6 +148,10 @@ export function subscribeChatEvents(
       .then((chat) => {
         if (request.signal.aborted || controller.signal.aborted || initialized)
           return;
+        if (!isChatSnapshot(chat, chatID)) {
+          handlers.connected(false);
+          throw new Error("Invalid chat snapshot");
+        }
         initialized = true;
         handlers.snapshot(chat);
       })

@@ -33,7 +33,7 @@ export function mergeNavigationChats(
       const old = byID.get(next.id);
       return old && old.updated_at > next.updated_at
         ? { ...old, ...chatCapabilities(next) }
-        : next;
+        : old && !Object.hasOwn(next, "native_history") && Object.hasOwn(old, "native_history") ? { ...next, native_history: old.native_history } : next;
     });
 }
 
