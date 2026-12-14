@@ -26,11 +26,19 @@ final class NativeAgentPresentation {
         }
     }
     static boolean control(String backend, JSONObject state, String capability) {
-        JSONObject capabilities = state == null ? null : state.optJSONObject("capabilities");
-        return nativeAgent(backend) || capabilities != null && capabilities.optBoolean(capability);
+        return control(backend, state, null, capability);
+    }
+    static boolean control(String backend, JSONObject state, JSONObject agent, String capability) {
+        if (nativeAgent(backend)) return true;
+        JSONObject capabilities = NativeLibraryMcps.capabilities(state, agent);
+        if (capabilities == null && state != null) capabilities = state.optJSONObject("capabilities");
+        return capabilities != null && capabilities.optBoolean(capability);
     }
     static boolean control(JSONObject chat, String capability) {
-        return chat != null && control(chat.optString("backend"), chat.optJSONObject("agent_state"), capability);
+        return control(chat, null, capability);
+    }
+    static boolean control(JSONObject chat, JSONObject agent, String capability) {
+        return chat != null && control(chat.optString("backend"), chat.optJSONObject("agent_state"), agent, capability);
     }
     static boolean available(JSONObject agent) {
         String backend = agent.optString("backend");

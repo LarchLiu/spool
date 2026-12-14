@@ -2,9 +2,11 @@ package agent
 
 import (
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"path"
 	"strings"
 
 	chatmodel "spool/internal/model"
@@ -23,6 +25,7 @@ type antigravityRecord struct {
 	owner             int
 	started, finished int64
 	role, kind, text  string
+	media             []antigravityMedia
 	tool              *antigravityToolRecord
 }
 
@@ -44,7 +47,9 @@ type antigravityProjection struct {
 	steps             map[int64]AntigravityHistoryStep
 	starts            map[string]int64
 	bytes             int
+	mediaBytes        int
 	limited           bool
+	mediaLimited      bool
 }
 
 func newAntigravityProjection(session string, instance ...string) *antigravityProjection {
@@ -117,7 +122,21 @@ func (p *antigravityProjection) add(index int64, step antigravityStep) {
 		turn.started = step.started
 	}
 	if step.userPresent {
-		p.records = append(p.records, antigravityRecord{step: index, owner: p.current, started: step.started, role: "user", kind: "text", text: step.user})
+		var kept []antigravityMedia
+		for _, item := range step.media {
+			if item.Skipped {
+				kept = append(kept, item)
+				continue
+			}
+			if len(item.Data) > antigravityMaxProjectedMediaBytes-p.mediaBytes {
+				p.mediaLimited = true
+				kept = append(kept, antigravityMedia{Skipped: true})
+				continue
+			}
+			p.mediaBytes += len(item.Data)
+			kept = append(kept, item)
+		}
+		p.records = append(p.records, antigravityRecord{step: index, owner: p.current, started: step.started, role: "user", kind: "text", text: step.user, media: kept})
 	}
 	if step.thinking != "" {
 		p.records = append(p.records, antigravityRecord{step: index, owner: p.current, started: step.started, role: "assistant", kind: "thinking", text: step.thinking})
@@ -202,6 +221,101 @@ type antigravityMergedTool struct {
 	hasInput          bool
 }
 
+func antigravityCommonImageExt(name string) bool {
+	switch strings.ToLower(path.Ext(name)) {
+	case ".png", ".jpg", ".jpeg", ".gif", ".webp":
+		return true
+	default:
+		return false
+	}
+}
+
+func (p *antigravityProjection) projectUserRecord(record antigravityRecord, protected []string) []chatmodel.Part {
+	text := stripACPLibraryPrompt(cleanACPVisible(record.text, protected))
+	hasImages := false
+	for _, item := range record.media {
+		if !item.Skipped {
+			hasImages = true
+			break
+		}
+	}
+	clean := cleanUserTextBlocks([]string{text}, hasImages)
+	out := make([]chatmodel.Part, 0, 1+len(record.media)+len(clean.Files))
+	if clean.Text != "" || (len(record.media) == 0 && len(clean.Files) == 0) {
+		part := acpTextPart(p.displayID(record.step, record.kind, record.role), record.role, record.kind, "")
+		part.Text, part.Timestamp = clean.Text, record.started
+		out = append(out, part)
+	}
+	slotPartIdx := make([]int, len(record.media))
+	for slot, item := range record.media {
+		if item.Skipped {
+			slotPartIdx[slot] = -1
+			continue
+		}
+		slotPartIdx[slot] = len(out)
+		out = append(out, chatmodel.Part{
+			ID:        p.displayID(record.step, fmt.Sprintf("image:%d", slot), "user"),
+			Role:      "user",
+			Kind:      "image",
+			Text:      "[image]",
+			ImageURL:  "data:" + item.MIMEType + ";base64," + base64.StdEncoding.EncodeToString(item.Data),
+			Timestamp: record.started,
+		})
+	}
+	// 按原始媒体槽位精确配对附件文件名与本地路径，防止某张图被跳过或无扩展名时发生像素张冠李戴。
+	pairedFiles := make([]bool, len(clean.Files))
+	if len(record.media) > 0 && len(clean.Files) > 0 {
+		var extImgFiles []int
+		var extOrNoExtFiles []int
+		for i, file := range clean.Files {
+			if antigravityCommonImageExt(file.Name) {
+				extImgFiles = append(extImgFiles, i)
+				extOrNoExtFiles = append(extOrNoExtFiles, i)
+			} else if path.Ext(file.Name) == "" {
+				extOrNoExtFiles = append(extOrNoExtFiles, i)
+			}
+		}
+		var slotToFile []int
+		switch {
+		case len(extImgFiles) == len(record.media):
+			slotToFile = extImgFiles
+		case len(clean.Files) == len(record.media):
+			slotToFile = make([]int, len(clean.Files))
+			for i := range clean.Files {
+				slotToFile[i] = i
+			}
+		case len(extOrNoExtFiles) == len(record.media):
+			slotToFile = extOrNoExtFiles
+		}
+		for slot, fileIdx := range slotToFile {
+			if partIdx := slotPartIdx[slot]; partIdx >= 0 {
+				out[partIdx].Name = clean.Files[fileIdx].Name
+				out[partIdx].FilePath = clean.Files[fileIdx].FilePath
+				pairedFiles[fileIdx] = true
+			}
+		}
+	}
+	contextIdx := 0
+	for i, file := range clean.Files {
+		if pairedFiles[i] {
+			continue
+		}
+		if file.Timestamp == 0 {
+			file.Timestamp = record.started
+		}
+		if file.ID == "" {
+			file.ID = p.displayID(record.step, fmt.Sprintf("context:%d", contextIdx), "user")
+			contextIdx++
+		}
+		out = append(out, file)
+	}
+	if len(out) == 0 {
+		part := acpTextPart(p.displayID(record.step, record.kind, record.role), record.role, record.kind, "")
+		part.Text, part.Timestamp = "", record.started
+		out = append(out, part)
+	}
+	return out
+}
 // project 直接将原生 step 投影到公共 Turn/Part，复用统一脱敏函数，不绕道合成 ACP wire 事件。
 func (p *antigravityProjection) project(protected []string) ([]chatmodel.Turn, map[string]int64) {
 	turns := make([]chatmodel.Turn, len(p.turns))
@@ -233,9 +347,13 @@ func (p *antigravityProjection) project(protected []string) ([]chatmodel.Turn, m
 		turn := &turns[record.owner]
 		var parts []chatmodel.Part
 		if record.tool == nil {
-			part := acpTextPart(p.displayID(record.step, record.kind, record.role), record.role, record.kind, "")
-			part.Text, part.Timestamp = cleanACPVisible(record.text, protected), record.started
-			parts = []chatmodel.Part{part}
+			if record.role == "user" {
+				parts = p.projectUserRecord(record, protected)
+			} else {
+				part := acpTextPart(p.displayID(record.step, record.kind, record.role), record.role, record.kind, "")
+				part.Text, part.Timestamp = cleanACPVisible(record.text, protected), record.started
+				parts = []chatmodel.Part{part}
+			}
 		} else {
 			tr := record.tool
 			if tr.id == "" || len(tr.id) > 4096 {
@@ -339,7 +457,7 @@ func (p *antigravityProjection) project(protected []string) ([]chatmodel.Turn, m
 			p.steps[record.step] = step
 		}
 		for _, part := range parts {
-			if part.Role == "user" {
+			if part.Role == "user" && part.Kind == "text" {
 				turn.Prompt = part.Text
 			}
 			if part.Role == "user" && p.turns[record.owner].user && record.step == p.turns[record.owner].step {

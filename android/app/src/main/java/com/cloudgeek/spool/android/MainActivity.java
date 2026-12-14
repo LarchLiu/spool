@@ -3632,8 +3632,7 @@ public final class MainActivity extends Activity {
                 foreground && !destroyed, writable(), busy, running, federationTargets);
         boolean remote = writable() && remoteAgents != null && remoteAgents.targeted();
         boolean remoteBusy = remoteAgents != null && remoteAgents.busy();
-        boolean showVoice = asrReady && !remote && writable() && !projectID.isEmpty()
-                && NativeAgentPresentation.control(backend, chat == null ? null : chat.optJSONObject("agent_state"), "media");
+        boolean showVoice = asrReady && !remote && writable() && !projectID.isEmpty();
         if (!showVoice || (voiceInputScope != null && !voiceInputCurrent())) resetVoiceInput();
         if (voiceMode && composer.hasFocus()) {
             ((android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE))
@@ -5016,25 +5015,28 @@ public final class MainActivity extends Activity {
         return ui.t("Loading agent commands…");
     }
 
-    private boolean agentCapability(String agentBackend, String capability) {
-        JSONObject state = chat != null && agentBackend.equals(chat.optString("backend")) ? chat.optJSONObject("agent_state") : null;
-        JSONObject capabilities = state == null || "not_prepared".equals(state.optString("status")) ? null : state.optJSONObject("capabilities");
-        if (capabilities != null && capabilities.has(capability)) return capabilities.optBoolean(capability);
+    private JSONObject agentByBackend(String agentBackend) {
         for (int i = 0; i < agents.length(); i++) {
             JSONObject agent = at(agents, i);
-            if (agentBackend.equals(agent.optString("backend"))) {
-                capabilities = agent.optJSONObject("capabilities");
-                return capabilities != null && capabilities.optBoolean(capability);
-            }
+            if (agentBackend.equals(agent.optString("backend"))) return agent;
         }
-        return false;
+        return null;
+    }
+
+    private boolean selectedAgentControl(String capability) {
+        JSONObject state = chat != null && backend.equals(chat.optString("backend")) ? chat.optJSONObject("agent_state") : null;
+        return NativeAgentPresentation.control(backend, state, agentByBackend(backend), capability);
+    }
+
+    private boolean agentCapability(String agentBackend, String capability) {
+        JSONObject state = chat != null && agentBackend.equals(chat.optString("backend")) ? chat.optJSONObject("agent_state") : null;
+        JSONObject capabilities = NativeLibraryMcps.capabilities(state, agentByBackend(agentBackend));
+        return capabilities != null && capabilities.optBoolean(capability);
     }
 
     private JSONObject libraryCapabilities(String agentBackend) {
         JSONObject state = chat != null && agentBackend.equals(chat.optString("backend")) ? chat.optJSONObject("agent_state") : null;
-        JSONObject selected = null;
-        for (int i = 0; i < agents.length(); i++) if (agentBackend.equals(at(agents, i).optString("backend"))) { selected = at(agents, i); break; }
-        return NativeLibraryMcps.capabilities(state, selected);
+        return NativeLibraryMcps.capabilities(state, agentByBackend(agentBackend));
     }
 
     private boolean libraryMcpSupported(String agentBackend) {
@@ -5525,7 +5527,7 @@ public final class MainActivity extends Activity {
         JSONObject activeTurn = NativeChatState.runningTurn(chat);
         if (!writable() || delivering() || activeTurn == null || pendingSend != null) return;
         steer = steer && NativeAgentPresentation.control(chat, "steering");
-        if (!draft().files.isEmpty() && !NativeAgentPresentation.control(chat, "media")) {
+        if (!draft().files.isEmpty() && !NativeAgentPresentation.control(chat, agentByBackend(chat.optString("backend")), "media")) {
             goalError = ui.t("This Agent does not support attachments."); updateComposer(); return;
         }
         if (!queueingDraft(activeTurn)) {
@@ -5656,7 +5658,6 @@ public final class MainActivity extends Activity {
             stopVoiceCapture();
         } else {
             if (meetingCapture.busyOnDevice() || !asrReady || !foreground || settingsOpen || routeLoginRequired || !writable()
-                    || !NativeAgentPresentation.control(backend, chat == null ? null : chat.optJSONObject("agent_state"), "media")
                     || remoteAgents != null && remoteAgents.targeted()) return;
             voiceMode = true;
             voiceInputScope = new NativeGoalRequest(authEpoch, selectionEpoch, selectionKey(), "");
@@ -5668,7 +5669,6 @@ public final class MainActivity extends Activity {
         if (meetingCapture.busyOnDevice() || !asrReady || !foreground || destroyed || settingsOpen || routeLoginRequired || client == null || composer == null
                 || !writable() || busy || delivering() || voiceSend != null || voiceRecorder != null || projectID.isEmpty()) return false;
         if (remoteAgents != null && remoteAgents.targeted()) return false;
-        if (!NativeAgentPresentation.control(backend, chat == null ? null : chat.optJSONObject("agent_state"), "media")) return false;
         JSONObject active = NativeChatState.runningTurn(chat);
         return active != null ? !chatID.isEmpty() && pendingSend == null && !active.optString("id").startsWith("pending-")
                 : (chat == null || !"running".equals(chat.optString("status"))) && selectedAgentAvailable() && permissionReady();
@@ -6266,7 +6266,7 @@ public final class MainActivity extends Activity {
         }
         if (remoteAgents != null && remoteAgents.menuSubmission()) return;
         if ((remoteAgents == null || !remoteAgents.targeted()) && !draft().files.isEmpty()
-                && !NativeAgentPresentation.control(backend, chat == null ? null : chat.optJSONObject("agent_state"), "media")) {
+                && !selectedAgentControl("media")) {
             goalError = ui.t("This Agent does not support attachments."); updateComposer(); return;
         }
         if (remoteAgents != null && remoteAgents.targeted()) {
@@ -6700,7 +6700,7 @@ public final class MainActivity extends Activity {
 
     private boolean canAddAttachments() {
         return writable() && !busy && !(delivering() && editingQueue)
-                && NativeAgentPresentation.control(backend, chat == null ? null : chat.optJSONObject("agent_state"), "media")
+                && selectedAgentControl("media")
                 && (remoteAgents == null || !remoteAgents.busy() && !remoteAgents.targeted());
     }
 

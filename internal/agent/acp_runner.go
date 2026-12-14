@@ -264,7 +264,7 @@ func validateACPRequest(request AgentRequest) error {
 	if !chatmodel.ValidID(request.ChatID) {
 		return errors.New("invalid ACP chat ID")
 	}
-	if !request.acpPrepare && request.Prompt == "" || len(request.Prompt) > chatmodel.MaxMessageBytes {
+	if !request.acpPrepare && request.Prompt == "" && len(request.Files) == 0 || len(request.Prompt) > chatmodel.MaxMessageBytes {
 		return errors.New("ACP message must be nonempty and at most 128 KB")
 	}
 	if request.NativeSessionID != "" && !acp.ValidSessionID(request.NativeSessionID) {
@@ -279,8 +279,11 @@ func validateACPRequest(request AgentRequest) error {
 	if request.StageReadOnly || request.NotesOnly || request.SummaryOnly || request.DialogueReview || request.EphemeralNotes || request.MeetingReceiver != "" {
 		return errors.New("unsupported_bot_policy: ACP has no verified isolated workflow; no message was sent")
 	}
-	if request.SystemPrompt != "" || len(request.WritableDirectories) != 0 || request.ForkThroughTurn != "" || request.NativeSessionPath != "" || len(request.Attachments) != 0 || len(request.Files) != 0 {
+	if request.SystemPrompt != "" || len(request.WritableDirectories) != 0 || request.ForkThroughTurn != "" || request.NativeSessionPath != "" {
 		return errors.New("ACP request contains unsupported context or input; no message was sent")
+	}
+	if err := validateACPAttachments(request); err != nil {
+		return err
 	}
 	if command := chatmodel.ParseSlashCommand(request.Prompt); command != nil {
 		id, err := chatmodel.ParseLibrarySkillCommand(request.Prompt)
@@ -644,6 +647,7 @@ func (r *ACPRunner) Run(ctx context.Context, request AgentRequest, emit func(Age
 		return result, err
 	}
 	p := chat.process
+	var blocks []acp.ContentBlock
 	if p == nil {
 		r.mu.Lock()
 		hooks, observed := r.hooks[request.ChatID]
@@ -690,6 +694,12 @@ func (r *ACPRunner) Run(ctx context.Context, request AgentRequest, emit func(Age
 		p.mu.Lock()
 		p.initialized = true
 		p.mu.Unlock()
+		if !request.acpPrepare {
+			blocks, err = acpPromptBlocks(request, p.client.InitializeResult.AgentCapabilities.PromptCapabilities)
+			if err != nil {
+				return result, err
+			}
+		}
 		libraryServers, err := acpLibraryHTTPServers(request.Library)
 		if err != nil {
 			return result, err
@@ -719,6 +729,12 @@ func (r *ACPRunner) Run(ctx context.Context, request AgentRequest, emit func(Age
 			if err := p.observer.bind(turnCtx); err != nil {
 				return result, err
 			}
+		}
+	} else if !request.acpPrepare {
+		blocks, err = acpPromptBlocks(request, p.client.InitializeResult.AgentCapabilities.PromptCapabilities)
+		if err != nil {
+			reusable = true
+			return result, err
 		}
 	}
 	result.SessionID = p.sessionID()
@@ -808,14 +824,10 @@ func (r *ACPRunner) Run(ctx context.Context, request AgentRequest, emit func(Age
 	if err := turn.publishACPState(); err != nil {
 		return result, err
 	}
-	prompt, err := acpLibraryPrompt(request)
-	if err != nil {
-		return result, err
-	}
 	finished := make(chan acpPromptResponse, 1)
 	submitted := make(chan error, 1)
 	go func() {
-		response, err := p.client.PromptWithSubmission(p.ctx, turnCtx, result.SessionID, prompt, func(err error) { submitted <- err })
+		response, err := p.client.PromptBlocksWithSubmission(p.ctx, turnCtx, result.SessionID, blocks, func(err error) { submitted <- err })
 		finished <- acpPromptResponse{response, err}
 	}()
 	var answer acpPromptResponse

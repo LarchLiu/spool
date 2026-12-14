@@ -25,8 +25,13 @@ func (s *Service) UserAttachmentPath(token, chatID, path string) (string, error)
 		s.Store.protectedServicePath(resolved) || chat.NativeSessionPath != "" && resolved == canonicalDirectory(chat.NativeSessionPath) {
 		return "", os.ErrPermission
 	}
-	for _, variable := range []string{"CODEX_HOME", "CLAUDE_CONFIG_DIR"} {
+	for _, variable := range []string{"CODEX_HOME", "CLAUDE_CONFIG_DIR", "GEMINI_HOME"} {
 		if home := canonicalDirectory(os.Getenv(variable)); home != "" && directoryWithin(resolved, home) {
+			return "", os.ErrPermission
+		}
+	}
+	if userHome, err := os.UserHomeDir(); err == nil {
+		if geminiHome := canonicalDirectory(filepath.Join(userHome, ".gemini")); geminiHome != "" && directoryWithin(resolved, geminiHome) {
 			return "", os.ErrPermission
 		}
 	}

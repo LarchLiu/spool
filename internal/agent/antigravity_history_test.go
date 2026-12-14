@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -8,6 +9,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"image"
+	"image/color"
+	"image/png"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -958,5 +962,209 @@ func TestAntigravityNativeMessageUsesPublicContentProjection(t *testing.T) {
 	_, part, err := projectACPMessage(acp.SessionMessageSnapshot{MessageID: "actual-message", Content: &content}, "display", []string{"fixture-secret"})
 	if err != nil || turns[0].Reply != part.Text || part.Text != "before [redacted] after" {
 		t.Fatal(turns, part, err)
+	}
+}
+
+func TestAntigravityHistoryDecodesUserMediaAndAttachedFiles(t *testing.T) {
+	_, path, _, db := agyTestHistory(t, "media-session")
+	pngData := testPNGBytes(t, 3, 3)
+	imgPath := "/tmp/spool-attachments-test/chat-1/img-1/shot.png"
+	txtPath := "/tmp/spool-attachments-test/chat-1/txt-1/log.txt"
+	wrappedText := acpLibraryPromptHeader + `[{"id":"s1","kind":"skill","name":"S1"}]` + "\n\nUser message:\n" +
+		agentTextInput(AgentRequest{
+			Prompt: "look at this",
+			Files: []chatmodel.AgentAttachment{
+				{Attachment: chatmodel.Attachment{Name: "shot.png", MediaType: "image/png"}, Path: imgPath},
+				{Attachment: chatmodel.Attachment{Name: "log.txt", MediaType: "text/plain"}, Path: txtPath},
+			},
+		})
+	mediaMsg := agyTestProto(agyTestProtoText(1, "image/png"), agyTestProtoBytes(2, pngData))
+	input := agyTestProto(agyTestProtoText(1, wrappedText), agyTestProtoBytes(9, mediaMsg))
+	agyTestExec(t, db, `INSERT INTO steps VALUES(?,?)`, 0, agyTestStep(19, input))
+	agyTestExec(t, db, `INSERT INTO steps VALUES(?,?)`, 1, agyTestStep(20, agyTestProtoText(1, "looks good")))
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	history, err := ReadAntigravityHistory(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if history.Status != "complete" || history.SkippedSteps != 0 || len(history.Turns) != 1 {
+		t.Fatalf("expected complete history with 1 turn: %+v", history)
+	}
+	turn := history.Turns[0]
+	if turn.Prompt != "look at this" || turn.Reply != "looks good" {
+		t.Fatalf("unexpected prompt/reply: %q / %q", turn.Prompt, turn.Reply)
+	}
+	var imagePart, contextPart *chatmodel.Part
+	for i := range turn.Parts {
+		part := &turn.Parts[i]
+		if part.Role == "user" && part.Kind == "image" {
+			imagePart = part
+		}
+		if part.Role == "user" && part.Kind == "context" {
+			contextPart = part
+		}
+	}
+	if imagePart == nil || imagePart.Name != "shot.png" || imagePart.FilePath != imgPath || !strings.HasPrefix(imagePart.ImageURL, "data:image/png;base64,") {
+		t.Fatalf("missing or unpaired user image part: %#v", turn.Parts)
+	}
+	if contextPart == nil || contextPart.Name != "log.txt" || contextPart.FilePath != txtPath || contextPart.ID == "" {
+		t.Fatalf("missing user context file part: %#v", turn.Parts)
+	}
+}
+
+func TestAntigravityHistorySupportsImageOnlyAndMultiMegabyteStep(t *testing.T) {
+	_, path, _, db := agyTestHistory(t, "large-media-session")
+	// 使用无压缩合法 PNG（约 2.45 MiB/张），两张合并 step > 4 MiB 且编码迅速。
+	img := image.NewRGBA(image.Rect(0, 0, 1024, 600))
+	img.Set(0, 0, color.RGBA{R: 10, G: 20, B: 30, A: 255})
+	var buf bytes.Buffer
+	enc := png.Encoder{CompressionLevel: png.NoCompression}
+	if err := enc.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	bigPNG := buf.Bytes()
+	if len(bigPNG) <= 2<<20 || len(bigPNG) > 4<<20 {
+		t.Fatalf("unexpected bigPNG size %d", len(bigPNG))
+	}
+	media1 := agyTestProto(agyTestProtoText(1, "image/png"), agyTestProtoBytes(2, bigPNG))
+	media2 := agyTestProto(agyTestProtoText(1, "image/png"), agyTestProtoBytes(2, bigPNG))
+	input := agyTestProto(agyTestProtoBytes(9, media1), agyTestProtoBytes(9, media2))
+	stepBlob := agyTestStep(19, input)
+	if len(stepBlob) <= 4<<20 {
+		t.Fatalf("expected step blob > 4 MiB, got %d", len(stepBlob))
+	}
+	agyTestExec(t, db, `INSERT INTO steps VALUES(?,?)`, 0, stepBlob)
+	agyTestExec(t, db, `INSERT INTO steps VALUES(?,?)`, 1, agyTestStep(20, agyTestProtoText(1, "two images received")))
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	history, err := ReadAntigravityHistory(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if history.Status != "complete" || history.SkippedSteps != 0 || len(history.Turns) != 1 {
+		t.Fatalf("expected complete history for >4MiB image-only step: status=%s skipped=%d turns=%d", history.Status, history.SkippedSteps, len(history.Turns))
+	}
+	images := 0
+	for _, part := range history.Turns[0].Parts {
+		if part.Role == "user" && part.Kind == "image" && strings.HasPrefix(part.ImageURL, "data:image/png;base64,") {
+			images++
+		}
+	}
+	if images != 2 || history.Turns[0].Prompt != "" || history.Turns[0].Reply != "two images received" {
+		t.Fatalf("unexpected image-only turn: images=%d prompt=%q reply=%q", images, history.Turns[0].Prompt, history.Turns[0].Reply)
+	}
+}
+
+func TestAntigravityHistoryMediaBudgetKeepsSubsequentTurnsAndSlotPairing(t *testing.T) {
+	// 1) Media budget exceeded only skips extra images and marks partial, without dropping assistant reply or later turns.
+	p := newAntigravityProjection("media-budget", "instance")
+	big := make([]byte, 3<<20)
+	for i := 0; i < 12; i++ {
+		stepBase := int64(i * 2)
+		p.add(stepBase, antigravityStep{
+			userPresent: true,
+			user:        "turn",
+			media:       []antigravityMedia{{MIMEType: "image/png", Data: big}},
+		})
+		p.add(stepBase+1, antigravityStep{reply: "reply", status: 3})
+	}
+	p.add(100, antigravityStep{userPresent: true, user: "final question"})
+	p.add(101, antigravityStep{reply: "final answer", status: 3})
+	turns, _ := p.project(nil)
+	if !p.mediaLimited || p.limited {
+		t.Fatalf("expected mediaLimited=true and limited=false, got mediaLimited=%v limited=%v", p.mediaLimited, p.limited)
+	}
+	if len(turns) != 13 || turns[11].Reply != "reply" || turns[12].Prompt != "final question" || turns[12].Reply != "final answer" {
+		t.Fatalf("expected all 13 turns and replies preserved after media budget limit, got len=%d last=%+v", len(turns), turns[len(turns)-1])
+	}
+
+	// 2) Skipped first image does not mispair first.png metadata onto second.png pixels; extensionless image pairs cleanly.
+	png1 := testPNGBytes(t, 2, 2)
+	png2 := testPNGBytes(t, 3, 3)
+	_, path, _, db := agyTestHistory(t, "slot-pairing-session")
+	step0Text := agentTextInput(AgentRequest{
+		Prompt: "two images first bad",
+		Files: []chatmodel.AgentAttachment{
+			{Attachment: chatmodel.Attachment{Name: "first.png", MediaType: "image/png"}, Path: "/tmp/a/first.png"},
+			{Attachment: chatmodel.Attachment{Name: "second.png", MediaType: "image/png"}, Path: "/tmp/a/second.png"},
+		},
+	})
+	badMedia := agyTestProto(agyTestProtoText(1, "image/png"), agyTestProtoBytes(2, []byte("not-a-valid-png")))
+	// Include unknown future protobuf tag 3 to verify forward compatibility.
+	goodMedia2 := agyTestProto(agyTestProtoText(1, "image/png"), agyTestProtoBytes(2, png2), agyTestProtoText(3, "future-meta"))
+	input0 := agyTestProto(agyTestProtoText(1, step0Text), agyTestProtoBytes(9, badMedia), agyTestProtoBytes(9, goodMedia2))
+	agyTestExec(t, db, `INSERT INTO steps VALUES(?,?)`, 0, agyTestStep(19, input0))
+	agyTestExec(t, db, `INSERT INTO steps VALUES(?,?)`, 1, agyTestStep(20, agyTestProtoText(1, "reply 0")))
+
+	step2Text := agentTextInput(AgentRequest{
+		Prompt: "no ext image and note",
+		Files: []chatmodel.AgentAttachment{
+			{Attachment: chatmodel.Attachment{Name: "screenshot", MediaType: "image/png"}, Path: "/tmp/a/screenshot"},
+			{Attachment: chatmodel.Attachment{Name: "notes.txt", MediaType: "text/plain"}, Path: "/tmp/a/notes.txt"},
+			{Attachment: chatmodel.Attachment{Name: "second.png", MediaType: "image/png"}, Path: "/tmp/b/second.png"},
+		},
+	})
+	goodMedia1 := agyTestProto(agyTestProtoText(1, "image/png"), agyTestProtoBytes(2, png1), agyTestProtoText(3, "future-meta"))
+	input2 := agyTestProto(agyTestProtoText(1, step2Text), agyTestProtoBytes(9, goodMedia1), agyTestProtoBytes(9, goodMedia2))
+	agyTestExec(t, db, `INSERT INTO steps VALUES(?,?)`, 2, agyTestStep(19, input2))
+	agyTestExec(t, db, `INSERT INTO steps VALUES(?,?)`, 3, agyTestStep(20, agyTestProtoText(1, "reply 2")))
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	history, err := ReadAntigravityHistory(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if history.Status != "partial" || len(history.Turns) != 2 {
+		t.Fatalf("expected partial history with 2 turns, got status=%s turns=%d", history.Status, len(history.Turns))
+	}
+	var turn0Img, turn0Ctx *chatmodel.Part
+	for i := range history.Turns[0].Parts {
+		part := &history.Turns[0].Parts[i]
+		if part.Role == "user" && part.Kind == "image" {
+			turn0Img = part
+		}
+		if part.Role == "user" && part.Kind == "context" {
+			turn0Ctx = part
+		}
+	}
+	if turn0Img == nil || turn0Img.Name != "second.png" || turn0Img.FilePath != "/tmp/a/second.png" {
+		t.Fatalf("expected second.png paired to surviving second image, got %#v", history.Turns[0].Parts)
+	}
+	if turn0Ctx == nil || turn0Ctx.Name != "first.png" || turn0Ctx.FilePath != "/tmp/a/first.png" {
+		t.Fatalf("expected skipped first.png retained as context card, got %#v", history.Turns[0].Parts)
+	}
+	var turn1Imgs []chatmodel.Part
+	var turn1Ctx *chatmodel.Part
+	for i := range history.Turns[1].Parts {
+		part := history.Turns[1].Parts[i]
+		if part.Role == "user" && part.Kind == "image" {
+			turn1Imgs = append(turn1Imgs, part)
+		}
+		if part.Role == "user" && part.Kind == "context" {
+			p := part
+			turn1Ctx = &p
+		}
+	}
+	if len(turn1Imgs) != 2 || turn1Imgs[0].Name != "screenshot" || turn1Imgs[0].FilePath != "/tmp/a/screenshot" || turn1Imgs[1].Name != "second.png" || turn1Imgs[1].FilePath != "/tmp/b/second.png" {
+		t.Fatalf("expected extensionless screenshot + second.png paired in order, got %#v", turn1Imgs)
+	}
+	if turn1Ctx == nil || turn1Ctx.Name != "notes.txt" {
+		t.Fatalf("expected notes.txt retained as context card, got %#v", turn1Ctx)
+	}
+
+	// 3) Unknown tag 3 alone on valid media keeps history complete (forward-compatible protobuf).
+	_, path2, _, db2 := agyTestHistory(t, "forward-compat-media")
+	inputCompat := agyTestProto(agyTestProtoText(1, "compat"), agyTestProtoBytes(9, goodMedia1))
+	agyTestExec(t, db2, `INSERT INTO steps VALUES(?,?)`, 0, agyTestStep(19, inputCompat))
+	if err := db2.Close(); err != nil {
+		t.Fatal(err)
+	}
+	compatHist, err := ReadAntigravityHistory(t.Context(), path2)
+	if err != nil || compatHist.Status != "complete" || compatHist.SkippedSteps != 0 {
+		t.Fatalf("expected unknown media tag to remain forward-compatible complete history, got status=%s skipped=%d err=%v", compatHist.Status, compatHist.SkippedSteps, err)
 	}
 }

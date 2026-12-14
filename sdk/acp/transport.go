@@ -38,17 +38,21 @@ type Handler struct {
 }
 
 type Limits struct {
-	MessageBytes int
-	QueueSize    int
-	PendingCalls int
-	Requests     int
-	WriteTimeout time.Duration
-	RPCTimeout   time.Duration
+	MessageBytes         int
+	OutgoingMessageBytes int
+	QueueSize            int
+	PendingCalls         int
+	Requests             int
+	WriteTimeout         time.Duration
+	RPCTimeout           time.Duration
 }
 
 func (l Limits) defaults() Limits {
 	if l.MessageBytes <= 0 {
 		l.MessageBytes = 2 << 20
+	}
+	if l.OutgoingMessageBytes <= 0 {
+		l.OutgoingMessageBytes = l.MessageBytes
 	}
 	if l.QueueSize <= 0 {
 		l.QueueSize = 256
@@ -391,7 +395,7 @@ func (c *Connection) send(ctx context.Context, message envelope, control bool) e
 	if err != nil {
 		return err
 	}
-	if len(data)+1 > c.limits.MessageBytes {
+	if len(data)+1 > c.limits.OutgoingMessageBytes {
 		return errors.New("ACP outgoing message exceeds size limit")
 	}
 	item := &outgoing{ctx: ctx, data: append(data, '\n'), ack: make(chan error, 1)}

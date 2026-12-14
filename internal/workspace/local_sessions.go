@@ -21,6 +21,9 @@ const localSessionLimit = 20
 const localSessionInterval = 10 * time.Second
 
 func canonicalDirectory(path string) string {
+	if path == "" {
+		return ""
+	}
 	path, err := filepath.EvalSymlinks(path)
 	if err != nil {
 		return ""
@@ -69,7 +72,7 @@ func gitWorkspace(path string) (root, common string) {
 }
 
 func directoryWithin(directory, parent string) bool {
-	if parent == "" {
+	if directory == "" || parent == "" {
 		return false
 	}
 	relative, err := filepath.Rel(parent, directory)

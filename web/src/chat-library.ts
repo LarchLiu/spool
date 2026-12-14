@@ -111,9 +111,16 @@ export function applyLibraryMCPResponse(
 export type LibraryCapabilities = Pick<AgentCapabilities, "library_mcp" | "library_stdio" | "library_sse" | "library_skills">;
 
 export function libraryCapabilities(state?: AgentState, agent?: Agent): LibraryCapabilities | undefined {
-  // 已协商会话才是权威来源；原生历史占位状态尚未连接 Agent。
-  return state && !["not_prepared", "native_history"].includes(state.status)
-    ? state.capabilities : agent?.capabilities;
+  // 已协商会话才是权威来源；未准备、原生历史占位、空状态及未协商出有效能力的失败状态回退目录。
+  const status = state?.status;
+  if (status && status !== "not_prepared" && status !== "native_history") {
+    const negotiated = state.capabilities;
+    const hasAny = !!negotiated && Object.entries(negotiated).some(([key, value]) => key !== "history_bind" && value === true);
+    if ((status !== "auth_required" && status !== "unavailable") || hasAny) {
+      return negotiated;
+    }
+  }
+  return agent?.capabilities ?? state?.capabilities;
 }
 
 export function libraryMCPAvailable(backend: Backend, state?: AgentState, agent?: Agent): boolean {

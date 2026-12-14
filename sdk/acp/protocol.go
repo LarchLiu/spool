@@ -4,6 +4,7 @@ package acp
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 )
@@ -48,17 +49,19 @@ type InitializeParams struct {
 	ClientInfo         Implementation     `json:"clientInfo"`
 }
 
+type PromptCapabilities struct {
+	Image           bool `json:"image"`
+	Audio           bool `json:"audio"`
+	EmbeddedContext bool `json:"embeddedContext"`
+}
+
 type AgentCapabilities struct {
 	SessionCapabilities SessionCapabilities   `json:"sessionCapabilities,omitempty"`
 	Auth                AgentAuthCapabilities `json:"auth,omitempty"`
 	UnstableQuota       *Capability           `json:"quota,omitempty"`
 	LoadSession         bool                  `json:"loadSession"`
-	PromptCapabilities  struct {
-		Image           bool `json:"image"`
-		Audio           bool `json:"audio"`
-		EmbeddedContext bool `json:"embeddedContext"`
-	} `json:"promptCapabilities"`
-	MCPCapabilities struct {
+	PromptCapabilities  PromptCapabilities    `json:"promptCapabilities"`
+	MCPCapabilities     struct {
 		HTTP bool `json:"http"`
 		SSE  bool `json:"sse"`
 	} `json:"mcpCapabilities"`
@@ -233,11 +236,100 @@ type NewSessionResult struct {
 	Meta          json.RawMessage   `json:"_meta,omitempty"`
 }
 
+type EmbeddedResource struct {
+	URI      string  `json:"uri"`
+	MIMEType string  `json:"mimeType,omitempty"`
+	Text     *string `json:"text,omitempty"`
+	Blob     *string `json:"blob,omitempty"`
+}
+
 type ContentBlock struct {
-	Type string `json:"type"`
-	Text string `json:"text,omitempty"`
+	Type        string            `json:"type"`
+	Text        string            `json:"text,omitempty"`
+	Data        string            `json:"data,omitempty"`
+	MIMEType    string            `json:"mimeType,omitempty"`
+	URI         string            `json:"uri,omitempty"`
+	Name        string            `json:"name,omitempty"`
+	Title       string            `json:"title,omitempty"`
+	Description string            `json:"description,omitempty"`
+	Size        *int64            `json:"size,omitempty"`
+	Resource    *EmbeddedResource `json:"resource,omitempty"`
 	// Raw 保留媒体／资源与未来内容；SDK 不读取资源或执行 payload。
 	Raw json.RawMessage `json:"-"`
+}
+
+func TextBlock(text string) ContentBlock {
+	return ContentBlock{Type: "text", Text: text}
+}
+
+func ImageBlock(mimeType, base64Data, uri string) ContentBlock {
+	return ContentBlock{Type: "image", MIMEType: mimeType, Data: base64Data, URI: uri}
+}
+
+func AudioBlock(mimeType, base64Data string) ContentBlock {
+	return ContentBlock{Type: "audio", MIMEType: mimeType, Data: base64Data}
+}
+
+func ResourceLinkBlock(uri, name, mimeType string, size int64) ContentBlock {
+	block := ContentBlock{Type: "resource_link", URI: uri, Name: name, MIMEType: mimeType}
+	if size >= 0 {
+		v := size
+		block.Size = &v
+	}
+	return block
+}
+
+func TextResourceBlock(uri, mimeType, text string) ContentBlock {
+	value := text
+	return ContentBlock{Type: "resource", Resource: &EmbeddedResource{URI: uri, MIMEType: mimeType, Text: &value}}
+}
+
+func BlobResourceBlock(uri, mimeType, base64Blob string) ContentBlock {
+	value := base64Blob
+	return ContentBlock{Type: "resource", Resource: &EmbeddedResource{URI: uri, MIMEType: mimeType, Blob: &value}}
+}
+
+// Validate 校验标准出站内容块字段；错误不回显媒体／二进制 payload。
+func (b ContentBlock) Validate() error {
+	if len(b.Raw) != 0 {
+		return fmt.Errorf("outbound ACP content block must not carry Raw payload")
+	}
+	switch b.Type {
+	case "text":
+		return nil
+	case "image", "audio":
+		if b.MIMEType == "" || b.Data == "" {
+			return fmt.Errorf("invalid ACP %s content block", b.Type)
+		}
+		if _, err := base64.StdEncoding.DecodeString(b.Data); err != nil {
+			return fmt.Errorf("invalid ACP %s base64 data", b.Type)
+		}
+		return nil
+	case "resource_link":
+		if b.URI == "" || b.Name == "" || b.Size != nil && *b.Size < 0 {
+			return fmt.Errorf("invalid ACP resource_link content block")
+		}
+		return nil
+	case "resource":
+		if b.Resource == nil || b.Resource.URI == "" {
+			return fmt.Errorf("invalid ACP resource content block")
+		}
+		hasText, hasBlob := b.Resource.Text != nil, b.Resource.Blob != nil
+		if hasText == hasBlob {
+			return fmt.Errorf("invalid ACP embedded resource payload")
+		}
+		if hasBlob {
+			if *b.Resource.Blob == "" {
+				return fmt.Errorf("invalid ACP embedded resource payload")
+			}
+			if _, err := base64.StdEncoding.DecodeString(*b.Resource.Blob); err != nil {
+				return fmt.Errorf("invalid ACP embedded resource base64 blob")
+			}
+		}
+		return nil
+	default:
+		return fmt.Errorf("unsupported ACP content block type")
+	}
 }
 
 func (b *ContentBlock) UnmarshalJSON(raw []byte) error {

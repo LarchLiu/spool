@@ -324,6 +324,9 @@ func runACPFixture(send func(any), rawLog func(map[string]any)) {
 				version = 99
 			}
 			capabilities := map[string]any{"mcpCapabilities": map[string]any{"http": os.Getenv("SPOOL_TEST_ACP_NO_HTTP") != "1"}}
+			if os.Getenv("SPOOL_TEST_ACP_IMAGE") == "1" {
+				capabilities["promptCapabilities"] = map[string]any{"image": true, "embeddedContext": true}
+			}
 			if features {
 				capabilities["sessionCapabilities"] = map[string]any{"title": map[string]any{}}
 				capabilities["auth"] = map[string]any{"status": map[string]any{}}

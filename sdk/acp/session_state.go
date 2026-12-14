@@ -932,6 +932,14 @@ func cloneContentBlocks(value []ContentBlock) []ContentBlock {
 	clone := make([]ContentBlock, len(value))
 	for i, block := range value {
 		clone[i] = block
+		if block.Size != nil {
+			size := *block.Size
+			clone[i].Size = &size
+		}
+		if block.Resource != nil {
+			resource := *block.Resource
+			clone[i].Resource = &resource
+		}
 		clone[i].Raw = bytes.Clone(block.Raw)
 	}
 	return clone

@@ -85,14 +85,24 @@ public class NativeAgentConfigTest {
         JSONObject agent = new JSONObject("{capabilities:{library_stdio:true,library_sse:true,library_skills:true}}");
         JSONObject placeholder = new JSONObject("{status:'native_history',connected:false,capabilities:{history_bind:true,library_stdio:false}}");
         assertSame(agent.getJSONObject("capabilities"), NativeLibraryMcps.capabilities(placeholder, agent));
-        for (String status : new String[] {"ready", "unavailable"}) {
+        placeholder.put("status", "ready");
+        for (Object capabilities : new Object[] {null, JSONObject.NULL, new JSONObject(), new JSONObject("{library_stdio:false,library_skills:false}")}) {
+            placeholder.put("capabilities", capabilities);
+            assertSame(placeholder.optJSONObject("capabilities"), NativeLibraryMcps.capabilities(placeholder, agent));
+            assertFalse(NativeLibraryMcps.capability(NativeLibraryMcps.capabilities(placeholder, agent), "library_skills"));
+            assertFalse(NativeLibraryMcps.supported("acp:antigravity", NativeLibraryMcps.capabilities(placeholder, agent)));
+        }
+        for (String status : new String[] {"unavailable", "auth_required"}) {
             placeholder.put("status", status);
-            for (Object capabilities : new Object[] {null, JSONObject.NULL, new JSONObject(), new JSONObject("{library_stdio:false,library_skills:false}")}) {
+            for (Object capabilities : new Object[] {null, JSONObject.NULL, new JSONObject(), new JSONObject("{history_bind:true,library_stdio:false,library_skills:false}")}) {
                 placeholder.put("capabilities", capabilities);
-                assertSame(placeholder.optJSONObject("capabilities"), NativeLibraryMcps.capabilities(placeholder, agent));
-                assertFalse(NativeLibraryMcps.capability(NativeLibraryMcps.capabilities(placeholder, agent), "library_skills"));
-                assertFalse(NativeLibraryMcps.supported("acp:antigravity", NativeLibraryMcps.capabilities(placeholder, agent)));
+                assertSame(agent.getJSONObject("capabilities"), NativeLibraryMcps.capabilities(placeholder, agent));
             }
+            JSONObject preserved = new JSONObject("{mcp:true,library_stdio:false,library_skills:false}");
+            placeholder.put("capabilities", preserved);
+            assertSame(preserved, NativeLibraryMcps.capabilities(placeholder, agent));
+            assertFalse(NativeLibraryMcps.capability(NativeLibraryMcps.capabilities(placeholder, agent), "library_skills"));
+            assertFalse(NativeLibraryMcps.supported("acp:antigravity", NativeLibraryMcps.capabilities(placeholder, agent)));
         }
     }
 
@@ -165,6 +175,22 @@ public class NativeAgentConfigTest {
                 assertEquals("/api/chats/chat-one/agent/config", MainActivityGoalTest.ShadowClient.calls.get(0).get(1));
             }
         }
+    }
+
+    @Test public void acpMediaCapabilityFallsBackToCatalogUntilPrepared() throws Exception {
+        JSONObject catalogWithMedia = new JSONObject("{backend:'acp:antigravity',capabilities:{media:true}}");
+        JSONObject catalogWithoutMedia = new JSONObject("{backend:'acp:antigravity',capabilities:{media:false}}");
+        assertTrue(NativeAgentPresentation.control("acp:antigravity", null, catalogWithMedia, "media"));
+        assertTrue(NativeAgentPresentation.control("acp:antigravity", new JSONObject("{}"), catalogWithMedia, "media"));
+        assertTrue(NativeAgentPresentation.control("acp:antigravity", new JSONObject("{status:'',capabilities:{}}"), catalogWithMedia, "media"));
+        assertTrue(NativeAgentPresentation.control("acp:antigravity", new JSONObject("{status:'not_prepared',capabilities:{media:false}}"), catalogWithMedia, "media"));
+        assertTrue(NativeAgentPresentation.control("acp:antigravity", new JSONObject("{status:'native_history',capabilities:{}}"), catalogWithMedia, "media"));
+        assertTrue(NativeAgentPresentation.control("acp:antigravity", new JSONObject("{status:'auth_required',capabilities:{history_bind:true}}"), catalogWithMedia, "media"));
+        assertTrue(NativeAgentPresentation.control("acp:antigravity", new JSONObject("{status:'unavailable',capabilities:{history_bind:true,media:false}}"), catalogWithMedia, "media"));
+        assertFalse(NativeAgentPresentation.control("acp:antigravity", new JSONObject("{status:'auth_required',capabilities:{mcp:true,media:false}}"), catalogWithMedia, "media"));
+        assertFalse(NativeAgentPresentation.control("acp:antigravity", new JSONObject("{status:'ready',capabilities:{media:false}}"), catalogWithMedia, "media"));
+        assertTrue(NativeAgentPresentation.control("acp:antigravity", new JSONObject("{status:'ready',capabilities:{media:true}}"), catalogWithoutMedia, "media"));
+        assertFalse(NativeAgentPresentation.control("acp:antigravity", null, catalogWithoutMedia, "media"));
     }
 
     @Test public void acpSelectionIgnoresLegacyCompatibilityFieldsAndCatalogDefaults() throws Exception {

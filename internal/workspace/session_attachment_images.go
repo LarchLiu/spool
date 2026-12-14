@@ -1,12 +1,33 @@
 package workspace
 
 import (
+	"context"
 	"net/http"
 	"path/filepath"
 	"strings"
 
 	chatmodel "spool/internal/model"
 )
+
+func (a *App) readFullNativeSnapshot(ctx context.Context, chat chatmodel.Session) (chatmodel.Session, bool, error) {
+	if chat.Backend == chatmodel.BackendAntigravity {
+		if chat.NativeSessionID == "" && chat.NativeSessionPath == "" {
+			return chatmodel.Session{}, false, nil
+		}
+		complete, err := a.store.readAntigravityHistory(ctx, chat)
+		return complete, true, err
+	}
+	if chat.NativeSessionPath == "" {
+		return chatmodel.Session{}, false, nil
+	}
+	var complete chatmodel.Session
+	err := a.store.readNativeTranscript(ctx, chat, true, func(file *nativeHistory) error {
+		var err error
+		complete, err = a.store.readHistorySnapshot(chat, file)
+		return err
+	})
+	return complete, true, err
+}
 
 func archivedUserImage(chat chatmodel.Session, path string) string {
 	for _, part := range chat.Transcript.Parts {
@@ -25,17 +46,12 @@ func (a *App) archivedUserImageResponse(w http.ResponseWriter, r *http.Request, 
 		return false
 	}
 	source := archivedUserImage(chat, path)
-	if source == "" && chat.NativeSessionPath != "" {
-		err := a.store.readNativeTranscript(r.Context(), chat, true, func(file *nativeHistory) error {
-			complete, err := a.store.readHistorySnapshot(chat, file)
-			if err == nil {
-				source = archivedUserImage(complete, path)
-			}
-			return err
-		})
-		if err != nil {
+	if source == "" {
+		if complete, checked, err := a.readFullNativeSnapshot(r.Context(), chat); err != nil {
 			apiError(w, 503, "Native session history is unavailable")
 			return true
+		} else if checked {
+			source = archivedUserImage(complete, path)
 		}
 	}
 	if source == "" {
@@ -78,17 +94,12 @@ func (a *App) archivedUploadResponse(w http.ResponseWriter, r *http.Request, cha
 	}
 	snapshot := a.snapshot(chat)
 	path := uploadedImagePath(snapshot, id)
-	if path == "" && chat.NativeSessionPath != "" {
-		err := a.store.readNativeTranscript(r.Context(), chat, true, func(file *nativeHistory) error {
-			complete, err := a.store.readHistorySnapshot(chat, file)
-			if err == nil {
-				path = uploadedImagePath(complete, id)
-			}
-			return err
-		})
-		if err != nil {
+	if path == "" {
+		if complete, checked, err := a.readFullNativeSnapshot(r.Context(), chat); err != nil {
 			apiError(w, 503, "Native session history is unavailable")
 			return true
+		} else if checked {
+			path = uploadedImagePath(complete, id)
 		}
 	}
 	if path == "" {

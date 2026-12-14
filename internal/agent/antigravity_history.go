@@ -29,10 +29,11 @@ import (
 )
 
 const (
-	antigravityMaxSnapshotBytes = 256 << 20
-	antigravityMaxStepBytes     = 4 << 20
-	antigravityMaxSteps         = 100000
-	antigravityMaxMetadataBytes = 64 << 10
+	antigravityMaxSnapshotBytes        = 256 << 20
+	antigravityMaxStepBytes            = 24 << 20
+	antigravityMaxSteps                = 100000
+	antigravityMaxMetadataBytes        = 64 << 10
+	antigravityMaxProjectedMediaBytes  = 32 << 20
 )
 
 var (
@@ -281,7 +282,7 @@ func readAntigravityHistory(ctx context.Context, path string, protected []string
 	history.Turns, history.TurnSteps = projection.project(protected)
 	history.Steps = projection.steps
 	history.TurnStarts = projection.starts
-	if projection.limited {
+	if projection.limited || projection.mediaLimited {
 		history.Status = "partial"
 		history.SkippedSteps++
 	}

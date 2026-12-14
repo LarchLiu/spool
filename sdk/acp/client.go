@@ -118,14 +118,50 @@ func (c *Client) NewSession(ctx context.Context, cwd string, servers []MCPServer
 	return result, nil
 }
 
+func (c *Client) validatePromptBlocks(blocks []ContentBlock) error {
+	if len(blocks) == 0 {
+		return errors.New("ACP prompt requires at least one content block")
+	}
+	caps := c.InitializeResult.AgentCapabilities.PromptCapabilities
+	for _, block := range blocks {
+		if err := block.Validate(); err != nil {
+			return err
+		}
+		switch block.Type {
+		case "image":
+			if !caps.Image {
+				return errors.New("ACP agent does not support image prompt content")
+			}
+		case "audio":
+			if !caps.Audio {
+				return errors.New("ACP agent does not support audio prompt content")
+			}
+		case "resource":
+			if !caps.EmbeddedContext {
+				return errors.New("ACP agent does not support embedded resource prompt content")
+			}
+		}
+	}
+	return nil
+}
+
 func (c *Client) Prompt(ctx context.Context, session, text string) (PromptResult, error) {
 	return c.PromptWithSubmission(ctx, ctx, session, text, nil)
+}
+
+func (c *Client) PromptBlocks(ctx context.Context, session string, blocks []ContentBlock) (PromptResult, error) {
+	return c.PromptBlocksWithSubmission(ctx, ctx, session, blocks, nil)
 }
 
 // PromptWithSubmission 使用 submitCtx 控制写入，ctx 控制响应等待。
 // submitted 在提交结算后恰好调用一次；nil 表示完整请求已写出，可随后发送 Cancel。
 // 回调在调用 goroutine 中执行，不等待有序 dispatcher；回调应快速返回。
 func (c *Client) PromptWithSubmission(ctx, submitCtx context.Context, session, text string, submitted func(error)) (PromptResult, error) {
+	return c.PromptBlocksWithSubmission(ctx, submitCtx, session, []ContentBlock{TextBlock(text)}, submitted)
+}
+
+// PromptBlocksWithSubmission 发送多类型 ACP prompt 内容块，并在提交前校验字段与 Agent PromptCapabilities。
+func (c *Client) PromptBlocksWithSubmission(ctx, submitCtx context.Context, session string, blocks []ContentBlock, submitted func(error)) (PromptResult, error) {
 	var result PromptResult
 	if err := c.checkMutation(session, "session/prompt"); err != nil {
 		if submitted != nil {
@@ -133,8 +169,14 @@ func (c *Client) PromptWithSubmission(ctx, submitCtx context.Context, session, t
 		}
 		return result, err
 	}
+	if err := c.validatePromptBlocks(blocks); err != nil {
+		if submitted != nil {
+			submitted(err)
+		}
+		return result, err
+	}
 	err := c.Connection.call(ctx, submitCtx, "session/prompt", PromptParams{SessionID: session,
-		Prompt: []ContentBlock{{Type: "text", Text: text}}}, &result, submitted)
+		Prompt: blocks}, &result, submitted)
 	if err == nil && result.StopReason == "" {
 		err = errors.New("ACP prompt returned no stop reason")
 	}

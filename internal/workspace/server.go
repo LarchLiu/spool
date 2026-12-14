@@ -860,11 +860,26 @@ func (a *App) chatRoute(w http.ResponseWriter, r *http.Request, id authIdentity,
 		return
 	}
 	varyAgentProfiles(w)
-	if chat.Backend.IsACP() && !clientAgentProfiles(r) {
+	if chat.Backend.IsACP() && !clientAgentProfiles(r) && !isBrowserMediaAction(r, action) {
 		agentProfilesRequired(w)
 		return
 	}
 	a.chatAction(w, r, id, chat, action, started)
+}
+
+// 浏览器 <img>/<audio>/<a download> 无法附带自定义能力头；这些只读资源路由已通过会话成员授权，且不返回 ACP JSON 结构。
+func isBrowserMediaAction(r *http.Request, action string) bool {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		return false
+	}
+	switch action {
+	case "attachments", "tool-image", "voice":
+		return true
+	case "file":
+		q := r.URL.Query()
+		return q.Get("image") == "1" || q.Get("download") == "1" || q.Get("preview") == "1"
+	}
+	return false
 }
 
 // Both the ordinary chat route and project-plugin routes dispatch an already
@@ -1222,7 +1237,8 @@ func (a *App) submitChatMessage(w http.ResponseWriter, r *http.Request, id authI
 			return
 		}
 		delivered, err := a.deliverWhileRunning(r.Context(), chat, input, options)
-		if errors.Is(err, errInvalidMessage) {
+		var acpErr acpInputError
+		if errors.Is(err, errInvalidMessage) || errors.As(err, &acpErr) {
 			cleanupVoice(chat.ID)
 			apiError(w, 400, err.Error())
 			return

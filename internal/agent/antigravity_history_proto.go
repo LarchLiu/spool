@@ -130,18 +130,76 @@ func (p antigravityProto) messages(tag int) ([]antigravityProto, error) {
 
 type antigravityChild struct{ ID, Summary, AgentType string }
 
+type antigravityMedia struct {
+	MIMEType string
+	Data     []byte
+	Skipped  bool
+}
+
 type antigravityCall struct{ id, name, input string }
 type antigravityStep struct {
 	status                                               int
 	started, finished                                    int64
 	user, reply, thinking, errorText                     string
 	userPresent                                          bool
+	media                                                []antigravityMedia
 	call                                                 *antigravityCall
 	announced                                            []antigravityCall
 	toolName, toolInput, toolOutput, toolPath, toolQuery string
 	exitCode                                             *int
 	child                                                *antigravityChild
 	unknown                                              bool
+}
+
+func decodeAntigravityUserMedia(fields []antigravityProtoField) ([]antigravityMedia, bool) {
+	if len(fields) == 0 {
+		return nil, false
+	}
+	media := make([]antigravityMedia, 0, len(fields))
+	total := 0
+	unknown := false
+	for _, field := range fields {
+		if field.wire != 2 || len(field.bytes) == 0 {
+			unknown = true
+			media = append(media, antigravityMedia{Skipped: true})
+			continue
+		}
+		item, err := antigravityDecodeProto(field.bytes)
+		if err != nil {
+			unknown = true
+			media = append(media, antigravityMedia{Skipped: true})
+			continue
+		}
+		mimeType, err := item.text(1)
+		if err != nil {
+			unknown = true
+			media = append(media, antigravityMedia{Skipped: true})
+			continue
+		}
+		var data []byte
+		dataValid := true
+		for _, chunk := range item[2] {
+			if chunk.wire != 2 {
+				dataValid = false
+				break
+			}
+			data = chunk.bytes
+		}
+		if !dataValid || len(data) == 0 || len(data) > acpMaxAttachmentBytes || total+len(data) > acpMaxTotalAttachmentBytes {
+			unknown = true
+			media = append(media, antigravityMedia{Skipped: true})
+			continue
+		}
+		normalizedMIME, err := validateSafeImageBytes(mimeType, data)
+		if err != nil {
+			unknown = true
+			media = append(media, antigravityMedia{Skipped: true})
+			continue
+		}
+		total += len(data)
+		media = append(media, antigravityMedia{MIMEType: normalizedMIME, Data: append([]byte(nil), data...)})
+	}
+	return media, unknown
 }
 
 func decodeAntigravityCall(p antigravityProto) (antigravityCall, error) {
@@ -229,8 +287,8 @@ func decodeAntigravityStep(data []byte) (antigravityStep, error) {
 			}
 			step.user = strings.Join(texts, "")
 		}
-		// 媒体原始数据不进入历史文本；缺少媒体展示适配时明确标记部分读取。
-		step.unknown = len(input[9]) != 0
+		// 解码 UserInput.media（tag 9）中已校验的安全图片；畸形、非图片或超限媒体保持部分读取标记。
+		step.media, step.unknown = decodeAntigravityUserMedia(input[9])
 	}
 	if len(p[20]) != 0 {
 		known = true

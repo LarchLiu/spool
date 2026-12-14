@@ -237,27 +237,83 @@ func (a *App) acpAuthenticationError(err error) bool {
 	return agent.IsACPAuthenticationError(err)
 }
 
+type acpInputError struct{ err error }
+
+func (e acpInputError) Error() string { return e.err.Error() }
+func (e acpInputError) Unwrap() error { return e.err }
+
+func hasNegotiatedACPCapabilities(c chatmodel.AgentCapabilities) bool {
+	c.HistoryBind = false
+	return c != (chatmodel.AgentCapabilities{})
+}
+
+func (a *App) acpEffectiveCapabilities(chat chatmodel.Session) chatmodel.AgentCapabilities {
+	if chat.AgentState != nil {
+		status := chat.AgentState.Status
+		if status != "" && status != "not_prepared" && status != "native_history" {
+			if (status != "auth_required" && status != "unavailable") || hasNegotiatedACPCapabilities(chat.AgentState.Capabilities) {
+				return chat.AgentState.Capabilities
+			}
+		}
+	}
+	if infos, err := a.store.Agents(); err == nil {
+		for _, info := range infos {
+			if info.Backend == chat.Backend && info.Capabilities != nil {
+				return *info.Capabilities
+			}
+		}
+	}
+	if chat.AgentState != nil {
+		return chat.AgentState.Capabilities
+	}
+	return chatmodel.AgentCapabilities{}
+}
+
 func (a *App) validateACPInput(chat chatmodel.Session, input messageInput, options chatmodel.CodexOptions) error {
 	if !chat.Backend.IsACP() {
 		return nil
 	}
 	if err := chatmodel.ValidateACPOptions(options); err != nil {
-		return err
+		return acpInputError{err: err}
 	}
-	if chat.ProjectPlugin != "" || chat.AutomationChat || chat.OriginKind == localAgentOrigin && (!chat.LocalSession || chat.Delegated) || len(input.files) > 0 || len(input.writableDirectories) > 0 || input.PermissionMode != "" || len(input.KanbanThreadIDs) > 0 || len(chat.KanbanThreadIDs) > 0 || input.Delivery == "steer" {
-		return errors.New("ACP does not support this input or workflow; no message was sent")
+	if chat.ProjectPlugin != "" || chat.AutomationChat || chat.OriginKind == localAgentOrigin && (!chat.LocalSession || chat.Delegated) || len(input.writableDirectories) > 0 || input.PermissionMode != "" || len(input.KanbanThreadIDs) > 0 || len(chat.KanbanThreadIDs) > 0 || input.Delivery == "steer" {
+		return acpInputError{err: errors.New("ACP does not support this input or workflow; no message was sent")}
+	}
+	if len(input.files) > 0 {
+		if !a.acpEffectiveCapabilities(chat).Media {
+			return acpInputError{err: errors.New("This Agent does not support attachments.")}
+		}
+		if len(input.files) > maxAttachments {
+			return acpInputError{err: fmt.Errorf("At most %d attachments per message", maxAttachments)}
+		}
+		total := 0
+		for _, file := range input.files {
+			if len(file.Data) == 0 || len(file.Data) > maxAttachmentBytes {
+				return acpInputError{err: errors.New("Each attachment must be nonempty and at most 4 MB")}
+			}
+			total += len(file.Data)
+		}
+		if total > maxUploadBytes {
+			return acpInputError{err: errors.New("Attachments must total at most 16 MB")}
+		}
 	}
 	if command := chatmodel.ParseSlashCommand(input.Message); command != nil {
+		if len(input.files) > 0 {
+			return acpInputError{err: errors.New("Agent commands do not accept attachments")}
+		}
 		id, err := chatmodel.ParseLibrarySkillCommand(input.Message)
 		if err != nil || id == "" {
-			return errors.New("ACP agent command is unavailable; no message was sent")
+			return acpInputError{err: errors.New("ACP agent command is unavailable; no message was sent")}
 		}
 	}
 	resources, err := a.store.ChatLibrary(chat.ProjectID, chat.ID, input.Message)
 	if err != nil {
-		return err
+		return acpInputError{err: err}
 	}
-	return agent.ValidateACPHTTPMCP(resources)
+	if err := agent.ValidateACPHTTPMCP(resources); err != nil {
+		return acpInputError{err: err}
+	}
+	return nil
 }
 
 func (a *App) executeACPTurn(ctx context.Context, chat chatmodel.Session, turn chatmodel.Turn, emit func(agent.AgentEvent) error, files []uploadedAttachment, writable []string) (agent.AgentResult, error) {
@@ -324,6 +380,18 @@ func (a *App) executeACPTurn(ctx context.Context, chat chatmodel.Session, turn c
 		return agent.ValidateACPHTTPMCP(current)
 	}
 	request := agent.AgentRequest{ChatID: chat.ID, TurnID: turn.ID, Backend: chat.Backend, WorkingDirectory: directory, NativeSessionID: chat.NativeSessionID, Prompt: turn.Prompt, Model: turn.RequestedModel, ReasoningEffort: turn.ReasoningEffort, ACPConfigOptions: settings, Library: resources}
+	request.Files, err = a.materializeAttachments(chat.ID, files)
+	if err != nil {
+		return finish(agent.AgentResult{}, err)
+	}
+	for _, file := range request.Files {
+		for _, current := range turn.Attachments {
+			if current.ID == file.ID {
+				request.Attachments = append(request.Attachments, file)
+				break
+			}
+		}
+	}
 	lease, err := a.prepareACPMCP(ctx, identity, chat.ID, turn.ID)
 	if err != nil {
 		return finish(agent.AgentResult{}, err)
@@ -376,7 +444,17 @@ func (a *App) executeACPTurn(ctx context.Context, chat chatmodel.Session, turn c
 	})
 	lease.close()
 	if runErr != nil && a.acpAuthenticationError(runErr) {
-		_ = a.store.setACPState(chat.ID, "", &chatmodel.AgentState{Status: "auth_required", Error: "Sign in to Antigravity on the service host", ConfigOptions: []chatmodel.ACPConfigOption{}})
+		failure := &chatmodel.AgentState{ConfigOptions: []chatmodel.ACPConfigOption{}}
+		if latest, ok := a.store.getSession(chat.ID); ok && latest.AgentState != nil {
+			*failure = *latest.AgentState
+		} else if chat.AgentState != nil {
+			*failure = *chat.AgentState
+		}
+		failure.Status = "auth_required"
+		failure.Error = "Sign in to Antigravity on the service host"
+		failure.Connected = false
+		failure.PendingApproval = nil
+		_ = a.store.setACPState(chat.ID, "", failure)
 	}
 	return finish(result, runErr)
 }

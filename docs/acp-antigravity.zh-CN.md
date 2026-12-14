@@ -133,7 +133,13 @@ rename 按能力调用 `POST /api/chats/:id/rename {title}`，待 Agent 确认�
 
 **agy rewind 本轮关闭**：原生 step 与 ACP cursor 尚无可靠映射，后端 `rewind=false`，GET／POST 在调用 runner 前拒绝，客户端未暴露 rewind UI。SDK／runner 协议支持保留，不代表公共能力可用；没有可靠 reader／映射的其他 ACP profile 同样不能宣称持久历史回退可用。工作文件不回滚，Codex／Claude 不受影响。
 
-其他未开放能力包括媒体／附件／原生 audio、fs／terminal 宿主回调、elicitation、agy 原生 Skill 临时 discovery、steering、native 转换／archive、外部 ACP session/list 执行入口、强制只读会议／机器人及 federation 委派工作流；不以第二次 prompt 或本地标记冒充。
+### 会话附件与原生媒体历史
+
+Antigravity ACP 在 `initialize` 中广告 `promptCapabilities.image: true`，注册表与会话状态据此派生 `capabilities.media: true`。三端（Desktop、Web/PWA、Android）在新建草稿、未准备聊天及原生历史绑定聊天中先回退读取 catalog 能力，连接后以会话实测为准；发送时由通用 ACP 附件管线将图片封装为 `image` `ContentBlock`、非图片文件封装为 `resource_link` 并在文本块末尾附加标准附件路径标记。
+
+Antigravity 原生历史 reader 解码 `UserInput.media`（protobuf tag 9：`mime_type` + `data`），仅接受合法且像素数与字节数受限的 PNG／JPEG／GIF／WebP 图片，并按原始媒体槽位配对附件文件名与本地路径（同时剥离 Spool 注入的 Library Skills 目录前缀及显式调用包装）；忽略未来扩展的未知 protobuf 子字段以保持前向兼容，畸形、非图片或超限媒体仍保持 `partial` 标记，不把原始字节写入正文。单步读取上限提升至 24 MiB 并为投影媒体设置独立预算，超限时仅跳过多余图片并标为 `partial`，不截断后续文本与工具回合。服务重启清理临时上传目录后，`/api/chats/:id/attachments` 与 `/api/chats/:id/file?image=1` 可直接从 Antigravity 原生 SQLite 历史按精确附件路径安全恢复图片预览，同时严格禁止读取 `GEMINI_HOME` 与 `~/.gemini` 下的文件。
+
+其他未开放能力包括原生 ACP audio 块发送、fs／terminal 宿主回调、elicitation、agy 原生 Skill 临时 discovery、steering、native 转换／archive、外部 ACP session/list 执行入口、强制只读会议／机器人及 federation 委派工作流；不以第二次 prompt 或本地标记冒充。
 
 ## 7. 隔离探测与验收状态
 

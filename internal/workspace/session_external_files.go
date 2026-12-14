@@ -92,22 +92,19 @@ func (a *App) externalSessionFile(w http.ResponseWriter, r *http.Request, chat c
 	// Only when the loaded turns cannot settle this explicit file read is the
 	// authoritative rollout inspected; opening history and tool details still
 	// use native paging.
-	if chat.NativeSessionPath != "" && !referenced {
-		var complete chatmodel.Session
-		err := a.store.readNativeTranscript(r.Context(), chat, true, func(file *nativeHistory) error {
-			var err error
-			complete, err = a.store.readHistorySnapshot(chat, file)
-			return err
-		})
+	if !referenced {
+		complete, checked, err := a.readFullNativeSnapshot(r.Context(), chat)
 		if err != nil {
 			// Neither granting nor denying is known to be right.
 			log.Printf("event=session_file_history_unavailable chat=%q error=%q", chat.ID, chatmodel.Clip(err.Error(), 240))
 			apiError(w, 503, "Native session history is unavailable")
 			return true
 		}
-		attached = sessionUserAttachment(complete, path)
-		referenced = attached || project.AllowExternalFiles && sessionReferencesFile(complete, path)
-		snapshot = complete
+		if checked {
+			attached = sessionUserAttachment(complete, path)
+			referenced = attached || project.AllowExternalFiles && sessionReferencesFile(complete, path)
+			snapshot = complete
+		}
 	}
 	if !attached && !project.AllowExternalFiles {
 		return false
@@ -116,8 +113,14 @@ func (a *App) externalSessionFile(w http.ResponseWriter, r *http.Request, chat c
 		projectFileError(w, os.ErrPermission)
 		return true
 	}
-	for _, variable := range []string{"CODEX_HOME", "CLAUDE_CONFIG_DIR"} {
+	for _, variable := range []string{"CODEX_HOME", "CLAUDE_CONFIG_DIR", "GEMINI_HOME"} {
 		if home := canonicalDirectory(os.Getenv(variable)); home != "" && directoryWithin(resolved, home) {
+			projectFileError(w, os.ErrPermission)
+			return true
+		}
+	}
+	if userHome, err := os.UserHomeDir(); err == nil {
+		if geminiHome := canonicalDirectory(filepath.Join(userHome, ".gemini")); geminiHome != "" && directoryWithin(resolved, geminiHome) {
 			projectFileError(w, os.ErrPermission)
 			return true
 		}

@@ -30,7 +30,9 @@ export function pasteAttachments(
     preventDefault: () => void;
   },
   addFiles: (files: File[]) => void,
+  enabled = true,
 ) {
+  if (!enabled) return;
   const clipboard = event.clipboardData;
   if (!clipboard) return;
   const files = attachmentFiles(clipboard);

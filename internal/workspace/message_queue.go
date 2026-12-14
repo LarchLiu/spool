@@ -117,6 +117,9 @@ func (a *App) queueWhileRunningContext(ctx context.Context, chat chatmodel.Sessi
 	if err := validateGoalInput(input); err != nil {
 		return true, err
 	}
+	if err := a.validateACPInput(chat, input, options); err != nil {
+		return true, err
+	}
 	command := runningMessageIsCommand(input.Message)
 	if command && len(input.files) > 0 {
 		return true, fmt.Errorf("Agent commands do not accept attachments")
@@ -389,7 +392,8 @@ func inheritQueuedPermission(chat chatmodel.Session, input messageInput) message
 }
 
 func queuedMessageNeedsEdit(err error) bool {
-	return isKanbanReferenceError(err) || errors.Is(err, errQueuedCommandUnavailable) || errors.Is(err, errQueuedCommandAdmission)
+	var acpErr acpInputError
+	return isKanbanReferenceError(err) || errors.Is(err, errQueuedCommandUnavailable) || errors.Is(err, errQueuedCommandAdmission) || errors.As(err, &acpErr)
 }
 
 // startQueued sends the oldest deliverable entry. Keep invalid references in
@@ -753,6 +757,9 @@ func (a *App) queuedSlashCommand(ctx context.Context, chat chatmodel.Session, pr
 // reports false when the chat is idle and the message should start a turn.
 func (a *App) deliverWhileRunning(ctx context.Context, chat chatmodel.Session, input messageInput, options chatmodel.CodexOptions) (bool, error) {
 	if err := validateMessage(input.Message, len(input.files)); err != nil {
+		return true, err
+	}
+	if err := a.validateACPInput(chat, input, options); err != nil {
 		return true, err
 	}
 	command := runningMessageIsCommand(input.Message)

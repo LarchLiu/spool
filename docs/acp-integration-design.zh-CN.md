@@ -363,9 +363,11 @@ agy rewind 本轮明确关闭：原生 step／ACP cursor 尚无可靠映射，�
 | 客户端 | 必须覆盖 |
 | --- | --- |
 | Desktop | 共享 Web 聊天 UI、宿主 profile 设置、实际 CLI 路径发现、打包资源 |
-| Web/PWA | Agent／模型选择、动态选项、权限与表单、附件门控、队列、停止、重连和历史 |
-| Android | NativeAgentModelMenu、NativeModelSelection、NativePermissionMenu、工具／审批／历史渲染、图标资源 |
+| Web/PWA | Agent／模型选择、动态选项、权限与表单、附件门控与媒体块发送、队列、停止、重连和历史 |
+| Android | NativeAgentModelMenu、NativeModelSelection、NativePermissionMenu、附件门控、工具／审批／历史渲染、图标资源 |
 | 共享契约 | Backend、Agent catalog、config options、能力状态、错误与文案、请求省略 |
+
+**通用 ACP 会话附件**：ACP 附件发送与准入位于通用 ACP 层，由 `initialize` 的 `promptCapabilities.image` 派生公共 `capabilities.media`（注册表 catalog 与会话 `agent_state` 均发布，未准备／`native_history` 状态回退 catalog，连接后以会话实测为准）。出站 JSON-RPC 连接使用独立的 `OutgoingMessageBytes`（32 MiB）以容纳 Spool 上限内的多张图片，入站仍维持 2 MiB 限制；图片附件以 `ContentBlock(type="image")`（含 `file://` URI 与 base64）发送，非图片附件以 `ContentBlock(type="resource_link")` 发送并在文本块末尾附带统一附件标记。未来接入的新 ACP Agent（如 OpenCode、dsh 或自定义 profile）只需广告标准 `promptCapabilities`，即可自动复用完整的发送管线与三端附件 UI，无需逐个重做；仅当为其编写独立原生历史 reader 时，才按各自原生格式解码历史附件。
 
 新的 ACP Agent 不得被二选一逻辑显示为 Codex／Claude。未知身份用安全通用图标和实际展示名；不能因未匹配 Claude 就默认使用 Codex 图标，也不能把所有非 Codex 的 unrestricted 模式设为 bypassPermissions。
 

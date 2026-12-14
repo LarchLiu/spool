@@ -13,11 +13,28 @@ final class NativeLibraryMcps {
         JSONObject library = permissions == null ? null : permissions.optJSONObject("library");
         return library != null && library.optInt("version") == 1 ? library : null;
     }
+    private static boolean hasNegotiatedCapabilities(JSONObject capabilities) {
+        if (capabilities == null) return false;
+        java.util.Iterator<String> keys = capabilities.keys();
+        while (keys.hasNext()) {
+            String key = keys.next();
+            if (!"history_bind".equals(key) && capabilities.optBoolean(key)) return true;
+        }
+        return false;
+    }
     static JSONObject capabilities(JSONObject state, JSONObject agent) {
-        // 只有未准备或原生历史占位状态可以回退到 Agent 声明；已准备会话以协商能力为准。
-        if (state != null && !"not_prepared".equals(state.optString("status")) && !"native_history".equals(state.optString("status")))
-            return state.optJSONObject("capabilities");
-        return agent == null ? null : agent.optJSONObject("capabilities");
+        // 未准备、原生历史占位、空状态以及尚未协商出有效能力的失败状态回退到 Agent 声明；已协商会话以实测能力为准。
+        String status = state == null ? "" : state.optString("status");
+        if (!status.isEmpty() && !"not_prepared".equals(status) && !"native_history".equals(status)) {
+            JSONObject negotiated = state.optJSONObject("capabilities");
+            if ((!"auth_required".equals(status) && !"unavailable".equals(status)) || hasNegotiatedCapabilities(negotiated))
+                return negotiated;
+        }
+        if (agent != null) {
+            JSONObject catalog = agent.optJSONObject("capabilities");
+            if (catalog != null) return catalog;
+        }
+        return state == null ? null : state.optJSONObject("capabilities");
     }
     static boolean capability(JSONObject capabilities, String name) {
         return capabilities != null && capabilities.optBoolean(name);

@@ -3,6 +3,7 @@ import test from "node:test";
 import { createElement as h } from "react";
 import { renderToStaticMarkup as render } from "react-dom/server";
 import { agentName, agentControl, availableAgent, nativeMessageOptions } from "../src/agent-presentation.ts";
+import { pasteAttachments } from "../src/attachment-selection.ts";
 import { AgentIcon } from "../src/agent-icon.tsx";
 import { AgentModelMenu } from "../src/agent-model-menu.tsx";
 import { ACPAgentControls, ACPThinkingControls, ACPConfigOptions, acpModelLabel, acpPermissionLabel } from "../src/acp-agent-controls.tsx";
@@ -581,6 +582,32 @@ test("partial 或未知 Agent 状态按不支持处理，正常空聊天渲染�
     assert.doesNotMatch(html, /Permissions are managed by the agent/);
     assert.doesNotMatch(html, /select|checkbox|Prepare agent|Clear saved agent settings/);
   }
+});
+
+test("ACP media 能力在未准备与原生历史占位时回退目录，已连接后以会话实测为准，禁用粘贴不吞事件", () => {
+  const catalogWithMedia = { capabilities: { media: true } };
+  const catalogWithoutMedia = { capabilities: { media: false } };
+  assert.equal(agentControl("acp:antigravity", undefined, "media", catalogWithMedia), true);
+  assert.equal(agentControl("acp:antigravity", { status: "", capabilities: {} }, "media", catalogWithMedia), true);
+  assert.equal(agentControl("acp:antigravity", { status: "not_prepared", capabilities: { media: false } }, "media", catalogWithMedia), true);
+  assert.equal(agentControl("acp:antigravity", { status: "native_history", capabilities: {} }, "media", catalogWithMedia), true);
+  assert.equal(agentControl("acp:antigravity", { status: "auth_required", capabilities: { history_bind: true } }, "media", catalogWithMedia), true);
+  assert.equal(agentControl("acp:antigravity", { status: "unavailable", capabilities: { history_bind: true, media: false } }, "media", catalogWithMedia), true);
+  assert.equal(agentControl("acp:antigravity", { status: "auth_required", capabilities: { mcp: true, media: false } }, "media", catalogWithMedia), false);
+  assert.equal(agentControl("acp:antigravity", { status: "ready", capabilities: { media: false } }, "media", catalogWithMedia), false);
+  assert.equal(agentControl("acp:antigravity", { status: "ready", capabilities: { media: true } }, "media", catalogWithoutMedia), true);
+  assert.equal(agentControl("acp:antigravity", undefined, "media", catalogWithoutMedia), false);
+  let prevented = false, added = 0;
+  const fakeEvent = {
+    clipboardData: { files: [{ name: "shot.png" }], items: [] },
+    preventDefault() { prevented = true; },
+  };
+  pasteAttachments(fakeEvent, () => { added++; }, false);
+  assert.equal(prevented, false);
+  assert.equal(added, 0);
+  pasteAttachments(fakeEvent, () => { added++; }, true);
+  assert.equal(prevented, true);
+  assert.equal(added, 1);
 });
 
 test("目录 schema 明确区分已确认值、候选 schema 和不可用，false 与默认省略保留", () => {

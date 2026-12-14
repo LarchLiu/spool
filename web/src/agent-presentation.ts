@@ -1,4 +1,4 @@
-import type { Agent, AgentState, Backend, Chat } from "./types";
+import type { Agent, AgentCapabilities, AgentState, Backend, Chat } from "./types";
 export { libraryMCPAvailable } from "./chat-library";
 
 export function isACP(backend: string): boolean {
@@ -14,14 +14,40 @@ export function agentName(backend: string, displayName?: string): string {
   if (backend === "acp:antigravity") return "Antigravity";
   return backend || "Agent";
 }
-export function agentControl(backend: Backend, state: AgentState | undefined, capability: keyof NonNullable<AgentState["capabilities"]>): boolean {
-  return nativeAgent(backend) || state?.capabilities?.[capability] === true;
+function hasNegotiatedCapabilities(capabilities?: AgentCapabilities): boolean {
+  if (!capabilities) return false;
+  return Object.entries(capabilities).some(([key, value]) => key !== "history_bind" && value === true);
 }
-export function chatAgentControl(chat: Chat, capability: keyof NonNullable<AgentState["capabilities"]>): boolean {
+export function effectiveAgentCapabilities(
+  state?: AgentState,
+  agent?: Pick<Agent, "capabilities">,
+): AgentCapabilities | undefined {
+  const status = state?.status;
+  if (status && status !== "not_prepared" && status !== "native_history") {
+    if ((status !== "auth_required" && status !== "unavailable") || hasNegotiatedCapabilities(state.capabilities)) {
+      return state.capabilities;
+    }
+  }
+  return agent?.capabilities ?? state?.capabilities;
+}
+export function agentControl(
+  backend: Backend,
+  state: AgentState | undefined,
+  capability: keyof NonNullable<AgentState["capabilities"]>,
+  agent?: Pick<Agent, "capabilities">,
+): boolean {
+  if (nativeAgent(backend)) return true;
+  return effectiveAgentCapabilities(state, agent)?.[capability] === true;
+}
+export function chatAgentControl(
+  chat: Chat,
+  capability: keyof NonNullable<AgentState["capabilities"]>,
+  agent?: Pick<Agent, "capabilities">,
+): boolean {
   // 本地历史视图可续聊，但高级操作尚未开放；不能只看 Agent 的协议能力。
   if (isACP(chat.backend) && ["rename", "fork"].includes(capability) &&
     (chat.local_session || chat.origin_kind === "local" || chat.automation_chat || chat.project_plugin)) return false;
-  return agentControl(chat.backend, chat.agent_state, capability);
+  return agentControl(chat.backend, chat.agent_state, capability, agent);
 }
 // ACP 配置由 Agent settings 管理，不能把旧 composer 选择作为新一轮配置回传。
 export function nativeMessageOptions(backend: Backend, model: string, effort: string, permissionMode: string): {

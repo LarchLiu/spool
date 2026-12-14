@@ -1685,6 +1685,8 @@ function App() {
     historyLoadError,
   ]);
   const selectedAgent = agents.find((agent) => agent.backend === backend);
+  const activeAgentState = chat?.backend === backend ? chat.agent_state : undefined;
+  const mediaAvailable = agentControl(backend, activeAgentState, "media", selectedAgent);
   const models = !isACP(backend) ? selectedAgent?.catalog.models || [] : [];
   const selectedAvailable =
     !!selectedAgent?.enabled && !!selectedAgent?.installed;
@@ -2371,7 +2373,7 @@ function App() {
     if (isACP(backend) && acpConfig.staleDraft) {
       setError(t("Agent settings changed. Choose settings again or use Agent default.")); return;
     }
-    if (files.length && !agentControl(backend, chat?.agent_state, "media")) {
+    if (files.length && !mediaAvailable) {
       setError(t("This Agent does not support attachments.")); return;
     }
     const command = parseGoalCommand(draft);
@@ -2572,7 +2574,8 @@ function App() {
       preparingFiles
     )
       return;
-    if (files.length && !agentControl(chat.backend, chat.agent_state, "media")) {
+    const deliverAgent = agents.find((agent) => agent.backend === chat.backend);
+    if (files.length && !agentControl(chat.backend, chat.agent_state, "media", deliverAgent)) {
       setError(t("This Agent does not support attachments.")); return;
     }
     if (delivery === "steer" && !agentControl(chat.backend, chat.agent_state, "steering")) delivery = "queue";
@@ -2658,7 +2661,7 @@ function App() {
       setDelivering(false);
     }
   }
-  const voiceAvailable = asr.ready && composerWritable && !remote.target && agentControl(backend, chat?.agent_state, "media");
+  const voiceAvailable = asr.ready && composerWritable && !remote.target;
   const voiceSendReady = voiceAvailable && !preparingFiles && !delivering &&
     (!!activeTurn || (!posting && selectedAvailable && permissions.ready));
   const chatSnapshot = useRef(chat);
@@ -3122,7 +3125,7 @@ function App() {
     }
   }
   async function addFiles(selected: File[]) {
-    if (!selected.length || preparingFiles || posting || !composerWritable || remote.target || !agentControl(backend, chat?.agent_state, "media"))
+    if (!selected.length || preparingFiles || posting || !composerWritable || remote.target || !mediaAvailable)
       return;
     const validation = validateAttachments([...filesRef.current, ...selected]);
     if (validation) {
@@ -3150,7 +3153,7 @@ function App() {
     }
   }
   const attachmentDrop = useAttachmentDrop(
-    composerWritable && !posting && !preparingFiles && !remote.target && agentControl(backend, chat?.agent_state, "media"),
+    composerWritable && !posting && !preparingFiles && !remote.target && mediaAvailable,
     addFiles,
     JSON.stringify([user?.id, project, chatID, draftVersion]),
     (message) => setError(t(message as MessageKey)),
@@ -4034,7 +4037,7 @@ function App() {
               }
               value={draft}
               disabled={!composerWritable || editingQueue || remote.busy}
-              onPaste={(event) => pasteAttachments(event, addFiles)}
+              onPaste={(event) => pasteAttachments(event, addFiles, mediaAvailable)}
               onChange={(e) => {
                 composerHistory.reset();
                 if (chatLibrary.open && (!chatLibrary.slash || !/^\/[^\s/]*$/.test(e.target.value))) chatLibrary.close();
@@ -4144,7 +4147,7 @@ function App() {
                   <ComposerInputModeButton voice={voiceMode} onClick={toggleVoiceMode} t={t} />
                 )}
                 <ComposerAttachmentTools
-                  enabled={composerWritable && !posting && !preparingFiles && !remote.target && agentControl(backend, chat?.agent_state, "media")}
+                  enabled={composerWritable && !posting && !preparingFiles && !remote.target && mediaAvailable}
                   context={JSON.stringify([user?.id, project, chatID, draftVersion])}
                   onFiles={addFiles}
                   onError={message => setError(t(message as MessageKey))}

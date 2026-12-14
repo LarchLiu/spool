@@ -29,12 +29,18 @@ test("原生来源在 metadata、SSE快照和导航中缺字段保留，null清�
   assert.equal(nativeHistoryStatusKey({ ...source, status: "pending" }), "Native history is waiting to sync");
 });
 
-test("第三方HTTP MCP单独协商，不根据旧mcp开放", () => {
+test("第三方HTTP MCP使用专属能力，空状态回退目录，已准备后以会话为准", () => {
+  const agent = { capabilities: { library_mcp: true } };
   assert.equal(libraryMCPAvailable(chat.backend, { capabilities: { mcp: true } }), false);
-  for (const partial of [{}, { capabilities: null }, { status: "ready" }])
-    assert.equal(libraryMCPAvailable(chat.backend, partial, { capabilities: { library_mcp: true } }), false);
+  for (const partial of [{}, { capabilities: null }]) {
+    assert.equal(libraryMCPAvailable(chat.backend, partial), false);
+    assert.equal(libraryMCPAvailable(chat.backend, partial, agent), true);
+  }
+  for (const capabilities of [undefined, null, {}, { mcp: true }, { library_mcp: false }])
+    assert.equal(libraryMCPAvailable(chat.backend, { status: "ready", capabilities }, agent), false);
+  assert.equal(libraryMCPAvailable(chat.backend, { status: "ready", capabilities: { library_mcp: true } }, { capabilities: { library_mcp: false } }), true);
   assert.equal(libraryMCPAvailable(chat.backend, { capabilities: { library_mcp: true } }), true);
-  assert.equal(libraryMCPAvailable(chat.backend, { status: "not_prepared", capabilities: { library_mcp: false } }, { capabilities: { library_mcp: true } }), true);
+  assert.equal(libraryMCPAvailable(chat.backend, { status: "not_prepared", capabilities: { library_mcp: false } }, agent), true);
   assert.deepEqual(optionalLibraryMCPIDs({ ids: ["http"] }, chat.backend), {});
   assert.deepEqual(optionalLibraryMCPIDs({ ids: [] }, chat.backend, true), { library_mcp_ids: [] });
   assert.deepEqual(optionalLibraryMCPIDs(null, chat.backend, true), {});

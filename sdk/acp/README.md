@@ -19,18 +19,20 @@
 
 ## 支持范围
 
-- `initialize`、`session/new`、文本 `session/prompt`、`session/cancel` notification。
+- `initialize`、`session/new`、多类型 `ContentBlock` `session/prompt`（`Prompt` / `PromptBlocks` / `PromptBlocksWithSubmission`）、`session/cancel` notification。
+- `ContentBlock` 支持 `text`、`image`、`audio`、`resource_link` 与 `resource`（`EmbeddedResource`），并按 `initialize` 返回的 `agentCapabilities.promptCapabilities`（`image`、`audio`、`embeddedContext`）做发送前能力门控；错误路径不回显 base64 payload。
 - Agent 能力、stdio／HTTP／SSE MCP union 参数、opaque session ID、stop reason 与结构化 RPC 错误。
 - `session/update`、工具部分更新、permission option 等协议类型，以及通用反向请求回调。
 - 计划替换／删除、受限子会话、会话间消息、标题、select／boolean／speed 配置、精确 usage 和认证状态的 typed API 与有界 session registry。
 - 显式 `UnstableClient`：quota、session/options、cursor、fork、rewind；不自动启用。
-- 有界逐行 JSON-RPC、串行写入、控制消息优先、有序通知／响应、异步反向请求、超时及连接清理。
+- 有界逐行 JSON-RPC、串行写入、控制消息优先、有序通知／响应、异步反向请求、超时及连接清理；`Limits.OutgoingMessageBytes` 允许独立于入站 `MessageBytes`（默认 2 MiB）配置出站单帧上限（未设置时沿用 `MessageBytes`）。
 
-这是手工维护的 **ACP v1 子集**，不是完整 schema SDK。媒体／资源内容保留原始 payload，但不自动读取或执行；fs／terminal、elicitation、Skills、steering 和交互式认证仍由宿主另行实现。低层 `Call`／`Notify` 能发送方法，不代表宿主已支持或授权该能力。
+这是手工维护的 **ACP v1 子集**，不是完整 schema SDK。媒体／资源内容提供 typed 发送与校验，不自动读取或执行任意路径；fs／terminal、elicitation、Skills、steering 和交互式认证仍由宿主另行实现。低层 `Call`／`Notify` 能发送方法，不代表宿主已支持或授权该能力。
 
 | 能力 | SDK | Spool 内部宿主 | 公共三端 UI |
 | --- | --- | --- | --- |
 | 文本、工具、审批、取消、多轮 | typed API／传输 | 已接线、自有持久历史 | 首批 Antigravity 入口已接线 |
+| 附件与媒体块（`image`/`resource_link`） | typed `ContentBlock`、能力门控与独立出站帧上限 | 通用 ACP 附件物化与分块发送（按 `promptCapabilities.image` 门控） | 按 `capabilities.media` 门控（未准备时回退 catalog） |
 | items／Markdown 计划、删除、usage | typed 更新／状态 | 内部结构化快照 | 专用 UI 未开放 |
 | 标题、select／boolean／speed | typed setter／状态 | 可信 Go 配置／调用 | 动态配置；rename 未开放 |
 | auth status／logout | 显式 typed 方法 | 仅按需 status，不自动登录／退出 | 安全的认证需要状态 |

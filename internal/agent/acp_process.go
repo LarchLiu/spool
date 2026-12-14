@@ -7,6 +7,7 @@ import (
 	"io"
 	"os/exec"
 	"sync"
+	"time"
 
 	"spool/sdk/acp"
 )
@@ -112,7 +113,7 @@ func startACPProcessWithLibrary(profile ACPProfile, binary, directory string, en
 	if p.observer != nil {
 		p.client.Capabilities.Subagents = &acp.Capability{}
 	}
-	p.connection = acp.NewConnection(reader, stdin, p.client.NotificationHandler(acp.Handler{Notification: p.notification, PrepareRequest: p.prepareRequest}), acp.Limits{})
+	p.connection = acp.NewConnection(reader, stdin, p.client.NotificationHandler(acp.Handler{Notification: p.notification, PrepareRequest: p.prepareRequest}), acp.Limits{OutgoingMessageBytes: 32 << 20, WriteTimeout: 30 * time.Second})
 	p.client.Connection = p.connection
 	stopDone := make(chan struct{})
 	var stopErr error
