@@ -5,7 +5,13 @@ export type Backend = "codex" | "claude" | `acp:${string}`;
 export type AgentCapabilities = { config?: boolean; config_catalog?: boolean; resume?: boolean; rename?: boolean; delete?: boolean; mcp?: boolean; media?: boolean; steering?: boolean; fork?: boolean; fork_from_reply?: boolean; history_bind?: boolean; library_mcp?: boolean; library_stdio?: boolean; library_sse?: boolean; library_skills?: boolean };
 export type ACPConfigOption = { id: string; name: string; description?: string; category?: string; type: string; current_value: string | boolean | null; options?: { value: string; name: string; group?: string; description?: string }[] };
 export type ACPConfigCatalog = { source: "confirmed" | "candidate" | "unavailable"; config_options: ACPConfigOption[]; scope?: string };
-export type ACPConfigSelection = { backend: Backend; scope?: string; values: Record<string, string | boolean> };
+export type ACPConfigSelection = {
+  backend: Backend;
+  scope?: string;
+  values: Record<string, string | boolean>;
+  // 仅本地记录本次草稿创建的聊天；目录指纹确认后才能迁移作用域。
+  adoption?: { identity: string; chatID: string; catalogScope: string };
+};
 export type AgentState = { status: string; connected: boolean; cleanup?: string; capabilities?: AgentCapabilities; config_options?: ACPConfigOption[]; error?: string; pending_approval?: ApprovalRequest };
 export type User = NamedPerson & {
   username: string;

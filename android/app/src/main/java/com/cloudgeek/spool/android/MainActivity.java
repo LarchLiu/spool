@@ -221,24 +221,33 @@ public final class MainActivity extends Activity {
     private NativePermissionMenu permissionMenu;
     private NativeAgentConfigMenu acpModelMenu, acpPermissionMenu;
     private NativePopover acpPermissionPopover;
-    private final NativeAcpConfigController acpConfig = new NativeAcpConfigController(new NativeAcpConfigController.Host() {
+    private String acpPreviewBackend = "";
+    private NativeAgentConfigMenu acpPreviewMenu;
+    private NativeAcpConfigController.ReadScope acpPreviewMenuScope;
+    private Client acpPreviewOwner;
+    private final NativeAcpConfigController acpConfig = newACPController(false);
+    private final NativeAcpConfigController acpPreview = newACPController(true);
+
+    private NativeAcpConfigController newACPController(boolean preview) {
+        return new NativeAcpConfigController(new NativeAcpConfigController.Host() {
         @Override public Handler main() { return main; }
         @Override public java.util.concurrent.Executor io() { return io; }
         @Override public Client client() { return client; }
         @Override public String csrf() { return csrf; }
         @Override public String locale() { return MainActivity.this.locale(); }
         @Override public String t(String key) { return ui.t(key); }
-        @Override public String backend() { return backend; }
+        @Override public String backend() { return preview ? acpPreviewBackend : backend; }
         @Override public String projectID() { return projectID; }
         @Override public String chatID() { return chatID; }
+        @Override public String directoryChatID() { return acpDirectoryChatID(backend()); }
         @Override public boolean hasUser() { return user != null; }
-        @Override public boolean canReadDirectory() { return canReadACPDirectory(); }
-        @Override public boolean canConfigureBase() {
-            return NativeAgentPresentation.isACP(backend) && writable() && selectedAgentAvailable() && !busy
-                    && !delivering() && NativeChatState.runningTurn(chat) == null;
+        @Override public boolean canReadDirectory() {
+            return canReadACPDirectory(backend()) && (!preview || modelPopover != null && modelPopover.isShowing()
+                    && canPreviewACP(backend()));
         }
-        @Override public NativeAcpConfigController.ReadScope readScope() { return acpReadScope(); }
-        @Override public JSONObject currentState() { return currentACPState(); }
+        @Override public boolean canConfigureBase() { return !preview && canConfigureACP(backend); }
+        @Override public NativeAcpConfigController.ReadScope readScope() { return acpReadScope(backend()); }
+        @Override public JSONObject currentState() { return currentACPState(backend()); }
         @Override public NativeAcpConfigController.DraftChoices draft() { return MainActivity.this.draft().acp; }
         @Override public void touchDraft() { MainActivity.this.touchDraft(MainActivity.this.draft()); }
         @Override public Object decodeResponse(String raw) throws Exception { return MainActivity.this.decodeResponse(raw); }
@@ -256,7 +265,8 @@ public final class MainActivity extends Activity {
         @Override public void updateComposer() { MainActivity.this.updateComposer(); }
         @Override public void bindMenus() { bindACPMenu(); }
         @Override public void expire() { MainActivity.this.expire(); }
-    });
+        });
+    }
     private boolean permissionLoading, permissionFailed, permissionSaving;
     private int permissionSaveAuth, permissionSaveGeneration;
     private int permissionRequest;
@@ -1043,6 +1053,7 @@ public final class MainActivity extends Activity {
         if (voicePlayer != null) voicePlayer.stop(VOICE_PREVIEW_KEY);
         closeVoiceQueueEditor();
         clearSidebarPreparation();
+        disposeModelMenu();
         if (ui != null) ui.dismissMenus();
         if (remoteAgents != null) remoteAgents.suspend();
         closeAvatarPicker();
@@ -2846,6 +2857,7 @@ public final class MainActivity extends Activity {
     }
 
     private void deferWorkspacePage() {
+        disposeModelMenu();
         sidebarPageDeferred = true;
         composer = null; composerView = null; composerDock = null;
         modelMenu = null; modelPopover = null; workspaceHeader = null;
@@ -4773,41 +4785,135 @@ public final class MainActivity extends Activity {
         showModelMenu();
     }
 
+    private void clearACPPreview() {
+        acpPreviewBackend = ""; acpPreviewMenu = null; acpPreviewMenuScope = null; acpPreviewOwner = null;
+        acpPreview.suspendDirectory(); acpPreview.directory = null; acpPreview.directoryScope = null; acpPreview.directoryError = "";
+    }
+
+    private void disposeModelMenu() {
+        if (modelPopover != null) modelPopover.dismiss();
+        clearACPPreview();
+        modelMenu = null; modelPopover = null; acpModelMenu = null;
+    }
+
+    private boolean modelBackendCompatible(String targetBackend) {
+        return chatID.isEmpty() || chat != null && chatID.equals(chat.optString("id"))
+                && NativeAgentPresentation.compatibleBackend(chat.optString("backend"), targetBackend);
+    }
+
+    private boolean guardModelBackend(String targetBackend) {
+        if (modelBackendCompatible(targetBackend)) return true;
+        goalError = ui.t("Chat session changed. Try again."); updateComposer(); return false;
+    }
+
     private void showModelMenu() {
+        disposeModelMenu();
         NativePopover menu = NativePopover.model(ui);
         NativeAgentModelMenu[] content = new NativeAgentModelMenu[1];
         content[0] = new NativeAgentModelMenu(ui, agents,
-                new NativeModelSelection(backend, model, effort), chat == null ? "" : chat.optString("backend"), false, modelSelectionMemory, next -> {
-                    if (chat != null && !canCreateInProject() && !next.backend.equals(chat.optString("backend"))) {
-                        NativeModelSelection original = NativeModelSelection.chat(agents, chat);
-                        backend = original.backend;
-                        model = original.model;
-                        effort = original.effort;
-                        content[0].bind(original);
-                        updateComposer();
-                        return;
-                    }
-                    boolean changedBackend = !backend.equals(next.backend);
-                    backend = next.backend;
-                    model = next.model;
-                    effort = next.effort;
-                    if (changedBackend) {
-                        invalidatePermissions();
-                        permission = "";
-                        loadPermissions();
-                    }
-                    if (changedBackend) {
-                        acpModelMenu = newACPMenu(menu, NativeAcpConfig.Partition.MODEL);
-                        content[0].bindACPSettings(acpModelMenu);
-                    }
-                    updateComposer();
+                new NativeModelSelection(backend, model, effort), chatID.isEmpty() ? "" : chat == null ? backend : chat.optString("backend"),
+                false, modelSelectionMemory, next -> {
+                    if (!applyModelSelection(next, null, null)) content[0].bind(new NativeModelSelection(backend, model, effort));
                 });
         menu.content.addView(content[0], new LinearLayout.LayoutParams(-1, -2));
         modelMenu = content[0];
         modelPopover = menu;
         acpModelMenu = newACPMenu(menu, NativeAcpConfig.Partition.MODEL);
         modelMenu.bindACPSettings(acpModelMenu);
+        modelMenu.previewACP(this::previewACP);
+        menu.dismissed = () -> {
+            if (modelPopover == menu) clearACPPreview();
+            if (modelButton != null && modelButton.isAttachedToWindow()) modelButton.requestFocus();
+        };
         menu.show(modelButton, true);
+        if (!acpPreviewBackend.isEmpty()) acpPreview.ensureDirectory();
+    }
+
+    private boolean applyModelSelection(NativeModelSelection next, JSONObject catalog, JSONObject settings) {
+        JSONObject agent = agentByBackend(next.backend);
+        if (!modelBackendCompatible(next.backend) || !writable() || busy || delivering() || NativeChatState.runningTurn(chat) != null
+                || agent == null || !NativeAgentPresentation.available(agent)) return false;
+        boolean restoring = !chatID.isEmpty() && chat != null && next.backend.equals(chat.optString("backend")) && !modelBackendCompatible(backend);
+        if (restoring) {
+            // 修复旧的本地漂移只恢复聊天自身选择，不依赖创建权限，也不接收异源目录或设置。
+            if (catalog != null || settings != null) return false;
+            next = NativeModelSelection.chat(agents, chat);
+        }
+        if (chat != null && !canCreateInProject() && !next.backend.equals(chat.optString("backend"))
+                || !restoring && !backend.equals(next.backend) && NativeAgentPresentation.isACP(next.backend) && !canPreviewACP(next.backend)
+                || catalog != null && (!chatID.isEmpty() || !"candidate".equals(catalog.optString("source")))) return false;
+        boolean changedBackend = !backend.equals(next.backend);
+        String oldBackend = backend, oldModel = model, oldEffort = effort;
+        backend = next.backend; model = next.model; effort = next.effort;
+        if (catalog != null && !acpConfig.importPreview(acpReadScope(), catalog, settings)) {
+            backend = oldBackend; model = oldModel; effort = oldEffort; return false;
+        }
+        if (changedBackend) {
+            invalidatePermissions(); permission = ""; loadPermissions();
+            if (modelMenu != null && modelPopover != null) {
+                acpModelMenu = newACPMenu(modelPopover, NativeAcpConfig.Partition.MODEL);
+                modelMenu.bindACPSettings(acpModelMenu);
+            }
+        }
+        if ((catalog != null || restoring) && modelMenu != null) modelMenu.bind(next);
+        updateComposer();
+        return true;
+    }
+
+    private void previewACP(String targetBackend) {
+        clearACPPreview();
+        if (modelMenu == null) return;
+        if (targetBackend.isEmpty() || !canPreviewACP(targetBackend) || !canReadACPDirectory(targetBackend)) {
+            modelMenu.bindACPPreview("", null); return;
+        }
+        acpPreviewBackend = targetBackend;
+        final NativeAcpConfigController.ReadScope scope = acpReadScope(targetBackend);
+        final Client owner = client;
+        acpPreviewMenuScope = scope; acpPreviewOwner = owner;
+        final NativeAgentModelMenu menu = modelMenu;
+        acpPreviewMenu = new NativeAgentConfigMenu(ui, modelPopover, targetBackend, NativeAcpConfig.Partition.MODEL, null, false,
+                new NativeAgentConfigMenu.Actions() {
+                    private boolean current() {
+                        return owner == client && menu == modelMenu && modelPopover != null && modelPopover.isShowing()
+                                && targetBackend.equals(acpPreviewBackend) && scope.equals(acpReadScope(targetBackend))
+                                && canPreviewACP(targetBackend) && canReadACPDirectory(targetBackend);
+                    }
+                    private boolean ready() {
+                        return current() && acpPreview.directory != null && scope.equals(acpPreview.directoryScope)
+                                && "candidate".equals(acpPreview.directory.optString("source"));
+                    }
+                    public void change(JSONObject settings, java.util.function.Consumer<Exception> done) {
+                        if (!ready()) {
+                            done.accept(new IOException(ui.t("Chat session changed. Try again."))); return;
+                        }
+                        // 只导入明确选择的真实 ID；浏览不改变草稿或权限选择。
+                        JSONObject choices = NativeChatState.copy(acpPreview.choices());
+                        settings.keys().forEachRemaining(id -> NativeChatState.put(choices, id, settings.opt(id)));
+                        boolean applied = applyModelSelection(new NativeModelSelection(targetBackend, "", ""), acpPreview.directory, choices);
+                        done.accept(applied ? null : new IOException(ui.t("Chat session changed. Try again.")));
+                    }
+                    public void resetDraft(String id, java.util.function.Consumer<Exception> done) {
+                        if (!ready()) { done.accept(new IOException(ui.t("Chat session changed. Try again."))); return; }
+                        JSONObject choices = NativeChatState.copy(acpPreview.choices()); choices.remove(id);
+                        done.accept(applyModelSelection(new NativeModelSelection(targetBackend, "", ""), acpPreview.directory,
+                                choices) ? null : new IOException(ui.t("Chat session changed. Try again.")));
+                    }
+                    public void retry() { if (current()) acpPreview.loadDirectory(); }
+                }, MainActivity.this::toast);
+        acpPreviewMenu.modelChoicesOnly();
+        acpPreview.ensureDirectory();
+        bindACPPreview();
+    }
+
+    private void bindACPPreview() {
+        if (acpPreviewMenu == null || modelMenu == null || acpPreviewBackend.isEmpty()) return;
+        if (acpPreviewOwner != client || !acpReadScope(acpPreviewBackend).equals(acpPreviewMenuScope)
+                || !canPreviewACP(acpPreviewBackend) || !canReadACPDirectory(acpPreviewBackend)) {
+            previewACP(acpPreviewBackend); return;
+        }
+        acpPreviewMenu.bind(currentACPState(acpPreviewBackend), acpPreview.directory, acpPreview.choices(), acpPreview.directoryLoading, acpPreview.directoryError,
+                canPreviewACP(acpPreviewBackend) && canReadACPDirectory(acpPreviewBackend));
+        modelMenu.bindACPPreview(acpPreviewBackend, acpPreviewMenu);
     }
 
     private void showACPSettings() {
@@ -4816,48 +4922,65 @@ public final class MainActivity extends Activity {
         acpPermissionMenu = newACPMenu(menu, NativeAcpConfig.Partition.PERMISSION);
         menu.content.addView(acpPermissionMenu, new LinearLayout.LayoutParams(-1, -2));
         acpPermissionPopover = menu;
+        menu.dismissed = () -> { if (permissionButton != null && permissionButton.isAttachedToWindow()) permissionButton.requestFocus(); };
         menu.show(permissionButton, true);
     }
 
-    private JSONObject currentACPState() {
-        return chat != null && chatID.equals(chat.optString("id")) && backend.equals(chat.optString("backend")) ? chat.optJSONObject("agent_state") : null;
+    private JSONObject currentACPState() { return currentACPState(backend); }
+
+    private JSONObject currentACPState(String targetBackend) {
+        return chat != null && chatID.equals(chat.optString("id")) && targetBackend.equals(chat.optString("backend")) ? chat.optJSONObject("agent_state") : null;
     }
 
-    private NativeAcpConfigController.ReadScope acpReadScope() {
+    private NativeAcpConfigController.ReadScope acpReadScope() { return acpReadScope(backend); }
+
+    private NativeAcpConfigController.ReadScope acpReadScope(String targetBackend) {
         JSONObject selected = new JSONObject(), project = chatProject();
-        for (int i = 0; i < agents.length(); i++) if (backend.equals(at(agents, i).optString("backend"))) { selected = at(agents, i); break; }
+        for (int i = 0; i < agents.length(); i++) if (targetBackend.equals(at(agents, i).optString("backend"))) { selected = at(agents, i); break; }
         JSONObject history = chat == null ? null : chat.optJSONObject("native_history");
         JSONObject workspace = fileState != null && fileState.project.equals(projectID) && fileState.chat.equals(chatID)
                 ? fileState.latestWorkspace : null;
         NativeAcpConfigController.Group group = new NativeAcpConfigController.Group(
-                authEpoch, serverProfiles.selected, user == null ? "" : user.optString("id"), projectID, chatID, backend);
+                authEpoch, serverProfiles.selected, user == null ? "" : user.optString("id"), projectID, chatID, targetBackend);
         NativeAcpConfigController.Context context = new NativeAcpConfigController.Context(
                 group, selected.optString("version"), selected.optString("profile_id"), selected.optString("config_revision"),
                 project == null ? "" : project.optString("path"), project == null ? "" : project.optString("directory_revision"),
                 chat == null ? "" : chat.optString("cwd"), chat == null ? "" : chat.optString("worktree_path"),
                 workspace == null ? "" : workspace.optString("path"), history == null ? "" : history.optString("source_id"));
-        return new NativeAcpConfigController.ReadScope(permissionScope(), context);
+        String readRevision = generation + "\n" + authEpoch + "\n" + selectionEpoch + "\n" + projectID + "\n" + chatID + "\n" + targetBackend;
+        return new NativeAcpConfigController.ReadScope(readRevision, context);
     }
 
-    private boolean canReadACPDirectory() {
-        if (!NativeAgentPresentation.isACP(backend) || !foreground || destroyed || routeLoginRequired || user == null
-                || client == null || projectID.isEmpty() || chatProject() == null || !selectedAgentAvailable()) return false;
-        // 目录能力是可选声明；旧服务端绝不能收到新接口请求。
-        for (int i = 0; i < agents.length(); i++) {
-            JSONObject agent = at(agents, i), capabilities = agent.optJSONObject("capabilities");
-            if (backend.equals(agent.optString("backend"))) return capabilities != null && capabilities.optBoolean("config_catalog");
-        }
-        return false;
+    private String acpDirectoryChatID(String targetBackend) {
+        // 原生聊天不是 ACP 会话，读取目标目录时只传项目作用域。
+        return chat != null && targetBackend.equals(chat.optString("backend")) ? chatID : "";
     }
 
-    private void ensureACPDirectory() { acpConfig.ensureDirectory(); }
+    private boolean canConfigureACP(String targetBackend) {
+        return NativeAgentPresentation.isACP(targetBackend) && writable() && agentByBackend(targetBackend) != null && NativeAgentPresentation.available(agentByBackend(targetBackend))
+                && !busy && !delivering() && NativeChatState.runningTurn(chat) == null;
+    }
+
+    private boolean canPreviewACP(String targetBackend) {
+        return chatID.isEmpty() && canConfigureACP(targetBackend) && !acpConfig.saving() && canCreateInProject();
+    }
+
+    private boolean canReadACPDirectory(String targetBackend) {
+        if (!NativeAgentPresentation.isACP(targetBackend) || !foreground || destroyed || routeLoginRequired || user == null
+                || client == null || projectID.isEmpty() || chatProject() == null
+                || agentByBackend(targetBackend) == null || !NativeAgentPresentation.available(agentByBackend(targetBackend))) return false;
+        // 目录能力是可选声明；未知/旧服务端能力必须 fail closed。
+        JSONObject capabilities = agentByBackend(targetBackend).optJSONObject("capabilities");
+        return capabilities != null && Boolean.TRUE.equals(capabilities.opt("config_catalog"));
+    }
+
+    private void ensureACPDirectory() {
+        acpConfig.ensureDirectory();
+        if (!acpPreviewBackend.isEmpty()) acpPreview.ensureDirectory();
+    }
 
     private NativeAgentConfigMenu newACPMenu(NativePopover menu, NativeAcpConfig.Partition partition) {
         final NativeAcpConfigController.ReadScope scope = acpReadScope();
-        menu.dismissed = () -> {
-            View anchor = partition == NativeAcpConfig.Partition.PERMISSION ? permissionButton : modelButton;
-            if (anchor != null && anchor.isAttachedToWindow()) anchor.requestFocus();
-        };
         NativeAgentConfigMenu result = new NativeAgentConfigMenu(ui, menu, backend, partition, currentACPState(), acpConfig.canConfigure(),
                 new NativeAgentConfigMenu.Actions() {
                     public void change(JSONObject settings, java.util.function.Consumer<Exception> done) {
@@ -4883,6 +5006,7 @@ public final class MainActivity extends Activity {
     }
 
     private void bindACPMenu() {
+        if (modelPopover != null && modelPopover.isShowing()) bindACPPreview();
         if (modelPopover != null && modelPopover.isShowing() && acpModelMenu != null) {
             bindACPMenu(acpModelMenu, NativeAcpConfig.Partition.MODEL);
             if (modelMenu != null) modelMenu.refreshACPSettings();
@@ -5129,7 +5253,7 @@ public final class MainActivity extends Activity {
         permissionRead = null;
     }
 
-    private void suspendACPDirectory() { acpConfig.suspendDirectory(); }
+    private void suspendACPDirectory() { acpConfig.suspendDirectory(); acpPreview.suspendDirectory(); }
 
     private void suspendPermissionReads() {
         if (permissionRead == null && permissionRetry == null && !permissionFailed) return;
@@ -5765,6 +5889,7 @@ public final class MainActivity extends Activity {
         final NativeAcpConfigController.DraftScope configScope = acpConfig.draftScope();
         final VoiceOptions options = reuseUnadopted ? voice.unadoptedChatOptions
                 : new VoiceOptions(active == null ? backend : chat.optString("backend", backend), model, effort, permission, configChoices);
+        if (active == null && !guardModelBackend(options.backend())) return false;
         final Client captured = client;
         final int token = generation, session = authEpoch;
         final String invalidResponse = ui.t("The server returned an invalid response");
@@ -6212,7 +6337,7 @@ public final class MainActivity extends Activity {
             return;
         }
         if (busy || chat != null && chat.optString("status").equals("running")) return;
-        if (!selectedAgentAvailable()) return;
+        if (!selectedAgentAvailable() || !guardModelBackend(backend)) return;
         captureDraft();
         final Draft submitted = draft();
         if (NativeGoalCommand.trim(submitted.text).isEmpty() && submitted.files.isEmpty()) return;

@@ -24,7 +24,7 @@ final class NativeAgentConfigMenu extends LinearLayout {
     private final Consumer<Exception> failed;
     private final NativePopover popover;
     private JSONObject state, directory, draft = new JSONObject();
-    private boolean busy, enabled, loading, stale;
+    private boolean busy, enabled, loading, stale, externalModelChoices, modelChoicesOnly;
     LinearLayout modelChoicesHost;
     private String operationError = "", error = "", shown = "";
 
@@ -67,9 +67,12 @@ final class NativeAgentConfigMenu extends LinearLayout {
 
     /** Lets NativeAgentModelMenu own the container where ACP model rows render without cross-tree reparenting. */
     void renderModelChoicesInto(LinearLayout host) {
-        modelChoicesHost = host;
+        externalModelChoices = true; modelChoicesHost = host;
         render();
     }
+
+    /** 预览隐藏思考等级；模型、速度和其他设置均在右侧目录列。 */
+    void modelChoicesOnly() { modelChoicesOnly = true; render(); }
 
     private JSONArray options() { return NativeAcpConfig.partitionOptions(backend, partition, state, directory); }
 
@@ -152,7 +155,7 @@ final class NativeAgentConfigMenu extends LinearLayout {
         if (!operationError.isEmpty()) addView(ui.text(operationError, 12, ui.error));
         if (state != null) {
             if ("auth_required".equals(state.optString("status"))) addView(ui.text(ui.t("Agent authentication required"), 12, ui.muted));
-            if (!state.optString("error").isEmpty()) addView(ui.text(state.optString("error"), 12, ui.error));
+            // 准备／执行失败由原操作反馈，不能当成模型或权限目录的错误重复展示。
         }
         if (stale) {
             addView(ui.text(ui.t(partition == NativeAcpConfig.Partition.PERMISSION
@@ -161,8 +164,8 @@ final class NativeAgentConfigMenu extends LinearLayout {
             resetRow(ui.t(partition == NativeAcpConfig.Partition.PERMISSION ? "Clear selection" : "Agent default"), null);
         }
         if (options.length() == 0) {
-            if (partition != NativeAcpConfig.Partition.PERMISSION) heading(ui.t("Agent default"));
-            addView(ui.text(ui.t("Configuration not discovered yet"), 12, ui.muted));
+            if (!externalModelChoices && partition != NativeAcpConfig.Partition.PERMISSION) heading(ui.t("Agent default"));
+            if (!loading) addView(ui.text(ui.t("Configuration not discovered yet"), 12, ui.muted));
         } else {
             for (int i = 0; i < options.length(); i++) {
                 JSONObject option = options.optJSONObject(i);
@@ -172,11 +175,14 @@ final class NativeAgentConfigMenu extends LinearLayout {
                     if (options.length() > 1) heading(option.optString("name", id));
                     choices(this, option, false, false);
                 } else if (category.equals("model") && "select".equals(option.optString("type"))) {
-                    LinearLayout target = modelChoicesHost != null ? modelChoicesHost : this;
+                    LinearLayout target = externalModelChoices ? modelChoicesHost : this;
+                    if (target == null) continue;
                     choices(target, option, true, false);
                     Object current = current(option);
                     if (NativeAcpConfig.typed(option, current) && NativeAcpConfig.choiceIndex(option, current) < 0)
                         addView(ui.text(NativeAcpConfig.choiceLabel(ui, option, current), 11, ui.muted));
+                } else if (modelChoicesOnly && category.equals("thought_level")) {
+                    continue;
                 } else if (category.equals("thought_level")) {
                     thinking(option);
                 } else {
@@ -235,7 +241,7 @@ final class NativeAgentConfigMenu extends LinearLayout {
                 String group = choice.optString("group");
                 if (!group.equals(previousGroup) && !group.isEmpty()) {
                     TextView heading = ui.text(group, 11, ui.muted);
-                    heading.setPadding(ui.dp(model ? 28 : 8), ui.dp(10), ui.dp(8), ui.dp(6)); target.addView(heading);
+                    heading.setPadding(ui.dp(model ? 10 : 8), ui.dp(10), ui.dp(8), ui.dp(6)); target.addView(heading);
                 }
                 previousGroup = group;
                 choice(target, option, choice.optString("name", choice.optString("value")), choice.optString("description"), choice.optString("value"), model);

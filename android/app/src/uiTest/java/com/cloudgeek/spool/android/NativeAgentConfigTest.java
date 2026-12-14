@@ -333,8 +333,10 @@ public class NativeAgentConfigTest {
         try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(false)) {
             h.set("agents", new JSONArray("[{backend:'acp:antigravity',version:'one',enabled:true,installed:true,capabilities:{config_catalog:true},catalog:{models:[{model:'legacy'}]}}]"));
             h.call("showModelMenu"); row(h.get("modelMenu"), "Agent default").performClick();
-            assertEquals("acp:antigravity", h.<String>get("backend")); assertEquals(1, h.io.jobs.size());
-            MainActivityGoalTest.ShadowClient.response = response(candidate()); h.io.run();
+            assertEquals("acp:antigravity", h.<String>get("backend"));
+            // 点击明确默认并切换到当前 Agent 读取器时，取消仍在队列中的预览。
+            assertTrue(MainActivityGoalTest.ShadowClient.canceledReads.contains(MainActivityGoalTest.ShadowClient.reads.get(0)));
+            MainActivityGoalTest.ShadowClient.response = response(candidate()); complete(h);
             h.<NativePopover>get("modelPopover").dismiss(); h.call("showModelMenu"); h.<NativePopover>get("modelPopover").dismiss();
             assertTrue(h.io.jobs.isEmpty()); assertNull(h.get("chat")); assertEquals("", h.<String>get("chatID"));
             assertTrue(MainActivityGoalTest.ShadowClient.calls.stream().allMatch(call -> call.get(0).equals("GET")));
@@ -349,14 +351,338 @@ public class NativeAgentConfigTest {
             catalogAgent(h, true);
             h.<JSONArray>get("agents").put(new JSONObject("{backend:'codex',enabled:true,installed:true,catalog:{models:[]}}"));
             h.call("showModelMenu"); NativeAgentModelMenu menu = h.get("modelMenu");
-            assertTrue(row(menu.catalog, "Agent default").isSelected()); assertTrue(hasRow(menu.catalog, "CLI default"));
+            assertTrue(row(menu.catalog, "Agent default").isSelected()); assertFalse(hasRow(menu.catalog, "CLI default"));
             MainActivityGoalTest.ShadowClient.response = response(candidate()); h.io.run();
             assertEquals("config:actual/model:default", row(menu.catalog, "Agent default").getTag());
-            assertTrue(hasRow(menu.catalog, "CLI default"));
             assertTrue(hasRow(menu.catalog, "Real model")); assertFalse(hasRow(menu, "Agent model"));
+            menu.agentRail.findViewWithTag("agent-tab:codex").performClick();
+            assertTrue(hasRow(menu.catalog, "CLI default"));
+            menu.agentRail.findViewWithTag("agent-tab:acp:antigravity").performClick();
+            assertTrue(hasRow(menu.catalog, "Real model"));
             assertTrue(MainActivityGoalTest.ShadowClient.calls.stream().allMatch(call -> call.get(0).equals("GET")));
             acpConfig(h).directory = new JSONObject("{source:'unavailable',config_options:[]}"); h.call("updateComposer");
             assertTrue(row(menu.catalog, "Agent default").isSelected());
+        }
+    }
+
+    private NativeAgentModelMenu previewAgent(MainActivityGoalTest.Harness h) throws Exception {
+        h.<JSONArray>get("agents").put(new JSONObject("{backend:'acp:antigravity',version:'one',profile_id:'agy',config_revision:'r1',enabled:true,installed:true,capabilities:{config_catalog:true}}"));
+        h.call("showModelMenu");
+        NativeAgentModelMenu menu = h.get("modelMenu");
+        menu.agentRail.findViewWithTag("agent-tab:acp:antigravity").performClick();
+        return menu;
+    }
+
+    @Test @Config(shadows = {MainActivityGoalTest.ShadowClient.class, MainActivityGoalTest.ShadowSeq.class})
+    @GraphicsMode(GraphicsMode.Mode.NATIVE) @LooperMode(LooperMode.Mode.PAUSED)
+    public void browsingCachedAcpThenChoosingRealModelSwitchesOnceAndImportsAllPartitions() throws Exception {
+        for (String backend : new String[] {"codex", "claude"}) {
+            try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(false)) {
+                h.set("backend", backend); h.set("model", "native-model"); h.set("effort", "high");
+                h.<JSONArray>get("agents").getJSONObject(0).put("backend", backend);
+                h.set("permission", "ask"); h.composer().input.setText("Keep this message");
+                NativeAgentModelMenu menu = previewAgent(h);
+                assertEquals(backend, h.<String>get("backend")); assertEquals("native-model", h.<String>get("model"));
+                assertEquals("high", h.<String>get("effort")); assertEquals("ask", h.<String>get("permission"));
+                assertTrue(h.io.jobs.size() == 1); assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty());
+                MainActivityGoalTest.ShadowClient.response = response(mixedCandidate().put("scope", "target-project-scope")); h.io.run();
+                assertEquals("/api/agents/config?project_id=project-one&backend=acp%3Aantigravity", MainActivityGoalTest.ShadowClient.calls.get(0).get(1));
+                assertTrue(hasRow(menu.catalog, "Real model")); assertFalse(hasRow(menu.catalog, "Plan execution"));
+                assertFalse(hasRow(menu.catalog, "Off")); assertFalse(hasRow(menu, "Off"));
+                assertTrue(views(menu.catalog, View.class).contains(h.get("acpPreviewMenu")));
+                assertEquals(backend, h.<String>get("backend")); assertEquals("ask", h.<String>get("permission"));
+                assertTrue(org.robolectric.util.ReflectionHelpers.<NativeAcpConfigController.DraftChoices>getField(
+                        org.robolectric.util.ReflectionHelpers.callInstanceMethod(h.activity, "draft"), "acp").isEmpty());
+                row(menu.catalog, "Real model").performClick();
+                assertEquals("acp:antigravity", h.<String>get("backend")); assertEquals("", h.<String>get("model"));
+                assertEquals("real-model", choices(h).getString("actual/model")); assertFalse(acpConfig(h).stale());
+                assertEquals("target-project-scope", acpConfig(h).catalogScope());
+                assertTrue(h.io.jobs.isEmpty()); assertEquals(1, MainActivityGoalTest.ShadowClient.calls.size());
+                NativeAgentConfigMenu current = h.get("acpModelMenu");
+                assertSame(row(menu.catalog, "Real model").getParent(), current.modelChoicesHost);
+                assertFalse(views(current, View.class).contains(row(menu.catalog, "Real model")));
+                row(current, "Off").performClick(); selectPermissions(h);
+                assertEquals("real-model", choices(h).getString("actual/model")); assertFalse(choices(h).getBoolean("actual/thought"));
+                assertEquals("plan", choices(h).getString("mode")); assertFalse(choices(h).getBoolean("actual/permission"));
+                assertFalse(acpConfig(h).stale()); assertEquals("Keep this message", h.composer().input.getText().toString());
+                assertTrue(MainActivityGoalTest.ShadowClient.calls.stream().allMatch(call -> call.get(0).equals("GET")));
+                assertTrue(h.io.jobs.isEmpty()); assertNull(h.get("chat"));
+            }
+        }
+    }
+
+    @Test @Config(shadows = {MainActivityGoalTest.ShadowClient.class, MainActivityGoalTest.ShadowSeq.class})
+    @GraphicsMode(GraphicsMode.Mode.NATIVE) @LooperMode(LooperMode.Mode.PAUSED)
+    public void realChatBackendBoundaryDoesNotDependOnTurnsAndCannotBeBypassedByApply() throws Exception {
+        for (String actual : new String[] {"codex", "claude", "acp:antigravity", "acp:other"})
+            for (boolean turns : new boolean[] {false, true}) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+                JSONArray agents = new JSONArray();
+                for (String target : new String[] {"codex", "claude", "acp:antigravity", "acp:other"})
+                    agents.put(new JSONObject().put("backend", target).put("enabled", true).put("installed", true));
+                h.set("agents", agents); h.set("backend", actual);
+                h.<JSONObject>get("chat").put("backend", actual);
+                if (turns) h.<JSONObject>get("chat").getJSONArray("turns").put(new JSONObject("{id:'old',status:'completed'}"));
+                h.call("showModelMenu"); NativeAgentModelMenu menu = h.get("modelMenu");
+                for (String target : new String[] {"codex", "claude", "acp:antigravity", "acp:other"}) {
+                    boolean compatible = actual.equals(target) || NativeAgentPresentation.nativeAgent(actual) && NativeAgentPresentation.nativeAgent(target);
+                    View tab = menu.agentRail.findViewWithTag("agent-tab:" + target);
+                    assertEquals(actual + "/" + target + "/" + turns, compatible, tab.isEnabled());
+                    if (!compatible) {
+                        tab.performClick(); assertEquals(actual, h.<String>get("backend"));
+                        assertFalse(apply(h, target, null, null)); assertEquals(actual, h.<String>get("backend"));
+                    }
+                }
+                assertNull(h.get("acpPreviewMenu")); assertTrue(h.io.jobs.isEmpty()); assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty());
+            }
+    }
+
+    private boolean apply(MainActivityGoalTest.Harness h, String backend, JSONObject catalog, JSONObject settings) {
+        return org.robolectric.util.ReflectionHelpers.callInstanceMethod(h.activity, "applyModelSelection",
+                org.robolectric.util.ReflectionHelpers.ClassParameter.from(NativeModelSelection.class, new NativeModelSelection(backend, "", "")),
+                org.robolectric.util.ReflectionHelpers.ClassParameter.from(JSONObject.class, catalog),
+                org.robolectric.util.ReflectionHelpers.ClassParameter.from(JSONObject.class, settings));
+    }
+
+    @Test @Config(shadows = {MainActivityGoalTest.ShadowClient.class, MainActivityGoalTest.ShadowSeq.class})
+    @GraphicsMode(GraphicsMode.Mode.NATIVE) @LooperMode(LooperMode.Mode.PAUSED)
+    public void nativeAgentSwitchAndBackKeepsTheExplicitModelRatherThanRestoringChatDefaults() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            h.<JSONArray>get("agents").put(new JSONObject("{backend:'claude',enabled:true,installed:true}"));
+            h.<JSONObject>get("chat").put("model", "chat-model");
+            assertTrue(apply(h, "claude", null, null)); assertTrue(apply(h, "codex", null, null));
+            assertEquals("codex", h.<String>get("backend")); assertEquals("", h.<String>get("model"));
+        }
+    }
+
+    @Test @Config(shadows = {MainActivityGoalTest.ShadowClient.class, MainActivityGoalTest.ShadowSeq.class})
+    @GraphicsMode(GraphicsMode.Mode.NATIVE) @LooperMode(LooperMode.Mode.PAUSED)
+    public void restoringDriftedSelectionUsesChatValuesWithoutCreateOrPreviewImport() throws Exception {
+        for (String actual : new String[] {"codex", "acp:antigravity"}) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            h.set("agents", new JSONArray("[{backend:'codex',enabled:true,installed:true},{backend:'acp:antigravity',enabled:true,installed:true}]"));
+            h.<JSONObject>get("chat").put("backend", actual).put("model", "saved").put("reasoning_effort", "high");
+            h.<JSONArray>get("projects").getJSONObject(0).put("can_create", false);
+            String drifted = actual.equals("codex") ? "acp:antigravity" : "codex";
+            h.set("backend", drifted); h.set("model", "wrong"); h.call("showModelMenu");
+            assertFalse(apply(h, actual, candidate(), new JSONObject("{'actual/model':'real-model'}")));
+            assertEquals(drifted, h.<String>get("backend"));
+            NativeAgentModelMenu menu = h.get("modelMenu");
+            menu.agentRail.findViewWithTag("agent-tab:" + actual).performClick();
+            row(menu.catalog, actual.equals("codex") ? "CLI default" : "Agent default").performClick();
+            assertEquals(actual, h.<String>get("backend"));
+            assertEquals(actual.equals("codex") ? "saved" : "", h.<String>get("model"));
+            assertNull(acpConfig(h).directory); assertNull(h.get("acpPreviewMenu")); assertEquals(0, choices(h).length());
+            assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty());
+            h.set("backend", drifted); h.<JSONObject>get("chat").put("can_edit", false);
+            assertFalse(apply(h, actual, null, null));
+            h.<JSONObject>get("chat").put("can_edit", true);
+            h.<JSONArray>get("agents").getJSONObject(actual.equals("codex") ? 0 : 1).put("enabled", false);
+            assertFalse(apply(h, actual, null, null));
+        }
+    }
+
+    @Test @Config(shadows = {MainActivityGoalTest.ShadowClient.class, MainActivityGoalTest.ShadowSeq.class})
+    @GraphicsMode(GraphicsMode.Mode.NATIVE) @LooperMode(LooperMode.Mode.PAUSED)
+    public void failedPreviewImportLeavesActualSelectionPermissionAndDraftUntouched() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(false)) {
+            previewAgent(h); h.set("model", "native-model"); h.set("effort", "high");
+            boolean imported = org.robolectric.util.ReflectionHelpers.callInstanceMethod(h.activity, "applyModelSelection",
+                    org.robolectric.util.ReflectionHelpers.ClassParameter.from(NativeModelSelection.class, new NativeModelSelection("acp:antigravity", "", "")),
+                    org.robolectric.util.ReflectionHelpers.ClassParameter.from(JSONObject.class, new JSONObject("{source:'unavailable',config_options:[]}")),
+                    org.robolectric.util.ReflectionHelpers.ClassParameter.from(JSONObject.class, new JSONObject("{'actual/model':'rejected'}")));
+            assertFalse(imported); assertEquals("codex", h.<String>get("backend")); assertEquals("native-model", h.<String>get("model"));
+            assertEquals("high", h.<String>get("effort")); assertEquals("ask", h.<String>get("permission"));
+            assertTrue(choices(h).length() == 0); assertNull(acpConfig(h).directory);
+            assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty()); assertEquals(1, h.io.jobs.size());
+        }
+    }
+
+    @Test @Config(shadows = {MainActivityGoalTest.ShadowClient.class, MainActivityGoalTest.ShadowSeq.class})
+    @GraphicsMode(GraphicsMode.Mode.NATIVE) @LooperMode(LooperMode.Mode.PAUSED)
+    public void previewChangeAndResetRequireTheSameCurrentReadyDirectory() throws Exception {
+        for (String invalid : new String[] {"loading", "scope", "closed"}) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(false)) {
+            previewAgent(h);
+            NativeAgentConfigMenu.Actions actions = org.robolectric.util.ReflectionHelpers.getField(h.get("acpPreviewMenu"), "actions");
+            if (!invalid.equals("loading")) {
+                MainActivityGoalTest.ShadowClient.response = response(candidate()); h.io.run();
+                if (invalid.equals("scope")) h.<NativeAcpConfigController>get("acpPreview").directoryScope = null;
+                else h.<NativePopover>get("modelPopover").dismiss();
+            }
+            List<Exception> failures = new ArrayList<>();
+            actions.resetDraft("actual/model", failures::add);
+            actions.change(new JSONObject("{'actual/model':'real-model'}"), failures::add);
+            assertEquals(2, failures.size()); assertTrue(failures.stream().allMatch(java.util.Objects::nonNull));
+            assertEquals("codex", h.<String>get("backend")); assertEquals("ask", h.<String>get("permission"));
+            assertEquals(0, choices(h).length()); assertNull(acpConfig(h).directory);
+        }
+    }
+
+    @Test @Config(shadows = {MainActivityGoalTest.ShadowClient.class, MainActivityGoalTest.ShadowSeq.class})
+    @GraphicsMode(GraphicsMode.Mode.NATIVE) @LooperMode(LooperMode.Mode.PAUSED)
+    public void previewLayoutKeepsStatusesModelsSpeedAndCustomInCatalogAndCurrentReasoningBelow() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(false)) {
+            h.<JSONArray>get("agents").getJSONObject(0).put("catalog", new JSONObject("{models:[{model:'native',supportedReasoningEfforts:[{reasoningEffort:'low'},{reasoningEffort:'high'}]}]}"));
+            h.set("model", "native"); h.set("effort", "high");
+            NativeAgentModelMenu menu = previewAgent(h);
+            assertTrue(texts(menu.catalog).contains("Loading agent settings…"));
+            assertFalse(texts(menu.catalog).contains("Configuration not discovered yet"));
+            assertEquals(1, views(menu, android.widget.TextView.class).stream().filter(view -> "Agent default".contentEquals(view.getText())).count());
+            assertFalse(inside(views(menu, NativeReasoningSlider.class).get(0), menu.catalog));
+            JSONObject directory = mixedCandidate();
+            directory.getJSONArray("config_options").put(new JSONObject("{id:'speed',name:'Speed',category:'speed',type:'select',current_value:null,options:[{value:'fast',name:'Fast mode'}]}"));
+            MainActivityGoalTest.ShadowClient.response = response(directory); h.io.run();
+            assertTrue(hasRow(menu.catalog, "Real model")); assertTrue(hasRow(menu.catalog, "Fast mode")); assertTrue(hasRow(menu.catalog, "Plan"));
+            assertFalse(hasRow(menu.catalog, "Off")); assertFalse(hasRow(menu.catalog, "Plan execution"));
+            assertFalse(inside(views(menu, NativeReasoningSlider.class).get(0), menu.catalog));
+            menu.bindAgents(h.get("agents")); menu.bindAgents(h.get("agents")); // 重挂载右列不得保留旧 parent。
+            row(menu.catalog, "Fast mode").performClick();
+            assertEquals("acp:antigravity", h.<String>get("backend")); assertEquals("fast", choices(h).getString("speed"));
+            assertEquals(1, choices(h).length());
+        }
+    }
+
+    @Test @Config(shadows = {MainActivityGoalTest.ShadowClient.class, MainActivityGoalTest.ShadowSeq.class})
+    @GraphicsMode(GraphicsMode.Mode.NATIVE) @LooperMode(LooperMode.Mode.PAUSED)
+    public void rebuildAndDeferredWorkspaceExplicitlyDisposePreviewAndFenceLateReplies() throws Exception {
+        for (String exit : new String[] {"render", "deferWorkspacePage"}) for (boolean posted : new boolean[] {false, true})
+            try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(false)) {
+                previewAgent(h); NativePopover popup = h.get("modelPopover");
+                spoolnet.ReadRequest read = MainActivityGoalTest.ShadowClient.reads.get(0);
+                MainActivityGoalTest.ShadowClient.response = response(candidate());
+                Runnable reply = h.io.jobs.remove(0); if (posted) reply.run();
+                h.call(exit); h.call("disposeModelMenu"); // 可重复清理。
+                assertFalse(popup.isShowing()); assertTrue(MainActivityGoalTest.ShadowClient.canceledReads.contains(read));
+                assertEquals("", h.<String>get("acpPreviewBackend")); assertNull(h.get("acpPreviewMenu")); assertNull(h.get("modelPopover"));
+                if (!posted) reply.run(); Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+                assertNull(h.<NativeAcpConfigController>get("acpPreview").directory);
+                h.call("closeDrawer"); h.call("render");
+                h.call("showModelMenu"); NativeAgentModelMenu menu = h.get("modelMenu");
+                menu.agentRail.findViewWithTag("agent-tab:acp:antigravity").performClick();
+                assertTrue(texts(menu.catalog).contains("Loading agent settings…")); assertFalse(hasRow(menu.catalog, "Real model"));
+            }
+    }
+
+    @Test @Config(shadows = {MainActivityGoalTest.ShadowClient.class, MainActivityGoalTest.ShadowSeq.class})
+    @GraphicsMode(GraphicsMode.Mode.NATIVE) @LooperMode(LooperMode.Mode.PAUSED)
+    public void revokedCatalogCapabilityClearsErrorAndRemovesPreviewMenu() throws Exception {
+        for (boolean preview : new boolean[] {false, true}) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(false)) {
+            if (preview) previewAgent(h); else { catalogAgent(h, true); h.call("showModelMenu"); }
+            MainActivityGoalTest.ShadowClient.response = "{status:503,body:'{error:unavailable}'}"; h.io.run();
+            NativeAcpConfigController controller = preview ? h.get("acpPreview") : acpConfig(h);
+            assertFalse(controller.directoryError.isEmpty());
+            h.<JSONArray>get("agents").getJSONObject(preview ? 1 : 0).put("capabilities", new JSONObject());
+            h.call("updateComposer"); assertEquals("", controller.directoryError); assertNull(controller.directory);
+            if (preview) assertNull(h.get("acpPreviewMenu"));
+            NativeAgentModelMenu menu = h.get("modelMenu"); assertFalse(hasRow(menu, "Retry"));
+            assertEquals(1, views(menu, android.widget.TextView.class).stream().filter(view -> "Agent default".contentEquals(view.getText())).count());
+        }
+    }
+
+    @Test @Config(shadows = {MainActivityGoalTest.ShadowClient.class, MainActivityGoalTest.ShadowSeq.class})
+    @GraphicsMode(GraphicsMode.Mode.NATIVE) @LooperMode(LooperMode.Mode.PAUSED)
+    public void previewRefreshKeepsDraftScopeAndRealStateOverridesCachedChoices() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(false)) {
+            NativeAgentModelMenu menu = previewAgent(h);
+            MainActivityGoalTest.ShadowClient.response = response(mixedCandidate().put("scope", "stable-scope")); h.io.run();
+            row(menu.catalog, "Real model").performClick(); row(h.get("acpModelMenu"), "Off").performClick(); selectPermissions(h);
+            acpConfig(h).suspendDirectory(); acpConfig(h).ensureDirectory();
+            assertEquals(4, choices(h).length()); assertFalse(acpConfig(h).stale());
+            h.io.run(); assertEquals(4, choices(h).length()); assertFalse(acpConfig(h).stale());
+            h.set("chatID", "created"); h.set("chat", h.chat("created").put("backend", "acp:antigravity").put("agent_state", connectedModelState("confirmed")));
+            h.call("updateComposer"); h.io.run();
+            h.<NativePopover>get("modelPopover").dismiss(); h.call("showModelMenu");
+            assertTrue(hasRow(h.<NativeAgentModelMenu>get("modelMenu").catalog, "Confirmed model"));
+            assertFalse(hasRow(h.<NativeAgentModelMenu>get("modelMenu").catalog, "Real model"));
+        }
+    }
+
+    @Test @Config(shadows = {MainActivityGoalTest.ShadowClient.class, MainActivityGoalTest.ShadowSeq.class})
+    @GraphicsMode(GraphicsMode.Mode.NATIVE) @LooperMode(LooperMode.Mode.PAUSED)
+    public void previewRepliesAreFencedByAccountClientSelectionAndAgentRevision() throws Exception {
+        for (String change : new String[] {"authEpoch", "selectionEpoch", "generation", "projectID", "chatID", "account", "server", "client", "version", "profile_id", "config_revision", "directory_revision", "workspace", "capability", "can_create", "login"}) {
+            try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(false)) {
+                previewAgent(h); MainActivityGoalTest.ShadowClient.response = response(mixedCandidate().put("scope", "old-scope"));
+                h.io.jobs.remove(0).run();
+                if (List.of("authEpoch", "selectionEpoch", "generation").contains(change)) h.set(change, h.<Integer>get(change) + 1);
+                else if (change.equals("account")) h.<JSONObject>get("user").put("id", "other");
+                else if (change.equals("server")) h.<ServerProfiles>get("serverProfiles").selected = "other";
+                else if (change.equals("client")) h.set("client", new spoolnet.Client("unused", "https://replacement.invalid"));
+                else if (List.of("version", "profile_id", "config_revision").contains(change)) h.<JSONArray>get("agents").getJSONObject(1).put(change, "changed");
+                else if (change.equals("directory_revision")) h.<JSONArray>get("projects").getJSONObject(0).put(change, "changed");
+                else if (change.equals("capability")) h.<JSONArray>get("agents").getJSONObject(1).put("capabilities", new JSONObject());
+                else if (change.equals("can_create")) h.<JSONArray>get("projects").getJSONObject(0).put("can_create", false);
+                else if (change.equals("login")) h.set("routeLoginRequired", true);
+                else if (change.equals("workspace")) {
+                    NativeFileModel files = new NativeFileModel("project-one", "");
+                    files.receiveWorkspace(new JSONObject("{path:'/changed/workspace',available:true}")); h.set("fileState", files);
+                } else h.set(change, "changed");
+                Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+                assertNull(change, h.<NativeAcpConfigController>get("acpPreview").directory);
+                assertEquals(change, "codex", h.<String>get("backend")); assertTrue(choices(h).length() == 0);
+            }
+        }
+    }
+
+    @Test @Config(shadows = {MainActivityGoalTest.ShadowClient.class, MainActivityGoalTest.ShadowSeq.class})
+    @GraphicsMode(GraphicsMode.Mode.NATIVE) @LooperMode(LooperMode.Mode.PAUSED)
+    public void previewCloseAndAgentSwitchCancelReadsAndLateErrorsCannotReplaceNewCatalog() throws Exception {
+        for (boolean posted : new boolean[] {false, true}) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(false)) {
+            NativeAgentModelMenu menu = previewAgent(h); spoolnet.ReadRequest first = MainActivityGoalTest.ShadowClient.reads.get(0);
+            MainActivityGoalTest.ShadowClient.response = response(candidate());
+            if (posted) h.io.jobs.remove(0).run();
+            h.<NativePopover>get("modelPopover").dismiss();
+            assertTrue(MainActivityGoalTest.ShadowClient.canceledReads.contains(first));
+            if (!posted) h.io.jobs.remove(0).run();
+            Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+            assertNull(h.<NativeAcpConfigController>get("acpPreview").directory); assertEquals("codex", h.<String>get("backend"));
+            h.call("showModelMenu"); menu = h.get("modelMenu"); menu.agentRail.findViewWithTag("agent-tab:acp:antigravity").performClick();
+            assertEquals(1, h.io.jobs.size());
+            MainActivityGoalTest.ShadowClient.response = "{status:503,body:'{error:unavailable}'}"; h.io.jobs.remove(0).run();
+            menu.agentRail.findViewWithTag("agent-tab:codex").performClick();
+            menu.agentRail.findViewWithTag("agent-tab:acp:antigravity").performClick();
+            MainActivityGoalTest.ShadowClient.response = response(candidate().put("scope", "new-scope")); h.io.run();
+            assertTrue(hasRow(menu.catalog, "Real model")); assertEquals("", h.<NativeAcpConfigController>get("acpPreview").directoryError);
+            assertEquals("new-scope", h.<NativeAcpConfigController>get("acpPreview").directory.getString("scope"));
+            assertEquals("codex", h.<String>get("backend"));
+        }
+    }
+
+    @Test @Config(shadows = {MainActivityGoalTest.ShadowClient.class, MainActivityGoalTest.ShadowSeq.class})
+    @GraphicsMode(GraphicsMode.Mode.NATIVE) @LooperMode(LooperMode.Mode.PAUSED)
+    public void previewErrorsRetryReadOnlyAndUnknownCapabilitiesAndExistingTurnsFailClosed() throws Exception {
+        for (String failure : new String[] {"http", "malformed", "current", "confirmed", "timeout"}) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(false)) {
+            NativeAgentModelMenu menu = previewAgent(h);
+            if (failure.equals("timeout")) Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(26));
+            else {
+                JSONObject invalid = candidate(); if (failure.equals("current")) invalid.getJSONArray("config_options").getJSONObject(0).put("current_value", "real-model");
+                if (failure.equals("confirmed")) invalid = new JSONObject("{source:'confirmed',config_options:[]}");
+                MainActivityGoalTest.ShadowClient.response = failure.equals("http") ? "{status:503,body:'{error:unavailable}'}"
+                        : response(failure.equals("malformed") ? new JSONObject("{source:'candidate',config_options:[{}]}") : invalid);
+                h.io.run();
+            }
+            assertEquals("codex", h.<String>get("backend")); assertFalse(hasRow(menu.catalog, "Real model"));
+            row(menu.catalog, "Retry").performClick();
+            MainActivityGoalTest.ShadowClient.response = response(candidate()); complete(h);
+            assertTrue(hasRow(menu.catalog, "Real model")); assertEquals("codex", h.<String>get("backend"));
+            assertTrue(MainActivityGoalTest.ShadowClient.calls.stream().allMatch(call -> call.get(0).equals("GET")));
+        }
+        for (String denied : new String[] {"unknown", "string", "false", "disabled", "can_create"}) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(false)) {
+            if (denied.equals("can_create")) h.<JSONArray>get("projects").getJSONObject(0).put("can_create", false);
+            h.<JSONArray>get("agents").put(new JSONObject("{backend:'acp:antigravity',enabled:true,installed:true,capabilities:{config_catalog:true}}"));
+            JSONObject agent = h.<JSONArray>get("agents").getJSONObject(1);
+            if (denied.equals("unknown")) agent.remove("capabilities");
+            if (denied.equals("string")) agent.getJSONObject("capabilities").put("config_catalog", "true");
+            if (denied.equals("false")) agent.getJSONObject("capabilities").put("config_catalog", false);
+            if (denied.equals("disabled")) agent.put("enabled", false);
+            h.call("showModelMenu"); NativeAgentModelMenu menu = h.get("modelMenu");
+            menu.agentRail.findViewWithTag("agent-tab:acp:antigravity").performClick();
+            assertTrue(denied, h.io.jobs.isEmpty()); assertEquals("codex", h.<String>get("backend"));
+            assertNull(denied, h.get("acpPreviewMenu"));
+            assertFalse(hasRow(menu.catalog, "Retry"));
+            if (denied.equals("can_create")) {
+                row(menu.catalog, "Agent default").performClick();
+                assertEquals("codex", h.<String>get("backend"));
+                assertTrue(menu.agentRail.findViewWithTag("agent-tab:codex").isSelected());
+            }
         }
     }
 
@@ -1055,12 +1381,12 @@ public class NativeAgentConfigTest {
             NativeAgentConfigMenu config = new NativeAgentConfigMenu(ui, NativePopover.model(ui), "acp:antigravity", NativeAcpConfig.Partition.MODEL, state, true,
                     (settings, done) -> done.accept(null), error -> fail(error.toString()));
             NativeAgentModelMenu acp = new NativeAgentModelMenu(ui, new JSONArray("[{backend:'acp:antigravity',installed:true,enabled:true}]"), new NativeModelSelection("acp:antigravity", "", ""), "", value -> {});
-            acp.bindACPSettings(config); layout(acp, ui.dp(290));
+            acp.bindACPSettings(config); layout(acp, ui.dp(320));
             NativeAgentModelMenu nativeMenu = new NativeAgentModelMenu(ui, new JSONArray("[{backend:'codex',installed:true,enabled:true,catalog:{models:[{model:'real',displayName:'Same model',supportedReasoningEfforts:[]}]}}]"), new NativeModelSelection("codex", "real", ""), "", value -> {});
-            layout(nativeMenu, ui.dp(290));
+            layout(nativeMenu, ui.dp(320));
             View actual = row(acp.catalog, "Same model"), expected = row(nativeMenu.catalog, "Same model");
             assertTrue(actual.isSelected()); assertFalse(hasRow(acp.catalog, "Agent default")); assertFalse(hasRow(acp, "Repeated model title"));
-            assertEquals(ui.dp(28), actual.getPaddingLeft()); assertEquals(expected.getHeight(), actual.getHeight()); assertEquals(expected.getWidth(), actual.getWidth());
+            assertEquals(ui.dp(10), actual.getPaddingLeft()); assertEquals(expected.getHeight(), actual.getHeight()); assertEquals(expected.getWidth(), actual.getWidth());
             assertEquals(1, views(actual, android.widget.TextView.class).size());
             android.widget.TextView name = views(actual, android.widget.TextView.class).get(0), nativeName = views(expected, android.widget.TextView.class).get(0);
             assertEquals(12f * ui.context.getResources().getDisplayMetrics().scaledDensity, name.getTextSize(), .01f);
@@ -1068,7 +1394,7 @@ public class NativeAgentConfigTest {
             android.widget.ImageView check = views(actual, android.widget.ImageView.class).get(0), nativeCheck = views(expected, android.widget.ImageView.class).get(0);
             assertEquals(ui.dp(14), check.getWidth()); assertEquals(nativeCheck.getLeft(), check.getLeft()); assertEquals(nativeCheck.getTop(), check.getTop());
             android.graphics.Bitmap bitmap = android.graphics.Bitmap.createBitmap(actual.getWidth(), actual.getHeight(), android.graphics.Bitmap.Config.ARGB_8888);
-            actual.draw(new android.graphics.Canvas(bitmap)); assertEquals(ui.selected, bitmap.getPixel(ui.dp(20), actual.getHeight() / 2)); bitmap.recycle();
+            actual.draw(new android.graphics.Canvas(bitmap)); assertEquals(ui.selected, bitmap.getPixel(ui.dp(4), actual.getHeight() / 2)); bitmap.recycle();
             assertEquals("Tooltip only", actual.getTooltipText());
             assertFalse(texts(acp).contains("Tooltip only")); assertFalse(texts(acp).contains("Limited process cleanup")); assertFalse(texts(acp).contains("Context is preserved"));
             assertTrue(actual.createAccessibilityNodeInfo().isCheckable()); assertTrue(actual.createAccessibilityNodeInfo().isChecked());
@@ -1078,7 +1404,7 @@ public class NativeAgentConfigTest {
             JSONObject nativeAgent = new JSONObject("{backend:'codex',installed:true,enabled:true,catalog:{models:[{model:'real',supportedReasoningEfforts:[]}]}}");
             nativeAgent.getJSONObject("catalog").getJSONArray("models").getJSONObject(0).put("displayName", longName);
             nativeMenu.bindAgents(new JSONArray().put(nativeAgent));
-            layout(acp, ui.dp(290)); layout(nativeMenu, ui.dp(290));
+            layout(acp, ui.dp(320)); layout(nativeMenu, ui.dp(320));
             actual = row(acp.catalog, longName); expected = row(nativeMenu.catalog, longName);
             assertTrue(actual.getHeight() > shortHeight); assertEquals(expected.getHeight(), actual.getHeight());
             assertTrue(views(actual, android.widget.TextView.class).get(0).getLineCount() > 1);
@@ -1142,6 +1468,39 @@ public class NativeAgentConfigTest {
         }
     }
 
+    @Test public void preparationFailureIsNotRepeatedAsModelOrPermissionDirectoryError() throws Exception {
+        NativeUi ui = new NativeUi(RuntimeEnvironment.getApplication(), false, "en");
+        for (boolean confirmed : new boolean[] {false, true}) {
+            JSONObject directory = mixedCandidate(), state = new JSONObject("{status:'unavailable',connected:false,error:'ACP preparation failed',capabilities:{config:false},config_options:[]}");
+            if (confirmed) {
+                JSONArray options = NativeChatState.copy(directory).getJSONArray("config_options");
+                for (int i = 0; i < options.length(); i++) {
+                    JSONObject option = options.getJSONObject(i);
+                    option.put("current_value", "boolean".equals(option.getString("type")) ? false : option.getJSONArray("options").getJSONObject(0).getString("value"));
+                }
+                state.put("capabilities", new JSONObject("{config:true}")).put("config_options", options);
+            }
+            for (NativeAcpConfig.Partition partition : NativeAcpConfig.Partition.values()) {
+                List<JSONObject> writes = new ArrayList<>();
+                int[] retries = {0};
+                NativeAgentConfigMenu menu = new NativeAgentConfigMenu(ui, NativePopover.model(ui), "acp:antigravity", partition, state, true,
+                        new NativeAgentConfigMenu.Actions() {
+                            public void change(JSONObject settings, Consumer<Exception> done) { writes.add(settings); done.accept(null); }
+                            public void retry() { retries[0]++; }
+                        }, error -> fail(error.toString()));
+                menu.bind(state, directory, new JSONObject(), false, "", true);
+                assertFalse(texts(menu).contains("ACP preparation failed")); assertFalse(hasRow(menu, "Retry"));
+                assertTrue(hasRow(menu, partition == NativeAcpConfig.Partition.MODEL ? "Real model" : "Plan execution"));
+                assertTrue(writes.isEmpty()); assertEquals("ACP preparation failed", state.getString("error"));
+                menu.bind(state, directory, new JSONObject(), false, "Directory failed", true);
+                assertTrue(texts(menu).contains("Directory failed")); assertFalse(texts(menu).contains("ACP preparation failed"));
+                row(menu, "Retry").performClick(); assertEquals(1, retries[0]); assertTrue(writes.isEmpty());
+                menu.bind(state, directory, new JSONObject(), false, "", true);
+                assertFalse(hasRow(menu, "Retry")); assertFalse(texts(menu).contains("Directory failed"));
+            }
+        }
+    }
+
     @Test public void genericChoicesKeepLoadingErrorsRetryAndDraftStateVisible() throws Exception {
         NativeUi ui = new NativeUi(RuntimeEnvironment.getApplication(), false, "en");
         JSONObject state = new JSONObject("{status:'auth_required',error:'Agent error',capabilities:{config:true},config_options:[{id:'custom',name:'Custom',type:'select',current_value:'a',options:[{name:'A',value:'a'},{name:'B',value:'b'}]}]}");
@@ -1149,7 +1508,8 @@ public class NativeAgentConfigTest {
                 (settings, done) -> done.accept(new Exception("Save failed")), error -> {});
         menu.bind(state, null, new JSONObject("{custom:'b'}"), true, "Directory failed", true);
         assertTrue(texts(menu).contains("Custom"));
-        assertTrue(texts(menu).contains("Loading agent settings…")); assertTrue(texts(menu).contains("Directory failed")); assertTrue(texts(menu).contains("Agent error"));
+        assertTrue(texts(menu).contains("Loading agent settings…")); assertTrue(texts(menu).contains("Directory failed")); assertFalse(texts(menu).contains("Agent error"));
+        assertTrue(texts(menu).contains("Agent authentication required"));
         assertFalse(texts(menu).contains("Settings draft")); assertTrue(hasRow(menu, "Retry"));
         row(menu, "B").performClick(); assertTrue(texts(menu).contains("Save failed"));
     }

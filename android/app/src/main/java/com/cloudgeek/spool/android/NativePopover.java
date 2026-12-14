@@ -12,7 +12,7 @@ import android.widget.TextView;
 /** Reusable anchored, scrollable Web-style menu with keyboard/outside dismissal. */
 final class NativePopover {
     static NativePopover actions(NativeUi ui) { return new NativePopover(ui, 200, 8, 5, 16); }
-    static NativePopover model(NativeUi ui) { return new NativePopover(ui, 290, 17, 1, 46); }
+    static NativePopover model(NativeUi ui) { return new NativePopover(ui, 320, 17, 1, 46); }
     // Content padding includes the Web border, which NativeSurface paints inside its bounds.
     static NativePopover permission(NativeUi ui) {
         NativePopover menu = new NativePopover(ui, 320, 13, 9, 48);
@@ -261,7 +261,7 @@ final class NativePopover {
     static LinearLayout modelOptionRow(NativeUi ui, String title, String description, boolean remote,
             boolean selected, Runnable click) {
         LinearLayout row = ui.row();
-        row.setPadding(ui.dp(28), ui.dp(8), ui.dp(8), ui.dp(8));
+        row.setPadding(ui.dp(10), ui.dp(8), ui.dp(10), ui.dp(8));
         row.setBackground(ui.states(selected ? ui.selected : 0, 7, 0, ui.selected, 0));
         TextView name = ui.text(title, 12, ui.text);
         LinearLayout copy = ui.column();

@@ -3896,37 +3896,92 @@ a.attachment-open {
   right: 0;
   bottom: calc(100% + 13px);
   z-index: 5;
-  width: 290px;
+  width: 320px;
   max-width: calc(100vw - 32px);
-  padding: 17px 15px 15px;
+  padding: 15px;
   border-radius: 17px;
   max-height: min(540px, calc(100dvh - 230px));
   overflow: auto;
 }
 .agent-model-groups {
+  display: flex;
+  align-items: stretch;
   max-height: 240px;
-  overflow: auto;
+  min-height: 0;
+}
+.agent-model-rail {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-height: 0;
+  padding-right: 10px;
+  margin-right: 10px;
+  border-right: 1px solid var(--line);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+.agent-model-rail::-webkit-scrollbar {
+  display: none;
+}
+.agent-rail-item {
+  position: relative;
+  flex: 0 0 auto;
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: 9px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  background: transparent;
+  color: var(--muted);
+}
+.agent-rail-item:hover:not(:disabled),
+.agent-rail-item.active {
+  background: var(--selected);
+  color: var(--text);
+}
+.agent-rail-item.chosen:not(.active)::after {
+  content: "";
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--text);
+  opacity: 0.55;
+}
+.agent-rail-item:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+.agent-model-list {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
   overscroll-behavior: contain;
 }
-.agent-model-groups section + section {
-  border-top: 1px solid var(--line);
-  padding-top: 10px;
-  margin-top: 10px;
-}
-.agent-model-groups h3 {
+.agent-model-list h3 {
   display: flex;
   justify-content: space-between;
+  align-items: center;
+  gap: 8px;
   font-size: 11px;
   color: var(--muted);
-  margin: 0 7px 7px;
+  margin: 2px 10px 7px;
 }
-.agent-model-groups h3 small {
+.agent-model-list h3 small {
   font-weight: 400;
 }
 .agent-group-name {
   display: inline-flex;
   align-items: center;
   gap: 7px;
+  min-width: 0;
 }
 .agent-model-option {
   width: 100%;
@@ -3936,7 +3991,7 @@ a.attachment-open {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 8px 8px 8px 28px;
+  padding: 8px 10px;
   text-align: left;
   background: transparent;
   font-size: 12px;

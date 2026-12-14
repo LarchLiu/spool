@@ -1,6 +1,11 @@
 package com.cloudgeek.spool.android;
 
+import android.view.Gravity;
 import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -10,7 +15,7 @@ import java.util.function.Consumer;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-/** Reusable native counterpart of Web AgentModelMenu, including an independently scrolling catalog. */
+/** Reusable native counterpart of Web AgentModelMenu, with independent agent rail and model list scrolling. */
 final class NativeAgentModelMenu extends LinearLayout {
     private final NativeUi ui;
     private JSONArray agents;
@@ -19,13 +24,34 @@ final class NativeAgentModelMenu extends LinearLayout {
     private final Consumer<NativeModelSelection> change;
     private NativeModelSelection selection;
     private final NativeModelSelection.Memory memory;
+    final LinearLayout browser;
+    final ScrollView agentRail;
     final ScrollView catalog;
-    private NativeAgentConfigMenu acpSettings;
+    private NativeAgentConfigMenu acpSettings, previewSettings;
+    private Consumer<String> preview;
+    private String previewBackend = "", requestedPreview = "";
     private boolean renderedACPOptions;
+    private String activeBackend = "";
+    private String renderedBackend = "";
 
     void bindACPSettings(NativeAgentConfigMenu settings) { acpSettings = settings; render(); }
+    void previewACP(Consumer<String> callback) { preview = callback; notifyPreview(); }
+    void bindACPPreview(String backend, NativeAgentConfigMenu settings) {
+        if (backend.equals(previewBackend) && settings == previewSettings) { refreshACPSettings(); return; }
+        previewBackend = backend; previewSettings = settings; render();
+    }
     void refreshACPSettings() { if (renderedACPOptions != selectedACPOptions()) render(); }
-    private boolean selectedACPOptions() { return NativeAgentPresentation.isACP(selection.backend) && acpSettings != null && acpSettings.hasModelChoices(); }
+    private NativeAgentConfigMenu displayedSettings() {
+        return activeBackend.equals(selection.backend) ? acpSettings : activeBackend.equals(previewBackend) ? previewSettings : null;
+    }
+    private boolean selectedACPOptions() {
+        NativeAgentConfigMenu settings = displayedSettings();
+        return NativeAgentPresentation.isACP(activeBackend) && settings != null && settings.hasModelChoices();
+    }
+    private void notifyPreview() {
+        String target = NativeAgentPresentation.isACP(activeBackend) && !activeBackend.equals(selection.backend) ? activeBackend : "";
+        if (preview != null && !target.equals(requestedPreview)) { requestedPreview = target; preview.accept(target); }
+    }
 
     NativeAgentModelMenu(NativeUi ui, JSONArray agents, NativeModelSelection selection,
             String currentBackend, Consumer<NativeModelSelection> change) {
@@ -54,6 +80,7 @@ final class NativeAgentModelMenu extends LinearLayout {
         this.ui = ui;
         this.agents = agents;
         this.selection = selection;
+        this.activeBackend = selection.backend;
         this.memory = memory;
         memory.remember(selection);
         this.currentBackend = currentBackend;
@@ -61,23 +88,46 @@ final class NativeAgentModelMenu extends LinearLayout {
         this.standalone = standalone;
         this.change = change;
         setOrientation(VERTICAL);
-        setPadding(ui.dp(15), ui.dp(17), ui.dp(15), ui.dp(15));
+        setPadding(ui.dp(15), ui.dp(15), ui.dp(15), ui.dp(15));
         setContentDescription(ui.t("Choose agent and model"));
-        catalog = new ScrollView(ui.context) {
+        agentRail = independentScrollColumn(ui);
+        agentRail.setContentDescription(ui.t("Agents"));
+        catalog = independentScrollColumn(ui);
+        browser = ui.row();
+        browser.setGravity(Gravity.TOP);
+        browser.setBaselineAligned(false);
+        LinearLayout.LayoutParams railParams = new LinearLayout.LayoutParams(-2, -2);
+        railParams.setMarginEnd(ui.dp(10));
+        browser.addView(agentRail, railParams);
+        LinearLayout.LayoutParams dividerParams = new LinearLayout.LayoutParams(ui.dp(1), -1);
+        browser.addView(ui.divider(), dividerParams);
+        LinearLayout.LayoutParams listParams = new LinearLayout.LayoutParams(0, -2, 1);
+        listParams.setMarginStart(ui.dp(10));
+        browser.addView(catalog, listParams);
+        render();
+    }
+
+    private static ScrollView independentScrollColumn(NativeUi ui) {
+        ScrollView scroll = new ScrollView(ui.context) {
             @Override protected void onMeasure(int widthSpec, int heightSpec) {
-                super.onMeasure(widthSpec, MeasureSpec.makeMeasureSpec(ui.dp(240), MeasureSpec.AT_MOST));
+                int limit = ui.dp(240);
+                int mode = MeasureSpec.getMode(heightSpec);
+                int size = MeasureSpec.getSize(heightSpec);
+                int capped = mode == MeasureSpec.UNSPECIFIED ? MeasureSpec.makeMeasureSpec(limit, MeasureSpec.AT_MOST)
+                        : MeasureSpec.makeMeasureSpec(Math.min(size, limit), MeasureSpec.AT_MOST);
+                super.onMeasure(widthSpec, capped);
             }
         };
-        catalog.setVerticalScrollBarEnabled(false);
-        catalog.setDefaultFocusHighlightEnabled(false);
-        catalog.setNestedScrollingEnabled(true);
-        catalog.setOnTouchListener((view, event) -> {
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.setDefaultFocusHighlightEnabled(false);
+        scroll.setNestedScrollingEnabled(true);
+        scroll.setOnTouchListener((view, event) -> {
             if (event.getActionMasked() == MotionEvent.ACTION_DOWN) view.getParent().requestDisallowInterceptTouchEvent(true);
             else if (event.getActionMasked() == MotionEvent.ACTION_UP || event.getActionMasked() == MotionEvent.ACTION_CANCEL)
                 view.getParent().requestDisallowInterceptTouchEvent(false);
             return false;
         });
-        render();
+        return scroll;
     }
 
     static String effortLabel(NativeUi ui, String value) {
@@ -93,91 +143,187 @@ final class NativeAgentModelMenu extends LinearLayout {
         }
     }
 
-    void bind(NativeModelSelection value) { selection = value; memory.remember(value); render(); }
+    void bind(NativeModelSelection value) {
+        selection = value;
+        if (!value.backend.isEmpty()) activeBackend = value.backend;
+        memory.remember(value);
+        render();
+    }
 
     void bindAgents(JSONArray value) { agents = value; render(); }
 
+    private boolean isAvailable(JSONObject agent) {
+        String backend = agent.optString("backend");
+        return NativeAgentPresentation.available(agent) && NativeAgentPresentation.compatibleBackend(currentBackend, backend);
+    }
+
+    private String statusText(JSONObject agent) {
+        return !agent.optBoolean("enabled") ? ui.t("Disabled")
+                : !agent.optBoolean("installed") ? ui.t("Not installed") : "";
+    }
+
+    private JSONObject resolveActiveAgent() {
+        JSONObject bySelection = null, firstAvailable = null, first = null;
+        for (int i = 0; i < agents.length(); i++) {
+            JSONObject agent = agents.optJSONObject(i);
+            if (agent == null) continue;
+            String backend = agent.optString("backend");
+            boolean available = isAvailable(agent);
+            if (backend.equals(activeBackend) && (available || backend.equals(selection.backend))) return agent;
+            if (bySelection == null && !selection.backend.isEmpty() && backend.equals(selection.backend)) bySelection = agent;
+            if (firstAvailable == null && available) firstAvailable = agent;
+            if (first == null) first = agent;
+        }
+        return bySelection != null ? bySelection : firstAvailable != null ? firstAvailable : first;
+    }
+
     private void render() {
+        int railScrollY = agentRail.getScrollY();
+        int listScrollY = catalog.getScrollY();
+        JSONObject activeAgent = resolveActiveAgent();
+        String nextBackend = activeAgent == null ? "" : activeAgent.optString("backend");
+        boolean switchedAgent = !nextBackend.equals(renderedBackend);
+        activeBackend = nextBackend;
+        renderedBackend = nextBackend;
         renderedACPOptions = selectedACPOptions();
-        int scrollY = catalog.getScrollY();
+        NativeAgentConfigMenu settings = displayedSettings();
+        // 重建前解除两个模型容器的绑定，隐藏菜单不能把模型行填进思考等级区。
+        if (acpSettings != null) acpSettings.renderModelChoicesInto(null);
+        if (previewSettings != null) previewSettings.renderModelChoicesInto(null);
+
+        detach(acpSettings);
+        detach(previewSettings);
         removeAllViews();
+        agentRail.removeAllViews();
         catalog.removeAllViews();
-        LinearLayout groups = ui.column();
-        LinearLayout acpModelHost = null;
+
+        LinearLayout railItems = ui.column();
         JSONObject chosen = new JSONObject();
         for (int i = 0; i < agents.length(); i++) {
             JSONObject agent = agents.optJSONObject(i);
             if (agent == null) continue;
             String backend = agent.optString("backend");
             if (backend.equals(selection.backend)) chosen = NativeModelSelection.model(agent, selection.model);
-            if (i > 0) {
-                LinearLayout.LayoutParams border = new LinearLayout.LayoutParams(-1, ui.dp(1));
-                border.topMargin = ui.dp(10);
-                border.bottomMargin = ui.dp(10);
-                groups.addView(ui.divider(), border);
+            boolean available = isAvailable(agent);
+            boolean viewing = backend.equals(activeBackend);
+            boolean selectedBackend = backend.equals(selection.backend);
+            String name = NativeAgentPresentation.name(agent);
+            String status = statusText(agent);
+            String label = status.isEmpty() ? name : name + " · " + status;
+
+            FrameLayout tab = new FrameLayout(ui.context);
+            tab.setBackground(ui.states(viewing ? ui.selected : 0, 9, 0, ui.selected, 0));
+            ImageView icon = new ImageView(ui.context);
+            icon.setImageDrawable(NativeIcons.drawable(ui.context, NativeAgentPresentation.icon(backend), viewing ? ui.text : ui.muted, ui.dp(18)));
+            icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            tab.addView(icon, new FrameLayout.LayoutParams(ui.dp(18), ui.dp(18), Gravity.CENTER));
+            if (selectedBackend && !viewing) {
+                View dot = new View(ui.context);
+                dot.setBackground(ui.shape(ui.text, 3, 0));
+                dot.setAlpha(.55f);
+                dot.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                FrameLayout.LayoutParams dotParams = new FrameLayout.LayoutParams(ui.dp(5), ui.dp(5), Gravity.END | Gravity.BOTTOM);
+                dotParams.setMarginEnd(ui.dp(4));
+                dotParams.bottomMargin = ui.dp(4);
+                tab.addView(dot, dotParams);
             }
+            tab.setContentDescription(label);
+            tab.setTooltipText(label);
+            tab.setTag("agent-tab:" + backend);
+            tab.setFocusable(true);
+            tab.setDefaultFocusHighlightEnabled(false);
+            tab.setSelected(viewing);
+            tab.setEnabled(available);
+            tab.setAlpha(available ? 1f : .35f);
+            NativePopover.checkableButtonAccessibility(tab);
+            tab.setOnClickListener(view -> {
+                if (!view.isEnabled()) return;
+                activeBackend = backend;
+                catalog.scrollTo(0, 0);
+                render();
+            });
+            LinearLayout.LayoutParams tabParams = new LinearLayout.LayoutParams(ui.dp(36), ui.dp(36));
+            if (i > 0) tabParams.topMargin = ui.dp(4);
+            railItems.addView(tab, tabParams);
+        }
+        agentRail.addView(railItems);
+
+        LinearLayout modelsColumn = ui.column();
+        LinearLayout acpModelHost = null;
+        if (activeAgent != null) {
+            String backend = activeAgent.optString("backend");
+            boolean available = isAvailable(activeAgent);
             LinearLayout heading = ui.row();
-            heading.setPadding(ui.dp(7), 0, ui.dp(7), 0);
-            heading.addView(ui.decorativeIcon(NativeAgentPresentation.icon(backend), 14));
-            TextView label = ui.text(NativeAgentPresentation.name(agent), 11, ui.muted);
+            heading.setPadding(ui.dp(10), ui.dp(2), ui.dp(10), 0);
+            TextView label = ui.text(NativeAgentPresentation.name(activeAgent), 11, ui.muted);
             ui.typography(label, 11, ui.muted, 700);
-            LinearLayout.LayoutParams title = new LinearLayout.LayoutParams(0, -2, 1);
-            title.setMarginStart(ui.dp(7));
-            heading.addView(label, title);
-            boolean available = NativeAgentPresentation.available(agent) && (currentBackend.isEmpty() || currentBackend.equals(backend)
-                    || NativeAgentPresentation.nativeAgent(currentBackend) && NativeAgentPresentation.nativeAgent(backend));
-            heading.addView(ui.text(!agent.optBoolean("enabled") ? ui.t("Disabled")
-                    : !agent.optBoolean("installed") ? ui.t("Not installed") : "", 11, ui.muted));
+            heading.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
+            heading.addView(ui.text(statusText(activeAgent), 11, ui.muted));
             LinearLayout.LayoutParams headingParams = new LinearLayout.LayoutParams(-1, -2);
             headingParams.bottomMargin = ui.dp(7);
-            groups.addView(heading, headingParams);
+            modelsColumn.addView(heading, headingParams);
             if (remote) {
-                JSONObject summary = agent.optJSONObject("summary");
-                if (summary != null && !summary.optString("text").isEmpty()) groups.addView(ui.text(summary.optString("text"), 11, ui.muted));
+                JSONObject summary = activeAgent.optJSONObject("summary");
+                if (summary != null && !summary.optString("text").isEmpty()) {
+                    TextView note = ui.text(summary.optString("text"), 11, ui.muted);
+                    note.setPadding(ui.dp(10), 0, ui.dp(10), ui.dp(6));
+                    modelsColumn.addView(note);
+                }
             }
             // 当前 ACP 的真实配置已提供选择器，不再勾选一个不会更新配置的默认模型行。
-            if (renderedACPOptions && backend.equals(selection.backend)) {
-                acpModelHost = ui.column();
-                groups.addView(acpModelHost, new LinearLayout.LayoutParams(-1, -2));
-                continue;
-            }
-            List<JSONObject> models = new ArrayList<>();
-            JSONObject data = agent.optJSONObject("catalog");
-            // ACP 的模型选项由 Agent 设置中的 config_options 提供。
-            JSONArray entries = data == null || NativeAgentPresentation.isACP(backend) ? null : data.optJSONArray("models");
-            boolean discovered = false;
-            if (entries != null) for (int j = 0; j < entries.length(); j++) {
-                JSONObject entry = entries.optJSONObject(j);
-                if (entry == null || standalone && entry.optString("model").isBlank()) continue;
-                discovered |= entry.optString("model").equals(selection.model);
-                models.add(entry);
-            }
-            if (!NativeAgentPresentation.isACP(backend) && !standalone && backend.equals(selection.backend) && !selection.model.isEmpty() && !discovered)
-                models.add(0, NativeModelSelection.entry(selection.model));
-            if (models.isEmpty() && (!standalone || entries == null || entries.length() == 0)) models.add(new JSONObject());
-            for (JSONObject entry : models) {
-                String id = entry.optString("model");
-                boolean active = backend.equals(selection.backend) && id.equals(selection.model);
-                JSONObject summary = entry.optJSONObject("summary");
-                String description = remote ? summary == null ? entry.optString("description") : summary.optString("text", entry.optString("description")) : "";
-                LinearLayout row = NativePopover.modelOptionRow(ui,
-                        entry.optString("displayName", id.isEmpty() ? ui.t(NativeAgentPresentation.isACP(backend) ? "Agent default" : "CLI default") : id),
-                        description, remote, active, () -> {
-                            selection = standalone && id.isEmpty() ? new NativeModelSelection(backend, "", "") : memory.choose(agent, id);
-                            memory.remember(selection);
-                            change.accept(selection);
-                            render();
-                        });
-                row.setEnabled(available);
-                row.setAlpha(available ? 1 : .45f);
-                groups.addView(row, new LinearLayout.LayoutParams(-1, -2));
+            if (renderedACPOptions) {
+                if (settings == acpSettings) {
+                    acpModelHost = ui.column();
+                    modelsColumn.addView(acpModelHost, new LinearLayout.LayoutParams(-1, -2));
+                }
+            } else {
+                List<JSONObject> models = new ArrayList<>();
+                JSONObject data = activeAgent.optJSONObject("catalog");
+                // ACP 的模型选项由 Agent 设置中的 config_options 提供。
+                JSONArray entries = data == null || NativeAgentPresentation.isACP(backend) ? null : data.optJSONArray("models");
+                boolean discovered = false;
+                if (entries != null) for (int j = 0; j < entries.length(); j++) {
+                    JSONObject entry = entries.optJSONObject(j);
+                    if (entry == null || standalone && entry.optString("model").isBlank()) continue;
+                    discovered |= entry.optString("model").equals(selection.model);
+                    models.add(entry);
+                }
+                if (!NativeAgentPresentation.isACP(backend) && !standalone && backend.equals(selection.backend) && !selection.model.isEmpty() && !discovered)
+                    models.add(0, NativeModelSelection.entry(selection.model));
+                if (models.isEmpty() && (!standalone || entries == null || entries.length() == 0)) models.add(new JSONObject());
+                for (JSONObject entry : models) {
+                    String id = entry.optString("model");
+                    boolean active = backend.equals(selection.backend) && id.equals(selection.model);
+                    JSONObject summary = entry.optJSONObject("summary");
+                    String description = remote ? summary == null ? entry.optString("description") : summary.optString("text", entry.optString("description")) : "";
+                    LinearLayout row = NativePopover.modelOptionRow(ui,
+                            entry.optString("displayName", id.isEmpty() ? ui.t(NativeAgentPresentation.isACP(backend) ? "Agent default" : "CLI default") : id),
+                            description, remote, active, () -> {
+                                if (!isAvailable(activeAgent)) return;
+                                selection = standalone && id.isEmpty() ? new NativeModelSelection(backend, "", "") : memory.choose(activeAgent, id);
+                                memory.remember(selection);
+                                change.accept(selection);
+                                render();
+                            });
+                    row.setEnabled(available);
+                    row.setAlpha(available ? 1 : .45f);
+                    modelsColumn.addView(row, new LinearLayout.LayoutParams(-1, -2));
+                }
             }
         }
-        if (acpSettings != null) acpSettings.renderModelChoicesInto(acpModelHost);
-        catalog.addView(groups);
-        addView(catalog, new LinearLayout.LayoutParams(-1, -2));
-        catalog.post(() -> catalog.scrollTo(0, scrollY));
-        List<String> levels = NativeAgentPresentation.isACP(selection.backend) ? java.util.Collections.emptyList() : NativeModelSelection.levels(selection.backend, chosen);
+        if (settings == acpSettings && settings != null) settings.renderModelChoicesInto(acpModelHost);
+        else if (settings != null) {
+            settings.renderModelChoicesInto(settings);
+            modelsColumn.addView(settings, new LinearLayout.LayoutParams(-1, -2));
+        }
+        catalog.addView(modelsColumn);
+        addView(browser, new LinearLayout.LayoutParams(-1, -2));
+        agentRail.post(() -> agentRail.scrollTo(0, railScrollY));
+        int nextListScrollY = switchedAgent ? 0 : listScrollY;
+        catalog.post(() -> catalog.scrollTo(0, nextListScrollY));
+
+        List<String> levels = NativeAgentPresentation.isACP(selection.backend)
+                ? java.util.Collections.emptyList() : NativeModelSelection.levels(selection.backend, chosen);
         if (!levels.isEmpty()) {
             int selected = Math.max(0, levels.indexOf(selection.effort));
             NativeReasoningSlider.addSection(ui, this, effortLabel(ui, selection.effort), "", "",
@@ -189,14 +335,13 @@ final class NativeAgentModelMenu extends LinearLayout {
                         return effortLabel(ui, selection.effort);
                     });
         } else if (!NativeAgentPresentation.isACP(selection.backend) && (!selection.backend.isEmpty() || !standalone)) note(ui.t("This model has no adjustable reasoning level."));
-        if (!standalone) {
-            if (NativeAgentPresentation.isACP(selection.backend) && acpSettings != null)
-                addView(acpSettings, new LinearLayout.LayoutParams(-1, -2));
-            if (!NativeAgentPresentation.isACP(selection.backend)) note(ui.t("Applies to the next message. Context is preserved."));
-            if (!remote && NativeAgentPresentation.nativeAgent(selection.backend)) note(ui.t(!currentBackend.isEmpty() && !currentBackend.equals(selection.backend)
-                    ? "The next message creates a new chat with the selected agent and converted context."
-                    : "Only sending with another agent creates a new chat. The original chat stays unchanged."));
-        }
+        if (!standalone && NativeAgentPresentation.isACP(selection.backend) && acpSettings != null)
+            addView(acpSettings, new LinearLayout.LayoutParams(-1, -2));
+        notifyPreview();
+    }
+
+    private static void detach(View view) {
+        if (view != null && view.getParent() instanceof ViewGroup) ((ViewGroup) view.getParent()).removeView(view);
     }
 
     private void note(String value) {

@@ -6,6 +6,9 @@ import org.json.JSONObject;
 final class NativeAgentPresentation {
     static boolean isACP(String backend) { return backend.matches("acp:[a-z0-9._-]{1,128}"); }
     static boolean nativeAgent(String backend) { return backend.equals("codex") || backend.equals("claude"); }
+    static boolean compatibleBackend(String current, String target) {
+        return current.isEmpty() || current.equals(target) || nativeAgent(current) && nativeAgent(target);
+    }
     static String name(String backend) {
         switch (backend) {
             case "codex": return "Codex";

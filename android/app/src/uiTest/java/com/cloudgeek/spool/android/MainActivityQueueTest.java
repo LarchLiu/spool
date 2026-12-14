@@ -489,6 +489,36 @@ public class MainActivityQueueTest {
         }
     }
 
+    @Test public void idleVoiceRejectsDriftAcrossAcpBoundariesWithoutUploadingOrMutatingChat() throws Exception {
+        for (String[] pair : new String[][] {{"codex", "acp:test"}, {"acp:test", "codex"}, {"acp:test", "acp:other"}})
+            try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true); VoiceFixture voice = new VoiceFixture()) {
+                JSONObject original = h.get("chat"); original.put("backend", pair[0]);
+                h.set("backend", pair[1]); h.set("agents", new JSONArray().put(new JSONObject().put("backend", pair[1]).put("enabled", true).put("installed", true)));
+                h.set("asrReady", true); h.composer().input.setText("Voice caption");
+                ReflectionHelpers.callInstanceMethod(h.activity, "sendVoice", ReflectionHelpers.ClassParameter.from(NativeVoiceRecorder.RecordedVoice.class, voice.recorded));
+                assertTrue(h.io.jobs.isEmpty()); assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty());
+                assertSame(original, h.get("chat")); assertNull(h.get("voiceSend")); assertNull(h.get("pendingSend"));
+                assertEquals(pair[0], original.getString("backend")); assertNull(NativeChatState.runningTurn(original));
+                assertFalse(h.<String>get("goalError").isEmpty());
+            }
+    }
+
+    @Test public void runningTextAndVoiceDeliveryKeepChatBackendEvenWhenLocalSelectionDrifted() throws Exception {
+        for (boolean voiceMessage : new boolean[] {false, true})
+            try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true); VoiceFixture voice = new VoiceFixture()) {
+                h.set("asrReady", true); show(h, running(0));
+                h.set("backend", "acp:test"); h.set("agents", new JSONArray("[{backend:'acp:test',enabled:true,installed:true}]"));
+                h.composer().input.setText("Queue for this chat");
+                if (voiceMessage) voice.send(h); else h.call("sendOrStop");
+                MainActivityGoalTest.ShadowClient.response = envelope(running(1)); h.io.run();
+                List<String> request = MainActivityGoalTest.ShadowClient.calls.stream().filter(call -> call.get(1).endsWith("/messages")).findFirst().orElseThrow();
+                JSONObject payload = new JSONObject(request.get(2)); if (voiceMessage) payload = payload.getJSONObject("fields");
+                assertEquals("codex", payload.getString("backend")); assertEquals("queue", payload.getString("delivery"));
+                assertEquals("/api/chats/chat-one/messages", request.get(1));
+                assertTrue(MainActivityGoalTest.ShadowClient.calls.stream().noneMatch(call -> call.get(1).equals("/api/chats")));
+            }
+    }
+
     @Test public void failedVoiceRetriesTheOriginalSnapshotOnlyInItsOwnDraft() throws Exception {
         for (boolean queued : new boolean[] {false, true}) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
             JSONObject original = queued ? running(0) : h.chat("chat-one");

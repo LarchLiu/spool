@@ -126,6 +126,27 @@ public class MainActivityPermissionsTest {
         }
     }
 
+    @Test public void restoringChatBackendWithoutCreateRefreshesPermissionsAndCancelsDriftedRead() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            h.<JSONObject>get("chat").put("backend", "codex").put("model", "saved-model").put("reasoning_effort", "high");
+            h.<JSONArray>get("projects").getJSONObject(0).put("can_create", false);
+            h.<JSONArray>get("agents").put(new JSONObject("{backend:'acp:test',enabled:true,installed:true,capabilities:{library_mcp:true}}"));
+            h.set("backend", "acp:test"); h.set("permission", "wrong"); h.call("invalidatePermissions"); h.call("ensurePermissions");
+            spoolnet.ReadRequest stale = MainActivityGoalTest.ShadowClient.reads.get(0);
+            boolean applied = ReflectionHelpers.callInstanceMethod(h.activity, "applyModelSelection",
+                    ReflectionHelpers.ClassParameter.from(NativeModelSelection.class, new NativeModelSelection("codex", "ignored", "")),
+                    ReflectionHelpers.ClassParameter.from(JSONObject.class, null), ReflectionHelpers.ClassParameter.from(JSONObject.class, null));
+            assertTrue(applied); assertEquals("codex", h.<String>get("backend")); assertEquals("saved-model", h.<String>get("model"));
+            assertEquals("high", h.<String>get("effort")); assertTrue(MainActivityGoalTest.ShadowClient.canceledReads.contains(stale));
+            assertNull(h.get("permissionCatalog")); assertEquals("", h.<String>get("permission"));
+            h.io.jobs.remove(0).run(); org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+            MainActivityGoalTest.ShadowClient.response = response(200, catalog("ask", true)); h.io.run();
+            assertEquals("/api/permissions?project_id=project-one&backend=codex&chat_id=chat-one", MainActivityGoalTest.ShadowClient.calls.get(0).get(1));
+            assertEquals("ask", h.<String>get("permission")); assertNull(h.<NativeAcpConfigController>get("acpConfig").directory);
+            assertTrue(MainActivityGoalTest.ShadowClient.calls.stream().noneMatch(call -> call.get(0).equals("POST")));
+        }
+    }
+
     @Test public void permissionWorkerNeverReadsMutableChatState() throws Exception {
         try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
             JSONObject guarded = new JSONObject(h.<JSONObject>get("chat").toString()) {

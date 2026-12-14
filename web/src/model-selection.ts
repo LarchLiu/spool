@@ -1,5 +1,10 @@
 import type { Agent, Backend, Chat, Model } from "./types";
 
+// 已有聊天不能跨 ACP 边界；原生 Agent 之间保留原有转换行为。
+export function compatibleChatBackend(current: Backend | undefined, next: Backend) {
+  return !current || current === next || !current.startsWith("acp:") && !next.startsWith("acp:");
+}
+
 export type ModelSelection = {
   backend: Backend;
   model: string;

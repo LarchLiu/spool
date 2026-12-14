@@ -115,6 +115,7 @@ final class NativeAcpConfigController {
         String backend();
         String projectID();
         String chatID();
+        default String directoryChatID() { return chatID(); }
         boolean hasUser();
         boolean canReadDirectory();
         boolean canConfigureBase();
@@ -155,6 +156,8 @@ final class NativeAcpConfigController {
     private spoolnet.ReadRequest directoryRead;
     private Runnable directoryTimeout;
     private int directoryRequest;
+    private Client directoryOwner;
+    private boolean directoryNeedsRefresh;
 
     NativeAcpConfigController(Host host) { this.host = host; }
 
@@ -194,6 +197,18 @@ final class NativeAcpConfigController {
         host.touchDraft();
     }
 
+    /** 先导入只读预览目录再保存选择，避免首次目录作用域到达后把草稿标为失效。 */
+    boolean importPreview(ReadScope target, JSONObject catalog, JSONObject settings) {
+        if (!target.equals(host.readScope()) || !canConfigure() || catalog == null
+                || !NativeAcpConfig.editable(host.currentState(), catalog)) return false;
+        cancelDirectory();
+        directory = NativeChatState.copy(catalog); directoryScope = target; directoryOwner = host.client();
+        directoryNeedsRefresh = false; directoryError = "";
+        clearDrafts(NativeAcpConfig.Partition.MODEL, true);
+        saveDraft(settings);
+        return true;
+    }
+
     void clearDrafts(NativeAcpConfig.Partition partition, boolean staleOnly) {
         DraftScope scope = draftScope();
         host.draft().clearMatching(scope.group(), scope, partition, staleOnly);
@@ -214,33 +229,35 @@ final class NativeAcpConfigController {
     }
 
     void suspendDirectory() {
-        if (directoryRead != null) directoryScope = null;
+        directoryNeedsRefresh = true;
         cancelDirectory();
     }
 
     void ensureDirectory() {
         ReadScope scope = host.readScope();
-        if (!scope.equals(directoryScope)) {
+        if (!scope.equals(directoryScope) || directoryOwner != null && directoryOwner != host.client()) {
             cancelDirectory(); directory = null; directoryError = ""; directoryScope = null;
         }
-        if (!host.canReadDirectory()) { cancelDirectory(); directory = null; directoryScope = null; return; }
-        if (directoryScope == null) loadDirectory();
+        if (!host.canReadDirectory()) { cancelDirectory(); directory = null; directoryError = ""; directoryScope = null; return; }
+        if (directoryScope == null || directoryNeedsRefresh) loadDirectory();
     }
 
     void loadDirectory() {
         if (!host.canReadDirectory()) return;
         cancelDirectory();
         final ReadScope scope = host.readScope();
-        directoryScope = scope; directoryLoading = true; directoryError = "";
+        directoryScope = scope; directoryOwner = host.client(); directoryNeedsRefresh = false;
+        directoryLoading = true; directoryError = "";
         final int request = directoryRequest;
         final Client captured = host.client();
-        String chatID = host.chatID();
+        String chatID = host.directoryChatID();
         String path = "/api/agents/config?project_id=" + Uri.encode(host.projectID()) + "&backend=" + Uri.encode(host.backend())
                 + (chatID.isEmpty() ? "" : "&chat_id=" + Uri.encode(chatID));
         final spoolnet.ReadRequest read = captured.newRead(path, host.csrf(), host.locale());
         directoryRead = read;
         directoryTimeout = () -> {
-            if (read == directoryRead && request == directoryRequest && scope.equals(host.readScope())) {
+            if (read == directoryRead && request == directoryRequest && scope.equals(host.readScope())
+                    && host.client() == captured && host.canReadDirectory()) {
                 cancelDirectory(); directoryError = host.t("Could not load agent settings"); host.updateComposer();
             }
         };
@@ -248,6 +265,8 @@ final class NativeAcpConfigController {
         host.io().execute(() -> {
             try {
                 JSONObject value = NativeAcpConfig.validateDirectoryResponse(host.decodeResponse(read.run()));
+                if (chatID.isEmpty() && "confirmed".equals(value.optString("source")))
+                    throw new IOException("Invalid agent configuration catalog identity");
                 host.main().post(() -> {
                     if (read != directoryRead || request != directoryRequest || !scope.equals(host.readScope())
                             || host.client() != captured || !host.canReadDirectory()) return;
@@ -256,7 +275,7 @@ final class NativeAcpConfigController {
             } catch (Exception error) {
                 host.main().post(() -> {
                     if (read != directoryRead || request != directoryRequest || !scope.equals(host.readScope())
-                            || host.client() != captured) return;
+                            || host.client() != captured || !host.canReadDirectory()) return;
                     cancelDirectory();
                     if (error instanceof MainActivity.ApiFailure && ((MainActivity.ApiFailure) error).status == 401) { host.expire(); return; }
                     directoryError = error.getMessage() == null ? error.toString() : error.getMessage(); host.updateComposer();

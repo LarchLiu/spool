@@ -26,6 +26,29 @@ export function isACPConfigCatalog(value: unknown): value is ACPConfigCatalog {
   });
 }
 
+export function acpConfigBaseScope(scope: string, projectID: string, backend: Backend,
+  agent?: { version?: string; config_revision?: string }, executionScope?: string) {
+  return [scope, projectID, backend, agent?.version || "", agent?.config_revision || "", executionScope || ""].join("\0");
+}
+
+export function adoptACPConfigSelection(selection: ACPConfigSelection | undefined, backend: Backend,
+  draftScope: string, catalogScope: string | undefined, identity: string, chatID: string): ACPConfigSelection | undefined {
+  if (!selection || selection.backend !== backend || selection.scope !== draftScope || !catalogScope || !chatID) return selection;
+  return { ...selection, adoption: { identity, chatID, catalogScope } };
+}
+
+// 聊天身份接管不改变目录授权；新目录响应必须确认原服务端指纹。
+export function resolveACPConfigSelection(selection: ACPConfigSelection | undefined, backend: Backend,
+  draftScope: string, identity: string, chatID: string, catalog: ACPConfigCatalog | undefined) {
+  const adoption = selection?.backend === backend ? selection.adoption : undefined;
+  const adopting = !!adoption && adoption.identity === identity && adoption.chatID === chatID;
+  const pending = adopting && !catalog;
+  const resolved = adopting && catalog?.source !== "unavailable" && catalog?.scope === adoption.catalogScope && selection?.scope !== draftScope
+    ? { ...selection!, scope: draftScope } : selection;
+  return { selection: resolved, pending,
+    stale: !pending && resolved?.backend === backend && !!resolved.scope && resolved.scope !== draftScope };
+}
+
 export type ACPConfigSection = "model" | "permission" | "other";
 
 export function acpConfigCategory(backend: string, option: ACPConfigOption): string {

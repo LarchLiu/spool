@@ -1,9 +1,10 @@
 import { Check } from "lucide-react";
-import { useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { effortLabel, type Translator } from "./i18n";
 import type { Agent } from "./types";
 import {
   ModelSelectionMemory,
+  compatibleChatBackend,
   effortChoices,
   type ModelSelection,
 } from "./model-selection";
@@ -11,6 +12,13 @@ import { AgentIcon } from "./agent-icon";
 import { agentName, availableAgent, isACP } from "./agent-presentation";
 import { ACPAgentControls, ACPThinkingControls, acpModelOptions, type ACPConfigControls } from "./acp-agent-controls";
 import { ModelEffort } from "./model-effort";
+import { useACPConfigPreview, type ACPConfigPreview } from "./use-acp-config";
+
+type AgentMenuItem = Pick<Agent, "backend" | "catalog" | "enabled" | "installed" | "display_name"> & Partial<Pick<Agent, "capabilities" | "version" | "config_revision">>;
+
+function agentStatus(item: AgentMenuItem, t: Translator): string {
+  return !item.enabled ? t("Disabled") : !item.installed ? t("Not installed") : "";
+}
 
 export function AgentModelMenu({
   agents,
@@ -21,9 +29,10 @@ export function AgentModelMenu({
   onChange,
   inline = false,
   acpConfig,
+  acpPreview,
   onConfigError = () => {},
 }: {
-  agents: Pick<Agent, "backend" | "catalog" | "enabled" | "installed" | "display_name">[];
+  agents: AgentMenuItem[];
   selection?: ModelSelection;
   inline?: boolean;
   currentBackend?: ModelSelection["backend"];
@@ -31,14 +40,45 @@ export function AgentModelMenu({
   t: Translator;
   onChange: (selection: ModelSelection) => void;
   acpConfig?: ACPConfigControls;
+  acpPreview?: ACPConfigPreview;
   onConfigError?: (error: unknown) => void;
 }) {
   const localMemory = useRef(new ModelSelectionMemory());
+  const listRef = useRef<HTMLDivElement>(null);
   const selections = memory || localMemory.current;
+  const compatibleBackend = (backend: ModelSelection["backend"]) => compatibleChatBackend(currentBackend, backend);
   const change = (next: ModelSelection) => {
+    if (!compatibleBackend(next.backend)) return;
+    if (selection) selections.remember(selection);
     selections.remember(next);
     onChange(next);
   };
+  const isAvailable = (item: AgentMenuItem) => availableAgent(item) && compatibleBackend(item.backend);
+  const defaultBackend =
+    (selection?.backend && agents.some((item) => item.backend === selection.backend)
+      ? selection.backend
+      : undefined) ||
+    agents.find(isAvailable)?.backend ||
+    agents[0]?.backend ||
+    "";
+  const [viewedBackend, setViewedBackend] = useState<string>(defaultBackend);
+  const prevSelectionBackend = useRef(selection?.backend);
+  useEffect(() => {
+    if (selection?.backend !== prevSelectionBackend.current) {
+      prevSelectionBackend.current = selection?.backend;
+      if (selection?.backend && agents.some((item) => item.backend === selection.backend)) {
+        setViewedBackend(selection.backend);
+      }
+    }
+  }, [selection?.backend, agents]);
+  const activeAgent =
+    agents.find(
+      (item) =>
+        item.backend === viewedBackend &&
+        (isAvailable(item) || item.backend === selection?.backend),
+    ) ||
+    agents.find((item) => item.backend === defaultBackend) ||
+    agents[0];
   const agent = agents.find((item) => item.backend === selection?.backend);
   const model = agent && !isACP(agent.backend) ? agent.catalog.models?.find(
     (item) => item.model === selection?.model,
@@ -48,6 +88,34 @@ export function AgentModelMenu({
     0,
     levels.findIndex((level) => level.reasoningEffort === selection?.effort),
   );
+  const selectTab = (backend: string) => {
+    setViewedBackend(backend);
+    if (listRef.current) listRef.current.scrollTop = 0;
+  };
+  const activeAvailable = activeAgent ? isAvailable(activeAgent) : false;
+  const activeACP = activeAgent ? isACP(activeAgent.backend) : false;
+  const previewConfig = useACPConfigPreview(
+    activeAvailable && activeACP && activeAgent.backend !== selection?.backend ? acpPreview : undefined,
+    activeAgent,
+    () => change({ backend: activeAgent!.backend, model: "", effort: "" }),
+  );
+  const visibleConfig = activeAgent?.backend === selection?.backend ? acpConfig : previewConfig;
+  const activeModels = !activeAgent || activeACP ? [] : [...(activeAgent.catalog.models || [])];
+  if (
+    activeAgent &&
+    !activeACP &&
+    activeAgent.backend === selection?.backend &&
+    selection.model &&
+    !activeModels.some((entry) => entry.model === selection.model)
+  ) {
+    activeModels.unshift({
+      model: selection.model,
+      displayName: selection.model,
+      defaultReasoningEffort: "",
+      supportedReasoningEfforts: [],
+    });
+  }
+  const activeStatus = activeAgent ? agentStatus(activeAgent, t) : "";
   return (
     <div
       className={inline ? "model-popover model-menu-inline" : "model-popover"}
@@ -55,87 +123,130 @@ export function AgentModelMenu({
       aria-label={t("Choose agent and model")}
     >
       <div className="agent-model-groups">
-        {agents.map((item) => {
-          const available = availableAgent(item) && (!currentBackend || currentBackend === item.backend || (!isACP(currentBackend) && !isACP(item.backend)));
-          const acp = isACP(item.backend);
-          const models = acp ? [] : [...(item.catalog.models || [])];
-          if (
-            !acp && item.backend === selection?.backend &&
-            selection.model &&
-            !models.some((model) => model.model === selection.model)
-          ) {
-            models.unshift({
-              model: selection.model,
-              displayName: selection.model,
-              defaultReasoningEffort: "",
-              supportedReasoningEfforts: [],
-            });
-          }
-          return (
+        <div
+          className="agent-model-rail"
+          role="tablist"
+          aria-orientation="vertical"
+          aria-label={t("Agents")}
+          onKeyDown={(event) => {
+            if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+            const tabs = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('button[role="tab"]:not(:disabled)')];
+            if (!tabs.length) return;
+            const index = tabs.indexOf(document.activeElement as HTMLButtonElement);
+            const next =
+              event.key === "Home"
+                ? 0
+                : event.key === "End"
+                  ? tabs.length - 1
+                  : (index + (event.key === "ArrowDown" ? 1 : tabs.length - 1)) % tabs.length;
+            const target = tabs[next];
+            if (!target) return;
+            event.preventDefault();
+            target.focus();
+            if (target.dataset.backend) selectTab(target.dataset.backend);
+          }}
+        >
+          {agents.map((item) => {
+            const available = isAvailable(item);
+            const viewing = activeAgent?.backend === item.backend;
+            const chosen = selection?.backend === item.backend;
+            const name = agentName(item.backend, item.display_name);
+            const status = agentStatus(item, t);
+            const label = status ? `${name} · ${status}` : name;
+            return (
+              <button
+                key={item.backend}
+                type="button"
+                role="tab"
+                data-backend={item.backend}
+                aria-selected={viewing}
+                aria-label={label}
+                title={label}
+                disabled={!available}
+                className={
+                  "agent-rail-item" +
+                  (viewing ? " active" : "") +
+                  (chosen ? " chosen" : "")
+                }
+                onClick={() => selectTab(item.backend)}
+              >
+                <AgentIcon backend={item.backend} size={18} decorative />
+              </button>
+            );
+          })}
+        </div>
+        <div className="agent-model-list" ref={listRef}>
+          {activeAgent && (
             <section
-              key={item.backend}
+              key={activeAgent.backend}
               role="group"
-              aria-label={agentName(item.backend, item.display_name)}
+              aria-label={agentName(activeAgent.backend, activeAgent.display_name)}
             >
               <h3>
                 <span className="agent-group-name">
-                  <AgentIcon backend={item.backend} decorative />
-                  {agentName(item.backend, item.display_name)}
+                  {agentName(activeAgent.backend, activeAgent.display_name)}
                 </span>
-                <small>
-                  {!item.enabled
-                    ? t("Disabled")
-                    : !item.installed
-                      ? t("Not installed")
-                      : ""}
-                </small>
+                <small>{activeStatus}</small>
               </h3>
-              {(acp && item.backend === selection?.backend && acpConfig && acpModelOptions(item.backend, acpConfig.options).length > 0
+              {(activeACP &&
+                visibleConfig &&
+                acpModelOptions(activeAgent.backend, visibleConfig.options).length > 0
                 ? []
-                : models.length
-                ? models
+                : activeModels.length
+                ? activeModels
                 : [
                     {
                       model: "",
-                      displayName: t(acp ? "Agent default" : "CLI default"),
+                      displayName: t(activeACP ? "Agent default" : "CLI default"),
                       description: "",
                       summary: undefined,
                     },
                   ]
-              ).map((model) => {
+              ).map((entry) => {
                 const active =
-                  item.backend === selection?.backend &&
-                  (acp || model.model === selection.model);
+                  activeAgent.backend === selection?.backend &&
+                  (activeACP || entry.model === selection.model);
                 return (
                   <button
                     type="button"
-                    key={model.model}
+                    key={entry.model}
                     className={
                       "agent-model-option " + (active ? "selected" : "")
                     }
                     aria-pressed={active}
-                    disabled={!available}
+                    disabled={!activeAvailable}
                     onClick={() => {
-                      if (selection) selections.remember(selection);
-                      change(acp ? { backend: item.backend, model: "", effort: "" } : selections.choose(item, model.model));
+                      if (!isAvailable(activeAgent)) return;
+                      change(
+                        activeACP
+                          ? { backend: activeAgent.backend, model: "", effort: "" }
+                          : selections.choose(activeAgent, entry.model),
+                      );
                     }}
                   >
                     <span
                       title={
-                        model.summary?.text || model.description || undefined
+                        entry.summary?.text || entry.description || undefined
                       }
                     >
-                      {model.displayName}
+                      {entry.displayName}
                     </span>
                     {active && <Check size={14} />}
                   </button>
                 );
               })}
-              {acp && item.backend === selection?.backend && acpConfig && <ACPAgentControls config={acpConfig} backend={item.backend}
-                disabled={!available} t={t} onError={onConfigError} />}
+              {activeACP && visibleConfig && (
+                <ACPAgentControls
+                  config={visibleConfig}
+                  backend={activeAgent.backend}
+                  disabled={!activeAvailable}
+                  t={t}
+                  onError={onConfigError}
+                />
+              )}
             </section>
-          );
-        })}
+          )}
+        </div>
       </div>
       {selection && isACP(selection.backend) && acpConfig && <ACPThinkingControls config={acpConfig} backend={selection.backend}
         disabled={!agent || !availableAgent(agent) || !!currentBackend && currentBackend !== selection.backend} t={t} onError={onConfigError} />}
@@ -149,18 +260,6 @@ export function AgentModelMenu({
       ) : (
         <p>{t("This model has no adjustable reasoning level.")}</p>
       ))}
-      {!inline && selection && !isACP(selection.backend) && (
-        <>
-          <p>{t("Applies to the next message. Context is preserved.")}</p>
-          <p>
-            {t(
-              currentBackend && currentBackend !== selection.backend
-                ? "The next message creates a new chat with the selected agent and converted context."
-                : "Only sending with another agent creates a new chat. The original chat stays unchanged.",
-            )}
-          </p>
-        </>
-      )}
     </div>
   );
 }

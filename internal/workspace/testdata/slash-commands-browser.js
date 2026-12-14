@@ -73,6 +73,8 @@
   const switchAgent = async name => {
     await wait(() => document.querySelector(".picker-summary:not(:disabled)"), "model picker ready");
     document.querySelector(".picker-summary").click();
+    await wait(() => document.querySelector(`.model-popover [role=tab][aria-label="${name}"]`), name + " tab");
+    document.querySelector(`.model-popover [role=tab][aria-label="${name}"]`).click();
     await wait(() => document.querySelector(`.model-popover [role=group][aria-label="${name}"] button`), name);
     document.querySelector(`.model-popover [role=group][aria-label="${name}"] button`).click();
     document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));

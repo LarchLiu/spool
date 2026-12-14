@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   chooseModel,
+  compatibleChatBackend,
   effortChoices,
   chatSelection,
   ModelSelectionMemory,
@@ -34,6 +35,14 @@ const claude = {
     ],
   },
 };
+
+test("已有聊天的 ACP 边界不随回合数改变，新草稿和原生互切保持可用", () => {
+  for (const [current, next, allowed] of [
+    [undefined, "acp:antigravity", true], ["codex", "claude", true],
+    ["acp:antigravity", "acp:antigravity", true], ["codex", "acp:antigravity", false],
+    ["acp:antigravity", "codex", false], ["acp:antigravity", "acp:other", false],
+  ]) assert.equal(compatibleChatBackend(current, next), allowed, `${current} -> ${next}`);
+});
 
 test("model IDs and effort defaults are scoped to the chosen agent", () => {
   assert.deepEqual(chooseModel(codex, "shared-id"), {

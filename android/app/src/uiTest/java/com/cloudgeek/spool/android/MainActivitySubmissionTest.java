@@ -86,6 +86,31 @@ public class MainActivitySubmissionTest {
         assertFalse(history.canScrollVertically(-1)); assertFalse(history.canScrollVertically(1));
     }
 
+    @Test public void idleTextAndAttachmentSendsRejectDriftAcrossAcpBoundariesBeforeOptimisticMutation() throws Exception {
+        for (String[] pair : new String[][] {{"codex", "acp:test"}, {"acp:test", "codex"}, {"acp:test", "acp:other"}})
+            for (boolean attached : new boolean[] {false, true}) try (MainActivityGoalTest.Harness h = submission(true, null)) {
+                h.set("agents", new JSONArray().put(new JSONObject().put("backend", pair[1]).put("enabled", true).put("installed", true)));
+                JSONObject original = h.get("chat"); original.put("backend", pair[0]);
+                h.set("backend", pair[1]); if (attached) attach(h);
+                h.send(attached ? "" : "Keep the draft");
+                assertSame(original, h.get("chat")); assertEquals(pair[0], original.getString("backend"));
+                assertNull(NativeChatState.runningTurn(original)); assertNull(h.get("pendingSend")); assertFalse(h.<Boolean>get("busy"));
+                assertEquals(attached ? "" : "Keep the draft", h.composer().input.getText().toString());
+                assertEquals(attached ? 1 : 0, ReflectionHelpers.<List<?>>getField(ReflectionHelpers.callInstanceMethod(h.activity, "draft"), "files").size());
+                assertTrue(h.io.jobs.isEmpty()); assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty());
+                assertFalse(h.<String>get("goalError").isEmpty());
+            }
+    }
+
+    @Test public void nativeBackendSwitchRemainsSendCompatible() throws Exception {
+        try (MainActivityGoalTest.Harness h = submission(true, null)) {
+            h.set("agents", new JSONArray("[{backend:'claude',enabled:true,installed:true}]")); h.set("backend", "claude");
+            respond("chat-one"); h.send("Native switch"); assertNotNull(h.get("pendingSend")); h.io.run();
+            List<String> request = MainActivityGoalTest.ShadowClient.calls.get(0);
+            assertEquals("/api/chats/chat-one/messages", request.get(1)); assertEquals("claude", new JSONObject(request.get(2)).getString("backend"));
+        }
+    }
+
     @Test public void sendImmediatelyRendersThePromptAndKeepsTheSameWritableEditorThroughAcknowledgement() throws Exception {
         for (boolean existing : new boolean[] {false, true}) try (MainActivityGoalTest.Harness h = submission(existing, null)) {
             respond(existing ? "chat-one" : "created-one");

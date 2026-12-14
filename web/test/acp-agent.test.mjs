@@ -267,6 +267,191 @@ test("真实 composer 模型与权限独立入口共享候选，Prepare和默认
   }
 });
 
+test("真实 ACP composer 创建后发送失败：接管同指纹草稿、恢复文本/附件，真实目录变化仍失效", {
+  timeout: 90_000, skip: !process.env.CHROME_BIN && "需要 CHROME_BIN",
+}, async context => {
+  const server = await createTestViteServer(context, {
+    root: fileURLToPath(new URL("..", import.meta.url)), configFile: false, logLevel: "error",
+    server: { host: "127.0.0.1", port: 0, watch: null, hmr: false }, esbuild: { jsx: "automatic" },
+  });
+  await server.listen();
+  const { chromium } = await import("playwright");
+  const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN, headless: true });
+  context.after(() => browser.close());
+  const deferred = () => {
+    let resolve;
+    const promise = new Promise(done => { resolve = done; });
+    return { promise, resolve };
+  };
+  const stale = "Agent settings changed. Choose settings again or use Agent default.";
+  const configOptions = { model: "new-model", thought_level: false, mode: "plan" };
+  const capabilities = { config_catalog: true, media: true };
+  const options = [
+    { id: "model", name: "Agent model", type: "select", current_value: null, options: [{ value: "old-model", name: "Old model" }, { value: "new-model", name: "New model" }] },
+    { id: "thought_level", name: "Thinking", type: "boolean", current_value: null },
+    { id: "mode", name: "Agent mode", type: "select", current_value: null, options: [{ value: "ask", name: "Ask" }, { value: "plan", name: "Plan" }] },
+  ];
+  for (const scenario of [
+    { name: "文本恢复主编辑器", attachment: false, occupied: false },
+    { name: "附件恢复主编辑器", attachment: true, occupied: false },
+    { name: "文本失败项恢复", attachment: false, occupied: true },
+    { name: "附件失败项恢复", attachment: true, occupied: true },
+    { name: "工作区到达但目录指纹改变", attachment: true, occupied: true, changed: true },
+  ]) await context.test(scenario.name, async check => {
+    const page = await browser.newPage();
+    const failedMessage = deferred(), chatCatalog = deferred(), workspace = deferred(), workspaceCatalog = deferred(), workspaceRead = deferred();
+    check.after(async () => {
+      for (const gate of [failedMessage, chatCatalog, workspace, workspaceCatalog]) gate.resolve();
+      await page.close();
+    });
+    const requests = [], catalogReads = [], pageErrors = [];
+    page.on("pageerror", error => pageErrors.push(error.message));
+    let created = false, workspaceDelivered = false, chatCatalogReads = 0, messageCount = 0;
+    const current = { id: "chat", project_id: "project", backend: "acp:antigravity", title: "ACP chat", status: "ready", updated_at: 1, turns: [], transcript: { source: "acp-spool", parts: [] }, can_edit: true, can_delete: true };
+    await page.routeWebSocket("**/api/events?*", () => {});
+    await page.route("**/api/**", async route => {
+      const request = route.request(), url = new URL(request.url()), path = url.pathname;
+      let body, files = [];
+      if (request.method() === "POST") {
+        if (request.headers()["content-type"]?.startsWith("multipart/form-data")) {
+          const form = await new Request(request.url(), { method: "POST", headers: request.headers(), body: request.postDataBuffer() }).formData();
+          body = {};
+          for (const [key, value] of form) {
+            if (typeof value === "string") body[key] = key === "config_options" ? JSON.parse(value) : value;
+            else files.push({ field: key, name: value.name, type: value.type.split(";")[0], text: await value.text() });
+          }
+        } else body = request.postDataJSON();
+        if (path.startsWith("/api/chats")) requests.push({ path, body, files });
+      }
+      if (path.endsWith("/events")) return route.fulfill({ contentType: "text/event-stream", body: "event: snapshot\ndata: " + JSON.stringify(current) + "\n\n" });
+      let result = {};
+      if (path === "/api/version") result = { version: "test" };
+      else if (path === "/api/me") result = { user: { id: "owner", nickname: "Owner" }, csrf: "fixture" };
+      else if (path === "/api/navigation") result = { projects: [{ id: "project", name: "Project", archived: false }], chats: created ? [current] : [], sidebar: {} };
+      else if (path === "/api/agents") result = [{ backend: current.backend, enabled: true, installed: true, version: "test", capabilities, catalog: { models: [] } }];
+      else if (path === "/api/profiles") result = { revision: 1, people: [] };
+      else if (path === "/api/agents/config") {
+        catalogReads.push({ chatID: url.searchParams.get("chat_id"), workspaceDelivered });
+        if (workspaceDelivered) workspaceRead.resolve();
+        if (url.searchParams.has("chat_id")) await (++chatCatalogReads === 1 ? chatCatalog : workspaceCatalog).promise;
+        result = { source: "candidate", scope: scenario.changed && workspaceDelivered ? "changed-catalog-fingerprint" : "same-catalog-fingerprint", config_options: options };
+      } else if (path === "/api/chats" && body) { created = true; result = current; }
+      else if (path === "/api/chats/chat/messages" && body) {
+        if (++messageCount === 1) {
+          await failedMessage.promise;
+          return route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "fixture send failed" }) });
+        }
+        result = current;
+      } else if (path === "/api/chats/chat") result = current;
+      else if (path === "/api/chats/chat/workspace") {
+        await workspace.promise;
+        workspaceDelivered = true;
+        result = { path: "/fixture/created-chat", branch: "main", kind: "main", available: true, workspaces: [] };
+      } else if (path.endsWith("/files")) result = { path: ".", entries: [] };
+      else if (path === "/api/federation/agents" || /\/(?:online|people|federation|remote-agents|commands|kanban-items)$/.test(path)) result = [];
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(result) });
+    });
+    await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/`);
+    const editor = page.locator("#chat-message"), send = page.getByRole("button", { name: "Send message", exact: true });
+    const modelPicker = page.getByRole("button", { name: "Choose agent and model", exact: true });
+    await modelPicker.click();
+    await page.getByRole("radio", { name: "New model", exact: true }).click();
+    await page.getByRole("radiogroup", { name: "Thinking", exact: true }).getByRole("radio", { name: "Off", exact: true }).click();
+    await page.getByRole("button", { name: "Permissions: Default", exact: true }).click();
+    await page.getByRole("region", { name: "Permissions", exact: true }).getByRole("radio", { name: "Plan", exact: true }).click();
+    assert.deepEqual(requests, [], "没有 chatID 时选模型/false/权限只改变草稿");
+    assert.ok(catalogReads.some(read => read.chatID === null), "候选目录读取不带 chat_id");
+    const message = "Retry candidate configuration with " + scenario.name;
+    await editor.fill(message);
+    if (scenario.attachment) {
+      await page.locator('input[type="file"][aria-label="Add files or images"]').setInputFiles({ name: "retry.txt", mimeType: "text/plain", buffer: Buffer.from("attachment survives failed first send") });
+      await page.locator(".composer-attachments").getByText("retry.txt", { exact: true }).waitFor();
+    }
+    const firstMessage = page.waitForRequest(request => new URL(request.url()).pathname === "/api/chats/chat/messages" && request.method() === "POST");
+    const firstCatalog = page.waitForRequest(request => new URL(request.url()).pathname === "/api/agents/config" && new URL(request.url()).searchParams.get("chat_id") === "chat");
+    const workspaceRequest = page.waitForRequest(request => new URL(request.url()).pathname === "/api/chats/chat/workspace");
+    await send.click();
+    await Promise.all([firstMessage, firstCatalog, workspaceRequest]);
+    if (scenario.occupied) await editor.fill("Newer input must not be overwritten");
+    const failedResponse = page.waitForResponse(response => new URL(response.url()).pathname.endsWith("/messages") && response.status() === 500);
+    failedMessage.resolve();
+    await failedResponse;
+    await page.getByText("fixture send failed", { exact: true }).waitFor();
+    if (scenario.occupied) {
+      assert.equal(await editor.inputValue(), "Newer input must not be overwritten");
+      const edit = page.getByRole("button", { name: "Edit message", exact: true });
+      assert.equal(await edit.isDisabled(), true, "失败项不能覆盖已占用的主编辑器");
+      await editor.fill("");
+      await edit.click();
+      assert.equal(await edit.count(), 0, "恢复失败项后只保留主编辑器草稿");
+    }
+    await page.waitForFunction(message => document.querySelector("#chat-message")?.value === message, message);
+    assert.equal(await page.locator(".composer-attachments").getByText("retry.txt", { exact: true }).count(), scenario.attachment ? 1 : 0);
+    assert.equal(await send.isDisabled(), true, "新聊天目录未到达，恢复的配置草稿暂禁发送");
+    await modelPicker.click();
+    assert.equal(await page.getByText(stale, { exact: false }).count(), 0, "等待目录确认不是 stale");
+    await page.keyboard.press("Escape");
+    await editor.press("Enter");
+    assert.equal(messageCount, 1, "Enter 也不能绕过接管目录 pending");
+    const assertChoices = async () => {
+      await modelPicker.click();
+      const models = page.getByRole("radiogroup", { name: "Agent model", exact: true });
+      await models.getByRole("radio", { name: "New model", exact: true }).waitFor();
+      assert.equal(await models.getByRole("radio", { name: "New model", exact: true }).getAttribute("aria-checked"), "true");
+      assert.equal(await page.getByRole("radiogroup", { name: "Thinking", exact: true }).getByRole("radio", { name: "Off", exact: true }).getAttribute("aria-checked"), "true");
+      assert.equal(await page.getByText(stale, { exact: false }).count(), 0);
+      await page.keyboard.press("Escape");
+      await page.getByRole("button", { name: "Permissions: Plan", exact: true }).click();
+      assert.equal(await page.getByRole("region", { name: "Permissions", exact: true }).getByRole("radio", { name: "Plan", exact: true }).getAttribute("aria-checked"), "true");
+      await page.keyboard.press("Escape");
+      await page.waitForFunction(() => document.querySelector(".composer .send")?.disabled === false);
+    };
+    const catalogResponse = page.waitForResponse(response => new URL(response.url()).pathname === "/api/agents/config" && new URL(response.url()).searchParams.get("chat_id") === "chat");
+    chatCatalog.resolve();
+    await catalogResponse;
+    await assertChoices();
+    // 工作区路径晚于首次新 chat 目录到达，再次改变客户端 executionScope。
+    workspace.resolve();
+    await workspaceRead.promise;
+    assert.equal(catalogReads.at(-1).workspaceDelivered, true, "workspace.path 到达实际触发目录 scope 重读");
+    assert.equal(await send.isDisabled(), true);
+    await modelPicker.click();
+    assert.equal(await page.getByText(stale, { exact: false }).count(), 0, "执行 scope 补全等待目录时也不误报 stale");
+    await page.keyboard.press("Escape");
+    const nextCatalogResponse = page.waitForResponse(response => new URL(response.url()).pathname === "/api/agents/config" && new URL(response.url()).searchParams.get("chat_id") === "chat");
+    workspaceCatalog.resolve();
+    await nextCatalogResponse;
+    if (scenario.changed) {
+      await modelPicker.click();
+      await page.getByText(stale, { exact: false }).waitFor();
+      assert.equal(await page.getByRole("radio", { name: "New model", exact: true }).getAttribute("aria-checked"), "false", "真正的新目录不能借接管标记重用旧选择");
+      await page.keyboard.press("Escape");
+      await editor.press("Enter");
+      await page.getByText(stale, { exact: false }).waitFor();
+      assert.equal(messageCount, 1, "指纹改变的草稿不能继续发送");
+      assert.equal(await editor.inputValue(), message);
+      assert.equal(await page.locator(".composer-attachments").getByText("retry.txt", { exact: true }).count(), 1);
+    } else {
+      await assertChoices();
+      await Promise.all([
+        page.waitForResponse(response => new URL(response.url()).pathname.endsWith("/messages") && response.status() === 200),
+        send.click(),
+      ]);
+      assert.equal(await editor.inputValue(), "");
+      assert.equal(await page.getByRole("button", { name: "Edit message", exact: true }).count(), 0);
+      assert.equal(await page.getByText(stale, { exact: false }).count(), 0);
+    }
+    assert.deepEqual(requests.filter(value => value.path === "/api/chats").map(value => value.body), [{ project_id: "project", backend: current.backend }], "恢复/重试均复用已创建的 chat");
+    const messages = requests.filter(value => value.path.endsWith("/messages"));
+    assert.equal(messages.length, scenario.changed ? 1 : 2);
+    for (const request of messages) {
+      assert.deepEqual(request.body, { message, backend: current.backend, config_options: configOptions }, "首次与重发保留模型、boolean false、权限，不泄露本地 adoption/scope");
+      assert.deepEqual(request.files, scenario.attachment ? [{ field: "files", name: "retry.txt", type: "text/plain", text: "attachment survives failed first send" }] : []);
+    }
+    assert.deepEqual(pageErrors, []);
+  });
+});
+
 test("真实 ACP composer 仅协商相应 MCP transport 与宿主 Skills，旧 server 不读取新目录", {
   timeout: 60_000, skip: !process.env.CHROME_BIN && "需要 CHROME_BIN",
 }, async context => {
@@ -460,7 +645,7 @@ test("配置只读预取：两分区草稿、false、scope、保存保持与原�
   await page.getByRole("button", { name: "Permissions: Plan", exact: true }).click();
   assert.equal(await page.locator('[data-config-id="mode"]').getAttribute('title'), 'Confirmed: Ask');
   await page.getByRole("button", { name: "Choose agent and model", exact: true }).click();
-  await page.getByRole("radiogroup", { name: "Thinking", exact: true }).getByRole("radio", { name: "Agent default", exact: true }).click();
+  await page.getByRole("radiogroup", { name: "Thinking", exact: true }).getByRole("radio", { name: "Clear selection", exact: true }).click();
   assert.deepEqual(JSON.parse(await page.getByTestId("draft-payload").textContent()), { config_options: { mode: "plan" } }, "thinking 逐项本地默认保留另一分区的 pending");
   await page.evaluate(() => window.connect());
   await page.getByRole("radiogroup", { name: "Thinking", exact: true }).getByRole("radio", { name: "Off", exact: true }).click();

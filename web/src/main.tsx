@@ -210,7 +210,7 @@ import { ErrorNotice, TurnError } from "./turn-error";
 import { TurnResponse } from "./tool-activity";
 import { exchangeFiles, turnExchanges } from "./turn-exchanges";
 import { TurnWorkSummary } from "./turn-work-summary";
-import { chatSelection, chooseModel, ModelSelectionMemory, reconcileChatSelection } from "./model-selection";
+import { chatSelection, chooseModel, compatibleChatBackend, ModelSelectionMemory, reconcileChatSelection } from "./model-selection";
 import type { Translator } from "./i18n";
 import { parsePreferences, preferencesStorageKey, type UIPreferences } from "./preferences";
 import { usePresentation } from "./use-presentation";
@@ -1705,13 +1705,17 @@ function App() {
     if (composerSession.current !== session || activeBackend.current !== selectedBackend || activeUser.current !== owner || activeID.current !== id || selection.current.project !== selectedProject) return;
     setChat(value => value?.id === id ? { ...value, agent_state: state } : value);
   }
+  const acpComposerScope = (id: string) => JSON.stringify([user?.id, serverSelection, desktopSelection, draftVersion, id,
+    projects.find(value => value.id === project)?.directory_revision, chat?.native_history?.source_id]);
   const acpConfig = useACPConfig({
-    scope: JSON.stringify([user?.id, serverSelection, desktopSelection, draftVersion]),
+    scope: acpComposerScope(chatID),
     executionScope: JSON.stringify([projects.find(value => value.id === project)?.directory_revision,
       chatID && fileChatID === chatID ? sessionWorkspace.selection?.latest.path : undefined,
       chat?.native_history?.source_id]),
-    projectID: project, chatID, backend, enabled: composerReady && !!user && selectedAvailable,
+    projectID: project, chatID: chat?.backend === backend ? chatID : "", backend, enabled: composerReady && !!user && selectedAvailable,
+    previewEnabled: composerWritable && !posting && !chatID,
     agent: selectedAgent, state: chat?.backend === backend ? chat.agent_state : undefined,
+    previewChat: chat ? { id: chat.id, backend: chat.backend } : undefined,
     selection: draftACPConfig,
     onDraft: acpConfigSelection => {
       const current = composerDrafts.current.get(draftKey) || emptyComposer;
@@ -1885,7 +1889,7 @@ function App() {
     // 目录刷新和本地选择不触发同步，只有已接受的会话设置变化才回填。
   }, [chat]);
   useEffect(() => {
-    if (!canCreate && chat && backend !== chat.backend) {
+    if (chat && backend !== chat.backend && (!canCreate || !compatibleChatBackend(chat.backend, backend))) {
       const selected = chatSelection(agents, chat);
       setBackend(selected.backend);
       setModel(selected.model);
@@ -2364,6 +2368,8 @@ function App() {
       preparingFiles
     )
       return;
+    if (chatID && (!chat || !compatibleChatBackend(chat.backend, backend))) return;
+    if (isACP(backend) && acpConfig.selectionPending) return;
     if (isACP(backend) && acpConfig.staleDraft) {
       setError(t("Agent settings changed. Choose settings again or use Agent default.")); return;
     }
@@ -2425,6 +2431,7 @@ function App() {
     setCommandNotice(null);
     submission.current = true;
     let id = chatID;
+    let submittedACPConfig = acpConfig.resolveSelection(draftACPConfig).selection;
     const message = draft,
       projectID = project,
       owner = user?.id,
@@ -2484,6 +2491,7 @@ function App() {
         if (stillCurrent) {
           permissions.adoptChat(id);
           const nextKey = composerKey(projectID, id, owner);
+          submittedACPConfig = acpConfig.adoptChat(id, acpComposerScope(id), submittedACPConfig);
           adoptComposer(destination.key, nextKey);
           destination.key = nextKey;
           adoptedChatID.current = id;
@@ -2499,7 +2507,7 @@ function App() {
         ...optionalKanbanThreadIDs(kanbanThreads),
         backend,
         ...nativeMessageOptions(backend, model, effort, permissions.mode),
-        ...optionalACPConfigOptions(backend, draftACPConfig),
+        ...optionalACPConfigOptions(backend, submittedACPConfig),
       };
       let body: typeof payload | FormData = payload;
       if (attached.length) {
@@ -2533,12 +2541,12 @@ function App() {
         const activeKey = composerKey(selection.current.project, activeID.current, activeUser.current);
         const cached = composerDrafts.current.get(destination.key) || emptyComposer;
         const error = e instanceof Error ? e.message : t("Request failed");
-        const failed = { id: sending.turnID, text: message, files: attached, kanbanThreads, contextThreads: submittedContextThreads, libraryMCPSelection: id ? undefined : draftMCPSelection, acpConfigSelection: draftACPConfig, error };
+        const failed = { id: sending.turnID, text: message, files: attached, kanbanThreads, contextThreads: submittedContextThreads, libraryMCPSelection: id ? undefined : draftMCPSelection, acpConfigSelection: submittedACPConfig, error };
         const occupied = hasComposerContent(cached);
         trackComposerAttachments(attached);
         updateComposerDraft(destination.key, occupied
           ? { ...cached, failed: [...cached.failed, failed] }
-          : { ...cached, text: message, files: attached, kanbanThreads, contextThreads: submittedContextThreads, libraryMCPSelection: id ? undefined : draftMCPSelection, acpConfigSelection: draftACPConfig }, activeKey);
+          : { ...cached, text: message, files: attached, kanbanThreads, contextThreads: submittedContextThreads, libraryMCPSelection: id ? undefined : draftMCPSelection, acpConfigSelection: submittedACPConfig }, activeKey);
         if (activeKey === destination.key) {
           if (!occupied) setError(error);
           if (e instanceof APIError && e.code === "permission_discovery_unavailable") permissions.retry();
@@ -2657,7 +2665,7 @@ function App() {
   }
   const voiceAvailable = asr.ready && composerWritable && !remote.target;
   const voiceSendReady = voiceAvailable && !preparingFiles && !delivering &&
-    (!!activeTurn || (!posting && selectedAvailable && permissions.ready));
+    (!!activeTurn || (!posting && selectedAvailable && permissions.ready && !acpConfig.selectionPending));
   const chatSnapshot = useRef(chat);
   chatSnapshot.current = chat;
   useEffect(() => {
@@ -2694,14 +2702,21 @@ function App() {
     const optimisticVoice = voicePreview(clientID, recorded);
     let createdChat = retry?.createdChat;
     const configSelection = retry ? retry.acpConfigSelection : cached.acpConfigSelection;
-    const options: VoiceUploadOptions = createdChat?.options || {
+    const resolvedConfig = acpConfig.resolveSelection(configSelection);
+    let options: VoiceUploadOptions = createdChat?.options || {
       backend, model, reasoning_effort: effort, permission_mode: permissions.mode,
-      acpConfigSelection: configSelection,
+      acpConfigSelection: resolvedConfig.selection,
     };
     const queue = !createdChat && !!chat && !!activeTurn;
-    const selectionStale = isACP(options.backend) && !queue && !createdChat && (retry
-      ? !!configSelection?.scope && configSelection.scope !== acpConfig.draftScope
-      : acpConfig.staleDraft);
+    if (!queue && !createdChat && chatID && (!chat || !compatibleChatBackend(chat.backend, options.backend))) {
+      if (!retry) URL.revokeObjectURL(recorded.objectURL);
+      return;
+    }
+    if (!queue && !createdChat && resolvedConfig.pending) {
+      if (!retry) URL.revokeObjectURL(recorded.objectURL);
+      return;
+    }
+    const selectionStale = isACP(options.backend) && !queue && !createdChat && resolvedConfig.stale;
     const destination: PendingVoiceSend = { key: draftKey, removed: false, files: attached, voice: recorded, queue, libraryMCPSelection: (retry || cached).libraryMCPSelection };
     const sameSession = () => composerSession.current === session && activeUser.current === owner && !signal.aborted;
     let id = createdChat?.id || chatID;
@@ -2829,6 +2844,7 @@ function App() {
         setChats(old => [created, ...old.filter(c => c.id !== created.id)]);
         if (isCurrent()) {
           const nextKey = composerKey(projectID, id, owner);
+          options = { ...options, acpConfigSelection: acpConfig.adoptChat(id, acpComposerScope(id), options.acpConfigSelection) };
           adoptComposer(destination.key, nextKey);
           destination.key = nextKey;
           adoptVoiceChat(id, adoptCreatedChat(pending, created));
@@ -4176,14 +4192,17 @@ function App() {
                         }
                         selection={composerSelection}
                         acpConfig={!remote.target && isACP(backend) ? acpConfig : undefined}
+                        acpPreview={!remote.target && canCreate && !chatID && composerWritable ? acpConfig.preview : undefined}
                         onConfigError={fail}
                         memory={remote.target ? remoteModelSelectionMemory : modelSelectionMemory}
                         currentBackend={
-                          remote.target ? remote.target.conversation ? remote.selection.backend : undefined : chat?.turns.length ? chat.backend : undefined
+                          remote.target ? remote.target.conversation ? remote.selection.backend : undefined : chat?.backend
                         }
                         t={t}
                         onChange={(next) => {
                           if (remote.target) { remote.setSelection(next); return; }
+                          if (!composerWritable || chatID && (!chat || !compatibleChatBackend(chat.backend, next.backend)) ||
+                            !canCreate && chat && next.backend !== chat.backend) return;
                           setBackend(next.backend);
                           setCommandDismissed(false);
                           setPermissionOpen(false);
@@ -4206,7 +4225,7 @@ function App() {
                       ? !remote.ready || !draft.trim() || !!files.length || posting || remote.busy || preparingFiles
                       : activeTurn
                         ? preparingFiles || delivering
-                        : !selectedAvailable || !hasDraft || !permissions.ready || preparingFiles || posting)
+                        : !selectedAvailable || !hasDraft || !permissions.ready || preparingFiles || posting || acpConfig.selectionPending)
                   }
                 />
               </>}

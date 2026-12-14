@@ -537,6 +537,18 @@
   max-height: none;
   box-shadow: none;
 }
+.meeting-room .meeting-notes-agents .agent-rail-item {
+  min-height: 36px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--muted);
+}
+.meeting-room .meeting-notes-agents .agent-rail-item:not(:disabled):hover,
+.meeting-room .meeting-notes-agents .agent-rail-item.active {
+  background: var(--selected);
+  color: var(--text);
+}
 .meeting-room .meeting-notes-agents .agent-model-option {
   justify-content: space-between;
   border: 0;
