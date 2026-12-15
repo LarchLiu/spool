@@ -15,6 +15,18 @@ final class NativeReasoningSlider extends SeekBar {
     private final NativeUi ui;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path track = new Path();
+    private TextView valueLabel;
+
+    void bindValue(String value, String tooltip, int selected, boolean enabled) {
+        if (valueLabel != null) {
+            valueLabel.setText(value);
+            valueLabel.setTooltipText(tooltip.isEmpty() ? null : tooltip);
+        }
+        setTooltipText(tooltip.isEmpty() ? null : tooltip);
+        if (android.os.Build.VERSION.SDK_INT >= 30) setStateDescription(value);
+        setProgress(selected);
+        setEnabled(getMax() > 0 && enabled);
+    }
 
     NativeReasoningSlider(NativeUi ui, int levels, int selected) {
         super(ui.context);
@@ -29,6 +41,8 @@ final class NativeReasoningSlider extends SeekBar {
         setProgress(selected);
         setEnabled(levels >= 2);
         setContentDescription(ui.t("Reasoning level"));
+        setFocusable(true);
+        setFocusableInTouchMode(true);
         setDefaultFocusHighlightEnabled(false);
         setBackground(null);
     }
@@ -46,6 +60,7 @@ final class NativeReasoningSlider extends SeekBar {
         if (!tooltip.isEmpty()) label.setTooltipText(tooltip);
         parent.addView(label, new LinearLayout.LayoutParams(-1, -2));
         NativeReasoningSlider slider = new NativeReasoningSlider(ui, levels, selected);
+        slider.valueLabel = label;
         if (!description.isEmpty()) slider.setContentDescription(description);
         slider.setEnabled(slider.isEnabled() && enabled);
         if (!tooltip.isEmpty()) slider.setTooltipText(tooltip);

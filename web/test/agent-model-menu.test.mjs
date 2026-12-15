@@ -136,6 +136,12 @@ test("浏览 ACP 缓存不切换 Agent，选择模型一步带入草稿，权限
         chatID: chat?.backend === selection.backend ? chat.id : "", previewChat: chat, backend: selection.backend,
         enabled: agent.enabled && agent.installed, previewEnabled: !chat?.id, agent, state: selection.backend.startsWith("acp:") ? actual : undefined, selection: draft, onDraft: setDraft, onState: setActual, request});
       window.navigate = (project = "project-b") => { setProject(project); setChat(undefined); setActual(undefined); setOpen(false); setSelection({backend:"codex",model:"gpt-6.1-codex",effort:"high"}); setDraft(undefined); };
+      window.coldPreview = project => { setProject(project); setActual(undefined); setOpen(false); setChat(undefined);
+        setSelection({backend:"codex",model:"gpt-6.1-codex",effort:"low"});
+        setDraft({backend:"acp:antigravity",scope:"old-scope",values:{model:"beta"},sections:{model:"model"}}); };
+      window.staleGuard = () => { setProject("guard-stale"); setOpen(false);
+        setActual({status:"ready",connected:false,capabilities:{config:true},config_options:${JSON.stringify(cachedOptions)}
+          .filter(option => option.id !== "guard").map(option => ({...option,current_value:option.id === "model" ? "alpha" : option.id === "mode" ? "default" : option.type === "boolean" ? true : option.id === "speed" ? "normal" : "low"}))}); };
       window.existingNative = () => setChat({id:"native-chat",backend:"codex"});
       window.disabledNative = () => { agents[0].enabled = false; setSelection(previous => ({...previous})); };
       window.emptyACP = () => { setChat({id:"empty-acp",backend:"acp:antigravity"}); setDraft({backend:"acp:antigravity",values:{mode:"plan",guard:false}}); };
@@ -147,7 +153,7 @@ test("浏览 ACP 缓存不切换 Agent，选择模型一步带入草稿，权限
       const value = {mode:"ask",saving:false,loading:false,failed:false,retry:()=>{},choose:async()=>true};
       return h("div", {style:{padding:"16px",paddingTop:"480px",width:"360px"}},
         h("output", {id:"selection"}, JSON.stringify(selection)), h("output", {id:"draft"}, JSON.stringify(draft?.values || {})),
-        h("output", {id:"stale"}, String(config.staleDraft)),
+        h("output", {id:"stale"}, String(config.staleDraft)), h("output", {id:"sections"}, JSON.stringify(draft?.sections || {})),
         h(ComposerModelPicker, {open, onOpen:setOpen, disabled:false, agents, selection, memory, currentBackend: chat?.backend, acpPreview: config.preview,
           acpConfig: selection.backend.startsWith("acp:") ? config : undefined, onChange:setSelection, t}),
         h(PermissionPicker, {backend:selection.backend,value,disabled:false,open:permissions,onOpen:value=>{setPermissions(value);setOpen(false);},acpConfig:config,t}));
@@ -165,7 +171,7 @@ test("浏览 ACP 缓存不切换 Agent，选择模型一步带入草稿，权限
   context.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 400, height: 900 } });
   const reads = [], writes = [], errors = [];
-  let slow = false, release, directoryFailed = false;
+  let slow = false, release, directoryFailed = false, directoryUnavailable = false;
   context.after(() => release?.());
   page.on("pageerror", error => errors.push(error.message));
   await page.route("**/api/**", async route => {
@@ -175,6 +181,7 @@ test("浏览 ACP 缓存不切换 Agent，选择模型一步带入草稿，权限
     const project = params.get("project_id"), chat = params.get("chat_id");
     reads.push({project, chat});
     if (directoryFailed) return route.fulfill({status:503,contentType:"application/json",body:JSON.stringify({error:"Directory unavailable"})});
+    if (directoryUnavailable) return route.fulfill({contentType:"application/json",body:JSON.stringify({source:"unavailable",config_options:[]})});
     if (slow && project === "project-a") await new Promise(resolve => { release = resolve; });
     const options = chat ? cachedOptions.map(option => ({...option, current_value: option.id === "model" ? "alpha" : option.id === "mode" ? "default" : option.type === "boolean" ? true : option.id === "speed" ? "normal" : "low"})) : cachedOptions;
     await route.fulfill({contentType:"application/json",body:JSON.stringify({source:chat ? "confirmed" : "candidate",scope:chat || project,config_options:options})}).catch(() => {});
@@ -200,6 +207,10 @@ test("浏览 ACP 缓存不切换 Agent，选择模型一步带入草稿，权限
   await page.getByRole("radio", {name:"Cached Beta",exact:true}).click();
   await page.waitForFunction(() => JSON.parse(document.querySelector("#selection").textContent).backend === "acp:antigravity");
   assert.deepEqual(JSON.parse(await page.locator("#draft").textContent()), {model:"beta"});
+  const thinking = page.getByRole('slider', {name:'Thinking depth',exact:true});
+  assert.equal(await thinking.inputValue(), '0');
+  assert.equal(await thinking.getAttribute('aria-valuetext'), 'Agent default');
+  assert.equal(await page.locator('.model-effort').getByRole('radio').count(), 0);
   assert.equal(await page.locator("#stale").textContent(), "false");
   await page.getByRole("group", {name:"Response speed",exact:true}).getByRole("radio", {name:"Fast",exact:true}).click();
   await page.getByRole("group", {name:"Custom setting",exact:true}).getByRole("radio", {name:"Off",exact:true}).click();
@@ -269,6 +280,31 @@ test("浏览 ACP 缓存不切换 Agent，选择模型一步带入草稿，权限
   directoryFailed = false;
   await directoryError.getByRole("button", {name:"Retry",exact:true}).click();
   await directoryError.waitFor({state:"detached"});
+  // 权限 ID 从目录消失后仍按记录的分区撤回，模型默认不能吞掉权限草稿。
+  await page.getByRole('button', {name:'Permissions: Plan mode',exact:true}).click();
+  await page.getByRole('group', {name:'Guard',exact:true}).getByRole('radio', {name:'Off',exact:true}).click();
+  assert.equal(JSON.parse(await page.locator('#sections').textContent()).guard, 'permission');
+  await page.evaluate(() => window.staleGuard()); await open();
+  await page.locator('.agent-model-list').getByRole('button', {name:'Agent default',exact:true}).click();
+  assert.deepEqual(JSON.parse(await page.locator('#draft').textContent()), {mode:'plan',guard:false});
+  assert.equal(JSON.parse(await page.locator('#sections').textContent()).guard, 'permission');
+  await page.getByRole('button', {name:'Permissions: Default mode',exact:true}).click();
+  await page.getByRole('region', {name:'Permissions',exact:true}).getByRole('button', {name:'Clear selection',exact:true}).click();
+  assert.deepEqual(JSON.parse(await page.locator('#draft').textContent()), {});
+  // 旧 ACP 草稿＋冷目录或读取失败时，默认入口仍能实际切换后端并清除旧选择。
+  for (const failure of ['unavailable', 'error']) {
+    directoryUnavailable = failure === 'unavailable'; directoryFailed = failure === 'error';
+    await page.evaluate(failure => window.coldPreview('cold-' + failure), failure);
+    await open(); await tab('Antigravity').click();
+    if (failure === 'error') await page.getByRole('alert').filter({hasText:'Directory unavailable'}).waitFor();
+    else await page.getByText('Configuration not discovered yet', {exact:true}).waitFor();
+    const defaultChoice = page.locator('.agent-model-list').getByRole('button', {name:'Agent default',exact:true});
+    assert.equal(await defaultChoice.count(), 1); await defaultChoice.click();
+    await page.waitForFunction(() => JSON.parse(document.querySelector('#selection').textContent).backend === 'acp:antigravity');
+    assert.deepEqual(JSON.parse(await page.locator('#draft').textContent()), {});
+    assert.deepEqual(writes, []);
+  }
+  directoryUnavailable = false; directoryFailed = false;
   // 已有聊天禁止跨ACP边界，即使是零回合；旧选择漂移仅允许返回聊天本身的Agent default。
   await page.evaluate(() => window.navigate("project-b"));
   await page.evaluate(() => window.disabledNative());

@@ -4989,7 +4989,7 @@ public final class MainActivity extends Activity {
                     }
                     public void resetDraft(String id, java.util.function.Consumer<Exception> done) {
                         if (!scope.equals(acpReadScope()) || !acpConfig.canConfigure()
-                                || !NativeAcpConfig.editable(currentACPState(), acpConfig.directory)) {
+                                || (!NativeAcpConfig.editable(currentACPState(), acpConfig.directory) && !acpConfig.missingChoices(partition).has(id))) {
                             done.accept(new IOException(ui.t("Chat session changed. Try again."))); return;
                         }
                         JSONObject settings = NativeChatState.copy(acpConfig.choices()); settings.remove(id);
@@ -5012,7 +5012,8 @@ public final class MainActivity extends Activity {
     }
 
     private void bindACPMenu(NativeAgentConfigMenu menu, NativeAcpConfig.Partition partition) {
-        menu.bind(currentACPState(), acpConfig.directory, acpConfig.choices(), acpConfig.directoryLoading, acpConfig.directoryError, acpConfig.canConfigure());
+        menu.bind(currentACPState(), acpConfig.directory, acpConfig.choices(), acpConfig.missingChoices(partition),
+                acpConfig.directoryLoading, acpConfig.directoryError, acpConfig.canConfigure());
         menu.draftStale(acpConfig.stale(partition));
     }
 
@@ -5871,7 +5872,7 @@ public final class MainActivity extends Activity {
         if (origin != draft() || !canSendVoice()) return false;
         final JSONObject active = NativeChatState.runningTurn(chat);
         boolean reuseUnadopted = chatID.isEmpty() && voice.unadoptedChatOptions != null;
-        if (active == null && !reuseUnadopted && acpConfig.stale()) {
+        if (active == null && !reuseUnadopted && (acpConfig.stale() || acpConfig.invalidDraft())) {
             goalError = ui.t("Agent settings changed. Choose settings again or use Agent default.");
             updateComposer();
             return false;
@@ -5885,6 +5886,12 @@ public final class MainActivity extends Activity {
         final VoiceOptions options = reuseUnadopted ? voice.unadoptedChatOptions
                 : new VoiceOptions(active == null ? backend : chat.optString("backend", backend), model, effort, permission, configChoices);
         if (active == null && !guardModelBackend(options.backend())) return false;
+        if (NativeAgentPresentation.isACP(options.backend())
+                && !NativeAcpConfig.invalidChoices(currentACPState(options.backend()), acpConfig.directory, configChoices).isEmpty()) {
+            goalError = ui.t("Agent settings changed. Choose settings again or use Agent default.");
+            updateComposer();
+            return false;
+        }
         final Client captured = client;
         final int token = generation, session = authEpoch;
         final String invalidResponse = ui.t("The server returned an invalid response");
@@ -6289,7 +6296,7 @@ public final class MainActivity extends Activity {
             return;
         }
         if (voiceClip != null) {
-            if (activeTurn == null && acpConfig.stale()) {
+            if (activeTurn == null && (acpConfig.stale() || acpConfig.invalidDraft())) {
                 goalError = ui.t("Agent settings changed. Choose settings again or use Agent default.");
                 updateComposer();
                 return;
@@ -6336,7 +6343,7 @@ public final class MainActivity extends Activity {
         captureDraft();
         final Draft submitted = draft();
         if (NativeGoalCommand.trim(submitted.text).isEmpty() && submitted.files.isEmpty()) return;
-        if (acpConfig.stale()) { goalError = ui.t("Agent settings changed. Choose settings again or use Agent default."); updateComposer(); return; }
+        if (acpConfig.stale() || acpConfig.invalidDraft()) { goalError = ui.t("Agent settings changed. Choose settings again or use Agent default."); updateComposer(); return; }
         if (!permissionReady()) {
             toast(new IOException(tr("Check project permissions before sending.", "请先检查项目权限。")));
             loadPermissions();

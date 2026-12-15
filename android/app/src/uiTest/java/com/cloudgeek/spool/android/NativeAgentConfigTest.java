@@ -762,7 +762,7 @@ public class NativeAgentConfigTest {
             assertTrue(MainActivityGoalTest.ShadowClient.calls.stream().noneMatch(call -> call.get(0).equals("POST")));
             h.io.run();
             h.<NativePopover>get("modelPopover").dismiss(); h.<View>get("modelButton").performClick();
-            row(h.get("acpModelMenu"), "Agent default").performClick();
+            row(h.<NativeAgentModelMenu>get("modelMenu").catalog, "Agent default").performClick();
             assertFalse(acpConfig(h).stale());
             assertTrue(MainActivityGoalTest.ShadowClient.calls.stream().noneMatch(call -> call.get(0).equals("POST")));
             // 显式默认清除失效草稿，不再静默提交旧作用域选择。
@@ -1111,10 +1111,11 @@ public class NativeAgentConfigTest {
             assertEquals(permission, texts(permissionMenu).contains("Agent settings changed."));
             assertEquals(permission, hasRow(permissionMenu, "Clear selection"));
             h.<View>get("modelButton").performClick(); NativeAgentConfigMenu modelMenu = h.get("acpModelMenu");
-            assertEquals(!permission, texts(modelMenu).contains("Agent settings changed."));
+            assertFalse(texts(modelMenu).contains("Agent settings changed."));
+            if (!permission) assertEquals(1, rows(modelMenu).stream().filter(view -> named(view, "Agent default")).count());
             h.send("Keep stale message"); assertEquals("Keep stale message", h.composer().input.getText().toString());
             assertTrue(MainActivityGoalTest.ShadowClient.calls.stream().allMatch(call -> call.get(0).equals("GET")));
-            if (permission) row(permissions(h), "Clear selection").performClick(); else row(modelMenu, "Agent default").performClick();
+            if (permission) row(permissions(h), "Clear selection").performClick(); else row(h.<NativeAgentModelMenu>get("modelMenu").catalog, "Agent default").performClick();
             assertFalse(acpConfig(h).stale());
             assertFalse(texts(permissions(h)).contains("Agent settings changed."));
             h.<View>get("modelButton").performClick(); assertFalse(texts(h.get("acpModelMenu")).contains("Agent settings changed."));
@@ -1197,7 +1198,7 @@ public class NativeAgentConfigTest {
             assertFalse(texts(menu).contains("Agent settings changed.")); assertFalse(hasRow(menu, "Clear selection"));
             assertTrue(acpConfig(h).stale());
             h.send("Retain message while old model choice needs reset"); assertEquals("Retain message while old model choice needs reset", h.composer().input.getText().toString());
-            h.<View>get("modelButton").performClick(); row(h.get("acpModelMenu"), "Agent default").performClick();
+            h.<View>get("modelButton").performClick(); row(h.<NativeAgentModelMenu>get("modelMenu").catalog, "Agent default").performClick();
             assertFalse(acpConfig(h).stale());
             h.<JSONArray>get("agents").getJSONObject(0).put("version", "one"); assertEquals(0, choices(h).length());
             assertTrue(MainActivityGoalTest.ShadowClient.calls.stream().allMatch(call -> call.get(0).equals("GET")));
@@ -1271,6 +1272,10 @@ public class NativeAgentConfigTest {
     private String texts(View view) {
         return views(view, android.widget.TextView.class).stream().map(text -> text.getText().toString()).collect(java.util.stream.Collectors.joining("\n"));
     }
+    private void stepThinking(View root, int key) {
+        NativeReasoningSlider slider = views(root, NativeReasoningSlider.class).get(0);
+        assertTrue(slider.onKeyDown(key, new android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, key)));
+    }
 
     @Test @Config(shadows = {MainActivityGoalTest.ShadowClient.class, MainActivityGoalTest.ShadowSeq.class})
     @GraphicsMode(GraphicsMode.Mode.NATIVE) @LooperMode(LooperMode.Mode.PAUSED)
@@ -1290,24 +1295,31 @@ public class NativeAgentConfigTest {
             catalogAgent(h, true); MainActivityGoalTest.ShadowClient.response = response(directory); h.io.run();
             h.<View>get("modelButton").performClick(); NativeAgentConfigMenu menu = h.get("acpModelMenu");
             assertFalse(hasRow(menu, "Clear selection")); row(menu, "Real model").performClick();
-            if (candidate) row(menu, "Deep").performClick();
-            else {
-                NativeReasoningSlider slider = views(menu, NativeReasoningSlider.class).get(0);
-                slider.onKeyDown(android.view.KeyEvent.KEYCODE_DPAD_RIGHT, new android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DPAD_RIGHT));
-            }
+            if (candidate) {
+                assertEquals(0, views(menu, NativeReasoningSlider.class).get(0).getProgress());
+                assertFalse(choices(h).has("actual/thought"));
+                for (int i = 0; i < 3; i++) stepThinking(menu, android.view.KeyEvent.KEYCODE_DPAD_RIGHT);
+            } else stepThinking(menu, android.view.KeyEvent.KEYCODE_DPAD_RIGHT);
             assertEquals("teal", choices(h).getString("actual/thought")); selectPermissions(h);
             if (!candidate) { h.<JSONObject>get("chat").getJSONObject("agent_state").put("connected", true); h.call("updateComposer"); }
             h.<View>get("modelButton").performClick(); menu = h.get("acpModelMenu");
-            View clear = row(menu, "Clear selection"); layout(menu, 288); assertTrue(clear.getHeight() < 48);
-            assertEquals(1, views(clear, android.widget.TextView.class).size());
-            NativeReasoningSlider slider = views(menu, NativeReasoningSlider.class).get(0); assertEquals(2, slider.getProgress());
-            clear.performClick(); assertFalse(choices(h).has("actual/thought")); assertEquals(3, choices(h).length());
+            NativeReasoningSlider slider = views(menu, NativeReasoningSlider.class).get(0); assertEquals(candidate ? 3 : 2, slider.getProgress());
+            if (candidate) {
+                assertFalse(hasRow(menu, "Clear selection"));
+                for (int i = 0; i < 3; i++) stepThinking(menu, android.view.KeyEvent.KEYCODE_DPAD_LEFT);
+            } else {
+                View clear = row(menu, "Clear selection"); layout(menu, 288); assertTrue(clear.getHeight() < 48);
+                assertEquals(1, views(clear, android.widget.TextView.class).size()); clear.performClick();
+            }
+            assertFalse(choices(h).has("actual/thought")); assertEquals(3, choices(h).length());
             assertEquals("real-model", choices(h).getString("actual/model")); assertEquals("plan", choices(h).getString("mode")); assertFalse(choices(h).getBoolean("actual/permission"));
             assertFalse(views(menu, View.class).stream().anyMatch(view -> named(view, "Clear selection"))); assertTrue(h.<NativePopover>get("modelPopover").isShowing());
             if (!candidate) assertTrue(hasRow(h.<NativeAgentModelMenu>get("modelMenu").catalog, "Clear selection"));
             if (candidate) {
-                assertTrue(views(menu, NativeReasoningSlider.class).isEmpty());
-                assertTrue(menu.findViewWithTag("config:actual/thought:default").isSelected());
+                assertEquals(0, views(menu, NativeReasoningSlider.class).get(0).getProgress());
+                assertEquals(3, views(menu, NativeReasoningSlider.class).get(0).getMax());
+                assertNull(menu.findViewWithTag("config:actual/thought:default"));
+                assertTrue(texts(menu).contains("Agent default"));
             } else {
                 assertEquals(1, views(menu, NativeReasoningSlider.class).get(0).getProgress());
                 assertEquals("amber", h.<JSONObject>get("chat").getJSONObject("agent_state").getJSONArray("config_options").getJSONObject(1).getString("current_value"));
@@ -1316,7 +1328,179 @@ public class NativeAgentConfigTest {
         }
     }
 
-    @Test public void localResetActionsKeepBusyDisabledCapabilityAndFailureGuards() throws Exception {
+    @Test @Config(shadows = {MainActivityGoalTest.ShadowClient.class, MainActivityGoalTest.ShadowSeq.class})
+    @GraphicsMode(GraphicsMode.Mode.NATIVE) @LooperMode(LooperMode.Mode.PAUSED)
+    public void newAgyChatKeepsUnspecifiedThinkingOnSliderWithoutCreatingOrPreparing() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(false)) {
+            catalogAgent(h, true);
+            JSONObject directory = new JSONObject("{source:'candidate',config_options:["
+                    + "{id:'model',name:'Model',type:'select',current_value:null,options:[{value:'gemini',name:'Gemini 4 Hydrogen'}]},"
+                    + "{id:'thought_level',name:'Thinking Level',type:'select',current_value:null,options:[{value:'low',name:'Low'},{value:'medium',name:'Medium'},{value:'high',name:'High'},{value:'extra',name:'Extra'}]}]}");
+            MainActivityGoalTest.ShadowClient.response = response(directory); h.io.run(); h.call("showModelMenu");
+            NativeAgentModelMenu modelMenu = h.get("modelMenu"); row(modelMenu.catalog, "Gemini 4 Hydrogen").performClick();
+            NativeAgentConfigMenu thinking = h.get("acpModelMenu");
+            NativeReasoningSlider slider = views(thinking, NativeReasoningSlider.class).get(0);
+            assertEquals(4, slider.getMax()); assertEquals(0, slider.getProgress()); assertFalse(inside(slider, modelMenu.catalog));
+            assertFalse(hasRow(thinking, "Low"));
+            assertFalse(views(thinking, View.class).stream().anyMatch(view -> named(view, "Agent default")));
+            assertEquals(1, choices(h).length()); assertEquals("gemini", choices(h).getString("model"));
+            layout(modelMenu, 320);
+            assertTrue(slider.requestFocus());
+            for (int i = 0; i < 4; i++) {
+                assertTrue(modelMenu.dispatchKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DPAD_RIGHT)));
+                modelMenu.dispatchKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_DPAD_RIGHT));
+                assertSame(slider, views(thinking, NativeReasoningSlider.class).get(0)); assertTrue(slider.hasFocus());
+                assertFalse(texts(thinking).contains("Saving…"));
+                if (i == 0) assertEquals("low", choices(h).getString("thought_level"));
+            }
+            assertEquals("extra", choices(h).getString("thought_level"));
+            for (int i = 0; i < 4; i++) {
+                assertTrue(modelMenu.dispatchKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DPAD_LEFT)));
+                modelMenu.dispatchKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_DPAD_LEFT));
+                assertSame(slider, views(thinking, NativeReasoningSlider.class).get(0)); assertTrue(slider.hasFocus());
+            }
+            assertEquals(1, choices(h).length()); assertEquals("gemini", choices(h).getString("model"));
+            assertEquals(0, views(thinking, NativeReasoningSlider.class).get(0).getProgress());
+            assertEquals(1, MainActivityGoalTest.ShadowClient.calls.size()); assertTrue(h.io.jobs.isEmpty()); assertNull(h.get("chat"));
+            assertTrue(directory.getJSONArray("config_options").getJSONObject(1).isNull("current_value"));
+        }
+    }
+
+    @Test @Config(shadows = {MainActivityGoalTest.ShadowClient.class, MainActivityGoalTest.ShadowSeq.class})
+    @GraphicsMode(GraphicsMode.Mode.NATIVE) @LooperMode(LooperMode.Mode.PAUSED)
+    public void candidateThinkingDragKeepsOneMountedSliderForTheWholeGesture() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(false)) {
+            JSONObject directory = mixedCandidate();
+            directory.getJSONArray("config_options").put(1, thinkingOption().put("current_value", JSONObject.NULL));
+            catalogAgent(h, true); MainActivityGoalTest.ShadowClient.response = response(directory); h.io.run();
+            h.call("showModelMenu"); NativeAgentModelMenu modelMenu = h.get("modelMenu");
+            row(modelMenu.catalog, "Real model").performClick();
+            NativeReasoningSlider slider = views(modelMenu, NativeReasoningSlider.class).get(0);
+            android.view.ViewParent parent = slider.getParent();
+            int[] detachments = {0};
+            slider.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+                public void onViewAttachedToWindow(View view) {}
+                public void onViewDetachedFromWindow(View view) { detachments[0]++; }
+            });
+            layout(modelMenu, 320);
+            long down = android.os.SystemClock.uptimeMillis();
+            float start = slider.getPaddingLeft(), travel = slider.getWidth() - start - slider.getPaddingRight();
+            for (int progress = 0; progress <= 3; progress++) {
+                android.view.MotionEvent event = android.view.MotionEvent.obtain(down, down + progress * 20,
+                        progress == 0 ? android.view.MotionEvent.ACTION_DOWN : android.view.MotionEvent.ACTION_MOVE,
+                        start + travel * progress / 3, slider.getHeight() / 2f, 0);
+                try { assertTrue(slider.dispatchTouchEvent(event)); } finally { event.recycle(); }
+                assertSame(slider, views(modelMenu, NativeReasoningSlider.class).get(0)); assertSame(parent, slider.getParent());
+                assertEquals(progress, slider.getProgress()); assertFalse(texts(modelMenu).contains("Saving…"));
+                if (progress > 0) assertEquals(directory.getJSONArray("config_options").getJSONObject(1)
+                        .getJSONArray("options").getJSONObject(progress - 1).getString("value"), choices(h).getString("actual/thought"));
+            }
+            android.view.MotionEvent up = android.view.MotionEvent.obtain(down, down + 100, android.view.MotionEvent.ACTION_UP,
+                    start + travel, slider.getHeight() / 2f, 0);
+            try { assertTrue(slider.dispatchTouchEvent(up)); } finally { up.recycle(); }
+            assertEquals(0, detachments[0]); assertEquals("teal", choices(h).getString("actual/thought"));
+            assertTrue(texts(modelMenu).contains("Deep")); assertTrue(h.<NativePopover>get("modelPopover").isShowing());
+            assertEquals(1, MainActivityGoalTest.ShadowClient.calls.size()); assertTrue(h.io.jobs.isEmpty());
+        }
+    }
+
+    @Test @Config(shadows = {MainActivityGoalTest.ShadowClient.class, MainActivityGoalTest.ShadowSeq.class})
+    @GraphicsMode(GraphicsMode.Mode.NATIVE) @LooperMode(LooperMode.Mode.PAUSED)
+    public void narrowedCandidateDraftIsExplicitlyRemovableAtUnchangedDefaultProgress() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(false)) {
+            JSONObject directory = mixedCandidate().put("scope", "same-scope");
+            directory.getJSONArray("config_options").put(1, thinkingOption().put("current_value", JSONObject.NULL));
+            catalogAgent(h, true); MainActivityGoalTest.ShadowClient.response = response(directory); h.io.run();
+            acpConfig(h).saveDraft(new JSONObject("{'actual/model':'real-model','actual/thought':'teal','actual/permission':false,mode:'plan'}"));
+            JSONObject narrowed = NativeChatState.copy(directory);
+            narrowed.getJSONArray("config_options").getJSONObject(1).put("options", new JSONArray("[{value:'violet',name:'Gentle'},{value:'amber',name:'Balanced'}]"));
+            acpConfig(h).loadDirectory(); MainActivityGoalTest.ShadowClient.response = response(narrowed); h.io.run();
+            assertFalse(acpConfig(h).stale()); assertTrue(acpConfig(h).invalidDraft());
+            h.call("showModelMenu"); NativeAgentModelMenu modelMenu = h.get("modelMenu");
+            NativeReasoningSlider slider = views(modelMenu, NativeReasoningSlider.class).get(0);
+            assertEquals(0, slider.getProgress()); assertTrue(texts(modelMenu).contains("Depth · Unknown: teal"));
+            slider.dispatchKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_MOVE_HOME));
+            assertEquals("teal", choices(h).getString("actual/thought"));
+            h.send("Keep the message with the invalid draft");
+            assertEquals("Keep the message with the invalid draft", h.composer().input.getText().toString()); assertTrue(h.io.jobs.isEmpty());
+            int calls = MainActivityGoalTest.ShadowClient.calls.size();
+            View clear = modelMenu.findViewWithTag("config:actual/thought:clear"); assertNotNull(clear); clear.performClick();
+            assertFalse(choices(h).has("actual/thought")); assertFalse(acpConfig(h).invalidDraft());
+            assertSame(slider, views(modelMenu, NativeReasoningSlider.class).get(0)); assertEquals(0, slider.getProgress());
+            assertEquals("real-model", choices(h).getString("actual/model")); assertFalse(choices(h).getBoolean("actual/permission"));
+            assertEquals("plan", choices(h).getString("mode")); assertEquals(calls, MainActivityGoalTest.ShadowClient.calls.size());
+            assertTrue(h.io.jobs.isEmpty()); assertFalse(texts(modelMenu).contains("Unknown: teal"));
+        }
+    }
+
+    @Test @Config(shadows = {MainActivityGoalTest.ShadowClient.class, MainActivityGoalTest.ShadowSeq.class})
+    @GraphicsMode(GraphicsMode.Mode.NATIVE) @LooperMode(LooperMode.Mode.PAUSED)
+    public void disappearedOptionsRemainRemovableInTheirOriginalPartitionWithoutConfigSupport() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(false)) {
+            catalogAgent(h, true);
+            MainActivityGoalTest.ShadowClient.response = response(mixedCandidate().put("scope", "same-scope")); h.io.run();
+            acpConfig(h).saveDraft(new JSONObject("{'actual/model':'real-model','actual/permission':false}"));
+            acpConfig(h).loadDirectory();
+            MainActivityGoalTest.ShadowClient.response = response(new JSONObject("{source:'unavailable',scope:'same-scope',config_options:[]}")); h.io.run();
+            assertFalse(acpConfig(h).stale()); assertTrue(acpConfig(h).invalidDraft());
+            h.call("showModelMenu"); NativeAgentModelMenu modelMenu = h.get("modelMenu");
+            assertNull(modelMenu.findViewWithTag("config:actual/permission:clear"));
+            View clearModel = modelMenu.findViewWithTag("config:actual/model:clear"); assertNotNull(clearModel); assertTrue(clearModel.isEnabled());
+            clearModel.performClick(); assertFalse(choices(h).has("actual/model")); assertFalse(choices(h).getBoolean("actual/permission"));
+            NativeAgentConfigMenu permissionMenu = permissions(h);
+            View clearPermission = permissionMenu.findViewWithTag("config:actual/permission:clear"); assertNotNull(clearPermission);
+            assertTrue(clearPermission.isEnabled()); clearPermission.performClick();
+            assertEquals(0, choices(h).length()); assertFalse(acpConfig(h).invalidDraft());
+            assertEquals(2, MainActivityGoalTest.ShadowClient.calls.size()); assertTrue(h.io.jobs.isEmpty());
+        }
+    }
+
+    @Test @Config(shadows = {MainActivityGoalTest.ShadowClient.class, MainActivityGoalTest.ShadowSeq.class})
+    @GraphicsMode(GraphicsMode.Mode.NATIVE) @LooperMode(LooperMode.Mode.PAUSED)
+    public void invalidThinkingDraftBlocksVoiceBeforeTakingTheRecordingOrClearingText() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            JSONObject state = new JSONObject("{status:'ready',connected:false,capabilities:{config:true}}")
+                    .put("config_options", new JSONArray().put(thinkingOption()));
+            h.<JSONObject>get("chat").put("agent_state", state); catalogAgent(h, false);
+            acpConfig(h).saveDraft(new JSONObject("{'actual/thought':'removed'}"));
+            h.set("asrReady", true); h.call("toggleVoiceMode");
+            NativeVoiceRecorder.RecordedVoice clip = new NativeVoiceRecorder.RecordedVoice(new byte[44], 3000, new int[] {20, 80}, null);
+            h.set("voiceClip", clip); h.composer().input.setText("Keep companion text"); h.call("updateComposer");
+            h.call("sendOrStop");
+            assertSame(clip, h.get("voiceClip")); assertNull(h.get("voiceSend"));
+            assertEquals("Keep companion text", h.composer().input.getText().toString());
+            assertEquals("removed", choices(h).getString("actual/thought"));
+            assertTrue(h.<String>get("goalError").contains("Agent settings changed"));
+            assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty()); assertTrue(h.io.jobs.isEmpty());
+        }
+    }
+
+    @Test @Config(shadows = {MainActivityGoalTest.ShadowClient.class, MainActivityGoalTest.ShadowSeq.class})
+    @GraphicsMode(GraphicsMode.Mode.NATIVE) @LooperMode(LooperMode.Mode.PAUSED)
+    public void booleanModelOptionsRenderInCatalogForCandidateAndConfirmedStates() throws Exception {
+        for (boolean candidate : new boolean[] {true, false}) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(!candidate)) {
+            JSONObject option = new JSONObject("{id:'boolean-model',name:'Automatic model',category:'model',type:'boolean',current_value:null}");
+            JSONObject directory = new JSONObject().put("source", "candidate").put("config_options", new JSONArray().put(option));
+            if (!candidate) {
+                JSONObject state = new JSONObject("{status:'ready',connected:false,capabilities:{config:true}}")
+                        .put("config_options", new JSONArray().put(NativeChatState.copy(option).put("current_value", true)));
+                h.<JSONObject>get("chat").put("agent_state", state);
+            }
+            catalogAgent(h, candidate);
+            if (candidate) { MainActivityGoalTest.ShadowClient.response = response(directory); h.io.run(); }
+            h.call("showModelMenu"); NativeAgentModelMenu modelMenu = h.get("modelMenu");
+            NativeAgentConfigMenu settings = h.get("acpModelMenu");
+            assertTrue(settings.hasModelChoices()); assertTrue(hasRow(modelMenu.catalog, "On")); assertTrue(hasRow(modelMenu.catalog, "Off"));
+            assertFalse(views(settings, View.class).stream().anyMatch(view -> named(view, "On") || named(view, "Off")));
+            if (!candidate) { assertTrue(row(modelMenu.catalog, "On").isSelected()); assertFalse(hasRow(modelMenu.catalog, "Agent default")); }
+            row(modelMenu.catalog, "Off").performClick(); assertFalse(choices(h).getBoolean("boolean-model"));
+            assertTrue(row(modelMenu.catalog, "Off").isSelected());
+            assertEquals(candidate ? 1 : 0, MainActivityGoalTest.ShadowClient.calls.size()); assertTrue(h.io.jobs.isEmpty());
+            assertTrue(h.<NativePopover>get("modelPopover").isShowing());
+        }
+    }
+
+    @Test public void localResetActionsKeepReentrancyDisabledCapabilityAndFailureGuardsWithoutSaving() throws Exception {
         NativeUi ui = new NativeUi(RuntimeEnvironment.getApplication(), false, "en");
         for (NativeAcpConfig.Partition partition : NativeAcpConfig.Partition.values()) {
             JSONObject state = new JSONObject("{status:'ready',connected:true,capabilities:{config:true}}")
@@ -1338,7 +1522,7 @@ public class NativeAgentConfigTest {
             }
             View clear = row(menu, "Clear selection"); clear.performClick();
             assertEquals(List.of(partition == NativeAcpConfig.Partition.MODEL ? "actual/thought" : "partition"), resets);
-            assertTrue(texts(menu).contains("Saving…")); assertFalse(row(menu, "Clear selection").isEnabled()); clear.performClick(); assertEquals(1, resets.size());
+            assertFalse(texts(menu).contains("Saving…")); clear.performClick(); assertEquals(1, resets.size());
             callbacks.get(0).accept(new Exception("Local clear failed"));
             assertEquals(1, failures.size()); assertTrue(texts(menu).contains("Local clear failed")); assertEquals(2, draft.length());
             menu.bind(state, null, draft, false, "", false); assertFalse(row(menu, "Clear selection").isEnabled()); row(menu, "Clear selection").performClick(); assertEquals(1, resets.size());
@@ -1434,21 +1618,105 @@ public class NativeAgentConfigTest {
             config.bind(state, directory, draft, false, "", true);
             List<NativeReasoningSlider> sliders = views(config, NativeReasoningSlider.class);
             assertTrue(writes.isEmpty());
-            if (mode.equals("confirmed") || mode.equals("pending")) {
-                NativeReasoningSlider slider = sliders.get(0); assertEquals(2, slider.getMax()); assertEquals(mode.equals("pending") ? 2 : 1, slider.getProgress());
-                assertTrue(texts(config).contains(mode.equals("pending") ? "Deep" : "Balanced"));
-                assertTrue(texts(config).contains("Gentle")); assertTrue(texts(config).contains("Deep")); assertEquals("Depth", slider.getContentDescription());
-                if (mode.equals("pending")) { assertEquals("Confirmed: Balanced", slider.getTooltipText()); assertFalse(texts(config).contains("Settings draft")); assertFalse(hasRow(config, "Agent default")); }
-                assertTrue(slider.onKeyDown(android.view.KeyEvent.KEYCODE_DPAD_LEFT, new android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DPAD_LEFT)));
+            if (mode.equals("confirmed") || mode.equals("pending") || mode.equals("candidate")) {
+                boolean candidate = mode.equals("candidate");
+                NativeReasoningSlider slider = sliders.get(0); assertEquals(candidate ? 3 : 2, slider.getMax());
+                assertEquals(candidate ? 0 : mode.equals("pending") ? 2 : 1, slider.getProgress());
+                assertTrue(texts(config).contains(candidate ? "Agent default" : mode.equals("pending") ? "Deep" : "Balanced"));
+                assertTrue(texts(config).contains(candidate ? "Agent default" : "Gentle")); assertTrue(texts(config).contains("Deep")); assertEquals("Depth", slider.getContentDescription());
+                assertFalse(hasRow(config, "Agent default"));
+                if (mode.equals("pending")) { assertEquals("Confirmed: Balanced", slider.getTooltipText()); assertFalse(texts(config).contains("Settings draft")); }
+                stepThinking(config, candidate ? android.view.KeyEvent.KEYCODE_DPAD_RIGHT : android.view.KeyEvent.KEYCODE_DPAD_LEFT);
                 assertEquals(mode.equals("pending") ? "amber" : "violet", writes.get(0).getString("actual/thought"));
             } else {
                 assertTrue(mode, sliders.isEmpty());
                 if (mode.equals("unknown")) { assertTrue(texts(config).contains("Unknown: not-advertised")); assertFalse(row(config, "Gentle").isSelected()); assertFalse(row(config, "Balanced").isSelected()); }
-                if (mode.equals("candidate")) { assertTrue(row(config, "Agent default").isSelected()); assertFalse(row(config, "Gentle").isSelected()); }
                 row(config, mode.equals("single") ? "Balanced" : "Gentle").performClick();
                 assertEquals(mode.equals("single") ? "amber" : "violet", writes.get(0).getString("actual/thought"));
             }
             assertEquals(mode.equals("unknown") ? "not-advertised" : mode.equals("candidate") ? JSONObject.NULL : "amber", option.get("current_value"));
+        }
+    }
+
+    @Test public void invalidPendingThinkingKeepsConfirmedSliderAndMarksDraftForReselection() throws Exception {
+        NativeUi ui = new NativeUi(RuntimeEnvironment.getApplication(), false, "en");
+        JSONObject option = new JSONObject("{id:'thought_level',name:'Thinking Level',category:'thought_level',type:'select',current_value:'high',options:[{value:'low',name:'Low'},{value:'high',name:'High'}]}");
+        JSONObject state = new JSONObject("{status:'ready',connected:true,capabilities:{config:true}}").put("config_options", new JSONArray().put(option));
+        JSONObject directory = new JSONObject().put("source", "confirmed").put("config_options", new JSONArray().put(new JSONObject(option.toString())));
+        List<JSONObject> writes = new ArrayList<>();
+        NativeAgentConfigMenu menu = new NativeAgentConfigMenu(ui, NativePopover.model(ui), "acp:antigravity", NativeAcpConfig.Partition.MODEL, state, true,
+                (settings, done) -> { writes.add(settings); done.accept(null); }, error -> fail(error.toString()));
+        menu.bind(state, directory, new JSONObject("{thought_level:'xhigh'}"), false, "", true);
+        NativeReasoningSlider slider = views(menu, NativeReasoningSlider.class).get(0);
+        assertEquals(1, slider.getMax()); assertEquals(1, slider.getProgress());
+        assertTrue(texts(menu).contains("Thinking Level · Unknown: xhigh")); assertFalse(hasRow(menu, "Low"));
+        assertEquals("Confirmed: High", slider.getTooltipText());
+        assertTrue(row(menu, "Clear selection").isEnabled());
+        assertTrue(slider.onKeyDown(android.view.KeyEvent.KEYCODE_DPAD_LEFT, new android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DPAD_LEFT)));
+        assertEquals("low", writes.get(0).getString("thought_level"));
+        menu.bind(state, directory, new JSONObject("{thought_level:'low'}"), false, "", true);
+        menu.draftStale(true);
+        slider = views(menu, NativeReasoningSlider.class).get(0);
+        assertEquals(1, slider.getProgress()); assertNull(slider.getTooltipText());
+        assertFalse(hasRow(menu, "Clear selection")); assertTrue(hasRow(menu, "Agent default"));
+        menu.draftStale(false);
+        menu.bind(state, directory, new JSONObject("{thought_level:'low'}"), false, "", true);
+        slider = views(menu, NativeReasoningSlider.class).get(0);
+        assertEquals(0, slider.getProgress());
+        assertEquals("Confirmed: High", slider.getTooltipText());
+    }
+
+    @Test @Config(shadows = {MainActivityGoalTest.ShadowClient.class, MainActivityGoalTest.ShadowSeq.class})
+    @GraphicsMode(GraphicsMode.Mode.NATIVE) @LooperMode(LooperMode.Mode.PAUSED)
+    public void agyModelSwitchMarksOutOfRangeThinkingDraftAndBlocksSendUntilCleared() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            JSONObject state = new JSONObject("{status:'ready',connected:true,capabilities:{config:true},config_options:["
+                    + "{id:'model',name:'Model',category:'model',type:'select',current_value:'gemini-4-neon',options:[{value:'gemini-3.1-pro',name:'Gemini 3.1 Pro'},{value:'gemini-4-neon',name:'Gemini 4 Neon'}]},"
+                    + "{id:'thought_level',name:'Thinking Level',category:'thought_level',type:'select',current_value:'xhigh',options:[{value:'low',name:'Low'},{value:'medium',name:'Medium'},{value:'high',name:'High'},{value:'xhigh',name:'Extra'}]},"
+                    + "{id:'mode',name:'Mode',category:'mode',type:'select',current_value:'default',options:[{value:'default',name:'Default'},{value:'plan',name:'Plan'}]}]}");
+            h.<JSONObject>get("chat").put("agent_state", state);
+            catalogAgent(h, false);
+            acpConfig(h).saveDraft(new JSONObject("{thought_level:'xhigh'}")); h.call("updateComposer");
+            h.<View>get("modelButton").performClick(); NativeAgentModelMenu menu = h.get("modelMenu");
+            assertEquals(3, views(menu, NativeReasoningSlider.class).get(0).getProgress());
+            row(menu.catalog, "Gemini 3.1 Pro").performClick();
+            JSONObject narrowed = new JSONObject("{status:'ready',connected:true,capabilities:{config:true},config_options:["
+                    + "{id:'model',name:'Model',category:'model',type:'select',current_value:'gemini-3.1-pro',options:[{value:'gemini-3.1-pro',name:'Gemini 3.1 Pro'},{value:'gemini-4-neon',name:'Gemini 4 Neon'}]},"
+                    + "{id:'thought_level',name:'Thinking Level',category:'thought_level',type:'select',current_value:'high',options:[{value:'low',name:'Low'},{value:'high',name:'High'}]},"
+                    + "{id:'mode',name:'Mode',category:'mode',type:'select',current_value:'default',options:[{value:'default',name:'Default'},{value:'plan',name:'Plan'}]}]}");
+            MainActivityGoalTest.ShadowClient.response = response(narrowed); h.io.run();
+            NativeReasoningSlider slider = views(menu, NativeReasoningSlider.class).get(0);
+            assertEquals(1, slider.getMax()); assertEquals(1, slider.getProgress());
+            assertTrue(texts(menu).contains("Thinking Level · Unknown: xhigh"));
+            assertEquals("xhigh", choices(h).getString("thought_level"));
+            assertTrue(acpConfig(h).invalidDraft());
+            h.send("Keep message until settings are valid");
+            assertEquals("Keep message until settings are valid", h.composer().input.getText().toString());
+            assertEquals(1, MainActivityGoalTest.ShadowClient.calls.size()); assertTrue(h.io.jobs.isEmpty());
+            assertTrue(h.<String>get("goalError").contains("Agent settings changed"));
+            row(menu, "Clear selection").performClick();
+            assertFalse(choices(h).has("thought_level"));
+            assertEquals(1, views(menu, NativeReasoningSlider.class).get(0).getProgress());
+            assertEquals(1, MainActivityGoalTest.ShadowClient.calls.size());
+            assertFalse(acpConfig(h).invalidDraft());
+            MainActivityGoalTest.ShadowClient.response = response(NativeChatState.copy(h.get("chat")));
+            h.send("Send after explicitly clearing"); complete(h);
+            assertFalse(new JSONObject(MainActivityGoalTest.ShadowClient.calls.get(1).get(2)).has("config_options"));
+        }
+    }
+
+    @Test @Config(shadows = {MainActivityGoalTest.ShadowClient.class, MainActivityGoalTest.ShadowSeq.class})
+    @GraphicsMode(GraphicsMode.Mode.NATIVE) @LooperMode(LooperMode.Mode.PAUSED)
+    public void realAgyConfirmedModelAndThinkingRenderSliderOutsideCatalog() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            JSONObject state = new JSONObject("{status:'ready',connected:true,capabilities:{config:true},config_options:["
+                    + "{id:'model',name:'Model',category:'model',type:'select',current_value:'gemini-3.1-pro',options:[{value:'gemini-4-neon',name:'Gemini 4 Neon'},{value:'gemini-3.1-pro',name:'Gemini 3.1 Pro'}]},"
+                    + "{id:'thought_level',name:'Thinking Level',category:'thought_level',type:'select',current_value:'low',options:[{value:'low',name:'Low'},{value:'high',name:'High'}]},"
+                    + "{id:'mode',name:'Mode',category:'mode',type:'select',current_value:'default',options:[{value:'default',name:'Default'},{value:'plan',name:'Plan'}]}]}");
+            h.<JSONObject>get("chat").put("agent_state", state); catalogAgent(h, false);
+            h.<View>get("modelButton").performClick(); NativeAgentModelMenu menu = h.get("modelMenu");
+            assertFalse(views(menu, NativeReasoningSlider.class).isEmpty());
+            assertFalse(inside(views(menu, NativeReasoningSlider.class).get(0), menu.catalog));
         }
     }
 

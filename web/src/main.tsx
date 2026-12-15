@@ -2370,7 +2370,7 @@ function App() {
       return;
     if (chatID && (!chat || !compatibleChatBackend(chat.backend, backend))) return;
     if (isACP(backend) && acpConfig.selectionPending) return;
-    if (isACP(backend) && acpConfig.staleDraft) {
+    if (isACP(backend) && (acpConfig.staleDraft || acpConfig.invalidDraftIDs.length > 0)) {
       setError(t("Agent settings changed. Choose settings again or use Agent default.")); return;
     }
     if (files.length && !mediaAvailable) {
@@ -2716,7 +2716,8 @@ function App() {
       if (!retry) URL.revokeObjectURL(recorded.objectURL);
       return;
     }
-    const selectionStale = isACP(options.backend) && !queue && !createdChat && resolvedConfig.stale;
+    const selectionStale = isACP(options.backend) && ((!queue && !createdChat && resolvedConfig.stale)
+      || acpConfig.resolveSelection(options.acpConfigSelection).invalidIDs.length > 0);
     const destination: PendingVoiceSend = { key: draftKey, removed: false, files: attached, voice: recorded, queue, libraryMCPSelection: (retry || cached).libraryMCPSelection };
     const sameSession = () => composerSession.current === session && activeUser.current === owner && !signal.aborted;
     let id = createdChat?.id || chatID;
@@ -2973,7 +2974,7 @@ function App() {
     if (voiceRecording.recording || voiceRecording.starting) return;
     if (recordingRef.current) {
       if (!voiceSendReady) return;
-      if (!activeTurn && isACP(backend) && acpConfig.staleDraft) {
+      if (isACP(backend) && ((!activeTurn && acpConfig.staleDraft) || acpConfig.invalidDraftIDs.length > 0)) {
         setError(t("Agent settings changed. Choose settings again or use Agent default."));
         return;
       }

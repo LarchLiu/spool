@@ -259,7 +259,7 @@ export function PermissionPicker({
     focusACP.current = true;
     onOpen(false);
   };
-  const resetIDs = acpConfig ? acpConfigResetIDs(backend, acpConfig.options, acpConfig.draftIDs || Object.keys(acpConfig.choices), "permission") : [];
+  const resetIDs = acpConfig ? acpConfigResetIDs(backend, acpConfig.options, acpConfig.draftIDs || Object.keys(acpConfig.choices), "permission", acpConfig.draftSections) : [];
   const label = acp ? acpPermissionLabel(backend, acpConfig, t) : permissionLabel(backend, value.mode, t);
   const Icon =
     acp || value.mode === "ask" || value.mode === "manual"

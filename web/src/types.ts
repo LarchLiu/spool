@@ -9,6 +9,8 @@ export type ACPConfigSelection = {
   backend: Backend;
   scope?: string;
   values: Record<string, string | boolean>;
+  // 仅本地保留选择时的分区；目录删掉配置 ID 后仍能独立撤回权限和模型草稿。
+  sections?: Record<string, "model" | "permission">;
   // 仅本地记录本次草稿创建的聊天；目录指纹确认后才能迁移作用域。
   adoption?: { identity: string; chatID: string; catalogScope: string };
 };

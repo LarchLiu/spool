@@ -10,7 +10,7 @@ import {
 } from "./model-selection";
 import { AgentIcon } from "./agent-icon";
 import { agentName, availableAgent, isACP } from "./agent-presentation";
-import { ACPAgentControls, ACPThinkingControls, acpModelOptions, type ACPConfigControls } from "./acp-agent-controls";
+import { ACPAgentControls, ACPThinkingControls, acpModelHasRecovery, acpModelOptions, type ACPConfigControls } from "./acp-agent-controls";
 import { ModelEffort } from "./model-effort";
 import { useACPConfigPreview, type ACPConfigPreview } from "./use-acp-config";
 
@@ -190,7 +190,7 @@ export function AgentModelMenu({
               </h3>
               {(activeACP &&
                 visibleConfig &&
-                acpModelOptions(activeAgent.backend, visibleConfig.options).length > 0
+                (acpModelOptions(activeAgent.backend, visibleConfig.options).length > 0 || acpModelHasRecovery(visibleConfig, activeAgent.backend))
                 ? []
                 : activeModels.length
                 ? activeModels
@@ -217,6 +217,10 @@ export function AgentModelMenu({
                     disabled={!activeAvailable}
                     onClick={() => {
                       if (!isAvailable(activeAgent)) return;
+                      if (activeACP && !currentBackend && visibleConfig?.isPreview && visibleConfig.clear) {
+                        void visibleConfig.clear().catch(onConfigError);
+                        return;
+                      }
                       change(
                         activeACP
                           ? { backend: activeAgent.backend, model: "", effort: "" }

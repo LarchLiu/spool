@@ -45,6 +45,15 @@ final class NativeAcpConfigController {
             return entry == null ? new JSONObject() : entry.choices;
         }
 
+        Set<String> ids(DraftScope scope, NativeAcpConfig.Partition partition) {
+            Set<String> ids = new LinkedHashSet<>();
+            Entry entry = entries.get(scope);
+            if (entry != null) entry.choices.keys().forEachRemaining(id -> {
+                if (entry.permissionIDs.contains(id) == (partition == NativeAcpConfig.Partition.PERMISSION)) ids.add(id);
+            });
+            return ids;
+        }
+
         boolean hasStale(Group group, DraftScope current, NativeAcpConfig.Partition partition) {
             for (Map.Entry<DraftScope, Entry> item : entries.entrySet()) {
                 if (!item.getKey().group().equals(group) || item.getKey().equals(current)) continue;
@@ -182,6 +191,25 @@ final class NativeAcpConfigController {
     JSONObject choices() {
         if (!NativeAgentPresentation.isACP(host.backend()) || !host.hasUser() || host.projectID().isEmpty()) return new JSONObject();
         return host.draft().get(draftScope());
+    }
+
+    JSONObject missingChoices(NativeAcpConfig.Partition partition) {
+        JSONObject missing = new JSONObject(), choices = choices();
+        JSONArray options = NativeAcpConfig.allOptions(host.currentState(), directory);
+        for (String id : host.draft().ids(draftScope(), partition)) {
+            boolean found = false;
+            for (int i = 0; i < options.length(); i++) {
+                JSONObject option = options.optJSONObject(i);
+                if (option != null && id.equals(option.optString("id"))) { found = true; break; }
+            }
+            if (!found) NativeChatState.put(missing, id, choices.opt(id));
+        }
+        return missing;
+    }
+
+    boolean invalidDraft() {
+        return NativeAgentPresentation.isACP(host.backend())
+                && !NativeAcpConfig.invalidChoices(host.currentState(), directory, choices()).isEmpty();
     }
 
     boolean stale() { return stale(null); }

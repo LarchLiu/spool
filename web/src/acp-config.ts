@@ -72,11 +72,29 @@ export function acpConfigOptions(backend: string, options: ACPConfigOption[], se
     : acpConfigSection(backend, option) === "permission");
 }
 
-export function acpConfigResetIDs(backend: string, options: ACPConfigOption[], draftIDs: readonly string[], section: "model" | "permission") {
+export function acpConfigDraftSections(backend: string, options: ACPConfigOption[], values: Record<string, string | boolean>,
+  previous: ACPConfigSelection["sections"] = {}) {
+  return Object.fromEntries(Object.keys(values).map(id => {
+    const option = options.find(option => option.id === id);
+    return [id, previous[id] || (option && acpConfigSection(backend, option) === "permission" ? "permission" : "model")];
+  })) as NonNullable<ACPConfigSelection["sections"]>;
+}
+
+export function invalidACPConfigIDs(options: ACPConfigOption[], values: Record<string, string | boolean>) {
+  return Object.keys(values).filter(id => {
+    const option = options.find(option => option.id === id), value = values[id];
+    return !option || (option.type === "boolean" ? typeof value !== "boolean"
+      : option.type !== "select" || typeof value !== "string" || !option.options?.some(choice => choice.value === value));
+  });
+}
+
+export function acpConfigResetIDs(backend: string, options: ACPConfigOption[], draftIDs: readonly string[], section: "model" | "permission",
+  sections: ACPConfigSelection["sections"] = {}) {
   const ids = new Set(acpConfigOptions(backend, options, section).map(option => option.id));
   for (const id of draftIDs) {
     const option = options.find(option => option.id === id) || { id, name: id, type: "unknown", current_value: null };
-    if ((acpConfigSection(backend, option) === "permission") === (section === "permission")) ids.add(id);
+    const recorded = sections[id] || (acpConfigSection(backend, option) === "permission" ? "permission" : "model");
+    if (recorded === section) ids.add(id); else ids.delete(id);
   }
   return [...ids];
 }

@@ -13,15 +13,9 @@ final class NativeAcpConfig {
     private NativeAcpConfig() {}
 
     static boolean confirmed(JSONObject state) {
-        if (state == null || "not_prepared".equals(state.optString("status"))) return false;
-        if (!configSupported(state)) return false;
+        if (state == null || !configSupported(state)) return false;
         JSONArray options = state.optJSONArray("config_options");
-        if (options == null || options.length() == 0) return false;
-        for (int i = 0; i < options.length(); i++) {
-            JSONObject option = options.optJSONObject(i);
-            if (option == null || !typed(option, option.opt("current_value"))) return false;
-        }
-        return true;
+        return options != null && options.length() > 0;
     }
 
     static boolean configSupported(JSONObject state) {
@@ -82,6 +76,27 @@ final class NativeAcpConfig {
         JSONArray choices = selectChoices(option);
         for (int i = 0; i < choices.length(); i++) if (choices.optJSONObject(i).opt("value").equals(value)) return i;
         return -1;
+    }
+
+    static boolean validChoice(JSONObject option, Object value) {
+        return option != null && typed(option, value)
+                && (value instanceof Boolean || choiceIndex(option, value) >= 0);
+    }
+
+    /** 保留失效草稿的原值，但不能将其提交到已变化的目录。 */
+    static Set<String> invalidChoices(JSONObject state, JSONObject directory, JSONObject draft) {
+        Set<String> invalid = new java.util.LinkedHashSet<>();
+        if (draft == null) return invalid;
+        JSONArray options = allOptions(state, directory);
+        draft.keys().forEachRemaining(id -> {
+            JSONObject option = null;
+            for (int i = 0; i < options.length(); i++) {
+                JSONObject candidate = options.optJSONObject(i);
+                if (candidate != null && id.equals(candidate.optString("id"))) { option = candidate; break; }
+            }
+            if (!validChoice(option, draft.opt(id))) invalid.add(id);
+        });
+        return invalid;
     }
 
     static String choiceLabel(NativeUi ui, JSONObject option, Object value) {
