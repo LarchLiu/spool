@@ -194,6 +194,17 @@ func TestDesktopRelayDiscoveryWaitBoundsAndCancellation(t *testing.T) {
 	}
 }
 
+func TestDesktopRelayDiscoveryClosedBeforeWaitReturnsCancellation(t *testing.T) {
+	networks := newDesktopServerNetworks(t.TempDir())
+	t.Cleanup(networks.close)
+	// close 会清除 discovery；请求尚未进入等待时，也必须看到网络生命周期已取消。
+	networks.close()
+	server := desktopServer{ID: "remote", Mode: "relay"}
+	if err := networks.waitRelayDiscovery(t.Context(), server, nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("closed discovery returned %v, want context.Canceled", err)
+	}
+}
+
 func TestDesktopRelayDiscoveryAcceptsOnlyMatchingPrivateAdvertisement(t *testing.T) {
 	entry := &zeroconf.ServiceEntry{
 		Port:     10095,

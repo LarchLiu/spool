@@ -159,6 +159,10 @@ func (n *desktopServerNetworks) waitRelayDiscovery(ctx context.Context, server d
 	run := n.discovery[key]
 	current := n.clients[key] == client
 	n.mu.Unlock()
+	// 关闭时会清除 discovery，不能在缺少扫描记录时跳过生命周期取消。
+	if err := n.ctx.Err(); err != nil {
+		return err
+	}
 	if run == nil || !current {
 		return ctx.Err()
 	}

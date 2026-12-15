@@ -25,7 +25,10 @@ func (c *Client) RoundTrip(request *http.Request) (*http.Response, error) {
 	c.mu.Lock()
 	closed, origin, transport, lifetime := c.closed, c.origin, c.transport, c.ctx
 	c.mu.Unlock()
-	if closed || origin == nil || request.URL.Scheme != origin.Scheme || request.URL.Host != origin.Host || request.URL.User != nil {
+	if closed {
+		return nil, context.Canceled
+	}
+	if origin == nil || request.URL.Scheme != origin.Scheme || request.URL.Host != origin.Host || request.URL.User != nil {
 		return nil, errors.New("request must use this connection's exact server origin")
 	}
 	ctx, cancel := context.WithCancel(request.Context())

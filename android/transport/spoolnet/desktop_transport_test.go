@@ -4,6 +4,7 @@ package spoolnet
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -70,8 +71,8 @@ func TestDesktopTransportStreamsAndCancelsOnClose(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("closing connection left stream alive")
 	}
-	if _, err := client.RoundTrip(request); err == nil {
-		t.Fatal("closed connection accepted request")
+	if _, err := client.RoundTrip(request); !errors.Is(err, context.Canceled) {
+		t.Fatalf("closed connection returned %v, want context.Canceled", err)
 	}
 }
 
