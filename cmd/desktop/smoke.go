@@ -20,6 +20,7 @@ import (
 
 	"spool/internal/appupdate"
 	"spool/internal/i18n"
+	chatmodel "spool/internal/model"
 	"spool/internal/workspace"
 )
 
@@ -36,7 +37,7 @@ func smokeData() (string, error) {
 			return fail(err)
 		}
 	}
-	for key, folder := range map[string]string{"CODEX_HOME": "codex", "CLAUDE_CONFIG_DIR": "claude"} {
+	for key, folder := range map[string]string{"CODEX_HOME": "codex", "CLAUDE_CONFIG_DIR": "claude", "GEMINI_HOME": "gemini"} {
 		if err := os.Setenv(key, filepath.Join(root, folder)); err != nil {
 			return fail(err)
 		}
@@ -56,6 +57,10 @@ func smokeData() (string, error) {
 	settings.PublicURL = "https://smoke.example.invalid"
 	listener.Close()
 	err = store.SaveSettings(settings)
+	if err == nil {
+		// ACP 的发现不使用原生 CLI 环境变量，显式隔离路径以免找到本机 agy。
+		err = store.ConfigureAgent(chatmodel.BackendAntigravity, false, filepath.Join(root, "no-agent-executable"))
+	}
 	if err == nil {
 		err = store.SaveUIPreferences("", workspace.UIPreferences{Theme: "dark", Language: "ja"})
 	}
@@ -1212,6 +1217,36 @@ func (p *panel) probeSettingsLanguage(ctx context.Context, page *mygo.Page) erro
 	return nil
 }
 
+// 按身份校验列表与注册表，不依赖内置 Agent 的数量或顺序，
+// 并确保编辑前后的 backend 集合保持一致。
+const smokeAgentsListScript = `
+	const snapshot = await mygo.call('DesktopSettings.Snapshot');
+	const backends = snapshot.agents.map(agent => agent.backend);
+	const expected = window.smokeAgentBackends ??= backends;
+	const section = document.querySelector('[data-page="Agents"]');
+	const rows = [...document.querySelectorAll('[data-page="Agents"] .settings-list-item')];
+	const rendered = rows.map(row => row.dataset.entityId);
+	const sameBackends = values => values.length === expected.length && new Set(values).size === values.length && expected.every(backend => values.includes(backend));
+	const icon = backend => rows.find(row => row.dataset.entityId === backend)?.querySelector('.agent-icon');
+	const codex = icon('codex');
+	const claude = icon('claude');
+	const checks = {
+		idle: smokeSettingsReady('Agents'),
+		list: !!section && !section.querySelector('form'),
+		registry: expected.length > 0 && new Set(expected).size === expected.length && sameBackends(backends),
+		identities: sameBackends(rendered),
+		icons: rows.every(row => row.querySelectorAll('.agent-icon').length === 1 && !!row.querySelector('.agent-icon')?.innerHTML.trim()),
+		nativeIcons: !!codex && !!claude && codex.innerHTML !== claude.innerHTML,
+	};
+	return {ready: Object.values(checks).every(Boolean), checks, expected, backends, rendered};
+`
+
+const smokeSelectCodexScript = `
+	const row = document.querySelector('[data-page="Agents"] .settings-list-item[data-entity-id="codex"]');
+	if (!row) throw new Error('Codex is missing from the agent list');
+	row.click();
+`
+
 func (p *panel) probeManagementLists(ctx context.Context, view *mygo.WebView, report string) error {
 	page := view.Page()
 	for _, section := range []string{"People", "Projects", "Agents"} {
@@ -1226,12 +1261,15 @@ func (p *panel) probeManagementLists(ctx context.Context, view *mygo.WebView, re
 		if _, err := page.EvalContext(ctx, fmt.Sprintf(`const back = document.querySelector('[data-page="%s"] .settings-back'); if (back) { if (back.matches(':disabled')) throw new Error('settings Back is disabled'); back.click(); }`, section)); err != nil {
 			return err
 		}
-		count := 1
+		listScript := fmt.Sprintf(`return {ready: document.querySelectorAll('[data-page="%s"] .settings-list-item').length === 1 && !document.querySelector('[data-page="%s"] form')};`, section, section)
 		if section == "Agents" {
-			count = 2
+			if _, err := page.EvalContext(ctx, `delete window.smokeAgentBackends;`); err != nil {
+				return err
+			}
+			listScript = smokeAgentsListScript
 		}
-		if err := waitChatScript(ctx, page, fmt.Sprintf(`return document.querySelectorAll('[data-page="%s"] .settings-list-item').length === %d && !document.querySelector('[data-page="%s"] form');`, section, count, section)); err != nil {
-			return err
+		if err := waitChatChecks(ctx, page, listScript); err != nil {
+			return fmt.Errorf("%s list: %w", section, err)
 		}
 		if section == "People" {
 			if err := waitChatScript(ctx, page, `const avatar = document.querySelector('[data-page="People"] .settings-list-icon .user-avatar'); return avatar?.complete && avatar.naturalWidth > 0 && avatar.width === 34;`); err != nil {
@@ -1258,12 +1296,11 @@ func (p *panel) probeManagementLists(ctx context.Context, view *mygo.WebView, re
 				return err
 			}
 		}
+		selectScript := fmt.Sprintf(`document.querySelector('[data-page="%s"] .settings-list-item').click();`, section)
 		if section == "Agents" {
-			if _, err := page.EvalContext(ctx, `const icons = [...document.querySelectorAll('[data-page="Agents"] .settings-list-icon .agent-icon')]; if (icons.length !== 2 || icons[0].innerHTML === icons[1].innerHTML) throw new Error('agent rows must show distinct CLI icons');`); err != nil {
-				return err
-			}
+			selectScript = smokeSelectCodexScript
 		}
-		if _, err := page.EvalContext(ctx, fmt.Sprintf(`document.querySelector('[data-page="%s"] .settings-list-item').click();`, section)); err != nil {
+		if _, err := page.EvalContext(ctx, selectScript); err != nil {
 			return err
 		}
 		if err := waitChatScript(ctx, page, fmt.Sprintf(`return !!document.querySelector('[data-page="%s"] .settings-back') && !!document.querySelector('[data-page="%s"] form input') && !document.querySelector('[data-page="%s"] .settings-list');`, section, section, section)); err != nil {
@@ -1283,7 +1320,7 @@ func (p *panel) probeManagementLists(ctx context.Context, view *mygo.WebView, re
 		case "Projects":
 			script = `const input = document.querySelector('[data-page="Projects"] input'); if (input.value !== 'Smoke Project') throw new Error('project editor did not load'); smokeSetInput(input, 'Smoke Project Updated');`
 		case "Agents":
-			script = `const toggle = document.querySelector('[data-page="Agents"] [role="switch"]'); if (toggle.getAttribute('aria-checked') === 'true') toggle.click();`
+			script = `const toggle = document.querySelector('[data-page="Agents"] [role="switch"]'); if (!toggle?.getAttribute('aria-label')?.startsWith('codex · ')) throw new Error('Codex editor did not load'); if (toggle.getAttribute('aria-checked') === 'true') toggle.click();`
 		}
 		if _, err := page.EvalContext(ctx, script); err != nil {
 			return err
@@ -1306,7 +1343,7 @@ func (p *panel) probeManagementLists(ctx context.Context, view *mygo.WebView, re
 		condition := map[string]string{
 			"People":   `snapshot.users.length === 1 && snapshot.users[0].nickname === 'Smoke Person Updated'`,
 			"Projects": `snapshot.projects.length === 1 && snapshot.projects[0].name === 'Smoke Project Updated'`,
-			"Agents":   `snapshot.agents.find(agent => agent.backend === 'codex').enabled === false`,
+			"Agents":   `snapshot.agents.find(agent => agent.backend === 'codex')?.enabled === false`,
 		}[section]
 		if err := waitChatScript(ctx, page, fmt.Sprintf(`const snapshot = await mygo.call('DesktopSettings.Snapshot'); return smokeSettingsReady(%q, '.settings-back') && %s;`, section, condition)); err != nil {
 			return fmt.Errorf("settings edit %s: %w", section, err)
@@ -1314,8 +1351,8 @@ func (p *panel) probeManagementLists(ctx context.Context, view *mygo.WebView, re
 		if _, err := page.EvalContext(ctx, fmt.Sprintf(`const back = document.querySelector('[data-page="%s"] .settings-back'); if (!back || back.matches(':disabled')) throw new Error('settings Back is unavailable'); back.click();`, section)); err != nil {
 			return err
 		}
-		if err := waitChatScript(ctx, page, fmt.Sprintf(`return document.querySelectorAll('[data-page="%s"] .settings-list-item').length === %d && !document.querySelector('[data-page="%s"] form');`, section, count, section)); err != nil {
-			return err
+		if err := waitChatChecks(ctx, page, listScript); err != nil {
+			return fmt.Errorf("%s list after editing: %w", section, err)
 		}
 		if section == "Projects" {
 			if _, err := page.EvalContext(ctx, `document.querySelector('[aria-controls="github-cli-path-settings"]').click();`); err != nil {

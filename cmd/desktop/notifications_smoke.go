@@ -21,6 +21,17 @@ import (
 	"spool/internal/workspace"
 )
 
+const smokeNotificationSettingsScript = `
+	const label = %q;
+	const selector = '[role="switch"][aria-label=' + JSON.stringify(label) + ']';
+	const toggle = document.querySelector('[data-page="Appearance"] ' + selector);
+	const checks = {
+		idle: smokeSettingsReady('Appearance', selector),
+		enabled: toggle?.getAttribute('aria-checked') === 'true',
+	};
+	return {ready: Object.values(checks).every(Boolean), checks, label, checked: toggle?.getAttribute('aria-checked')};
+`
+
 // System WebViews may share cookies with an installed app. Keep their page
 // signed out; use isolated HTTP clients for both chat identities, inject only
 // the cookie lookup, OS display and focus policy, and exercise real native event
@@ -140,7 +151,7 @@ func (p *panel) probeDesktopNotifications(ctx context.Context, report string) er
 	if err := smokeSettingsCommand(ctx, settings, settingsCommand{Kind: "navigate", Section: "Appearance"}); err != nil {
 		return err
 	}
-	if err := waitChatScript(ctx, settings, `return smokeSettingsReady('Appearance', '[role="switch"]') && document.querySelector('[data-page="Appearance"] [role="switch"]')?.getAttribute('aria-checked') === 'true';`); err != nil {
+	if err := waitChatChecks(ctx, settings, fmt.Sprintf(smokeNotificationSettingsScript, p.tr("Enable notifications"))); err != nil {
 		return err
 	}
 	if _, err := settings.EvalContext(ctx, `await new Promise(resolve => setTimeout(resolve, 200));`); err != nil {

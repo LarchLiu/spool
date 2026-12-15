@@ -15,6 +15,54 @@ import (
 	"spool/relay"
 )
 
+const smokeRelayInlineScript = `
+	const toggle = document.querySelector('[role="switch"][aria-label="启用 Spool 中继"]');
+	const status = document.querySelector('[aria-label="中继状态"]');
+	const measure = node => {
+		if (!node) return null;
+		const {left, right, top, bottom, width, height} = node.getBoundingClientRect();
+		return {left, right, top, bottom, width, height};
+	};
+	const statusBounds = measure(status);
+	const toggleBounds = measure(toggle);
+	const text = status?.textContent ?? '';
+	const checks = {
+		idle: smokeSettingsReady('Service'),
+		visible: !!statusBounds && !!toggleBounds && statusBounds.width > 0 && statusBounds.height > 0 && toggleBounds.width > 0 && toggleBounds.height > 0,
+		connected: text.includes('已连接'),
+		sameRow: !!status && !!toggle && !!status.closest('.settings-row') && status.closest('.settings-row') === toggle.closest('.settings-row'),
+		leftOfToggle: !!statusBounds && !!toggleBounds && statusBounds.right <= toggleBounds.left,
+		registrationGone: !document.querySelector('input[aria-label="中继注册令牌"]'),
+	};
+	return {ready: Object.values(checks).every(Boolean), checks, text, statusBounds, toggleBounds,
+		visibility: document.visibilityState, language: document.documentElement.lang};
+`
+
+// 连接期间只读取本地状态，避免反复构建完整管理快照；
+// 连接后仍验证真实 bridge 和 React 呈现。
+func waitSmokeRelayConnected(ctx context.Context, status func() workspace.RelayStatus) error {
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	state := ""
+	for {
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("relay did not connect: %w (last state %q)", err, state)
+		}
+		state = status().State
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("relay did not connect: %w (last state %q)", err, state)
+		}
+		if state == "connected" {
+			return nil
+		}
+		select {
+		case <-ticker.C:
+		case <-ctx.Done():
+			return fmt.Errorf("relay did not connect: %w (last state %q)", ctx.Err(), state)
+		}
+	}
+}
+
 // Exercise the actual Desktop settings page, its native bridge and persisted
 // settings. The release smoke owns an isolated data directory; no public relay
 // is contacted and the screenshot contains neither credentials nor a QR code.
@@ -142,14 +190,22 @@ func (p *panel) probeRelaySettings(ctx context.Context, view *mygo.WebView, repo
 	if err := smokeSettingsCommand(ctx, page, settingsCommand{Kind: "apply-service-changes", Target: "relay"}); err != nil {
 		return err
 	}
-	if err := waitChatScript(ctx, page, `
+	if err := waitSmokeRelayConnected(ctx, func() workspace.RelayStatus { return p.service.Status().Relay }); err != nil {
+		return err
+	}
+	if err := waitChatChecks(ctx, page, `
 		const snapshot = await mygo.call('DesktopSettings.Snapshot');
-		const toggle = document.querySelector('[role="switch"][aria-label="启用 Spool 中继"]');
-		const status = document.querySelector('[aria-label="中继状态"]');
-		return snapshot.status.Relay.State === 'connected' && status?.textContent.includes('已连接') &&
-			status.closest('.settings-row') === toggle.closest('.settings-row') &&
-			status.getBoundingClientRect().right <= toggle.getBoundingClientRect().left && !document.querySelector('input[aria-label="中继注册令牌"]');
+		const state = snapshot.status.Relay.State;
+		return {ready: state === 'connected', state};
 	`); err != nil {
+		return fmt.Errorf("relay bridge status: %w", err)
+	}
+	// 之前的 apply 可能在 Relay 仍连接中时刷新 React；
+	// 连接后再显式刷新，不依赖被遮挡 WebView 的周期轮询。
+	if err := settingsSection.EmitPage(page, "Service"); err != nil {
+		return fmt.Errorf("relay connected refresh: %w", err)
+	}
+	if err := waitChatChecks(ctx, page, smokeRelayInlineScript); err != nil {
 		return fmt.Errorf("relay inline status: %w", err)
 	}
 	image, err = view.CapturePage()

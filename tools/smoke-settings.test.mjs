@@ -4,6 +4,8 @@ import test from "node:test";
 import vm from "node:vm";
 
 const smoke = await readFile(new URL("../cmd/desktop/smoke.go", import.meta.url), "utf8");
+const relaySmoke = await readFile(new URL("../cmd/desktop/relay_smoke.go", import.meta.url), "utf8");
+const notificationSmoke = await readFile(new URL("../cmd/desktop/notifications_smoke.go", import.meta.url), "utf8");
 const helper = smoke.match(/const smokeSettingsReadyScript = `([^`]+)`/)?.[1];
 assert.ok(helper, "native smoke must expose its actual settings readiness predicate");
 
@@ -256,6 +258,205 @@ test("persisted settings do not make Back ready before the page save acknowledge
     assert.equal(ready(section, ".settings-back"), false);
     page.controls.disabled = false;
     assert.equal(ready(section, ".settings-back"), true);
+  }
+});
+
+function actualScript(source, name) {
+  const script = source.match(new RegExp(`const ${name} = \x60([^\x60]+)\x60`))?.[1];
+  assert.ok(script, `load the actual native ${name} probe`);
+  return script;
+}
+
+function agentListFixture(backends = ["codex", "claude", "acp:antigravity"]) {
+  const state = { backends: [...backends], hidden: false, busy: false, editor: false, clicked: [] };
+  const row = id => ({
+    dataset: { entityId: id },
+    icons: [{ innerHTML: `<svg>${id}</svg>` }],
+    querySelector(selector) { assert.equal(selector, ".agent-icon"); return this.icons[0] ?? null; },
+    querySelectorAll(selector) { assert.equal(selector, ".agent-icon"); return this.icons; },
+    click() { state.clicked.push(this.dataset.entityId); },
+  });
+  state.rows = backends.map(row);
+  const runtime = {
+    mygo: { async call(method) {
+      assert.equal(method, "DesktopSettings.Snapshot");
+      return { agents: state.backends.map(backend => ({ backend })) };
+    } },
+    smokeSettingsReady(section) { assert.equal(section, "Agents"); return !state.hidden && !state.busy; },
+    document: {
+      querySelector(selector) {
+        if (selector === '[data-page="Agents"]') return { querySelector: () => state.editor ? {} : null };
+        assert.equal(selector, '[data-page="Agents"] .settings-list-item[data-entity-id="codex"]');
+        return state.rows.find(row => row.dataset.entityId === "codex") ?? null;
+      },
+      querySelectorAll(selector) {
+        assert.equal(selector, '[data-page="Agents"] .settings-list-item');
+        return state.rows;
+      },
+    },
+  };
+  runtime.window = runtime;
+  const context = vm.createContext(runtime);
+  return {
+    state, row,
+    check: () => vm.runInContext(`(async () => {${actualScript(smoke, "smokeAgentsListScript")}})()`, context),
+    select: () => vm.runInContext(`(() => {${actualScript(smoke, "smokeSelectCodexScript")}})()`, context),
+  };
+}
+
+test("native agent lists follow snapshot identities for two, three or more agents in any order", async () => {
+  for (const backends of [
+    ["codex", "claude"],
+    ["codex", "claude", "acp:antigravity"],
+    ["codex", "claude", "acp:antigravity", "future-agent"],
+  ]) {
+    const fixture = agentListFixture(backends);
+    fixture.state.rows.reverse();
+    assert.equal((await fixture.check()).ready, true);
+    fixture.state.backends.reverse();
+    assert.equal((await fixture.check()).ready, true);
+  }
+});
+
+test("native agent lists reject missing, duplicate and unexpected identities even at the expected count", async () => {
+  for (const change of [
+    fixture => fixture.state.rows.pop(),
+    fixture => { fixture.state.rows[2] = fixture.row("unexpected"); },
+    fixture => { fixture.state.rows[2] = fixture.row("codex"); },
+    fixture => fixture.state.rows.push(fixture.row("unexpected")),
+  ]) {
+    const fixture = agentListFixture();
+    change(fixture);
+    const result = await fixture.check();
+    assert.equal(result.ready, false);
+    assert.equal(result.checks.identities, false);
+  }
+});
+
+test("native agent editing preserves the original registry identities rather than accepting a changed snapshot", async () => {
+  const fixture = agentListFixture();
+  assert.equal((await fixture.check()).ready, true);
+  fixture.state.backends[2] = "unexpected";
+  fixture.state.rows[2] = fixture.row("unexpected");
+  const result = await fixture.check();
+  assert.equal(result.ready, false);
+  assert.equal(result.checks.registry, false);
+  assert.deepEqual(Array.from(result.expected), ["codex", "claude", "acp:antigravity"]);
+});
+
+test("native agent lists require usable icons, distinct native icons and an idle overview", async () => {
+  for (const [check, change] of [
+    ["icons", fixture => { fixture.state.rows[2].icons = []; }],
+    ["icons", fixture => { fixture.state.rows[2].icons[0].innerHTML = " "; }],
+    ["icons", fixture => { fixture.state.rows[2].icons.push({ innerHTML: "duplicate" }); }],
+    ["nativeIcons", fixture => { fixture.state.rows[1].icons[0].innerHTML = fixture.state.rows[0].icons[0].innerHTML; }],
+    ["idle", fixture => { fixture.state.hidden = true; }],
+    ["idle", fixture => { fixture.state.busy = true; }],
+    ["list", fixture => { fixture.state.editor = true; }],
+  ]) {
+    const fixture = agentListFixture();
+    change(fixture);
+    const result = await fixture.check();
+    assert.equal(result.ready, false, check);
+    assert.equal(result.checks[check], false, check);
+  }
+});
+
+test("native agent editing selects Codex by backend even when Codex is not first", () => {
+  const fixture = agentListFixture(["acp:antigravity", "claude", "codex"]);
+  fixture.select();
+  assert.deepEqual(fixture.state.clicked, ["codex"]);
+  fixture.state.rows.pop();
+  assert.throws(fixture.select, /Codex is missing/);
+});
+
+function relayInlineFixture() {
+  const state = { idle: true, text: "已连接", registration: false, sameRow: true, missingStatus: false, missingToggle: false,
+    statusBounds: { left: 10, right: 90, top: 20, bottom: 40, width: 80, height: 20 },
+    toggleBounds: { left: 98, right: 138, top: 20, bottom: 40, width: 40, height: 20 } };
+  const row = {};
+  const status = { get textContent() { return state.text; }, getBoundingClientRect: () => state.statusBounds,
+    closest: () => state.sameRow ? row : null };
+  const toggle = { getBoundingClientRect: () => state.toggleBounds, closest: () => row };
+  const runtime = {
+    smokeSettingsReady(section) { assert.equal(section, "Service"); return state.idle; },
+    document: {
+      visibilityState: "hidden", documentElement: { lang: "zh-CN" },
+      querySelector(selector) {
+        if (selector === '[aria-label="中继状态"]') return state.missingStatus ? null : status;
+        if (selector === '[role="switch"][aria-label="启用 Spool 中继"]') return state.missingToggle ? null : toggle;
+        assert.equal(selector, 'input[aria-label="中继注册令牌"]');
+        return state.registration ? {} : null;
+      },
+    },
+    mygo: { call() { throw new Error("DOM presentation must not wait for another bridge snapshot"); } },
+  };
+  return { state, check: () => vm.runInNewContext(`(() => {${actualScript(relaySmoke, "smokeRelayInlineScript")}})()`, runtime) };
+}
+
+test("native Relay presentation confirms visible connected controls without depending on background polling", () => {
+  const fixture = relayInlineFixture();
+  assert.equal(fixture.check().ready, true);
+  assert.equal(fixture.check().visibility, "hidden");
+  fixture.state.text = "正在连接";
+  assert.equal(fixture.check().checks.connected, false);
+  // 模拟现有 section 刷新将 connected 快照交给 React。
+  fixture.state.text = "已连接";
+  assert.equal(fixture.check().ready, true);
+});
+
+test("native Relay presentation diagnoses each condition and rejects hidden zero rectangles", () => {
+  for (const [check, change] of [
+    ["idle", state => { state.idle = false; }],
+    ["connected", state => { state.text = "正在连接"; }],
+    ["sameRow", state => { state.sameRow = false; }],
+    ["leftOfToggle", state => { state.statusBounds.right = 99; }],
+    ["registrationGone", state => { state.registration = true; }],
+    ["visible", state => { state.statusBounds.width = 0; }],
+    ["visible", state => { state.toggleBounds.height = 0; }],
+    ["visible", state => { state.missingStatus = true; }],
+    ["visible", state => { state.missingToggle = true; }],
+    ["visible", state => {
+      state.statusBounds = state.toggleBounds = { left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 };
+    }],
+  ]) {
+    const fixture = relayInlineFixture();
+    change(fixture.state);
+    const result = fixture.check();
+    assert.equal(result.ready, false, check);
+    assert.equal(result.checks[check], false, check);
+    assert.equal(result.text, fixture.state.missingStatus ? "" : fixture.state.text);
+    assert.equal(result.statusBounds?.right ?? null, fixture.state.missingStatus ? null : fixture.state.statusBounds.right);
+  }
+});
+
+test("native notification settings select the translated notification toggle, not the first startup switch", () => {
+  for (const label of ["Enable notifications", "启用通知", "通知を有効にする"]) {
+    const state = { checked: "true", idle: true, missing: false };
+    const selector = '[role="switch"][aria-label=' + JSON.stringify(label) + ']';
+    const runtime = {
+      smokeSettingsReady(section, actual) {
+        assert.equal(section, "Appearance");
+        assert.equal(actual, selector);
+        return state.idle;
+      },
+      document: { querySelector(actual) {
+        if (actual === '[data-page="Appearance"] [role="switch"]') return { getAttribute: () => "false" };
+        assert.equal(actual, '[data-page="Appearance"] ' + selector);
+        return state.missing ? null : { getAttribute: () => state.checked };
+      } },
+    };
+    const script = actualScript(notificationSmoke, "smokeNotificationSettingsScript").replace("%q", JSON.stringify(label));
+    const check = () => vm.runInNewContext(`(() => {${script}})()`, runtime);
+    assert.equal(check().ready, true);
+    state.checked = "false";
+    assert.equal(check().checks.enabled, false);
+    state.checked = "true";
+    state.idle = false;
+    assert.equal(check().ready, false);
+    state.idle = true;
+    state.missing = true;
+    assert.equal(check().ready, false);
   }
 });
 
