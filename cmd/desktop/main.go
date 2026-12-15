@@ -233,6 +233,9 @@ func runDesktop() (runErr error) {
 	}
 	defer devFrontend.close()
 	p := &panel{service: service, devFrontend: devFrontend, sessionsEphemeral: *smoke != "", tab: "Service", project: workspace.Project{AllowExternalFiles: true}, members: map[string]bool{}, agentPaths: map[chatmodel.Backend]string{}, agentEnabled: map[chatmodel.Backend]bool{}}
+	if *smoke != "" {
+		p.isolateSmokeStartup()
+	}
 	if err = p.prepareDesktopServers(); err != nil {
 		return err
 	}

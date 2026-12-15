@@ -14,6 +14,48 @@ import (
 	"spool/internal/workspace"
 )
 
+type smokeObservedLoginItem struct {
+	reads, writes int
+}
+
+func (item *smokeObservedLoginItem) OpenAtLogin() bool {
+	item.reads++
+	return true
+}
+
+func (item *smokeObservedLoginItem) SetOpenAtLogin(bool) error {
+	item.writes++
+	return nil
+}
+
+func TestSmokeStartupDoesNotQueryOrMutateNativeLoginItems(t *testing.T) {
+	native := &smokeObservedLoginItem{}
+	p := &panel{startup: native, settings: workspace.DefaultSettings()}
+	p.isolateSmokeStartup()
+	for range 20 {
+		if p.loginItem().OpenAtLogin() {
+			t.Fatal("smoke exposed the native login state")
+		}
+	}
+	if err := p.setOpenAtLogin(false); err != nil {
+		t.Fatalf("disabled smoke login state was not preserved: %v", err)
+	}
+	if err := p.setOpenAtLogin(true); err == nil {
+		t.Fatal("smoke allowed registering a native login item")
+	}
+	if err := p.loginItem().SetOpenAtLogin(false); err == nil {
+		t.Fatal("smoke allowed a direct native login item change")
+	}
+	if native.reads != 0 || native.writes != 0 || !p.settings.AutoStart {
+		t.Fatalf("smoke touched host or service startup: reads=%d writes=%d autoStart=%v", native.reads, native.writes, p.settings.AutoStart)
+	}
+	// 隔离只属于当前 smoke panel，不改变正常 Desktop 的系统状态读取。
+	normal := &panel{startup: native}
+	if !normal.loginItem().OpenAtLogin() || native.reads != 1 {
+		t.Fatal("smoke isolation changed another panel's native login state")
+	}
+}
+
 func TestSmokeDataIsolatesAllAgentExecutablesAndHomes(t *testing.T) {
 	for _, key := range []string{"SPOOL_CODEX_BIN", "SPOOL_CLAUDE_BIN", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "GEMINI_HOME"} {
 		t.Setenv(key, "unused-smoke-fixture")

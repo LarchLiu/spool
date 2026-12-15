@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/cookiejar"
@@ -23,6 +24,21 @@ import (
 	chatmodel "spool/internal/model"
 	"spool/internal/workspace"
 )
+
+// 登录项属于宿主系统的可变状态，不属于安装包启动与 WebView 集成验证。
+// 每次管理快照都读取它；macOS 的 SMAppService 查询还会同步阻塞原生主线程。
+// smoke 必须使用只读夹具，既不查询系统登录项，也不允许测试注册真实登录项。
+type smokeDesktopLoginItem struct{}
+
+func (smokeDesktopLoginItem) OpenAtLogin() bool { return false }
+
+func (smokeDesktopLoginItem) SetOpenAtLogin(bool) error {
+	return errors.New("login item changes are unavailable in release smoke")
+}
+
+func (p *panel) isolateSmokeStartup() {
+	p.startup = smokeDesktopLoginItem{}
+}
 
 // The release probe never opens a caller-supplied database, probes an agent,
 // checks for updates, or takes the installed desktop's single-instance lock.
@@ -128,26 +144,25 @@ func (p *panel) smoke(report string, result chan<- error, history *appupdate.Rel
 	case <-ctx.Done():
 		err = ctx.Err()
 	}
-	if err == nil {
-		if err = p.probeStartupChat(ctx, report); err != nil {
-			err = fmt.Errorf("startup chat: %w", err)
+	// 阶段耗时区分预算耗尽与具体断言失败，不记录快照、凭据或业务内容。
+	runPhase := func(name string, probe func() error) {
+		if err != nil {
+			return
 		}
-	}
-	if err == nil {
-		if err = p.probeSettings(ctx, report, history); err != nil {
-			err = fmt.Errorf("settings: %w", err)
+		started := time.Now()
+		deadline, _ := ctx.Deadline()
+		log.Printf("event=release_smoke_phase_started phase=%q remaining_ms=%d", name, time.Until(deadline).Milliseconds())
+		outcome := "success"
+		if phaseErr := probe(); phaseErr != nil {
+			err = fmt.Errorf("%s: %w", name, phaseErr)
+			outcome = "failed"
 		}
+		log.Printf("event=release_smoke_phase_completed phase=%q duration_ms=%d outcome=%s", name, time.Since(started).Milliseconds(), outcome)
 	}
-	if err == nil {
-		if err = p.probeEmbeddedChat(ctx); err != nil {
-			err = fmt.Errorf("embedded chat: %w", err)
-		}
-	}
-	if err == nil {
-		if err = p.probeDesktopNotifications(ctx, report); err != nil {
-			err = fmt.Errorf("desktop notifications: %w", err)
-		}
-	}
+	runPhase("startup chat", func() error { return p.probeStartupChat(ctx, report) })
+	runPhase("settings", func() error { return p.probeSettings(ctx, report, history) })
+	runPhase("embedded chat", func() error { return p.probeEmbeddedChat(ctx) })
+	runPhase("desktop notifications", func() error { return p.probeDesktopNotifications(ctx, report) })
 	if err == nil {
 		data, _ := json.Marshal(map[string]any{"version": mygo.App.Version(), "target": runtime.GOOS + "-" + runtime.GOARCH, "native": true, "web": true, "chat_webview": true, "single_window": true, "full_window_chat": true, "shared_presentation": true, "settings_webview": true, "management_bridge": true})
 		err = os.WriteFile(report, data, 0o600)
