@@ -610,6 +610,11 @@ func TestRunnerStopDoesNotWaitForCallbacks(t *testing.T) {
 				nativeProcess = currentProcess(t, native, request.ChatID)
 			} else {
 				acpProcess = currentACPProcess(t, acpRunner, request.ChatID)
+				// 对端输出可能先于宿主发布 prompt 写入确认；单 writer 的下一帧完成
+				// 才能确保 Stop 测试的是已提交回合，而非未确认写入的安全断连。
+				if err := acpProcess.connection.Notify(ctx, "fixture/write-barrier", nil); err != nil {
+					t.Fatal("ACP prompt submission barrier failed", err)
+				}
 			}
 			stopped := make(chan struct{})
 			go func() { runner.Stop(request.ChatID); close(stopped) }()
@@ -635,6 +640,10 @@ func TestRunnerStopDoesNotWaitForCallbacks(t *testing.T) {
 					t.Fatal("StopAndWait did not wait for the native callback", err)
 				case <-time.After(20 * time.Millisecond):
 				}
+			}
+			if backend.IsACP() {
+				// Stop 不等待协议处理；回调仍阻塞时确认对端已收到取消。
+				waitACPFile(t, request, "acp-cancel-seen")
 			}
 			resumeOnce.Do(func() { close(resume) })
 			var result AgentResult
@@ -663,8 +672,8 @@ func TestRunnerStopDoesNotWaitForCallbacks(t *testing.T) {
 				}
 				return
 			}
-			if fixtureCount(t, request, "session/cancel") != 1 {
-				t.Fatal("ACP Stop did not use protocol cancellation")
+			if count := fixtureCount(t, request, "session/cancel"); count != 1 {
+				t.Fatalf("ACP Stop protocol cancellation count = %d; connection error = %v", count, acpProcess.connection.Err())
 			}
 			select {
 			case <-acpProcess.done:

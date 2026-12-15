@@ -429,6 +429,8 @@ func runACPFixture(send func(any), rawLog func(map[string]any)) {
 			} else {
 				go prompt(turn)
 			}
+		case "fixture/write-barrier":
+			// 仅供测试确认前一帧已完成宿主 writer 的写入；通知不产生响应。
 		case "session/cancel":
 			_ = os.WriteFile("acp-cancel-seen", []byte("1"), 0600)
 			mu.Lock()

@@ -579,6 +579,70 @@ func TestACPPromptSubmissionBeforeCancelIgnoresDispatcher(t *testing.T) {
 	}
 }
 
+// 对端已消费完整帧，但 Write 尚未返回，因此 writer 不能发布提交确认。
+type writeAcknowledgementGate struct {
+	io.WriteCloser
+	written chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (w *writeAcknowledgementGate) Write(data []byte) (int, error) {
+	n, err := w.WriteCloser.Write(data)
+	w.once.Do(func() {
+		close(w.written)
+		<-w.release
+	})
+	return n, err
+}
+
+func TestACPPromptCancellationBeforeWriteAcknowledgementClosesConnection(t *testing.T) {
+	clientRead, serverWrite := io.Pipe()
+	serverRead, clientWrite := io.Pipe()
+	writer := &writeAcknowledgementGate{WriteCloser: clientWrite, written: make(chan struct{}), release: make(chan struct{})}
+	connection := NewConnection(clientRead, writer, Handler{}, Limits{})
+	wire := &testWire{connection: connection, decoder: json.NewDecoder(serverRead), output: serverWrite, input: serverRead}
+	var releaseOnce sync.Once
+	t.Cleanup(func() {
+		releaseOnce.Do(func() { close(writer.release) })
+		_ = connection.Close()
+		_ = serverWrite.Close()
+		_ = serverRead.Close()
+	})
+	client := &Client{Connection: connection}
+	submitCtx, cancelSubmit := context.WithCancel(t.Context())
+	defer cancelSubmit()
+	submitted, finished := make(chan error, 1), make(chan error, 1)
+	go func() {
+		_, err := client.PromptWithSubmission(t.Context(), submitCtx, "session", "written", func(err error) { submitted <- err })
+		finished <- err
+	}()
+	prompt, err := wire.readWithin(t)
+	if err != nil || prompt.Method != "session/prompt" {
+		t.Fatal("peer did not consume the prompt", prompt, err)
+	}
+	select {
+	case <-writer.written:
+	case <-time.After(2 * time.Second):
+		t.Fatal("writer did not reach the acknowledgement gate")
+	}
+	cancelSubmit()
+	for _, result := range []<-chan error{submitted, finished} {
+		select {
+		case err := <-result:
+			if !errors.Is(err, context.Canceled) {
+				t.Fatal("unacknowledged submission did not fail closed", err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("unacknowledged submission did not settle")
+		}
+	}
+	waitDone(t, connection)
+	if !errors.Is(connection.Err(), context.Canceled) {
+		t.Fatal("unacknowledged cancellation kept the connection reusable", connection.Err())
+	}
+}
+
 type cancelledAfterWriteContext struct {
 	context.Context
 	ackReady <-chan struct{}
