@@ -490,7 +490,8 @@ test("真实 ACP composer 仅协商相应 MCP transport 与宿主 Skills，旧 s
     assert.equal(reads.includes("/api/permissions"), negotiated);
     assert.equal(await page.locator('[data-command="native"]').count(), 0);
     assert.equal(await page.locator('[data-command="library:checks"]').count(), capabilities?.library_skills ? 1 : 0);
-    if (capabilities?.library_skills) assert.match(await page.locator('[data-command="library:checks"]').innerText(), /Spool Skill via MCP \(not native discovery\)/);
+    if (capabilities?.library_skills) assert.equal(await page.locator('[data-command="library:checks"] .slash-command-content small').innerText(), hostSkill.description);
+    assert.doesNotMatch(await page.locator("body").innerText(), /Third-party MCP tools use their own permissions|Spool Skill via MCP/);
     const transport = capabilities?.library_stdio ? "stdio" : capabilities?.library_sse ? "sse" : capabilities?.library_mcp ? "http" : undefined;
     assert.equal(await page.locator('[data-command="mcps"]').count(), transport ? 1 : 0);
     if (transport) {

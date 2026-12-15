@@ -105,7 +105,7 @@ test("ACP Library transport capabilities are independent, fail closed, and prese
   const native = { status: "native_history", connected: false, capabilities: { history_bind: true } };
   assert.deepEqual(libraryCapabilities(native, agent), agent.capabilities);
   assert.equal(libraryMCPAvailable("acp:antigravity", native, agent), true);
-  assert.equal(librarySkillCommands([{ name: "library:checks", kind: "skill", scope: "library", description: "Checks" }], libraryCapabilities(native, agent).library_skills, "Via MCP").length, 1);
+  assert.equal(librarySkillCommands([{ name: "library:checks", kind: "skill", scope: "library", description: "Checks" }], libraryCapabilities(native, agent).library_skills).length, 1);
   assert.equal(libraryMCPAvailable("acp:antigravity", native), false);
   assert.equal(libraryMCPAvailable("acp:antigravity", { ...native, status: "ready", connected: true }, agent), false);
   assert.deepEqual(optionalLibraryMCPIDs({ ids: [] }, "acp:test"), {});
@@ -116,17 +116,18 @@ test("ACP Library transport capabilities are independent, fail closed, and prese
 test("ACP host Skill menu admits only negotiated library tokens, without native discovery or preloaded instructions", () => {
   const skill = { name: "library:checks", displayName: "Checks", description: "Check the project", kind: "skill", scope: "library", pluginId: "checks", builtin: false };
   const commands = [skill, { ...skill, name: "native", scope: "user" }, { ...skill, kind: "prompt" }, { ...skill, name: "library:" }, { ...skill, name: "other:checks" }];
-  assert.deepEqual(librarySkillCommands(commands, false, "Via MCP"), []);
-  assert.deepEqual(librarySkillCommands(undefined, true, "Via MCP"), []);
-  const allowed = librarySkillCommands(commands, true, "Spool Skill via MCP (not native discovery)");
-  assert.equal(allowed.length, 1);
-  assert.equal(allowed[0].name, "library:checks");
+  assert.deepEqual(librarySkillCommands(commands, false), []);
+  assert.deepEqual(librarySkillCommands(undefined, true), []);
+  const allowed = librarySkillCommands(commands, true);
+  assert.deepEqual(allowed, [skill]);
   assert.equal(skill.description, "Check the project");
   const html = renderToStaticMarkup(createElement(SlashCommandMenu, { t, commands: allowed, activeIndex: 0, onActiveIndex() {}, onSelect() {} }));
   assert.match(html, /data-command="library:checks"/);
-  assert.match(html, /Check the project · Spool Skill via MCP \(not native discovery\)/);
+  assert.match(html, /<small[^>]*>Check the project<\/small>/);
   assert.match(html, /slash-command-source[^>]*>Library/);
-  assert.doesNotMatch(html, /SKILL\.md|data-command="native"/);
+  assert.doesNotMatch(html, /SKILL\.md|data-command="native"|Spool Skill via MCP/);
+  const { description, ...withoutDescription } = skill;
+  assert.deepEqual(librarySkillCommands([withoutDescription], true), [withoutDescription]);
 });
 
 test("late MCP responses cannot overwrite newer metadata and resets carry the authoritative revision", () => {

@@ -61,16 +61,13 @@ final class NativeLibraryMcps {
         }
         return result;
     }
-    static JSONArray skills(JSONObject permissions, boolean supported, String notice) {
+    static JSONArray skills(JSONObject permissions, boolean supported) {
         JSONArray result = new JSONArray(), commands = permissions == null ? null : permissions.optJSONArray("commands");
         if (supported && commands != null) for (int i = 0; i < commands.length(); i++) {
             JSONObject command = commands.optJSONObject(i);
             if (command == null || !"skill".equals(command.optString("kind")) || !"library".equals(command.optString("scope"))
                     || !command.optString("name").startsWith("library:") || command.optString("name").length() <= "library:".length()) continue;
-            JSONObject copy = NativeChatState.copy(command);
-            String description = copy.optString("description");
-            NativeChatState.put(copy, "description", description.isEmpty() ? notice : description + " · " + notice);
-            result.put(copy);
+            result.put(NativeChatState.copy(command));
         }
         return result;
     }

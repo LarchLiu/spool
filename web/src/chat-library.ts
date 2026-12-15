@@ -138,11 +138,10 @@ export function libraryMCPTransportSupported(backend: Backend, transport?: strin
   }
 }
 
-export function librarySkillCommands(commands: AgentCommand[] | undefined, supported: boolean, notice: string): AgentCommand[] {
+export function librarySkillCommands(commands: AgentCommand[] | undefined, supported: boolean): AgentCommand[] {
   if (!supported) return [];
   return (commands || []).filter(command => command.kind === "skill" && command.scope === "library" &&
-    command.name.startsWith("library:") && command.name.length > "library:".length)
-    .map(command => ({ ...command, description: command.description ? `${command.description} · ${notice}` : notice }));
+    command.name.startsWith("library:") && command.name.length > "library:".length);
 }
 
 export function optionalLibraryMCPIDs(selection?: LibraryMCPSelection | null, backend?: Backend, supported = false): {

@@ -4321,8 +4321,6 @@ public final class MainActivity extends Activity {
         transcriptViews.begin();
         if (NativeChatState.nativeHistoryNoticeVisible(chat)) transcriptViews.use("native-history-source",
                 chat.optJSONObject("native_history"), () -> nativeHistoryNotice(chat));
-        if (NativeAgentPresentation.isACP(backend) && canUseLibraryMcps() && NativeLibraryMcps.catalog(permissionCatalog) != null)
-            transcriptViews.use("library-mcp-permissions", "permissions", () -> ui.text(ui.t("Third-party MCP tools use their own permissions, not Spool approvals"), 12, ui.muted));
         JSONObject agentState = chat == null ? null : chat.optJSONObject("agent_state");
         JSONObject approval = agentState == null ? null : agentState.optJSONObject("pending_approval");
         if (approval != null) transcriptViews.use("agent-approval", new JSONArray().put(approval).put(canRespondToApproval()),
@@ -4383,8 +4381,6 @@ public final class MainActivity extends Activity {
         recycler.begin();
         if (NativeChatState.nativeHistoryNoticeVisible(chat)) recycler.chrome("native-history-source", true,
                 children -> children.use("source", chat.optJSONObject("native_history"), () -> nativeHistoryNotice(chat)));
-        if (NativeAgentPresentation.isACP(backend) && canUseLibraryMcps() && NativeLibraryMcps.catalog(permissionCatalog) != null)
-            recycler.chrome("library-mcp-permissions", true, children -> children.use("permissions", "permissions", () -> ui.text(ui.t("Third-party MCP tools use their own permissions, not Spool approvals"), 12, ui.muted)));
         JSONObject agentState = chat == null ? null : chat.optJSONObject("agent_state");
         JSONObject approval = agentState == null ? null : agentState.optJSONObject("pending_approval");
         if (approval != null) recycler.chrome("agent-approval", true, children -> children.use("approval",
@@ -5041,8 +5037,7 @@ public final class MainActivity extends Activity {
     }
 
     private JSONArray nativeAgentCommands() {
-        if (NativeAgentPresentation.isACP(backend)) return NativeLibraryMcps.skills(permissionCatalog,
-                librarySkillsSupported(), ui.t("Spool Skill via MCP (not native discovery)"));
+        if (NativeAgentPresentation.isACP(backend)) return NativeLibraryMcps.skills(permissionCatalog, librarySkillsSupported());
         JSONArray commands = permissionCatalog == null ? null : permissionCatalog.optJSONArray("commands");
         if (commands != null) return commands;
         for (int i = 0; i < agents.length(); i++) {

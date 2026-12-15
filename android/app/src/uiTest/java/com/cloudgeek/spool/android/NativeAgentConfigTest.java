@@ -133,15 +133,17 @@ public class NativeAgentConfigTest {
         }
     }
 
-    @Test public void librarySkillsRequireExplicitCapabilityAndKeepHostTokensAndNotice() throws Exception {
+    @Test public void librarySkillsRequireExplicitCapabilityAndKeepHostTokensAndDescriptions() throws Exception {
         JSONObject permissions = new JSONObject("{commands:[{name:'library:checks',displayName:'Checks',description:'Check project',kind:'skill',scope:'library',pluginId:'checks'},{name:'native',kind:'skill',scope:'user'},{name:'library:',kind:'skill',scope:'library'},{name:'library:prompt',kind:'prompt',scope:'library'}]}");
-        assertEquals(0, NativeLibraryMcps.skills(permissions, false, "Via MCP").length());
-        JSONArray allowed = NativeLibraryMcps.skills(permissions, true, "Spool Skill via MCP (not native discovery)");
+        assertEquals(0, NativeLibraryMcps.skills(permissions, false).length());
+        JSONArray allowed = NativeLibraryMcps.skills(permissions, true);
         assertEquals(1, allowed.length()); assertEquals("library:checks", allowed.getJSONObject(0).getString("name"));
         NativeSlashCommand command = new NativeSlashCommand(allowed.getJSONObject(0));
         assertEquals("package", command.icon()); assertEquals("Library", command.source(new NativeUi(RuntimeEnvironment.getApplication(), false, "en")));
-        assertEquals("Check project · Spool Skill via MCP (not native discovery)", allowed.getJSONObject(0).getString("description"));
+        assertEquals("Check project", allowed.getJSONObject(0).getString("description"));
         assertEquals("Check project", permissions.getJSONArray("commands").getJSONObject(0).getString("description"));
+        permissions.getJSONArray("commands").getJSONObject(0).remove("description");
+        assertFalse(NativeLibraryMcps.skills(permissions, true).getJSONObject(0).has("description"));
     }
 
     @Test public void dynamicBooleanFalseAndSelectUseAgentValuesAndExplicitActions() throws Exception {

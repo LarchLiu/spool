@@ -1814,7 +1814,7 @@ function App() {
     [backend, acpLibrary.catalog, permissions.catalog, libraryMCPCapable, libraryCaps, t]);
   const libraryMCPSupported = libraryMCPCapable && !!libraryCatalog;
   const acpSkillCommands = useMemo(() => librarySkillCommands(acpLibrary.catalog?.commands,
-    librarySkillsSupported, t("Spool Skill via MCP (not native discovery)")), [acpLibrary.catalog?.commands, librarySkillsSupported, t]);
+    librarySkillsSupported), [acpLibrary.catalog?.commands, librarySkillsSupported]);
   const pendingMCPDraft = pendingComposer.current?.key === draftKey ? pendingComposer.current : pendingVoice.current?.key === draftKey ? pendingVoice.current : undefined;
   const chatLibrary = useChatLibrary({
     key: `${draftKey}/${serverSelection}/${backend}`, chatID,
@@ -3609,8 +3609,6 @@ function App() {
           </div>}
         </header>
         {chat && <NativeHistoryNotice chat={chat} t={t} />}
-        {isACP(backend) && chatLibrary.available && <div className="native-history-notice">{t("Third-party MCP tools use their own permissions, not Spool approvals")}</div>}
-        {!!acpSkillCommands.length && <div className="native-history-notice">{t("Spool Skill via MCP (not native discovery)")}</div>}
         {isACP(backend) && acpLibrary.error && <div role="alert" className="native-history-notice">{acpLibrary.error}<button onClick={acpLibrary.retry}>{t("Retry")}</button></div>}
         {serverStart ? (
           <DesktopServerWelcome t={t} name={desktopServerName} state={desktopConnectionState} onConnect={connectServer} />
