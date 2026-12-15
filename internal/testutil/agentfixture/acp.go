@@ -31,6 +31,10 @@ func runACPFixture(send func(any), rawLog func(map[string]any)) {
 	}
 	token := ""
 	features := os.Getenv("SPOOL_TEST_ACP_FEATURES") == "1"
+	thinking := os.Getenv("SPOOL_TEST_ACP_THINKING")
+	if thinking == "" {
+		thinking = "thinking"
+	}
 	// 按输入选择真实 wire 身份；由宿主测试独立准备对应的原生记录。
 	messageIDs := make(map[string]string)
 	if value := os.Getenv("SPOOL_TEST_ACP_MESSAGE_IDS"); value != "" {
@@ -224,7 +228,7 @@ func runACPFixture(send func(any), rawLog func(map[string]any)) {
 		if id := messageIDs[turn.text]; id != "" {
 			toolID = "tool:" + id
 		}
-		update(map[string]any{"sessionUpdate": "agent_thought_chunk", "content": map[string]any{"type": "text", "text": "thinking"}})
+		update(map[string]any{"sessionUpdate": "agent_thought_chunk", "content": map[string]any{"type": "text", "text": thinking}})
 		update(map[string]any{"sessionUpdate": "tool_call", "toolCallId": toolID, "title": "Run tests", "kind": "execute", "status": "in_progress", "rawInput": map[string]any{"command": "echo hello"}, "locations": []any{map[string]any{"path": "/fixture/file", "line": 3}}})
 		if turn.text == "block" || turn.text == "ignore-cancel" {
 			if turn.text == "ignore-cancel" {

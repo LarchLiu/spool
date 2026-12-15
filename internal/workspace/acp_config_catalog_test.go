@@ -37,7 +37,7 @@ func assertACPConfigCandidate(t *testing.T, got acpConfigCatalog, state *chatmod
 
 func TestACPConfigurationCatalogScopeAndReadOnly(t *testing.T) {
 	s := testStore(t)
-	chat := acpStoreChat(t, s)
+	chat := acpMetadataChat(t, s)
 	state := configCatalogState()
 	if err := s.setACPState(chat.ID, "catalog-root", state); err != nil {
 		t.Fatal(err)
@@ -127,8 +127,9 @@ func TestACPConfigurationCatalogScopeAndReadOnly(t *testing.T) {
 }
 
 func TestACPConfigurationCatalogCrossProjectSharedSchemaAndRefresh(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
-	source := acpStoreChat(t, s)
+	source := acpMetadataChat(t, s)
 	state := configCatalogState()
 	state.Error = "private-source-error"
 	state.ConfigOptions[0].CurrentValue = "private-source-selection"
@@ -213,8 +214,9 @@ func TestACPConfigurationCatalogCrossProjectSharedSchemaAndRefresh(t *testing.T)
 }
 
 func TestACPConfigurationCatalogPriorityAndWholeSnapshot(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
-	current := acpStoreChat(t, s)
+	current := acpMetadataChat(t, s)
 	user := testUser(t, s, "catalog-scope-owner")
 	project, err := s.Project(current.ProjectID)
 	if err != nil {
@@ -304,8 +306,9 @@ func TestACPConfigurationCatalogPriorityAndWholeSnapshot(t *testing.T) {
 }
 
 func TestACPConfigurationCatalogScansPastInvalidSources(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
-	source := acpStoreChat(t, s)
+	source := acpMetadataChat(t, s)
 	projectA, err := s.Project(source.ProjectID)
 	if err != nil {
 		t.Fatal(err)
@@ -384,7 +387,7 @@ func TestACPConfigurationCatalogScansPastInvalidSources(t *testing.T) {
 
 func TestACPConfigurationCatalogPublicScopeRevisions(t *testing.T) {
 	s := testStore(t)
-	chat := acpStoreChat(t, s)
+	chat := acpMetadataChat(t, s)
 	if err := s.setACPState(chat.ID, "catalog-root", configCatalogState()); err != nil {
 		t.Fatal(err)
 	}
@@ -463,7 +466,7 @@ func TestACPConfigurationCatalogPublicScopeRevisions(t *testing.T) {
 
 func TestACPConfigurationCatalogRejectsOldConnectionAndMovedDirectory(t *testing.T) {
 	s := testStore(t)
-	chat := acpStoreChat(t, s)
+	chat := acpMetadataChat(t, s)
 	state := &agent.ACPStateSnapshot{Connected: true, Capabilities: chatmodel.AgentCapabilities{Config: true}, ConfigOptions: []acp.ConfigOption{{ID: "speed", Name: "Speed", Type: "boolean", CurrentValue: acp.BooleanValue(false)}}}
 	event := agent.ACPChatEvent{ChatID: chat.ID, RootSessionID: "catalog-root", SessionID: "catalog-root", Generation: "catalog-generation", State: state}
 	if err := s.saveACPEvent(event); err != nil {
@@ -506,7 +509,7 @@ func TestACPConfigurationCatalogCrossScopeInvalidation(t *testing.T) {
 	for _, change := range []string{"version", "profile", "provider-home", "disabled", "uninstalled", "project-cwd", "workspace-cwd", "local-cwd", "missing-cwd", "file-cwd", "symlink-cwd", "generation", "invalid-json", "no-options", "no-config"} {
 		t.Run(change, func(t *testing.T) {
 			s := testStore(t)
-			source := acpStoreChat(t, s)
+			source := acpMetadataChat(t, s)
 			info := AgentInfo{Backend: source.Backend, Enabled: true, Installed: true, Version: "v1", Executable: filepath.Join(t.TempDir(), "agy")}
 			if err := s.saveAgent(info); err != nil {
 				t.Fatal(err)
@@ -628,7 +631,7 @@ func TestACPConfigurationCatalogCrossScopeInvalidation(t *testing.T) {
 
 func TestACPConfigurationCatalogRejectsGenerationMismatch(t *testing.T) {
 	s := testStore(t)
-	chat := acpStoreChat(t, s)
+	chat := acpMetadataChat(t, s)
 	if err := s.saveAgent(AgentInfo{Backend: chat.Backend, Enabled: true, Installed: true, Version: "v1"}); err != nil {
 		t.Fatal(err)
 	}
@@ -657,6 +660,7 @@ func cachedModelState(value string) *chatmodel.AgentState {
 }
 
 func TestAgentCachedModelsForHostSessionDirectoryBranches(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name                                      string
 		localRow, workspaceRow, change, directory string
@@ -673,7 +677,7 @@ func TestAgentCachedModelsForHostSessionDirectoryBranches(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			s := testStore(t)
-			chat := acpStoreChat(t, s)
+			chat := acpMetadataChat(t, s)
 			project, err := s.Project(chat.ProjectID)
 			if err != nil {
 				t.Fatal(err)
@@ -728,6 +732,7 @@ func TestAgentCachedModelsForHostSessionDirectoryBranches(t *testing.T) {
 }
 
 func TestAgentCachedModelsForHostEmptyValuesAndCatalogFallback(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name     string
 		choices  []chatmodel.ACPConfigChoice
@@ -758,7 +763,7 @@ func TestAgentCachedModelsForHostEmptyValuesAndCatalogFallback(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			s := testStore(t)
-			chat := acpStoreChat(t, s)
+			chat := acpMetadataChat(t, s)
 			if test.fallback {
 				if err := s.setACPState(chat.ID, "fallback-root", cachedModelState("fallback-model")); err != nil {
 					t.Fatal(err)
@@ -799,8 +804,9 @@ func TestAgentCachedModelsForHostEmptyValuesAndCatalogFallback(t *testing.T) {
 }
 
 func TestAgentCachedModelsForHostLatestAcrossProjectsDeduplicatedAndReadOnly(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
-	chat := acpStoreChat(t, s)
+	chat := acpMetadataChat(t, s)
 	if err := s.saveAgent(AgentInfo{Backend: chat.Backend, Enabled: true, Installed: true, Executable: filepath.Join(t.TempDir(), "agy")}); err != nil {
 		t.Fatal(err)
 	}
@@ -936,7 +942,7 @@ func TestAgentCachedModelsForHostLatestAcrossProjectsDeduplicatedAndReadOnly(t *
 
 func TestAgentCachedModelsForHostExactLegacyModelFallback(t *testing.T) {
 	s := testStore(t)
-	chat := acpStoreChat(t, s)
+	chat := acpMetadataChat(t, s)
 	if err := s.saveAgent(AgentInfo{Backend: chat.Backend, Enabled: true, Installed: true, Executable: filepath.Join(t.TempDir(), "agy")}); err != nil {
 		t.Fatal(err)
 	}
@@ -968,7 +974,7 @@ func TestAgentCachedModelsForHostRejectsChangedScopeAndOldConnection(t *testing.
 	for _, change := range []string{"version", "profile", "provider-home", "project-cwd", "workspace-cwd"} {
 		t.Run(change, func(t *testing.T) {
 			s := testStore(t)
-			chat := acpStoreChat(t, s)
+			chat := acpMetadataChat(t, s)
 			info := AgentInfo{Backend: chat.Backend, Enabled: true, Installed: true, Version: "v1", Executable: filepath.Join(t.TempDir(), "agy")}
 			if err := s.saveAgent(info); err != nil {
 				t.Fatal(err)

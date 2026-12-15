@@ -143,6 +143,13 @@ when investigating browser/server concurrency. `make test` includes browser
 checks when `CHROME_BIN` is set. Build and Release run the full browser group
 separately from the full backend race suite.
 
+Build／Release 的 Go race 与 vet 按 `workspace`／`remaining` 两组验证；分组从实际
+`go list` 结果生成，包含独立 ACP SDK，不维护固定全包清单。两组全部通过后才能进入
+构建或发布；任一组失败会取消另一组。旧来源缺少分组工具时，仅 `remaining` 执行
+原来的全量检查，另一组保留成功的空操作，避免跳过 job 阻断下游依赖。
+验证分组的 setup-go 缓存输入应与 prepare 及另一组区分，避免先保存的不可变缓存
+阻止后续 race 编译结果复用；缓存目录仍使用工具的标准位置。
+
 Keep representative MCP/JavaScript transport tests. Business boundary matrices
 should call the production capability dispatcher with real grants, schema
 validation, approvals and storage, avoiding a new guest for every assertion.
@@ -168,10 +175,14 @@ and copies it into each test's private directory. Its template belongs to the
 current run and is removed after `m.Run()`; databases and running helpers remain
 independent. Installation and upgrade tests still invoke the production installer.
 
-Agent fixture subprocesses skip the race runtime's default exit sleep while
-keeping race detection and explicit caller `GORACE` options. Independent Git
-tests may use `t.Parallel()` with private repositories and stores; tests that
-change process environment or global hooks must remain serial.
+Agent 夹具的不可变启动模板由 `agentfixture.Main` 在测试开始前准备，
+每个测试仅在私有目录建立硬链接，保留规范化后的私有可执行路径。所属 `TestMain`
+在唯一一次 `m.Run()` 和自有子进程结束后清理模板；helper 子进程跳过普通模板
+及临时 home 初始化。
+子进程只省略 race runtime 的默认退出等待，保留 race 检测和调用者显式的 `GORACE`。
+独立 Git 测试可以使用私有仓库和 Store 配合 `t.Parallel()`；修改进程环境或全局钩子的
+测试必须保持串行。ACP 元信息测试复用 `acpMetadataChat` 和 `TestMain` 隔离的只读空
+provider home；可变原生历史仍使用每测试独立的 home，不能共享。
 
 Workspace `testStore(t)` reuses an empty schema generated once per test process
 through `OpenStore`. After checkpointing and closing, its bytes stay in memory

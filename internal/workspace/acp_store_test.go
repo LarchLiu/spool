@@ -12,6 +12,13 @@ import (
 func acpStoreChat(t *testing.T, s *Store) chatmodel.Session {
 	t.Helper()
 	t.Setenv("GEMINI_HOME", t.TempDir())
+	return acpMetadataChat(t, s)
+}
+
+// 仅构造私有 Store 的元信息，不修改进程环境。只读测试使用 TestMain 隔离的空 provider home；
+// 需要可变原生历史的测试仍使用 acpStoreChat 或自己的私有 native helper。
+func acpMetadataChat(t *testing.T, s *Store) chatmodel.Session {
+	t.Helper()
 	u := testUser(t, s, "acp-owner")
 	p := testProject(t, s, u)
 	if err := s.saveAgent(AgentInfo{Backend: chatmodel.BackendAntigravity, Enabled: true, Installed: true}); err != nil {

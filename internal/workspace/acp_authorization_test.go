@@ -15,8 +15,9 @@ import (
 )
 
 func TestACPMCPPerTurnTokensAndProductionDispatcher(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
-	chat := acpStoreChat(t, s)
+	chat := acpMetadataChat(t, s)
 	a := NewApp(s, &publicACPRunner{}, "", "")
 	t.Cleanup(func() { _ = a.Close() })
 	_, identity, err := s.login("acp-owner", "test-password-2026")
@@ -110,10 +111,11 @@ func (r *snapshotACPRunner) SessionSnapshot(string) (*agent.ACPStateSnapshot, er
 }
 
 func TestACPMCPActivationUsesCurrentConfigSnapshot(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"plan", "review", "edit"} {
 		t.Run(mode, func(t *testing.T) {
 			s := testStore(t)
-			chat := acpStoreChat(t, s)
+			chat := acpMetadataChat(t, s)
 			runner := &snapshotACPRunner{}
 			a := NewApp(s, runner, "", "")
 			t.Cleanup(func() { _ = a.Close() })
@@ -191,7 +193,7 @@ func waitACPBackgroundApproval(t *testing.T, a *App, chat string) *pendingApprov
 
 func TestACPBackgroundApprovalActorAuditAndOneShot(t *testing.T) {
 	s := testStore(t)
-	chat := acpStoreChat(t, s)
+	chat := acpMetadataChat(t, s)
 	a := NewApp(s, &publicACPRunner{}, "", "")
 	t.Cleanup(func() { _ = a.Close() })
 	_, identity, err := s.login("acp-owner", "test-password-2026")
@@ -263,7 +265,7 @@ func TestACPBackgroundApprovalCancelledOnRevocationGenerationAndStop(t *testing.
 	for _, scenario := range []string{"logout", "disable", "generation", "stop"} {
 		t.Run(scenario, func(t *testing.T) {
 			s := testStore(t)
-			chat := acpStoreChat(t, s)
+			chat := acpMetadataChat(t, s)
 			a := NewApp(s, &publicACPRunner{}, "", "")
 			t.Cleanup(func() { _ = a.Close() })
 			_, identity, err := s.login("acp-owner", "test-password-2026")

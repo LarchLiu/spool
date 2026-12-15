@@ -648,7 +648,7 @@ func TestAdminSettingsRelayPublicAccessFromSuppliedToken(t *testing.T) {
 		}
 		operation := f.wait(t, adminOperationID(t, value))
 		if operation.Status != "succeeded" || strings.Contains(string(operation.Result), token) {
-			t.Fatalf("%s failed or disclosed the token: %+v", name, operation)
+			t.Fatalf("%s failed or disclosed the token: %+v; relay: %+v", name, operation, f.service.Status().Relay)
 		}
 		return operation
 	}

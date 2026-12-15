@@ -69,6 +69,17 @@ func TestExecuteIsolation(t *testing.T) {
 	}
 }
 
+// 数据语义测试保留真实 guest 和完整字节边界，但不以 race 下的解释器速度作为断言。
+// 资源限制测试仍使用 Execute 的生产预算。
+func jsonGuestBudget(t *testing.T) time.Duration {
+	t.Helper()
+	budget := 30 * time.Second
+	if deadline, ok := t.Deadline(); ok {
+		budget = min(budget, time.Until(deadline))
+	}
+	return budget
+}
+
 func TestExecuteJSONAndErrors(t *testing.T) {
 	for _, tc := range []struct{ name, code, result, failure string }{
 		{"missing return", "", "null", ""},
@@ -89,7 +100,7 @@ func TestExecuteJSONAndErrors(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			// Test JSON semantics independently of interpreter speed under -race
 			// and CI contention. Resource-limit tests use Execute's real budget.
-			result, err := execute(t.Context(), tc.code, nil, 10*time.Second)
+			result, err := execute(t.Context(), tc.code, nil, jsonGuestBudget(t))
 			if tc.failure != "" {
 				if err == nil || !strings.Contains(strings.ToLower(err.Error()), strings.ToLower(tc.failure)) || result != nil {
 					t.Fatalf("result length = %d, err = %v; want %q", len(result), err, tc.failure)
@@ -130,7 +141,7 @@ func TestExecuteBridgeBounds(t *testing.T) {
 				default:
 					return nil, nil
 				}
-			}, 10*time.Second)
+			}, jsonGuestBudget(t))
 			if err == nil || !strings.Contains(err.Error(), tc.want) || calls != tc.calls {
 				t.Fatalf("err = %v, calls = %d; want %q and %d", err, calls, tc.want, tc.calls)
 			}
@@ -149,17 +160,21 @@ func TestExecuteExpandedBridgeBudget(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			text := strings.Repeat(test.char, test.count)
-			code := fmt.Sprintf(`return await api.call("echo", %q.repeat(%d));`, test.char, test.count)
+			code := fmt.Sprintf(`const text = %q.repeat(%d); return await api.call("echo", text) === text;`, test.char, test.count)
+			calls := 0
 			result, err := execute(t.Context(), code, func(_ context.Context, name string, args json.RawMessage) (any, error) {
+				calls++
 				var received string
 				if name != "echo" || json.Unmarshal(args, &received) != nil || received != text || len(args) > MaxCallBytes {
 					return nil, fmt.Errorf("桥接参数被改变：%d 字节", len(args))
 				}
+				if test.name == "maximum" && len(args) != MaxCallBytes {
+					return nil, fmt.Errorf("最大参数未达到编码上限：%d 字节", len(args))
+				}
 				return received, nil
-			}, 10*time.Second)
-			var received string
-			if err != nil || json.Unmarshal(result, &received) != nil || received != text {
-				t.Fatalf("扩大后的参数/响应往返失败：%d 字节，%v", len(result), err)
+			}, jsonGuestBudget(t))
+			if err != nil || string(result) != "true" || calls != 1 {
+				t.Fatalf("扩大后的参数/响应往返失败：%s，%d 次调用，%v", result, calls, err)
 			}
 		})
 	}

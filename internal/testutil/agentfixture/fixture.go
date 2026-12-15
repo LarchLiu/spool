@@ -19,22 +19,58 @@ import (
 
 type Fixture struct{ ID, Binary, Directory string }
 
+var launcher string
+
+// Main 在任何测试 fork 之前准备不可变启动脚本，等测试及其子进程停止后再清理。
+// 接受回调以便与其他夹具的生命周期组合，不能重复执行 m.Run。
+func Main(run func() int) int {
+	if os.Getenv("SPOOL_TEST_AGENT") == "1" {
+		return run()
+	}
+	if _, err := os.Stat("/bin/sh"); err != nil {
+		return run() // New 会跳过不支持 shell 夹具的平台。
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "prepare agent fixture:", err)
+		return 1
+	}
+	root, err := os.MkdirTemp("", "spool-agent-template-")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "prepare agent fixture:", err)
+		return 1
+	}
+	path := filepath.Join(root, "launcher")
+	// 只省略 race runtime 的默认退出等待，不覆盖调用者显式设置的 GORACE。
+	// $0 是每个测试的私有链接路径，模板不包含或共享任何可变测试数据。
+	script := "#!/bin/sh\nexport SPOOL_TEST_AGENT=1\ncase \" ${GORACE-} \" in *atexit_sleep_ms=*) ;; *) export GORACE=\"${GORACE:+$GORACE }atexit_sleep_ms=0\" ;; esac\ncd \"${0%/*}\" || exit 2\nexec '" + strings.ReplaceAll(executable, "'", "'\\''") + "' -test.run=^TestAgentHelperProcess$ -- \"$@\"\n"
+	code := 1
+	if err := os.WriteFile(path, []byte(script), 0o500); err != nil {
+		fmt.Fprintln(os.Stderr, "prepare agent fixture:", err)
+	} else {
+		launcher = path
+		code = run()
+		launcher = ""
+	}
+	if err := os.RemoveAll(root); err != nil {
+		fmt.Fprintln(os.Stderr, "remove agent fixture:", err)
+		return 1
+	}
+	return code
+}
+
 func New(t *testing.T) Fixture {
 	t.Helper()
 	if _, err := os.Stat("/bin/sh"); err != nil {
 		t.Skip("process fixture requires /bin/sh")
 	}
-	executable, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
+	if launcher == "" {
+		t.Fatal("agentfixture.Main must prepare the launcher before tests run")
 	}
 	root := t.TempDir()
 	binary := filepath.Join(root, "fake-agent")
-	// Race-instrumented helpers otherwise sleep for a second on every normal
-	// exit. Keep race detection and caller options; only skip that default pause
-	// in this disposable child, whose lifetime is already awaited by its owner.
-	script := "#!/bin/sh\nexport SPOOL_TEST_AGENT=1\ncase \" ${GORACE-} \" in *atexit_sleep_ms=*) ;; *) export GORACE=\"${GORACE:+$GORACE }atexit_sleep_ms=0\" ;; esac\ncd '" + strings.ReplaceAll(root, "'", "'\\''") + "' || exit 2\nexec '" + strings.ReplaceAll(executable, "'", "'\\''") + "' -test.run=^TestAgentHelperProcess$ -- \"$@\"\n"
-	if err := os.WriteFile(binary, []byte(script), 0o700); err != nil {
+	// 硬链接保留私有可执行路径，避免 profile 解析符号链接后失去测试自己的 cwd。
+	if err := os.Link(launcher, binary); err != nil {
 		t.Fatal(err)
 	}
 	return Fixture{ID: chatmodel.NewID(), Binary: binary, Directory: root}

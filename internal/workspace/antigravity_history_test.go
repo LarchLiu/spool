@@ -506,6 +506,9 @@ func TestAntigravityWorkspaceBoundProductionResume(t *testing.T) {
 	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
 		t.Skip("需要 POSIX 进程 fixture")
 	}
+	// 完整消息明确结束，避免随机 MCP token 的首字符与尾部 thinking 文本形成部分秘密前缀。
+	// 前缀脱敏由专门的协议测试覆盖，native handoff 不依赖随机凭据的具体取值。
+	const thinkingText = "thinking\n"
 	fixture := agentfixture.New(t)
 	s, u, p, source, nativePath := nativeAgyStoreWithExecutable(t, 2, fixture.Binary)
 	info := AgentInfo{Backend: chatmodel.BackendAntigravity, Enabled: true, Installed: true, Executable: fixture.Binary}
@@ -519,6 +522,8 @@ func TestAntigravityWorkspaceBoundProductionResume(t *testing.T) {
 	profile := agent.AntigravityProfile(fixture.Binary)
 	profile.Args = []string{"--spool-acp-fixture"}
 	profile.Env = []string{"HOME=" + fixture.Directory, "SPOOL_TEST_ACP_FEATURES=1", "SPOOL_TEST_ACP_RESUME=1", "SPOOL_TEST_ACP_SESSION=" + source.NativeSessionID, `SPOOL_TEST_ACP_MESSAGE_IDS={"first":"step-23","second":"step-33"}`}
+	// 固定 g 前缀，让旧的随机尾部冲突成为可重复验证的边界，而不放宽脱敏。
+	profile.Env = append(profile.Env, "SPOOL_TEST_ACP_THINKING="+thinkingText, "SPOOL_TEST_PROVIDER_API_KEY=g-private-handoff-key")
 	profile.RemoveEnv = []string{"OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "DEEPSEEK_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS"}
 	acpRunner, err := agent.NewACPRunner(profile)
 	if err != nil {
@@ -561,7 +566,7 @@ func TestAntigravityWorkspaceBoundProductionResume(t *testing.T) {
 		call = append(call, nativeAgyField(2, []byte("Run tests"))...)
 		call = append(call, nativeAgyField(3, []byte(`{"command":"echo hello"}`))...)
 		if err == nil {
-			planner := append(nativeAgyField(3, []byte("thinking")), nativeAgyField(7, call)...)
+			planner := append(nativeAgyField(3, []byte(thinkingText)), nativeAgyField(7, call)...)
 			_, err = db.Exec(`INSERT INTO steps VALUES(?,?)`, userStep+1, nativeAgyField(20, planner))
 		}
 		if err == nil {
