@@ -192,7 +192,13 @@ public class NativeModalTest {
                     }
                     assertTrue(image.content.image.getBottom() <= image.content.getHeight() - ui.dp(1));
                     assertTrue(image.content.image.getHeight() > 0);
-                    assertEquals((float) raster.getWidth() / raster.getHeight(), (float) image.content.image.getWidth() / image.content.image.getHeight(), .01f);
+                    android.graphics.RectF drawing = new android.graphics.RectF(0, 0, image.content.image.getDrawable().getIntrinsicWidth(), image.content.image.getDrawable().getIntrinsicHeight());
+                    image.content.image.getImageMatrix().mapRect(drawing);
+                    assertEquals((float) raster.getWidth() / raster.getHeight(), drawing.width() / drawing.height(), .01f);
+                    assertTrue(drawing.width() <= image.content.image.getWidth() + .01f);
+                    assertTrue(drawing.height() <= image.content.image.getHeight() + .01f);
+                    assertEquals(image.content.image.getWidth() / 2f, drawing.centerX(), .01f);
+                    assertEquals(image.content.image.getHeight() / 2f, drawing.centerY(), .01f);
                 }
                 for (int width : new int[] {320, 360, 640, 1280}) {
                     for (NativeModalFrame frame : new NativeModalFrame[] {settings.modal, image.modal}) {

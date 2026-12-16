@@ -345,6 +345,7 @@ final class NativeText {
             case "Filters": return "筛选";
             case "Finish voice recording": return "结束录音";
             case "Fit diagram": return "适应窗口";
+            case "Fit image": return "适应窗口";
             case "Fit width": return "适合宽度";
             case "Follow system": return "跟随系统";
             case "Fork conversation": return "分叉对话";
@@ -424,13 +425,13 @@ final class NativeText {
             case "Listed files": return "列出文件";
             case "Listed files in {path}": return "列出 {path} 中的文件";
             case "Load next section": return "加载下一段";
-            case "Load older messages": return "加载更早的消息";
             default: return null;
         }
     }
 
     private static String chinese2(String key) {
         switch (key) {
+            case "Load older messages": return "加载更早的消息";
             case "Loading Git information…": return "正在加载 Git 信息…";
             case "Loading agent commands…": return "正在加载 Agent 命令…";
             case "Loading agent settings…": return "正在加载 Agent 设置…";
@@ -630,13 +631,13 @@ final class NativeText {
             case "Reasoning level": return "推理级别";
             case "Recent steps": return "最近步骤";
             case "Recents": return "最近聊天";
-            case "Reconnecting…": return "正在重连…";
             default: return null;
         }
     }
 
     private static String chinese3(String key) {
         switch (key) {
+            case "Reconnecting…": return "正在重连…";
             case "Recorded voice message": return "已录制的语音消息";
             case "Refresh": return "刷新";
             case "Refresh Git information": return "刷新 Git 信息";
@@ -836,13 +837,13 @@ final class NativeText {
             case "This phone is now shared from another connection.": return "这部手机现在由另一个连接共享。";
             case "This project does not grant access to the repository root": return "当前项目没有仓库根目录的访问权限";
             case "This request contains an invalid form schema.": return "请求的表单格式无效。";
-            case "This request contains an unsupported authorization link.": return "此请求包含不支持的授权链接。";
             default: return null;
         }
     }
 
     private static String chinese4(String key) {
         switch (key) {
+            case "This request contains an unsupported authorization link.": return "此请求包含不支持的授权链接。";
             case "This request contains invalid questions.": return "请求中的问题格式无效。";
             case "This request contains unsupported permissions.": return "此请求包含当前无法处理的权限类型。";
             case "This request requires device verification in the Codex app.": return "此请求需要在 Codex 应用中完成设备验证。";
@@ -1042,13 +1043,13 @@ final class NativeText {
             case "meetings.notesInputTranscriptFallback": return "输入来源：原始转录（对话稿超出处理上限）";
             case "meetings.notesRunning": return "正在生成纪要和待办…";
             case "meetings.notesSendTo": return "为生成纪要和建议待办，会议标题、正文、时间戳和说话人标签将发送给{agent} 及其模型提供方，必要时分批发送。没有可用的对话稿时，会改用符合长度限制的原始转录，其中可能包含手工标注的说话人姓名。正文也可能含有可识别身份的信息。不会发送录音或对话稿显示名称。";
-            case "meetings.notificationsRequired": return "请先允许通知，再录制会议。";
             default: return null;
         }
     }
 
     private static String chinese5(String key) {
         switch (key) {
+            case "meetings.notificationsRequired": return "请先允许通知，再录制会议。";
             case "meetings.openNotesChat": return "打开纪要会话";
             case "meetings.openProject": return "打开 {project} 的会议";
             case "meetings.pause": return "暂停录音";
@@ -1449,6 +1450,7 @@ final class NativeText {
             case "Filters": return "フィルター";
             case "Finish voice recording": return "録音を終了";
             case "Fit diagram": return "図を全体表示";
+            case "Fit image": return "画像を全体表示";
             case "Fit width": return "幅に合わせる";
             case "Follow system": return "システムに従う";
             case "Fork conversation": return "会話を分岐";
@@ -1528,13 +1530,13 @@ final class NativeText {
             case "Listed files": return "ファイル一覧を取得";
             case "Listed files in {path}": return "{path} のファイル一覧を取得";
             case "Load next section": return "次の部分を読み込む";
-            case "Load older messages": return "以前のメッセージを読み込む";
             default: return null;
         }
     }
 
     private static String japanese2(String key) {
         switch (key) {
+            case "Load older messages": return "以前のメッセージを読み込む";
             case "Loading Git information…": return "Git 情報を読み込み中…";
             case "Loading agent commands…": return "エージェントコマンドを読み込み中…";
             case "Loading agent settings…": return "Agent 設定を読み込み中…";
@@ -1734,13 +1736,13 @@ final class NativeText {
             case "Reasoning level": return "推論レベル";
             case "Recent steps": return "最近のステップ";
             case "Recents": return "最近のチャット";
-            case "Reconnecting…": return "再接続中…";
             default: return null;
         }
     }
 
     private static String japanese3(String key) {
         switch (key) {
+            case "Reconnecting…": return "再接続中…";
             case "Recorded voice message": return "録音した音声メッセージ";
             case "Refresh": return "更新";
             case "Refresh Git information": return "Git 情報を更新";
@@ -1940,13 +1942,13 @@ final class NativeText {
             case "This phone is now shared from another connection.": return "このスマートフォンは現在、別の接続から共有されています。";
             case "This project does not grant access to the repository root": return "このプロジェクトにはリポジトリのルートへのアクセス権限がありません";
             case "This request contains an invalid form schema.": return "フォームのスキーマが無効です。";
-            case "This request contains an unsupported authorization link.": return "このリクエストには未対応の認証リンクが含まれています。";
             default: return null;
         }
     }
 
     private static String japanese4(String key) {
         switch (key) {
+            case "This request contains an unsupported authorization link.": return "このリクエストには未対応の認証リンクが含まれています。";
             case "This request contains invalid questions.": return "質問の形式が無効です。";
             case "This request contains unsupported permissions.": return "このリクエストには未対応の権限が含まれています。";
             case "This request requires device verification in the Codex app.": return "このリクエストは Codex アプリでのデバイス認証が必要です。";
@@ -2146,13 +2148,13 @@ final class NativeText {
             case "meetings.notesInputTranscriptFallback": return "入力元：元の文字起こし（対話稿が処理上限を超過）";
             case "meetings.notesRunning": return "議事録とタスクを作成しています…";
             case "meetings.notesSendTo": return "議事録とタスク案の作成では、{agent} とそのモデルの提供元に会議のタイトル、本文、タイムスタンプ、話者ラベルが送られます。必要に応じて分割して送信します。使用できる対話稿がない場合は、上限内であれば元の文字起こしを使います。手動で設定した話者名が含まれる場合があります。本文には個人を識別できる情報が含まれる場合があります。録音や対話稿の表示名は送られません。";
-            case "meetings.notificationsRequired": return "会議を録音する前に通知を許可してください。";
             default: return null;
         }
     }
 
     private static String japanese5(String key) {
         switch (key) {
+            case "meetings.notificationsRequired": return "会議を録音する前に通知を許可してください。";
             case "meetings.openNotesChat": return "議事録のチャットを開く";
             case "meetings.openProject": return "{project} の会議を開く";
             case "meetings.pause": return "録音を一時停止";

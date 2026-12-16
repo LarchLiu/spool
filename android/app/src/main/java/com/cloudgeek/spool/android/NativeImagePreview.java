@@ -4,13 +4,12 @@ import android.app.Dialog;
 import android.view.Gravity;
 import android.view.View;
 import android.view.Window;
-import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import java.lang.ref.WeakReference;
 import java.util.function.Consumer;
 
-/** Native ImagePreview: Web toolbar, contained intrinsic image, bounded viewport and modal backdrop. */
+/** 原生图片预览：缩放工具栏、有界原始尺寸图片视口与弹窗背景。 */
 final class NativeImagePreview extends Dialog {
     final Content content;
     private final NativeUi ui;
@@ -31,6 +30,7 @@ final class NativeImagePreview extends Dialog {
     @Override public void show() {
         ui.dismissMenus();
         super.show();
+        content.image.zoom("fit");
         NativeModalFrame.shown(this, content.close);
     }
 
@@ -43,8 +43,8 @@ final class NativeImagePreview extends Dialog {
     }
 
     static final class Content extends NativeSurface {
-        final ImageView image;
-        final NativeUi.IconButton close, download;
+        final NativeZoomableImage image;
+        final NativeUi.IconButton zoomOut, fit, zoomIn, close, download;
         final TextView status;
         final android.widget.Button retry;
         Runnable reload;
@@ -58,6 +58,7 @@ final class NativeImagePreview extends Dialog {
             setPadding(ui.dp(1), ui.dp(1), ui.dp(1), ui.dp(1));
             setContentDescription(ui.t("Preview {name}", "name", name));
             setOnClickListener(view -> dismiss.run());
+            image = new NativeZoomableImage(ui);
             toolbar = ui.row();
             toolbar.setPadding(ui.dp(12), ui.dp(9), ui.dp(12), ui.dp(9));
             toolbar.setOnClickListener(view -> {});
@@ -65,16 +66,22 @@ final class NativeImagePreview extends Dialog {
             title.setSingleLine(true);
             title.setEllipsize(android.text.TextUtils.TruncateAt.END);
             toolbar.addView(title, new LayoutParams(0, -2, 1));
+            zoomOut = ui.icon("minus", 18, ui.t("Zoom out"), () -> image.zoom("out"));
+            fit = ui.icon("fit", 18, ui.t("Fit image"), () -> image.zoom("fit"));
+            zoomIn = ui.icon("plus", 18, ui.t("Zoom in"), () -> image.zoom("in"));
             download = ui.icon("download", 18, ui.t("Download {name}", "name", name), () -> { if (save != null) save.run(); });
             download.setEnabled(save != null);
             download.setImageTintList(android.content.res.ColorStateList.valueOf(ui.text));
-            LayoutParams downloadParams = new LayoutParams(ui.dp(32), ui.dp(32));
-            downloadParams.setMarginStart(ui.dp(7));
-            toolbar.addView(download, downloadParams);
             close = ui.icon("close", 20, ui.t("Close preview"), dismiss);
-            LayoutParams closeParams = new LayoutParams(ui.dp(32), ui.dp(32));
-            closeParams.setMarginStart(ui.dp(7));
-            toolbar.addView(close, closeParams);
+            for (NativeUi.IconButton button : new NativeUi.IconButton[] {zoomOut, fit, zoomIn, download, close}) {
+                LayoutParams params = new LayoutParams(ui.dp(32), ui.dp(32));
+                params.setMarginStart(ui.dp(7));
+                toolbar.addView(button, params);
+            }
+            image.changed = () -> {
+                for (NativeUi.IconButton button : new NativeUi.IconButton[] {zoomOut, fit, zoomIn}) button.setEnabled(image.isReady());
+            };
+            image.setReady(false);
             addView(toolbar, new LayoutParams(-1, -2));
             status = ui.text(ui.t("Loading file…"), 12, ui.muted);
             status.setPadding(ui.dp(12), ui.dp(12), ui.dp(12), ui.dp(16));
@@ -83,15 +90,15 @@ final class NativeImagePreview extends Dialog {
             retry = ui.button(ui.t("Retry"), false, () -> { if (reload != null) { loading(); reload.run(); } });
             retry.setVisibility(GONE);
             addView(retry);
-            image = new NativeContainedImage(ui, true);
             image.setContentDescription(name);
             image.setOnClickListener(view -> {});
             image.setVisibility(GONE);
-            addView(image, new LayoutParams(-2, -2));
+            addView(image, new LayoutParams(-1, -2));
         }
 
         void loaded(Exception error) {
             boolean success = error == null && image.getDrawable() != null;
+            image.setReady(success);
             image.setVisibility(success ? VISIBLE : GONE);
             status.setVisibility(success ? GONE : VISIBLE);
             retry.setVisibility(!success && reload != null ? VISIBLE : GONE);
@@ -100,6 +107,7 @@ final class NativeImagePreview extends Dialog {
         }
 
         void loading() {
+            image.setReady(false);
             image.setVisibility(GONE); status.setVisibility(VISIBLE); retry.setVisibility(GONE);
             status.setText(ui.t("Loading file…")); status.setTextColor(ui.muted);
         }

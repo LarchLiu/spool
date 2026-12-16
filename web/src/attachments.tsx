@@ -1,4 +1,10 @@
-import { useContext, useEffect, useRef } from "react";
+import {
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { Download, FileCode2, FileText, X } from "lucide-react";
 import type { Attachment } from "./types";
 import type { Translator } from "./i18n";
@@ -6,6 +12,9 @@ import { attachmentURL } from "./attachment-selection.js";
 import { LocalFileContext } from "./local-file-context.js";
 import { imageResource } from "./image-resource";
 import { ResourceImage } from "./resource-image";
+import { setupImageViewport, type ImageViewportAction } from "./image-viewport";
+import { ImageZoomControls } from "./image-zoom-controls";
+import { useImagePreviewBackdrop } from "./image-preview-backdrop";
 
 export function AttachmentCards({
   files,
@@ -33,8 +42,19 @@ export function AttachmentCards({
         const contents = (
           <>
             {image ? (
-              resource ? <ResourceImage key={resource.url} url={resource.url} name={file.name} t={t} compact />
-                : <span className="image-load-error">{t("Image unavailable: {name}", { name: file.name })}</span>
+              resource ? (
+                <ResourceImage
+                  key={resource.url}
+                  url={resource.url}
+                  name={file.name}
+                  t={t}
+                  compact
+                />
+              ) : (
+                <span className="image-load-error">
+                  {t("Image unavailable: {name}", { name: file.name })}
+                </span>
+              )
             ) : (
               <>
                 <div
@@ -121,10 +141,41 @@ export function ImagePreview({
   onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const viewport = useRef<HTMLDivElement>(null);
+  const action = useRef<(name: ImageViewportAction) => void>(() => {});
+  const backdrop = useImagePreviewBackdrop(onClose);
+  const [mounted, setMounted] = useState<HTMLImageElement | null>(null);
+  const [loaded, setLoaded] = useState<{
+    url: string;
+    picture: HTMLImageElement;
+  } | null>(null);
   const resource = imageResource(file.name, url, file.download_url);
+  const picture =
+    loaded?.url === resource?.url && loaded?.picture === mounted
+      ? mounted
+      : null;
   useEffect(() => {
-    dialog.current?.showModal();
+    const current = dialog.current;
+    current?.showModal();
+    return () => current?.close();
   }, []);
+  useLayoutEffect(() => {
+    const host = viewport.current;
+    if (!host || !picture || !picture.naturalWidth || !picture.naturalHeight)
+      return;
+    const viewer = setupImageViewport(
+      host,
+      picture,
+      picture.naturalWidth,
+      picture.naturalHeight,
+      1,
+    );
+    action.current = viewer.zoom;
+    return () => {
+      action.current = () => {};
+      viewer.dispose();
+    };
+  }, [picture]);
   return (
     <dialog
       className="image-preview"
@@ -134,12 +185,16 @@ export function ImagePreview({
         event.preventDefault();
         onClose();
       }}
-      onClick={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
+      {...backdrop}
     >
       <div className="image-preview-toolbar">
         <span>{file.name}</span>
+        <ImageZoomControls
+          t={t}
+          fitLabel={t("Fit image")}
+          disabled={!picture}
+          onAction={(name) => action.current(name)}
+        />
         <a
           className="icon"
           href={resource?.downloadURL}
@@ -158,8 +213,30 @@ export function ImagePreview({
           <X size={20} />
         </button>
       </div>
-      {resource ? <ResourceImage key={resource.url} url={resource.url} name={resource.name} t={t} />
-        : <span className="image-load-error" role="status">{t("This file cannot be previewed as an image")}</span>}
+      <div
+        ref={viewport}
+        className="image-preview-viewport"
+        tabIndex={0}
+        role="region"
+        aria-label={t("Preview {name}", { name: file.name })}
+      >
+        {resource ? (
+          <ResourceImage
+            key={resource.url}
+            url={resource.url}
+            name={resource.name}
+            t={t}
+            draggable={false}
+            imageRef={setMounted}
+            onLoad={(picture) => setLoaded({ url: resource.url, picture })}
+            onFailure={() => setLoaded(null)}
+          />
+        ) : (
+          <span className="image-load-error" role="status">
+            {t("This file cannot be previewed as an image")}
+          </span>
+        )}
+      </div>
     </dialog>
   );
 }

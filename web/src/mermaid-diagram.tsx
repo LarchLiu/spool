@@ -7,6 +7,7 @@ import {
   type MermaidVector,
 } from "./mermaid-renderer.js";
 import { MermaidImage } from "./mermaid-image.js";
+import { useImagePreviewBackdrop } from "./image-preview-backdrop";
 
 export type MermaidAction =
   | "Source"
@@ -128,6 +129,7 @@ export function MermaidPreview({
     dialog.current?.close();
     onClose();
   };
+  const backdrop = useImagePreviewBackdrop(close);
   return createPortal(
     <dialog
       ref={dialog}
@@ -137,9 +139,7 @@ export function MermaidPreview({
         event.preventDefault();
         close();
       }}
-      onClick={(event) => {
-        if (event.target === event.currentTarget) close();
-      }}
+      {...backdrop}
     >
       <div className="image-preview-toolbar">
         <span>Mermaid</span>

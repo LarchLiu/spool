@@ -2334,12 +2334,56 @@ a.attachment-open {
 .image-preview-toolbar a {
   color: inherit;
 }
-.image-preview > img {
-  display: block;
-  margin: auto;
-  max-width: 100%;
-  max-height: calc(92dvh - 58px);
+.image-preview[open] {
+  display: flex;
+  flex-direction: column;
+  height: 92dvh;
+  overflow: hidden;
+}
+.image-preview-toolbar {
+  flex-shrink: 0;
+}
+.image-preview-toolbar > .icon {
+  flex-shrink: 0;
+}
+.image-preview-viewport {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  touch-action: none;
+  cursor: grab;
+}
+.image-preview-viewport:active {
+  cursor: grabbing;
+}
+.image-preview-viewport:focus-visible::after,
+.markdown-mermaid-viewport[data-expanded="true"]:focus-visible::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border: 2px solid var(--color-primary);
+  box-sizing: border-box;
+  pointer-events: none;
+}
+.image-preview-viewport > img {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
   object-fit: contain;
+  transform-origin: 0 0;
+  user-select: none;
+}
+.image-preview-viewport > img[data-image-viewport-ready] {
+  max-width: none;
+  object-fit: fill;
+}
+.image-preview-viewport > .image-load-error {
+  height: 100%;
+  box-sizing: border-box;
 }
 .image-load-error {
   display: flex;
@@ -2355,7 +2399,7 @@ a.attachment-open {
 .attachment-open .image-load-error {
   height: 100%;
 }
-.image-preview > img[hidden],
+.image-preview-viewport > img[hidden],
 .attachment-open > img[hidden],
 .project-file-image[hidden] {
   display: none;
@@ -2562,7 +2606,6 @@ a.attachment-open {
   margin: 0;
   transform-origin: 0 0;
   user-select: none;
-  pointer-events: none;
 }
 .markdown-code-copy[aria-pressed="true"] {
   background: var(--soft);

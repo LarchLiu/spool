@@ -1,6 +1,10 @@
 package com.cloudgeek.spool.android;
 
 import android.graphics.Canvas;
+import android.os.Bundle;
+import android.view.KeyEvent;
+import android.view.accessibility.AccessibilityEvent;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.GestureDetector;
 import android.view.MotionEvent;
 import android.view.ScaleGestureDetector;
@@ -18,6 +22,7 @@ final class NativeMermaidImage extends View {
     NativeMermaidImage(NativeUi ui, boolean expanded) {
         super(ui.context); this.ui = ui; this.expanded = expanded;
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        setFocusable(expanded); setFocusableInTouchMode(expanded);
         pinch = new ScaleGestureDetector(ui.context, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
             @Override public boolean onScale(ScaleGestureDetector detector) {
                 resize(scale * detector.getScaleFactor(), detector.getFocusX(), detector.getFocusY()); return true;
@@ -66,6 +71,26 @@ final class NativeMermaidImage extends View {
         if (image == null || scale <= 0) return;
         value = Math.max(fit * .2f, Math.min(fit * 16, value));
         x = centerX - (centerX - x) * value / scale; y = centerY - (centerY - y) * value / scale; scale = value; invalidate();
+    }
+
+    private boolean pan(float dx, float dy) {
+        if (!expanded || image == null || scale <= 0) return false;
+        x += dx; y += dy; invalidate();
+        sendAccessibilityEvent(AccessibilityEvent.TYPE_VIEW_SCROLLED);
+        return true;
+    }
+
+    @Override public boolean onKeyDown(int code, KeyEvent event) {
+        return NativeImagePan.key(this, code, event, this::pan) || super.onKeyDown(code, event);
+    }
+
+    @Override public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
+        super.onInitializeAccessibilityNodeInfo(info);
+        NativeImagePan.describe(info, expanded && image != null && scale > 0);
+    }
+
+    @Override public boolean performAccessibilityAction(int action, Bundle arguments) {
+        return NativeImagePan.action(this, action, this::pan) || super.performAccessibilityAction(action, arguments);
     }
 
     @Override protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) { fit(); }

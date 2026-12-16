@@ -302,6 +302,41 @@ public class NativeMermaidTest {
         }
     }
 
+    @Test public void expandedVectorsShareKeyboardAndAccessibilityPanningWithOrdinaryImages() throws Exception {
+        try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
+            NativeUi ui = new NativeUi(controller.get(), false, "en");
+            NativeMermaidCache.Image vector = NativeMermaidCache.decode(VECTOR);
+            NativeMermaidImage image = new NativeMermaidImage(ui, true); image.bind(vector);
+            controller.get().setContentView(image); image.layout(0, 0, 400, 300); image.zoom("out");
+            assertTrue(image.isFocusable()); assertTrue(image.requestFocus());
+            android.graphics.Bitmap before = android.graphics.Bitmap.createBitmap(400, 300, android.graphics.Bitmap.Config.ARGB_8888);
+            android.graphics.Bitmap after = android.graphics.Bitmap.createBitmap(400, 300, android.graphics.Bitmap.Config.ARGB_8888);
+            android.graphics.Bitmap restored = android.graphics.Bitmap.createBitmap(400, 300, android.graphics.Bitmap.Config.ARGB_8888);
+            try {
+                image.draw(new android.graphics.Canvas(before));
+                for (int key : new int[] {android.view.KeyEvent.KEYCODE_DPAD_RIGHT, android.view.KeyEvent.KEYCODE_DPAD_DOWN})
+                    assertTrue(controller.get().dispatchKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, key)));
+                image.draw(new android.graphics.Canvas(after));
+                assertEquals(0, before.getPixel(20, 90)); assertEquals(android.graphics.Color.RED, after.getPixel(20, 90));
+                for (int y = 0; y < 270; y += 10) for (int x = 0; x < 360; x += 10)
+                    assertEquals("Panning translates the rendered vector without scaling", before.getPixel(x + 40, y + 30), after.getPixel(x, y));
+                android.view.accessibility.AccessibilityNodeInfo info = image.createAccessibilityNodeInfo();
+                assertTrue(info.isScrollable());
+                for (android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction action : new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction[] {
+                        android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_LEFT,
+                        android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_UP}) {
+                    assertTrue(info.getActionList().contains(action)); assertTrue(image.performAccessibilityAction(action.getId(), null));
+                }
+                image.draw(new android.graphics.Canvas(restored)); assertTrue(before.sameAs(restored));
+                image.bind(null);
+                assertFalse(image.createAccessibilityNodeInfo().isScrollable());
+                assertFalse(image.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_LEFT.getId(), null));
+                NativeMermaidImage inline = new NativeMermaidImage(ui, false); inline.bind(vector);
+                assertFalse(inline.isFocusable()); assertFalse(inline.createAccessibilityNodeInfo().isScrollable());
+            } finally { before.recycle(); after.recycle(); restored.recycle(); }
+        }
+    }
+
     @Test public void queuedVectorsCannotReplaceNewSourceAndCachedSyntaxErrorsDoNotRestartACompiler() throws Exception {
         try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
             NativeUi ui = new NativeUi(controller.get(), false, "en");

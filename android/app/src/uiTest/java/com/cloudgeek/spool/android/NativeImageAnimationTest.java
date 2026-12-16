@@ -133,7 +133,10 @@ public class NativeImageAnimationTest {
             flush(jobs); layout(page); page.getViewTreeObserver().dispatchOnPreDraw();
             assertTrue(card.image.getDrawable() instanceof NativeAnimatedImage); assertTrue(modal.image.getDrawable() instanceof NativeAnimatedImage);
             assertTrue(findImage(file.scroll).getDrawable() instanceof NativeAnimatedImage); assertEquals(View.GONE,modal.status.getVisibility()); assertEquals(View.VISIBLE,modal.image.getVisibility());
-            assertEquals(8,modal.image.getWidth()); assertEquals(6,modal.image.getHeight()); card.open.performClick(); modal.download.performClick(); assertEquals(1,opens.get()); assertEquals(1,downloads.get());
+            android.graphics.RectF drawing=new android.graphics.RectF(0,0,modal.image.getDrawable().getIntrinsicWidth(),modal.image.getDrawable().getIntrinsicHeight()); modal.image.getImageMatrix().mapRect(drawing);
+            assertEquals(8,drawing.width(),.001f); assertEquals(6,drawing.height(),.001f); assertEquals(modal.image.getWidth()/2f,drawing.centerX(),.001f); assertEquals(modal.image.getHeight()/2f,drawing.centerY(),.001f);
+            NativeAnimatedImage modalAnimation=(NativeAnimatedImage)modal.image.getDrawable(); modal.zoomIn.performClick(); android.graphics.RectF zoomed=new android.graphics.RectF(0,0,8,6); modal.image.getImageMatrix().mapRect(zoomed); assertEquals(10,zoomed.width(),.001f); assertEquals(7.5f,zoomed.height(),.001f); assertSame("Zoom keeps the live drawable",modalAnimation,modal.image.getDrawable());
+            assertTrue(modalAnimation.isRunning()); card.open.performClick(); modal.download.performClick(); assertEquals(1,opens.get()); assertEquals(1,downloads.get());
             images.clear(); flush(jobs);
         }
     }
