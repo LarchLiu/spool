@@ -7,7 +7,7 @@ import { pasteAttachments } from "../src/attachment-selection.ts";
 import { AgentIcon } from "../src/agent-icon.tsx";
 import { AgentModelMenu } from "../src/agent-model-menu.tsx";
 import { ACPAgentControls, ACPThinkingControls, ACPConfigOptions, acpModelLabel, acpPermissionLabel } from "../src/acp-agent-controls.tsx";
-import { acpConfigCategory, acpConfigDraftSections, acpConfigOptions, acpConfigResetIDs, acpConfigSection, acpConfigValue, invalidACPConfigIDs, isACPConfigCatalog, optionalACPConfigOptions } from "../src/acp-config.ts";
+import { acpConfigCategory, acpConfigDraftSections, acpConfigOptions, acpConfigSection, acpConfigValue, invalidACPConfigIDs, isACPConfigCatalog, optionalACPConfigOptions } from "../src/acp-config.ts";
 import { canDeleteChat, canEditChat, reconcileMetadata } from "../src/chat-state.ts";
 import { fileURLToPath } from "node:url";
 import { optionalLibraryMCPIDs } from "../src/chat-library.ts";
@@ -36,7 +36,7 @@ test("浏览器显式准备和 boolean false 配置，后台审批只在真实�
       return h("div", { style: { padding: "16px", paddingTop: "400px" } },
         h("output", { "data-testid": "permission-state" }, String(permission.ready) + "/" + String(permission.loading) + "/" + permission.mode),
         h(ChatTitleMenu, { title: "ACP chat", pinned: false, onTogglePin: () => {}, canRename: false, canArchive: false, canDelete: false, t: key => key,
-          onPrepareAgent: async () => update(await api("/chats/chat/agent", {})), onClearAgentSettings: () => change({}), onRename: async () => {}, onArchive: async () => {}, onDelete: async () => {}, onError: error => { throw error; } }),
+          onPrepareAgent: async () => update(await api("/chats/chat/agent", {})), onRename: async () => {}, onArchive: async () => {}, onDelete: async () => {}, onError: error => { throw error; } }),
         h(ComposerModelPicker, { open, onOpen: setOpen, disabled: false, acpConfig: config, agents: [{ backend: "acp:antigravity", enabled: true, installed: true, catalog: { models: [] } }], selection: { backend: "acp:antigravity", model: "", effort: "" }, t: key => key, onChange: () => {} }),
         h(ApprovalCard, { request: { id: "background-approval", title: "Background tool" }, chatID: "chat", turnID: "", t: key => key, onError: error => { throw error; } }));
     }
@@ -91,17 +91,14 @@ test("浏览器显式准备和 boolean false 配置，后台审批只在真实�
   await page.getByText("saved configuration is unavailable").waitFor();
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Chat options: ACP chat", exact: true }).click();
-  await Promise.all([
-    page.waitForResponse(response => new URL(response.url()).pathname.endsWith("/agent/config") && response.status() === 200),
-    page.getByRole("menuitem", { name: "Clear saved agent settings", exact: true }).click(),
-  ]);
-  assert.deepEqual(requests[2].body, { config_options: {} });
+  assert.equal(await page.getByRole("menuitem", { name: "Clear saved agent settings", exact: true }).count(), 0);
+  assert.equal(requests.length, 2, "打开菜单不会自动重置远端配置");
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Deny", exact: true }).click();
   await page.waitForFunction(() => document.querySelector(".approval-card").classList.contains("resolved") || [...document.querySelectorAll(".approval-card button")].every(button => button.disabled));
-  assert.equal(requests[3].body.id, "background-approval");
-  assert.equal(requests[3].body.turn_id, "");
-  assert.equal(requests[3].body.allow, false);
+  assert.equal(requests[2].body.id, "background-approval");
+  assert.equal(requests[2].body.turn_id, "");
+  assert.equal(requests[2].body.allow, false);
 });
 
 test("真实 composer 模型与权限独立入口共享候选，Prepare和默认字段仍按原合同", {
@@ -220,13 +217,8 @@ test("真实 composer 模型与权限独立入口共享候选，Prepare和默认
     assert.equal(await page.locator("#chat-message").isEnabled(), true);
     await page.getByRole("button", { name: "Chat options: ACP chat", exact: true }).click();
     assert.deepEqual(requests.find(value => value.path === "/api/chats").body, { project_id: "project", backend: current.backend, library_mcp_ids: selected });
-    try {
-      await page.getByRole("menuitem", { name: "Clear saved agent settings", exact: true }).click({ timeout: 5_000 });
-    } catch (error) {
-      throw new Error(JSON.stringify({ pageErrors, requests, visible: await page.locator("body").innerText() }), { cause: error });
-    }
-    await page.waitForFunction(() => !document.querySelector('[role="menu"]'));
-    assert.deepEqual(requests.find(value => value.path.endsWith("/agent/config")).body, { config_options: {} });
+    assert.equal(await page.getByRole("menuitem", { name: "Clear saved agent settings", exact: true }).count(), 0);
+    assert.equal(requests.some(value => value.path.endsWith("/agent/config")), false, "准备和打开菜单不会重置配置");
     await page.keyboard.press("Escape");
     await page.getByRole("button", { name: "Choose agent and model", exact: true }).click();
     await page.getByRole("radio", { name: "New model", exact: true }).click();
@@ -428,18 +420,21 @@ test("真实 ACP composer 创建后发送失败：接管同指纹草稿、恢复
       await modelPicker.click();
       assert.equal(await page.getByText(stale, { exact: false }).count(), 0, "模型菜单不重复显示草稿恢复提示");
       if (scenario.changed) {
-        assert.equal(await page.locator('.model-popover').getByRole('button', { name: 'Agent default', exact: true }).count(), 1);
+        assert.equal(await page.locator('.model-popover').getByRole('button', { name: 'Agent default', exact: true }).count(), 0, "有真实模型列表时不增加恢复按钮");
         assert.equal(await page.getByRole("radio", { name: "New model", exact: true }).getAttribute("aria-checked"), "false", "真正的新目录不能借接管标记重用旧选择");
       } else {
         assert.equal(await page.getByRole("radio", { name: "New model", exact: true }).count(), 0);
-        await page.getByRole("alert").filter({ hasText: "Unknown: new-model" }).waitFor();
+        assert.equal(await page.getByRole("alert").filter({ hasText: "Unknown: new-model" }).count(), 0, "失效本地模型已经自动清理");
       }
       await page.keyboard.press("Escape");
-      await editor.press("Enter");
-      await page.getByText(stale, { exact: false }).waitFor();
-      assert.equal(messageCount, 1, "指纹改变或真实选项失效的草稿不能继续发送");
-      assert.equal(await editor.inputValue(), message);
-      assert.equal(await page.locator(".composer-attachments").getByText("retry.txt", { exact: true }).count(), 1);
+      await page.waitForFunction(() => document.querySelector('.composer .send')?.disabled === false);
+      await Promise.all([
+        page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/messages') && response.status() === 200),
+        editor.press('Enter'),
+      ]);
+      assert.equal(messageCount, 2, "自动回退后直接复用原聊天重发");
+      assert.equal(await editor.inputValue(), '');
+      assert.equal(await page.getByText(stale, { exact: false }).count(), 0);
     } else {
       await assertChoices();
       await Promise.all([
@@ -452,9 +447,11 @@ test("真实 ACP composer 创建后发送失败：接管同指纹草稿、恢复
     }
     assert.deepEqual(requests.filter(value => value.path === "/api/chats").map(value => value.body), [{ project_id: "project", backend: current.backend }], "恢复/重试均复用已创建的 chat");
     const messages = requests.filter(value => value.path.endsWith("/messages"));
-    assert.equal(messages.length, scenario.changed || scenario.narrowed ? 1 : 2);
-    for (const request of messages) {
-      assert.deepEqual(request.body, { message, backend: current.backend, config_options: configOptions }, "首次与重发保留模型、boolean false、权限，不泄露本地 adoption/scope");
+    assert.equal(messages.length, 2);
+    for (const [index, request] of messages.entries()) {
+      const expectedConfig = index === 0 || !scenario.changed && !scenario.narrowed ? configOptions
+        : scenario.changed ? undefined : { thought_level: false, mode: 'plan' };
+      assert.deepEqual(request.body, { message, backend: current.backend, ...(expectedConfig ? { config_options: expectedConfig } : {}) }, "重发只带有效覆盖，不泄露本地 adoption/scope");
       assert.deepEqual(request.files, scenario.attachment ? [{ field: "files", name: "retry.txt", type: "text/plain", text: "attachment survives failed first send" }] : []);
     }
     assert.deepEqual(pageErrors, []);
@@ -609,11 +606,12 @@ test("配置只读预取：两分区草稿、false、scope、保存保持与原�
   await page.getByRole("button", { name: "Permissions: Plan", exact: true }).click();
   const candidatePermission = page.getByRole("region", { name: "Permissions", exact: true });
   assert.equal(await candidatePermission.getByRole("radio", { name: "Default", exact: true }).count(), 0, "Ask/Plan 目录没有虚构 Default choice");
-  await candidatePermission.getByRole("button", { name: "Clear selection", exact: true }).click();
+  assert.equal(await candidatePermission.getByRole("button", { name: "Clear selection", exact: true }).count(), 0);
+  await candidatePermission.getByRole("radio", { name: "Ask", exact: true }).click();
   await page.waitForFunction(() => !document.querySelector('.permission-popover'));
-  assert.deepEqual(JSON.parse(await page.getByTestId("draft-payload").textContent()), { config_options: { thinking: false } });
-  assert.equal(await page.getByRole("button", { name: "Permissions: Default", exact: true }).evaluate(button => button === document.activeElement), true);
-  await page.getByRole("button", { name: "Permissions: Default", exact: true }).click();
+  assert.deepEqual(JSON.parse(await page.getByTestId("draft-payload").textContent()), { config_options: { thinking: false, mode: 'ask' } });
+  assert.equal(await page.getByRole("button", { name: "Permissions: Ask", exact: true }).evaluate(button => button === document.activeElement), true);
+  await page.getByRole("button", { name: "Permissions: Ask", exact: true }).click();
   assert.equal(await candidatePermission.getByRole("button", { name: "Clear selection", exact: true }).count(), 0);
   await candidatePermission.getByRole("radio", { name: "Plan", exact: true }).click();
   assert.deepEqual(requests, [], "本地撤回不产生配置 API");
@@ -624,13 +622,10 @@ test("配置只读预取：两分区草稿、false、scope、保存保持与原�
   const recovery = page.getByRole("region", { name: "Choose agent and model", exact: true }).getByRole("button", { name: "Agent default", exact: true });
   assert.equal(await recovery.count(), 1);
   await recovery.click();
-  await page.waitForFunction(() => document.querySelector('[data-testid="draft-payload"]').textContent === '{"config_options":{"mode":"plan"}}');
+  await page.waitForFunction(() => document.querySelector('[data-testid="draft-payload"]').textContent === '{}');
   await page.getByText("Configuration not discovered yet", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Permissions: Default", exact: true }).click();
-  await page.getByRole("region", { name: "Permissions", exact: true }).getByRole("button", { name: "Clear selection", exact: true }).click();
-  await page.waitForFunction(() => document.querySelector('[data-testid="draft-payload"]').textContent === "{}");
-  await page.waitForFunction(() => !document.querySelector('.permission-popover'));
-  await page.getByRole("button", { name: "Permissions: Default", exact: true }).click();
+  assert.equal(await page.getByRole("region", { name: "Permissions", exact: true }).getByRole("button", { name: "Clear selection", exact: true }).count(), 0);
   await page.getByRole("region", { name: "Permissions", exact: true }).getByText("Configuration not discovered yet", { exact: true }).waitFor();
   await page.evaluate(() => window.setMode("legacy"));
   await page.getByRole("button", { name: "Choose agent and model", exact: true }).click();
@@ -657,13 +652,14 @@ test("配置只读预取：两分区草稿、false、scope、保存保持与原�
   await page.getByRole("button", { name: "Permissions: Plan", exact: true }).click();
   assert.equal(await page.locator('[data-config-id="mode"]').getAttribute('title'), 'Confirmed: Ask');
   await page.getByRole("button", { name: "Choose agent and model", exact: true }).click();
-  await page.getByRole("radiogroup", { name: "Thinking", exact: true }).getByRole("radio", { name: "Clear selection", exact: true }).click();
-  assert.deepEqual(JSON.parse(await page.getByTestId("draft-payload").textContent()), { config_options: { mode: "plan" } }, "thinking 逐项本地默认保留另一分区的 pending");
+  assert.equal(await page.getByRole("radiogroup", { name: "Thinking", exact: true }).getByRole("radio", { name: "Clear selection", exact: true }).count(), 0);
+  await page.getByRole("radiogroup", { name: "Thinking", exact: true }).getByRole("radio", { name: "On", exact: true }).click();
+  assert.deepEqual(JSON.parse(await page.getByTestId("draft-payload").textContent()), { config_options: { mode: "plan" } }, "离线选择确认基线仅撤销thinking覆盖，保留权限草稿");
   await page.evaluate(() => window.connect());
   await page.getByRole("radiogroup", { name: "Thinking", exact: true }).getByRole("radio", { name: "Off", exact: true }).click();
   await page.getByText("configuration rejected", { exact: false }).waitFor();
   assert.equal(await page.getByRole("radiogroup", { name: "Thinking", exact: true }).getByRole("radio", { name: "On", exact: true }).getAttribute("aria-checked"), "true");
-  assert.deepEqual(JSON.parse(await page.getByTestId("draft-payload").textContent()), { config_options: { mode: "plan" } }, "失败保留另一分区草稿和原确认值");
+  assert.deepEqual(JSON.parse(await page.getByTestId("draft-payload").textContent()), { config_options: { mode: "plan" } }, "失败保留本地草稿和原确认值");
   failSave = false;
   await page.getByRole("radiogroup", { name: "Thinking", exact: true }).getByRole("radio", { name: "Off", exact: true }).click();
   await page.waitForFunction(() => JSON.parse(document.querySelector('[data-testid="confirmed"]').textContent).find(option => option.id === "thinking").current_value === false);
@@ -677,9 +673,10 @@ test("配置只读预取：两分区草稿、false、scope、保存保持与原�
   assert.deepEqual(JSON.parse(await page.getByTestId("draft-payload").textContent()), { config_options: { thinking: true } }, "权限保存成功保留模型分区草稿");
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Chat options: ACP chat", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Clear saved agent settings", exact: true }).click();
-  await page.waitForFunction(() => document.querySelector('[data-testid="draft-payload"]').textContent === "{}");
-  assert.deepEqual(requests.map(request => request.body), [{ config_options: { thinking: false } }, { config_options: { thinking: false } }, { config_options: { mode: "plan" } }, { config_options: {} }]);
+  assert.equal(await page.getByRole("menuitem", { name: "Clear saved agent settings", exact: true }).count(), 0);
+  assert.deepEqual(JSON.parse(await page.getByTestId('draft-payload').textContent()), { config_options: { thinking: true } });
+  assert.deepEqual(requests.map(request => request.body), [{ config_options: { thinking: false } }, { config_options: { thinking: false } }, { config_options: { mode: "plan" } }]);
+  await page.keyboard.press('Escape');
   assert.equal(await page.evaluate(() => window.nativeChoices.length), 0, "ACP 选项不进入 native choose 路径");
   for (const backend of ["codex", "claude"]) {
     await page.evaluate(backend => window.setNative(backend), backend);
@@ -699,6 +696,73 @@ test("配置只读预取：两分区草稿、false、scope、保存保持与原�
     assert.equal(await page.getByRole("button", { name: "Permissions: " + unrestricted, exact: true }).locator("svg.lucide-shield-check").count(), 1);
     assert.deepEqual(await page.evaluate(() => window.nativeChoices.at(-1)), { backend, mode: backend === "codex" ? "fullAccess" : "bypassPermissions" });
   }
+  assert.deepEqual(errors, []);
+});
+
+test("确认基线可选择且只撤销本ID：custom、空模型、thinking fallback与离线已列值", {
+  timeout: 30_000, skip: !process.env.CHROME_BIN && "需要 CHROME_BIN",
+}, async context => {
+  const id = "virtual:acp-confirmed-baseline";
+  const fixture = `
+    import {createElement as h,useState} from "react";
+    import {createRoot} from "react-dom/client";
+    import {useACPConfig} from "/src/use-acp-config.ts";
+    import {optionalACPConfigOptions} from "/src/acp-config.ts";
+    import {AgentModelMenu} from "/src/agent-model-menu.tsx";
+    import {ACPConfigOptions} from "/src/acp-agent-controls.tsx";
+    const agent={backend:"acp:antigravity",enabled:true,installed:true,capabilities:{config_catalog:true},catalog:{models:[]}};
+    const request=async(path,body)=>{if(body!==undefined){window.writes.push(body);throw new Error("Unexpected POST");}return {source:"unavailable",config_options:[]};};
+    window.writes=[];
+    function App(){
+      const [kind,setKind]=useState("custom"),[draft,setDraft]=useState({backend:agent.backend,values:{model:"beta",thought_level:"high",guard:false}});
+      const options=[...(kind==="none"?[]:[{id:"model",name:"Agent model",type:"select",current_value:kind==="listed"?"alpha":"custom-model",options:kind==="empty"?[]:[{value:"alpha",name:"Alpha"},{value:"beta",name:"Beta"}]}]),
+        ...(kind==="none"?[]:[{id:"thought_level",name:"Thinking",type:"select",current_value:kind==="listed"?"low":"custom-thinking",options:[{value:"low",name:"Low"},{value:"high",name:"High"}]}]),
+        {id:"guard",name:"Guard",category:"permission",type:"boolean",current_value:true}];
+      const state={status:"error",connected:false,capabilities:{config:true},config_options:options};
+      const hook=useACPConfig({scope:"account",projectID:"project",chatID:"chat",backend:agent.backend,enabled:true,agent,state,selection:draft,onDraft:setDraft,onState:()=>{},request});
+      const config={...hook,editable:false};
+      window.actions={setKind,draft:()=>setDraft({backend:agent.backend,values:{model:"beta",thought_level:"high",guard:false}})};
+      const t=(key,vars)=>vars?key.replace("{value}",vars.value):key;
+      return h("div",null,h("output",{id:"payload"},JSON.stringify(optionalACPConfigOptions(agent.backend,draft))),
+        h(AgentModelMenu,{agents:[agent],selection:{backend:agent.backend,model:"",effort:""},acpConfig:config,t,onChange:()=>{},onConfigError:error=>{throw error;}}),
+        h(ACPConfigOptions,{config,options:options.filter(option=>option.id==="guard"),backend:agent.backend,t,onError:error=>{throw error;}}));
+    }
+    createRoot(document.getElementById("root")).render(h(App));`;
+  const server = await createTestViteServer(context, {
+    root: fileURLToPath(new URL("..", import.meta.url)), configFile: false, logLevel: "error", appType: "custom",
+    server: { host: "127.0.0.1", port: 0, watch: null, hmr: false }, esbuild: { jsx: "automatic" },
+    plugins: [{ name: id, resolveId(source) { if (source === id) return "\0" + id; }, load(source) { if (source === "\0" + id) return fixture; },
+      configureServer(server) { server.middlewares.use((request, response, next) => { if (request.url !== "/baseline") return next(); response.setHeader("Content-Type", "text/html"); response.end('<div id="root"></div><script type="module" src="/@id/' + id + '"></script>'); }); } }],
+  });
+  await server.listen();
+  const { chromium } = await import("playwright");
+  const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN, headless: true }); context.after(() => browser.close());
+  const page = await browser.newPage(); page.setDefaultTimeout(5_000);
+  const errors = []; page.on("pageerror", error => errors.push(error.message));
+  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/baseline`);
+  const payload = () => page.locator("#payload").evaluate(node => JSON.parse(node.textContent));
+  for (const kind of ["custom", "empty"]) {
+    await page.evaluate(kind => { window.actions.setKind(kind); window.actions.draft(); }, kind);
+    const models = page.getByRole("radiogroup", { name: "Agent model", exact: true });
+    await models.getByRole("radio", { name: "Confirmed: custom-model", exact: true }).click();
+    assert.deepEqual((await payload()).config_options, { thought_level: "high", guard: false });
+    assert.equal(await models.getByRole("radio", { name: "Confirmed: custom-model", exact: true }).getAttribute("aria-checked"), "true");
+    assert.equal(await page.getByRole("button", { name: "Agent default", exact: true }).count(), 0, "空choices模型也显示真实确认基线");
+    await page.getByRole("radiogroup", { name: "Thinking", exact: true }).getByRole("radio", { name: "Confirmed: custom-thinking", exact: true }).click();
+    assert.deepEqual((await payload()).config_options, { guard: false });
+    await page.getByRole("radiogroup", { name: "Guard", exact: true }).getByRole("radio", { name: "On", exact: true }).click();
+    assert.deepEqual(await payload(), {});
+  }
+  await page.evaluate(() => { window.actions.setKind("listed"); window.actions.draft(); });
+  await page.getByRole("radiogroup", { name: "Agent model", exact: true }).getByRole("radio", { name: "Alpha", exact: true }).click();
+  assert.deepEqual((await payload()).config_options, { thought_level: "high", guard: false }, "离线已列baseline仅撤同ID");
+  await page.getByRole("radiogroup", { name: "Thinking", exact: true }).getByRole("radio", { name: "Low", exact: true }).click();
+  assert.deepEqual((await payload()).config_options, { guard: false }, "离线不可编辑的thinking仍能通过确认基线撤销同ID");
+  await page.evaluate(() => { window.actions.setKind("none"); window.actions.draft(); });
+  await page.getByRole("button", { name: "Agent default", exact: true }).click();
+  assert.deepEqual((await payload()).config_options, { guard: false }, "正常Agent default兑现模型分区默认，不清权限");
+  assert.deepEqual(await page.evaluate(() => window.writes), []);
+  assert.equal(await page.getByRole("button", { name: "Clear selection", exact: true }).count(), 0);
   assert.deepEqual(errors, []);
 });
 
@@ -912,9 +976,6 @@ test("ACP 分区以明确 category 为准，仅精确 AGY profile 允许三个�
   const options = [option("model"), option("thought_level"), option("mode"), option("grant", "permissions"), option("opaque", "custom")];
   assert.deepEqual(acpConfigOptions("acp:antigravity", options, "model").map(value => value.id), ["model", "thought_level", "opaque"]);
   assert.deepEqual(acpConfigOptions("acp:antigravity", options, "permission").map(value => value.id), ["mode", "grant"]);
-  assert.deepEqual(acpConfigResetIDs("acp:antigravity", options, ["model", "mode", "stale"], "model"), ["model", "thought_level", "opaque", "stale"]);
-  assert.deepEqual(acpConfigResetIDs("acp:antigravity", [], ["model", "thought_level", "mode"], "permission"), ["mode"]);
-  assert.deepEqual(acpConfigResetIDs("acp:antigravity", [], ["model", "thought_level", "mode"], "model"), ["model", "thought_level"]);
   const config = { source: "candidate", options, choices: {}, editable: true, change: assert.fail, resetDraft: assert.fail, retry: assert.fail };
   const html = render(h(ACPAgentControls, { backend: "acp:antigravity", config, t, onError: assert.fail }));
   assert.match(html, /Other settings/);
@@ -925,7 +986,7 @@ test("ACP 分区以明确 category 为准，仅精确 AGY profile 允许三个�
     config: { source: "confirmed", options: [], choices: { custom: "b" }, editable: true, change: assert.fail, resetDraft: assert.fail, retry: assert.fail },
     t, onError: assert.fail,
   }));
-  assert.match(confirmedWithDraft, />Clear selection</);
+  assert.doesNotMatch(confirmedWithDraft, />Clear selection</);
   assert.doesNotMatch(confirmedWithDraft, />Agent default</);
   const candidateWithDraft = render(h(ACPConfigOptions, {
     options: [{ id: "custom", name: "Custom", type: "select", current_value: null, options: [{ value: "a", name: "A" }, { value: "b", name: "B" }] }],
@@ -949,20 +1010,21 @@ test("ACP 权限只展示真实 Default，不生成顶部草稿操作或假选�
     assert.equal((html.match(/<strong>Default<\/strong>/g) || []).length, 1);
     assert.equal((html.match(/role="radio"/g) || []).length, 2);
     assert.doesNotMatch(html, /Settings draft|Agent default|<p(?:\s|>)|<details/);
-    assert.equal((html.match(/>Clear selection<\/button>/g) || []).length, pending ? 1 : 0, "只为本地草稿提供非 radio 撤回入口");
+    assert.doesNotMatch(html, /Clear selection/, "用户直接选择权限，不暴露内部草稿清理入口");
     assert.match(html, new RegExp('aria-checked="' + (!pending && source === "confirmed") + '"[^>]*><span><strong>Default'));
     assert.match(html, new RegExp('aria-checked="' + pending + '"[^>]*><span><strong>Plan'));
   }
   const renderPermission = config => render(h(PermissionPicker, { backend: "acp:antigravity", value, open: true, onOpen: assert.fail, disabled: false, acpConfig: config, t }));
   const controls = { source: "candidate", options: [{ ...option, current_value: null }], choices: { mode: "plan" }, editable: true, change: assert.fail, resetDraft: assert.fail, retry: assert.fail };
   for (const flags of [{ saving: true }, { editable: false }]) {
-    assert.match(renderPermission({ ...controls, ...flags }), /<button[^>]*disabled=""[^>]*>Clear selection<\/button>/);
+    assert.doesNotMatch(renderPermission({ ...controls, ...flags }), /Clear selection/);
   }
   assert.doesNotMatch(renderPermission({ ...controls, choices: { thought_level: "budget-a" } }), /Clear selection/, "另一分区草稿不产生权限清除入口");
   const stale = renderPermission({ ...controls, choices: {}, draftIDs: ["mode"], staleDraft: true });
-  assert.equal((stale.match(/>Clear selection<\/button>/g) || []).length, 1, "过期草稿只使用异常恢复入口");
+  assert.doesNotMatch(stale, /Clear selection|Agent settings changed/, "恢复由归一化处理，不展示额外按钮");
   const boolean = renderPermission({ ...controls, options: [{ id: "guard", name: "Guard", category: "permission", type: "boolean", current_value: null }], choices: { guard: false } });
-  assert.match(boolean, />Clear selection<\/button>/, "false 也是可撤回的实际草稿");
+  assert.doesNotMatch(boolean, /Clear selection/);
+  assert.match(boolean, /aria-checked="true"/, "false 仍然是有效的权限选择");
   const cold = render(h(PermissionPicker, { backend: "acp:antigravity", value, open: false, onOpen: assert.fail, disabled: false, t }));
   assert.match(cold, /aria-label="Permissions: Default"/);
 });
@@ -1028,11 +1090,12 @@ test("ACP 菜单生产CSS几何对齐原生，thinking真实选择与权限成�
       };
       window.backend = next => { setBackend(next); setModelOpen(false); setPermissionOpen(false); };
       window.connect = () => setActual(previous => ({ ...previous, connected: true }));
-      window.narrowThinking = () => setActual(previous => ({ ...previous, config_options: previous.config_options.map(option =>
+      window.narrowThinking = () => setActual(previous => ({ ...previous, connected: true, config_options: previous.config_options.map(option =>
         option.id === "thought_level" ? { ...option, current_value: "budget-a", options: option.options.slice(0, 2) } : option) }));
       const agent = { backend: "acp:antigravity", enabled: true, installed: true, version: "v1", capabilities: { config_catalog: true }, catalog: { models: [] } };
       const shared = useACPConfig({ scope: "test", projectID: scenario, chatID: actual ? "chat" : "", backend, enabled: backend === agent.backend, agent, state: actual, selection: draft, onDraft: setDraft, onState: setActual, request });
       window.resolveDraft = () => shared.resolveSelection(draft);
+      window.connected = () => actual?.connected;
       const config = { ...shared, change: async values => { const success = await shared.change(values); window.saveResults.push(success); return success; } };
       const agents = [agent, ...["codex", "claude"].map(backend => ({ backend, enabled: true, installed: true, catalog: { models: [{ model: "native", displayName: "Native model", supportedReasoningEfforts: [{ reasoningEffort: "low" }, { reasoningEffort: "medium" }, { reasoningEffort: "high" }] }] } }))];
       const value = { mode: "ask", saving: false, loading: false, failed: false, retry: () => {}, catalog: { modes: [{ id: "ask", available: true }] }, choose: async () => true };
@@ -1145,11 +1208,8 @@ test("ACP 菜单生产CSS几何对齐原生，thinking真实选择与权限成�
   await page.waitForFunction(() => !document.querySelector('.permission-popover'));
   assert.deepEqual(JSON.parse(await page.getByTestId('draft').textContent()), { thought_level: 'budget-a', mode: 'base-wire' }, '真实 Default 保留原值及 thinking 草稿，不是清除操作');
   await page.getByRole('button', { name: 'Permissions: Default', exact: true }).click();
-  await permissionMenu.getByRole('button', { name: 'Clear selection', exact: true }).click();
-  await page.waitForFunction(() => !document.querySelector('.permission-popover'));
-  assert.deepEqual(JSON.parse(await page.getByTestId('draft').textContent()), { thought_level: 'budget-a' });
-  assert.equal(await page.getByRole('button', { name: 'Permissions: Default', exact: true }).evaluate(button => button === document.activeElement), true);
-  await page.getByRole('button', { name: 'Permissions: Default', exact: true }).click();
+  assert.equal(await permissionMenu.getByRole('button', { name: 'Clear selection', exact: true }).count(), 0);
+  assert.deepEqual(JSON.parse(await page.getByTestId('draft').textContent()), { thought_level: 'budget-a', mode: 'base-wire' });
   await permissionMenu.getByRole('radio', { name: /^Plan/ }).click();
   await openModel();
   assert.equal(await page.locator('.model-effort').getByRole('button', { name: 'Clear selection', exact: true }).count(), 0);
@@ -1166,23 +1226,28 @@ test("ACP 菜单生产CSS几何对齐原生，thinking真实选择与权限成�
       assert.equal(await page.getByRole('slider').getAttribute('aria-valuetext'), 'Full analysis');
       assert.equal(await page.locator('.effort-heading').getAttribute('title'), 'Confirmed: Deep review');
       assert.equal(await page.getByText('Settings draft', { exact: false }).count(), 0);
-      const beforeReset = requests.length;
-      await page.locator('.model-effort').getByRole('button', { name: 'Clear selection', exact: true }).click();
-      assert.equal(await page.getByRole('slider').getAttribute('aria-valuetext'), 'Deep review', 'confirmed 断连撤回恢复真实确认值');
-      assert.deepEqual(JSON.parse(await page.getByTestId('draft').textContent()), { mode: 'plan' });
+      const beforeChoice = requests.length;
       assert.equal(await page.locator('.model-effort').getByRole('button', { name: 'Clear selection', exact: true }).count(), 0);
       await page.getByRole('slider').focus(); await page.keyboard.press('ArrowLeft');
+      await page.waitForFunction(() => document.querySelector('[data-testid="draft"]').textContent === '{"mode":"plan"}');
+      assert.deepEqual(JSON.parse(await page.getByTestId('draft').textContent()), { mode: 'plan' }, '离线滑块回到确认档仅撤回同ID');
+      await page.getByRole('slider').focus(); await page.keyboard.press('ArrowLeft');
       await page.waitForFunction(() => document.querySelector('[data-testid="draft"]').textContent.includes('budget-z'));
+      assert.equal(requests.length, beforeChoice, '断连时正常选择只修改本地草稿');
       await page.evaluate(() => window.connect());
-      await page.locator('.model-effort').getByRole('button', { name: 'Clear selection', exact: true }).click();
+      await page.waitForFunction(() => window.connected());
+      await page.getByRole('slider').focus(); await page.keyboard.press('ArrowRight');
+      try {
+        await page.waitForFunction(() => document.querySelector('[data-testid="draft"]').textContent === '{"mode":"plan"}', undefined, { timeout: 5000 });
+      } catch (error) { throw new Error(JSON.stringify({ requests: requests.slice(beforeChoice), draft: await page.getByTestId('draft').textContent(), html: await page.locator('.model-effort').innerHTML() }), { cause: error }); }
       assert.equal(await page.getByRole('slider').getAttribute('aria-valuetext'), 'Deep review');
-      assert.deepEqual(JSON.parse(await page.getByTestId('draft').textContent()), { mode: 'plan' }, '断连草稿即使重连，撤回仍只删除本地 ID');
       await page.getByRole('button', { name: 'Permissions: Plan', exact: true }).click();
-      await permissionMenu.getByRole('button', { name: 'Clear selection', exact: true }).click();
+      assert.equal(await permissionMenu.getByRole('button', { name: 'Clear selection', exact: true }).count(), 0);
+      await permissionMenu.getByRole('radio', { name: /^Ask/ }).click();
       await page.waitForFunction(() => !document.querySelector('.permission-popover'));
       assert.deepEqual(JSON.parse(await page.getByTestId('draft').textContent()), {});
       assert.equal(await page.getByRole('button', { name: 'Permissions: Ask', exact: true }).evaluate(button => button === document.activeElement), true);
-      assert.equal(requests.length, beforeReset, '断连撤回没有空 config_options 请求');
+      assert.deepEqual(requests.slice(beforeChoice).map(request => request.body), [{ config_options: { thought_level: 'budget-a' } }, { config_options: { mode: 'ask' } }]);
     } else {
       assert.equal(await page.getByRole('slider').count(), 0);
       if (scenario === 'unknown') {
@@ -1203,33 +1268,28 @@ test("ACP 菜单生产CSS几何对齐原生，thinking真实选择与权限成�
   await page.evaluate(() => window.scenario('singleton')); await openModel();
   assert.equal(await page.getByRole('slider').count(), 0, '单choice保持真实选择路径，与Android一致');
   assert.equal(await page.getByRole('radio', { name: 'Deep review', exact: true }).getAttribute('aria-checked'), 'true');
-  // 同作用域候选目录缩窄：显示默认档也必须保留明确撤回入口，不能继续发送目录外的旧值。
+  // 同作用域候选目录缩窄：自动清理失效值，无需用户寻找恢复入口。
   await page.evaluate(() => window.scenario('candidate'));
   await page.waitForFunction(() => document.querySelector('[data-testid="source"]').textContent === 'candidate');
   await openModel(); await candidateSlider.focus(); await page.keyboard.press('End');
   await page.waitForFunction(() => document.querySelector('[data-testid="draft"]').textContent.includes('budget-m'));
   narrowCandidate = true;
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-  await page.getByRole('alert').filter({hasText:'Unknown: budget-m'}).waitFor();
+  const beforeNormalization = requests.length;
+  await page.waitForFunction(() => document.querySelector('[data-testid="draft"]').textContent === '{}');
   assert.equal(await candidateSlider.inputValue(), '0');
-  assert.equal((await page.evaluate(() => window.resolveDraft())).stale, true);
-  await candidateSlider.focus(); await page.keyboard.press('Home');
-  assert.deepEqual(JSON.parse(await page.getByTestId('draft').textContent()), { thought_level: 'budget-m' });
-  const beforeInvalidReset = requests.length;
-  await page.locator('.model-effort').getByRole('button', {name:'Clear selection',exact:true}).click();
-  assert.deepEqual(JSON.parse(await page.getByTestId('draft').textContent()), {});
+  assert.equal(await page.getByRole('alert').filter({hasText:'Unknown: budget-m'}).count(), 0);
   assert.equal((await page.evaluate(() => window.resolveDraft())).stale, false);
-  assert.equal(requests.length, beforeInvalidReset);
+  assert.equal(await page.locator('.model-effort').getByRole('button', {name:'Clear selection',exact:true}).count(), 0);
+  assert.equal(requests.length, beforeNormalization);
   narrowCandidate = false;
-  // 已确认模型缩窄时显示真实确认值，同时明确报告失效草稿；撤回不删除权限草稿。
+  // 已确认模型缩窄时自动回落真实确认值，保留有效权限草稿。
   await page.evaluate(() => window.scenario('pending')); await openModel();
   await page.evaluate(() => window.narrowThinking());
-  await page.getByRole('alert').filter({hasText:'Unknown: budget-m'}).waitFor();
+  await page.waitForFunction(() => document.querySelector('[data-testid="draft"]').textContent === '{"mode":"plan"}');
   assert.equal(await candidateSlider.getAttribute('aria-valuetext'), 'Deep review');
-  assert.deepEqual((await page.evaluate(() => window.resolveDraft())).invalidIDs, ['thought_level']);
-  assert.equal((await page.evaluate(() => window.resolveDraft())).stale, true);
-  await page.locator('.model-effort').getByRole('button', {name:'Clear selection',exact:true}).click();
-  assert.deepEqual(JSON.parse(await page.getByTestId('draft').textContent()), {mode:'plan'});
+  assert.equal(await page.getByRole('alert').filter({hasText:'Unknown: budget-m'}).count(), 0);
+  assert.deepEqual((await page.evaluate(() => window.resolveDraft())).invalidIDs, []);
   assert.equal((await page.evaluate(() => window.resolveDraft())).stale, false);
   for (const scenario of ['cap-missing', 'cap-null', 'cap-false']) {
     await page.evaluate(scenario => window.scenario(scenario), scenario); await openModel();
@@ -1285,8 +1345,6 @@ test("草稿保留原分区，目录删除权限 ID 后模型恢复不清除权�
   const values = { model: "gemini", guard: false };
   const sections = acpConfigDraftSections(backend, options, values);
   assert.deepEqual(sections, { model: "model", guard: "permission" });
-  assert.deepEqual(acpConfigResetIDs(backend, [], Object.keys(values), "model", sections), ["model"]);
-  assert.deepEqual(acpConfigResetIDs(backend, [], Object.keys(values), "permission", sections), ["guard"]);
   assert.deepEqual(acpConfigDraftSections(backend, [], { guard: false }, sections), { guard: "permission" });
   assert.deepEqual(optionalACPConfigOptions(backend, { backend, values, sections }), { config_options: values });
 });
@@ -1306,12 +1364,12 @@ test("失效 thinking 草稿有明确反馈和逐项撤回，即使滑块已停�
       invalidDraftIDs: [id], draftValues: { [id]: "xhigh" }, editable: true, change: assert.fail, resetDraft: assert.fail, retry: assert.fail };
     const html = render(h(ACPThinkingControls, { config, backend, t, onError: assert.fail }));
     assert.match(html, /role="alert">Thinking Level: Unknown: xhigh/);
-    assert.match(html, />Clear selection<\/button>/);
+    assert.doesNotMatch(html, />Clear selection<\/button>/);
     assert.match(html, source === "candidate" ? /max="2"[^>]*value="0"/ : /max="1"[^>]*value="1"/);
   }
 });
 
-test("过期模型草稿只保留一个模型默认恢复行，不重复显示顶部提示", () => {
+test("模型菜单没有专门恢复行，冷目录仍能正常选择 Agent", () => {
   const backend = "acp:antigravity";
   const model = { id: "model", name: "Model", category: "model", type: "select", current_value: null,
     options: [{ value: "gemini", name: "Gemini" }] };
@@ -1321,11 +1379,13 @@ test("过期模型草稿只保留一个模型默认恢复行，不重复显示�
       const config = { source, options, choices: {}, draftIDs: ["removed-model"], staleDraft: true, editable: source !== "unavailable",
         change: assert.fail, resetDraft: assert.fail, retry: assert.fail };
       const html = render(h(AgentModelMenu, { agents, selection: { backend, model: "", effort: "" }, acpConfig: config, t, onChange: assert.fail }));
-      assert.equal((html.match(/<span>Agent default<\/span>/g) || []).length, 1, source);
+      assert.equal((html.match(/<span>Agent default<\/span>/g) || []).length, !options.length || source === 'candidate' ? 1 : 0, source);
       assert.doesNotMatch(html, /Agent settings changed|role="alert"|>Clear selection</);
-      assert.match(html, /<button type="button" class="agent-model-option"><span>Agent default<\/span>/);
+      if (options.length) assert.match(html, /role="radio"[^>]*><span>Gemini<\/span>/);
+      else assert.match(html, /aria-pressed="true"><span>Agent default<\/span>/);
       const blocked = render(h(ACPAgentControls, { config: { ...config, saving: true }, backend, t, onError: assert.fail }));
-      assert.match(blocked, /class="agent-model-option" disabled=""/);
+      assert.doesNotMatch(blocked, />Clear selection</);
+      if (options.length) assert.match(blocked, /disabled=""/);
     }
   }
 });
@@ -1349,10 +1409,11 @@ test("thinking select 使用真实 name/value/目录顺序，未知与候选不�
   assert.match(draft, /title="Confirmed: Deep review"/);
   assert.match(draft, /aria-valuetext="Full analysis"/);
   assert.match(draft, /max="2"[^>]*value="2"/);
-  assert.match(draft, />Clear selection<\/button>/);
+  assert.doesNotMatch(draft, />Clear selection<\/button>/);
   for (const flags of [{ saving: true }, { editable: false }]) {
     const blocked = render(h(ACPThinkingControls, { config: { ...controls, choices: { thought_level: "budget-m" }, ...flags }, backend, t, onError: assert.fail }));
-    assert.match(blocked, /<button[^>]*disabled=""[^>]*>Clear selection<\/button>/);
+    assert.doesNotMatch(blocked, /Clear selection/);
+    assert.match(blocked, /type="range"[^>]*disabled=""/);
   }
   const stale = render(h(ACPThinkingControls, { config: { ...controls, choices: { thought_level: "budget-m" }, staleDraft: true }, backend, t, onError: assert.fail }));
   assert.doesNotMatch(stale, /Clear selection/);

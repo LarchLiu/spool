@@ -14,7 +14,6 @@ import org.json.JSONObject;
 final class NativeAgentConfigMenu extends LinearLayout {
     interface Actions {
         void change(JSONObject settings, Consumer<Exception> done);
-        default void resetDraft(Consumer<Exception> done) { done.accept(new IllegalStateException("Local draft reset is not available")); }
         default void resetDraft(String id, Consumer<Exception> done) { done.accept(new IllegalStateException("Local draft reset is not available")); }
         default void retry() {}
     }
@@ -25,8 +24,8 @@ final class NativeAgentConfigMenu extends LinearLayout {
     private final Actions actions;
     private final Consumer<Exception> failed;
     private final NativePopover popover;
-    private JSONObject state, directory, draft = new JSONObject(), missing = new JSONObject();
-    private boolean busy, invoking, enabled, loading, stale, externalModelChoices, modelChoicesOnly;
+    private JSONObject state, directory, draft = new JSONObject();
+    private boolean busy, invoking, enabled, loading, externalModelChoices, modelChoicesOnly;
     LinearLayout modelChoicesHost;
     private String operationError = "", error = "", shown = "", structure = "";
     private final Map<String, ThinkingSection> thinkingSections = new LinkedHashMap<>();
@@ -49,21 +48,16 @@ final class NativeAgentConfigMenu extends LinearLayout {
         bind(state, null, new JSONObject(), false, "", enabled);
     }
 
-    void draftStale(boolean value) { if (stale != value) { stale = value; render(); } }
-
     void bind(JSONObject value, boolean enabled) {
         bind(value, directory, draft, loading, error, enabled);
     }
 
     void bind(JSONObject value, JSONObject directory, JSONObject draft, boolean loading, String error, boolean enabled) {
-        bind(value, directory, draft, new JSONObject(), loading, error, enabled);
-    }
-
-    void bind(JSONObject value, JSONObject directory, JSONObject draft, JSONObject missing, boolean loading, String error, boolean enabled) {
+        JSONObject normalized = NativeAcpConfig.normalizedChoices(value, loading || !error.isEmpty() ? null : directory, draft);
         String nextStructure = String.valueOf(value) + "|" + directory + "|" + loading + "|" + error + "|" + enabled;
-        String next = nextStructure + "|" + draft + "|" + missing;
+        String next = nextStructure + "|" + normalized;
         boolean preserveInputs = !busy && nextStructure.equals(structure);
-        this.state = value; this.directory = directory; this.draft = draft; this.missing = missing;
+        this.state = value; this.directory = directory; this.draft = normalized;
         this.loading = loading; this.error = error; this.enabled = enabled;
         if (next.equals(shown)) return;
         shown = next; structure = nextStructure;
@@ -73,13 +67,13 @@ final class NativeAgentConfigMenu extends LinearLayout {
     boolean hasConfigOptions() { return options().length() > 0; }
 
     boolean hasModelChoices() {
-        if (stale && partition == NativeAcpConfig.Partition.MODEL) return true;
         JSONArray options = options();
         for (int i = 0; i < options.length(); i++) {
             JSONObject option = options.optJSONObject(i);
             if (option != null && "model".equals(NativeAcpConfig.category(backend, option))
                     && ("boolean".equals(option.optString("type"))
-                    || "select".equals(option.optString("type")) && NativeAcpConfig.selectChoices(option).length() > 0)) return true;
+                    || "select".equals(option.optString("type")) && (NativeAcpConfig.selectChoices(option).length() > 0
+                    || !candidate() && option.opt("current_value") instanceof String))) return true;
         }
         return false;
     }
@@ -95,16 +89,8 @@ final class NativeAgentConfigMenu extends LinearLayout {
 
     private JSONArray options() { return NativeAcpConfig.partitionOptions(backend, partition, state, directory); }
 
-    private boolean pending() {
-        JSONArray options = options();
-        for (int i = 0; i < options.length(); i++) {
-            if (draft != null && draft.has(options.optJSONObject(i).optString("id"))) return true;
-        }
-        return false;
-    }
-
     private boolean candidate() {
-        return !NativeAcpConfig.confirmed(state) && directory != null && "candidate".equals(directory.optString("source"));
+        return !NativeAcpConfig.schemaKnown(state, null) && directory != null && "candidate".equals(directory.optString("source"));
     }
 
     private boolean localDraft() { return candidate() || state == null || !state.optBoolean("connected"); }
@@ -129,25 +115,22 @@ final class NativeAgentConfigMenu extends LinearLayout {
         return row;
     }
 
-    private void resetRow(String title, String id) { resetRow(this, title, id); }
-
-    private void resetRow(LinearLayout target, String title, String id) {
-        LinearLayout row = popover.optionRow(title, "", false, () -> resetDraft(id));
-        row.setTag("config:" + id + ":clear");
-        row.setEnabled(enabled && !busy && (stale && id == null || id != null && missing.has(id) || NativeAcpConfig.editable(state, directory)));
-        row.setAlpha(row.isEnabled() ? 1f : .45f);
-        target.addView(row, new LinearLayout.LayoutParams(-1, -2));
+    private void resetDraft(String id) {
+        JSONObject option = option(id);
+        if (!candidate() && (option == null || !NativeAcpConfig.typed(option, option.opt("current_value")))) return;
+        invoke(true, done -> actions.resetDraft(id, failure -> {
+            done.accept(failure);
+            if (failure == null && partition == NativeAcpConfig.Partition.PERMISSION) popover.dismiss();
+        }));
     }
 
-    private void resetDraft(String id) {
-        if (!(stale && id == null || id != null && missing.has(id)) && !NativeAcpConfig.editable(state, directory)) return;
-        invoke(true, done -> {
-            Consumer<Exception> reset = failure -> {
-                done.accept(failure);
-                if (failure == null && partition == NativeAcpConfig.Partition.PERMISSION) popover.dismiss();
-            };
-            if (id == null) actions.resetDraft(reset); else actions.resetDraft(id, reset);
-        });
+    private JSONObject option(String id) {
+        JSONArray options = options();
+        for (int i = 0; i < options.length(); i++) {
+            JSONObject option = options.optJSONObject(i);
+            if (option != null && id.equals(option.optString("id"))) return option;
+        }
+        return null;
     }
 
     private void heading(String title) {
@@ -187,19 +170,8 @@ final class NativeAgentConfigMenu extends LinearLayout {
             if ("auth_required".equals(state.optString("status"))) addView(ui.text(ui.t("Agent authentication required"), 12, ui.muted));
             // 准备／执行失败由原操作反馈，不能当成模型或权限目录的错误重复展示。
         }
-        if (stale && partition == NativeAcpConfig.Partition.PERMISSION) {
-            addView(ui.text(ui.t("Agent settings changed. Choose settings again."), 12, ui.error));
-            resetRow(ui.t("Clear selection"), null);
-        } else if (stale) {
-            LinearLayout target = externalModelChoices ? modelChoicesHost : this;
-            if (target != null) {
-                LinearLayout reset = NativePopover.modelOptionRow(ui, ui.t("Agent default"), "", false, false, () -> resetDraft(null));
-                reset.setEnabled(enabled && !busy); reset.setAlpha(reset.isEnabled() ? 1f : .45f);
-                target.addView(reset, new LinearLayout.LayoutParams(-1, -2));
-            }
-        }
         if (options.length() == 0) {
-            if (!stale && !externalModelChoices && partition != NativeAcpConfig.Partition.PERMISSION) heading(ui.t("Agent default"));
+            if (!externalModelChoices && partition != NativeAcpConfig.Partition.PERMISSION) heading(ui.t("Agent default"));
             if (!loading) addView(ui.text(ui.t("Configuration not discovered yet"), 12, ui.muted));
         } else {
             for (int i = 0; i < options.length(); i++) {
@@ -209,15 +181,10 @@ final class NativeAgentConfigMenu extends LinearLayout {
                 if (partition == NativeAcpConfig.Partition.PERMISSION) {
                     if (options.length() > 1) heading(option.optString("name", id));
                     choices(this, option, false, false);
-                    invalidFeedback(this, option);
                 } else if (category.equals("model") && ("select".equals(option.optString("type")) || "boolean".equals(option.optString("type")))) {
                     LinearLayout target = externalModelChoices ? modelChoicesHost : this;
                     if (target == null) continue;
                     choices(target, option, true, false);
-                    Object current = current(option);
-                    invalidFeedback(target, option);
-                    if ("select".equals(option.optString("type")) && NativeAcpConfig.typed(option, current) && NativeAcpConfig.choiceIndex(option, current) < 0)
-                        addView(ui.text(NativeAcpConfig.choiceLabel(ui, option, current), 11, ui.muted));
                 } else if (modelChoicesOnly && category.equals("thought_level")) {
                     continue;
                 } else if (category.equals("thought_level")) {
@@ -225,38 +192,20 @@ final class NativeAgentConfigMenu extends LinearLayout {
                 } else {
                     heading(option.optString("name", id));
                     choices(this, option, false, true);
-                    invalidFeedback(this, option);
                 }
             }
         }
-        if (!stale) missing.keys().forEachRemaining(id -> {
-            addView(ui.text(id + " · " + ui.t("Unknown: {value}", "value", String.valueOf(missing.opt(id))), 11, ui.error));
-            resetRow(ui.t("Clear selection"), id);
-        });
-        if (partition == NativeAcpConfig.Partition.PERMISSION && !stale && pending()) resetRow(ui.t("Clear selection"), null);
-    }
-
-    private boolean invalidDraft(JSONObject option) {
-        String id = option.optString("id");
-        return !stale && draft != null && draft.has(id) && !NativeAcpConfig.validChoice(option, draft.opt(id));
-    }
-
-    private void invalidFeedback(LinearLayout target, JSONObject option) {
-        if (!invalidDraft(option)) return;
-        String id = option.optString("id");
-        target.addView(ui.text(option.optString("name", id) + " · "
-                + ui.t("Unknown: {value}", "value", String.valueOf(draft.opt(id))), 11, ui.error));
     }
 
     private Object current(JSONObject option) {
         // 与 Web optionValue 一致：陈旧的待提交值不属于当前选项时回退确认值，不能退化成列表。
-        Object value = stale || draft == null ? null : draft.opt(option.optString("id"));
+        Object value = draft == null ? null : draft.opt(option.optString("id"));
         return NativeAcpConfig.validChoice(option, value) ? value : candidate() ? null : option.opt("current_value");
     }
 
     private String details(JSONObject option, String description) {
         String id = option.optString("id");
-        if (!stale && draft != null && draft.has(id) && NativeAcpConfig.typed(option, option.opt("current_value"))) {
+        if (draft != null && draft.has(id) && NativeAcpConfig.typed(option, option.opt("current_value"))) {
             String confirmed = ui.t("Confirmed: {value}", "value", NativeAcpConfig.choiceLabel(ui, option, option.opt("current_value")));
             return description.isEmpty() ? confirmed : description + " · " + confirmed;
         }
@@ -264,9 +213,10 @@ final class NativeAgentConfigMenu extends LinearLayout {
     }
 
     private void choice(LinearLayout target, JSONObject option, String name, String description, Object value, boolean model) {
+        boolean baseline = value != null && !candidate() && value.equals(option.opt("current_value"));
         boolean active = value == null ? !NativeAcpConfig.typed(option, current(option)) : value.equals(current(option));
         String detail = details(option, description);
-        Runnable click = () -> { if (value == null) resetDraft(option.optString("id")); else choose(option.optString("id"), value); };
+        Runnable click = () -> { if (value == null || baseline && (localDraft() || !NativeAcpConfig.editable(state, directory) || !NativeAcpConfig.validChoice(option, value))) resetDraft(option.optString("id")); else choose(option.optString("id"), value); };
         View row = model ? NativePopover.modelOptionRow(ui, name, detail, false, active, click)
                 : partition == NativeAcpConfig.Partition.PERMISSION ? popover.permissionOptionRow(name, description, active, click)
                 : popover.optionRow(name, description, active, click);
@@ -274,7 +224,7 @@ final class NativeAgentConfigMenu extends LinearLayout {
         row.setTooltipText(detail.isEmpty() ? null : detail);
         if (!detail.isEmpty()) row.setContentDescription(name + ", " + detail);
         NativePopover.checkableButtonAccessibility(row);
-        row.setEnabled(enabled && !busy && NativeAcpConfig.editable(state, directory)); row.setAlpha(row.isEnabled() ? 1f : .45f);
+        row.setEnabled(enabled && !busy && (baseline || NativeAcpConfig.editable(state, directory))); row.setAlpha(row.isEnabled() ? 1f : .45f);
         target.addView(row, new LinearLayout.LayoutParams(-1, -2));
     }
 
@@ -282,11 +232,11 @@ final class NativeAgentConfigMenu extends LinearLayout {
         String type = option.optString("type");
         if (generic && !option.optString("description").isEmpty()) target.addView(ui.text(option.optString("description"), 11, ui.muted));
         if (!type.equals("select") && !type.equals("boolean")) return;
-        if (partition != NativeAcpConfig.Partition.PERMISSION && !(model && stale)
-                && (candidate() || !stale && draft != null && draft.has(option.optString("id")))) {
-            boolean hasConfirmed = !candidate() && NativeAcpConfig.typed(option, option.opt("current_value"));
-            choice(target, option, ui.t(hasConfirmed ? "Clear selection" : "Agent default"), "", null, model);
-        }
+        if (!candidate() && "select".equals(type) && option.opt("current_value") instanceof String
+                && NativeAcpConfig.choiceIndex(option, option.opt("current_value")) < 0)
+            choice(target, option, ui.t("Confirmed: {value}", "value", option.optString("current_value")), "", option.opt("current_value"), model);
+        if (partition != NativeAcpConfig.Partition.PERMISSION && candidate())
+            choice(target, option, ui.t("Agent default"), "", null, model);
         if ("boolean".equals(type)) {
             for (boolean value : new boolean[] {true, false}) choice(target, option, ui.t(value ? "On" : "Off"), "", value, model);
         } else {
@@ -313,14 +263,13 @@ final class NativeAgentConfigMenu extends LinearLayout {
         int index = NativeAcpConfig.choiceIndex(option, value);
         boolean candidate = candidate();
         boolean unspecified = candidate && (value == null || value == JSONObject.NULL);
-        if (!"select".equals(option.optString("type")) || choices.length() < 2 || groups.size() > 1 || index < 0 && !unspecified) {
+        boolean customBaseline = !candidate && option.opt("current_value") instanceof String
+                && NativeAcpConfig.choiceIndex(option, option.opt("current_value")) < 0;
+        if (!"select".equals(option.optString("type")) || choices.length() < 2 || groups.size() > 1 || customBaseline || index < 0 && !unspecified) {
             LinearLayout.LayoutParams border = new LinearLayout.LayoutParams(-1, ui.dp(1));
             border.topMargin = ui.dp(13); border.bottomMargin = ui.dp(13); addView(ui.divider(), border);
             heading(option.optString("name", ui.t("Thought level")));
-            if ("select".equals(option.optString("type")) && index < 0)
-                addView(ui.text(NativeAcpConfig.choiceLabel(ui, option, current(option)), 13, ui.muted));
             choices(this, option, false, false);
-            invalidFeedback(this, option);
             return;
         }
         int offset = candidate ? 1 : 0;
@@ -347,12 +296,13 @@ final class NativeAgentConfigMenu extends LinearLayout {
             section.slider.bindValue(NativeAcpConfig.choiceLabel(ui, option, value), details(option, ""), index + offset, editable);
             section.feedback.removeAllViews();
         }
-        invalidFeedback(section.feedback, option);
-        if (!stale && draft != null && draft.has(id) && (!candidate || invalidDraft(option)))
-            resetRow(section.feedback, ui.t("Clear selection"), id);
     }
 
     private void choose(String id, Object value) {
+        JSONObject option = option(id);
+        if (localDraft() && !candidate() && option != null && value != null && value.equals(option.opt("current_value"))) {
+            resetDraft(id); return;
+        }
         if (!NativeAcpConfig.editable(state, directory)) return;
         JSONObject settings = NativeChatState.copy(draft);
         NativeChatState.put(settings, id, value);

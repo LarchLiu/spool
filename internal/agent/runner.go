@@ -36,6 +36,10 @@ type AgentRequest struct {
 	ReasoningEffort  string
 	PermissionMode   string
 	ACPConfigOptions chatmodel.ACPConfigSettings
+	// ACPConfigDefaults 是聊天已保存的覆盖；仅这些继承项允许按真实 schema 自动修复。
+	ACPConfigDefaults chatmodel.ACPConfigSettings
+	// ReconcileACPConfig 在配置和准入检查成功后、prompt 前持久化失效继承项。
+	ReconcileACPConfig func(context.Context, []string) error
 	// 仅由 Prepare 使用，不能通过公共请求选择。
 	acpPrepare   bool
 	acpOperation func(context.Context, *acpProcess) error

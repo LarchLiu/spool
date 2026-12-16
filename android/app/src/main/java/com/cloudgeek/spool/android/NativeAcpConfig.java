@@ -14,8 +14,9 @@ final class NativeAcpConfig {
 
     static boolean confirmed(JSONObject state) {
         if (state == null || !configSupported(state)) return false;
+        // 离线时保留真实确认基线用于展示，但不能据此裁剪草稿。
         JSONArray options = state.optJSONArray("config_options");
-        return options != null && options.length() > 0;
+        return options != null && options.length() > 0 && "ready".equals(state.optString("status"));
     }
 
     static boolean configSupported(JSONObject state) {
@@ -24,7 +25,7 @@ final class NativeAcpConfig {
     }
 
     static boolean editable(JSONObject state, JSONObject directory) {
-        return configSupported(state) || !confirmed(state) && directory != null && "candidate".equals(directory.optString("source"));
+        return configSupported(state) || !stateSchemaKnown(state) && directory != null && "candidate".equals(directory.optString("source"));
     }
 
     static boolean typed(JSONObject option, Object value) {
@@ -48,10 +49,31 @@ final class NativeAcpConfig {
                 ? Partition.PERMISSION : Partition.MODEL;
     }
 
+    private static boolean stateSchemaKnown(JSONObject state) {
+        JSONObject capabilities = state == null ? null : state.optJSONObject("capabilities");
+        if (capabilities == null || !(capabilities.opt("config") instanceof Boolean)
+                || state.optJSONArray("config_options") == null) return false;
+        // 协商成功后显式 false 是真实空 schema；断线旧快照和旧服务端缺字段不提供此证明。
+        return "ready".equals(state.optString("status")) && state.optBoolean("connected");
+    }
+
+    static boolean schemaKnown(JSONObject state, JSONObject directory) {
+        return stateSchemaKnown(state) || directory != null && directory.optJSONArray("config_options") != null
+                && ("candidate".equals(directory.optString("source")) || "confirmed".equals(directory.optString("source")));
+    }
+
     static JSONArray allOptions(JSONObject state, JSONObject directory) {
-        if (confirmed(state)) return state.optJSONArray("config_options");
-        JSONArray options = directory == null ? null : directory.optJSONArray("config_options");
-        return options == null ? new JSONArray() : options;
+        if (stateSchemaKnown(state)) return state.optJSONArray("config_options");
+        if (schemaKnown(null, directory)) return directory.optJSONArray("config_options");
+        // 已保留的元信息仅用于展示；读取失败时不能据此证明本地草稿失效。
+        JSONArray retained = state == null ? null : state.optJSONArray("config_options");
+        if (configSupported(state) && retained != null && retained.length() > 0) return retained;
+        return new JSONArray();
+    }
+
+    static JSONArray schemaOptions(JSONObject state, JSONObject directory) {
+        if (stateSchemaKnown(state)) return state.optJSONArray("config_options");
+        return schemaKnown(null, directory) ? directory.optJSONArray("config_options") : new JSONArray();
     }
 
     static JSONArray partitionOptions(String backend, Partition partition, JSONObject state, JSONObject directory) {
@@ -83,11 +105,17 @@ final class NativeAcpConfig {
                 && (value instanceof Boolean || choiceIndex(option, value) >= 0);
     }
 
-    /** 保留失效草稿的原值，但不能将其提交到已变化的目录。 */
+    /** 只有真实 schema 能证明本地值失效；未知、读取失败和 unavailable 不等于空 schema。 */
+    static JSONObject normalizedChoices(JSONObject state, JSONObject directory, JSONObject draft) {
+        JSONObject result = NativeChatState.copy(draft);
+        for (String id : invalidChoices(state, directory, result)) result.remove(id);
+        return result;
+    }
+
     static Set<String> invalidChoices(JSONObject state, JSONObject directory, JSONObject draft) {
         Set<String> invalid = new java.util.LinkedHashSet<>();
-        if (draft == null) return invalid;
-        JSONArray options = allOptions(state, directory);
+        if (draft == null || !schemaKnown(state, directory)) return invalid;
+        JSONArray options = schemaOptions(state, directory);
         draft.keys().forEachRemaining(id -> {
             JSONObject option = null;
             for (int i = 0; i < options.length(); i++) {

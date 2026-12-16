@@ -307,43 +307,51 @@ func (p *acpProcess) refreshStateLocked() error {
 }
 
 func (p *acpProcess) applySessionConfig(ctx context.Context, settings []acp.ConfigSetting, request AgentRequest) error {
-	if len(settings) == 0 {
-		return nil
-	}
-	id := p.sessionID()
 	for _, setting := range settings {
-		s, err := p.client.Registry.Snapshot(id)
-		if err != nil {
-			return err
-		}
-		var selected *acp.ConfigOption
-		for i := range s.ConfigOptions {
-			if s.ConfigOptions[i].ID == setting.ConfigID {
-				selected = &s.ConfigOptions[i]
-				break
-			}
-		}
-		if selected == nil || !selected.Accepts(setting.Value) {
-			return errors.New("ACP profile configuration is not currently available")
-		}
-		// 模型配置只能降低宿主写权限，不能依据模式名称启用写入。
-		if selected.Category == "mode" && (setting.Value.String == "plan" || setting.Value.String == "review") {
-			request.restrictHostWrites()
-		}
-		if selected.CurrentValue.Type == setting.Value.Type && selected.CurrentValue.String == setting.Value.String && selected.CurrentValue.Boolean == setting.Value.Boolean {
-			continue
-		}
-		if _, err := p.client.SetSessionConfigOption(ctx, id, setting.ConfigID, setting.Value); err != nil {
-			return err
-		}
-		p.mu.Lock()
-		err = p.refreshStateLocked()
-		p.mu.Unlock()
-		if err != nil {
+		if _, err := p.applyConfigSetting(ctx, setting, request, false); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// 仅继承的聊天覆盖可以跳过本地 schema 已证明失效的项；RPC 和生命周期错误仍严格失败。
+func (p *acpProcess) applyConfigSetting(ctx context.Context, setting acp.ConfigSetting, request AgentRequest, inherited bool) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	id := p.sessionID()
+	s, err := p.client.Registry.Snapshot(id)
+	if err != nil {
+		return false, err
+	}
+	var selected *acp.ConfigOption
+	for i := range s.ConfigOptions {
+		if s.ConfigOptions[i].ID == setting.ConfigID {
+			selected = &s.ConfigOptions[i]
+			break
+		}
+	}
+	if selected == nil || !selected.Accepts(setting.Value) {
+		if inherited {
+			return false, nil
+		}
+		return false, errors.New("ACP profile configuration is not currently available")
+	}
+	// 模型配置只能降低宿主写权限，不能依据模式名称启用写入。
+	if selected.Category == "mode" && (setting.Value.String == "plan" || setting.Value.String == "review") {
+		request.restrictHostWrites()
+	}
+	if selected.CurrentValue.Type == setting.Value.Type && selected.CurrentValue.String == setting.Value.String && selected.CurrentValue.Boolean == setting.Value.Boolean {
+		return true, nil
+	}
+	if _, err := p.client.SetSessionConfigOption(ctx, id, setting.ConfigID, setting.Value); err != nil {
+		return false, err
+	}
+	p.mu.Lock()
+	err = p.refreshStateLocked()
+	p.mu.Unlock()
+	return err == nil, err
 }
 
 // existingProcess 不启动新 Agent，也不延长或改变 idle／回合所有权。

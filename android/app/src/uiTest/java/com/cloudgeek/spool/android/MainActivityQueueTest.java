@@ -537,6 +537,9 @@ public class MainActivityQueueTest {
                 assertNull(text(h.get("failedSendRows"), "Retry"));
                 assertEquals("Different chat draft", h.composer().input.getText().toString());
 
+                if (queued) {
+                    original.put("status", "completed"); original.getJSONArray("turns").getJSONObject(0).put("status", "completed");
+                }
                 selectChat(h, "chat-one"); show(h, original);
                 // A fresh selection normally reloads permissions asynchronously.
                 h.set("permissionCatalog", new JSONObject().put("modes", new JSONArray().put(new JSONObject().put("id", "ask").put("available", true))));
@@ -546,6 +549,10 @@ public class MainActivityQueueTest {
                 assertNotNull(retry); assertTrue(retry.isEnabled());
                 MainActivityGoalTest.ShadowClient.responder = call -> envelope(original);
                 retry.performClick();
+                if (queued) {
+                    assertNull(h.get("pendingSend")); assertFalse(h.<Boolean>get("busy"));
+                    assertEquals(1, h.<List<?>>get("localDeliveries").size());
+                }
                 assertEquals("Keep typing after send", h.composer().input.getText().toString());
                 h.io.run();
                 assertFalse(voice.file.exists());
@@ -631,6 +638,171 @@ public class MainActivityQueueTest {
             assertEquals("initial-model", fields.getString("model"));
             assertEquals("high", fields.getString("reasoning_effort"));
             assertEquals("ask", fields.getString("permission_mode"));
+        }
+    }
+
+    @Test public void unadoptedAcpVoiceRetryReadsOriginalTargetNormalizesSnapshotAndKeepsRecordingOnFailure() throws Exception {
+        for (String mode : List.of("other-acp", "native", "edited", "edited-new-scope", "fingerprint-changed", "empty-fingerprint", "cache-evicted", "failure", "unavailable"))
+            try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(false); VoiceFixture voice = new VoiceFixture()) {
+                String originalBackend = "acp:original";
+                JSONObject created = h.chat("original-created").put("project_id", "project-one").put("backend", originalBackend);
+                JSONObject catalog = new JSONObject("{source:'candidate',scope:'original',config_options:[{id:'model',name:'Model',category:'model',type:'select',current_value:null,options:[{value:'old',name:'Old'},{value:'new',name:'New'}]},{id:'flag',name:'Flag',type:'boolean',current_value:null}]}");
+                if (mode.equals("empty-fingerprint")) catalog.put("scope", "");
+                h.set("backend", originalBackend); h.set("agents", new JSONArray().put(new JSONObject().put("backend", originalBackend).put("enabled", true).put("installed", true).put("capabilities", new JSONObject("{config_catalog:true}"))));
+                h.set("asrReady", true); h.call("updateComposer");
+                MainActivityGoalTest.ShadowClient.response = envelope(catalog); h.io.run();
+                h.<NativeAcpConfigController>get("acpConfig").saveDraft(new JSONObject("{model:'old',flag:false}"));
+                h.composer().input.setText("Original voice caption"); addDraftFile(h); voice.send(h);
+                selectChat(h, "chat-two"); show(h, running(0).put("id", "chat-two"));
+                MainActivityGoalTest.ShadowClient.responder = call -> call.get(1).equals("/api/chats") ? envelope(created)
+                        : call.get(0).equals("GET") ? envelope(catalog) : "{status:500,body:'{error:transcription}'}";
+                completeIO(h); assertTrue(voice.file.isFile());
+                assertEquals("chat-two", h.get("chatID"));
+                h.set("chatID", ""); h.set("chat", null); h.call("render");
+                boolean edited = mode.equals("edited") || mode.equals("edited-new-scope");
+                String currentBackend = edited || mode.equals("cache-evicted") ? originalBackend : mode.equals("native") ? "codex" : "acp:other";
+                h.<JSONArray>get("agents").put(new JSONObject().put("backend", currentBackend).put("enabled", true).put("installed", true));
+                h.set("backend", currentBackend); h.set("permissionCatalog", new JSONObject("{modes:[{id:'ask',available:true}]}")); h.set("permission", "ask");
+                h.call("updateComposer"); completeIO(h);
+                if (mode.equals("edited-new-scope")) {
+                    h.<NativeAcpConfigController>get("acpConfig").loadDirectory();
+                    MainActivityGoalTest.ShadowClient.response = envelope(NativeChatState.copy(catalog).put("scope", "changed"));
+                    MainActivityGoalTest.ShadowClient.responder = null; h.io.run();
+                }
+                if (edited) h.<NativeAcpConfigController>get("acpConfig").saveDraft(new JSONObject("{model:'new',flag:false}"));
+                if (mode.equals("cache-evicted")) {
+                    NativeAcpConfigController.Context context = h.<NativeAcpConfigController>get("acpConfig").draftScope().context();
+                    NativeAcpConfigController.Group group = context.group();
+                    Object draft = ReflectionHelpers.callInstanceMethod(h.activity, "draft");
+                    NativeAcpConfigController.DraftChoices store = ReflectionHelpers.getField(draft, "acp");
+                    for (int i = 0; i < 8; i++) {
+                        NativeAcpConfigController.Group other = new NativeAcpConfigController.Group(group.authEpoch(), group.server(), group.userID(), group.projectID(), group.chatID(), "acp:other-" + i);
+                        NativeAcpConfigController.Context isolated = new NativeAcpConfigController.Context(other, context.agentVersion(), context.profileID(), context.configRevision(), context.projectPath(), context.directoryRevision(), context.chatCwd(), context.worktreePath(), context.workspacePath(), context.historySourceID());
+                        store.save(new NativeAcpConfigController.DraftScope(isolated, "other"), new JSONObject("{flag:true}"), other.backend(), null, catalog);
+                    }
+                }
+                h.composer().input.setText("Keep current composer text");
+                JSONObject narrowed = NativeChatState.copy(catalog);
+                if (!mode.equals("fingerprint-changed")) narrowed.getJSONArray("config_options").getJSONObject(0).put("options", new JSONArray("[{value:'new',name:'New'}]"));
+                if (List.of("fingerprint-changed", "empty-fingerprint").contains(mode)) narrowed.put("scope", "changed");
+                JSONObject unavailable = new JSONObject("{source:'unavailable',config_options:[]}");
+                MainActivityGoalTest.ShadowClient.responder = call -> call.get(0).equals("GET")
+                        ? mode.equals("failure") ? "{status:503,body:'{error:offline}'}" : envelope(mode.equals("unavailable") ? unavailable : narrowed)
+                        : envelope(created);
+                int before = MainActivityGoalTest.ShadowClient.calls.size();
+                View retry = text(h.get("failedSendRows"), "Retry"); assertNotNull(mode, retry); assertTrue(retry.isEnabled()); retry.performClick(); retry.performClick();
+                assertEquals(mode, 1, h.io.jobs.size());
+                completeIO(h);
+                List<List<String>> retries = MainActivityGoalTest.ShadowClient.calls.subList(before, MainActivityGoalTest.ShadowClient.calls.size());
+                assertEquals("/api/agents/config?project_id=project-one&backend=acp%3Aoriginal&chat_id=original-created", retries.get(0).get(1));
+                assertTrue(retries.stream().noneMatch(call -> call.get(1).equals("/api/chats")));
+                if (mode.equals("failure") || mode.equals("unavailable")) {
+                    assertEquals(1, retries.size()); assertTrue(voice.file.isFile()); assertEquals("", h.get("chatID"));
+                    assertNotNull(text(h.get("failedSendRows"), "Retry"));
+                } else {
+                    assertFalse(voice.file.exists()); assertEquals("original-created", h.get("chatID"));
+                    List<String> upload = retries.stream().filter(call -> call.get(0).equals("UPLOAD")).findFirst().orElseThrow();
+                    assertEquals("/api/chats/original-created/messages", upload.get(1));
+                    JSONObject body = new JSONObject(upload.get(2)), fields = body.getJSONObject("fields");
+                    assertEquals(originalBackend, fields.getString("backend"));
+                    if (mode.equals("fingerprint-changed")) assertFalse(fields.has("config_options"));
+                    else {
+                        JSONObject config = new JSONObject(fields.getString("config_options"));
+                        assertFalse(config.getBoolean("flag")); assertEquals(mode.equals("edited"), config.has("model"));
+                        if (config.has("model")) assertEquals("new", config.getString("model"));
+                    }
+                    List<String> first = MainActivityGoalTest.ShadowClient.calls.stream().filter(call -> call.get(0).equals("UPLOAD")).findFirst().orElseThrow();
+                    JSONObject firstBody = new JSONObject(first.get(2));
+                    assertEquals(firstBody.getJSONObject("fields").getString("client_message_id"), fields.getString("client_message_id"));
+                    assertEquals(firstBody.getJSONArray("files").toString(), body.getJSONArray("files").toString());
+                    assertEquals(firstBody.getJSONObject("voice").toString(), body.getJSONObject("voice").toString());
+                    assertEquals("Original voice caption", fields.getString("message"));
+                }
+                assertEquals("Keep current composer text", h.composer().input.getText().toString());
+            }
+    }
+
+    @Test public void firstSuccessfulAcpVoiceQueuePreservesItsCapturedFalseAndNewerDraft() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true); VoiceFixture voice = new VoiceFixture()) {
+            String backend = "acp:original"; JSONObject target = running(0).put("backend", backend); show(h, target);
+            JSONObject catalog = new JSONObject("{source:'candidate',scope:'same',config_options:[{id:'model',name:'Model',category:'model',type:'select',current_value:null,options:[{value:'old',name:'Old'},{value:'new',name:'New'}]},{id:'flag',name:'Flag',type:'boolean',current_value:null}]}");
+            h.set("backend", backend); h.set("agents", new JSONArray().put(new JSONObject().put("backend", backend).put("enabled", true).put("installed", true).put("capabilities", new JSONObject("{config_catalog:true}"))));
+            h.set("asrReady", true); h.call("updateComposer"); MainActivityGoalTest.ShadowClient.response = envelope(catalog); completeIO(h);
+            NativeAcpConfigController controller = h.get("acpConfig"); controller.saveDraft(new JSONObject("{model:'old',flag:false}"));
+            h.composer().input.setText("Queued caption"); voice.send(h);
+            controller.saveDraft(new JSONObject("{model:'new',flag:false}")); h.composer().input.setText("Newer composer text");
+            MainActivityGoalTest.ShadowClient.responder = call -> envelope(target); completeIO(h);
+            JSONObject fields = new JSONObject(MainActivityGoalTest.ShadowClient.calls.stream().filter(call -> call.get(0).equals("UPLOAD")).findFirst().orElseThrow().get(2)).getJSONObject("fields");
+            assertEquals("queue", fields.getString("delivery")); assertEquals("Queued caption", fields.getString("message"));
+            JSONObject captured = new JSONObject(fields.getString("config_options")); assertEquals("old", captured.getString("model")); assertFalse(captured.getBoolean("flag"));
+            assertEquals("new", controller.choices().getString("model")); assertFalse(controller.choices().getBoolean("flag"));
+            assertEquals("Newer composer text", h.composer().input.getText().toString()); assertFalse(voice.file.exists());
+            assertNull(h.get("pendingSend")); assertFalse(h.<Boolean>get("busy"));
+        }
+    }
+
+    @Test public void ordinaryAndAdoptedAcpVoiceRetriesNormalizeTheirOwnSnapshot() throws Exception {
+        for (String origin : List.of("ordinary", "adopted", "queue")) for (String mode : List.of("snapshot", "edited", "hydrated-edit", "foreign-edit", "failure", "unavailable", "changed")) {
+            boolean adopted = origin.equals("adopted"), queued = origin.equals("queue");
+            try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(!adopted); VoiceFixture voice = new VoiceFixture()) {
+                String targetID = adopted ? "voice-created" : "chat-one", backend = "acp:original";
+                JSONObject target = (queued ? running(0) : h.chat(targetID)).put("backend", backend).put("project_id", "project-one");
+                if (!adopted) show(h, target);
+                JSONObject catalog = new JSONObject("{source:'candidate',scope:'original',config_options:[{id:'model',name:'Model',category:'model',type:'select',current_value:null,options:[{value:'old',name:'Old'},{value:'new',name:'New'}]},{id:'flag',name:'Flag',type:'boolean',current_value:null}]}");
+                h.set("backend", backend); h.set("agents", new JSONArray().put(new JSONObject().put("backend", backend).put("enabled", true).put("installed", true).put("capabilities", new JSONObject("{config_catalog:true}"))));
+                h.set("asrReady", true); h.call("updateComposer");
+                MainActivityGoalTest.ShadowClient.response = envelope(catalog); completeIO(h);
+                NativeAcpConfigController controller = h.get("acpConfig"); controller.saveDraft(new JSONObject("{model:'old',flag:false}"));
+                h.composer().input.setText("Captured caption"); addDraftFile(h); voice.send(h);
+                MainActivityGoalTest.ShadowClient.responder = call -> call.get(1).equals("/api/chats") ? envelope(target)
+                        : call.get(0).equals("GET") ? envelope(catalog) : "{status:500,body:'{error:transcription}'}";
+                completeIO(h); assertEquals(targetID, h.get("chatID")); assertTrue(voice.file.isFile());
+                if (queued) {
+                    target.put("status", "completed"); target.getJSONArray("turns").getJSONObject(0).put("status", "completed"); show(h, target);
+                }
+                if (mode.equals("foreign-edit")) {
+                    controller.loadDirectory(); String foreign = envelope(NativeChatState.copy(catalog).put("scope", "foreign"));
+                    MainActivityGoalTest.ShadowClient.responder = call -> foreign; completeIO(h);
+                }
+                if (mode.equals("hydrated-edit")) {
+                    NativeFileModel files = new NativeFileModel("project-one", targetID); files.receiveWorkspace(new JSONObject("{path:'/hydrated/workspace',available:true}")); h.set("fileState", files);
+                    MainActivityGoalTest.ShadowClient.responder = call -> envelope(catalog); h.call("updateComposer"); completeIO(h);
+                }
+                boolean edited = mode.equals("edited") || mode.equals("hydrated-edit");
+                if (edited || mode.equals("foreign-edit")) controller.saveDraft(new JSONObject("{model:'new',flag:false}"));
+                h.composer().input.setText("New composer text");
+                JSONObject narrowed = NativeChatState.copy(catalog);
+                narrowed.getJSONArray("config_options").getJSONObject(0).put("options", new JSONArray("[{value:'new',name:'New'}]"));
+                if (mode.equals("changed")) narrowed = new JSONObject("{source:'unavailable',scope:'different',config_options:[]}");
+                String retryCatalog = envelope(mode.equals("unavailable") ? new JSONObject("{source:'unavailable',config_options:[]}") : narrowed);
+                MainActivityGoalTest.ShadowClient.responder = call -> call.get(0).equals("GET")
+                        ? mode.equals("failure") ? "{status:503,body:'{error:offline}'}" : retryCatalog : envelope(target);
+                int before = MainActivityGoalTest.ShadowClient.calls.size();
+                View retry = text(h.get("failedSendRows"), "Retry"); assertNotNull(origin + "/" + mode, retry); assertTrue(retry.isEnabled());
+                retry.performClick(); completeIO(h);
+                List<List<String>> calls = MainActivityGoalTest.ShadowClient.calls.subList(before, MainActivityGoalTest.ShadowClient.calls.size());
+                assertEquals("/api/agents/config?project_id=project-one&backend=acp%3Aoriginal&chat_id=" + targetID, calls.get(0).get(1));
+                assertTrue(calls.stream().noneMatch(call -> call.get(1).equals("/api/chats")));
+                if (mode.equals("failure") || mode.equals("unavailable")) {
+                    assertEquals(1, calls.size()); assertTrue(voice.file.isFile()); assertNotNull(text(h.get("failedSendRows"), "Retry"));
+                } else {
+                    JSONObject body = new JSONObject(calls.stream().filter(call -> call.get(0).equals("UPLOAD")).findFirst().orElseThrow().get(2));
+                    JSONObject fields = body.getJSONObject("fields");
+                    assertEquals(queued ? "queue" : "", fields.optString("delivery"));
+                    if (queued) { assertNull(h.get("pendingSend")); assertFalse(h.<Boolean>get("busy")); }
+                    if (mode.equals("changed")) assertFalse(fields.has("config_options"));
+                    else {
+                        JSONObject config = new JSONObject(fields.getString("config_options")); assertFalse(config.getBoolean("flag"));
+                        assertEquals(edited, config.has("model")); if (config.has("model")) assertEquals("new", config.getString("model"));
+                    }
+                    JSONObject first = new JSONObject(MainActivityGoalTest.ShadowClient.calls.stream().filter(call -> call.get(0).equals("UPLOAD")).findFirst().orElseThrow().get(2));
+                    assertEquals(first.getJSONObject("fields").getString("client_message_id"), fields.getString("client_message_id"));
+                    assertEquals("Captured caption", fields.getString("message")); assertEquals(first.getJSONArray("files").toString(), body.getJSONArray("files").toString());
+                    assertEquals(first.getJSONObject("voice").toString(), body.getJSONObject("voice").toString()); assertFalse(voice.file.exists());
+                }
+                assertEquals("New composer text", h.composer().input.getText().toString());
+                if (mode.equals("foreign-edit") || edited) assertEquals("new", controller.choices().getString("model"));
+            }
         }
     }
 
@@ -898,6 +1070,13 @@ public class MainActivityQueueTest {
                 assertNull(h.get("voiceClip"));
             }
             assertTrue(MainActivityGoalTest.ShadowClient.calls.stream().noneMatch(call -> call.get(0).equals("UPLOAD")));
+        }
+    }
+
+    private static void completeIO(MainActivityGoalTest.Harness h) {
+        while (!h.io.jobs.isEmpty()) {
+            h.io.jobs.remove(0).run();
+            Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
         }
     }
 

@@ -972,6 +972,27 @@ func parentNativeSession(t *testing.T, store *Store, chatID string) string {
 	return chat.NativeSessionID
 }
 
+func TestIdleQueueDeliveryPreservesOlderMessages(t *testing.T) {
+	for _, backend := range []chatmodel.Backend{chatmodel.BackendCodex, chatmodel.BackendClaude} {
+		t.Run(string(backend), func(t *testing.T) {
+			f := newQueueFixture(t, backend)
+			f.app.restoreQueued(f.chat.ID, &queuedMessage{id: "older", input: messageInput{Message: "older queued message"}})
+			queued := f.post(t, "messages", map[string]string{"message": "retry queued voice", "delivery": "queue", "client_message_id": "voice-retry"}, 202)
+			if got := queuedTexts(queued); !slices.Equal(got, []string{"older queued message", "retry queued voice"}) {
+				t.Fatal("空闲时的录音重试越过了已有队列", got)
+			}
+			if f.app.turnRunning(f.chat.ID) || queued.Status == chatmodel.StatusRunning || queued.Queued[1].ClientMessageID != "voice-retry" {
+				t.Fatal("排队重试启动了直接回合或丢失关联 ID", queued)
+			}
+			for _, want := range []string{"older queued message", "retry queued voice"} {
+				if next := f.app.takeQueued(f.chat.ID, ""); next == nil || next.input.Message != want {
+					t.Fatal("重试改变了后续出队顺序", next, want)
+				}
+			}
+		})
+	}
+}
+
 func TestMessageDeliveryCorrelationSurvivesUploadsAndStartingATurn(t *testing.T) {
 	f := newQueueFixture(t, chatmodel.BackendCodex)
 	f.post(t, "messages", map[string]string{"message": "steer-wait", "delivery": "queue", "client_message_id": "starting"}, 202)

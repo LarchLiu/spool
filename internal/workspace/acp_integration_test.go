@@ -220,17 +220,55 @@ wait:
 	if !strings.Contains(text.String(), "Hello first tail\n") {
 		t.Fatal("public canonical reply lost", text.String())
 	}
-	if err := s.saveACPConfigChoices(chat.ID, chatmodel.ACPConfigSettings{"expired-option-id": json.RawMessage(`"old-choice"`)}); err != nil {
+	expired := chatmodel.ACPConfigSettings{"expired-option-id": json.RawMessage(`"old-choice"`), "actual-speed-id": json.RawMessage(`false`)}
+	if err := s.saveACPConfigChoices(chat.ID, expired); err != nil {
+		t.Fatal(err)
+	}
+	prompts := agentfixture.Count(t, fixture.Directory, "session/prompt")
+	if w := request("POST", path+"/agent", `{}`); w.Code != 200 {
+		t.Fatal("Prepare 未自动恢复失效的已保存配置", w.Code, w.Body.String())
+	}
+	if settings, err := s.acpConfigChoices(chat.ID); err != nil || len(settings) != 1 || string(settings["actual-speed-id"]) != "false" {
+		t.Fatal("自动恢复未落库或丢失有效 false", settings, err)
+	}
+	if agentfixture.Count(t, fixture.Directory, "session/prompt") != prompts {
+		t.Fatal("Prepare 自动恢复提交了 prompt")
+	}
+	if err := s.saveACPConfigChoices(chat.ID, expired); err != nil {
+		t.Fatal(err)
+	}
+	if result, err := a.runTurn(ctx, chat.ID, "after clear", nil, chatmodel.CodexOptions{ConfigOptions: chatmodel.ACPConfigSettings{"actual-speed-id": json.RawMessage(`true`)}}); err != nil || result.Text != "Hello after clear tail\n" {
+		t.Fatal("发送未自动恢复失效的已保存配置", result, err)
+	}
+	if settings, err := s.acpConfigChoices(chat.ID); err != nil || len(settings) != 1 || string(settings["actual-speed-id"]) != "false" {
+		t.Fatal("发送自动恢复未落库", settings, err)
+	}
+	if agentfixture.Count(t, fixture.Directory, "session/prompt") != prompts+1 {
+		t.Fatal("自动恢复重复提交了 prompt")
+	}
+	if err := s.saveACPConfigChoices(chat.ID, expired); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`CREATE TRIGGER reject_acp_recovery BEFORE INSERT ON acp_chat_config BEGIN SELECT RAISE(ABORT,'fixture storage failure'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.runTurn(ctx, chat.ID, "storage failure", nil); err == nil {
+		t.Fatal("配置落库失败仍发送了消息")
+	}
+	if agentfixture.Count(t, fixture.Directory, "session/prompt") != prompts+1 {
+		t.Fatal("配置落库失败仍提交了 prompt")
+	}
+	if settings, err := s.acpConfigChoices(chat.ID); err != nil || len(settings) != 2 {
+		t.Fatal("失败的协调结果提前落库", settings, err)
+	}
+	if _, err := s.db.Exec(`DROP TRIGGER reject_acp_recovery`); err != nil {
 		t.Fatal(err)
 	}
 	if w := request("POST", path+"/agent/config", `{"config_options":{}}`); w.Code != 200 {
-		t.Fatal("could not clear expired saved settings", w.Code, w.Body.String())
+		t.Fatal("兼容清理 API 失败", w.Code, w.Body.String())
 	}
 	if settings, err := s.acpConfigChoices(chat.ID); err != nil || len(settings) != 0 {
 		t.Fatal("explicit empty config did not clear saved choices", settings, err)
-	}
-	if result, err := a.runTurn(ctx, chat.ID, "after clear", nil); err != nil || result.Text != "Hello after clear tail\n" {
-		t.Fatal("cleared configuration blocked next turn", result, err)
 	}
 	before := agentfixture.Count(t, fixture.Directory, "initialize")
 	// fixture 的合法 opaque ACP 身份没有原生文件；分页不能退回 Spool 正文副本。

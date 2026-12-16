@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"runtime"
 	"slices"
+	"strings"
 
 	"spool/internal/library"
 	chatmodel "spool/internal/model"
@@ -80,48 +81,125 @@ func (p *acpProcess) openSession(ctx context.Context, id, cwd string, servers []
 	return acp.NewSessionResult{SessionID: id, ConfigOptions: restored.ConfigOptions, Modes: restored.Modes, Meta: restored.Meta}, nil
 }
 
-func (p *acpProcess) applyRequestConfig(ctx context.Context, request AgentRequest) error {
-	settings := make([]acp.ConfigSetting, 0, len(request.ACPConfigOptions)+2)
-	keys := make([]string, 0, len(request.ACPConfigOptions))
-	for key := range request.ACPConfigOptions {
-		keys = append(keys, key)
-	}
-	slices.Sort(keys)
-	for _, key := range keys {
-		var value acp.ConfigValue
-		if json.Unmarshal(request.ACPConfigOptions[key], &value) != nil || value.Type != "select" && value.Type != "boolean" {
-			return errors.New("invalid ACP configuration value")
+// 显式空对象只取消聊天覆盖，不把 provider 当前值伪装成默认值。
+func effectiveACPConfigOptions(request AgentRequest) chatmodel.ACPConfigSettings {
+	settings := make(chatmodel.ACPConfigSettings, len(request.ACPConfigDefaults)+len(request.ACPConfigOptions))
+	if request.ACPConfigOptions == nil || len(request.ACPConfigOptions) > 0 {
+		for id, value := range request.ACPConfigDefaults {
+			settings[id] = value
 		}
-		settings = append(settings, acp.ConfigSetting{ConfigID: key, Value: value})
+	}
+	for id, value := range request.ACPConfigOptions {
+		settings[id] = value
+	}
+	return settings
+}
+
+func (p *acpProcess) applyRequestConfig(ctx context.Context, request AgentRequest) ([]string, error) {
+	type configSetting struct {
+		acp.ConfigSetting
+		inherited bool
+	}
+	values := effectiveACPConfigOptions(request)
+	if len(values) == 0 && request.Model == "" && request.ReasoningEffort == "" {
+		return nil, nil
+	}
+	settings := make(map[string]configSetting, len(values)+2)
+	for id, raw := range values {
+		var value acp.ConfigValue
+		if json.Unmarshal(raw, &value) != nil || value.Type != "select" && value.Type != "boolean" {
+			return nil, errors.New("invalid ACP configuration value")
+		}
+		_, explicit := request.ACPConfigOptions[id]
+		settings[id] = configSetting{ConfigSetting: acp.ConfigSetting{ConfigID: id, Value: value}, inherited: !explicit}
+	}
+	snapshot, err := p.client.Registry.Snapshot(p.sessionID())
+	if err != nil {
+		return nil, err
 	}
 	for _, category := range []struct{ name, value string }{{"model", request.Model}, {"thought_level", request.ReasoningEffort}} {
 		if category.value == "" {
 			continue
 		}
-		snapshot, err := p.client.Registry.Snapshot(p.sessionID())
-		if err != nil {
-			return err
-		}
 		id := ""
 		for _, option := range snapshot.ConfigOptions {
 			if option.Category == category.name {
 				if id != "" {
-					return errors.New("ACP configuration category is ambiguous")
+					return nil, errors.New("ACP configuration category is ambiguous")
 				}
 				id = option.ID
 			}
 		}
 		if id == "" {
-			return errors.New("ACP configuration category is unavailable; no message was sent")
+			return nil, errors.New("ACP configuration category is unavailable; no message was sent")
 		}
-		for _, setting := range settings {
-			if setting.ConfigID == id && (setting.Value.Type != "select" || setting.Value.String != category.value) {
-				return errors.New("conflicting ACP configuration values")
+		if setting, exists := settings[id]; exists && !setting.inherited && (setting.Value.Type != "select" || setting.Value.String != category.value) {
+			return nil, errors.New("conflicting ACP configuration values")
+		}
+		settings[id] = configSetting{ConfigSetting: acp.ConfigSetting{ConfigID: id, Value: acp.SelectValue(category.value)}}
+	}
+	keys := make([]string, 0, len(settings))
+	modelIDs := make(map[string]bool)
+	for _, option := range snapshot.ConfigOptions {
+		if option.Category == "model" {
+			modelIDs[option.ID] = true
+		}
+	}
+	for id := range settings {
+		keys = append(keys, id)
+	}
+	// 模型变化可发布新的依赖选项；其余设置保持确定的 ID 顺序，并逐项读取最新 schema。
+	slices.SortFunc(keys, func(a, b string) int {
+		if modelIDs[a] != modelIDs[b] {
+			if modelIDs[a] {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a, b)
+	})
+	var invalid []string
+	var temporarySchema map[string]acp.ConfigOption
+	temporaryBaseKnown := true
+	sameValue := func(a, b acp.ConfigValue) bool {
+		return a.Type == b.Type && a.String == b.String && a.Boolean == b.Boolean
+	}
+	for _, id := range keys {
+		setting := settings[id]
+		if !request.acpPrepare && !setting.inherited && temporarySchema == nil {
+			var saved acp.ConfigValue
+			raw, exists := request.ACPConfigDefaults[id]
+			if !exists || json.Unmarshal(raw, &saved) != nil || !sameValue(saved, setting.Value) {
+				before, err := p.client.Registry.Snapshot(p.sessionID())
+				if err != nil {
+					return nil, err
+				}
+				// 临时选择可能改变依赖项 schema；只持久化此前已经失效的继承项。
+				temporarySchema = make(map[string]acp.ConfigOption, len(before.ConfigOptions))
+				for _, option := range before.ConfigOptions {
+					temporarySchema[option.ID] = option
+					if option.Category == "model" {
+						var model acp.ConfigValue
+						if raw, exists := request.ACPConfigDefaults[option.ID]; exists &&
+							(json.Unmarshal(raw, &model) != nil || !sameValue(model, option.CurrentValue)) {
+							temporaryBaseKnown = false
+						}
+					}
+				}
 			}
 		}
-		settings = append(settings, acp.ConfigSetting{ConfigID: id, Value: acp.SelectValue(category.value)})
+		accepted, err := p.applyConfigSetting(ctx, setting.ConfigSetting, request, setting.inherited)
+		if err != nil {
+			return nil, err
+		}
+		if !accepted {
+			before, existed := temporarySchema[id]
+			if temporarySchema == nil || temporaryBaseKnown && (!existed || !before.Accepts(setting.Value)) {
+				invalid = append(invalid, id)
+			}
+		}
 	}
-	return p.applySessionConfig(ctx, settings, request)
+	return invalid, nil
 }
 
 func (p *acpProcess) decorateACPState(state *ACPStateSnapshot) {

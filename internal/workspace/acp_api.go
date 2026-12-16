@@ -166,12 +166,13 @@ func (a *App) acpAgentResponse(w http.ResponseWriter, r *http.Request, identity 
 		apiError(w, 500, "Could not read Agent configuration")
 		return
 	}
-	settings := mergeACPConfigChoices(saved, input.ConfigOptions)
-	if err = chatmodel.ValidateACPOptions(chatmodel.CodexOptions{ConfigOptions: settings}); err != nil {
+	if err = chatmodel.ValidateACPOptions(chatmodel.CodexOptions{ConfigOptions: mergeACPConfigChoices(saved, input.ConfigOptions)}); err != nil {
 		apiError(w, 400, err.Error())
 		return
 	}
-	request := agent.AgentRequest{ChatID: chat.ID, Backend: chat.Backend, WorkingDirectory: directory, NativeSessionID: chat.NativeSessionID, ACPConfigOptions: settings, BeforeTranscript: func(ctx context.Context) error { return a.checkACPSource(ctx, identity, chat.ID) }}
+	request := agent.AgentRequest{ChatID: chat.ID, Backend: chat.Backend, WorkingDirectory: directory, NativeSessionID: chat.NativeSessionID,
+		ACPConfigOptions: input.ConfigOptions, ACPConfigDefaults: saved, ReconcileACPConfig: a.acpConfigReconciler(identity, chat, saved, input.ConfigOptions),
+		BeforeTranscript: func(ctx context.Context) error { return a.checkACPSource(ctx, identity, chat.ID) }}
 	state, err := host.Prepare(ctx, request)
 	if err != nil {
 		failure := &chatmodel.AgentState{ConfigOptions: []chatmodel.ACPConfigOption{}}
@@ -192,12 +193,6 @@ func (a *App) acpAgentResponse(w http.ResponseWriter, r *http.Request, identity 
 	root := ""
 	if state != nil {
 		root = state.SessionID
-	}
-	if input.ConfigOptions != nil {
-		if err = a.store.saveACPConfigChoices(chat.ID, settings); err != nil {
-			apiError(w, 500, "Could not save Agent configuration")
-			return
-		}
 	}
 	if err = a.store.setACPState(chat.ID, root, public); err != nil {
 		apiError(w, 500, "Could not save Agent state")
@@ -232,6 +227,26 @@ func (a *App) checkACPSource(ctx context.Context, identity authIdentity, chat st
 	}
 	return a.store.checkAntigravityBinding(ctx, chat)
 }
+
+// 协调回调属于同一次 reservation；落库前再次确认登录、目标和原生绑定。
+func (a *App) acpConfigReconciler(identity authIdentity, chat chatmodel.Session, saved, requested chatmodel.ACPConfigSettings) func(context.Context, []string) error {
+	return func(ctx context.Context, invalid []string) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		current, ok := a.store.getSession(chat.ID)
+		if !ok || current.Backend != chat.Backend || !a.enabled(current.Backend) {
+			return errors.New("ACP conversation changed during preparation; no message was sent")
+		}
+		if identity.TokenHash != "" {
+			if err := a.checkACPSource(ctx, identity, chat.ID); err != nil {
+				return err
+			}
+		}
+		return a.store.reconcileACPConfigChoices(ctx, chat.ID, saved, requested, invalid)
+	}
+}
+
 func (a *App) acpAuthenticationError(err error) bool {
 	// SDK 结构化原因由 runtime 保留；只映射认证错误，不把私人诊断发布到客户端。
 	return agent.IsACPAuthenticationError(err)
@@ -380,8 +395,7 @@ func (a *App) executeACPTurn(ctx context.Context, chat chatmodel.Session, turn c
 	if err != nil {
 		return finish(agent.AgentResult{}, err)
 	}
-	settings := mergeACPConfigChoices(saved, turn.ConfigOptions)
-	if err = chatmodel.ValidateACPOptions(chatmodel.CodexOptions{ConfigOptions: settings}); err != nil {
+	if err = chatmodel.ValidateACPOptions(chatmodel.CodexOptions{ConfigOptions: mergeACPConfigChoices(saved, turn.ConfigOptions)}); err != nil {
 		return finish(agent.AgentResult{}, err)
 	}
 	resources, err := a.store.ChatLibrary(chat.ProjectID, chat.ID, turn.Prompt)
@@ -401,7 +415,8 @@ func (a *App) executeACPTurn(ctx context.Context, chat chatmodel.Session, turn c
 		}
 		return agent.ValidateACPHTTPMCP(current)
 	}
-	request := agent.AgentRequest{ChatID: chat.ID, TurnID: turn.ID, Backend: chat.Backend, WorkingDirectory: directory, NativeSessionID: chat.NativeSessionID, Prompt: turn.Prompt, Model: turn.RequestedModel, ReasoningEffort: turn.ReasoningEffort, ACPConfigOptions: settings, Library: resources}
+	request := agent.AgentRequest{ChatID: chat.ID, TurnID: turn.ID, Backend: chat.Backend, WorkingDirectory: directory, NativeSessionID: chat.NativeSessionID, Prompt: turn.Prompt, Model: turn.RequestedModel, ReasoningEffort: turn.ReasoningEffort,
+		ACPConfigOptions: turn.ConfigOptions, ACPConfigDefaults: saved, ReconcileACPConfig: a.acpConfigReconciler(identity, chat, saved, nil), Library: resources}
 	request.Files, err = a.materializeAttachments(chat.ID, files)
 	if err != nil {
 		return finish(agent.AgentResult{}, err)

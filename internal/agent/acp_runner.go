@@ -273,7 +273,7 @@ func validateACPRequest(request AgentRequest) error {
 	if request.PermissionMode != "" {
 		return errors.New("ACP permission modes are unavailable; no message was sent")
 	}
-	if err := chatmodel.ValidateACPOptions(chatmodel.CodexOptions{Model: request.Model, ReasoningEffort: request.ReasoningEffort, ConfigOptions: request.ACPConfigOptions}); err != nil {
+	if err := chatmodel.ValidateACPOptions(chatmodel.CodexOptions{Model: request.Model, ReasoningEffort: request.ReasoningEffort, ConfigOptions: effectiveACPConfigOptions(request)}); err != nil {
 		return err
 	}
 	if request.StageReadOnly || request.NotesOnly || request.SummaryOnly || request.DialogueReview || request.EphemeralNotes || request.MeetingReceiver != "" {
@@ -744,18 +744,27 @@ func (r *ACPRunner) Run(ctx context.Context, request AgentRequest, emit func(Age
 	if err := p.applySessionConfig(turnCtx, profile.SessionConfig, request); err != nil {
 		return result, err
 	}
-	if err := p.applyRequestConfig(turnCtx, request); err != nil {
+	invalidSaved, err := p.applyRequestConfig(turnCtx, request)
+	if err != nil {
 		return result, err
 	}
 	if err := request.checkBeforeTranscript(turnCtx); err != nil {
 		return result, err
 	}
-	if request.acpPrepare {
-		if request.acpOperation != nil {
-			if err := request.acpOperation(turnCtx, p); err != nil {
-				return result, err
-			}
+	if request.acpPrepare && request.acpOperation != nil {
+		if err := request.acpOperation(turnCtx, p); err != nil {
+			return result, err
 		}
+	}
+	if request.ReconcileACPConfig != nil {
+		if err := request.ReconcileACPConfig(turnCtx, invalidSaved); err != nil {
+			return result, err
+		}
+	}
+	if err := turnCtx.Err(); err != nil {
+		return result, err
+	}
+	if request.acpPrepare {
 		p.mu.Lock()
 		result.ACPState = cloneACPState(p.state)
 		p.mu.Unlock()

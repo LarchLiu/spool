@@ -17,9 +17,7 @@ final class NativeChatMenu {
         default boolean canArchive() { return canManage(); }
         default boolean operationsEnabled() { return true; }
         default boolean canPrepareAgent() { return false; }
-        default boolean canClearAgentSettings() { return false; }
         default void prepareAgent(Consumer<Exception> done) {}
-        default void clearAgentSettings(Consumer<Exception> done) {}
         boolean canDelete();
         boolean hasPin();
         void togglePin();
@@ -49,8 +47,6 @@ final class NativeChatMenu {
             prepare.setMinimumHeight(ui.dp(48)); prepare.setEnabled(actions.operationsEnabled());
             prepare.setAlpha(prepare.isEnabled() ? 1f : .5f);
         }
-        if (actions.canClearAgentSettings()) popup.actionOption(ui.t("Clear saved agent settings"), "settings", false,
-                actions.operationsEnabled(), () -> actions.clearAgentSettings(error -> { if (error != null) failed.accept(error); }));
         if (actions.canManage() || actions.canDelete()) {
             View separator = ui.divider();
             separator.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);

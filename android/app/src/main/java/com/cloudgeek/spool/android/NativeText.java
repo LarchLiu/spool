@@ -45,7 +45,6 @@ final class NativeText {
             case "Agent service is stopping": return "Agent 服务正在停止。";
             case "Agent settings": return "Agent 设置";
             case "Agent settings changed. Choose settings again or use Agent default.": return "Agent 设置已变化。请重新选择设置或使用 Agent 默认。";
-            case "Agent settings changed. Choose settings again.": return "Agent 设置已变化，请重新选择。";
             case "Agents": return "Agents";
             case "Agents on the server use it with adb -s {serial}. Use the notification to stop sharing.": return "服务器上的 agent 可通过 adb -s {serial} 使用这部手机。可从通知中停止共享。";
             case "All priorities": return "全部优先级";
@@ -143,9 +142,7 @@ final class NativeText {
             case "Clarification context": return "澄清上下文";
             case "Clay": return "Clay";
             case "Clear file search": return "清空文件搜索";
-            case "Clear saved agent settings": return "清除已保存的 Agent 设置";
             case "Clear search": return "清空搜索";
-            case "Clear selection": return "清除选择";
             case "Close": return "关闭";
             case "Close avatar picker": return "关闭头像选择器";
             case "Close diff": return "关闭差异预览";
@@ -219,15 +216,15 @@ final class NativeText {
             case "Could not play voice message": return "无法播放该语音消息";
             case "Could not read meeting audio": return "无法读取会议音频。";
             case "Could not register with the relay. Check its address and network connection.": return "无法向中继注册，请检查中继地址和网络连接。";
+            case "Could not save avatar": return "无法保存头像";
+            case "Could not sign in. Try again.": return "登录失败，请重试。";
+            case "Could not start microphone recording": return "无法启动麦克风录音";
             default: return null;
         }
     }
 
     private static String chinese1(String key) {
         switch (key) {
-            case "Could not save avatar": return "无法保存头像";
-            case "Could not sign in. Try again.": return "登录失败，请重试。";
-            case "Could not start microphone recording": return "无法启动麦克风录音";
             case "Create": return "创建";
             case "Create Wiki": return "创建 Wiki";
             case "Create a Wiki from the chat to explore business domains, flows and source evidence.": return "在项目聊天中创建 Wiki，浏览业务域、流程与源码依据。";
@@ -425,15 +422,15 @@ final class NativeText {
             case "Listed files": return "列出文件";
             case "Listed files in {path}": return "列出 {path} 中的文件";
             case "Load next section": return "加载下一段";
+            case "Load older messages": return "加载更早的消息";
+            case "Loading Git information…": return "正在加载 Git 信息…";
+            case "Loading agent commands…": return "正在加载 Agent 命令…";
             default: return null;
         }
     }
 
     private static String chinese2(String key) {
         switch (key) {
-            case "Load older messages": return "加载更早的消息";
-            case "Loading Git information…": return "正在加载 Git 信息…";
-            case "Loading agent commands…": return "正在加载 Agent 命令…";
             case "Loading agent settings…": return "正在加载 Agent 设置…";
             case "Loading conversation…": return "正在加载对话…";
             case "Loading diff…": return "正在加载差异…";
@@ -631,15 +628,15 @@ final class NativeText {
             case "Reasoning level": return "推理级别";
             case "Recent steps": return "最近步骤";
             case "Recents": return "最近聊天";
+            case "Reconnecting…": return "正在重连…";
+            case "Recorded voice message": return "已录制的语音消息";
+            case "Refresh": return "刷新";
             default: return null;
         }
     }
 
     private static String chinese3(String key) {
         switch (key) {
-            case "Reconnecting…": return "正在重连…";
-            case "Recorded voice message": return "已录制的语音消息";
-            case "Refresh": return "刷新";
             case "Refresh Git information": return "刷新 Git 信息";
             case "Refresh diff preview": return "刷新差异预览";
             case "Refresh file preview": return "刷新文件预览";
@@ -837,15 +834,15 @@ final class NativeText {
             case "This phone is now shared from another connection.": return "这部手机现在由另一个连接共享。";
             case "This project does not grant access to the repository root": return "当前项目没有仓库根目录的访问权限";
             case "This request contains an invalid form schema.": return "请求的表单格式无效。";
+            case "This request contains an unsupported authorization link.": return "此请求包含不支持的授权链接。";
+            case "This request contains invalid questions.": return "请求中的问题格式无效。";
+            case "This request contains unsupported permissions.": return "此请求包含当前无法处理的权限类型。";
             default: return null;
         }
     }
 
     private static String chinese4(String key) {
         switch (key) {
-            case "This request contains an unsupported authorization link.": return "此请求包含不支持的授权链接。";
-            case "This request contains invalid questions.": return "请求中的问题格式无效。";
-            case "This request contains unsupported permissions.": return "此请求包含当前无法处理的权限类型。";
             case "This request requires device verification in the Codex app.": return "此请求需要在 Codex 应用中完成设备验证。";
             case "This request uses a form that Spool cannot display yet.": return "Spool 暂不支持显示此请求的表单。";
             case "This server does not provide an agent command catalog. Update Spool on the server.": return "服务端未提供 Agent 命令目录，请更新服务端的 Spool。";
@@ -1043,15 +1040,15 @@ final class NativeText {
             case "meetings.notesInputTranscriptFallback": return "输入来源：原始转录（对话稿超出处理上限）";
             case "meetings.notesRunning": return "正在生成纪要和待办…";
             case "meetings.notesSendTo": return "为生成纪要和建议待办，会议标题、正文、时间戳和说话人标签将发送给{agent} 及其模型提供方，必要时分批发送。没有可用的对话稿时，会改用符合长度限制的原始转录，其中可能包含手工标注的说话人姓名。正文也可能含有可识别身份的信息。不会发送录音或对话稿显示名称。";
+            case "meetings.notificationsRequired": return "请先允许通知，再录制会议。";
+            case "meetings.openNotesChat": return "打开纪要会话";
+            case "meetings.openProject": return "打开 {project} 的会议";
             default: return null;
         }
     }
 
     private static String chinese5(String key) {
         switch (key) {
-            case "meetings.notificationsRequired": return "请先允许通知，再录制会议。";
-            case "meetings.openNotesChat": return "打开纪要会话";
-            case "meetings.openProject": return "打开 {project} 的会议";
             case "meetings.pause": return "暂停录音";
             case "meetings.pausePlayback": return "暂停播放";
             case "meetings.pending": return "待上传";
@@ -1150,7 +1147,6 @@ final class NativeText {
             case "Agent service is stopping": return "エージェントサービスは停止処理中です。";
             case "Agent settings": return "Agent 設定";
             case "Agent settings changed. Choose settings again or use Agent default.": return "Agent 設定が変更されました。設定を選び直すか、Agent の既定を使用してください。";
-            case "Agent settings changed. Choose settings again.": return "Agent 設定が変更されました。設定を選び直してください。";
             case "Agents": return "エージェント";
             case "Agents on the server use it with adb -s {serial}. Use the notification to stop sharing.": return "サーバー上のエージェントは adb -s {serial} で利用できます。共有は通知から停止できます。";
             case "All priorities": return "すべての優先度";
@@ -1248,9 +1244,7 @@ final class NativeText {
             case "Clarification context": return "確認の文脈";
             case "Clay": return "Clay";
             case "Clear file search": return "ファイル検索をクリア";
-            case "Clear saved agent settings": return "保存済みの Agent 設定を消去";
             case "Clear search": return "検索をクリア";
-            case "Clear selection": return "選択を解除";
             case "Close": return "閉じる";
             case "Close avatar picker": return "アバター選択を閉じる";
             case "Close diff": return "差分を閉じる";
@@ -1324,15 +1318,15 @@ final class NativeText {
             case "Could not play voice message": return "音声メッセージを再生できませんでした";
             case "Could not read meeting audio": return "会議の音声を読み込めませんでした。";
             case "Could not register with the relay. Check its address and network connection.": return "リレーに登録できませんでした。アドレスとネットワーク接続を確認してください。";
+            case "Could not save avatar": return "アバターを保存できませんでした";
+            case "Could not sign in. Try again.": return "ログインできませんでした。もう一度お試しください。";
+            case "Could not start microphone recording": return "マイク録音を開始できませんでした";
             default: return null;
         }
     }
 
     private static String japanese1(String key) {
         switch (key) {
-            case "Could not save avatar": return "アバターを保存できませんでした";
-            case "Could not sign in. Try again.": return "ログインできませんでした。もう一度お試しください。";
-            case "Could not start microphone recording": return "マイク録音を開始できませんでした";
             case "Create": return "作成";
             case "Create Wiki": return "Wiki を作成";
             case "Create a Wiki from the chat to explore business domains, flows and source evidence.": return "プロジェクトのチャットで Wiki を作成し、業務ドメイン、フロー、ソースの根拠を確認できます。";
@@ -1530,15 +1524,15 @@ final class NativeText {
             case "Listed files": return "ファイル一覧を取得";
             case "Listed files in {path}": return "{path} のファイル一覧を取得";
             case "Load next section": return "次の部分を読み込む";
+            case "Load older messages": return "以前のメッセージを読み込む";
+            case "Loading Git information…": return "Git 情報を読み込み中…";
+            case "Loading agent commands…": return "エージェントコマンドを読み込み中…";
             default: return null;
         }
     }
 
     private static String japanese2(String key) {
         switch (key) {
-            case "Load older messages": return "以前のメッセージを読み込む";
-            case "Loading Git information…": return "Git 情報を読み込み中…";
-            case "Loading agent commands…": return "エージェントコマンドを読み込み中…";
             case "Loading agent settings…": return "Agent 設定を読み込み中…";
             case "Loading conversation…": return "会話を読み込み中…";
             case "Loading diff…": return "差分を読み込み中…";
@@ -1736,15 +1730,15 @@ final class NativeText {
             case "Reasoning level": return "推論レベル";
             case "Recent steps": return "最近のステップ";
             case "Recents": return "最近のチャット";
+            case "Reconnecting…": return "再接続中…";
+            case "Recorded voice message": return "録音した音声メッセージ";
+            case "Refresh": return "更新";
             default: return null;
         }
     }
 
     private static String japanese3(String key) {
         switch (key) {
-            case "Reconnecting…": return "再接続中…";
-            case "Recorded voice message": return "録音した音声メッセージ";
-            case "Refresh": return "更新";
             case "Refresh Git information": return "Git 情報を更新";
             case "Refresh diff preview": return "差分プレビューを更新";
             case "Refresh file preview": return "ファイルプレビューを更新";
@@ -1942,15 +1936,15 @@ final class NativeText {
             case "This phone is now shared from another connection.": return "このスマートフォンは現在、別の接続から共有されています。";
             case "This project does not grant access to the repository root": return "このプロジェクトにはリポジトリのルートへのアクセス権限がありません";
             case "This request contains an invalid form schema.": return "フォームのスキーマが無効です。";
+            case "This request contains an unsupported authorization link.": return "このリクエストには未対応の認証リンクが含まれています。";
+            case "This request contains invalid questions.": return "質問の形式が無効です。";
+            case "This request contains unsupported permissions.": return "このリクエストには未対応の権限が含まれています。";
             default: return null;
         }
     }
 
     private static String japanese4(String key) {
         switch (key) {
-            case "This request contains an unsupported authorization link.": return "このリクエストには未対応の認証リンクが含まれています。";
-            case "This request contains invalid questions.": return "質問の形式が無効です。";
-            case "This request contains unsupported permissions.": return "このリクエストには未対応の権限が含まれています。";
             case "This request requires device verification in the Codex app.": return "このリクエストは Codex アプリでのデバイス認証が必要です。";
             case "This request uses a form that Spool cannot display yet.": return "このリクエストのフォームは、Spool ではまだ表示できません。";
             case "This server does not provide an agent command catalog. Update Spool on the server.": return "このサーバーはエージェントコマンドの一覧を提供していません。サーバーの Spool を更新してください。";
@@ -2148,15 +2142,15 @@ final class NativeText {
             case "meetings.notesInputTranscriptFallback": return "入力元：元の文字起こし（対話稿が処理上限を超過）";
             case "meetings.notesRunning": return "議事録とタスクを作成しています…";
             case "meetings.notesSendTo": return "議事録とタスク案の作成では、{agent} とそのモデルの提供元に会議のタイトル、本文、タイムスタンプ、話者ラベルが送られます。必要に応じて分割して送信します。使用できる対話稿がない場合は、上限内であれば元の文字起こしを使います。手動で設定した話者名が含まれる場合があります。本文には個人を識別できる情報が含まれる場合があります。録音や対話稿の表示名は送られません。";
+            case "meetings.notificationsRequired": return "会議を録音する前に通知を許可してください。";
+            case "meetings.openNotesChat": return "議事録のチャットを開く";
+            case "meetings.openProject": return "{project} の会議を開く";
             default: return null;
         }
     }
 
     private static String japanese5(String key) {
         switch (key) {
-            case "meetings.notificationsRequired": return "会議を録音する前に通知を許可してください。";
-            case "meetings.openNotesChat": return "議事録のチャットを開く";
-            case "meetings.openProject": return "{project} の会議を開く";
             case "meetings.pause": return "録音を一時停止";
             case "meetings.pausePlayback": return "再生を一時停止";
             case "meetings.pending": return "アップロード待ち";

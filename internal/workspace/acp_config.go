@@ -1,9 +1,11 @@
 package workspace
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"maps"
 
 	chatmodel "spool/internal/model"
 )
@@ -80,4 +82,48 @@ func (s *Store) saveACPConfigChoices(chat string, settings chatmodel.ACPConfigSe
 	}
 	_, err = s.db.Exec(`INSERT INTO acp_chat_config(chat_id,body) VALUES(?,?) ON CONFLICT(chat_id) DO UPDATE SET body=excluded.body`, chat, string(body))
 	return err
+}
+
+// 在原快照仍有效时提交协调结果；普通发送的临时选择不传入 requested。
+func (s *Store) reconcileACPConfigChoices(ctx context.Context, chat string, before, requested chatmodel.ACPConfigSettings, invalid []string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var body string
+	var current chatmodel.ACPConfigSettings
+	err = tx.QueryRowContext(ctx, `SELECT body FROM acp_chat_config WHERE chat_id=?`, chat).Scan(&body)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if err == nil {
+		if err = json.Unmarshal([]byte(body), &current); err != nil {
+			return err
+		}
+	}
+	equal := func(a, b chatmodel.ACPConfigSettings) bool {
+		return maps.EqualFunc(a, b, func(a, b json.RawMessage) bool { return string(a) == string(b) })
+	}
+	if !equal(current, before) {
+		return errors.New("Agent configuration changed during preparation; no message was sent")
+	}
+	next := mergeACPConfigChoices(before, nil)
+	for _, id := range invalid {
+		delete(next, id)
+	}
+	next = mergeACPConfigChoices(next, requested)
+	if !equal(current, next) {
+		if err := chatmodel.ValidateACPOptions(chatmodel.CodexOptions{ConfigOptions: next}); err != nil {
+			return err
+		}
+		encoded, err := json.Marshal(next)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO acp_chat_config(chat_id,body) VALUES(?,?) ON CONFLICT(chat_id) DO UPDATE SET body=excluded.body`, chat, string(encoded)); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }

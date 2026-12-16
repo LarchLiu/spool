@@ -10,9 +10,10 @@ import {
 } from "./model-selection";
 import { AgentIcon } from "./agent-icon";
 import { agentName, availableAgent, isACP } from "./agent-presentation";
-import { ACPAgentControls, ACPThinkingControls, acpModelHasRecovery, acpModelOptions, type ACPConfigControls } from "./acp-agent-controls";
+import { ACPAgentControls, ACPThinkingControls, acpModelOptions, type ACPConfigControls } from "./acp-agent-controls";
 import { ModelEffort } from "./model-effort";
 import { useACPConfigPreview, type ACPConfigPreview } from "./use-acp-config";
+import { acpConfigSection } from "./acp-config";
 
 type AgentMenuItem = Pick<Agent, "backend" | "catalog" | "enabled" | "installed" | "display_name"> & Partial<Pick<Agent, "capabilities" | "version" | "config_revision">>;
 
@@ -190,7 +191,7 @@ export function AgentModelMenu({
               </h3>
               {(activeACP &&
                 visibleConfig &&
-                (acpModelOptions(activeAgent.backend, visibleConfig.options).length > 0 || acpModelHasRecovery(visibleConfig, activeAgent.backend))
+                acpModelOptions(activeAgent.backend, visibleConfig.options).length > 0
                 ? []
                 : activeModels.length
                 ? activeModels
@@ -217,8 +218,19 @@ export function AgentModelMenu({
                     disabled={!activeAvailable}
                     onClick={() => {
                       if (!isAvailable(activeAgent)) return;
-                      if (activeACP && !currentBackend && visibleConfig?.isPreview && visibleConfig.clear) {
-                        void visibleConfig.clear().catch(onConfigError);
+                      if (activeACP && currentBackend === activeAgent.backend && activeAgent.backend !== selection?.backend) {
+                        change({ backend: activeAgent.backend, model: "", effort: "" });
+                        return;
+                      }
+                      if (activeACP && visibleConfig) {
+                        // 正常 Agent default 仅撤销模型分区，不清权限或远端设置。
+                        const values = visibleConfig.draftValues || visibleConfig.choices;
+                        visibleConfig.resetDraft([...new Set([...(visibleConfig.draftIDs || []), ...Object.keys(values)])].filter(id => {
+                          const option = visibleConfig.options.find(option => option.id === id);
+                          return (visibleConfig.draftSections?.[id] || (option && acpConfigSection(activeAgent.backend, option))) !== "permission";
+                        }));
+                        if (activeAgent.backend !== selection?.backend && !visibleConfig.isPreview)
+                          change({ backend: activeAgent.backend, model: "", effort: "" });
                         return;
                       }
                       change(

@@ -4,7 +4,7 @@ import { api, APIError } from "./api";
 import type { Backend, PermissionCatalog } from "./types";
 import type { MessageKey, Translator } from "./i18n";
 import { agentName, isACP } from "./agent-presentation";
-import { acpConfigOptions, acpConfigResetIDs } from "./acp-config";
+import { acpConfigOptions } from "./acp-config";
 import { ACPConfigOptions, ACPConfigStatus, acpPermissionLabel, type ACPConfigControls } from "./acp-agent-controls";
 
 export { ApprovalCard } from "./approval-card";
@@ -259,7 +259,6 @@ export function PermissionPicker({
     focusACP.current = true;
     onOpen(false);
   };
-  const resetIDs = acpConfig ? acpConfigResetIDs(backend, acpConfig.options, acpConfig.draftIDs || Object.keys(acpConfig.choices), "permission", acpConfig.draftSections) : [];
   const label = acp ? acpPermissionLabel(backend, acpConfig, t) : permissionLabel(backend, value.mode, t);
   const Icon =
     acp || value.mode === "ask" || value.mode === "manual"
@@ -291,10 +290,8 @@ export function PermissionPicker({
             <small>{agentName(backend)}</small>
           </h3>
           {acp ? acpConfig ? <>
-            <ACPConfigStatus config={acpConfig} resetIDs={resetIDs} empty={!options.length} allowDefault={false} disabled={disabled} t={t} onReset={closeACP} />
+            <ACPConfigStatus config={acpConfig} empty={!options.length} t={t} />
             <ACPConfigOptions config={acpConfig} options={options} backend={backend} showHeading={options.length > 1} allowDefault={false} disabled={disabled} t={t} onError={onConfigError} onChoose={closeACP} />
-            {!acpConfig.staleDraft && resetIDs.some(id => Object.hasOwn(acpConfig.choices, id)) && <button type="button" className="acp-config-clear"
-              disabled={disabled || !acpConfig.editable || acpConfig.saving} onClick={() => { acpConfig.resetDraft(resetIDs); closeACP(); }}>{t("Clear selection")}</button>}
           </>
             : <p>{t("Configuration not discovered yet")}</p> : <>
           {value.loading && <p>{t("Checking project permissions…")}</p>}

@@ -296,6 +296,8 @@ public final class MainActivity extends Activity {
     private boolean voicePermissionPending;
     private NativeDialog voiceQueueEditor;
     private VoiceSend voiceSend;
+    private spoolnet.ReadRequest voiceConfigRead;
+    private Runnable voiceConfigTimeout;
     private JSONObject asrCapability;
     private boolean asrReady;
     private int asrMaxDurationMs = NativeVoiceRecorder.MAX_DURATION_MS;
@@ -525,7 +527,11 @@ public final class MainActivity extends Activity {
         final NativeVoiceRecorder.RecordedVoice recorded;
         boolean uncertain;
         JSONObject createdChat;
-        VoiceOptions unadoptedChatOptions;
+        VoiceOptions options;
+        NativeAcpConfigController.DraftScope configScope;
+        long configEdits;
+        String targetChatID = "", queuedTurnID = "";
+        boolean queued;
 
         VoiceDraft(String message, List<Attachment> files, NativeVoiceRecorder.RecordedVoice recorded) {
             this.message = message; this.files = new ArrayList<>(files); this.recorded = recorded;
@@ -543,15 +549,17 @@ public final class MainActivity extends Activity {
         final JSONObject previousChat;
         final JSONObject configChoices;
         final NativeAcpConfigController.DraftScope configScope;
+        final long configEdits;
+        final boolean retry;
         String destination;
         volatile boolean destinationRemoved;
 
         VoiceSend(VoiceDraft voice, Draft draft, String project, String server, String owner, String destination,
                   NativeSubmission<Attachment> submission, Delivery delivery, JSONObject previousChat,
-                  JSONObject configChoices, NativeAcpConfigController.DraftScope configScope) {
+                  JSONObject configChoices, NativeAcpConfigController.DraftScope configScope, boolean retry) {
             this.voice = voice; this.draft = draft; this.project = project; this.server = server; this.owner = owner;
             this.destination = destination; this.submission = submission; this.delivery = delivery; this.previousChat = previousChat;
-            this.configChoices = configChoices; this.configScope = configScope;
+            this.configChoices = configChoices; this.configScope = configScope; this.configEdits = draft.acp.edits(configScope); this.retry = retry;
         }
 
         String optimisticID() { return "pending-voice-" + voice.id; }
@@ -893,6 +901,7 @@ public final class MainActivity extends Activity {
     }
 
     private void detachComposer() {
+        cancelVoiceConfigRead();
         resetVoiceInput();
         closeVoiceQueueEditor();
         resetVoicePlayer();
@@ -4174,14 +4183,9 @@ public final class MainActivity extends Activity {
                         && NativeAgentPresentation.isACP(backend) && selectedAgentAvailable() && canManage();
             }
             public boolean canPrepareAgent() { return agentSettingsAvailable(); }
-            public boolean canClearAgentSettings() { return agentSettingsAvailable() && current().optJSONObject("agent_state") != null; }
             public void prepareAgent(java.util.function.Consumer<Exception> done) {
                 if (!canPrepareAgent() || !operationsEnabled()) { done.accept(new IOException(ui.t("Chat session changed. Try again."))); return; }
                 acpConfig.prepare(done);
-            }
-            public void clearAgentSettings(java.util.function.Consumer<Exception> done) {
-                if (!canClearAgentSettings() || !operationsEnabled()) { done.accept(new IOException(ui.t("Chat session changed. Try again."))); return; }
-                acpConfig.clearSettings(done);
             }
             public boolean canArchive() { return canManage() && current() != null && !NativeAgentPresentation.isACP(current().optString("backend")); }
             public boolean canDelete() {
@@ -4983,13 +4987,8 @@ public final class MainActivity extends Activity {
                         if (!scope.equals(acpReadScope())) { done.accept(new IOException(ui.t("Chat session changed. Try again."))); return; }
                         acpConfig.configure(settings, partition, done);
                     }
-                    public void resetDraft(java.util.function.Consumer<Exception> done) {
-                        if (!scope.equals(acpReadScope()) || !acpConfig.canConfigure()) { done.accept(new IOException(ui.t("Chat session changed. Try again."))); return; }
-                        acpConfig.clearDrafts(partition, false); updateComposer(); done.accept(null);
-                    }
                     public void resetDraft(String id, java.util.function.Consumer<Exception> done) {
-                        if (!scope.equals(acpReadScope()) || !acpConfig.canConfigure()
-                                || (!NativeAcpConfig.editable(currentACPState(), acpConfig.directory) && !acpConfig.missingChoices(partition).has(id))) {
+                        if (!scope.equals(acpReadScope()) || !acpConfig.canConfigure()) {
                             done.accept(new IOException(ui.t("Chat session changed. Try again."))); return;
                         }
                         JSONObject settings = NativeChatState.copy(acpConfig.choices()); settings.remove(id);
@@ -5012,9 +5011,8 @@ public final class MainActivity extends Activity {
     }
 
     private void bindACPMenu(NativeAgentConfigMenu menu, NativeAcpConfig.Partition partition) {
-        menu.bind(currentACPState(), acpConfig.directory, acpConfig.choices(), acpConfig.missingChoices(partition),
-                acpConfig.directoryLoading, acpConfig.directoryError, acpConfig.canConfigure());
-        menu.draftStale(acpConfig.stale(partition));
+        menu.bind(currentACPState(), acpConfig.directory, acpConfig.choices(),
+                acpConfig.directoryLoading || acpConfig.pending(), acpConfig.directoryError, acpConfig.canConfigure());
     }
 
     private boolean canCreateInProject() {
@@ -5711,7 +5709,7 @@ public final class MainActivity extends Activity {
 
     private boolean canSendVoice() {
         if (meetingCapture.busyOnDevice() || !asrReady || !foreground || destroyed || settingsOpen || routeLoginRequired || client == null || composer == null
-                || !writable() || busy || delivering() || voiceSend != null || voiceRecorder != null || projectID.isEmpty()) return false;
+                || !writable() || busy || delivering() || voiceSend != null || voiceConfigRead != null || voiceRecorder != null || projectID.isEmpty()) return false;
         if (remoteAgents != null && remoteAgents.targeted()) return false;
         JSONObject active = NativeChatState.runningTurn(chat);
         return active != null ? !chatID.isEmpty() && pendingSend == null && !active.optString("id").startsWith("pending-")
@@ -5868,30 +5866,104 @@ public final class MainActivity extends Activity {
                 "发送状态未知，消息可能已送达，不会自动重发。");
     }
 
+    private boolean editedVoiceConfig(Draft origin, VoiceDraft voice) {
+        NativeAcpConfigController.DraftScope current = acpConfig.draftScope();
+        return voice.configScope != null && voice.options.backend().equals(backend)
+                && (voice.targetChatID.equals(chatID) || chatID.isEmpty() && voice.createdChat != null)
+                && NativeAcpConfigController.DraftChoices.adoptionMatches(voice.configScope.context(), acpReadScope().context())
+                && voice.configScope.catalogScope().equals(current.catalogScope())
+                && origin.acp.edits(current) > voice.configEdits;
+    }
+
+    private void cancelVoiceConfigRead() {
+        if (voiceConfigRead != null) voiceConfigRead.cancel();
+        voiceConfigRead = null;
+        if (voiceConfigTimeout != null) main.removeCallbacks(voiceConfigTimeout);
+        voiceConfigTimeout = null;
+    }
+
+    /** 所有录音重试读取捕获的聊天和后端目录，不使用另一输入框的目录。 */
+    private boolean readVoiceConfig(Draft origin, VoiceDraft voice) {
+        VoiceOptions options = voice.options;
+        if (!canReadACPDirectory(options.backend()) || !projectID.equals(voice.configScope.group().projectID())) {
+            goalError = ui.t("Could not load agent settings"); updateComposer(); return false;
+        }
+        final Client captured = client;
+        final int token = generation;
+        final String server = serverProfiles.selected, owner = user.optString("id");
+        final NativeGoalRequest selection = new NativeGoalRequest(authEpoch, selectionEpoch, selectionKey(), "");
+        String path = "/api/agents/config?project_id=" + Uri.encode(projectID) + "&backend=" + Uri.encode(options.backend())
+                + (voice.targetChatID.isEmpty() ? "" : "&chat_id=" + Uri.encode(voice.targetChatID));
+        final spoolnet.ReadRequest read = captured.newRead(path, csrf, locale());
+        voiceConfigRead = read;
+        voiceConfigTimeout = () -> {
+            if (voiceConfigRead != read) return;
+            cancelVoiceConfigRead();
+            if (selection.current(authEpoch, selectionEpoch, selectionKey()) && origin == draft()) {
+                goalError = ui.t("Could not load agent settings"); updateComposer();
+            }
+        };
+        main.postDelayed(voiceConfigTimeout, 25000); updateComposer();
+        io.execute(() -> {
+            JSONObject catalog = null; Exception failure = null;
+            try {
+                catalog = NativeAcpConfig.validateDirectoryResponse(decodeResponse(read.run()));
+                boolean changedScope = !voice.configScope.catalogScope().isEmpty() && !catalog.optString("scope").isEmpty()
+                        && !voice.configScope.catalogScope().equals(catalog.optString("scope"));
+                if (!NativeAcpConfig.schemaKnown(null, catalog) && !changedScope) throw new IOException(ui.t("Could not load agent settings"));
+            } catch (Exception error) { failure = error; }
+            final JSONObject loaded = catalog; final Exception error = failure;
+            main.post(() -> {
+                if (voiceConfigRead != read) return;
+                cancelVoiceConfigRead();
+                if (destroyed || token != generation || client != captured || user == null || !owner.equals(user.optString("id"))
+                        || !server.equals(serverProfiles.selected) || !selection.current(authEpoch, selectionEpoch, selectionKey())
+                        || origin != draft() || !origin.failedVoices.contains(voice)) { updateComposer(); return; }
+                if (error != null) {
+                    if (error instanceof ApiFailure && ((ApiFailure) error).status == 401) { expire(); return; }
+                    goalError = ui.t("Could not load agent settings"); updateComposer(); return;
+                }
+                if (submitVoice(origin, voice, loaded)) renderChat(); else updateComposer();
+            });
+        });
+        return true;
+    }
+
     private boolean submitVoice(Draft origin, VoiceDraft voice) {
+        return submitVoice(origin, voice, null);
+    }
+
+    private boolean submitVoice(Draft origin, VoiceDraft voice, JSONObject retryCatalog) {
         if (origin != draft() || !canSendVoice()) return false;
         final JSONObject active = NativeChatState.runningTurn(chat);
-        boolean reuseUnadopted = chatID.isEmpty() && voice.unadoptedChatOptions != null;
-        if (active == null && !reuseUnadopted && (acpConfig.stale() || acpConfig.invalidDraft())) {
-            goalError = ui.t("Agent settings changed. Choose settings again or use Agent default.");
-            updateComposer();
-            return false;
+        boolean retry = voice.options != null;
+        if (!retry) {
+            voice.configScope = acpConfig.draftScope();
+            voice.options = new VoiceOptions(active == null ? backend : chat.optString("backend", backend), model, effort, permission,
+                    NativeChatState.copy(acpConfig.choices()));
+            voice.configEdits = origin.acp.edits(voice.configScope);
+            voice.targetChatID = chatID;
+            voice.queued = active != null;
+            voice.queuedTurnID = active == null ? "" : active.optString("id");
+        }
+        if (!retry && !voice.queued && (acpConfig.pending() || acpConfig.stale() || acpConfig.invalidDraft())) {
+            goalError = ui.t(acpConfig.pending() ? "Loading agent settings…" : "Agent settings changed. Choose settings again or use Agent default.");
+            updateComposer(); return false;
         }
         final String pid = projectID, owner = user.optString("id"), auth = csrf, loc = locale();
         final String destination = selectionKey();
-        final JSONObject configChoices = reuseUnadopted
-                ? NativeChatState.copy(voice.unadoptedChatOptions.configOptions())
-                : NativeChatState.copy(acpConfig.choices());
-        final NativeAcpConfigController.DraftScope configScope = acpConfig.draftScope();
-        final VoiceOptions options = reuseUnadopted ? voice.unadoptedChatOptions
-                : new VoiceOptions(active == null ? backend : chat.optString("backend", backend), model, effort, permission, configChoices);
-        if (active == null && !guardModelBackend(options.backend())) return false;
-        if (NativeAgentPresentation.isACP(options.backend())
-                && !NativeAcpConfig.invalidChoices(currentACPState(options.backend()), acpConfig.directory, configChoices).isEmpty()) {
-            goalError = ui.t("Agent settings changed. Choose settings again or use Agent default.");
-            updateComposer();
-            return false;
-        }
+        boolean useEditedConfig = retry && editedVoiceConfig(origin, voice);
+        final NativeAcpConfigController.DraftScope configScope = useEditedConfig ? acpConfig.draftScope() : voice.configScope;
+        JSONObject selectedConfig = useEditedConfig ? NativeChatState.copy(acpConfig.choices()) : NativeChatState.copy(voice.options.configOptions());
+        String targetBackend = voice.options.backend();
+        if (retry && NativeAgentPresentation.isACP(targetBackend) && selectedConfig.length() > 0 && retryCatalog == null)
+            return readVoiceConfig(origin, voice);
+        boolean changedFingerprint = retryCatalog != null && !voice.configScope.catalogScope().isEmpty()
+                && !retryCatalog.optString("scope").isEmpty() && !voice.configScope.catalogScope().equals(retryCatalog.optString("scope"));
+        final JSONObject configChoices = changedFingerprint ? new JSONObject()
+                : NativeAcpConfig.normalizedChoices(retry ? null : currentACPState(targetBackend), retryCatalog, selectedConfig);
+        final VoiceOptions options = new VoiceOptions(targetBackend, voice.options.model(), voice.options.effort(), voice.options.permission(), configChoices);
+        if (!retry && !voice.queued && !guardModelBackend(options.backend())) return false;
         final Client captured = client;
         final int token = generation, session = authEpoch;
         final String invalidResponse = ui.t("The server returned an invalid response");
@@ -5908,12 +5980,12 @@ public final class MainActivity extends Activity {
             NativeChatState.put(payload, "config_options", NativeChatState.copy(configChoices));
         String server = serverProfiles.selected;
         final JSONObject creation = createChatPayload(pid, options.backend(), origin);
-        NativeSubmission<Attachment> submission = active == null
-                ? new NativeSubmission<>(session, destination, chatID, voice.message, voice.files, voice.kanbanThreads, voice.contextThreads) : null;
-        Delivery delivery = active == null ? null : new Delivery(voice.id, server, owner, chatID, active.optString("id"),
+        NativeSubmission<Attachment> submission = !voice.queued
+                ? new NativeSubmission<>(session, destination, voice.targetChatID, voice.message, voice.files, voice.kanbanThreads, voice.contextThreads) : null;
+        Delivery delivery = !voice.queued ? null : new Delivery(voice.id, server, owner, voice.targetChatID, voice.queuedTurnID,
                 voice.message, voice.files, false, optimisticVoice, recorded.localFile);
         if (delivery != null) delivery.kanbanThreads = voice.kanbanThreads;
-        VoiceSend sending = new VoiceSend(voice, origin, pid, server, owner, destination, submission, delivery, chat, configChoices, configScope);
+        VoiceSend sending = new VoiceSend(voice, origin, pid, server, owner, destination, submission, delivery, chat, configChoices, configScope, retry);
         voiceSend = sending;
         origin.failedVoices.remove(voice);
         if (recorded.localFile != null) localVoiceFiles.put(voiceID, recorded.localFile);
@@ -5959,7 +6031,7 @@ public final class MainActivity extends Activity {
                 postVoiceResult(sending, token, session, () -> failVoiceSend(sending, error));
             }
         });
-        if (!chatID.isEmpty()) upload.accept(chatID);
+        if (!voice.targetChatID.isEmpty() && !chatID.isEmpty()) upload.accept(voice.targetChatID);
         else if (voice.createdChat != null) {
             postVoiceResult(sending, token, session, () -> {
                 adoptVoiceChat(sending, voice.createdChat, options);
@@ -6013,14 +6085,11 @@ public final class MainActivity extends Activity {
         if (!ownsVoiceDraft(sending)) return;
         sending.voice.createdChat = created;
         String id = created.optString("id");
+        sending.voice.targetChatID = id;
         chats = containsChat(chats, id) ? NativeChatState.reconcileList(chats, created) : chats.put(created);
         // A background creation keeps the recording in the original new-chat draft. A retry
         // targets the same server chat with the same options, even if this draft's choices changed.
-        if (!currentVoiceDraft(sending)) {
-            sending.voice.unadoptedChatOptions = options;
-            return;
-        }
-        sending.voice.unadoptedChatOptions = null;
+        if (!currentVoiceDraft(sending)) return;
         captureDraft();
         drafts.remove(sending.destination);
         if (remoteAgents != null) remoteAgents.adoptChat(id);
@@ -6032,11 +6101,14 @@ public final class MainActivity extends Activity {
         }
         sending.destination = chatID = id;
         sending.submission.adopt(id);
+        backend = options.backend(); model = options.model(); effort = options.effort(); permission = options.permission();
         ++selectionEpoch;
         chat = NativeChatState.adoptCreated(chat, created);
         NativeChatState.put(chat, "can_control", created.optBoolean("can_control", true));
         if (sending.configChoices.length() > 0)
             sending.draft.acp.adopt(sending.configScope, acpConfig.draftScope(), sending.configChoices);
+        sending.voice.configScope = new NativeAcpConfigController.DraftScope(acpReadScope().context(), sending.configScope.catalogScope());
+        sending.voice.configEdits = sending.draft.acp.edits(sending.voice.configScope);
         renderChat(); startChat();
     }
 
@@ -6074,7 +6146,7 @@ public final class MainActivity extends Activity {
                 composer.setText(draft().text); renderFiles();
             }
             chat = NativeChatState.reconcile(chat, result);
-            if (sending.configChoices.length() > 0) {
+            if (!sending.retry && sending.delivery == null && sending.configChoices.length() > 0) {
                 acpConfig.clearSubmitted(sending.draft.acp, sending.configScope, sending.configChoices);
                 NativeAcpConfigController.DraftScope nextScope = acpConfig.draftScope();
                 if (!sending.configScope.equals(nextScope))
@@ -6083,7 +6155,7 @@ public final class MainActivity extends Activity {
             renderChat();
             startChat();
         } else {
-            if (ownsVoiceDraft(sending) && sending.configChoices.length() > 0)
+            if (!sending.retry && sending.delivery == null && ownsVoiceDraft(sending) && sending.configChoices.length() > 0)
                 acpConfig.clearSubmitted(sending.draft.acp, sending.configScope, sending.configChoices);
             updateComposer();
         }
@@ -6129,6 +6201,7 @@ public final class MainActivity extends Activity {
     }
 
     private void interruptVoiceSend() {
+        cancelVoiceConfigRead();
         resetVoiceInput();
         closeVoiceQueueEditor();
         resetVoicePlayer();
@@ -6139,6 +6212,7 @@ public final class MainActivity extends Activity {
     }
 
     private void discardVoiceSends() {
+        cancelVoiceConfigRead();
         if (voiceSend != null) {
             VoiceSend sending = voiceSend;
             finishVoiceSend(sending);
@@ -6296,8 +6370,8 @@ public final class MainActivity extends Activity {
             return;
         }
         if (voiceClip != null) {
-            if (activeTurn == null && (acpConfig.stale() || acpConfig.invalidDraft())) {
-                goalError = ui.t("Agent settings changed. Choose settings again or use Agent default.");
+            if (activeTurn == null && (acpConfig.pending() || acpConfig.stale() || acpConfig.invalidDraft())) {
+                goalError = ui.t(acpConfig.pending() ? "Loading agent settings…" : "Agent settings changed. Choose settings again or use Agent default.");
                 updateComposer();
                 return;
             }
@@ -6343,7 +6417,7 @@ public final class MainActivity extends Activity {
         captureDraft();
         final Draft submitted = draft();
         if (NativeGoalCommand.trim(submitted.text).isEmpty() && submitted.files.isEmpty()) return;
-        if (acpConfig.stale() || acpConfig.invalidDraft()) { goalError = ui.t("Agent settings changed. Choose settings again or use Agent default."); updateComposer(); return; }
+        if (acpConfig.pending() || acpConfig.stale() || acpConfig.invalidDraft()) { goalError = ui.t(acpConfig.pending() ? "Loading agent settings…" : "Agent settings changed. Choose settings again or use Agent default."); updateComposer(); return; }
         if (!permissionReady()) {
             toast(new IOException(tr("Check project permissions before sending.", "请先检查项目权限。")));
             loadPermissions();

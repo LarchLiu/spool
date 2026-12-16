@@ -183,8 +183,9 @@ test("浏览 ACP 缓存不切换 Agent，选择模型一步带入草稿，权限
     if (directoryFailed) return route.fulfill({status:503,contentType:"application/json",body:JSON.stringify({error:"Directory unavailable"})});
     if (directoryUnavailable) return route.fulfill({contentType:"application/json",body:JSON.stringify({source:"unavailable",config_options:[]})});
     if (slow && project === "project-a") await new Promise(resolve => { release = resolve; });
-    const options = chat ? cachedOptions.map(option => ({...option, current_value: option.id === "model" ? "alpha" : option.id === "mode" ? "default" : option.type === "boolean" ? true : option.id === "speed" ? "normal" : "low"})) : cachedOptions;
-    await route.fulfill({contentType:"application/json",body:JSON.stringify({source:chat ? "confirmed" : "candidate",scope:chat || project,config_options:options})}).catch(() => {});
+    const confirmed = !!chat || project === "guard-stale";
+    const options = confirmed ? cachedOptions.filter(option => project !== "guard-stale" || option.id !== "guard").map(option => ({...option, current_value: option.id === "model" ? "alpha" : option.id === "mode" ? "default" : option.type === "boolean" ? true : option.id === "speed" ? "normal" : "low"})) : cachedOptions;
+    await route.fulfill({contentType:"application/json",body:JSON.stringify({source:confirmed ? "confirmed" : "candidate",scope:chat || project,config_options:options})}).catch(() => {});
   });
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/preview`);
   const open = () => page.getByRole("button", {name:"Choose agent and model",exact:true}).click();
@@ -263,7 +264,8 @@ test("浏览 ACP 缓存不切换 Agent，选择模型一步带入草稿，权限
   for (const preserveOptions of [false, true]) {
     await page.evaluate(() => window.live());
     await page.evaluate(preserve => window.preparationFailed(preserve), preserveOptions);
-    await page.getByRole("radio", {name:preserveOptions ? "Live Alpha" : "Cached Beta",exact:true}).waitFor();
+    await page.getByRole("radio", {name:"Cached Beta",exact:true}).waitFor();
+    assert.equal(await page.getByRole("radio", {name:"Live Alpha",exact:true}).count(),0,"可信候选目录优先于失败旧AgentState");
     assert.equal(await page.getByText("ACP preparation failed", {exact:true}).count(), 0);
     assert.equal(await page.getByRole("button", {name:"Retry",exact:true}).count(), 0);
     await page.getByRole("button", {name:"Permissions: Plan mode",exact:true}).click();
@@ -280,17 +282,18 @@ test("浏览 ACP 缓存不切换 Agent，选择模型一步带入草稿，权限
   directoryFailed = false;
   await directoryError.getByRole("button", {name:"Retry",exact:true}).click();
   await directoryError.waitFor({state:"detached"});
-  // 权限 ID 从目录消失后仍按记录的分区撤回，模型默认不能吞掉权限草稿。
+  // 可信目录删除权限 ID 后自动清理，不增加专门恢复按钮。
   await page.getByRole('button', {name:'Permissions: Plan mode',exact:true}).click();
   await page.getByRole('group', {name:'Guard',exact:true}).getByRole('radio', {name:'Off',exact:true}).click();
   assert.equal(JSON.parse(await page.locator('#sections').textContent()).guard, 'permission');
   await page.evaluate(() => window.staleGuard()); await open();
-  await page.locator('.agent-model-list').getByRole('button', {name:'Agent default',exact:true}).click();
-  assert.deepEqual(JSON.parse(await page.locator('#draft').textContent()), {mode:'plan',guard:false});
-  assert.equal(JSON.parse(await page.locator('#sections').textContent()).guard, 'permission');
+  await page.waitForFunction(() => document.querySelector('#draft').textContent === '{}');
+  assert.equal(JSON.parse(await page.locator('#sections').textContent()).guard, undefined);
+  assert.equal(await page.locator('.agent-model-list').getByRole('button', {name:'Agent default',exact:true}).count(), 0);
   await page.getByRole('button', {name:'Permissions: Default mode',exact:true}).click();
-  await page.getByRole('region', {name:'Permissions',exact:true}).getByRole('button', {name:'Clear selection',exact:true}).click();
-  assert.deepEqual(JSON.parse(await page.locator('#draft').textContent()), {});
+  assert.equal(await page.getByRole('region', {name:'Permissions',exact:true}).getByRole('button', {name:'Clear selection',exact:true}).count(), 0);
+  await page.getByRole('radio', {name:'Plan mode',exact:true}).click();
+  assert.deepEqual(JSON.parse(await page.locator('#draft').textContent()), {mode:'plan'});
   // 旧 ACP 草稿＋冷目录或读取失败时，默认入口仍能实际切换后端并清除旧选择。
   for (const failure of ['unavailable', 'error']) {
     directoryUnavailable = failure === 'unavailable'; directoryFailed = failure === 'error';
@@ -340,6 +343,8 @@ test("ACP preview 复用请求及目标草稿，clear/reset按ID清理且拒绝�
     import {createElement as h,useState} from "react";
     import {createRoot} from "react-dom/client";
     import {useACPConfig,useACPConfigPreview} from "/src/use-acp-config.ts";
+    import {optionalACPConfigOptions} from "/src/acp-config.ts";
+    import {api} from "/src/api.ts";
     const agent = {backend:"acp:antigravity",enabled:true,installed:true,version:"v1",capabilities:{config_catalog:true}};
     const request = async (path,body,signal) => {
       if (body !== undefined) throw new Error("Unexpected write");
@@ -354,6 +359,7 @@ test("ACP preview 复用请求及目标草稿，clear/reset按ID清理且拒绝�
       const preview = useACPConfigPreview(config.preview,agent,()=>setChosen(value=>value+1));
       window.actions = {setWritable,setChat,setChatID,setDraft,
         change:values=>preview.change(values),clear:()=>preview.clear(),reset:ids=>preview.resetDraft(ids),retry:()=>preview.retry(),
+        send:()=>api("/preview-message",optionalACPConfigOptions(agent.backend,draft)),
         direct:source=>config.preview.choose(agent,{source,scope:"catalog",config_options:source === "unavailable" ? [] : ${JSON.stringify(cachedOptions)}.map(option=>({...option,current_value:source === "candidate" ? null : option.type === "boolean" ? true : option.options[0].value}))},{model:"alpha"})};
       return h("output",{id:"snapshot"},JSON.stringify({draft:draft?.values||{},choices:preview.choices,source:preview.source,editable:preview.editable,chosen}));
     }
@@ -374,11 +380,14 @@ test("ACP preview 复用请求及目标草稿，clear/reset按ID清理且拒绝�
   page.on("pageerror",error=>errors.push(error.message));
   await page.route("**/intercept/agents/config?**",async route=>{
     reads.push(route.request().url());
-    const options = source === "candidate" ? cachedOptions : cachedOptions.map(option=>({...option,current_value:option.type === "boolean" ? true : option.options[0].value}));
+    const schema = [...cachedOptions, ...["__proto__", "constructor", "toString"].map(id=>({id,name:id,category:"permission",type:"boolean",current_value:null}))];
+    const options = source === "candidate" ? schema : schema.map(option=>({...option,current_value:option.type === "boolean" ? true : option.options[0].value}));
     await route.fulfill({contentType:"application/json",body:JSON.stringify({source,scope:"catalog",config_options:options})});
   });
+  const sent = [];
+  await page.route("**/api/preview-message",async route=>{sent.push(route.request().postDataJSON());await route.fulfill({contentType:"application/json",body:"{}"});});
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/boundaries`);
-  const snapshot = ()=>page.locator("#snapshot").evaluate(element=>JSON.parse(element.textContent));
+  const snapshot = async ()=>JSON.parse(await page.locator("#snapshot").textContent());
   await page.waitForFunction(()=>JSON.parse(document.querySelector("#snapshot").textContent).editable);
   assert.equal(reads.length,1,"preview只使用注入的request，不回退默认api");
   assert.deepEqual((await snapshot()).choices,{model:"beta",guard:false,speed:"fast",custom:false});
@@ -395,6 +404,13 @@ test("ACP preview 复用请求及目标草稿，clear/reset按ID清理且拒绝�
   assert.equal(await page.evaluate(()=>window.actions.change({custom:false})),true);
   assert.equal(await page.evaluate(()=>window.actions.change({})),true);
   assert.deepEqual((await snapshot()).draft,{});
+  const special = Object.fromEntries(["__proto__","constructor","toString"].map(id=>[id,false]));
+  assert.equal(await page.evaluate(values=>window.actions.change(JSON.parse(values)),JSON.stringify(special)),true);
+  assert.deepEqual((await snapshot()).draft,special);
+  await page.evaluate(()=>window.actions.send());
+  assert.deepEqual(sent,[{config_options:special}],"preview特殊ID与false作为own key进入真实JSON请求");
+  for(const id of Object.keys(special)) assert.equal(Object.hasOwn(sent[0].config_options,id),true);
+  await page.evaluate(()=>window.actions.reset());
   for (const invalidSource of ["unavailable","confirmed"]) {
     assert.equal(await page.evaluate(value=>window.actions.direct(value),invalidSource),false);
   }

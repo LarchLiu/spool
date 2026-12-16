@@ -137,14 +137,15 @@ test("配置保存导航取消会释放入口，旧请求不能覆盖新请求�
     const reads = await page.evaluate(() => window.reads.length);
     await page.evaluate(patch => window.configure(patch), patch);
     await page.waitForFunction(count => window.reads.length > count, reads);
-    await page.waitForFunction(() => JSON.parse(document.querySelector('[data-testid="state"]').textContent).stale);
+    await page.waitForFunction(() => !JSON.parse(document.querySelector('[data-testid="state"]').textContent).draft);
+    assert.equal((await state()).stale, false);
     assert.deepEqual((await state()).choices, {});
-    assert.equal((await state()).draft.values.model, "next", "保留可清除的旧草稿，但不应用它");
     await saving.click();
     assert.equal((await state()).stale, false);
   }
   await page.evaluate(() => { window.catalogScope = "source-b"; window.dispatchEvent(new Event("focus")); });
-  await page.waitForFunction(() => JSON.parse(document.querySelector('[data-testid="state"]').textContent).stale);
+  await page.waitForFunction(() => !JSON.parse(document.querySelector('[data-testid="state"]').textContent).draft);
+  assert.equal((await state()).stale, false);
   assert.deepEqual((await state()).choices, {});
   await page.getByRole("button", { name: "Chat options: Local chat", exact: true }).click();
   await page.getByRole("menu", { name: "Chat options" }).waitFor();

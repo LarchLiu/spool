@@ -33,8 +33,12 @@ export function acpConfigBaseScope(scope: string, projectID: string, backend: Ba
 
 export function adoptACPConfigSelection(selection: ACPConfigSelection | undefined, backend: Backend,
   draftScope: string, catalogScope: string | undefined, identity: string, chatID: string): ACPConfigSelection | undefined {
-  if (!selection || selection.backend !== backend || selection.scope !== draftScope || !catalogScope || !chatID) return selection;
-  return { ...selection, adoption: { identity, chatID, catalogScope } };
+  if (!selection || selection.backend !== backend || !chatID) return selection;
+  const sameContext = selection.scope === draftScope || selection.scope?.includes("\0") && draftScope.includes("\0") &&
+    selection.scope.slice(0, selection.scope.lastIndexOf("\0") + 1) === draftScope.slice(0, draftScope.lastIndexOf("\0") + 1) &&
+    acpConfigScopesMatch(selection.scope, draftScope);
+  if (!sameContext) return selection;
+  return { ...selection, adoption: { identity, chatID, catalogScope: catalogScope || acpConfigScopeFingerprint(selection.scope) } };
 }
 
 // 聊天身份接管不改变目录授权；新目录响应必须确认原服务端指纹。
@@ -42,11 +46,17 @@ export function resolveACPConfigSelection(selection: ACPConfigSelection | undefi
   draftScope: string, identity: string, chatID: string, catalog: ACPConfigCatalog | undefined) {
   const adoption = selection?.backend === backend ? selection.adoption : undefined;
   const adopting = !!adoption && adoption.identity === identity && adoption.chatID === chatID;
-  const pending = adopting && !catalog;
-  const resolved = adopting && catalog?.source !== "unavailable" && catalog?.scope === adoption.catalogScope && selection?.scope !== draftScope
-    ? { ...selection!, scope: draftScope } : selection;
+  const fingerprint = catalog?.scope || "";
+  const previousFingerprint = adopting ? adoption.catalogScope : acpConfigScopeFingerprint(selection?.scope);
+  const changed = !!previousFingerprint && !!fingerprint && previousFingerprint !== fingerprint;
+  const pending = adopting && !changed && (!catalog || catalog.source === "unavailable");
+  // 老服务端可不返回 scope；可信 schema 到达即可完成接管，不能把缺失指纹当成变更。
+  const targetScope = !fingerprint && draftScope.endsWith("\0") ? draftScope + previousFingerprint : draftScope;
+  const resolved = adopting && catalog && catalog.source !== "unavailable" && !changed && selection?.scope !== targetScope
+    ? { ...selection!, scope: targetScope } : selection;
   return { selection: resolved, pending,
-    stale: !pending && resolved?.backend === backend && !!resolved.scope && resolved.scope !== draftScope };
+    stale: !pending && resolved?.backend === backend && !!resolved.scope && resolved.scope !== draftScope &&
+      (changed || !!adoption && !adopting || !acpConfigScopesMatch(resolved.scope, draftScope)) };
 }
 
 export type ACPConfigSection = "model" | "permission" | "other";
@@ -76,7 +86,9 @@ export function acpConfigDraftSections(backend: string, options: ACPConfigOption
   previous: ACPConfigSelection["sections"] = {}) {
   return Object.fromEntries(Object.keys(values).map(id => {
     const option = options.find(option => option.id === id);
-    return [id, previous[id] || (option && acpConfigSection(backend, option) === "permission" ? "permission" : "model")];
+    const recorded = Object.hasOwn(previous, id) ? previous[id] : undefined;
+    return [id, option ? acpConfigSection(backend, option) === "permission" ? "permission" : "model"
+      : recorded === "permission" ? "permission" : "model"];
   })) as NonNullable<ACPConfigSelection["sections"]>;
 }
 
@@ -88,15 +100,31 @@ export function invalidACPConfigIDs(options: ACPConfigOption[], values: Record<s
   });
 }
 
-export function acpConfigResetIDs(backend: string, options: ACPConfigOption[], draftIDs: readonly string[], section: "model" | "permission",
-  sections: ACPConfigSelection["sections"] = {}) {
-  const ids = new Set(acpConfigOptions(backend, options, section).map(option => option.id));
-  for (const id of draftIDs) {
-    const option = options.find(option => option.id === id) || { id, name: id, type: "unknown", current_value: null };
-    const recorded = sections[id] || (acpConfigSection(backend, option) === "permission" ? "permission" : "model");
-    if (recorded === section) ids.add(id); else ids.delete(id);
-  }
-  return [...ids];
+export function acpConfigScopeFingerprint(scope?: string) {
+  return scope?.slice(scope.lastIndexOf("\0") + 1) || "";
+}
+
+export function acpConfigScopesMatch(previous?: string, next?: string) {
+  const before = acpConfigScopeFingerprint(previous), after = acpConfigScopeFingerprint(next);
+  return !before || !after || before === after;
+}
+
+// 只根据目标作用域的可信目录清理本地覆盖；未知目录不能当成空目录。
+export function normalizeACPConfigSelection(selection: ACPConfigSelection | undefined, backend: Backend,
+  scope: string, options: ACPConfigOption[] | undefined, initialScope?: string): ACPConfigSelection | undefined {
+  if (!selection || selection.backend !== backend) return selection;
+  if (selection.scope && initialScope && !selection.scope.startsWith(initialScope) && selection.scope !== scope) return undefined;
+  if (!acpConfigScopesMatch(selection.scope, scope)) return undefined;
+  if (!options) return selection;
+  const invalid = new Set(invalidACPConfigIDs(options, selection.values));
+  const values = Object.fromEntries(Object.entries(selection.values).filter(([id]) => !invalid.has(id)));
+  if (!Object.keys(values).length) return undefined;
+  const sections = acpConfigDraftSections(backend, options, values, selection.sections);
+  const nextScope = !acpConfigScopeFingerprint(scope) && scope.endsWith("\0") ? scope + acpConfigScopeFingerprint(selection.scope) : scope;
+  const unchanged = !invalid.size && selection.scope === nextScope && selection.sections
+    && Object.keys(selection.sections).length === Object.keys(sections).length
+    && Object.entries(sections).every(([id, section]) => Object.hasOwn(selection.sections!, id) && selection.sections![id] === section);
+  return unchanged ? selection : { ...selection, scope: nextScope, values, sections };
 }
 
 export function optionalACPConfigOptions(backend: Backend, selection?: ACPConfigSelection) {

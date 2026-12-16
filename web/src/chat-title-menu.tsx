@@ -8,7 +8,6 @@ import {
   Pin,
   PinOff,
   RefreshCw,
-  Settings2,
   Trash2,
   X,
 } from "lucide-react";
@@ -29,7 +28,6 @@ type ChatActionProps = {
   canRename?: boolean;
   canArchive?: boolean;
   onPrepareAgent?: () => Promise<void>;
-  onClearAgentSettings?: () => Promise<void>;
   agentActionDisabled?: boolean;
   tooltipSide?: "below" | "right";
   tooltipSession?: ChatTitleTooltipSession;
@@ -79,7 +77,6 @@ export function ChatActionMenu({
   canRename = canManage,
   canArchive = canManage,
   onPrepareAgent,
-  onClearAgentSettings,
   agentActionDisabled = false,
   tooltipSide,
   tooltipSession,
@@ -199,15 +196,12 @@ export function ChatActionMenu({
             )}
             {t(pinned ? "Unpin chat" : "Pin chat")}
           </button>
-          {canManage && (onPrepareAgent || onClearAgentSettings) && <div className="chat-title-menu-separator" role="separator" />}
+          {canManage && onPrepareAgent && <div className="chat-title-menu-separator" role="separator" />}
           {canManage && onPrepareAgent && <button type="button" role="menuitem" disabled={busy || agentActionDisabled}
             aria-busy={agentBusy} title={t("Prepare creates or resumes an agent session.")}
             onClick={() => void agentAction(onPrepareAgent)}>
             <RefreshCw size={15} aria-hidden="true" /><span>{t("Prepare agent")}<small className="chat-agent-action-description">{t("Prepare creates or resumes an agent session.")}</small></span>
           </button>}
-          {canManage && onClearAgentSettings && <button type="button" role="menuitem" disabled={busy || agentActionDisabled}
-            aria-busy={agentBusy}
-            onClick={() => void agentAction(onClearAgentSettings)}><Settings2 size={15} aria-hidden="true" />{t("Clear saved agent settings")}</button>}
           {(canArchive || canDelete) && (
             <div className="chat-title-menu-separator" role="separator" />
           )}

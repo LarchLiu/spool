@@ -55,7 +55,7 @@ public class MainActivityChatManagementTest {
         return menu;
     }
 
-    @Test public void acpPrepareAndClearAreExplicitChatMenuActionsNotComposerManagement() throws Exception {
+    @Test public void acpPrepareRemainsExplicitWithoutTechnicalClearActions() throws Exception {
         try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
             seed(h, "acp:antigravity"); h.set("backend", "acp:antigravity");
             h.set("agents", new JSONArray("[{backend:'acp:antigravity',enabled:true,installed:true,capabilities:{}}]"));
@@ -70,7 +70,7 @@ public class MainActivityChatManagementTest {
                 if ("Clear saved agent settings".contentEquals(item.getContentDescription() == null ? "" : item.getContentDescription())) clear = item;
                 assertNotEquals("Connect to Spool", item.getContentDescription()); assertNotEquals("Connection management", item.getContentDescription());
             }
-            assertNotNull(prepare); assertNotNull(clear); assertTrue(prepare.isEnabled());
+            assertNotNull(prepare); assertNull(clear); assertTrue(prepare.isEnabled());
             java.util.ArrayList<View> explanation = new java.util.ArrayList<>();
             prepare.findViewsWithText(explanation, "Prepare creates or resumes an agent session.", View.FIND_VIEWS_WITH_TEXT); assertFalse(explanation.isEmpty());
             assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty()); assertTrue(h.io.jobs.isEmpty());
@@ -79,12 +79,38 @@ public class MainActivityChatManagementTest {
             assertEquals("/api/chats/chat-one/agent", request.get(1)); assertEquals(0, new JSONObject(request.get(2)).length());
             assertEquals("Keep this message", h.composer().input.getText().toString()); assertEquals("chat-one", h.<String>get("chatID"));
             assertEquals(1, MainActivityGoalTest.ShadowClient.calls.size());
+            assertTrue(MainActivityGoalTest.ShadowClient.calls.stream().noneMatch(call -> call.get(1).endsWith("/agent/config")));
             chat.put("can_edit", false); h.call("updateComposer"); h.<NativeUi.Header>get("workspaceHeader").titleAction.performClick();
             menu = h.get("chatMenu");
             for (int i = 0; i < menu.popup.content.getChildCount(); i++) {
                 assertNotEquals("Prepare agent", menu.popup.content.getChildAt(i).getContentDescription());
                 assertNotEquals("Clear saved agent settings", menu.popup.content.getChildAt(i).getContentDescription());
             }
+        }
+    }
+
+    @Test public void explicitPrepareResolvesPendingAdoptionWithNegotiatedEmptySchema() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            seed(h, "acp:antigravity"); h.set("backend", "acp:antigravity");
+            h.set("agents", new JSONArray("[{backend:'acp:antigravity',enabled:true,installed:true,capabilities:{}}]"));
+            h.<JSONObject>get("chat").put("can_edit", true).put("agent_state", new JSONObject("{status:'failed',connected:false,capabilities:{config:true},config_options:[]}"));
+            NativeAcpConfigController controller = h.get("acpConfig");
+            Object draft = org.robolectric.util.ReflectionHelpers.callInstanceMethod(h.activity, "draft");
+            NativeAcpConfigController.DraftChoices store = org.robolectric.util.ReflectionHelpers.getField(draft, "acp");
+            store.adopt(controller.draftScope(), controller.draftScope(), new JSONObject("{flag:false}"));
+            h.composer().input.setText("Keep pending caption"); h.call("updateComposer"); assertTrue(controller.pending());
+            h.<NativeUi.Header>get("workspaceHeader").titleAction.performClick(); NativeChatMenu menu = h.get("chatMenu");
+            View prepare = null;
+            for (int i = 0; i < menu.popup.content.getChildCount(); i++) {
+                View row = menu.popup.content.getChildAt(i);
+                assertNotEquals("Clear saved agent settings", row.getContentDescription());
+                if ("Prepare agent".contentEquals(row.getContentDescription() == null ? "" : row.getContentDescription())) prepare = row;
+            }
+            assertNotNull(prepare); assertTrue(prepare.isEnabled()); prepare.performClick();
+            MainActivityGoalTest.ShadowClient.response = envelope(200, new JSONObject("{status:'ready',connected:true,capabilities:{config:false},config_options:[]}")); h.io.run();
+            assertFalse(controller.pending()); assertEquals(0, controller.choices().length());
+            assertEquals("Keep pending caption", h.composer().input.getText().toString());
+            assertEquals(1, MainActivityGoalTest.ShadowClient.calls.size()); assertEquals("/api/chats/chat-one/agent", MainActivityGoalTest.ShadowClient.calls.get(0).get(1));
         }
     }
 

@@ -140,14 +140,15 @@ func (a *App) queueWhileRunningContext(ctx context.Context, chat chatmodel.Sessi
 	if a.nativeCommandRunning(chat.ID) {
 		return true, fmt.Errorf("a native session command is running")
 	}
-	if a.activeTurns[chat.ID] == nil {
+	a.queueMu.Lock()
+	defer a.queueMu.Unlock()
+	// 空闲时也不能让明确排队的消息越过积压项；无积压则保留直接发送。
+	if a.activeTurns[chat.ID] == nil && (input.Delivery != "queue" || len(a.queues[chat.ID]) == 0) {
 		return false, nil
 	}
 	if command && !available {
 		return true, fmt.Errorf("Wait for the running response before using agent commands")
 	}
-	a.queueMu.Lock()
-	defer a.queueMu.Unlock()
 	if len(a.queues[chat.ID]) >= maxQueuedMessages {
 		return true, fmt.Errorf("this chat already has %d queued messages", maxQueuedMessages)
 	}

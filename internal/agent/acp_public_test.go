@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -79,6 +80,99 @@ func TestACPPublicUnsupportedDynamicOptionsNeverPrompt(t *testing.T) {
 		if fixtureCount(t, request, "initialize") != 1 || fixtureCount(t, request, "session/new") != 1 || fixtureCount(t, request, "session/prompt") != 0 {
 			t.Fatal("dynamic option validation skipped discovery or submitted a prompt")
 		}
+	}
+}
+
+func TestACPPublicInheritedConfigurationReconcilesBeforePrompt(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		saved    chatmodel.ACPConfigSettings
+		explicit chatmodel.ACPConfigSettings
+		invalid  []string
+		fast     bool
+	}{
+		{name: "仅移除失效项并保留false", saved: chatmodel.ACPConfigSettings{"gone": json.RawMessage(`"old"`), "model": json.RawMessage(`"removed"`), "effort": json.RawMessage(`"removed"`), "actual-speed-id": json.RawMessage(`false`)}, invalid: []string{"effort", "gone", "model"}},
+		{name: "无效类型只修复继承项", saved: chatmodel.ACPConfigSettings{"actual-speed-id": json.RawMessage(`"invalid"`)}, invalid: []string{"actual-speed-id"}, fast: true},
+		{name: "本次有效选择覆盖旧值", saved: chatmodel.ACPConfigSettings{"gone": json.RawMessage(`false`), "actual-speed-id": json.RawMessage(`"invalid"`)}, explicit: chatmodel.ACPConfigSettings{"actual-speed-id": json.RawMessage(`false`)}, invalid: []string{"gone"}},
+		{name: "显式空对象不重新应用旧覆盖", saved: chatmodel.ACPConfigSettings{"actual-speed-id": json.RawMessage(`false`)}, explicit: chatmodel.ACPConfigSettings{}, fast: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			request, profile := acpPublicFixture(t)
+			request.ACPConfigDefaults, request.ACPConfigOptions = test.saved, test.explicit
+			called := 0
+			request.ReconcileACPConfig = func(ctx context.Context, invalid []string) error {
+				called++
+				if ctx.Err() != nil || fixtureCount(t, request, "session/prompt") != 0 {
+					t.Fatal("协调必须在有效准入之后、prompt 之前")
+				}
+				slices.Sort(invalid)
+				if !slices.Equal(invalid, test.invalid) {
+					t.Fatalf("invalid=%v want=%v", invalid, test.invalid)
+				}
+				return nil
+			}
+			runner := acpTestRunner(t, profile)
+			result, err := runner.Run(t.Context(), request, nil)
+			if err != nil || called != 1 || fixtureCount(t, request, "session/prompt") != 1 {
+				t.Fatalf("result=%+v err=%v called=%d", result, err, called)
+			}
+			if result.ACPState == nil || result.ACPState.ConfigOptions[2].CurrentValue.Boolean != test.fast {
+				t.Fatal("有效配置或默认值被误改", result.ACPState)
+			}
+		})
+	}
+}
+
+func TestACPPublicInheritedConfigurationDoesNotHideExplicitOrProfileErrors(t *testing.T) {
+	for _, profileError := range []bool{false, true} {
+		t.Run(fmt.Sprint(profileError), func(t *testing.T) {
+			request, profile := acpPublicFixture(t)
+			request.ACPConfigDefaults = chatmodel.ACPConfigSettings{"gone": json.RawMessage(`false`)}
+			if profileError {
+				profile.SessionConfig = []acp.ConfigSetting{{ConfigID: "gone", Value: acp.BooleanValue(false)}}
+			} else {
+				request.ACPConfigOptions = chatmodel.ACPConfigSettings{"actual-speed-id": json.RawMessage(`"invalid"`)}
+			}
+			request.ReconcileACPConfig = func(context.Context, []string) error { t.Fatal("失败配置不能提交协调结果"); return nil }
+			if _, err := acpTestRunner(t, profile).Run(t.Context(), request, nil); err == nil || fixtureCount(t, request, "session/prompt") != 0 {
+				t.Fatal("显式配置/profile 校验被放宽", err)
+			}
+		})
+	}
+}
+
+func TestACPPublicConfigurationReconciliationFailureNeverPrompts(t *testing.T) {
+	for _, phase := range []string{"admission", "storage", "cancel", "prepare-operation"} {
+		t.Run(phase, func(t *testing.T) {
+			request, profile := acpPublicFixture(t)
+			request.ACPConfigDefaults = chatmodel.ACPConfigSettings{"gone": json.RawMessage(`false`)}
+			denied := errors.New("configuration write denied")
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			called := 0
+			request.ReconcileACPConfig = func(context.Context, []string) error {
+				called++
+				if phase == "cancel" {
+					cancel()
+					return nil
+				}
+				return denied
+			}
+			if phase == "admission" {
+				request.BeforeTranscript = func(context.Context) error { return denied }
+			}
+			if phase == "prepare-operation" {
+				request.acpPrepare = true
+				request.acpOperation = func(context.Context, *acpProcess) error { return denied }
+			}
+			_, err := acpTestRunner(t, profile).Run(ctx, request, nil)
+			if err == nil || fixtureCount(t, request, "session/prompt") != 0 {
+				t.Fatal("失败或取消后提交了 prompt", err)
+			}
+			if (phase == "admission" || phase == "prepare-operation") && called != 0 {
+				t.Fatal("准入/Prepare 操作失败前提前提交了配置")
+			}
+		})
 	}
 }
 
