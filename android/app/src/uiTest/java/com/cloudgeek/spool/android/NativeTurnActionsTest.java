@@ -43,7 +43,8 @@ public class NativeTurnActionsTest {
     }
 
     private TextView text(NativeTurnActions actions, int index) {
-        return (TextView) ((ViewGroup) actions.getChildAt(index)).getChildAt(1);
+        int offset = actions.getChildAt(0) instanceof NativeDisclosureRow ? 1 : 0;
+        return (TextView) ((ViewGroup) actions.getChildAt(index + offset)).getChildAt(1);
     }
 
     private void sameRows(View expected, View actual) {
@@ -60,6 +61,78 @@ public class NativeTurnActionsTest {
             ViewGroup a = (ViewGroup) expected, b = (ViewGroup) actual;
             assertEquals(a.getChildCount(), b.getChildCount());
             for (int i = 0; i < a.getChildCount(); i++) sameRows(a.getChildAt(i), b.getChildAt(i));
+        }
+    }
+
+    private JSONArray actions(int count) throws Exception {
+        JSONArray values = new JSONArray();
+        for (int i = 0; i < count; i++) values.put(action("action-" + i, "alice", "approve", "Record " + i, 1735787045000L + i * 60000L));
+        return values;
+    }
+
+    private void assertRecords(NativeTurnActions audit, int start, int count) {
+        for (int i = 0; i < count; i++) assertTrue(text(audit, i).getText().toString().contains("Record " + (start + i) + "  "));
+    }
+
+    @Test public void latestFiveRecordsExpandAndCollapseWithoutChangingTheAuditTrail() throws Exception {
+        try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
+            NativeUi ui = new NativeUi(controller.get(), false, "en");
+            NativeTurnActions audit = new NativeTurnActions(ui);
+            audit.bind(new JSONArray());
+            assertEquals(View.GONE, audit.getVisibility()); assertEquals(0, audit.getChildCount());
+            audit.bind(actions(5));
+            assertEquals(View.VISIBLE, audit.getVisibility()); assertEquals(5, audit.getChildCount());
+            assertRecords(audit, 0, 5);
+
+            JSONArray values = actions(6); String original = values.toString();
+            audit.bind(values); controller.get().setContentView(audit);
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertEquals(6, audit.getChildCount()); assertRecords(audit, 1, 5);
+            NativeDisclosureRow toggle = (NativeDisclosureRow) audit.getChildAt(0);
+            assertEquals(ui.t("Show more") + " (1)", toggle.label.getText().toString()); assertTrue(toggle.isFocusable());
+            android.view.accessibility.AccessibilityNodeInfo node = toggle.createAccessibilityNodeInfo();
+            assertEquals(android.widget.Button.class.getName(), node.getClassName());
+            assertTrue(node.getActionList().contains(android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_EXPAND));
+            assertTrue(toggle.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_EXPAND, null));
+            assertEquals(7, audit.getChildCount()); assertRecords(audit, 0, 6);
+            assertSame(toggle, audit.getChildAt(0)); assertTrue(toggle.isSelected());
+            assertEquals(ui.t("Show less"), toggle.label.getText().toString());
+            node = toggle.createAccessibilityNodeInfo();
+            assertTrue(node.getActionList().contains(android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_COLLAPSE));
+            assertTrue(toggle.performClick());
+            assertEquals(6, audit.getChildCount()); assertRecords(audit, 1, 5);
+            assertSame(toggle, audit.getChildAt(0)); assertFalse(toggle.isSelected());
+            assertEquals(original, values.toString());
+            audit.bind(null); assertEquals(View.GONE, audit.getVisibility()); assertEquals(0, audit.getChildCount());
+        }
+    }
+
+    @Test public void liveAppendsPreserveExpansionAndReusedFootersRestoreEachTurnsOwnState() throws Exception {
+        try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
+            NativeUi ui = new NativeUi(controller.get(), false, "zh-CN");
+            NativeTurnActions audit = new NativeTurnActions(ui);
+            NativeTurnActions.State first = new NativeTurnActions.State(), second = new NativeTurnActions.State();
+            JSONArray values = actions(6);
+            audit.bind(values, first); ((NativeDisclosureRow) audit.getChildAt(0)).performClick();
+            assertTrue(first.expanded);
+            values.put(action("action-6", "alice", "deny", "Record 6", 1735787405000L));
+            audit.bind(values, first); assertEquals(8, audit.getChildCount()); assertRecords(audit, 0, 7);
+            assertEquals(ui.t("Show less"), ((NativeDisclosureRow) audit.getChildAt(0)).label.getText().toString());
+
+            // Identical audit data must still bind the next owner with its own collapsed state.
+            audit.bind(values, second); assertEquals(6, audit.getChildCount()); assertRecords(audit, 2, 5);
+            assertEquals(ui.t("Show more") + " (2)", ((NativeDisclosureRow) audit.getChildAt(0)).label.getText().toString());
+            assertFalse(second.expanded);
+            audit.bind(values, first); assertEquals(8, audit.getChildCount()); assertRecords(audit, 0, 7);
+            ((NativeDisclosureRow) audit.getChildAt(0)).performClick(); assertFalse(first.expanded);
+            values.put(action("action-7", "alice", "respond", "Record 7", 1735787465000L));
+            audit.bind(values, first); assertEquals(6, audit.getChildCount()); assertRecords(audit, 3, 5);
+            assertEquals(ui.t("Show more") + " (3)", ((NativeDisclosureRow) audit.getChildAt(0)).label.getText().toString());
+            audit.bind(new JSONArray(), second); assertEquals(0, audit.getChildCount());
+            audit.bind(values, first); assertEquals(6, audit.getChildCount()); assertRecords(audit, 3, 5);
+            ((NativeDisclosureRow) audit.getChildAt(0)).performClick();
+            NativeTurnActions recreated = new NativeTurnActions(ui);
+            recreated.bind(values, first); assertEquals(9, recreated.getChildCount()); assertRecords(recreated, 0, 8);
         }
     }
 

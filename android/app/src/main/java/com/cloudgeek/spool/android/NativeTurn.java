@@ -104,13 +104,13 @@ final class NativeTurn extends LinearLayout {
         if (!value.answer.isEmpty() && renderAnswer) {
             NativeMessage message = (NativeMessage) children.use("answer", "answer",
                     () -> new NativeMessage(ui, value.answer, false, null, current.optLong("finished_at"), ui.chinese, open));
-            message.bindSource(value.answer); message.bindActions(value.actions);
+            message.bindSource(value.answer); message.bindActions(value.actions, state.actions);
             message.footer.bindTimestamp(current.optLong("finished_at"));
             message.footer.fork(running ? null : forkAction, forkDisabled);
             message.footer.forkLabel(forkLabel);
         } else if (value.answer.isEmpty() && value.actions.length() > 0 && activityRowsChanged == null) {
             NativeTurnActions audit = (NativeTurnActions) children.use("actions", "actions", () -> new NativeTurnActions(ui));
-            audit.bind(value.actions);
+            audit.bind(value.actions, state.actions);
         }
         children.end();
         watchClock();

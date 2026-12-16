@@ -187,6 +187,39 @@ test("audit controls display the operator rather than the turn's sender", () => 
   );
 });
 
+test("操作记录默认最多显示最新五条，仅在超出时提供展开入口", () => {
+  for (const count of [0, 1, 5, 6, 18]) {
+    const actions = Array.from({ length: count }, (_, index) => ({
+      id: `action-${index}`,
+      user_id: bob.id,
+      kind: "approve",
+      summary: `审批命令 ${index} 结束`,
+      created_at: 1000 + index,
+    }));
+    const html = render(TurnActions, {
+      chat,
+      turn: { ...turn, actions },
+      locale: "en",
+      t,
+    });
+    assert.equal((html.match(/<li>/g) || []).length, Math.min(count, 5));
+    if (!count) {
+      assert.equal(html, "");
+      continue;
+    }
+    const shown = [...html.matchAll(/审批命令 (\d+) 结束/g)].map(match => Number(match[1]));
+    assert.deepEqual(shown, actions.slice(-5).map(action => Number(action.id.split("-")[1])));
+    if (count > 5) {
+      assert.match(html, /aria-expanded="false"/);
+      assert.ok(html.includes(`Show more (${count - 5})`));
+      const listId = html.match(/aria-controls="([^"]+)"/)[1];
+      assert.ok(html.includes(`<ul id="${listId}"`));
+    } else {
+      assert.doesNotMatch(html, /turn-actions-toggle/);
+    }
+  }
+});
+
 test("turn actions appear after the reply and before its copy icon and time", () => {
   for (const kind of ["approve", "deny", "stop"]) {
     const actions = createElement(TurnActions, {

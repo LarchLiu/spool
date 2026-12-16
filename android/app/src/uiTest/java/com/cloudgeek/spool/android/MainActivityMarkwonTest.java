@@ -95,6 +95,10 @@ public class MainActivityMarkwonTest {
             chat.getJSONObject("transcript").getJSONArray("parts").put(task);
             h.set("chat", chat); h.call("render");
             NativeMarkwonHistory history = h.get("markwonHistory"); NativeMarkwonHistoryTest.await(history);
+            NativeTurnActions audit = views(history, NativeTurnActions.class).get(0);
+            assertEquals(6, audit.getChildCount());
+            assertTrue(audit.getChildAt(0).performClick()); NativeMarkwonHistoryTest.await(history);
+            assertEquals("Keep this fixture taller than the viewport", 61, audit.getChildCount());
             android.view.View root = h.get("root"); NativeComposerDock dock = h.get("composerDock");
             TextView composer = h.get("composer"); composer.setText("保留草稿"); composer.requestFocus();
             history.scrollToPosition(0); NativeMarkwonHistoryTest.await(history);

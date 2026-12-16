@@ -25,6 +25,7 @@ final class NativeDisclosureRow extends FrameLayout {
     private boolean expanded;
     private boolean disclosureEnabled = true;
     private boolean expandedInitialized;
+    private boolean verticalChevron;
     private CharSequence boundTitle;
     private int outcomeColor;
     private TaskPreview taskPreview;
@@ -237,12 +238,14 @@ final class NativeDisclosureRow extends FrameLayout {
         return text;
     }
 
-    void setExpanded(boolean value) {
-        if (expandedInitialized && expanded == value) return;
+    void setExpanded(boolean value) { setExpanded(value, false); }
+
+    void setExpanded(boolean value, boolean verticalChevron) {
+        if (expandedInitialized && expanded == value && this.verticalChevron == verticalChevron) return;
         expandedInitialized = true;
-        expanded = value;
+        expanded = value; this.verticalChevron = verticalChevron;
         ImageView image = work ? icon : caret;
-        image.setImageDrawable(NativeIcons.drawable(ui.context, value ? "chevron-down" : "chevron-right",
+        image.setImageDrawable(NativeIcons.drawable(ui.context, verticalChevron ? value ? "chevron-up" : "chevron-down" : value ? "chevron-down" : "chevron-right",
                 work ? ui.text : ui.subtle, ui.dp(work || !group ? 12 : 13)));
         setSelected(value);
         updateCaret();

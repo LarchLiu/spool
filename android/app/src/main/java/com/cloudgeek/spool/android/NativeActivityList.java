@@ -21,6 +21,7 @@ final class NativeActivityList extends LinearLayout {
     interface UserInput { void bind(NativeUserRow row, List<org.json.JSONObject> parts); }
     static final class State {
         final NativeTurnError.State error = new NativeTurnError.State();
+        final NativeTurnActions.State actions = new NativeTurnActions.State();
         boolean open, live, initialized;
         int count = -1;
         final Set<Integer> groups = new HashSet<>();

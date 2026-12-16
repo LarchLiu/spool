@@ -1,3 +1,4 @@
+import { ChevronDown, ChevronUp } from "lucide-react";
 import { userName } from "./user-name";
 import {
   useEffect,
@@ -197,47 +198,70 @@ export function TurnActions({
   t: Translator;
   resolve?: (id: string) => AvatarIdentity;
 }) {
-  if (!turn.actions?.length) return null;
+  const listId = useId();
+  const identity = `${chat.id}/${turn.render_key || turn.id}`;
+  const [expandedIdentity, setExpandedIdentity] = useState<string>();
+  const expanded = expandedIdentity === identity;
+  const actions = turn.actions || [];
+  const hiddenCount = Math.max(0, actions.length - 5);
+  if (!actions.length) return null;
   return (
-    <ul className="turn-actions">
-      {turn.actions.map((action) => {
-        const person = turnOperator(
-          chat,
-          { ...turn, user_id: action.user_id },
-          null,
-          resolve,
-        );
-        const label =
-          action.kind === "stop"
-            ? t("Stopped by {name}", {
-                name: person ? userName(person) : action.user_id,
-              })
-            : action.kind === "respond"
-              ? t("Answered by {name}", {
+    <div className="turn-actions-container">
+      {hiddenCount > 0 && (
+        <button
+          type="button"
+          className="turn-actions-toggle"
+          aria-controls={listId}
+          aria-expanded={expanded}
+          onClick={() => setExpandedIdentity(expanded ? undefined : identity)}
+        >
+          {expanded ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+          {expanded ? t("Show less") : `${t("Show more")} (${hiddenCount})`}
+        </button>
+      )}
+      <ul id={listId} className="turn-actions">
+        {(expanded ? actions : actions.slice(-5)).map((action) => {
+          const person = turnOperator(
+            chat,
+            { ...turn, user_id: action.user_id },
+            null,
+            resolve,
+          );
+          const label =
+            action.kind === "stop"
+              ? t("Stopped by {name}", {
                   name: person ? userName(person) : action.user_id,
                 })
-              : action.kind === "cancel"
-                ? t("Cancelled by {name}", {
+              : action.kind === "respond"
+                ? t("Answered by {name}", {
                     name: person ? userName(person) : action.user_id,
                   })
-                : action.kind === "approve"
-                  ? t("Approved by {name}", {
+                : action.kind === "cancel"
+                  ? t("Cancelled by {name}", {
                       name: person ? userName(person) : action.user_id,
                     })
-                  : t("Denied by {name}", {
-                      name: person ? userName(person) : action.user_id,
-                    });
-        return (
-          <li key={action.id}>
-            {person && <UserAvatar person={person} size={18} />}
-            <span className="turn-action-description">
-              {label}
-              {action.summary && <> · {action.summary}</>}
-              <MessageTimestamp timestamp={action.created_at} locale={locale} />
-            </span>
-          </li>
-        );
-      })}
-    </ul>
+                  : action.kind === "approve"
+                    ? t("Approved by {name}", {
+                        name: person ? userName(person) : action.user_id,
+                      })
+                    : t("Denied by {name}", {
+                        name: person ? userName(person) : action.user_id,
+                      });
+          return (
+            <li key={action.id}>
+              {person && <UserAvatar person={person} size={18} />}
+              <span className="turn-action-description">
+                {label}
+                {action.summary && <> · {action.summary}</>}
+                <MessageTimestamp
+                  timestamp={action.created_at}
+                  locale={locale}
+                />
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
   );
 }

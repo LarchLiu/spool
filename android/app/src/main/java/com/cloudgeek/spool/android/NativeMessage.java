@@ -129,13 +129,13 @@ final class NativeMessage extends LinearLayout {
         requestLayout();
     }
 
-    void bindActions(org.json.JSONArray values) {
+    void bindActions(org.json.JSONArray values, NativeTurnActions.State state) {
         if (values == null || values.length() == 0) {
-            if (actions != null) removeView(actions);
+            if (actions != null) { actions.bind(values, state); removeView(actions); }
             return;
         }
         if (actions == null) actions = new NativeTurnActions(ui);
-        actions.bind(values);
+        actions.bind(values, state);
         if (actions.getParent() == null) {
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2); params.topMargin = ui.dp(10);
             addView(actions, indexOfChild(footer), params);

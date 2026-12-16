@@ -4430,7 +4430,7 @@ public final class MainActivity extends Activity {
                 if (!value.answer.isEmpty()) recycler.markdown(key + "/answer", value.answer);
                 recycler.chrome(key + "/footer", refresh, children -> {
                     NativeTurnActions audit = (NativeTurnActions) children.use("actions", "actions", () -> new NativeTurnActions(ui));
-                    audit.bind(value.actions);
+                    audit.bind(value.actions, state.actions);
                     if (!value.answer.isEmpty()) {
                         NativeMessageFooter footer = (NativeMessageFooter) children.use("footer", "footer",
                                 () -> new NativeMessageFooter(ui, false, null, value.answer, turn.optLong("finished_at")));

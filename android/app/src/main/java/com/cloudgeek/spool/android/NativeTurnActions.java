@@ -13,10 +13,17 @@ import org.json.JSONObject;
 
 /** The same operator, request summary and decision time shown by Web TurnActions. */
 final class NativeTurnActions extends LinearLayout {
+    private static final int COLLAPSED_LIMIT = 5;
+    static final class State { boolean expanded; }
+
     private final NativeUi ui;
+    private final List<Row> rows = new ArrayList<>();
     private final NativeCalendarClock.Label calendar = (now, zone) -> {
-        for (int i = 0; i < getChildCount(); i++) ((Row) getChildAt(i)).refreshTimestamp(now, zone);
+        for (Row row : rows) row.refreshTimestamp(now, zone);
     };
+    private State state = new State();
+    private JSONArray values;
+    private NativeDisclosureRow disclosure;
     private Object bound;
     private boolean visible;
     // Footer holders move between turns, including turns without any audit records.
@@ -28,42 +35,61 @@ final class NativeTurnActions extends LinearLayout {
         setOrientation(VERTICAL);
     }
 
-    void bind(JSONArray values) {
+    void bind(JSONArray values) { bind(values, state); }
+
+    void bind(JSONArray values, State nextState) {
+        if (state != nextState) { state = nextState; bound = null; }
+        this.values = values;
         JSONArray actions = values == null ? new JSONArray() : values;
-        JSONArray inputs = new JSONArray().put(actions);
+        JSONArray inputs = new JSONArray().put(actions).put(state.expanded);
         List<JSONObject> people = new ArrayList<>(actions.length());
+        int total = 0;
         for (int i = 0; i < actions.length(); i++) {
             JSONObject action = actions.optJSONObject(i);
+            if (action != null) total++;
             JSONObject person = action == null || ui.people == null ? null : ui.people.apply(action.optString("user_id"));
             people.add(person); inputs.put(person);
         }
         if (NativeChatState.equivalent(bound, inputs)) return;
         bound = NativeChatState.snapshot(inputs);
-        int count = 0;
+        int count = 0, skipped = 0, hidden = state.expanded ? 0 : Math.max(0, total - COLLAPSED_LIMIT);
         for (int i = 0; i < actions.length(); i++) {
             JSONObject action = actions.optJSONObject(i);
-            if (action == null) continue;
-            Row row = count < getChildCount() ? (Row) getChildAt(count) : recycled.pollFirst();
+            if (action == null || skipped++ < hidden) continue;
+            Row row = count < rows.size() ? rows.get(count) : recycled.pollFirst();
             if (row == null) row = new Row();
             row.bind(action, people.get(i));
             if (row.getParent() == null) {
                 LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2); params.topMargin = ui.dp(6);
-                addView(row, params);
+                addView(row, count + (disclosure != null && disclosure.getParent() == this ? 1 : 0), params); rows.add(row);
             }
             count++;
         }
-        while (getChildCount() > count) {
-            Row row = (Row) getChildAt(getChildCount() - 1);
-            removeViewAt(getChildCount() - 1);
+        while (rows.size() > count) {
+            Row row = rows.remove(rows.size() - 1);
+            removeView(row);
             if (recycled.size() < 4) recycled.addFirst(row);
         }
+        if (total > COLLAPSED_LIMIT) {
+            String label = state.expanded ? ui.t("Show less") : ui.t("Show more") + " (" + (total - COLLAPSED_LIMIT) + ")";
+            if (disclosure == null) disclosure = new NativeDisclosureRow(ui, label, "", "", true, false, state.expanded, () -> {
+                if (disclosure.getParent() != this) return;
+                state.expanded = !state.expanded;
+                bind(this.values);
+            });
+            disclosure.bind(label, "", ""); disclosure.setExpanded(state.expanded, true);
+            if (disclosure.getParent() == null) {
+                LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, -2); params.topMargin = ui.dp(6);
+                addView(disclosure, 0, params);
+            }
+        } else if (disclosure != null) removeView(disclosure);
         int visibility = count == 0 ? GONE : VISIBLE;
         if (getVisibility() != visibility) setVisibility(visibility);
         watchCalendar();
     }
 
     private void watchCalendar() {
-        NativeCalendarClock.watch(getContext(), calendar, visible && getChildCount() > 0);
+        NativeCalendarClock.watch(getContext(), calendar, visible && !rows.isEmpty());
     }
 
     @Override public void onVisibilityAggregated(boolean isVisible) {
