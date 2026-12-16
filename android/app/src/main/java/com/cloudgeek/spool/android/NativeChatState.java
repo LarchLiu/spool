@@ -53,7 +53,7 @@ final class NativeChatState {
         if (chat == null) return null;
         JSONArray turns = array(chat, "turns");
         // ACP 后台消息的 ready turn 可能排在前台 turn 之后。
-        if (NativeAgentPresentation.isACP(chat.optString("backend"))) {
+        if (NativeAgentPresentation.supportsAgentConfig(chat.optString("backend"))) {
             for (int i = turns.length() - 1; i >= 0; i--) {
                 JSONObject turn = turns.optJSONObject(i);
                 if (turn != null && turn.optString("status").equals("running")) return turn;
@@ -133,7 +133,7 @@ final class NativeChatState {
         return transcript != null && transcript.optJSONArray("parts") != null;
     }
     // ACP 删除只处理 Spool 本地聊天，不能用 Agent 原生 delete 能力代替应用权限。
-    static boolean canDelete(JSONObject chat) { return chat != null && (NativeAgentPresentation.isACP(chat.optString("backend"))
+    static boolean canDelete(JSONObject chat) { return chat != null && (NativeAgentPresentation.supportsAgentConfig(chat.optString("backend"))
             ? chat.optBoolean("can_delete") : chat.optBoolean("can_delete", canEdit(chat))); }
     static boolean canStop(JSONObject chat) { return capability(chat, "can_stop"); }
 
@@ -146,6 +146,18 @@ final class NativeChatState {
         for (String key : new String[] {"can_control", "can_edit", "can_stop", "can_delete"}) nullable(target, source, key);
     }
 
+    // Body-free metadata must not advance DSH's rendered history version before its snapshot.
+    static void copyNativeHistoryMetadata(JSONObject target, JSONObject source) {
+        if (!source.has("native_history")) return;
+        if (target.optString("backend").equals("deepseek-harness")) {
+            JSONObject before = target.optJSONObject("native_history"), after = source.optJSONObject("native_history");
+            String fromVersion = before == null ? "" : before.optString("version"), toVersion = after == null ? "" : after.optString("version");
+            String fromSource = before == null ? "" : before.optString("source_id"), toSource = after == null ? "" : after.optString("source_id");
+            if (!fromVersion.equals(toVersion) || !fromSource.equals(toSource)) return;
+        }
+        nullable(target, source, "native_history");
+    }
+
     static JSONObject metadata(JSONObject previous, JSONObject next) {
         if (previous == null || !previous.optString("id").equals(next.optString("id")) || previous.optDouble("updated_at") > next.optDouble("updated_at")) return previous;
         JSONObject result = shallow(previous);
@@ -155,7 +167,7 @@ final class NativeChatState {
         if (next.has("library_mcp_selection")) nullable(result, next, "library_mcp_selection");
         if (next.has("command_results")) nullable(result, next, "command_results");
         if (next.has("agent_state")) nullable(result, next, "agent_state");
-        if (next.has("native_history")) nullable(result, next, "native_history");
+        copyNativeHistoryMetadata(result, next);
         // 缺失兼容旧服务端；显式空字符串清除上一次控制命令的设置。
         for (String key : new String[] {"backend", "model", "reasoning_effort", "permission_mode"})
             if (next.has(key)) nullable(result, next, key);
@@ -344,6 +356,13 @@ final class NativeChatState {
     }
 
     private static boolean transcriptSourceChanged(JSONObject previous, JSONObject next) {
+        // DSH source identity survives native surface replacement; pages are version-scoped.
+        if (previous.optString("backend").equals("deepseek-harness") && next.optString("backend").equals("deepseek-harness")) {
+            JSONObject before = previous.optJSONObject("native_history"), after = next.optJSONObject("native_history");
+            String fromVersion = before == null ? "" : before.optString("version"), toVersion = after == null ? "" : after.optString("version");
+            String fromSource = before == null ? "" : before.optString("source_id"), toSource = after == null ? "" : after.optString("source_id");
+            if (!fromVersion.equals(toVersion) || !fromSource.equals(toSource)) return true;
+        }
         Object from = transcriptSourceID(previous), to = transcriptSourceID(next);
         return from instanceof String && to instanceof String && !from.equals(to);
     }
@@ -535,7 +554,7 @@ final class NativeChatState {
         put(mergedTranscript, "source_id", sourceID instanceof String ? sourceID : transcriptSourceID(previous));
         put(result, "transcript", mergedTranscript);
         if (turns.length() > 0) {
-            boolean foregroundRunning = NativeAgentPresentation.isACP(result.optString("backend")) && hasRunningTurn(result);
+            boolean foregroundRunning = NativeAgentPresentation.supportsAgentConfig(result.optString("backend")) && hasRunningTurn(result);
             put(result, "status", foregroundRunning ? "running" : part(turns, turns.length() - 1).optString("status"));
         }
         List<String> oldOrder = new ArrayList<>();

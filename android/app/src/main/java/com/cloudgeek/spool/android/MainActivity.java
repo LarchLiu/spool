@@ -3130,7 +3130,7 @@ public final class MainActivity extends Activity {
             cache.chat = NativeChatState.copy(cache.chat);
             for (String field : new String[] {"title", "participants", "origin_kind", "kanban_item_ids"}) NativeChatState.put(cache.chat, field, metadata.opt(field));
             if (metadata.has("library_mcp_selection")) NativeChatState.put(cache.chat, "library_mcp_selection", metadata.opt("library_mcp_selection"));
-            if (metadata.has("native_history")) NativeChatState.put(cache.chat, "native_history", metadata.opt("native_history"));
+            NativeChatState.copyNativeHistoryMetadata(cache.chat, metadata);
             NativeChatState.copyCapabilities(cache.chat, metadata);
             break;
         }
@@ -3636,7 +3636,7 @@ public final class MainActivity extends Activity {
 
     private void updateComposer() {
         // 兼容字段只用于展示和历史；ACP 配置仅来自 Agent 设置。
-        if (NativeAgentPresentation.isACP(backend)) model = effort = permission = "";
+        if (NativeAgentPresentation.supportsAgentConfig(backend)) model = effort = permission = "";
         forkState.disabled(chat == null || forkDisabled(chat));
         if (workspaceHeader != null) workspaceHeader.filesButton.setVisibility(canOpenFileSidebar() ? View.VISIBLE : View.GONE);
         updateChatOptions();
@@ -3719,7 +3719,7 @@ public final class MainActivity extends Activity {
         }
         composerView.bindVoiceHoldAction();
         if (queuedView != null) queuedView.bind(writable() && chat != null ? deliveryQueue() : null, activeTurn != null, delivering(), NativeAgentPresentation.control(chat, "steering"));
-        boolean acp = NativeAgentPresentation.isACP(backend);
+        boolean acp = NativeAgentPresentation.supportsAgentConfig(backend);
         String modelName = acp ? NativeAcpConfig.label(ui, backend, NativeAcpConfig.Partition.MODEL, currentACPState(), acpConfig.directory, acpConfig.choices())
                 : model.isEmpty() ? tr("CLI default", "CLI 默认") : model;
         for (int i = 0; !acp && i < agents.length(); i++) {
@@ -3732,8 +3732,8 @@ public final class MainActivity extends Activity {
         }
         modelButton.bind(modelName, NativeAgentPresentation.icon(backend),
                 tr("Choose agent and model", "选择 Agent 与模型") + ": " + modelName);
-        if (NativeAgentPresentation.isACP(backend)) permission = "";
-        String effectivePermission = NativeAgentPresentation.isACP(backend) ? "" : permission.isEmpty() ? backend.equals("claude") ? "acceptEdits" : "ask" : permission;
+        if (NativeAgentPresentation.supportsAgentConfig(backend)) permission = "";
+        String effectivePermission = NativeAgentPresentation.supportsAgentConfig(backend) ? "" : permission.isEmpty() ? backend.equals("claude") ? "acceptEdits" : backend.equals("codex") ? "ask" : "" : permission;
         String permissionName = acp ? NativeAcpConfig.label(ui, backend, NativeAcpConfig.Partition.PERMISSION,
                 currentACPState(), acpConfig.directory, acpConfig.choices()) : permissionLabel(effectivePermission);
         permissionButton.bind(permissionName,
@@ -4173,21 +4173,21 @@ public final class MainActivity extends Activity {
             }
             public boolean canRename() {
                 JSONObject value = current();
-                return canManage() && (NativeAgentPresentation.isACP(value.optString("backend"))
+                return canManage() && (NativeAgentPresentation.supportsAgentConfig(value.optString("backend"))
                         ? NativeACPChatOperations.canRename(value) : NativeAgentPresentation.control(value, "rename"));
             }
             public boolean operationsEnabled() { return !busy && !delivering() && chatActionPending.isEmpty() && NativeACPChatOperations.idle(current()); }
             private boolean agentSettingsAvailable() {
                 JSONObject value = current();
                 return target.equals(chatID) && value != null && backend.equals(value.optString("backend"))
-                        && NativeAgentPresentation.isACP(backend) && selectedAgentAvailable() && canManage();
+                        && NativeAgentPresentation.supportsAgentConfig(backend) && selectedAgentAvailable() && canManage();
             }
             public boolean canPrepareAgent() { return agentSettingsAvailable(); }
             public void prepareAgent(java.util.function.Consumer<Exception> done) {
                 if (!canPrepareAgent() || !operationsEnabled()) { done.accept(new IOException(ui.t("Chat session changed. Try again."))); return; }
                 acpConfig.prepare(done);
             }
-            public boolean canArchive() { return canManage() && current() != null && !NativeAgentPresentation.isACP(current().optString("backend")); }
+            public boolean canArchive() { return canManage() && current() != null && !NativeAgentPresentation.supportsAgentConfig(current().optString("backend")); }
             public boolean canDelete() {
                 JSONObject current = current();
                 return NativeChatState.canDelete(current) && (NativeChatState.delegatedChild(current) || canManage());
@@ -4718,6 +4718,8 @@ public final class MainActivity extends Activity {
         final Client captured = client;
         final String auth = csrf, loc = locale();
         String key = generation + "\n" + authEpoch + "\n" + selectionEpoch + "\n" + user.optString("id") + "\n" + chatID + "\n" + loc;
+        JSONObject nativeHistory = chat.optJSONObject("native_history");
+        if (chat.optString("backend").equals("deepseek-harness")) key += "\n" + (nativeHistory == null ? "" : nativeHistory.optString("version"));
         final View surface = markwonHistory != null ? markwonHistory : history;
         historyLoader.bind(key, historyCursor(chat), surface, task -> NativeAfterPaint.schedule(surface, task), new NativeHistoryLoader.Source<JSONObject>() {
             public JSONObject read(NativeHistoryLoader.Cursor from) throws Exception {
@@ -4840,7 +4842,7 @@ public final class MainActivity extends Activity {
             next = NativeModelSelection.chat(agents, chat);
         }
         if (chat != null && !canCreateInProject() && !next.backend.equals(chat.optString("backend"))
-                || !restoring && !backend.equals(next.backend) && NativeAgentPresentation.isACP(next.backend) && !canPreviewACP(next.backend)
+                || !restoring && !backend.equals(next.backend) && NativeAgentPresentation.supportsAgentConfig(next.backend) && !canPreviewACP(next.backend)
                 || catalog != null && (!chatID.isEmpty() || !"candidate".equals(catalog.optString("source")))) return false;
         boolean changedBackend = !backend.equals(next.backend);
         String oldBackend = backend, oldModel = model, oldEffort = effort;
@@ -4957,7 +4959,7 @@ public final class MainActivity extends Activity {
     }
 
     private boolean canConfigureACP(String targetBackend) {
-        return NativeAgentPresentation.isACP(targetBackend) && writable() && agentByBackend(targetBackend) != null && NativeAgentPresentation.available(agentByBackend(targetBackend))
+        return NativeAgentPresentation.supportsAgentConfig(targetBackend) && writable() && agentByBackend(targetBackend) != null && NativeAgentPresentation.available(agentByBackend(targetBackend))
                 && !busy && !delivering() && NativeChatState.runningTurn(chat) == null;
     }
 
@@ -4966,7 +4968,7 @@ public final class MainActivity extends Activity {
     }
 
     private boolean canReadACPDirectory(String targetBackend) {
-        if (!NativeAgentPresentation.isACP(targetBackend) || !foreground || destroyed || routeLoginRequired || user == null
+        if (!NativeAgentPresentation.supportsAgentConfig(targetBackend) || !foreground || destroyed || routeLoginRequired || user == null
                 || client == null || projectID.isEmpty() || chatProject() == null
                 || agentByBackend(targetBackend) == null || !NativeAgentPresentation.available(agentByBackend(targetBackend))) return false;
         // 目录能力是可选声明；未知/旧服务端能力必须 fail closed。
@@ -5086,7 +5088,7 @@ public final class MainActivity extends Activity {
     }
 
     private boolean librarySkillsSupported() {
-        return NativeAgentPresentation.isACP(backend) && NativeLibraryMcps.capability(libraryCapabilities(backend), "library_skills");
+        return NativeAgentPresentation.supportsAgentConfig(backend) && NativeLibraryMcps.capability(libraryCapabilities(backend), "library_skills");
     }
 
     private JSONObject libraryMcpCatalog() {
@@ -5128,7 +5130,7 @@ public final class MainActivity extends Activity {
     }
 
     private JSONObject composerOptions(String agent, JSONObject payload) {
-        if (NativeAgentPresentation.isACP(agent)) {
+        if (NativeAgentPresentation.supportsAgentConfig(agent)) {
             for (String key : new String[] {"model", "reasoning_effort", "permission_mode"}) payload.remove(key);
         }
         return payload;
@@ -5278,7 +5280,7 @@ public final class MainActivity extends Activity {
     }
 
     private boolean canReadPermissions() {
-        return (!NativeAgentPresentation.isACP(backend) || libraryMcpSupported(backend) || librarySkillsSupported()) && foreground && !destroyed && !routeLoginRequired && user != null && client != null
+        return (!NativeAgentPresentation.supportsAgentConfig(backend) || libraryMcpSupported(backend) || librarySkillsSupported()) && foreground && !destroyed && !routeLoginRequired && user != null && client != null
                 && !projectID.isEmpty() && (writable() || canUseLibraryMcps()) && selectedAgentAvailable();
     }
 
@@ -5345,9 +5347,9 @@ public final class MainActivity extends Activity {
         if (!(value instanceof JSONObject)) throw new IOException("Invalid permission catalog");
         JSONObject catalog = (JSONObject) value;
         JSONArray modes = catalog.optJSONArray("modes");
-        if (NativeAgentPresentation.isACP(backend)) {
+        if (NativeAgentPresentation.supportsAgentConfig(backend)) {
             if (!backend.equals(catalog.optString("backend")) || modes == null || modes.length() != 0 || NativeLibraryMcps.catalog(catalog) == null)
-                throw new IOException("Invalid ACP Library catalog");
+                throw new IOException("Invalid Agent Library catalog");
             return catalog;
         }
         if (modes == null || modes.length() == 0) throw new IOException("Invalid permission modes");
@@ -5390,7 +5392,7 @@ public final class MainActivity extends Activity {
     }
 
     private boolean permissionReady() {
-        if (NativeAgentPresentation.isACP(backend)) return true;
+        if (NativeAgentPresentation.supportsAgentConfig(backend)) return true;
         if (permissionLoading || savingPermission()) return false;
         for (int i = 0; i < array(permissionCatalog, "modes").length(); i++) {
             JSONObject mode = at(array(permissionCatalog, "modes"), i);
@@ -5436,7 +5438,7 @@ public final class MainActivity extends Activity {
     }
 
     private void choosePermission() {
-        if (NativeAgentPresentation.isACP(backend)) { showACPSettings(); return; }
+        if (NativeAgentPresentation.supportsAgentConfig(backend)) { showACPSettings(); return; }
         if (permissionMenu != null && permissionMenu.popover.isShowing()) { permissionMenu.popover.dismiss(); return; }
         if (permissionCatalog == null && !permissionLoading && !permissionFailed) loadPermissions();
         String selectedBackend = backend;
@@ -5893,7 +5895,8 @@ public final class MainActivity extends Activity {
         final String server = serverProfiles.selected, owner = user.optString("id");
         final NativeGoalRequest selection = new NativeGoalRequest(authEpoch, selectionEpoch, selectionKey(), "");
         String path = "/api/agents/config?project_id=" + Uri.encode(projectID) + "&backend=" + Uri.encode(options.backend())
-                + (voice.targetChatID.isEmpty() ? "" : "&chat_id=" + Uri.encode(voice.targetChatID));
+                + (voice.targetChatID.isEmpty() ? "" : "&chat_id=" + Uri.encode(voice.targetChatID))
+                + NativeAcpConfigController.catalogDraftQuery(options.backend(), options.configOptions());
         final spoolnet.ReadRequest read = captured.newRead(path, csrf, locale());
         voiceConfigRead = read;
         voiceConfigTimeout = () -> {
@@ -5956,7 +5959,7 @@ public final class MainActivity extends Activity {
         final NativeAcpConfigController.DraftScope configScope = useEditedConfig ? acpConfig.draftScope() : voice.configScope;
         JSONObject selectedConfig = useEditedConfig ? NativeChatState.copy(acpConfig.choices()) : NativeChatState.copy(voice.options.configOptions());
         String targetBackend = voice.options.backend();
-        if (retry && NativeAgentPresentation.isACP(targetBackend) && selectedConfig.length() > 0 && retryCatalog == null)
+        if (retry && NativeAgentPresentation.supportsAgentConfig(targetBackend) && selectedConfig.length() > 0 && retryCatalog == null)
             return readVoiceConfig(origin, voice);
         boolean changedFingerprint = retryCatalog != null && !voice.configScope.catalogScope().isEmpty()
                 && !retryCatalog.optString("scope").isEmpty() && !voice.configScope.catalogScope().equals(retryCatalog.optString("scope"));
@@ -5976,7 +5979,7 @@ public final class MainActivity extends Activity {
                 "kanban_item_ids", optionalKanbanIDs(voice.kanbanThreads),
                 "reasoning_effort", options.effort(), "permission_mode", options.permission(), "client_message_id", voice.id,
                 "voice_duration_ms", String.valueOf(recorded.durationMs), "voice_waveform", waveform.toString()));
-        if (NativeAgentPresentation.isACP(options.backend()) && configChoices.length() > 0)
+        if (NativeAgentPresentation.supportsAgentConfig(options.backend()) && configChoices.length() > 0)
             NativeChatState.put(payload, "config_options", NativeChatState.copy(configChoices));
         String server = serverProfiles.selected;
         final JSONObject creation = createChatPayload(pid, options.backend(), origin);
@@ -6475,7 +6478,7 @@ public final class MainActivity extends Activity {
                         "permission_mode",
                         permission));
         JSONObject configChoices = NativeChatState.copy(acpConfig.choices());
-        if (NativeAgentPresentation.isACP(backend) && configChoices.length() > 0)
+        if (NativeAgentPresentation.supportsAgentConfig(backend) && configChoices.length() > 0)
             NativeChatState.put(payload, "config_options", NativeChatState.copy(configChoices));
         final NativeAcpConfigController.DraftScope configScope = acpConfig.draftScope();
         final List<Attachment> files = sending.files;
@@ -7175,7 +7178,7 @@ public final class MainActivity extends Activity {
         else chats = NativeChatState.reconcileList(chats, data);
         if (chat == null) { updateChatRefresh(); renderNavigation(); return; }
         // ACP 的前台实际状态可能与末尾后台 ready 帧不同。
-        if (NativeAgentPresentation.isACP(chat.optString("backend"))) chats = NativeChatState.reconcileList(chats, chat);
+        if (NativeAgentPresentation.supportsAgentConfig(chat.optString("backend"))) chats = NativeChatState.reconcileList(chats, chat);
         if (initial) {
             projectID = chat.optString("project_id"); sidebarState.expanded.add(projectID);
             NativeModelSelection selection = NativeModelSelection.chat(agents, chat);

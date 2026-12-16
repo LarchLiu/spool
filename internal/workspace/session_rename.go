@@ -33,6 +33,12 @@ func (a *App) renameChatResponse(w http.ResponseWriter, r *http.Request, user st
 		apiError(w, 404, "聊天不存在")
 		return
 	}
+	if chat.Backend == chatmodel.BackendDSH {
+		if !a.enabled(chat.Backend) || a.store.checkDSHBinding(chat) != nil {
+			apiError(w, 409, "DeepSeek Harness is unavailable")
+			return
+		}
+	}
 	if chat.NativeSessionID == "" {
 		apiError(w, 409, "Send a message before renaming this chat")
 		return

@@ -142,6 +142,10 @@ type AgentEvent struct {
 	MeetingReceiver string `json:"-"`
 	// ACPState 仅用于内部 ACP 元信息，不进入公共事件 JSON。
 	ACPState *ACPStateSnapshot `json:"-"`
+	// AgentState 供原生 API 适配器传递配置状态，不暴露宿主绑定。
+	AgentState *chatmodel.AgentState `json:"-"`
+	// History 在原生 surface 替换后传递完整基线，供执行层同步已显示的历史。
+	History *DSHHistory `json:"-"`
 }
 
 type AgentResult struct {
@@ -162,6 +166,8 @@ type AgentResult struct {
 	Steered int
 	// ACPState 仅用于内部 ACP 元信息，不进入公共结果 JSON。
 	ACPState *ACPStateSnapshot `json:"-"`
+	// AgentState 供原生 API 适配器传递配置状态，不暴露宿主绑定。
+	AgentState *chatmodel.AgentState `json:"-"`
 }
 
 type AgentRunner interface {

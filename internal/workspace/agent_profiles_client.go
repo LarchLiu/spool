@@ -7,38 +7,55 @@ import (
 	chatmodel "spool/internal/model"
 )
 
-// 格式协商不授予权限；旧客户端不接收无法正确解释的 ACP 身份。
-func clientAgentProfiles(r *http.Request) bool {
-	if r.URL.Query().Get("agent_profiles") == "1" {
+func clientCapability(r *http.Request, token, query string) bool {
+	if r.URL.Query().Get(query) == "1" {
 		return true
 	}
 	for _, part := range strings.Split(r.Header.Get("X-Spool-Client-Capabilities"), ",") {
-		if strings.TrimSpace(part) == "agent-profiles-v1" {
+		if strings.TrimSpace(part) == token {
 			return true
 		}
 	}
 	return false
 }
+func clientAgentProfiles(r *http.Request) bool {
+	return clientCapability(r, "agent-profiles-v1", "agent_profiles")
+}
+func clientDSHNative(r *http.Request) bool {
+	return clientAgentProfiles(r) && clientCapability(r, "dsh-native-v1", "dsh_native")
+}
+func clientBackend(r *http.Request, backend chatmodel.Backend) bool {
+	if backend == chatmodel.BackendDSH {
+		return clientDSHNative(r)
+	}
+	return backend.Native() || backend.IsACP() && clientAgentProfiles(r)
+}
+func requireClientBackend(w http.ResponseWriter, r *http.Request, backend chatmodel.Backend) bool {
+	if backend == chatmodel.BackendDSH && !clientDSHNative(r) {
+		varyAgentProfiles(w)
+		apiJSON(w, http.StatusConflict, map[string]string{"code": "dsh_native_required", "error": "Upgrade your client to use DeepSeek Harness"})
+		return false
+	}
+	if backend.IsACP() && !clientAgentProfiles(r) {
+		agentProfilesRequired(w)
+		return false
+	}
+	return true
+}
 func varyAgentProfiles(w http.ResponseWriter) { w.Header().Add("Vary", "X-Spool-Client-Capabilities") }
 func agentsForClient(r *http.Request, agents []AgentInfo) []AgentInfo {
-	if clientAgentProfiles(r) {
-		return agents
-	}
 	out := make([]AgentInfo, 0, len(agents))
 	for _, agent := range agents {
-		if agent.Backend.Native() {
+		if clientBackend(r, agent.Backend) {
 			out = append(out, agent)
 		}
 	}
 	return out
 }
 func chatsForClient(r *http.Request, chats []chatmodel.Session) []chatmodel.Session {
-	if clientAgentProfiles(r) {
-		return chats
-	}
 	out := make([]chatmodel.Session, 0, len(chats))
 	for _, chat := range chats {
-		if chat.Backend.Native() {
+		if clientBackend(r, chat.Backend) {
 			out = append(out, chat)
 		}
 	}
@@ -49,5 +66,6 @@ func navigationForClient(r *http.Request, navigation Navigation) Navigation {
 	return navigation
 }
 func agentProfilesRequired(w http.ResponseWriter) {
+	varyAgentProfiles(w)
 	apiJSON(w, http.StatusConflict, map[string]string{"code": "agent_profiles_required", "error": "Upgrade your client to use this Agent profile"})
 }

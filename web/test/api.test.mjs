@@ -10,7 +10,7 @@ test("API 通过 header 协商公共 Agent 身份，不向旧 JSON 请求注入�
   globalThis.fetch = async (url, options) => { requests.push(options); return Response.json({}); };
   await api("/chats", { project_id: "project", backend: "codex" });
   await api("/chats/chat/agent/config", { config_options: { thinking: false } });
-  assert.equal(requests[0].headers["X-Spool-Client-Capabilities"], "agent-profiles-v1");
+  assert.equal(requests[0].headers["X-Spool-Client-Capabilities"], "agent-profiles-v1, dsh-native-v1");
   assert.deepEqual(JSON.parse(requests[0].body), { project_id: "project", backend: "codex" });
   assert.deepEqual(JSON.parse(requests[1].body), { config_options: { thinking: false } });
 });

@@ -9,8 +9,8 @@ import {
   type ModelSelection,
 } from "./model-selection";
 import { AgentIcon } from "./agent-icon";
-import { agentName, availableAgent, isACP } from "./agent-presentation";
-import { ACPAgentControls, ACPThinkingControls, acpModelOptions, type ACPConfigControls } from "./acp-agent-controls";
+import { agentName, availableAgent, supportsAgentConfig } from "./agent-presentation";
+import { ACPAgentControls, ACPThinkingControls, acpModelOptions, agentConfigDefaultLabel, type ACPConfigControls } from "./acp-agent-controls";
 import { ModelEffort } from "./model-effort";
 import { useACPConfigPreview, type ACPConfigPreview } from "./use-acp-config";
 import { acpConfigSection } from "./acp-config";
@@ -81,7 +81,7 @@ export function AgentModelMenu({
     agents.find((item) => item.backend === defaultBackend) ||
     agents[0];
   const agent = agents.find((item) => item.backend === selection?.backend);
-  const model = agent && !isACP(agent.backend) ? agent.catalog.models?.find(
+  const model = agent && !supportsAgentConfig(agent.backend) ? agent.catalog.models?.find(
     (item) => item.model === selection?.model,
   ) : undefined;
   const levels = selection ? effortChoices(selection.backend, model) : [];
@@ -94,7 +94,7 @@ export function AgentModelMenu({
     if (listRef.current) listRef.current.scrollTop = 0;
   };
   const activeAvailable = activeAgent ? isAvailable(activeAgent) : false;
-  const activeACP = activeAgent ? isACP(activeAgent.backend) : false;
+  const activeACP = activeAgent ? supportsAgentConfig(activeAgent.backend) : false;
   const previewConfig = useACPConfigPreview(
     activeAvailable && activeACP && activeAgent.backend !== selection?.backend ? acpPreview : undefined,
     activeAgent,
@@ -198,7 +198,7 @@ export function AgentModelMenu({
                 : [
                     {
                       model: "",
-                      displayName: t(activeACP ? "Agent default" : "CLI default"),
+                      displayName: activeACP ? agentConfigDefaultLabel(activeAgent.backend, t) : t("CLI default"),
                       description: "",
                       summary: undefined,
                     },
@@ -264,9 +264,9 @@ export function AgentModelMenu({
           )}
         </div>
       </div>
-      {selection && isACP(selection.backend) && acpConfig && <ACPThinkingControls config={acpConfig} backend={selection.backend}
+      {selection && supportsAgentConfig(selection.backend) && acpConfig && <ACPThinkingControls config={acpConfig} backend={selection.backend}
         disabled={!agent || !availableAgent(agent) || !!currentBackend && currentBackend !== selection.backend} t={t} onError={onConfigError} />}
-      {selection && !isACP(selection.backend) && (levels.length ? (
+      {selection && !supportsAgentConfig(selection.backend) && (levels.length ? (
         <div className="model-effort">
           <ModelEffort label={effortLabel(selection.effort, t)} ariaLabel={t("Reasoning level")}
             names={levels.map(level => effortLabel(level.reasoningEffort, t))} index={levelIndex}

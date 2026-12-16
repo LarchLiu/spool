@@ -1,0 +1,49 @@
+package agent
+
+import (
+	"context"
+	"errors"
+	chatmodel "spool/internal/model"
+)
+
+func (r *Runner) ConfigureDSH(binary, home string) {
+	if r.DSH != nil {
+		r.DSH.ConfigureDSH(binary, home)
+	}
+}
+func (r *Runner) DSHPrepare(ctx context.Context, q AgentRequest) (*chatmodel.AgentState, error) {
+	if r.DSH == nil {
+		return nil, errors.New("DSH adapter is unavailable")
+	}
+	ctx, release, err := r.admit(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	q.acpPrepare = true
+	return r.DSH.Prepare(ctx, q)
+}
+func (r *Runner) DSHSnapshot(id string) *chatmodel.AgentState {
+	if r.DSH == nil {
+		return nil
+	}
+	return r.DSH.Snapshot(id)
+}
+func (r *Runner) DSHHistory(ctx context.Context, id string) (DSHHistory, error) {
+	if r.DSH == nil {
+		return DSHHistory{}, errors.New("DSH adapter is unavailable")
+	}
+	return r.DSH.History(ctx, id)
+}
+func (r *Runner) DSHConfigCatalog(ctx context.Context, cwd string, settings ...chatmodel.ACPConfigSettings) ([]chatmodel.ACPConfigOption, error) {
+	if r.DSH == nil {
+		return nil, errors.New("DSH adapter is unavailable")
+	}
+	return r.DSH.ConfigCatalog(ctx, cwd, settings...)
+}
+func (r *Runner) DSHCatalog(ctx context.Context) (chatmodel.CodexCatalog, error) {
+	if r.DSH == nil {
+		return chatmodel.CodexCatalog{}, errors.New("DSH adapter is unavailable")
+	}
+	return r.DSH.Catalog(ctx)
+}

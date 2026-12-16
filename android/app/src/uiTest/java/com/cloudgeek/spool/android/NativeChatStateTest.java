@@ -97,6 +97,78 @@ public class NativeChatStateTest {
         assertSame(merged, NativeChatState.prepend(merged, fallback));
     }
 
+    private static JSONObject dshHistory(String version, String[] ids, String[] text) throws Exception {
+        JSONArray turns = new JSONArray(), parts = new JSONArray();
+        for (int i = 0; i < ids.length; i++) {
+            JSONObject turn = new JSONObject().put("id", ids[i]).put("status", ids[i].equals("live") ? "running" : "completed")
+                    .put("part_start", i).put("input_end", i).put("part_end", i + 1);
+            if (ids[i].equals("live")) turn.put("render_key", "stable-live");
+            turns.put(turn); parts.put(new JSONObject().put("role", "assistant").put("kind", "text").put("text", text[i]));
+        }
+        return new JSONObject().put("id", "chat").put("backend", "deepseek-harness").put("updated_at", 10).put("status", "running")
+                .put("turns", turns).put("transcript", new JSONObject().put("source", "dsh-native").put("source_id", "home-session").put("parts", parts))
+                .put("native_history", new JSONObject().put("source_id", "home-session").put("version", version).put("status", "complete"))
+                .put("history", new JSONObject().put("before", "same-cursor").put("has_more", true));
+    }
+
+    @Test public void dshHistoryVersionReplacesLoadedPagesAndRejectsOldVersionsAfterMetadata() throws Exception {
+        JSONObject previous = dshHistory("header:10", new String[] {"older", "live"}, new String[] {"Removed by compaction", "Long previous answer"});
+        JSONObject unchanged = dshHistory("header:10", new String[] {"live"}, new String[] {"Long previous answer"});
+        assertEquals(2, NativeChatState.reconcile(previous, unchanged).getJSONArray("turns").length());
+        for (String text : new String[] {"short", ""}) {
+            JSONObject next = dshHistory("header:11", new String[] {"live"}, new String[] {text});
+            JSONObject metadata = new JSONObject().put("id", "chat").put("updated_at", 10).put("title", "Renamed").put("native_history", next.getJSONObject("native_history"));
+            JSONObject before = NativeChatState.metadata(previous, metadata);
+            assertEquals("header:10", before.getJSONObject("native_history").getString("version"));
+            assertEquals("Renamed", before.getString("title"));
+            JSONObject cached = NativeChatState.copy(previous); NativeChatState.copyNativeHistoryMetadata(cached, metadata);
+            assertEquals("header:10", cached.getJSONObject("native_history").getString("version"));
+            NativeChatState.Merge merge = NativeChatState.reconcileTracked(before, next);
+            same(next, merge.chat, "new DSH history is authoritative"); assertNull(merge.changedTurns); assertTrue(merge.reordered);
+            assertEquals("home-session", merge.chat.getJSONObject("transcript").getString("source_id"));
+            for (int updated : new int[] {9, 10, 12}) {
+                JSONObject stale = NativeChatState.copy(previous).put("updated_at", updated);
+                assertSame(merge.chat, NativeChatState.prepend(merge.chat, stale));
+            }
+            JSONObject page = dshHistory("header:11", new String[] {"older-current"}, new String[] {"Current older history"});
+            JSONObject loaded = NativeChatState.prepend(merge.chat, page);
+            assertEquals("older-current", loaded.getJSONArray("turns").getJSONObject(0).getString("id"));
+            assertEquals(2, loaded.getJSONArray("turns").length());
+            page.remove("native_history"); assertSame(merge.chat, NativeChatState.prepend(merge.chat, page));
+            JSONObject event = NativeChatState.copy(next).put("turn", next.getJSONArray("turns").getJSONObject(0));
+            JSONObject streamed = NativeChatState.event(before, "turn", event);
+            for (String key : new String[] {"transcript", "turns", "history", "native_history"})
+                same(next.get(key), streamed.get(key), "turn events replace old DSH " + key);
+        }
+        JSONObject empty = dshHistory("header:12", new String[] {}, new String[] {});
+        same(empty, NativeChatState.reconcile(previous, empty), "DSH may replace every old turn");
+    }
+
+    @Test public void dshStreamRevisionDropsAbsentPaginationAndEmptySnapshotsClearBodies() throws Exception {
+        JSONObject previous = dshHistory("header:10", new String[] {"older", "live"}, new String[] {"removed", "long answer"});
+        JSONObject next = dshHistory("header:11", new String[] {"live"}, new String[] {"short"});
+        next.remove("history");
+        JSONObject event = NativeChatState.copy(next).put("turn", next.getJSONArray("turns").getJSONObject(0));
+        JSONObject streamed = NativeChatState.event(previous, "turn", event);
+        assertFalse(streamed.has("history"));
+        assertEquals(1, streamed.getJSONArray("turns").length());
+        assertEquals("short", streamed.getJSONObject("transcript").getJSONArray("parts").getJSONObject(0).getString("text"));
+        assertEquals("header:11", streamed.getJSONObject("native_history").getString("version"));
+        JSONObject empty = dshHistory("header:12", new String[] {}, new String[] {});
+        empty.remove("history");
+        same(empty, NativeChatState.event(streamed, "snapshot", empty), "empty SSE history clears the prior body and cursor");
+    }
+
+    @Test public void dshMetadataDoesNotRelabelNativeSourceBeforeReplacementBody() throws Exception {
+        JSONObject previous = dshHistory("header:10", new String[] {"live"}, new String[] {"old"});
+        JSONObject next = dshHistory("header:10", new String[] {}, new String[] {});
+        next.getJSONObject("native_history").put("source_id", "new-source");
+        JSONObject metadata = new JSONObject().put("id", "chat").put("updated_at", 10).put("native_history", next.getJSONObject("native_history"));
+        JSONObject current = NativeChatState.metadata(previous, metadata);
+        assertEquals("home-session", current.getJSONObject("native_history").getString("source_id"));
+        same(next, NativeChatState.event(current, "snapshot", next), "source replacement is authoritative");
+    }
+
     @Test public void equivalentSnapshotsIgnoreObjectOrderButRetainExactArrayAndValueSemantics() throws Exception {
         JSONObject a = new JSONObject("{\"id\":\"one\",\"nested\":{\"a\":null,\"b\":[1,true,\"x\"]}}");
         JSONObject b = new JSONObject("{\"nested\":{\"b\":[1.0,true,\"x\"],\"a\":null},\"id\":\"one\"}");

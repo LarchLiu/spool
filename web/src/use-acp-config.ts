@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { isACP } from "./agent-presentation";
+import { supportsAgentConfig } from "./agent-presentation";
 import type { ACPConfigCatalog, ACPConfigSelection, Agent, AgentState, Backend } from "./types";
 import { acpConfigBaseScope as configBaseScope, acpConfigDraftSections, acpConfigScopesMatch, adoptACPConfigSelection, invalidACPConfigIDs, isACPConfigCatalog, normalizeACPConfigSelection, resolveACPConfigSelection } from "./acp-config";
 
@@ -35,8 +35,15 @@ export function useACPConfig({ scope, executionScope, projectID, chatID, backend
   const baseScope = configBaseScope(scope, projectID, backend, agent, executionScope);
   const key = `${baseScope}\0${chatID}`;
   const current = useRef(key); current.current = key;
+  // DSH 按未发送的模型草稿刷新思考选项，首条消息前同样可选。
+  const catalogModel = backend === "deepseek-harness" && selection?.backend === backend && typeof selection.values.model === "string"
+    && (!selection.scope || selection.scope.startsWith(baseScope + "\0")
+      || !!selection.adoption && selection.adoption.chatID === chatID
+        && selection.adoption.identity === configBaseScope(scope, projectID, backend, agent)) ? selection.values.model : "";
+  const catalogKey = key + "\0" + catalogModel;
+  const currentCatalog = useRef(catalogKey); currentCatalog.current = catalogKey;
   const advertised = agent?.capabilities?.config_catalog === true;
-  const active = enabled && isACP(backend);
+  const active = enabled && supportsAgentConfig(backend);
   const [result, setResult] = useState<{ key: string; catalog?: ACPConfigCatalog; loading?: boolean; error?: string }>({ key: "" });
   const [revision, setRevision] = useState(0);
   const catalogGeneration = useRef(0);
@@ -48,21 +55,22 @@ export function useACPConfig({ scope, executionScope, projectID, chatID, backend
     let cancelled = false, controller: AbortController | undefined, timeout: ReturnType<typeof setTimeout> | undefined;
     const params = new URLSearchParams({ project_id: projectID, backend });
     if (chatID) params.set("chat_id", chatID);
+    if (catalogModel) params.set("config_options", JSON.stringify({ model: catalogModel }));
     const load = () => {
       if (cancelled || controller) return;
       const loading = new AbortController(); controller = loading;
       const generation = catalogGeneration.current;
       timeout = setTimeout(() => loading.abort(), 25_000);
-      setResult(previous => previous.key === key && previous.catalog ? { key, catalog: previous.catalog } : { key, loading: true });
+      setResult(previous => previous.key === catalogKey && previous.catalog ? { key: catalogKey, catalog: previous.catalog } : { key: catalogKey, loading: true });
       void request<ACPConfigCatalog>("/agents/config?" + params, undefined, loading.signal).then(catalog => {
         if (!isACPConfigCatalog(catalog)) throw new Error("Invalid Agent configuration catalog");
-        if (!loading.signal.aborted && current.current === key && catalogGeneration.current === generation) setResult({ key, catalog });
+        if (!loading.signal.aborted && currentCatalog.current === catalogKey && catalogGeneration.current === generation) setResult({ key: catalogKey, catalog });
       }).catch(error => {
-        if (!cancelled && current.current === key && catalogGeneration.current === generation) {
+        if (!cancelled && currentCatalog.current === catalogKey && catalogGeneration.current === generation) {
           const message = error instanceof Error ? error.message : String(error);
-          setResult(previous => previous.key === key && previous.catalog
-            ? { key, catalog: previous.catalog, error: message }
-            : { key, error: message });
+          setResult(previous => previous.key === catalogKey && previous.catalog
+            ? { key: catalogKey, catalog: previous.catalog, error: message }
+            : { key: catalogKey, error: message });
         }
       }).finally(() => { clearTimeout(timeout); controller = undefined; });
     };
@@ -71,8 +79,8 @@ export function useACPConfig({ scope, executionScope, projectID, chatID, backend
     const refresh = () => { if (document.visibilityState === "visible") load(); };
     window.addEventListener("focus", refresh);
     return () => { cancelled = true; controller?.abort(); clearTimeout(timeout); window.removeEventListener("focus", refresh); };
-  }, [key, active, advertised, projectID, chatID, backend, revision, request]);
-  const directory = active && advertised && result.key === key ? result.catalog : undefined;
+  }, [catalogKey, active, advertised, projectID, chatID, backend, revision, request]);
+  const directory = active && advertised && result.key === catalogKey ? result.catalog : undefined;
   const draftScope = `${baseScope}\0${directory?.scope || ""}`;
   const cancelSave = () => {
     const controller = pending.current;
@@ -93,7 +101,7 @@ export function useACPConfig({ scope, executionScope, projectID, chatID, backend
   const source: ACPConfigCatalog["source"] = displayCatalog?.source || "unavailable";
   const options = displayCatalog?.config_options || [];
   const identity = configBaseScope(scope, projectID, backend, agent);
-  const awaitingDirectory = active && advertised && (result.key !== key || !!result.loading);
+  const awaitingDirectory = active && advertised && (result.key !== catalogKey || !!result.loading);
   const resolveSelection = (value?: ACPConfigSelection) => {
     const resolved = resolveACPConfigSelection(value, backend, draftScope, identity, chatID,
       trustedCatalog ? { ...trustedCatalog, scope: directory?.scope } : directory ||
@@ -129,7 +137,7 @@ export function useACPConfig({ scope, executionScope, projectID, chatID, backend
         if (updated.status === "ready" && updated.connected === true && typeof updated.capabilities?.config === "boolean" &&
           isACPConfigCatalog({ source: "confirmed", config_options: updated.config_options })) {
           catalogGeneration.current++;
-          setResult({ key, catalog: { source: "confirmed", scope: directory?.scope, config_options: updated.config_options! } });
+          setResult({ key: currentCatalog.current, catalog: { source: "confirmed", scope: directory?.scope, config_options: updated.config_options! } });
         }
         const next = latestSelection.current?.backend === backend ? { ...latestSelection.current.values } : {};
         // 保存只清理本次确认的 ID；另一入口的草稿和保存期间的新选择仍须保留。
@@ -188,9 +196,9 @@ export function useACPConfig({ scope, executionScope, projectID, chatID, backend
       adoptACPConfigSelection(value, backend, draftScope, directory?.scope,
         configBaseScope(nextScope, projectID, backend, agent), id),
     draftIDs: selection?.backend === backend ? Object.keys(selection.values) : [],
-    loading: active && advertised && result.key === key && !!result.loading,
+    loading: active && advertised && result.key === catalogKey && !!result.loading,
     // 会话准备／执行错误不属于配置目录；这里仅展示目录读取或配置保存失败。
-    error: save.key === key && save.error || active && advertised && result.key === key && result.error || "",
+    error: save.key === key && save.error || active && advertised && result.key === catalogKey && result.error || "",
     saving: active && save.key === key && save.pending,
     change,
     clear,
@@ -219,7 +227,8 @@ export function useACPConfig({ scope, executionScope, projectID, chatID, backend
         for (const id of resetIDs || []) delete next[id];
         next = { ...next, ...values };
         // 预览与切换后的 Hook 使用同一目标作用域，首个目录响应不会使刚选的模型变成陈旧草稿。
-        setResult({ key: `${targetBase}\0`, catalog });
+        if (target.backend !== "deepseek-harness" || next.model === saved?.values.model)
+          setResult({ key: targetBase + "\0\0" + (target.backend === "deepseek-harness" && typeof next.model === "string" ? next.model : ""), catalog });
         onDraft(Object.keys(next).length ? { backend: target.backend, scope: resetOnly && saved?.backend === target.backend ? saved.scope : targetScope, values: next,
           sections: acpConfigDraftSections(target.backend, catalog.config_options, next,
             { ...saved?.sections, ...acpConfigDraftSections(target.backend, catalog.config_options, values) }) } : undefined);
@@ -231,7 +240,7 @@ export function useACPConfig({ scope, executionScope, projectID, chatID, backend
 }
 
 function availableConfigAgent(agent?: ConfigAgent): agent is ConfigAgent {
-  return !!agent?.enabled && !!agent.installed && isACP(agent.backend) && agent.capabilities?.config_catalog === true;
+  return !!agent?.enabled && !!agent.installed && supportsAgentConfig(agent.backend) && agent.capabilities?.config_catalog === true;
 }
 
 // 与当前会话共用目录读取及校验；浏览只发 GET，只有点击真实模型才导入本地草稿并切换 Agent。

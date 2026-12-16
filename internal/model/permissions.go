@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"spool/internal/library"
 )
@@ -40,7 +41,7 @@ type PermissionCatalog struct {
 }
 
 func DefaultPermissionMode(backend Backend) string {
-	if backend.IsACP() {
+	if backend.HasAgentConfig() {
 		return ""
 	}
 	if backend == BackendClaude {
@@ -55,6 +56,12 @@ func ValidatePermissionMode(backend Backend, mode string) error {
 	}
 	if backend == BackendCodex && (mode == "ask" || mode == "auto" || mode == "fullAccess") {
 		return nil
+	}
+	if backend == BackendDSH {
+		// This is an input boundary only; the current DSH catalog validates membership.
+		if len(mode) <= 4096 && utf8.ValidString(mode) && strings.TrimSpace(mode) == mode && !strings.ContainsAny(mode, "\x00\r\n") {
+			return nil
+		}
 	}
 	if backend == BackendClaude {
 		switch mode {

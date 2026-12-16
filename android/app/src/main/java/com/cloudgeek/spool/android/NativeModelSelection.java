@@ -30,7 +30,7 @@ final class NativeModelSelection {
             NativeModelSelection selected = NativeModelSelection.choose(agent, id);
             Map<String, String> models = efforts.get(selected.backend);
             String effort = models == null ? null : models.get(id);
-            return effort != null && levels(selected.backend, model(agent, id)).contains(effort)
+            return NativeAgentPresentation.nativeAgent(selected.backend) && effort != null && levels(selected.backend, model(agent, id)).contains(effort)
                     ? selected.withEffort(effort) : selected;
         }
 
@@ -45,7 +45,7 @@ final class NativeModelSelection {
     static NativeModelSelection chat(JSONArray agents, JSONObject chat) {
         String backend = chat.optString("backend"), id = chat.optString("model");
         // ACP 配置来自 Agent 设置，不采用旧聊天的兼容字段。
-        if (NativeAgentPresentation.isACP(backend)) return new NativeModelSelection(backend, "", "");
+        if (NativeAgentPresentation.supportsAgentConfig(backend)) return new NativeModelSelection(backend, "", "");
         for (int i = 0; i < agents.length(); i++) {
             JSONObject agent = agents.optJSONObject(i);
             if (agent == null || !agent.optString("backend").equals(backend)) continue;
@@ -76,7 +76,7 @@ final class NativeModelSelection {
     static NativeModelSelection choose(JSONObject agent, String id) {
         JSONObject catalog = agent.optJSONObject("catalog"), entry = model(agent, id);
         String backend = agent.optString("backend");
-        if (NativeAgentPresentation.isACP(backend)) return new NativeModelSelection(backend, "", "");
+        if (NativeAgentPresentation.supportsAgentConfig(backend)) return new NativeModelSelection(backend, "", "");
         String effort = catalog != null && catalog.optString("defaultModel").equals(id)
                 ? catalog.optString("defaultEffort") : "";
         if (effort.isEmpty()) effort = entry.optString("defaultReasoningEffort");
@@ -94,6 +94,7 @@ final class NativeModelSelection {
 
     static List<String> levels(String backend, JSONObject entry) {
         List<String> values = new ArrayList<>();
+        if (NativeAgentPresentation.supportsAgentConfig(backend)) return values;
         JSONArray levels = entry.optJSONArray("supportedReasoningEfforts");
         if (levels == null || levels.length() == 0) return values;
         if (backend.equals("claude")) values.add("");

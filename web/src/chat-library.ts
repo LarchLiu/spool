@@ -148,7 +148,7 @@ export function optionalLibraryMCPIDs(selection?: LibraryMCPSelection | null, ba
   library_mcp_ids?: string[];
 } {
   // The negotiated capability and Library catalog must both exist on this server.
-  return selection && (!backend?.startsWith("acp:") || supported) ? { library_mcp_ids: [...selection.ids] } : {};
+  return selection && (!backend || backend === "codex" || backend === "claude" || supported) ? { library_mcp_ids: [...selection.ids] } : {};
 }
 
 export function libraryMCPTransportCatalog(catalog: ChatLibraryCatalog | undefined, backend: Backend, reason: string, capabilities?: LibraryCapabilities): ChatLibraryCatalog | undefined {

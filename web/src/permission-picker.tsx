@@ -3,7 +3,7 @@ import { Check, ChevronDown, ShieldCheck, ShieldQuestion } from "lucide-react";
 import { api, APIError } from "./api";
 import type { Backend, PermissionCatalog } from "./types";
 import type { MessageKey, Translator } from "./i18n";
-import { agentName, isACP } from "./agent-presentation";
+import { agentName, supportsAgentConfig } from "./agent-presentation";
 import { acpConfigOptions } from "./acp-config";
 import { ACPConfigOptions, ACPConfigStatus, acpPermissionLabel, type ACPConfigControls } from "./acp-agent-controls";
 
@@ -61,7 +61,7 @@ export function usePermissionModes(
   request: PermissionRequest = permissionRequest,
 ) {
   const key = `${project}/${chatID}/${backend}`;
-  const acp = backend.startsWith("acp:");
+  const acp = supportsAgentConfig(backend);
   const [result, setResult] = useState<{
     key: string;
     catalog?: PermissionCatalog;
@@ -118,7 +118,7 @@ export function usePermissionModes(
     catalog?.current ||
     (choice.key === key ? choice.mode : savedMode) ||
     catalog?.default ||
-    (backend === "claude" ? "acceptEdits" : "ask");
+    (backend === "claude" ? "acceptEdits" : backend === "codex" ? "ask" : "");
   return {
     catalog,
     mode,
@@ -225,7 +225,7 @@ export function PermissionPicker({
   const root = useRef<HTMLDivElement>(null);
   const focusACP = useRef(false);
   const [confirmBypass, setConfirmBypass] = useState(false);
-  const unrestrictedMode = backend === "codex" ? "fullAccess" : "bypassPermissions";
+  const unrestrictedMode = backend === "codex" ? "fullAccess" : backend === "claude" ? "bypassPermissions" : "";
   useEffect(() => {
     if (!open) setConfirmBypass(false);
   }, [open]);
@@ -253,7 +253,7 @@ export function PermissionPicker({
       document.removeEventListener("keydown", key);
     };
   }, [open]);
-  const acp = isACP(backend);
+  const acp = supportsAgentConfig(backend);
   const options = acpConfig ? acpConfigOptions(backend, acpConfig.options, "permission") : [];
   const closeACP = () => {
     focusACP.current = true;

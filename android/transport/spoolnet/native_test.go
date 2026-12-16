@@ -861,3 +861,25 @@ func TestNativeSessionPersistenceIsPrivateAndOriginScoped(t *testing.T) {
 		t.Fatal("logout did not clear the retained login")
 	}
 }
+
+func TestNativeSSEPreservesHistoryRevisionFrames(t *testing.T) {
+	events := make(eventRecorder, 3)
+	bodies := []string{
+		"{\"id\":\"chat\",\"native_history\":{\"source_id\":\"stable\",\"version\":\"header:10\"},\"turns\":[{\"id\":\"old\"}]}",
+		"{\"turn\":{\"id\":\"live\"},\"native_history\":{\"source_id\":\"stable\",\"version\":\"header:11\"},\"turns\":[{\"id\":\"live\"}]}",
+		"{\"id\":\"chat\",\"native_history\":{\"source_id\":\"stable\",\"version\":\"header:12\"},\"turns\":[],\"transcript\":{\"parts\":[]}}",
+	}
+	kinds := []string{"snapshot", "turn", "snapshot"}
+	var frames strings.Builder
+	for i, body := range bodies {
+		frames.WriteString("event: " + kinds[i] + "\ndata: " + body + "\n\n")
+	}
+	if err := readSSE(strings.NewReader(frames.String()), events); err != nil {
+		t.Fatal(err)
+	}
+	for i, body := range bodies {
+		if event := <-events; event != [2]string{kinds[i], body} {
+			t.Fatalf("native revision frame changed: %v", event)
+		}
+	}
+}

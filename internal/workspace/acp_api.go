@@ -307,6 +307,9 @@ func (s *Store) effectiveACPCapabilities(chat chatmodel.Session) chatmodel.Agent
 }
 
 func (a *App) validateACPInput(chat chatmodel.Session, input messageInput, options chatmodel.CodexOptions) error {
+	if chat.Backend == chatmodel.BackendDSH {
+		return a.validateDSHInput(chat, input, options)
+	}
 	if !chat.Backend.IsACP() {
 		return nil
 	}

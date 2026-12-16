@@ -4,6 +4,10 @@ export { libraryMCPAvailable } from "./chat-library";
 export function isACP(backend: string): boolean {
   return /^acp:[a-z0-9._-]{1,128}$/.test(backend);
 }
+// Shared dynamic configuration is a UI/API contract, independent of ACP transport.
+export function supportsAgentConfig(backend: string): boolean {
+  return isACP(backend) || backend === "deepseek-harness";
+}
 export function nativeAgent(backend: string): boolean {
   return backend === "codex" || backend === "claude";
 }
@@ -11,6 +15,7 @@ export function agentName(backend: string, displayName?: string): string {
   if (displayName) return displayName;
   if (backend === "codex") return "Codex";
   if (backend === "claude") return "Claude";
+  if (backend === "deepseek-harness") return "DeepSeek Harness";
   if (backend === "acp:antigravity") return "Antigravity";
   return backend || "Agent";
 }
@@ -48,7 +53,7 @@ export function chatAgentControl(
   capability: keyof NonNullable<AgentState["capabilities"]>,
   agent?: Pick<Agent, "capabilities">,
 ): boolean {
-  if (isACP(chat.backend) && ["rename", "fork"].includes(capability) &&
+  if (supportsAgentConfig(chat.backend) && ["rename", "fork"].includes(capability) &&
     (chat.automation_chat || chat.project_plugin || capability === "rename" && (chat.local_session || chat.origin_kind === "local"))) return false;
   return agentControl(chat.backend, chat.agent_state, capability, agent);
 }
@@ -59,8 +64,8 @@ export function chatHasPendingApproval(chat?: Pick<Chat, "agent_state" | "turns"
 
 export function turnForkMode(chat: Chat, turn: Turn): "reply" | "session" | undefined {
   if (chat.automation_chat || turn.status === "running") return;
-  if (isACP(chat.backend)) {
-    if (chat.project_plugin) return;
+  if (supportsAgentConfig(chat.backend)) {
+    if (chat.project_plugin || !agentControl(chat.backend, chat.agent_state, "fork")) return;
     // The server resolves capability and the real tail before pagination.
     return turn.fork_mode === "reply" || turn.fork_mode === "session" ? turn.fork_mode : undefined;
   }
@@ -68,7 +73,7 @@ export function turnForkMode(chat: Chat, turn: Turn): "reply" | "session" | unde
 }
 
 export function turnForkRequest(chat: Chat, turn: Turn) {
-  if (isACP(chat.backend)) return { backend: chat.backend, ...(turnForkMode(chat, turn) === "reply" ? { turn_id: turn.id } : {}) };
+  if (supportsAgentConfig(chat.backend)) return { backend: chat.backend, ...(turnForkMode(chat, turn) === "reply" ? { turn_id: turn.id } : {}) };
   return { backend: chat.backend, model: chat.model || "", reasoning_effort: chat.reasoning_effort || "", turn_id: turn.id };
 }
 // ACP 配置由 Agent settings 管理，不能把旧 composer 选择作为新一轮配置回传。
@@ -78,5 +83,5 @@ export function nativeMessageOptions(backend: Backend, model: string, effort: st
   return nativeAgent(backend) ? { model, reasoning_effort: effort, permission_mode: permissionMode } : {};
 }
 export function availableAgent(agent: Pick<Agent, "backend" | "enabled" | "installed">): boolean {
-  return (nativeAgent(agent.backend) || isACP(agent.backend)) && agent.enabled && agent.installed;
+  return (nativeAgent(agent.backend) || supportsAgentConfig(agent.backend)) && agent.enabled && agent.installed;
 }

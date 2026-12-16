@@ -11,6 +11,7 @@ import { ComposerScreenshot } from "./composer-screenshot";
 import { AgentModelMenu } from "./agent-model-menu";
 import { acpModelLabel } from "./acp-agent-controls";
 import { AgentIcon } from "./agent-icon";
+import { supportsAgentConfig } from "./agent-presentation";
 import { effortLabel, type Translator } from "./i18n";
 import { composerEnterAction, inputMethodKey } from "./queued-messages";
 
@@ -148,7 +149,7 @@ export function ComposerModelPicker({
     };
   }, [open, onOpen]);
   const { selection, t } = props;
-  const acp = selection.backend.startsWith("acp:");
+  const acp = supportsAgentConfig(selection.backend);
   const model = !acp ? props.agents
     .find((a) => a.backend === selection.backend)
     ?.catalog.models?.find((m) => m.model === selection.model) : undefined;

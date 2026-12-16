@@ -45,8 +45,12 @@ export function acpModelOptions(backend: string, options: ACPConfigOption[]) {
   return options.filter(option => acpConfigCategory(backend, option) === "model" &&
     (option.type === "boolean" || option.type === "select" && (!!option.options?.length || typeof option.current_value === "string")));
 }
+export function agentConfigDefaultLabel(backend: string, t: Translator) {
+  return t(backend === "deepseek-harness" ? "Default" : "Agent default");
+}
 export function acpModelLabel(config: ACPConfigControls | undefined, t: Translator, backend = "") {
-  return config ? optionLabel(config, config.options.find(item => acpConfigCategory(backend, item) === "model"), t) : t("Agent default");
+  const fallback = agentConfigDefaultLabel(backend, t);
+  return config ? optionLabel(config, config.options.find(item => acpConfigCategory(backend, item) === "model"), t, fallback) : fallback;
 }
 export function acpPermissionLabel(backend: string, config: ACPConfigControls | undefined, t: Translator) {
   if (!config) return t("Default");
@@ -103,7 +107,7 @@ export function ACPConfigOptions({ config, options = config.options, backend = "
         }}>
           {allowDefault && config.source === "candidate" && <button type="button" role="radio" aria-checked={value === null}
             className={rowClass(value === null)} disabled={disabled || !config.editable || config.saving}
-            onClick={() => reset(option.id)}>{rowLabel(t("Agent default"))}{value === null && <Check size={rowStyle === "model" ? 14 : 15} />}</button>}
+            onClick={() => reset(option.id)}>{rowLabel(agentConfigDefaultLabel(backend, t))}{value === null && <Check size={rowStyle === "model" ? 14 : 15} />}</button>}
           {missingBaseline && <button type="button" role="radio" aria-checked={value === option.current_value}
             className={rowClass(value === option.current_value)} disabled={!canReset}
             onClick={() => reset(option.id)}>{rowLabel(t("Confirmed: {value}", { value: String(option.current_value) }))}
@@ -154,14 +158,15 @@ export function ACPThinkingControls({ config, backend, disabled = false, t, onEr
     const index = choices.findIndex(choice => choice.value === value);
     const candidate = config.source === "candidate";
     const grouped = new Set(choices.map(choice => choice.group || "")).size > 1;
-    const label = optionLabel(config, option, t);
+    const defaultLabel = agentConfigDefaultLabel(backend, t);
+    const label = optionLabel(config, option, t, defaultLabel);
     const invalid = config.invalidDraftIDs?.includes(option.id);
     return <div key={option.id} className="model-effort" data-config-id={option.id} data-category="thought_level">
       {option.type === "select" && choices.length > 1 && !grouped && (config.editable || !config.localBaseline || !Object.hasOwn(config.choices, option.id)) &&
         (candidate || choices.some(choice => choice.value === option.current_value)) && (index >= 0 || candidate && value === null) ? <>
         {invalid && <p role="alert">{option.name}: {valueLabel(option, config.draftValues?.[option.id] ?? config.choices[option.id], t)}</p>}
         <ModelEffort label={label} title={confirmedTitle(config, option, t)} ariaLabel={option.name}
-          names={[...(candidate ? [t("Agent default")] : []), ...choices.map(choice => choice.name)]}
+          names={[...(candidate ? [defaultLabel] : []), ...choices.map(choice => choice.name)]}
           index={candidate ? index + 1 : index} disabled={disabled || !config.editable || config.saving}
           onChange={position => {
             if (candidate && position === 0) config.resetDraft(option.id);

@@ -45,6 +45,12 @@ func (s *Store) hydrateSession(ctx context.Context, chat chatmodel.Session) chat
 				snapshot = live
 			}
 		}
+		if snapshot.Backend == chatmodel.BackendDSH && snapshot.NativeSessionID != "" {
+			if snapshot.NativeHistory == nil {
+				snapshot.NativeHistory = &chatmodel.NativeHistorySource{SourceID: snapshot.Transcript.SourceID}
+			}
+			snapshot.NativeHistory.Status = "unavailable"
+		}
 		if snapshot.Backend == chatmodel.BackendAntigravity && snapshot.LocalSession && snapshot.NativeHistory != nil {
 			snapshot.NativeHistory.Status = "unavailable"
 		}
@@ -60,6 +66,9 @@ func (s *Store) readHistory(chat chatmodel.Session) (chatmodel.Session, error) {
 }
 
 func (s *Store) readHistoryContext(ctx context.Context, chat chatmodel.Session) (chatmodel.Session, error) {
+	if chat.Backend == chatmodel.BackendDSH {
+		return s.readDSHHistory(ctx, chat)
+	}
 	if chat.Backend == chatmodel.BackendAntigravity {
 		return s.readAntigravityHistory(ctx, chat)
 	}
@@ -208,7 +217,7 @@ func (s *Store) withRuntimeTurnContext(ctx context.Context, chat chatmodel.Sessi
 	}
 	matched := -1
 	offset := int64(-1)
-	if current.NativeTurnID == "" && len(chat.Turns) != 0 && !readNatively(chat) {
+	if chat.Backend != chatmodel.BackendDSH && current.NativeTurnID == "" && len(chat.Turns) != 0 && !readNatively(chat) {
 		offset = transcriptTurnOffset(ctx, current, chat.Backend, chat.NativeSessionPath, chat.NativeSessionID)
 	}
 	for i := len(chat.Turns) - 1; i >= 0; i-- {
@@ -239,6 +248,11 @@ func (s *Store) withRuntimeTurnContext(ctx context.Context, chat chatmodel.Sessi
 		}
 		chat.Turns[matched] = native
 	} else {
+		// A complete DSH surface can remove the finished native turn entirely.
+		// Its runtime metadata must not recreate a turn absent from that revision.
+		if chat.Backend == chatmodel.BackendDSH && current.Status != chatmodel.StatusRunning && chat.NativeHistory != nil && chat.NativeHistory.Status == "available" {
+			return chat
+		}
 		inputs := min(max(0, current.InputEnd-current.PartStart), len(current.Parts))
 		current.PartStart = len(chat.Transcript.Parts)
 		current.InputEnd = current.PartStart + inputs

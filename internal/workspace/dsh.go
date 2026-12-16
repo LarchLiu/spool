@@ -1,0 +1,526 @@
+package workspace
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"spool/internal/agent"
+	chatmodel "spool/internal/model"
+)
+
+// DSH uses the shared configuration DTOs, never the ACP protocol or state store.
+type dshHostRunner interface {
+	DSHPrepare(context.Context, agent.AgentRequest) (*chatmodel.AgentState, error)
+	DSHSnapshot(string) *chatmodel.AgentState
+	DSHHistory(context.Context, string) (agent.DSHHistory, error)
+	DSHConfigCatalog(context.Context, string, ...chatmodel.ACPConfigSettings) ([]chatmodel.ACPConfigOption, error)
+}
+
+func (s *Store) dshRunner() dshHostRunner {
+	s.dshMu.RLock()
+	defer s.dshMu.RUnlock()
+	return s.dshHost
+}
+
+func (s *Store) agentEnabled(backend chatmodel.Backend) bool {
+	infos, err := s.Agents()
+	if err != nil {
+		return false
+	}
+	for _, info := range infos {
+		if info.Backend == backend {
+			return info.Enabled && info.Installed
+		}
+	}
+	return false
+}
+
+func (r *Registry) refreshDSH(ctx context.Context, info AgentInfo) error {
+	info.CheckedAt = time.Now().UnixMilli()
+	info.Error, info.DiscoveryState = "", "not_installed"
+	info.Capabilities = &chatmodel.AgentCapabilities{}
+	runner := agent.NewDSHRunner()
+	defer runner.Close()
+	runner.ConfigureDSH(info.Executable, "")
+	path, err := runner.Binary()
+	info.Installed, info.ResolvedPath = err == nil, path
+	if err == nil {
+		info.DiscoveryState = "installed"
+		info.Version, err = runner.Version(ctx)
+	}
+	// Catalog discovery may start the host; a disabled profile never does.
+	if err == nil && info.Enabled {
+		var catalog chatmodel.CodexCatalog
+		shared, ok := r.store.dshRunner().(interface {
+			DSHCatalog(context.Context) (chatmodel.CodexCatalog, error)
+		})
+		if !ok {
+			return r.saveDSHDiscovery(info)
+		}
+		catalog, err = shared.DSHCatalog(ctx)
+		if err == nil {
+			info.Catalog = catalog
+			info.DiscoveryState = "ready"
+			info.LastSuccessAt = time.Now().UnixMilli()
+			info.Capabilities = &chatmodel.AgentCapabilities{Config: true, ConfigCatalog: true, Resume: true, Rename: true}
+		}
+	}
+	if err != nil {
+		info.Error = "DeepSeek Harness discovery is unavailable"
+		if info.Installed {
+			info.DiscoveryState = "unavailable"
+		}
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return r.saveDSHDiscovery(info)
+}
+func (r *Registry) saveDSHDiscovery(info AgentInfo) error {
+	r.store.agentMu.Lock()
+	defer r.store.agentMu.Unlock()
+	latest, err := r.store.Agents()
+	if err != nil {
+		return err
+	}
+	for _, current := range latest {
+		if current.Backend == info.Backend && current.Enabled == info.Enabled && current.Executable == info.Executable {
+			return r.store.saveAgent(info)
+		}
+	}
+	return nil
+}
+
+func dshNativeID(value string) bool {
+	return value != "" && len(value) <= 4096 && utf8.ValidString(value) && !strings.ContainsAny(value, "\x00\r\n")
+}
+func validNativeID(backend chatmodel.Backend, value string) bool {
+	if backend == chatmodel.BackendDSH {
+		return dshNativeID(value)
+	}
+	return chatmodel.ValidID(value)
+}
+
+// Bind the effective default environment without changing it or exposing paths.
+func (s *Store) recordDSHBinding(tx *sql.Tx, chat chatmodel.Session) error {
+	if chat.Backend != chatmodel.BackendDSH {
+		return nil
+	}
+	source := s.dshSourceEnvironment()
+	_, err := tx.Exec(`INSERT INTO dsh_chat_bindings(chat_id,source) VALUES(?,?) ON CONFLICT(chat_id) DO NOTHING`, chat.ID, source)
+	return err
+}
+func (s *Store) dshSourceEnvironment() string {
+	// The stable home is the native storage identity; launcher upgrades preserve it.
+	home := os.Getenv("DSH_HOME")
+	if strings.TrimSpace(home) == "" {
+		if user, err := os.UserHomeDir(); err == nil {
+			home = filepath.Join(user, ".dsh")
+		}
+	}
+	home, _ = filepath.Abs(home)
+	if resolved, err := filepath.EvalSymlinks(home); err == nil {
+		home = resolved
+	}
+	sum := sha256.Sum256([]byte(home))
+	return fmt.Sprintf("%x", sum[:])
+}
+func (s *Store) checkDSHBinding(chat chatmodel.Session) error {
+	if chat.Backend != chatmodel.BackendDSH || chat.NativeSessionID == "" {
+		return nil
+	}
+	var source string
+	if err := s.db.QueryRow(`SELECT source FROM dsh_chat_bindings WHERE chat_id=?`, chat.ID).Scan(&source); err != nil || source != s.dshSourceEnvironment() {
+		return errors.New("DeepSeek Harness native source changed or is unavailable")
+	}
+	return nil
+}
+
+func (s *Store) readDSHHistory(ctx context.Context, chat chatmodel.Session) (chatmodel.Session, error) {
+	chat.Turns = []chatmodel.Turn{}
+	chat.Transcript = chatmodel.Transcript{Parts: []chatmodel.Part{}, Source: "dsh-native"}
+	chat.History = nil
+	if host := s.dshRunner(); host != nil {
+		chat.AgentState = host.DSHSnapshot(chat.ID)
+	}
+	if chat.AgentState == nil {
+		chat.AgentState = &chatmodel.AgentState{Status: "not_prepared", ConfigOptions: []chatmodel.ACPConfigOption{}}
+	}
+	if chat.NativeSessionID == "" {
+		return chat, nil
+	}
+	if err := s.checkDSHBinding(chat); err != nil {
+		return chat, err
+	}
+	source := sha256.Sum256([]byte(chat.ID + "\x00" + s.dshSourceEnvironment() + "\x00" + chat.NativeSessionID))
+	chat.Transcript.SourceID = fmt.Sprintf("%x", source[:16])
+	host := s.dshRunner()
+	if host == nil || !s.agentEnabled(chat.Backend) {
+		return chat, errors.New("DSH history is unavailable")
+	}
+	native, err := host.DSHHistory(ctx, chat.NativeSessionID)
+	if err != nil {
+		return chat, err
+	}
+	return s.projectDSHHistory(chat, native)
+}
+
+// 原生读取与 runner 的完整历史替换共用绑定、身份及范围校验。
+func (s *Store) projectDSHHistory(chat chatmodel.Session, native agent.DSHHistory) (chatmodel.Session, error) {
+	if err := s.checkDSHBinding(chat); err != nil {
+		return chat, err
+	}
+	source := sha256.Sum256([]byte(chat.ID + "\x00" + s.dshSourceEnvironment() + "\x00" + chat.NativeSessionID))
+	chat.Transcript = chatmodel.Transcript{Parts: []chatmodel.Part{}, Source: "dsh-native", SourceID: fmt.Sprintf("%x", source[:16])}
+	chat.Turns, chat.History = []chatmodel.Turn{}, nil
+	directory, err := s.sessionDirectory(chat)
+	if err != nil || native.SessionID != chat.NativeSessionID || !sameCleanPath(native.WorkingDirectory, directory) {
+		return chat, errors.New("DSH history source is unavailable")
+	}
+	if native.Status != "available" {
+		return chat, errors.New("DSH history is incomplete")
+	}
+	if native.Turns == nil || native.Parts == nil || native.Version == "" {
+		return chat, errors.New("DSH history source is incomplete")
+	}
+	native.Parts = ownedParts(native.Parts)
+	native.Turns = append([]chatmodel.Turn{}, native.Turns...)
+	for i := range native.Turns {
+		turn := &native.Turns[i]
+		identity := turn.NativeTurnID
+		if identity == "" {
+			identity = turn.ID
+		}
+		if identity == "" {
+			return chat, errors.New("DSH history turn identity is unavailable")
+		}
+		turn.NativeTurnID, turn.ID, turn.Backend = identity, historyTurnID(chat.ID, identity), chatmodel.BackendDSH
+		if turn.PartStart < 0 || turn.PartEnd < turn.PartStart || turn.PartEnd > len(native.Parts) || turn.InputEnd < turn.PartStart || turn.InputEnd > turn.PartEnd {
+			return chat, errors.New("DSH history turn bounds are invalid")
+		}
+		turn.Parts = native.Parts[turn.PartStart:turn.PartEnd]
+		populateTurnContent(turn)
+		if turn.Status == chatmodel.StatusRunning {
+			turn.Status = chatmodel.StatusInterrupted
+		}
+	}
+	chat.Transcript.Parts = native.Parts
+	chat.Transcript.Captured = len(native.Parts)
+	chat.Turns = native.Turns
+	chat.NativeHistory = &chatmodel.NativeHistorySource{SourceID: chat.Transcript.SourceID, Version: native.Version, Status: "available"}
+	if native.Title != "" {
+		chat.Title = native.Title
+	}
+	return chat, nil
+}
+
+// Only bindings, choices, status and attribution are persisted. DSH owns all bodies.
+func (s *Store) finishDSHTurnLocked(chat chatmodel.Session, turn chatmodel.Turn, result agent.AgentResult, runErr error, status chatmodel.SessionStatus, stoppedBy string) error {
+	if result.SessionID == "" && result.AgentState != nil {
+		result.SessionID = result.AgentState.NativeSessionID
+	}
+	if result.SessionID != "" {
+		if !dshNativeID(result.SessionID) {
+			return errors.New("Invalid DSH session ID")
+		}
+		chat.NativeSessionID = result.SessionID
+	}
+	if result.TurnID != "" {
+		turn.NativeTurnID = result.TurnID
+	}
+	turn.Parts, turn.Prompt, turn.Reply, turn.Activities = nil, "", "", nil
+	turn.PartStart, turn.InputEnd, turn.PartEnd = 0, 0, 0
+	turn.PendingApproval, turn.Compacting = nil, false
+	turn.Model, turn.ReasoningEffort = result.Model, result.ReasoningEffort
+	if result.AgentState != nil && result.AgentState.Cleanup == "cleanup_unverified" {
+		status = chatmodel.StatusInterrupted
+	}
+	turn.Status, turn.FinishedAt = status, nextSessionTime(chat.UpdatedAt)
+	if runErr != nil {
+		turn.Error = "DeepSeek Harness response failed"
+	}
+	if result.PermissionMode != "" {
+		chat.PermissionMode = result.PermissionMode
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec(`UPDATE sessions SET native_session_id=?,native_session_path='',status=?,updated_at=?,permission_mode=? WHERE id=?`, chat.NativeSessionID, status, turn.FinishedAt, chat.PermissionMode, chat.ID); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(`UPDATE turn_actors SET native_session_id=?,native_turn_id=?,source_offset=-1,source_path='',source_anchor='' WHERE session_id=? AND turn_id=?`, chat.NativeSessionID, turn.NativeTurnID, chat.ID, turn.ID); err != nil {
+		return err
+	}
+	if err = s.recordDSHBinding(tx, chat); err != nil {
+		return err
+	}
+	if err = registerSpoolNative(tx, chat.ID); err != nil {
+		return err
+	}
+	if stoppedBy != "" {
+		if _, err = insertTurnAction(tx, chat.ID, turn.ID, stoppedBy, "stop", "", ""); err != nil {
+			return err
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	s.setRuntimeTurn(chat.ID, turn)
+	s.changes.publish(changeNavigation)
+	return nil
+}
+
+func (a *App) validateDSHInput(chat chatmodel.Session, input messageInput, options chatmodel.CodexOptions) error {
+	if chat.Backend != chatmodel.BackendDSH {
+		return nil
+	}
+	if err := a.store.checkDSHBinding(chat); err != nil {
+		return err
+	}
+	if err := chatmodel.ValidateACPOptions(options); err != nil {
+		return err
+	}
+	if chat.ProjectPlugin != "" || chat.AutomationChat || chat.OriginKind == localAgentOrigin || len(input.writableDirectories) > 0 || len(input.KanbanThreadIDs) > 0 || len(chat.KanbanThreadIDs) > 0 || len(input.MCPServers) > 0 || input.Delivery == "steer" || len(input.files) > 0 {
+		return errors.New("DeepSeek Harness does not support this input or workflow")
+	}
+	if chatmodel.ParseSlashCommand(input.Message) != nil {
+		return errors.New("DeepSeek Harness commands are unavailable")
+	}
+	// Check selections before loading resources: disabled or missing entries are
+	// still selected and must not silently disappear from a DSH request.
+	tx, err := a.store.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	bindings, selection, err := chatMCPState(tx, chat.ProjectID, chat.ID)
+	if err != nil {
+		return err
+	}
+	if len(selection.SelectedMCPIDs) != 0 || len(bindings.Skills) != 0 {
+		return errors.New("DeepSeek Harness Library resources are unavailable")
+	}
+	return nil
+}
+
+func (a *App) configureDSHRequest(ctx context.Context, request *agent.AgentRequest) error {
+	if request.Model == "" && request.ReasoningEffort == "" && request.PermissionMode == "" {
+		return nil
+	}
+	host := a.store.dshRunner()
+	if host == nil {
+		return errors.New("DeepSeek Harness is unavailable")
+	}
+	settings := mergeACPConfigChoices(request.ACPConfigDefaults, request.ACPConfigOptions)
+	if request.Model != "" {
+		if _, chosen := request.ACPConfigOptions["model"]; !chosen {
+			settings["model"], _ = json.Marshal(request.Model)
+		}
+	}
+	options, err := host.DSHConfigCatalog(ctx, request.WorkingDirectory, settings)
+	if err != nil {
+		return err
+	}
+	if request.ACPConfigOptions == nil {
+		request.ACPConfigOptions = chatmodel.ACPConfigSettings{}
+	}
+	for _, selection := range []struct{ category, value string }{{"model", request.Model}, {"thought_level", request.ReasoningEffort}, {"permission", request.PermissionMode}} {
+		if selection.value == "" {
+			continue
+		}
+		found := false
+		for _, option := range options {
+			if option.Category == selection.category && option.Type == "select" {
+				// An explicit dynamic value takes precedence over a legacy saved preference.
+				if _, chosen := request.ACPConfigOptions[option.ID]; !chosen {
+					value, _ := json.Marshal(selection.value)
+					request.ACPConfigOptions[option.ID] = value
+				}
+				found = true
+				break
+			}
+		}
+		if !found {
+			return errors.New("DeepSeek Harness configuration choice is unavailable")
+		}
+	}
+	request.Model, request.ReasoningEffort, request.PermissionMode = "", "", ""
+	return nil
+}
+
+func (a *App) dshConfigurationCatalog(ctx context.Context, chat chatmodel.Session, settings chatmodel.ACPConfigSettings) (acpConfigCatalog, error) {
+	result := acpConfigCatalog{Source: "unavailable", ConfigOptions: []chatmodel.ACPConfigOption{}}
+	host := a.store.dshRunner()
+	if host == nil || !a.enabled(chat.Backend) {
+		return result, errors.New("DSH is unavailable")
+	}
+	directory, err := a.store.sessionDirectory(chat)
+	if err != nil {
+		return result, err
+	}
+	saved, err := a.store.acpConfigChoices(chat.ID)
+	if err != nil {
+		return result, err
+	}
+	result.ConfigOptions, err = host.DSHConfigCatalog(ctx, directory, mergeACPConfigChoices(saved, settings))
+	if err != nil {
+		return result, err
+	}
+	if result.ConfigOptions == nil {
+		result.ConfigOptions = []chatmodel.ACPConfigOption{}
+	}
+	result.Source = "candidate"
+	result.ConfigOptions = append([]chatmodel.ACPConfigOption{}, result.ConfigOptions...)
+	for i := range result.ConfigOptions {
+		result.ConfigOptions[i].CurrentValue = nil
+	}
+	// 模型相关的思考选项在同一来源内归一化，不能令触发刷新的模型草稿失效。
+	identityOptions := []chatmodel.ACPConfigOption{}
+	for _, option := range result.ConfigOptions {
+		if option.Category != "thought_level" {
+			identityOptions = append(identityOptions, option)
+		}
+	}
+	scope, err := json.Marshal(struct {
+		Project, Directory, Source string
+		Options                    []chatmodel.ACPConfigOption
+	}{chat.ProjectID, directory, a.store.dshSourceEnvironment(), identityOptions})
+	if err != nil {
+		return result, err
+	}
+	sum := sha256.Sum256(scope)
+	result.Scope = fmt.Sprintf("%x", sum[:16])
+	if chat.ID != "" && len(settings) == 0 {
+		if state := host.DSHSnapshot(chat.ID); state != nil && state.Connected {
+			result.Source, result.ConfigOptions = "confirmed", state.ConfigOptions
+		}
+	}
+	return result, nil
+}
+
+func (a *App) dshAgentResponse(w http.ResponseWriter, r *http.Request, identity authIdentity, chat chatmodel.Session, action string) {
+	varyAgentProfiles(w)
+	host := a.store.dshRunner()
+	if r.Method == http.MethodGet && action == "agent" {
+		state := chat.AgentState
+		if host != nil {
+			state = host.DSHSnapshot(chat.ID)
+		}
+		if state == nil {
+			state = &chatmodel.AgentState{Status: "not_prepared", ConfigOptions: []chatmodel.ACPConfigOption{}}
+		}
+		apiJSON(w, 200, state)
+		return
+	}
+	if r.Method != http.MethodPost {
+		apiError(w, 405, "Method not allowed")
+		return
+	}
+	var input struct {
+		ConfigOptions chatmodel.ACPConfigSettings `json:"config_options,omitempty"`
+	}
+	if !decodeJSON(w, r, &input) {
+		return
+	}
+	if !a.store.CanControlChat(identity.User.ID, chat.ID) {
+		apiError(w, 403, "Chat is read-only")
+		return
+	}
+	if host == nil || !a.enabled(chat.Backend) {
+		apiError(w, 409, "DeepSeek Harness is unavailable")
+		return
+	}
+	if err := a.store.checkDSHBinding(chat); err != nil {
+		apiError(w, 409, "DeepSeek Harness native source is unavailable")
+		return
+	}
+	if err := chatmodel.ValidateACPOptions(chatmodel.CodexOptions{ConfigOptions: input.ConfigOptions}); err != nil {
+		apiError(w, 400, err.Error())
+		return
+	}
+	a.turnMu.Lock()
+	if a.closing || a.updating || a.activeTurns[chat.ID] != nil || chat.Status == chatmodel.StatusRunning {
+		a.turnMu.Unlock()
+		apiError(w, 409, "Wait for the running response")
+		return
+	}
+	release, err := a.acquireACPNativeSource(chat)
+	if err != nil {
+		a.turnMu.Unlock()
+		apiError(w, 409, "DeepSeek Harness native session is busy")
+		return
+	}
+	defer release()
+	ctx, control := a.registerTurn(r.Context(), chat.ID, "command:"+chatmodel.NewID())
+	a.turns.Add(1)
+	a.turnMu.Unlock()
+	defer a.turns.Done()
+	defer a.releaseTurn(chat.ID, control)
+	directory, err := a.store.sessionDirectory(chat)
+	if err != nil {
+		apiError(w, 403, "Project is unavailable")
+		return
+	}
+	saved, err := a.store.acpConfigChoices(chat.ID)
+	if err != nil {
+		apiError(w, 500, "Could not read Agent configuration")
+		return
+	}
+	request := agent.AgentRequest{ChatID: chat.ID, Backend: chat.Backend, NativeSessionID: chat.NativeSessionID, WorkingDirectory: directory,
+		ACPConfigOptions: input.ConfigOptions, ACPConfigDefaults: saved}
+	request.BeforeTranscript = func(ctx context.Context) error {
+		current, err := a.store.authenticateHash(identity.TokenHash)
+		if err != nil || current.User.ID != identity.User.ID || !a.store.CanControlChat(identity.User.ID, chat.ID) || !a.enabled(chat.Backend) {
+			return errors.New("Conversation access denied")
+		}
+		latest, exists := a.store.getSession(chat.ID)
+		if !exists || latest.Backend != chat.Backend || chat.NativeSessionID != "" && latest.NativeSessionID != chat.NativeSessionID {
+			return errors.New("DeepSeek Harness conversation changed")
+		}
+		if err := a.store.checkDSHBinding(latest); err != nil {
+			return err
+		}
+		return ctx.Err()
+	}
+	if err := request.BeforeTranscript(ctx); err != nil {
+		apiError(w, 403, "Conversation access denied")
+		return
+	}
+	request.ReconcileACPConfig = func(ctx context.Context, invalid []string) error {
+		if err := request.BeforeTranscript(ctx); err != nil {
+			return err
+		}
+		return a.store.reconcileACPConfigChoices(ctx, chat.ID, saved, input.ConfigOptions, invalid)
+	}
+	state, prepareErr := host.DSHPrepare(ctx, request)
+	if state == nil {
+		state = host.DSHSnapshot(chat.ID)
+	}
+	if state != nil && state.NativeSessionID != "" {
+		if err := a.store.SetNativeSession(chat.ID, state.NativeSessionID); err != nil {
+			apiError(w, 500, "Could not save Agent session binding")
+			return
+		}
+	}
+	if prepareErr != nil || state == nil {
+		apiError(w, 409, "DeepSeek Harness preparation failed")
+		return
+	}
+	if err := a.store.touchSession(chat.ID); err != nil {
+		apiError(w, 500, "Could not save Agent state")
+		return
+	}
+	apiJSON(w, 200, state)
+}

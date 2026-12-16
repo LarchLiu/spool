@@ -9,6 +9,7 @@ const SpoolBotID = "spool-bot"
 const (
 	BackendCodex       Backend = "codex"
 	BackendClaude      Backend = "claude"
+	BackendDSH         Backend = "deepseek-harness"
 	BackendAntigravity Backend = "acp:antigravity"
 )
 
@@ -25,7 +26,10 @@ func (b Backend) IsACP() bool {
 	}
 	return true
 }
-func (b Backend) Valid() bool { return b.Native() || b.IsACP() }
+
+// HasAgentConfig uses the shared dynamic configuration shape without implying ACP transport.
+func (b Backend) HasAgentConfig() bool { return b.IsACP() || b == BackendDSH }
+func (b Backend) Valid() bool          { return b.Native() || b.HasAgentConfig() }
 
 func (b Backend) Label() string {
 	switch b {
@@ -35,6 +39,8 @@ func (b Backend) Label() string {
 		return "Claude Code"
 	case BackendAntigravity:
 		return "Antigravity"
+	case BackendDSH:
+		return "DeepSeek Harness"
 	default:
 		return string(b)
 	}

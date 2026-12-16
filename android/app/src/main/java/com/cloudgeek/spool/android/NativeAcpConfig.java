@@ -127,7 +127,11 @@ final class NativeAcpConfig {
         return invalid;
     }
 
-    static String choiceLabel(NativeUi ui, JSONObject option, Object value) {
+    static String defaultLabel(NativeUi ui, String backend) {
+        return ui.t(backend.equals("deepseek-harness") ? "Default" : "Agent default");
+    }
+
+    static String choiceLabel(NativeUi ui, String backend, JSONObject option, Object value) {
         if (value instanceof Boolean) return ui.t((Boolean) value ? "On" : "Off");
         if (value instanceof String) {
             JSONArray choices = option.optJSONArray("options");
@@ -137,7 +141,7 @@ final class NativeAcpConfig {
             }
             return ui.t("Unknown: {value}", "value", (String) value);
         }
-        return ui.t("Agent default");
+        return defaultLabel(ui, backend);
     }
 
     static String label(NativeUi ui, String backend, Partition partition, JSONObject state, JSONObject directory, JSONObject draft) {
@@ -148,11 +152,11 @@ final class NativeAcpConfig {
                     JSONObject option = options.optJSONObject(i);
                     if (option == null || !group.equals(category(backend, option))) continue;
                     Object value = pending ? draft == null ? null : draft.opt(option.optString("id")) : option.opt("current_value");
-                    if (typed(option, value)) return choiceLabel(ui, option, value);
+                    if (typed(option, value)) return choiceLabel(ui, backend, option, value);
                 }
             }
         }
-        return ui.t(partition == Partition.PERMISSION ? "Default" : "Agent default");
+        return partition == Partition.PERMISSION ? ui.t("Default") : defaultLabel(ui, backend);
     }
 
     static JSONObject validateDirectoryResponse(Object response) throws IOException {

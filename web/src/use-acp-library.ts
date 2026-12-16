@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import type { Backend, PermissionCatalog } from "./types";
+import { supportsAgentConfig } from "./agent-presentation";
 
 // ACP 目录读取不启用原生 permission 模式，也不准备或恢复 Agent。
 export function useACPLibrary(
@@ -20,7 +21,7 @@ export function useACPLibrary(
   const current = useRef(key);
   current.current = key;
   useEffect(() => {
-    if (!enabled || !projectID || !backend.startsWith("acp:")) return;
+    if (!enabled || !projectID || !supportsAgentConfig(backend)) return;
     const controller = new AbortController();
     setState({ key, loading: true });
     const params = new URLSearchParams({ project_id: projectID, backend });
@@ -33,7 +34,7 @@ export function useACPLibrary(
       .then((catalog) => {
         if (catalog.backend !== backend || !Array.isArray(catalog.modes) || catalog.modes.length !== 0 ||
           catalog.library?.version !== 1)
-          throw new Error("Invalid ACP Library catalog");
+          throw new Error("Invalid Agent Library catalog");
         if (!controller.signal.aborted && current.current === key)
           setState({ key, catalog, loading: false });
       })

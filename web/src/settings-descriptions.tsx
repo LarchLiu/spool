@@ -7,7 +7,7 @@ import {
   type ModelSelection,
 } from "./model-selection";
 import { effortLabel } from "./i18n";
-import { agentName } from "./agent-presentation";
+import { agentName, nativeAgent } from "./agent-presentation";
 import { usePendingSettingsSave } from "./settings-pending";
 import {
   settingsCall,
@@ -310,7 +310,7 @@ function DescriptionGenerator({
   const dialog = useRef<HTMLDialogElement>(null);
   const titleID = useId();
   const agents = data.agents.filter(
-    (agent) => agent.enabled && agent.installed,
+    (agent) => nativeAgent(agent.backend) && agent.enabled && agent.installed,
   );
   const initial =
     agents.find((agent) => agent.backend === target.target) ?? agents[0];

@@ -44,6 +44,26 @@ func (a *App) acpSourceConflictLocked(chat chatmodel.Session, key string) bool {
 }
 
 func (a *App) acquireACPNativeSource(chat chatmodel.Session) (func(), error) {
+	if chat.Backend == chatmodel.BackendDSH && chat.NativeSessionID != "" {
+		key := "dsh:" + a.store.dshSourceEnvironment() + "\x00" + chat.NativeSessionID
+		a.acpMu.Lock()
+		defer a.acpMu.Unlock()
+		if a.acpNativeOwners == nil {
+			a.acpNativeOwners = map[string]*acpNativeOwner{}
+		}
+		if owner := a.acpNativeOwners[key]; owner != nil && owner.busy {
+			return nil, errors.New("DeepSeek Harness native session is busy in another connection")
+		}
+		owner := &acpNativeOwner{chat: chat.ID, busy: true}
+		a.acpNativeOwners[key] = owner
+		return func() {
+			a.acpMu.Lock()
+			defer a.acpMu.Unlock()
+			if a.acpNativeOwners[key] == owner {
+				delete(a.acpNativeOwners, key)
+			}
+		}, nil
+	}
 	if chat.Backend != chatmodel.BackendAntigravity || chat.NativeSessionID == "" || chat.NativeSessionPath == "" {
 		return func() {}, nil
 	}

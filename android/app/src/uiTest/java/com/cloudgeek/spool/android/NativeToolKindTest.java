@@ -109,6 +109,22 @@ public class NativeToolKindTest {
         }
     }
 
+    @Test public void dshResultsStayPairedAndOverrideRunningStatus() throws Exception {
+        try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
+            NativeUi ui = new NativeUi(controller.get(), false, "en");
+            JSONObject one = new JSONObject("{id:'a',role:'assistant',kind:'tool_use',name:'read_file',text:'',tool:{kind:'read',path:'a.txt',status:'running'}}");
+            JSONObject two = new JSONObject("{id:'b',role:'assistant',kind:'tool_use',name:'read_file',text:'',tool:{kind:'read',path:'b.txt',status:'running'}}");
+            JSONObject resultOne = new JSONObject("{id:'a',role:'tool',kind:'tool_result',text:'a output',tool:{kind:'other',status:'completed'}}");
+            JSONObject resultTwo = new JSONObject("{id:'b',role:'tool',kind:'tool_result',text:'b output',tool:{kind:'other',status:'failed'}}");
+            List<NativeActivityModel.Activity> items = NativeActivityModel.fromParts(ui, Arrays.asList(one, two, resultTwo, resultOne), "deepseek-harness");
+            assertEquals(2, items.size());
+            assertSame(one, items.get(0).use); assertSame(resultOne, items.get(0).result);
+            assertSame(two, items.get(1).use); assertSame(resultTwo, items.get(1).result);
+            assertEquals("", items.get(0).outcome); assertEquals("Failed", items.get(1).outcome);
+            for (NativeActivityModel.Activity item : items) assertNotEquals("Tool result", item.label);
+        }
+    }
+
     @Test public void steeringInputsKeepTheirAttachmentsAndDoNotMergeAcrossPairedResults() throws Exception {
         try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
             NativeUi ui = new NativeUi(controller.get(), false, "en");

@@ -1345,7 +1345,7 @@ export function AgentsPage(props: PageProps) {
     </>
   );
 }
-function AgentCard({
+export function AgentCard({
   agent,
   data,
   run,

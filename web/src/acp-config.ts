@@ -1,4 +1,4 @@
-import { isACP } from "./agent-presentation";
+import { supportsAgentConfig } from "./agent-presentation";
 import type { ACPConfigCatalog, ACPConfigOption, ACPConfigSelection, Backend } from "./types";
 
 export function isACPConfigCatalog(value: unknown): value is ACPConfigCatalog {
@@ -128,7 +128,7 @@ export function normalizeACPConfigSelection(selection: ACPConfigSelection | unde
 }
 
 export function optionalACPConfigOptions(backend: Backend, selection?: ACPConfigSelection) {
-  return isACP(backend) && selection?.backend === backend && Object.keys(selection.values).length
+  return supportsAgentConfig(backend) && selection?.backend === backend && Object.keys(selection.values).length
     ? { config_options: selection.values } : {};
 }
 

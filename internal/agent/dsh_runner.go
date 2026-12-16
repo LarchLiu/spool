@@ -1,0 +1,900 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"reflect"
+	"strings"
+	"sync"
+	"time"
+
+	chatmodel "spool/internal/model"
+)
+
+// DSHRunner 共享原生 Host，每个聊天保留独立 session、审批和取消上下文。
+type DSHRunner struct {
+	gate                 sync.Mutex
+	mu                   sync.Mutex
+	binary, home         string
+	hostBinary, hostHome string
+	host                 *dshHost
+	refs                 int
+	idle                 time.Duration
+	timer                *time.Timer
+	closed               bool
+	chats                map[string]*dshChat
+	sessions             map[string]string
+	wg                   sync.WaitGroup
+	operations           sync.WaitGroup
+	connection           context.Context
+	cleanupErr           error
+}
+type dshChat struct {
+	state      chatmodel.AgentState
+	session    string
+	busy       bool
+	cancel     context.CancelFunc
+	done       chan struct{}
+	approve    chatmodel.ApprovalHandler
+	turnCtx    context.Context
+	cleanupErr error
+}
+
+func NewDSHRunner() *DSHRunner {
+	return &DSHRunner{idle: defaultAgentIdleTimeout, chats: map[string]*dshChat{}, sessions: map[string]string{}}
+}
+func (r *DSHRunner) ConfigureDSH(binary, home string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.binary, r.home = strings.TrimSpace(binary), home
+}
+func (r *DSHRunner) Binary() (string, error) {
+	r.mu.Lock()
+	binary := r.binary
+	r.mu.Unlock()
+	return dshBinary(binary)
+}
+func (r *DSHRunner) Version(ctx context.Context) (string, error) {
+	r.mu.Lock()
+	binary, home := r.binary, r.home
+	r.mu.Unlock()
+	resolved, err := dshBinary(binary)
+	if err != nil {
+		return "", err
+	}
+	return dshVersion(ctx, resolved, home)
+}
+func dshVersion(ctx context.Context, binary, home string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	cmd := dshCommand(ctx, binary, home, "--version")
+	body, err := cmd.Output()
+	if err != nil {
+		return "", errors.New("DSH version is unavailable")
+	}
+	version := strings.TrimSpace(string(body))
+	if !dshVersionPattern.MatchString(version) {
+		return "", errors.New("DSH version is unknown")
+	}
+	return version, nil
+}
+func (r *DSHRunner) SetIdleTimeout(idle time.Duration) {
+	if idle <= 0 {
+		idle = defaultAgentIdleTimeout
+	}
+	r.mu.Lock()
+	r.idle = idle
+	r.mu.Unlock()
+}
+func (r *DSHRunner) acquire(ctx context.Context) (*dshHost, func(), error) {
+	r.gate.Lock()
+	defer r.gate.Unlock()
+	r.mu.Lock()
+	if r.closed || r.cleanupErr != nil {
+		err := r.cleanupErr
+		if err == nil {
+			err = errors.New("DSH runner is closed")
+		}
+		r.mu.Unlock()
+		return nil, nil, err
+	}
+	r.operations.Add(1)
+	admitted := false
+	defer func() {
+		if !admitted {
+			r.operations.Done()
+		}
+	}()
+	binary, home := r.binary, r.home
+	h := r.host
+	refs := r.refs
+	if r.timer != nil {
+		r.timer.Stop()
+		r.timer = nil
+	}
+	r.mu.Unlock()
+	resolved, err := dshBinary(binary)
+	if err != nil {
+		return nil, nil, err
+	}
+	if h != nil && (resolved != r.hostBinary || home != r.hostHome) {
+		if refs != 0 {
+			return nil, nil, errors.New("DSH configuration changed while the host is in use")
+		}
+		if err = h.Close(); err != nil {
+			return nil, nil, err
+		}
+		h = nil
+		r.mu.Lock()
+		r.host = nil
+		r.mu.Unlock()
+	}
+	if h != nil {
+		select {
+		case <-h.done:
+			if refs != 0 {
+				return nil, nil, errors.New("DSH host exited with active sessions")
+			}
+			if err = h.Close(); err != nil {
+				return nil, nil, err
+			}
+			h = nil
+			r.mu.Lock()
+			r.host = nil
+			r.mu.Unlock()
+		default:
+		}
+	}
+	if h == nil {
+		version, e := dshVersion(ctx, resolved, home)
+		if e != nil {
+			return nil, nil, e
+		}
+		if version != "0.3.0-rc.3" {
+			return nil, nil, fmt.Errorf("DSH version %s has not been verified for native integration", version)
+		}
+		h, err = startDSHHost(ctx, resolved, home)
+		if err != nil {
+			if h != nil {
+				cleanupErr := h.Close()
+				r.mu.Lock()
+				r.host, r.hostBinary, r.hostHome = h, resolved, home
+				r.cleanupErr = errors.Join(err, cleanupErr)
+				r.mu.Unlock()
+			}
+			return nil, nil, err
+		}
+	}
+	if h.client == nil || h.client.ctx.Err() != nil {
+		if refs != 0 {
+			return nil, nil, errors.New("DSH connection ended while sessions were active")
+		}
+		connectCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		events, e := h.connect(connectCtx)
+		cancel()
+		if e != nil {
+			cleanupErr := h.Close()
+			r.mu.Lock()
+			r.host = nil
+			r.cleanupErr = cleanupErr
+			r.mu.Unlock()
+			return nil, nil, errors.Join(e, cleanupErr)
+		}
+		h.eventsDone = make(chan struct{})
+		eventsDone := h.eventsDone
+		go func() { defer close(eventsDone); r.events(h, events, h.clientID) }()
+	}
+	r.mu.Lock()
+	r.host = h
+	r.connection = h.client.ctx
+	r.hostBinary, r.hostHome = resolved, home
+	r.refs++
+	r.mu.Unlock()
+	var once sync.Once
+	release := func() {
+		once.Do(func() {
+			r.mu.Lock()
+			r.refs--
+			if r.refs == 0 && !r.closed {
+				idle := r.idle
+				r.timer = time.AfterFunc(idle, func() { r.retire(h) })
+			}
+			r.mu.Unlock()
+			r.operations.Done()
+		})
+	}
+	admitted = true
+	return h, release, nil
+}
+func (r *DSHRunner) retire(h *dshHost) {
+	r.gate.Lock()
+	defer r.gate.Unlock()
+	r.mu.Lock()
+	if r.host != h || r.refs != 0 {
+		r.mu.Unlock()
+		return
+	}
+	r.host = nil
+	for _, chat := range r.chats {
+		chat.state.Connected = false
+		chat.state.Status = "disconnected"
+	}
+	r.mu.Unlock()
+	if err := h.Close(); err != nil {
+		r.mu.Lock()
+		r.cleanupErr = err
+		r.mu.Unlock()
+	}
+}
+func (r *DSHRunner) Close() error {
+	r.mu.Lock()
+	r.closed = true
+	if r.timer != nil {
+		r.timer.Stop()
+	}
+	for _, chat := range r.chats {
+		if chat.cancel != nil {
+			chat.cancel()
+		}
+	}
+	r.mu.Unlock()
+	r.wg.Wait()
+	r.operations.Wait()
+	r.gate.Lock()
+	defer r.gate.Unlock()
+	r.mu.Lock()
+	h := r.host
+	r.host = nil
+	cleanupErr := r.cleanupErr
+	r.mu.Unlock()
+	if h != nil {
+		return errors.Join(cleanupErr, h.Close())
+	}
+	return cleanupErr
+}
+func dshOutputParts(parts []chatmodel.Part) []chatmodel.Part {
+	result := []chatmodel.Part{}
+	for _, part := range parts {
+		if part.Role != "user" {
+			result = append(result, part)
+		}
+	}
+	return result
+}
+func cloneDSHState(s chatmodel.AgentState) *chatmodel.AgentState {
+	data, _ := json.Marshal(s)
+	var result chatmodel.AgentState
+	_ = json.Unmarshal(data, &result)
+	result.NativeSessionID = s.NativeSessionID
+	return &result
+}
+func (r *DSHRunner) Snapshot(id string) *chatmodel.AgentState {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	chat := r.chats[id]
+	if chat == nil {
+		return nil
+	}
+	state := cloneDSHState(chat.state)
+	if r.connection == nil || r.connection.Err() != nil {
+		state.Connected = false
+	}
+	return state
+}
+func dshCapabilities() chatmodel.AgentCapabilities {
+	return chatmodel.AgentCapabilities{Config: true, ConfigCatalog: true, Resume: true, Rename: true}
+}
+func validateDSHRequest(q AgentRequest) error {
+	if q.Backend != chatmodel.BackendDSH || !chatmodel.ValidID(q.ChatID) {
+		return errors.New("invalid DSH chat")
+	}
+	if q.StageReadOnly || q.SummaryOnly || q.NotesOnly || q.ReapAfterTurn || q.SystemPrompt != "" || q.MeetingReceiver != "" || len(q.Attachments) > 0 || len(q.Files) > 0 || len(q.WritableDirectories) > 0 || q.MCP != nil || len(q.Library.MCPs) > 0 || len(q.Library.Skills) > 0 {
+		return errors.New("DSH does not support this input or isolation requirement")
+	}
+	if q.Model != "" || q.ReasoningEffort != "" || q.PermissionMode != "" {
+		return errors.New("DSH requires dynamic configuration options")
+	}
+	return chatmodel.ValidateACPOptions(chatmodel.CodexOptions{ConfigOptions: q.ACPConfigOptions})
+}
+func (r *DSHRunner) reserve(ctx context.Context, q AgentRequest) (*dshChat, context.Context, func(), error) {
+	if err := validateDSHRequest(q); err != nil {
+		return nil, nil, nil, err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed {
+		return nil, nil, nil, errors.New("DSH runner is closed")
+	}
+	chat := r.chats[q.ChatID]
+	if chat == nil {
+		chat = &dshChat{state: chatmodel.AgentState{Status: "not_prepared", ConfigOptions: []chatmodel.ACPConfigOption{}}}
+		r.chats[q.ChatID] = chat
+	}
+	if chat.busy {
+		return nil, nil, nil, errors.New("DSH chat is busy")
+	}
+	if chat.cleanupErr != nil {
+		return nil, nil, nil, chat.cleanupErr
+	}
+	callCtx, cancel := context.WithCancel(ctx)
+	chat.busy = true
+	chat.cancel = cancel
+	chat.done = make(chan struct{})
+	chat.turnCtx = callCtx
+	chat.approve = q.Approve
+	r.wg.Add(1)
+	release := func() {
+		cancel()
+		r.mu.Lock()
+		if chat.session != "" && r.sessions[chat.session] == q.ChatID {
+			delete(r.sessions, chat.session)
+		}
+		chat.busy = false
+		chat.cancel = nil
+		chat.approve = nil
+		chat.turnCtx = nil
+		close(chat.done)
+		r.mu.Unlock()
+		r.wg.Done()
+	}
+	return chat, callCtx, release, nil
+}
+func (r *DSHRunner) bind(q AgentRequest, chat *dshChat, id string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if owner := r.sessions[id]; owner != "" && owner != q.ChatID {
+		return errors.New("DSH session is active in another chat")
+	}
+	if chat.session != "" && chat.session != id {
+		chat.state = chatmodel.AgentState{ConfigOptions: []chatmodel.ACPConfigOption{}}
+	}
+	chat.session = id
+	chat.state.NativeSessionID = id
+	r.sessions[id] = q.ChatID
+	return nil
+}
+func (r *DSHRunner) prepare(ctx context.Context, q AgentRequest, chat *dshChat, c *dshClient) (*dshStream, dshFollowFrame, error) {
+	var empty dshFollowFrame
+	cwd, err := WorkingDirectory(q.WorkingDirectory)
+	if err != nil {
+		return nil, empty, err
+	}
+	if err = q.checkBeforeTranscript(ctx); err != nil {
+		return nil, empty, err
+	}
+	id := q.NativeSessionID
+	if id == "" {
+		r.mu.Lock()
+		id = chat.session
+		r.mu.Unlock()
+	}
+	if id == "" {
+		var created struct {
+			SessionID string `json:"sessionId"`
+		}
+		if err = c.call(ctx, "session/create", dshArgs(map[string]any{"cwd": cwd}), &created); err != nil {
+			return nil, empty, err
+		}
+		id = created.SessionID
+	}
+	if !validDSHID(id) {
+		return nil, empty, errors.New("DSH session identity is invalid")
+	}
+	if err = r.bind(q, chat, id); err != nil {
+		return nil, empty, err
+	}
+	stream, err := c.open(ctx, "session/follow", dshArgs(map[string]any{"address": map[string]any{"kind": "session", "sessionId": id}, "activate": true, "assistantStream": true, "maxMessages": 1}))
+	if err != nil {
+		return nil, empty, err
+	}
+	var opening dshFollowFrame
+	if err = stream.next(ctx, &opening); err != nil {
+		stream.close()
+		return nil, empty, err
+	}
+	resolved, e := WorkingDirectory(opening.Header.CWD)
+	if opening.Type != "snapshot" || opening.Header.ID != id || e != nil || resolved != cwd {
+		stream.close()
+		return nil, empty, errors.New("DSH session belongs to a different working directory")
+	}
+	var state dshSessionState
+	if err = c.call(ctx, "session/state", dshArgs(map[string]any{"sessionId": id}), &state); err != nil {
+		stream.close()
+		return nil, empty, err
+	}
+	if state.Running || len(state.Queue) != 0 || len(state.PendingInput) != 0 {
+		stream.close()
+		return nil, empty, errors.New("DSH session already has pending work")
+	}
+	options, err := dshConfigureSession(ctx, c, id, q)
+	if err != nil {
+		stream.close()
+		return nil, empty, err
+	}
+	r.mu.Lock()
+	chat.state = chatmodel.AgentState{NativeSessionID: id, Status: "ready", Connected: true, Capabilities: dshCapabilities(), ConfigOptions: options}
+	r.mu.Unlock()
+	return stream, opening, nil
+}
+func (r *DSHRunner) Prepare(ctx context.Context, q AgentRequest) (*chatmodel.AgentState, error) {
+	chat, ctx, release, err := r.reserve(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	h, unref, err := r.acquire(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer unref()
+	stream, _, err := r.prepare(ctx, q, chat, h.client)
+	if err != nil {
+		return r.Snapshot(q.ChatID), err
+	}
+	stream.close()
+	return r.Snapshot(q.ChatID), nil
+}
+func (r *DSHRunner) Stop(id string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if chat := r.chats[id]; chat != nil && chat.cancel != nil {
+		chat.cancel()
+	}
+}
+func (r *DSHRunner) StopAndWait(ctx context.Context, id string) error {
+	r.mu.Lock()
+	chat := r.chats[id]
+	var done chan struct{}
+	if chat != nil && chat.busy {
+		chat.cancel()
+		done = chat.done
+	}
+	r.mu.Unlock()
+	if done != nil {
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if chat != nil {
+		return chat.cleanupErr
+	}
+	return nil
+}
+func (r *DSHRunner) Rename(ctx context.Context, q AgentRequest, title string) error {
+	chat, ctx, release, err := r.reserve(ctx, q)
+	if err != nil {
+		return err
+	}
+	defer release()
+	h, unref, err := r.acquire(ctx)
+	if err != nil {
+		return err
+	}
+	defer unref()
+	stream, _, err := r.prepare(ctx, q, chat, h.client)
+	if err != nil {
+		return err
+	}
+	stream.close()
+	return h.client.call(ctx, "session/rename", dshArgs(map[string]any{"sessionId": chat.session, "title": title}), nil)
+}
+
+type dshSessionState struct {
+	Cursor  int64 `json:"cursor"`
+	Active  bool  `json:"active"`
+	Running bool  `json:"running"`
+	Queue   []struct {
+		ID    string `json:"id"`
+		RPCID string `json:"rpcId"`
+	} `json:"queue"`
+	PendingInput []string `json:"pendingInput"`
+}
+
+func (r *DSHRunner) cancelSession(c *dshClient, id string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	// cancel 本身不清空 inbox；逐项移除后重复检查，避免已接受输入在 Stop 后运行。
+	if err := c.call(ctx, "session/cancel", dshArgs(map[string]any{"sessionId": id}), nil); err != nil {
+		return errors.New("DSH cancellation is unconfirmed")
+	}
+	ticker := time.NewTicker(50 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		var state dshSessionState
+		if err := c.call(ctx, "session/state", dshArgs(map[string]any{"sessionId": id}), &state); err != nil {
+			return errors.New("DSH cancellation is unconfirmed")
+		}
+		for _, item := range state.Queue {
+			_ = c.call(ctx, "session/updateQueue", dshArgs(map[string]any{"sessionId": id, "itemId": item.ID, "action": map[string]any{"kind": "remove"}}), nil)
+		}
+		if !state.Running && len(state.Queue) == 0 && len(state.PendingInput) == 0 {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return errors.New("DSH cancellation is unconfirmed")
+		case <-ticker.C:
+		}
+	}
+}
+
+func (r *DSHRunner) Run(ctx context.Context, q AgentRequest, emit func(AgentEvent) error) (result AgentResult, runErr error) {
+	chat, ctx, release, err := r.reserve(ctx, q)
+	if err != nil {
+		return result, err
+	}
+	defer release()
+	h, unref, err := r.acquire(ctx)
+	if err != nil {
+		return result, err
+	}
+	defer unref()
+	c := h.client
+	stream, opening, err := r.prepare(ctx, q, chat, c)
+	if err != nil {
+		result.AgentState = r.Snapshot(q.ChatID)
+		if result.AgentState != nil {
+			result.SessionID = result.AgentState.NativeSessionID
+		}
+		return result, err
+	}
+	defer stream.close()
+	id := chat.session
+	result.SessionID = id
+	result.AgentState = r.Snapshot(q.ChatID)
+	if emit == nil {
+		emit = func(AgentEvent) error { return nil }
+	}
+	if err = emit(AgentEvent{Type: "session", SessionID: id, WorkingDirectory: opening.Header.CWD, AgentState: result.AgentState}); err != nil {
+		return result, err
+	}
+	// 替换端点引用当前 surface 的任意旧位置，续聊必须从同一游标的完整日志开始。
+	records, err := dshHistoryRecords(ctx, c, id, opening)
+	if err != nil {
+		return result, err
+	}
+	if _, _, err = projectDSHHistory(id, records); err != nil {
+		return result, err
+	}
+	if err = q.checkBeforeTranscript(ctx); err != nil {
+		return result, err
+	}
+	requestID := "spool-" + q.TurnID
+	if q.TurnID == "" {
+		requestID = "spool-" + chatmodel.NewID()
+	}
+	attempted := false
+	completed := false
+	defer func() {
+		if attempted && !completed {
+			cleanupErr := r.cancelSession(c, id)
+			if cleanupErr == nil {
+				r.mu.Lock()
+				chat.state.Status = "ready"
+				r.mu.Unlock()
+			}
+			if cleanupErr != nil {
+				r.mu.Lock()
+				chat.cleanupErr = cleanupErr
+				chat.state.Cleanup = "cleanup_unverified"
+				chat.state.Status = "unavailable"
+				r.mu.Unlock()
+				runErr = errors.Join(runErr, cleanupErr)
+			}
+		}
+		result.AgentState = r.Snapshot(q.ChatID)
+	}()
+	attempted = true
+	var receipt struct {
+		Accepted bool `json:"accepted"`
+	}
+	if err = c.call(ctx, "session/prompt", dshArgs(map[string]any{"requestId": requestID, "sessionId": id, "mode": "queue", "content": []any{map[string]any{"type": "text", "text": q.Prompt}}}), &receipt); err != nil {
+		return result, err
+	}
+	if !receipt.Accepted {
+		return result, errors.New("DSH did not accept the prompt")
+	}
+	r.mu.Lock()
+	chat.state.Status = "running"
+	r.mu.Unlock()
+	// 一个读取者维护持久事件顺序；状态采样只用于确认队列与运行都已结束。
+	type incoming struct {
+		frame dshFollowFrame
+		err   error
+	}
+	frames := make(chan incoming, 1)
+	readCtx, stopRead := context.WithCancel(ctx)
+	defer stopRead()
+	readDone := make(chan struct{})
+	go func() {
+		defer close(readDone)
+		for {
+			var f dshFollowFrame
+			e := stream.next(readCtx, &f)
+			select {
+			case frames <- incoming{f, e}:
+			case <-readCtx.Done():
+				return
+			}
+			if e != nil {
+				return
+			}
+		}
+	}()
+	defer func() { stopRead(); <-readDone }()
+	ticker := time.NewTicker(250 * time.Millisecond)
+	defer ticker.Stop()
+	cursor := opening.Cursor
+	observed := false
+	ended := false
+	var streamAttempt string
+	var streamProjection *dshStreamProjection
+	streamIDs := map[string]bool{}
+	committedStreamIDs := map[string]bool{}
+	nextIndex := int64(0)
+	revision := int64(-1)
+	// 投影返回完整快照；后续日志和流式 usage 不应重复发布未变化的正文。
+	emittedParts := map[[3]string]chatmodel.Part{}
+	emitParts := func(parts []chatmodel.Part) error {
+		for _, part := range parts {
+			if part.Role == "user" {
+				continue
+			}
+			part.Replace = true
+			key := [3]string{part.ID, part.Role, part.Kind}
+			if previous, ok := emittedParts[key]; ok && reflect.DeepEqual(previous, part) {
+				continue
+			}
+			typ := "part"
+			if part.Kind == "tool_result" {
+				typ = "tool"
+			}
+			if e := emit(AgentEvent{Type: typ, Part: &part}); e != nil {
+				return e
+			}
+			emittedParts[key] = part
+		}
+		return nil
+	}
+	streamTicker := time.NewTicker(50 * time.Millisecond)
+	defer streamTicker.Stop()
+	streamDirty := false
+	lastStreamEmit := time.Time{}
+	flushStream := func() error {
+		if !streamDirty || streamProjection == nil {
+			return nil
+		}
+		parts := streamProjection.parts()
+		pending := parts[:0]
+		for _, part := range parts {
+			if committedStreamIDs[part.ID] {
+				continue
+			}
+			streamIDs[part.ID] = true
+			pending = append(pending, part)
+		}
+		if err := emitParts(pending); err != nil {
+			return err
+		}
+		streamDirty = false
+		lastStreamEmit = time.Now()
+		return nil
+	}
+	for {
+		select {
+		case <-streamTicker.C:
+			if err := flushStream(); err != nil {
+				return result, err
+			}
+		case <-ctx.Done():
+			return result, ctx.Err()
+		case <-c.ctx.Done():
+			return result, c.failure()
+		case item := <-frames:
+			if item.err != nil {
+				return result, item.err
+			}
+			f := item.frame
+			switch f.Type {
+			case "event":
+				if e := flushStream(); e != nil {
+					return result, e
+				}
+				if f.Event.Seq <= cursor {
+					return result, errors.New("DSH live event cursor did not advance")
+				}
+				cursor = f.Event.Seq
+				records = append(records, dshRecord{Type: "event", Event: f.Event})
+				if len(records) > 100000 {
+					return result, errors.New("DSH live history limit exceeded")
+				}
+				if f.Event.Type == "user/message" {
+					var data struct {
+						Source struct {
+							Kind  string `json:"kind"`
+							RPCID string `json:"rpcId"`
+						} `json:"source"`
+					}
+					if json.Unmarshal(f.Event.Data, &data) == nil && data.Source.Kind == "user" && data.Source.RPCID == requestID {
+						observed = true
+					}
+				}
+				if observed && f.Event.Type == "turn/end" {
+					ended = true
+				}
+				var surfaceOp struct {
+					Op string `json:"op"`
+				}
+				replaced := json.Unmarshal(f.Event.SurfaceOp, &surfaceOp) == nil && surfaceOp.Op == "replace"
+				if observed || replaced {
+					turns, parts, e := projectDSHHistory(id, records)
+					if e != nil {
+						return result, e
+					}
+					if observed && result.TurnID == "" {
+						for _, part := range parts {
+							if part.ClientMessageID == requestID {
+								result.TurnID = part.NativeTurnID
+								break
+							}
+						}
+						if result.TurnID != "" {
+							if e = emit(AgentEvent{Type: "turn", TurnID: result.TurnID}); e != nil {
+								return result, e
+							}
+						}
+					}
+					if replaced {
+						history := DSHHistory{SessionID: id, WorkingDirectory: opening.Header.CWD, Status: "available", Version: fmt.Sprintf("%d:%d:projection:%s", opening.Header.Version, cursor, dshHistoryProjectionVersion), Turns: turns, Parts: parts}
+						if e = emit(AgentEvent{Type: "history", TurnID: result.TurnID, History: &history}); e != nil {
+							return result, e
+						}
+						emittedParts = map[[3]string]chatmodel.Part{}
+					}
+					if observed {
+						result.Parts, result.Text = []chatmodel.Part{}, ""
+						result.PartsFinal = true
+						for _, turn := range turns {
+							if turn.NativeTurnID != result.TurnID {
+								continue
+							}
+							for _, part := range turn.Parts {
+								if streamIDs[part.ID] {
+									committedStreamIDs[part.ID] = true
+								}
+								delete(streamIDs, part.ID)
+							}
+							if e = emitParts(turn.Parts); e != nil {
+								return result, e
+							}
+							result.Parts = dshOutputParts(turn.Parts)
+							result.Text = turn.Reply
+							if turn.Model != "" {
+								result.Model = turn.Model
+							}
+							break
+						}
+					}
+				}
+			case "assistant-stream":
+				var frame struct {
+					Type      string          `json:"type"`
+					AttemptID string          `json:"attemptId"`
+					Revision  int64           `json:"revision"`
+					Index     int64           `json:"index"`
+					Chunk     json.RawMessage `json:"chunk"`
+				}
+				if json.Unmarshal(f.Frame, &frame) != nil {
+					return result, errors.New("DSH invalid assistant frame")
+				}
+				if frame.Revision <= revision {
+					return result, errors.New("DSH assistant revision did not advance")
+				}
+				revision = frame.Revision
+				switch frame.Type {
+				case "start":
+					streamAttempt = frame.AttemptID
+					committedStreamIDs = map[string]bool{}
+					streamProjection = &dshStreamProjection{attemptID: streamAttempt, blocks: make(map[int64]*dshStreamBlock)}
+					streamDirty = false
+					lastStreamEmit = time.Time{}
+					nextIndex = 0
+				case "chunk":
+					if frame.AttemptID != streamAttempt || frame.Index != nextIndex {
+						return result, errors.New("DSH assistant stream is incomplete")
+					}
+					nextIndex++
+					if streamProjection == nil {
+						return result, errors.New("DSH assistant stream has not started")
+					}
+					if e := streamProjection.pushRecord(frame.Chunk); e != nil {
+						return result, fmt.Errorf("%w: %v", errDSHPartialStream, e)
+					}
+					streamDirty = true
+					// 合并密集 chunk 的完整快照，消费速度不再随 chunk 数量下降。
+					if time.Since(lastStreamEmit) >= 50*time.Millisecond {
+						if e := flushStream(); e != nil {
+							return result, e
+						}
+					}
+				case "end":
+					if e := flushStream(); e != nil {
+						return result, e
+					}
+					if frame.AttemptID != streamAttempt || frame.Index != nextIndex {
+						return result, errors.New("DSH assistant stream ended with a gap")
+					}
+					ids := []string{}
+					for id := range streamIDs {
+						ids = append(ids, id)
+					}
+					if len(ids) > 0 {
+						if e := emit(AgentEvent{Type: "retract", RetractedIDs: ids}); e != nil {
+							return result, e
+						}
+						for key := range emittedParts {
+							if key[1] == "assistant" && streamIDs[key[0]] {
+								delete(emittedParts, key)
+							}
+						}
+					}
+					streamIDs = map[string]bool{}
+					streamAttempt = ""
+					streamProjection = nil
+					streamDirty = false
+				default:
+					return result, errors.New("DSH assistant frame is unsupported")
+				}
+			default:
+				return result, errors.New("DSH follow frame is unsupported")
+			}
+		case <-ticker.C:
+			if !observed || !ended {
+				continue
+			}
+			var state dshSessionState
+			if err = c.call(ctx, "session/state", dshArgs(map[string]any{"sessionId": id}), &state); err != nil {
+				return result, err
+			}
+			if state.Running || len(state.Queue) != 0 || len(state.PendingInput) != 0 {
+				continue
+			}
+			history, e := dshHistory(ctx, c, id)
+			if e != nil {
+				return result, e
+			}
+			if len(history.Turns) == 0 {
+				return result, errors.New("DSH completed turn is missing from history")
+			}
+			last := history.Turns[len(history.Turns)-1]
+			result.TurnID = last.NativeTurnID
+			if result.TurnID == "" {
+				result.TurnID = last.ID
+			}
+			result.Text = last.Reply
+			result.Parts = dshOutputParts(history.Parts[last.PartStart:last.PartEnd])
+			result.PartsFinal = true
+			result.Model = last.Model
+			completed = true
+			r.mu.Lock()
+			chat.state.Status = "ready"
+			r.mu.Unlock()
+			if last.Status == chatmodel.StatusStopped {
+				return result, fmt.Errorf("DSH native turn stopped: %w", context.Canceled)
+			}
+			if last.Status == chatmodel.StatusFailed {
+				return result, errors.New("DSH native turn failed")
+			}
+			if last.Status == chatmodel.StatusInterrupted {
+				return result, errors.New("DSH native turn was interrupted")
+			}
+			return result, nil
+		}
+	}
+}

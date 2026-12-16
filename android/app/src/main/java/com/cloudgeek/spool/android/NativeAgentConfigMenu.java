@@ -171,7 +171,7 @@ final class NativeAgentConfigMenu extends LinearLayout {
             // 准备／执行失败由原操作反馈，不能当成模型或权限目录的错误重复展示。
         }
         if (options.length() == 0) {
-            if (!externalModelChoices && partition != NativeAcpConfig.Partition.PERMISSION) heading(ui.t("Agent default"));
+            if (!externalModelChoices && partition != NativeAcpConfig.Partition.PERMISSION) heading(NativeAcpConfig.defaultLabel(ui, backend));
             if (!loading) addView(ui.text(ui.t("Configuration not discovered yet"), 12, ui.muted));
         } else {
             for (int i = 0; i < options.length(); i++) {
@@ -206,7 +206,7 @@ final class NativeAgentConfigMenu extends LinearLayout {
     private String details(JSONObject option, String description) {
         String id = option.optString("id");
         if (draft != null && draft.has(id) && NativeAcpConfig.typed(option, option.opt("current_value"))) {
-            String confirmed = ui.t("Confirmed: {value}", "value", NativeAcpConfig.choiceLabel(ui, option, option.opt("current_value")));
+            String confirmed = ui.t("Confirmed: {value}", "value", NativeAcpConfig.choiceLabel(ui, backend, option, option.opt("current_value")));
             return description.isEmpty() ? confirmed : description + " · " + confirmed;
         }
         return description;
@@ -236,7 +236,7 @@ final class NativeAgentConfigMenu extends LinearLayout {
                 && NativeAcpConfig.choiceIndex(option, option.opt("current_value")) < 0)
             choice(target, option, ui.t("Confirmed: {value}", "value", option.optString("current_value")), "", option.opt("current_value"), model);
         if (partition != NativeAcpConfig.Partition.PERMISSION && candidate())
-            choice(target, option, ui.t("Agent default"), "", null, model);
+            choice(target, option, NativeAcpConfig.defaultLabel(ui, backend), "", null, model);
         if ("boolean".equals(type)) {
             for (boolean value : new boolean[] {true, false}) choice(target, option, ui.t(value ? "On" : "Off"), "", value, model);
         } else {
@@ -273,14 +273,14 @@ final class NativeAgentConfigMenu extends LinearLayout {
             return;
         }
         int offset = candidate ? 1 : 0;
-        String first = candidate ? ui.t("Agent default") : choices.optJSONObject(0).optString("name", choices.optJSONObject(0).optString("value"));
+        String first = candidate ? NativeAcpConfig.defaultLabel(ui, backend) : choices.optJSONObject(0).optString("name", choices.optJSONObject(0).optString("value"));
         String last = choices.optJSONObject(choices.length() - 1).optString("name", choices.optJSONObject(choices.length() - 1).optString("value"));
         String id = option.optString("id");
         boolean editable = enabled && !busy && NativeAcpConfig.editable(state, directory);
         ThinkingSection section = thinkingSections.get(id);
         if (section == null) {
             LinearLayout host = ui.column(), feedback = ui.column();
-            NativeReasoningSlider slider = NativeReasoningSlider.addSection(ui, host, NativeAcpConfig.choiceLabel(ui, option, value),
+            NativeReasoningSlider slider = NativeReasoningSlider.addSection(ui, host, NativeAcpConfig.choiceLabel(ui, backend, option, value),
                     option.optString("name", ui.t("Thought level")), details(option, ""), first, last,
                     choices.length() + offset, index + offset, editable, progress -> {
                         if (candidate && progress == 0) resetDraft(id);
@@ -293,7 +293,7 @@ final class NativeAgentConfigMenu extends LinearLayout {
         } else {
             // 调整兄弟视图顺序，不移除等级区域或中断焦点与触摸追踪。
             bringChildToFront(section.host);
-            section.slider.bindValue(NativeAcpConfig.choiceLabel(ui, option, value), details(option, ""), index + offset, editable);
+            section.slider.bindValue(NativeAcpConfig.choiceLabel(ui, backend, option, value), details(option, ""), index + offset, editable);
             section.feedback.removeAllViews();
         }
     }

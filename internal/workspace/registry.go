@@ -54,7 +54,7 @@ func (s *Store) Agents() ([]AgentInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, backend := range []chatmodel.Backend{chatmodel.BackendCodex, chatmodel.BackendClaude, chatmodel.BackendAntigravity} {
+	for _, backend := range []chatmodel.Backend{chatmodel.BackendCodex, chatmodel.BackendClaude, chatmodel.BackendDSH, chatmodel.BackendAntigravity} {
 		var body string
 		err := s.db.QueryRow(`SELECT body FROM agents WHERE backend=?`, backend).Scan(&body)
 		if err != nil && err != sql.ErrNoRows {
@@ -66,6 +66,16 @@ func (s *Store) Agents() ([]AgentInfo, error) {
 		} else {
 			if err = json.Unmarshal([]byte(body), &v); err != nil {
 				return nil, err
+			}
+		}
+		if backend == chatmodel.BackendDSH {
+			v.Enabled = err != sql.ErrNoRows && v.Enabled
+			v.DisplayName, v.Transport = backend.Label(), "dsh-native"
+			if v.Capabilities == nil {
+				v.Capabilities = &chatmodel.AgentCapabilities{}
+			}
+			if v.DiscoveryState == "" {
+				v.DiscoveryState = "not_discovered"
 			}
 		}
 		if backend.IsACP() {
@@ -161,6 +171,12 @@ func (r *Registry) Refresh(ctx context.Context) error {
 	for _, v := range all {
 		if err = ctx.Err(); err != nil {
 			return err
+		}
+		if v.Backend == chatmodel.BackendDSH {
+			if err = r.refreshDSH(ctx, v); err != nil {
+				return err
+			}
+			continue
 		}
 		if v.Backend.IsACP() {
 			if err = r.refreshACP(ctx, v); err != nil {

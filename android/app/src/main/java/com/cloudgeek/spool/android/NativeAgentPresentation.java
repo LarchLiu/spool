@@ -5,6 +5,7 @@ import org.json.JSONObject;
 /** 公共 Agent 身份不再回退为某个原生连接器。 */
 final class NativeAgentPresentation {
     static boolean isACP(String backend) { return backend.matches("acp:[a-z0-9._-]{1,128}"); }
+    static boolean supportsAgentConfig(String backend) { return isACP(backend) || backend.equals("deepseek-harness"); }
     static boolean nativeAgent(String backend) { return backend.equals("codex") || backend.equals("claude"); }
     static boolean compatibleBackend(String current, String target) {
         return current.isEmpty() || current.equals(target) || nativeAgent(current) && nativeAgent(target);
@@ -13,6 +14,7 @@ final class NativeAgentPresentation {
         switch (backend) {
             case "codex": return "Codex";
             case "claude": return "Claude";
+            case "deepseek-harness": return "DeepSeek Harness";
             case "acp:antigravity": return "Antigravity";
             default: return backend.isEmpty() ? "Agent" : backend;
         }
@@ -24,6 +26,7 @@ final class NativeAgentPresentation {
         switch (backend) {
             case "codex": return "codex";
             case "claude": return "claude";
+            case "deepseek-harness": return "deepseek";
             case "acp:antigravity": return "antigravity";
             default: return "bot";
         }
@@ -49,6 +52,6 @@ final class NativeAgentPresentation {
     }
     static boolean available(JSONObject agent) {
         String backend = agent.optString("backend");
-        return (nativeAgent(backend) || isACP(backend)) && agent.optBoolean("enabled") && agent.optBoolean("installed");
+        return (nativeAgent(backend) || supportsAgentConfig(backend)) && agent.optBoolean("enabled") && agent.optBoolean("installed");
     }
 }

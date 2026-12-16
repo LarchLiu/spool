@@ -132,6 +132,7 @@ final class NativeIcons {
             case "claude": resource = R.drawable.web_icon_claude; break;
             case "mcp": resource = R.drawable.web_icon_mcp; break;
             case "antigravity": resource = R.drawable.web_icon_antigravity; break;
+            case "deepseek": resource = R.drawable.web_icon_deepseek; break;
             case "diff_symbol_added": resource = R.drawable.web_icon_diff_symbol_added; break;
             case "diff_symbol_deleted": resource = R.drawable.web_icon_diff_symbol_deleted; break;
             case "diff_symbol_modified": resource = R.drawable.web_icon_diff_symbol_modified; break;

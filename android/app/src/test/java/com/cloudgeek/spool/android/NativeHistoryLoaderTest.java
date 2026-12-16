@@ -98,6 +98,15 @@ public class NativeHistoryLoaderTest {
         }
     }
 
+    @Test public void historyVersionChangeRevokesPostedPageEvenWhenCursorStaysTheSame() {
+        Harness h = new Harness(); JsonObject first = page("same-cursor", true);
+        h.result = page("old-page", true); h.bind("dsh-session\nheader:10", first); h.paint(); h.worker.run();
+        h.bind("dsh-session\nheader:11", first); h.ui.run();
+        assertTrue(h.pages.isEmpty()); assertTrue(h.errors.isEmpty()); assertFalse(h.loader.failed());
+        h.result = page("new-page", true); h.complete();
+        assertEquals(1, h.pages.size()); assertEquals("new-page", cursor(h.pages.get(0)).before);
+    }
+
     @Test public void rebindToANewSurfaceReschedulesAnUndrawnPageButDoesNotDuplicateAnInflightRead() {
         Harness h = new Harness(); JsonObject first = page("first", true); h.result = page("last", false);
         h.bind("session", first); h.loader.bind("session", cursor(first), new Object(), h, h, h);

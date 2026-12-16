@@ -1,6 +1,6 @@
 # DeepSeek Harness／DSH 原生 API 集成设计
 
-状态：设计方案，尚未实现公共 DSH backend。2026-12-16 确定采用 **Go 服务端直连 DSH 原生 HTTP RPC／WebSocket**；本文是 DSH 集成的唯一实施设计，旧 ACP 设计已删除。本文中的 DSH 专指 DeepSeek Harness。
+状态：基础原生接线已实现，验证持续收敛。2026-12-16 采用 **Go 服务端直连 DSH 原生 HTTP RPC／WebSocket**；独立 backend 已接入文本、动态配置、原生历史、审批与停止，仅精确放行 `0.3.0-rc.3`。隔离 rc.3 的 Catalog／Prepare／History、原生 Adapter 对本地模型 SSE fixture 的完整 Run／stream／历史回读和协议／生命周期测试已通过，外部真实模型与完整三端流程按实际验收结果记录；MCP／Library、分支、外部历史导入和 CUA 仍关闭。本文是 DSH 集成的唯一实施设计，旧 ACP 设计已删除。本文中的 DSH 专指 DeepSeek Harness。
 
 ## 1. 路线与目标
 
@@ -13,9 +13,9 @@ Desktop／Web/PWA／Android
           → DSH 原生 Agent、工具、模型与会话存储
 ```
 
-- 规划独立 backend `deepseek-harness`，展示名 DeepSeek Harness，transport `dsh-native`；这些标识尚未注册。身份不随 DSH 版本变化，不使用 `acp:deepseek-harness`，不冒充 Codex／Claude。
+- 独立 backend `deepseek-harness`，展示名 DeepSeek Harness，transport `dsh-native`。`Backend.Native()` 保留 Codex／Claude CLI 语义，DSH 与 ACP 通过 `HasAgentConfig()` 复用动态配置 DTO；DSH 不注册 ACP profile。身份不随 DSH 版本变化，不使用 `acp:deepseek-harness`，不冒充 Codex／Claude。
 - 使用官方 launcher 和已安装运行时。Go 负责协议与业务适配，不引入常驻 Node／Bun 中间代理，不提取 app.asar 内部模块作为启动入口。
-- 首个发布目标是原生文本多轮、工具／thinking、审批与结构化问答、停止、原生历史、动态模型／推理强度／权限，以及完成授权隔离的 Spool MCP。高级能力逐项开放。
+- 当前基础范围是原生文本多轮、工具／thinking、审批与结构化问答、停止、原生历史和动态模型／推理强度／权限。Spool MCP／Library 需要独立的后续接入与授权验收，不作为基础文本链路的隐式依赖。高级能力逐项开放。
 - 不自动退回 ACP／SDK／headless，不自动安装、升级、登录、重置 DSH 或启用实验插件。协议选择变化必须有独立设计与数据兼容验证。
 - 首期仅管理本机 Host；连接管理员提供的远端 DSH 是后续范围，需要额外的版本身份、TLS、信任与生命周期契约。Web／Android 连接的是 Spool 服务主机，无需安装 DSH。
 
@@ -24,12 +24,12 @@ Desktop／Web/PWA／Android
 | 基线 | 已确认事实 | 验证范围 |
 | --- | --- | --- |
 | 本机 `0.2.2-rc.5` | 应用内 launcher 可执行；隔离 Web Host 的 token 交换、mux 建连、`session/list`、`permissionPresets/catalog` 成功 | 无真实凭据、无 prompt；不是推理／审批／恢复验收 |
-| `dsh-v0.3.0-rc.3`，commit `181d6850adc0aee018af2e4d66def7f42f23e3be` | 已通过 `gh` 核对固定 tag 的原生连接、会话、问答、模型、MCP、CUA 文档与源码 | 未安装或运行该版本；所有运行行为仍待联调 |
+| `dsh-v0.3.0-rc.3`，commit `181d6850adc0aee018af2e4d66def7f42f23e3be` | 固定 tag 契约已核对；安装版本在隔离 home 通过启动、认证、Catalog／Prepare／History；原生 Adapter 对本地模型 SSE fixture 完成 Run／stream／历史回读；离线 fixture 覆盖双 chat Stop race | 基础适配仅放行此版本；protocol／local-model fixture 不等于外部真实模型或完整三端验收 |
 | 旧 tag `dsh-v0.2.2-rc.5`，commit `9c2670d3bce5275e0d1610272958121af87787bb` | 用作接口与语义差异对照 | 不能据两个端点版本推断所有中间版本 |
 
 rc.3 相对 rc.2 主要改善 Computer Use，并新增问答 deadline 控制；整个 0.3 系列相对旧基线还涉及认证拆分、模型接口迁移、MCP 与连接器、侧边会话和子 Agent 选模。普通会话、历史、实时流、取消、队列和普通 fork 旧版已经存在。
 
-实施优先验证 rc.3；rc.5 保留为独立兼容候选，只有其核心契约和验收通过后才进入支持列表。当前没有已经通过 Spool 验收的 DSH 原生版本，不将源码存在写成产品支持。
+当前精确允许 `0.3.0-rc.3`，不使用 semver 下限或未来版本通配。`0.2.2-rc.5` 只保留为契约对照，未进入执行 allowlist；未知、未来或格式不明的版本默认不开放。已接线能力与真实模型、平台和三端验收分别记录，不将源码存在写成全部产品能力支持。
 
 ## 3. 宿主、安装与配置
 
@@ -41,35 +41,35 @@ rc.3 相对 rc.2 主要改善 Computer Use，并新增问答 deadline 控制；�
 /Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh
 ```
 
-固定绝对路径后以参数数组调用。已在本机旧版验证的启动形式：
+固定绝对路径后以参数数组调用。生产启动沿用用户默认环境和配置，不额外注入 home、preset、overlay、patch 或插件设置；仅传入本机 Web Host 连接参数：
 
 ```sh
-dsh --profile web --patch /absolute/managed-overlay.yml --no-open --host 127.0.0.1 --port 0
+dsh --profile web --no-open --host 127.0.0.1 --port 0
 ```
 
-`--patch` 属于启动层，必须放在 Web 参数之前；rc.3 的参数、随机端口与就绪输出格式仍需按版本验证。stdout 是启动／运行日志，不是 JSON-RPC；独立有界读取 stdout／stderr，仅在内存提取实际 loopback URL 和启动 token，输出诊断前脱敏。就绪超时不发送 prompt。
+rc.3 的随机端口、就绪输出、Cookie 交换和 mux ready 已完成隔离无推理联调。stdout 是启动／运行日志，不是 JSON-RPC；独立有界读取 stdout／stderr，仅在内存提取实际 loopback URL 和启动 token，输出诊断前脱敏。就绪超时不发送 prompt。
 
 Host 只监听 loopback，API 不直接暴露给 Spool 客户端。普通聊天不能指定 executable、环境、overlay、Host URL 或原生存储目录。Host 配置仅由主机管理员维护。
 
 ### 3.2 所有权与共享范围
 
-首期采用 **同一有效 DSH home／profile 配置一个受管 Host**，由 Host 内的原生 session 区分 chat。连接管理器以规范化 home 标识加互斥锁，同一 home 的配置修订或 profile 变化也不能重复拉起另一个写入 Host；原实例排空并确认退出后才能切换。不同 home 才能独立并行运行。同一原生 session 的多个 Spool 入口只能持有一个执行租约。不同 chat 共享 Host 不共享审批、正文缓存、输入队列或业务 grant。
+首期由一个 `DSHRunner` 共享一个受管 Host，以原生 session 区分 chat；启动与连接操作串行，executable 或显式测试 home 改变时，须等旧实例排空并确认退出后切换。同一原生 session 的多个 Spool 入口只能持有一个执行租约。不同 chat 共享 Host，不共享审批、正文缓存、输入队列或业务 grant。当前不提供多 home 管理，也不能约束其他 Spool 进程或外部 DSH 实例。
 
-优先使用管理员明确创建的 Spool 专用 DSH home，稳定保存原生会话；这是生产数据，不能放进 disposable run。若选择已有 home，需明确允许发现哪些历史，不自动复制凭据、导入全部会话或改写原配置。与外部 DSH Desktop／CLI 对同一 home 或 session 的并发兼容性必须验证；Spool 的锁不能约束外部程序。无法验证时要求独立 home，不并发写同一存储。
+生产默认使用 DSH 正常环境：不覆写 `DSH_HOME`、`HOME` 或 XDG，不在 Spool data 目录创建专用 home；尊重已有显式 `DSH_HOME`，否则由 DSH 使用默认 `~/.dsh`。不新增 home／profile 设置 UI，不自动复制凭据、导入全部会话或改写原配置。Spool 只记录自身创建会话的原生 ID 和有效 home 的不透明绑定；home 变化时拒绝恢复，避免跨来源串读。与外部 DSH Desktop／CLI 对同一 home 或 session 的并发兼容性仍须验证；Spool 的执行租约不能约束外部程序。测试必须显式传入独立 home，并在退出时清理。
 
 - Host 管理器持有进程、mux、认证、重连及引用计数；chat runner 持有 session／turn 所有权。
 - 普通 Stop 只取消目标 chat 及已确认属于它的工作，不终止共享 Host。Host 级故障或强制回收会影响所有关联 chat，必须逐一结算为 interrupted／failed。
-- 只有无活跃会话工作、后台任务、审批、已接受队列输入及操作 reservation 时，才允许空闲回收。读历史引用与执行引用独立。
-- Linux／Windows／macOS 分别验证进程清理。现有 ACP 对 agy 的 macOS 有限进程组策略不是 DSH 已获准或已验证的清理策略；不能直接复制其兼容例外。
+- 当前以 Spool 操作引用计数控制空闲回收，Run 引用一直持有到当前 session 的 running／queue／pendingInput 清空；历史与目录查询也持有引用。用户插件自行启动且未被这些状态覆盖的后台任务尚不能完整追踪，不能据此保证它们不会被 Host 空闲回收影响。
+- macOS 使用可信本地 CLI 的存活进程组 leader 和控制管道管理 DSH，先 interrupt 实际子进程，再清理所属进程组；与 agy 共享底层 helper，不套用 agy profile 策略，也不视为 OS 沙箱。Linux／Windows 复用既有 owned-process 控制，各平台实机清理仍分别验收。
 - 若某平台无法确认清理，报告 `cleanup_unverified` 并阻止自动重建；不按 dsh／Electron 名称杀其他实例，不对已经退出的旧 PID／PGID 重试。
 
 共享 Host 属于同一管理员信任域，不是多租户 OS 沙箱。DSH 原生工具有宿主访问能力；Spool 项目授权与 MCP grant 不等于文件系统隔离。需要强制 `StageReadOnly` 或独立隔离的工作流，在具备可验证策略前拒绝使用 DSH。
 
 ### 3.3 配置与隐私
 
-有效配置身份包括 launcher、版本、DSH home、profile／overlay 修订和宿主实例。DSH shipped profile 首次启动可能初始化文件，插件配置也可能触发热重载；发现与测试使用隔离 home，生产不运行重置 profile 或自动安装命令。
+当前宿主身份包括 launcher、精确版本、有效 DSH home 和宿主实例。DSH shipped profile 首次启动可能初始化文件，用户插件配置也可能触发热重载；测试使用隔离 home，生产安装发现只运行版本探测，启用后才按正常环境启动 Host，不运行重置 profile 或自动安装命令。
 
-管理员修改配置在空闲处应用；运行中的实例继续绑定原修订，新修订在旧实例排空后生效。受管 profile／overlay 在运行期间保持固定，外部 HMR 变化视为配置失效，暂停新输入并重新验证；不假设文件改动对旧实例无影响。启动时单独核对所选版本的遥测设置，不能把某个旧插件 ID 的禁用推断为所有版本遥测均关闭。完整 config dump、环境、Cookie、token、provider 凭据和 home 路径不下发普通客户端，不留在诊断报告。
+管理员修改 executable 在旧实例排空后生效；Spool 不创建或冻结受管 overlay，也不声称已跟踪用户 profile 的所有外部 HMR 修订。每次操作重新验证目录、会话与返回值，未知协议或不确定状态停止继续执行。默认遥测与插件行为沿用用户配置，不能把某个旧插件 ID 的禁用推断为所有版本遥测均关闭。完整 config dump、环境、Cookie、token、provider 凭据和 home 路径不下发普通客户端，不留在诊断报告。
 
 ## 4. Go 客户端与连接协议
 
@@ -103,11 +103,10 @@ rc.3 默认 token provider 在 mux 关闭时撤销 API Cookie；重连需要重�
 
 客户端帧为 `open / item / end / cancel`，服务端帧为 `item / error / end`；每条逻辑流用独立 streamId。Go 复用仓库现有 WebSocket 依赖，实现单 reader、串行 writer、流取消、heartbeat、背压、有界消息与待请求数；用户交互不能阻塞 reader。流错误与整个 socket 断开分别处理。
 
-- `$events` 提供 `ready / emit / waterfall / cancel`；通过 HTTP `$events/result` 返回对应结果。绑定 clientId、eventId、agentId、Host 实例及 generation。owner 事件流可能覆盖整个 Host，必须先按已验证的 root／child 归属路由；未绑定 Agent 的内容不发给客户端、不按当前前台 chat 猜归属，也不代答其审批。仅对归属明确且由 Spool 接管的请求应用后述交互策略。
-- 普通 emit 为 best-effort，不会回放。重连先恢复事件入口，再读取 baseline／目录、重新打开 follow；不能靠重订阅 emit 恢复可靠状态。
-- 原生仍 pending 的 waterfall 可在重连后重放。旧 generation 的 UI 回应全部失效；仅在同一 Host 证明该请求仍 pending 后重新发布新的可操作卡片，不能重发旧批准。
-- 断线后的写请求先进入“结果待确认”。查询原生记录确认是否已接受，不能自动重发 prompt、命令、fork、选模或审批。
-- 有界退避重连，超过预算报告不可用；未知协议／不兼容信封停止恢复，不无限重连，不自动换协议。
+- `$events` 提供 `ready / emit / waterfall / cancel`；通过 HTTP `$events/result` 返回对应结果。绑定 clientId、eventId、agentId、Host 实例及 generation。当前只将精确匹配活跃 root session 的事件路由到该 chat；未绑定或未验证 child 归属的事件返回 `next`，不发给当前前台 chat，也不代答审批。
+- 普通 emit 为 best-effort，不会回放。当前活跃回合断线后停止执行观察，尝试确认取消；取消未确认则标记 `cleanup_unverified` 并禁止该 session 重试，不自动重发 prompt 或批准。
+- 旧 generation 的 UI 回应全部失效。无活跃操作时，下一次请求可以重新交换 Cookie、建立 `$events`，再读取目录和 session 基线；当前没有活跃回合的自动续接或 pending waterfall 卡片重建。
+- 自动有界退避、持久缺口补齐和确认 pending 后重新发布交互属于后续恢复工作；不能仅靠重订阅 emit 或重放旧答案实现。未知协议／不兼容信封停止执行，不自动换协议。
 
 ## 5. 按版本与运行条件计算能力
 
@@ -137,7 +136,7 @@ rc.3 的 `$events.ready` 仅提供 clientId 和 `host.home`，没有完整版本
 
 该矩阵是已核对的上游差异，不是当前 Spool 功能开关表。完整／截点 fork 与 side 分别门控；即便某方法名两版都存在，也必须确认新增参数的语义，防止旧版忽略后执行另一种操作。
 
-未知版本可显示安装信息和明确的未验证原因；仅当匹配已通过核心契约检查的兼容档案时才允许基础执行，可选能力保持 unknown。没有匹配档案时阻止执行，保留已能可靠读取的历史。管理员启用 Agent 不构成跳过契约验证的版本豁免。
+未知版本可显示安装信息和明确的未验证原因；当前只有精确 `0.3.0-rc.3` 可以启动原生适配。没有匹配档案时阻止执行，原生 API 历史也明确报告 unavailable，不用其他版本 codec 或 Spool 正文副本兜底。管理员启用 Agent 不构成跳过契约验证的版本豁免；所有尚未接线能力保持 false。
 
 ### 5.3 运行时确认与状态
 
@@ -168,9 +167,9 @@ rc.3 的 `$events.ready` 仅提供 clientId 和 `host.home`，没有完整版本
 
 ## 6. 会话与回合
 
-首个新会话用 `session/create`，固定授权 cwd 或已验证 workspaceId，并选择已核对的 coding preset；不自动使用 Chat preset。`agentPreset` 与权限模式分开，普通 Chat preset 的工具限制不代表 coding 权限或 OS 沙箱。
+首个新会话用 `session/create`，固定授权 cwd 或已验证 workspaceId；生产沿用用户默认 preset，不额外提交 `agentPreset`。`agentPreset` 与权限模式分开，普通 Chat preset 的工具限制不代表 coding 权限或 OS 沙箱。需要强制工具或沙箱策略的工作流在能够验证前保持关闭。
 
-保存 `(Spool backend, host identity, config revision, native sessionId, cwd, preset)` 绑定；sessionId 是不透明值，不当作路径。已有会话发送前重新验证绑定、权限与来源，不能用 `session/create` 冒充恢复失败后的新会话。
+当前保存 `(Spool backend, 有效 home 的不透明身份, native sessionId, 授权 cwd)` 绑定，配置选择单独保留；宿主实例、launcher 和版本由运行器管理。sessionId 是不透明值，不当作路径。已有会话发送前重新验证绑定、权限与来源，不能用 `session/create` 冒充恢复失败后的新会话。
 
 ```text
 授权与执行租约 → 获取 Host／generation → 版本与会话能力校验
@@ -182,7 +181,7 @@ rc.3 的 `$events.ready` 仅提供 clientId 和 `host.home`，没有完整版本
 
 - `session/prompt` 的 `requestId` 与一个逻辑输入稳定绑定；`accepted: true` 仅表示入队。持久化必要 ID 映射，不能以 HTTP 响应或最后一块文本结算回合。
 - 首期消息队列由 Spool 管理，一次仅提交一个前台输入，避免两套队列同时自动投递。`mode: 'steer'` 与 `updateQueue` 在对应投递、edit/remove、取消语义验证后再开放；没有接收证据不发布 steered。
-- 主回合结束后仍有相关 child／后台工作或 pending 交互时，持续观察并保留工作归属。后台审批不复用上一 Run 的 callbacks 或过期 grant；任务卡不把未知／沉默当 completed。
+- 当前以 root session 的持久 `turn/end` 和 running／queue／pendingInput 清空共同确认结束。child／后台工作的完整归属与独立生命周期控制尚未接线；归属未验证的交互不路由到父 chat，后台审批不复用上一 Run 的 callbacks 或过期 grant。
 - `session/cancel` 是取消请求，等待 state／持久终态确认。该方法保留 inbox，Stop 必须处理 Spool 队列及已被 DSH 接受的待处理输入；不能取消后下一条又自动执行。
 - 取消不能确认时标记 interrupted／取消未确认并禁止该 session 新执行。强制重启共享 Host 是影响全部 chat 的宿主级操作，不能由单个 chat 的普通 Stop 隐式触发。
 - 服务／Host 重启不自动续跑，不重发 prompt。实验 `sessionAutoResume` 默认不启用；以后启用时，恢复候选、用户决定与新 grant 必须进入 Spool 的恢复策略。
@@ -191,15 +190,17 @@ rc.3 的 `$events.ready` 仅提供 clientId 和 `host.home`，没有完整版本
 
 **DSH 原生持久日志是正文权威来源。** Spool 保存必要 session／request／turn／事件身份绑定、配置、操作者元信息、状态和审批审计；不建立 prompt、reply、thinking、工具正文的 SQLite 表、JSONL 镜像或全文索引。实时显示保留有界内存 overlay。
 
-首期通过原生 API 读历史：`session/list` 发现元信息，`events/page` 分页，`follow` 初始 snapshot 后接连续持久事件；不优先实现私有日志文件 reader。DSH Host 可以为查询启动，但需要禁用会自动执行工作的可选组合，且读取路径不能激活／恢复 Agent：`follow` 省略 `activate`，不发送 prompt。这个边界与 agy 的“读取不启动 CLI”不同，必须在诊断和测试中明确。
+当前通过原生 API 对已绑定 session 读历史：非激活的 `session/follow` 取得 header／cursor／snapshot，以 `session/events` 在固定 `throughSeq` 内向前分页，再投影完整事件；执行路径另建激活的 `session/follow` 接收持久更新和实时帧。不实现私有日志文件 reader 或外部 `session/list` 导入。DSH Host 可以为查询启动，启动沿用默认配置；历史读取不激活／恢复 Agent，不发送 prompt，也不修改用户插件开关。这个边界与 agy 的“读取不启动 CLI”不同，必须在诊断和测试中明确。
 
 - 持久事件以 Host／来源身份、native sessionId、seq 定位；派生 turn／message／tool 保留原生身份。seq 是当前 session 内事件位置，不是文件 offset 或全局时钟。
+- `user/message` 不等于人类输入：只有 `source.kind = "user"` 投影为用户正文。会话／权限／时间提醒、技能与引用注入、通知、重试及压缩 checkpoint 等上下文不生成用户气泡，也不参与 Prompt 或操作者归属；仍保留其 surface 位置以正确处理后续替换。按来源分类，不匹配 `<system-reminder>` 等正文标签，用户主动发送相同文本仍正常显示。
+- `native_history.version` 包含 header 版本、cursor 和 Spool 投影修订。显示分类改变时推进投影修订，使 Desktop／Web/PWA／Android 丢弃旧正文及旧补页，`source_id` 保持稳定。
 - `assistantStream: true` 提供 cursorless 的 start/chunk/end，按 attemptId、revision、index 合并。committed 关联持久 seq 后原子替换实时内容，abandoned 撤回；不能把两者追加成两条回答。
-- follow 重连以 snapshot／cursor 重建，缺口使用持久分页补齐。projection 更新可能一批 append 只发布最终值，其 seq 是覆盖水位；不能要求每条日志都有 projection，也不能比较 cached 提示和当前 sequenced 水位。
+- 新建 follow 以 snapshot／cursor 建立基线，历史不足部分使用固定水位的持久分页补齐；活跃回合断线后自动续接尚未实现。projection 更新可能一批 append 只发布最终值，其 seq 是覆盖水位；不能要求每条日志都有 projection，也不能比较 cached 提示和当前 sequenced 水位。
 - 原生 flush 是否确认需专门验收，持久事件通知不自动等于已落盘。未确认内容报告 pending；源缺失为 unavailable，坏记录／不完整支持为 partial，不能显示为空或回退 Spool 正文副本。
 - 复用现有 opaque source_id／version 和分页协议。来源切换原子替换视图，三端拒绝旧页；不按正文、时间或“唯一新消息”猜归属。
 - 查询全程应用项目／worktree、归属与共享检查。不能把 owner API 返回的所有会话发给客户端，也不能仅凭相同 native ID 合并不同 home／实例的历史。
-- 外部 Local 发现、绑定和直接继续在来源与并发语义验证后单独开放。首个核心验收必须包含 Spool 创建会话在重启后的历史重开；高级发现失败不能破坏这些聊天。
+- 首期每次读原生 API 的有界完整历史，再复用 Spool 的按回合传输窗口；不把完整读取宣称为原生游标分页。达到边界或原生格式不完整时明确 unavailable／partial，不能用截断结果冒充完整历史。外部 Local 发现、绑定和直接继续在来源与并发语义验证后单独开放。首个核心验收必须包含 Spool 创建会话在重启后的历史重开；高级发现失败不能破坏这些聊天。
 
 文件 reader 如将来需要，另行验证版本、Zstandard、继承前缀、并发尾记录和只读打开，不拿旧 Codeg reader 直接替代原生 API 契约。
 
@@ -209,7 +210,7 @@ rc.3 的 `$events.ready` 仅提供 clientId 和 `host.home`，没有完整版本
 
 审批与问答绑定用户、项目、chat、实际 Agent／session、turn 或后台 owner、Host 实例、generation 和原生 eventId。首个有效回答结算，重复／过期／取消／旧连接返回失效；reader 始终继续工作。当前 approval waterfall 的结果保留 `allowed-once / rejected / cancelled / unavailable`，不虚构永久允许范围。
 
-问答必须区分三种生命周期：
+当前已接线阻塞 waterfall 的表单回答、显示时的 `attachWait`，以及 `watchTimeout` 初始剩余时间对应的本地失效；不调用 `holdTimeout`，不提供 continued／pending 晚答入口，也没有三端倒计时展示。以下是原生生命周期及后续扩展必须保持的区别：
 
 | 类型 | 处理 |
 | --- | --- |
@@ -217,7 +218,7 @@ rc.3 的 `$events.ready` 仅提供 clientId 和 `host.home`，没有完整版本
 | 旧 `wait: {callId, timed?}` | `attachWait` 接管前台等待；只有进入 continued／pending 的问题才通过 `userQuestions.answer` 晚答 |
 | 新 `timeout: {id}` | `watchTimeout` 仅观察剩余时间；`holdTimeout` 永久停用本次 deadline，仍须用户回答；与旧 wait 分支互斥 |
 
-新 Host timeout 到期会失败，不自动转成可晚答问题。`callId` 与 deadline `id` 不能混用。三端根据 Host 状态显示剩余时间；本地倒计时只用于展示，超时／cancel 后撤掉可操作卡片，迟到点击不批准。只有用户开始处理该问题的实际操作才触发 hold，页面恢复／后台订阅不能自动停用 deadline。
+新 Host timeout 到期会失败，不自动转成可晚答问题。`callId` 与 deadline `id` 不能混用。当前以请求上下文失效和 Host cancel 撤销过期回答；后续若增加三端倒计时，只能根据 Host 状态展示，不能把本地计时当作原生完成证据。是否提供用户主动 hold 需要单独接线，页面恢复／后台订阅不能自动停用 deadline。
 
 CUA 的默认 30 秒审批超时属于挂载 `ui-cua` 的 Web／Desktop 组合，并非所有 profile 都有。切换会话／卡片交互的 hold 语义需由 Spool 显式接线；不能假定上游 UI 在场。应用授权、系统输入授权、一次性介绍与普通工具审批分别映射。
 
@@ -236,11 +237,11 @@ CUA 的默认 30 秒审批超时属于挂载 `ui-cua` 的 Web／Desktop 组合�
 
 ## 10. MCP、Code Mode 与 Library
 
-这是公共发布前的独立接入工作，不因 DSH 支持 MCP 就直接打开 Spool 的 library 能力。
+这是基础接线之后的独立接入工作，不因 DSH 支持 MCP 就直接打开 Spool 的 Library 能力。当前原生接线不修改用户 profile 或安装桥接插件，MCP／Library 能力保持 false；Spool 不自动构造内部 MCP，显式或项目选中的资源在发送前明确拒绝。用户自己配置的 DSH 工具沿用其原生配置，不代表获得 Spool 的资源或业务 grant。
 
 rc.3 的 `mcpManager.watch/restart/probe` 是 Remote；`mcpManager.register` 是宿主插件 API，**没有据此可直接调用的 HTTP register 端点**。默认 manager 属于 Host，不能把某个 chat 选中的资源写入全局配置，导致其他 session 获得其工具或凭据。
 
-首期选择受控的 session／preset 装配：实现由 Spool 维护、固定版本、管理员启用的 Cordis 组合／桥接插件，在 Agent 自有 scope 安装 MCP；Go 传入已验证的资源描述和短期身份。若需要额外 Remote，它是我们新实现的受限桥接契约，不冒充 DSH 原生接口。其安装方式、session scope 生命周期及受限通信在 P0 先验证；做不到隔离则 Library／Code Mode 保持关闭，选中资源发送前明确拒绝。
+后续方案可研究受控的 session scope 装配：由管理员明确启用、固定版本的桥接组件为单个 Agent 安装 MCP，Go 只传入已验证的资源描述和短期身份。是否需要插件、preset 或额外 Remote 必须另行设计和授权，不属于当前启动流程，也不冒充 DSH 原生接口。在安装方式、session scope 生命周期及受限通信验收前，Library／Code Mode 保持关闭，选中资源发送前明确拒绝。以下要求仅适用于该后续工作。
 
 - 复用 Spool 生产 capability dispatcher、schema、grants 与审批；DSH 不另建业务授权。
 - grant 绑定真实用户／项目／chat／turn，提交前复核，接受执行才激活，终态／停止／来源失效后撤销。child 仅获得可证明属于当前授权工作的范围，不能共享可变 grant。
@@ -258,7 +259,7 @@ rc.3 的 `mcpManager.watch/restart/probe` 是 Remote；`mcpManager.register` 是
 
 `session_send_message` 是模型工具，没有独立 Remote 发送入口；只按真实 source 展示会话消息与发送者，不伪造人类输入或自行跨会话转发。rewind 组件已移除，header 中保留旧 origin 不构成可用回退 API。
 
-CUA 放在后续阶段，默认在 Spool 专用 coding 配置中关闭，管理员明确启用后再开放：
+CUA 放在后续阶段，Spool 不修改用户默认配置；在相应授权和能力接线完成前，Spool 端保持该能力关闭：
 
 - 支持平台是宿主 macOS／Windows；Android 仅作为远程控制客户端，不代表 Android 本机执行 CUA。
 - 首先做工具、持久截图、应用／系统输入审批及 timeout，三端语义一致；应用许可的 conversation 范围、child 继承和 fork／side 重新授权按原生规则处理。
@@ -267,20 +268,20 @@ CUA 放在后续阶段，默认在 Spool 专用 coding 配置中关闭，管理�
 
 ## 12. Spool 接线与三端升级
 
-以下是实施位置，拟新增文件与字段均未创建：
+以下是实施位置；已接入部分与待验收能力均以实际宿主能力门控，不能据此表推断全部可用：
 
 | 层 | 设计变更 |
 | --- | --- |
 | `internal/model/session.go` | 注册 `deepseek-harness`；审查 Native／IsACP 的使用点，不能把所有 native 都送入 CLIRunner |
-| `internal/agent/dispatch.go` | 增加独立 DSHRunner，显式转发 Run／Stop／Close、配置、历史、fork 等可选接口，保持跨 backend 的 chat 准入 |
-| `internal/agent/dsh_*.go`（拟） | transport、版本档案、Host manager、session／事件、交互、能力与资源接线；先留在内部，不以 ACP SDK 承载原生协议 |
+| `internal/agent/dispatch.go` | 独立 DSHRunner，显式转发 Run／Stop／Close、配置、历史和 rename，保持跨 backend 的 chat 准入；fork 等能力关闭 |
+| `internal/agent/dsh_*.go` | transport、精确版本门控、Host manager、session／事件、交互和基础能力接线；不以 ACP SDK 承载原生协议 |
 | `internal/workspace/registry.go` 等 | 安装／就绪状态、版本／配置身份、能力快照、普通消息与配置路由、历史 provider、队列和来源锁 |
 | `internal/model/agent_state.go` | 复用 AgentCapabilities／AgentState，增量定义能力原因、问答 timeout 与新功能字段，不直接暴露 DSH 对象 |
 | `web/src/types.ts`、共享 Agent UI | backend、图标／标签、模型／权限／工具／问答／历史、功能门控与失效状态 |
 | Android 原生 UI／模型 | `NativeAgentPresentation`、`NativeAgentModelMenu`、`NativeModelSelection`、`NativePermissionMenu`、配置／任务卡／审批、附件及生成资源 |
-| Desktop 宿主设置／打包 | launcher 与版本发现、启用／home／配置状态、拥有进程清理、生成和打包资源检查 |
+| Desktop 宿主设置／打包 | 复用 executable／启用设置和版本发现，不新增 home／profile 设置；拥有进程清理、生成和打包资源检查 |
 
-现有 `agent-profiles-v1` 只证明客户端处理当前 Agent profiles，不能推定理解新 native backend。拟增加显式支持标识 `dsh-native-v1`：HTTP 通过现有能力头的 token 集合协商，SSE／WS 使用等价显式标识；字段与编码在 P0 冻结，设置对应 Vary／缓存隔离。federation 也需明确广告 backend 与支持版本；首期未接线时不委派 DSH。
+现有 `agent-profiles-v1` 只证明客户端处理当前 Agent profiles，不能推定理解新 native backend。HTTP 使用 `X-Spool-Client-Capabilities: agent-profiles-v1, dsh-native-v1` token 集合协商；SSE／WS 使用 `agent_profiles=1&dsh_native=1`。目录／导航按协商过滤，直接访问缺失 DSH 协商返回 `409 dsh_native_required`；响应设置对应 `Vary`。federation 首期不广告或委派 DSH，待其协议显式接线后再开放。
 
 - 未声明 DSH 支持的客户端不接收可操作 DSH 目录／导航；直接访问返回明确的不兼容错误，不伪装 Codex／Claude。
 - 新客户端连接旧 Spool 服务端不发送 DSH 请求。现有 JSON／multipart 拒绝未知字段的规则保持；新增请求 key 在空／默认时省略，显式清除仅发给确认兼容的服务端。
@@ -291,22 +292,22 @@ CUA 放在后续阶段，默认在 Spool 专用 coding 配置中关闭，管理�
 
 | 阶段 | 交付 | 出口条件 |
 | --- | --- | --- |
-| P0：冻结契约 | rc.3 优先档案、rc.5 差异 fixture、启动／认证／流、权限 set 联调与旧版差异、session-scope MCP 方案、三端协商格式 | 核心接口与关键语义可测试；版本、已知缺口与支持状态明确 |
-| P1：内部核心 | Go 客户端、Host manager、DSHRunner、文本／工具／问答／取消、动态目录、原生历史 | 隔离协议和生命周期 race 通过，重启后历史可读；不注册公共可用 backend |
-| P2：公共首版 | Spool MCP／grants、权限选择、共享 API 与 Desktop／Web／Android、短流程与打包 | 生产 dispatcher 边界、版本门控、三端行为及获准真实模型流程通过后开放相应版本 |
-| P3：高级会话 | 普通／指定回复／side fork、子 Agent 控制与选模、steering／队列编辑、外部会话发现 | 各能力独立验证来源、投递、取消与授权；通过一项开放一项 |
+| P0：冻结契约 | 精确 rc.3 档案、旧版本差异记录、启动／认证／流、权限 set 和三端协商格式 | 核心接口与关键语义可测试；未知／未来版本关闭 |
+| P1：基础核心 | Go 客户端、Host manager、DSHRunner、文本／工具／问答／取消、动态目录、原生历史 | 隔离协议、本地模型 fixture 和生命周期 race 通过，重启后历史可读 |
+| P2：基础三端 | 权限选择、共享 API 与 Desktop／Web／Android、短流程与打包 | 版本门控、三端行为及获准模型流程按实际范围验收；DSH 默认禁用，管理员显式启用 |
+| P3：独立高级接线 | Spool MCP／Library grants、普通／指定回复／side fork、子 Agent 控制与选模、steering／队列编辑、外部会话发现 | 各能力独立设计和验证来源、投递、取消与授权；通过一项开放一项，不阻塞基础文本链路 |
 | P4：可选扩展 | on-demand MCP、OAuth／官方连接器、CUA；自动续跑另行决策 | 组件、账号、平台和三端验收完成，不按版本一次性全开 |
 
 最小验证矩阵：
 
 | 范围 | 必须覆盖 |
 | --- | --- |
-| 版本与能力 | 两个固定基线、未知／损坏版本、RC 排序、新版缺插件／failed、旧版忽略新参数、同版本不同 preset／模型、升级与旧进程并存 |
+| 版本与能力 | 精确 rc.3 通过，旧版／未知／未来／损坏版本拒绝，缺目录／failed 不提升能力，同版本不同 preset／模型、升级与旧进程并存 |
 | 传输与重连 | HTTP 200 业务错误、交错 stream、heartbeat、背压／超限、Cookie 撤销、全终态、重复／缺口、generation 与 pending waterfall 重放 |
 | 回合与清理 | prompt accepted 非完成、结果未知不重发、Stop 保留 inbox、child／审批中取消、Host 崩溃、共享 chat 不串状态、各平台 owned 清理 |
 | 历史 | 零回合合法数组、分页、实时 commit 替换／abandon、批量 projection、水位、flush 未确认、重启重开、来源缺失／坏记录，不留正文副本 |
 | 交互 | 旧 attachWait 与新 deadline、watch 不 hold、超时与迟到批准、跨 chat／generation 回答、后台问题、敏感／超限详情 |
-| MCP／授权 | 真实 dispatcher、真实不可变 grant、未选中／跨项目／跨 chat 拒绝、scope 清理、fork／child、停止与回合结束撤销、失败不丢资源 |
+| MCP／授权 | 当前验证不默认注入、显式／项目／停用／缺失选择均拒绝；未来接线须另测真实 dispatcher、不可变 grant、跨项目／chat 边界、scope 清理与撤销 |
 | 三端与兼容 | 选择 → 两轮发送 → 审批／问答 → 停止 → 重开历史；未知 backend、原因码、JSON／multipart 默认省略、旧服务器、SSE／WS、图标与 Android 原生菜单 |
 
 遵循 [AGENTS.md](../AGENTS.md) 的 scoped 检查与临时目录规则：Go 先测受影响包并 vet，连接／进程／共享状态变更加相关 race；前端选相关测试文件并 type check；Android、浏览器和 Desktop 包装仅按影响运行。业务边界矩阵调用生产 dispatcher，不每项新建 guest；browser smoke 保持短流程。
@@ -315,7 +316,7 @@ CUA 放在后续阶段，默认在 Spool 专用 coding 配置中关闭，管理�
 
 ## 14. 参考与待完成契约
 
-实施前仍须确认：rc.3 实机启动与就绪输出、已核对 `permissionPresets/set` 的联调与旧版写入差异、桥接插件的 session scope 与资源生命周期、原生提交／flush 屏障、共享 home 与外部实例并发、各平台 owned 进程清理。以上属于 P0／P1 出口条件，不由本文推断为已实现。
+已确认 rc.3 实机隔离启动、认证、Catalog／Prepare／History，以及原生 Adapter 对本地 `httptest` 模型 SSE 端点的完整 Run／stream／历史回读；这属于 protocol／local-model fixture，不是外部真实模型验收。仍需按平台与场景确认完整三端短流程、原生提交／flush 屏障、共享 home 与外部实例并发和 owned 进程清理。MCP 桥接、session scope 与资源生命周期属于后续独立工作；旧版本写入契约只有计划新增兼容档案时才需实施。
 
 上游依据均固定到目标 tag：
 

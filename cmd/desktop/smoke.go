@@ -53,7 +53,7 @@ func smokeData() (string, error) {
 			return fail(err)
 		}
 	}
-	for key, folder := range map[string]string{"CODEX_HOME": "codex", "CLAUDE_CONFIG_DIR": "claude", "GEMINI_HOME": "gemini"} {
+	for key, folder := range map[string]string{"CODEX_HOME": "codex", "CLAUDE_CONFIG_DIR": "claude", "GEMINI_HOME": "gemini", "DSH_HOME": "dsh"} {
 		if err := os.Setenv(key, filepath.Join(root, folder)); err != nil {
 			return fail(err)
 		}
@@ -76,6 +76,9 @@ func smokeData() (string, error) {
 	if err == nil {
 		// ACP 的发现不使用原生 CLI 环境变量，显式隔离路径以免找到本机 agy。
 		err = store.ConfigureAgent(chatmodel.BackendAntigravity, false, filepath.Join(root, "no-agent-executable"))
+	}
+	if err == nil {
+		err = store.ConfigureAgent(chatmodel.BackendDSH, false, filepath.Join(root, "no-agent-executable"))
 	}
 	if err == nil {
 		err = store.SaveUIPreferences("", workspace.UIPreferences{Theme: "dark", Language: "ja"})

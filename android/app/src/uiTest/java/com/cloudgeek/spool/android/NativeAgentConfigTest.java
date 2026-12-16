@@ -519,6 +519,59 @@ public class NativeAgentConfigTest {
         }
     }
 
+    @Test @Config(shadows = {MainActivityGoalTest.ShadowClient.class, MainActivityGoalTest.ShadowSeq.class})
+    @GraphicsMode(GraphicsMode.Mode.NATIVE) @LooperMode(LooperMode.Mode.PAUSED)
+    public void dshUsesExistingModelAndPermissionMenusAndOnlySendsConfigOverrides() throws Exception {
+        String backend = "deepseek-harness";
+        assertEquals("DeepSeek Harness", NativeAgentPresentation.name(backend));
+        assertEquals("deepseek", NativeAgentPresentation.icon(backend));
+        assertFalse(NativeAgentPresentation.isACP(backend)); assertFalse(NativeAgentPresentation.nativeAgent(backend));
+        assertTrue(NativeAgentPresentation.supportsAgentConfig(backend));
+        for (String capability : List.of("config", "config_catalog", "media", "fork", "steering", "delete", "library_mcp", "library_stdio", "library_skills"))
+            assertFalse(capability, NativeAgentPresentation.control(backend, null, capability));
+        assertFalse(NativeLibraryMcps.supported(backend, null));
+        for (String target : List.of("codex", "claude", "acp:antigravity")) {
+            assertFalse(NativeAgentPresentation.compatibleBackend(backend, target));
+            assertFalse(NativeAgentPresentation.compatibleBackend(target, backend));
+        }
+        for (boolean overrides : new boolean[] {false, true}) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            JSONObject directory = new JSONObject("{source:'candidate',scope:'dsh-catalog',config_options:[{id:'native/model',name:'Model',category:'model',type:'select',current_value:null,options:[{value:'provider/model',name:'DSH model',group:'Provider'}]},{id:'native/effort',name:'Thinking',category:'thought_level',type:'select',current_value:null,options:[{value:'deliberate',name:'Deliberate'},{value:'brief',name:'Brief'}]},{id:'native/preset',name:'Permission preset',category:'permission',type:'select',current_value:null,options:[{value:'read-only',name:'Read only'},{value:'workspace-write',name:'Workspace only'}]}]}");
+            h.set("backend", backend);
+            JSONObject agent = new JSONObject("{enabled:true,installed:true,capabilities:{config_catalog:true},catalog:{models:[{model:'stale',displayName:'Stale CLI model'}],defaultModel:'stale',defaultEffort:'high'}}").put("backend", backend);
+            h.set("agents", new JSONArray().put(agent)); h.set("permissionCatalog", null);
+            h.<JSONObject>get("chat").put("backend", backend).remove("agent_state");
+            h.call("updateComposer"); MainActivityGoalTest.ShadowClient.response = response(directory); h.io.run();
+            assertTrue(NativeAgentPresentation.available(agent));
+            assertEquals("", h.<String>get("model")); assertEquals("", h.<String>get("permission"));
+            assertEquals("", NativeModelSelection.choose(agent, "stale").model);
+            assertEquals("Default", h.<NativeUi.ChoiceButton>get("modelButton").label.getText().toString());
+            h.call("showModelMenu");
+            assertTrue(hasRow(h.get("modelMenu"), "DSH model")); assertFalse(hasRow(h.get("modelMenu"), "Stale CLI model"));
+            assertTrue(hasRow(h.get("modelMenu"), "Default")); assertFalse(texts(h.get("modelMenu")).contains("Agent default"));
+            if (overrides) {
+                row(h.get("modelMenu"), "DSH model").performClick();
+                acpConfig(h).saveDraft(new JSONObject("{'native/model':'provider/model','native/effort':'deliberate'}"));
+                NativeAgentConfigMenu permissions = permissions(h);
+                assertTrue(hasRow(permissions, "Workspace only")); assertFalse(hasRow(permissions, "Enable bypass"));
+                row(permissions, "Read only").performClick();
+                assertEquals("read-only", choices(h).getString("native/preset"));
+            }
+            assertTrue(MainActivityGoalTest.ShadowClient.calls.stream().allMatch(call -> call.get(0).equals("GET")));
+            MainActivityGoalTest.ShadowClient.calls.clear();
+            MainActivityGoalTest.ShadowClient.response = response(NativeChatState.copy(h.get("chat")));
+            h.send("Hello from DSH"); complete(h);
+            JSONObject body = new JSONObject(MainActivityGoalTest.ShadowClient.calls.stream().filter(call -> call.get(1).endsWith("/messages")).findFirst().orElseThrow().get(2));
+            assertEquals(backend, body.getString("backend"));
+            for (String field : List.of("model", "reasoning_effort", "permission_mode")) assertFalse(field, body.has(field));
+            assertEquals(overrides, body.has("config_options"));
+            if (overrides) {
+                JSONObject sent = body.getJSONObject("config_options"); assertEquals(3, sent.length());
+                assertEquals("provider/model", sent.getString("native/model")); assertEquals("deliberate", sent.getString("native/effort"));
+                assertEquals("read-only", sent.getString("native/preset"));
+            }
+        }
+    }
+
     private JSONObject candidate() throws Exception {
         return new JSONObject("{source:'candidate',config_options:[{id:'actual/model',name:'Agent model',category:'model',type:'select',current_value:null,options:[{value:'real-model',name:'Real model',group:'Provider',description:'Actual choice'}]},{id:'actual/thought',name:'Thinking',category:'thought_level',type:'boolean',current_value:null}]}");
     }

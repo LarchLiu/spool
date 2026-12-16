@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { subscribeChatEvents, watchChatSnapshots } from "../.test-build/chat-stream.js";
+import { reconcileChatTurn, subscribeChatEvents, watchChatSnapshots } from "../.test-build/chat-stream.js";
 
 function watchFixture(t) {
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
@@ -79,7 +79,7 @@ function fixture() {
     ),
     {
       open: (path) => {
-        assert.equal(path, "/api/chats/chat-1/events?tool_details=lazy&agent_profiles=1");
+        assert.equal(path, "/api/chats/chat-1/events?tool_details=lazy&agent_profiles=1&dsh_native=1");
         return source;
       },
       snapshot: (signal) =>
@@ -248,4 +248,28 @@ test("navigation cancels pending fallback, auth checks and stale stream events",
   f.source.onerror();
   f.close();
   assert.equal(f.auth[0].aborted, true);
+});
+
+
+test("DSH SSE turn revisions atomically replace loaded pages and shorter bodies", () => {
+  const part = text => ({ role: "assistant", kind: "text", text });
+  const turn = (id, start, end) => ({ id, status: "running", part_start: start, input_end: start, part_end: end });
+  const previous = { ...snapshot("History"), backend: "deepseek-harness",
+    native_history: { source_id: "stable", version: "header:10", status: "available" },
+    history: { before: "old-page", has_more: true },
+    transcript: { source_id: "stable", source: "dsh-native", parts: [part("removed history"), part("long old answer")] },
+    turns: [turn("older", 0, 1), { ...turn("live", 1, 2), render_key: "stable-live" }] };
+  const incomingTurn = turn("live", 0, 1);
+  const event = { turn: incomingTurn, turns: [incomingTurn], transcript: { source_id: "stable", source: "dsh-native", parts: [part("short")] },
+    title: "History", backend: "deepseek-harness", status: "running", updated_at: 11,
+    native_history: { source_id: "stable", version: "header:11", status: "available" } };
+  const metadata = { ...event.native_history };
+  const next = reconcileChatTurn(previous, event);
+  assert.deepEqual(next.turns.map(turn => turn.id), ["live"]);
+  assert.equal(next.turns[0].render_key, "stable-live");
+  assert.deepEqual(next.transcript.parts.map(part => part.text), ["short"]);
+  assert.deepEqual(next.native_history, metadata);
+  assert.equal(next.history, undefined, "omitted pagination clears old cursors on replacement");
+  assert.equal(event.turns[0], incomingTurn, "the reducer cannot mutate the received frame");
+  assert.equal(reconcileChatTurn(next, { ...event, updated_at: 10, native_history: previous.native_history }), next);
 });

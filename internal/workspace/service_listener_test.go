@@ -3,7 +3,9 @@ package workspace
 import (
 	"errors"
 	"net"
+	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strconv"
 	"testing"
 	"time"
@@ -123,5 +125,98 @@ func TestUnusedServicePortReservationIsCleanedUp(t *testing.T) {
 	}
 	if err := reserved.(*net.TCPListener).SetDeadline(time.Now()); !errors.Is(err, net.ErrClosed) {
 		t.Fatal("unused reservation was not closed by test cleanup", err)
+	}
+}
+
+func TestServiceListenerImmediateCloseReleasesPort(t *testing.T) {
+	// 单线程调度放大 Serve 尚未开始、Close 已返回的窗口，无需靠随机时序复现。
+	previous := runtime.GOMAXPROCS(1)
+	defer runtime.GOMAXPROCS(previous)
+	service := &Service{}
+	t.Cleanup(service.workers.Wait)
+	for range 20 {
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		address := listener.Addr().String()
+		server := &http.Server{}
+		t.Cleanup(func() { _ = server.Close(); _ = listener.Close() })
+		service.serveLocked(server, listener)
+		if err := server.Close(); err != nil {
+			t.Fatal(err)
+		}
+		rebound, err := net.Listen("tcp", address)
+		if err != nil {
+			t.Fatalf("Close returned before releasing %s: %v", address, err)
+		}
+		_ = rebound.Close()
+	}
+}
+
+func TestServiceListenerPreservesPrivateDesktopIdentity(t *testing.T) {
+	private, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = private.Close() })
+	external, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = external.Close() })
+	service := &Service{}
+	server := &http.Server{
+		BaseContext: privateDesktopBaseContext(private),
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			isPrivate, _ := r.Context().Value(privateDesktopIngressKey{}).(bool)
+			w.Header().Set("X-Private-Desktop", strconv.FormatBool(isPrivate))
+			w.WriteHeader(http.StatusNoContent)
+		}),
+	}
+	t.Cleanup(func() { _ = server.Close(); service.workers.Wait() })
+	service.serveLocked(server, private)
+	service.serveLocked(server, external)
+	client := &http.Client{Timeout: 3 * time.Second}
+	t.Cleanup(client.CloseIdleConnections)
+	for _, tc := range []struct {
+		listener net.Listener
+		private  bool
+	}{{private, true}, {external, false}} {
+		response, err := client.Get("http://" + tc.listener.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = response.Body.Close()
+		if got := response.Header.Get("X-Private-Desktop"); got != strconv.FormatBool(tc.private) {
+			t.Fatalf("private Desktop identity = %q, want %t", got, tc.private)
+		}
+	}
+}
+
+func TestServiceListenerClosedServerDoesNotBlockStartup(t *testing.T) {
+	service := &Service{}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	server := &http.Server{}
+	if err := server.Close(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		service.serveLocked(server, listener)
+		service.workers.Wait()
+	}()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("Serve exiting before Accept blocked startup")
+	}
+	if err := listener.(*net.TCPListener).SetDeadline(time.Now()); !errors.Is(err, net.ErrClosed) {
+		t.Fatal("failed Serve did not release its listener", err)
 	}
 }

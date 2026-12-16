@@ -2,10 +2,44 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createElement as h } from "react";
 import { renderToStaticMarkup as render } from "react-dom/server";
-import { CachedAgentModels } from "../.test-build/components/web/src/settings-pages.js";
+import { AgentCard, CachedAgentModels } from "../.test-build/components/web/src/settings-pages.js";
 import { createTestViteServer } from "./vite-fixture.mjs";
 
 const t = (key, values) => key.replace("{count}", String(values?.count));
+
+test("DSH settings list models and descriptions from the native catalog", () => {
+  const agent = {
+    backend: "deepseek-harness", enabled: true, installed: true, executable: "",
+    checked_at: 1, catalog: { models: [{
+      model: '["provider","deepseek-model"]', displayName: "DeepSeek model",
+      description: "Native catalog description",
+      supportedReasoningEfforts: [{ reasoningEffort: "low" }, { reasoningEffort: "high" }],
+    }] },
+  };
+  const before = structuredClone(agent);
+  const html = render(h(AgentCard, { agent, data: { agents: [agent] }, run: async () => {}, t }));
+  const list = html.match(/<details class="settings-models">[\s\S]*?<\/details>/)?.[0];
+  assert.ok(list, "settings render a model list");
+  assert.match(list, /<summary>1 models · checked /);
+  assert.match(list, /<span>DeepSeek model<\/span>/);
+  assert.match(list, /<small>low \/ high<\/small>/);
+  assert.doesNotMatch(list, /cached models|No cached models/);
+  assert.match(html, /Native catalog description/);
+  assert.deepEqual(agent, before);
+});
+
+test("ACP settings retain cached models even when a native-style catalog is present", () => {
+  const agent = {
+    backend: "acp:antigravity", enabled: true, installed: true, executable: "",
+    cached_models: [{ value: "acp-model", name: "Cached ACP model" }],
+    catalog: { models: [{ model: "stale", displayName: "Stale catalog model" }] },
+  };
+  const html = render(h(AgentCard, { agent, data: { agents: [agent] }, run: async () => {}, t }));
+  const list = html.match(/<details class="settings-models">[\s\S]*?<\/details>/)?.[0];
+  assert.match(list, /1 cached models/);
+  assert.match(list, /Cached ACP model/);
+  assert.doesNotMatch(list, /Stale catalog model/);
+});
 
 test("Agent cached models form one read-only list deduplicated by real model ID", () => {
   const agent = { backend: "acp:antigravity", cached_models: [

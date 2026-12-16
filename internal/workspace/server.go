@@ -59,46 +59,47 @@ type App struct {
 	// liveBase keeps the hydrated provider transcript that existed before the
 	// current turn. SQLite intentionally omits transcript bodies, so a running
 	// resumed chat needs this base while its provider is streaming new parts.
-	liveBase        map[string]chatmodel.Transcript
-	liveBasePath    map[string]string
-	liveTurns       map[string][]chatmodel.Turn
-	liveHistory     map[string]*chatmodel.HistoryState
-	completed       map[string]completedTurn
-	steering        map[string]*turnSteering
-	presence        *Presence
-	limiter         loginLimiter
-	assets          http.Handler
-	filesMu         sync.Mutex
-	gitMu           sync.Mutex
-	gitBusy         map[string]*workspaceGitLock
-	filesRoot       string
-	uploads         map[string]temporaryAttachment
-	acpMu           sync.Mutex
-	acpHooked       map[string]bool
-	acpAdmissions   map[string]authIdentity
-	acpSources      map[string]map[string]authIdentity
-	acpNativeOwners map[string]*acpNativeOwner // guarded by acpMu
-	acpNativeByChat map[string]string          // chatID -> sourceKey, guarded by acpMu
-	approvals       map[string]*pendingApproval
-	shutdown        chan struct{}
-	closeOnce       sync.Once
-	automation      *issueScheduler
-	push            pushDispatcher
-	androidPushHost atomic.Pointer[relay.Host]
-	androidPush     pushDispatcher
-	pushClient      *http.Client
-	avatars         *avatar.Renderer
-	desktop         *voxl.Manager
-	desktopMu       sync.Mutex
-	desktopViews    map[string]*remoteDesktopView
-	asr             *asr.Manager
-	adminService    *Service
-	meetingStop     context.CancelFunc
-	meetingDone     chan struct{}
-	adb             *adbbridge.Manager
-	adbEpoch        uint64 // guarded by configMu
-	adbPairingMu    sync.Mutex
-	adbPairings     map[adbPairingDevice]adbPairing
+	liveBase          map[string]chatmodel.Transcript
+	liveBasePath      map[string]string
+	liveTurns         map[string][]chatmodel.Turn
+	liveHistory       map[string]*chatmodel.HistoryState
+	liveNativeHistory map[string]*chatmodel.NativeHistorySource
+	completed         map[string]completedTurn
+	steering          map[string]*turnSteering
+	presence          *Presence
+	limiter           loginLimiter
+	assets            http.Handler
+	filesMu           sync.Mutex
+	gitMu             sync.Mutex
+	gitBusy           map[string]*workspaceGitLock
+	filesRoot         string
+	uploads           map[string]temporaryAttachment
+	acpMu             sync.Mutex
+	acpHooked         map[string]bool
+	acpAdmissions     map[string]authIdentity
+	acpSources        map[string]map[string]authIdentity
+	acpNativeOwners   map[string]*acpNativeOwner // guarded by acpMu
+	acpNativeByChat   map[string]string          // chatID -> sourceKey, guarded by acpMu
+	approvals         map[string]*pendingApproval
+	shutdown          chan struct{}
+	closeOnce         sync.Once
+	automation        *issueScheduler
+	push              pushDispatcher
+	androidPushHost   atomic.Pointer[relay.Host]
+	androidPush       pushDispatcher
+	pushClient        *http.Client
+	avatars           *avatar.Renderer
+	desktop           *voxl.Manager
+	desktopMu         sync.Mutex
+	desktopViews      map[string]*remoteDesktopView
+	asr               *asr.Manager
+	adminService      *Service
+	meetingStop       context.CancelFunc
+	meetingDone       chan struct{}
+	adb               *adbbridge.Manager
+	adbEpoch          uint64 // guarded by configMu
+	adbPairingMu      sync.Mutex
+	adbPairings       map[adbPairingDevice]adbPairing
 
 	voiceStorageUnavailable bool // immutable after the App starts serving
 
@@ -119,6 +120,8 @@ type completedTurn struct {
 	// A provider may record a steering message as a turn of its own, so the
 	// native session can hold this many turns for the one that ran here.
 	spans int
+	// DSH 的完整历史版本变化后，已完成回合不能恢复替换前的正文。
+	nativeHistory *chatmodel.NativeHistorySource
 }
 
 type chatMetadata struct {
@@ -175,6 +178,8 @@ func sessionCapabilities(chat chatmodel.Session, user string, allowed bool) chat
 		return chatCapabilities{control: allowed, stop: allowed, delete: allowed && chat.UserID == user}
 	case chat.Backend == chatmodel.BackendAntigravity && chat.LocalSession:
 		return chatCapabilities{control: allowed, edit: allowed, stop: allowed}
+	case chat.Backend == chatmodel.BackendDSH:
+		return chatCapabilities{control: allowed, edit: allowed, stop: allowed}
 	case chat.Backend.IsACP():
 		return chatCapabilities{control: allowed, edit: allowed, stop: allowed, delete: allowed && chat.UserID == user}
 	default:
@@ -200,6 +205,9 @@ func NewApp(store *Store, runner agent.AgentRunner, _, _ string) *App {
 		}
 	}
 	app := &App{relayWebPrefix: prefix, store: store, runner: runner, settings: settings, streamHeartbeat: 15 * time.Second, realtimePing: 15 * time.Second, realtimeTimeout: 45 * time.Second, live: map[string]chatmodel.Turn{}, liveBase: map[string]chatmodel.Transcript{}, liveTurns: map[string][]chatmodel.Turn{}, completed: map[string]completedTurn{}, approvals: map[string]*pendingApproval{}, shutdown: make(chan struct{}), presence: &Presence{changed: func() { store.changes.publish(changePresence) }}, assets: http.FileServer(http.FS(assets)), pushClient: newPushHTTPClient(), avatars: avatar.NewRenderer()}
+	store.dshMu.Lock()
+	store.dshHost, _ = runner.(dshHostRunner)
+	store.dshMu.Unlock()
 	app.federationDial = app.dialFederation
 	app.trustDial = app.dialFederationPath
 	return app
@@ -571,8 +579,7 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 		if input.Backend == "" {
 			input.Backend = chatmodel.BackendCodex
 		}
-		if input.Backend.IsACP() && !clientAgentProfiles(r) {
-			agentProfilesRequired(w)
+		if !requireClientBackend(w, r, input.Backend) {
 			return
 		}
 		chat, err := a.store.CreateKanbanChatWithLibrary(id.User.ID, input.ProjectID, input.Backend, input.KanbanThreadID, input.LibraryMCPIDs)
@@ -676,6 +683,14 @@ func (a *App) snapshotForViewer(chat chatmodel.Session, viewer string) chatmodel
 func (a *App) chatSnapshot(chat chatmodel.Session, viewer string, projectApprovals bool) chatmodel.Session {
 	a.liveMu.Lock()
 	defer a.liveMu.Unlock()
+	if chat.Backend == chatmodel.BackendDSH {
+		if host := a.store.dshRunner(); host != nil {
+			chat.AgentState = host.DSHSnapshot(chat.ID)
+		}
+		if chat.AgentState == nil {
+			chat.AgentState = &chatmodel.AgentState{Status: "not_prepared", ConfigOptions: []chatmodel.ACPConfigOption{}}
+		}
+	}
 	if chat.Backend.IsACP() {
 		chat = a.acpSnapshotLocked(chat, viewer)
 		chat.NativeSessionID = ""
@@ -689,6 +704,9 @@ func (a *App) chatSnapshot(chat chatmodel.Session, viewer string, projectApprova
 		base := a.liveBase[chat.ID]
 		chat.Transcript = runningTranscript(base, t)
 		chat.History = a.liveHistory[chat.ID]
+		if chat.Backend == chatmodel.BackendDSH {
+			chat.NativeHistory = a.liveNativeHistory[chat.ID]
+		}
 		chat.Turns = append(append([]chatmodel.Turn(nil), a.liveTurns[chat.ID]...), t)
 		start := max(0, min(t.PartStart, len(chat.Transcript.Parts)))
 		t.PartStart = start
@@ -718,7 +736,7 @@ func (a *App) chatSnapshot(chat chatmodel.Session, viewer string, projectApprova
 // refreshLiveBaseLocked adopts changed native history without duplicating the
 // running request's input/output, which already comes from the live overlay.
 func (a *App) refreshLiveBaseLocked(chat chatmodel.Session, live chatmodel.Turn) chatmodel.Turn {
-	if chat.NativeSessionPath == "" || chat.NativeSessionPath == a.liveBasePath[chat.ID] || chat.History != nil && chat.History.Error != "" {
+	if chat.Backend == chatmodel.BackendDSH || chat.NativeSessionPath == "" || chat.NativeSessionPath == a.liveBasePath[chat.ID] || chat.History != nil && chat.History.Error != "" {
 		return live
 	}
 	end := len(chat.Turns)
@@ -748,6 +766,9 @@ func (a *App) refreshLiveBaseLocked(chat chatmodel.Session, live chatmodel.Turn)
 // response stays in memory only; once native history catches up, callers use
 // that source of truth instead.
 func mergeCompletedTurn(chat chatmodel.Session, finished completedTurn) (chatmodel.Session, bool) {
+	if chat.Backend == chatmodel.BackendDSH && chat.NativeHistory != nil && chat.NativeHistory.Status == "available" && nativeHistoryRevisionChanged(finished.nativeHistory, chat.NativeHistory) {
+		return chat, false
+	}
 	index := -1
 	for i := len(chat.Turns) - 1; i >= 0 && i >= len(chat.Turns)-max(1, finished.spans); i-- {
 		if chat.Turns[i].ID == finished.turn.ID {
@@ -855,14 +876,22 @@ func (a *App) chatRoute(w http.ResponseWriter, r *http.Request, id authIdentity,
 		a.kanbanChatThreadsResponse(w, r, id.User.ID, chatID)
 		return
 	}
+	if meta, exists := a.store.getSession(chatID); exists && a.store.CanAccessChat(id.User.ID, chatID) {
+		if !isBrowserMediaAction(r, action) && !requireClientBackend(w, r, meta.Backend) {
+			return
+		}
+		if meta.Backend == chatmodel.BackendDSH && (action == "agent" || action == "agent/config") {
+			a.dshAgentResponse(w, r, id, meta, action)
+			return
+		}
+	}
 	chat, ok := a.accessibleChatContext(r.Context(), id.User.ID, chatID)
 	if !ok {
 		apiError(w, 404, "聊天不存在")
 		return
 	}
 	varyAgentProfiles(w)
-	if chat.Backend.IsACP() && !clientAgentProfiles(r) && !isBrowserMediaAction(r, action) {
-		agentProfilesRequired(w)
+	if !isBrowserMediaAction(r, action) && !requireClientBackend(w, r, chat.Backend) {
 		return
 	}
 	a.chatAction(w, r, id, chat, action, started)
@@ -886,6 +915,14 @@ func isBrowserMediaAction(r *http.Request, action string) bool {
 // Both the ordinary chat route and project-plugin routes dispatch an already
 // authorized chat here. Plugins must allowlist their supported actions first.
 func (a *App) chatAction(w http.ResponseWriter, r *http.Request, id authIdentity, chat chatmodel.Session, action string, started time.Time) {
+	if chat.Backend == chatmodel.BackendDSH && (action == "agent" || action == "agent/config") {
+		a.dshAgentResponse(w, r, id, chat, action)
+		return
+	}
+	if chat.Backend == chatmodel.BackendDSH && (action == "fork" || action == "delete" || action == "archive") {
+		apiError(w, 409, "DeepSeek Harness session management is unavailable")
+		return
+	}
 	if chat.Backend.IsACP() && (action == "agent" || action == "agent/config") {
 		a.acpAgentResponse(w, r, id, chat, action)
 		return
@@ -939,7 +976,7 @@ func (a *App) chatAction(w http.ResponseWriter, r *http.Request, id authIdentity
 	}
 	if action == "history" && r.Method == "GET" {
 		before := r.URL.Query().Get("before")
-		if strings.HasPrefix(before, "native-") {
+		if strings.HasPrefix(before, "native-") && chat.Backend == chatmodel.BackendCodex {
 			// Codex continues from its own cursor; no loaded window is involved.
 			page, err := a.store.codexHistoryPage(r.Context(), chat, before)
 			if errors.Is(err, errHistoryCursor) {
@@ -1038,8 +1075,11 @@ func (a *App) chatAction(w http.ResponseWriter, r *http.Request, id authIdentity
 		selection := chat
 		selection.Backend = input.Backend
 		options := chatmodel.CodexOptions{Model: input.Model, ReasoningEffort: input.Effort}
-		if input.Backend.IsACP() {
-			apiError(w, 409, "ACP conversion is unavailable")
+		if !requireClientBackend(w, r, input.Backend) {
+			return
+		}
+		if input.Backend.HasAgentConfig() {
+			apiError(w, 409, "Agent conversion is unavailable")
 			return
 		}
 		if !a.enabled(input.Backend) {
@@ -1146,8 +1186,11 @@ func (a *App) submitChatMessage(w http.ResponseWriter, r *http.Request, id authI
 		return
 	}
 	source := chat
-	if input.Backend != "" && input.Backend != chat.Backend && (input.Backend.IsACP() || chat.Backend.IsACP()) {
-		apiError(w, 409, "ACP Agent conversion is unavailable; create a separate chat")
+	if input.Backend != "" && !requireClientBackend(w, r, input.Backend) {
+		return
+	}
+	if input.Backend != "" && input.Backend != chat.Backend && (input.Backend.HasAgentConfig() || chat.Backend.HasAgentConfig()) {
+		apiError(w, 409, "Agent conversion is unavailable; create a separate chat")
 		return
 	}
 	if input.Backend != "" {
@@ -1292,7 +1335,7 @@ func (a *App) submitChatMessage(w http.ResponseWriter, r *http.Request, id authI
 	a.acceptedMessage(w, r, id.User.ID, chat.ID)
 }
 func (a *App) validateSelection(ctx context.Context, chat chatmodel.Session, options chatmodel.CodexOptions) error {
-	if chat.Backend.IsACP() {
+	if chat.Backend.HasAgentConfig() {
 		return chatmodel.ValidateACPOptions(options)
 	}
 	if err := chatmodel.ValidateCodexOptions(options); err != nil {
@@ -1492,6 +1535,10 @@ func (a *App) seedLiveTurn(chat chatmodel.Session, turn chatmodel.Turn) chatmode
 		a.liveHistory = map[string]*chatmodel.HistoryState{}
 	}
 	a.liveHistory[chat.ID] = chat.History
+	if a.liveNativeHistory == nil {
+		a.liveNativeHistory = map[string]*chatmodel.NativeHistorySource{}
+	}
+	a.liveNativeHistory[chat.ID] = chat.NativeHistory
 	a.liveTurns[chat.ID] = append([]chatmodel.Turn(nil), chat.Turns...)
 	a.live[chat.ID] = turn
 	a.liveMu.Unlock()
@@ -1528,6 +1575,11 @@ func (a *App) runTurn(ctx context.Context, id, prompt string, emit func(agent.Ag
 		}
 	}
 	chat, _ := a.store.getContext(ctx, id)
+	if chat.Backend == chatmodel.BackendDSH {
+		if err := a.validateDSHInput(chat, messageInput{Message: prompt}, chatmodel.CodexOptions{}); err != nil {
+			return agent.AgentResult{}, err
+		}
+	}
 	a.turnMu.Lock()
 	if a.nativeCommandRunning(id) {
 		a.turnMu.Unlock()
@@ -1650,12 +1702,13 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 				}
 				terminal.Reply = result.Text
 			}
-			a.completed[id] = completedTurn{turn: terminal, spans: spans}
+			a.completed[id] = completedTurn{turn: terminal, spans: spans, nativeHistory: a.liveNativeHistory[id]}
 			pushStatus = terminal.Status
 			delete(a.live, id)
 			delete(a.liveBase, id)
 			delete(a.liveBasePath, id)
 			delete(a.liveHistory, id)
+			delete(a.liveNativeHistory, id)
 			delete(a.liveTurns, id)
 			finishedID := terminal.ID
 			finishedAt := terminal.FinishedAt
@@ -1730,8 +1783,49 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 			return finish(agent.AgentResult{}, err)
 		}
 	}
+	if chat.Backend == chatmodel.BackendDSH {
+		if err := a.validateDSHInput(chat, messageInput{Message: prompt, files: files, writableDirectories: writableDirectories}, chatmodel.CodexOptions{Model: turn.RequestedModel, ReasoningEffort: turn.ReasoningEffort, ConfigOptions: turn.ConfigOptions}); err != nil {
+			return finish(agent.AgentResult{}, err)
+		}
+		if request.SystemPrompt != "" {
+			return finish(agent.AgentResult{}, errors.New("DeepSeek Harness does not support additional system instructions"))
+		}
+		saved, err := a.store.acpConfigChoices(chat.ID)
+		if err != nil {
+			return finish(agent.AgentResult{}, err)
+		}
+		request.ACPConfigOptions, request.ACPConfigDefaults = turn.ConfigOptions, saved
+		request.PermissionMode = turn.PermissionMode
+		if err := a.configureDSHRequest(ctx, &request); err != nil {
+			return finish(agent.AgentResult{}, err)
+		}
+		request.BeforeTranscript = func(ctx context.Context) error {
+			current, exists := a.store.getSession(chat.ID)
+			if !exists || current.Backend != chatmodel.BackendDSH || !a.enabled(current.Backend) || chat.NativeSessionID != "" && current.NativeSessionID != chat.NativeSessionID {
+				return errors.New("DeepSeek Harness conversation changed")
+			}
+			if err := a.store.checkDSHBinding(current); err != nil {
+				return err
+			}
+			if identity, authenticated := ctx.Value(agentIdentityKey{}).(authIdentity); authenticated {
+				user, err := a.store.authenticateHash(identity.TokenHash)
+				if err != nil || user.User.ID != identity.User.ID || !a.store.CanControlChat(identity.User.ID, chat.ID) {
+					return errors.New("Conversation access denied")
+				}
+			}
+			return ctx.Err()
+		}
+		request.ReconcileACPConfig = func(ctx context.Context, invalid []string) error {
+			if err := request.BeforeTranscript(ctx); err != nil {
+				return err
+			}
+			return a.store.reconcileACPConfigChoices(ctx, chat.ID, saved, nil, invalid)
+		}
+	}
 	request.NativeSessionPath = chat.NativeSessionPath
-	request.PermissionMode = turn.PermissionMode
+	if chat.Backend != chatmodel.BackendDSH {
+		request.PermissionMode = turn.PermissionMode
+	}
 	request.WritableDirectories = writableDirectories
 	scope, hasMessageScope := ctx.Value(agentTaskMessagesKey{}).(agentTaskMessageScope)
 	if chat.OriginKind == localAgentOrigin {
@@ -1797,7 +1891,7 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 		releaseMCP = release
 		defer releaseMCP()
 		request.MCP = mcp
-	} else if identity, ok := ctx.Value(agentIdentityKey{}).(authIdentity); ok && allowsAgentCodeMode(chat) {
+	} else if identity, ok := ctx.Value(agentIdentityKey{}).(authIdentity); ok && chat.Backend != chatmodel.BackendDSH && allowsAgentCodeMode(chat) {
 		mcp, release, err := a.agentMCPGrant(ctx, identity, id, turn.ID)
 		if err != nil {
 			return finish(agent.AgentResult{}, err)
@@ -1829,10 +1923,33 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		if event.AgentState != nil && chat.Backend == chatmodel.BackendDSH {
+			if err := a.store.touchSession(id); err != nil {
+				return err
+			}
+		}
 		if event.Type == "session" {
 			if err := a.store.setTurnNativeSession(id, turn.ID, event.SessionID, event.WorkingDirectory); err != nil {
 				return err
 			}
+		}
+		var replacement *chatmodel.Session
+		if event.Type == "history" && chat.Backend == chatmodel.BackendDSH {
+			if event.History == nil {
+				return errors.New("DSH history replacement is missing")
+			}
+			latest, exists := a.store.getSession(id)
+			if !exists {
+				return errTurnChanged
+			}
+			projected, err := a.store.projectDSHHistory(latest, *event.History)
+			if err != nil {
+				return err
+			}
+			if err := a.store.attributeTurnsContext(ctx, &projected); err != nil {
+				return err
+			}
+			replacement = &projected
 		}
 		a.liveMu.Lock()
 		current, ok := a.live[id]
@@ -1844,6 +1961,15 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 		}
 		requeued := false
 		switch event.Type {
+		case "history":
+			if replacement != nil {
+				var err error
+				current, err = a.replaceDSHHistoryLocked(*replacement, current, event.TurnID)
+				if err != nil {
+					a.liveMu.Unlock()
+					return err
+				}
+			}
 		case "steered", "unsteered":
 			nativeID := ""
 			if event.Part != nil {
@@ -1895,7 +2021,27 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 			current.Parts = parts
 		case "part":
 			if event.Part != nil {
-				if event.Part.Kind == "thinking" {
+				if chat.Backend == chatmodel.BackendDSH && event.Part.Replace {
+					part := *event.Part
+					part.Replace = false
+					replaced := false
+					for i := range current.Parts {
+						if part.ID != "" && current.Parts[i].ID == part.ID && current.Parts[i].Role == part.Role && current.Parts[i].Kind == part.Kind {
+							current.Parts[i] = part
+							replaced = true
+							break
+						}
+					}
+					if !replaced {
+						appendTurnPart(&current, part)
+					}
+					current.Reply = ""
+					for _, part := range current.Parts {
+						if part.Role == "assistant" && part.Kind == "text" {
+							current.Reply += part.Text
+						}
+					}
+				} else if event.Part.Kind == "thinking" {
 					appendTurnText(&current, *event.Part)
 				} else {
 					appendTurnPart(&current, *event.Part)
@@ -1934,6 +2080,11 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 		}
 		if err := a.store.SaveRunningTurn(id, current); err != nil {
 			return err
+		}
+		if replacement != nil {
+			if err := a.store.touchSession(id); err != nil {
+				return err
+			}
 		}
 		if emit != nil {
 			return emit(event)
@@ -2028,7 +2179,7 @@ func (s *Store) acpAgentCapabilitiesMap() map[chatmodel.Backend]chatmodel.AgentC
 	caps := map[chatmodel.Backend]chatmodel.AgentCapabilities{}
 	if infos, err := s.Agents(); err == nil {
 		for _, info := range infos {
-			if info.Backend.IsACP() && info.Capabilities != nil {
+			if info.Backend.HasAgentConfig() && info.Capabilities != nil {
 				caps[info.Backend] = *info.Capabilities
 			}
 		}
@@ -2037,21 +2188,22 @@ func (s *Store) acpAgentCapabilitiesMap() map[chatmodel.Backend]chatmodel.AgentC
 }
 
 func (s *Store) acpAgentCapabilities(backend chatmodel.Backend) chatmodel.AgentCapabilities {
-	if !backend.IsACP() {
+	if !backend.HasAgentConfig() {
 		return chatmodel.AgentCapabilities{}
 	}
 	return s.acpAgentCapabilitiesMap()[backend]
 }
 
-func chatStreamSignature(turn chatmodel.Turn, turns []chatmodel.Turn, status chatmodel.SessionStatus, transcript chatmodel.Transcript, updated int64, queued ...chatmodel.QueuedMessage) [sha256.Size]byte {
+func chatStreamSignature(turn chatmodel.Turn, turns []chatmodel.Turn, status chatmodel.SessionStatus, transcript chatmodel.Transcript, nativeHistory *chatmodel.NativeHistorySource, updated int64, queued ...chatmodel.QueuedMessage) [sha256.Size]byte {
 	data, _ := json.Marshal(struct {
-		Turn       chatmodel.Turn
-		ForkModes  []chatStreamForkMode `json:",omitempty"`
-		Status     chatmodel.SessionStatus
-		Transcript chatmodel.Transcript
-		UpdatedAt  int64
-		Queued     []chatmodel.QueuedMessage `json:",omitempty"`
-	}{turn, chatStreamForkModes(turns), status, transcript, updated, queued})
+		Turn          chatmodel.Turn
+		ForkModes     []chatStreamForkMode `json:",omitempty"`
+		Status        chatmodel.SessionStatus
+		Transcript    chatmodel.Transcript
+		NativeHistory *chatmodel.NativeHistorySource `json:",omitempty"`
+		UpdatedAt     int64
+		Queued        []chatmodel.QueuedMessage `json:",omitempty"`
+	}{turn, chatStreamForkModes(turns), status, transcript, nativeHistory, updated, queued})
 	return sha256.Sum256(data)
 }
 
@@ -2099,6 +2251,7 @@ func (a *App) chatStream(w http.ResponseWriter, r *http.Request, user, id string
 	transcriptSnapshot := chat.Transcript
 	streamTurns := chat.Turns
 	streamHistory := chat.History
+	streamNativeHistory := chat.NativeHistory
 	baseTranscript := chat.Transcript
 	a.liveMu.Lock()
 	if hydrated, exists := a.liveBase[id]; exists && !chat.Backend.IsACP() {
@@ -2117,7 +2270,7 @@ func (a *App) chatStream(w http.ResponseWriter, r *http.Request, user, id string
 	var previous [sha256.Size]byte
 	cached := chatStreamTurn(chat)
 	if cached.ID != "" {
-		previous = chatStreamSignature(chatStreamTurn(initial), initial.Turns, initial.Status, initial.Transcript, max(initial.UpdatedAt, initial.SnapshotUpdatedAt), initial.Queued...)
+		previous = chatStreamSignature(chatStreamTurn(initial), initial.Turns, initial.Status, initial.Transcript, initial.NativeHistory, max(initial.UpdatedAt, initial.SnapshotUpdatedAt), initial.Queued...)
 	}
 	cachedUpdated := chat.UpdatedAt
 	cachedPath := chat.NativeSessionPath
@@ -2156,7 +2309,7 @@ func (a *App) chatStream(w http.ResponseWriter, r *http.Request, user, id string
 		revisionChanged := cachedUpdated != meta.UpdatedAt
 		pathChanged := cachedPath != meta.NativeSessionPath
 		currentAgentCaps := a.store.acpAgentCapabilities(meta.Backend)
-		agentCapsChanged := meta.Backend.IsACP() && cachedAgentCaps != currentAgentCaps
+		agentCapsChanged := meta.Backend.HasAgentConfig() && cachedAgentCaps != currentAgentCaps
 		forkModesChanged := false
 		// Shared histories can become unavailable without a metadata update.
 		// Recheck at the heartbeat so a connected client also drops that view.
@@ -2168,7 +2321,7 @@ func (a *App) chatStream(w http.ResponseWriter, r *http.Request, user, id string
 			latest = a.snapshotForViewer(latest, user)
 			capabilities = sessionCapabilities(latest, user, allowed)
 			capabilities.apply(&latest)
-			sourceChanged := transcriptSnapshot.SourceID != latest.Transcript.SourceID
+			sourceChanged := transcriptSnapshot.SourceID != latest.Transcript.SourceID || meta.Backend == chatmodel.BackendDSH && nativeHistoryRevisionChanged(streamNativeHistory, latest.NativeHistory)
 			forkModesChanged = !slices.Equal(chatStreamForkModes(streamTurns), chatStreamForkModes(latest.Turns))
 			meta = latest
 			if sourceChanged && len(latest.Turns) == 0 {
@@ -2181,6 +2334,7 @@ func (a *App) chatStream(w http.ResponseWriter, r *http.Request, user, id string
 			pathChanged = pathChanged || sourceChanged
 			streamTurns = latest.Turns
 			streamHistory = latest.History
+			streamNativeHistory = latest.NativeHistory
 			metadata := sessionMetadata(latest)
 			encoded, _ := json.Marshal(metadata)
 			if string(encoded) != string(previousMetadata) {
@@ -2211,6 +2365,9 @@ func (a *App) chatStream(w http.ResponseWriter, r *http.Request, user, id string
 			current = a.projectApprovalLocked(id, user, current)
 			baseTranscript = a.liveBase[id]
 			streamHistory = a.liveHistory[id]
+			if meta.Backend == chatmodel.BackendDSH {
+				streamNativeHistory = a.liveNativeHistory[id]
+			}
 			streamTurns = append(append([]chatmodel.Turn(nil), a.liveTurns[id]...), current)
 		}
 		a.liveMu.Unlock()
@@ -2226,7 +2383,7 @@ func (a *App) chatStream(w http.ResponseWriter, r *http.Request, user, id string
 			if live && meta.Status == chatmodel.StatusRunning {
 				status = current.Status
 			}
-			window := chatmodel.Session{ID: id, Backend: meta.Backend, History: streamHistory, Turns: append([]chatmodel.Turn(nil), streamTurns...), Transcript: transcriptSnapshot}
+			window := chatmodel.Session{ID: id, Backend: meta.Backend, NativeHistory: streamNativeHistory, History: streamHistory, Turns: append([]chatmodel.Turn(nil), streamTurns...), Transcript: transcriptSnapshot}
 			if len(window.Turns) > 0 && window.Turns[len(window.Turns)-1].ID == current.ID {
 				window.Turns[len(window.Turns)-1] = current
 			}
@@ -2240,24 +2397,25 @@ func (a *App) chatStream(w http.ResponseWriter, r *http.Request, user, id string
 				queued = []chatmodel.QueuedMessage{}
 			}
 			updatedAt := max(meta.UpdatedAt, meta.SnapshotUpdatedAt)
-			signature := chatStreamSignature(current, window.Turns, status, window.Transcript, updatedAt, queued...)
+			signature := chatStreamSignature(current, window.Turns, status, window.Transcript, window.NativeHistory, updatedAt, queued...)
 			if signature != previous {
 				value := struct {
-					Turn       chatmodel.Turn          `json:"turn"`
-					Turns      []chatmodel.Turn        `json:"turns"`
-					History    *chatmodel.HistoryState `json:"history,omitempty"`
-					Transcript chatmodel.Transcript    `json:"transcript"`
-					Status     chatmodel.SessionStatus `json:"status"`
-					Title      string                  `json:"title"`
-					UpdatedAt  int64                   `json:"updated_at"`
-					Backend    chatmodel.Backend       `json:"backend"`
-					Model      string                  `json:"model,omitempty"`
-					Effort     string                  `json:"reasoning_effort,omitempty"`
-					Permission string                  `json:"permission_mode,omitempty"`
+					Turn          chatmodel.Turn                 `json:"turn"`
+					Turns         []chatmodel.Turn               `json:"turns"`
+					History       *chatmodel.HistoryState        `json:"history,omitempty"`
+					NativeHistory *chatmodel.NativeHistorySource `json:"native_history,omitempty"`
+					Transcript    chatmodel.Transcript           `json:"transcript"`
+					Status        chatmodel.SessionStatus        `json:"status"`
+					Title         string                         `json:"title"`
+					UpdatedAt     int64                          `json:"updated_at"`
+					Backend       chatmodel.Backend              `json:"backend"`
+					Model         string                         `json:"model,omitempty"`
+					Effort        string                         `json:"reasoning_effort,omitempty"`
+					Permission    string                         `json:"permission_mode,omitempty"`
 					// Always present, so an emptied queue clears the copy a client holds.
 					Queued         []chatmodel.QueuedMessage `json:"queued_messages"`
 					CommandResults []chatmodel.CommandResult `json:"command_results"`
-				}{current, window.Turns, window.History, window.Transcript, status, meta.Title, updatedAt, meta.Backend, meta.Model, meta.ReasoningEffort, meta.PermissionMode, queued, a.chatCommandResults(id)}
+				}{current, window.Turns, window.History, window.NativeHistory, window.Transcript, status, meta.Title, updatedAt, meta.Backend, meta.Model, meta.ReasoningEffort, meta.PermissionMode, queued, a.chatCommandResults(id)}
 				if err := writeSSE(w, "turn", value); err != nil {
 					return
 				}

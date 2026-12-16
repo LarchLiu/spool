@@ -8,6 +8,7 @@ import type {
 import type { AvatarIdentity } from "./avatar";
 import { libraryMCPMetadata } from "./chat-library";
 import { nativeHistoryMetadata } from "./native-history";
+import { supportsAgentConfig } from "./agent-presentation";
 
 export function turnOperator(
   chat: Chat,
@@ -46,7 +47,7 @@ export function canStopChat(chat: Chat, userID: string): boolean {
 
 export function canDeleteChat(chat: Chat, userID: string): boolean {
   // ACP 的删除是 Spool 本地操作，不依赖 Agent 原生 delete 能力。
-  if (chat.backend?.startsWith("acp:")) return chat.can_delete === true;
+  if (supportsAgentConfig(chat.backend)) return chat.can_delete === true;
   return chat.can_delete ?? canEditChat(chat, userID);
 }
 
@@ -83,7 +84,11 @@ export function reconcileMetadata(
     ...(next.command_results !== undefined && { command_results: next.command_results }),
     ...(next.agent_state !== undefined && { agent_state: next.agent_state }),
     ...libraryMCPMetadata(next),
-    ...nativeHistoryMetadata(next),
+    // Metadata has no replacement body. Keep DSH's rendered history version
+    // until a full snapshot can invalidate its loaded pages and transcript.
+    ...(previous.backend === "deepseek-harness" && Object.hasOwn(next, "native_history") &&
+      nativeHistoryRevisionChanged(previous.native_history, next.native_history)
+      ? {} : nativeHistoryMetadata(next)),
   };
 }
 
@@ -222,7 +227,15 @@ export function reconcile(previous: Chat | null, next: Chat): Chat {
   return sameRevision && sameSnapshotValue(previous, merged) ? previous : merged;
 }
 
+function nativeHistoryRevisionChanged(previous: Chat["native_history"], next: Chat["native_history"]): boolean {
+  return previous?.source_id !== next?.source_id || previous?.version !== next?.version;
+}
+
 function transcriptSourceChanged(previous: Chat, next: Chat): boolean {
+  // DSH keeps source identity across native surface replacements. Every history
+  // revision is authoritative, so loaded pages belong to that exact version.
+  if (previous.backend === "deepseek-harness" && next.backend === "deepseek-harness" &&
+    nativeHistoryRevisionChanged(previous.native_history, next.native_history)) return true;
   const from = previous.transcript.source_id;
   const to = next.transcript.source_id;
   return !!from && !!to && from !== to;
@@ -395,7 +408,7 @@ function reconcileTurns(previous: Chat, next: Chat, older = false): Chat {
       ...(sourceID && { source_id: sourceID }),
       parts,
     },
-    status: next.backend?.startsWith("acp:")
+    status: supportsAgentConfig(next.backend)
       ? (turns.some(turn => turn.status === "running") ? "running" : (older ? previous : next).status)
       : turns.at(-1)?.status || (older ? previous : next).status,
   };

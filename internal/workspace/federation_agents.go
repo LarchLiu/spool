@@ -353,8 +353,8 @@ func federationDelegationFingerprint(request federationAgentPayload) string {
 
 func (a *App) delegateFederationAgent(ctx context.Context, peer FederationPeer, identity authIdentity, request federationAgentPayload, source federationSubject, checked time.Time, authorizeWrite func(context.Context) error) (remoteAgentTask, error) {
 	var empty remoteAgentTask
-	if request.Backend.IsACP() {
-		return empty, errors.New("ACP delegation is unavailable for this workflow")
+	if request.Backend.HasAgentConfig() {
+		return empty, errors.New("This Agent is unavailable for delegation")
 	}
 	if !chatmodel.ValidID(request.RequestID) || !request.Backend.Valid() || len(request.Context) > 64<<10 {
 		return empty, errors.New("Invalid remote agent request")

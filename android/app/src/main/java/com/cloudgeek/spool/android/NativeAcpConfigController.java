@@ -265,6 +265,19 @@ final class NativeAcpConfigController {
     private int directoryRequest;
     private Client directoryOwner;
     private boolean directoryNeedsRefresh;
+    private String directoryModel = "";
+
+    private String catalogModel() {
+        if (!"deepseek-harness".equals(host.backend())) return "";
+        Object model = host.draft().get(draftScope()).opt("model");
+        return model instanceof String ? (String) model : "";
+    }
+
+    static String catalogDraftQuery(String backend, JSONObject choices) {
+        Object model = choices == null ? null : choices.opt("model");
+        return "deepseek-harness".equals(backend) && model instanceof String && !((String) model).isEmpty()
+                ? "&config_options=" + Uri.encode(NativeChatState.put(new JSONObject(), "model", model).toString()) : "";
+    }
 
     NativeAcpConfigController(Host host) { this.host = host; }
 
@@ -289,7 +302,7 @@ final class NativeAcpConfigController {
     }
 
     boolean pending() {
-        if (!NativeAgentPresentation.isACP(host.backend())) return false;
+        if (!NativeAgentPresentation.supportsAgentConfig(host.backend())) return false;
         normalizeDraft();
         return host.draft().pending(draftScope());
     }
@@ -304,20 +317,20 @@ final class NativeAcpConfigController {
     boolean canConfigure() { return host.canConfigureBase() && !saving() && !pending(); }
 
     JSONObject choices() {
-        if (!NativeAgentPresentation.isACP(host.backend()) || !host.hasUser() || host.projectID().isEmpty()) return new JSONObject();
+        if (!NativeAgentPresentation.supportsAgentConfig(host.backend()) || !host.hasUser() || host.projectID().isEmpty()) return new JSONObject();
         normalizeDraft();
         return host.draft().get(draftScope());
     }
 
     boolean invalidDraft() {
-        return NativeAgentPresentation.isACP(host.backend())
+        return NativeAgentPresentation.supportsAgentConfig(host.backend())
                 && !NativeAcpConfig.invalidChoices(host.currentState(), trustedDirectory(), choices()).isEmpty();
     }
 
     boolean stale() { return stale(null); }
 
     boolean stale(NativeAcpConfig.Partition partition) {
-        if (!NativeAgentPresentation.isACP(host.backend())) return false;
+        if (!NativeAgentPresentation.supportsAgentConfig(host.backend())) return false;
         normalizeDraft();
         if (catalogScope().isEmpty()) return false;
         DraftScope scope = draftScope();
@@ -371,8 +384,9 @@ final class NativeAcpConfigController {
             cancelDirectory(); directory = null; directoryError = ""; directoryScope = null;
         }
         if (!host.canReadDirectory()) { cancelDirectory(); directory = null; directoryError = ""; directoryScope = null; normalizeDraft(); return; }
+        // 先按新模型读取，避免旧目录裁剪刚选的草稿。
+        if (directoryScope == null || directoryNeedsRefresh || !directoryModel.equals(catalogModel())) loadDirectory();
         normalizeDraft();
-        if (directoryScope == null || directoryNeedsRefresh) loadDirectory();
     }
 
     void loadDirectory() {
@@ -380,12 +394,14 @@ final class NativeAcpConfigController {
         cancelDirectory();
         final ReadScope scope = host.readScope();
         directoryScope = scope; directoryOwner = host.client(); directoryNeedsRefresh = false;
+        directoryModel = catalogModel();
         directoryLoading = true; directoryError = "";
         final int request = directoryRequest;
         final Client captured = host.client();
         String chatID = host.directoryChatID();
         String path = "/api/agents/config?project_id=" + Uri.encode(host.projectID()) + "&backend=" + Uri.encode(host.backend())
-                + (chatID.isEmpty() ? "" : "&chat_id=" + Uri.encode(chatID));
+                + (chatID.isEmpty() ? "" : "&chat_id=" + Uri.encode(chatID))
+                + catalogDraftQuery(host.backend(), host.draft().get(draftScope()));
         final spoolnet.ReadRequest read = captured.newRead(path, host.csrf(), host.locale());
         directoryRead = read;
         directoryTimeout = () -> {

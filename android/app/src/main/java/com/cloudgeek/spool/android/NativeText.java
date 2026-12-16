@@ -239,9 +239,26 @@ final class NativeText {
             case "Current document": return "当前文档";
             case "Current source file. It may differ from the Wiki source baseline.": return "当前源码文件，可能与 Wiki 的源码基线不同。";
             case "Current version: {version}": return "当前版本：{version}";
+            case "DSH history is incomplete": return "DSH 历史不完整";
+            case "DSH history is unavailable": return "DSH 历史不可用";
+            case "DSH history source is incomplete": return "DSH 历史来源不完整";
+            case "DSH history source is unavailable": return "DSH 历史来源不可用";
+            case "DSH history turn bounds are invalid": return "DSH 历史轮次范围无效";
+            case "DSH history turn identity is unavailable": return "无法识别 DSH 历史轮次";
+            case "DSH is unavailable": return "DSH 不可用";
             case "Dark": return "深色";
             case "Declined": return "已拒绝";
             case "Deep research": return "深度研究";
+            case "DeepSeek Harness Library resources are unavailable": return "DeepSeek Harness 资源库资源不可用";
+            case "DeepSeek Harness commands are unavailable": return "DeepSeek Harness 命令不可用";
+            case "DeepSeek Harness discovery is unavailable": return "无法读取 DeepSeek Harness 配置";
+            case "DeepSeek Harness does not support this input or workflow": return "DeepSeek Harness 不支持此输入或工作流";
+            case "DeepSeek Harness is unavailable": return "DeepSeek Harness 不可用";
+            case "DeepSeek Harness native session is busy": return "DeepSeek Harness 原生会话正忙";
+            case "DeepSeek Harness native source changed or is unavailable": return "DeepSeek Harness 原生数据来源已更改或不可用";
+            case "DeepSeek Harness native source is unavailable": return "DeepSeek Harness 原生数据来源不可用";
+            case "DeepSeek Harness preparation failed": return "DeepSeek Harness 准备失败";
+            case "DeepSeek Harness response failed": return "DeepSeek Harness 回复失败";
             case "Default": return "默认";
             case "Delegate to a remote agent": return "委托给远端 Agent";
             case "Delete": return "删除";
@@ -389,7 +406,8 @@ final class NativeText {
             case "Install update": return "安装更新";
             case "Install voxl locally before enabling remote desktop.": return "请先在服务本机安装 voxl，再启用远程桌面。";
             case "Interrupted": return "已中断";
-            case "Invalid ACP Library catalog": return "ACP 资源库目录无效";
+            case "Invalid Agent Library catalog": return "Agent 资源库目录无效";
+            case "Invalid DSH session ID": return "DSH 会话标识无效";
             case "Invalid dialogue speaker names": return "对话稿人物姓名无效";
             case "Invalid file upload": return "无效的文件上传";
             case "Invalid history cursor": return "历史分页位置无效";
@@ -407,6 +425,12 @@ final class NativeText {
             case "Keep current mode": return "保持当前模式";
             case "Keep current model": return "保持当前模型";
             case "Keep current settings": return "保持当前设置";
+            default: return null;
+        }
+    }
+
+    private static String chinese2(String key) {
+        switch (key) {
             case "Keep the pairing dialog open in Wireless debugging, then enter its code.": return "请保持“无线调试”中的配对对话框打开，然后输入其中的配对码。";
             case "Labels": return "标签";
             case "Language": return "语言";
@@ -425,12 +449,6 @@ final class NativeText {
             case "Load older messages": return "加载更早的消息";
             case "Loading Git information…": return "正在加载 Git 信息…";
             case "Loading agent commands…": return "正在加载 Agent 命令…";
-            default: return null;
-        }
-    }
-
-    private static String chinese2(String key) {
-        switch (key) {
             case "Loading agent settings…": return "正在加载 Agent 设置…";
             case "Loading conversation…": return "正在加载对话…";
             case "Loading diff…": return "正在加载差异…";
@@ -599,6 +617,7 @@ final class NativeText {
             case "Project file actions": return "项目文件操作";
             case "Project file tree": return "项目文件树";
             case "Project files": return "项目文件";
+            case "Project is unavailable": return "项目不可用";
             case "Project panel": return "项目";
             case "Project panels": return "项目面板";
             case "Project plugin is unavailable": return "项目插件不可用";
@@ -612,6 +631,12 @@ final class NativeText {
             case "Public HTTPS address": return "公网 HTTPS 地址";
             case "Publish branch": return "发布分支";
             case "Push": return "推送";
+            default: return null;
+        }
+    }
+
+    private static String chinese3(String key) {
+        switch (key) {
             case "Question scope": return "提问范围";
             case "Queued message actions": return "排队消息操作";
             case "Queued messages": return "排队中的消息";
@@ -631,12 +656,6 @@ final class NativeText {
             case "Reconnecting…": return "正在重连…";
             case "Recorded voice message": return "已录制的语音消息";
             case "Refresh": return "刷新";
-            default: return null;
-        }
-    }
-
-    private static String chinese3(String key) {
-        switch (key) {
             case "Refresh Git information": return "刷新 Git 信息";
             case "Refresh diff preview": return "刷新差异预览";
             case "Refresh file preview": return "刷新文件预览";
@@ -818,6 +837,12 @@ final class NativeText {
             case "This Office file cannot be previewed. Download it to open locally.": return "无法预览此 Office 文件，请下载后在本地打开。";
             case "This PDF cannot be previewed. Download it to open locally.": return "此 PDF 无法预览，请下载后在本地打开。";
             case "This Tailscale node is already registered. No Auth Key is required.": return "此 Tailscale 节点已经注册，无需再使用 Auth Key。";
+            default: return null;
+        }
+    }
+
+    private static String chinese4(String key) {
+        switch (key) {
             case "This directory is empty.": return "此目录为空。";
             case "This directory is not a Git repository.": return "此目录不是 Git 仓库。";
             case "This file cannot be previewed as an image": return "此文件不支持图片预览";
@@ -837,12 +862,6 @@ final class NativeText {
             case "This request contains an unsupported authorization link.": return "此请求包含不支持的授权链接。";
             case "This request contains invalid questions.": return "请求中的问题格式无效。";
             case "This request contains unsupported permissions.": return "此请求包含当前无法处理的权限类型。";
-            default: return null;
-        }
-    }
-
-    private static String chinese4(String key) {
-        switch (key) {
             case "This request requires device verification in the Codex app.": return "此请求需要在 Codex 应用中完成设备验证。";
             case "This request uses a form that Spool cannot display yet.": return "Spool 暂不支持显示此请求的表单。";
             case "This server does not provide an agent command catalog. Update Spool on the server.": return "服务端未提供 Agent 命令目录，请更新服务端的 Spool。";
@@ -885,6 +904,7 @@ final class NativeText {
             case "Updated": return "更新";
             case "Updates automatically when your name changes": return "名字变更后，头像会自动更新";
             case "Updating presence…": return "正在更新在线状态…";
+            case "Upgrade your client to use DeepSeek Harness": return "请升级客户端以使用 DeepSeek Harness";
             case "Upload files": return "上传文件";
             case "Uploaded {count} files to {path}": return "已上传 {count} 个文件到 {path}";
             case "Uploading {name}…": return "正在上传 {name}…";
@@ -1023,6 +1043,12 @@ final class NativeText {
             case "meetings.localUploadPending": return "等待上传";
             case "meetings.meeting": return "会议";
             case "meetings.microphoneLevel": return "麦克风音量";
+            default: return null;
+        }
+    }
+
+    private static String chinese5(String key) {
+        switch (key) {
             case "meetings.missingAudio": return "录音中有缺失的片段。";
             case "meetings.noAudio": return "暂无可用录音。";
             case "meetings.noMatches": return "未找到匹配的段落。";
@@ -1043,12 +1069,6 @@ final class NativeText {
             case "meetings.notificationsRequired": return "请先允许通知，再录制会议。";
             case "meetings.openNotesChat": return "打开纪要会话";
             case "meetings.openProject": return "打开 {project} 的会议";
-            default: return null;
-        }
-    }
-
-    private static String chinese5(String key) {
-        switch (key) {
             case "meetings.pause": return "暂停录音";
             case "meetings.pausePlayback": return "暂停播放";
             case "meetings.pending": return "待上传";
@@ -1341,9 +1361,26 @@ final class NativeText {
             case "Current document": return "現在のドキュメント";
             case "Current source file. It may differ from the Wiki source baseline.": return "現在のソースファイルです。Wiki のソース基準とは異なる場合があります。";
             case "Current version: {version}": return "バージョン：{version}";
+            case "DSH history is incomplete": return "DSH の履歴が不完全です";
+            case "DSH history is unavailable": return "DSH の履歴を利用できません";
+            case "DSH history source is incomplete": return "DSH の履歴の参照元が不完全です";
+            case "DSH history source is unavailable": return "DSH の履歴の参照元を利用できません";
+            case "DSH history turn bounds are invalid": return "DSH の履歴のターンの範囲が無効です";
+            case "DSH history turn identity is unavailable": return "DSH の履歴のターンを識別できません";
+            case "DSH is unavailable": return "DSH を利用できません";
             case "Dark": return "ダーク";
             case "Declined": return "拒否";
             case "Deep research": return "詳細調査";
+            case "DeepSeek Harness Library resources are unavailable": return "DeepSeek Harness のライブラリリソースを利用できません";
+            case "DeepSeek Harness commands are unavailable": return "DeepSeek Harness のコマンドを利用できません";
+            case "DeepSeek Harness discovery is unavailable": return "DeepSeek Harness の設定を読み取れません";
+            case "DeepSeek Harness does not support this input or workflow": return "DeepSeek Harness はこの入力またはワークフローに対応していません";
+            case "DeepSeek Harness is unavailable": return "DeepSeek Harness を利用できません";
+            case "DeepSeek Harness native session is busy": return "DeepSeek Harness のネイティブセッションは処理中です";
+            case "DeepSeek Harness native source changed or is unavailable": return "DeepSeek Harness のネイティブデータの参照元が変更されたか、利用できません";
+            case "DeepSeek Harness native source is unavailable": return "DeepSeek Harness のネイティブデータの参照元を利用できません";
+            case "DeepSeek Harness preparation failed": return "DeepSeek Harness の準備に失敗しました";
+            case "DeepSeek Harness response failed": return "DeepSeek Harness の応答に失敗しました";
             case "Default": return "既定";
             case "Delegate to a remote agent": return "リモートエージェントに委任";
             case "Delete": return "削除";
@@ -1491,7 +1528,8 @@ final class NativeText {
             case "Install update": return "更新をインストール";
             case "Install voxl locally before enabling remote desktop.": return "リモートデスクトップを有効にする前に、ホストに voxl をインストールしてください。";
             case "Interrupted": return "中断";
-            case "Invalid ACP Library catalog": return "ACP ライブラリのカタログが無効です";
+            case "Invalid Agent Library catalog": return "Agent ライブラリのカタログが無効です";
+            case "Invalid DSH session ID": return "DSH のセッション ID が無効です";
             case "Invalid dialogue speaker names": return "対話稿の話者名が無効です";
             case "Invalid file upload": return "無効なファイルアップロードです";
             case "Invalid history cursor": return "履歴のページ位置が無効です";
@@ -1509,6 +1547,12 @@ final class NativeText {
             case "Keep current mode": return "現在のモードを維持";
             case "Keep current model": return "現在のモデルを維持";
             case "Keep current settings": return "現在の設定を維持";
+            default: return null;
+        }
+    }
+
+    private static String japanese2(String key) {
+        switch (key) {
             case "Keep the pairing dialog open in Wireless debugging, then enter its code.": return "「ワイヤレスデバッグ」のペア設定ダイアログを開いたまま、そのコードを入力してください。";
             case "Labels": return "ラベル";
             case "Language": return "言語";
@@ -1527,12 +1571,6 @@ final class NativeText {
             case "Load older messages": return "以前のメッセージを読み込む";
             case "Loading Git information…": return "Git 情報を読み込み中…";
             case "Loading agent commands…": return "エージェントコマンドを読み込み中…";
-            default: return null;
-        }
-    }
-
-    private static String japanese2(String key) {
-        switch (key) {
             case "Loading agent settings…": return "Agent 設定を読み込み中…";
             case "Loading conversation…": return "会話を読み込み中…";
             case "Loading diff…": return "差分を読み込み中…";
@@ -1701,6 +1739,7 @@ final class NativeText {
             case "Project file actions": return "プロジェクトファイル操作";
             case "Project file tree": return "プロジェクトのファイルツリー";
             case "Project files": return "プロジェクトファイル";
+            case "Project is unavailable": return "プロジェクトを利用できません";
             case "Project panel": return "プロジェクト";
             case "Project panels": return "プロジェクトパネル";
             case "Project plugin is unavailable": return "プロジェクトプラグインを利用できません";
@@ -1714,6 +1753,12 @@ final class NativeText {
             case "Public HTTPS address": return "公開HTTPSアドレス";
             case "Publish branch": return "ブランチを公開";
             case "Push": return "プッシュ";
+            default: return null;
+        }
+    }
+
+    private static String japanese3(String key) {
+        switch (key) {
             case "Question scope": return "質問の範囲";
             case "Queued message actions": return "待機メッセージの操作";
             case "Queued messages": return "待機中のメッセージ";
@@ -1733,12 +1778,6 @@ final class NativeText {
             case "Reconnecting…": return "再接続中…";
             case "Recorded voice message": return "録音した音声メッセージ";
             case "Refresh": return "更新";
-            default: return null;
-        }
-    }
-
-    private static String japanese3(String key) {
-        switch (key) {
             case "Refresh Git information": return "Git 情報を更新";
             case "Refresh diff preview": return "差分プレビューを更新";
             case "Refresh file preview": return "ファイルプレビューを更新";
@@ -1920,6 +1959,12 @@ final class NativeText {
             case "This Office file cannot be previewed. Download it to open locally.": return "この Office ファイルはプレビューできません。ダウンロードしてローカルで開いてください。";
             case "This PDF cannot be previewed. Download it to open locally.": return "この PDF はプレビューできません。ダウンロードして開いてください。";
             case "This Tailscale node is already registered. No Auth Key is required.": return "この Tailscale ノードは登録済みです。Auth Key は不要です。";
+            default: return null;
+        }
+    }
+
+    private static String japanese4(String key) {
+        switch (key) {
             case "This directory is empty.": return "このフォルダーは空です。";
             case "This directory is not a Git repository.": return "このディレクトリは Git リポジトリではありません。";
             case "This file cannot be previewed as an image": return "このファイルは画像として表示できません";
@@ -1939,12 +1984,6 @@ final class NativeText {
             case "This request contains an unsupported authorization link.": return "このリクエストには未対応の認証リンクが含まれています。";
             case "This request contains invalid questions.": return "質問の形式が無効です。";
             case "This request contains unsupported permissions.": return "このリクエストには未対応の権限が含まれています。";
-            default: return null;
-        }
-    }
-
-    private static String japanese4(String key) {
-        switch (key) {
             case "This request requires device verification in the Codex app.": return "このリクエストは Codex アプリでのデバイス認証が必要です。";
             case "This request uses a form that Spool cannot display yet.": return "このリクエストのフォームは、Spool ではまだ表示できません。";
             case "This server does not provide an agent command catalog. Update Spool on the server.": return "このサーバーはエージェントコマンドの一覧を提供していません。サーバーの Spool を更新してください。";
@@ -1987,6 +2026,7 @@ final class NativeText {
             case "Updated": return "更新";
             case "Updates automatically when your name changes": return "名前の変更に合わせて自動更新";
             case "Updating presence…": return "オンライン状態を更新中…";
+            case "Upgrade your client to use DeepSeek Harness": return "DeepSeek Harness を使うにはクライアントを更新してください";
             case "Upload files": return "ファイルをアップロード";
             case "Uploaded {count} files to {path}": return "{count} 個のファイルを {path} にアップロードしました";
             case "Uploading {name}…": return "{name} をアップロード中…";
@@ -2125,6 +2165,12 @@ final class NativeText {
             case "meetings.localUploadPending": return "アップロード待ち";
             case "meetings.meeting": return "会議";
             case "meetings.microphoneLevel": return "マイク入力レベル";
+            default: return null;
+        }
+    }
+
+    private static String japanese5(String key) {
+        switch (key) {
             case "meetings.missingAudio": return "録音に欠けている区間があります。";
             case "meetings.noAudio": return "利用できる録音はまだありません。";
             case "meetings.noMatches": return "一致する区間がありません。";
@@ -2145,12 +2191,6 @@ final class NativeText {
             case "meetings.notificationsRequired": return "会議を録音する前に通知を許可してください。";
             case "meetings.openNotesChat": return "議事録のチャットを開く";
             case "meetings.openProject": return "{project} の会議を開く";
-            default: return null;
-        }
-    }
-
-    private static String japanese5(String key) {
-        switch (key) {
             case "meetings.pause": return "録音を一時停止";
             case "meetings.pausePlayback": return "再生を一時停止";
             case "meetings.pending": return "アップロード待ち";

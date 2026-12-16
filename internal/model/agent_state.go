@@ -45,6 +45,7 @@ type ACPConfigChoice struct {
 
 // AgentState 属于聊天，空的选项快照必须清除客户端的旧配置。
 type AgentState struct {
+	NativeSessionID string            `json:"-"` // host-only binding; never exposed to clients
 	Status          string            `json:"status"`
 	Connected       bool              `json:"connected"`
 	Cleanup         string            `json:"cleanup,omitempty"`

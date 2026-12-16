@@ -290,8 +290,21 @@ func (s *Service) startWithSettingsLocked(settings Settings) error {
 	}
 	runner := agent.NewRunner(agent.NewCLIRunner(), acpRunner)
 	runner.ConfigureBinaries(agentBinaries(agents))
+	for _, info := range agents {
+		if info.Backend == chatmodel.BackendDSH {
+			runner.ConfigureDSH(info.Executable, "")
+		}
+	}
 	runner.SetIdleTimeout(time.Duration(settings.IdleMinutes) * time.Minute)
 	app := NewApp(s.Store, runner, "", "")
+	// Refresh DSH through the service-owned Host, never a second same-home process.
+	for _, info := range agents {
+		if info.Backend == chatmodel.BackendDSH && info.Enabled {
+			if err := s.Registry.refreshDSH(s.ctx, info); err != nil {
+				log.Printf("event=dsh_discovery_failed")
+			}
+		}
+	}
 	app.settings = settings
 	app.configureRelayWeb(settings)
 	app.desktop = s.desktop
@@ -364,17 +377,39 @@ func (s *Service) listenTCPLocked(address string) (net.Listener, error) {
 	return listen("tcp", address)
 }
 
+// httpReadyListener 在首次 Accept 时通知调用者，此时 http.Server 已登记监听器。
+// 只有登记完成后才能返回启动成功，保证紧接着的 Close 同步释放已绑定端口。
+type httpReadyListener struct {
+	net.Listener
+	ready chan struct{}
+	once  sync.Once
+}
+
+func (l *httpReadyListener) Accept() (net.Conn, error) {
+	l.once.Do(func() { close(l.ready) })
+	return l.Listener.Accept()
+}
+
 func (s *Service) serveLocked(server *http.Server, listener net.Listener) {
+	ready := &httpReadyListener{Listener: listener, ready: make(chan struct{})}
+	finished := make(chan struct{})
 	s.workers.Add(1)
 	go func() {
 		defer s.workers.Done()
-		if err := server.Serve(listener); err != nil && err != http.ErrServerClosed && !errors.Is(err, net.ErrClosed) {
+		err := server.Serve(ready)
+		// 提前退出时也必须解锁启动方；错误上报需要的 Service.mu 由启动方持有。
+		close(finished)
+		if err != nil && err != http.ErrServerClosed && !errors.Is(err, net.ErrClosed) {
 			log.Printf("event=http_server_failed error=%q", err)
 			s.mu.Lock()
 			s.lastError = err.Error()
 			s.mu.Unlock()
 		}
 	}()
+	select {
+	case <-ready.ready:
+	case <-finished:
+	}
 }
 
 func (s *Service) Stop() error {
@@ -582,6 +617,11 @@ func (s *Service) SaveAgent(backend chatmodel.Backend, enabled bool, path string
 	s.mu.Lock()
 	if s.runner != nil {
 		s.runner.ConfigureBinaries(agentBinaries(all))
+		for _, info := range all {
+			if info.Backend == chatmodel.BackendDSH {
+				s.runner.ConfigureDSH(info.Executable, "")
+			}
+		}
 		if err = s.runner.ConfigureProfiles(acpProfiles(all)); err != nil {
 			s.mu.Unlock()
 			return err

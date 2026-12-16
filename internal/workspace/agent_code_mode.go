@@ -183,7 +183,7 @@ func decodeCodeModeArgs(raw json.RawMessage, dst any) error {
 }
 
 func allowsAgentCodeMode(chat chatmodel.Session) bool {
-	return !chat.AutomationChat && (chat.OriginKind == "user" || chat.OriginKind == "local")
+	return chat.Backend != chatmodel.BackendDSH && !chat.AutomationChat && (chat.OriginKind == "user" || chat.OriginKind == "local")
 }
 
 // 发现和每次调用都复核登录与会话权限。

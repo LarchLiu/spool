@@ -1,0 +1,424 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strconv"
+
+	chatmodel "spool/internal/model"
+)
+
+type dshSelection struct {
+	Provider        string `json:"provider"`
+	Model           string `json:"model"`
+	ReasoningEffort string `json:"reasoningEffort,omitempty"`
+}
+type dshCatalog struct {
+	Default dshSelection `json:"default"`
+	Groups  []struct {
+		ID     string `json:"id"`
+		Name   string `json:"name"`
+		Models []struct {
+			ID          string `json:"id"`
+			Name        string `json:"name"`
+			Description string `json:"description"`
+			Reasoning   *struct {
+				Efforts []struct {
+					ID          string `json:"id"`
+					Name        string `json:"name"`
+					Description string `json:"description"`
+				} `json:"efforts"`
+				DefaultEffort string `json:"defaultEffort"`
+			} `json:"reasoning"`
+		} `json:"models"`
+	} `json:"groups"`
+}
+type dshPermissionCatalog struct {
+	Options []struct {
+		Value       string `json:"value"`
+		Name        string `json:"name"`
+		Description string `json:"description"`
+	} `json:"options"`
+	DefaultPreset string `json:"defaultPreset"`
+}
+type dshProjection struct {
+	Kind    string `json:"kind"`
+	AsOfSeq int64  `json:"asOfSeq"`
+	Values  struct {
+		Title            *string `json:"title"`
+		WorkingDirectory string  `json:"workingDirectory"`
+		ModelSelection   struct {
+			LastUsed *dshSelection `json:"lastUsed"`
+			Next     *dshSelection `json:"next"`
+		} `json:"modelSelection"`
+		Permissions struct {
+			CurrentValue string `json:"currentValue"`
+		} `json:"permissions"`
+	} `json:"values"`
+}
+
+func dshModelID(provider, model string) string {
+	data, _ := json.Marshal([]string{provider, model})
+	return string(data)
+}
+func (c dshCatalog) selection(id string) (dshSelection, bool) {
+	for _, g := range c.Groups {
+		for _, m := range g.Models {
+			if dshModelID(g.ID, m.ID) == id {
+				return dshSelection{Provider: g.ID, Model: m.ID}, true
+			}
+		}
+	}
+	return dshSelection{}, false
+}
+func (c dshCatalog) options(p dshPermissionCatalog, current dshSelection, permission string) []chatmodel.ACPConfigOption {
+	models := chatmodel.ACPConfigOption{ID: "model", Name: "Model", Category: "model", Type: "select", CurrentValue: dshModelID(current.Provider, current.Model), Options: []chatmodel.ACPConfigChoice{}}
+	var thought *chatmodel.ACPConfigOption
+	for _, g := range c.Groups {
+		for _, m := range g.Models {
+			models.Options = append(models.Options, chatmodel.ACPConfigChoice{Value: dshModelID(g.ID, m.ID), Name: m.Name, Group: g.Name})
+			if g.ID == current.Provider && m.ID == current.Model && m.Reasoning != nil {
+				value := current.ReasoningEffort
+				if value == "" {
+					value = m.Reasoning.DefaultEffort
+				}
+				option := chatmodel.ACPConfigOption{ID: "reasoning_effort", Name: "Reasoning", Category: "thought_level", Type: "select", CurrentValue: value, Options: []chatmodel.ACPConfigChoice{}}
+				// 空值代表当前模型的默认值，防止更换模型后继承失效 effort。
+				option.Options = append(option.Options, chatmodel.ACPConfigChoice{Value: "", Name: "Default"})
+				for _, e := range m.Reasoning.Efforts {
+					option.Options = append(option.Options, chatmodel.ACPConfigChoice{Value: e.ID, Name: e.Name})
+				}
+				thought = &option
+			}
+		}
+	}
+	permissionOption := chatmodel.ACPConfigOption{ID: "permission", Name: "Permissions", Category: "permission", Type: "select", CurrentValue: permission, Options: []chatmodel.ACPConfigChoice{}}
+	for _, p := range p.Options {
+		if p.Value == "custom" || p.Value == "auto" {
+			continue
+		}
+		permissionOption.Options = append(permissionOption.Options, chatmodel.ACPConfigChoice{Value: p.Value, Name: p.Name})
+	}
+	options := []chatmodel.ACPConfigOption{models}
+	if thought != nil {
+		options = append(options, *thought)
+	}
+	options = append(options, permissionOption)
+	return options
+}
+func dshReadCatalogs(ctx context.Context, c *dshClient) (dshCatalog, dshPermissionCatalog, error) {
+	var models dshCatalog
+	var permissions dshPermissionCatalog
+	if err := c.call(ctx, "models/catalog", map[string]any{}, &models); err != nil {
+		return models, permissions, err
+	}
+	err := c.call(ctx, "permissionPresets/catalog", map[string]any{}, &permissions)
+	return models, permissions, err
+}
+func (r *DSHRunner) Catalog(ctx context.Context) (chatmodel.CodexCatalog, error) {
+	h, release, err := r.acquire(ctx)
+	if err != nil {
+		return chatmodel.CodexCatalog{}, err
+	}
+	defer release()
+	var source dshCatalog
+	if err = h.client.call(ctx, "models/catalog", map[string]any{}, &source); err != nil {
+		return chatmodel.CodexCatalog{}, err
+	}
+	result := chatmodel.CodexCatalog{Models: []chatmodel.CodexModel{}, Commands: []chatmodel.SlashCommand{}, DefaultModel: dshModelID(source.Default.Provider, source.Default.Model), DefaultEffort: source.Default.ReasoningEffort}
+	for _, g := range source.Groups {
+		for _, m := range g.Models {
+			entry := chatmodel.CodexModel{Model: dshModelID(g.ID, m.ID), DisplayName: m.Name, Description: m.Description, Efforts: []chatmodel.ReasoningOption{}, IsDefault: g.ID == source.Default.Provider && m.ID == source.Default.Model}
+			if m.Reasoning != nil {
+				entry.DefaultEffort = m.Reasoning.DefaultEffort
+				for _, e := range m.Reasoning.Efforts {
+					entry.Efforts = append(entry.Efforts, chatmodel.ReasoningOption{Effort: e.ID, Description: e.Name})
+				}
+			}
+			result.Models = append(result.Models, entry)
+		}
+	}
+	return result, nil
+}
+func (r *DSHRunner) ConfigCatalog(ctx context.Context, cwd string, draft ...chatmodel.ACPConfigSettings) ([]chatmodel.ACPConfigOption, error) {
+	if _, err := WorkingDirectory(cwd); err != nil {
+		return nil, err
+	}
+	h, release, err := r.acquire(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	models, permissions, err := dshReadCatalogs(ctx, h.client)
+	if err != nil {
+		return nil, err
+	}
+	current := models.Default
+	if len(draft) > 0 {
+		if raw, ok := draft[0]["model"]; ok {
+			value, err := dshConfigString(raw)
+			if err != nil {
+				return nil, err
+			}
+			var found bool
+			current, found = models.selection(value)
+			if !found {
+				return nil, errors.New("DSH model is unavailable")
+			}
+		}
+	}
+	options := models.options(permissions, current, permissions.DefaultPreset)
+	for i := range options {
+		options[i].CurrentValue = nil
+	}
+	return options, nil
+}
+
+func dshConfigString(raw json.RawMessage) (string, error) {
+	var value *string
+	if json.Unmarshal(raw, &value) != nil || value == nil {
+		return "", errors.New("DSH configuration requires a string")
+	}
+	return *value, nil
+}
+
+func dshConfigAccepts(options []chatmodel.ACPConfigOption, id, value string) bool {
+	for _, option := range options {
+		if option.ID == id {
+			for _, choice := range option.Options {
+				if choice.Value == value {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func dshConfigureSession(ctx context.Context, c *dshClient, id string, request AgentRequest) ([]chatmodel.ACPConfigOption, error) {
+	models, permissions, err := dshReadCatalogs(ctx, c)
+	if err != nil {
+		return nil, err
+	}
+	var projection dshProjection
+	if err = c.call(ctx, "session/projections", dshArgs(map[string]any{"sessionId": id}), &projection); err != nil {
+		return nil, err
+	}
+	if projection.Kind != "sequenced" {
+		return nil, errors.New("DSH session projections are unavailable")
+	}
+	current := models.Default
+	if projection.Values.ModelSelection.LastUsed != nil {
+		current = *projection.Values.ModelSelection.LastUsed
+	}
+	if projection.Values.ModelSelection.Next != nil {
+		current = *projection.Values.ModelSelection.Next
+	}
+	desired := current
+	permission := projection.Values.Permissions.CurrentValue
+	settings := effectiveACPConfigOptions(request)
+	values := make(map[string]string, len(settings))
+	for key, raw := range settings {
+		if key != "model" && key != "permission" && key != "reasoning_effort" {
+			return nil, fmt.Errorf("DSH configuration option %s is unavailable", key)
+		}
+		value, err := dshConfigString(raw)
+		if err != nil {
+			return nil, err
+		}
+		values[key] = value
+	}
+	if value, ok := values["model"]; ok {
+		selected, found := models.selection(value)
+		if !found {
+			return nil, errors.New("DSH model is unavailable")
+		}
+		if selected.Provider != current.Provider || selected.Model != current.Model {
+			desired = selected
+		}
+	}
+	options := models.options(permissions, desired, permission)
+	var invalid []string
+	for _, key := range []string{"model", "reasoning_effort", "permission"} {
+		value, ok := values[key]
+		if !ok || dshConfigAccepts(options, key, value) {
+			continue
+		}
+		if _, explicit := request.ACPConfigOptions[key]; key != "reasoning_effort" || explicit {
+			return nil, fmt.Errorf("DSH configuration option %s is unavailable", key)
+		}
+		delete(values, key)
+		// 保存新模型时清除失效依赖；临时模型不能删除旧模型仍有效的聊天覆盖。
+		base, baseKnown := current, true
+		if raw, ok := request.ACPConfigDefaults["model"]; ok {
+			value, err := dshConfigString(raw)
+			if err == nil {
+				base, baseKnown = models.selection(value)
+			} else {
+				baseKnown = false
+			}
+		}
+		if request.acpPrepare || baseKnown && !dshConfigAccepts(models.options(permissions, base, permission), key, value) {
+			invalid = append(invalid, key)
+		}
+	}
+	if value, ok := values["reasoning_effort"]; ok {
+		desired.ReasoningEffort = value
+	}
+	// 所有字段先验证，再写入会话；空请求不修改用户默认设置。
+	if desired != current {
+		payload := map[string]any{"sessionId": id, "provider": desired.Provider, "model": desired.Model}
+		if desired.ReasoningEffort != "" {
+			payload["reasoningEffort"] = desired.ReasoningEffort
+		}
+		var selected struct {
+			Selected dshSelection `json:"selected"`
+		}
+		if err = c.call(ctx, "session/selectModel", dshArgs(payload), &selected); err != nil {
+			return nil, err
+		}
+		desired = selected.Selected
+	}
+	if value, ok := values["permission"]; ok && value != permission {
+		var selection struct {
+			CurrentValue string `json:"currentValue"`
+		}
+		if err = c.call(ctx, "permissionPresets/set", dshArgs(map[string]any{"sessionId": id, "preset": value}), &selection); err != nil {
+			return nil, err
+		}
+		permission = selection.CurrentValue
+	}
+	if request.ReconcileACPConfig != nil {
+		if err := request.checkBeforeTranscript(ctx); err != nil {
+			return nil, err
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if err := request.ReconcileACPConfig(ctx, invalid); err != nil {
+			return nil, err
+		}
+	}
+	return models.options(permissions, desired, permission), nil
+}
+
+type DSHHistory struct {
+	SessionID, WorkingDirectory, Title string
+	Turns                              []chatmodel.Turn
+	Parts                              []chatmodel.Part
+	Version, Status                    string
+}
+type dshHeader struct {
+	ID      string `json:"id"`
+	Version int    `json:"version"`
+	CWD     string `json:"cwd"`
+}
+type dshFollowFrame struct {
+	Type    string          `json:"type"`
+	Header  dshHeader       `json:"header"`
+	Cursor  int64           `json:"cursor"`
+	Records []dshRecord     `json:"records"`
+	HasMore bool            `json:"hasMore"`
+	Event   dshEvent        `json:"event"`
+	Frame   json.RawMessage `json:"frame"`
+}
+
+// dshHistoryRecords 只读取 opening 的固定快照；调用者决定是否继续订阅 follow。
+func dshHistoryRecords(ctx context.Context, c *dshClient, id string, opening dshFollowFrame) ([]dshRecord, error) {
+	if opening.Cursor < -1 || opening.Cursor > dshMaxSafeInteger {
+		return nil, errors.New("DSH history cursor is invalid")
+	}
+	validate := func(records []dshRecord, before int64) error {
+		previous := int64(-1)
+		for _, record := range records {
+			seq := record.Event.Seq
+			if record.Type != "event" || seq < 0 || seq <= previous || seq > opening.Cursor || seq >= before {
+				return errors.New("DSH history page did not advance")
+			}
+			previous = seq
+		}
+		return nil
+	}
+	records := opening.Records
+	if len(records) > 100000 {
+		return nil, errors.New("DSH history limit exceeded")
+	}
+	if err := validate(records, opening.Cursor+1); err != nil {
+		return nil, err
+	}
+	for more := opening.HasMore; more; {
+		if len(records) == 0 || len(records) >= 100000 {
+			return nil, errors.New("DSH history limit exceeded")
+		}
+		before := records[0].Event.Seq
+		var page struct {
+			Records []dshRecord `json:"records"`
+			HasMore bool        `json:"hasMore"`
+		}
+		if err := c.call(ctx, "session/events", dshArgs(map[string]any{"address": map[string]any{"kind": "session", "sessionId": id}, "throughSeq": opening.Cursor, "beforeSeq": before, "maxMessages": 1000}), &page); err != nil {
+			return nil, err
+		}
+		if len(page.Records) == 0 {
+			return nil, errors.New("DSH history page did not advance")
+		}
+		if len(page.Records) > 100000-len(records) {
+			return nil, errors.New("DSH history limit exceeded")
+		}
+		if err := validate(page.Records, before); err != nil {
+			return nil, err
+		}
+		records = append(page.Records, records...)
+		more = page.HasMore
+	}
+	return records, nil
+}
+
+func dshHistory(ctx context.Context, c *dshClient, id string) (DSHHistory, error) {
+	result := DSHHistory{SessionID: id, Turns: []chatmodel.Turn{}, Parts: []chatmodel.Part{}}
+	stream, err := c.open(ctx, "session/follow", dshArgs(map[string]any{"address": map[string]any{"kind": "session", "sessionId": id}, "maxMessages": 1000}))
+	if err != nil {
+		return result, err
+	}
+	var opening dshFollowFrame
+	err = stream.next(ctx, &opening)
+	stream.close()
+	if err != nil {
+		return result, err
+	}
+	if opening.Type != "snapshot" || opening.Header.ID != id || opening.Header.Version <= 0 || opening.Header.CWD == "" {
+		return result, errors.New("DSH history source is unavailable")
+	}
+	records, err := dshHistoryRecords(ctx, c, id, opening)
+	if err != nil {
+		return result, err
+	}
+	result.WorkingDirectory = opening.Header.CWD
+	result.Version = strconv.Itoa(opening.Header.Version) + ":" + strconv.FormatInt(opening.Cursor, 10) + ":projection:" + dshHistoryProjectionVersion
+	result.Turns, result.Parts, err = projectDSHHistory(id, records)
+	if err != nil {
+		result.Status = "partial"
+		return result, err
+	}
+	result.Status = "available"
+	var projection dshProjection
+	if err = c.call(ctx, "session/projections", dshArgs(map[string]any{"sessionId": id}), &projection); err != nil {
+		return result, err
+	}
+	if projection.Values.Title != nil {
+		result.Title = *projection.Values.Title
+	}
+	return result, nil
+}
+func (r *DSHRunner) History(ctx context.Context, id string) (DSHHistory, error) {
+	if !validDSHID(id) {
+		return DSHHistory{}, errors.New("invalid DSH session ID")
+	}
+	h, release, err := r.acquire(ctx)
+	if err != nil {
+		return DSHHistory{}, err
+	}
+	defer release()
+	return dshHistory(ctx, h.client, id)
+}

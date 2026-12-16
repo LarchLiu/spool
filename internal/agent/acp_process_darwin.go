@@ -26,20 +26,36 @@ func init() {
 		os.Exit(125)
 	}
 	syscall.CloseOnExec(3)
+	child := exec.Command(os.Args[2], os.Args[3:]...)
+	var childMu sync.Mutex
 	go func() {
 		reader := bufio.NewReader(control)
-		// 显式停止或宿主退出导致 EOF，都仅终止这个仍存活 leader 的本组。
-		_, _ = reader.ReadString('\n')
-		_ = syscall.Kill(-os.Getpid(), syscall.SIGKILL)
-		os.Exit(125)
+		for {
+			line, err := reader.ReadString('\n')
+			if err == nil && line == "interrupt\n" {
+				childMu.Lock()
+				if child.Process != nil {
+					_ = child.Process.Signal(os.Interrupt)
+				}
+				childMu.Unlock()
+				continue
+			}
+			// 显式停止或宿主退出导致 EOF，只终止这个存活 leader 的本组。
+			_ = syscall.Kill(-os.Getpid(), syscall.SIGKILL)
+			os.Exit(125)
+		}
 	}()
-	child := exec.Command(os.Args[2], os.Args[3:]...)
 	child.Stdin = os.Stdin
 	// 使用受管管道，避免 detached 后代继承宿主 stdout FD 而阻塞协议 EOF。
 	child.Stdout = acpLauncherWriter{os.Stdout}
 	child.Stderr = acpLauncherWriter{os.Stderr}
 	child.WaitDelay = agentExitGracePeriod
-	err := child.Run()
+	childMu.Lock()
+	err := child.Start()
+	childMu.Unlock()
+	if err == nil {
+		err = child.Wait()
+	}
 	if err != nil {
 		_, _ = io.WriteString(os.Stderr, "ACP child exited\n")
 	}
@@ -57,6 +73,12 @@ func configureTrustedACPCommand(cmd *exec.Cmd, profile ACPProfile) (acpProcessCo
 	if !profile.trustedProcessGroup || profile.Backend != chatmodel.BackendAntigravity {
 		return acpProcessControl{}, errors.New("ACP trusted process-group policy is unavailable")
 	}
+	return configureAgentGroupCommand(cmd)
+}
+
+// configureAgentGroupCommand 用存活的 leader 固定本次启动的进程组身份。
+// 它只提供本地可信 CLI 的进程生命周期管理，不提供沙箱隔离。
+func configureAgentGroupCommand(cmd *exec.Cmd) (acpProcessControl, error) {
 	self, err := os.Executable()
 	if err != nil {
 		return acpProcessControl{}, err
@@ -85,5 +107,5 @@ func configureTrustedACPCommand(cmd *exec.Cmd, profile ACPProfile) (acpProcessCo
 		return stopErr
 	}
 	cmd.Cancel = stop
-	return acpProcessControl{started: func() error { return reader.Close() }, stop: stop}, nil
+	return acpProcessControl{started: func() error { return reader.Close() }, stop: stop, interrupt: func() error { _, err := io.WriteString(writer, "interrupt\n"); return err }}, nil
 }

@@ -1,11 +1,12 @@
 import type { Chat, Turn } from "./types";
+import { supportsAgentConfig } from "./agent-presentation";
 
 export function hasRunningTurn(chat: Chat | null): boolean {
   return chat?.turns.some((turn) => turn.status === "running") ?? false;
 }
 
 export function runningTurn(chat: Chat | null): Turn | undefined {
-  if (chat?.backend.startsWith("acp:")) return chat.turns.find((turn) => turn.status === "running");
+  if (chat && supportsAgentConfig(chat.backend)) return chat.turns.find((turn) => turn.status === "running");
   const turn = chat?.turns.at(-1);
   return chat?.status === "running" && turn?.status === "running"
     ? turn

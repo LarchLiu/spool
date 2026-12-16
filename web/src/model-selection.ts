@@ -1,8 +1,9 @@
 import type { Agent, Backend, Chat, Model } from "./types";
+import { nativeAgent, supportsAgentConfig } from "./agent-presentation";
 
-// 已有聊天不能跨 ACP 边界；原生 Agent 之间保留原有转换行为。
+// Existing chats only convert between the two CLI native connectors.
 export function compatibleChatBackend(current: Backend | undefined, next: Backend) {
-  return !current || current === next || !current.startsWith("acp:") && !next.startsWith("acp:");
+  return !current || current === next || nativeAgent(current) && nativeAgent(next);
 }
 
 export type ModelSelection = {
@@ -24,7 +25,7 @@ export class ModelSelectionMemory {
   }
 
   choose(agent: Pick<Agent, "backend" | "catalog">, model: string): ModelSelection {
-    if (agent.backend.startsWith("acp:")) return { backend: agent.backend, model: "", effort: "" };
+    if (supportsAgentConfig(agent.backend)) return { backend: agent.backend, model: "", effort: "" };
     const selected = chooseModel(agent, model);
     const effort = this.efforts.get(agent.backend)?.get(model);
     const entry = agent.catalog.models?.find((item) => item.model === model);
@@ -41,7 +42,7 @@ export class ModelSelectionMemory {
 }
 
 export function chooseModel(agent: Pick<Agent, "backend" | "catalog">, model: string): ModelSelection {
-  if (agent.backend.startsWith("acp:")) return { backend: agent.backend, model: "", effort: "" };
+  if (supportsAgentConfig(agent.backend)) return { backend: agent.backend, model: "", effort: "" };
   const entry = agent.catalog.models?.find((item) => item.model === model);
   const effort =
     (model && model === agent.catalog.defaultModel ? agent.catalog.defaultEffort : "") ||
@@ -61,6 +62,7 @@ export function chooseModel(agent: Pick<Agent, "backend" | "catalog">, model: st
 }
 
 export function effortChoices(backend: Backend, model?: Model) {
+  if (supportsAgentConfig(backend)) return [];
   const levels = model?.supportedReasoningEfforts || [];
   // Claude does not advertise a default level; leave that choice to the CLI.
   return backend === "claude" && levels.length
@@ -69,7 +71,7 @@ export function effortChoices(backend: Backend, model?: Model) {
 }
 
 export function chatSelection(agents: Agent[], chat: Chat): ModelSelection {
-  if (chat.backend.startsWith("acp:")) return { backend: chat.backend, model: "", effort: "" };
+  if (supportsAgentConfig(chat.backend)) return { backend: chat.backend, model: "", effort: "" };
   const agent = agents.find((item) => item.backend === chat.backend);
   if (!agent)
     return {

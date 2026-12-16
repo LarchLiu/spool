@@ -44,8 +44,9 @@ type acpPendingConfig struct {
 }
 
 type acpProcessControl struct {
-	started func() error
-	stop    func() error
+	started   func() error
+	stop      func() error
+	interrupt func() error
 }
 
 func startACPProcess(profile ACPProfile, binary, directory string, env []string, observers ...*acpObserver) (*acpProcess, error) {

@@ -77,7 +77,7 @@ final class NativePermissionMenu extends FrameLayout implements NativeMarkdownFl
 
     void show(View anchor) { confirmBypass = false; render(); popover.show(anchor, true); }
 
-    private String unrestrictedMode() { return backend.equals("codex") ? "fullAccess" : "bypassPermissions"; }
+    private String unrestrictedMode() { return backend.equals("codex") ? "fullAccess" : backend.equals("claude") ? "bypassPermissions" : ""; }
 
     private TextView text(String value, int size, int color) {
         TextView view = ui.text(value, size, color);
@@ -91,7 +91,7 @@ final class NativePermissionMenu extends FrameLayout implements NativeMarkdownFl
         TextView title = text(ui.t("Permissions"), 12, ui.text); ui.typography(title, 12, ui.text, 700);
         ui.normalFallbackLineSpacing(title);
         heading.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
-        heading.addView(text(backend.equals("codex") ? "Codex" : "Claude", 10, ui.subtle));
+        heading.addView(text(NativeAgentPresentation.name(backend), 10, ui.subtle));
         heading.setTag("heading"); flow.add(heading, 0, 0);
         if (loading) note(ui.t("Checking project permissions…"), "loading");
         if (failed) {
@@ -99,7 +99,7 @@ final class NativePermissionMenu extends FrameLayout implements NativeMarkdownFl
             FrameLayout inset = new FrameLayout(ui.context); inset.setPadding(ui.dp(9), 0, ui.dp(9), 0);
             inset.addView(status, new FrameLayout.LayoutParams(-1, -2)); flow.add(inset, ui.dp(7), ui.dp(7));
         }
-        JSONArray modes = catalog == null ? null : catalog.optJSONArray("modes");
+        JSONArray modes = catalog == null || !NativeAgentPresentation.nativeAgent(backend) ? null : catalog.optJSONArray("modes");
         if (modes != null) for (int i = 0; i < modes.length(); i++) {
             JSONObject mode = modes.optJSONObject(i); if (mode == null) continue;
             String id = mode.optString("id"), reason = mode.optString("reason");
@@ -175,7 +175,7 @@ final class NativePermissionMenu extends FrameLayout implements NativeMarkdownFl
     }
 
     private void select(String id) {
-        JSONArray modes = catalog == null ? null : catalog.optJSONArray("modes");
+        JSONArray modes = catalog == null || !NativeAgentPresentation.nativeAgent(backend) ? null : catalog.optJSONArray("modes");
         if (loading || modes == null) return;
         for (int i = 0; i < modes.length(); i++) {
             JSONObject mode = modes.optJSONObject(i);

@@ -17,6 +17,7 @@ type Runner struct {
 	IdleTimeout time.Duration
 	Native      *CLIRunner
 	ACP         *ACPRunner
+	DSH         *DSHRunner
 	mu          sync.Mutex
 	closed      bool
 	chats       map[string]*runnerChat
@@ -36,11 +37,14 @@ func NewRunner(native *CLIRunner, acp *ACPRunner) *Runner {
 	native.mu.Lock()
 	idle := native.IdleTimeout
 	native.mu.Unlock()
-	return &Runner{IdleTimeout: idle, Native: native, ACP: acp, chats: make(map[string]*runnerChat)}
+	return &Runner{IdleTimeout: idle, Native: native, ACP: acp, DSH: NewDSHRunner(), chats: make(map[string]*runnerChat)}
 }
 func (r *Runner) Binary(backend chatmodel.Backend) (string, error) {
 	if backend.Native() {
 		return r.Native.Binary(backend)
+	}
+	if backend == chatmodel.BackendDSH && r.DSH != nil {
+		return r.DSH.Binary()
 	}
 	if backend.IsACP() && r.ACP != nil {
 		return r.ACP.Binary(backend)
@@ -70,6 +74,9 @@ func (r *Runner) SetIdleTimeout(idle time.Duration) {
 	defer r.mu.Unlock()
 	r.IdleTimeout = idle
 	r.Native.SetIdleTimeout(idle)
+	if r.DSH != nil {
+		r.DSH.SetIdleTimeout(idle)
+	}
 	if r.ACP != nil {
 		r.ACP.SetIdleTimeout(idle)
 	}
@@ -123,6 +130,9 @@ func (r *Runner) admit(ctx context.Context, request AgentRequest) (context.Conte
 	return callCtx, release, nil
 }
 func (r *Runner) stopAndWait(ctx context.Context, id string, backend chatmodel.Backend) error {
+	if backend == chatmodel.BackendDSH && r.DSH != nil {
+		return r.DSH.StopAndWait(ctx, id)
+	}
 	var done <-chan struct{}
 	var acpProcess *acpProcess
 	if backend.Native() {
@@ -174,7 +184,13 @@ func (r *Runner) Run(ctx context.Context, request AgentRequest, emit func(AgentE
 	if request.Backend.Native() {
 		return r.Native.Run(ctx, request, emit)
 	}
-	return r.ACP.Run(ctx, request, emit)
+	if request.Backend == chatmodel.BackendDSH && r.DSH != nil {
+		return r.DSH.Run(ctx, request, emit)
+	}
+	if request.Backend.IsACP() && r.ACP != nil {
+		return r.ACP.Run(ctx, request, emit)
+	}
+	return AgentResult{}, errors.New("agent adapter is unavailable")
 }
 func (r *Runner) Prepare(ctx context.Context, request AgentRequest) (*ACPStateSnapshot, error) {
 	if !request.Backend.IsACP() || r.ACP == nil {
@@ -210,6 +226,9 @@ func (r *Runner) Stop(id string) {
 	}
 	// 与新准入原子排序，也覆盖适配器尚未建立 reservation 的启动窗口。
 	r.Native.Stop(id)
+	if r.DSH != nil {
+		r.DSH.Stop(id)
+	}
 	if r.ACP != nil {
 		r.ACP.Stop(id)
 	}
@@ -277,6 +296,11 @@ func (r *Runner) StopAndWait(ctx context.Context, id string) error {
 			return ctx.Err()
 		}
 	}
+	if r.DSH != nil {
+		if err := r.DSH.StopAndWait(ctx, id); err != nil {
+			return err
+		}
+	}
 	if r.ACP != nil {
 		r.ACP.mu.Lock()
 		defer r.ACP.mu.Unlock()
@@ -308,6 +332,9 @@ func (r *Runner) Close() error {
 	}
 	r.mu.Unlock()
 	nativeErr := r.Native.Close()
+	if r.DSH != nil {
+		nativeErr = errors.Join(nativeErr, r.DSH.Close())
+	}
 	if r.ACP != nil {
 		return errors.Join(nativeErr, r.ACP.Close())
 	}
@@ -319,6 +346,9 @@ func (r *Runner) PermissionModes(ctx context.Context, b chatmodel.Backend, d str
 func (r *Runner) PermissionModesWithLibrary(ctx context.Context, b chatmodel.Backend, d, p string, l library.Runtime) (chatmodel.PermissionCatalog, error) {
 	if b.Native() {
 		return r.Native.PermissionModesWithLibrary(ctx, b, d, p, l)
+	}
+	if b == chatmodel.BackendDSH {
+		return chatmodel.PermissionCatalog{Backend: b, Modes: []chatmodel.PermissionMode{}, Commands: []chatmodel.SlashCommand{}}, nil
 	}
 	if _, err := r.Binary(b); err != nil {
 		return chatmodel.PermissionCatalog{}, err
@@ -343,7 +373,7 @@ func (r *Runner) ForkNativeSession(ctx context.Context, q AgentRequest) (ForkedS
 func (r *Runner) Steer(ctx context.Context, q SteerRequest) error {
 	r.mu.Lock()
 	c := r.chats[q.ChatID]
-	acp := c != nil && c.backend.IsACP()
+	acp := c != nil && !c.backend.Native()
 	r.mu.Unlock()
 	if acp {
 		return ErrNoActiveTurn
@@ -365,6 +395,9 @@ func (r *Runner) ArchiveSession(ctx context.Context, q AgentRequest) error {
 func (r *Runner) RenameSession(ctx context.Context, q AgentRequest, title string) error {
 	if q.Backend.Native() {
 		return r.Native.RenameSession(ctx, q, title)
+	}
+	if q.Backend == chatmodel.BackendDSH && r.DSH != nil {
+		return r.DSH.Rename(ctx, q, title)
 	}
 	if r.ACP == nil {
 		return errors.New("ACP renaming is unavailable")

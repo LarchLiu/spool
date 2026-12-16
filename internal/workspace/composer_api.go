@@ -197,6 +197,30 @@ func (a *App) permissionCatalogForDirectory(ctx context.Context, chat chatmodel.
 			log.Printf("event=permission_discovery_failed backend=%s project_id=%q chat_id=%q stage=provider error=%q", chat.Backend, chat.ProjectID, chat.ID, err)
 		}
 	}()
+	if chat.Backend == chatmodel.BackendDSH {
+		catalog = chatmodel.PermissionCatalog{Backend: chat.Backend, Modes: []chatmodel.PermissionMode{}}
+		host := a.store.dshRunner()
+		if host == nil || !a.enabled(chat.Backend) {
+			return catalog, fmt.Errorf("DeepSeek Harness is unavailable")
+		}
+		options, err := host.DSHConfigCatalog(ctx, directory)
+		if err != nil {
+			return catalog, err
+		}
+		for _, option := range options {
+			if option.Category == "permission" && option.Type == "select" {
+				catalog.Default, _ = option.CurrentValue.(string)
+				catalog.Current = catalog.Default
+				for _, choice := range option.Options {
+					catalog.Modes = append(catalog.Modes, chatmodel.PermissionMode{ID: choice.Value, Available: true})
+				}
+			}
+		}
+		if chat.PermissionMode != "" {
+			catalog.Current = chat.PermissionMode
+		}
+		return catalog, nil
+	}
 	provider, ok := a.runner.(interface {
 		PermissionModes(context.Context, chatmodel.Backend, string) (chatmodel.PermissionCatalog, error)
 	})
@@ -254,6 +278,13 @@ func (a *App) permissionResponse(w http.ResponseWriter, r *http.Request, user, p
 	chat := chatmodel.Session{ProjectID: projectID, Backend: chatmodel.Backend(r.URL.Query().Get("backend"))}
 	if !a.store.CanAccessProject(user, chat.ProjectID) || !chat.Backend.Valid() {
 		apiError(w, 404, "Permission discovery is unavailable")
+		return
+	}
+	if !requireClientBackend(w, r, chat.Backend) {
+		return
+	}
+	if chat.Backend == chatmodel.BackendDSH && r.Method != http.MethodGet {
+		apiError(w, 409, "Use Agent configuration to change DeepSeek Harness permissions")
 		return
 	}
 	if id := r.URL.Query().Get("chat_id"); id != "" {

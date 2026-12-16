@@ -95,6 +95,20 @@ test("derived command rows retain original IDs through out-of-order results", ()
   assert.deepEqual(activities.map(a => a.label), ["Ran command · git status", "Read a.txt", "Read b.txt", "Searched for TODO in src"]);
 });
 
+test("DSH live results stay inside their tool cards and override the running status", () => {
+  const calls = ["a", "b"].map(id => ({ ...tool("read_file", JSON.stringify({ path: id + ".txt" })), id,
+    tool: { kind: "read", path: id + ".txt", status: "running", version: id, bytes: 1 } }));
+  const results = ["b", "a"].map(id => ({ role: "tool", kind: "tool_result", id, text: id + " output",
+    tool: { kind: "other", status: id === "b" ? "failed" : "completed", version: id + "-result", bytes: 8 } }));
+  const parts = [...calls, ...results];
+  const activities = activitiesFromParts(parts, "deepseek-harness", t);
+  assert.equal(activities.length, 2);
+  assert.deepEqual(activities.map(activity => [activity.use.id, activity.result.id]), [["a", "a"], ["b", "b"]]);
+  const html = renderToStaticMarkup(createElement(ToolActivityList, { parts, backend: "deepseek-harness", t, live: true }));
+  assert.doesNotMatch(html, /Tool result|tool-activity-outcome">Running/);
+  assert.match(html, /tool-activity-outcome">Failed/);
+});
+
 test("a lone pipeline is one call with its own details, labelled by what it searched or read", () => {
   const search = { ...tool("Bash", '{"command":"rg -n TODO src | head -20"}'), id: "search" };
   const read = { ...tool("exec_command", '{"cmd":"sed -n \'1,40p\' src/a.go"}'), id: "read" };

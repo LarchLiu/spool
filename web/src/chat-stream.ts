@@ -1,4 +1,6 @@
 import type { Backend, Chat, ChatMetadata, Turn } from "./types";
+import { reconcile } from "./chat-state";
+import { nativeHistoryMetadata } from "./native-history";
 
 export type ChatTurnEvent = {
   turn: Turn;
@@ -17,6 +19,32 @@ export type ChatTurnEvent = {
   queued_messages?: Chat["queued_messages"];
   command_results?: Chat["command_results"];
 };
+
+// The body and native-history revision are one projection. Merge them together
+// so a replaced surface also discards loaded pages from the preceding revision.
+export function reconcileChatTurn(previous: Chat, event: ChatTurnEvent): Chat {
+  const turns = (event.turns || previous.turns.filter(turn => !turn.id.startsWith("pending-"))).slice();
+  const index = turns.findIndex(turn => turn.id === event.turn.id);
+  if (index < 0) turns.push(event.turn);
+  else turns[index] = event.turn;
+  return reconcile(previous, {
+    ...previous,
+    title: event.title,
+    backend: event.backend,
+    ...(event.agent_state !== undefined && { agent_state: event.agent_state }),
+    ...nativeHistoryMetadata(event),
+    model: event.model,
+    reasoning_effort: event.reasoning_effort,
+    permission_mode: event.permission_mode,
+    status: event.status,
+    transcript: event.transcript,
+    history: event.history,
+    updated_at: event.updated_at,
+    queued_messages: event.queued_messages ?? previous.queued_messages,
+    command_results: event.command_results ?? previous.command_results,
+    turns,
+  });
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
@@ -98,7 +126,7 @@ export function subscribeChatEvents(
     checkAuth: (signal: AbortSignal) => Promise<unknown>;
   },
 ): () => void {
-  const source = transport.open("/api/chats/" + chatID + "/events?tool_details=lazy&agent_profiles=1");
+  const source = transport.open("/api/chats/" + chatID + "/events?tool_details=lazy&agent_profiles=1&dsh_native=1");
   const controller = new AbortController();
   let initialized = false;
   let fallback: AbortController | undefined;

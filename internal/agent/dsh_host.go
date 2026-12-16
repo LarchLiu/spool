@@ -1,0 +1,210 @@
+package agent
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"io"
+	"net/url"
+	"os"
+	"os/exec"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+)
+
+// 仅将连接参数传给 DSH；生产环境继承用户的 home、provider 和 profile 配置。
+var dshHostArgs = []string{"--profile", "web", "--no-open", "--host", "127.0.0.1", "--port", "0"}
+var dshStartupURL = regexp.MustCompile(`http://127\.0\.0\.1:[0-9]+/[^\s\x1b]*`)
+var dshVersionPattern = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9.-]+)?(?:\+[a-zA-Z0-9.-]+)?$`)
+
+type dshHost struct {
+	cmd        *exec.Cmd
+	control    acpProcessControl // 复用进程所有权控制，与 ACP 协议无关。
+	done       chan struct{}
+	startup    *url.URL // 含 token，只留在服务端内存，不写诊断。
+	client     *dshClient
+	clientID   string
+	once       sync.Once
+	closeErr   error
+	eventsDone chan struct{}
+	outputDone chan struct{}
+}
+
+func dshCommand(ctx context.Context, binary, home string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, binary, args...)
+	if home != "" {
+		cmd.Env = append(os.Environ(), "DSH_HOME="+home)
+	}
+	configureAgentEnvironment(cmd)
+	return cmd
+}
+
+func dshBinary(override string) (string, error) {
+	if override == "" {
+		override = strings.TrimSpace(os.Getenv("SPOOL_DSH_BIN"))
+	}
+	if override != "" {
+		p, err := exec.LookPath(override)
+		if err != nil {
+			return "", errors.New("configured DSH executable is unavailable")
+		}
+		return p, nil
+	}
+	if p, err := exec.LookPath("dsh"); err == nil {
+		return p, nil
+	}
+	for _, p := range commonAgentPaths("dsh") {
+		if info, err := os.Stat(p); err == nil && !info.IsDir() && info.Mode()&0111 != 0 {
+			return p, nil
+		}
+	}
+	return "", errors.New("DSH CLI is not installed or is not available on PATH")
+}
+
+// startDSHHost 在启动失败且无法确认清理完成时同时返回 Host 和错误。
+// 调用者必须保留该 Host，并在清理失败解决前阻止使用同一 home 再次启动。
+func startDSHHost(ctx context.Context, binary, home string) (*dshHost, error) {
+	// 进程寿命由共享 Host 管理，启动请求结束不能终止其他聊天。
+	cmd := dshCommand(context.Background(), binary, home, dshHostArgs...)
+	cmd.WaitDelay = 2 * time.Second
+	control, err := configureDSHCommand(cmd)
+	if err != nil {
+		return nil, err
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, errors.Join(err, control.stop())
+	}
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		_ = stdout.Close()
+		return nil, errors.Join(err, control.stop())
+	}
+	h := &dshHost{cmd: cmd, control: control, done: make(chan struct{}), outputDone: make(chan struct{})}
+	if err = cmd.Start(); err != nil {
+		_ = stdout.Close()
+		_ = stderr.Close()
+		return nil, errors.Join(errors.New("DSH host failed to start"), control.stop())
+	}
+	ready := make(chan *url.URL, 1)
+	var scans sync.WaitGroup
+	scan := func(reader io.Reader) {
+		defer scans.Done()
+		scanner := bufio.NewScanner(reader)
+		scanner.Buffer(make([]byte, 4096), 1<<20)
+		for scanner.Scan() {
+			for _, text := range dshStartupURL.FindAllString(scanner.Text(), -1) {
+				u, e := url.Parse(strings.TrimRight(text, "\"'<>"))
+				if e == nil && u.Query().Get("token") != "" {
+					select {
+					case ready <- u:
+					default:
+					}
+				}
+			}
+		}
+	}
+	scans.Add(2)
+	go scan(stdout)
+	go scan(stderr)
+	go func() { scans.Wait(); close(h.outputDone) }()
+	go func() { _ = cmd.Wait(); <-h.outputDone; close(h.done) }()
+	if err = control.started(); err != nil {
+		return h.startupFailed(errors.New("DSH host process ownership could not be verified"))
+	}
+	return h.awaitReadiness(ctx, ready, 30*time.Second)
+}
+
+func (h *dshHost) startupFailed(err error) (*dshHost, error) {
+	if cleanupErr := h.Close(); cleanupErr != nil {
+		return h, errors.Join(err, cleanupErr)
+	}
+	return nil, err
+}
+
+func (h *dshHost) awaitReadiness(ctx context.Context, ready <-chan *url.URL, timeout time.Duration) (*dshHost, error) {
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case h.startup = <-ready:
+		return h, nil
+	case <-h.done:
+		return h.startupFailed(errors.New("DSH host exited before API readiness"))
+	case <-h.outputDone:
+		return h.startupFailed(errors.New("DSH host output ended before API readiness"))
+	case <-ctx.Done():
+		return h.startupFailed(ctx.Err())
+	case <-timer.C:
+		return h.startupFailed(errors.New("DSH host API startup timed out"))
+	}
+}
+
+func (h *dshHost) connect(ctx context.Context) (*dshStream, error) {
+	if h.client != nil {
+		h.client.Close()
+		if h.eventsDone != nil {
+			<-h.eventsDone
+			h.eventsDone = nil
+		}
+		h.client = nil
+	}
+	client, err := connectDSH(ctx, h.startup)
+	if err != nil {
+		return nil, err
+	}
+	events, err := client.open(ctx, "$events", map[string]any{})
+	if err != nil {
+		client.Close()
+		return nil, err
+	}
+	var ready struct {
+		Type     string `json:"type"`
+		ClientID string `json:"clientId"`
+	}
+	if err = events.next(ctx, &ready); err != nil || ready.Type != "ready" || !validDSHID(ready.ClientID) {
+		events.close()
+		client.Close()
+		return nil, errors.New("DSH event generation is not ready")
+	}
+	h.client, h.clientID = client, ready.ClientID
+	return events, nil
+}
+func (h *dshHost) Close() error {
+	h.once.Do(func() {
+		if h.client != nil {
+			h.client.Close()
+		}
+		if h.eventsDone != nil {
+			<-h.eventsDone
+		}
+		// 先让 DSH 正常退出，再验证并回收仍属于本次启动的后代。
+		select {
+		case <-h.done:
+		default:
+			if h.cmd == nil {
+				break
+			}
+			if h.control.interrupt != nil {
+				_ = h.control.interrupt()
+			} else {
+				_ = h.cmd.Process.Signal(os.Interrupt)
+			}
+			timer := time.NewTimer(3 * time.Second)
+			select {
+			case <-h.done:
+			case <-h.outputDone:
+			case <-timer.C:
+			}
+			timer.Stop()
+		}
+		h.closeErr = h.control.stop()
+		select {
+		case <-h.done:
+		case <-time.After(5 * time.Second):
+			h.closeErr = errors.Join(h.closeErr, errors.New("DSH host cleanup is unverified"))
+		}
+	})
+	return h.closeErr
+}

@@ -1,0 +1,300 @@
+package agent
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/cookiejar"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/coder/websocket"
+)
+
+const dshMaxMessage = 16 << 20
+
+// dshRemoteError 保留上游错误码；业务失败不能被 HTTP 200 掩盖。
+type dshRemoteError struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+func (e *dshRemoteError) Error() string { return "DSH " + e.Code + ": " + e.Message }
+
+type dshWireFrame struct {
+	Type     string          `json:"type"`
+	StreamID string          `json:"streamId"`
+	Value    json.RawMessage `json:"value"`
+	Error    *dshRemoteError `json:"error"`
+}
+type dshStream struct {
+	client *dshClient
+	id     string
+	frames chan dshWireFrame
+	once   sync.Once
+}
+
+func (s *dshStream) close() {
+	s.once.Do(func() {
+		s.client.removeStream(s.id)
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		_ = s.client.write(ctx, map[string]any{"type": "cancel", "streamId": s.id})
+	})
+}
+func (s *dshStream) next(ctx context.Context, value any) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-s.client.ctx.Done():
+		return s.client.failure()
+	case f := <-s.frames:
+		switch f.Type {
+		case "error":
+			if f.Error != nil {
+				return f.Error
+			}
+			return errors.New("DSH stream failed")
+		case "end":
+			return io.EOF
+		case "item":
+			if value == nil {
+				return nil
+			}
+			if len(f.Value) == 0 {
+				return errors.New("DSH stream item has no value")
+			}
+			return json.Unmarshal(f.Value, value)
+		default:
+			return errors.New("DSH invalid stream frame")
+		}
+	}
+}
+
+type dshClient struct {
+	ctx     context.Context
+	cancel  context.CancelFunc
+	origin  *url.URL
+	http    *http.Client
+	socket  *websocket.Conn
+	seq     atomic.Uint64
+	mu      sync.Mutex
+	writeMu sync.Mutex
+	streams map[string]*dshStream
+	err     error
+	done    chan struct{}
+}
+
+func connectDSH(ctx context.Context, startup *url.URL) (*dshClient, error) {
+	if startup.Scheme != "http" || startup.Hostname() != "127.0.0.1" || startup.Port() == "" || startup.User != nil {
+		return nil, errors.New("DSH did not publish a loopback HTTP listener")
+	}
+	token := startup.Query().Get("token")
+	if token == "" {
+		return nil, errors.New("DSH startup token is missing")
+	}
+	origin := &url.URL{Scheme: startup.Scheme, Host: startup.Host}
+	jar, _ := cookiejar.New(nil)
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil
+	hc := &http.Client{Jar: jar, Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	exchange := origin.ResolveReference(&url.URL{Path: "/connect"})
+	q := url.Values{"token": {token}, "interactions": {"answer"}}
+	exchange.RawQuery = q.Encode()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, exchange.String(), nil)
+	resp, err := hc.Do(req)
+	if err != nil {
+		return nil, errors.New("DSH authentication exchange failed")
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusFound || len(jar.Cookies(origin)) == 0 {
+		return nil, fmt.Errorf("DSH authentication rejected (%d)", resp.StatusCode)
+	}
+	mux := origin.ResolveReference(&url.URL{Path: "/api/remote.mux"})
+	mux.Scheme = "ws"
+	socket, _, err := websocket.Dial(ctx, mux.String(), &websocket.DialOptions{HTTPClient: hc})
+	if err != nil {
+		return nil, errors.New("DSH mux connection failed")
+	}
+	socket.SetReadLimit(dshMaxMessage)
+	life, cancel := context.WithCancel(context.Background())
+	c := &dshClient{ctx: life, cancel: cancel, origin: origin, http: hc, socket: socket, streams: map[string]*dshStream{}, done: make(chan struct{})}
+	go c.readLoop()
+	go c.heartbeat()
+	return c, nil
+}
+func (c *dshClient) failure() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.err != nil {
+		return c.err
+	}
+	return errors.New("DSH connection closed")
+}
+func (c *dshClient) removeStream(id string) { c.mu.Lock(); delete(c.streams, id); c.mu.Unlock() }
+func (c *dshClient) fail(err error) {
+	c.mu.Lock()
+	if c.err == nil {
+		c.err = err
+	}
+	c.mu.Unlock()
+	c.cancel()
+}
+func (c *dshClient) readLoop() {
+	defer close(c.done)
+	defer c.cancel()
+	for {
+		_, body, err := c.socket.Read(c.ctx)
+		if err != nil {
+			c.fail(errors.New("DSH mux disconnected"))
+			return
+		}
+		var frame dshWireFrame
+		if json.Unmarshal(body, &frame) != nil || frame.StreamID == "" || (frame.Type != "item" && frame.Type != "error" && frame.Type != "end") {
+			c.fail(errors.New("DSH invalid mux frame"))
+			return
+		}
+		c.mu.Lock()
+		s := c.streams[frame.StreamID]
+		c.mu.Unlock()
+		if s == nil {
+			continue
+		}
+		select {
+		case s.frames <- frame:
+		default:
+			c.fail(errors.New("DSH stream buffer exceeded"))
+			return
+		}
+	}
+}
+func (c *dshClient) write(ctx context.Context, v any) error {
+	body, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	if len(body) > dshMaxMessage {
+		return errors.New("DSH message is too large")
+	}
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	if c.ctx.Err() != nil {
+		return c.failure()
+	}
+	return c.socket.Write(ctx, websocket.MessageText, body)
+}
+func (c *dshClient) open(ctx context.Context, endpoint string, args any) (*dshStream, error) {
+	id := strconv.FormatUint(c.seq.Add(1), 10)
+	s := &dshStream{client: c, id: id, frames: make(chan dshWireFrame, 128)}
+	c.mu.Lock()
+	if len(c.streams) >= 256 {
+		c.mu.Unlock()
+		return nil, errors.New("DSH stream limit exceeded")
+	}
+	c.streams[id] = s
+	c.mu.Unlock()
+	if err := c.write(ctx, map[string]any{"type": "open", "streamId": id, "endpoint": endpoint, "payload": map[string]any{"args": args}}); err != nil {
+		c.removeStream(id)
+		return nil, err
+	}
+	return s, nil
+}
+func (c *dshClient) call(ctx context.Context, method string, args any, out any) error {
+	if c.ctx.Err() != nil {
+		return c.failure()
+	}
+	id := strconv.FormatUint(c.seq.Add(1), 10)
+	body, err := json.Marshal(map[string]any{"type": "client-request", "rpcId": id, "method": method, "payload": map[string]any{"args": args}})
+	if err != nil {
+		return err
+	}
+	if len(body) > dshMaxMessage {
+		return errors.New("DSH request is too large")
+	}
+	requestCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	stop := context.AfterFunc(c.ctx, cancel)
+	defer stop()
+	endpoint := c.origin.ResolveReference(&url.URL{Path: "/api/" + method})
+	req, err := http.NewRequestWithContext(requestCtx, http.MethodPost, endpoint.String(), bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return errors.New("DSH request failed; its result may be unconfirmed")
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("DSH request rejected (%d)", resp.StatusCode)
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, dshMaxMessage+1))
+	if err != nil || len(data) > dshMaxMessage {
+		return errors.New("DSH response limit exceeded")
+	}
+	var envelope struct {
+		Type   string `json:"type"`
+		RPCID  string `json:"rpcId"`
+		Result struct {
+			OK    bool            `json:"ok"`
+			Value json.RawMessage `json:"value"`
+			Error *dshRemoteError `json:"error"`
+		} `json:"result"`
+	}
+	if err = json.Unmarshal(data, &envelope); err != nil || envelope.Type != "server-response" || envelope.RPCID != id {
+		return errors.New("DSH invalid response envelope")
+	}
+	if !envelope.Result.OK {
+		if envelope.Result.Error != nil {
+			return envelope.Result.Error
+		}
+		return errors.New("DSH response has no result")
+	}
+	if out == nil {
+		return nil
+	}
+	if len(envelope.Result.Value) == 0 {
+		return errors.New("DSH response value is missing")
+	}
+	return json.Unmarshal(envelope.Result.Value, out)
+}
+func (c *dshClient) heartbeat() {
+	ticker := time.NewTicker(20 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-c.ctx.Done():
+			return
+		case <-ticker.C:
+			ctx, cancel := context.WithTimeout(c.ctx, 5*time.Second)
+			err := c.socket.Ping(ctx)
+			cancel()
+			if err != nil {
+				c.fail(errors.New("DSH heartbeat failed"))
+				return
+			}
+		}
+	}
+}
+func (c *dshClient) Close() {
+	c.cancel()
+	_ = c.socket.CloseNow()
+	<-c.done
+	if t, ok := c.http.Transport.(*http.Transport); ok {
+		t.CloseIdleConnections()
+	}
+}
+func dshArgs(request any) map[string]any { return map[string]any{"request": request} }
+func validDSHID(id string) bool {
+	return id != "" && len(id) <= 512 && !strings.ContainsAny(id, "\x00\r\n")
+}

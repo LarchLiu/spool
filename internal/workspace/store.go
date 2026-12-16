@@ -60,6 +60,8 @@ type Store struct {
 	localCancel  context.CancelFunc
 	// ACP 正文仅属于当前进程的有界运行视图，重启后只读原生记录。
 	acpMemory    map[string]*acpMemoryHistory
+	dshMu        sync.RWMutex
+	dshHost      dshHostRunner
 	root         string
 	db           *sql.DB
 	runtimeMu    sync.Mutex
@@ -122,6 +124,7 @@ CREATE TABLE IF NOT EXISTS spool_native_sessions(backend TEXT NOT NULL,native_se
 CREATE TABLE IF NOT EXISTS session_workspaces(session_id TEXT PRIMARY KEY REFERENCES sessions(id),directory TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS agents(backend TEXT PRIMARY KEY,body TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS dsh_chat_bindings(chat_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,source TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS entity_summaries(kind TEXT NOT NULL,target TEXT NOT NULL,body TEXT NOT NULL,PRIMARY KEY(kind,target));
 CREATE TABLE IF NOT EXISTS project_automations(project_id TEXT PRIMARY KEY REFERENCES projects(id),body TEXT NOT NULL,next_run_at INTEGER NOT NULL,last_run_at INTEGER NOT NULL DEFAULT 0,last_error TEXT NOT NULL DEFAULT '',last_chat_id TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS automation_runs(id TEXT PRIMARY KEY,project_id TEXT NOT NULL REFERENCES projects(id),instance TEXT NOT NULL,chat_id TEXT NOT NULL DEFAULT '',status TEXT NOT NULL,started_at INTEGER NOT NULL,finished_at INTEGER NOT NULL DEFAULT 0,error TEXT NOT NULL DEFAULT '');
@@ -429,6 +432,9 @@ func (s *Store) createSessionWithLibrary(user, project string, backend chatmodel
 	if !backend.Valid() {
 		return chatmodel.Session{}, fmt.Errorf("unsupported agent backend")
 	}
+	if backend == chatmodel.BackendDSH && (!s.agentEnabled(backend) || plugin != "") {
+		return chatmodel.Session{}, fmt.Errorf("DeepSeek Harness is unavailable for this workflow")
+	}
 	if backend.IsACP() {
 		if !s.acpEnabled(backend) || plugin != "" {
 			return chatmodel.Session{}, fmt.Errorf("ACP profile is unavailable")
@@ -501,7 +507,11 @@ func (s *Store) beginSubmittedTurn(ctx context.Context, id string, backend chatm
 			}
 		}
 		// 冷会话的解压和边界定位可能耗时，在持有写锁之前完成。
-		offset, sourcePath, anchor = s.captureTranscriptBoundary(ctx, history)
+		if history.Backend != chatmodel.BackendDSH {
+			offset, sourcePath, anchor = s.captureTranscriptBoundary(ctx, history)
+		} else {
+			offset = -1
+		}
 		if err := ctx.Err(); err != nil {
 			return chatmodel.Turn{}, err
 		}
@@ -537,7 +547,7 @@ func (s *Store) beginSubmittedTurn(ctx context.Context, id string, backend chatm
 	if !backend.Valid() {
 		return chatmodel.Turn{}, fmt.Errorf("unsupported agent backend")
 	}
-	if backend != v.Backend && (backend.IsACP() || v.Backend.IsACP() || v.NativeSessionID != "" || v.Status != chatmodel.StatusReady) {
+	if backend != v.Backend && (backend.HasAgentConfig() || v.Backend.HasAgentConfig() || v.NativeSessionID != "" || v.Status != chatmodel.StatusReady) {
 		return chatmodel.Turn{}, errSessionConversion
 	}
 	if err := validateMessage(prompt, len(files)); err != nil {
@@ -551,7 +561,7 @@ func (s *Store) beginSubmittedTurn(ctx context.Context, id string, backend chatm
 		choice = options[0]
 	}
 	validateOptions := chatmodel.ValidateCodexOptions
-	if backend.IsACP() {
+	if backend.HasAgentConfig() {
 		validateOptions = chatmodel.ValidateACPOptions
 	}
 	if err := validateOptions(choice); err != nil {
@@ -587,7 +597,7 @@ func (s *Store) beginSubmittedTurn(ctx context.Context, id string, backend chatm
 	} else if v.NativeSessionID == "" {
 		t.SourceOffset = 0
 	}
-	if backend.IsACP() {
+	if backend.HasAgentConfig() {
 		t.SourceOffset = -1
 		t.SourcePath = ""
 		t.SourceAnchor = ""
@@ -651,7 +661,7 @@ func (s *Store) beginSubmittedTurn(ctx context.Context, id string, backend chatm
 	if _, err = tx.Exec(`INSERT INTO turn_actors(session_id,turn_id,user_id,actor_kind,native_session_id,source_offset,source_path,source_anchor,started_at) VALUES(?,?,NULLIF(?,''),?,?,?,?,?,?)`, id, t.ID, actorUser, actorKind, v.NativeSessionID, t.SourceOffset, t.SourcePath, t.SourceAnchor, t.StartedAt); err != nil {
 		return chatmodel.Turn{}, err
 	}
-	if voice != nil && !backend.IsACP() {
+	if voice != nil && !backend.HasAgentConfig() {
 		record := storedVoiceRecord{voice: *voice, turnID: t.ID, transcript: prompt, digest: inputDigest(t.Parts), occurrence: 1}
 		if err = saveVoiceRecord(tx, id, actorUser, record); err != nil {
 			return chatmodel.Turn{}, err
@@ -686,11 +696,12 @@ func (s *Store) SetNativeSession(id, native string) error {
 }
 
 func (s *Store) setNativeSession(id, native, path string, withPath bool) error {
-	if !chatmodel.ValidID(native) {
-		return fmt.Errorf("invalid provider session ID")
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	chat, ok := s.getSession(id)
+	if !ok || !validNativeID(chat.Backend, native) || chat.Backend == chatmodel.BackendDSH && path != "" {
+		return fmt.Errorf("invalid provider session ID")
+	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -700,6 +711,9 @@ func (s *Store) setNativeSession(id, native, path string, withPath bool) error {
 		_, err = tx.Exec(`UPDATE sessions SET native_session_id=?,native_session_path=? WHERE id=?`, native, path, id)
 	} else {
 		_, err = tx.Exec(`UPDATE sessions SET native_session_path=CASE WHEN native_session_id=? THEN native_session_path ELSE '' END,native_session_id=? WHERE id=?`, native, native, id)
+	}
+	if err == nil {
+		err = s.recordDSHBinding(tx, chat)
 	}
 	if err == nil {
 		err = registerSpoolNative(tx, id)
@@ -718,7 +732,7 @@ func (s *Store) setTurnNativeSession(id, turnID, native, directory string) error
 	if !ok || !active || chat.Status != chatmodel.StatusRunning || t.ID != turnID {
 		return errTurnChanged
 	}
-	if !chatmodel.ValidID(native) {
+	if !validNativeID(chat.Backend, native) {
 		return fmt.Errorf("invalid provider session ID")
 	}
 	tx, err := s.db.Begin()
@@ -738,6 +752,9 @@ func (s *Store) setTurnNativeSession(id, turnID, native, directory string) error
 		if _, err := tx.Exec(`INSERT INTO session_transcript_hints(session_id,backend,native_session_id,directory) VALUES(?,?,?,?) ON CONFLICT(session_id) DO UPDATE SET backend=excluded.backend,native_session_id=excluded.native_session_id,directory=excluded.directory`, id, chat.Backend, native, directory); err != nil {
 			return err
 		}
+	}
+	if err = s.recordDSHBinding(tx, chat); err != nil {
+		return err
 	}
 	if err = registerSpoolNative(tx, id); err != nil {
 		return err
@@ -765,6 +782,9 @@ func (s *Store) finishTurn(id, turnID string, result agent.AgentResult, runErr e
 	}
 	if t.Status != chatmodel.StatusRunning {
 		return nil
+	}
+	if v.Backend == chatmodel.BackendDSH {
+		return s.finishDSHTurnLocked(v, t, result, runErr, status, stoppedBy)
 	}
 	if v.Backend.IsACP() {
 		return s.finishACPTurnLocked(v, turnID, result, runErr, status, stoppedBy)
@@ -1061,15 +1081,23 @@ func appendTurnPart(turn *chatmodel.Turn, part chatmodel.Part) {
 	turn.PartEnd = turn.PartStart + len(turn.Parts)
 }
 
-// updateTurnTool records what a provider reported once a call it had already
-// announced finished. It reports whether that call is part of the turn.
+// updateTurnTool updates one tool projection by role, kind and call ID. Calls
+// and their paired results share an ID but remain distinct parts. Complete
+// replacements are idempotent; ordinary result chunks still append as deltas.
 func updateTurnTool(turn *chatmodel.Turn, update chatmodel.Part) bool {
-	if update.ID == "" {
+	if (update.Kind != "tool_use" && update.Kind != "tool_result") || update.ID == "" || update.Kind == "tool_result" && !update.Replace {
 		return false
+	}
+	if update.Role == "" {
+		// Older providers omit role on partial call-completion updates.
+		if update.Kind != "tool_use" || update.Replace {
+			return false
+		}
+		update.Role = "assistant"
 	}
 	for i := len(turn.Parts) - 1; i >= 0; i-- {
 		part := &turn.Parts[i]
-		if part.Kind != "tool_use" || part.ID != update.ID {
+		if part.Role != update.Role || part.Kind != update.Kind || part.ID != update.ID {
 			continue
 		}
 		if update.Replace {

@@ -45,7 +45,7 @@ export async function api<T>(
     signal,
     headers: {
       "X-UI-Language": language,
-      "X-Spool-Client-Capabilities": "agent-profiles-v1",
+      "X-Spool-Client-Capabilities": "agent-profiles-v1, dsh-native-v1",
       ...(body === undefined
         ? {}
         : {

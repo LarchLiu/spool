@@ -101,8 +101,12 @@ survive restart.
 agy body search is unsupported; dedicated buttons, dialog and requests are removed
 while ordinary sidebar title filtering remains. ACP profiles without readers have
 live interaction only, not persistent history. OpenCode readers are future entry
-points. DSH is planned separately through its native history API, as described in
-[the DSH integration design](dsh-integration-design.zh-CN.md); it is not implemented.
+points. DSH reads bound sessions through its native `session/follow` and
+`session/events` APIs, with native history as the sole body source. Spool stores
+session and turn metadata without a body copy; Desktop/Web and Android replace
+the rendered history and reject stale pages when `native_history.version` changes.
+External discovery and binding remain unavailable. See
+[the DSH integration design](dsh-integration-design.zh-CN.md).
 Codex/Claude are unchanged. See
 [Antigravity setup and limits](acp-antigravity.zh-CN.md).
 

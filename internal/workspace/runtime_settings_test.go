@@ -34,7 +34,8 @@ func settingsService(t *testing.T) (*Service, Settings) {
 	root := t.TempDir()
 	t.Setenv("SPOOL_CODEX_BIN", filepath.Join(root, "no-codex"))
 	t.Setenv("SPOOL_CLAUDE_BIN", filepath.Join(root, "no-claude"))
-	service, err := OpenService(root)
+	// 设置与入口生命周期测试无需后台发现，避免真实 CLI 探测介入端口重绑。
+	service, err := OpenAdministration(root)
 	if err != nil {
 		t.Fatal(err)
 	}

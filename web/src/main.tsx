@@ -69,7 +69,7 @@ import { RemoteCalls, RemoteTargetChip, RemoteTargetMenu, useRemoteAgents } from
 import { DeliveryStatus, deliveryReceipt, type LocalDelivery } from "./message-delivery";
 import { QueuedMessages } from "./queued-messages";
 import { CommandNotice, CommandResults } from "./command-notice";
-import { subscribeChatEvents, watchChatSnapshots } from "./chat-stream";
+import { reconcileChatTurn, subscribeChatEvents, watchChatSnapshots } from "./chat-stream";
 import {
   mergeNavigationChats,
   subscribeWorkspaceEvents,
@@ -122,7 +122,7 @@ import type { FloatingWindowBounds } from "./floating-window";
 import { PeopleGroupPicker } from "./people-group-picker";
 import { OnlinePeopleMenu } from "./online-people-menu";
 import { ChatTitleMenu } from "./chat-title-menu";
-import { turnForkMode, turnForkRequest, chatHasPendingApproval, agentControl, chatAgentControl, agentName, isACP, nativeMessageOptions } from "./agent-presentation";
+import { turnForkMode, turnForkRequest, chatHasPendingApproval, agentControl, chatAgentControl, agentName, isACP, supportsAgentConfig, nativeMessageOptions } from "./agent-presentation";
 import { nativeHistoryMetadata } from "./native-history";
 import { NativeHistoryNotice } from "./native-history-notice";
 import { useACPLibrary } from "./use-acp-library";
@@ -1346,7 +1346,7 @@ function App() {
         if (available && !selection.current.chatID) {
           const selected = chooseModel(
             available,
-            isACP(available.backend) ? "" : available.catalog.defaultModel ||
+            supportsAgentConfig(available.backend) ? "" : available.catalog.defaultModel ||
               available.catalog.models?.[0]?.model ||
               "",
           );
@@ -1467,6 +1467,7 @@ function App() {
           const url = new URL(appURL("/api/events"), window.location.href);
           url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
           url.searchParams.set("agent_profiles", "1");
+          url.searchParams.set("dsh_native", "1");
           return new WebSocket(url);
         },
         csrf: getCSRF,
@@ -1568,7 +1569,7 @@ function App() {
           setChats((old) =>
             old.map((item) =>
               item.id === v.id && item.updated_at <= v.updated_at
-                ? { ...item, title: v.title, participants: v.participants, kanban_item_ids: v.kanban_item_ids, ...chatCapabilities(v), ...libraryMCPMetadata(v), ...nativeHistoryMetadata(v), ...(isACP(v.backend) && { status: hasRunningTurn(v) ? "running" : v.status, updated_at: v.updated_at }) }
+                ? { ...item, title: v.title, participants: v.participants, kanban_item_ids: v.kanban_item_ids, ...chatCapabilities(v), ...libraryMCPMetadata(v), ...nativeHistoryMetadata(v), ...(supportsAgentConfig(v.backend) && { status: hasRunningTurn(v) ? "running" : v.status, updated_at: v.updated_at }) }
                 : item,
             ),
           );
@@ -1584,28 +1585,7 @@ function App() {
           if (activeID.current !== chatID) return;
           setChat((old) => {
             if (old?.id !== chatID) return old;
-            const turns =
-              v.turns || old.turns.filter((t) => !t.id.startsWith("pending-"));
-            const index = turns.findIndex((t) => t.id === v.turn.id);
-            if (index < 0) turns.push(v.turn);
-            else turns[index] = v.turn;
-            return reconcile(old, {
-              ...old,
-              title: v.title,
-              backend: v.backend,
-              ...(v.agent_state !== undefined && { agent_state: v.agent_state }),
-              ...nativeHistoryMetadata(v),
-              model: v.model,
-              reasoning_effort: v.reasoning_effort,
-              permission_mode: v.permission_mode,
-              status: v.status,
-              transcript: v.transcript,
-              history: v.history,
-              updated_at: v.updated_at,
-              queued_messages: v.queued_messages,
-              command_results: v.command_results ?? old.command_results,
-              turns,
-            });
+            return reconcileChatTurn(old, v);
           });
           setChats((old) =>
             old.map((c) =>
@@ -1618,7 +1598,7 @@ function App() {
                     ...nativeHistoryMetadata(v),
                     model: v.model,
                     reasoning_effort: v.reasoning_effort,
-                    status: isACP(v.backend) && v.turns?.some(turn => turn.status === "running") ? "running" : v.status,
+                    status: supportsAgentConfig(v.backend) && v.turns?.some(turn => turn.status === "running") ? "running" : v.status,
                     updated_at: v.updated_at,
                   }
                 : c,
@@ -1680,6 +1660,7 @@ function App() {
     chat?.history?.before,
     chat?.history?.has_more,
     chat?.history?.error,
+    chat?.backend === "deepseek-harness" ? chat.native_history?.version : undefined,
     chatID,
     user?.id,
     historyLoadError,
@@ -1687,7 +1668,7 @@ function App() {
   const selectedAgent = agents.find((agent) => agent.backend === backend);
   const activeAgentState = chat?.backend === backend ? chat.agent_state : undefined;
   const mediaAvailable = agentControl(backend, activeAgentState, "media", selectedAgent);
-  const models = !isACP(backend) ? selectedAgent?.catalog.models || [] : [];
+  const models = !supportsAgentConfig(backend) ? selectedAgent?.catalog.models || [] : [];
   const selectedAvailable =
     !!selectedAgent?.enabled && !!selectedAgent?.installed;
   const composerReady =
@@ -1699,7 +1680,7 @@ function App() {
   const composerStoppable = composerReady && !!user && !!chat && canStopChat(chat, user.id);
   async function prepareACP() {
     const owner = user?.id, selectedProject = project, session = composerSession.current, selectedBackend = backend;
-    if (!owner || !composerWritable || !isACP(backend)) return;
+    if (!owner || !composerWritable || !supportsAgentConfig(backend)) return;
     const id = chatID;
     if (!id || posting || chat?.status === "running") return;
     const state = await api<AgentState>("/chats/" + encodeURIComponent(id) + "/agent", {});
@@ -1807,16 +1788,16 @@ function App() {
     project,
     chatID,
     backend,
-    !!user && composerWritable && selectedAvailable && !remote.target && !isACP(backend),
+    !!user && composerWritable && selectedAvailable && !remote.target && !supportsAgentConfig(backend),
     chat?.backend === backend ? chat.permission_mode : undefined,
   );
   const libraryCaps = libraryCapabilities(chat?.agent_state, selectedAgent);
   const libraryMCPCapable = libraryMCPAvailable(backend, chat?.agent_state, selectedAgent);
-  const librarySkillsSupported = isACP(backend) && libraryCaps?.library_skills === true;
+  const librarySkillsSupported = supportsAgentConfig(backend) && libraryCaps?.library_skills === true;
   const acpLibrary = useACPLibrary(`${draftKey}/${serverSelection}/${backend}`, project, chatID, backend,
-    !!user && composerWritable && selectedAvailable && !remote.target && isACP(backend) && (libraryMCPCapable || librarySkillsSupported));
+    !!user && composerWritable && selectedAvailable && !remote.target && supportsAgentConfig(backend) && (libraryMCPCapable || librarySkillsSupported));
   const libraryCatalog = useMemo(() => libraryMCPCapable ? libraryMCPTransportCatalog(
-    isACP(backend) ? acpLibrary.catalog?.library : permissions.catalog?.library, backend, t("This MCP transport is not supported by this agent"), libraryCaps) : undefined,
+    supportsAgentConfig(backend) ? acpLibrary.catalog?.library : permissions.catalog?.library, backend, t("This MCP transport is not supported by this agent"), libraryCaps) : undefined,
     [backend, acpLibrary.catalog, permissions.catalog, libraryMCPCapable, libraryCaps, t]);
   const libraryMCPSupported = libraryMCPCapable && !!libraryCatalog;
   const acpSkillCommands = useMemo(() => librarySkillCommands(acpLibrary.catalog?.commands,
@@ -1824,7 +1805,7 @@ function App() {
   const pendingMCPDraft = pendingComposer.current?.key === draftKey ? pendingComposer.current : pendingVoice.current?.key === draftKey ? pendingVoice.current : undefined;
   const chatLibrary = useChatLibrary({
     key: `${draftKey}/${serverSelection}/${backend}`, chatID,
-    catalog: libraryCatalog, loading: isACP(backend) ? acpLibrary.loading : permissions.loading,
+    catalog: libraryCatalog, loading: supportsAgentConfig(backend) ? acpLibrary.loading : permissions.loading,
     selection: chatID ? chat?.library_mcp_selection : draftMCPSelection === undefined ? pendingMCPDraft?.libraryMCPSelection : draftMCPSelection,
     updatedAt: chat?.updated_at,
     onDraft: selection => {
@@ -1837,7 +1818,7 @@ function App() {
       const stale = latest?.id === id && response.updated_at !== undefined && latest.updated_at > response.updated_at;
       setChat(value => value ? update(value) : value);
       setChats(values => values.map(update));
-      if (isACP(backend)) acpLibrary.retry(); else permissions.retry();
+      if (supportsAgentConfig(backend)) acpLibrary.retry(); else permissions.retry();
       if (stale) {
         const session = composerSession.current, owner = activeUser.current;
         void api<Chat>("/chats/" + encodeURIComponent(id), undefined, voiceSessionRequests.current.signal).then(value => {
@@ -1854,11 +1835,11 @@ function App() {
     () => [
       wikiCommand,
       ...(chatLibrary.available ? [mcpsCommand] : []),
-      ...(isACP(backend) ? acpSkillCommands : permissions.catalog?.commands || selectedAgent?.catalog.commands || [])
+      ...(isACP(backend) ? acpSkillCommands : (supportsAgentConfig(backend) ? acpLibrary.catalog?.commands : permissions.catalog?.commands) || selectedAgent?.catalog.commands || [])
         .filter(command => !["mcp", "wiki"].includes(command.name.toLowerCase()) &&
           !(chatLibrary.available && command.name.toLowerCase() === "mcps" && command.kind !== "skill")),
     ],
-    [backend, acpSkillCommands, permissions.catalog?.commands, selectedAgent?.catalog.commands, chatLibrary.available],
+    [backend, acpSkillCommands, acpLibrary.catalog?.commands, permissions.catalog?.commands, selectedAgent?.catalog.commands, chatLibrary.available],
   );
   const suggestions = useMemo(
     () => chatLibrary.open ? libraryMCPCommands(chatLibrary.items, chatLibrary.slash ? draft : "/") : commandSuggestions(draft, posting
@@ -2375,8 +2356,8 @@ function App() {
     )
       return;
     if (chatID && (!chat || !compatibleChatBackend(chat.backend, backend))) return;
-    if (isACP(backend) && acpConfig.selectionPending) return;
-    if (isACP(backend) && (acpConfig.staleDraft || acpConfig.invalidDraftIDs.length > 0)) {
+    if (supportsAgentConfig(backend) && acpConfig.selectionPending) return;
+    if (supportsAgentConfig(backend) && (acpConfig.staleDraft || acpConfig.invalidDraftIDs.length > 0)) {
       setError(t("Agent settings changed. Choose settings again or use Agent default.")); return;
     }
     if (files.length && !mediaAvailable) {
@@ -2775,7 +2756,7 @@ function App() {
     }
 
     async function upload(target: string, targetBackend: Chat["backend"]) {
-      if (retry && isACP(targetBackend)) {
+      if (retry && supportsAgentConfig(targetBackend)) {
         // 失败录音继续发往原聊天；其他编辑器的目录不能用于验证该目标。
         const sameTarget = chat?.id === target && chat.backend === targetBackend;
         const targetChat = sameTarget ? chat! : await preflight<Chat>("/chats/" + encodeURIComponent(target));
@@ -2788,6 +2769,8 @@ function App() {
         let selected = edited ? cached.acpConfigSelection : options.acpConfigSelection;
         if (selected?.backend === targetBackend && Object.keys(selected.values).length) {
           const params = new URLSearchParams({ project_id: projectID, backend: targetBackend, chat_id: target });
+          if (targetBackend === "deepseek-harness" && typeof selected.values.model === "string" && selected.values.model)
+            params.set("config_options", JSON.stringify({ model: selected.values.model }));
           // 重试读取目标的最新目录，避免复用首次失败前已经过期的缓存。
           const catalog = await preflight<unknown>("/agents/config?" + params);
           if (!isACPConfigCatalog(catalog)) throw new Error(t("Configuration not discovered yet"));
@@ -3028,7 +3011,7 @@ function App() {
     if (voiceRecording.recording || voiceRecording.starting) return;
     if (recordingRef.current) {
       if (!voiceSendReady) return;
-      if (isACP(backend) && ((!activeTurn && acpConfig.staleDraft) || acpConfig.invalidDraftIDs.length > 0)) {
+      if (supportsAgentConfig(backend) && ((!activeTurn && acpConfig.staleDraft) || acpConfig.invalidDraftIDs.length > 0)) {
         setError(t("Agent settings changed. Choose settings again or use Agent default."));
         return;
       }
@@ -3265,7 +3248,7 @@ function App() {
     setChats((old) => old.map((item) => reconcileMetadata(item, renamed) ?? item));
   }
   async function removeChat(chat: Chat, action: "archive" | "delete") {
-    if (action === "archive" ? isACP(chat.backend) : !canDeleteChat(chat, user?.id || "")) return;
+    if (action === "archive" ? supportsAgentConfig(chat.backend) : !canDeleteChat(chat, user?.id || "")) return;
     const owner = user!.id;
     const navigation = await api<Navigation>("/chats/" + chat.id + "/" + action, {});
     if (activeUser.current !== owner) return;
@@ -3312,7 +3295,7 @@ function App() {
   );
   const currentModel = (remote.target ? remote.agents.find(item => item.backend === remote.selection.backend)?.catalog.models || [] : models).find((m) => m.model === composerSelection.model);
   useEffect(() => {
-    if (!currentModel || remote.target || isACP(backend)) return;
+    if (!currentModel || remote.target || supportsAgentConfig(backend)) return;
     const supported = currentModel.supportedReasoningEfforts || [];
     if (!supported.length) {
       setEffort(
@@ -3532,9 +3515,9 @@ function App() {
                     onTogglePin={() => sidebarPreferences.togglePin(selectedChat.id)}
                     canManage={canEditChat(selectedChat, user!.id)}
                     canRename={canEditChat(selectedChat, user!.id) && chatAgentControl(selectedChat, "rename")}
-                    canArchive={canEditChat(selectedChat, user!.id) && !isACP(selectedChat.backend)}
+                    canArchive={canEditChat(selectedChat, user!.id) && !supportsAgentConfig(selectedChat.backend)}
                     canDelete={canDeleteChat(selectedChat, user!.id)}
-                    onPrepareAgent={isACP(selectedChat.backend) && selectedChat.backend === backend && composerWritable ? prepareACP : undefined}
+                    onPrepareAgent={supportsAgentConfig(selectedChat.backend) && selectedChat.backend === backend && composerWritable ? prepareACP : undefined}
                     agentActionDisabled={posting || hasRunningTurn(selectedChat) || acpConfig.saving}
                     onRename={(title) => renameChat(selectedChat, title)}
                     onArchive={() => removeChat(selectedChat, "archive")}
@@ -3663,7 +3646,7 @@ function App() {
           </div>}
         </header>
         {chat && <NativeHistoryNotice chat={chat} t={t} />}
-        {isACP(backend) && acpLibrary.error && <div role="alert" className="native-history-notice">{acpLibrary.error}<button onClick={acpLibrary.retry}>{t("Retry")}</button></div>}
+        {supportsAgentConfig(backend) && acpLibrary.error && <div role="alert" className="native-history-notice">{acpLibrary.error}<button onClick={acpLibrary.retry}>{t("Retry")}</button></div>}
         {serverStart ? (
           <DesktopServerWelcome t={t} name={desktopServerName} state={desktopConnectionState} onConnect={connectServer} />
         ) : <>
@@ -4215,7 +4198,7 @@ function App() {
                   <PermissionPicker
                     backend={backend}
                     value={permissions}
-                    acpConfig={isACP(backend) ? acpConfig : undefined}
+                    acpConfig={supportsAgentConfig(backend) ? acpConfig : undefined}
                     onConfigError={fail}
                     t={t}
                     disabled={
@@ -4243,7 +4226,7 @@ function App() {
                               )
                         }
                         selection={composerSelection}
-                        acpConfig={!remote.target && isACP(backend) ? acpConfig : undefined}
+                        acpConfig={!remote.target && supportsAgentConfig(backend) ? acpConfig : undefined}
                         acpPreview={!remote.target && canCreate && !chatID && composerWritable ? acpConfig.preview : undefined}
                         onConfigError={fail}
                         memory={remote.target ? remoteModelSelectionMemory : modelSelectionMemory}

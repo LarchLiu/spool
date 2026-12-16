@@ -46,10 +46,10 @@ final class NativeAgentModelMenu extends LinearLayout {
     }
     private boolean selectedACPOptions() {
         NativeAgentConfigMenu settings = displayedSettings();
-        return NativeAgentPresentation.isACP(activeBackend) && settings != null && settings.hasModelChoices();
+        return NativeAgentPresentation.supportsAgentConfig(activeBackend) && settings != null && settings.hasModelChoices();
     }
     private void notifyPreview() {
-        String target = NativeAgentPresentation.isACP(activeBackend) && !activeBackend.equals(selection.backend) ? activeBackend : "";
+        String target = NativeAgentPresentation.supportsAgentConfig(activeBackend) && !activeBackend.equals(selection.backend) ? activeBackend : "";
         if (preview != null && !target.equals(requestedPreview)) { requestedPreview = target; preview.accept(target); }
     }
 
@@ -280,7 +280,7 @@ final class NativeAgentModelMenu extends LinearLayout {
                 List<JSONObject> models = new ArrayList<>();
                 JSONObject data = activeAgent.optJSONObject("catalog");
                 // ACP 的模型选项由 Agent 设置中的 config_options 提供。
-                JSONArray entries = data == null || NativeAgentPresentation.isACP(backend) ? null : data.optJSONArray("models");
+                JSONArray entries = data == null || NativeAgentPresentation.supportsAgentConfig(backend) ? null : data.optJSONArray("models");
                 boolean discovered = false;
                 if (entries != null) for (int j = 0; j < entries.length(); j++) {
                     JSONObject entry = entries.optJSONObject(j);
@@ -288,7 +288,7 @@ final class NativeAgentModelMenu extends LinearLayout {
                     discovered |= entry.optString("model").equals(selection.model);
                     models.add(entry);
                 }
-                if (!NativeAgentPresentation.isACP(backend) && !standalone && backend.equals(selection.backend) && !selection.model.isEmpty() && !discovered)
+                if (!NativeAgentPresentation.supportsAgentConfig(backend) && !standalone && backend.equals(selection.backend) && !selection.model.isEmpty() && !discovered)
                     models.add(0, NativeModelSelection.entry(selection.model));
                 if (models.isEmpty() && (!standalone || entries == null || entries.length() == 0)) models.add(new JSONObject());
                 for (JSONObject entry : models) {
@@ -297,7 +297,7 @@ final class NativeAgentModelMenu extends LinearLayout {
                     JSONObject summary = entry.optJSONObject("summary");
                     String description = remote ? summary == null ? entry.optString("description") : summary.optString("text", entry.optString("description")) : "";
                     LinearLayout row = NativePopover.modelOptionRow(ui,
-                            entry.optString("displayName", id.isEmpty() ? ui.t(NativeAgentPresentation.isACP(backend) ? "Agent default" : "CLI default") : id),
+                            entry.optString("displayName", id.isEmpty() ? NativeAgentPresentation.supportsAgentConfig(backend) ? NativeAcpConfig.defaultLabel(ui, backend) : ui.t("CLI default") : id),
                             description, remote, active, () -> {
                                 if (!isAvailable(activeAgent)) return;
                                 selection = standalone && id.isEmpty() ? new NativeModelSelection(backend, "", "") : memory.choose(activeAgent, id);
@@ -322,7 +322,7 @@ final class NativeAgentModelMenu extends LinearLayout {
         int nextListScrollY = switchedAgent ? 0 : listScrollY;
         catalog.post(() -> catalog.scrollTo(0, nextListScrollY));
 
-        List<String> levels = NativeAgentPresentation.isACP(selection.backend)
+        List<String> levels = NativeAgentPresentation.supportsAgentConfig(selection.backend)
                 ? java.util.Collections.emptyList() : NativeModelSelection.levels(selection.backend, chosen);
         if (!levels.isEmpty()) {
             int selected = Math.max(0, levels.indexOf(selection.effort));
@@ -334,8 +334,8 @@ final class NativeAgentModelMenu extends LinearLayout {
                         change.accept(selection);
                         return effortLabel(ui, selection.effort);
                     });
-        } else if (!NativeAgentPresentation.isACP(selection.backend) && (!selection.backend.isEmpty() || !standalone)) note(ui.t("This model has no adjustable reasoning level."));
-        if (!standalone && NativeAgentPresentation.isACP(selection.backend) && acpSettings != null)
+        } else if (!NativeAgentPresentation.supportsAgentConfig(selection.backend) && (!selection.backend.isEmpty() || !standalone)) note(ui.t("This model has no adjustable reasoning level."));
+        if (!standalone && NativeAgentPresentation.supportsAgentConfig(selection.backend) && acpSettings != null)
             addView(acpSettings, new LinearLayout.LayoutParams(-1, -2));
         notifyPreview();
     }

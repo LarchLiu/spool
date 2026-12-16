@@ -395,6 +395,44 @@ test("a new native source replaces a paged fallback and rejects its in-flight pa
   assert.equal(optimistic.transcript.source_id, "fallback");
 });
 
+test("DSH history versions replace loaded pages and authoritative bodies under one stable source", () => {
+  const snapshot = (version, ids, text, updated_at = 10) => ({
+    ...chat(ids.map((id, index) => ({ ...running, id, status: id === "live" ? "running" : "completed", render_key: id === "live" ? "stable-live" : undefined,
+      part_start: index, input_end: index, part_end: index + 1 })), updated_at,
+    { source: "dsh-native", source_id: "home-session", parts: text.map(value => ({ ...answerPart, text: value })) }),
+    backend: "deepseek-harness", native_history: { source_id: "home-session", version, status: "complete" },
+    history: { before: "same-cursor", has_more: true },
+  });
+  const previous = snapshot("header:10", ["older", "live"], ["Removed by compaction", "Long previous answer"]);
+  const unchanged = snapshot("header:10", ["live"], ["Long previous answer"]);
+  assert.deepEqual(reconcile(previous, unchanged).turns.map(turn => turn.id), ["older", "live"], "same-version tail snapshots keep loaded pages");
+  for (const text of ["short", ""]) {
+    const next = snapshot("header:11", ["live"], [text]);
+    const metadata = reconcileMetadata(previous, { id: previous.id, updated_at: 10, title: "Renamed", native_history: next.native_history });
+    assert.equal(metadata.native_history.version, "header:10", "metadata cannot relabel the rendered body before a snapshot");
+    assert.equal(metadata.title, "Renamed");
+    const current = reconcile(metadata, next);
+    assert.deepEqual(current, next, "changed native history is authoritative even at the same updated_at");
+    assert.equal(current.transcript.source_id, previous.transcript.source_id);
+    for (const updated_at of [9, 10, 12]) assert.equal(prependHistory(current, { ...previous, updated_at }), current, "late old-version pages never reintroduce replaced turns or text");
+    const page = snapshot("header:11", ["older-current"], ["Current older history"]);
+    assert.deepEqual(prependHistory(current, page).turns.map(turn => turn.id), ["older-current", "live"]);
+    assert.equal(prependHistory(current, { ...page, native_history: undefined }), current, "unversioned pages cannot be mixed into a versioned history");
+  }
+  const empty = snapshot("header:12", [], []);
+  assert.deepEqual(reconcile(previous, empty), empty, "a replacement may remove every old turn");
+});
+
+test("DSH metadata preserves the rendered native source until its body arrives", () => {
+  const previous = { ...chat([running], 10, helloTranscript), backend: "deepseek-harness",
+    native_history: { source_id: "old-source", version: "same-version", status: "available" } };
+  const native_history = { source_id: "new-source", version: "same-version", status: "available" };
+  const metadata = reconcileMetadata(previous, { id: previous.id, updated_at: 11, native_history });
+  assert.equal(metadata.native_history, previous.native_history);
+  const next = { ...previous, updated_at: 11, native_history, turns: [], transcript: { parts: [] } };
+  assert.equal(reconcile(metadata, next), next);
+});
+
 test("late final phase metadata survives reconciliation with a longer streamed message", () => {
   const part = {
     ...answerPart,

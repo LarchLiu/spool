@@ -12,6 +12,10 @@ type privateDesktopIngressKey struct{}
 // accepted the connection.
 func privateDesktopBaseContext(private net.Listener) func(net.Listener) context.Context {
 	return func(listener net.Listener) context.Context {
+		// 启动同步包装不改变入口身份，仍按底层监听器对象区分 Desktop 与外部入口。
+		if ready, ok := listener.(*httpReadyListener); ok {
+			listener = ready.Listener
+		}
 		ctx := context.Background()
 		if listener == private {
 			return context.WithValue(ctx, privateDesktopIngressKey{}, true)

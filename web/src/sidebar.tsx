@@ -22,7 +22,7 @@ import type { Translator } from "./i18n";
 import type { Backend, Chat, Project, User } from "./types";
 import type { AvatarIdentity } from "./avatar";
 import { AgentIcon } from "./agent-icon";
-import { chatAgentControl, isACP } from "./agent-presentation";
+import { chatAgentControl, supportsAgentConfig } from "./agent-presentation";
 import { nativeHistoryStatusKey } from "./native-history";
 import { UserAvatar } from "./user-avatar";
 import { ChatOperatorAvatars } from "./turn-identity";
@@ -161,7 +161,7 @@ export function Sidebar(props: Props) {
     const sourceLabel = chat.native_history ? `${title} · ${t(chat.local_session && !canManage ? "Native history · Read only" : "Native history")}${sourceStatus ? ` · ${t(sourceStatus)}` : ""}` : undefined;
     const pinned = hasSidebarPin(props, chat.id);
     const canRename = canManage && chatAgentControl(chat, "rename");
-    const canArchive = canManage && !isACP(chat.backend);
+    const canArchive = canManage && !supportsAgentConfig(chat.backend);
     const notification = props.notifications[chat.id];
     const backend =
       chat.id === chatID && props.activeBackend

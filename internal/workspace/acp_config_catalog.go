@@ -266,12 +266,15 @@ func (s *Store) acpConfigurationCatalog(user string, chat chatmodel.Session) (ac
 }
 
 func (a *App) acpConfigCatalogResponse(w http.ResponseWriter, r *http.Request, user string) {
+	chat := chatmodel.Session{ProjectID: r.URL.Query().Get("project_id"), Backend: chatmodel.Backend(r.URL.Query().Get("backend"))}
+	if !requireClientBackend(w, r, chat.Backend) {
+		return
+	}
 	if !clientAgentProfiles(r) {
 		agentProfilesRequired(w)
 		return
 	}
-	chat := chatmodel.Session{ProjectID: r.URL.Query().Get("project_id"), Backend: chatmodel.Backend(r.URL.Query().Get("backend"))}
-	if chat.Backend != chatmodel.BackendAntigravity || !a.store.CanAccessProject(user, chat.ProjectID) {
+	if (chat.Backend != chatmodel.BackendAntigravity && chat.Backend != chatmodel.BackendDSH) || !a.store.CanAccessProject(user, chat.ProjectID) {
 		apiError(w, 404, "Agent configuration is unavailable")
 		return
 	}
@@ -287,10 +290,23 @@ func (a *App) acpConfigCatalogResponse(w http.ResponseWriter, r *http.Request, u
 		return
 	}
 	if !a.enabled(chat.Backend) {
-		apiError(w, 409, "ACP profile is unavailable")
+		apiError(w, 409, "Agent profile is unavailable")
 		return
 	}
-	catalog, err := a.store.acpConfigurationCatalog(user, chat)
+	var catalog acpConfigCatalog
+	var err error
+	if chat.Backend == chatmodel.BackendDSH {
+		var settings chatmodel.ACPConfigSettings
+		if raw := r.URL.Query().Get("config_options"); raw != "" {
+			if len(raw) > 16384 || json.Unmarshal([]byte(raw), &settings) != nil || chatmodel.ValidateACPOptions(chatmodel.CodexOptions{ConfigOptions: settings}) != nil {
+				apiError(w, 400, "Invalid Agent configuration")
+				return
+			}
+		}
+		catalog, err = a.dshConfigurationCatalog(r.Context(), chat, settings)
+	} else {
+		catalog, err = a.store.acpConfigurationCatalog(user, chat)
+	}
 	if err != nil {
 		apiError(w, 503, "Agent configuration is unavailable")
 		return

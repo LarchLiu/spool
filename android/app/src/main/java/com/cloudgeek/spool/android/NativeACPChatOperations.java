@@ -17,8 +17,8 @@ final class NativeACPChatOperations {
 
     static String forkMode(JSONObject chat, JSONObject turn) {
         if (chat == null || turn == null || chat.optBoolean("automation_chat") || "running".equals(turn.optString("status"))) return "";
-        if (NativeAgentPresentation.isACP(chat.optString("backend"))) {
-            if (!chat.optString("project_plugin").isEmpty()) return "";
+        if (NativeAgentPresentation.supportsAgentConfig(chat.optString("backend"))) {
+            if (!chat.optString("project_plugin").isEmpty() || !NativeAgentPresentation.control(chat, "fork")) return "";
             String mode = turn.optString("fork_mode");
             return mode.equals("reply") || mode.equals("session") ? mode : "";
         }
@@ -28,7 +28,7 @@ final class NativeACPChatOperations {
 
     static JSONObject forkRequest(JSONObject chat, JSONObject turn) {
         JSONObject body = NativeChatState.put(new JSONObject(), "backend", chat.optString("backend"));
-        if (NativeAgentPresentation.isACP(chat.optString("backend"))) {
+        if (NativeAgentPresentation.supportsAgentConfig(chat.optString("backend"))) {
             if ("reply".equals(forkMode(chat, turn))) NativeChatState.put(body, "turn_id", turn.optString("id"));
         } else {
             NativeChatState.put(body, "model", chat.optString("model"));

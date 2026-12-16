@@ -78,6 +78,7 @@ func (a *App) stopTurn(chat chatmodel.Session, turnID string, user string) (chat
 			delete(a.liveBase, chat.ID)
 			delete(a.liveBasePath, chat.ID)
 			delete(a.liveHistory, chat.ID)
+			delete(a.liveNativeHistory, chat.ID)
 			delete(a.liveTurns, chat.ID)
 		}
 		a.liveMu.Unlock()
@@ -127,6 +128,7 @@ func (a *App) stopTurn(chat chatmodel.Session, turnID string, user string) (chat
 		delete(a.liveBase, chat.ID)
 		delete(a.liveBasePath, chat.ID)
 		delete(a.liveHistory, chat.ID)
+		delete(a.liveNativeHistory, chat.ID)
 		delete(a.liveTurns, chat.ID)
 	}
 	// What the model never saw is the user's to send again, not lost.
@@ -173,6 +175,10 @@ func (a *App) stopTurnResponse(w http.ResponseWriter, r *http.Request, chat chat
 			// (for example after a provider crash). Reconcile the persisted
 			// running turn instead of leaving the chat permanently busy.
 			if last.ID == input.TurnID && last.Status == chatmodel.StatusRunning {
+				if chat.Backend == chatmodel.BackendDSH {
+					apiError(w, 409, "DeepSeek Harness cancellation could not be confirmed")
+					return
+				}
 				stopped, err := a.stopTurn(chat, input.TurnID, user)
 				if err != nil {
 					apiError(w, 500, "Could not stop this turn")
@@ -183,6 +189,21 @@ func (a *App) stopTurnResponse(w http.ResponseWriter, r *http.Request, chat chat
 			}
 		}
 		apiError(w, 409, "This turn is no longer running")
+		return
+	}
+	if chat.Backend == chatmodel.BackendDSH {
+		// Native cancel is only a request. The runner confirms the terminal state;
+		// keep admission reserved until it does, including an unconfirmed failure.
+		if _, err := a.store.recordTurnAction(chat.ID, input.TurnID, user, "stop", "", ""); err != nil {
+			apiError(w, 500, "Could not record this stop request")
+			return
+		}
+		control.cancel()
+		if stopper, ok := a.runner.(interface{ Stop(string) }); ok {
+			stopper.Stop(chat.ID)
+		}
+		latest, _ := a.store.Get(chat.ID)
+		apiJSON(w, http.StatusAccepted, transportWindow(r, a.snapshotForViewer(latest, user)))
 		return
 	}
 	// Persist the stopped state immediately. Waiting for control.done here

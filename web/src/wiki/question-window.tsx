@@ -9,6 +9,7 @@ import {
 import { BookOpen, MessageCircle, Plus, SquarePen, X } from "lucide-react";
 import type { Components } from "react-markdown";
 import { ApprovalCard } from "../approval-card";
+import { nativeAgent } from "../agent-presentation";
 import {
   ChatComposer,
   ChatComposerInput,
@@ -151,7 +152,7 @@ export function WikiQuestionWindow({
       .agents(controller.signal)
       .then((value) => {
         if (controller.signal.aborted) return;
-        const available = value.agents.filter((a) => a.enabled && a.installed);
+        const available = value.agents.filter((a) => nativeAgent(a.backend) && a.enabled && a.installed);
         setAgents(available);
         setCanAsk(value.can_ask);
         setSelection((previous) => {
