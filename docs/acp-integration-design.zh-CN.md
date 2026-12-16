@@ -1,14 +1,13 @@
 # 通用 ACP Agent 接入设计
 
-状态：通用 ACP 公共契约与首个内置 `acp:antigravity` profile 已接线，包含生产分发、动态配置、唯一原生权威历史及 Desktop／Web/PWA／Android 入口。agy 支持显式元信息绑定、第三方 stdio／HTTP／SSE 资源库 MCP、MCP-backed Library Skills 和按能力开放的 rename／完整及指定回复 native fork；暂不支持正文搜索或 agy rewind。按 **通用 ACP → Antigravity／agy → DeepSeek Harness／dsh → OpenCode** 推进，dsh／OpenCode 尚未注册，reader 是后续入口。Codex／Claude 原生后端保持兼容；真实模型流程需独立验收，不用 SDK 类型或 fixture 代替。
+状态：通用 ACP 公共契约与首个内置 `acp:antigravity` profile 已接线，包含生产分发、动态配置、唯一原生权威历史及 Desktop／Web/PWA／Android 入口。agy 支持显式元信息绑定、第三方 stdio／HTTP／SSE 资源库 MCP、MCP-backed Library Skills 和按能力开放的 rename／完整及指定回复 native fork；暂不支持正文搜索或 agy rewind。ACP 按 **通用 ACP → Antigravity／agy → OpenCode** 推进，OpenCode 尚未注册。DSH 改用独立原生连接器，尚未实现。Codex／Claude 原生后端保持兼容；真实模型流程需独立验收，不用 SDK 类型或 fixture 代替。
 
-三种 Agent 的独立接入细则：
+ACP Agent 的独立接入细则：
 
 - [Antigravity ACP 接入方案](acp-antigravity.zh-CN.md)
-- [DeepSeek Harness／dsh ACP 接入方案](acp-dsh.zh-CN.md)
 - [OpenCode ACP 接入方案](acp-opencode.zh-CN.md)
 
-三者是同级 profiles，共用一个适配器；各文档分别管理启动、认证、配置、MCP、历史恢复、错误与验收。官方声明、前期实测、Codeg 参考和待验证项分开标注，不因实测进度不同改变架构层级。
+两者是同级 ACP profiles，共用一个适配器；各文档分别管理启动、认证、配置、MCP、历史恢复、错误与验收。官方声明、前期实测、Codeg 参考和待验证项分开标注，不因实测进度不同改变架构层级。[DeepSeek Harness／DSH 原生 API 集成设计](dsh-integration-design.zh-CN.md) 单独管理 HTTP／WebSocket 协议、版本能力与原生历史，不复用 ACP SDK，也不再注册内置 DSH ACP profile。
 
 ## 1. 目标与非目标
 
@@ -18,10 +17,10 @@
 Spool 服务端
 ├── Codex 原生适配 → codex app-server
 ├── Claude 原生适配 → claude stream-json
+├── DSH 原生适配（设计）→ dsh Web Host HTTP／WebSocket
 └── 通用 ACP 适配
     ├── Antigravity     → agy acp
     ├── OpenCode        → opencode acp
-    ├── DeepSeek Harness → dsh --profile acp
     └── 其他兼容 Agent  → 管理员配置的 executable + args
 
 Desktop／Web/PWA／Android → Spool API → 上述服务端适配器
@@ -101,7 +100,7 @@ ACP 不进入 Codex／Claude 的协议 switch 默认分支。生命周期入口�
 
 - **SDK**：协议类型、结构化错误、通用 Client、有界 session registry、有序通知／响应、异步反向请求及连接清理。Client 身份和能力显式配置，不硬编码 Spool 或某个 Agent；默认 capability 仍为空。
 - **Spool 宿主**：可信 profile、启动命令与环境、owned 进程、chat／回合所有权、审批和 grants、MCP token、秘密脱敏、原生历史适配与瞬态事件投影、必要元信息及公共分发。SDK 支持某项方法不代表宿主已授权或开放对应能力。
-- **Agent 连接器**：agy、dsh、OpenCode 和其他兼容 Agent 复用同一 SDK，各自维护启动／认证／配置／能力差异；Codex／Claude 保留原生连接器。独立模块不等于这些 Agent 已完成真实接入。
+- **Agent 连接器**：agy、OpenCode 和其他 ACP 兼容 Agent 复用同一 SDK，各自维护启动／认证／配置／能力差异；Codex／Claude 保留原生连接器，DSH 另行设计原生连接器。独立模块不等于这些 Agent 已完成真实接入。
 
 通知屏障保证此前通知先于响应交付，但 prompt 完成不代表异步审批已结算。`PreparedRequest` 允许宿主在有序分发时捕获原回合；`Run` 异步执行，`Done` 在执行结束且回复写出或连接失效后结算宿主资源。
 
@@ -129,7 +128,7 @@ SDK 是父子拓扑与 child mutation 门控的唯一来源：先宣告 child，
 
 已有工具状态仅在明确工作结果时显示完成／失败／停止／拒绝；stop reason 保留内部快照。`TaskProgress.work_state` 仅由 ACP 填写，零值维持 Codex／Claude 原生行为。Desktop 使用共享 Web UI，Android 原生任务卡使用同样语义；保留 `ParentID`，但不新增嵌套树形 UI。
 
-公共 App 首次启动前装配上述 hooks，首批只注册 Antigravity；parent／child 的脱敏实体与任务卡保存在有界实时状态中，不持久化为第二份历史。agy rewind 和独立子会话持久恢复未开放；真实 agy subagents 流仍需独立验收，dsh／OpenCode 尚未接入。
+公共 App 首次启动前装配上述 hooks，首批只注册 Antigravity；parent／child 的脱敏实体与任务卡保存在有界实时状态中，不持久化为第二份历史。agy rewind 和独立子会话持久恢复未开放；真实 agy subagents 流仍需独立验收，OpenCode 尚未接入。DSH 的子 Agent 由独立原生连接器设计管理。
 
 ## 3. Agent 身份与注册
 
@@ -153,7 +152,7 @@ SDK 是父子拓扑与 child mutation 门控的唯一来源：先宣告 child，
 | `claude` | Claude stream-json | Claude Code |
 | `acp:antigravity` | ACP | Antigravity |
 | `acp:opencode` | ACP | OpenCode |
-| `acp:deepseek-harness` | ACP | DeepSeek Harness |
+| `deepseek-harness`（设计） | DSH 原生 HTTP／WebSocket | DeepSeek Harness |
 | `acp:<custom-profile-id>` | ACP | 管理员配置的名称 |
 
 `acp:` 是身份命名空间，不是把协议与品牌绑定：内部定义仍分别持有 profile ID、transport 和 display name。profile ID 创建后不可改名；展示名可改。相同品牌的不同配置可以有不同 profile ID。
@@ -173,7 +172,7 @@ SDK 是父子拓扑与 child mutation 门控的唯一来源：先宣告 child，
 - profile 修改不干扰正在运行的回合；后续启动使用新修订，身份与历史绑定保持稳定。
 - 删除／禁用 profile 不删除已有聊天历史；已有聊天保留原名和“Agent 不可用”状态。
 
-首版预置 agy、OpenCode、dsh 的命令模板，默认不自动安装、不自动登录、不自动启用。第三方命令配置是宿主执行信任边界，不是普通模型可调用的安装能力。
+ACP 设计预置 agy、OpenCode 的命令模板，当前仅 agy 已注册；默认不自动安装、不自动登录、不自动启用。DSH 启动由独立原生设计管理。第三方命令配置是宿主执行信任边界，不是普通模型可调用的安装能力。
 
 ## 4. API 与分阶段升级兼容
 
@@ -346,7 +345,7 @@ Spool 只保存 session／profile／cwd 关联、配置、状态、step 身份�
 
 ### 9.2 外部发现与元信息绑定
 
-发现遵守项目／worktree、共享及归属检查；只读权限不等于恢复／执行权限，不能仅凭相同 session ID 替换来源。agy reader 本轮实现；dsh／OpenCode 后续接各自 reader，复用原生 → ACP → 公共投影入口。无 reader 的 ACP profile 只有实时交互，不默认建立持久正文存储；Codex／Claude 原生连接器不变。
+发现遵守项目／worktree、共享及归属检查；只读权限不等于恢复／执行权限，不能仅凭相同 session ID 替换来源。agy reader 本轮实现；OpenCode 后续接自己的 reader，复用原生 → ACP → 公共投影入口。无 reader 的 ACP profile 只有实时交互，不默认建立持久正文存储。DSH 另行通过原生历史 API 设计读取与发现，不经过 ACP；Codex／Claude 原生连接器不变。
 
 外部 agy local_session 按实际项目／本地共享控制权限直接续聊，沿用原行／native ID／cwd；读取权限不自动授予执行权限，发送前后复核登录和来源，运行投影不能被 Local 只读历史遮蔽。同来源连接互斥但不锁外部 CLI。`POST /api/chats/native-bind` 仅作可选服务端元信息绑定保留，普通聊天 UI 不暴露“接入 Spool”按钮，只有 history_bind=true 才开放该接口，body 仍为 `{project_id,source_id,source_version}`；opaque source 不暴露宿主路径，不新增空／默认字段。提交前复核当前登录、可读来源、项目创建权、版本和 profile／cwd／identity，绑定幂等且不启动 Agent。Prepare／继续仍为显式执行动作，恢复失败不能偷偷新建。
 
@@ -371,7 +370,7 @@ agy rewind 本轮明确关闭：原生 step／ACP cursor 尚无可靠映射，�
 | Android | NativeAgentModelMenu、NativeModelSelection、NativePermissionMenu、附件门控、工具／审批／历史渲染、图标资源 |
 | 共享契约 | Backend、Agent catalog、config options、能力状态、错误与文案、请求省略 |
 
-**通用 ACP 会话附件**：ACP 附件发送与准入位于通用 ACP 层，由 `initialize` 的 `promptCapabilities.image` 派生公共 `capabilities.media`（注册表 catalog 与会话 `agent_state` 均发布，新建／未准备／`native_history` 及断线状态使用当前 catalog 的媒体发现值，已连接时以会话实测为准；实际发送再验证本次连接，旧快照不修改其它已协商能力）。出站 JSON-RPC 连接使用独立的 `OutgoingMessageBytes`（32 MiB）以容纳 Spool 上限内的多张图片，入站仍维持 2 MiB 限制；图片附件以 `ContentBlock(type="image")`（含 `file://` URI 与 base64）发送，非图片附件以 `ContentBlock(type="resource_link")` 发送并在文本块末尾附带统一附件标记。未来接入的新 ACP Agent（如 OpenCode、dsh 或自定义 profile）只需广告标准 `promptCapabilities`，即可自动复用完整的发送管线与三端附件 UI，无需逐个重做；仅当为其编写独立原生历史 reader 时，才按各自原生格式解码历史附件。
+**通用 ACP 会话附件**：ACP 附件发送与准入位于通用 ACP 层，由 `initialize` 的 `promptCapabilities.image` 派生公共 `capabilities.media`（注册表 catalog 与会话 `agent_state` 均发布，新建／未准备／`native_history` 及断线状态使用当前 catalog 的媒体发现值，已连接时以会话实测为准；实际发送再验证本次连接，旧快照不修改其它已协商能力）。出站 JSON-RPC 连接使用独立的 `OutgoingMessageBytes`（32 MiB）以容纳 Spool 上限内的多张图片，入站仍维持 2 MiB 限制；图片附件以 `ContentBlock(type="image")`（含 `file://` URI 与 base64）发送，非图片附件以 `ContentBlock(type="resource_link")` 发送并在文本块末尾附带统一附件标记。未来接入的新 ACP Agent（如 OpenCode 或自定义 profile）只需广告标准 `promptCapabilities`，即可自动复用完整的发送管线与三端附件 UI，无需逐个重做；仅当为其编写独立原生历史 reader 时，才按各自原生格式解码历史附件。DSH 原生附件遵循独立设计与模型能力，不由 ACP 声明推导。
 
 新的 ACP Agent 不得被二选一逻辑显示为 Codex／Claude。未知身份用安全通用图标和实际展示名；不能因未匹配 Claude 就默认使用 Codex 图标，也不能把所有非 Codex 的 unrestricted 模式设为 bypassPermissions。
 
@@ -387,14 +386,13 @@ agy rewind 本轮明确关闭：原生 step／ACP cursor 尚无可靠映射，�
 | --- | --- | --- |
 | A：通用内部内核 | 独立 SDK、有界传输、owned 进程、文本／工具、审批、停止、HTTP MCP 参数；内部计划／usage／标题／配置；可信 chat hooks 与跨 Run subagents／消息／任务卡；SDK unstable 显式装配 | mock 契约、lifecycle race、跨端任务卡和原生回归；不注册公共 backend／API，不宣称持久正文、真实 Agent 或 rewind 可用 |
 | B：公共契约与 agy | 公共分发、opaque session 元信息绑定、原生 → ACP → 公共投影历史、瞬态运行 overlay、跨 runner 所有权和三端升级协商；agy 启动、认证、配置、MCP 与显式恢复 | 原生请求不变；三端不误标 Agent；真实 dispatcher／grants 与原生只读／不保存正文合同验收 |
-| C：dsh | 复用公共层，接入 `--profile acp`、app launcher、Harness 配置、模型／effort、媒体拒绝和恢复差异 | dsh 独立完成认证、多轮、审批、MCP、停止与已开放恢复能力验收 |
-| D：OpenCode | 复用公共层，接入 `opencode acp`、认证分支、primary Agent、同 cwd MCP、配置与恢复 | OpenCode 独立验收；child／表单等扩展另行门控 |
-| E：通用扩展 | 管理员自定义 profile、更多媒体／命令与表单 | 不改公共传输即可增加 profile；各扩展按能力与三端支持门控 |
-| F：高级能力 | 原生历史 reader、steering、精确 fork、Skills、子会话持久恢复等 | 每项独立完成版本／权限／历史一致性测试 |
+| C：OpenCode | 复用公共层，接入 `opencode acp`、认证分支、primary Agent、同 cwd MCP、配置与恢复 | OpenCode 独立验收；child／表单等扩展另行门控 |
+| D：通用扩展 | 管理员自定义 profile、更多媒体／命令与表单 | 不改公共传输即可增加 profile；各扩展按能力与三端支持门控 |
+| E：高级能力 | 原生历史 reader、steering、精确 fork、Skills、子会话持久恢复等 | 每项独立完成版本／权限／历史一致性测试 |
 
-该顺序是实施分批，不改变三种 Agent 在最终架构中的同级地位。每个 profile 独立记录验收状态，可以分别开放已通过的基础能力；某个未完成认证／实机验收的 profile 保持不可用或待验证，不用另一种 Agent 的成功代替它的验收，也不自动降为另一种 Agent。
+该顺序仅管理 ACP 实施分批；DSH 采用 [独立原生路线](dsh-integration-design.zh-CN.md#13-分阶段实施与验收)。每个 profile 独立记录验收状态，可以分别开放已通过的基础能力；某个未完成认证／实机验收的 profile 保持不可用或待验证，不用另一种 Agent 的成功代替它的验收，也不自动降为另一种 Agent。
 
-阶段 A 已实现，阶段 B 的公共层与 agy profile 已接线，真实登录后的验收仍待授权。2026-12-13 隔离 agy 1.5.29 完成 initialize、声明 load／resume／HTTP MCP，未登录 session/new 返回结构化认证错误；help stdout 为空，不能据固定参数启动成功断言遥测／worker 内部效果已验证。dsh 前期完成 initialize／空 session，OpenCode 尚未完成本机握手。三者都未完成真实 prompt、审批、MCP 与恢复验收；官方声明、fixture 和握手成功不能代替这些检查。
+阶段 A 已实现，阶段 B 的公共层与 agy profile 已接线，真实登录后的验收仍待授权。2026-12-13 隔离 agy 1.5.29 完成 initialize、声明 load／resume／HTTP MCP，未登录 session/new 返回结构化认证错误；help stdout 为空，不能据固定参数启动成功断言遥测／worker 内部效果已验证。OpenCode 尚未完成本机握手；二者都未完成真实 prompt、审批、MCP 与恢复验收。DSH 旧 ACP 探测不再作为本路线的实施基线，其原生探测与验收状态见独立文档。官方声明、fixture 和握手成功不能代替这些检查。
 
 ## 12. 验证与验收
 

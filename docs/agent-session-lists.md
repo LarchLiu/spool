@@ -121,7 +121,9 @@ not block basic chat. An idle full history reload replaces the display with a
 standalone native view, without guessing actors or persisting live bodies.
 Body search and agy rewind
 are unavailable; ordinary sidebar title filtering and native full fork remain.
-dsh/OpenCode readers are future entry points; Codex/Claude remain unchanged. See
+OpenCode readers are future entry points. DSH discovery is planned separately
+through its native API in [the DSH integration design](dsh-integration-design.zh-CN.md)
+and is not implemented; Codex/Claude remain unchanged. See
 [Antigravity history and binding](agent-session-history.md#antigravity-native-history-and-binding).
 
 ## Native archive actions

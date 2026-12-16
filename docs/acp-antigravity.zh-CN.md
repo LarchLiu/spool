@@ -1,6 +1,6 @@
 # Antigravity ACP 接入
 
-状态：公共 backend `acp:antigravity`、生产 agy profile、原生权威历史及 Desktop／Web/PWA／Android 入口已接线。Codex／Claude 保留原生连接器；[dsh](acp-dsh.zh-CN.md) 与 [OpenCode](acp-opencode.zh-CN.md) 是同级后续 profiles。共用 [通用 ACP 设计](acp-integration-design.zh-CN.md) 和独立 [Go SDK](../sdk/acp/README.md)：schema／SDK `1.38.0`，wire 协议整数 `1`。
+状态：公共 backend `acp:antigravity`、生产 agy profile、原生权威历史及 Desktop／Web/PWA／Android 入口已接线。Codex／Claude 保留原生连接器；[OpenCode](acp-opencode.zh-CN.md) 是后续 ACP profile，[DSH](dsh-integration-design.zh-CN.md) 单独采用原生 HTTP／WebSocket 接入。Antigravity 与 OpenCode 共用 [通用 ACP 设计](acp-integration-design.zh-CN.md) 和独立 [Go SDK](../sdk/acp/README.md)：schema／SDK `1.38.0`，wire 协议整数 `1`。
 
 ## 1. 启用与认证
 
@@ -123,7 +123,7 @@ native-bind API 仅作为可选元信息操作保留，不是续聊前置，普�
 
 当前用户须可读来源且可在项目创建聊天；提交前复核版本、provider／profile／cwd／identity。陈旧版本返回 409，刷新来源后重试；绑定幂等且不启动 CLI。`native_history` 保持 `source_id/version/status/skipped_steps?`：损坏、未知或超限记录以 `partial` 和 `skipped_steps` 标明，`pending` 表示原生写入待确认；绑定响应为 `{chat,binding:{status,skipped_steps}}`。
 
-Prepare／继续是独立的显式动作，仍须复核授权和原生身份；源删除后历史不可用，恢复不能偷偷新建。查看、分页、工具详情和绑定不调用 load／resume／prompt。Codex／Claude 不变，dsh／OpenCode reader 是后续入口。
+Prepare／继续是独立的显式动作，仍须复核授权和原生身份；源删除后历史不可用，恢复不能偷偷新建。查看、分页、工具详情和绑定不调用 load／resume／prompt。Codex／Claude 不变，OpenCode reader 是后续入口；DSH 通过独立原生 API 设计历史读取。
 
 ### 正文搜索
 

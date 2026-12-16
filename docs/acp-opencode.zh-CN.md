@@ -1,7 +1,7 @@
 # OpenCode ACP 接入方案
 
-状态：Agent 接入设计，OpenCode profile 尚未实现，按通用设计在 agy、dsh 之后接入。遵循 [通用 ACP 设计](acp-integration-design.zh-CN.md)，保留 Codex／Claude 原生适配。
-同级方案：[Antigravity](acp-antigravity.zh-CN.md)、[DeepSeek Harness／dsh](acp-dsh.zh-CN.md)。
+状态：Agent 接入设计，OpenCode profile 尚未实现，是 Antigravity 之后的 ACP 接入阶段。遵循 [通用 ACP 设计](acp-integration-design.zh-CN.md)，保留 Codex／Claude 原生适配。
+同级 ACP 方案：[Antigravity](acp-antigravity.zh-CN.md)。[DeepSeek Harness／DSH](dsh-integration-design.zh-CN.md) 使用独立原生 HTTP／WebSocket 连接器，不属于 ACP profiles。
 
 共用 SDK 基线为 schema／SDK `1.38.0`（wire 协议仍为 `1`），提供计划、受限子会话／消息、标题、配置／speed、usage、auth 和显式 unstable 扩展。内部 runner 已接线计划／usage／标题／配置、按需 auth status，以及显式 chat hooks 装配后的 subagents；通用公共层、ACP 持久正文和三端入口已为首批 Antigravity 接线，但 OpenCode 自身尚未接入，rewind 仍未开放。这不代表 OpenCode 已广告或通过这些能力；接入时按实际 initialize／config 和目标版本逐项验收。详见 [能力分层](acp-integration-design.zh-CN.md#21-独立-acp-sdk-与连接器边界)及 [内部 subagents 装配](acp-integration-design.zh-CN.md#22-内部-subagents-装配与状态)。
 

@@ -137,7 +137,7 @@ session, err := client.NewSession(ctx, cwd, servers)
 
 每 session 独立合并文本、工具和消息；child 内容投影到已有 `TaskProgress`，不追加 root `AgentResult.Text`。`work_state` 在 Desktop／Web/PWA／Android 共用任务卡中区分 `running`、`requires_action`（等待操作）、`idle`（无明确结果时为空闲）和 `unknown`／`unset`／未来值（状态不可用），不把未知状态或 idle 伪造为 completed。保留 `ParentID`，但没有新增嵌套树形 UI。
 
-公共 App 现已装配这些 hooks，首批内置 Antigravity 具有公共入口与自有持久正文；rewind、子会话持久恢复及 dsh／OpenCode 接入仍未开放。真实 agy 已完成隔离握手／认证门控，真实模型路径仍须另外授权验收。Codex／Claude 原生连接器不变。macOS 通用自定义 ACP 仍 fail-closed，只有管理员显式启用的内置 agy 使用有明确限制的 process-group-limited；这不是完整 owned tree 或沙箱，SDK 本身不管理该策略。
+公共 App 现已装配这些 hooks，首批内置 Antigravity 具有公共入口与原生权威历史；rewind、子会话持久恢复及 OpenCode 接入仍未开放。[DSH 原生 API 集成设计](../../docs/dsh-integration-design.zh-CN.md) 由独立连接器管理，不使用本 SDK。真实 agy 已完成隔离握手／认证门控，真实模型路径仍须另外授权验收。Codex／Claude 原生连接器不变。macOS 通用自定义 ACP 仍 fail-closed，只有管理员显式启用的内置 agy 使用有明确限制的 process-group-limited；这不是完整 owned tree 或沙箱，SDK 本身不管理该策略。
 
 ## 生命周期与回调契约
 

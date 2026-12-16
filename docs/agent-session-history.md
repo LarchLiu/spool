@@ -100,8 +100,10 @@ survive restart.
 
 agy body search is unsupported; dedicated buttons, dialog and requests are removed
 while ordinary sidebar title filtering remains. ACP profiles without readers have
-live interaction only, not persistent history. dsh/OpenCode readers are future
-entry points; Codex/Claude are unchanged. See
+live interaction only, not persistent history. OpenCode readers are future entry
+points. DSH is planned separately through its native history API, as described in
+[the DSH integration design](dsh-integration-design.zh-CN.md); it is not implemented.
+Codex/Claude are unchanged. See
 [Antigravity setup and limits](acp-antigravity.zh-CN.md).
 
 ## Tool items
