@@ -29,6 +29,8 @@ public final class NativeDesktopProbeActivity extends Activity {
     private volatile boolean wireClosed, disconnected;
     private volatile int listedFolders;
     private boolean exercised;
+    private double pinchZoom;
+    private final List<String> pinchCommands = new ArrayList<>();
     private int windowedHeight, fullscreenHeight;
 
     @Override public void onCreate(Bundle state) {
@@ -88,10 +90,20 @@ public final class NativeDesktopProbeActivity extends Activity {
         // Reverse stripe arrival order to exercise frame grouping.
         listener.message(packets[frame][1], true); listener.message(packets[frame][0], true);
     }
-    private void touch(int action, float x, float y) {
+    private void touch(int action, float... points) {
         long now = SystemClock.uptimeMillis();
-        MotionEvent event = MotionEvent.obtain(now, now, action, x, y, 0);
-        dialog.desktop.dispatchTouchEvent(event); event.recycle();
+        int count = points.length / 2;
+        MotionEvent.PointerProperties[] properties = new MotionEvent.PointerProperties[count];
+        MotionEvent.PointerCoords[] coordinates = new MotionEvent.PointerCoords[count];
+        for (int i = 0; i < count; i++) {
+            properties[i] = new MotionEvent.PointerProperties(); properties[i].id = i;
+            properties[i].toolType = MotionEvent.TOOL_TYPE_FINGER;
+            coordinates[i] = new MotionEvent.PointerCoords(); coordinates[i].x = points[i * 2]; coordinates[i].y = points[i * 2 + 1];
+            coordinates[i].pressure = coordinates[i].size = 1;
+        }
+        MotionEvent event = MotionEvent.obtain(now, now, action, count, properties, coordinates, 0, 0, 1, 1, 0, 0,
+                android.view.InputDevice.SOURCE_TOUCHSCREEN, 0);
+        try { dialog.desktop.dispatchTouchEvent(event); } finally { event.recycle(); }
     }
     private void report() {
         try {
@@ -101,9 +113,17 @@ public final class NativeDesktopProbeActivity extends Activity {
                 float x = dialog.desktop.getWidth() / 2f, y = dialog.desktop.getHeight() / 2f;
                 touch(MotionEvent.ACTION_DOWN, x, y); touch(MotionEvent.ACTION_UP, x, y);
                 dialog.desktop.onCreateInputConnection(new EditorInfo()).commitText("中文", 1);
-                dialog.desktop.panMode(true); dialog.desktop.zoom(2);
+                synchronized (commands) {
+                    int before = commands.size();
+                    touch(MotionEvent.ACTION_DOWN, x - 40, y);
+                    touch(MotionEvent.ACTION_POINTER_DOWN | (1 << MotionEvent.ACTION_POINTER_INDEX_SHIFT), x - 40, y, x + 40, y);
+                    touch(MotionEvent.ACTION_MOVE, x - 80, y, x + 80, y);
+                    pinchZoom = dialog.desktop.viewport.zoom;
+                    touch(MotionEvent.ACTION_CANCEL, x - 80, y, x + 80, y);
+                    pinchCommands.addAll(commands.subList(before, commands.size()));
+                }
                 main.postDelayed(() -> {
-                    dialog.desktop.fit(); dialog.desktop.panMode(false);
+                    dialog.desktop.fit();
                     if ("control".equals(getIntent().getStringExtra("case")))
                         labelled(dialog.getWindow().getDecorView(), dialog.label(R.string.desktop_fullscreen)).performClick();
                 }, 250);
@@ -121,7 +141,8 @@ public final class NativeDesktopProbeActivity extends Activity {
                     .put("wireClosed", wireClosed).put("disconnected", disconnected).put("showing", dialog.isShowing())
                     .put("documentPickerWaiting", dialog.documents.waiting()).put("videoReady", dialog.desktop.ready())
                     .put("windowFocused", decor.hasWindowFocus())
-                    .put("zoom", dialog.desktop.viewport.zoom).put("fullscreen", dialog.fullscreen())
+                    .put("zoom", dialog.desktop.viewport.zoom).put("pinchZoom", pinchZoom)
+                    .put("pinchCommands", new JSONArray(pinchCommands)).put("fullscreen", dialog.fullscreen())
                     .put("windowedHeight", windowedHeight).put("fullscreenHeight", fullscreenHeight).put("height", dialog.desktop.getHeight())
                     .put("iconButtons", buttons[0]).put("textButtons", buttons[1])
                     .put("fullscreenButtonX", buttonPosition[0] + fullscreenButton.getWidth() / 2)

@@ -1083,7 +1083,7 @@
   "Zoom in": "Zoom in",
   "Fit desktop to window": "Fit desktop to window",
   "Pan desktop": "Pan desktop",
-  "Enable pan mode to zoom and pan. Use Ctrl/Command + wheel or pinch to zoom, and drag to pan. Turn it off to keep the view and restore remote controls, including two-finger scrolling.": "Enable pan mode to zoom and pan. Use Ctrl/Command + wheel or pinch to zoom, and drag to pan. Turn it off to keep the view and restore remote controls, including two-finger scrolling.",
+  "Use two fingers to zoom and pan, three fingers to scroll, and one finger to control the remote desktop. Enable pan mode for Ctrl/Command + wheel zoom and mouse dragging.": "Use two fingers to zoom and pan, three fingers to scroll, and one finger to control the remote desktop. Enable pan mode for Ctrl/Command + wheel zoom and mouse dragging.",
   "ADB bridge": "ADB bridge",
   "Enable ADB bridge": "Enable ADB bridge",
   "Allow ADB bridge": "Allow ADB bridge",

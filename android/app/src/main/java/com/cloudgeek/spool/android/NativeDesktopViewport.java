@@ -3,6 +3,19 @@ package com.cloudgeek.spool.android;
 /** Same fit-relative zoom and moving pinch midpoint equations as web/src/voxl-zoom.ts. */
 final class NativeDesktopViewport {
     double zoom = 1, x, y, width, height, desktopWidth = 1, desktopHeight = 1;
+    private double startZoom, startSpan, anchorX, anchorY;
+    void beginPinch(double midX, double midY, double span) {
+        startSpan = span;
+        startZoom = zoom;
+        anchorX = (midX - width / 2 - x) / zoom;
+        anchorY = (midY - height / 2 - y) / zoom;
+    }
+    void pinchAt(double midX, double midY, double span) {
+        if (startSpan <= 0) { beginPinch(midX, midY, span); return; }
+        zoomAt(startZoom * span / startSpan, width / 2 + x + anchorX * zoom,
+                height / 2 + y + anchorY * zoom, midX, midY);
+    }
+    void endPinch() { startSpan = 0; }
     double fit() { return Math.min(width / desktopWidth, height / desktopHeight); }
     double scale() { return fit() * zoom; }
     void resize(double w, double h, double dw, double dh) {

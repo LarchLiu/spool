@@ -1083,7 +1083,7 @@
   "Zoom in": "放大",
   "Fit desktop to window": "适应窗口",
   "Pan desktop": "平移画面",
-  "Enable pan mode to zoom and pan. Use Ctrl/Command + wheel or pinch to zoom, and drag to pan. Turn it off to keep the view and restore remote controls, including two-finger scrolling.": "开启平移模式后可缩放和平移：Ctrl/Command＋滚轮或双指捏合缩放，拖动画面平移。关闭后保留当前画面，并恢复远程操作，包括双指滚动。",
+  "Use two fingers to zoom and pan, three fingers to scroll, and one finger to control the remote desktop. Enable pan mode for Ctrl/Command + wheel zoom and mouse dragging.": "双指缩放和平移，三指滚动，单指操作远程桌面。鼠标需开启平移模式，才能使用 Ctrl/Command＋滚轮缩放和拖动平移。",
   "ADB bridge": "ADB 桥接",
   "Enable ADB bridge": "启用 ADB 桥接",
   "Allow ADB bridge": "允许使用 ADB 桥接",

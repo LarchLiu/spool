@@ -174,8 +174,13 @@ try {
             value.fullscreenHeight > value.windowedHeight &&
             value.systemBarsHidden)),
     );
+    assert.equal(report.pinchZoom, 2, "Two-finger pinch did not zoom before fitting");
     assert.ok(
-      report.iconButtons === 17 && report.textButtons === 0,
+      !report.pinchCommands.some((value) => /^(m,|b,|k,|sp,)/.test(value)),
+      "Two-finger pinch sent remote input",
+    );
+    assert.ok(
+      report.iconButtons === 16 && report.textButtons === 0,
       "Desktop controls must use labelled icon buttons",
     );
     const commands = report.commands;

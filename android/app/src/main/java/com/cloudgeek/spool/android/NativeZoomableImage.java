@@ -6,17 +6,16 @@ import android.os.Bundle;
 import android.view.GestureDetector;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
-import android.view.ScaleGestureDetector;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 
 /** 有界图片视口支持原始尺寸适配、焦点缩放与拖拽，并保留原生动画生命周期。 */
 final class NativeZoomableImage extends NativeImageView {
     private final Matrix transform = new Matrix();
-    private final ScaleGestureDetector pinch;
+    private final NativeImageGesture gesture = new NativeImageGesture();
     private final GestureDetector drag;
-    private float scale, fit, x, y, focusX, focusY;
-    private boolean ready, multiTouch, trackingFocus;
+    private float scale, fit, x, y;
+    private boolean ready;
     Runnable changed;
 
     NativeZoomableImage(NativeUi ui) {
@@ -25,17 +24,10 @@ final class NativeZoomableImage extends NativeImageView {
         setCropToPadding(true);
         setFocusable(true);
         setFocusableInTouchMode(true);
-        pinch = new ScaleGestureDetector(ui.context, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
-            @Override public boolean onScale(ScaleGestureDetector detector) {
-                resize(scale * detector.getScaleFactor(), detector.getFocusX(), detector.getFocusY());
-                return true;
-            }
-        });
-        pinch.setQuickScaleEnabled(false);
         drag = new GestureDetector(ui.context, new GestureDetector.SimpleOnGestureListener() {
             @Override public boolean onDown(MotionEvent event) { return true; }
             @Override public boolean onScroll(MotionEvent first, MotionEvent next, float dx, float dy) {
-                if (!multiTouch && !pinch.isInProgress()) { x -= dx; y -= dy; apply(); }
+                if (!gesture.multiTouch()) { x -= dx; y -= dy; apply(); }
                 return true;
             }
             @Override public boolean onSingleTapUp(MotionEvent event) { performClick(); return true; }
@@ -68,6 +60,7 @@ final class NativeZoomableImage extends NativeImageView {
         int width = getWidth(), height = getHeight();
         if (!ready || width <= 0 || height <= 0) {
             scale = fit = x = y = 0;
+            gesture.clear();
             transform.reset(); setImageMatrix(transform);
             return;
         }
@@ -75,14 +68,20 @@ final class NativeZoomableImage extends NativeImageView {
         scale = fit;
         x = (width - drawable.getIntrinsicWidth() * scale) / 2f;
         y = (height - drawable.getIntrinsicHeight() * scale) / 2f;
+        gesture.rebase(scale, x, y);
         apply();
     }
 
     private void resize(float value, float centerX, float centerY) {
+        resize(value, centerX, centerY, centerX, centerY);
+        gesture.rebase(scale, x, y);
+    }
+
+    private void resize(float value, float fromX, float fromY, float toX, float toY) {
         if (scale <= 0 || !Float.isFinite(value)) return;
         value = Math.max(fit * .2f, Math.min(fit * 16, value));
-        x = centerX - (centerX - x) * value / scale;
-        y = centerY - (centerY - y) * value / scale;
+        x = toX - (fromX - x) * value / scale;
+        y = toY - (fromY - y) * value / scale;
         scale = value;
         apply();
     }
@@ -95,7 +94,7 @@ final class NativeZoomableImage extends NativeImageView {
 
     private boolean pan(float dx, float dy) {
         if (!ready) return false;
-        x += dx; y += dy; apply();
+        x += dx; y += dy; gesture.rebase(scale, x, y); apply();
         sendAccessibilityEvent(AccessibilityEvent.TYPE_VIEW_SCROLLED);
         return true;
     }
@@ -126,30 +125,14 @@ final class NativeZoomableImage extends NativeImageView {
 
     @Override public boolean onTouchEvent(MotionEvent event) {
         int action = event.getActionMasked();
-        if (action == MotionEvent.ACTION_DOWN) {
-            multiTouch = trackingFocus = false;
-            if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
-        }
+        if (action == MotionEvent.ACTION_DOWN && getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
         if (ready) {
-            if (event.getPointerCount() > 1) {
-                multiTouch = true;
-                float nextX = 0, nextY = 0;
-                for (int i = 0; i < event.getPointerCount(); i++) { nextX += event.getX(i); nextY += event.getY(i); }
-                nextX /= event.getPointerCount(); nextY /= event.getPointerCount();
-                // 指间距不变时也先平移，再围绕新的焦点缩放。
-                if (action == MotionEvent.ACTION_MOVE && trackingFocus) {
-                    x += nextX - focusX; y += nextY - focusY; apply();
-                }
-                focusX = nextX; focusY = nextY;
-                trackingFocus = action != MotionEvent.ACTION_POINTER_UP;
-            }
-            pinch.onTouchEvent(event);
-            // 抬起一指后恢复单指拖拽；手势检测器会以余下手指重设位移基准，避免跳变。
-            if (action == MotionEvent.ACTION_POINTER_UP && event.getPointerCount() == 2) multiTouch = false;
+            gesture.onTouch(event, scale, x, y, this::resize);
+            // 原生检测器在 POINTER_UP 排除抬起的指针，余指拖拽因此不会跳变。
             drag.onTouchEvent(event);
         }
         if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
-            trackingFocus = multiTouch = false;
+            gesture.clear();
             if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(false);
         }
         return true;

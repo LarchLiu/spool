@@ -41,12 +41,13 @@ final class NativeDesktopView extends FrameLayout implements AutoCloseable {
     private ViewGroup surface;
     private Bitmap cursor;
     private int hotX, hotY, pointerX, pointerY;
-    private boolean pointerVisible, active, panMode, suspended, inputBlocked;
+    private boolean pointerVisible, active, suspended, inputBlocked;
     private int videoEpoch;
     private volatile boolean closed;
     private NativeDesktopClipboard clipboard;
     private int gesture;
-    private float startX, startY, lastX, lastY, midX, midY, distance;
+    private boolean suppressTouch;
+    private float startX, startY, midX, midY, distance;
 
     NativeDesktopView(NativeUi ui, Consumer<String> send, Consumer<String> failed, Runnable changed, Runnable firstFrame) {
         super(ui.context);
@@ -150,7 +151,10 @@ final class NativeDesktopView extends FrameLayout implements AutoCloseable {
         int w = MeasureSpec.getSize(ws), h = MeasureSpec.getSize(hs);
         setMeasuredDimension(w, h);
         if (layout != null && surface != null) {
+            boolean resized = viewport.width != w || viewport.height != h
+                    || viewport.desktopWidth != layout.width || viewport.desktopHeight != layout.height;
             viewport.resize(w, h, layout.width, layout.height);
+            if (resized) rebasePinch();
             surface.measure(MeasureSpec.makeMeasureSpec(Math.max(1, (int)Math.round(layout.width * viewport.fit())), MeasureSpec.EXACTLY),
                     MeasureSpec.makeMeasureSpec(Math.max(1, (int)Math.round(layout.height * viewport.fit())), MeasureSpec.EXACTLY));
         }
@@ -190,10 +194,12 @@ final class NativeDesktopView extends FrameLayout implements AutoCloseable {
         changed.run();
     }
     boolean ready() { return active && !closed; }
-    boolean panMode() { return panMode; }
-    void panMode(boolean enabled) { releaseAll(); panMode = enabled; gesture = 0; transform(); }
-    void zoom(double factor) { viewport.zoomAt(viewport.zoom * factor, getWidth()/2.0, getHeight()/2.0, getWidth()/2.0, getHeight()/2.0); transform(); }
-    void fit() { viewport.reset(); transform(); }
+    private void rebasePinch() {
+        if (gesture == 3) viewport.beginPinch(midX, midY, distance);
+        else viewport.endPinch();
+    }
+    void zoom(double factor) { viewport.zoomAt(viewport.zoom * factor, getWidth()/2.0, getHeight()/2.0, getWidth()/2.0, getHeight()/2.0); rebasePinch(); transform(); }
+    void fit() { viewport.reset(); rebasePinch(); transform(); }
     private void move(float x, float y) {
         pointerX = (int)Math.round(viewport.remoteX(x)); pointerY = (int)Math.round(viewport.remoteY(y)); pointerVisible = true;
         send.accept("m," + pointerX + "," + pointerY); invalidate();
@@ -263,10 +269,12 @@ final class NativeDesktopView extends FrameLayout implements AutoCloseable {
         if (main == null) return;
         main.removeCallbacks(longPress);
         if (controllable()) send.accept("r");
-        keys.clear(); sticky.clear(); gesture = 0; changed.run();
+        // 释放远端输入后隔离当前触点，完整的新 ACTION_DOWN 才能开始新手势。
+        suppressTouch |= gesture != 0;
+        keys.clear(); sticky.clear(); gesture = 0; viewport.endPinch(); changed.run();
     }
     private final Runnable longPress = () -> {
-        if (gesture == 1 && controllable() && !panMode) {
+        if (gesture == 1 && controllable()) {
             move(startX, startY); click(3); gesture = 4;
             performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
         }
@@ -276,7 +284,7 @@ final class NativeDesktopView extends FrameLayout implements AutoCloseable {
     @Override public boolean onTouchEvent(MotionEvent e) {
         if (closed || inputBlocked || layout == null || !active) return true;
         if (e.isFromSource(InputDevice.SOURCE_MOUSE)) {
-            if (!controllable() || panMode) return true;
+            if (!controllable()) return true;
             move(e.getX(), e.getY());
             if (e.getActionMasked() == MotionEvent.ACTION_DOWN) send.accept("b,1,1");
             if (e.getActionMasked() == MotionEvent.ACTION_UP || e.getActionMasked() == MotionEvent.ACTION_CANCEL) send.accept("b,1,0");
@@ -284,48 +292,56 @@ final class NativeDesktopView extends FrameLayout implements AutoCloseable {
         }
         int action = e.getActionMasked();
         if (action == MotionEvent.ACTION_DOWN) {
-            requestFocus(); startX = lastX = e.getX(); startY = lastY = e.getY();
+            suppressTouch = false;
+            requestFocus(); startX = e.getX(); startY = e.getY();
             gesture = viewport.contains(startX, startY) ? 1 : 4;
-            if (!panMode && controllable() && gesture == 1) main.postDelayed(longPress, 550);
+            if (controllable() && gesture == 1) main.postDelayed(longPress, 550);
         } else if (action == MotionEvent.ACTION_POINTER_DOWN) {
             main.removeCallbacks(longPress);
             if (gesture == 2 && controllable()) send.accept("b,1,0");
-            gesture = 3; midpoint(e);
+            if (suppressTouch) return true;
+            int count = e.getPointerCount();
+            // 两指控制视图，第三指落下时重新建立远端滚动的中点基准。
+            gesture = count == 2 ? 3 : count == 3 ? 5 : 4;
+            suppressTouch = count > 3;
+            midpoint(e); rebasePinch();
         } else if (action == MotionEvent.ACTION_MOVE) {
-            if (e.getPointerCount() >= 2 && gesture == 3) {
-                float oldX = midX, oldY = midY, oldDistance = distance;
+            if (e.getPointerCount() == 2 && gesture == 3) {
                 midpoint(e);
-                if (panMode) {
-                    viewport.zoomAt(viewport.zoom * (oldDistance > 0 ? distance / oldDistance : 1), oldX, oldY, midX, midY); transform();
-                } else if (controllable()) {
-                    scroll((oldX - midX) / viewport.scale(), (oldY - midY) / viewport.scale());
-                }
-            } else if (panMode && (gesture == 1 || gesture == 2)) {
-                viewport.pan(e.getX() - lastX, e.getY() - lastY); transform(); gesture = 2;
+                viewport.pinchAt(midX, midY, distance); transform();
+            } else if (e.getPointerCount() == 3 && gesture == 5) {
+                float oldX = midX, oldY = midY;
+                midpoint(e);
+                if (controllable()) scroll((oldX - midX) / viewport.scale(), (oldY - midY) / viewport.scale());
             } else if (controllable() && (gesture == 1 || gesture == 2)) {
                 if (gesture == 1 && Math.hypot(e.getX() - startX, e.getY() - startY) > ViewConfiguration.get(getContext()).getScaledTouchSlop()) {
                     main.removeCallbacks(longPress); move(startX, startY); send.accept("b,1,1"); gesture = 2;
                 }
                 if (gesture == 2) move(e.getX(), e.getY());
             }
-            lastX = e.getX(); lastY = e.getY();
         } else if (action == MotionEvent.ACTION_POINTER_UP || action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
             main.removeCallbacks(longPress);
-            if (!panMode && controllable()) {
+            if (controllable()) {
                 if (action == MotionEvent.ACTION_UP && gesture == 1) { move(startX, startY); click(1); performClick(); }
                 else if (gesture == 2) send.accept("b,1,0");
             }
-            gesture = action == MotionEvent.ACTION_POINTER_UP ? 4 : 0;
+            // 多指抬起后锁定余指，防止重新触发远端点击、拖拽或切换手势。
+            suppressTouch = action == MotionEvent.ACTION_POINTER_UP;
+            gesture = suppressTouch ? 4 : 0;
+            viewport.endPinch();
         }
         return true;
     }
     private void midpoint(MotionEvent e) {
-        midX = (e.getX(0) + e.getX(1)) / 2; midY = (e.getY(0) + e.getY(1)) / 2;
-        distance = (float)Math.hypot(e.getX(0) - e.getX(1), e.getY(0) - e.getY(1));
+        int count = e.getPointerCount();
+        midX = midY = 0;
+        for (int i = 0; i < count; i++) { midX += e.getX(i); midY += e.getY(i); }
+        midX /= count; midY /= count;
+        distance = count == 2 ? (float)Math.hypot(e.getX(0) - e.getX(1), e.getY(0) - e.getY(1)) : 0;
     }
     @Override public boolean performClick() { super.performClick(); return true; }
     @Override public boolean onGenericMotionEvent(MotionEvent e) {
-        if (!controllable() || panMode) return super.onGenericMotionEvent(e);
+        if (!controllable()) return super.onGenericMotionEvent(e);
         if (e.getActionMasked() == MotionEvent.ACTION_HOVER_MOVE) { move(e.getX(), e.getY()); return true; }
         if (e.getActionMasked() == MotionEvent.ACTION_SCROLL) {
             scroll(-e.getAxisValue(MotionEvent.AXIS_HSCROLL) * 48, -e.getAxisValue(MotionEvent.AXIS_VSCROLL) * 48); return true;

@@ -1083,7 +1083,7 @@
   "Zoom in": "拡大",
   "Fit desktop to window": "ウィンドウに合わせる",
   "Pan desktop": "画面を移動",
-  "Enable pan mode to zoom and pan. Use Ctrl/Command + wheel or pinch to zoom, and drag to pan. Turn it off to keep the view and restore remote controls, including two-finger scrolling.": "移動モードを有効にすると、Ctrl/Command＋ホイールまたはピンチでズーム、ドラッグで画面を移動できます。無効にすると表示を保ったまま、2 本指スクロールなどのリモート操作に戻ります。",
+  "Use two fingers to zoom and pan, three fingers to scroll, and one finger to control the remote desktop. Enable pan mode for Ctrl/Command + wheel zoom and mouse dragging.": "2 本指でズーム・移動、3 本指でスクロール、1 本指でリモート操作ができます。マウスで Ctrl/Command＋ホイールによるズームやドラッグによる移動をするには、移動モードを有効にしてください。",
   "ADB bridge": "ADB ブリッジ",
   "Enable ADB bridge": "ADB ブリッジを有効にする",
   "Allow ADB bridge": "ADB ブリッジの利用を許可",

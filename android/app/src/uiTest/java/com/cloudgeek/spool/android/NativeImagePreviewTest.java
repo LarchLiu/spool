@@ -294,6 +294,48 @@ public class NativeImagePreviewTest {
         }
     }
 
+    @Test public void sequentialPointerMovesAtImageZoomLimitsDoNotAccumulateClampErrors() {
+        try (Fixture fixture = new Fixture(640, 360)) {
+            NativeZoomableImage image = fixture.dialog.content.image;
+            float cx = image.getWidth() / 2f, cy = image.getHeight() / 2f;
+            for (boolean maximum : new boolean[] {true, false}) {
+                image.zoom("fit");
+                for (int i = 0; i < 30; i++) image.zoom(maximum ? "in" : "out");
+                RectF before = drawnBounds(image);
+                float[] anchor = sourceAt(image, cx, cy);
+                fixture.image(MotionEvent.ACTION_DOWN, cx - 50, cy);
+                fixture.image(MotionEvent.ACTION_POINTER_DOWN | (1 << MotionEvent.ACTION_POINTER_INDEX_SHIFT), cx - 50, cy, cx + 50, cy);
+                if (maximum) fixture.image(MotionEvent.ACTION_MOVE, cx - 50, cy, cx + 60, cy);
+                else fixture.image(MotionEvent.ACTION_MOVE, cx - 40, cy, cx + 50, cy);
+                fixture.image(MotionEvent.ACTION_MOVE, cx - 40, cy, cx + 60, cy);
+                assertEquals(before.width(), drawnBounds(image).width(), .002f);
+                assertFocus(image, anchor, cx + 10, cy);
+                fixture.image(MotionEvent.ACTION_CANCEL, cx - 40, cy, cx + 60, cy);
+            }
+        }
+    }
+
+    @Test public void buttonsFitAndResizeRebaseAnActiveImagePinch() {
+        try (Fixture fixture = new Fixture(640, 360)) {
+            NativeZoomableImage image = fixture.dialog.content.image;
+            float cx = image.getWidth() / 2f, cy = image.getHeight() / 2f;
+            fixture.image(MotionEvent.ACTION_DOWN, cx - 50, cy);
+            fixture.image(MotionEvent.ACTION_POINTER_DOWN | (1 << MotionEvent.ACTION_POINTER_INDEX_SHIFT), cx - 50, cy, cx + 50, cy);
+            fixture.image(MotionEvent.ACTION_MOVE, cx - 75, cy, cx + 75, cy);
+            image.zoom("out");
+            float width = drawnBounds(image).width();
+            fixture.image(MotionEvent.ACTION_MOVE, cx - 65, cy, cx + 85, cy);
+            assertEquals(width, drawnBounds(image).width(), .002f);
+            image.zoom("fit"); width = drawnBounds(image).width();
+            fixture.image(MotionEvent.ACTION_MOVE, cx - 55, cy, cx + 95, cy);
+            assertEquals(width, drawnBounds(image).width(), .002f);
+            fixture.stage(320, 420); width = drawnBounds(image).width();
+            fixture.image(MotionEvent.ACTION_MOVE, cx - 45, cy, cx + 105, cy);
+            assertEquals(width, drawnBounds(image).width(), .002f);
+            fixture.image(MotionEvent.ACTION_CANCEL, cx - 45, cy, cx + 105, cy);
+        }
+    }
+
     @Test public void doubleTapRestoresFitAfterZoomAndPan() {
         try (Fixture fixture = new Fixture(640, 360)) {
             NativeZoomableImage image = fixture.dialog.content.image;

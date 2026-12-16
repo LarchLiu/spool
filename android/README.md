@@ -2287,9 +2287,10 @@ transport. No new host management endpoint or browser runtime is introduced.
 
 The viewer decodes voxl 0.3.3's independent H.264 Annex-B stripes with Android
 `MediaCodec`, groups their outputs by frame ID, then acknowledges complete frames.
-Tap clicks, drag holds the left button, long press right-clicks, and two fingers
-scroll. **Pan and zoom** switches to local panning and pinch zoom from
-100% to 500%; it never changes the host's desktop resolution. The keyboard button
+Single-finger taps click, drags hold the left button, and long presses right-click.
+Two fingers zoom and pan locally from 100% to 500% without a mode switch;
+three fingers scroll the remote desktop. Local zoom never changes the host's
+desktop resolution. The keyboard button
 opens Android's IME, including committed Chinese/Japanese text; external keyboards
 and Esc/Tab/modifier/arrow controls send voxl keysyms. Read-only views suppress
 remote input. The floating toolbar and its collapsed handle have transparent

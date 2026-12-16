@@ -36,7 +36,7 @@ final class NativeDesktopDialog extends Dialog {
     final NativeDesktopView desktop;
     private final LinearLayout shell, heading, dock, toolbarControls;
     private final TextView status;
-    private final NativeUi.IconButton keyboard, copy, paste, folder, pan, shortcut, alt, shift, fullscreenButton, toolbarToggle;
+    private final NativeUi.IconButton keyboard, copy, paste, folder, shortcut, alt, shift, fullscreenButton, toolbarToggle;
     final NativeDesktopDocuments documents;
     final NativeDesktopFiles sharedFiles;
     final NativeDesktopClipboard clipboard;
@@ -107,7 +107,6 @@ final class NativeDesktopDialog extends Dialog {
         paste = button(buttons, "clipboard_paste", label(R.string.desktop_paste), this::clipboardPaste);
         folder = button(buttons, "folder", label(R.string.desktop_files), this::openSharedFiles);
         folder.setVisibility(View.GONE);
-        pan = button(buttons, "pan", label(R.string.desktop_pan), () -> desktop.panMode(!desktop.panMode()));
         addKey(buttons, "escape", "Esc", 0xff1b); addKey(buttons, "tab", "Tab", 0xff09);
         shortcut = button(buttons, "chevron_up", label(R.string.desktop_control), () -> desktop.modifier(desktop.shortcut()));
         alt = button(buttons, "alt", "Alt", () -> desktop.modifier(0xffe9));
@@ -210,7 +209,7 @@ final class NativeDesktopDialog extends Dialog {
         button.setAccessibilityDelegate(new View.AccessibilityDelegate() {
             @Override public void onInitializeAccessibilityNodeInfo(View host, AccessibilityNodeInfo info) {
                 super.onInitializeAccessibilityNodeInfo(host, info); info.setClassName("android.widget.Button");
-                if (host == pan || host == shortcut || host == alt || host == shift || host == fullscreenButton) {
+                if (host == shortcut || host == alt || host == shift || host == fullscreenButton) {
                     info.setCheckable(true); info.setChecked(host.isSelected());
                 }
             }
@@ -263,7 +262,6 @@ final class NativeDesktopDialog extends Dialog {
     private void updateControls() {
         if (keyboard == null) return;
         boolean control = desktop.controllable();
-        pan.setEnabled(desktop.ready());
         folder.setEnabled(desktop.ready() && sharedFiles != null && sharedFiles.available());
         keyboard.setEnabled(control);
         copy.setEnabled(control); paste.setEnabled(control);
@@ -273,7 +271,6 @@ final class NativeDesktopDialog extends Dialog {
         alt.setSelected(desktop.held(0xffe9)); shift.setSelected(desktop.held(0xffe1));
         iconKind(shortcut, desktop.shortcut() == 0xffeb ? "command" : "chevron_up");
         describe(shortcut, label(desktop.shortcut() == 0xffeb ? R.string.desktop_command : R.string.desktop_control));
-        pan.setSelected(desktop.panMode());
     }
     boolean fullscreen() { return fullscreen; }
     boolean toolbarCollapsed() { return toolbarCollapsed; }

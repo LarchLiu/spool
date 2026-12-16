@@ -18,6 +18,37 @@ export class DesktopViewport {
   height = 0;
   surfaceWidth = 0;
   surfaceHeight = 0;
+  private pinch?: { zoom: number; distance: number; x: number; y: number };
+
+  beginPinch(mid: Point, distance: number) {
+    this.pinch =
+      distance > 0
+        ? {
+            zoom: this.zoom,
+            distance,
+            x: (mid.x - this.width / 2 - this.x) / this.zoom,
+            y: (mid.y - this.height / 2 - this.y) / this.zoom,
+          }
+        : undefined;
+  }
+
+  pinchAt(mid: Point, distance: number) {
+    const start = this.pinch;
+    if (!start) return this.beginPinch(mid, distance);
+    // 每指事件共享起始倍率/间距与图片锚点，裁剪不参与下一次累乘。
+    this.zoomAt(
+      (start.zoom * distance) / start.distance,
+      {
+        x: this.width / 2 + this.x + start.x * this.zoom,
+        y: this.height / 2 + this.y + start.y * this.zoom,
+      },
+      mid,
+    );
+  }
+
+  endPinch() {
+    this.pinch = undefined;
+  }
 
   resize(
     width: number,
@@ -67,10 +98,11 @@ export class DesktopViewport {
 export function setupVoxlZoom(doc: Document, t: Translator) {
   const frameWindow = doc.defaultView;
   const desktop = doc.getElementById("surface");
-  const tools = doc.getElementById("tools");
-  if (!frameWindow || !desktop || !tools) return () => {};
+  const viewerTools = doc.getElementById("tools");
+  if (!frameWindow || !desktop || !viewerTools) return () => {};
   const view = frameWindow as Window & typeof globalThis;
   const surface = desktop;
+  const tools = viewerTools;
 
   const state = new DesktopViewport();
   const group = doc.createElement("div");
@@ -78,7 +110,7 @@ export function setupVoxlZoom(doc: Document, t: Translator) {
   group.setAttribute("role", "group");
   group.setAttribute("aria-label", t("Desktop zoom"));
   group.title = t(
-    "Enable pan mode to zoom and pan. Use Ctrl/Command + wheel or pinch to zoom, and drag to pan. Turn it off to keep the view and restore remote controls, including two-finger scrolling.",
+    "Use two fingers to zoom and pan, three fingers to scroll, and one finger to control the remote desktop. Enable pan mode for Ctrl/Command + wheel zoom and mouse dragging.",
   );
   const style = doc.createElement("style");
   style.textContent = `
@@ -92,6 +124,12 @@ export function setupVoxlZoom(doc: Document, t: Translator) {
     #spool-voxl-zoom .ib[aria-pressed="true"] { background: var(--state-pressed, #ffffff29); }
     #spool-voxl-zoom .zoom-level { min-width: 48px; width: auto; padding: 0 4px; font-size: 11px; font-variant-numeric: tabular-nums; }
     #tools.touch #spool-voxl-zoom .zoom-level { min-width: 54px; }
+    @media (any-pointer: coarse) {
+      #spool-voxl-zoom .mouse-pan-mode { display: none; }
+    }
+    @media (any-pointer: fine) {
+      #spool-voxl-zoom .mouse-pan-mode { display: inline-grid; }
+    }
   `;
   doc.head.append(style);
 
@@ -128,6 +166,7 @@ export function setupVoxlZoom(doc: Document, t: Translator) {
   const pan = button(t("Pan desktop"), [
     "M12 3v18M3 12h18M8 7l4-4 4 4M8 17l4 4 4-4M7 8l-4 4 4 4M17 8l4 4-4 4",
   ]);
+  pan.classList.add("mouse-pan-mode");
   tools.prepend(group);
 
   let panMode = false;
@@ -135,22 +174,20 @@ export function setupVoxlZoom(doc: Document, t: Translator) {
   const touches = new Map<number, Point>();
   const forwardedTouches = new Set<number>();
   const cancellations = new WeakSet<Event>();
-  let localTouch = false;
-  let pinch: { mid: Point; distance: number } | undefined;
+  // 接管后降指或取消时吞掉余指，全部抬起才能开始新手势。
+  let touchMode: "local" | "scroll" | "suppressed" | undefined;
+  let scrollMid: Point | undefined;
   let disposed = false;
   let animation: number | undefined;
   const previousTransform = surface.style.transform;
 
   function render() {
     surface.style.transform = `translate(${state.x}px, ${state.y}px) scale(${state.zoom})`;
-    surface.classList.toggle(
-      "spool-panning",
-      panMode && (!!mousePan || localTouch),
-    );
+    surface.classList.toggle("spool-panning", panMode && !!mousePan);
     fit.textContent = `${Math.round(state.zoom * 100)}%`;
-    minus.disabled = !panMode || state.zoom <= MIN_ZOOM;
-    plus.disabled = !panMode || state.zoom >= MAX_ZOOM || !surface.offsetWidth;
-    fit.disabled = !panMode;
+    minus.disabled = state.zoom <= MIN_ZOOM;
+    plus.disabled = state.zoom >= MAX_ZOOM || !surface.offsetWidth;
+    fit.disabled = !surface.offsetWidth;
     pan.setAttribute("aria-pressed", String(panMode));
     surface.classList.toggle("spool-pan", panMode);
   }
@@ -161,6 +198,7 @@ export function setupVoxlZoom(doc: Document, t: Translator) {
       surface.offsetWidth,
       surface.offsetHeight,
     );
+    rebasePinch();
     render();
   }
   function scheduleResize() {
@@ -172,27 +210,19 @@ export function setupVoxlZoom(doc: Document, t: Translator) {
   }
   const center = () => ({ x: state.width / 2, y: state.height / 2 });
   const changeZoom = (factor: number) => {
-    if (!panMode) return;
     state.zoomAt(state.zoom * factor, center());
+    rebasePinch();
     render();
   };
   minus.addEventListener("click", () => changeZoom(1 / ZOOM_STEP));
   plus.addEventListener("click", () => changeZoom(ZOOM_STEP));
   fit.addEventListener("click", () => {
-    if (!panMode) return;
     state.reset();
+    rebasePinch();
     render();
   });
   pan.addEventListener("click", () => {
     panMode = !panMode;
-    if (panMode) {
-      // Switching modes can happen while a native touch is still held down.
-      // Release its remote drag/long press before taking over locally.
-      for (const id of forwardedTouches) cancelRemoteTouch(id);
-      forwardedTouches.clear();
-      localTouch = touches.size > 0;
-      pinch = pinchState();
-    }
     render();
   });
   group.addEventListener("pointerdown", (event) => event.stopPropagation());
@@ -210,8 +240,7 @@ export function setupVoxlZoom(doc: Document, t: Translator) {
     }
   }
   function cancelRemoteTouch(id: number) {
-    // The first finger may have started a native drag or long-press timer.
-    // Cancel it through voxl's own handler before taking over the gesture.
+    // 首指可能已经启动远端拖拽或长按计时器，接管前经原生处理器取消。
     const event = new view.PointerEvent("pointercancel", {
       bubbles: true,
       pointerId: id,
@@ -225,20 +254,50 @@ export function setupVoxlZoom(doc: Document, t: Translator) {
     return a && b
       ? {
           mid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },
-          distance: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)),
+          distance: Math.hypot(a.x - b.x, a.y - b.y),
         }
       : undefined;
+  }
+  function rebasePinch() {
+    const pair = touchMode === "local" ? pinchState() : undefined;
+    if (pair) state.beginPinch(pair.mid, pair.distance);
+    else state.endPinch();
+  }
+  function threeFingerMid() {
+    const points = [...touches.values()];
+    if (points.length !== 3) return undefined;
+    return {
+      x: points.reduce((sum, point) => sum + point.x, 0) / 3,
+      y: points.reduce((sum, point) => sum + point.y, 0) / 3,
+    };
   }
   function down(event: PointerEvent) {
     if (!inside(event)) return;
     if (event.pointerType === "touch") {
+      // 失焦时可能收不到旧触点的抬起事件；新主触点表示完整的新手势。
+      if (event.isPrimary && touches.size) {
+        for (const id of forwardedTouches) cancelRemoteTouch(id);
+        touches.clear();
+        forwardedTouches.clear();
+        touchMode = scrollMid = undefined;
+        state.endPinch();
+      }
       touches.set(event.pointerId, { x: event.clientX, y: event.clientY });
-      if (localTouch || panMode) {
-        localTouch = true;
+      if (touchMode || touches.size >= 2) {
         for (const id of forwardedTouches) cancelRemoteTouch(id);
         forwardedTouches.clear();
-        pinch = pinchState();
-        capture(event.pointerId);
+        if (touchMode !== "suppressed") {
+          touchMode =
+            touches.size === 2
+              ? "local"
+              : touches.size === 3
+                ? "scroll"
+                : "suppressed";
+          rebasePinch();
+          // 第三指落下仅重建中点，不把双指位移或新指位置当成滚动。
+          scrollMid = touchMode === "scroll" ? threeFingerMid() : undefined;
+        }
+        for (const id of touches.keys()) capture(id);
         consume(event);
         render();
       } else forwardedTouches.add(event.pointerId);
@@ -254,18 +313,31 @@ export function setupVoxlZoom(doc: Document, t: Translator) {
       const previous = touches.get(event.pointerId);
       if (!previous) return;
       touches.set(event.pointerId, { x: event.clientX, y: event.clientY });
-      if (!localTouch) return;
+      if (!touchMode) return;
       consume(event);
-      const next = pinchState();
-      if (panMode && next && pinch)
-        state.zoomAt(
-          (state.zoom * next.distance) / pinch.distance,
-          pinch.mid,
-          next.mid,
-        );
-      else if (panMode && touches.size === 1)
-        state.pan(event.clientX - previous.x, event.clientY - previous.y);
-      pinch = next;
+      if (touchMode === "local") {
+        const next = pinchState();
+        if (next) state.pinchAt(next.mid, next.distance);
+      } else if (touchMode === "scroll") {
+        const next = threeFingerMid();
+        if (next && scrollMid && !tools.classList.contains("read-only")) {
+          const deltaX = scrollMid.x - next.x;
+          const deltaY = scrollMid.y - next.y;
+          if (deltaX || deltaY)
+            surface.dispatchEvent(
+              new view.WheelEvent("wheel", {
+                bubbles: true,
+                cancelable: true,
+                clientX: next.x,
+                clientY: next.y,
+                deltaX,
+                deltaY,
+                deltaMode: view.WheelEvent.DOM_DELTA_PIXEL,
+              }),
+            );
+        }
+        scrollMid = next;
+      }
       render();
     } else if (mousePan?.id === event.pointerId) {
       consume(event);
@@ -280,10 +352,11 @@ export function setupVoxlZoom(doc: Document, t: Translator) {
     if (event.pointerType === "touch") {
       if (!touches.delete(event.pointerId)) return;
       forwardedTouches.delete(event.pointerId);
-      if (localTouch) {
+      if (touchMode) {
         consume(event);
-        pinch = pinchState();
-        if (!touches.size) localTouch = false;
+        touchMode = touches.size ? "suppressed" : undefined;
+        state.endPinch();
+        scrollMid = undefined;
         render();
       }
     } else if (mousePan?.id === event.pointerId) {
@@ -303,13 +376,16 @@ export function setupVoxlZoom(doc: Document, t: Translator) {
       x: event.clientX,
       y: event.clientY,
     });
+    rebasePinch();
     render();
   }
   function blur() {
+    for (const id of forwardedTouches) cancelRemoteTouch(id);
     forwardedTouches.clear();
-    touches.clear();
-    localTouch = false;
-    mousePan = pinch = undefined;
+    // 失焦时清掉手势基准，但保留未抬起的指针以隔离其后续事件。
+    touchMode = touches.size ? "suppressed" : undefined;
+    mousePan = scrollMid = undefined;
+    state.endPinch();
     render();
   }
   // Capture before the native surface handlers; unmodified input is left intact.

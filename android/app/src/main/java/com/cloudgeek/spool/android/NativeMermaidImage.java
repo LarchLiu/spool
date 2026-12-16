@@ -7,7 +7,6 @@ import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.GestureDetector;
 import android.view.MotionEvent;
-import android.view.ScaleGestureDetector;
 import android.view.View;
 
 /** Native vector display and modal pan/zoom; scrolling history never runs JavaScript. */
@@ -16,22 +15,17 @@ final class NativeMermaidImage extends View {
     private final boolean expanded;
     private NativeMermaidCache.Image image;
     private float scale, fit, x, y;
-    private final ScaleGestureDetector pinch;
+    private final NativeImageGesture gesture = new NativeImageGesture();
     private final GestureDetector drag;
 
     NativeMermaidImage(NativeUi ui, boolean expanded) {
         super(ui.context); this.ui = ui; this.expanded = expanded;
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         setFocusable(expanded); setFocusableInTouchMode(expanded);
-        pinch = new ScaleGestureDetector(ui.context, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
-            @Override public boolean onScale(ScaleGestureDetector detector) {
-                resize(scale * detector.getScaleFactor(), detector.getFocusX(), detector.getFocusY()); return true;
-            }
-        });
         drag = new GestureDetector(ui.context, new GestureDetector.SimpleOnGestureListener() {
             @Override public boolean onDown(MotionEvent event) { return true; }
             @Override public boolean onScroll(MotionEvent first, MotionEvent next, float dx, float dy) {
-                if (!pinch.isInProgress()) { x -= dx; y -= dy; invalidate(); }
+                if (!gesture.multiTouch()) { x -= dx; y -= dy; invalidate(); }
                 return true;
             }
             @Override public boolean onSingleTapUp(MotionEvent event) { performClick(); return true; }
@@ -41,6 +35,7 @@ final class NativeMermaidImage extends View {
 
     void bind(NativeMermaidCache.Image value) {
         image = value;
+        if (value == null) gesture.clear();
         setContentDescription(value == null ? null : value.accessibilityLabel);
         setImportantForAccessibility(value == null ? IMPORTANT_FOR_ACCESSIBILITY_NO : IMPORTANT_FOR_ACCESSIBILITY_YES);
         fit(); invalidate();
@@ -65,17 +60,23 @@ final class NativeMermaidImage extends View {
         if (image == null || getWidth() == 0 || getHeight() == 0) return;
         fit = Math.min(Math.max(1, getWidth() - ui.dp(32)) / image.width, Math.max(1, getHeight() - ui.dp(28)) / image.height);
         scale = fit; x = (getWidth() - image.width * scale) / 2; y = (getHeight() - image.height * scale) / 2;
+        gesture.rebase(scale, x, y);
     }
 
     private void resize(float value, float centerX, float centerY) {
-        if (image == null || scale <= 0) return;
+        resize(value, centerX, centerY, centerX, centerY);
+        gesture.rebase(scale, x, y);
+    }
+
+    private void resize(float value, float fromX, float fromY, float toX, float toY) {
+        if (image == null || scale <= 0 || !Float.isFinite(value)) return;
         value = Math.max(fit * .2f, Math.min(fit * 16, value));
-        x = centerX - (centerX - x) * value / scale; y = centerY - (centerY - y) * value / scale; scale = value; invalidate();
+        x = toX - (fromX - x) * value / scale; y = toY - (fromY - y) * value / scale; scale = value; invalidate();
     }
 
     private boolean pan(float dx, float dy) {
         if (!expanded || image == null || scale <= 0) return false;
-        x += dx; y += dy; invalidate();
+        x += dx; y += dy; gesture.rebase(scale, x, y); invalidate();
         sendAccessibilityEvent(AccessibilityEvent.TYPE_VIEW_SCROLLED);
         return true;
     }
@@ -109,9 +110,9 @@ final class NativeMermaidImage extends View {
 
     @Override public boolean onTouchEvent(MotionEvent event) {
         if (!expanded || image == null) return super.onTouchEvent(event);
-        if (event.getActionMasked() == MotionEvent.ACTION_DOWN) getParent().requestDisallowInterceptTouchEvent(true);
-        pinch.onTouchEvent(event); drag.onTouchEvent(event);
-        if (event.getActionMasked() == MotionEvent.ACTION_UP || event.getActionMasked() == MotionEvent.ACTION_CANCEL)
+        if (event.getActionMasked() == MotionEvent.ACTION_DOWN && getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
+        gesture.onTouch(event, scale, x, y, this::resize); drag.onTouchEvent(event);
+        if ((event.getActionMasked() == MotionEvent.ACTION_UP || event.getActionMasked() == MotionEvent.ACTION_CANCEL) && getParent() != null)
             getParent().requestDisallowInterceptTouchEvent(false);
         return true;
     }

@@ -85,6 +85,38 @@ test("window and fullscreen resizing preserve the viewed center within new bound
   assert.equal(view.zoom, 3);
 });
 
+test("sequential pinch contacts retain start scale and image anchor at both zoom limits", () => {
+  for (const zoom of [1, 5]) {
+    const view = fitted();
+    view.zoomAt(zoom, { x: 500, y: 400 });
+    const source = desktopPoint(view, { x: 500, y: 400 });
+    view.beginPinch({ x: 500, y: 400 }, 100);
+    view.pinchAt({ x: 505, y: 400 }, zoom === 5 ? 110 : 90);
+    view.pinchAt({ x: 510, y: 400 }, 100);
+    close(view.zoom, zoom);
+    if (zoom === 5) {
+      close(view.x, 10);
+      close(desktopPoint(view, { x: 510, y: 400 }).x, source.x);
+    } else close(view.x, 0);
+    view.endPinch();
+  }
+});
+
+test("pinch projects its original anchor through clamping and reverses only below its start span", () => {
+  const view = fitted();
+  view.zoomAt(5, { x: 500, y: 400 });
+  const source = desktopPoint(view, { x: 540, y: 430 });
+  view.beginPinch({ x: 540, y: 430 }, 100);
+  view.pinchAt({ x: 560, y: 445 }, 200);
+  view.pinchAt({ x: 580, y: 455 }, 150);
+  close(view.zoom, 5);
+  view.pinchAt({ x: 580, y: 455 }, 90);
+  close(view.zoom, 4.5);
+  const projected = desktopPoint(view, { x: 580, y: 455 });
+  close(projected.x, source.x);
+  close(projected.y, source.y);
+});
+
 test("fit resets both zoom and translation after panning", () => {
   const view = fitted();
   view.zoomAt(4, { x: 250, y: 300 });

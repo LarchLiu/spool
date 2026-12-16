@@ -302,6 +302,82 @@ public class NativeMermaidTest {
         }
     }
 
+    private static void touch(NativeMermaidImage image, int action, float... points) {
+        int count = points.length / 2;
+        android.view.MotionEvent.PointerProperties[] properties = new android.view.MotionEvent.PointerProperties[count];
+        android.view.MotionEvent.PointerCoords[] coordinates = new android.view.MotionEvent.PointerCoords[count];
+        for (int i = 0; i < count; i++) {
+            properties[i] = new android.view.MotionEvent.PointerProperties(); properties[i].id = i;
+            properties[i].toolType = android.view.MotionEvent.TOOL_TYPE_FINGER;
+            coordinates[i] = new android.view.MotionEvent.PointerCoords();
+            coordinates[i].x = points[2 * i]; coordinates[i].y = points[2 * i + 1];
+        }
+        long time = android.os.SystemClock.uptimeMillis();
+        android.view.MotionEvent event = android.view.MotionEvent.obtain(time, time, action, count, properties, coordinates,
+                0, 0, 1, 1, 0, 0, android.view.InputDevice.SOURCE_TOUCHSCREEN, 0);
+        try { assertTrue(image.onTouchEvent(event)); } finally { event.recycle(); }
+    }
+    private static void assertVectorTransform(NativeMermaidImage image, NativeMermaidCache.Image vector, float scale, float x, float y) {
+        android.graphics.Bitmap actual = android.graphics.Bitmap.createBitmap(image.getWidth(), image.getHeight(), android.graphics.Bitmap.Config.ARGB_8888);
+        android.graphics.Bitmap expected = android.graphics.Bitmap.createBitmap(image.getWidth(), image.getHeight(), android.graphics.Bitmap.Config.ARGB_8888);
+        try {
+            image.draw(new android.graphics.Canvas(actual));
+            android.graphics.Canvas canvas = new android.graphics.Canvas(expected);
+            canvas.translate(x, y); canvas.scale(scale, scale); canvas.drawPicture(vector.picture);
+            assertTrue("Rendered vector must preserve scale and follow its moving midpoint", expected.sameAs(actual));
+        } finally { actual.recycle(); expected.recycle(); }
+    }
+
+    @Test public void pinchTracksMovingMidpointLimitsAndRemainingFingerWithoutJumps() throws Exception {
+        try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
+            NativeUi ui = new NativeUi(controller.get(), false, "en");
+            NativeMermaidCache.Image vector = NativeMermaidCache.decode(VECTOR.replace(
+                    "<rect x='0' y='0' width='200' height='100'", "<rect x='95' y='47' width='10' height='6'"));
+            NativeMermaidImage image = new NativeMermaidImage(ui, true); image.bind(vector);
+            controller.get().setContentView(image); image.layout(0, 0, 400, 300);
+            float fit = Math.min((400 - ui.dp(32)) / 200f, (300 - ui.dp(28)) / 100f);
+            for (float factor : new float[] {1, 16, .2f}) {
+                image.zoom("fit");
+                if (factor != 1) for (int i = 0; i < 30; i++) image.zoom(factor > 1 ? "in" : "out");
+                float scale = fit * factor, x = (400 - 200 * scale) / 2, y = (300 - 100 * scale) / 2;
+                touch(image, android.view.MotionEvent.ACTION_DOWN, 150, 150);
+                touch(image, android.view.MotionEvent.ACTION_POINTER_DOWN | (1 << android.view.MotionEvent.ACTION_POINTER_INDEX_SHIFT), 150, 150, 250, 150);
+                if (factor >= 1) touch(image, android.view.MotionEvent.ACTION_MOVE, 150, 150, 260, 150);
+                else touch(image, android.view.MotionEvent.ACTION_MOVE, 160, 150, 250, 150);
+                touch(image, android.view.MotionEvent.ACTION_MOVE, 160, 150, 260, 150);
+                assertVectorTransform(image, vector, scale, x + 10, y);
+                touch(image, android.view.MotionEvent.ACTION_MOVE, 170, 165, 270, 165);
+                assertVectorTransform(image, vector, scale, x + 20, y + 15);
+                touch(image, android.view.MotionEvent.ACTION_POINTER_UP | (1 << android.view.MotionEvent.ACTION_POINTER_INDEX_SHIFT), 170, 165, 270, 165);
+                assertVectorTransform(image, vector, scale, x + 20, y + 15);
+                touch(image, android.view.MotionEvent.ACTION_MOVE, 185, 185);
+                assertVectorTransform(image, vector, scale, x + 35, y + 35);
+                touch(image, android.view.MotionEvent.ACTION_CANCEL, 185, 185);
+            }
+        }
+    }
+
+    @Test public void buttonsAndFitRebaseAnActiveVectorPinch() throws Exception {
+        try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
+            NativeUi ui = new NativeUi(controller.get(), false, "en");
+            NativeMermaidCache.Image vector = NativeMermaidCache.decode(VECTOR);
+            NativeMermaidImage image = new NativeMermaidImage(ui, true); image.bind(vector);
+            controller.get().setContentView(image); image.layout(0, 0, 400, 300);
+            float fit = Math.min((400 - ui.dp(32)) / 200f, (300 - ui.dp(28)) / 100f);
+            touch(image, android.view.MotionEvent.ACTION_DOWN, 150, 150);
+            touch(image, android.view.MotionEvent.ACTION_POINTER_DOWN | (1 << android.view.MotionEvent.ACTION_POINTER_INDEX_SHIFT), 150, 150, 250, 150);
+            touch(image, android.view.MotionEvent.ACTION_MOVE, 125, 150, 275, 150);
+            image.zoom("out");
+            float scale = fit * 1.5f * .8f;
+            touch(image, android.view.MotionEvent.ACTION_MOVE, 135, 150, 285, 150);
+            assertVectorTransform(image, vector, scale, (400 - 200 * scale) / 2 + 10, (300 - 100 * scale) / 2);
+            image.zoom("fit");
+            touch(image, android.view.MotionEvent.ACTION_MOVE, 145, 150, 295, 150);
+            assertVectorTransform(image, vector, fit, (400 - 200 * fit) / 2 + 10, (300 - 100 * fit) / 2);
+            touch(image, android.view.MotionEvent.ACTION_CANCEL, 145, 150, 295, 150);
+        }
+    }
+
     @Test public void expandedVectorsShareKeyboardAndAccessibilityPanningWithOrdinaryImages() throws Exception {
         try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
             NativeUi ui = new NativeUi(controller.get(), false, "en");

@@ -23,6 +23,22 @@ public class NativeDesktopViewportTest {
         v.resize(800, 400, 1920, 1080);
         assertEquals(960, v.remoteX(400), .001); assertEquals(540, v.remoteY(200), .001);
     }
+    @Test public void pinchStartScaleAndAnchorSurviveSequentialMovesAndOvershoot() {
+        NativeDesktopViewport v = new NativeDesktopViewport(); v.resize(400, 800, 1920, 1080);
+        v.zoomAt(5, 200, 400, 200, 400);
+        double source = v.remoteX(220);
+        v.beginPinch(220, 400, 100);
+        v.pinchAt(225, 400, 110); v.pinchAt(230, 400, 100);
+        assertEquals(5, v.zoom, .001); assertEquals(source, v.remoteX(230), .001);
+        v.pinchAt(240, 400, 200); v.pinchAt(250, 400, 150);
+        assertEquals(5, v.zoom, .001);
+        v.pinchAt(250, 400, 90);
+        assertEquals(4.5, v.zoom, .001); assertEquals(source, v.remoteX(250), .001);
+        v.endPinch(); v.reset();
+        v.beginPinch(200, 400, 100);
+        v.pinchAt(205, 400, 90); v.pinchAt(210, 400, 100);
+        assertEquals(1, v.zoom, .001); assertEquals(0, v.x, .001);
+    }
     @Test public void unicodeKeysMatchVoxlKeysyms() {
         assertEquals(65, NativeDesktopProtocol.keysym('A'));
         assertEquals(0xe9, NativeDesktopProtocol.keysym(0xe9));

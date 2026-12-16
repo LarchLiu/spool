@@ -172,8 +172,9 @@ public class NativeDesktopTest {
         activeField.setBoolean(view, true);
         view.measure(View.MeasureSpec.makeMeasureSpec(400, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.EXACTLY));
         view.layout(0, 0, 400, 800);
-        // Gesture tests omit codec-backed surfaces, which normally size the viewport.
+        // 夹具省略解码器视图，通过适配通知工具栏画面已就绪，不再依赖旧模式开关。
         view.viewport.resize(400, 800, 1920, 1080);
+        view.fit();
     }
     private static void touch(NativeDesktopView view, int action, float... points) {
         int count = points.length / 2;
@@ -205,24 +206,162 @@ public class NativeDesktopTest {
             } finally { view.close(); }
         }
     }
-    @Test public void twoFingerScrollAndLocalPinchHaveSeparateModes() throws Exception {
+    @Test public void twoFingersZoomAndPanWithoutSendingRemoteInputOrSwitchingModes() throws Exception {
         try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
             List<String> commands = new ArrayList<>();
             NativeDesktopView view = new NativeDesktopView(new NativeUi(controller.get(), false), commands::add, reason -> fail(reason), () -> {}, () -> {});
             try {
                 ready(view, false);
-                touch(view, MotionEvent.ACTION_DOWN, 160, 400);
-                touch(view, MotionEvent.ACTION_POINTER_DOWN | (1 << MotionEvent.ACTION_POINTER_INDEX_SHIFT), 160, 400, 240, 400);
-                touch(view, MotionEvent.ACTION_MOVE, 160, 380, 240, 380);
-                assertEquals(List.of("sp,0.0,96.0"), commands);
-                touch(view, MotionEvent.ACTION_CANCEL, 160, 380, 240, 380);
-                view.panMode(true); commands.clear();
+                double sourceX = view.viewport.remoteX(200), sourceY = view.viewport.remoteY(400);
                 touch(view, MotionEvent.ACTION_DOWN, 160, 400);
                 touch(view, MotionEvent.ACTION_POINTER_DOWN | (1 << MotionEvent.ACTION_POINTER_INDEX_SHIFT), 160, 400, 240, 400);
                 touch(view, MotionEvent.ACTION_MOVE, 120, 400, 280, 400);
+                assertEquals(2, view.viewport.zoom, .001);
+                touch(view, MotionEvent.ACTION_MOVE, 160, 410, 320, 410);
+                assertEquals(40, view.viewport.x, .001); assertEquals(0, view.viewport.y, .001);
+                // 黑边限制暂时压住纵向平移；放大后仍投影初始图片锚点，而非受限后的中点。
+                touch(view, MotionEvent.ACTION_MOVE, 40, 410, 440, 410);
+                assertEquals(5, view.viewport.zoom, .001);
+                assertEquals(sourceX, view.viewport.remoteX(240), .001); assertEquals(sourceY, view.viewport.remoteY(410), .001);
+                touch(view, MotionEvent.ACTION_MOVE, 70, 460, 470, 460);
+                assertEquals(70, view.viewport.x, .001); assertEquals(60, view.viewport.y, .001);
+                assertTrue(commands.isEmpty());
+                touch(view, MotionEvent.ACTION_CANCEL, 70, 460, 470, 460);
+                view.fit(); assertEquals(1, view.viewport.zoom, .001); assertEquals(0, view.viewport.x, .001);
+            } finally { view.close(); }
+        }
+    }
+    @Test public void thirdFingerScrollsRemoteContentWithoutMovingTheViewAndLocksRemainingContacts() throws Exception {
+        try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+            List<String> commands = new ArrayList<>();
+            NativeDesktopView view = new NativeDesktopView(new NativeUi(controller.get(), false), commands::add, reason -> fail(reason), () -> {}, () -> {});
+            try {
+                ready(view, false);
+                touch(view, MotionEvent.ACTION_DOWN, 140, 400);
+                touch(view, MotionEvent.ACTION_POINTER_DOWN | (1 << MotionEvent.ACTION_POINTER_INDEX_SHIFT), 140, 400, 220, 400);
+                touch(view, MotionEvent.ACTION_MOVE, 100, 400, 260, 400);
+                assertEquals(2, view.viewport.zoom, .001); assertEquals(20, view.viewport.x, .001);
+                touch(view, MotionEvent.ACTION_POINTER_DOWN | (2 << MotionEvent.ACTION_POINTER_INDEX_SHIFT), 100, 400, 260, 400, 180, 500);
+                assertTrue(commands.isEmpty());
+                touch(view, MotionEvent.ACTION_MOVE, 110, 380, 270, 380, 190, 480);
+                assertEquals(List.of("sp,-24.0,48.0"), commands);
+                assertEquals(2, view.viewport.zoom, .001); assertEquals(20, view.viewport.x, .001); assertEquals(0, view.viewport.y, .001);
+                touch(view, MotionEvent.ACTION_POINTER_UP | (2 << MotionEvent.ACTION_POINTER_INDEX_SHIFT), 110, 380, 270, 380, 190, 480);
+                // 工具栏和全屏切换会释放远端输入，但不能解除余指锁定。
+                view.releaseAll();
+                assertEquals(List.of("sp,-24.0,48.0", "r"), commands); commands.clear();
+                touch(view, MotionEvent.ACTION_MOVE, 60, 340, 320, 340);
+                touch(view, MotionEvent.ACTION_POINTER_DOWN | (2 << MotionEvent.ACTION_POINTER_INDEX_SHIFT), 60, 340, 320, 340, 180, 440);
+                touch(view, MotionEvent.ACTION_MOVE, 60, 320, 320, 320, 180, 420);
+                touch(view, MotionEvent.ACTION_CANCEL, 60, 320, 320, 320, 180, 420);
+                assertTrue(commands.isEmpty());
+                assertEquals(2, view.viewport.zoom, .001); assertEquals(20, view.viewport.x, .001);
+                commands.clear();
+                touch(view, MotionEvent.ACTION_DOWN, 200, 400); touch(view, MotionEvent.ACTION_UP, 200, 400);
+                assertEquals(List.of("m,912,540", "b,1,1", "b,1,0"), commands);
+            } finally { view.close(); }
+        }
+    }
+    @Test public void sequentialPointerMovesAtZoomLimitsKeepScaleAndMovingAnchor() throws Exception {
+        try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+            NativeUi ui = new NativeUi(controller.get(), false);
+            List<String> commands = new ArrayList<>();
+            NativeDesktopView view = new NativeDesktopView(ui, commands::add, value -> {}, () -> {}, () -> {});
+            try {
+                ready(view, false);
+                view.zoom(5);
+                double source = view.viewport.remoteX(200);
+                touch(view, MotionEvent.ACTION_DOWN, 150, 400);
+                touch(view, MotionEvent.ACTION_POINTER_DOWN | (1 << MotionEvent.ACTION_POINTER_INDEX_SHIFT), 150, 400, 250, 400);
+                touch(view, MotionEvent.ACTION_MOVE, 150, 400, 260, 400);
+                touch(view, MotionEvent.ACTION_MOVE, 160, 400, 260, 400);
+                assertEquals(5, view.viewport.zoom, .001);
+                assertEquals(10, view.viewport.x, .001);
+                assertEquals(source, view.viewport.remoteX(210), .001);
+                touch(view, MotionEvent.ACTION_CANCEL, 160, 400, 260, 400);
+                view.fit();
+                touch(view, MotionEvent.ACTION_DOWN, 150, 400);
+                touch(view, MotionEvent.ACTION_POINTER_DOWN | (1 << MotionEvent.ACTION_POINTER_INDEX_SHIFT), 150, 400, 250, 400);
+                touch(view, MotionEvent.ACTION_MOVE, 160, 400, 250, 400);
+                touch(view, MotionEvent.ACTION_MOVE, 160, 400, 260, 400);
+                assertEquals(1, view.viewport.zoom, .001);
+                assertEquals(0, view.viewport.x, .001);
+                touch(view, MotionEvent.ACTION_CANCEL, 160, 400, 260, 400);
+                assertTrue(commands.isEmpty());
+            } finally { view.close(); }
+        }
+    }
+
+    @Test public void buttonsAndFitRebaseAnActiveDesktopPinch() throws Exception {
+        try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+            NativeDesktopView view = new NativeDesktopView(new NativeUi(controller.get(), false), value -> {}, value -> fail(value), () -> {}, () -> {});
+            try {
+                ready(view, false);
+                touch(view, MotionEvent.ACTION_DOWN, 150, 400);
+                touch(view, MotionEvent.ACTION_POINTER_DOWN | (1 << MotionEvent.ACTION_POINTER_INDEX_SHIFT), 150, 400, 250, 400);
+                touch(view, MotionEvent.ACTION_MOVE, 125, 400, 275, 400);
+                view.zoom(.8);
+                touch(view, MotionEvent.ACTION_MOVE, 135, 400, 285, 400);
+                assertEquals(1.2, view.viewport.zoom, .001); assertEquals(10, view.viewport.x, .001);
+                view.fit();
+                touch(view, MotionEvent.ACTION_MOVE, 145, 400, 295, 400);
+                assertEquals(1, view.viewport.zoom, .001); assertEquals(0, view.viewport.x, .001);
+                view.zoom(2);
+                touch(view, MotionEvent.ACTION_MOVE, 155, 400, 305, 400);
+                assertEquals(2, view.viewport.zoom, .001); assertEquals(10, view.viewport.x, .001);
+                touch(view, MotionEvent.ACTION_CANCEL, 155, 400, 305, 400);
+            } finally { view.close(); }
+        }
+    }
+
+    @Test public void startingMultiTouchReleasesRemoteDragAndCancelsLongPressAndResidualClicks() throws Exception {
+        try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+            List<String> commands = new ArrayList<>();
+            NativeDesktopView view = new NativeDesktopView(new NativeUi(controller.get(), false), commands::add, reason -> fail(reason), () -> {}, () -> {});
+            try {
+                ready(view, false);
+                touch(view, MotionEvent.ACTION_DOWN, 200, 400); touch(view, MotionEvent.ACTION_MOVE, 260, 400);
+                touch(view, MotionEvent.ACTION_POINTER_DOWN | (1 << MotionEvent.ACTION_POINTER_INDEX_SHIFT), 260, 400, 340, 400);
+                assertEquals(List.of("m,960,540", "b,1,1", "m,1248,540", "b,1,0"), commands);
+                commands.clear();
+                touch(view, MotionEvent.ACTION_POINTER_UP | (1 << MotionEvent.ACTION_POINTER_INDEX_SHIFT), 260, 400, 340, 400);
+                touch(view, MotionEvent.ACTION_MOVE, 300, 400); touch(view, MotionEvent.ACTION_UP, 300, 400);
+                assertTrue(commands.isEmpty());
+                touch(view, MotionEvent.ACTION_DOWN, 160, 400);
+                touch(view, MotionEvent.ACTION_POINTER_DOWN | (1 << MotionEvent.ACTION_POINTER_INDEX_SHIFT), 160, 400, 240, 400);
+                Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(600));
+                touch(view, MotionEvent.ACTION_CANCEL, 160, 400, 240, 400);
+                assertTrue(commands.isEmpty());
+                touch(view, MotionEvent.ACTION_DOWN, 200, 400); view.releaseAll(); commands.clear();
+                touch(view, MotionEvent.ACTION_POINTER_DOWN | (1 << MotionEvent.ACTION_POINTER_INDEX_SHIFT), 200, 400, 280, 400);
+                touch(view, MotionEvent.ACTION_MOVE, 160, 400, 320, 400);
+                assertEquals(1, view.viewport.zoom, .001);
+                touch(view, MotionEvent.ACTION_POINTER_UP | (1 << MotionEvent.ACTION_POINTER_INDEX_SHIFT), 160, 400, 320, 400);
+                Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(600));
+                touch(view, MotionEvent.ACTION_UP, 200, 400); assertTrue(commands.isEmpty());
+            } finally { view.close(); }
+        }
+    }
+    @Test public void readOnlyAllowsLocalPinchButSuppressesThreeFingerScrollingAndRemoteInput() throws Exception {
+        try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+            List<String> commands = new ArrayList<>();
+            NativeDesktopView view = new NativeDesktopView(new NativeUi(controller.get(), false), commands::add, reason -> fail(reason), () -> {}, () -> {});
+            try {
+                ready(view, true);
+                touch(view, MotionEvent.ACTION_DOWN, 160, 400);
+                touch(view, MotionEvent.ACTION_POINTER_DOWN | (1 << MotionEvent.ACTION_POINTER_INDEX_SHIFT), 160, 400, 240, 400);
+                touch(view, MotionEvent.ACTION_MOVE, 120, 400, 280, 400);
+                assertEquals(2, view.viewport.zoom, .001);
+                touch(view, MotionEvent.ACTION_POINTER_DOWN | (2 << MotionEvent.ACTION_POINTER_INDEX_SHIFT), 120, 400, 280, 400, 200, 500);
+                touch(view, MotionEvent.ACTION_MOVE, 120, 380, 280, 380, 200, 480);
+                touch(view, MotionEvent.ACTION_CANCEL, 120, 380, 280, 380, 200, 480);
+                touch(view, MotionEvent.ACTION_DOWN, 200, 400); touch(view, MotionEvent.ACTION_UP, 200, 400);
+                assertTrue(commands.isEmpty()); assertEquals(2, view.viewport.zoom, .001);
+                view.blockInput(true);
+                touch(view, MotionEvent.ACTION_DOWN, 160, 400);
+                touch(view, MotionEvent.ACTION_POINTER_DOWN | (1 << MotionEvent.ACTION_POINTER_INDEX_SHIFT), 160, 400, 240, 400);
+                touch(view, MotionEvent.ACTION_MOVE, 80, 400, 320, 400);
                 assertEquals(2, view.viewport.zoom, .001); assertTrue(commands.isEmpty());
-                touch(view, MotionEvent.ACTION_CANCEL, 120, 400, 280, 400);
-                view.fit(); assertEquals(1, view.viewport.zoom, .001);
             } finally { view.close(); }
         }
     }
@@ -231,11 +370,11 @@ public class NativeDesktopTest {
             List<String> commands = new ArrayList<>();
             NativeDesktopView view = new NativeDesktopView(new NativeUi(controller.get(), false), commands::add, reason -> fail(reason), () -> {}, () -> {});
             try {
-                ready(view, false); view.panMode(true); view.zoom(2); commands.clear();
+                ready(view, false); view.zoom(2); commands.clear();
                 view.suspendVideo(); assertFalse(view.ready()); assertEquals(List.of("r"), commands); commands.clear();
                 view.tap(0xff0d); assertTrue(commands.isEmpty()); assertEquals(0, view.getChildCount());
                 assertTrue(view.resumeVideo()); assertEquals(1, view.getChildCount());
-                assertEquals(2, view.viewport.zoom, .001); assertTrue(view.panMode());
+                assertEquals(2, view.viewport.zoom, .001);
                 var decoderField = NativeDesktopView.class.getDeclaredField("video"); decoderField.setAccessible(true);
                 var frameField = NativeDesktopVideo.class.getDeclaredField("firstFrame"); frameField.setAccessible(true);
                 Runnable lateFrame = (Runnable) frameField.get(decoderField.get(view));
@@ -252,11 +391,11 @@ public class NativeDesktopTest {
             try {
                 dialog.show(); f.io.next(); idle();
                 View root = dialog.getWindow().getDecorView(), folder = labelled(root, "共享文件夹");
+                assertNull("Touch gestures do not require a mode toggle", labelled(root, dialog.label(R.string.desktop_pan)));
                 assertEquals(View.GONE, folder.getVisibility());
                 f.listener.message("{t:'hello',w:1920,h:1080,files:{upload:true,download:true}}".getBytes(java.nio.charset.StandardCharsets.UTF_8), false);
                 idle(); assertEquals(View.VISIBLE, folder.getVisibility());
-                ready(dialog.desktop, false); dialog.desktop.panMode(false);
-                assertTrue(folder.isEnabled()); folder.performClick(); f.io.drain(); idle();
+                ready(dialog.desktop, false);                assertTrue(folder.isEnabled()); folder.performClick(); f.io.drain(); idle();
                 assertEquals(View.VISIBLE, dialog.sharedFiles.getVisibility()); assertEquals(1, f.filesOpened);
                 dialog.onBackPressed(); assertEquals(View.GONE, dialog.sharedFiles.getVisibility());
                 assertTrue(dialog.isShowing()); assertEquals(0, f.closed);
@@ -272,8 +411,7 @@ public class NativeDesktopTest {
                 View root = dialog.getWindow().getDecorView();
                 f.listener.message("{t:'hello',w:1920,h:1080,files:{upload:true,download:true}}".getBytes(java.nio.charset.StandardCharsets.UTF_8), false);
                 idle();
-                ready(dialog.desktop, false); dialog.desktop.panMode(false);
-                dialog.desktop.keyboard();
+                ready(dialog.desktop, false);                dialog.desktop.keyboard();
                 var keyboard = (android.view.inputmethod.InputMethodManager) controller.get().getSystemService(android.content.Context.INPUT_METHOD_SERVICE);
                 assertTrue(Shadows.shadowOf(keyboard).isSoftInputVisible());
                 InputConnection input = dialog.desktop.onCreateInputConnection(new EditorInfo());
@@ -312,8 +450,7 @@ public class NativeDesktopTest {
                 View root = dialog.getWindow().getDecorView();
                 f.listener.message("{t:'hello',w:1920,h:1080,files:{upload:true,download:true}}".getBytes(java.nio.charset.StandardCharsets.UTF_8), false);
                 idle();
-                ready(dialog.desktop, false); dialog.desktop.panMode(false);
-                labelled(root, "共享文件夹").performClick();
+                ready(dialog.desktop, false);                labelled(root, "共享文件夹").performClick();
                 assertFalse(dialog.desktop.controllable());
                 f.listener.message("{t:'hello',w:1920,h:1080,files:{upload:false,download:false}}".getBytes(java.nio.charset.StandardCharsets.UTF_8), false);
                 idle(); ready(dialog.desktop, false);
@@ -354,7 +491,7 @@ public class NativeDesktopTest {
                 View root = dialog.getWindow().getDecorView();
                 View copy = labelled(root, "从远程桌面复制"), paste = labelled(root, "粘贴到远程桌面");
                 assertNotNull(copy); assertNotNull(paste); assertFalse(paste.isEnabled());
-                ready(dialog.desktop, false); dialog.desktop.panMode(false); dialog.clipboard.focus(true);
+                ready(dialog.desktop, false); dialog.clipboard.focus(true);
                 assertTrue(copy.isEnabled()); assertTrue(paste.isEnabled());
                 String remote = "中文\n" + "remote".repeat(15000); // Larger than the old video-only JSON limit.
                 f.listener.message(new JSONObject().put("t", "clip").put("d", remote).toString().getBytes(java.nio.charset.StandardCharsets.UTF_8), false);
@@ -364,7 +501,7 @@ public class NativeDesktopTest {
                 system.setPrimaryClip(android.content.ClipData.newPlainText("local", "local\n😀"));
                 assertTrue(paste.performClick());
                 assertTrue(f.commands.indexOf("c,local\n😀") < f.commands.indexOf("k,118,1"));
-                ready(dialog.desktop, true); dialog.desktop.panMode(false);
+                ready(dialog.desktop, true);
                 assertFalse(copy.isEnabled()); assertFalse(paste.isEnabled());
                 int count = f.commands.size(); paste.performClick(); assertEquals(count, f.commands.size());
             } finally { dialog.dismiss(); idle(); f.io.drain(); }
