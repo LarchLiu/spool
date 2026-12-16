@@ -31,12 +31,12 @@ type messageInput struct {
 	// Remote tasks return native goal get/clear output through their task result.
 	// Local composer messages use the separate native goal control endpoint.
 	allowGoalControl bool
-	Message          string                      `json:"message"`
-	Model            string                      `json:"model"`
-	Effort           string                      `json:"reasoning_effort"`
-	Backend          chatmodel.Backend           `json:"backend"`
-	PermissionMode   string                      `json:"permission_mode"`
-	ConfigOptions    chatmodel.ACPConfigSettings `json:"config_options,omitempty"`
+	Message          string                        `json:"message"`
+	Model            string                        `json:"model"`
+	Effort           string                        `json:"reasoning_effort"`
+	Backend          chatmodel.Backend             `json:"backend"`
+	PermissionMode   string                        `json:"permission_mode"`
+	ConfigOptions    chatmodel.AgentConfigSettings `json:"config_options,omitempty"`
 	// Only explicit composer selections add project Kanban context. Message text
 	// (including #numbers) is never used to infer a selection.
 	KanbanThreadIDs []string `json:"kanban_item_ids,omitempty"`
@@ -153,7 +153,7 @@ func readMessageInput(w http.ResponseWriter, r *http.Request) (messageInput, boo
 	}
 	input.Backend = chatmodel.Backend(backend)
 	if selectedConfig != "" && json.Unmarshal([]byte(selectedConfig), &input.ConfigOptions) != nil {
-		apiError(w, 400, "Invalid ACP configuration")
+		apiError(w, 400, "Invalid Agent configuration")
 		return input, false
 	}
 	if selectedKanban != "" && json.Unmarshal([]byte(selectedKanban), &input.KanbanThreadIDs) != nil {

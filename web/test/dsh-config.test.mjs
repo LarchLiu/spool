@@ -16,15 +16,15 @@ test("DSH model drafts refresh reasoning before the first message and retain onl
   const fixture = `
     import {createElement as h,useState} from "react";
     import {createRoot} from "react-dom/client";
-    import {useACPConfig} from "/src/use-acp-config.ts";
+    import {useAgentConfig} from "/src/use-agent-config.ts";
     import {AgentModelMenu} from "/src/agent-model-menu.tsx";
     const agent={backend:"deepseek-harness",enabled:true,installed:true,version:"v1",capabilities:{config_catalog:true},catalog:{models:[]}};
     const request=async(path,body,signal)=>{if(body!==undefined)throw new Error("unexpected write");return (await fetch("/catalog"+path,{signal})).json();};
     function App(){
       const [draft,setDraft]=useState(), [selection,setSelection]=useState({backend:agent.backend,model:"",effort:""});
-      const config=useACPConfig({scope:"account",executionScope:"cwd",projectID:"project",chatID:"",backend:agent.backend,enabled:true,agent,selection:draft,onDraft:setDraft,onState:()=>{},request});
+      const config=useAgentConfig({scope:"account",executionScope:"cwd",projectID:"project",chatID:"",backend:agent.backend,enabled:true,agent,selection:draft,onDraft:setDraft,onState:()=>{},request});
       window.config=config;
-      return h("div",null,h(AgentModelMenu,{agents:[agent],selection,onChange:setSelection,t:key=>key,acpConfig:config}),
+      return h("div",null,h(AgentModelMenu,{agents:[agent],selection,onChange:setSelection,t:key=>key,agentConfig:config}),
         h("output",{id:"snapshot"},JSON.stringify({draft:draft?.values||{},options:config.options,loading:config.loading,pending:config.selectionPending})))
     }
     createRoot(document.getElementById("root")).render(h(App));`;

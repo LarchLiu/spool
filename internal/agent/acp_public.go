@@ -41,7 +41,7 @@ func IsACPAuthenticationError(err error) bool {
 
 // Prepare 明确准备／恢复会话，但不提交模型 prompt；与 Run 共用 reservation。
 func (r *ACPRunner) Prepare(ctx context.Context, request AgentRequest) (*ACPStateSnapshot, error) {
-	request.acpPrepare = true
+	request.prepareOnly = true
 	request.Prompt = ""
 	request.Library = library.Runtime{}
 	result, err := r.Run(ctx, request, nil)
@@ -81,26 +81,12 @@ func (p *acpProcess) openSession(ctx context.Context, id, cwd string, servers []
 	return acp.NewSessionResult{SessionID: id, ConfigOptions: restored.ConfigOptions, Modes: restored.Modes, Meta: restored.Meta}, nil
 }
 
-// 显式空对象只取消聊天覆盖，不把 provider 当前值伪装成默认值。
-func effectiveACPConfigOptions(request AgentRequest) chatmodel.ACPConfigSettings {
-	settings := make(chatmodel.ACPConfigSettings, len(request.ACPConfigDefaults)+len(request.ACPConfigOptions))
-	if request.ACPConfigOptions == nil || len(request.ACPConfigOptions) > 0 {
-		for id, value := range request.ACPConfigDefaults {
-			settings[id] = value
-		}
-	}
-	for id, value := range request.ACPConfigOptions {
-		settings[id] = value
-	}
-	return settings
-}
-
 func (p *acpProcess) applyRequestConfig(ctx context.Context, request AgentRequest) ([]string, error) {
 	type configSetting struct {
 		acp.ConfigSetting
 		inherited bool
 	}
-	values := effectiveACPConfigOptions(request)
+	values := effectiveAgentConfigOptions(request)
 	if len(values) == 0 && request.Model == "" && request.ReasoningEffort == "" {
 		return nil, nil
 	}
@@ -110,7 +96,7 @@ func (p *acpProcess) applyRequestConfig(ctx context.Context, request AgentReques
 		if json.Unmarshal(raw, &value) != nil || value.Type != "select" && value.Type != "boolean" {
 			return nil, errors.New("invalid ACP configuration value")
 		}
-		_, explicit := request.ACPConfigOptions[id]
+		_, explicit := request.ConfigOptions[id]
 		settings[id] = configSetting{ConfigSetting: acp.ConfigSetting{ConfigID: id, Value: value}, inherited: !explicit}
 	}
 	snapshot, err := p.client.Registry.Snapshot(p.sessionID())
@@ -166,9 +152,9 @@ func (p *acpProcess) applyRequestConfig(ctx context.Context, request AgentReques
 	}
 	for _, id := range keys {
 		setting := settings[id]
-		if !request.acpPrepare && !setting.inherited && temporarySchema == nil {
+		if !request.prepareOnly && !setting.inherited && temporarySchema == nil {
 			var saved acp.ConfigValue
-			raw, exists := request.ACPConfigDefaults[id]
+			raw, exists := request.ConfigDefaults[id]
 			if !exists || json.Unmarshal(raw, &saved) != nil || !sameValue(saved, setting.Value) {
 				before, err := p.client.Registry.Snapshot(p.sessionID())
 				if err != nil {
@@ -180,7 +166,7 @@ func (p *acpProcess) applyRequestConfig(ctx context.Context, request AgentReques
 					temporarySchema[option.ID] = option
 					if option.Category == "model" {
 						var model acp.ConfigValue
-						if raw, exists := request.ACPConfigDefaults[option.ID]; exists &&
+						if raw, exists := request.ConfigDefaults[option.ID]; exists &&
 							(json.Unmarshal(raw, &model) != nil || !sameValue(model, option.CurrentValue)) {
 							temporaryBaseKnown = false
 						}
@@ -230,7 +216,7 @@ func (p *acpProcess) decorateACPState(state *ACPStateSnapshot) {
 
 // PublicAgentState 仅投影宿主已实现的数据，不发布原始 SDK 元信息或账号。
 func PublicAgentState(snapshot *ACPStateSnapshot) *chatmodel.AgentState {
-	result := &chatmodel.AgentState{Status: "not_prepared", ConfigOptions: []chatmodel.ACPConfigOption{}}
+	result := &chatmodel.AgentState{Status: "not_prepared", ConfigOptions: []chatmodel.AgentConfigOption{}}
 	if snapshot == nil {
 		return result
 	}
@@ -245,7 +231,7 @@ func PublicAgentState(snapshot *ACPStateSnapshot) *chatmodel.AgentState {
 		if option.Type != "select" && option.Type != "boolean" {
 			continue
 		}
-		item := chatmodel.ACPConfigOption{ID: option.ID, Name: option.Name, Description: option.Description, Category: option.Category, Type: option.Type}
+		item := chatmodel.AgentConfigOption{ID: option.ID, Name: option.Name, Description: option.Description, Category: option.Category, Type: option.Type}
 		if option.Type == "boolean" {
 			item.CurrentValue = option.CurrentValue.Boolean
 		} else {
@@ -253,11 +239,11 @@ func PublicAgentState(snapshot *ACPStateSnapshot) *chatmodel.AgentState {
 		}
 		if option.Options != nil {
 			for _, choice := range option.Options.Values {
-				item.Options = append(item.Options, chatmodel.ACPConfigChoice{Value: choice.Value, Name: choice.Name})
+				item.Options = append(item.Options, chatmodel.AgentConfigChoice{Value: choice.Value, Name: choice.Name})
 			}
 			for _, group := range option.Options.Groups {
 				for _, choice := range group.Options {
-					item.Options = append(item.Options, chatmodel.ACPConfigChoice{Value: choice.Value, Name: choice.Name, Group: group.Name})
+					item.Options = append(item.Options, chatmodel.AgentConfigChoice{Value: choice.Value, Name: choice.Name, Group: group.Name})
 				}
 			}
 		}

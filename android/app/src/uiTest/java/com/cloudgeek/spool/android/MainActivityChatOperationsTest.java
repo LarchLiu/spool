@@ -21,7 +21,7 @@ import org.robolectric.annotation.LooperMode;
 @Config(sdk = {26,35}, shadows = {MainActivityGoalTest.ShadowClient.class, MainActivityGoalTest.ShadowSeq.class})
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @LooperMode(LooperMode.Mode.PAUSED)
-public class MainActivityACPChatOperationsTest {
+public class MainActivityChatOperationsTest {
     private JSONObject seed(MainActivityGoalTest.Harness h, boolean replies, boolean local) throws Exception {
         JSONArray parts = new JSONArray(), turns = new JSONArray();
         for (int i=0; i<2; i++) {

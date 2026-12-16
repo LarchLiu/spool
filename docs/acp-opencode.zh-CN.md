@@ -12,7 +12,7 @@ Spool API → 通用 ACP runner → opencode acp → OpenCode 私有运行时
 backend/profile: acp:opencode
 ```
 
-首版目标为普通项目聊天、文本／工具、审批、停止、多轮、Spool 自有历史、MCP 与已验证的显式恢复。OpenCode 与 Antigravity、dsh 使用同一个适配器，在最终架构中同级；实施按通用设计分批推进，未完成本机探测只影响验证状态，不使其成为另一套架构。
+首版目标为普通项目聊天、文本／工具、审批、停止、多轮、Spool 自有历史、MCP 与已验证的显式恢复。OpenCode 与 Antigravity 使用同一个 ACP 适配器，在最终架构中同级；实施按通用设计分批推进，未完成本机探测只影响验证状态，不使其成为另一套架构。
 
 | 来源 | 已知事实 | 限制 |
 | --- | --- | --- |

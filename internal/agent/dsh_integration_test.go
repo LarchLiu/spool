@@ -327,7 +327,7 @@ func (f *dshFixture) runner(t *testing.T) *DSHRunner {
 	binary, _ := os.Executable()
 	r.ConfigureDSH(binary, "")
 	done := make(chan struct{})
-	r.host = &dshHost{client: client, clientID: "generation-1", done: done, control: acpProcessControl{stop: func() error { close(done); return nil }}}
+	r.host = &dshHost{client: client, clientID: "generation-1", done: done, control: agentProcessControl{stop: func() error { close(done); return nil }}}
 	r.hostBinary = binary
 	r.connection = client.ctx
 	t.Cleanup(func() {
@@ -464,11 +464,11 @@ func TestDSHConfigUsesNativeValuesAndOmitsDefaultWrites(t *testing.T) {
 		}
 	}
 	q.NativeSessionID = state.NativeSessionID
-	q.ACPConfigOptions = chatmodel.ACPConfigSettings{"permission": json.RawMessage(`"read-only"`), "reasoning_effort": json.RawMessage(`"high"`)}
+	q.ConfigOptions = chatmodel.AgentConfigSettings{"permission": json.RawMessage(`"read-only"`), "reasoning_effort": json.RawMessage(`"high"`)}
 	if _, err = r.Prepare(context.Background(), q); err != nil {
 		t.Fatal(err)
 	}
-	q.ACPConfigOptions = chatmodel.ACPConfigSettings{"permission": json.RawMessage(`"auto"`)}
+	q.ConfigOptions = chatmodel.AgentConfigSettings{"permission": json.RawMessage(`"auto"`)}
 	if _, err = r.Prepare(context.Background(), q); err == nil {
 		t.Fatal("auto without integration accepted")
 	}

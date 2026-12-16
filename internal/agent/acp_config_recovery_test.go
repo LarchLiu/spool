@@ -77,7 +77,7 @@ func TestACPInheritedConfigurationUsesSchemaAfterModelChange(t *testing.T) {
 		}
 		return acp.SetSessionConfigOptionResult{ConfigOptions: []acp.ConfigOption{model, thought}}
 	})
-	invalid, err := p.applyRequestConfig(t.Context(), AgentRequest{ACPConfigDefaults: chatmodel.ACPConfigSettings{"z-model": json.RawMessage(`"beta"`), "a-thought": json.RawMessage(`"high"`)}})
+	invalid, err := p.applyRequestConfig(t.Context(), AgentRequest{ConfigDefaults: chatmodel.AgentConfigSettings{"z-model": json.RawMessage(`"beta"`), "a-thought": json.RawMessage(`"high"`)}})
 	if err != nil || len(invalid) != 0 {
 		t.Fatal("使用初始 schema 误删后续合法设置", invalid, err)
 	}
@@ -107,11 +107,11 @@ func TestACPInheritedConfigurationModelOverridesReconcileSavedDependencies(t *te
 					thought.Options = &acp.SelectOptions{Values: []acp.SelectOption{{Value: "high", Name: "High"}}}
 					return acp.SetSessionConfigOptionResult{ConfigOptions: []acp.ConfigOption{model, thought}}
 				})
-				request := AgentRequest{acpPrepare: prepare, ACPConfigDefaults: chatmodel.ACPConfigSettings{"z-model": json.RawMessage(`"alpha"`), "a-thought": json.RawMessage(`"low"`), "gone": json.RawMessage(`false`)}}
+				request := AgentRequest{prepareOnly: prepare, ConfigDefaults: chatmodel.AgentConfigSettings{"z-model": json.RawMessage(`"alpha"`), "a-thought": json.RawMessage(`"low"`), "gone": json.RawMessage(`false`)}}
 				if legacy {
 					request.Model = "beta"
 				} else {
-					request.ACPConfigOptions = chatmodel.ACPConfigSettings{"z-model": json.RawMessage(`"beta"`)}
+					request.ConfigOptions = chatmodel.AgentConfigSettings{"z-model": json.RawMessage(`"beta"`)}
 				}
 				invalid, err := p.applyRequestConfig(t.Context(), request)
 				var want []string
@@ -144,7 +144,7 @@ func TestACPInheritedConfigurationTemporarySettingPreservesSavedDependencies(t *
 		thought.Options = &acp.SelectOptions{Values: []acp.SelectOption{{Value: "high", Name: "High"}}}
 		return acp.SetSessionConfigOptionResult{ConfigOptions: []acp.ConfigOption{speed, thought}}
 	})
-	invalid, err := p.applyRequestConfig(t.Context(), AgentRequest{ACPConfigDefaults: chatmodel.ACPConfigSettings{"a-speed": json.RawMessage(`true`), "z-thought": json.RawMessage(`"low"`)}, ACPConfigOptions: chatmodel.ACPConfigSettings{"a-speed": json.RawMessage(`false`)}})
+	invalid, err := p.applyRequestConfig(t.Context(), AgentRequest{ConfigDefaults: chatmodel.AgentConfigSettings{"a-speed": json.RawMessage(`true`), "z-thought": json.RawMessage(`"low"`)}, ConfigOptions: chatmodel.AgentConfigSettings{"a-speed": json.RawMessage(`false`)}})
 	if err != nil || len(invalid) != 0 || len(requests) != 1 {
 		t.Fatal("非模型的临时设置删除了有效聊天依赖项", invalid, err, len(requests))
 	}
@@ -155,7 +155,7 @@ func TestACPInheritedConfigurationRecognizesCompleteEmptySchema(t *testing.T) {
 	if err := p.client.Registry.SetConfig("root", []acp.ConfigOption{}); err != nil {
 		t.Fatal(err)
 	}
-	invalid, err := p.applyRequestConfig(t.Context(), AgentRequest{ACPConfigDefaults: chatmodel.ACPConfigSettings{"guard": json.RawMessage(`false`)}})
+	invalid, err := p.applyRequestConfig(t.Context(), AgentRequest{ConfigDefaults: chatmodel.AgentConfigSettings{"guard": json.RawMessage(`false`)}})
 	if err != nil || !slices.Equal(invalid, []string{"guard"}) {
 		t.Fatal(invalid, err)
 	}
@@ -169,7 +169,7 @@ func TestACPInheritedConfigurationRPCFailuresAreNotInvalidChoices(t *testing.T) 
 				t.Fatal(err)
 			}
 			requests := configRecoveryPeer(t, p, func(string) any { return &acp.RPCError{Code: code, Message: "fixture RPC failure"} })
-			invalid, err := p.applyRequestConfig(t.Context(), AgentRequest{ACPConfigDefaults: chatmodel.ACPConfigSettings{"guard": json.RawMessage(`false`)}})
+			invalid, err := p.applyRequestConfig(t.Context(), AgentRequest{ConfigDefaults: chatmodel.AgentConfigSettings{"guard": json.RawMessage(`false`)}})
 			var rpc *acp.RPCError
 			if !errors.As(err, &rpc) || rpc.Code != code || len(invalid) != 0 || len(requests) != 1 {
 				t.Fatal("RPC 错误被误当旧配置失效", invalid, err)

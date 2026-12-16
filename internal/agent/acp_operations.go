@@ -55,7 +55,7 @@ func (r *ACPRunner) ForkACP(ctx context.Context, request AgentRequest) (fork For
 			return fork, err
 		}
 	}
-	request.acpPrepare = true
+	request.prepareOnly = true
 	if err := validateACPRequest(request); err != nil {
 		return fork, err
 	}

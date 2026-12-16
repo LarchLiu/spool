@@ -15,18 +15,18 @@ import (
 )
 
 func configCatalogState() *chatmodel.AgentState {
-	return &chatmodel.AgentState{Status: "ready", Connected: true, Capabilities: chatmodel.AgentCapabilities{Config: true}, ConfigOptions: []chatmodel.ACPConfigOption{
-		{ID: "provider/model", Name: "Model", Category: "model", Type: "select", CurrentValue: "private-current", Options: []chatmodel.ACPConfigChoice{{Value: "model-one", Name: "First", Group: "Provider"}, {Value: "private-current", Name: "Second", Group: "Provider"}}},
+	return &chatmodel.AgentState{Status: "ready", Connected: true, Capabilities: chatmodel.AgentCapabilities{Config: true}, ConfigOptions: []chatmodel.AgentConfigOption{
+		{ID: "provider/model", Name: "Model", Category: "model", Type: "select", CurrentValue: "private-current", Options: []chatmodel.AgentConfigChoice{{Value: "model-one", Name: "First", Group: "Provider"}, {Value: "private-current", Name: "Second", Group: "Provider"}}},
 		{ID: "speed", Name: "Speed", Category: "speed", Type: "boolean", CurrentValue: false},
-		{ID: "thought_level", Name: "Thinking", Category: "thought_level", Type: "select", CurrentValue: "high", Options: []chatmodel.ACPConfigChoice{{Value: "low", Name: "Low"}, {Value: "high", Name: "High"}}},
-		{ID: "permission", Name: "Permission", Description: "Tool approval policy", Category: "permission", Type: "select", CurrentValue: "ask", Options: []chatmodel.ACPConfigChoice{{Value: "ask", Name: "Ask"}, {Value: "allow", Name: "Allow"}}},
-		{ID: "mode", Name: "Mode", Category: "mode", Type: "select", CurrentValue: "review", Options: []chatmodel.ACPConfigChoice{{Value: "review", Name: "Review"}, {Value: "execute", Name: "Execute"}}},
+		{ID: "thought_level", Name: "Thinking", Category: "thought_level", Type: "select", CurrentValue: "high", Options: []chatmodel.AgentConfigChoice{{Value: "low", Name: "Low"}, {Value: "high", Name: "High"}}},
+		{ID: "permission", Name: "Permission", Description: "Tool approval policy", Category: "permission", Type: "select", CurrentValue: "ask", Options: []chatmodel.AgentConfigChoice{{Value: "ask", Name: "Ask"}, {Value: "allow", Name: "Allow"}}},
+		{ID: "mode", Name: "Mode", Category: "mode", Type: "select", CurrentValue: "review", Options: []chatmodel.AgentConfigChoice{{Value: "review", Name: "Review"}, {Value: "execute", Name: "Execute"}}},
 	}}
 }
 
-func assertACPConfigCandidate(t *testing.T, got acpConfigCatalog, state *chatmodel.AgentState) {
+func assertACPConfigCandidate(t *testing.T, got agentConfigCatalog, state *chatmodel.AgentState) {
 	t.Helper()
-	want := append([]chatmodel.ACPConfigOption(nil), state.ConfigOptions...)
+	want := append([]chatmodel.AgentConfigOption(nil), state.ConfigOptions...)
 	for i := range want {
 		want[i].CurrentValue = nil
 	}
@@ -60,10 +60,10 @@ func TestACPConfigurationCatalogScopeAndReadOnly(t *testing.T) {
 	if old := request(base, false); old.Code != 409 {
 		t.Fatal("缺失协商标识被接受", old.Code)
 	}
-	read := func(path, source string) acpConfigCatalog {
+	read := func(path, source string) agentConfigCatalog {
 		t.Helper()
 		w := request(path, true)
-		var result acpConfigCatalog
+		var result agentConfigCatalog
 		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &result) != nil || result.Source != source {
 			t.Fatal("目录响应错误", w.Code, w.Body.String())
 		}
@@ -123,7 +123,7 @@ func TestACPConfigurationCatalogScopeAndReadOnly(t *testing.T) {
 	if runner.prepared != 0 || runner.text != "" {
 		t.Fatal("目录读取运行了 Agent")
 	}
-	assertNoACPBodyTables(t, s)
+	assertNoStoredHistoryBodyTables(t, s)
 }
 
 func TestACPConfigurationCatalogCrossProjectSharedSchemaAndRefresh(t *testing.T) {
@@ -149,7 +149,7 @@ func TestACPConfigurationCatalogCrossProjectSharedSchemaAndRefresh(t *testing.T)
 	a := NewApp(s, runner, "", "")
 	t.Cleanup(func() { a.Close() })
 	cookie, _ := loginRequest(t, a, user.Username)
-	read := func(chatID string, want *chatmodel.AgentState) acpConfigCatalog {
+	read := func(chatID string, want *chatmodel.AgentState) agentConfigCatalog {
 		t.Helper()
 		path := "/api/agents/config?project_id=" + project.ID + "&backend=" + string(target.Backend)
 		if chatID != "" {
@@ -160,7 +160,7 @@ func TestACPConfigurationCatalogCrossProjectSharedSchemaAndRefresh(t *testing.T)
 		r.Header.Set("X-Spool-Client-Capabilities", "agent-profiles-v1")
 		w := httptest.NewRecorder()
 		a.ServeHTTP(w, r)
-		var got acpConfigCatalog
+		var got agentConfigCatalog
 		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &got) != nil {
 			t.Fatal("跨项目目录读取失败", w.Code, w.Body.String())
 		}
@@ -178,10 +178,10 @@ func TestACPConfigurationCatalogCrossProjectSharedSchemaAndRefresh(t *testing.T)
 	before := read("", state)
 	read(target.ID, state)
 	fresh := configCatalogState()
-	fresh.ConfigOptions[0].Options = []chatmodel.ACPConfigChoice{{Value: "fresh-model", Name: "Fresh model"}}
-	fresh.ConfigOptions[2].Options = []chatmodel.ACPConfigChoice{{Value: "fresh-thought", Name: "Fresh thought"}}
-	fresh.ConfigOptions[3].Options = []chatmodel.ACPConfigChoice{{Value: "fresh-permission", Name: "Fresh permission"}}
-	fresh.ConfigOptions[4].Options = []chatmodel.ACPConfigChoice{{Value: "fresh-mode", Name: "Fresh mode"}}
+	fresh.ConfigOptions[0].Options = []chatmodel.AgentConfigChoice{{Value: "fresh-model", Name: "Fresh model"}}
+	fresh.ConfigOptions[2].Options = []chatmodel.AgentConfigChoice{{Value: "fresh-thought", Name: "Fresh thought"}}
+	fresh.ConfigOptions[3].Options = []chatmodel.AgentConfigChoice{{Value: "fresh-permission", Name: "Fresh permission"}}
+	fresh.ConfigOptions[4].Options = []chatmodel.AgentConfigChoice{{Value: "fresh-mode", Name: "Fresh mode"}}
 	if err = s.setACPState(source.ID, "private-source-root", fresh); err != nil {
 		t.Fatal(err)
 	}
@@ -238,7 +238,7 @@ func TestACPConfigurationCatalogPriorityAndWholeSnapshot(t *testing.T) {
 			}
 		}
 		state := configCatalogState()
-		state.ConfigOptions[0].Options = []chatmodel.ACPConfigChoice{{Value: name, Name: name}}
+		state.ConfigOptions[0].Options = []chatmodel.AgentConfigChoice{{Value: name, Name: name}}
 		// 不同快照可包含不同配置项，回退不能补齐另一份旧目录。
 		if name == "workspace-model" {
 			state.ConfigOptions = state.ConfigOptions[:3]
@@ -266,7 +266,7 @@ func TestACPConfigurationCatalogPriorityAndWholeSnapshot(t *testing.T) {
 	if _, err = s.db.Exec(`UPDATE acp_chat_state SET body='{' WHERE chat_id=?`, invalid.ID); err != nil {
 		t.Fatal(err)
 	}
-	read := func(target chatmodel.Session) acpConfigCatalog {
+	read := func(target chatmodel.Session) agentConfigCatalog {
 		t.Helper()
 		got, err := s.acpConfigurationCatalog(current.UserID, target)
 		if err != nil || got.Scope != s.acpConfigFingerprint(target) {
@@ -279,7 +279,7 @@ func TestACPConfigurationCatalogPriorityAndWholeSnapshot(t *testing.T) {
 		t.Fatal("较新候选覆盖了当前聊天确认值", got)
 	}
 	want := configCatalogState()
-	want.ConfigOptions[0].Options = []chatmodel.ACPConfigChoice{{Value: "same-scope-model", Name: "same-scope-model"}}
+	want.ConfigOptions[0].Options = []chatmodel.AgentConfigChoice{{Value: "same-scope-model", Name: "same-scope-model"}}
 	assertACPConfigCandidate(t, read(chatmodel.Session{ProjectID: project.ID, Backend: current.Backend}), want)
 	// 来源不必可见，同 scope 的 schema 仍优于较新的全局缓存。
 	if s.CanAccessChat(current.UserID, same.ID) {
@@ -288,12 +288,12 @@ func TestACPConfigurationCatalogPriorityAndWholeSnapshot(t *testing.T) {
 	if _, err = s.db.Exec(`DELETE FROM acp_config_scope WHERE chat_id IN (?,?)`, current.ID, same.ID); err != nil {
 		t.Fatal(err)
 	}
-	want.ConfigOptions[0].Options = []chatmodel.ACPConfigChoice{{Value: "global-model", Name: "global-model"}}
+	want.ConfigOptions[0].Options = []chatmodel.AgentConfigChoice{{Value: "global-model", Name: "global-model"}}
 	assertACPConfigCandidate(t, read(current), want)
 	if _, err = s.db.Exec(`UPDATE sessions SET updated_at=5 WHERE id=?`, workspace.ID); err != nil {
 		t.Fatal(err)
 	}
-	want.ConfigOptions[0].Options = []chatmodel.ACPConfigChoice{{Value: "workspace-model", Name: "workspace-model"}}
+	want.ConfigOptions[0].Options = []chatmodel.AgentConfigChoice{{Value: "workspace-model", Name: "workspace-model"}}
 	want.ConfigOptions = want.ConfigOptions[:3]
 	assertACPConfigCandidate(t, read(current), want)
 	// 真实目标会话一旦返回配置，重新成为权威，不继承来源选择。
@@ -335,7 +335,7 @@ func TestACPConfigurationCatalogScansPastInvalidSources(t *testing.T) {
 		}
 	}
 	stateA := configCatalogState()
-	stateA.ConfigOptions[0].Options = []chatmodel.ACPConfigChoice{{Value: "stale-model", Name: "Stale model"}}
+	stateA.ConfigOptions[0].Options = []chatmodel.AgentConfigChoice{{Value: "stale-model", Name: "Stale model"}}
 	for i := 0; i < 65; i++ {
 		chat := source
 		if i > 0 {
@@ -344,7 +344,7 @@ func TestACPConfigurationCatalogScansPastInvalidSources(t *testing.T) {
 		save(chat, stateA, i+3)
 	}
 	stateB := configCatalogState()
-	stateB.ConfigOptions[0].Options = []chatmodel.ACPConfigChoice{{Value: "fallback-model", Name: "Fallback model"}}
+	stateB.ConfigOptions[0].Options = []chatmodel.AgentConfigChoice{{Value: "fallback-model", Name: "Fallback model"}}
 	valid := create(projectB.ID)
 	save(valid, stateB, 1)
 	corrupt := create(projectB.ID)
@@ -457,7 +457,7 @@ func TestACPConfigurationCatalogPublicScopeRevisions(t *testing.T) {
 	body, err := json.Marshal(struct {
 		Project Project
 		Agent   AgentInfo
-		Catalog acpConfigCatalog
+		Catalog agentConfigCatalog
 	}{publicProject, changed, after})
 	if err != nil || strings.Contains(string(body), project.Path) || strings.Contains(string(body), "/private/new/agy") || strings.Contains(string(body), "private-current") {
 		t.Fatal("安全修订泄露宿主路径或选择", string(body), err)
@@ -654,8 +654,8 @@ func TestACPConfigurationCatalogRejectsGenerationMismatch(t *testing.T) {
 }
 
 func cachedModelState(value string) *chatmodel.AgentState {
-	return &chatmodel.AgentState{Status: "ready", Connected: true, Error: "private-state-error", Capabilities: chatmodel.AgentCapabilities{Config: true}, ConfigOptions: []chatmodel.ACPConfigOption{
-		{ID: "provider/models", Name: "Model", Description: "private-description", Category: "model", Type: "select", CurrentValue: "private-current-selection", Options: []chatmodel.ACPConfigChoice{{Value: value, Name: "Display " + value, Group: "Provider"}}},
+	return &chatmodel.AgentState{Status: "ready", Connected: true, Error: "private-state-error", Capabilities: chatmodel.AgentCapabilities{Config: true}, ConfigOptions: []chatmodel.AgentConfigOption{
+		{ID: "provider/models", Name: "Model", Description: "private-description", Category: "model", Type: "select", CurrentValue: "private-current-selection", Options: []chatmodel.AgentConfigChoice{{Value: value, Name: "Display " + value, Group: "Provider"}}},
 	}}
 }
 
@@ -735,13 +735,13 @@ func TestAgentCachedModelsForHostEmptyValuesAndCatalogFallback(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
 		name     string
-		choices  []chatmodel.ACPConfigChoice
+		choices  []chatmodel.AgentConfigChoice
 		fallback bool
 		want     []CachedAgentModel
 	}{
 		{
 			name: "empty-values-filtered-and-order-preserved",
-			choices: []chatmodel.ACPConfigChoice{
+			choices: []chatmodel.AgentConfigChoice{
 				{Name: "Empty first"},
 				{Value: "second-model", Group: "Provider"},
 				{Value: "first-model", Name: "First"},
@@ -752,13 +752,13 @@ func TestAgentCachedModelsForHostEmptyValuesAndCatalogFallback(t *testing.T) {
 		},
 		{
 			name:     "all-empty-use-next-catalog",
-			choices:  []chatmodel.ACPConfigChoice{{Name: "Empty first"}, {Name: "Empty second"}},
+			choices:  []chatmodel.AgentConfigChoice{{Name: "Empty first"}, {Name: "Empty second"}},
 			fallback: true,
 			want:     []CachedAgentModel{{Value: "fallback-model", Name: "Display fallback-model", Group: "Provider"}},
 		},
 		{
 			name:    "all-empty-without-valid-catalog",
-			choices: []chatmodel.ACPConfigChoice{{Name: "Empty first"}, {Name: "Empty second"}},
+			choices: []chatmodel.AgentConfigChoice{{Name: "Empty first"}, {Name: "Empty second"}},
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -852,7 +852,7 @@ func TestAgentCachedModelsForHostLatestAcrossProjectsDeduplicatedAndReadOnly(t *
 		t.Fatal(err)
 	}
 	latest := cachedModelState("latest-model")
-	latest.ConfigOptions = append([]chatmodel.ACPConfigOption{{ID: "model", Type: "select", Category: "other", Options: []chatmodel.ACPConfigChoice{{Value: "wrong-fallback", Name: "Legacy"}}}}, latest.ConfigOptions...)
+	latest.ConfigOptions = append([]chatmodel.AgentConfigOption{{ID: "model", Type: "select", Category: "other", Options: []chatmodel.AgentConfigChoice{{Value: "wrong-fallback", Name: "Legacy"}}}}, latest.ConfigOptions...)
 	create(chat.UserID, chat.ProjectID, "", latest)
 	// 相同 cwd 的别名仍需校验，但 Agent 列表不合并不同时间的目录。
 	alias := filepath.Join(t.TempDir(), "project-alias")
@@ -860,7 +860,7 @@ func TestAgentCachedModelsForHostLatestAcrossProjectsDeduplicatedAndReadOnly(t *
 		t.Fatal(err)
 	}
 	create(chat.UserID, chat.ProjectID, alias, latest)
-	create(chat.UserID, chat.ProjectID, "", &chatmodel.AgentState{Status: "ready", Connected: true, Capabilities: chatmodel.AgentCapabilities{Config: true}, ConfigOptions: []chatmodel.ACPConfigOption{{ID: "permission", Category: "permission", Type: "select", Options: []chatmodel.ACPConfigChoice{{Value: "private-permission", Name: "Permission"}}}}})
+	create(chat.UserID, chat.ProjectID, "", &chatmodel.AgentState{Status: "ready", Connected: true, Capabilities: chatmodel.AgentCapabilities{Config: true}, ConfigOptions: []chatmodel.AgentConfigOption{{ID: "permission", Category: "permission", Type: "select", Options: []chatmodel.AgentConfigChoice{{Value: "private-permission", Name: "Permission"}}}}})
 	corrupt := create(chat.UserID, chat.ProjectID, "", latest)
 	if _, err = s.db.Exec(`UPDATE acp_chat_state SET body='{' WHERE chat_id=?`, corrupt.ID); err != nil {
 		t.Fatal(err)
@@ -869,9 +869,9 @@ func TestAgentCachedModelsForHostLatestAcrossProjectsDeduplicatedAndReadOnly(t *
 	create(chat.UserID, otherProject.ID, "", cachedModelState("other-project-model"))
 	shared := cachedModelState("workspace-model")
 	shared.ConfigOptions[0].Options = append(shared.ConfigOptions[0].Options,
-		chatmodel.ACPConfigChoice{Value: "workspace-model", Name: "Duplicate"},
-		chatmodel.ACPConfigChoice{Value: "second-model", Name: "Second"})
-	shared.ConfigOptions = append([]chatmodel.ACPConfigOption{latest.ConfigOptions[0]}, shared.ConfigOptions...)
+		chatmodel.AgentConfigChoice{Value: "workspace-model", Name: "Duplicate"},
+		chatmodel.AgentConfigChoice{Value: "second-model", Name: "Second"})
+	shared.ConfigOptions = append([]chatmodel.AgentConfigOption{latest.ConfigOptions[0]}, shared.ConfigOptions...)
 	create(chat.UserID, chat.ProjectID, workspaceDir, shared)
 	want := []CachedAgentModel{
 		{Value: "workspace-model", Name: "Display workspace-model", Group: "Provider"},
@@ -937,7 +937,7 @@ func TestAgentCachedModelsForHostLatestAcrossProjectsDeduplicatedAndReadOnly(t *
 	if runner.prepared != 0 || runner.text != "" {
 		t.Fatal("只读目录运行了 Agent")
 	}
-	assertNoACPBodyTables(t, s)
+	assertNoStoredHistoryBodyTables(t, s)
 }
 
 func TestAgentCachedModelsForHostExactLegacyModelFallback(t *testing.T) {

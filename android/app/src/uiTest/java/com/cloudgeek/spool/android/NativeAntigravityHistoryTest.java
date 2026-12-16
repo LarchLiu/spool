@@ -79,7 +79,7 @@ public class NativeAntigravityHistoryTest {
             ArrayList<View> search = new ArrayList<>(); h.<NativeUi.Header>get("workspaceHeader").findViewsWithText(search, "Search history", View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION);
             assertTrue(search.isEmpty());
             value.put("local_session", false).put("can_edit", true);
-            assertTrue(NativeACPChatOperations.canFork(value, true));
+            assertTrue(NativeChatOperations.canFork(value, true));
         }
     }
 

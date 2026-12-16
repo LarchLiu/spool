@@ -296,7 +296,7 @@ func validateDSHRequest(q AgentRequest) error {
 	if q.Model != "" || q.ReasoningEffort != "" || q.PermissionMode != "" {
 		return errors.New("DSH requires dynamic configuration options")
 	}
-	return chatmodel.ValidateACPOptions(chatmodel.CodexOptions{ConfigOptions: q.ACPConfigOptions})
+	return chatmodel.ValidateAgentConfigOptions(chatmodel.CodexOptions{ConfigOptions: q.ConfigOptions})
 }
 func (r *DSHRunner) reserve(ctx context.Context, q AgentRequest) (*dshChat, context.Context, func(), error) {
 	if err := validateDSHRequest(q); err != nil {
@@ -309,7 +309,7 @@ func (r *DSHRunner) reserve(ctx context.Context, q AgentRequest) (*dshChat, cont
 	}
 	chat := r.chats[q.ChatID]
 	if chat == nil {
-		chat = &dshChat{state: chatmodel.AgentState{Status: "not_prepared", ConfigOptions: []chatmodel.ACPConfigOption{}}}
+		chat = &dshChat{state: chatmodel.AgentState{Status: "not_prepared", ConfigOptions: []chatmodel.AgentConfigOption{}}}
 		r.chats[q.ChatID] = chat
 	}
 	if chat.busy {
@@ -348,7 +348,7 @@ func (r *DSHRunner) bind(q AgentRequest, chat *dshChat, id string) error {
 		return errors.New("DSH session is active in another chat")
 	}
 	if chat.session != "" && chat.session != id {
-		chat.state = chatmodel.AgentState{ConfigOptions: []chatmodel.ACPConfigOption{}}
+		chat.state = chatmodel.AgentState{ConfigOptions: []chatmodel.AgentConfigOption{}}
 	}
 	chat.session = id
 	chat.state.NativeSessionID = id

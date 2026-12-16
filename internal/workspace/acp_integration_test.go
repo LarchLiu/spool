@@ -220,36 +220,36 @@ wait:
 	if !strings.Contains(text.String(), "Hello first tail\n") {
 		t.Fatal("public canonical reply lost", text.String())
 	}
-	expired := chatmodel.ACPConfigSettings{"expired-option-id": json.RawMessage(`"old-choice"`), "actual-speed-id": json.RawMessage(`false`)}
-	if err := s.saveACPConfigChoices(chat.ID, expired); err != nil {
+	expired := chatmodel.AgentConfigSettings{"expired-option-id": json.RawMessage(`"old-choice"`), "actual-speed-id": json.RawMessage(`false`)}
+	if err := s.saveAgentConfigChoices(chat.ID, expired); err != nil {
 		t.Fatal(err)
 	}
 	prompts := agentfixture.Count(t, fixture.Directory, "session/prompt")
 	if w := request("POST", path+"/agent", `{}`); w.Code != 200 {
 		t.Fatal("Prepare 未自动恢复失效的已保存配置", w.Code, w.Body.String())
 	}
-	if settings, err := s.acpConfigChoices(chat.ID); err != nil || len(settings) != 1 || string(settings["actual-speed-id"]) != "false" {
+	if settings, err := s.agentConfigChoices(chat.ID); err != nil || len(settings) != 1 || string(settings["actual-speed-id"]) != "false" {
 		t.Fatal("自动恢复未落库或丢失有效 false", settings, err)
 	}
 	if agentfixture.Count(t, fixture.Directory, "session/prompt") != prompts {
 		t.Fatal("Prepare 自动恢复提交了 prompt")
 	}
-	if err := s.saveACPConfigChoices(chat.ID, expired); err != nil {
+	if err := s.saveAgentConfigChoices(chat.ID, expired); err != nil {
 		t.Fatal(err)
 	}
-	if result, err := a.runTurn(ctx, chat.ID, "after clear", nil, chatmodel.CodexOptions{ConfigOptions: chatmodel.ACPConfigSettings{"actual-speed-id": json.RawMessage(`true`)}}); err != nil || result.Text != "Hello after clear tail\n" {
+	if result, err := a.runTurn(ctx, chat.ID, "after clear", nil, chatmodel.CodexOptions{ConfigOptions: chatmodel.AgentConfigSettings{"actual-speed-id": json.RawMessage(`true`)}}); err != nil || result.Text != "Hello after clear tail\n" {
 		t.Fatal("发送未自动恢复失效的已保存配置", result, err)
 	}
-	if settings, err := s.acpConfigChoices(chat.ID); err != nil || len(settings) != 1 || string(settings["actual-speed-id"]) != "false" {
+	if settings, err := s.agentConfigChoices(chat.ID); err != nil || len(settings) != 1 || string(settings["actual-speed-id"]) != "false" {
 		t.Fatal("发送自动恢复未落库", settings, err)
 	}
 	if agentfixture.Count(t, fixture.Directory, "session/prompt") != prompts+1 {
 		t.Fatal("自动恢复重复提交了 prompt")
 	}
-	if err := s.saveACPConfigChoices(chat.ID, expired); err != nil {
+	if err := s.saveAgentConfigChoices(chat.ID, expired); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.db.Exec(`CREATE TRIGGER reject_acp_recovery BEFORE INSERT ON acp_chat_config BEGIN SELECT RAISE(ABORT,'fixture storage failure'); END`); err != nil {
+	if _, err := s.db.Exec(`CREATE TRIGGER reject_acp_recovery BEFORE INSERT ON agent_chat_config BEGIN SELECT RAISE(ABORT,'fixture storage failure'); END`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := a.runTurn(ctx, chat.ID, "storage failure", nil); err == nil {
@@ -258,7 +258,7 @@ wait:
 	if agentfixture.Count(t, fixture.Directory, "session/prompt") != prompts+1 {
 		t.Fatal("配置落库失败仍提交了 prompt")
 	}
-	if settings, err := s.acpConfigChoices(chat.ID); err != nil || len(settings) != 2 {
+	if settings, err := s.agentConfigChoices(chat.ID); err != nil || len(settings) != 2 {
 		t.Fatal("失败的协调结果提前落库", settings, err)
 	}
 	if _, err := s.db.Exec(`DROP TRIGGER reject_acp_recovery`); err != nil {
@@ -267,7 +267,7 @@ wait:
 	if w := request("POST", path+"/agent/config", `{"config_options":{}}`); w.Code != 200 {
 		t.Fatal("兼容清理 API 失败", w.Code, w.Body.String())
 	}
-	if settings, err := s.acpConfigChoices(chat.ID); err != nil || len(settings) != 0 {
+	if settings, err := s.agentConfigChoices(chat.ID); err != nil || len(settings) != 0 {
 		t.Fatal("explicit empty config did not clear saved choices", settings, err)
 	}
 	before := agentfixture.Count(t, fixture.Directory, "initialize")

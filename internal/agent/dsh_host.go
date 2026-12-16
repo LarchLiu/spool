@@ -21,7 +21,7 @@ var dshVersionPattern = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-
 
 type dshHost struct {
 	cmd        *exec.Cmd
-	control    acpProcessControl // 复用进程所有权控制，与 ACP 协议无关。
+	control    agentProcessControl
 	done       chan struct{}
 	startup    *url.URL // 含 token，只留在服务端内存，不写诊断。
 	client     *dshClient

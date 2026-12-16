@@ -4,8 +4,8 @@ import { api, APIError } from "./api";
 import type { Backend, PermissionCatalog } from "./types";
 import type { MessageKey, Translator } from "./i18n";
 import { agentName, supportsAgentConfig } from "./agent-presentation";
-import { acpConfigOptions } from "./acp-config";
-import { ACPConfigOptions, ACPConfigStatus, acpPermissionLabel, type ACPConfigControls } from "./acp-agent-controls";
+import { agentConfigOptions } from "./agent-config";
+import { AgentConfigOptions, AgentConfigStatus, agentConfigPermissionLabel, type AgentConfigControls } from "./agent-config-controls";
 
 export { ApprovalCard } from "./approval-card";
 
@@ -61,7 +61,7 @@ export function usePermissionModes(
   request: PermissionRequest = permissionRequest,
 ) {
   const key = `${project}/${chatID}/${backend}`;
-  const acp = supportsAgentConfig(backend);
+  const usesAgentConfig = supportsAgentConfig(backend);
   const [result, setResult] = useState<{
     key: string;
     catalog?: PermissionCatalog;
@@ -74,7 +74,7 @@ export function usePermissionModes(
   activeKey.current = key;
   const [revision, setRevision] = useState(0);
   useEffect(() => {
-    if (!project || !enabled || acp) return;
+    if (!project || !enabled || usesAgentConfig) return;
     let cancelled = false;
     let attempt = 0;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -114,7 +114,7 @@ export function usePermissionModes(
     };
   }, [key, enabled, revision, savedMode, request]);
   const catalog = result.key === key ? result.catalog : undefined;
-  const mode = acp ? "" :
+  const mode = usesAgentConfig ? "" :
     catalog?.current ||
     (choice.key === key ? choice.mode : savedMode) ||
     catalog?.default ||
@@ -122,15 +122,15 @@ export function usePermissionModes(
   return {
     catalog,
     mode,
-    loading: !acp && !catalog && !(result.key === key && result.failed),
+    loading: !usesAgentConfig && !catalog && !(result.key === key && result.failed),
     failed: result.key === key && !!result.failed,
     saving: save.pending,
     saveError: save.key === key ? save.error : "",
     ready:
       !save.pending &&
-      (acp || !!catalog?.modes?.some((item) => item.id === mode && item.available)),
+      (usesAgentConfig || !!catalog?.modes?.some((item) => item.id === mode && item.available)),
     choose: async (mode: string) => {
-      if (acp || saving.current) return false;
+      if (usesAgentConfig || saving.current) return false;
       saving.current = true;
       setSave({ key, pending: true, error: "" });
       const params = new URLSearchParams({ project_id: project, backend });
@@ -210,7 +210,7 @@ export function PermissionPicker({
   open,
   onOpen,
   t,
-  acpConfig,
+  agentConfig,
   onConfigError = () => {},
 }: {
   backend: Backend;
@@ -219,22 +219,22 @@ export function PermissionPicker({
   open: boolean;
   onOpen: (open: boolean) => void;
   t: Translator;
-  acpConfig?: ACPConfigControls;
+  agentConfig?: AgentConfigControls;
   onConfigError?: (error: unknown) => void;
 }) {
   const root = useRef<HTMLDivElement>(null);
-  const focusACP = useRef(false);
+  const focusConfig = useRef(false);
   const [confirmBypass, setConfirmBypass] = useState(false);
   const unrestrictedMode = backend === "codex" ? "fullAccess" : backend === "claude" ? "bypassPermissions" : "";
   useEffect(() => {
     if (!open) setConfirmBypass(false);
   }, [open]);
   useEffect(() => {
-    if (!open && focusACP.current && !acpConfig?.saving) {
-      focusACP.current = false;
+    if (!open && focusConfig.current && !agentConfig?.saving) {
+      focusConfig.current = false;
       root.current?.querySelector<HTMLButtonElement>(".permission-summary")?.focus();
     }
-  }, [open, acpConfig?.saving]);
+  }, [open, agentConfig?.saving]);
   useEffect(() => {
     if (!open) return;
     const click = (event: PointerEvent) => {
@@ -253,23 +253,23 @@ export function PermissionPicker({
       document.removeEventListener("keydown", key);
     };
   }, [open]);
-  const acp = supportsAgentConfig(backend);
-  const options = acpConfig ? acpConfigOptions(backend, acpConfig.options, "permission") : [];
-  const closeACP = () => {
-    focusACP.current = true;
+  const usesAgentConfig = supportsAgentConfig(backend);
+  const options = agentConfig ? agentConfigOptions(backend, agentConfig.options, "permission") : [];
+  const closeConfig = () => {
+    focusConfig.current = true;
     onOpen(false);
   };
-  const label = acp ? acpPermissionLabel(backend, acpConfig, t) : permissionLabel(backend, value.mode, t);
+  const label = usesAgentConfig ? agentConfigPermissionLabel(backend, agentConfig, t) : permissionLabel(backend, value.mode, t);
   const Icon =
-    acp || value.mode === "ask" || value.mode === "manual"
+    usesAgentConfig || value.mode === "ask" || value.mode === "manual"
       ? ShieldQuestion
       : ShieldCheck;
   return (
     <div className="permission-picker" ref={root}>
       <button
         type="button"
-        className={`permission-summary${!acp && value.mode === unrestrictedMode ? " danger" : ""}`}
-        disabled={disabled || value.saving || acpConfig?.saving}
+        className={`permission-summary${!usesAgentConfig && value.mode === unrestrictedMode ? " danger" : ""}`}
+        disabled={disabled || value.saving || agentConfig?.saving}
         aria-label={`${t("Permissions")}: ${label}`}
         title={`${t("Permissions")}: ${label}`}
         aria-expanded={open}
@@ -289,9 +289,9 @@ export function PermissionPicker({
             {t("Permissions")}
             <small>{agentName(backend)}</small>
           </h3>
-          {acp ? acpConfig ? <>
-            <ACPConfigStatus config={acpConfig} empty={!options.length} t={t} />
-            <ACPConfigOptions config={acpConfig} options={options} backend={backend} showHeading={options.length > 1} allowDefault={false} disabled={disabled} t={t} onError={onConfigError} onChoose={closeACP} />
+          {usesAgentConfig ? agentConfig ? <>
+            <AgentConfigStatus config={agentConfig} empty={!options.length} t={t} />
+            <AgentConfigOptions config={agentConfig} options={options} backend={backend} showHeading={options.length > 1} allowDefault={false} disabled={disabled} t={t} onError={onConfigError} onChoose={closeConfig} />
           </>
             : <p>{t("Configuration not discovered yet")}</p> : <>
           {value.loading && <p>{t("Checking project permissions…")}</p>}

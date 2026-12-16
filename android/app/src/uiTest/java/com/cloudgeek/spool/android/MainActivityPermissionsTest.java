@@ -142,7 +142,7 @@ public class MainActivityPermissionsTest {
             h.io.jobs.remove(0).run(); org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
             MainActivityGoalTest.ShadowClient.response = response(200, catalog("ask", true)); h.io.run();
             assertEquals("/api/permissions?project_id=project-one&backend=codex&chat_id=chat-one", MainActivityGoalTest.ShadowClient.calls.get(0).get(1));
-            assertEquals("ask", h.<String>get("permission")); assertNull(h.<NativeAcpConfigController>get("acpConfig").directory);
+            assertEquals("ask", h.<String>get("permission")); assertNull(h.<NativeAgentConfigController>get("agentConfig").directory);
             assertTrue(MainActivityGoalTest.ShadowClient.calls.stream().noneMatch(call -> call.get(0).equals("POST")));
         }
     }

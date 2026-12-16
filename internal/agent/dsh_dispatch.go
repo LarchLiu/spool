@@ -20,7 +20,7 @@ func (r *Runner) DSHPrepare(ctx context.Context, q AgentRequest) (*chatmodel.Age
 		return nil, err
 	}
 	defer release()
-	q.acpPrepare = true
+	q.prepareOnly = true
 	return r.DSH.Prepare(ctx, q)
 }
 func (r *Runner) DSHSnapshot(id string) *chatmodel.AgentState {
@@ -35,7 +35,7 @@ func (r *Runner) DSHHistory(ctx context.Context, id string) (DSHHistory, error) 
 	}
 	return r.DSH.History(ctx, id)
 }
-func (r *Runner) DSHConfigCatalog(ctx context.Context, cwd string, settings ...chatmodel.ACPConfigSettings) ([]chatmodel.ACPConfigOption, error) {
+func (r *Runner) DSHConfigCatalog(ctx context.Context, cwd string, settings ...chatmodel.AgentConfigSettings) ([]chatmodel.AgentConfigOption, error) {
 	if r.DSH == nil {
 		return nil, errors.New("DSH adapter is unavailable")
 	}

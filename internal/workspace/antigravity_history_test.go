@@ -135,7 +135,7 @@ func TestAntigravityWorkspaceBindingAndSourceRemoval(t *testing.T) {
 	if err = s.checkAntigravityBinding(t.Context(), chat.ID); err != nil {
 		t.Fatal(err)
 	}
-	assertNoACPBodyTables(t, s)
+	assertNoStoredHistoryBodyTables(t, s)
 	if err = s.saveACPEvent(agent.ACPChatEvent{ChatID: chat.ID, RootSessionID: chat.NativeSessionID, SessionID: chat.NativeSessionID, Generation: "after-restart", EntityID: "message", TurnID: chat.Turns[0].ID, Replay: true, Event: agent.AgentEvent{Part: &chatmodel.Part{ID: "message", Kind: "text", Role: "assistant", Text: "unknown-old-secret", Replace: true}}}); err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +206,7 @@ func TestAntigravityWorkspaceCursorPermissionsAndPartial(t *testing.T) {
 	if owned, ok := s.Get(bound.ID); !ok || len(owned.Turns) != 3 {
 		t.Fatal("owned binding incorrectly inherited Local sharing", owned.History)
 	}
-	assertNoACPBodyTables(t, s)
+	assertNoStoredHistoryBodyTables(t, s)
 }
 
 func TestAntigravityWorkspaceLocalReaderRechecksProfileRoot(t *testing.T) {
@@ -267,7 +267,7 @@ func TestAntigravityWorkspaceHTTPBindDoesNotPrepare(t *testing.T) {
 	if runner.prepared != 0 || runner.text != "" {
 		t.Fatal("binding invoked agent")
 	}
-	assertNoACPBodyTables(t, s)
+	assertNoStoredHistoryBodyTables(t, s)
 	w = request("GET", "/api/chats/search?project_id="+p.ID+"&q=outside-window", "", true)
 	if w.Code != 404 || runner.prepared != 0 {
 		t.Fatal("unsupported search endpoint invoked agent", w.Code, w.Body.String())
@@ -318,7 +318,7 @@ func TestAntigravityWorkspacePersistedCanonicalRejectsUnknownSecretReplay(t *tes
 	if len(got.Turns) != 1 || got.Turns[0].Reply != " live" {
 		t.Fatal("live event blocked or old body restored", got.Turns)
 	}
-	assertNoACPBodyTables(t, reopened)
+	assertNoStoredHistoryBodyTables(t, reopened)
 }
 
 func TestAntigravityWorkspaceKnownCredentialsAreRedactedFromNativeHistory(t *testing.T) {
@@ -338,7 +338,7 @@ func TestAntigravityWorkspaceKnownCredentialsAreRedactedFromNativeHistory(t *tes
 	if !ok || view.History != nil && view.History.Error != "" || view.Turns[0].Reply != "public reply [redacted]" {
 		t.Fatalf("unsafe history=%+v", view)
 	}
-	assertNoACPBodyTables(t, s)
+	assertNoStoredHistoryBodyTables(t, s)
 	chat, err := s.bindAntigravityHistory(t.Context(), u.ID, p.ID, source.ID, view.NativeHistory.Version, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -434,7 +434,7 @@ func TestAntigravityWorkspaceChatMCPSecretsAreRedactedFromLocalAndBoundHistory(t
 	if err != nil || len(boundResources.MCPs) != len(resources.MCPs) || boundResources.Revision != resources.Revision {
 		t.Fatal("binding did not preserve source runtime selection", boundResources, err)
 	}
-	assertNoACPBodyTables(t, s)
+	assertNoStoredHistoryBodyTables(t, s)
 }
 
 func TestAntigravityWorkspaceChatMCPSecretsAreRedactedFromDiscoveredTitle(t *testing.T) {
@@ -679,7 +679,7 @@ func TestAntigravityRunTurnRefreshesPathForSameSourceLease(t *testing.T) {
 	t.Cleanup(func() { a.Close() })
 	// 先让 chatB 持有同源租约。
 	latestB, _ := s.getSession(chatB.ID)
-	releaseB, err := a.acquireACPNativeSource(latestB)
+	releaseB, err := a.acquireNativeSessionLease(latestB)
 	if err != nil {
 		t.Fatal(err)
 	}

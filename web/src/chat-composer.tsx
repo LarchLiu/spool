@@ -9,7 +9,7 @@ import { ChevronDown, Plus } from "lucide-react";
 import { AutosizeTextarea } from "./autosize-textarea";
 import { ComposerScreenshot } from "./composer-screenshot";
 import { AgentModelMenu } from "./agent-model-menu";
-import { acpModelLabel } from "./acp-agent-controls";
+import { agentConfigModelLabel } from "./agent-config-controls";
 import { AgentIcon } from "./agent-icon";
 import { supportsAgentConfig } from "./agent-presentation";
 import { effortLabel, type Translator } from "./i18n";
@@ -149,12 +149,12 @@ export function ComposerModelPicker({
     };
   }, [open, onOpen]);
   const { selection, t } = props;
-  const acp = supportsAgentConfig(selection.backend);
-  const model = !acp ? props.agents
+  const usesAgentConfig = supportsAgentConfig(selection.backend);
+  const model = !usesAgentConfig ? props.agents
     .find((a) => a.backend === selection.backend)
     ?.catalog.models?.find((m) => m.model === selection.model) : undefined;
-  const name = acp ? acpModelLabel(props.acpConfig, t, selection.backend) : model?.displayName || selection.model || t("CLI default");
-  const effort = !acp && selection.effort ? effortLabel(selection.effort, t) : "";
+  const name = usesAgentConfig ? agentConfigModelLabel(props.agentConfig, t, selection.backend) : model?.displayName || selection.model || t("CLI default");
+  const effort = !usesAgentConfig && selection.effort ? effortLabel(selection.effort, t) : "";
   return (
     <div className="model-picker" ref={root}>
       <button
@@ -163,7 +163,7 @@ export function ComposerModelPicker({
         aria-label={t("Choose agent and model")}
         title={`${name}${effort ? ` · ${effort}` : ""}`}
         aria-expanded={open}
-        disabled={disabled || props.acpConfig?.saving}
+        disabled={disabled || props.agentConfig?.saving}
         onClick={() => onOpen(!open)}
       >
         <AgentIcon backend={selection.backend} size={14} />

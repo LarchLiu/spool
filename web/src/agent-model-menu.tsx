@@ -10,10 +10,10 @@ import {
 } from "./model-selection";
 import { AgentIcon } from "./agent-icon";
 import { agentName, availableAgent, supportsAgentConfig } from "./agent-presentation";
-import { ACPAgentControls, ACPThinkingControls, acpModelOptions, agentConfigDefaultLabel, type ACPConfigControls } from "./acp-agent-controls";
+import { AgentModelControls, AgentThinkingControls, agentConfigModelOptions, agentConfigDefaultLabel, type AgentConfigControls } from "./agent-config-controls";
 import { ModelEffort } from "./model-effort";
-import { useACPConfigPreview, type ACPConfigPreview } from "./use-acp-config";
-import { acpConfigSection } from "./acp-config";
+import { useAgentConfigPreview, type AgentConfigPreview } from "./use-agent-config";
+import { agentConfigSection } from "./agent-config";
 
 type AgentMenuItem = Pick<Agent, "backend" | "catalog" | "enabled" | "installed" | "display_name"> & Partial<Pick<Agent, "capabilities" | "version" | "config_revision">>;
 
@@ -29,8 +29,8 @@ export function AgentModelMenu({
   t,
   onChange,
   inline = false,
-  acpConfig,
-  acpPreview,
+  agentConfig,
+  agentConfigPreview,
   onConfigError = () => {},
 }: {
   agents: AgentMenuItem[];
@@ -40,8 +40,8 @@ export function AgentModelMenu({
   memory?: ModelSelectionMemory;
   t: Translator;
   onChange: (selection: ModelSelection) => void;
-  acpConfig?: ACPConfigControls;
-  acpPreview?: ACPConfigPreview;
+  agentConfig?: AgentConfigControls;
+  agentConfigPreview?: AgentConfigPreview;
   onConfigError?: (error: unknown) => void;
 }) {
   const localMemory = useRef(new ModelSelectionMemory());
@@ -94,17 +94,17 @@ export function AgentModelMenu({
     if (listRef.current) listRef.current.scrollTop = 0;
   };
   const activeAvailable = activeAgent ? isAvailable(activeAgent) : false;
-  const activeACP = activeAgent ? supportsAgentConfig(activeAgent.backend) : false;
-  const previewConfig = useACPConfigPreview(
-    activeAvailable && activeACP && activeAgent.backend !== selection?.backend ? acpPreview : undefined,
+  const activeConfigurableAgent = activeAgent ? supportsAgentConfig(activeAgent.backend) : false;
+  const previewConfig = useAgentConfigPreview(
+    activeAvailable && activeConfigurableAgent && activeAgent.backend !== selection?.backend ? agentConfigPreview : undefined,
     activeAgent,
     () => change({ backend: activeAgent!.backend, model: "", effort: "" }),
   );
-  const visibleConfig = activeAgent?.backend === selection?.backend ? acpConfig : previewConfig;
-  const activeModels = !activeAgent || activeACP ? [] : [...(activeAgent.catalog.models || [])];
+  const visibleConfig = activeAgent?.backend === selection?.backend ? agentConfig : previewConfig;
+  const activeModels = !activeAgent || activeConfigurableAgent ? [] : [...(activeAgent.catalog.models || [])];
   if (
     activeAgent &&
-    !activeACP &&
+    !activeConfigurableAgent &&
     activeAgent.backend === selection?.backend &&
     selection.model &&
     !activeModels.some((entry) => entry.model === selection.model)
@@ -189,16 +189,16 @@ export function AgentModelMenu({
                 </span>
                 <small>{activeStatus}</small>
               </h3>
-              {(activeACP &&
+              {(activeConfigurableAgent &&
                 visibleConfig &&
-                acpModelOptions(activeAgent.backend, visibleConfig.options).length > 0
+                agentConfigModelOptions(activeAgent.backend, visibleConfig.options).length > 0
                 ? []
                 : activeModels.length
                 ? activeModels
                 : [
                     {
                       model: "",
-                      displayName: activeACP ? agentConfigDefaultLabel(activeAgent.backend, t) : t("CLI default"),
+                      displayName: activeConfigurableAgent ? agentConfigDefaultLabel(activeAgent.backend, t) : t("CLI default"),
                       description: "",
                       summary: undefined,
                     },
@@ -206,7 +206,7 @@ export function AgentModelMenu({
               ).map((entry) => {
                 const active =
                   activeAgent.backend === selection?.backend &&
-                  (activeACP || entry.model === selection.model);
+                  (activeConfigurableAgent || entry.model === selection.model);
                 return (
                   <button
                     type="button"
@@ -218,23 +218,23 @@ export function AgentModelMenu({
                     disabled={!activeAvailable}
                     onClick={() => {
                       if (!isAvailable(activeAgent)) return;
-                      if (activeACP && currentBackend === activeAgent.backend && activeAgent.backend !== selection?.backend) {
+                      if (activeConfigurableAgent && currentBackend === activeAgent.backend && activeAgent.backend !== selection?.backend) {
                         change({ backend: activeAgent.backend, model: "", effort: "" });
                         return;
                       }
-                      if (activeACP && visibleConfig) {
+                      if (activeConfigurableAgent && visibleConfig) {
                         // 正常 Agent default 仅撤销模型分区，不清权限或远端设置。
                         const values = visibleConfig.draftValues || visibleConfig.choices;
                         visibleConfig.resetDraft([...new Set([...(visibleConfig.draftIDs || []), ...Object.keys(values)])].filter(id => {
                           const option = visibleConfig.options.find(option => option.id === id);
-                          return (visibleConfig.draftSections?.[id] || (option && acpConfigSection(activeAgent.backend, option))) !== "permission";
+                          return (visibleConfig.draftSections?.[id] || (option && agentConfigSection(activeAgent.backend, option))) !== "permission";
                         }));
                         if (activeAgent.backend !== selection?.backend && !visibleConfig.isPreview)
                           change({ backend: activeAgent.backend, model: "", effort: "" });
                         return;
                       }
                       change(
-                        activeACP
+                        activeConfigurableAgent
                           ? { backend: activeAgent.backend, model: "", effort: "" }
                           : selections.choose(activeAgent, entry.model),
                       );
@@ -251,8 +251,8 @@ export function AgentModelMenu({
                   </button>
                 );
               })}
-              {activeACP && visibleConfig && (
-                <ACPAgentControls
+              {activeConfigurableAgent && visibleConfig && (
+                <AgentModelControls
                   config={visibleConfig}
                   backend={activeAgent.backend}
                   disabled={!activeAvailable}
@@ -264,7 +264,7 @@ export function AgentModelMenu({
           )}
         </div>
       </div>
-      {selection && supportsAgentConfig(selection.backend) && acpConfig && <ACPThinkingControls config={acpConfig} backend={selection.backend}
+      {selection && supportsAgentConfig(selection.backend) && agentConfig && <AgentThinkingControls config={agentConfig} backend={selection.backend}
         disabled={!agent || !availableAgent(agent) || !!currentBackend && currentBackend !== selection.backend} t={t} onError={onConfigError} />}
       {selection && !supportsAgentConfig(selection.backend) && (levels.length ? (
         <div className="model-effort">

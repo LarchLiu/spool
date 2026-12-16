@@ -44,7 +44,7 @@ final class NativeModelSelection {
 
     static NativeModelSelection chat(JSONArray agents, JSONObject chat) {
         String backend = chat.optString("backend"), id = chat.optString("model");
-        // ACP 配置来自 Agent 设置，不采用旧聊天的兼容字段。
+        // 动态配置来自 Agent 设置，不采用旧聊天的兼容字段。
         if (NativeAgentPresentation.supportsAgentConfig(backend)) return new NativeModelSelection(backend, "", "");
         for (int i = 0; i < agents.length(); i++) {
             JSONObject agent = agents.optJSONObject(i);

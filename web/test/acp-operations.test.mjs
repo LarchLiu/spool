@@ -67,7 +67,7 @@ test("配置保存导航取消会释放入口，旧请求不能覆盖新请求�
   const { page, url } = await browserFixture(context, `
     import {createElement as h, useState} from "react";
     import {createRoot} from "react-dom/client";
-    import {useACPConfig} from "/src/use-acp-config.ts";
+    import {useAgentConfig} from "/src/use-agent-config.ts";
     import {ChatTitleMenu} from "/src/chat-title-menu.tsx";
     import {chatAgentControl} from "/src/agent-presentation.ts";
     const option = {id:"model",name:"Model",type:"select",current_value:"initial",options:[{value:"initial",name:"Initial"},{value:"next",name:"Next"}]};
@@ -83,7 +83,7 @@ test("配置保存导航取消会释放入口，旧请求不能覆盖新请求�
       const [context,setContext]=useState({chatID:"a",enabled:true,connected:true,projectRevision:"project-a",path:"/work/a",agentRevision:"profile-a"});
       const [state,setState]=useState(initial), [draft,setDraft]=useState();
       window.configure = patch => setContext(old=>({...old,...patch}));
-      const config=useACPConfig({scope:"account/server",executionScope:JSON.stringify([context.projectRevision,context.path]),projectID:"project",chatID:context.chatID,
+      const config=useAgentConfig({scope:"account/server",executionScope:JSON.stringify([context.projectRevision,context.path]),projectID:"project",chatID:context.chatID,
         backend:"acp:antigravity",enabled:context.enabled,agent:{version:"v1",config_revision:context.agentRevision,capabilities:{config_catalog:true}},
         state:context.connected?state:undefined,selection:draft,onDraft:setDraft,onState:setState,request});
       const local={id:"local",backend:"acp:antigravity",local_session:true,agent_state:{capabilities:{rename:true,fork:true}}};

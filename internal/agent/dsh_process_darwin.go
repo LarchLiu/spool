@@ -4,7 +4,7 @@ package agent
 
 import "os/exec"
 
-func configureDSHCommand(cmd *exec.Cmd) (acpProcessControl, error) {
+func configureDSHCommand(cmd *exec.Cmd) (agentProcessControl, error) {
 	configureAgentEnvironment(cmd)
 	return configureAgentGroupCommand(cmd)
 }

@@ -94,9 +94,9 @@ public class MainActivityChatManagementTest {
             seed(h, "acp:antigravity"); h.set("backend", "acp:antigravity");
             h.set("agents", new JSONArray("[{backend:'acp:antigravity',enabled:true,installed:true,capabilities:{}}]"));
             h.<JSONObject>get("chat").put("can_edit", true).put("agent_state", new JSONObject("{status:'failed',connected:false,capabilities:{config:true},config_options:[]}"));
-            NativeAcpConfigController controller = h.get("acpConfig");
+            NativeAgentConfigController controller = h.get("agentConfig");
             Object draft = org.robolectric.util.ReflectionHelpers.callInstanceMethod(h.activity, "draft");
-            NativeAcpConfigController.DraftChoices store = org.robolectric.util.ReflectionHelpers.getField(draft, "acp");
+            NativeAgentConfigController.DraftChoices store = org.robolectric.util.ReflectionHelpers.getField(draft, "agentConfig");
             store.adopt(controller.draftScope(), controller.draftScope(), new JSONObject("{flag:false}"));
             h.composer().input.setText("Keep pending caption"); h.call("updateComposer"); assertTrue(controller.pending());
             h.<NativeUi.Header>get("workspaceHeader").titleAction.performClick(); NativeChatMenu menu = h.get("chatMenu");

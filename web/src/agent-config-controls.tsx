@@ -1,12 +1,12 @@
 import { Check } from "lucide-react";
-import type { ACPConfigCatalog, ACPConfigOption } from "./types";
+import type { AgentConfigCatalog, AgentConfigOption } from "./types";
 import type { Translator } from "./i18n";
-import { acpConfigCategory, acpConfigOptions, acpConfigSection, acpConfigValue } from "./acp-config";
+import { agentConfigCategory, agentConfigOptions, agentConfigSection, agentConfigValue } from "./agent-config";
 import { ModelEffort } from "./model-effort";
 
-export type ACPConfigControls = {
-  source: ACPConfigCatalog["source"];
-  options: ACPConfigOption[];
+export type AgentConfigControls = {
+  source: AgentConfigCatalog["source"];
+  options: AgentConfigOption[];
   choices: Record<string, string | boolean>;
   editable: boolean;
   localBaseline?: boolean;
@@ -24,44 +24,44 @@ export type ACPConfigControls = {
   resetDraft: (ids?: string | readonly string[]) => void;
   retry: () => void;
 };
-function optionValue(config: ACPConfigControls, option: ACPConfigOption) {
+function optionValue(config: AgentConfigControls, option: AgentConfigOption) {
   const pending = config.choices[option.id];
   const validPending = option.type === "boolean" ? typeof pending === "boolean" : option.options?.some(choice => choice.value === pending);
-  return validPending ? pending : acpConfigValue(option, config.source);
+  return validPending ? pending : agentConfigValue(option, config.source);
 }
-function valueLabel(option: ACPConfigOption, value: string | boolean | null, t: Translator, emptyLabel = t("Agent default")): string {
+function valueLabel(option: AgentConfigOption, value: string | boolean | null, t: Translator, emptyLabel = t("Agent default")): string {
   if (value === null) return emptyLabel;
   if (option.type === "boolean" && typeof value === "boolean") return t(value ? "On" : "Off");
   return option.options?.find(choice => choice.value === value)?.name || t("Unknown: {value}", { value: String(value) });
 }
-function optionLabel(config: ACPConfigControls, option: ACPConfigOption | undefined, t: Translator, emptyLabel = t("Agent default")) {
+function optionLabel(config: AgentConfigControls, option: AgentConfigOption | undefined, t: Translator, emptyLabel = t("Agent default")) {
   return option ? valueLabel(option, optionValue(config, option), t, emptyLabel) : emptyLabel;
 }
-function confirmedTitle(config: ACPConfigControls, option: ACPConfigOption, t: Translator) {
+function confirmedTitle(config: AgentConfigControls, option: AgentConfigOption, t: Translator) {
   return config.source === "confirmed" && Object.hasOwn(config.choices, option.id)
     ? t("Confirmed: {value}", { value: valueLabel(option, option.current_value, t) }) : undefined;
 }
-export function acpModelOptions(backend: string, options: ACPConfigOption[]) {
-  return options.filter(option => acpConfigCategory(backend, option) === "model" &&
+export function agentConfigModelOptions(backend: string, options: AgentConfigOption[]) {
+  return options.filter(option => agentConfigCategory(backend, option) === "model" &&
     (option.type === "boolean" || option.type === "select" && (!!option.options?.length || typeof option.current_value === "string")));
 }
 export function agentConfigDefaultLabel(backend: string, t: Translator) {
   return t(backend === "deepseek-harness" ? "Default" : "Agent default");
 }
-export function acpModelLabel(config: ACPConfigControls | undefined, t: Translator, backend = "") {
+export function agentConfigModelLabel(config: AgentConfigControls | undefined, t: Translator, backend = "") {
   const fallback = agentConfigDefaultLabel(backend, t);
-  return config ? optionLabel(config, config.options.find(item => acpConfigCategory(backend, item) === "model"), t, fallback) : fallback;
+  return config ? optionLabel(config, config.options.find(item => agentConfigCategory(backend, item) === "model"), t, fallback) : fallback;
 }
-export function acpPermissionLabel(backend: string, config: ACPConfigControls | undefined, t: Translator) {
+export function agentConfigPermissionLabel(backend: string, config: AgentConfigControls | undefined, t: Translator) {
   if (!config) return t("Default");
-  const options = acpConfigOptions(backend, config.options, "permission");
+  const options = agentConfigOptions(backend, config.options, "permission");
   const pending = options.find(option => Object.hasOwn(config.choices, option.id) && (option.type === "boolean"
     ? typeof config.choices[option.id] === "boolean" : option.options?.some(choice => choice.value === config.choices[option.id])));
   return optionLabel(config, pending || options[0], t, t("Default"));
 }
 
-export function ACPConfigStatus({ config, empty, t }: {
-  config: ACPConfigControls; empty: boolean; t: Translator;
+export function AgentConfigStatus({ config, empty, t }: {
+  config: AgentConfigControls; empty: boolean; t: Translator;
 }) {
   return <>
     {config.loading && <p role="status">{t("Loading agent settings…")}</p>}
@@ -72,8 +72,8 @@ export function ACPConfigStatus({ config, empty, t }: {
 }
 
 // 复用原生行的几何样式，保留 Agent 的真实配置 ID、分类与 radio 语义。
-export function ACPConfigOptions({ config, options = config.options, backend = "", showHeading = true, showUnknown = true, allowDefault = true, rowStyle = "permission", disabled = false, t, onError, onChoose }: {
-  config: ACPConfigControls; options?: ACPConfigOption[]; backend?: string;
+export function AgentConfigOptions({ config, options = config.options, backend = "", showHeading = true, showUnknown = true, allowDefault = true, rowStyle = "permission", disabled = false, t, onError, onChoose }: {
+  config: AgentConfigControls; options?: AgentConfigOption[]; backend?: string;
   showHeading?: boolean; showUnknown?: boolean; allowDefault?: boolean;
   rowStyle?: "permission" | "model"; disabled?: boolean; t: Translator;
   onError: (error: unknown) => void; onChoose?: () => void;
@@ -94,7 +94,7 @@ export function ACPConfigOptions({ config, options = config.options, backend = "
       const missingBaseline = confirmed && !choices.some(choice => choice.value === option.current_value);
       const canReset = !disabled && !config.saving && (config.editable || Object.hasOwn(config.choices, option.id));
       const groups = [...new Set(choices.map(choice => choice.group || ""))];
-      return <div key={option.id} className="acp-config-section" role="group" aria-label={option.name} title={confirmedTitle(config, option, t)} data-config-id={option.id} data-category={acpConfigCategory(backend, option)}>
+      return <div key={option.id} className="agent-config-section" role="group" aria-label={option.name} title={confirmedTitle(config, option, t)} data-config-id={option.id} data-category={agentConfigCategory(backend, option)}>
         {showHeading && <h3 title={option.description}>{option.name}</h3>}
         {config.invalidDraftIDs?.includes(option.id) && <p role="alert">{option.name}: {valueLabel(option, config.draftValues?.[option.id] ?? config.choices[option.id], t)}</p>}
         <div role="radiogroup" aria-label={option.name} onKeyDown={event => {
@@ -129,29 +129,29 @@ export function ACPConfigOptions({ config, options = config.options, backend = "
   </>;
 }
 
-export function ACPAgentControls({ config, backend = "", disabled = false, t, onError }: {
-  config: ACPConfigControls; backend?: string; disabled?: boolean; t: Translator; onError: (error: unknown) => void;
+export function AgentModelControls({ config, backend = "", disabled = false, t, onError }: {
+  config: AgentConfigControls; backend?: string; disabled?: boolean; t: Translator; onError: (error: unknown) => void;
 }) {
-  const options = acpConfigOptions(backend, config.options, "model");
-  const models = acpModelOptions(backend, options);
-  const primary = options.filter(option => acpConfigSection(backend, option) === "model" && !["model", "thought_level"].includes(acpConfigCategory(backend, option)));
-  const other = options.filter(option => acpConfigSection(backend, option) === "other" && (option.type === "select" || option.type === "boolean"));
+  const options = agentConfigOptions(backend, config.options, "model");
+  const models = agentConfigModelOptions(backend, options);
+  const primary = options.filter(option => agentConfigSection(backend, option) === "model" && !["model", "thought_level"].includes(agentConfigCategory(backend, option)));
+  const other = options.filter(option => agentConfigSection(backend, option) === "other" && (option.type === "select" || option.type === "boolean"));
   return <>
-    <ACPConfigStatus config={config} empty={!options.length} t={t} />
-    <ACPConfigOptions config={config} options={models} backend={backend} rowStyle="model" showHeading={models.length > 1} disabled={disabled} t={t} onError={onError} />
-    <ACPConfigOptions config={config} options={primary} backend={backend} disabled={disabled} t={t} onError={onError} />
+    <AgentConfigStatus config={config} empty={!options.length} t={t} />
+    <AgentConfigOptions config={config} options={models} backend={backend} rowStyle="model" showHeading={models.length > 1} disabled={disabled} t={t} onError={onError} />
+    <AgentConfigOptions config={config} options={primary} backend={backend} disabled={disabled} t={t} onError={onError} />
     {!!other.length && <div role="group" aria-label={t("Other settings")}>
       <h3>{t("Other settings")}</h3>
-      <ACPConfigOptions config={config} options={other} backend={backend} disabled={disabled} t={t} onError={onError} />
+      <AgentConfigOptions config={config} options={other} backend={backend} disabled={disabled} t={t} onError={onError} />
     </div>}
   </>;
 }
 
 // 思考等级位于 Agent 滚动列表外，不套用原生枚举，也不重排目录。
-export function ACPThinkingControls({ config, backend, disabled = false, t, onError }: {
-  config: ACPConfigControls; backend: string; disabled?: boolean; t: Translator; onError: (error: unknown) => void;
+export function AgentThinkingControls({ config, backend, disabled = false, t, onError }: {
+  config: AgentConfigControls; backend: string; disabled?: boolean; t: Translator; onError: (error: unknown) => void;
 }) {
-  return <>{config.options.filter(option => acpConfigCategory(backend, option) === "thought_level").map(option => {
+  return <>{config.options.filter(option => agentConfigCategory(backend, option) === "thought_level").map(option => {
     if (option.type !== "select" && option.type !== "boolean") return null;
     const choices = option.options || [];
     const value = optionValue(config, option);
@@ -178,7 +178,7 @@ export function ACPThinkingControls({ config, backend, disabled = false, t, onEr
           }} />
       </> : <>
         <strong className="effort-heading" title={confirmedTitle(config, option, t)}>{label}</strong>
-        <ACPConfigOptions config={config} options={[option]} backend={backend} rowStyle="model" showHeading={false} showUnknown={false} disabled={disabled} t={t} onError={onError} />
+        <AgentConfigOptions config={config} options={[option]} backend={backend} rowStyle="model" showHeading={false} showUnknown={false} disabled={disabled} t={t} onError={onError} />
       </>}
     </div>;
   })}</>;

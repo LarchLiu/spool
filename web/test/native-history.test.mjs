@@ -84,10 +84,10 @@ test("窄屏仅异常历史提示，无常驻来源标签或Connect，不搜索�
   const id = "virtual:native-history";
   const fixture = `import '/src/style.css'; import {createElement as h,useState} from 'react'; import {createRoot} from 'react-dom/client';
     import {NativeHistoryNotice} from '/src/native-history-notice.tsx';
-    import {useACPLibrary} from '/src/use-acp-library.ts'; import {libraryMCPTransportCatalog} from '/src/chat-library.ts';
+    import {useAgentLibrary} from '/src/use-agent-library.ts'; import {libraryMCPTransportCatalog} from '/src/chat-library.ts';
     function App(){const [chat,setChat]=useState(${JSON.stringify(chat)}),[enabled,enable]=useState(false);
       window.setHistoryStatus=status=>setChat({...chat,native_history:{...chat.native_history,status}});
-      const library=useACPLibrary('account','project','','acp:antigravity',enabled), catalog=libraryMCPTransportCatalog(library.catalog?.library,'acp:antigravity','Unsupported transport',{library_mcp:true});
+      const library=useAgentLibrary('account','project','','acp:antigravity',enabled), catalog=libraryMCPTransportCatalog(library.catalog?.library,'acp:antigravity','Unsupported transport',{library_mcp:true});
       return h('div',{}, h('button',{onClick:()=>enable(true)},'Enable Library'),
       h('output',{'data-testid':'library'},JSON.stringify(catalog?.mcps.map(item=>({id:item.id,enabled:item.enabled})))),
       h(NativeHistoryNotice,{chat,t:key=>key}),

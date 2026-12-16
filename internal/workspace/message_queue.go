@@ -117,7 +117,7 @@ func (a *App) queueWhileRunningContext(ctx context.Context, chat chatmodel.Sessi
 	if err := validateGoalInput(input); err != nil {
 		return true, err
 	}
-	if err := a.validateACPInput(chat, input, options); err != nil {
+	if err := a.validateAgentInput(chat, input, options); err != nil {
 		return true, err
 	}
 	command := runningMessageIsCommand(input.Message)
@@ -393,8 +393,8 @@ func inheritQueuedPermission(chat chatmodel.Session, input messageInput) message
 }
 
 func queuedMessageNeedsEdit(err error) bool {
-	var acpErr acpInputError
-	return isKanbanReferenceError(err) || errors.Is(err, errQueuedCommandUnavailable) || errors.Is(err, errQueuedCommandAdmission) || errors.As(err, &acpErr)
+	var inputErr agentInputError
+	return isKanbanReferenceError(err) || errors.Is(err, errQueuedCommandUnavailable) || errors.Is(err, errQueuedCommandAdmission) || errors.As(err, &inputErr)
 }
 
 // startQueued sends the oldest deliverable entry. Keep invalid references in
@@ -760,7 +760,7 @@ func (a *App) deliverWhileRunning(ctx context.Context, chat chatmodel.Session, i
 	if err := validateMessage(input.Message, len(input.files)); err != nil {
 		return true, err
 	}
-	if err := a.validateACPInput(chat, input, options); err != nil {
+	if err := a.validateAgentInput(chat, input, options); err != nil {
 		return true, err
 	}
 	command := runningMessageIsCommand(input.Message)

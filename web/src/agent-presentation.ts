@@ -76,7 +76,7 @@ export function turnForkRequest(chat: Chat, turn: Turn) {
   if (supportsAgentConfig(chat.backend)) return { backend: chat.backend, ...(turnForkMode(chat, turn) === "reply" ? { turn_id: turn.id } : {}) };
   return { backend: chat.backend, model: chat.model || "", reasoning_effort: chat.reasoning_effort || "", turn_id: turn.id };
 }
-// ACP 配置由 Agent settings 管理，不能把旧 composer 选择作为新一轮配置回传。
+// 动态配置由 Agent settings 管理，不能把旧 composer 选择作为新一轮配置回传。
 export function nativeMessageOptions(backend: Backend, model: string, effort: string, permissionMode: string): {
   model?: string; reasoning_effort?: string; permission_mode?: string;
 } {

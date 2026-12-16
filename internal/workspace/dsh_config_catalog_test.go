@@ -14,12 +14,12 @@ import (
 
 type draftDSHRunner struct {
 	workspaceDSHRunner
-	catalogDraft chatmodel.ACPConfigSettings
+	catalogDraft chatmodel.AgentConfigSettings
 	prepared     agent.AgentRequest
 	invalid      []string
 }
 
-func (r *draftDSHRunner) DSHConfigCatalog(_ context.Context, _ string, settings ...chatmodel.ACPConfigSettings) ([]chatmodel.ACPConfigOption, error) {
+func (r *draftDSHRunner) DSHConfigCatalog(_ context.Context, _ string, settings ...chatmodel.AgentConfigSettings) ([]chatmodel.AgentConfigOption, error) {
 	model := "alpha"
 	if len(settings) > 0 {
 		r.catalogDraft = settings[0]
@@ -27,20 +27,20 @@ func (r *draftDSHRunner) DSHConfigCatalog(_ context.Context, _ string, settings 
 			_ = json.Unmarshal(raw, &model)
 		}
 	}
-	options := []chatmodel.ACPConfigOption{{ID: "model", Name: "Model", Category: "model", Type: "select", CurrentValue: model,
-		Options: []chatmodel.ACPConfigChoice{{Value: "alpha", Name: "Alpha"}, {Value: "beta", Name: "Beta"}, {Value: "plain", Name: "Plain"}}}}
+	options := []chatmodel.AgentConfigOption{{ID: "model", Name: "Model", Category: "model", Type: "select", CurrentValue: model,
+		Options: []chatmodel.AgentConfigChoice{{Value: "alpha", Name: "Alpha"}, {Value: "beta", Name: "Beta"}, {Value: "plain", Name: "Plain"}}}}
 	if model != "plain" {
-		options = append(options, chatmodel.ACPConfigOption{ID: "reasoning_effort", Name: "Reasoning", Category: "thought_level", Type: "select", CurrentValue: model + "-effort",
-			Options: []chatmodel.ACPConfigChoice{{Value: "", Name: "Default"}, {Value: model + "-effort", Name: model + " reasoning"}}})
+		options = append(options, chatmodel.AgentConfigOption{ID: "reasoning_effort", Name: "Reasoning", Category: "thought_level", Type: "select", CurrentValue: model + "-effort",
+			Options: []chatmodel.AgentConfigChoice{{Value: "", Name: "Default"}, {Value: model + "-effort", Name: model + " reasoning"}}})
 	}
 	return options, nil
 }
 
 func (r *draftDSHRunner) DSHPrepare(ctx context.Context, request agent.AgentRequest) (*chatmodel.AgentState, error) {
 	r.prepared = request
-	if request.ReconcileACPConfig != nil {
-		callback := request.ReconcileACPConfig
-		request.ReconcileACPConfig = func(ctx context.Context, _ []string) error { return callback(ctx, r.invalid) }
+	if request.ReconcileConfig != nil {
+		callback := request.ReconcileConfig
+		request.ReconcileConfig = func(ctx context.Context, _ []string) error { return callback(ctx, r.invalid) }
 	}
 	return r.workspaceDSHRunner.DSHPrepare(ctx, request)
 }
@@ -53,7 +53,7 @@ func TestDSHCatalogDraftModelKeepsSourceScopeAndDoesNotPrepare(t *testing.T) {
 	t.Cleanup(func() { app.Close() })
 	cookie, _ := loginRequest(t, app, "dsh-owner")
 	path := "/api/agents/config?project_id=" + chat.ProjectID + "&backend=" + string(chat.Backend)
-	get := func(suffix string, status int) acpConfigCatalog {
+	get := func(suffix string, status int) agentConfigCatalog {
 		t.Helper()
 		r := localRequest("GET", path+suffix, nil)
 		r.AddCookie(cookie)
@@ -63,7 +63,7 @@ func TestDSHCatalogDraftModelKeepsSourceScopeAndDoesNotPrepare(t *testing.T) {
 		if w.Code != status {
 			t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
 		}
-		var result acpConfigCatalog
+		var result agentConfigCatalog
 		if status == 200 && json.Unmarshal(w.Body.Bytes(), &result) != nil {
 			t.Fatal(w.Body.String())
 		}
@@ -71,7 +71,7 @@ func TestDSHCatalogDraftModelKeepsSourceScopeAndDoesNotPrepare(t *testing.T) {
 	}
 	first := get("", 200)
 	for _, model := range []string{"beta", "plain"} {
-		encoded, _ := json.Marshal(chatmodel.ACPConfigSettings{"model": json.RawMessage(`"` + model + `"`), "reasoning_effort": json.RawMessage(`"obsolete"`)})
+		encoded, _ := json.Marshal(chatmodel.AgentConfigSettings{"model": json.RawMessage(`"` + model + `"`), "reasoning_effort": json.RawMessage(`"obsolete"`)})
 		catalog := get("&config_options="+url.QueryEscape(string(encoded)), 200)
 		if catalog.Scope != first.Scope || catalog.Source != "candidate" || catalog.ConfigOptions[0].CurrentValue != nil {
 			t.Fatalf("draft changed source identity: %+v", catalog)
@@ -100,8 +100,8 @@ func TestDSHCatalogDraftModelKeepsSourceScopeAndDoesNotPrepare(t *testing.T) {
 func TestDSHConfigurePreservesDefaultsAndPersistsReconciledEffort(t *testing.T) {
 	s := testStore(t)
 	chat := dshWorkspaceChat(t, s)
-	saved := chatmodel.ACPConfigSettings{"model": json.RawMessage(`"alpha"`), "reasoning_effort": json.RawMessage(`"alpha-effort"`)}
-	if err := s.saveACPConfigChoices(chat.ID, saved); err != nil {
+	saved := chatmodel.AgentConfigSettings{"model": json.RawMessage(`"alpha"`), "reasoning_effort": json.RawMessage(`"alpha-effort"`)}
+	if err := s.saveAgentConfigChoices(chat.ID, saved); err != nil {
 		t.Fatal(err)
 	}
 	runner := &draftDSHRunner{invalid: []string{"reasoning_effort"}}
@@ -118,10 +118,10 @@ func TestDSHConfigurePreservesDefaultsAndPersistsReconciledEffort(t *testing.T) 
 	if w.Code != 200 {
 		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
 	}
-	if len(runner.prepared.ACPConfigOptions) != 1 || len(runner.prepared.ACPConfigDefaults) != 2 || runner.prepared.ReconcileACPConfig == nil {
+	if len(runner.prepared.ConfigOptions) != 1 || len(runner.prepared.ConfigDefaults) != 2 || runner.prepared.ReconcileConfig == nil {
 		t.Fatalf("lost explicit/default boundary: %+v", runner.prepared)
 	}
-	got, err := s.acpConfigChoices(chat.ID)
+	got, err := s.agentConfigChoices(chat.ID)
 	if err != nil || len(got) != 1 || string(got["model"]) != `"beta"` {
 		t.Fatalf("saved=%v err=%v", got, err)
 	}

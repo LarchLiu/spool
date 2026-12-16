@@ -22,8 +22,8 @@ func (a *App) installACPChat(chat string, identity authIdentity) error {
 	if !ok {
 		return errors.New("ACP host is unavailable")
 	}
-	a.acpMu.Lock()
-	defer a.acpMu.Unlock()
+	a.agentMu.Lock()
+	defer a.agentMu.Unlock()
 	if a.acpHooked == nil {
 		a.acpHooked = map[string]bool{}
 		a.acpAdmissions = map[string]authIdentity{}
@@ -35,7 +35,7 @@ func (a *App) installACPChat(chat string, identity authIdentity) error {
 	}
 	if err := host.SetChatHooks(chat, agent.ACPChatHooks{
 		OnEvent: func(ctx context.Context, event agent.ACPChatEvent) error {
-			a.acpMu.Lock()
+			a.agentMu.Lock()
 			if a.acpSources[chat] == nil {
 				a.acpSources[chat] = map[string]authIdentity{}
 			}
@@ -47,7 +47,7 @@ func (a *App) installACPChat(chat string, identity authIdentity) error {
 				}
 				a.acpSources[chat][event.Generation] = a.acpAdmissions[chat]
 			}
-			a.acpMu.Unlock()
+			a.agentMu.Unlock()
 			if err := a.store.saveACPEvent(event); err != nil {
 				return err
 			}
@@ -97,7 +97,7 @@ func (a *App) acpAgentResponse(w http.ResponseWriter, r *http.Request, identity 
 	if r.Method == http.MethodGet && action == "agent" {
 		state := chat.AgentState
 		if state == nil {
-			state = &chatmodel.AgentState{Status: "not_prepared", ConfigOptions: []chatmodel.ACPConfigOption{}}
+			state = &chatmodel.AgentState{Status: "not_prepared", ConfigOptions: []chatmodel.AgentConfigOption{}}
 		}
 		apiJSON(w, 200, state)
 		return
@@ -107,7 +107,7 @@ func (a *App) acpAgentResponse(w http.ResponseWriter, r *http.Request, identity 
 		return
 	}
 	var input struct {
-		ConfigOptions chatmodel.ACPConfigSettings `json:"config_options,omitempty"`
+		ConfigOptions chatmodel.AgentConfigSettings `json:"config_options,omitempty"`
 	}
 	if !decodeJSON(w, r, &input) {
 		return
@@ -120,7 +120,7 @@ func (a *App) acpAgentResponse(w http.ResponseWriter, r *http.Request, identity 
 		apiError(w, 409, "ACP profile is unavailable")
 		return
 	}
-	if err := chatmodel.ValidateACPOptions(chatmodel.CodexOptions{ConfigOptions: input.ConfigOptions}); err != nil {
+	if err := chatmodel.ValidateAgentConfigOptions(chatmodel.CodexOptions{ConfigOptions: input.ConfigOptions}); err != nil {
 		apiError(w, 400, err.Error())
 		return
 	}
@@ -140,7 +140,7 @@ func (a *App) acpAgentResponse(w http.ResponseWriter, r *http.Request, identity 
 		apiError(w, 409, "Wait for the running response")
 		return
 	}
-	releaseSource, err := a.acquireACPNativeSource(chat)
+	releaseSource, err := a.acquireNativeSessionLease(chat)
 	if err != nil {
 		a.turnMu.Unlock()
 		apiError(w, 409, err.Error())
@@ -161,21 +161,21 @@ func (a *App) acpAgentResponse(w http.ResponseWriter, r *http.Request, identity 
 		apiError(w, 403, "Project is unavailable")
 		return
 	}
-	saved, err := a.store.acpConfigChoices(chat.ID)
+	saved, err := a.store.agentConfigChoices(chat.ID)
 	if err != nil {
 		apiError(w, 500, "Could not read Agent configuration")
 		return
 	}
-	if err = chatmodel.ValidateACPOptions(chatmodel.CodexOptions{ConfigOptions: mergeACPConfigChoices(saved, input.ConfigOptions)}); err != nil {
+	if err = chatmodel.ValidateAgentConfigOptions(chatmodel.CodexOptions{ConfigOptions: mergeAgentConfigChoices(saved, input.ConfigOptions)}); err != nil {
 		apiError(w, 400, err.Error())
 		return
 	}
 	request := agent.AgentRequest{ChatID: chat.ID, Backend: chat.Backend, WorkingDirectory: directory, NativeSessionID: chat.NativeSessionID,
-		ACPConfigOptions: input.ConfigOptions, ACPConfigDefaults: saved, ReconcileACPConfig: a.acpConfigReconciler(identity, chat, saved, input.ConfigOptions),
+		ConfigOptions: input.ConfigOptions, ConfigDefaults: saved, ReconcileConfig: a.acpConfigReconciler(identity, chat, saved, input.ConfigOptions),
 		BeforeTranscript: func(ctx context.Context) error { return a.checkACPSource(ctx, identity, chat.ID) }}
 	state, err := host.Prepare(ctx, request)
 	if err != nil {
-		failure := &chatmodel.AgentState{ConfigOptions: []chatmodel.ACPConfigOption{}}
+		failure := &chatmodel.AgentState{ConfigOptions: []chatmodel.AgentConfigOption{}}
 		if chat.AgentState != nil {
 			*failure = *chat.AgentState
 		}
@@ -203,7 +203,7 @@ func (a *App) acpAgentResponse(w http.ResponseWriter, r *http.Request, identity 
 	if chat.Backend == chatmodel.BackendAntigravity && chat.NativeSessionPath == "" {
 		if current, ok := a.store.getSession(chat.ID); ok && current.NativeSessionID != "" {
 			if _, locateErr := a.store.resolveAntigravitySession(ctx, current); locateErr == nil {
-				_ = a.rememberACPNativeConnection(chat.ID)
+				_ = a.rememberAntigravityNativeConnection(chat.ID)
 			}
 		}
 	}
@@ -229,7 +229,7 @@ func (a *App) checkACPSource(ctx context.Context, identity authIdentity, chat st
 }
 
 // 协调回调属于同一次 reservation；落库前再次确认登录、目标和原生绑定。
-func (a *App) acpConfigReconciler(identity authIdentity, chat chatmodel.Session, saved, requested chatmodel.ACPConfigSettings) func(context.Context, []string) error {
+func (a *App) acpConfigReconciler(identity authIdentity, chat chatmodel.Session, saved, requested chatmodel.AgentConfigSettings) func(context.Context, []string) error {
 	return func(ctx context.Context, invalid []string) error {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -243,7 +243,7 @@ func (a *App) acpConfigReconciler(identity authIdentity, chat chatmodel.Session,
 				return err
 			}
 		}
-		return a.store.reconcileACPConfigChoices(ctx, chat.ID, saved, requested, invalid)
+		return a.store.reconcileAgentConfigChoices(ctx, chat.ID, saved, requested, invalid)
 	}
 }
 
@@ -251,11 +251,6 @@ func (a *App) acpAuthenticationError(err error) bool {
 	// SDK 结构化原因由 runtime 保留；只映射认证错误，不把私人诊断发布到客户端。
 	return agent.IsACPAuthenticationError(err)
 }
-
-type acpInputError struct{ err error }
-
-func (e acpInputError) Error() string { return e.err.Error() }
-func (e acpInputError) Unwrap() error { return e.err }
 
 func hasNegotiatedACPCapabilities(c chatmodel.AgentCapabilities) bool {
 	c.HistoryBind = false
@@ -307,51 +302,48 @@ func (s *Store) effectiveACPCapabilities(chat chatmodel.Session) chatmodel.Agent
 }
 
 func (a *App) validateACPInput(chat chatmodel.Session, input messageInput, options chatmodel.CodexOptions) error {
-	if chat.Backend == chatmodel.BackendDSH {
-		return a.validateDSHInput(chat, input, options)
-	}
 	if !chat.Backend.IsACP() {
 		return nil
 	}
-	if err := chatmodel.ValidateACPOptions(options); err != nil {
-		return acpInputError{err: err}
+	if err := chatmodel.ValidateAgentConfigOptions(options); err != nil {
+		return agentInputError{err: err}
 	}
 	if chat.ProjectPlugin != "" || chat.AutomationChat || chat.OriginKind == localAgentOrigin && (!chat.LocalSession || chat.Delegated) || len(input.writableDirectories) > 0 || input.PermissionMode != "" || len(input.KanbanThreadIDs) > 0 || len(chat.KanbanThreadIDs) > 0 || input.Delivery == "steer" {
-		return acpInputError{err: errors.New("ACP does not support this input or workflow; no message was sent")}
+		return agentInputError{err: errors.New("ACP does not support this input or workflow; no message was sent")}
 	}
 	if len(input.files) > 0 {
 		if !a.acpEffectiveCapabilities(chat).Media {
-			return acpInputError{err: errors.New("This Agent does not support attachments.")}
+			return agentInputError{err: errors.New("This Agent does not support attachments.")}
 		}
 		if len(input.files) > maxAttachments {
-			return acpInputError{err: fmt.Errorf("At most %d attachments per message", maxAttachments)}
+			return agentInputError{err: fmt.Errorf("At most %d attachments per message", maxAttachments)}
 		}
 		total := 0
 		for _, file := range input.files {
 			if len(file.Data) == 0 || len(file.Data) > maxAttachmentBytes {
-				return acpInputError{err: errors.New("Each attachment must be nonempty and at most 4 MB")}
+				return agentInputError{err: errors.New("Each attachment must be nonempty and at most 4 MB")}
 			}
 			total += len(file.Data)
 		}
 		if total > maxUploadBytes {
-			return acpInputError{err: errors.New("Attachments must total at most 16 MB")}
+			return agentInputError{err: errors.New("Attachments must total at most 16 MB")}
 		}
 	}
 	if command := chatmodel.ParseSlashCommand(input.Message); command != nil {
 		if len(input.files) > 0 {
-			return acpInputError{err: errors.New("Agent commands do not accept attachments")}
+			return agentInputError{err: errors.New("Agent commands do not accept attachments")}
 		}
 		id, err := chatmodel.ParseLibrarySkillCommand(input.Message)
 		if err != nil || id == "" {
-			return acpInputError{err: errors.New("ACP agent command is unavailable; no message was sent")}
+			return agentInputError{err: errors.New("ACP agent command is unavailable; no message was sent")}
 		}
 	}
 	resources, err := a.store.ChatLibrary(chat.ProjectID, chat.ID, input.Message)
 	if err != nil {
-		return acpInputError{err: err}
+		return agentInputError{err: err}
 	}
 	if err := agent.ValidateACPHTTPMCP(resources); err != nil {
-		return acpInputError{err: err}
+		return agentInputError{err: err}
 	}
 	return nil
 }
@@ -394,11 +386,11 @@ func (a *App) executeACPTurn(ctx context.Context, chat chatmodel.Session, turn c
 	if err != nil {
 		return finish(agent.AgentResult{}, err)
 	}
-	saved, err := a.store.acpConfigChoices(chat.ID)
+	saved, err := a.store.agentConfigChoices(chat.ID)
 	if err != nil {
 		return finish(agent.AgentResult{}, err)
 	}
-	if err = chatmodel.ValidateACPOptions(chatmodel.CodexOptions{ConfigOptions: mergeACPConfigChoices(saved, turn.ConfigOptions)}); err != nil {
+	if err = chatmodel.ValidateAgentConfigOptions(chatmodel.CodexOptions{ConfigOptions: mergeAgentConfigChoices(saved, turn.ConfigOptions)}); err != nil {
 		return finish(agent.AgentResult{}, err)
 	}
 	resources, err := a.store.ChatLibrary(chat.ProjectID, chat.ID, turn.Prompt)
@@ -419,7 +411,7 @@ func (a *App) executeACPTurn(ctx context.Context, chat chatmodel.Session, turn c
 		return agent.ValidateACPHTTPMCP(current)
 	}
 	request := agent.AgentRequest{ChatID: chat.ID, TurnID: turn.ID, Backend: chat.Backend, WorkingDirectory: directory, NativeSessionID: chat.NativeSessionID, Prompt: turn.Prompt, Model: turn.RequestedModel, ReasoningEffort: turn.ReasoningEffort,
-		ACPConfigOptions: turn.ConfigOptions, ACPConfigDefaults: saved, ReconcileACPConfig: a.acpConfigReconciler(identity, chat, saved, nil), Library: resources}
+		ConfigOptions: turn.ConfigOptions, ConfigDefaults: saved, ReconcileConfig: a.acpConfigReconciler(identity, chat, saved, nil), Library: resources}
 	request.Files, err = a.materializeAttachments(chat.ID, files)
 	if err != nil {
 		return finish(agent.AgentResult{}, err)
@@ -484,7 +476,7 @@ func (a *App) executeACPTurn(ctx context.Context, chat chatmodel.Session, turn c
 	})
 	lease.close()
 	if runErr != nil && a.acpAuthenticationError(runErr) {
-		failure := &chatmodel.AgentState{ConfigOptions: []chatmodel.ACPConfigOption{}}
+		failure := &chatmodel.AgentState{ConfigOptions: []chatmodel.AgentConfigOption{}}
 		if latest, ok := a.store.getSession(chat.ID); ok && latest.AgentState != nil {
 			*failure = *latest.AgentState
 		} else if chat.AgentState != nil {
@@ -550,17 +542,17 @@ func (a *App) acpManageResponse(w http.ResponseWriter, r *http.Request, identity
 		apiError(w, 500, "Could not delete chat")
 		return
 	}
-	a.acpMu.Lock()
+	a.agentMu.Lock()
 	delete(a.acpHooked, chat.ID)
 	delete(a.acpAdmissions, chat.ID)
 	delete(a.acpSources, chat.ID)
-	if key, ok := a.acpNativeByChat[chat.ID]; ok {
-		delete(a.acpNativeByChat, chat.ID)
-		if owner := a.acpNativeOwners[key]; owner != nil && owner.chat == chat.ID && !owner.busy {
-			delete(a.acpNativeOwners, key)
+	if key, ok := a.nativeSessionByChat[chat.ID]; ok {
+		delete(a.nativeSessionByChat, chat.ID)
+		if owner := a.nativeSessionOwners[key]; owner != nil && owner.chat == chat.ID && !owner.busy {
+			delete(a.nativeSessionOwners, key)
 		}
 	}
-	a.acpMu.Unlock()
+	a.agentMu.Unlock()
 	a.clearDeletedChatResult(chat.ID)
 	navigation, err := a.store.UserNavigation(identity.User.ID)
 	if err != nil {
@@ -574,9 +566,9 @@ func (a *App) acpManageResponse(w http.ResponseWriter, r *http.Request, identity
 func (a *App) requestACPBackgroundApproval(ctx context.Context, permission agent.ACPPermissionRequest) (chatmodel.ApprovalResponse, error) {
 	sub := a.store.changes.subscribe()
 	defer sub.close()
-	a.acpMu.Lock()
+	a.agentMu.Lock()
 	identity, ok := a.acpSources[permission.ChatID][permission.Generation]
-	a.acpMu.Unlock()
+	a.agentMu.Unlock()
 	chat, exists := a.store.getSession(permission.ChatID)
 	valid := func() bool {
 		if !ok || !exists || !a.enabled(chat.Backend) || a.checkACPSource(ctx, identity, chat.ID) != nil {

@@ -1,6 +1,6 @@
 # 通用 ACP Agent 接入设计
 
-状态：通用 ACP 公共契约与首个内置 `acp:antigravity` profile 已接线，包含生产分发、动态配置、唯一原生权威历史及 Desktop／Web/PWA／Android 入口。agy 支持显式元信息绑定、第三方 stdio／HTTP／SSE 资源库 MCP、MCP-backed Library Skills 和按能力开放的 rename／完整及指定回复 native fork；暂不支持正文搜索或 agy rewind。ACP 按 **通用 ACP → Antigravity／agy → OpenCode** 推进，OpenCode 尚未注册。DSH 改用独立原生连接器，尚未实现。Codex／Claude 原生后端保持兼容；真实模型流程需独立验收，不用 SDK 类型或 fixture 代替。
+状态：通用 ACP 公共契约与首个内置 `acp:antigravity` profile 已接线，包含生产分发、动态配置、唯一原生权威历史及 Desktop／Web/PWA／Android 入口。agy 支持显式元信息绑定、第三方 stdio／HTTP／SSE 资源库 MCP、MCP-backed Library Skills 和按能力开放的 rename／完整及指定回复 native fork；暂不支持正文搜索或 agy rewind。ACP 按 **通用 ACP → Antigravity／agy → OpenCode** 推进，OpenCode 尚未注册。DSH 的原生连接器已独立接线，能力与验收范围见其设计文档。Codex／Claude 原生后端保持兼容；真实模型流程需独立验收，不用 SDK 类型或 fixture 代替。
 
 ACP Agent 的独立接入细则：
 
@@ -17,7 +17,7 @@ ACP Agent 的独立接入细则：
 Spool 服务端
 ├── Codex 原生适配 → codex app-server
 ├── Claude 原生适配 → claude stream-json
-├── DSH 原生适配（设计）→ dsh Web Host HTTP／WebSocket
+├── DSH 原生适配→ dsh Web Host HTTP／WebSocket
 └── 通用 ACP 适配
     ├── Antigravity     → agy acp
     ├── OpenCode        → opencode acp
@@ -100,7 +100,7 @@ ACP 不进入 Codex／Claude 的协议 switch 默认分支。生命周期入口�
 
 - **SDK**：协议类型、结构化错误、通用 Client、有界 session registry、有序通知／响应、异步反向请求及连接清理。Client 身份和能力显式配置，不硬编码 Spool 或某个 Agent；默认 capability 仍为空。
 - **Spool 宿主**：可信 profile、启动命令与环境、owned 进程、chat／回合所有权、审批和 grants、MCP token、秘密脱敏、原生历史适配与瞬态事件投影、必要元信息及公共分发。SDK 支持某项方法不代表宿主已授权或开放对应能力。
-- **Agent 连接器**：agy、OpenCode 和其他 ACP 兼容 Agent 复用同一 SDK，各自维护启动／认证／配置／能力差异；Codex／Claude 保留原生连接器，DSH 另行设计原生连接器。独立模块不等于这些 Agent 已完成真实接入。
+- **Agent 连接器**：agy、OpenCode 和其他 ACP 兼容 Agent 复用同一 SDK，各自维护启动／认证／配置／能力差异；Codex／Claude 保留原生连接器，DSH 使用独立原生连接器。独立模块不等于这些 Agent 已完成真实接入。
 
 通知屏障保证此前通知先于响应交付，但 prompt 完成不代表异步审批已结算。`PreparedRequest` 允许宿主在有序分发时捕获原回合；`Run` 异步执行，`Done` 在执行结束且回复写出或连接失效后结算宿主资源。
 
@@ -152,7 +152,7 @@ SDK 是父子拓扑与 child mutation 门控的唯一来源：先宣告 child，
 | `claude` | Claude stream-json | Claude Code |
 | `acp:antigravity` | ACP | Antigravity |
 | `acp:opencode` | ACP | OpenCode |
-| `deepseek-harness`（设计） | DSH 原生 HTTP／WebSocket | DeepSeek Harness |
+| `deepseek-harness` | DSH 原生 HTTP／WebSocket | DeepSeek Harness |
 | `acp:<custom-profile-id>` | ACP | 管理员配置的名称 |
 
 `acp:` 是身份命名空间，不是把协议与品牌绑定：内部定义仍分别持有 profile ID、transport 和 display name。profile ID 创建后不可改名；展示名可改。相同品牌的不同配置可以有不同 profile ID。
@@ -345,7 +345,7 @@ Spool 只保存 session／profile／cwd 关联、配置、状态、step 身份�
 
 ### 9.2 外部发现与元信息绑定
 
-发现遵守项目／worktree、共享及归属检查；只读权限不等于恢复／执行权限，不能仅凭相同 session ID 替换来源。agy reader 本轮实现；OpenCode 后续接自己的 reader，复用原生 → ACP → 公共投影入口。无 reader 的 ACP profile 只有实时交互，不默认建立持久正文存储。DSH 另行通过原生历史 API 设计读取与发现，不经过 ACP；Codex／Claude 原生连接器不变。
+发现遵守项目／worktree、共享及归属检查；只读权限不等于恢复／执行权限，不能仅凭相同 session ID 替换来源。agy reader 本轮实现；OpenCode 后续接自己的 reader，复用原生 → ACP → 公共投影入口。无 reader 的 ACP profile 只有实时交互，不默认建立持久正文存储。DSH 通过原生历史 API 读取与发现，不经过 ACP；Codex／Claude 原生连接器不变。
 
 外部 agy local_session 按实际项目／本地共享控制权限直接续聊，沿用原行／native ID／cwd；读取权限不自动授予执行权限，发送前后复核登录和来源，运行投影不能被 Local 只读历史遮蔽。同来源连接互斥但不锁外部 CLI。`POST /api/chats/native-bind` 仅作可选服务端元信息绑定保留，普通聊天 UI 不暴露“接入 Spool”按钮，只有 history_bind=true 才开放该接口，body 仍为 `{project_id,source_id,source_version}`；opaque source 不暴露宿主路径，不新增空／默认字段。提交前复核当前登录、可读来源、项目创建权、版本和 profile／cwd／identity，绑定幂等且不启动 Agent。Prepare／继续仍为显式执行动作，恢复失败不能偷偷新建。
 
@@ -392,7 +392,7 @@ agy rewind 本轮明确关闭：原生 step／ACP cursor 尚无可靠映射，�
 
 该顺序仅管理 ACP 实施分批；DSH 采用 [独立原生路线](dsh-integration-design.zh-CN.md#13-分阶段实施与验收)。每个 profile 独立记录验收状态，可以分别开放已通过的基础能力；某个未完成认证／实机验收的 profile 保持不可用或待验证，不用另一种 Agent 的成功代替它的验收，也不自动降为另一种 Agent。
 
-阶段 A 已实现，阶段 B 的公共层与 agy profile 已接线，真实登录后的验收仍待授权。2026-12-13 隔离 agy 1.5.29 完成 initialize、声明 load／resume／HTTP MCP，未登录 session/new 返回结构化认证错误；help stdout 为空，不能据固定参数启动成功断言遥测／worker 内部效果已验证。OpenCode 尚未完成本机握手；二者都未完成真实 prompt、审批、MCP 与恢复验收。DSH 旧 ACP 探测不再作为本路线的实施基线，其原生探测与验收状态见独立文档。官方声明、fixture 和握手成功不能代替这些检查。
+阶段 A 已实现，阶段 B 的公共层与 agy profile 已接线，真实登录后的验收仍待授权。2026-12-13 隔离 agy 1.5.29 完成 initialize、声明 load／resume／HTTP MCP，未登录 session/new 返回结构化认证错误；help stdout 为空，不能据固定参数启动成功断言遥测／worker 内部效果已验证。OpenCode 尚未完成本机握手；二者都未完成真实 prompt、审批、MCP 与恢复验收。DSH 的原生探测与验收状态见独立文档。官方声明、fixture 和握手成功不能代替这些检查。
 
 ## 12. 验证与验收
 

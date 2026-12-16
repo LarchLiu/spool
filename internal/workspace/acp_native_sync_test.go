@@ -99,7 +99,7 @@ func TestACPNativeHandoffWaitsForLatestBodyAndCompleteSnapshot(t *testing.T) {
 	if _, ok := s.runtimeTurn(chat.ID); ok {
 		t.Fatal("接管后仍保留 runtime")
 	}
-	assertNoACPBodyTables(t, s)
+	assertNoStoredHistoryBodyTables(t, s)
 }
 
 func TestACPNativeLaterConfirmedTurnStaysVisibleBehindUnmappedBatch(t *testing.T) {
@@ -290,7 +290,7 @@ func TestACPNativeFirstFileBirthBindsOnlyObservedStep(t *testing.T) {
 	if !ok || len(got.Turns) != 1 || got.Turns[0].Reply != "born reply" || got.Turns[0].UserID != chat.UserID {
 		t.Fatal("重开后没有只读原生历史及元信息归属", got.Turns)
 	}
-	assertNoACPBodyTables(t, reopened)
+	assertNoStoredHistoryBodyTables(t, reopened)
 }
 
 func TestACPNativeHTTPReloadDoesNotResurrectUnmappedOverlay(t *testing.T) {

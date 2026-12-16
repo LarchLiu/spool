@@ -264,7 +264,7 @@ func validateACPRequest(request AgentRequest) error {
 	if !chatmodel.ValidID(request.ChatID) {
 		return errors.New("invalid ACP chat ID")
 	}
-	if !request.acpPrepare && request.Prompt == "" && len(request.Files) == 0 || len(request.Prompt) > chatmodel.MaxMessageBytes {
+	if !request.prepareOnly && request.Prompt == "" && len(request.Files) == 0 || len(request.Prompt) > chatmodel.MaxMessageBytes {
 		return errors.New("ACP message must be nonempty and at most 128 KB")
 	}
 	if request.NativeSessionID != "" && !acp.ValidSessionID(request.NativeSessionID) {
@@ -273,7 +273,7 @@ func validateACPRequest(request AgentRequest) error {
 	if request.PermissionMode != "" {
 		return errors.New("ACP permission modes are unavailable; no message was sent")
 	}
-	if err := chatmodel.ValidateACPOptions(chatmodel.CodexOptions{Model: request.Model, ReasoningEffort: request.ReasoningEffort, ConfigOptions: effectiveACPConfigOptions(request)}); err != nil {
+	if err := chatmodel.ValidateAgentConfigOptions(chatmodel.CodexOptions{Model: request.Model, ReasoningEffort: request.ReasoningEffort, ConfigOptions: effectiveAgentConfigOptions(request)}); err != nil {
 		return err
 	}
 	if request.StageReadOnly || request.NotesOnly || request.SummaryOnly || request.DialogueReview || request.EphemeralNotes || request.MeetingReceiver != "" {
@@ -694,7 +694,7 @@ func (r *ACPRunner) Run(ctx context.Context, request AgentRequest, emit func(Age
 		p.mu.Lock()
 		p.initialized = true
 		p.mu.Unlock()
-		if !request.acpPrepare {
+		if !request.prepareOnly {
 			blocks, err = acpPromptBlocks(request, p.client.InitializeResult.AgentCapabilities.PromptCapabilities)
 			if err != nil {
 				return result, err
@@ -714,7 +714,7 @@ func (r *ACPRunner) Run(ctx context.Context, request AgentRequest, emit func(Age
 		p.creatingSession = true
 		p.mu.Unlock()
 		// idle／Stop 后没有旧 process 可供检查；空配置恢复仍必须显式清除宿主注入。
-		clearMCP := request.acpPrepare || request.NativeSessionID != "" && len(servers) == 0
+		clearMCP := request.prepareOnly || request.NativeSessionID != "" && len(servers) == 0
 		session, err := p.openSession(turnCtx, request.NativeSessionID, request.WorkingDirectory, servers, clearMCP)
 		if err != nil {
 			return result, err
@@ -730,7 +730,7 @@ func (r *ACPRunner) Run(ctx context.Context, request AgentRequest, emit func(Age
 				return result, err
 			}
 		}
-	} else if !request.acpPrepare {
+	} else if !request.prepareOnly {
 		blocks, err = acpPromptBlocks(request, p.client.InitializeResult.AgentCapabilities.PromptCapabilities)
 		if err != nil {
 			reusable = true
@@ -751,20 +751,20 @@ func (r *ACPRunner) Run(ctx context.Context, request AgentRequest, emit func(Age
 	if err := request.checkBeforeTranscript(turnCtx); err != nil {
 		return result, err
 	}
-	if request.acpPrepare && request.acpOperation != nil {
+	if request.prepareOnly && request.acpOperation != nil {
 		if err := request.acpOperation(turnCtx, p); err != nil {
 			return result, err
 		}
 	}
-	if request.ReconcileACPConfig != nil {
-		if err := request.ReconcileACPConfig(turnCtx, invalidSaved); err != nil {
+	if request.ReconcileConfig != nil {
+		if err := request.ReconcileConfig(turnCtx, invalidSaved); err != nil {
 			return result, err
 		}
 	}
 	if err := turnCtx.Err(); err != nil {
 		return result, err
 	}
-	if request.acpPrepare {
+	if request.prepareOnly {
 		p.mu.Lock()
 		result.ACPState = cloneACPState(p.state)
 		p.mu.Unlock()

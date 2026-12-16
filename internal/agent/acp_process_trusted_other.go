@@ -4,6 +4,6 @@ package agent
 
 import "os/exec"
 
-func configureTrustedACPCommand(cmd *exec.Cmd, profile ACPProfile) (acpProcessControl, error) {
-	return configureACPCommand(cmd)
+func configureTrustedACPCommand(cmd *exec.Cmd, profile ACPProfile) (agentProcessControl, error) {
+	return configureOwnedAgentCommand(cmd)
 }

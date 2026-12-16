@@ -3,8 +3,8 @@ import { api } from "./api";
 import type { Backend, PermissionCatalog } from "./types";
 import { supportsAgentConfig } from "./agent-presentation";
 
-// ACP 目录读取不启用原生 permission 模式，也不准备或恢复 Agent。
-export function useACPLibrary(
+// Agent 目录读取不启用原生 permission 模式，也不准备或恢复 Agent。
+export function useAgentLibrary(
   key: string,
   projectID: string,
   chatID: string,

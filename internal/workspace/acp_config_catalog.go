@@ -5,18 +5,10 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"net/http"
 
 	"spool/internal/agent"
 	chatmodel "spool/internal/model"
 )
-
-// 目录只复用已确认的安全配置；候选选项不是另一个会话的当前选择。
-type acpConfigCatalog struct {
-	Source        string                      `json:"source"`
-	ConfigOptions []chatmodel.ACPConfigOption `json:"config_options"`
-	Scope         string                      `json:"scope,omitempty"`
-}
 
 // 公开不透明修订而非宿主路径、环境或配置正文。
 func acpPublicConfigRevision(info AgentInfo) string {
@@ -99,8 +91,8 @@ func extractCachedAgentModels(state chatmodel.AgentState) []CachedAgentModel {
 	if !state.Capabilities.Config {
 		return nil
 	}
-	var fallback *chatmodel.ACPConfigOption
-	var chosen *chatmodel.ACPConfigOption
+	var fallback *chatmodel.AgentConfigOption
+	var chosen *chatmodel.AgentConfigOption
 	for i := range state.ConfigOptions {
 		opt := &state.ConfigOptions[i]
 		if opt.Type != "select" || len(opt.Options) == 0 {
@@ -192,8 +184,8 @@ func recordACPConfigScope(tx *sql.Tx, chatID, fingerprint, generation string, st
 	return err
 }
 
-func (s *Store) acpConfigurationCatalog(user string, chat chatmodel.Session) (acpConfigCatalog, error) {
-	result := acpConfigCatalog{Source: "unavailable", ConfigOptions: []chatmodel.ACPConfigOption{}}
+func (s *Store) acpConfigurationCatalog(user string, chat chatmodel.Session) (agentConfigCatalog, error) {
+	result := agentConfigCatalog{Source: "unavailable", ConfigOptions: []chatmodel.AgentConfigOption{}}
 	if chat.Backend != chatmodel.BackendAntigravity {
 		return result, nil
 	}
@@ -263,59 +255,4 @@ func (s *Store) acpConfigurationCatalog(user string, chat chatmodel.Session) (ac
 		return result, nil
 	}
 	return result, rows.Err()
-}
-
-func (a *App) acpConfigCatalogResponse(w http.ResponseWriter, r *http.Request, user string) {
-	chat := chatmodel.Session{ProjectID: r.URL.Query().Get("project_id"), Backend: chatmodel.Backend(r.URL.Query().Get("backend"))}
-	if !requireClientBackend(w, r, chat.Backend) {
-		return
-	}
-	if !clientAgentProfiles(r) {
-		agentProfilesRequired(w)
-		return
-	}
-	if (chat.Backend != chatmodel.BackendAntigravity && chat.Backend != chatmodel.BackendDSH) || !a.store.CanAccessProject(user, chat.ProjectID) {
-		apiError(w, 404, "Agent configuration is unavailable")
-		return
-	}
-	if id := r.URL.Query().Get("chat_id"); id != "" {
-		owned, ok := a.store.getSession(id)
-		if !ok || owned.ProjectID != chat.ProjectID || owned.Backend != chat.Backend || owned.ProjectPlugin != "" || owned.AutomationChat || !a.store.CanControlChat(user, id) {
-			apiError(w, 404, "Agent configuration is unavailable")
-			return
-		}
-		chat = owned
-	} else if !a.store.CanCreateChat(user, chat.ProjectID) {
-		apiError(w, 404, "Agent configuration is unavailable")
-		return
-	}
-	if !a.enabled(chat.Backend) {
-		apiError(w, 409, "Agent profile is unavailable")
-		return
-	}
-	var catalog acpConfigCatalog
-	var err error
-	if chat.Backend == chatmodel.BackendDSH {
-		var settings chatmodel.ACPConfigSettings
-		if raw := r.URL.Query().Get("config_options"); raw != "" {
-			if len(raw) > 16384 || json.Unmarshal([]byte(raw), &settings) != nil || chatmodel.ValidateACPOptions(chatmodel.CodexOptions{ConfigOptions: settings}) != nil {
-				apiError(w, 400, "Invalid Agent configuration")
-				return
-			}
-		}
-		catalog, err = a.dshConfigurationCatalog(r.Context(), chat, settings)
-	} else {
-		catalog, err = a.store.acpConfigurationCatalog(user, chat)
-	}
-	if err != nil {
-		apiError(w, 503, "Agent configuration is unavailable")
-		return
-	}
-	// I/O 完成后再次检查来源登录由路由负责，项目／聊天权限不能使用陈旧快照。
-	if !a.store.CanAccessProject(user, chat.ProjectID) || chat.ID != "" && !a.store.CanControlChat(user, chat.ID) || chat.ID == "" && !a.store.CanCreateChat(user, chat.ProjectID) {
-		apiError(w, 403, "Agent configuration access denied")
-		return
-	}
-	varyAgentProfiles(w)
-	apiJSON(w, 200, catalog)
 }

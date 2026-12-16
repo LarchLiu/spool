@@ -12,25 +12,25 @@ import (
 	"time"
 )
 
-func acpCommandOwnershipTag(cmd *exec.Cmd) string {
+func ownedCommandOwnershipTag(cmd *exec.Cmd) string {
 	for _, entry := range cmd.Environ() {
-		if strings.HasPrefix(entry, acpProcessOwnerEnv+"=") {
+		if strings.HasPrefix(entry, agentProcessOwnerEnv+"=") {
 			return entry
 		}
 	}
 	return ""
 }
 
-func registerACPOwnedCleanup(t *testing.T, cmd *exec.Cmd, pid int) {
+func registerOwnedProcessCleanup(t *testing.T, cmd *exec.Cmd, pid int) {
 	t.Helper()
-	processes, err := listACPProcesses()
+	processes, err := listOwnedProcesses()
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, process := range processes {
 		if process.pid == pid {
-			tag := acpCommandOwnershipTag(cmd)
-			t.Cleanup(func() { _ = killACPTaggedProcess(process, tag) })
+			tag := ownedCommandOwnershipTag(cmd)
+			t.Cleanup(func() { _ = killOwnedTaggedProcess(process, tag) })
 			return
 		}
 	}
@@ -73,7 +73,7 @@ func TestACPRunnerOwnedProcessTreeCleanup(t *testing.T) {
 					t.Fatal("invalid owned process PID", pid, err)
 				}
 				pids = append(pids, pid)
-				registerACPOwnedCleanup(t, process.cmd, pid)
+				registerOwnedProcessCleanup(t, process.cmd, pid)
 			}
 			if prompt != "exit-child" && prompt != "crash-child" {
 				for _, pid := range pids[1:] {

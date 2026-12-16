@@ -200,7 +200,7 @@ func (s *Store) bindAntigravityHistory(ctx context.Context, user, project, sourc
 	if err = s.saveAntigravityBinding(tx, chat, native, native.Directory); err != nil {
 		return chat, err
 	}
-	state := &chatmodel.AgentState{Status: "not_prepared", ConfigOptions: []chatmodel.ACPConfigOption{}, Capabilities: chatmodel.AgentCapabilities{HistoryBind: true}}
+	state := &chatmodel.AgentState{Status: "not_prepared", ConfigOptions: []chatmodel.AgentConfigOption{}, Capabilities: chatmodel.AgentCapabilities{HistoryBind: true}}
 	body, err := json.Marshal(state)
 	if err != nil {
 		return chat, err

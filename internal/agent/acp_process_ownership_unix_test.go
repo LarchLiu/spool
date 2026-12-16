@@ -184,12 +184,12 @@ func ownershipFixturePID(t *testing.T, directory, name string) int {
 	}
 }
 
-func startACPUnownedSentinel(t *testing.T, executable string) *exec.Cmd {
+func startUnownedProcessSentinel(t *testing.T, executable string) *exec.Cmd {
 	t.Helper()
 	directory := t.TempDir()
 	cmd := exec.Command(executable, "-test.run=^TestACPOwnershipHelperProcess$")
 	for _, entry := range ownershipHelperEnvironment("worker", directory) {
-		if !strings.HasPrefix(entry, acpProcessOwnerEnv+"=") {
+		if !strings.HasPrefix(entry, agentProcessOwnerEnv+"=") {
 			cmd.Env = append(cmd.Env, entry)
 		}
 	}
@@ -216,7 +216,7 @@ func TestACPRunnerDetachedProcessCleanup(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			sentinel := startACPUnownedSentinel(t, executable)
+			sentinel := startUnownedProcessSentinel(t, executable)
 			directory := t.TempDir()
 			backend := chatmodel.Backend("acp:ownership")
 			profile := ACPProfile{Backend: backend, Executable: executable,
@@ -246,7 +246,7 @@ func TestACPRunnerDetachedProcessCleanup(t *testing.T) {
 				t.Fatal("helper did not initialize")
 			}
 			worker := ownershipFixturePID(t, directory, "worker-pid")
-			registerACPOwnedCleanup(t, process.cmd, worker)
+			registerOwnedProcessCleanup(t, process.cmd, worker)
 			if test.action != "exit" {
 				if !processIsRunning(worker) {
 					t.Fatal("detached worker exited before Stop/Close")
@@ -263,7 +263,7 @@ func TestACPRunnerDetachedProcessCleanup(t *testing.T) {
 			}
 			if test.prompt == "double-fork" || test.prompt == "signed-double-fork" {
 				intermediate := ownershipFixturePID(t, directory, "intermediate-pid")
-				waitACPOwnershipExit(t, intermediate)
+				waitOwnedProcessExit(t, intermediate)
 			}
 			if test.action == "stop" {
 				runner.Stop(request.ChatID)
@@ -288,8 +288,8 @@ func TestACPRunnerDetachedProcessCleanup(t *testing.T) {
 			default:
 				t.Fatal("Close returned before process cleanup")
 			}
-			waitACPOwnershipExit(t, process.cmd.Process.Pid)
-			waitACPOwnershipExit(t, worker)
+			waitOwnedProcessExit(t, process.cmd.Process.Pid)
+			waitOwnedProcessExit(t, worker)
 			if !processIsRunning(sentinel.Process.Pid) {
 				t.Fatal("cleanup killed an untagged, same-UID process")
 			}
@@ -297,7 +297,7 @@ func TestACPRunnerDetachedProcessCleanup(t *testing.T) {
 	}
 }
 
-func waitACPOwnershipExit(t *testing.T, pid int) {
+func waitOwnedProcessExit(t *testing.T, pid int) {
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)
 	for processIsRunning(pid) {
@@ -308,7 +308,7 @@ func waitACPOwnershipExit(t *testing.T, pid int) {
 	}
 }
 
-func TestACPProcessControlAfterRootWait(t *testing.T) {
+func TestOwnedAgentProcessControlAfterRootWait(t *testing.T) {
 	executable, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -316,7 +316,7 @@ func TestACPProcessControlAfterRootWait(t *testing.T) {
 	directory := t.TempDir()
 	cmd := exec.CommandContext(t.Context(), executable, "-test.run=^TestACPOwnershipHelperProcess$")
 	cmd.Env = ownershipHelperEnvironment("exit-root", directory)
-	control, err := configureACPCommand(cmd)
+	control, err := configureOwnedAgentCommand(cmd)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -330,7 +330,7 @@ func TestACPProcessControlAfterRootWait(t *testing.T) {
 		t.Fatal(err)
 	}
 	worker := ownershipFixturePID(t, directory, "worker-pid")
-	registerACPOwnedCleanup(t, cmd, worker)
+	registerOwnedProcessCleanup(t, cmd, worker)
 	if err := cmd.Wait(); err != nil {
 		t.Fatal(err)
 	}
@@ -346,21 +346,21 @@ func TestACPProcessControlAfterRootWait(t *testing.T) {
 		})
 	}
 	group.Wait()
-	waitACPOwnershipExit(t, worker)
+	waitOwnedProcessExit(t, worker)
 }
 
-func TestACPProcessControlIndependentOwners(t *testing.T) {
+func TestOwnedAgentProcessControlIndependentOwners(t *testing.T) {
 	executable, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
 	var commands []*exec.Cmd
-	var controls []acpProcessControl
+	var controls []agentProcessControl
 	for range 2 {
 		directory := t.TempDir()
 		cmd := exec.CommandContext(t.Context(), executable, "-test.run=^TestACPOwnershipHelperProcess$")
 		cmd.Env = ownershipHelperEnvironment("worker", directory)
-		control, err := configureACPCommand(cmd)
+		control, err := configureOwnedAgentCommand(cmd)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -374,7 +374,7 @@ func TestACPProcessControlIndependentOwners(t *testing.T) {
 		ownershipFixturePID(t, directory, "worker-pid")
 		commands, controls = append(commands, cmd), append(controls, control)
 	}
-	if acpCommandOwnershipTag(commands[0]) == acpCommandOwnershipTag(commands[1]) {
+	if ownedCommandOwnershipTag(commands[0]) == ownedCommandOwnershipTag(commands[1]) {
 		t.Fatal("independent commands share ownership")
 	}
 	if err := controls[0].stop(); err != nil {
@@ -389,15 +389,15 @@ func TestACPProcessControlIndependentOwners(t *testing.T) {
 	}
 }
 
-func TestACPProcessControlCancelledBeforeStart(t *testing.T) {
+func TestOwnedAgentProcessControlCancelledBeforeStart(t *testing.T) {
 	executable, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.CommandContext(t.Context(), executable, "-test.run=^TestACPOwnershipHelperProcess$")
 	cmd.Env = ownershipHelperEnvironment("worker", t.TempDir())
-	cmd.Env = append(cmd.Env, acpProcessOwnerEnv+"=old-owner", acpProcessOwnerEnv+"=another-old-owner")
-	control, err := configureACPCommand(cmd)
+	cmd.Env = append(cmd.Env, agentProcessOwnerEnv+"=old-owner", agentProcessOwnerEnv+"=another-old-owner")
+	control, err := configureOwnedAgentCommand(cmd)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -412,8 +412,8 @@ func TestACPProcessControlCancelledBeforeStart(t *testing.T) {
 		t.Fatal("cancelled ownership accepted a later start")
 	}
 	_ = cmd.Wait()
-	waitACPOwnershipExit(t, cmd.Process.Pid)
-	if tag := acpCommandOwnershipTag(cmd); tag == "" || tag == acpProcessOwnerEnv+"=old-owner" || tag == acpProcessOwnerEnv+"=another-old-owner" {
+	waitOwnedProcessExit(t, cmd.Process.Pid)
+	if tag := ownedCommandOwnershipTag(cmd); tag == "" || tag == agentProcessOwnerEnv+"=old-owner" || tag == agentProcessOwnerEnv+"=another-old-owner" {
 		t.Fatal("configured command did not acquire an independent owner tag")
 	}
 }

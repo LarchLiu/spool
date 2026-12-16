@@ -1,6 +1,6 @@
 # DeepSeek Harness／DSH 原生 API 集成设计
 
-状态：基础原生接线已实现，验证持续收敛。2026-12-16 采用 **Go 服务端直连 DSH 原生 HTTP RPC／WebSocket**；独立 backend 已接入文本、动态配置、原生历史、审批与停止，仅精确放行 `0.3.0-rc.3`。隔离 rc.3 的 Catalog／Prepare／History、原生 Adapter 对本地模型 SSE fixture 的完整 Run／stream／历史回读和协议／生命周期测试已通过，外部真实模型与完整三端流程按实际验收结果记录；MCP／Library、分支、外部历史导入和 CUA 仍关闭。本文是 DSH 集成的唯一实施设计，旧 ACP 设计已删除。本文中的 DSH 专指 DeepSeek Harness。
+状态：基础原生接线已实现，验证持续收敛。2026-12-16 采用 **Go 服务端直连 DSH 原生 HTTP RPC／WebSocket**；独立 backend 已接入文本、动态配置、原生历史、审批与停止，仅精确放行 `0.3.0-rc.3`。隔离 rc.3 的 Catalog／Prepare／History、原生 Adapter 对本地模型 SSE fixture 的完整 Run／stream／历史回读和协议／生命周期测试已通过，外部真实模型与完整三端流程按实际验收结果记录；MCP／Library、分支、外部历史导入和 CUA 仍关闭。本文是 DSH 集成的唯一实施设计。本文中的 DSH 专指 DeepSeek Harness。
 
 ## 1. 路线与目标
 
@@ -13,10 +13,10 @@ Desktop／Web/PWA／Android
           → DSH 原生 Agent、工具、模型与会话存储
 ```
 
-- 独立 backend `deepseek-harness`，展示名 DeepSeek Harness，transport `dsh-native`。`Backend.Native()` 保留 Codex／Claude CLI 语义，DSH 与 ACP 通过 `HasAgentConfig()` 复用动态配置 DTO；DSH 不注册 ACP profile。身份不随 DSH 版本变化，不使用 `acp:deepseek-harness`，不冒充 Codex／Claude。
+- 独立 backend `deepseek-harness`，展示名 DeepSeek Harness，transport `dsh-native`。`Backend.Native()` 保留 Codex／Claude CLI 语义，DSH 通过 `HasAgentConfig()` 使用中性的 `AgentConfig` 动态配置契约。配置目录、草稿与展示由公共层管理，协议与会话状态由 DSH 原生适配器管理。配置覆盖存于 `agent_chat_config`，进程生命周期与原生来源租约使用中性公共组件。身份不随 DSH 版本变化。
 - 使用官方 launcher 和已安装运行时。Go 负责协议与业务适配，不引入常驻 Node／Bun 中间代理，不提取 app.asar 内部模块作为启动入口。
 - 当前基础范围是原生文本多轮、工具／thinking、审批与结构化问答、停止、原生历史和动态模型／推理强度／权限。Spool MCP／Library 需要独立的后续接入与授权验收，不作为基础文本链路的隐式依赖。高级能力逐项开放。
-- 不自动退回 ACP／SDK／headless，不自动安装、升级、登录、重置 DSH 或启用实验插件。协议选择变化必须有独立设计与数据兼容验证。
+- 不自动切换协议或运行入口，不自动安装、升级、登录、重置 DSH 或启用实验插件。协议选择变化必须有独立设计与数据兼容验证。
 - 首期仅管理本机 Host；连接管理员提供的远端 DSH 是后续范围，需要额外的版本身份、TLS、信任与生命周期契约。Web／Android 连接的是 Spool 服务主机，无需安装 DSH。
 
 ## 2. 证据与版本基线
@@ -231,7 +231,7 @@ CUA 的默认 30 秒审批超时属于挂载 `ui-cua` 的 Web／Desktop 组合�
 - `permissionPresets/catalog` 本机旧版返回 read-only、workspace-write、danger-full-access，默认 workspace-write；这些只是该配置的目录证据。rc.3 已核对的原生写入接口是 `permissionPresets/set`，参数为 `args.request = {sessionId, preset}`，返回 `{currentValue}`；仅接受当前 Host 持有的 live session，离线历史不能直接修改。读取 `permissions` projection 确认当前值；`custom` 只表示现有组合，不作为可选项，`auto` 仅在对应 integration 存活时可选且不能当未来会话默认值。旧版的写入方法另行核对，不能据新版推断。原生 `/permission <preset>` 是命令路径，只有档案确认等价且命令可用时才作为明确选定的适配方式，不在写入结果未知时自动切换重试。
 - DSH permission preset 不映射为 Claude bypassPermissions／Codex fullAccess，也不被视为满足 Spool 强制隔离工作流。未知旧选择明确失效，不自动提高权限。
 - `commands/list` 与 `commands/execute` 处理真实原生命令，`skills/list` 单独发现。命令目录与执行在实际 session 作用域；未知命令不转普通 prompt，不把所有 slash command 当 Skill。
-- 原生内容协议支持的图片／附件按当前模型、MIME、大小、上传／持久引用和权限契约分别验证；ACP 旧版 image=false 不约束原生路径，也不能仅凭模型支持图片就将公共 media=true。
+- 原生内容协议支持的图片／附件按当前模型、MIME、大小、上传／持久引用和权限契约分别验证；仅在完整验证后发布公共 media=true。
 - `session/attachment` 的原生权限范围不能证明图片属于目标 chat。Spool 必须验证附件引用来自该可读 session 的真实事件，只代理允许的引用；不提供任意附件 ID 查询入口。
 - ASR 后文本继续走普通文本路径；原生音频、额外目录、任意系统提示等在独立验证前不开放。
 
@@ -272,9 +272,9 @@ CUA 放在后续阶段，Spool 不修改用户默认配置；在相应授权和�
 
 | 层 | 设计变更 |
 | --- | --- |
-| `internal/model/session.go` | 注册 `deepseek-harness`；审查 Native／IsACP 的使用点，不能把所有 native 都送入 CLIRunner |
+| `internal/model/session.go` | 注册 `deepseek-harness`；审查 Native／HasAgentConfig 的使用点，不能把所有 native 都送入 CLIRunner |
 | `internal/agent/dispatch.go` | 独立 DSHRunner，显式转发 Run／Stop／Close、配置、历史和 rename，保持跨 backend 的 chat 准入；fork 等能力关闭 |
-| `internal/agent/dsh_*.go` | transport、精确版本门控、Host manager、session／事件、交互和基础能力接线；不以 ACP SDK 承载原生协议 |
+| `internal/agent/dsh_*.go` | transport、精确版本门控、Host manager、session／事件、交互和基础能力接线 |
 | `internal/workspace/registry.go` 等 | 安装／就绪状态、版本／配置身份、能力快照、普通消息与配置路由、历史 provider、队列和来源锁 |
 | `internal/model/agent_state.go` | 复用 AgentCapabilities／AgentState，增量定义能力原因、问答 timeout 与新功能字段，不直接暴露 DSH 对象 |
 | `web/src/types.ts`、共享 Agent UI | backend、图标／标签、模型／权限／工具／问答／历史、功能门控与失效状态 |
@@ -327,4 +327,4 @@ CUA 放在后续阶段，Spool 不修改用户默认配置；在相应授权和�
 - [模型接口迁移](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.3/docs/upgrade-guide/v0.2.3-alpha.3/models-remote/guide.zh.md)、[权限 set Remote](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.3/packages/interaction/permission-presets/src/index.ts#L348)、[权限请求类型](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.3/packages/interaction/permission-presets/src/types.ts#L48)、[问答 Remote](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.3/packages/interaction/user-questions/src/index.ts#L261)、[子 Agent 选模](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.3/packages/subagent/subagent/src/index.ts#L553)。
 - [MCP manager](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.3/packages/mcp/mcp-manager/README.zh.md)、[MCP client／按需加载](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.3/packages/mcp/mcp-client/README.zh.md)、[官方连接器](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.3/packages/connector/README.zh.md)。
 - [CUA](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.3/packages/computer-use/cua/README.zh.md)、[app-cast 限制](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.3/packages/computer-use/app-cast/README.zh.md)、[自动续跑](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.3/packages/experimental/session-auto-resume/README.zh.md)、[rewind 移除](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.3/docs/upgrade-guide/v0.3.0-alpha.1/client-ui-rewind-removed/guide.zh.md)。
-- Spool：[通用 ACP 设计及协议边界](acp-integration-design.zh-CN.md)、[会话发现](agent-session-lists.md)、[原生历史](agent-session-history.md)、[命令](agent-commands.md)、[Library](library.zh-CN.md)、[Code Mode](spool-code-mode.zh-CN.md)。
+- Spool：[会话发现](agent-session-lists.md)、[原生历史](agent-session-history.md)、[命令](agent-commands.md)、[Library](library.zh-CN.md)、[Code Mode](spool-code-mode.zh-CN.md)。

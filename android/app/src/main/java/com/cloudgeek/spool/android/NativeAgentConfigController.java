@@ -15,8 +15,8 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 import spoolnet.Client;
 
-/** Owns ACP configuration catalog fetching, in-flight save fencing, and scoped local drafts. */
-final class NativeAcpConfigController {
+/** Owns agent configuration catalog fetching, in-flight save fencing, and scoped local drafts. */
+final class NativeAgentConfigController {
     record Group(int authEpoch, String server, String userID, String projectID, String chatID, String backend) {}
     record Context(Group group, String agentVersion, String profileID, String configRevision,
             String projectPath, String directoryRevision, String chatCwd, String worktreePath,
@@ -103,14 +103,14 @@ final class NativeAcpConfigController {
                 if (!schemaKnown) return changed;
                 entry.adopting = false; changed = true;
             }
-            if (entry != null && NativeAcpConfig.schemaKnown(state, directory)) {
-                JSONObject normalized = NativeAcpConfig.normalizedChoices(state, directory, entry.choices);
+            if (entry != null && NativeAgentConfig.schemaKnown(state, directory)) {
+                JSONObject normalized = NativeAgentConfig.normalizedChoices(state, directory, entry.choices);
                 Set<String> permissions = new LinkedHashSet<>();
-                JSONArray options = NativeAcpConfig.schemaOptions(state, directory);
+                JSONArray options = NativeAgentConfig.schemaOptions(state, directory);
                 for (int i = 0; i < options.length(); i++) {
                     JSONObject option = options.optJSONObject(i);
                     if (option != null && normalized.has(option.optString("id"))
-                            && NativeAcpConfig.partition(backend, option) == NativeAcpConfig.Partition.PERMISSION) permissions.add(option.optString("id"));
+                            && NativeAgentConfig.partition(backend, option) == NativeAgentConfig.Partition.PERMISSION) permissions.add(option.optString("id"));
                 }
                 if (!normalized.toString().equals(entry.choices.toString()) || !permissions.equals(entry.permissionIDs)) {
                     if (normalized.length() == 0) entries.remove(valueScope);
@@ -134,23 +134,23 @@ final class NativeAcpConfigController {
             return entry == null ? new JSONObject() : entry.choices;
         }
 
-        Set<String> ids(DraftScope scope, NativeAcpConfig.Partition partition) {
+        Set<String> ids(DraftScope scope, NativeAgentConfig.Partition partition) {
             Set<String> ids = new LinkedHashSet<>();
             Entry entry = entries.get(scope);
             if (entry != null) entry.choices.keys().forEachRemaining(id -> {
-                if (entry.permissionIDs.contains(id) == (partition == NativeAcpConfig.Partition.PERMISSION)) ids.add(id);
+                if (entry.permissionIDs.contains(id) == (partition == NativeAgentConfig.Partition.PERMISSION)) ids.add(id);
             });
             return ids;
         }
 
-        boolean hasStale(Group group, DraftScope current, NativeAcpConfig.Partition partition) {
+        boolean hasStale(Group group, DraftScope current, NativeAgentConfig.Partition partition) {
             for (Map.Entry<DraftScope, Entry> item : entries.entrySet()) {
                 if (!item.getKey().group().equals(group) || item.getKey().equals(current)) continue;
                 if (partition == null) return true;
                 Entry entry = item.getValue();
                 java.util.Iterator<String> ids = entry.choices.keys();
                 while (ids.hasNext()) {
-                    if (entry.permissionIDs.contains(ids.next()) == (partition == NativeAcpConfig.Partition.PERMISSION)) return true;
+                    if (entry.permissionIDs.contains(ids.next()) == (partition == NativeAgentConfig.Partition.PERMISSION)) return true;
                 }
             }
             return false;
@@ -161,12 +161,12 @@ final class NativeAcpConfigController {
             if (settings.length() == 0) { entries.remove(scope); return; }
             Entry previous = entries.get(scope);
             Set<String> permissions = previous == null ? new LinkedHashSet<>() : new LinkedHashSet<>(previous.permissionIDs);
-            JSONArray options = NativeAcpConfig.allOptions(state, directory);
+            JSONArray options = NativeAgentConfig.allOptions(state, directory);
             for (int i = 0; i < options.length(); i++) {
                 JSONObject option = options.optJSONObject(i);
                 if (option == null) continue;
                 String id = option.optString("id");
-                if (NativeAcpConfig.partition(backend, option) == NativeAcpConfig.Partition.PERMISSION) permissions.add(id);
+                if (NativeAgentConfig.partition(backend, option) == NativeAgentConfig.Partition.PERMISSION) permissions.add(id);
                 else permissions.remove(id);
             }
             permissions.removeIf(id -> !settings.has(id));
@@ -177,13 +177,13 @@ final class NativeAcpConfigController {
             while (entries.size() > 8) entries.remove(entries.keySet().iterator().next());
         }
 
-        void clearMatching(Group group, DraftScope current, NativeAcpConfig.Partition partition, boolean staleOnly) {
+        void clearMatching(Group group, DraftScope current, NativeAgentConfig.Partition partition, boolean staleOnly) {
             for (DraftScope key : new ArrayList<>(entries.keySet())) {
                 if (!key.group().equals(group) || staleOnly && key.equals(current)) continue;
                 Entry entry = entries.get(key);
                 List<String> ids = new ArrayList<>(); entry.choices.keys().forEachRemaining(ids::add);
                 for (String id : ids) {
-                    if (partition == null || entry.permissionIDs.contains(id) == (partition == NativeAcpConfig.Partition.PERMISSION)) {
+                    if (partition == null || entry.permissionIDs.contains(id) == (partition == NativeAgentConfig.Partition.PERMISSION)) {
                         entry.choices.remove(id); entry.permissionIDs.remove(id);
                     }
                 }
@@ -267,6 +267,8 @@ final class NativeAcpConfigController {
     private boolean directoryNeedsRefresh;
     private String directoryModel = "";
 
+    String directoryModel() { return directoryModel; }
+
     private String catalogModel() {
         if (!"deepseek-harness".equals(host.backend())) return "";
         Object model = host.draft().get(draftScope()).opt("model");
@@ -279,7 +281,7 @@ final class NativeAcpConfigController {
                 ? "&config_options=" + Uri.encode(NativeChatState.put(new JSONObject(), "model", model).toString()) : "";
     }
 
-    NativeAcpConfigController(Host host) { this.host = host; }
+    NativeAgentConfigController(Host host) { this.host = host; }
 
     String catalogScope() {
         return directory != null && host.readScope().equals(directoryScope) ? directory.optString("scope") : "";
@@ -298,7 +300,7 @@ final class NativeAcpConfigController {
         DraftScope scope = new DraftScope(host.readScope().context(), catalogScope());
         JSONObject known = trustedDirectory();
         if (host.draft().reconcile(scope, host.backend(), host.currentState(), known,
-                NativeAcpConfig.schemaKnown(host.currentState(), known))) host.touchDraft();
+                NativeAgentConfig.schemaKnown(host.currentState(), known))) host.touchDraft();
     }
 
     boolean pending() {
@@ -324,12 +326,12 @@ final class NativeAcpConfigController {
 
     boolean invalidDraft() {
         return NativeAgentPresentation.supportsAgentConfig(host.backend())
-                && !NativeAcpConfig.invalidChoices(host.currentState(), trustedDirectory(), choices()).isEmpty();
+                && !NativeAgentConfig.invalidChoices(host.currentState(), trustedDirectory(), choices()).isEmpty();
     }
 
     boolean stale() { return stale(null); }
 
-    boolean stale(NativeAcpConfig.Partition partition) {
+    boolean stale(NativeAgentConfig.Partition partition) {
         if (!NativeAgentPresentation.supportsAgentConfig(host.backend())) return false;
         normalizeDraft();
         if (catalogScope().isEmpty()) return false;
@@ -344,17 +346,22 @@ final class NativeAcpConfigController {
 
     /** 先导入只读预览目录再保存选择，避免首次目录作用域到达后把草稿标为失效。 */
     boolean importPreview(ReadScope target, JSONObject catalog, JSONObject settings) {
+        return importPreview(target, catalog, settings, "");
+    }
+
+    boolean importPreview(ReadScope target, JSONObject catalog, JSONObject settings, String model) {
         if (!target.equals(host.readScope()) || !canConfigure() || catalog == null
-                || !NativeAcpConfig.editable(host.currentState(), catalog)) return false;
+                || !NativeAgentConfig.editable(host.currentState(), catalog)) return false;
         cancelDirectory();
         directory = NativeChatState.copy(catalog); directoryScope = target; directoryOwner = host.client();
+        directoryModel = model == null ? "" : model;
         directoryNeedsRefresh = false; directoryError = "";
-        clearDrafts(NativeAcpConfig.Partition.MODEL, true);
+        clearDrafts(NativeAgentConfig.Partition.MODEL, true);
         saveDraft(settings);
         return true;
     }
 
-    void clearDrafts(NativeAcpConfig.Partition partition, boolean staleOnly) {
+    void clearDrafts(NativeAgentConfig.Partition partition, boolean staleOnly) {
         DraftScope scope = draftScope();
         host.draft().clearMatching(scope.group(), scope, partition, staleOnly);
         host.touchDraft();
@@ -381,9 +388,9 @@ final class NativeAcpConfigController {
     void ensureDirectory() {
         ReadScope scope = host.readScope();
         if (!scope.equals(directoryScope) || directoryOwner != null && directoryOwner != host.client()) {
-            cancelDirectory(); directory = null; directoryError = ""; directoryScope = null;
+            cancelDirectory(); directory = null; directoryError = ""; directoryScope = null; directoryModel = "";
         }
-        if (!host.canReadDirectory()) { cancelDirectory(); directory = null; directoryError = ""; directoryScope = null; normalizeDraft(); return; }
+        if (!host.canReadDirectory()) { cancelDirectory(); directory = null; directoryError = ""; directoryScope = null; directoryModel = ""; normalizeDraft(); return; }
         // 先按新模型读取，避免旧目录裁剪刚选的草稿。
         if (directoryScope == null || directoryNeedsRefresh || !directoryModel.equals(catalogModel())) loadDirectory();
         normalizeDraft();
@@ -413,7 +420,7 @@ final class NativeAcpConfigController {
         host.main().postDelayed(directoryTimeout, 25000);
         host.io().execute(() -> {
             try {
-                JSONObject value = NativeAcpConfig.validateDirectoryResponse(host.decodeResponse(read.run()));
+                JSONObject value = NativeAgentConfig.validateDirectoryResponse(host.decodeResponse(read.run()));
                 if (chatID.isEmpty() && "confirmed".equals(value.optString("source")))
                     throw new IOException("Invalid agent configuration catalog identity");
                 host.main().post(() -> {
@@ -446,12 +453,12 @@ final class NativeAcpConfigController {
         });
     }
 
-    void configure(JSONObject settings, NativeAcpConfig.Partition partition, Consumer<Exception> done) {
+    void configure(JSONObject settings, NativeAgentConfig.Partition partition, Consumer<Exception> done) {
         JSONObject state = host.currentState();
-        if (!canConfigure() || !NativeAcpConfig.editable(state, directory)) {
+        if (!canConfigure() || !NativeAgentConfig.editable(state, directory)) {
             done.accept(new IOException(host.t("Chat session changed. Try again."))); return;
         }
-        boolean confirmed = NativeAcpConfig.confirmed(state) || directory != null && "confirmed".equals(directory.optString("source"));
+        boolean confirmed = NativeAgentConfig.confirmed(state) || directory != null && "confirmed".equals(directory.optString("source"));
         if (host.chatID().isEmpty() || !confirmed || state == null || !state.optBoolean("connected")) {
             clearDrafts(partition, true); saveDraft(settings); host.updateComposer(); done.accept(null); return;
         }
@@ -480,7 +487,7 @@ final class NativeAcpConfigController {
                     || !active.current() || !id.equals(host.chatID())) {
                 done.accept(new IOException(host.t("Chat session changed. Try again."))); return;
             }
-            if (value instanceof JSONObject && NativeAcpConfig.schemaKnown((JSONObject) value, null)
+            if (value instanceof JSONObject && NativeAgentConfig.schemaKnown((JSONObject) value, null)
                     && active.scope.equals(directoryScope)) {
                 // 完整成功状态刷新同作用域目录，防止断线后回退保存前的 schema；旧 GET 不得再覆盖它。
                 JSONObject fresh = directory == null ? new JSONObject() : NativeChatState.copy(directory);

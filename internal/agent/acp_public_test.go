@@ -38,7 +38,7 @@ func TestACPPublicPrepareConfigurationAndRun(t *testing.T) {
 	runner := acpTestRunner(t, profile)
 	request.Model = "provider/模型"
 	request.ReasoningEffort = "off"
-	request.ACPConfigOptions = chatmodel.ACPConfigSettings{"actual-speed-id": json.RawMessage("false")}
+	request.ConfigOptions = chatmodel.AgentConfigSettings{"actual-speed-id": json.RawMessage("false")}
 	state, err := runner.Prepare(t.Context(), request)
 	if err != nil {
 		t.Fatal(err)
@@ -68,7 +68,7 @@ func TestACPPublicUnsupportedDynamicOptionsNeverPrompt(t *testing.T) {
 		func(r *AgentRequest) { r.Model = "unadvertised-model" },
 		func(r *AgentRequest) { r.ReasoningEffort = "unadvertised-effort" },
 		func(r *AgentRequest) {
-			r.ACPConfigOptions = chatmodel.ACPConfigSettings{"unadvertised-option": json.RawMessage("false")}
+			r.ConfigOptions = chatmodel.AgentConfigSettings{"unadvertised-option": json.RawMessage("false")}
 		},
 	} {
 		request, profile := acpPublicFixture(t)
@@ -86,21 +86,21 @@ func TestACPPublicUnsupportedDynamicOptionsNeverPrompt(t *testing.T) {
 func TestACPPublicInheritedConfigurationReconcilesBeforePrompt(t *testing.T) {
 	for _, test := range []struct {
 		name     string
-		saved    chatmodel.ACPConfigSettings
-		explicit chatmodel.ACPConfigSettings
+		saved    chatmodel.AgentConfigSettings
+		explicit chatmodel.AgentConfigSettings
 		invalid  []string
 		fast     bool
 	}{
-		{name: "仅移除失效项并保留false", saved: chatmodel.ACPConfigSettings{"gone": json.RawMessage(`"old"`), "model": json.RawMessage(`"removed"`), "effort": json.RawMessage(`"removed"`), "actual-speed-id": json.RawMessage(`false`)}, invalid: []string{"effort", "gone", "model"}},
-		{name: "无效类型只修复继承项", saved: chatmodel.ACPConfigSettings{"actual-speed-id": json.RawMessage(`"invalid"`)}, invalid: []string{"actual-speed-id"}, fast: true},
-		{name: "本次有效选择覆盖旧值", saved: chatmodel.ACPConfigSettings{"gone": json.RawMessage(`false`), "actual-speed-id": json.RawMessage(`"invalid"`)}, explicit: chatmodel.ACPConfigSettings{"actual-speed-id": json.RawMessage(`false`)}, invalid: []string{"gone"}},
-		{name: "显式空对象不重新应用旧覆盖", saved: chatmodel.ACPConfigSettings{"actual-speed-id": json.RawMessage(`false`)}, explicit: chatmodel.ACPConfigSettings{}, fast: true},
+		{name: "仅移除失效项并保留false", saved: chatmodel.AgentConfigSettings{"gone": json.RawMessage(`"old"`), "model": json.RawMessage(`"removed"`), "effort": json.RawMessage(`"removed"`), "actual-speed-id": json.RawMessage(`false`)}, invalid: []string{"effort", "gone", "model"}},
+		{name: "无效类型只修复继承项", saved: chatmodel.AgentConfigSettings{"actual-speed-id": json.RawMessage(`"invalid"`)}, invalid: []string{"actual-speed-id"}, fast: true},
+		{name: "本次有效选择覆盖旧值", saved: chatmodel.AgentConfigSettings{"gone": json.RawMessage(`false`), "actual-speed-id": json.RawMessage(`"invalid"`)}, explicit: chatmodel.AgentConfigSettings{"actual-speed-id": json.RawMessage(`false`)}, invalid: []string{"gone"}},
+		{name: "显式空对象不重新应用旧覆盖", saved: chatmodel.AgentConfigSettings{"actual-speed-id": json.RawMessage(`false`)}, explicit: chatmodel.AgentConfigSettings{}, fast: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			request, profile := acpPublicFixture(t)
-			request.ACPConfigDefaults, request.ACPConfigOptions = test.saved, test.explicit
+			request.ConfigDefaults, request.ConfigOptions = test.saved, test.explicit
 			called := 0
-			request.ReconcileACPConfig = func(ctx context.Context, invalid []string) error {
+			request.ReconcileConfig = func(ctx context.Context, invalid []string) error {
 				called++
 				if ctx.Err() != nil || fixtureCount(t, request, "session/prompt") != 0 {
 					t.Fatal("协调必须在有效准入之后、prompt 之前")
@@ -127,13 +127,13 @@ func TestACPPublicInheritedConfigurationDoesNotHideExplicitOrProfileErrors(t *te
 	for _, profileError := range []bool{false, true} {
 		t.Run(fmt.Sprint(profileError), func(t *testing.T) {
 			request, profile := acpPublicFixture(t)
-			request.ACPConfigDefaults = chatmodel.ACPConfigSettings{"gone": json.RawMessage(`false`)}
+			request.ConfigDefaults = chatmodel.AgentConfigSettings{"gone": json.RawMessage(`false`)}
 			if profileError {
 				profile.SessionConfig = []acp.ConfigSetting{{ConfigID: "gone", Value: acp.BooleanValue(false)}}
 			} else {
-				request.ACPConfigOptions = chatmodel.ACPConfigSettings{"actual-speed-id": json.RawMessage(`"invalid"`)}
+				request.ConfigOptions = chatmodel.AgentConfigSettings{"actual-speed-id": json.RawMessage(`"invalid"`)}
 			}
-			request.ReconcileACPConfig = func(context.Context, []string) error { t.Fatal("失败配置不能提交协调结果"); return nil }
+			request.ReconcileConfig = func(context.Context, []string) error { t.Fatal("失败配置不能提交协调结果"); return nil }
 			if _, err := acpTestRunner(t, profile).Run(t.Context(), request, nil); err == nil || fixtureCount(t, request, "session/prompt") != 0 {
 				t.Fatal("显式配置/profile 校验被放宽", err)
 			}
@@ -145,12 +145,12 @@ func TestACPPublicConfigurationReconciliationFailureNeverPrompts(t *testing.T) {
 	for _, phase := range []string{"admission", "storage", "cancel", "prepare-operation"} {
 		t.Run(phase, func(t *testing.T) {
 			request, profile := acpPublicFixture(t)
-			request.ACPConfigDefaults = chatmodel.ACPConfigSettings{"gone": json.RawMessage(`false`)}
+			request.ConfigDefaults = chatmodel.AgentConfigSettings{"gone": json.RawMessage(`false`)}
 			denied := errors.New("configuration write denied")
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			called := 0
-			request.ReconcileACPConfig = func(context.Context, []string) error {
+			request.ReconcileConfig = func(context.Context, []string) error {
 				called++
 				if phase == "cancel" {
 					cancel()
@@ -162,7 +162,7 @@ func TestACPPublicConfigurationReconciliationFailureNeverPrompts(t *testing.T) {
 				request.BeforeTranscript = func(context.Context) error { return denied }
 			}
 			if phase == "prepare-operation" {
-				request.acpPrepare = true
+				request.prepareOnly = true
 				request.acpOperation = func(context.Context, *acpProcess) error { return denied }
 			}
 			_, err := acpTestRunner(t, profile).Run(ctx, request, nil)

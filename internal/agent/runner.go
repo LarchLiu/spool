@@ -30,18 +30,18 @@ type AgentRequest struct {
 	NativeSessionPath   string
 	// ForkThroughTurn is an inclusive native turn identity (agy: a verified AIR
 	// message ID). Empty forks all history.
-	ForkThroughTurn  string
-	Prompt           string
-	Model            string
-	ReasoningEffort  string
-	PermissionMode   string
-	ACPConfigOptions chatmodel.ACPConfigSettings
-	// ACPConfigDefaults 是聊天已保存的覆盖；仅这些继承项允许按真实 schema 自动修复。
-	ACPConfigDefaults chatmodel.ACPConfigSettings
-	// ReconcileACPConfig 在配置和准入检查成功后、prompt 前持久化失效继承项。
-	ReconcileACPConfig func(context.Context, []string) error
+	ForkThroughTurn string
+	Prompt          string
+	Model           string
+	ReasoningEffort string
+	PermissionMode  string
+	ConfigOptions   chatmodel.AgentConfigSettings
+	// ConfigDefaults 是聊天已保存的覆盖；仅这些继承项允许按真实 schema 自动修复。
+	ConfigDefaults chatmodel.AgentConfigSettings
+	// ReconcileConfig 在配置和准入检查成功后、prompt 前持久化失效继承项。
+	ReconcileConfig func(context.Context, []string) error
 	// 仅由 Prepare 使用，不能通过公共请求选择。
-	acpPrepare   bool
+	prepareOnly  bool
 	acpOperation func(context.Context, *acpProcess) error
 	Attachments  []chatmodel.AgentAttachment
 	Files        []chatmodel.AgentAttachment

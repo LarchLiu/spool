@@ -50,7 +50,7 @@ func validateACPAttachments(request AgentRequest) error {
 	if len(request.Attachments) == 0 && len(request.Files) == 0 {
 		return nil
 	}
-	if request.acpPrepare {
+	if request.prepareOnly {
 		return errors.New("ACP prepare does not accept attachments; no message was sent")
 	}
 	if chatmodel.ParseSlashCommand(request.Prompt) != nil {

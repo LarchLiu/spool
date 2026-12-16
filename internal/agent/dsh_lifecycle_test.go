@@ -83,7 +83,7 @@ func TestDSHHostReadinessRetainsUnverifiedHost(t *testing.T) {
 }
 
 func TestDSHHostReadinessRequiresConfirmedTermination(t *testing.T) {
-	h := &dshHost{done: make(chan struct{}), control: acpProcessControl{stop: func() error { return nil }}}
+	h := &dshHost{done: make(chan struct{}), control: agentProcessControl{stop: func() error { return nil }}}
 	defer close(h.done)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()

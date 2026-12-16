@@ -27,24 +27,24 @@ final class NativeAgentModelMenu extends LinearLayout {
     final LinearLayout browser;
     final ScrollView agentRail;
     final ScrollView catalog;
-    private NativeAgentConfigMenu acpSettings, previewSettings;
+    private NativeAgentConfigMenu agentConfigSettings, previewSettings;
     private Consumer<String> preview;
     private String previewBackend = "", requestedPreview = "";
-    private boolean renderedACPOptions;
+    private boolean renderedAgentConfigOptions;
     private String activeBackend = "";
     private String renderedBackend = "";
 
-    void bindACPSettings(NativeAgentConfigMenu settings) { acpSettings = settings; render(); }
-    void previewACP(Consumer<String> callback) { preview = callback; notifyPreview(); }
-    void bindACPPreview(String backend, NativeAgentConfigMenu settings) {
-        if (backend.equals(previewBackend) && settings == previewSettings) { refreshACPSettings(); return; }
+    void bindAgentConfig(NativeAgentConfigMenu settings) { agentConfigSettings = settings; render(); }
+    void previewAgentConfig(Consumer<String> callback) { preview = callback; notifyPreview(); }
+    void bindAgentConfigPreview(String backend, NativeAgentConfigMenu settings) {
+        if (backend.equals(previewBackend) && settings == previewSettings) { refreshAgentConfig(); return; }
         previewBackend = backend; previewSettings = settings; render();
     }
-    void refreshACPSettings() { if (renderedACPOptions != selectedACPOptions()) render(); }
+    void refreshAgentConfig() { if (renderedAgentConfigOptions != selectedAgentConfigOptions()) render(); }
     private NativeAgentConfigMenu displayedSettings() {
-        return activeBackend.equals(selection.backend) ? acpSettings : activeBackend.equals(previewBackend) ? previewSettings : null;
+        return activeBackend.equals(selection.backend) ? agentConfigSettings : activeBackend.equals(previewBackend) ? previewSettings : null;
     }
-    private boolean selectedACPOptions() {
+    private boolean selectedAgentConfigOptions() {
         NativeAgentConfigMenu settings = displayedSettings();
         return NativeAgentPresentation.supportsAgentConfig(activeBackend) && settings != null && settings.hasModelChoices();
     }
@@ -185,13 +185,13 @@ final class NativeAgentModelMenu extends LinearLayout {
         boolean switchedAgent = !nextBackend.equals(renderedBackend);
         activeBackend = nextBackend;
         renderedBackend = nextBackend;
-        renderedACPOptions = selectedACPOptions();
+        renderedAgentConfigOptions = selectedAgentConfigOptions();
         NativeAgentConfigMenu settings = displayedSettings();
         // 重建前解除两个模型容器的绑定，隐藏菜单不能把模型行填进思考等级区。
-        if (acpSettings != null) acpSettings.renderModelChoicesInto(null);
+        if (agentConfigSettings != null) agentConfigSettings.renderModelChoicesInto(null);
         if (previewSettings != null) previewSettings.renderModelChoicesInto(null);
 
-        detach(acpSettings);
+        detach(agentConfigSettings);
         detach(previewSettings);
         removeAllViews();
         agentRail.removeAllViews();
@@ -249,7 +249,7 @@ final class NativeAgentModelMenu extends LinearLayout {
         agentRail.addView(railItems);
 
         LinearLayout modelsColumn = ui.column();
-        LinearLayout acpModelHost = null;
+        LinearLayout agentConfigModelHost = null;
         if (activeAgent != null) {
             String backend = activeAgent.optString("backend");
             boolean available = isAvailable(activeAgent);
@@ -270,16 +270,16 @@ final class NativeAgentModelMenu extends LinearLayout {
                     modelsColumn.addView(note);
                 }
             }
-            // 当前 ACP 的真实配置已提供选择器，不再勾选一个不会更新配置的默认模型行。
-            if (renderedACPOptions) {
-                if (settings == acpSettings) {
-                    acpModelHost = ui.column();
-                    modelsColumn.addView(acpModelHost, new LinearLayout.LayoutParams(-1, -2));
+            // 当前 Agent 的真实配置已提供选择器，不再勾选一个不会更新配置的默认模型行。
+            if (renderedAgentConfigOptions) {
+                if (settings == agentConfigSettings) {
+                    agentConfigModelHost = ui.column();
+                    modelsColumn.addView(agentConfigModelHost, new LinearLayout.LayoutParams(-1, -2));
                 }
             } else {
                 List<JSONObject> models = new ArrayList<>();
                 JSONObject data = activeAgent.optJSONObject("catalog");
-                // ACP 的模型选项由 Agent 设置中的 config_options 提供。
+                // 动态模型选项由 Agent 设置中的 config_options 提供。
                 JSONArray entries = data == null || NativeAgentPresentation.supportsAgentConfig(backend) ? null : data.optJSONArray("models");
                 boolean discovered = false;
                 if (entries != null) for (int j = 0; j < entries.length(); j++) {
@@ -297,7 +297,7 @@ final class NativeAgentModelMenu extends LinearLayout {
                     JSONObject summary = entry.optJSONObject("summary");
                     String description = remote ? summary == null ? entry.optString("description") : summary.optString("text", entry.optString("description")) : "";
                     LinearLayout row = NativePopover.modelOptionRow(ui,
-                            entry.optString("displayName", id.isEmpty() ? NativeAgentPresentation.supportsAgentConfig(backend) ? NativeAcpConfig.defaultLabel(ui, backend) : ui.t("CLI default") : id),
+                            entry.optString("displayName", id.isEmpty() ? NativeAgentPresentation.supportsAgentConfig(backend) ? NativeAgentConfig.defaultLabel(ui, backend) : ui.t("CLI default") : id),
                             description, remote, active, () -> {
                                 if (!isAvailable(activeAgent)) return;
                                 selection = standalone && id.isEmpty() ? new NativeModelSelection(backend, "", "") : memory.choose(activeAgent, id);
@@ -311,7 +311,7 @@ final class NativeAgentModelMenu extends LinearLayout {
                 }
             }
         }
-        if (settings == acpSettings && settings != null) settings.renderModelChoicesInto(acpModelHost);
+        if (settings == agentConfigSettings && settings != null) settings.renderModelChoicesInto(agentConfigModelHost);
         else if (settings != null) {
             settings.renderModelChoicesInto(settings);
             modelsColumn.addView(settings, new LinearLayout.LayoutParams(-1, -2));
@@ -335,8 +335,8 @@ final class NativeAgentModelMenu extends LinearLayout {
                         return effortLabel(ui, selection.effort);
                     });
         } else if (!NativeAgentPresentation.supportsAgentConfig(selection.backend) && (!selection.backend.isEmpty() || !standalone)) note(ui.t("This model has no adjustable reasoning level."));
-        if (!standalone && NativeAgentPresentation.supportsAgentConfig(selection.backend) && acpSettings != null)
-            addView(acpSettings, new LinearLayout.LayoutParams(-1, -2));
+        if (!standalone && NativeAgentPresentation.supportsAgentConfig(selection.backend) && agentConfigSettings != null)
+            addView(agentConfigSettings, new LinearLayout.LayoutParams(-1, -2));
         notifyPreview();
     }
 

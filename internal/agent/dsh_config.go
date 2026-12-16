@@ -73,35 +73,35 @@ func (c dshCatalog) selection(id string) (dshSelection, bool) {
 	}
 	return dshSelection{}, false
 }
-func (c dshCatalog) options(p dshPermissionCatalog, current dshSelection, permission string) []chatmodel.ACPConfigOption {
-	models := chatmodel.ACPConfigOption{ID: "model", Name: "Model", Category: "model", Type: "select", CurrentValue: dshModelID(current.Provider, current.Model), Options: []chatmodel.ACPConfigChoice{}}
-	var thought *chatmodel.ACPConfigOption
+func (c dshCatalog) options(p dshPermissionCatalog, current dshSelection, permission string) []chatmodel.AgentConfigOption {
+	models := chatmodel.AgentConfigOption{ID: "model", Name: "Model", Category: "model", Type: "select", CurrentValue: dshModelID(current.Provider, current.Model), Options: []chatmodel.AgentConfigChoice{}}
+	var thought *chatmodel.AgentConfigOption
 	for _, g := range c.Groups {
 		for _, m := range g.Models {
-			models.Options = append(models.Options, chatmodel.ACPConfigChoice{Value: dshModelID(g.ID, m.ID), Name: m.Name, Group: g.Name})
+			models.Options = append(models.Options, chatmodel.AgentConfigChoice{Value: dshModelID(g.ID, m.ID), Name: m.Name, Group: g.Name})
 			if g.ID == current.Provider && m.ID == current.Model && m.Reasoning != nil {
 				value := current.ReasoningEffort
 				if value == "" {
 					value = m.Reasoning.DefaultEffort
 				}
-				option := chatmodel.ACPConfigOption{ID: "reasoning_effort", Name: "Reasoning", Category: "thought_level", Type: "select", CurrentValue: value, Options: []chatmodel.ACPConfigChoice{}}
+				option := chatmodel.AgentConfigOption{ID: "reasoning_effort", Name: "Reasoning", Category: "thought_level", Type: "select", CurrentValue: value, Options: []chatmodel.AgentConfigChoice{}}
 				// 空值代表当前模型的默认值，防止更换模型后继承失效 effort。
-				option.Options = append(option.Options, chatmodel.ACPConfigChoice{Value: "", Name: "Default"})
+				option.Options = append(option.Options, chatmodel.AgentConfigChoice{Value: "", Name: "Default"})
 				for _, e := range m.Reasoning.Efforts {
-					option.Options = append(option.Options, chatmodel.ACPConfigChoice{Value: e.ID, Name: e.Name})
+					option.Options = append(option.Options, chatmodel.AgentConfigChoice{Value: e.ID, Name: e.Name})
 				}
 				thought = &option
 			}
 		}
 	}
-	permissionOption := chatmodel.ACPConfigOption{ID: "permission", Name: "Permissions", Category: "permission", Type: "select", CurrentValue: permission, Options: []chatmodel.ACPConfigChoice{}}
+	permissionOption := chatmodel.AgentConfigOption{ID: "permission", Name: "Permissions", Category: "permission", Type: "select", CurrentValue: permission, Options: []chatmodel.AgentConfigChoice{}}
 	for _, p := range p.Options {
 		if p.Value == "custom" || p.Value == "auto" {
 			continue
 		}
-		permissionOption.Options = append(permissionOption.Options, chatmodel.ACPConfigChoice{Value: p.Value, Name: p.Name})
+		permissionOption.Options = append(permissionOption.Options, chatmodel.AgentConfigChoice{Value: p.Value, Name: p.Name})
 	}
-	options := []chatmodel.ACPConfigOption{models}
+	options := []chatmodel.AgentConfigOption{models}
 	if thought != nil {
 		options = append(options, *thought)
 	}
@@ -142,7 +142,7 @@ func (r *DSHRunner) Catalog(ctx context.Context) (chatmodel.CodexCatalog, error)
 	}
 	return result, nil
 }
-func (r *DSHRunner) ConfigCatalog(ctx context.Context, cwd string, draft ...chatmodel.ACPConfigSettings) ([]chatmodel.ACPConfigOption, error) {
+func (r *DSHRunner) ConfigCatalog(ctx context.Context, cwd string, draft ...chatmodel.AgentConfigSettings) ([]chatmodel.AgentConfigOption, error) {
 	if _, err := WorkingDirectory(cwd); err != nil {
 		return nil, err
 	}
@@ -184,7 +184,7 @@ func dshConfigString(raw json.RawMessage) (string, error) {
 	return *value, nil
 }
 
-func dshConfigAccepts(options []chatmodel.ACPConfigOption, id, value string) bool {
+func dshConfigAccepts(options []chatmodel.AgentConfigOption, id, value string) bool {
 	for _, option := range options {
 		if option.ID == id {
 			for _, choice := range option.Options {
@@ -197,7 +197,7 @@ func dshConfigAccepts(options []chatmodel.ACPConfigOption, id, value string) boo
 	return false
 }
 
-func dshConfigureSession(ctx context.Context, c *dshClient, id string, request AgentRequest) ([]chatmodel.ACPConfigOption, error) {
+func dshConfigureSession(ctx context.Context, c *dshClient, id string, request AgentRequest) ([]chatmodel.AgentConfigOption, error) {
 	models, permissions, err := dshReadCatalogs(ctx, c)
 	if err != nil {
 		return nil, err
@@ -218,7 +218,7 @@ func dshConfigureSession(ctx context.Context, c *dshClient, id string, request A
 	}
 	desired := current
 	permission := projection.Values.Permissions.CurrentValue
-	settings := effectiveACPConfigOptions(request)
+	settings := effectiveAgentConfigOptions(request)
 	values := make(map[string]string, len(settings))
 	for key, raw := range settings {
 		if key != "model" && key != "permission" && key != "reasoning_effort" {
@@ -246,13 +246,13 @@ func dshConfigureSession(ctx context.Context, c *dshClient, id string, request A
 		if !ok || dshConfigAccepts(options, key, value) {
 			continue
 		}
-		if _, explicit := request.ACPConfigOptions[key]; key != "reasoning_effort" || explicit {
+		if _, explicit := request.ConfigOptions[key]; key != "reasoning_effort" || explicit {
 			return nil, fmt.Errorf("DSH configuration option %s is unavailable", key)
 		}
 		delete(values, key)
 		// 保存新模型时清除失效依赖；临时模型不能删除旧模型仍有效的聊天覆盖。
 		base, baseKnown := current, true
-		if raw, ok := request.ACPConfigDefaults["model"]; ok {
+		if raw, ok := request.ConfigDefaults["model"]; ok {
 			value, err := dshConfigString(raw)
 			if err == nil {
 				base, baseKnown = models.selection(value)
@@ -260,7 +260,7 @@ func dshConfigureSession(ctx context.Context, c *dshClient, id string, request A
 				baseKnown = false
 			}
 		}
-		if request.acpPrepare || baseKnown && !dshConfigAccepts(models.options(permissions, base, permission), key, value) {
+		if request.prepareOnly || baseKnown && !dshConfigAccepts(models.options(permissions, base, permission), key, value) {
 			invalid = append(invalid, key)
 		}
 	}
@@ -290,14 +290,14 @@ func dshConfigureSession(ctx context.Context, c *dshClient, id string, request A
 		}
 		permission = selection.CurrentValue
 	}
-	if request.ReconcileACPConfig != nil {
+	if request.ReconcileConfig != nil {
 		if err := request.checkBeforeTranscript(ctx); err != nil {
 			return nil, err
 		}
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if err := request.ReconcileACPConfig(ctx, invalid); err != nil {
+		if err := request.ReconcileConfig(ctx, invalid); err != nil {
 			return nil, err
 		}
 	}

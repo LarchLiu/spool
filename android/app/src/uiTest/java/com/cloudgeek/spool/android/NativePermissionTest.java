@@ -95,11 +95,11 @@ public class NativePermissionTest {
             assertEquals(modelIndex - 1, ((ViewGroup) anchor.getParent()).indexOfChild(anchor));
             assertTrue(anchor.getRight() <= model.getLeft());
             model.performClick(); NativePopover modelPopup = h.get("modelPopover"); assertTrue(modelPopup.isShowing());
-            NativeAgentConfigMenu modelContent = h.get("acpModelMenu");
+            NativeAgentConfigMenu modelContent = h.get("agentConfigModelMenu");
             anchor.setFocusableInTouchMode(true); assertTrue(anchor.performClick()); Shadows.shadowOf(Looper.getMainLooper()).idle();
-            NativePopover popup = h.get("acpPermissionPopover"); assertTrue(popup.isShowing()); assertFalse(modelPopup.isShowing());
-            assertTrue(anchor.isActivated()); assertFalse(model.isActivated()); assertSame(modelContent, h.get("acpModelMenu"));
-            NativeAgentConfigMenu content = h.get("acpPermissionMenu");
+            NativePopover popup = h.get("agentConfigPermissionPopover"); assertTrue(popup.isShowing()); assertFalse(modelPopup.isShowing());
+            assertTrue(anchor.isActivated()); assertFalse(model.isActivated()); assertSame(modelContent, h.get("agentConfigModelMenu"));
+            NativeAgentConfigMenu content = h.get("agentConfigPermissionMenu");
             assertNull(acpRow(content, "Agent model")); assertNull(acpRow(content, "Execution choice"));
             assertNotNull(acpRow(content, "Plan execution"));
             assertFalse(containsText(content, "Execution choice"));
@@ -114,16 +114,16 @@ public class NativePermissionTest {
             View execution = acpRow(content, "Plan execution"); assertTrue(execution.requestFocus());
             assertTrue(frame.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ESCAPE)));
             assertFalse(popup.isShowing()); assertTrue(anchor.hasFocus()); assertFalse(anchor.isActivated());
-            anchor.performClick(); popup = h.get("acpPermissionPopover"); content = h.get("acpPermissionMenu");
+            anchor.performClick(); popup = h.get("agentConfigPermissionPopover"); content = h.get("agentConfigPermissionMenu");
             acpRow(content, "Plan execution").performClick();
             assertFalse(popup.isShowing()); assertTrue(anchor.hasFocus());
-            anchor.performClick(); content = h.get("acpPermissionMenu");
+            anchor.performClick(); content = h.get("agentConfigPermissionMenu");
             View selected = acpRow(content, "Plan execution");
             assertTrue(selected.isSelected()); assertTrue(selected.createAccessibilityNodeInfo().isCheckable()); assertTrue(selected.createAccessibilityNodeInfo().isChecked());
             assertFalse(containsText(content, "Settings draft")); assertNull(acpRow(content, "Agent default"));
-            anchor.performClick(); popup = h.get("acpPermissionPopover"); model.performClick();
+            anchor.performClick(); popup = h.get("agentConfigPermissionPopover"); model.performClick();
             assertFalse(popup.isShowing()); assertTrue(h.<NativePopover>get("modelPopover").isShowing());
-            anchor.performClick(); popup = h.get("acpPermissionPopover"); anchor.performClick(); assertFalse(popup.isShowing());
+            anchor.performClick(); popup = h.get("agentConfigPermissionPopover"); anchor.performClick(); assertFalse(popup.isShowing());
             assertNull(h.get("permissionMenu")); assertEquals("", h.<String>get("permission"));
             assertEquals(1, MainActivityGoalTest.ShadowClient.calls.size()); assertTrue(h.io.jobs.isEmpty()); assertNull(h.get("chat"));
         }
@@ -139,7 +139,7 @@ public class NativePermissionTest {
                 MainActivityGoalTest.ShadowClient.response = new JSONObject().put("status", 500).put("body", "{error:'Directory unavailable'}").toString(); h.io.run();
             }
             NativeUi.ChoiceButton anchor = h.get("permissionButton"); assertEquals("Default", anchor.label.getText().toString());
-            anchor.performClick(); NativeAgentConfigMenu content = h.get("acpPermissionMenu");
+            anchor.performClick(); NativeAgentConfigMenu content = h.get("agentConfigPermissionMenu");
             assertTrue(containsText(content, "Configuration not discovered yet"));
             assertFalse(containsText(content, "Permissions are managed by the agent"));
             assertNull(acpRow(content, "Prepare agent")); assertNull(acpRow(content, "Full access")); assertNull(acpRow(content, "Accept edits"));
@@ -161,7 +161,7 @@ public class NativePermissionTest {
             JSONObject option = new JSONObject("{id:'mode',name:'Execution mode',description:'Repeated option description',category:'mode',type:'select',current_value:'plan'}")
                     .put("options", new JSONArray().put(new JSONObject().put("value", "plan").put("name", "Plan").put("description", description)));
             JSONObject state = new JSONObject("{status:'ready',capabilities:{config:true},cleanup:'process-group-limited'}").put("config_options", new JSONArray().put(option));
-            NativeAgentConfigMenu acp = new NativeAgentConfigMenu(ui, NativePopover.permission(ui), "acp:antigravity", NativeAcpConfig.Partition.PERMISSION, state, true,
+            NativeAgentConfigMenu acp = new NativeAgentConfigMenu(ui, NativePopover.permission(ui), "acp:antigravity", NativeAgentConfig.Partition.PERMISSION, state, true,
                     (settings, done) -> done.accept(null), error -> fail(error.toString()));
             NativePermissionMenu nativeMenu = new NativePermissionMenu(ui, "claude", "plan", new JSONObject("{modes:[{id:'plan',available:true}]}"), false, false, value -> {}, () -> {});
             layout(acp, ui.dp(302)); layout(nativeMenu, ui.dp(302));
@@ -188,7 +188,7 @@ public class NativePermissionTest {
             JSONObject state = new JSONObject("{status:'ready',connected:true,capabilities:{config:true},config_options:[{id:'mode',name:'Execution mode',category:'mode',type:'select',current_value:'default',options:[{value:'default',name:'Default execution'},{value:'plan',name:'Plan execution'}]}]}");
             h.<JSONObject>get("chat").put("agent_state", state); acp(h, false);
             View anchor = h.get("permissionButton"); anchor.setFocusableInTouchMode(true); anchor.performClick();
-            NativePopover popup = h.get("acpPermissionPopover"); NativeAgentConfigMenu content = h.get("acpPermissionMenu");
+            NativePopover popup = h.get("agentConfigPermissionPopover"); NativeAgentConfigMenu content = h.get("agentConfigPermissionMenu");
             acpRow(content, "Plan execution").performClick(); assertTrue(popup.isShowing());
             assertTrue(containsText(content, "Saving…"));
             MainActivityGoalTest.ShadowClient.response = fail ? new JSONObject().put("status", 409).put("body", "{error:'Permission save failed'}").toString()

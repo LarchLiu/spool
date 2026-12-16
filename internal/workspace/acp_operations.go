@@ -193,7 +193,7 @@ func (s *Store) copyACPFullFork(ctx context.Context, sourceID, nativeID, user, d
 	if _, err = tx.ExecContext(ctx, `INSERT INTO acp_chat_state(chat_id,root_id,body) VALUES(?,?,?)`, chat.ID, nativeID, string(encoded)); err != nil {
 		return chat, err
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO acp_chat_config(chat_id,body) SELECT ?,body FROM acp_chat_config WHERE chat_id=?`, chat.ID, sourceID); err != nil {
+	if _, err = tx.ExecContext(ctx, `INSERT INTO agent_chat_config(chat_id,body) SELECT ?,body FROM agent_chat_config WHERE chat_id=?`, chat.ID, sourceID); err != nil {
 		return chat, err
 	}
 	if err = tx.Commit(); err != nil {

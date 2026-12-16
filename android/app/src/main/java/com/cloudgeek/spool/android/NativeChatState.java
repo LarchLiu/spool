@@ -52,7 +52,7 @@ final class NativeChatState {
     static JSONObject runningTurn(JSONObject chat) {
         if (chat == null) return null;
         JSONArray turns = array(chat, "turns");
-        // ACP 后台消息的 ready turn 可能排在前台 turn 之后。
+        // 动态配置 Agent 的后台消息 ready turn 可能排在前台 turn 之后。
         if (NativeAgentPresentation.supportsAgentConfig(chat.optString("backend"))) {
             for (int i = turns.length() - 1; i >= 0; i--) {
                 JSONObject turn = turns.optJSONObject(i);
@@ -132,7 +132,7 @@ final class NativeChatState {
         JSONObject transcript = value.optJSONObject("transcript");
         return transcript != null && transcript.optJSONArray("parts") != null;
     }
-    // ACP 删除只处理 Spool 本地聊天，不能用 Agent 原生 delete 能力代替应用权限。
+    // 动态配置 Agent 的删除只处理 Spool 本地聊天，不能用 Agent 原生 delete 能力代替应用权限。
     static boolean canDelete(JSONObject chat) { return chat != null && (NativeAgentPresentation.supportsAgentConfig(chat.optString("backend"))
             ? chat.optBoolean("can_delete") : chat.optBoolean("can_delete", canEdit(chat))); }
     static boolean canStop(JSONObject chat) { return capability(chat, "can_stop"); }

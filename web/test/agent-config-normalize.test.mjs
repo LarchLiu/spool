@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { acpConfigDraftSections, normalizeACPConfigSelection, optionalACPConfigOptions } from "../src/acp-config.ts";
+import { agentConfigDraftSections, normalizeAgentConfigSelection, optionalAgentConfigOptions } from "../src/agent-config.ts";
 import { fileURLToPath } from "node:url";
 import { createTestViteServer } from "./vite-fixture.mjs";
 
@@ -9,17 +9,17 @@ const permission = (id) => ({ id, name: id, category: "permission", type: "boole
 
 test("合法原型属性 ID 使用目录中的实际分类", () => {
   for (const id of ["constructor", "toString", "__proto__"])
-    assert.deepEqual(acpConfigDraftSections(backend, [permission(id)], { [id]: false }), { [id]: "permission" });
+    assert.deepEqual(agentConfigDraftSections(backend, [permission(id)], { [id]: false }), { [id]: "permission" });
 });
 
 test("仍在目录中的选项改分类后不沿用旧分区", () => {
-  assert.deepEqual(acpConfigDraftSections(backend, [permission("guard")], { guard: false }, { guard: "model" }), { guard: "permission" });
+  assert.deepEqual(agentConfigDraftSections(backend, [permission("guard")], { guard: false }, { guard: "model" }), { guard: "permission" });
 });
 
 const model = { id: "model", name: "Model", category: "model", type: "select", current_value: "alpha", options: [{ value: "alpha", name: "Alpha" }] };
 const options = [model, permission("guard"), permission("constructor")];
 const normalize = (selection, schema = options, scope = "context\0catalog") =>
-  normalizeACPConfigSelection(selection, backend, scope, schema, "context\0");
+  normalizeAgentConfigSelection(selection, backend, scope, schema, "context\0");
 
 test("归一化只删除无效本地覆盖，保留 false 与合法特殊 ID", () => {
   const original = { backend, scope: "context\0catalog", values: { model: "removed", guard: false, constructor: false, gone: "old" } };
@@ -32,7 +32,7 @@ test("归一化只删除无效本地覆盖，保留 false 与合法特殊 ID", (
 
 test("无可信 schema 时保留草稿，明确空目录才移除覆盖", () => {
   const original = { backend, scope: "context\0catalog", values: { model: "alpha" } };
-  assert.equal(normalizeACPConfigSelection(original, backend, "context\0catalog", undefined), original);
+  assert.equal(normalizeAgentConfigSelection(original, backend, "context\0catalog", undefined), original);
   assert.equal(normalize(original, []), undefined);
 });
 
@@ -45,8 +45,8 @@ test("首次相同上下文指纹迁移，真实作用域变化回退默认", ()
 
 test("scope 与 schema 独立：未知schema仅在两个非空指纹不同才删除", () => {
   const original = { backend, scope: "context\0catalog", values: { model: "alpha" } };
-  assert.equal(normalizeACPConfigSelection(original, backend, "context\0", undefined, "context\0"), original);
-  assert.equal(normalizeACPConfigSelection(original, backend, "context\0changed", undefined, "context\0"), undefined);
+  assert.equal(normalizeAgentConfigSelection(original, backend, "context\0", undefined, "context\0"), original);
+  assert.equal(normalizeAgentConfigSelection(original, backend, "context\0changed", undefined, "context\0"), undefined);
   assert.equal(normalize(original, options, "context\0").scope, original.scope, "缺scope不丢已知指纹");
   assert.equal(normalize({ ...original, scope: "context\0" }).scope, original.scope);
 });
@@ -59,20 +59,20 @@ test("其他 backend 的草稿不借当前目录清理或改贴作用域", () =>
 test("全部失效后省略配置字段，不伪造默认值或清除请求", () => {
   const result = normalize({ backend, scope: "context\0catalog", values: { model: "beta" } });
   assert.equal(result, undefined);
-  assert.deepEqual(optionalACPConfigOptions(backend, result), {});
+  assert.deepEqual(optionalAgentConfigOptions(backend, result), {});
 });
 
 test("生产 Hook 状态矩阵：新目录优先、失败基线不清理、明确实时空与pending接管", {
   timeout: 30_000, skip: !process.env.CHROME_BIN && "需要 CHROME_BIN",
 }, async context => {
-  const id = "virtual:acp-normalize-matrix";
+  const id = "virtual:agent-config-normalize-matrix";
   const schema = [{ ...model, current_value: null, options: [{ value: "beta", name: "Beta" }] }, { ...permission("guard"), current_value: null }];
   const oldState = { status: "error", connected: false, capabilities: { config: true }, config_options: [model, permission("guard")] };
   const fixture = `
     import {createElement as h,useState} from "react";
     import {createRoot} from "react-dom/client";
-    import {useACPConfig} from "/src/use-acp-config.ts";
-    import {acpConfigBaseScope,adoptACPConfigSelection,optionalACPConfigOptions} from "/src/acp-config.ts";
+    import {useAgentConfig} from "/src/use-agent-config.ts";
+    import {agentConfigBaseScope,adoptAgentConfigSelection,optionalAgentConfigOptions} from "/src/agent-config.ts";
     const agent = {backend:${JSON.stringify(backend)},enabled:true,installed:true,version:"v1",capabilities:{config_catalog:true}};
     window.catalog = {source:"unavailable",scope:"catalog",config_options:[]};
     window.writes=[];
@@ -83,15 +83,15 @@ test("生产 Hook 状态矩阵：新目录优先、失败基线不清理、明�
     };
     function App() {
       const [draft,setDraft] = useState(), [state,setState] = useState(), [execution,setExecution] = useState("cwd");
-      const base = acpConfigBaseScope("account/server","project",agent.backend,agent,execution);
-      const config = useACPConfig({scope:"account/server",executionScope:execution,projectID:"project",chatID:"chat",backend:agent.backend,
+      const base = agentConfigBaseScope("account/server","project",agent.backend,agent,execution);
+      const config = useAgentConfig({scope:"account/server",executionScope:execution,projectID:"project",chatID:"chat",backend:agent.backend,
         enabled:true,agent,state,selection:draft,onDraft:setDraft,onState:setState,request});
       window.actions = {setState,refresh:catalog=>{window.catalog=catalog;window.release=undefined;config.retry();},change:config.change,
         draft:(values,fingerprint="catalog")=>setDraft({backend:agent.backend,scope:base+"\\0"+fingerprint,values}),
-        adopt:()=>{window.catalog="pending";setExecution("target-cwd");setDraft(adoptACPConfigSelection({backend:agent.backend,scope:base+"\\0catalog",values:{model:"beta",guard:false}},agent.backend,
-          base+"\\0catalog","catalog",acpConfigBaseScope("account/server","project",agent.backend,agent),"chat"));}};
+        adopt:()=>{window.catalog="pending";setExecution("target-cwd");setDraft(adoptAgentConfigSelection({backend:agent.backend,scope:base+"\\0catalog",values:{model:"beta",guard:false}},agent.backend,
+          base+"\\0catalog","catalog",agentConfigBaseScope("account/server","project",agent.backend,agent),"chat"));}};
       return h("output",{id:"snapshot"},JSON.stringify({source:config.source,options:config.options,pending:config.selectionPending,
-        editable:config.editable,error:config.error,payload:optionalACPConfigOptions(agent.backend,draft),scope:draft?.scope,choices:config.choices}));
+        editable:config.editable,error:config.error,payload:optionalAgentConfigOptions(agent.backend,draft),scope:draft?.scope,choices:config.choices}));
     }
     createRoot(document.getElementById("root")).render(h(App));`;
   const server = await createTestViteServer(context, {

@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
+	"os"
 	"os/exec"
 	"sync"
 	"time"
@@ -43,12 +43,6 @@ type acpPendingConfig struct {
 	options   []json.RawMessage
 }
 
-type acpProcessControl struct {
-	started   func() error
-	stop      func() error
-	interrupt func() error
-}
-
 func startACPProcess(profile ACPProfile, binary, directory string, env []string, observers ...*acpObserver) (*acpProcess, error) {
 	return startACPProcessProtected(profile, binary, directory, env, nil, observers...)
 }
@@ -72,7 +66,12 @@ func startACPProcessWithLibrary(profile ACPProfile, binary, directory string, en
 		cancel()
 		return nil, err
 	}
-	reader, writer := io.Pipe()
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		cancel()
+		cleanupErr := control.stop()
+		return nil, errors.Join(err, cleanupErr)
+	}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		cancel()
@@ -92,12 +91,12 @@ func startACPProcessWithLibrary(profile ACPProfile, binary, directory string, en
 		_ = writer.Close()
 		return nil, errors.Join(err, cleanupErr)
 	}
+	_ = writer.Close()
 	if err := control.started(); err != nil {
 		cancel()
 		cleanupErr := control.stop()
 		_ = stdin.Close()
 		_ = reader.Close()
-		_ = writer.Close()
 		_ = cmd.Wait()
 		return nil, errors.Join(err, cleanupErr)
 	}
@@ -122,9 +121,9 @@ func startACPProcessWithLibrary(profile ACPProfile, binary, directory string, en
 		// 正常退出先排空 stdout，再让有序 EOF 结算；不能主动 Close 抢过末尾 response。
 		waitErr := cmd.Wait()
 		cleanupErr := control.stop()
-		_ = writer.Close()
 		<-p.connection.Done()
 		_ = p.connection.Close()
+		_ = reader.Close()
 		p.client.Disconnect()
 		if p.observer != nil {
 			p.observer.disconnected()

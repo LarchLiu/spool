@@ -111,7 +111,7 @@ func TestACPAttachmentsEndToEndAndQueueAdmission(t *testing.T) {
 	}
 
 	// 模拟附件支持上线前留下的准备失败快照；有其它协商能力也不能永久锁死媒体入口。
-	if err := s.setACPState(chat.ID, "", &chatmodel.AgentState{Status: "unavailable", Error: "ACP preparation failed", Capabilities: chatmodel.AgentCapabilities{Config: true, MCP: true, Media: false}, ConfigOptions: []chatmodel.ACPConfigOption{}}); err != nil {
+	if err := s.setACPState(chat.ID, "", &chatmodel.AgentState{Status: "unavailable", Error: "ACP preparation failed", Capabilities: chatmodel.AgentCapabilities{Config: true, MCP: true, Media: false}, ConfigOptions: []chatmodel.AgentConfigOption{}}); err != nil {
 		t.Fatal(err)
 	}
 	// 首次发送以当前发现能力准入，再由真实连接验证图片支持。
@@ -178,7 +178,7 @@ func TestACPAttachmentsEndToEndAndQueueAdmission(t *testing.T) {
 		Status:        "ready",
 		Connected:     true,
 		Capabilities:  chatmodel.AgentCapabilities{HistoryBind: true, Media: false, MCP: true},
-		ConfigOptions: []chatmodel.ACPConfigOption{},
+		ConfigOptions: []chatmodel.AgentConfigOption{},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -298,7 +298,7 @@ func TestACPDisconnectedMediaUsesCurrentProbe(t *testing.T) {
 						if err := s.saveAgent(AgentInfo{Backend: chat.Backend, Enabled: true, Installed: true, Capabilities: &chatmodel.AgentCapabilities{Media: probed, MCP: false}}); err != nil {
 							t.Fatal(err)
 						}
-						state := &chatmodel.AgentState{Status: status, Connected: connected, Capabilities: chatmodel.AgentCapabilities{Media: saved, MCP: true}, ConfigOptions: []chatmodel.ACPConfigOption{}}
+						state := &chatmodel.AgentState{Status: status, Connected: connected, Capabilities: chatmodel.AgentCapabilities{Media: saved, MCP: true}, ConfigOptions: []chatmodel.AgentConfigOption{}}
 						if err := s.setACPState(chat.ID, "", state); err != nil {
 							t.Fatal(err)
 						}
@@ -395,14 +395,14 @@ func TestACPBrowserVoiceCapabilitiesQueueRecoveryAndLibraryErrors(t *testing.T) 
 	}
 
 	// 准备失败回退当前媒体发现值；其它已协商能力仍保留原会话的约束。
-	if err := s.setACPState(chat.ID, "", &chatmodel.AgentState{Status: "auth_required", ConfigOptions: []chatmodel.ACPConfigOption{}}); err != nil {
+	if err := s.setACPState(chat.ID, "", &chatmodel.AgentState{Status: "auth_required", ConfigOptions: []chatmodel.AgentConfigOption{}}); err != nil {
 		t.Fatal(err)
 	}
 	latest, _ := s.getSession(chat.ID)
 	if !a.acpEffectiveCapabilities(latest).Media {
 		t.Fatal("expected auth_required with empty capabilities to fall back to catalog Media=true")
 	}
-	if err := s.setACPState(chat.ID, "", &chatmodel.AgentState{Status: "unavailable", Capabilities: chatmodel.AgentCapabilities{MCP: true, Media: false}, ConfigOptions: []chatmodel.ACPConfigOption{}}); err != nil {
+	if err := s.setACPState(chat.ID, "", &chatmodel.AgentState{Status: "unavailable", Capabilities: chatmodel.AgentCapabilities{MCP: true, Media: false}, ConfigOptions: []chatmodel.AgentConfigOption{}}); err != nil {
 		t.Fatal(err)
 	}
 	latest, _ = s.getSession(chat.ID)
@@ -410,7 +410,7 @@ func TestACPBrowserVoiceCapabilitiesQueueRecoveryAndLibraryErrors(t *testing.T) 
 		t.Fatalf("断线后应使用当前媒体发现值并保留其它能力: %+v", a.acpEffectiveCapabilities(latest))
 	}
 	// Reset to unprepared so first turn uses catalog Media=true.
-	if err := s.setACPState(chat.ID, "", &chatmodel.AgentState{Status: "not_prepared", ConfigOptions: []chatmodel.ACPConfigOption{}}); err != nil {
+	if err := s.setACPState(chat.ID, "", &chatmodel.AgentState{Status: "not_prepared", ConfigOptions: []chatmodel.AgentConfigOption{}}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -460,7 +460,7 @@ func TestACPBrowserVoiceCapabilitiesQueueRecoveryAndLibraryErrors(t *testing.T) 
 	// then restore the discovered ready (media=false) state before completing the running turn.
 	discovered, _ := s.getSession(chat.ID)
 	discoveredState := discovered.AgentState
-	if err := s.setACPState(chat.ID, "", &chatmodel.AgentState{Status: "not_prepared", ConfigOptions: []chatmodel.ACPConfigOption{}}); err != nil {
+	if err := s.setACPState(chat.ID, "", &chatmodel.AgentState{Status: "not_prepared", ConfigOptions: []chatmodel.AgentConfigOption{}}); err != nil {
 		t.Fatal(err)
 	}
 	w = send(map[string]string{"message": "queued image", "delivery": "queue"}, []struct {
@@ -475,7 +475,7 @@ func TestACPBrowserVoiceCapabilitiesQueueRecoveryAndLibraryErrors(t *testing.T) 
 		t.Fatalf("expected 202 for queued plain text, got %d: %s", w.Code, w.Body.String())
 	}
 	if discoveredState == nil {
-		discoveredState = &chatmodel.AgentState{Status: "ready", Connected: true, Capabilities: chatmodel.AgentCapabilities{Media: false}, ConfigOptions: []chatmodel.ACPConfigOption{}}
+		discoveredState = &chatmodel.AgentState{Status: "ready", Connected: true, Capabilities: chatmodel.AgentCapabilities{Media: false}, ConfigOptions: []chatmodel.AgentConfigOption{}}
 	}
 	if err := s.setACPState(chat.ID, "", discoveredState); err != nil {
 		t.Fatal(err)

@@ -3,8 +3,8 @@ package com.cloudgeek.spool.android;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-/** Reply-footer fork semantics shared by native and ACP conversations. */
-final class NativeACPChatOperations {
+/** Reply-footer fork semantics shared across agent backends. */
+final class NativeChatOperations {
     static boolean canFork(JSONObject chat, boolean canCreate) {
         return chat != null && canCreate && !chat.optBoolean("automation_chat") && chat.optString("project_plugin").isEmpty()
                 && NativeChatState.canEdit(chat) && NativeAgentPresentation.control(chat, "fork");

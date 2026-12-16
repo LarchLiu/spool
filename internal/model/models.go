@@ -5,7 +5,7 @@ import "fmt"
 type CodexOptions struct {
 	Model           string
 	ReasoningEffort string
-	ConfigOptions   ACPConfigSettings
+	ConfigOptions   AgentConfigSettings
 }
 
 type ReasoningOption struct {
@@ -43,7 +43,7 @@ type CodexCatalog struct {
 
 func ValidateCodexOptions(options CodexOptions) error {
 	if len(options.ConfigOptions) != 0 {
-		return fmt.Errorf("ACP configuration is unavailable for native agents")
+		return fmt.Errorf("Dynamic configuration options are unavailable for CLI agents")
 	}
 	if len(options.Model) > 200 {
 		return fmt.Errorf("model ID must be at most 200 bytes")

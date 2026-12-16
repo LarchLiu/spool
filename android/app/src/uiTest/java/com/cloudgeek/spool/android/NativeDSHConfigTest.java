@@ -52,7 +52,7 @@ public class NativeDSHConfigTest {
             h.set("permissionCatalog", null);
             h.call("updateComposer");
             MainActivityGoalTest.ShadowClient.response = response(catalog("alpha")); h.io.run();
-            NativeAcpConfigController config = h.get("acpConfig");
+            NativeAgentConfigController config = h.get("agentConfig");
             config.saveDraft(new JSONObject("{reasoning_effort:'alpha-effort'}"));
             h.call("showModelMenu"); choose(h, "Beta");
             assertEquals("beta", config.choices().getString("model"));
@@ -74,11 +74,103 @@ public class NativeDSHConfigTest {
     }
 
     @Test public void directoryQueryOmitsDefaultDraftAndIgnoresUnrelatedBackends() throws Exception {
-        assertEquals("", NativeAcpConfigController.catalogDraftQuery("deepseek-harness", new JSONObject()));
-        assertEquals("", NativeAcpConfigController.catalogDraftQuery("deepseek-harness", new JSONObject("{model:''}")));
-        assertEquals("", NativeAcpConfigController.catalogDraftQuery("acp:antigravity", new JSONObject("{model:'beta'}")));
-        String query = NativeAcpConfigController.catalogDraftQuery("deepseek-harness", new JSONObject("{model:'beta',reasoning_effort:'old'}"));
+        assertEquals("", NativeAgentConfigController.catalogDraftQuery("deepseek-harness", new JSONObject()));
+        assertEquals("", NativeAgentConfigController.catalogDraftQuery("deepseek-harness", new JSONObject("{model:''}")));
+        assertEquals("", NativeAgentConfigController.catalogDraftQuery("acp:antigravity", new JSONObject("{model:'beta'}")));
+        String query = NativeAgentConfigController.catalogDraftQuery("deepseek-harness", new JSONObject("{model:'beta',reasoning_effort:'old'}"));
         JSONObject selected = new JSONObject(Uri.parse("/api/agents/config?project_id=project" + query).getQueryParameter("config_options"));
         assertEquals("beta", selected.getString("model")); assertEquals(1, selected.length());
+    }
+
+    @Test public void previewImportAfterSwitchingBackReloadsModelReasoningCatalog() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(false)) {
+            h.set("backend", "deepseek-harness");
+            h.set("agents", new JSONArray("[{backend:'deepseek-harness',version:'one',enabled:true,installed:true,catalog:{models:[]},capabilities:{config_catalog:true}},{backend:'codex',version:'one',enabled:true,installed:true,catalog:{models:[{id:'gpt-5',name:'GPT-5',efforts:[]}]}}]"));
+            h.set("permissionCatalog", null);
+            h.call("updateComposer");
+            MainActivityGoalTest.ShadowClient.response = response(catalog("alpha")); h.io.run();
+            NativeAgentConfigController config = h.get("agentConfig");
+            config.saveDraft(new JSONObject("{model:'beta'}"));
+            h.call("updateComposer");
+            MainActivityGoalTest.ShadowClient.response = response(catalog("beta")); h.io.run();
+            assertEquals("beta", config.directoryModel());
+
+            // Switch away to another backend: directoryModel must reset rather than staying "beta".
+            h.set("backend", "codex");
+            h.call("updateComposer");
+            assertEquals("", config.directoryModel());
+
+            // Import a preview catalog fetched for the default model while selecting model "beta".
+            MainActivityGoalTest.ShadowClient.calls.clear();
+            boolean applied = org.robolectric.util.ReflectionHelpers.callInstanceMethod(h.activity, "applyModelSelection",
+                    org.robolectric.util.ReflectionHelpers.ClassParameter.from(NativeModelSelection.class, new NativeModelSelection("deepseek-harness", "", "")),
+                    org.robolectric.util.ReflectionHelpers.ClassParameter.from(JSONObject.class, catalog("alpha")),
+                    org.robolectric.util.ReflectionHelpers.ClassParameter.from(JSONObject.class, new JSONObject("{model:'beta'}")));
+            assertTrue(applied);
+            MainActivityGoalTest.ShadowClient.response = response(catalog("beta")); h.io.run();
+            List<String> read = MainActivityGoalTest.ShadowClient.calls.stream()
+                    .filter(call -> call.get(1).startsWith("/api/agents/config?")).reduce((a, b) -> b).orElseThrow();
+            JSONObject query = new JSONObject(Uri.parse(read.get(1)).getQueryParameter("config_options"));
+            assertEquals("beta", query.getString("model"));
+            assertEquals("beta-effort", config.directory.getJSONArray("config_options").getJSONObject(1).getJSONArray("options").getJSONObject(1).getString("value"));
+        }
+    }
+
+    @Test public void voiceRetryQueriesCatalogForEditedDSHModel() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            h.set("backend", "deepseek-harness");
+            h.set("asrReady", true);
+            h.set("agents", new JSONArray("[{backend:'deepseek-harness',version:'one',enabled:true,installed:true,catalog:{models:[]},capabilities:{config_catalog:true}}]"));
+            h.<JSONObject>get("chat").put("backend", "deepseek-harness");
+            h.set("permissionCatalog", null);
+            h.call("updateComposer");
+            MainActivityGoalTest.ShadowClient.response = response(catalog("alpha")); h.io.run();
+            NativeAgentConfigController config = h.get("agentConfig");
+            config.saveDraft(new JSONObject("{model:'alpha',reasoning_effort:'alpha-effort'}"));
+            h.call("updateComposer");
+            MainActivityGoalTest.ShadowClient.response = response(catalog("alpha")); h.io.run();
+
+            Object draft = org.robolectric.util.ReflectionHelpers.callInstanceMethod(h.activity, "draft");
+            Class<?> voiceDraftClass = Class.forName("com.cloudgeek.spool.android.MainActivity$VoiceDraft");
+            Class<?> voiceOptionsClass = Class.forName("com.cloudgeek.spool.android.MainActivity$VoiceOptions");
+            NativeVoiceRecorder.RecordedVoice recorded = new NativeVoiceRecorder.RecordedVoice(new byte[] {1, 2, 3, 4}, 1000, new int[] {10}, null);
+            Object voice = org.robolectric.util.ReflectionHelpers.callConstructor(voiceDraftClass,
+                    org.robolectric.util.ReflectionHelpers.ClassParameter.from(String.class, "voice retry"),
+                    org.robolectric.util.ReflectionHelpers.ClassParameter.from(List.class, List.of()),
+                    org.robolectric.util.ReflectionHelpers.ClassParameter.from(NativeVoiceRecorder.RecordedVoice.class, recorded));
+            Object options = org.robolectric.util.ReflectionHelpers.callConstructor(voiceOptionsClass,
+                    org.robolectric.util.ReflectionHelpers.ClassParameter.from(String.class, "deepseek-harness"),
+                    org.robolectric.util.ReflectionHelpers.ClassParameter.from(String.class, ""),
+                    org.robolectric.util.ReflectionHelpers.ClassParameter.from(String.class, ""),
+                    org.robolectric.util.ReflectionHelpers.ClassParameter.from(String.class, ""),
+                    org.robolectric.util.ReflectionHelpers.ClassParameter.from(JSONObject.class, new JSONObject("{model:'alpha',reasoning_effort:'alpha-effort'}")));
+            org.robolectric.util.ReflectionHelpers.setField(voice, "options", options);
+            org.robolectric.util.ReflectionHelpers.setField(voice, "configScope", config.draftScope());
+            org.robolectric.util.ReflectionHelpers.setField(voice, "configEdits", 0L);
+            org.robolectric.util.ReflectionHelpers.setField(voice, "targetChatID", h.<String>get("chatID"));
+            @SuppressWarnings("unchecked")
+            List<Object> failedVoices = org.robolectric.util.ReflectionHelpers.getField(draft, "failedVoices");
+            failedVoices.add(voice);
+
+            // Edit composer config to model beta + beta-effort before retrying the failed voice draft.
+            config.saveDraft(new JSONObject("{model:'beta',reasoning_effort:'beta-effort'}"));
+            h.call("updateComposer");
+            MainActivityGoalTest.ShadowClient.response = response(catalog("beta")); h.io.run();
+            MainActivityGoalTest.ShadowClient.calls.clear();
+            boolean started = org.robolectric.util.ReflectionHelpers.callInstanceMethod(h.activity, "submitVoice",
+                    org.robolectric.util.ReflectionHelpers.ClassParameter.from(draft.getClass(), draft),
+                    org.robolectric.util.ReflectionHelpers.ClassParameter.from(voiceDraftClass, voice));
+            assertTrue(started);
+            MainActivityGoalTest.ShadowClient.response = response(catalog("beta")); h.io.run();
+            List<String> read = MainActivityGoalTest.ShadowClient.calls.stream()
+                    .filter(call -> call.get(1).startsWith("/api/agents/config?")).findFirst().orElseThrow();
+            JSONObject query = new JSONObject(Uri.parse(read.get(1)).getQueryParameter("config_options"));
+            assertEquals("beta", query.getString("model"));
+            Object voiceSend = h.get("voiceSend");
+            assertNotNull(voiceSend);
+            JSONObject submitted = org.robolectric.util.ReflectionHelpers.getField(voiceSend, "configChoices");
+            assertEquals("beta", submitted.getString("model"));
+            assertEquals("beta-effort", submitted.getString("reasoning_effort"));
+        }
     }
 }

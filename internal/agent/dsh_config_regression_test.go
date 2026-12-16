@@ -74,8 +74,8 @@ func newDSHConfigRegressionFixture(t *testing.T, current dshSelection) *dshFixtu
 	return f
 }
 
-func dshConfigRegressionSettings(model, effort string) chatmodel.ACPConfigSettings {
-	settings := chatmodel.ACPConfigSettings{}
+func dshConfigRegressionSettings(model, effort string) chatmodel.AgentConfigSettings {
+	settings := chatmodel.AgentConfigSettings{}
 	if model != "" {
 		settings["model"], _ = json.Marshal(model)
 	}
@@ -107,8 +107,8 @@ func TestDSHConfigRegressionReconcilesInheritedEffort(t *testing.T) {
 			explicit := dshConfigRegressionSettings(dshModelID("fixture", model), "")
 			var reconciled []string
 			options, err := dshConfigureSession(t.Context(), f.client(t), "native-config", AgentRequest{
-				ACPConfigDefaults: defaults, ACPConfigOptions: explicit, acpPrepare: true,
-				ReconcileACPConfig: func(_ context.Context, invalid []string) error {
+				ConfigDefaults: defaults, ConfigOptions: explicit, prepareOnly: true,
+				ReconcileConfig: func(_ context.Context, invalid []string) error {
 					reconciled = append([]string{}, invalid...)
 					if len(dshConfigRegressionWrites(f)) != 1 {
 						t.Error("reconciled before native configuration succeeded")
@@ -138,9 +138,9 @@ func TestDSHConfigRegressionRejectsExplicitInvalidEffortBeforeWrites(t *testing.
 			settings["reasoning_effort"] = json.RawMessage(raw)
 			settings["permission"] = json.RawMessage(`"read-only"`)
 			_, err := dshConfigureSession(t.Context(), f.client(t), "native-config", AgentRequest{
-				ACPConfigDefaults: dshConfigRegressionSettings(dshModelID("fixture", "first"), "high"),
-				ACPConfigOptions:  settings, acpPrepare: true,
-				ReconcileACPConfig: func(context.Context, []string) error {
+				ConfigDefaults: dshConfigRegressionSettings(dshModelID("fixture", "first"), "high"),
+				ConfigOptions:  settings, prepareOnly: true,
+				ReconcileConfig: func(context.Context, []string) error {
 					t.Error("invalid explicit setting was reconciled")
 					return nil
 				},
@@ -158,9 +158,9 @@ func TestDSHConfigRegressionTemporaryModelPreservesSavedEffort(t *testing.T) {
 			f := newDSHConfigRegressionFixture(t, dshSelection{Provider: "fixture", Model: "first", ReasoningEffort: "high"})
 			var reconciled []string
 			_, err := dshConfigureSession(t.Context(), f.client(t), "native-config", AgentRequest{
-				ACPConfigDefaults: dshConfigRegressionSettings(savedModel, "high"),
-				ACPConfigOptions:  dshConfigRegressionSettings(dshModelID("fixture", "plain"), ""),
-				ReconcileACPConfig: func(_ context.Context, invalid []string) error {
+				ConfigDefaults: dshConfigRegressionSettings(savedModel, "high"),
+				ConfigOptions:  dshConfigRegressionSettings(dshModelID("fixture", "plain"), ""),
+				ReconcileConfig: func(_ context.Context, invalid []string) error {
 					reconciled = invalid
 					return nil
 				},
@@ -183,9 +183,9 @@ func TestDSHConfigRegressionKeepsNativeEffortForUnchangedModel(t *testing.T) {
 			request := AgentRequest{}
 			settings := dshConfigRegressionSettings(dshModelID("fixture", "first"), "")
 			if explicit {
-				request.ACPConfigOptions = settings
+				request.ConfigOptions = settings
 			} else {
-				request.ACPConfigDefaults = settings
+				request.ConfigDefaults = settings
 			}
 			options, err := dshConfigureSession(t.Context(), f.client(t), "native-config", request)
 			if err != nil || len(dshConfigRegressionWrites(f)) != 0 || options[1].CurrentValue != "high" {
@@ -203,7 +203,7 @@ func TestDSHConfigRegressionModelChangeAndExplicitDefaultResetEffort(t *testing.
 			if target.Provider == "fixture" && target.Model == "first" {
 				settings["reasoning_effort"] = json.RawMessage(`""`)
 			}
-			_, err := dshConfigureSession(t.Context(), f.client(t), "native-config", AgentRequest{ACPConfigOptions: settings})
+			_, err := dshConfigureSession(t.Context(), f.client(t), "native-config", AgentRequest{ConfigOptions: settings})
 			writes := dshConfigRegressionWrites(f)
 			if err != nil || len(writes) != 1 || writes[0]["reasoningEffort"] != nil {
 				t.Fatalf("writes=%v err=%v", writes, err)
@@ -216,10 +216,10 @@ func TestDSHConfigRegressionReconciliationRequiresAdmission(t *testing.T) {
 	f := newDSHConfigRegressionFixture(t, dshSelection{Provider: "fixture", Model: "first"})
 	denied := errors.New("admission denied")
 	_, err := dshConfigureSession(t.Context(), f.client(t), "native-config", AgentRequest{
-		ACPConfigDefaults: dshConfigRegressionSettings(dshModelID("fixture", "first"), "high"),
-		ACPConfigOptions:  dshConfigRegressionSettings(dshModelID("fixture", "plain"), ""), acpPrepare: true,
+		ConfigDefaults: dshConfigRegressionSettings(dshModelID("fixture", "first"), "high"),
+		ConfigOptions:  dshConfigRegressionSettings(dshModelID("fixture", "plain"), ""), prepareOnly: true,
 		BeforeTranscript: func(context.Context) error { return denied },
-		ReconcileACPConfig: func(context.Context, []string) error {
+		ReconcileConfig: func(context.Context, []string) error {
 			t.Error("reconciled after failed admission")
 			return nil
 		},
@@ -234,7 +234,7 @@ func TestDSHConfigRegressionCatalogUsesDraftModel(t *testing.T) {
 		t.Run(model, func(t *testing.T) {
 			f := newDSHConfigRegressionFixture(t, dshSelection{})
 			r := f.runner(t)
-			var settings chatmodel.ACPConfigSettings
+			var settings chatmodel.AgentConfigSettings
 			if model != "" {
 				settings = dshConfigRegressionSettings(dshModelID("fixture", model), "high")
 			}
@@ -277,7 +277,7 @@ func TestDSHConfigRegressionCatalogRejectsInvalidModel(t *testing.T) {
 	f := newDSHConfigRegressionFixture(t, dshSelection{})
 	r := f.runner(t)
 	for _, raw := range []string{`"missing"`, `false`, `null`} {
-		if _, err := r.ConfigCatalog(t.Context(), f.cwd, chatmodel.ACPConfigSettings{"model": json.RawMessage(raw)}); err == nil {
+		if _, err := r.ConfigCatalog(t.Context(), f.cwd, chatmodel.AgentConfigSettings{"model": json.RawMessage(raw)}); err == nil {
 			t.Errorf("accepted invalid model %s", raw)
 		}
 	}
@@ -294,9 +294,9 @@ func TestDSHConfigRegressionReconciliationRequiresNativeSuccess(t *testing.T) {
 		original.ServeHTTP(w, r)
 	})
 	_, err := dshConfigureSession(t.Context(), f.client(t), "native-config", AgentRequest{
-		ACPConfigDefaults: dshConfigRegressionSettings(dshModelID("fixture", "first"), "high"),
-		ACPConfigOptions:  dshConfigRegressionSettings(dshModelID("fixture", "plain"), ""), acpPrepare: true,
-		ReconcileACPConfig: func(context.Context, []string) error {
+		ConfigDefaults: dshConfigRegressionSettings(dshModelID("fixture", "first"), "high"),
+		ConfigOptions:  dshConfigRegressionSettings(dshModelID("fixture", "plain"), ""), prepareOnly: true,
+		ReconcileConfig: func(context.Context, []string) error {
 			t.Error("reconciled after failed native selection")
 			return nil
 		},
@@ -309,8 +309,8 @@ func TestDSHConfigRegressionReconciliationRequiresNativeSuccess(t *testing.T) {
 func TestDSHConfigRegressionExplicitEmptyClearsSavedOverride(t *testing.T) {
 	f := newDSHConfigRegressionFixture(t, dshSelection{Provider: "fixture", Model: "first", ReasoningEffort: "high"})
 	options, err := dshConfigureSession(t.Context(), f.client(t), "native-config", AgentRequest{
-		ACPConfigDefaults: dshConfigRegressionSettings(dshModelID("fixture", "second"), "low"),
-		ACPConfigOptions:  chatmodel.ACPConfigSettings{},
+		ConfigDefaults: dshConfigRegressionSettings(dshModelID("fixture", "second"), "low"),
+		ConfigOptions:  chatmodel.AgentConfigSettings{},
 	})
 	if err != nil || len(dshConfigRegressionWrites(f)) != 0 || options[1].CurrentValue != "high" {
 		t.Fatalf("options=%+v writes=%v err=%v", options, dshConfigRegressionWrites(f), err)

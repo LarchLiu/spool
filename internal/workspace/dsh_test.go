@@ -1,9 +1,11 @@
 package workspace
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -31,12 +33,12 @@ func (r *workspaceDSHRunner) DSHPrepare(ctx context.Context, request agent.Agent
 	r.dshMu.Lock()
 	defer r.dshMu.Unlock()
 	r.prepares++
-	if r.prepareErr == nil && request.ReconcileACPConfig != nil {
-		if err := request.ReconcileACPConfig(ctx, nil); err != nil {
+	if r.prepareErr == nil && request.ReconcileConfig != nil {
+		if err := request.ReconcileConfig(ctx, nil); err != nil {
 			return nil, err
 		}
 	}
-	r.state = &chatmodel.AgentState{NativeSessionID: "session:opaque/one", Status: "ready", Connected: true, Capabilities: chatmodel.AgentCapabilities{Config: true, ConfigCatalog: true, Resume: true}, ConfigOptions: []chatmodel.ACPConfigOption{{ID: "permission", Name: "Permission", Category: "permission", Type: "select", CurrentValue: "workspace-write", Options: []chatmodel.ACPConfigChoice{{Value: "workspace-write", Name: "Workspace write"}}}}}
+	r.state = &chatmodel.AgentState{NativeSessionID: "session:opaque/one", Status: "ready", Connected: true, Capabilities: chatmodel.AgentCapabilities{Config: true, ConfigCatalog: true, Resume: true}, ConfigOptions: []chatmodel.AgentConfigOption{{ID: "permission", Name: "Permission", Category: "permission", Type: "select", CurrentValue: "workspace-write", Options: []chatmodel.AgentConfigChoice{{Value: "workspace-write", Name: "Workspace write"}}}}}
 	r.history = agent.DSHHistory{SessionID: r.state.NativeSessionID, WorkingDirectory: request.WorkingDirectory, Version: "header:1", Status: "available", Turns: []chatmodel.Turn{}, Parts: []chatmodel.Part{}}
 	if r.snapshotOnly {
 		return nil, r.prepareErr
@@ -54,8 +56,8 @@ func (r *workspaceDSHRunner) DSHHistory(context.Context, string) (agent.DSHHisto
 	r.reads++
 	return r.history, r.historyErr
 }
-func (r *workspaceDSHRunner) DSHConfigCatalog(context.Context, string, ...chatmodel.ACPConfigSettings) ([]chatmodel.ACPConfigOption, error) {
-	return []chatmodel.ACPConfigOption{{ID: "model", Name: "Model", Category: "model", Type: "select", CurrentValue: "private-current", Options: []chatmodel.ACPConfigChoice{{Value: "provider/model", Name: "Model"}}}, {ID: "effort", Name: "Thinking", Category: "thought_level", Type: "select", CurrentValue: "native-effort", Options: []chatmodel.ACPConfigChoice{{Value: "native-effort", Name: "Native"}}}}, nil
+func (r *workspaceDSHRunner) DSHConfigCatalog(context.Context, string, ...chatmodel.AgentConfigSettings) ([]chatmodel.AgentConfigOption, error) {
+	return []chatmodel.AgentConfigOption{{ID: "model", Name: "Model", Category: "model", Type: "select", CurrentValue: "private-current", Options: []chatmodel.AgentConfigChoice{{Value: "provider/model", Name: "Model"}}}, {ID: "effort", Name: "Thinking", Category: "thought_level", Type: "select", CurrentValue: "native-effort", Options: []chatmodel.AgentConfigChoice{{Value: "native-effort", Name: "Native"}}}}, nil
 }
 func (r *workspaceDSHRunner) Run(ctx context.Context, request agent.AgentRequest, emit func(agent.AgentEvent) error) (agent.AgentResult, error) {
 	if request.MCP != nil || request.SystemPrompt != "" {
@@ -164,7 +166,7 @@ func TestDSHPublicConfigAndNativeHistory(t *testing.T) {
 	if !ok || loaded.History != nil && loaded.History.Error != "" || len(loaded.Transcript.Parts) != 2 || loaded.Transcript.Parts[1].ID != "native-assistant" || loaded.NativeHistory == nil || loaded.NativeHistory.Status != "available" {
 		t.Fatalf("native history=%+v", loaded)
 	}
-	assertNoACPBodyTables(t, s)
+	assertNoStoredHistoryBodyTables(t, s)
 	var voiceRows int
 	if err := s.db.QueryRow(`SELECT count(*) FROM voice_messages`).Scan(&voiceRows); err != nil || voiceRows != 0 {
 		t.Fatal(voiceRows, err)
@@ -309,7 +311,7 @@ func TestDSHNativeHistorySurvivesStoreReopen(t *testing.T) {
 	if !ok || loaded.History != nil && loaded.History.Error != "" || len(loaded.Turns) != 1 || loaded.Turns[0].Reply != "loaded from DSH after restart" || loaded.Transcript.Parts[0].ID != "native-only" {
 		t.Fatalf("native history after reopen=%+v", loaded)
 	}
-	assertNoACPBodyTables(t, s)
+	assertNoStoredHistoryBodyTables(t, s)
 }
 
 func TestDSHStopWaitsForNativeConfirmation(t *testing.T) {
@@ -394,19 +396,19 @@ func TestDSHRejectsSelectedResourcesAndSharesNativeLease(t *testing.T) {
 		t.Fatal("disabled selected Skill silently dropped")
 	}
 	chat.NativeSessionID = "shared-native-session"
-	release, err := app.acquireACPNativeSource(chat)
+	release, err := app.acquireNativeSessionLease(chat)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer release()
 	other := chat
 	other.ID = chatmodel.NewID()
-	if second, err := app.acquireACPNativeSource(other); err == nil {
+	if second, err := app.acquireNativeSessionLease(other); err == nil {
 		second()
 		t.Fatal("concurrent native owner admitted")
 	}
 	release()
-	second, err := app.acquireACPNativeSource(other)
+	second, err := app.acquireNativeSessionLease(other)
 	if err != nil {
 		t.Fatal("released native lease stayed busy", err)
 	}
@@ -441,5 +443,108 @@ func TestDSHDefaultsAndSourceBinding(t *testing.T) {
 	state, err := json.Marshal(chatmodel.AgentState{NativeSessionID: "private"})
 	if err != nil || strings.Contains(string(state), "private") {
 		t.Fatal(string(state), err)
+	}
+}
+
+func TestDSHInputErrorsLeaseConflictDelegationGuardAndPreValidation(t *testing.T) {
+	s := testStore(t)
+	chat := dshWorkspaceChat(t, s)
+	runner := &workspaceDSHRunner{}
+	app := NewApp(s, runner, "", "")
+	t.Cleanup(func() { app.Close() })
+	cookie, csrf := loginRequest(t, app, "dsh-owner")
+	const caps = "agent-profiles-v1, dsh-native-v1"
+	postJSON := func(path, body string) *httptest.ResponseRecorder {
+		r := localRequest("POST", path, strings.NewReader(body))
+		r.AddCookie(cookie)
+		r.Header.Set("X-CSRF-Token", csrf)
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("X-Spool-Client-Capabilities", caps)
+		w := httptest.NewRecorder()
+		app.ServeHTTP(w, r)
+		return w
+	}
+
+	// 1. validateDSHInput 返回 agentInputError，队列排空与在线入队均识别为需编辑/400。
+	if err := app.validateDSHInput(chat, messageInput{Message: "/help"}, chatmodel.CodexOptions{}); err == nil || !queuedMessageNeedsEdit(err) {
+		t.Fatalf("expected queuedMessageNeedsEdit=true for DSH input error, got %v", err)
+	}
+	if _, err := s.BeginTurn(chat.ID, "active turn"); err != nil {
+		t.Fatal(err)
+	}
+	if w := postJSON("/api/chats/"+chat.ID+"/messages", `{"message":"/help","delivery":"queue"}`); w.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid queued DSH input, got %d: %s", w.Code, w.Body.String())
+	}
+
+	// 2. multipart 畸形 config_options 返回中性错误信息。
+	var multipartBody bytes.Buffer
+	mw := multipart.NewWriter(&multipartBody)
+	_ = mw.WriteField("message", "hello")
+	_ = mw.WriteField("backend", string(chatmodel.BackendDSH))
+	_ = mw.WriteField("config_options", "{broken")
+	_ = mw.Close()
+	mr := localRequest("POST", "/api/chats/"+chat.ID+"/messages", &multipartBody)
+	mr.AddCookie(cookie)
+	mr.Header.Set("X-CSRF-Token", csrf)
+	mr.Header.Set("Content-Type", mw.FormDataContentType())
+	mr.Header.Set("X-Spool-Client-Capabilities", caps)
+	mwRec := httptest.NewRecorder()
+	app.ServeHTTP(mwRec, mr)
+	if mwRec.Code != http.StatusBadRequest || !strings.Contains(mwRec.Body.String(), "Invalid Agent configuration") {
+		t.Fatalf("expected neutral Invalid Agent configuration error, got %d: %s", mwRec.Code, mwRec.Body.String())
+	}
+
+	// 3. runTurn 在 BeginTurn 之前按传入 options 校验 DSH 配置，不落库非法 turn。
+	idleChat, err := s.CreateChat(chat.UserID, chat.ProjectID, chatmodel.BackendDSH)
+	if err != nil {
+		t.Fatal(err)
+	}
+	invalidOptions := chatmodel.CodexOptions{ConfigOptions: chatmodel.AgentConfigSettings{"model": json.RawMessage(`{"nested":true}`)}}
+	if _, err := app.runTurn(t.Context(), idleChat.ID, "hello", nil, invalidOptions); err == nil {
+		t.Fatal("expected runTurn to reject invalid DSH ConfigOptions")
+	}
+	if loaded, ok := s.Get(idleChat.ID); !ok || len(loaded.Turns) != 0 {
+		t.Fatalf("invalid runTurn persisted turn: %+v", loaded.Turns)
+	}
+
+	// 4. DSH 原生会话租约冲突在提交消息时返回 409，且旧快照（NativeSessionID 为空）也能在加锁后感知最新绑定。
+	if err := s.SetNativeSession(idleChat.ID, "dsh:shared-lease"); err != nil {
+		t.Fatal(err)
+	}
+	bound, _ := s.getSession(idleChat.ID)
+	release, err := app.acquireNativeSessionLease(bound)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	if w := postJSON("/api/chats/"+idleChat.ID+"/messages", `{"message":"hello"}`); w.Code != http.StatusConflict {
+		t.Fatalf("expected 409 for busy DSH native lease, got %d: %s", w.Code, w.Body.String())
+	}
+	staleSnapshot := bound
+	staleSnapshot.NativeSessionID = ""
+	if err := app.startTurnWithContext(t.Context(), staleSnapshot, messageInput{Message: "hello"}, chatmodel.CodexOptions{}, nil); !errors.Is(err, errNativeSessionBusy) {
+		t.Fatalf("expected stale DSH snapshot to observe active lease via errNativeSessionBusy, got %v", err)
+	}
+	release()
+
+	// 5. executeTurn 在 DSH 分支保留已注册的 federationDelegationGuard 回调。
+	delegatedChat, err := s.CreateChat(chat.UserID, chat.ProjectID, chatmodel.BackendDSH)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	guard := federationDelegationGuard(func(context.Context, string) error {
+		calls++
+		if calls > 1 {
+			return errors.New("delegation revoked during prepare")
+		}
+		return nil
+	})
+	ctx := context.WithValue(t.Context(), federationDelegationGuardKey{}, guard)
+	if _, err := app.runTurn(ctx, delegatedChat.ID, "delegated prompt", nil); err == nil || !strings.Contains(err.Error(), "delegation revoked during prepare") {
+		t.Fatalf("expected chained delegation guard to reject DSH turn, calls=%d err=%v", calls, err)
+	}
+	if calls < 2 {
+		t.Fatalf("expected delegation guard to run before and inside DSH BeforeTranscript, got %d calls", calls)
 	}
 }

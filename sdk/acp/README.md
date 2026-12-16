@@ -2,7 +2,7 @@
 
 仓库内的独立 Go module：`spool/sdk/acp`，包名 `acp`，要求 Go 1.27.3，仅依赖标准库，尚未独立发布。
 
-提供 ACP v1 的通用协议子集与双向 JSON-RPC 连接，供 Spool 和其他 Go 宿主复用；不依赖 Spool 业务包，也不绑定 agy、dsh 或 OpenCode。
+提供 ACP v1 的通用协议子集与双向 JSON-RPC 连接，供 Spool 和其他 Go 宿主复用；不依赖 Spool 业务包，也不绑定 agy 或 OpenCode。
 
 ## 版本与协议基线
 

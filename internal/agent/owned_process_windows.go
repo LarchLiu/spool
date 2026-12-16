@@ -10,16 +10,16 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func configureACPCommand(cmd *exec.Cmd) (acpProcessControl, error) {
+func configureOwnedAgentCommand(cmd *exec.Cmd) (agentProcessControl, error) {
 	job, err := windows.CreateJobObject(nil, nil)
 	if err != nil {
-		return acpProcessControl{}, err
+		return agentProcessControl{}, err
 	}
 	limits := windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{}
 	limits.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
 	if _, err := windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits))); err != nil {
 		_ = windows.CloseHandle(job)
-		return acpProcessControl{}, err
+		return agentProcessControl{}, err
 	}
 	// 新进程先挂起，进入专属 Job 后才恢复，避免启动时的子进程逃出 owned 树。
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_SUSPENDED}
@@ -46,7 +46,7 @@ func configureACPCommand(cmd *exec.Cmd) (acpProcessControl, error) {
 		if closed {
 			// 启动前的取消可能先关闭 Job，cmd.Start 随后才发布挂起进程。
 			// 此进程尚未加入 Job，必须直接终止原始 os.Process，不能让它持续挂起。
-			return errors.Join(errors.New("ACP process ownership was cancelled during startup"), cmd.Process.Kill())
+			return errors.Join(errors.New("Agent process ownership was cancelled during startup"), cmd.Process.Kill())
 		}
 		process, err := windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE, false, uint32(cmd.Process.Pid))
 		if err != nil {
@@ -57,12 +57,12 @@ func configureACPCommand(cmd *exec.Cmd) (acpProcessControl, error) {
 			return err
 		}
 		assigned = true
-		return resumeACPThread(uint32(cmd.Process.Pid))
+		return resumeOwnedProcessThread(uint32(cmd.Process.Pid))
 	}
-	return acpProcessControl{started: started, stop: stop}, nil
+	return agentProcessControl{started: started, stop: stop}, nil
 }
 
-func resumeACPThread(pid uint32) error {
+func resumeOwnedProcessThread(pid uint32) error {
 	snapshot, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPTHREAD, 0)
 	if err != nil {
 		return err
@@ -81,5 +81,5 @@ func resumeACPThread(pid uint32) error {
 		closeErr := windows.CloseHandle(thread)
 		return errors.Join(resumeErr, closeErr)
 	}
-	return errors.New("could not locate suspended ACP process thread")
+	return errors.New("could not locate suspended Agent process thread")
 }

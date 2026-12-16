@@ -64,7 +64,7 @@ func TestACPHistoryPersistsOpaqueSessionAndLateEntities(t *testing.T) {
 	if !liveOK || len(live.Turns) != 2 || live.Turns[0].Prompt != "exact user input" || live.Turns[0].Reply != "first late" || live.Turns[1].Reply != "" {
 		t.Fatal("transient ownership lost", live)
 	}
-	assertNoACPBodyTables(t, s)
+	assertNoStoredHistoryBodyTables(t, s)
 	path := s.root
 	if err = s.Close(); err != nil {
 		t.Fatal(err)
@@ -81,12 +81,12 @@ func TestACPHistoryPersistsOpaqueSessionAndLateEntities(t *testing.T) {
 	if got.NativeSessionID != root || len(got.Turns) != 0 || len(got.Transcript.Parts) != 0 || got.History == nil || got.History.Error == "" {
 		t.Fatal("restarted store restored a body or hid missing native history", got)
 	}
-	assertNoACPBodyTables(t, s)
+	assertNoStoredHistoryBodyTables(t, s)
 }
 func TestACPConfigSnapshotSynchronizesLegacyChoices(t *testing.T) {
 	s := testStore(t)
 	chat := acpStoreChat(t, s)
-	state := &chatmodel.AgentState{ConfigOptions: []chatmodel.ACPConfigOption{
+	state := &chatmodel.AgentState{ConfigOptions: []chatmodel.AgentConfigOption{
 		{ID: "actual-model-id", Type: "select", Category: "model", CurrentValue: "model-one"},
 		{ID: "actual-thought-id", Type: "select", Category: "thought_level", CurrentValue: "high"},
 	}}

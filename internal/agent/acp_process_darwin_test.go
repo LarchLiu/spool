@@ -36,10 +36,10 @@ func darwinACPProcess(t *testing.T) (*acpProcess, []int) {
 				if group, err := syscall.Getpgid(pid); err == nil && group == p.cmd.Process.Pid {
 					_ = syscall.Kill(pid, syscall.SIGKILL)
 					deadline := time.Now().Add(3 * time.Second)
-					for darwinACPAlive(pid) && time.Now().Before(deadline) {
+					for darwinProcessAlive(pid) && time.Now().Before(deadline) {
 						time.Sleep(10 * time.Millisecond)
 					}
-					if darwinACPAlive(pid) {
+					if darwinProcessAlive(pid) {
 						t.Errorf("owned fixture did not exit: %d", pid)
 					}
 				}
@@ -68,7 +68,7 @@ func darwinACPProcess(t *testing.T) (*acpProcess, []int) {
 	return nil, nil
 }
 
-func darwinACPAlive(pid int) bool {
+func darwinProcessAlive(pid int) bool {
 	if errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) {
 		return false
 	}
@@ -128,5 +128,25 @@ func TestACPTrustedDarwinMissingAnchorIsUnverified(t *testing.T) {
 	}
 	if _, err := runner.Prepare(t.Context(), AgentRequest{ChatID: id, Backend: p.profile.Backend, WorkingDirectory: p.cmd.Dir}); err == nil || !strings.Contains(err.Error(), "cleanup_unverified") {
 		t.Fatal("missing anchor allowed rebuilding the chat", err)
+	}
+}
+
+func TestACPTrustedDarwinChildExitDoesNotDeadlock(t *testing.T) {
+	directory := t.TempDir()
+	profile := AntigravityProfile("/bin/sh")
+	profile.Args = []string{"-c", "exit 1"}
+	p, err := startACPProcess(profile, "/bin/sh", directory, os.Environ())
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-p.done:
+	case <-time.After(5 * time.Second):
+		p.cancel()
+		<-p.done
+		t.Fatal("child exit deadlocked darwin ACP process instead of closing stdout")
+	}
+	if p.cleanupErr != nil {
+		t.Fatal("unexpected cleanup error after child exit:", p.cleanupErr)
 	}
 }

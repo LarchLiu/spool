@@ -111,7 +111,7 @@ test("浏览 ACP 缓存不切换 Agent，选择模型一步带入草稿，权限
     import "/src/style.css";
     import { createElement as h, useRef, useState } from "react";
     import { createRoot } from "react-dom/client";
-    import { useACPConfig } from "/src/use-acp-config.ts";
+    import { useAgentConfig } from "/src/use-agent-config.ts";
     import { ModelSelectionMemory } from "/src/model-selection.ts";
     import { ComposerModelPicker } from "/src/chat-composer.tsx";
     import { PermissionPicker } from "/src/permission-picker.tsx";
@@ -132,7 +132,7 @@ test("浏览 ACP 缓存不切换 Agent，选择模型一步带入草稿，权限
       const [draft, setDraft] = useState(), [actual, setActual] = useState(), [project, setProject] = useState("project-a"), [chat, setChat] = useState();
       const [open, setOpen] = useState(false), [permissions, setPermissions] = useState(false);
       const agent = agents.find(item => item.backend === selection.backend);
-      const config = useACPConfig({scope: "server/account/" + (chat?.id || ""), executionScope: "cwd", projectID: project,
+      const config = useAgentConfig({scope: "server/account/" + (chat?.id || ""), executionScope: "cwd", projectID: project,
         chatID: chat?.backend === selection.backend ? chat.id : "", previewChat: chat, backend: selection.backend,
         enabled: agent.enabled && agent.installed, previewEnabled: !chat?.id, agent, state: selection.backend.startsWith("acp:") ? actual : undefined, selection: draft, onDraft: setDraft, onState: setActual, request});
       window.navigate = (project = "project-b") => { setProject(project); setChat(undefined); setActual(undefined); setOpen(false); setSelection({backend:"codex",model:"gpt-6.1-codex",effort:"high"}); setDraft(undefined); };
@@ -154,9 +154,9 @@ test("浏览 ACP 缓存不切换 Agent，选择模型一步带入草稿，权限
       return h("div", {style:{padding:"16px",paddingTop:"480px",width:"360px"}},
         h("output", {id:"selection"}, JSON.stringify(selection)), h("output", {id:"draft"}, JSON.stringify(draft?.values || {})),
         h("output", {id:"stale"}, String(config.staleDraft)), h("output", {id:"sections"}, JSON.stringify(draft?.sections || {})),
-        h(ComposerModelPicker, {open, onOpen:setOpen, disabled:false, agents, selection, memory, currentBackend: chat?.backend, acpPreview: config.preview,
-          acpConfig: selection.backend.startsWith("acp:") ? config : undefined, onChange:setSelection, t}),
-        h(PermissionPicker, {backend:selection.backend,value,disabled:false,open:permissions,onOpen:value=>{setPermissions(value);setOpen(false);},acpConfig:config,t}));
+        h(ComposerModelPicker, {open, onOpen:setOpen, disabled:false, agents, selection, memory, currentBackend: chat?.backend, agentConfigPreview: config.preview,
+          agentConfig: selection.backend.startsWith("acp:") ? config : undefined, onChange:setSelection, t}),
+        h(PermissionPicker, {backend:selection.backend,value,disabled:false,open:permissions,onOpen:value=>{setPermissions(value);setOpen(false);},agentConfig:config,t}));
     }
     createRoot(document.getElementById("root")).render(h(App));`;
   const server = await createTestViteServer(context, {
@@ -342,8 +342,8 @@ test("ACP preview 复用请求及目标草稿，clear/reset按ID清理且拒绝�
   const fixture = `
     import {createElement as h,useState} from "react";
     import {createRoot} from "react-dom/client";
-    import {useACPConfig,useACPConfigPreview} from "/src/use-acp-config.ts";
-    import {optionalACPConfigOptions} from "/src/acp-config.ts";
+    import {useAgentConfig,useAgentConfigPreview} from "/src/use-agent-config.ts";
+    import {optionalAgentConfigOptions} from "/src/agent-config.ts";
     import {api} from "/src/api.ts";
     const agent = {backend:"acp:antigravity",enabled:true,installed:true,version:"v1",capabilities:{config_catalog:true}};
     const request = async (path,body,signal) => {
@@ -354,12 +354,12 @@ test("ACP preview 复用请求及目标草稿，clear/reset按ID清理且拒绝�
       const [draft,setDraft] = useState({backend:agent.backend,values:{model:"beta",guard:false,speed:"fast",custom:false}});
       const [writable,setWritable] = useState(true), [chat,setChat] = useState(), [chatID,setChatID] = useState("");
       const [chosen,setChosen] = useState(0);
-      const config = useACPConfig({scope:"account",executionScope:"cwd",projectID:"project",chatID,previewChat:chat,
+      const config = useAgentConfig({scope:"account",executionScope:"cwd",projectID:"project",chatID,previewChat:chat,
         backend:"codex",enabled:false,previewEnabled:writable,selection:draft,onDraft:setDraft,onState:()=>{},request});
-      const preview = useACPConfigPreview(config.preview,agent,()=>setChosen(value=>value+1));
+      const preview = useAgentConfigPreview(config.preview,agent,()=>setChosen(value=>value+1));
       window.actions = {setWritable,setChat,setChatID,setDraft,
         change:values=>preview.change(values),clear:()=>preview.clear(),reset:ids=>preview.resetDraft(ids),retry:()=>preview.retry(),
-        send:()=>api("/preview-message",optionalACPConfigOptions(agent.backend,draft)),
+        send:()=>api("/preview-message",optionalAgentConfigOptions(agent.backend,draft)),
         direct:source=>config.preview.choose(agent,{source,scope:"catalog",config_options:source === "unavailable" ? [] : ${JSON.stringify(cachedOptions)}.map(option=>({...option,current_value:source === "candidate" ? null : option.type === "boolean" ? true : option.options[0].value}))},{model:"alpha"})};
       return h("output",{id:"snapshot"},JSON.stringify({draft:draft?.values||{},choices:preview.choices,source:preview.source,editable:preview.editable,chosen}));
     }

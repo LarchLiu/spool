@@ -102,5 +102,5 @@ func TestACPPreparedEmptyChatBrowser(t *testing.T) {
 	if agentfixture.Count(t, fixture.Directory, "session/new") != 1 || agentfixture.Count(t, fixture.Directory, "session/prompt") != 0 {
 		t.Fatal("打开空会话不应再次创建原生会话或发送 prompt")
 	}
-	assertNoACPBodyTables(t, s)
+	assertNoStoredHistoryBodyTables(t, s)
 }

@@ -11,7 +11,7 @@ import (
 	chatmodel "spool/internal/model"
 )
 
-func assertNoACPBodyTables(t *testing.T, s *Store) {
+func assertNoStoredHistoryBodyTables(t *testing.T, s *Store) {
 	t.Helper()
 	var count int
 	if err := s.db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('acp_turns','acp_entities','history_search_documents','history_search_fts')`).Scan(&count); err != nil {
@@ -25,7 +25,7 @@ func assertNoACPBodyTables(t *testing.T, s *Store) {
 func TestACPNewStoreUsesMetadataAndBoundedTransientHistory(t *testing.T) {
 	s := testStore(t)
 	chat := acpStoreChat(t, s)
-	assertNoACPBodyTables(t, s)
+	assertNoStoredHistoryBodyTables(t, s)
 	turn, err := s.BeginTurn(chat.ID, "private prompt must remain transient")
 	if err != nil {
 		t.Fatal(err)
@@ -45,7 +45,7 @@ func TestACPNewStoreUsesMetadataAndBoundedTransientHistory(t *testing.T) {
 	if err = s.db.QueryRow(`SELECT count(*) FROM acp_turn_metadata WHERE chat_id=? AND id=? AND status='completed'`, chat.ID, turn.ID).Scan(&count); err != nil || count != 1 {
 		t.Fatal("terminal metadata missing", err)
 	}
-	assertNoACPBodyTables(t, s)
+	assertNoStoredHistoryBodyTables(t, s)
 	root := s.root
 	if err = s.Close(); err != nil {
 		t.Fatal(err)
@@ -59,7 +59,7 @@ func TestACPNewStoreUsesMetadataAndBoundedTransientHistory(t *testing.T) {
 	if !ok || len(got.Turns) != 0 || got.NativeHistory == nil || got.NativeHistory.Status != "unavailable" || got.History == nil || got.History.Error == "" {
 		t.Fatal("restart restored a private body or hid missing native history", got)
 	}
-	assertNoACPBodyTables(t, reopened)
+	assertNoStoredHistoryBodyTables(t, reopened)
 }
 
 func TestACPConfirmedNativeStepReplacesLiveTurnWithoutTextGuessing(t *testing.T) {
@@ -126,7 +126,7 @@ func TestACPConfirmedNativeStepReplacesLiveTurnWithoutTextGuessing(t *testing.T)
 	if err = s.db.QueryRow(`SELECT turn_step FROM acp_native_turns WHERE chat_id=? AND turn_id=?`, chat.ID, turn.ID).Scan(&step); err != nil || step != 10 {
 		t.Fatal("native identity boundary lost", step, err)
 	}
-	assertNoACPBodyTables(t, s)
+	assertNoStoredHistoryBodyTables(t, s)
 }
 
 func TestACPNativeUnconfirmedStepDoesNotAcquireActorOrReplaceLiveTurn(t *testing.T) {
@@ -275,7 +275,7 @@ func TestACPSchemaUpgradeDropsLegacyBodyTables(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = reopened.Close() })
-	assertNoACPBodyTables(t, reopened)
+	assertNoStoredHistoryBodyTables(t, reopened)
 	var version string
 	if err = reopened.db.QueryRow(`SELECT value FROM meta WHERE key='acp_schema_version'`).Scan(&version); err != nil || version != "2" {
 		t.Fatalf("acp_schema_version=%q err=%v", version, err)

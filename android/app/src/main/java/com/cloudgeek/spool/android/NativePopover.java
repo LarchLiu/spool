@@ -300,7 +300,7 @@ final class NativePopover {
         return new PermissionOption(ui, title, ui.text, description, selected, true, click);
     }
 
-    /** Shared permission option row used by both native PermissionPicker and ACP permission popover. */
+    /** Shared permission option row used by both native PermissionPicker and agent configuration popover. */
     static final class PermissionOption extends android.widget.FrameLayout implements NativeMarkdownFlowBox {
         private final NativeUi ui;
         final TextView title, detail;

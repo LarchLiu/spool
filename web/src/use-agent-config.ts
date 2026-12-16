@@ -1,36 +1,36 @@
 import { useEffect, useRef, useState } from "react";
 import { supportsAgentConfig } from "./agent-presentation";
-import type { ACPConfigCatalog, ACPConfigSelection, Agent, AgentState, Backend } from "./types";
-import { acpConfigBaseScope as configBaseScope, acpConfigDraftSections, acpConfigScopesMatch, adoptACPConfigSelection, invalidACPConfigIDs, isACPConfigCatalog, normalizeACPConfigSelection, resolveACPConfigSelection } from "./acp-config";
+import type { AgentConfigCatalog, AgentConfigSelection, Agent, AgentState, Backend } from "./types";
+import { agentConfigBaseScope as configBaseScope, agentConfigDraftSections, agentConfigScopesMatch, adoptAgentConfigSelection, invalidAgentConfigIDs, isAgentConfigCatalog, normalizeAgentConfigSelection, resolveAgentConfigSelection } from "./agent-config";
 
-export type ACPConfigRequest = <T>(path: string, body?: unknown, signal?: AbortSignal) => Promise<T>;
-const configRequest: ACPConfigRequest = async (path, body, signal) => {
+export type AgentConfigRequest = <T>(path: string, body?: unknown, signal?: AbortSignal) => Promise<T>;
+const configRequest: AgentConfigRequest = async (path, body, signal) => {
   const { api } = await import("./api");
   return api(path, body, signal);
 };
 
 type ConfigAgent = Pick<Agent, "backend" | "enabled" | "installed"> & Partial<Pick<Agent, "capabilities" | "version" | "config_revision">>;
-export type ACPConfigPreview = {
+export type AgentConfigPreview = {
   scope: string;
   executionScope?: string;
   projectID: string;
   chat?: { id: string; backend: Backend };
   enabled?: boolean;
-  selection?: ACPConfigSelection;
-  request?: ACPConfigRequest;
-  choose: (agent: ConfigAgent, catalog: ACPConfigCatalog, values: Record<string, string | boolean>, resetIDs?: readonly string[]) => boolean;
+  selection?: AgentConfigSelection;
+  request?: AgentConfigRequest;
+  choose: (agent: ConfigAgent, catalog: AgentConfigCatalog, values: Record<string, string | boolean>, resetIDs?: readonly string[]) => boolean;
 };
 
 // 仅保留当前作用域的目录；导航、账号或 Agent 变化取消读写请求。
 // 菜单展开不参与依赖，也不触发 Agent 准备或目录发现。
-export function useACPConfig({ scope, executionScope, projectID, chatID, backend, enabled, previewEnabled = enabled, agent, state, selection, previewChat, onDraft, onState, onUserDraft, request = configRequest }: {
+export function useAgentConfig({ scope, executionScope, projectID, chatID, backend, enabled, previewEnabled = enabled, agent, state, selection, previewChat, onDraft, onState, onUserDraft, request = configRequest }: {
   scope: string; executionScope?: string; projectID: string; chatID: string; backend: Backend; enabled: boolean;
-  previewEnabled?: boolean; previewChat?: ACPConfigPreview["chat"];
-  agent?: ConfigAgent; state?: AgentState; selection?: ACPConfigSelection;
-  onDraft: (selection: ACPConfigSelection | undefined) => void;
+  previewEnabled?: boolean; previewChat?: AgentConfigPreview["chat"];
+  agent?: ConfigAgent; state?: AgentState; selection?: AgentConfigSelection;
+  onDraft: (selection: AgentConfigSelection | undefined) => void;
   onState: (state: AgentState) => void;
   onUserDraft?: () => void;
-  request?: ACPConfigRequest;
+  request?: AgentConfigRequest;
 }) {
   const baseScope = configBaseScope(scope, projectID, backend, agent, executionScope);
   const key = `${baseScope}\0${chatID}`;
@@ -44,7 +44,7 @@ export function useACPConfig({ scope, executionScope, projectID, chatID, backend
   const currentCatalog = useRef(catalogKey); currentCatalog.current = catalogKey;
   const advertised = agent?.capabilities?.config_catalog === true;
   const active = enabled && supportsAgentConfig(backend);
-  const [result, setResult] = useState<{ key: string; catalog?: ACPConfigCatalog; loading?: boolean; error?: string }>({ key: "" });
+  const [result, setResult] = useState<{ key: string; catalog?: AgentConfigCatalog; loading?: boolean; error?: string }>({ key: "" });
   const [revision, setRevision] = useState(0);
   const catalogGeneration = useRef(0);
   const [save, setSave] = useState<{ key: string; pending: boolean; error: string; controller?: AbortController }>({ key: "", pending: false, error: "" });
@@ -62,8 +62,8 @@ export function useACPConfig({ scope, executionScope, projectID, chatID, backend
       const generation = catalogGeneration.current;
       timeout = setTimeout(() => loading.abort(), 25_000);
       setResult(previous => previous.key === catalogKey && previous.catalog ? { key: catalogKey, catalog: previous.catalog } : { key: catalogKey, loading: true });
-      void request<ACPConfigCatalog>("/agents/config?" + params, undefined, loading.signal).then(catalog => {
-        if (!isACPConfigCatalog(catalog)) throw new Error("Invalid Agent configuration catalog");
+      void request<AgentConfigCatalog>("/agents/config?" + params, undefined, loading.signal).then(catalog => {
+        if (!isAgentConfigCatalog(catalog)) throw new Error("Invalid Agent configuration catalog");
         if (!loading.signal.aborted && currentCatalog.current === catalogKey && catalogGeneration.current === generation) setResult({ key: catalogKey, catalog });
       }).catch(error => {
         if (!cancelled && currentCatalog.current === catalogKey && catalogGeneration.current === generation) {
@@ -91,27 +91,27 @@ export function useACPConfig({ scope, executionScope, projectID, chatID, backend
   useEffect(() => () => cancelSave(), [key, active]);
   // 失败/断线状态只保留显示基线，不把旧快照当作目标的新 schema。
   // 只有完整的实时状态能确认空目录；旧 server 缺字段不是“空”。
-  const stateCatalog: ACPConfigCatalog | undefined = typeof state?.capabilities?.config === "boolean" &&
-    Array.isArray(state.config_options) && isACPConfigCatalog({ source: "confirmed", config_options: state.config_options })
+  const stateCatalog: AgentConfigCatalog | undefined = typeof state?.capabilities?.config === "boolean" &&
+    Array.isArray(state.config_options) && isAgentConfigCatalog({ source: "confirmed", config_options: state.config_options })
     ? { source: "confirmed", config_options: state.config_options } : undefined;
   const liveState = !!stateCatalog && state?.status === "ready" && state.connected === true;
   const trustedCatalog = liveState ? stateCatalog : directory?.source !== "unavailable" ? directory : undefined;
   const baseline = state?.capabilities?.config === true && stateCatalog?.config_options.length ? stateCatalog : undefined;
   const displayCatalog = trustedCatalog || baseline || directory;
-  const source: ACPConfigCatalog["source"] = displayCatalog?.source || "unavailable";
+  const source: AgentConfigCatalog["source"] = displayCatalog?.source || "unavailable";
   const options = displayCatalog?.config_options || [];
   const identity = configBaseScope(scope, projectID, backend, agent);
   const awaitingDirectory = active && advertised && (result.key !== catalogKey || !!result.loading);
-  const resolveSelection = (value?: ACPConfigSelection) => {
-    const resolved = resolveACPConfigSelection(value, backend, draftScope, identity, chatID,
+  const resolveSelection = (value?: AgentConfigSelection) => {
+    const resolved = resolveAgentConfigSelection(value, backend, draftScope, identity, chatID,
       trustedCatalog ? { ...trustedCatalog, scope: directory?.scope } : directory ||
         (awaitingDirectory ? undefined : { source: "unavailable", config_options: [] }));
     const trustedOptions = trustedCatalog?.config_options;
-    const saved = resolved.pending ? resolved.selection : normalizeACPConfigSelection(resolved.selection, backend, draftScope,
+    const saved = resolved.pending ? resolved.selection : normalizeAgentConfigSelection(resolved.selection, backend, draftScope,
       trustedOptions, `${baseScope}\0`);
-    const invalidIDs = !resolved.pending && saved?.backend === backend && trustedOptions ? invalidACPConfigIDs(trustedOptions, saved.values) : [];
+    const invalidIDs = !resolved.pending && saved?.backend === backend && trustedOptions ? invalidAgentConfigIDs(trustedOptions, saved.values) : [];
     const pending = resolved.pending || !!saved && saved.backend === backend && Object.keys(saved.values).length > 0 && awaitingDirectory && !liveState;
-    const scopeStale = !pending && !!saved && saved.backend === backend && !!saved.scope && !acpConfigScopesMatch(saved.scope, draftScope);
+    const scopeStale = !pending && !!saved && saved.backend === backend && !!saved.scope && !agentConfigScopesMatch(saved.scope, draftScope);
     return { ...resolved, selection: saved, pending, scopeStale, invalidIDs, stale: scopeStale || invalidIDs.length > 0 };
   };
   const resolved = resolveSelection(selection);
@@ -135,7 +135,7 @@ export function useACPConfig({ scope, executionScope, projectID, chatID, backend
         onState(updated);
         // 保存返回的实时 schema 比先前 GET 更新；迟到的旧 GET（含错误）不能覆盖它。
         if (updated.status === "ready" && updated.connected === true && typeof updated.capabilities?.config === "boolean" &&
-          isACPConfigCatalog({ source: "confirmed", config_options: updated.config_options })) {
+          isAgentConfigCatalog({ source: "confirmed", config_options: updated.config_options })) {
           catalogGeneration.current++;
           setResult({ key: currentCatalog.current, catalog: { source: "confirmed", scope: directory?.scope, config_options: updated.config_options! } });
         }
@@ -143,7 +143,7 @@ export function useACPConfig({ scope, executionScope, projectID, chatID, backend
         // 保存只清理本次确认的 ID；另一入口的草稿和保存期间的新选择仍须保留。
         for (const id of Object.keys(values)) if (Object.hasOwn(next, id) && next[id] === submittedDraft?.[id]) delete next[id];
         onDraft(Object.keys(values).length && Object.keys(next).length ? { backend, scope: latestSelection.current?.scope || draftScope, values: next,
-          sections: acpConfigDraftSections(backend, options, next, latestSelection.current?.sections) } : undefined);
+          sections: agentConfigDraftSections(backend, options, next, latestSelection.current?.sections) } : undefined);
         onUserDraft?.();
         return true;
       }
@@ -164,9 +164,9 @@ export function useACPConfig({ scope, executionScope, projectID, chatID, backend
     if (!Object.keys(values).length) return clear();
     if (source === "candidate" || !chatID || !liveState) {
       const saved = latestSelection.current;
-      const before = saved?.backend === backend && !staleDraft && acpConfigScopesMatch(saved.scope, draftScope) ? saved.values : {};
+      const before = saved?.backend === backend && !staleDraft && agentConfigScopesMatch(saved.scope, draftScope) ? saved.values : {};
       const next = { ...before, ...values };
-      const sections = acpConfigDraftSections(backend, options, next, { ...saved?.sections, ...acpConfigDraftSections(backend, options, values) });
+      const sections = agentConfigDraftSections(backend, options, next, { ...saved?.sections, ...agentConfigDraftSections(backend, options, values) });
       onDraft(Object.keys(next).length ? { backend, scope: draftScope, values: next, sections,
         ...(saved?.adoption && !staleDraft ? { adoption: saved.adoption } : {}) } : undefined);
       onUserDraft?.();
@@ -192,8 +192,8 @@ export function useACPConfig({ scope, executionScope, projectID, chatID, backend
     draftValues: resolved.selection?.backend === backend ? resolved.selection.values : {},
     selectionPending: resolved.pending,
     resolveSelection,
-    adoptChat: (id: string, nextScope: string, value?: ACPConfigSelection) =>
-      adoptACPConfigSelection(value, backend, draftScope, directory?.scope,
+    adoptChat: (id: string, nextScope: string, value?: AgentConfigSelection) =>
+      adoptAgentConfigSelection(value, backend, draftScope, directory?.scope,
         configBaseScope(nextScope, projectID, backend, agent), id),
     draftIDs: selection?.backend === backend ? Object.keys(selection.values) : [],
     loading: active && advertised && result.key === catalogKey && !!result.loading,
@@ -207,7 +207,7 @@ export function useACPConfig({ scope, executionScope, projectID, chatID, backend
       const next = ids ? { ...saved?.values } : {};
       for (const id of typeof ids === "string" ? [ids] : ids || []) delete next[id];
       onDraft(Object.keys(next).length ? { backend, scope: saved?.scope || draftScope, values: next,
-        sections: acpConfigDraftSections(backend, options, next, saved?.sections),
+        sections: agentConfigDraftSections(backend, options, next, saved?.sections),
         ...(saved?.adoption ? { adoption: saved.adoption } : {}) } : undefined);
       onUserDraft?.();
     },
@@ -215,27 +215,27 @@ export function useACPConfig({ scope, executionScope, projectID, chatID, backend
     catalog: directory,
     preview: {
       scope, executionScope, projectID, chat: previewChat, enabled: previewEnabled && !chatID && !previewChat?.id, selection, request,
-      choose: (target: ConfigAgent, catalog: ACPConfigCatalog, values: Record<string, string | boolean>, resetIDs?: readonly string[]) => {
+      choose: (target: ConfigAgent, catalog: AgentConfigCatalog, values: Record<string, string | boolean>, resetIDs?: readonly string[]) => {
         const defaultOnly = catalog.source === "unavailable" && Object.keys(values).length === 0 && resetIDs !== undefined;
         if (!previewEnabled || chatID || previewChat?.id || current.current !== key || pending.current || !availableConfigAgent(target)
-          || !isACPConfigCatalog(catalog) || catalog.source !== "candidate" && !defaultOnly) return false;
+          || !isAgentConfigCatalog(catalog) || catalog.source !== "candidate" && !defaultOnly) return false;
         const targetBase = configBaseScope(scope, projectID, target.backend, target, executionScope);
         const targetScope = `${targetBase}\0${catalog.scope || ""}`;
         const saved = latestSelection.current;
         const resetOnly = resetIDs !== undefined && Object.keys(values).length === 0;
-        let next = saved?.backend === target.backend && (resetOnly || acpConfigScopesMatch(saved.scope, targetScope)) ? { ...saved.values } : {};
+        let next = saved?.backend === target.backend && (resetOnly || agentConfigScopesMatch(saved.scope, targetScope)) ? { ...saved.values } : {};
         for (const id of resetIDs || []) delete next[id];
         next = { ...next, ...values };
         // 预览与切换后的 Hook 使用同一目标作用域，首个目录响应不会使刚选的模型变成陈旧草稿。
         if (target.backend !== "deepseek-harness" || next.model === saved?.values.model)
           setResult({ key: targetBase + "\0\0" + (target.backend === "deepseek-harness" && typeof next.model === "string" ? next.model : ""), catalog });
         onDraft(Object.keys(next).length ? { backend: target.backend, scope: resetOnly && saved?.backend === target.backend ? saved.scope : targetScope, values: next,
-          sections: acpConfigDraftSections(target.backend, catalog.config_options, next,
-            { ...saved?.sections, ...acpConfigDraftSections(target.backend, catalog.config_options, values) }) } : undefined);
+          sections: agentConfigDraftSections(target.backend, catalog.config_options, next,
+            { ...saved?.sections, ...agentConfigDraftSections(target.backend, catalog.config_options, values) }) } : undefined);
         onUserDraft?.();
         return true;
       },
-    } satisfies ACPConfigPreview,
+    } satisfies AgentConfigPreview,
   };
 }
 
@@ -244,8 +244,8 @@ function availableConfigAgent(agent?: ConfigAgent): agent is ConfigAgent {
 }
 
 // 与当前会话共用目录读取及校验；浏览只发 GET，只有点击真实模型才导入本地草稿并切换 Agent。
-export function useACPConfigPreview(target: ACPConfigPreview | undefined, agent: ConfigAgent | undefined, onChoose: () => void) {
-  const config = useACPConfig({
+export function useAgentConfigPreview(target: AgentConfigPreview | undefined, agent: ConfigAgent | undefined, onChoose: () => void) {
+  const config = useAgentConfig({
     scope: target?.scope || "", executionScope: target?.executionScope,
     projectID: target?.projectID || "", chatID: "", backend: agent?.backend || "codex",
     enabled: !!target && target.enabled !== false && !target.chat?.id && availableConfigAgent(agent), agent,

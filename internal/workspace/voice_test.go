@@ -258,7 +258,7 @@ func TestVoiceACPSubmissionDoesNotPersistTranscript(t *testing.T) {
 	if err = store.db.QueryRow(`SELECT count(*),COALESCE(MAX(transcript),'') FROM voice_messages WHERE session_id=?`, chat.ID).Scan(&count, &transcript); err != nil || count != 1 || transcript != "" {
 		t.Fatal("ACP 语音转写被持久保存", count, transcript, err)
 	}
-	assertNoACPBodyTables(t, store)
+	assertNoStoredHistoryBodyTables(t, store)
 }
 
 func TestVoiceMessagePureAndWithImageAndPlaybackAndReload(t *testing.T) {

@@ -5,9 +5,9 @@ import (
 	"runtime"
 )
 
-func configureACPProfileCommand(cmd *exec.Cmd, profile ACPProfile) (acpProcessControl, error) {
+func configureACPProfileCommand(cmd *exec.Cmd, profile ACPProfile) (agentProcessControl, error) {
 	if runtime.GOOS == "darwin" && profile.trustedProcessGroup {
 		return configureTrustedACPCommand(cmd, profile)
 	}
-	return configureACPCommand(cmd)
+	return configureOwnedAgentCommand(cmd)
 }

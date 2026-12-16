@@ -257,5 +257,5 @@ func TestACPHistoryPersistsTaskDetailsAndForegroundAudit(t *testing.T) {
 	if err = reopened.db.QueryRow(`SELECT approval_id,summary FROM turn_actions WHERE session_id=? AND turn_id=?`, chat.ID, turn.ID).Scan(&approval, &summary); err != nil || approval != "approval-id" || summary != "Only public title" {
 		t.Fatal("foreground audit metadata missing", approval, summary, err)
 	}
-	assertNoACPBodyTables(t, reopened)
+	assertNoStoredHistoryBodyTables(t, reopened)
 }

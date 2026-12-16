@@ -117,7 +117,7 @@ func TestAntigravityLocalHTTPContinuesOriginalWithoutPrepare(t *testing.T) {
 			t.Fatal("original native destructive operation admitted", action, w.Body.String())
 		}
 	}
-	assertNoACPBodyTables(t, s)
+	assertNoStoredHistoryBodyTables(t, s)
 	// Restart with only provider history and turn metadata, not live memory.
 	if err := a.Close(); err != nil {
 		t.Fatal(err)
@@ -373,7 +373,7 @@ func TestAntigravityLocalLiveSnapshotUsesBoundedNativeHandoff(t *testing.T) {
 	if _, exists := s.runtimeTurn(chat.ID); exists {
 		t.Fatal("native handoff kept transient")
 	}
-	assertNoACPBodyTables(t, s)
+	assertNoStoredHistoryBodyTables(t, s)
 }
 
 // Authentication is rechecked by the production before-transcript callback,

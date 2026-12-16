@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-func TestACPBackendIdentityAndOptions(t *testing.T) {
+func TestAgentBackendIdentityAndOptions(t *testing.T) {
 	for _, id := range []Backend{BackendCodex, BackendClaude, BackendDSH, BackendAntigravity, "acp:custom-agent"} {
 		if !id.Valid() {
 			t.Fatalf("valid identity rejected: %q", id)
@@ -30,16 +30,16 @@ func TestACPBackendIdentityAndOptions(t *testing.T) {
 	if err != nil || strings.Contains(string(stateJSON), "private-session") {
 		t.Fatal("private DSH binding was exposed", string(stateJSON), err)
 	}
-	options := CodexOptions{Model: "模型 α", ReasoningEffort: "思考级别", ConfigOptions: ACPConfigSettings{"speed": json.RawMessage("false")}}
-	if err := ValidateACPOptions(options); err != nil {
+	options := CodexOptions{Model: "模型 α", ReasoningEffort: "思考级别", ConfigOptions: AgentConfigSettings{"speed": json.RawMessage("false")}}
+	if err := ValidateAgentConfigOptions(options); err != nil {
 		t.Fatal(err)
 	}
 	if err := ValidateCodexOptions(options); err == nil {
-		t.Fatal("native accepted ACP options")
+		t.Fatal("native accepted dynamic configuration options")
 	}
 	for _, raw := range []string{"null", "1", "{}", "[]"} {
 		options.ConfigOptions["speed"] = json.RawMessage(raw)
-		if ValidateACPOptions(options) == nil {
+		if ValidateAgentConfigOptions(options) == nil {
 			t.Fatalf("bad option accepted: %s", raw)
 		}
 	}

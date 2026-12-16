@@ -23,7 +23,6 @@ CREATE TABLE IF NOT EXISTS acp_chat_state(chat_id TEXT PRIMARY KEY REFERENCES se
 CREATE TABLE IF NOT EXISTS acp_generations(chat_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,generation TEXT NOT NULL,PRIMARY KEY(chat_id,generation));
 CREATE TABLE IF NOT EXISTS acp_turn_metadata(chat_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,id TEXT NOT NULL,started_at INTEGER NOT NULL,status TEXT NOT NULL,finished_at INTEGER NOT NULL DEFAULT 0,model TEXT NOT NULL DEFAULT '',reasoning_effort TEXT NOT NULL DEFAULT '',PRIMARY KEY(chat_id,id));
 CREATE TABLE IF NOT EXISTS acp_approval_actions(chat_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,generation TEXT NOT NULL,approval_id TEXT NOT NULL,user_id TEXT NOT NULL REFERENCES users(id),kind TEXT NOT NULL,summary TEXT NOT NULL,created_at INTEGER NOT NULL,PRIMARY KEY(chat_id,approval_id));
-CREATE TABLE IF NOT EXISTS acp_chat_config(chat_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,body TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS acp_config_scope(chat_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,fingerprint TEXT NOT NULL,generation TEXT NOT NULL);
 DROP TABLE IF EXISTS acp_entities;
 DROP TABLE IF EXISTS acp_turns;
@@ -94,7 +93,7 @@ func cloneACPTurn(turn chatmodel.Turn) chatmodel.Turn {
 	turn.Attachments = slices.Clone(turn.Attachments)
 	turn.Activities = slices.Clone(turn.Activities)
 	if len(turn.ConfigOptions) > 0 {
-		copied := make(chatmodel.ACPConfigSettings, len(turn.ConfigOptions))
+		copied := make(chatmodel.AgentConfigSettings, len(turn.ConfigOptions))
 		for k, v := range turn.ConfigOptions {
 			copied[k] = slices.Clone(v)
 		}
@@ -417,7 +416,7 @@ func (s *Store) withACPTransient(ctx context.Context, chat chatmodel.Session) (c
 
 func acpMetadataState(state *chatmodel.AgentState, backend chatmodel.Backend) *chatmodel.AgentState {
 	if state == nil {
-		state = &chatmodel.AgentState{Status: "not_prepared", ConfigOptions: []chatmodel.ACPConfigOption{}}
+		state = &chatmodel.AgentState{Status: "not_prepared", ConfigOptions: []chatmodel.AgentConfigOption{}}
 	}
 	copy := *state
 	copy.PendingApproval = nil

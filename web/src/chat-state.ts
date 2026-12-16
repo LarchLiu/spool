@@ -46,7 +46,7 @@ export function canStopChat(chat: Chat, userID: string): boolean {
 }
 
 export function canDeleteChat(chat: Chat, userID: string): boolean {
-  // ACP 的删除是 Spool 本地操作，不依赖 Agent 原生 delete 能力。
+  // 动态配置 Agent 的删除是 Spool 本地操作，不依赖 Agent 原生 delete 能力。
   if (supportsAgentConfig(chat.backend)) return chat.can_delete === true;
   return chat.can_delete ?? canEditChat(chat, userID);
 }

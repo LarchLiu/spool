@@ -34,7 +34,7 @@ func acpOperationsMetadata(t *testing.T) (*Store, chatmodel.Session, authIdentit
 	chat.Status, chat.Model, chat.ReasoningEffort = chatmodel.StatusReady, "confirmed-model", "confirmed-effort"
 	state := chatmodel.AgentState{Status: "connected", Connected: true, Cleanup: "private old cleanup", Error: "private old error",
 		Capabilities:  chatmodel.AgentCapabilities{Config: true, Resume: true, Fork: true, HistoryBind: true},
-		ConfigOptions: []chatmodel.ACPConfigOption{{ID: "speed", Name: "Speed", Type: "boolean", CurrentValue: false}}}
+		ConfigOptions: []chatmodel.AgentConfigOption{{ID: "speed", Name: "Speed", Type: "boolean", CurrentValue: false}}}
 	body, err := json.Marshal(state)
 	if err != nil {
 		t.Fatal(err)
@@ -60,7 +60,7 @@ func acpOperationsMetadata(t *testing.T) (*Store, chatmodel.Session, authIdentit
 	if err = tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	if err = s.saveACPConfigChoices(chat.ID, chatmodel.ACPConfigSettings{"speed": json.RawMessage("false")}); err != nil {
+	if err = s.saveAgentConfigChoices(chat.ID, chatmodel.AgentConfigSettings{"speed": json.RawMessage("false")}); err != nil {
 		t.Fatal(err)
 	}
 	chat, _ = s.getSession(chat.ID)
@@ -117,7 +117,7 @@ func TestACPOperationsStoreFullForkNativeBindingAndMetadataOnly(t *testing.T) {
 	if fork.AgentState == nil || fork.AgentState.Connected || fork.AgentState.Status != "disconnected" || fork.AgentState.Error != "" || fork.AgentState.Cleanup != "" || fork.AgentState.PendingApproval != nil || !fork.AgentState.Capabilities.HistoryBind {
 		t.Fatal("fork inherited live or unsupported controls", fork.AgentState)
 	}
-	settings, err := s.acpConfigChoices(fork.ID)
+	settings, err := s.agentConfigChoices(fork.ID)
 	if err != nil || string(settings["speed"]) != "false" || fork.LibraryMCPSelection == nil || len(fork.LibraryMCPSelection.IDs) != 0 {
 		t.Fatal("confirmed configuration or explicit empty MCP selection lost", settings, fork.LibraryMCPSelection, err)
 	}

@@ -27,7 +27,7 @@ func (b Backend) IsACP() bool {
 	return true
 }
 
-// HasAgentConfig uses the shared dynamic configuration shape without implying ACP transport.
+// HasAgentConfig 表示使用通用动态配置契约的后端。
 func (b Backend) HasAgentConfig() bool { return b.IsACP() || b == BackendDSH }
 func (b Backend) Valid() bool          { return b.Native() || b.HasAgentConfig() }
 
@@ -58,40 +58,40 @@ const (
 )
 
 type Turn struct {
-	NativeHistory   bool              `json:"-"`
-	ForkMessageID   string            `json:"-"`                   // verified Agent-specific fork anchor, never a client-supplied ID
-	ForkMode        string            `json:"fork_mode,omitempty"` // ACP: reply or session; absent means unavailable
-	SourceOffset    int64             `json:"-"`
-	SourcePath      string            `json:"-"`
-	SourceAnchor    string            `json:"-"`
-	UserID          string            `json:"user_id,omitempty"`
-	Actions         []TurnAction      `json:"actions,omitempty"`
-	ID              string            `json:"id"`
-	NativeTurnID    string            `json:"native_turn_id,omitempty"`
-	NativeTurnIDs   []string          `json:"-"` // same-thread internal turns belonging to this response
-	NativePromptID  string            `json:"native_prompt_id,omitempty"`
-	Backend         Backend           `json:"backend,omitempty"`
-	PartStart       int               `json:"part_start"`
-	InputEnd        int               `json:"input_end"`
-	PartEnd         int               `json:"part_end"`
-	StartedAt       int64             `json:"started_at"`
-	FinishedAt      int64             `json:"finished_at,omitempty"`
-	Status          SessionStatus     `json:"status"`
-	Compacting      bool              `json:"compacting,omitempty"`
-	Model           string            `json:"model,omitempty"`
-	RequestedModel  string            `json:"requested_model,omitempty"`
-	ConfigOptions   ACPConfigSettings `json:"-"`
-	MeetingReceiver string            `json:"-"` // verified live Codex inference endpoint; not a chat preference
-	ReasoningEffort string            `json:"reasoning_effort,omitempty"`
-	Error           string            `json:"error,omitempty"`
-	PermissionMode  string            `json:"permission_mode,omitempty"`
-	Attachments     []Attachment      `json:"attachments,omitempty"`
-	PendingApproval *ApprovalRequest  `json:"pending_approval,omitempty"`
-	ApprovalWaiting bool              `json:"approval_waiting,omitempty"`
-	Prompt          string            `json:"-"`
-	Reply           string            `json:"-"`
-	Activities      []string          `json:"-"`
-	Parts           []Part            `json:"-"`
+	NativeHistory   bool                `json:"-"`
+	ForkMessageID   string              `json:"-"`                   // verified Agent-specific fork anchor, never a client-supplied ID
+	ForkMode        string              `json:"fork_mode,omitempty"` // ACP: reply or session; absent means unavailable
+	SourceOffset    int64               `json:"-"`
+	SourcePath      string              `json:"-"`
+	SourceAnchor    string              `json:"-"`
+	UserID          string              `json:"user_id,omitempty"`
+	Actions         []TurnAction        `json:"actions,omitempty"`
+	ID              string              `json:"id"`
+	NativeTurnID    string              `json:"native_turn_id,omitempty"`
+	NativeTurnIDs   []string            `json:"-"` // same-thread internal turns belonging to this response
+	NativePromptID  string              `json:"native_prompt_id,omitempty"`
+	Backend         Backend             `json:"backend,omitempty"`
+	PartStart       int                 `json:"part_start"`
+	InputEnd        int                 `json:"input_end"`
+	PartEnd         int                 `json:"part_end"`
+	StartedAt       int64               `json:"started_at"`
+	FinishedAt      int64               `json:"finished_at,omitempty"`
+	Status          SessionStatus       `json:"status"`
+	Compacting      bool                `json:"compacting,omitempty"`
+	Model           string              `json:"model,omitempty"`
+	RequestedModel  string              `json:"requested_model,omitempty"`
+	ConfigOptions   AgentConfigSettings `json:"-"`
+	MeetingReceiver string              `json:"-"` // verified live Codex inference endpoint; not a chat preference
+	ReasoningEffort string              `json:"reasoning_effort,omitempty"`
+	Error           string              `json:"error,omitempty"`
+	PermissionMode  string              `json:"permission_mode,omitempty"`
+	Attachments     []Attachment        `json:"attachments,omitempty"`
+	PendingApproval *ApprovalRequest    `json:"pending_approval,omitempty"`
+	ApprovalWaiting bool                `json:"approval_waiting,omitempty"`
+	Prompt          string              `json:"-"`
+	Reply           string              `json:"-"`
+	Activities      []string            `json:"-"`
+	Parts           []Part              `json:"-"`
 }
 
 type TurnAction struct {

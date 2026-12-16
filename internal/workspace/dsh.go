@@ -18,12 +18,12 @@ import (
 	chatmodel "spool/internal/model"
 )
 
-// DSH uses the shared configuration DTOs, never the ACP protocol or state store.
+// DSH 使用通用 AgentConfig 契约，协议、会话状态和历史由原生适配器管理。
 type dshHostRunner interface {
 	DSHPrepare(context.Context, agent.AgentRequest) (*chatmodel.AgentState, error)
 	DSHSnapshot(string) *chatmodel.AgentState
 	DSHHistory(context.Context, string) (agent.DSHHistory, error)
-	DSHConfigCatalog(context.Context, string, ...chatmodel.ACPConfigSettings) ([]chatmodel.ACPConfigOption, error)
+	DSHConfigCatalog(context.Context, string, ...chatmodel.AgentConfigSettings) ([]chatmodel.AgentConfigOption, error)
 }
 
 func (s *Store) dshRunner() dshHostRunner {
@@ -154,7 +154,7 @@ func (s *Store) readDSHHistory(ctx context.Context, chat chatmodel.Session) (cha
 		chat.AgentState = host.DSHSnapshot(chat.ID)
 	}
 	if chat.AgentState == nil {
-		chat.AgentState = &chatmodel.AgentState{Status: "not_prepared", ConfigOptions: []chatmodel.ACPConfigOption{}}
+		chat.AgentState = &chatmodel.AgentState{Status: "not_prepared", ConfigOptions: []chatmodel.AgentConfigOption{}}
 	}
 	if chat.NativeSessionID == "" {
 		return chat, nil
@@ -287,16 +287,16 @@ func (a *App) validateDSHInput(chat chatmodel.Session, input messageInput, optio
 		return nil
 	}
 	if err := a.store.checkDSHBinding(chat); err != nil {
-		return err
+		return agentInputError{err: err}
 	}
-	if err := chatmodel.ValidateACPOptions(options); err != nil {
-		return err
+	if err := chatmodel.ValidateAgentConfigOptions(options); err != nil {
+		return agentInputError{err: err}
 	}
 	if chat.ProjectPlugin != "" || chat.AutomationChat || chat.OriginKind == localAgentOrigin || len(input.writableDirectories) > 0 || len(input.KanbanThreadIDs) > 0 || len(chat.KanbanThreadIDs) > 0 || len(input.MCPServers) > 0 || input.Delivery == "steer" || len(input.files) > 0 {
-		return errors.New("DeepSeek Harness does not support this input or workflow")
+		return agentInputError{err: errors.New("DeepSeek Harness does not support this input or workflow")}
 	}
 	if chatmodel.ParseSlashCommand(input.Message) != nil {
-		return errors.New("DeepSeek Harness commands are unavailable")
+		return agentInputError{err: errors.New("DeepSeek Harness commands are unavailable")}
 	}
 	// Check selections before loading resources: disabled or missing entries are
 	// still selected and must not silently disappear from a DSH request.
@@ -310,7 +310,7 @@ func (a *App) validateDSHInput(chat chatmodel.Session, input messageInput, optio
 		return err
 	}
 	if len(selection.SelectedMCPIDs) != 0 || len(bindings.Skills) != 0 {
-		return errors.New("DeepSeek Harness Library resources are unavailable")
+		return agentInputError{err: errors.New("DeepSeek Harness Library resources are unavailable")}
 	}
 	return nil
 }
@@ -323,9 +323,9 @@ func (a *App) configureDSHRequest(ctx context.Context, request *agent.AgentReque
 	if host == nil {
 		return errors.New("DeepSeek Harness is unavailable")
 	}
-	settings := mergeACPConfigChoices(request.ACPConfigDefaults, request.ACPConfigOptions)
+	settings := mergeAgentConfigChoices(request.ConfigDefaults, request.ConfigOptions)
 	if request.Model != "" {
-		if _, chosen := request.ACPConfigOptions["model"]; !chosen {
+		if _, chosen := request.ConfigOptions["model"]; !chosen {
 			settings["model"], _ = json.Marshal(request.Model)
 		}
 	}
@@ -333,8 +333,8 @@ func (a *App) configureDSHRequest(ctx context.Context, request *agent.AgentReque
 	if err != nil {
 		return err
 	}
-	if request.ACPConfigOptions == nil {
-		request.ACPConfigOptions = chatmodel.ACPConfigSettings{}
+	if request.ConfigOptions == nil {
+		request.ConfigOptions = chatmodel.AgentConfigSettings{}
 	}
 	for _, selection := range []struct{ category, value string }{{"model", request.Model}, {"thought_level", request.ReasoningEffort}, {"permission", request.PermissionMode}} {
 		if selection.value == "" {
@@ -344,9 +344,9 @@ func (a *App) configureDSHRequest(ctx context.Context, request *agent.AgentReque
 		for _, option := range options {
 			if option.Category == selection.category && option.Type == "select" {
 				// An explicit dynamic value takes precedence over a legacy saved preference.
-				if _, chosen := request.ACPConfigOptions[option.ID]; !chosen {
+				if _, chosen := request.ConfigOptions[option.ID]; !chosen {
 					value, _ := json.Marshal(selection.value)
-					request.ACPConfigOptions[option.ID] = value
+					request.ConfigOptions[option.ID] = value
 				}
 				found = true
 				break
@@ -360,8 +360,8 @@ func (a *App) configureDSHRequest(ctx context.Context, request *agent.AgentReque
 	return nil
 }
 
-func (a *App) dshConfigurationCatalog(ctx context.Context, chat chatmodel.Session, settings chatmodel.ACPConfigSettings) (acpConfigCatalog, error) {
-	result := acpConfigCatalog{Source: "unavailable", ConfigOptions: []chatmodel.ACPConfigOption{}}
+func (a *App) dshConfigurationCatalog(ctx context.Context, chat chatmodel.Session, settings chatmodel.AgentConfigSettings) (agentConfigCatalog, error) {
+	result := agentConfigCatalog{Source: "unavailable", ConfigOptions: []chatmodel.AgentConfigOption{}}
 	host := a.store.dshRunner()
 	if host == nil || !a.enabled(chat.Backend) {
 		return result, errors.New("DSH is unavailable")
@@ -370,24 +370,24 @@ func (a *App) dshConfigurationCatalog(ctx context.Context, chat chatmodel.Sessio
 	if err != nil {
 		return result, err
 	}
-	saved, err := a.store.acpConfigChoices(chat.ID)
+	saved, err := a.store.agentConfigChoices(chat.ID)
 	if err != nil {
 		return result, err
 	}
-	result.ConfigOptions, err = host.DSHConfigCatalog(ctx, directory, mergeACPConfigChoices(saved, settings))
+	result.ConfigOptions, err = host.DSHConfigCatalog(ctx, directory, mergeAgentConfigChoices(saved, settings))
 	if err != nil {
 		return result, err
 	}
 	if result.ConfigOptions == nil {
-		result.ConfigOptions = []chatmodel.ACPConfigOption{}
+		result.ConfigOptions = []chatmodel.AgentConfigOption{}
 	}
 	result.Source = "candidate"
-	result.ConfigOptions = append([]chatmodel.ACPConfigOption{}, result.ConfigOptions...)
+	result.ConfigOptions = append([]chatmodel.AgentConfigOption{}, result.ConfigOptions...)
 	for i := range result.ConfigOptions {
 		result.ConfigOptions[i].CurrentValue = nil
 	}
 	// 模型相关的思考选项在同一来源内归一化，不能令触发刷新的模型草稿失效。
-	identityOptions := []chatmodel.ACPConfigOption{}
+	identityOptions := []chatmodel.AgentConfigOption{}
 	for _, option := range result.ConfigOptions {
 		if option.Category != "thought_level" {
 			identityOptions = append(identityOptions, option)
@@ -395,7 +395,7 @@ func (a *App) dshConfigurationCatalog(ctx context.Context, chat chatmodel.Sessio
 	}
 	scope, err := json.Marshal(struct {
 		Project, Directory, Source string
-		Options                    []chatmodel.ACPConfigOption
+		Options                    []chatmodel.AgentConfigOption
 	}{chat.ProjectID, directory, a.store.dshSourceEnvironment(), identityOptions})
 	if err != nil {
 		return result, err
@@ -419,7 +419,7 @@ func (a *App) dshAgentResponse(w http.ResponseWriter, r *http.Request, identity 
 			state = host.DSHSnapshot(chat.ID)
 		}
 		if state == nil {
-			state = &chatmodel.AgentState{Status: "not_prepared", ConfigOptions: []chatmodel.ACPConfigOption{}}
+			state = &chatmodel.AgentState{Status: "not_prepared", ConfigOptions: []chatmodel.AgentConfigOption{}}
 		}
 		apiJSON(w, 200, state)
 		return
@@ -429,7 +429,7 @@ func (a *App) dshAgentResponse(w http.ResponseWriter, r *http.Request, identity 
 		return
 	}
 	var input struct {
-		ConfigOptions chatmodel.ACPConfigSettings `json:"config_options,omitempty"`
+		ConfigOptions chatmodel.AgentConfigSettings `json:"config_options,omitempty"`
 	}
 	if !decodeJSON(w, r, &input) {
 		return
@@ -446,17 +446,31 @@ func (a *App) dshAgentResponse(w http.ResponseWriter, r *http.Request, identity 
 		apiError(w, 409, "DeepSeek Harness native source is unavailable")
 		return
 	}
-	if err := chatmodel.ValidateACPOptions(chatmodel.CodexOptions{ConfigOptions: input.ConfigOptions}); err != nil {
+	if err := chatmodel.ValidateAgentConfigOptions(chatmodel.CodexOptions{ConfigOptions: input.ConfigOptions}); err != nil {
 		apiError(w, 400, err.Error())
 		return
 	}
 	a.turnMu.Lock()
+	latest, exists := a.store.getSession(chat.ID)
+	if !exists || latest.Backend != chatmodel.BackendDSH {
+		a.turnMu.Unlock()
+		apiError(w, 409, "DeepSeek Harness conversation changed")
+		return
+	}
+	chat.NativeSessionID = latest.NativeSessionID
+	chat.NativeSessionPath = latest.NativeSessionPath
+	chat.Status = latest.Status
 	if a.closing || a.updating || a.activeTurns[chat.ID] != nil || chat.Status == chatmodel.StatusRunning {
 		a.turnMu.Unlock()
 		apiError(w, 409, "Wait for the running response")
 		return
 	}
-	release, err := a.acquireACPNativeSource(chat)
+	if err := a.store.checkDSHBinding(chat); err != nil {
+		a.turnMu.Unlock()
+		apiError(w, 409, "DeepSeek Harness native source is unavailable")
+		return
+	}
+	release, err := a.acquireNativeSessionLease(chat)
 	if err != nil {
 		a.turnMu.Unlock()
 		apiError(w, 409, "DeepSeek Harness native session is busy")
@@ -473,13 +487,13 @@ func (a *App) dshAgentResponse(w http.ResponseWriter, r *http.Request, identity 
 		apiError(w, 403, "Project is unavailable")
 		return
 	}
-	saved, err := a.store.acpConfigChoices(chat.ID)
+	saved, err := a.store.agentConfigChoices(chat.ID)
 	if err != nil {
 		apiError(w, 500, "Could not read Agent configuration")
 		return
 	}
 	request := agent.AgentRequest{ChatID: chat.ID, Backend: chat.Backend, NativeSessionID: chat.NativeSessionID, WorkingDirectory: directory,
-		ACPConfigOptions: input.ConfigOptions, ACPConfigDefaults: saved}
+		ConfigOptions: input.ConfigOptions, ConfigDefaults: saved}
 	request.BeforeTranscript = func(ctx context.Context) error {
 		current, err := a.store.authenticateHash(identity.TokenHash)
 		if err != nil || current.User.ID != identity.User.ID || !a.store.CanControlChat(identity.User.ID, chat.ID) || !a.enabled(chat.Backend) {
@@ -498,11 +512,11 @@ func (a *App) dshAgentResponse(w http.ResponseWriter, r *http.Request, identity 
 		apiError(w, 403, "Conversation access denied")
 		return
 	}
-	request.ReconcileACPConfig = func(ctx context.Context, invalid []string) error {
+	request.ReconcileConfig = func(ctx context.Context, invalid []string) error {
 		if err := request.BeforeTranscript(ctx); err != nil {
 			return err
 		}
-		return a.store.reconcileACPConfigChoices(ctx, chat.ID, saved, input.ConfigOptions, invalid)
+		return a.store.reconcileAgentConfigChoices(ctx, chat.ID, saved, input.ConfigOptions, invalid)
 	}
 	state, prepareErr := host.DSHPrepare(ctx, request)
 	if state == nil {

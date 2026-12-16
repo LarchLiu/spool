@@ -11,8 +11,8 @@ import (
 	chatmodel "spool/internal/model"
 )
 
-// These envelopes are the native Session Remote journal, not ACP messages.
-// Keep opaque metadata so newer, explicitly ignorable events remain readable.
+// DSH 原生 Session Remote 日志保留不透明元数据，
+// 使明确允许忽略的新事件仍然可读。
 type dshEvent struct {
 	Type            string          `json:"type"`
 	Seq             int64           `json:"seq"`

@@ -6,8 +6,8 @@ import { agentName, agentControl, availableAgent, isACP, nativeAgent, supportsAg
 import { pasteAttachments } from "../src/attachment-selection.ts";
 import { AgentIcon } from "../src/agent-icon.tsx";
 import { AgentModelMenu } from "../src/agent-model-menu.tsx";
-import { ACPAgentControls, ACPThinkingControls, ACPConfigOptions, acpModelLabel, acpPermissionLabel } from "../src/acp-agent-controls.tsx";
-import { acpConfigCategory, acpConfigDraftSections, acpConfigOptions, acpConfigSection, acpConfigValue, invalidACPConfigIDs, isACPConfigCatalog, optionalACPConfigOptions } from "../src/acp-config.ts";
+import { AgentModelControls, AgentThinkingControls, AgentConfigOptions, agentConfigModelLabel, agentConfigPermissionLabel } from "../src/agent-config-controls.tsx";
+import { agentConfigCategory, agentConfigDraftSections, agentConfigOptions, agentConfigSection, agentConfigValue, invalidAgentConfigIDs, isAgentConfigCatalog, optionalAgentConfigOptions } from "../src/agent-config.ts";
 import { canDeleteChat, canEditChat, reconcileMetadata } from "../src/chat-state.ts";
 import { fileURLToPath } from "node:url";
 import { optionalLibraryMCPIDs, libraryMCPAvailable } from "../src/chat-library.ts";
@@ -38,7 +38,7 @@ test("浏览器显式准备和 boolean false 配置，后台审批只在真实�
         h("output", { "data-testid": "permission-state" }, String(permission.ready) + "/" + String(permission.loading) + "/" + permission.mode),
         h(ChatTitleMenu, { title: "ACP chat", pinned: false, onTogglePin: () => {}, canRename: false, canArchive: false, canDelete: false, t: key => key,
           onPrepareAgent: async () => update(await api("/chats/chat/agent", {})), onRename: async () => {}, onArchive: async () => {}, onDelete: async () => {}, onError: error => { throw error; } }),
-        h(ComposerModelPicker, { open, onOpen: setOpen, disabled: false, acpConfig: config, agents: [{ backend: "acp:antigravity", enabled: true, installed: true, catalog: { models: [] } }], selection: { backend: "acp:antigravity", model: "", effort: "" }, t: key => key, onChange: () => {} }),
+        h(ComposerModelPicker, { open, onOpen: setOpen, disabled: false, agentConfig: config, agents: [{ backend: "acp:antigravity", enabled: true, installed: true, catalog: { models: [] } }], selection: { backend: "acp:antigravity", model: "", effort: "" }, t: key => key, onChange: () => {} }),
         h(ApprovalCard, { request: { id: "background-approval", title: "Background tool" }, chatID: "chat", turnID: "", t: key => key, onError: error => { throw error; } }));
     }
     createRoot(document.getElementById("root")).render(h(App));`;
@@ -190,7 +190,8 @@ test("真实 ACP/DSH composer 复用模型与权限入口、候选与默认请�
       await page.getByRole("button", { name: "Choose agent and model", exact: true }).click();
       assert.equal(await page.getByRole("radio", { name: "New model", exact: true }).getAttribute("aria-checked"), "true");
       await page.getByRole("radiogroup", { name: "Agent model", exact: true }).getByRole("radio", { name: backend === "deepseek-harness" ? "Default" : "Agent default", exact: true }).click();
-      assert.equal(await page.getByRole("button", { name: "Permissions: Plan", exact: true }).count(), 1, "模型逐项默认不清模式草稿");
+      // DSH 模型默认会刷新目录；等新 schema 恢复摘要后确认权限草稿仍保留。
+      await page.getByRole("button", { name: "Permissions: Plan", exact: true }).waitFor();
       assert.equal(await page.getByRole("radiogroup", { name: "Thinking", exact: true }).getByRole("radio", { name: "Off", exact: true }).getAttribute("aria-checked"), "true");
       await page.getByRole("radio", { name: "New model", exact: true }).click();
       await page.keyboard.press("Escape");
@@ -514,7 +515,7 @@ test("真实 ACP composer 仅协商相应 MCP transport 与宿主 Skills，旧 s
 test("配置只读预取：两分区草稿、false、scope、保存保持与原生权限确认", {
   timeout: 40_000, skip: !process.env.CHROME_BIN && "需要 CHROME_BIN",
 }, async context => {
-  const id = "virtual:acp-config-catalog";
+  const id = "virtual:agent-config-catalog";
   const confirmed = { ...state, connected: false, config_options: [
     ...state.config_options.map(option => option.id === "thinking" ? { ...option, current_value: true } : option),
     { id: "mode", name: "Agent mode", type: "select", current_value: "ask", options: [{ value: "ask", name: "Ask" }, { value: "plan", name: "Plan" }] },
@@ -524,8 +525,8 @@ test("配置只读预取：两分区草稿、false、scope、保存保持与原�
     import "/src/style.css";
     import { createElement as h, useState } from "react";
     import { createRoot } from "react-dom/client";
-    import { useACPConfig } from "/src/use-acp-config.ts";
-    import { optionalACPConfigOptions } from "/src/acp-config.ts";
+    import { useAgentConfig } from "/src/use-agent-config.ts";
+    import { optionalAgentConfigOptions } from "/src/agent-config.ts";
     import { ChatTitleMenu } from "/src/chat-title-menu.tsx";
     import { ChatComposerControls, ComposerModelPicker } from "/src/chat-composer.tsx";
     import { PermissionPicker } from "/src/permission-picker.tsx";
@@ -539,16 +540,16 @@ test("配置只读预取：两分区草稿、false、scope、保存保持与原�
       window.disconnect = () => setActual(value => ({ ...value, connected: false }));
       window.setNative = backend => { setNative(backend); setOpen(false); setPermissionOpen(false); setNativeMode(backend === "claude" ? "acceptEdits" : "ask"); };
       const agent = { backend: "acp:antigravity", version: "v1", enabled: true, installed: true, capabilities: mode === "legacy" ? {} : { config_catalog: true }, catalog: { models: [{ model: "stale", displayName: "Stale model" }], defaultModel: "stale" } };
-      const config = useACPConfig({ scope: "account/server", projectID: mode, chatID: actual ? "chat" : "", backend: agent.backend, enabled: !native, agent, state: actual, selection, onDraft: setSelection, onState: setActual });
+      const config = useAgentConfig({ scope: "account/server", projectID: mode, chatID: actual ? "chat" : "", backend: agent.backend, enabled: !native, agent, state: actual, selection, onDraft: setSelection, onState: setActual });
       const value = { mode: native ? nativeMode : "fullAccess", ready: true, loading: false, failed: false, saving: false, saveError: "", retry: () => {}, catalog: { modes: ["ask", "auto", "acceptEdits", "plan", "fullAccess", "bypassPermissions"].map(id => ({ id, available: true })) }, choose: async id => { window.nativeChoices.push({ backend: native || agent.backend, mode: id }); setNativeMode(id); return true; } };
       return h("div", { style: { padding: "16px", paddingTop: "400px" } },
         h("output", { "data-testid": "config-source" }, config.source),
-        h("output", { "data-testid": "draft-payload" }, JSON.stringify(optionalACPConfigOptions(agent.backend, selection))),
+        h("output", { "data-testid": "draft-payload" }, JSON.stringify(optionalAgentConfigOptions(agent.backend, selection))),
         h("output", { "data-testid": "confirmed" }, JSON.stringify(actual?.config_options)),
         actual && !native && h(ChatTitleMenu, { title: "ACP chat", pinned: false, onTogglePin: () => {}, canRename: false, canArchive: false, canDelete: false, t, onClearAgentSettings: () => config.change({}), onRename: async () => {}, onArchive: async () => {}, onDelete: async () => {}, onError: () => {} }),
         h(ChatComposerControls, {
-          tools: h(PermissionPicker, { backend: native || agent.backend, value, disabled: config.saving, open: permissionOpen, onOpen: open => { setPermissionOpen(open); if (open) setOpen(false); }, acpConfig: native ? undefined : config, onConfigError: () => {}, t }),
-          actions: !native && h(ComposerModelPicker, { open, onOpen: open => { setOpen(open); if (open) setPermissionOpen(false); }, disabled: config.saving, agents: [agent], selection: { backend: agent.backend, model: "", effort: "" }, acpConfig: config, onConfigError: () => {}, t, onChange: () => {} }),
+          tools: h(PermissionPicker, { backend: native || agent.backend, value, disabled: config.saving, open: permissionOpen, onOpen: open => { setPermissionOpen(open); if (open) setOpen(false); }, agentConfig: native ? undefined : config, onConfigError: () => {}, t }),
+          actions: !native && h(ComposerModelPicker, { open, onOpen: open => { setOpen(open); if (open) setPermissionOpen(false); }, disabled: config.saving, agents: [agent], selection: { backend: agent.backend, model: "", effort: "" }, agentConfig: config, onConfigError: () => {}, t, onChange: () => {} }),
         }));
     }
     createRoot(document.getElementById("root")).render(h(App));`;
@@ -556,7 +557,7 @@ test("配置只读预取：两分区草稿、false、scope、保存保持与原�
     root: fileURLToPath(new URL("..", import.meta.url)), configFile: false, logLevel: "error", appType: "custom",
     server: { host: "127.0.0.1", port: 0, watch: null, hmr: false }, esbuild: { jsx: "automatic" },
     plugins: [{ name: id, resolveId(source) { if (source === id) return "\0" + id; }, load(source) { if (source === "\0" + id) return fixture; },
-      configureServer(server) { server.middlewares.use((request, response, next) => { if (request.url !== "/acp-config") return next(); response.setHeader("Content-Type", "text/html"); response.end('<div id="root"></div><script type="module" src="/@id/' + id + '"></script>'); }); } }],
+      configureServer(server) { server.middlewares.use((request, response, next) => { if (request.url !== "/agent-config") return next(); response.setHeader("Content-Type", "text/html"); response.end('<div id="root"></div><script type="module" src="/@id/' + id + '"></script>'); }); } }],
   });
   await server.listen();
   const { chromium } = await import("playwright");
@@ -581,7 +582,7 @@ test("配置只读预取：两分区草稿、false、scope、保存保持与原�
     const result = project === "cold" ? { source: "unavailable", config_options: [] } : project === "confirmed" ? { source: "confirmed", config_options: confirmed.config_options } : { source: "candidate", config_options: options };
     await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(result) }).catch(() => {});
   });
-  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/acp-config`);
+  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/agent-config`);
   await page.waitForFunction(() => document.querySelector('[data-testid="config-source"]').textContent === "candidate");
   assert.deepEqual(reads, ["candidate"], "打开草稿就预取，不等待菜单");
   await page.getByRole("button", { name: "Choose agent and model", exact: true }).click();
@@ -707,10 +708,10 @@ test("确认基线可选择且只撤销本ID：custom、空模型、thinking fal
   const fixture = `
     import {createElement as h,useState} from "react";
     import {createRoot} from "react-dom/client";
-    import {useACPConfig} from "/src/use-acp-config.ts";
-    import {optionalACPConfigOptions} from "/src/acp-config.ts";
+    import {useAgentConfig} from "/src/use-agent-config.ts";
+    import {optionalAgentConfigOptions} from "/src/agent-config.ts";
     import {AgentModelMenu} from "/src/agent-model-menu.tsx";
-    import {ACPConfigOptions} from "/src/acp-agent-controls.tsx";
+    import {AgentConfigOptions} from "/src/agent-config-controls.tsx";
     const agent={backend:"acp:antigravity",enabled:true,installed:true,capabilities:{config_catalog:true},catalog:{models:[]}};
     const request=async(path,body)=>{if(body!==undefined){window.writes.push(body);throw new Error("Unexpected POST");}return {source:"unavailable",config_options:[]};};
     window.writes=[];
@@ -720,13 +721,13 @@ test("确认基线可选择且只撤销本ID：custom、空模型、thinking fal
         ...(kind==="none"?[]:[{id:"thought_level",name:"Thinking",type:"select",current_value:kind==="listed"?"low":"custom-thinking",options:[{value:"low",name:"Low"},{value:"high",name:"High"}]}]),
         {id:"guard",name:"Guard",category:"permission",type:"boolean",current_value:true}];
       const state={status:"error",connected:false,capabilities:{config:true},config_options:options};
-      const hook=useACPConfig({scope:"account",projectID:"project",chatID:"chat",backend:agent.backend,enabled:true,agent,state,selection:draft,onDraft:setDraft,onState:()=>{},request});
+      const hook=useAgentConfig({scope:"account",projectID:"project",chatID:"chat",backend:agent.backend,enabled:true,agent,state,selection:draft,onDraft:setDraft,onState:()=>{},request});
       const config={...hook,editable:false};
       window.actions={setKind,draft:()=>setDraft({backend:agent.backend,values:{model:"beta",thought_level:"high",guard:false}})};
       const t=(key,vars)=>vars?key.replace("{value}",vars.value):key;
-      return h("div",null,h("output",{id:"payload"},JSON.stringify(optionalACPConfigOptions(agent.backend,draft))),
-        h(AgentModelMenu,{agents:[agent],selection:{backend:agent.backend,model:"",effort:""},acpConfig:config,t,onChange:()=>{},onConfigError:error=>{throw error;}}),
-        h(ACPConfigOptions,{config,options:options.filter(option=>option.id==="guard"),backend:agent.backend,t,onError:error=>{throw error;}}));
+      return h("div",null,h("output",{id:"payload"},JSON.stringify(optionalAgentConfigOptions(agent.backend,draft))),
+        h(AgentModelMenu,{agents:[agent],selection:{backend:agent.backend,model:"",effort:""},agentConfig:config,t,onChange:()=>{},onConfigError:error=>{throw error;}}),
+        h(AgentConfigOptions,{config,options:options.filter(option=>option.id==="guard"),backend:agent.backend,t,onError:error=>{throw error;}}));
     }
     createRoot(document.getElementById("root")).render(h(App));`;
   const server = await createTestViteServer(context, {
@@ -799,30 +800,30 @@ test("DSH 保留独立身份并复用动态模型权限；缺省能力、转换�
   assert.deepEqual(chatSelection([agent], { backend, model: "stale", reasoning_effort: "high" }), { backend, model: "", effort: "" });
   assert.deepEqual(effortChoices(backend, agent.catalog.models[0]), []);
   assert.deepEqual(nativeMessageOptions(backend, "stale", "high", "bypassPermissions"), {});
-  assert.deepEqual(optionalACPConfigOptions(backend), {});
-  assert.deepEqual(optionalACPConfigOptions(backend, { backend, values: {} }), {});
-  assert.deepEqual(optionalACPConfigOptions(backend, { backend, values: { preset: "workspace-write", thinking: false } }), { config_options: { preset: "workspace-write", thinking: false } });
+  assert.deepEqual(optionalAgentConfigOptions(backend), {});
+  assert.deepEqual(optionalAgentConfigOptions(backend, { backend, values: {} }), {});
+  assert.deepEqual(optionalAgentConfigOptions(backend, { backend, values: { preset: "workspace-write", thinking: false } }), { config_options: { preset: "workspace-write", thinking: false } });
   assert.deepEqual(optionalLibraryMCPIDs({ ids: ["old-resource"] }, backend), {});
   assert.equal(canDeleteChat({ backend, user_id: "owner", can_edit: true }, "owner"), false);
   assert.equal(turnForkMode({ backend, turns: [] }, { id: "turn", status: "completed", fork_mode: "reply", native_turn_id: "native" }), undefined);
   const options = [state.config_options[0], { id: "reasoning", name: "Reasoning", category: "thought_level", type: "select", current_value: "balanced", options: [{ value: "balanced", name: "Balanced" }, { value: "deliberate", name: "Deliberate" }] },
     { id: "preset", name: "Native preset", category: "permission", type: "select", current_value: "workspace-write", options: [{ value: "read-only", name: "Read only" }, { value: "workspace-write", name: "Workspace only" }] }];
   const config = { source: "confirmed", options, choices: {}, editable: true, change: assert.fail, resetDraft: assert.fail, retry: assert.fail };
-  const models = render(h(AgentModelMenu, { agents: [agent], selection: { backend, model: "", effort: "" }, acpConfig: config, t, onChange: assert.fail }));
+  const models = render(h(AgentModelMenu, { agents: [agent], selection: { backend, model: "", effort: "" }, agentConfig: config, t, onChange: assert.fail }));
   assert.match(models, /DeepSeek Harness/);
   assert.match(models, /aria-label="Agent model"/);
   assert.match(models, /aria-label="Reasoning"/);
   assert.doesNotMatch(models, /Legacy model|Native preset|no adjustable reasoning/);
-  const permission = render(h(PermissionPicker, { backend, value: { mode: "bypassPermissions" }, disabled: false, open: true, onOpen: assert.fail, acpConfig: config, t }));
+  const permission = render(h(PermissionPicker, { backend, value: { mode: "bypassPermissions" }, disabled: false, open: true, onOpen: assert.fail, agentConfig: config, t }));
   assert.match(permission, /Permissions: Workspace only/);
   assert.match(permission, /Read only/);
   assert.doesNotMatch(permission, /Enable bypass|Bypass permissions|Agent model|bypass-confirmation/);
   const candidate = { ...config, source: "candidate", options: options.map(option => ({ ...option, current_value: null })) };
-  assert.equal(acpModelLabel(candidate, t, backend), "Default");
-  assert.equal(acpModelLabel(undefined, t, backend), "Default");
-  assert.equal(acpPermissionLabel(backend, candidate, t), "Default");
+  assert.equal(agentConfigModelLabel(candidate, t, backend), "Default");
+  assert.equal(agentConfigModelLabel(undefined, t, backend), "Default");
+  assert.equal(agentConfigPermissionLabel(backend, candidate, t), "Default");
   for (const controls of [candidate, { ...candidate, options: [] }]) {
-    const menu = render(h(AgentModelMenu, { agents: [agent], selection: { backend, model: "", effort: "" }, acpConfig: controls, t, onChange: assert.fail }));
+    const menu = render(h(AgentModelMenu, { agents: [agent], selection: { backend, model: "", effort: "" }, agentConfig: controls, t, onChange: assert.fail }));
     assert.match(menu, /<span>Default<\/span>/);
     assert.doesNotMatch(menu, /Agent default|CLI default/);
   }
@@ -852,17 +853,17 @@ test("公共 Agent 身份不伪装成原生连接器，ACP 控件按能力默认
 test("动态配置保留实际模型值与 boolean false，渲染不会准备或配置 Agent", () => {
   let calls = 0;
   const controls = { source: "confirmed", options: state.config_options, choices: {}, editable: true, change: async () => calls++, resetDraft: assert.fail, retry: assert.fail };
-  const html = render(h(ACPAgentControls, { config: controls, disabled: false, t, onError: assert.fail }));
+  const html = render(h(AgentModelControls, { config: controls, disabled: false, t, onError: assert.fail }));
   assert.doesNotMatch(html, /Permissions are managed by the agent/);
   assert.doesNotMatch(html, /Prepare agent|Connection management|<select|checkbox|Future option/);
-  const options = render(h(ACPConfigOptions, { config: { source: "confirmed", options: state.config_options, choices: {}, editable: true, change: async () => calls++, resetDraft: assert.fail, retry: assert.fail }, t, onError: assert.fail }));
+  const options = render(h(AgentConfigOptions, { config: { source: "confirmed", options: state.config_options, choices: {}, editable: true, change: async () => calls++, resetDraft: assert.fail, retry: assert.fail }, t, onError: assert.fail }));
   assert.match(options, /role="radiogroup" aria-label="Agent model"/);
   assert.match(options, /role="group" aria-label="Provider"/);
   assert.match(options, /Provider model/);
   assert.match(options, /aria-checked="true"[^>]*><span><strong>Off/);
   assert.doesNotMatch(options, /select|checkbox|Future option/);
   assert.equal(calls, 0);
-  const unavailable = render(h(ACPAgentControls, { config: { ...controls, source: "unavailable", options: [], editable: false }, disabled: true, t, onError: assert.fail }));
+  const unavailable = render(h(AgentModelControls, { config: { ...controls, source: "unavailable", options: [], editable: false }, disabled: true, t, onError: assert.fail }));
   assert.doesNotMatch(unavailable, /<select|checkbox/);
 });
 
@@ -873,7 +874,7 @@ test("ACP 菜单禁用跨连接器转换，不展示原生 effort 或转换提�
   assert.doesNotMatch(html, /stale-native-model|Stale model|type="range"|no adjustable reasoning|converted context|Only sending with another agent/);
   assert.equal((html.match(/disabled=""/g) || []).length, 2);
   const configured = render(h(AgentModelMenu, { agents, selection: { backend: "acp:antigravity", model: "", effort: "" }, currentBackend: "acp:antigravity", t, onChange: assert.fail,
-    acpConfig: { source: "confirmed", options: state.config_options, choices: {}, editable: true, change: assert.fail, resetDraft: assert.fail, retry: assert.fail } }));
+    agentConfig: { source: "confirmed", options: state.config_options, choices: {}, editable: true, change: assert.fail, resetDraft: assert.fail, retry: assert.fail } }));
   assert.match(configured, /role="radiogroup" aria-label="Agent model"/);
   assert.match(configured, /aria-checked="true" class="agent-model-option selected"/);
   assert.doesNotMatch(configured, /aria-pressed="true"/);
@@ -894,7 +895,7 @@ test("ACP 消息不回传过时的原生选择，原生 Agent 保留原有请求
 test("partial 或未知 Agent 状态按不支持处理，正常空聊天渲染不触发操作", () => {
   for (const partial of [undefined, {}, { status: "ready" }, { ...state, capabilities: {} }, { ...state, capabilities: undefined }]) {
     assert.equal(agentControl("acp:antigravity", partial, "config"), false);
-    const html = render(h(ACPAgentControls, { config: { source: "unavailable", options: [], choices: {}, editable: false, change: assert.fail, resetDraft: assert.fail, retry: assert.fail }, disabled: false, t, onError: assert.fail }));
+    const html = render(h(AgentModelControls, { config: { source: "unavailable", options: [], choices: {}, editable: false, change: assert.fail, resetDraft: assert.fail, retry: assert.fail }, disabled: false, t, onError: assert.fail }));
     assert.doesNotMatch(html, /Permissions are managed by the agent/);
     assert.doesNotMatch(html, /select|checkbox|Prepare agent|Clear saved agent settings/);
   }
@@ -990,22 +991,22 @@ test("断线旧媒体快照不禁用附件与截图，连接后仍服从真实�
 });
 
 test("目录 schema 明确区分已确认值、候选 schema 和不可用，false 与默认省略保留", () => {
-  assert.equal(isACPConfigCatalog({ source: "confirmed", config_options: state.config_options }), true);
+  assert.equal(isAgentConfigCatalog({ source: "confirmed", config_options: state.config_options }), true);
   const options = state.config_options.map(option => ({ ...option, current_value: null }));
   const candidate = { source: "candidate", config_options: options };
-  assert.equal(isACPConfigCatalog(candidate), true);
+  assert.equal(isAgentConfigCatalog(candidate), true);
   for (const malformed of [null, {}, { source: "unknown", config_options: [] }, { source: "candidate", config_options: state.config_options }, { source: "unavailable", config_options: options }, { source: "confirmed", config_options: null }, { source: "confirmed", config_options: [{ ...state.config_options[0], options: [{ value: false, name: "Invalid" }] }] }, { ...candidate, config_options: [options[0], options[0]] }])
-    assert.equal(isACPConfigCatalog(malformed), false);
-  assert.equal(isACPConfigCatalog({ source: "unavailable", config_options: [] }), true);
-  assert.equal(acpConfigValue(options[1], "candidate"), null);
-  assert.equal(acpConfigValue({ ...options[1], current_value: true }, "confirmed"), true);
+    assert.equal(isAgentConfigCatalog(malformed), false);
+  assert.equal(isAgentConfigCatalog({ source: "unavailable", config_options: [] }), true);
+  assert.equal(agentConfigValue(options[1], "candidate"), null);
+  assert.equal(agentConfigValue({ ...options[1], current_value: true }, "confirmed"), true);
   for (const selection of [undefined, { backend: "acp:antigravity", values: {} }, { backend: "acp:other", values: { thinking: false } }])
-    assert.deepEqual(optionalACPConfigOptions("acp:antigravity", selection), {});
-  assert.deepEqual(optionalACPConfigOptions("acp:antigravity", { backend: "acp:antigravity", values: { thinking: false } }), { config_options: { thinking: false } });
-  assert.deepEqual(optionalACPConfigOptions("codex", { backend: "codex", values: { model: "stale" } }), {});
+    assert.deepEqual(optionalAgentConfigOptions("acp:antigravity", selection), {});
+  assert.deepEqual(optionalAgentConfigOptions("acp:antigravity", { backend: "acp:antigravity", values: { thinking: false } }), { config_options: { thinking: false } });
+  assert.deepEqual(optionalAgentConfigOptions("codex", { backend: "codex", values: { model: "stale" } }), {});
   const config = { source: "candidate", options, choices: {}, editable: true, change: assert.fail, resetDraft: assert.fail, retry: assert.fail };
-  assert.equal(acpModelLabel(config, t), "Agent default");
-  const html = render(h(ACPConfigOptions, { config, t, onError: assert.fail }));
+  assert.equal(agentConfigModelLabel(config, t), "Agent default");
+  const html = render(h(AgentConfigOptions, { config, t, onError: assert.fail }));
   assert.doesNotMatch(html, /Candidate settings|Pending settings|Confirmed agent setting|Agent execution mode/);
   assert.match(html, /aria-checked="false"[^>]*><span><strong>Model/);
   assert.match(html, /aria-checked="true"[^>]*><span><strong>Agent default/);
@@ -1016,34 +1017,34 @@ test("ACP 分区以明确 category 为准，仅精确 AGY profile 允许三个�
   const option = (id, category) => ({ id, category, name: "Permissions plan model", description: "full access", type: "select", current_value: null, options: [{ value: "plan", name: "Plan" }] });
   for (const backend of ["acp:antigravity", "acp:other"]) {
     for (const category of ["model", "thought_level", "speed"])
-      assert.equal(acpConfigSection(backend, option("mode", category)), "model");
+      assert.equal(agentConfigSection(backend, option("mode", category)), "model");
     for (const category of ["permission", "permissions", "mode"])
-      assert.equal(acpConfigSection(backend, option("model", category)), "permission");
-    assert.equal(acpConfigSection(backend, option("mode", "custom")), "other", "不覆盖其他明确分类");
-    assert.equal(acpConfigSection(backend, option("MODE")), "other", "ID 不做模糊匹配");
-    assert.equal(acpConfigSection(backend, option("unrelated")), "other", "不从名称、描述或 plan 值猜权限");
+      assert.equal(agentConfigSection(backend, option("model", category)), "permission");
+    assert.equal(agentConfigSection(backend, option("mode", "custom")), "other", "不覆盖其他明确分类");
+    assert.equal(agentConfigSection(backend, option("MODE")), "other", "ID 不做模糊匹配");
+    assert.equal(agentConfigSection(backend, option("unrelated")), "other", "不从名称、描述或 plan 值猜权限");
   }
   for (const id of ["model", "thought_level", "mode"]) for (const category of [undefined, "", "other"]) {
-    assert.equal(acpConfigCategory("acp:antigravity", option(id, category)), id);
-    assert.equal(acpConfigSection("acp:antigravity", option(id, category)), id === "mode" ? "permission" : "model");
-    assert.equal(acpConfigSection("acp:other", option(id, category)), "other");
+    assert.equal(agentConfigCategory("acp:antigravity", option(id, category)), id);
+    assert.equal(agentConfigSection("acp:antigravity", option(id, category)), id === "mode" ? "permission" : "model");
+    assert.equal(agentConfigSection("acp:other", option(id, category)), "other");
   }
   const options = [option("model"), option("thought_level"), option("mode"), option("grant", "permissions"), option("opaque", "custom")];
-  assert.deepEqual(acpConfigOptions("acp:antigravity", options, "model").map(value => value.id), ["model", "thought_level", "opaque"]);
-  assert.deepEqual(acpConfigOptions("acp:antigravity", options, "permission").map(value => value.id), ["mode", "grant"]);
+  assert.deepEqual(agentConfigOptions("acp:antigravity", options, "model").map(value => value.id), ["model", "thought_level", "opaque"]);
+  assert.deepEqual(agentConfigOptions("acp:antigravity", options, "permission").map(value => value.id), ["mode", "grant"]);
   const config = { source: "candidate", options, choices: {}, editable: true, change: assert.fail, resetDraft: assert.fail, retry: assert.fail };
-  const html = render(h(ACPAgentControls, { backend: "acp:antigravity", config, t, onError: assert.fail }));
+  const html = render(h(AgentModelControls, { backend: "acp:antigravity", config, t, onError: assert.fail }));
   assert.match(html, /Other settings/);
   assert.match(html, /data-config-id="opaque"/);
   assert.doesNotMatch(html, /data-config-id="mode"|data-config-id="grant"/);
-  const confirmedWithDraft = render(h(ACPConfigOptions, {
+  const confirmedWithDraft = render(h(AgentConfigOptions, {
     options: [{ id: "custom", name: "Custom", type: "select", current_value: "a", options: [{ value: "a", name: "A" }, { value: "b", name: "B" }] }],
     config: { source: "confirmed", options: [], choices: { custom: "b" }, editable: true, change: assert.fail, resetDraft: assert.fail, retry: assert.fail },
     t, onError: assert.fail,
   }));
   assert.doesNotMatch(confirmedWithDraft, />Clear selection</);
   assert.doesNotMatch(confirmedWithDraft, />Agent default</);
-  const candidateWithDraft = render(h(ACPConfigOptions, {
+  const candidateWithDraft = render(h(AgentConfigOptions, {
     options: [{ id: "custom", name: "Custom", type: "select", current_value: null, options: [{ value: "a", name: "A" }, { value: "b", name: "B" }] }],
     config: { source: "candidate", options: [], choices: { custom: "b" }, editable: true, change: assert.fail, resetDraft: assert.fail, retry: assert.fail },
     t, onError: assert.fail,
@@ -1061,7 +1062,7 @@ test("ACP 权限只展示真实 Default，不生成顶部草稿操作或假选�
   const value = { mode: "ask", saving: false, loading: false, choose: assert.fail };
   for (const source of ["candidate", "confirmed"]) for (const pending of [false, true]) {
     const config = { source, options: [{ ...option, current_value: source === "candidate" ? null : option.current_value }], choices: pending ? { mode: "plan" } : {}, editable: true, change: assert.fail, resetDraft: assert.fail, retry: assert.fail };
-    const html = render(h(PermissionPicker, { backend: "acp:antigravity", value, open: true, onOpen: assert.fail, disabled: false, acpConfig: config, t }));
+    const html = render(h(PermissionPicker, { backend: "acp:antigravity", value, open: true, onOpen: assert.fail, disabled: false, agentConfig: config, t }));
     assert.equal((html.match(/<strong>Default<\/strong>/g) || []).length, 1);
     assert.equal((html.match(/role="radio"/g) || []).length, 2);
     assert.doesNotMatch(html, /Settings draft|Agent default|<p(?:\s|>)|<details/);
@@ -1069,7 +1070,7 @@ test("ACP 权限只展示真实 Default，不生成顶部草稿操作或假选�
     assert.match(html, new RegExp('aria-checked="' + (!pending && source === "confirmed") + '"[^>]*><span><strong>Default'));
     assert.match(html, new RegExp('aria-checked="' + pending + '"[^>]*><span><strong>Plan'));
   }
-  const renderPermission = config => render(h(PermissionPicker, { backend: "acp:antigravity", value, open: true, onOpen: assert.fail, disabled: false, acpConfig: config, t }));
+  const renderPermission = config => render(h(PermissionPicker, { backend: "acp:antigravity", value, open: true, onOpen: assert.fail, disabled: false, agentConfig: config, t }));
   const controls = { source: "candidate", options: [{ ...option, current_value: null }], choices: { mode: "plan" }, editable: true, change: assert.fail, resetDraft: assert.fail, retry: assert.fail };
   for (const flags of [{ saving: true }, { editable: false }]) {
     assert.doesNotMatch(renderPermission({ ...controls, ...flags }), /Clear selection/);
@@ -1091,22 +1092,22 @@ test("ACP 摘要优先有效 pending、保留 false 和确认值，冷权限使�
     { id: "guard", name: "Guard", category: "permission", type: "boolean", current_value: true },
   ];
   const config = { source: "confirmed", options, choices: { model: "new", mode: "plan" }, editable: true, change: assert.fail, resetDraft: assert.fail, retry: assert.fail };
-  assert.equal(acpModelLabel(config, t, "acp:antigravity"), "New model");
-  assert.equal(acpPermissionLabel("acp:antigravity", config, t), "Plan");
-  assert.equal(acpPermissionLabel("acp:antigravity", { ...config, choices: { guard: false } }, t), "Off");
-  assert.equal(acpModelLabel({ ...config, choices: { model: "invalid" } }, t, "acp:antigravity"), "Old model");
-  assert.equal(acpPermissionLabel("acp:antigravity", { ...config, choices: { mode: "invalid", guard: "false" } }, t), "Ask");
+  assert.equal(agentConfigModelLabel(config, t, "acp:antigravity"), "New model");
+  assert.equal(agentConfigPermissionLabel("acp:antigravity", config, t), "Plan");
+  assert.equal(agentConfigPermissionLabel("acp:antigravity", { ...config, choices: { guard: false } }, t), "Off");
+  assert.equal(agentConfigModelLabel({ ...config, choices: { model: "invalid" } }, t, "acp:antigravity"), "Old model");
+  assert.equal(agentConfigPermissionLabel("acp:antigravity", { ...config, choices: { mode: "invalid", guard: "false" } }, t), "Ask");
   for (const source of ["candidate", "unavailable"]) {
     const cold = { ...config, source, options: [], choices: {} };
-    assert.equal(acpModelLabel(cold, t, "acp:antigravity"), "Agent default");
-    assert.equal(acpPermissionLabel("acp:antigravity", cold, t), "Default");
+    assert.equal(agentConfigModelLabel(cold, t, "acp:antigravity"), "Agent default");
+    assert.equal(agentConfigPermissionLabel("acp:antigravity", cold, t), "Default");
   }
-  const html = render(h(ACPConfigOptions, { config, backend: "acp:antigravity", options: options.slice(1), t: (key, vars) => vars ? key.replace("{value}", vars.value) : key, onError: assert.fail }));
+  const html = render(h(AgentConfigOptions, { config, backend: "acp:antigravity", options: options.slice(1), t: (key, vars) => vars ? key.replace("{value}", vars.value) : key, onError: assert.fail }));
   assert.match(html, /title="Confirmed: Ask"/);
   assert.match(html, /aria-checked="true"[^>]*><span><strong>Plan/);
   assert.doesNotMatch(html, /Agent execution mode|Candidate settings|Pending settings|Confirmed agent setting/);
   const agents = [{ backend: "acp:antigravity", enabled: true, installed: true, catalog: { models: [] } }];
-  const modeOnly = render(h(AgentModelMenu, { agents, selection: { backend: "acp:antigravity", model: "", effort: "" }, t, onChange: assert.fail, acpConfig: { ...config, options: [options[1]], choices: {} } }));
+  const modeOnly = render(h(AgentModelMenu, { agents, selection: { backend: "acp:antigravity", model: "", effort: "" }, t, onChange: assert.fail, agentConfig: { ...config, options: [options[1]], choices: {} } }));
   assert.match(modeOnly, /agent-model-option selected/);
   assert.match(modeOnly, /Agent default/);
   assert.match(modeOnly, /Configuration not discovered yet/);
@@ -1127,7 +1128,7 @@ test("ACP 菜单生产CSS几何对齐原生，thinking真实选择与权限成�
     import { createRoot } from "react-dom/client";
     import { ComposerModelPicker, ChatComposerControls } from "/src/chat-composer.tsx";
     import { PermissionPicker } from "/src/permission-picker.tsx";
-    import { useACPConfig } from "/src/use-acp-config.ts";
+    import { useAgentConfig } from "/src/use-agent-config.ts";
     import { api } from "/src/api.ts";
     const request = (path, body, signal) => api(path, body, window.ignoreSaveAbort && body ? undefined : signal);
     window.saveResults = [];
@@ -1148,7 +1149,7 @@ test("ACP 菜单生产CSS几何对齐原生，thinking真实选择与权限成�
       window.narrowThinking = () => setActual(previous => ({ ...previous, connected: true, config_options: previous.config_options.map(option =>
         option.id === "thought_level" ? { ...option, current_value: "budget-a", options: option.options.slice(0, 2) } : option) }));
       const agent = { backend: "acp:antigravity", enabled: true, installed: true, version: "v1", capabilities: { config_catalog: true }, catalog: { models: [] } };
-      const shared = useACPConfig({ scope: "test", projectID: scenario, chatID: actual ? "chat" : "", backend, enabled: backend === agent.backend, agent, state: actual, selection: draft, onDraft: setDraft, onState: setActual, request });
+      const shared = useAgentConfig({ scope: "test", projectID: scenario, chatID: actual ? "chat" : "", backend, enabled: backend === agent.backend, agent, state: actual, selection: draft, onDraft: setDraft, onState: setActual, request });
       window.resolveDraft = () => shared.resolveSelection(draft);
       window.connected = () => actual?.connected;
       const config = { ...shared, change: async values => { const success = await shared.change(values); window.saveResults.push(success); return success; } };
@@ -1157,8 +1158,8 @@ test("ACP 菜单生产CSS几何对齐原生，thinking真实选择与权限成�
       return h("div", { style: { padding: "16px", paddingTop: "440px", width: "360px" } },
         h("output", { "data-testid": "source" }, config.source),
         h("output", { "data-testid": "draft" }, JSON.stringify(draft?.values || {})),
-        h(ChatComposerControls, { tools: h(PermissionPicker, { backend, value, disabled: false, open: permissionOpen, onOpen: next => { setPermissionOpen(next); if (next) setModelOpen(false); }, acpConfig: config, onConfigError: () => {}, t }),
-          actions: h(ComposerModelPicker, { open: modelOpen, onOpen: next => { setModelOpen(next); if (next) setPermissionOpen(false); }, disabled: false, agents, selection: { backend, model: backend === agent.backend ? "" : "native", effort: "medium" }, acpConfig: config, onConfigError: () => {}, onChange: () => {}, t }) }));
+        h(ChatComposerControls, { tools: h(PermissionPicker, { backend, value, disabled: false, open: permissionOpen, onOpen: next => { setPermissionOpen(next); if (next) setModelOpen(false); }, agentConfig: config, onConfigError: () => {}, t }),
+          actions: h(ComposerModelPicker, { open: modelOpen, onOpen: next => { setModelOpen(next); if (next) setPermissionOpen(false); }, disabled: false, agents, selection: { backend, model: backend === agent.backend ? "" : "native", effort: "medium" }, agentConfig: config, onConfigError: () => {}, onChange: () => {}, t }) }));
     }
     createRoot(document.getElementById("root")).render(h(App));`;
   const server = await createTestViteServer(context, {
@@ -1181,7 +1182,7 @@ test("ACP 菜单生产CSS几何对齐原生，thinking真实选择与权限成�
       const candidate = url.searchParams.get("project_id") === "candidate";
       const catalog = { source: candidate ? "candidate" : "confirmed", config_options: initial.config_options.map(option => candidate
         ? { ...option, current_value: null, ...(narrowCandidate && option.id === "thought_level" ? { options: option.options.slice(0, 2) } : {}) } : option) };
-      assert.equal(isACPConfigCatalog(catalog), true, "fixture 走合法生产 schema，不代表真实账号目录");
+      assert.equal(isAgentConfigCatalog(catalog), true, "fixture 走合法生产 schema，不代表真实账号目录");
       return route.fulfill({ contentType: "application/json", body: JSON.stringify(catalog) });
     }
     const body = request.postDataJSON(); requests.push({ path: url.pathname, body });
@@ -1398,17 +1399,17 @@ test("草稿保留原分区，目录删除权限 ID 后模型恢复不清除权�
   const options = [{ id: "model", name: "Model", category: "model", type: "select", current_value: null },
     { id: "guard", name: "Guard", category: "permission", type: "boolean", current_value: null }];
   const values = { model: "gemini", guard: false };
-  const sections = acpConfigDraftSections(backend, options, values);
+  const sections = agentConfigDraftSections(backend, options, values);
   assert.deepEqual(sections, { model: "model", guard: "permission" });
-  assert.deepEqual(acpConfigDraftSections(backend, [], { guard: false }, sections), { guard: "permission" });
-  assert.deepEqual(optionalACPConfigOptions(backend, { backend, values, sections }), { config_options: values });
+  assert.deepEqual(agentConfigDraftSections(backend, [], { guard: false }, sections), { guard: "permission" });
+  assert.deepEqual(optionalAgentConfigOptions(backend, { backend, values, sections }), { config_options: values });
 });
 
 test("真实配置 schema 校验拒绝目录外草稿、丢失 ID 和错误类型，保留 boolean false", () => {
   const options = [{ id: "thought", type: "select", options: [{ value: "low" }, { value: "high" }] }, { id: "guard", type: "boolean" }];
-  assert.deepEqual(invalidACPConfigIDs(options, { thought: "xhigh", guard: false, removed: "old" }), ["thought", "removed"]);
-  assert.deepEqual(invalidACPConfigIDs(options, { thought: "high", guard: false }), []);
-  assert.deepEqual(invalidACPConfigIDs(options, { thought: false, guard: "false" }), ["thought", "guard"]);
+  assert.deepEqual(invalidAgentConfigIDs(options, { thought: "xhigh", guard: false, removed: "old" }), ["thought", "removed"]);
+  assert.deepEqual(invalidAgentConfigIDs(options, { thought: "high", guard: false }), []);
+  assert.deepEqual(invalidAgentConfigIDs(options, { thought: false, guard: "false" }), ["thought", "guard"]);
 });
 
 test("失效 thinking 草稿有明确反馈和逐项撤回，即使滑块已停在默认档", () => {
@@ -1417,7 +1418,7 @@ test("失效 thinking 草稿有明确反馈和逐项撤回，即使滑块已停�
   for (const source of ["candidate", "confirmed"]) {
     const config = { source, options: [{ ...option, current_value: source === "candidate" ? null : "high" }], choices: { [id]: "xhigh" },
       invalidDraftIDs: [id], draftValues: { [id]: "xhigh" }, editable: true, change: assert.fail, resetDraft: assert.fail, retry: assert.fail };
-    const html = render(h(ACPThinkingControls, { config, backend, t, onError: assert.fail }));
+    const html = render(h(AgentThinkingControls, { config, backend, t, onError: assert.fail }));
     assert.match(html, /role="alert">Thinking Level: Unknown: xhigh/);
     assert.doesNotMatch(html, />Clear selection<\/button>/);
     assert.match(html, source === "candidate" ? /max="2"[^>]*value="0"/ : /max="1"[^>]*value="1"/);
@@ -1433,12 +1434,12 @@ test("模型菜单没有专门恢复行，冷目录仍能正常选择 Agent", ()
     for (const options of [[], [{ ...model, current_value: source === "confirmed" ? "gemini" : null }]]) {
       const config = { source, options, choices: {}, draftIDs: ["removed-model"], staleDraft: true, editable: source !== "unavailable",
         change: assert.fail, resetDraft: assert.fail, retry: assert.fail };
-      const html = render(h(AgentModelMenu, { agents, selection: { backend, model: "", effort: "" }, acpConfig: config, t, onChange: assert.fail }));
+      const html = render(h(AgentModelMenu, { agents, selection: { backend, model: "", effort: "" }, agentConfig: config, t, onChange: assert.fail }));
       assert.equal((html.match(/<span>Agent default<\/span>/g) || []).length, !options.length || source === 'candidate' ? 1 : 0, source);
       assert.doesNotMatch(html, /Agent settings changed|role="alert"|>Clear selection</);
       if (options.length) assert.match(html, /role="radio"[^>]*><span>Gemini<\/span>/);
       else assert.match(html, /aria-pressed="true"><span>Agent default<\/span>/);
-      const blocked = render(h(ACPAgentControls, { config: { ...config, saving: true }, backend, t, onError: assert.fail }));
+      const blocked = render(h(AgentModelControls, { config: { ...config, saving: true }, backend, t, onError: assert.fail }));
       assert.doesNotMatch(blocked, />Clear selection</);
       if (options.length) assert.match(blocked, /disabled=""/);
     }
@@ -1455,53 +1456,53 @@ test("thinking select 使用真实 name/value/目录顺序，未知与候选不�
   const backend = "acp:antigravity";
   const option = { id: "thought_level", name: "Thinking depth", type: "select", current_value: "budget-a", options: thoughtChoices };
   const controls = { source: "confirmed", options: [option], choices: {}, editable: true, change: assert.fail, resetDraft: assert.fail, retry: assert.fail };
-  const html = render(h(ACPThinkingControls, { config: controls, backend, t, onError: assert.fail }));
+  const html = render(h(AgentThinkingControls, { config: controls, backend, t, onError: assert.fail }));
   assert.match(html, /aria-label="Thinking depth" aria-valuetext="Deep review"/);
   assert.match(html, /max="2"[^>]*value="1"/);
   assert.match(html, /<span>Quick pass<\/span><span>Full analysis<\/span>/);
   assert.doesNotMatch(html, /Low|Medium|High|Maximum|radiogroup|Clear selection/);
-  const draft = render(h(ACPThinkingControls, { config: { ...controls, choices: { thought_level: "budget-m" } }, backend, t, onError: assert.fail }));
+  const draft = render(h(AgentThinkingControls, { config: { ...controls, choices: { thought_level: "budget-m" } }, backend, t, onError: assert.fail }));
   assert.match(draft, /title="Confirmed: Deep review"/);
   assert.match(draft, /aria-valuetext="Full analysis"/);
   assert.match(draft, /max="2"[^>]*value="2"/);
   assert.doesNotMatch(draft, />Clear selection<\/button>/);
   for (const flags of [{ saving: true }, { editable: false }]) {
-    const blocked = render(h(ACPThinkingControls, { config: { ...controls, choices: { thought_level: "budget-m" }, ...flags }, backend, t, onError: assert.fail }));
+    const blocked = render(h(AgentThinkingControls, { config: { ...controls, choices: { thought_level: "budget-m" }, ...flags }, backend, t, onError: assert.fail }));
     assert.doesNotMatch(blocked, /Clear selection/);
     assert.match(blocked, /type="range"[^>]*disabled=""/);
   }
-  const stale = render(h(ACPThinkingControls, { config: { ...controls, choices: { thought_level: "budget-m" }, staleDraft: true }, backend, t, onError: assert.fail }));
+  const stale = render(h(AgentThinkingControls, { config: { ...controls, choices: { thought_level: "budget-m" }, staleDraft: true }, backend, t, onError: assert.fail }));
   assert.doesNotMatch(stale, /Clear selection/);
   const candidate = { ...controls, source: "candidate", options: [{ ...option, current_value: null }] };
-  const unselected = render(h(ACPThinkingControls, { config: candidate, backend, t, onError: assert.fail }));
+  const unselected = render(h(AgentThinkingControls, { config: candidate, backend, t, onError: assert.fail }));
   assert.match(unselected, /aria-label="Thinking depth" aria-valuetext="Agent default"/);
   assert.match(unselected, /max="3"[^>]*value="0"/);
   assert.match(unselected, /<span>Agent default<\/span><span>Full analysis<\/span>/);
   assert.doesNotMatch(unselected, /radiogroup|Clear selection/);
-  const selected = render(h(ACPThinkingControls, { config: { ...candidate, choices: { thought_level: "budget-m" } }, backend, t, onError: assert.fail }));
+  const selected = render(h(AgentThinkingControls, { config: { ...candidate, choices: { thought_level: "budget-m" } }, backend, t, onError: assert.fail }));
   assert.match(selected, /max="3"[^>]*value="3"/);
   assert.match(selected, /aria-valuetext="Full analysis"/);
   assert.doesNotMatch(selected, /radiogroup|Clear selection/);
-  const fallback = render(h(ACPThinkingControls, { config: { ...controls, options: [{ ...option, current_value: "unlisted" }] }, backend, t, onError: assert.fail }));
+  const fallback = render(h(AgentThinkingControls, { config: { ...controls, options: [{ ...option, current_value: "unlisted" }] }, backend, t, onError: assert.fail }));
   assert.doesNotMatch(fallback, /type="range"/);
   assert.match(fallback, /role="radiogroup" aria-label="Thinking depth"/);
   assert.doesNotMatch(fallback, /aria-checked="true"[^>]*><span>Quick pass/);
   assert.match(fallback, /Unknown: unlisted/);
-  const singleton = render(h(ACPThinkingControls, { config: { ...controls, options: [{ ...option, options: [thoughtChoices[1]] }] }, backend, t, onError: assert.fail }));
+  const singleton = render(h(AgentThinkingControls, { config: { ...controls, options: [{ ...option, options: [thoughtChoices[1]] }] }, backend, t, onError: assert.fail }));
   assert.doesNotMatch(singleton, /type="range"/);
   assert.match(singleton, /aria-checked="true" class="agent-model-option selected"[^>]*><span>Deep review/);
-  const grouped = render(h(ACPThinkingControls, { config: { ...controls, options: [{ ...option, options: thoughtChoices.map((choice, index) => ({ ...choice, group: index ? "Review" : "Quick" })) }] }, backend, t, onError: assert.fail }));
+  const grouped = render(h(AgentThinkingControls, { config: { ...controls, options: [{ ...option, options: thoughtChoices.map((choice, index) => ({ ...choice, group: index ? "Review" : "Quick" })) }] }, backend, t, onError: assert.fail }));
   assert.doesNotMatch(grouped, /type="range"/);
   assert.match(grouped, /role="group" aria-label="Quick"/);
   assert.match(grouped, /role="group" aria-label="Review"/);
   const agents = [{ backend, enabled: true, installed: true, catalog: { models: [] } }];
-  const menu = render(h(AgentModelMenu, { agents, selection: { backend, model: "", effort: "" }, acpConfig: controls, t, onChange: assert.fail }));
+  const menu = render(h(AgentModelMenu, { agents, selection: { backend, model: "", effort: "" }, agentConfig: controls, t, onChange: assert.fail }));
   assert.match(menu, /agent-model-option selected[^>]*aria-pressed="true"/);
   assert.match(menu, /Agent default/);
-  const emptyModel = render(h(AgentModelMenu, { agents, selection: { backend, model: "", effort: "" }, acpConfig: { ...controls, source: "candidate", options: [{ ...option, current_value: null }, { id: "model", name: "Empty models", type: "select", current_value: null, options: [] }] }, t, onChange: assert.fail }));
+  const emptyModel = render(h(AgentModelMenu, { agents, selection: { backend, model: "", effort: "" }, agentConfig: { ...controls, source: "candidate", options: [{ ...option, current_value: null }, { id: "model", name: "Empty models", type: "select", current_value: null, options: [] }] }, t, onChange: assert.fail }));
   assert.match(emptyModel, /agent-model-option selected[^>]*aria-pressed="true"/);
   assert.doesNotMatch(emptyModel, /radiogroup" aria-label="Empty models"/);
-  assert.equal(acpModelLabel({ ...controls, options: [{ ...option, id: "model", current_value: "unlisted" }] }, t, backend), "Unknown: unlisted");
+  assert.equal(agentConfigModelLabel({ ...controls, options: [{ ...option, id: "model", current_value: "unlisted" }] }, t, backend), "Unknown: unlisted");
 });
 
 test("Agent 状态与后台审批在旧服务端 metadata 缺失时保留，在新状态时替换", () => {

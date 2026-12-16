@@ -6,11 +6,11 @@ import java.util.Set;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-/** Pure ACP configuration option helpers shared across menus, summaries, and controller. */
-final class NativeAcpConfig {
+/** Pure agent configuration option helpers shared across menus, summaries, and controller. */
+final class NativeAgentConfig {
     enum Partition { MODEL, PERMISSION }
 
-    private NativeAcpConfig() {}
+    private NativeAgentConfig() {}
 
     static boolean confirmed(JSONObject state) {
         if (state == null || !configSupported(state)) return false;

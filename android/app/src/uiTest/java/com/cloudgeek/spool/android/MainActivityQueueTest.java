@@ -651,7 +651,7 @@ public class MainActivityQueueTest {
                 h.set("backend", originalBackend); h.set("agents", new JSONArray().put(new JSONObject().put("backend", originalBackend).put("enabled", true).put("installed", true).put("capabilities", new JSONObject("{config_catalog:true}"))));
                 h.set("asrReady", true); h.call("updateComposer");
                 MainActivityGoalTest.ShadowClient.response = envelope(catalog); h.io.run();
-                h.<NativeAcpConfigController>get("acpConfig").saveDraft(new JSONObject("{model:'old',flag:false}"));
+                h.<NativeAgentConfigController>get("agentConfig").saveDraft(new JSONObject("{model:'old',flag:false}"));
                 h.composer().input.setText("Original voice caption"); addDraftFile(h); voice.send(h);
                 selectChat(h, "chat-two"); show(h, running(0).put("id", "chat-two"));
                 MainActivityGoalTest.ShadowClient.responder = call -> call.get(1).equals("/api/chats") ? envelope(created)
@@ -665,20 +665,20 @@ public class MainActivityQueueTest {
                 h.set("backend", currentBackend); h.set("permissionCatalog", new JSONObject("{modes:[{id:'ask',available:true}]}")); h.set("permission", "ask");
                 h.call("updateComposer"); completeIO(h);
                 if (mode.equals("edited-new-scope")) {
-                    h.<NativeAcpConfigController>get("acpConfig").loadDirectory();
+                    h.<NativeAgentConfigController>get("agentConfig").loadDirectory();
                     MainActivityGoalTest.ShadowClient.response = envelope(NativeChatState.copy(catalog).put("scope", "changed"));
                     MainActivityGoalTest.ShadowClient.responder = null; h.io.run();
                 }
-                if (edited) h.<NativeAcpConfigController>get("acpConfig").saveDraft(new JSONObject("{model:'new',flag:false}"));
+                if (edited) h.<NativeAgentConfigController>get("agentConfig").saveDraft(new JSONObject("{model:'new',flag:false}"));
                 if (mode.equals("cache-evicted")) {
-                    NativeAcpConfigController.Context context = h.<NativeAcpConfigController>get("acpConfig").draftScope().context();
-                    NativeAcpConfigController.Group group = context.group();
+                    NativeAgentConfigController.Context context = h.<NativeAgentConfigController>get("agentConfig").draftScope().context();
+                    NativeAgentConfigController.Group group = context.group();
                     Object draft = ReflectionHelpers.callInstanceMethod(h.activity, "draft");
-                    NativeAcpConfigController.DraftChoices store = ReflectionHelpers.getField(draft, "acp");
+                    NativeAgentConfigController.DraftChoices store = ReflectionHelpers.getField(draft, "agentConfig");
                     for (int i = 0; i < 8; i++) {
-                        NativeAcpConfigController.Group other = new NativeAcpConfigController.Group(group.authEpoch(), group.server(), group.userID(), group.projectID(), group.chatID(), "acp:other-" + i);
-                        NativeAcpConfigController.Context isolated = new NativeAcpConfigController.Context(other, context.agentVersion(), context.profileID(), context.configRevision(), context.projectPath(), context.directoryRevision(), context.chatCwd(), context.worktreePath(), context.workspacePath(), context.historySourceID());
-                        store.save(new NativeAcpConfigController.DraftScope(isolated, "other"), new JSONObject("{flag:true}"), other.backend(), null, catalog);
+                        NativeAgentConfigController.Group other = new NativeAgentConfigController.Group(group.authEpoch(), group.server(), group.userID(), group.projectID(), group.chatID(), "acp:other-" + i);
+                        NativeAgentConfigController.Context isolated = new NativeAgentConfigController.Context(other, context.agentVersion(), context.profileID(), context.configRevision(), context.projectPath(), context.directoryRevision(), context.chatCwd(), context.worktreePath(), context.workspacePath(), context.historySourceID());
+                        store.save(new NativeAgentConfigController.DraftScope(isolated, "other"), new JSONObject("{flag:true}"), other.backend(), null, catalog);
                     }
                 }
                 h.composer().input.setText("Keep current composer text");
@@ -728,7 +728,7 @@ public class MainActivityQueueTest {
             JSONObject catalog = new JSONObject("{source:'candidate',scope:'same',config_options:[{id:'model',name:'Model',category:'model',type:'select',current_value:null,options:[{value:'old',name:'Old'},{value:'new',name:'New'}]},{id:'flag',name:'Flag',type:'boolean',current_value:null}]}");
             h.set("backend", backend); h.set("agents", new JSONArray().put(new JSONObject().put("backend", backend).put("enabled", true).put("installed", true).put("capabilities", new JSONObject("{config_catalog:true}"))));
             h.set("asrReady", true); h.call("updateComposer"); MainActivityGoalTest.ShadowClient.response = envelope(catalog); completeIO(h);
-            NativeAcpConfigController controller = h.get("acpConfig"); controller.saveDraft(new JSONObject("{model:'old',flag:false}"));
+            NativeAgentConfigController controller = h.get("agentConfig"); controller.saveDraft(new JSONObject("{model:'old',flag:false}"));
             h.composer().input.setText("Queued caption"); voice.send(h);
             controller.saveDraft(new JSONObject("{model:'new',flag:false}")); h.composer().input.setText("Newer composer text");
             MainActivityGoalTest.ShadowClient.responder = call -> envelope(target); completeIO(h);
@@ -752,7 +752,7 @@ public class MainActivityQueueTest {
                 h.set("backend", backend); h.set("agents", new JSONArray().put(new JSONObject().put("backend", backend).put("enabled", true).put("installed", true).put("capabilities", new JSONObject("{config_catalog:true}"))));
                 h.set("asrReady", true); h.call("updateComposer");
                 MainActivityGoalTest.ShadowClient.response = envelope(catalog); completeIO(h);
-                NativeAcpConfigController controller = h.get("acpConfig"); controller.saveDraft(new JSONObject("{model:'old',flag:false}"));
+                NativeAgentConfigController controller = h.get("agentConfig"); controller.saveDraft(new JSONObject("{model:'old',flag:false}"));
                 h.composer().input.setText("Captured caption"); addDraftFile(h); voice.send(h);
                 MainActivityGoalTest.ShadowClient.responder = call -> call.get(1).equals("/api/chats") ? envelope(target)
                         : call.get(0).equals("GET") ? envelope(catalog) : "{status:500,body:'{error:transcription}'}";

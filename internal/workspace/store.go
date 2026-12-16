@@ -197,6 +197,9 @@ func OpenStore(root string) (*Store, error) {
 	if _, err = db.Exec(schema + acpSchema + antigravityWorkspaceSchema + federationSchema + kanban.Schema + meetingSchema + meetingDraftSchema + meetingDialogueSchema + meetingDialogueReviewSchema); err != nil {
 		return fail(err)
 	}
+	if err = migrateAgentConfigSchema(db); err != nil {
+		return fail(fmt.Errorf("migrate Agent configuration: %w", err))
+	}
 	if err = kanban.InitializeNumbers(db); err != nil {
 		return fail(err)
 	}
@@ -562,7 +565,7 @@ func (s *Store) beginSubmittedTurn(ctx context.Context, id string, backend chatm
 	}
 	validateOptions := chatmodel.ValidateCodexOptions
 	if backend.HasAgentConfig() {
-		validateOptions = chatmodel.ValidateACPOptions
+		validateOptions = chatmodel.ValidateAgentConfigOptions
 	}
 	if err := validateOptions(choice); err != nil {
 		return chatmodel.Turn{}, err

@@ -59,47 +59,47 @@ type App struct {
 	// liveBase keeps the hydrated provider transcript that existed before the
 	// current turn. SQLite intentionally omits transcript bodies, so a running
 	// resumed chat needs this base while its provider is streaming new parts.
-	liveBase          map[string]chatmodel.Transcript
-	liveBasePath      map[string]string
-	liveTurns         map[string][]chatmodel.Turn
-	liveHistory       map[string]*chatmodel.HistoryState
-	liveNativeHistory map[string]*chatmodel.NativeHistorySource
-	completed         map[string]completedTurn
-	steering          map[string]*turnSteering
-	presence          *Presence
-	limiter           loginLimiter
-	assets            http.Handler
-	filesMu           sync.Mutex
-	gitMu             sync.Mutex
-	gitBusy           map[string]*workspaceGitLock
-	filesRoot         string
-	uploads           map[string]temporaryAttachment
-	acpMu             sync.Mutex
-	acpHooked         map[string]bool
-	acpAdmissions     map[string]authIdentity
-	acpSources        map[string]map[string]authIdentity
-	acpNativeOwners   map[string]*acpNativeOwner // guarded by acpMu
-	acpNativeByChat   map[string]string          // chatID -> sourceKey, guarded by acpMu
-	approvals         map[string]*pendingApproval
-	shutdown          chan struct{}
-	closeOnce         sync.Once
-	automation        *issueScheduler
-	push              pushDispatcher
-	androidPushHost   atomic.Pointer[relay.Host]
-	androidPush       pushDispatcher
-	pushClient        *http.Client
-	avatars           *avatar.Renderer
-	desktop           *voxl.Manager
-	desktopMu         sync.Mutex
-	desktopViews      map[string]*remoteDesktopView
-	asr               *asr.Manager
-	adminService      *Service
-	meetingStop       context.CancelFunc
-	meetingDone       chan struct{}
-	adb               *adbbridge.Manager
-	adbEpoch          uint64 // guarded by configMu
-	adbPairingMu      sync.Mutex
-	adbPairings       map[adbPairingDevice]adbPairing
+	liveBase            map[string]chatmodel.Transcript
+	liveBasePath        map[string]string
+	liveTurns           map[string][]chatmodel.Turn
+	liveHistory         map[string]*chatmodel.HistoryState
+	liveNativeHistory   map[string]*chatmodel.NativeHistorySource
+	completed           map[string]completedTurn
+	steering            map[string]*turnSteering
+	presence            *Presence
+	limiter             loginLimiter
+	assets              http.Handler
+	filesMu             sync.Mutex
+	gitMu               sync.Mutex
+	gitBusy             map[string]*workspaceGitLock
+	filesRoot           string
+	uploads             map[string]temporaryAttachment
+	agentMu             sync.Mutex
+	acpHooked           map[string]bool
+	acpAdmissions       map[string]authIdentity
+	acpSources          map[string]map[string]authIdentity
+	nativeSessionOwners map[string]*nativeSessionOwner // guarded by agentMu
+	nativeSessionByChat map[string]string              // chatID -> sourceKey, guarded by agentMu
+	approvals           map[string]*pendingApproval
+	shutdown            chan struct{}
+	closeOnce           sync.Once
+	automation          *issueScheduler
+	push                pushDispatcher
+	androidPushHost     atomic.Pointer[relay.Host]
+	androidPush         pushDispatcher
+	pushClient          *http.Client
+	avatars             *avatar.Renderer
+	desktop             *voxl.Manager
+	desktopMu           sync.Mutex
+	desktopViews        map[string]*remoteDesktopView
+	asr                 *asr.Manager
+	adminService        *Service
+	meetingStop         context.CancelFunc
+	meetingDone         chan struct{}
+	adb                 *adbbridge.Manager
+	adbEpoch            uint64 // guarded by configMu
+	adbPairingMu        sync.Mutex
+	adbPairings         map[adbPairingDevice]adbPairing
 
 	voiceStorageUnavailable bool // immutable after the App starts serving
 
@@ -523,7 +523,7 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 	case path == "/api/permissions" && (r.Method == "GET" || r.Method == "POST"):
 		a.permissionResponse(w, r, id.User.ID, r.URL.Query().Get("project_id"), "")
 	case path == "/api/agents/config" && r.Method == "GET":
-		a.acpConfigCatalogResponse(w, r, id.User.ID)
+		a.agentConfigCatalogResponse(w, r, id.User.ID)
 	case path == "/api/agents" && r.Method == "GET":
 		agents, err := a.store.Agents()
 		if err != nil {
@@ -688,7 +688,7 @@ func (a *App) chatSnapshot(chat chatmodel.Session, viewer string, projectApprova
 			chat.AgentState = host.DSHSnapshot(chat.ID)
 		}
 		if chat.AgentState == nil {
-			chat.AgentState = &chatmodel.AgentState{Status: "not_prepared", ConfigOptions: []chatmodel.ACPConfigOption{}}
+			chat.AgentState = &chatmodel.AgentState{Status: "not_prepared", ConfigOptions: []chatmodel.AgentConfigOption{}}
 		}
 	}
 	if chat.Backend.IsACP() {
@@ -1281,8 +1281,8 @@ func (a *App) submitChatMessage(w http.ResponseWriter, r *http.Request, id authI
 			return
 		}
 		delivered, err := a.deliverWhileRunning(r.Context(), chat, input, options)
-		var acpErr acpInputError
-		if errors.Is(err, errInvalidMessage) || errors.As(err, &acpErr) {
+		var inputErr agentInputError
+		if errors.Is(err, errInvalidMessage) || errors.As(err, &inputErr) {
 			cleanupVoice(chat.ID)
 			apiError(w, 400, err.Error())
 			return
@@ -1319,7 +1319,7 @@ func (a *App) submitChatMessage(w http.ResponseWriter, r *http.Request, id authI
 	if err := a.startTurnWithInput(chat, input, options); err != nil {
 		cleanupVoice(chat.ID)
 		status := 400
-		if strings.Contains(err.Error(), "running turn") || errors.Is(err, errACPNativeBusy) || errors.Is(err, errSessionConversion) || errors.Is(err, issues.ErrLocked) || errors.Is(err, issues.ErrLockOwnerUnknown) {
+		if strings.Contains(err.Error(), "running turn") || errors.Is(err, errNativeSessionBusy) || errors.Is(err, errSessionConversion) || errors.Is(err, issues.ErrLocked) || errors.Is(err, issues.ErrLockOwnerUnknown) {
 			status = 409
 		}
 		if errors.Is(err, ErrUpdateInProgress) {
@@ -1336,7 +1336,7 @@ func (a *App) submitChatMessage(w http.ResponseWriter, r *http.Request, id authI
 }
 func (a *App) validateSelection(ctx context.Context, chat chatmodel.Session, options chatmodel.CodexOptions) error {
 	if chat.Backend.HasAgentConfig() {
-		return chatmodel.ValidateACPOptions(options)
+		return chatmodel.ValidateAgentConfigOptions(options)
 	}
 	if err := chatmodel.ValidateCodexOptions(options); err != nil {
 		return err
@@ -1385,7 +1385,7 @@ func (a *App) startTurnWithInput(chat chatmodel.Session, input messageInput, opt
 }
 
 func (a *App) startMessageWithQueue(chat chatmodel.Session, input messageInput, options chatmodel.CodexOptions, entry *queuedMessage) error {
-	if err := a.validateACPInput(chat, input, options); err != nil {
+	if err := a.validateAgentInput(chat, input, options); err != nil {
 		return err
 	}
 	if (input.Delivery == "queue" || input.Delivery == "steer") && runningMessageIsCommand(input.Message) {
@@ -1468,7 +1468,13 @@ func (a *App) startTurnWithContext(parent context.Context, chat chatmodel.Sessio
 	if err := parent.Err(); err != nil {
 		return err
 	}
-	releaseSource, err := a.acquireACPNativeSource(chat)
+	if chat.Backend.IsACP() || chat.Backend == chatmodel.BackendDSH {
+		if latest, ok := a.store.getSession(chat.ID); ok {
+			chat.NativeSessionID = latest.NativeSessionID
+			chat.NativeSessionPath = latest.NativeSessionPath
+		}
+	}
+	releaseSource, err := a.acquireNativeSessionLease(chat)
 	if err != nil {
 		return err
 	}
@@ -1576,7 +1582,11 @@ func (a *App) runTurn(ctx context.Context, id, prompt string, emit func(agent.Ag
 	}
 	chat, _ := a.store.getContext(ctx, id)
 	if chat.Backend == chatmodel.BackendDSH {
-		if err := a.validateDSHInput(chat, messageInput{Message: prompt}, chatmodel.CodexOptions{}); err != nil {
+		var opts chatmodel.CodexOptions
+		if len(options) > 0 {
+			opts = options[0]
+		}
+		if err := a.validateDSHInput(chat, messageInput{Message: prompt}, opts); err != nil {
 			return agent.AgentResult{}, err
 		}
 	}
@@ -1593,13 +1603,13 @@ func (a *App) runTurn(ctx context.Context, id, prompt string, emit func(agent.Ag
 		a.turnMu.Unlock()
 		return agent.AgentResult{}, ErrUpdateInProgress
 	}
-	if chat.Backend.IsACP() {
+	if chat.Backend.IsACP() || chat.Backend == chatmodel.BackendDSH {
 		if latest, ok := a.store.getSession(id); ok {
 			chat.NativeSessionID = latest.NativeSessionID
 			chat.NativeSessionPath = latest.NativeSessionPath
 		}
 	}
-	releaseSource, err := a.acquireACPNativeSource(chat)
+	releaseSource, err := a.acquireNativeSessionLease(chat)
 	if err != nil {
 		a.turnMu.Unlock()
 		return agent.AgentResult{}, err
@@ -1790,16 +1800,22 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 		if request.SystemPrompt != "" {
 			return finish(agent.AgentResult{}, errors.New("DeepSeek Harness does not support additional system instructions"))
 		}
-		saved, err := a.store.acpConfigChoices(chat.ID)
+		saved, err := a.store.agentConfigChoices(chat.ID)
 		if err != nil {
 			return finish(agent.AgentResult{}, err)
 		}
-		request.ACPConfigOptions, request.ACPConfigDefaults = turn.ConfigOptions, saved
+		request.ConfigOptions, request.ConfigDefaults = turn.ConfigOptions, saved
 		request.PermissionMode = turn.PermissionMode
 		if err := a.configureDSHRequest(ctx, &request); err != nil {
 			return finish(agent.AgentResult{}, err)
 		}
+		previousBeforeTranscript := request.BeforeTranscript
 		request.BeforeTranscript = func(ctx context.Context) error {
+			if previousBeforeTranscript != nil {
+				if err := previousBeforeTranscript(ctx); err != nil {
+					return err
+				}
+			}
 			current, exists := a.store.getSession(chat.ID)
 			if !exists || current.Backend != chatmodel.BackendDSH || !a.enabled(current.Backend) || chat.NativeSessionID != "" && current.NativeSessionID != chat.NativeSessionID {
 				return errors.New("DeepSeek Harness conversation changed")
@@ -1815,11 +1831,11 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 			}
 			return ctx.Err()
 		}
-		request.ReconcileACPConfig = func(ctx context.Context, invalid []string) error {
+		request.ReconcileConfig = func(ctx context.Context, invalid []string) error {
 			if err := request.BeforeTranscript(ctx); err != nil {
 				return err
 			}
-			return a.store.reconcileACPConfigChoices(ctx, chat.ID, saved, nil, invalid)
+			return a.store.reconcileAgentConfigChoices(ctx, chat.ID, saved, nil, invalid)
 		}
 	}
 	request.NativeSessionPath = chat.NativeSessionPath

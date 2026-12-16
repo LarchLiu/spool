@@ -47,7 +47,7 @@ final class NativeReasoningSlider extends SeekBar {
         setBackground(null);
     }
 
-    /** Shared divider + blue value label + track + start/end captions for native and ACP menus. */
+    /** Shared divider + blue value label + track + start/end captions for native and agent configuration menus. */
     static NativeReasoningSlider addSection(NativeUi ui, LinearLayout parent, String valueText, String description,
             String tooltip, String startCaption, String endCaption, int levels, int selected, boolean enabled,
             IntFunction<String> onChange) {

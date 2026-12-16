@@ -120,7 +120,7 @@ func TestACPPreparedEmptyChatHTTPAndSSE(t *testing.T) {
 	if agentfixture.Count(t, fixture.Directory, "session/new") != 1 || agentfixture.Count(t, fixture.Directory, "session/prompt") != 0 {
 		t.Fatal("打开已准备的空会话不应创建第二会话或发送 prompt")
 	}
-	assertNoACPBodyTables(t, s)
+	assertNoStoredHistoryBodyTables(t, s)
 }
 
 func TestACPTransportNormalizesEmptyArrays(t *testing.T) {

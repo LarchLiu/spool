@@ -112,7 +112,7 @@ func (a *App) acpOperationResponse(w http.ResponseWriter, r *http.Request, ident
 	}
 	current, _ = a.store.getSession(chat.ID)
 	acquiredPath := current.NativeSessionPath
-	releaseSource, err := a.acquireACPNativeSource(current)
+	releaseSource, err := a.acquireNativeSessionLease(current)
 	if err != nil {
 		apiError(w, 409, err.Error())
 		return
@@ -127,7 +127,7 @@ func (a *App) acpOperationResponse(w http.ResponseWriter, r *http.Request, ident
 		apiError(w, 409, "Project directory is unavailable")
 		return
 	}
-	settings, err := a.store.acpConfigChoices(chat.ID)
+	settings, err := a.store.agentConfigChoices(chat.ID)
 	if err != nil {
 		apiError(w, 500, "Could not read Agent configuration")
 		return
@@ -149,7 +149,7 @@ func (a *App) acpOperationResponse(w http.ResponseWriter, r *http.Request, ident
 		}
 		current, _ = a.store.getSession(chat.ID)
 		if current.NativeSessionPath != "" && current.NativeSessionPath != acquiredPath {
-			releaseResolved, lockErr := a.acquireACPNativeSource(current)
+			releaseResolved, lockErr := a.acquireNativeSessionLease(current)
 			if lockErr != nil {
 				apiError(w, 409, lockErr.Error())
 				return
@@ -158,7 +158,7 @@ func (a *App) acpOperationResponse(w http.ResponseWriter, r *http.Request, ident
 			acquiredPath = current.NativeSessionPath
 		}
 	}
-	request := agent.AgentRequest{ChatID: chat.ID, Backend: current.Backend, NativeSessionID: current.NativeSessionID, WorkingDirectory: directory, ACPConfigOptions: settings,
+	request := agent.AgentRequest{ChatID: chat.ID, Backend: current.Backend, NativeSessionID: current.NativeSessionID, WorkingDirectory: directory, ConfigOptions: settings,
 		ForkThroughTurn: forkMessage,
 		BeforeTranscript: func(ctx context.Context) error {
 			if !a.enabled(current.Backend) {
