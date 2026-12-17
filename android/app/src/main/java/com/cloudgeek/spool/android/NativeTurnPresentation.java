@@ -35,7 +35,7 @@ final class NativeTurnPresentation {
         for (int i = inputEnd; i < parts.length(); i++) {
             JSONObject part = parts.optJSONObject(i);
             if (part == null) continue;
-            if (part.optString("role").equals("user")) lastUser = i;
+            if (part.optString("role").equals("user") || part.optString("role").equals("system") && part.optString("kind").equals("continuation")) lastUser = i;
             if (activity(part) && !task(part)) lastActivity = i;
         }
         List<JSONObject> finals = new ArrayList<>();

@@ -24,6 +24,19 @@ const t = (message, values = {}) =>
 const tool = (name, text) => ({ role: "assistant", kind: "tool_use", name, text });
 const message = (text, phase, id) => ({ role: "assistant", kind: "text", text, phase, id });
 
+test("system continuation keeps earlier answers in process and never renders a user instruction", () => {
+  const system = { role: "system", kind: "continuation", text: "System: delegated tasks finished; continuing the assignment", input_id: "internal" };
+  const parts = [message("Waiting for child", "final_answer"), system, message("Verified final result", "final_answer")];
+  const presentation = turnPresentation(parts, false);
+  assert.equal(presentation.answer, "Verified final result");
+  assert.deepEqual(presentation.process, parts.slice(0, 2));
+  const html = renderToStaticMarkup(createElement(ToolActivityList, { parts: presentation.process, backend: "codex", t, live: true }));
+  assert.match(html, /System: delegated tasks finished; continuing the assignment/);
+  assert.match(html, /Waiting for child/);
+  assert.doesNotMatch(html, /tool-progress-user|user-row|user-message/);
+  assert.equal(activitiesFromParts([system], "codex", t)[0].noDetails, true);
+});
+
 test("native command tasks display progress and terminal state before their report", () => {
   for (const [status, label] of [["running", "Running"], ["completed", "Completed"], ["failed", "Failed"]]) {
     const part = { ...tool("/code-review", "/code-review\nChecking changed files\nTool uses: 3"), id: "review", tool: { kind: "task", version: status, bytes: 50, status, duration_ms: 1500 } };

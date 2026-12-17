@@ -359,7 +359,7 @@ func TestACPNativeBindingRequiresCanonicalUniqueConsistentSteps(t *testing.T) {
 		want bool
 	}{
 		{"多消息与 idx 缺口", func(*acpNativeTurn, map[int64]int) {}, true},
-		{"跨 native turn", func(v *acpNativeTurn, _ map[int64]int) { v.steps = []int64{13, 23} }, false},
+		{"跨 native turn", func(v *acpNativeTurn, _ map[int64]int) { v.steps = []int64{13, 23} }, true},
 		{"未成功投影", func(v *acpNativeTurn, _ map[int64]int) { v.steps = []int64{99} }, false},
 		{"多个 turn 争抢", func(_ *acpNativeTurn, c map[int64]int) { c[13] = 2 }, false},
 		{"边界前实体", func(v *acpNativeTurn, _ map[int64]int) { v.before = 13 }, false},

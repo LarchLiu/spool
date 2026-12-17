@@ -1,0 +1,164 @@
+package workspace
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	chatmodel "spool/internal/model"
+)
+
+func TestAgentDelegationWaitJoinsParallelChildren(t *testing.T) {
+	f := newDelegationWaitFixture(t, chatmodel.BackendCodex, false)
+	f.runner.children = 2
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := f.start(t, ctx)
+	for range 2 {
+		waitDelegationSignal(t, f.runner.childStarted)
+	}
+	waitDelegationSignal(t, f.runner.parentReturned)
+	close(f.runner.childRelease)
+	next := waitDelegationSignal(t, f.runner.continued)
+	for _, task := range f.runner.tasks {
+		if !strings.Contains(next.Prompt, task.ID) {
+			t.Fatalf("parallel child result missing: %s", next.Prompt)
+		}
+	}
+	if err := waitDelegationSignal(t, done); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAgentDelegationWaitRechecksLogin(t *testing.T) {
+	f := newDelegationWaitFixture(t, chatmodel.BackendCodex, false)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := f.start(t, ctx)
+	waitDelegationSignal(t, f.runner.childStarted)
+	waitDelegationSignal(t, f.runner.parentReturned)
+	if _, err := f.a.store.db.Exec(`DELETE FROM auth_sessions WHERE token_hash=?`, f.identity.TokenHash); err != nil {
+		t.Fatal(err)
+	}
+	if err := waitDelegationSignal(t, done); err == nil {
+		t.Fatal("revoked login kept waiting with captured authority")
+	}
+	close(f.runner.childRelease)
+	select {
+	case next := <-f.runner.continued:
+		t.Fatalf("parent resumed after login revocation: %+v", next)
+	default:
+	}
+}
+
+func TestAgentDelegationWaitRechecksCompletedTargetsBeforeDelivery(t *testing.T) {
+	for _, revoke := range []string{"target access", "remote route"} {
+		t.Run(revoke, func(t *testing.T) {
+			f := remoteFixtureForTest(t, &fakeRunner{text: "private completed result"})
+			m := newFederationCodeModeFixture(t, f)
+			m.direct = true
+			var tasks []remoteAgentTask
+			for range 2 {
+				body := m.execute(t, "delegate", map[string]any{"server": f.peer, "project": f.project, "agent": "codex", "message": "review", "request_id": chatmodel.NewID()}, allowFederationCodeMode).data(t)
+				var task remoteAgentTask
+				if err := json.Unmarshal(body, &task); err != nil {
+					t.Fatal(err)
+				}
+				body = m.execute(t, "task", map[string]any{"server": f.peer, "task_id": task.ID, "wait_seconds": 25}, nil).data(t)
+				if err := json.Unmarshal(body, &task); err != nil || delegationTaskPending(task.Status) {
+					t.Fatalf("task did not finish: %s, %v", body, err)
+				}
+				tasks = append(tasks, task)
+			}
+			completed := tasks[1]
+			tasks[1].Status = "awaiting_approval"
+			setTask := func(task remoteAgentTask) {
+				t.Helper()
+				body, _ := json.Marshal(task)
+				if _, err := f.b.store.db.Exec(`UPDATE federation_agent_tasks SET state=?,body=? WHERE id=?`, task.Status, string(body), task.ID); err != nil {
+					t.Error(err)
+				}
+			}
+			setTask(tasks[1])
+			f.a.agentMCP.mu.Lock()
+			grant := *f.a.agentMCP.grants[tokenHash(m.config.Token)]
+			f.a.agentMCP.mu.Unlock()
+			state := &agentDelegationWait{pending: map[agentTaskPeerRef]agentMCPGrant{
+				{Server: f.peer, TaskID: tasks[0].ID}: grant,
+				{Server: f.peer, TaskID: tasks[1].ID}: grant,
+			}}
+			firstRead := make(chan struct{})
+			var firstOnce sync.Once
+			secondReads := 0
+			dial := f.a.federationDial
+			f.a.federationDial = func(ctx context.Context, peer FederationPeer, body []byte) ([]byte, error) {
+				var request federationMessage
+				if json.Unmarshal(body, &request) != nil || request.Agent == nil || request.Agent.Operation != "task" {
+					return dial(ctx, peer, body)
+				}
+				if request.Agent.TaskID == tasks[0].ID {
+					answer, err := dial(ctx, peer, body)
+					firstOnce.Do(func() { close(firstRead) })
+					return answer, err
+				}
+				select {
+				case <-firstRead:
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+				secondReads++
+				if secondReads == 2 {
+					setTask(completed)
+				}
+				answer, err := dial(ctx, peer, body)
+				if secondReads == 2 && err == nil {
+					if revoke == "target access" {
+						if _, err := f.b.store.db.Exec(`DELETE FROM project_members WHERE project_id=?`, f.project); err != nil {
+							t.Error(err)
+						}
+					} else {
+						peer.Transport, peer.Address = "", ""
+						if err := f.a.store.UpdateFederationPeer(peer); err != nil {
+							t.Error(err)
+						}
+					}
+				}
+				return answer, err
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			items, err := f.a.awaitAgentDelegations(ctx, state)
+			if err == nil || len(items) != 0 || len(state.snapshot()) != 2 {
+				t.Fatalf("revoked cached results were delivered or consumed: items=%+v err=%v", items, err)
+			}
+		})
+	}
+}
+
+func TestAgentDelegationWaitFailureDoesNotLeakAcrossTurns(t *testing.T) {
+	f := newDelegationWaitFixture(t, chatmodel.BackendCodex, false)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := f.start(t, ctx)
+	waitDelegationSignal(t, f.runner.childStarted)
+	waitDelegationSignal(t, f.runner.parentReturned)
+	cancel()
+	waitDelegationSignal(t, done)
+	close(f.runner.childRelease)
+	nextContext, nextCancel := context.WithTimeout(context.WithValue(t.Context(), agentIdentityKey{}, f.identity), 3*time.Second)
+	defer nextCancel()
+	if _, err := f.a.runTurn(nextContext, f.chat.ID, "new unrelated turn", nil); err != nil {
+		t.Fatal(err)
+	}
+	request := waitDelegationSignal(t, f.runner.continued)
+	if request.Prompt != "new unrelated turn" {
+		t.Fatalf("old delegation leaked into new turn: %s", request.Prompt)
+	}
+	select {
+	case extra := <-f.runner.continued:
+		t.Fatalf("finished child activated a new turn: %+v", extra)
+	default:
+	}
+}

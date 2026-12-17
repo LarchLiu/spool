@@ -806,6 +806,7 @@ final class NativeText {
             case "Switch to text input": return "切换到文字输入";
             case "Switch to voice input": return "切换到语音输入";
             case "System": return "系统";
+            case "System: delegated tasks finished; continuing the assignment": return "系统：委派任务已完成，继续处理原任务";
             case "Table": return "表格";
             case "Tailscale": return "Tailscale";
             case "Tailscale HTTPS address": return "Tailscale HTTPS 地址";
@@ -836,13 +837,13 @@ final class NativeText {
             case "This MCP transport is not supported by this agent": return "此 Agent 不支持该 MCP 连接方式";
             case "This Office file cannot be previewed. Download it to open locally.": return "无法预览此 Office 文件，请下载后在本地打开。";
             case "This PDF cannot be previewed. Download it to open locally.": return "此 PDF 无法预览，请下载后在本地打开。";
-            case "This Tailscale node is already registered. No Auth Key is required.": return "此 Tailscale 节点已经注册，无需再使用 Auth Key。";
             default: return null;
         }
     }
 
     private static String chinese4(String key) {
         switch (key) {
+            case "This Tailscale node is already registered. No Auth Key is required.": return "此 Tailscale 节点已经注册，无需再使用 Auth Key。";
             case "This directory is empty.": return "此目录为空。";
             case "This directory is not a Git repository.": return "此目录不是 Git 仓库。";
             case "This file cannot be previewed as an image": return "此文件不支持图片预览";
@@ -1042,13 +1043,13 @@ final class NativeText {
             case "meetings.localRecordingsEmpty": return "此账号没有待处理的本地录音。";
             case "meetings.localUploadPending": return "等待上传";
             case "meetings.meeting": return "会议";
-            case "meetings.microphoneLevel": return "麦克风音量";
             default: return null;
         }
     }
 
     private static String chinese5(String key) {
         switch (key) {
+            case "meetings.microphoneLevel": return "麦克风音量";
             case "meetings.missingAudio": return "录音中有缺失的片段。";
             case "meetings.noAudio": return "暂无可用录音。";
             case "meetings.noMatches": return "未找到匹配的段落。";
@@ -1928,6 +1929,7 @@ final class NativeText {
             case "Switch to text input": return "テキスト入力に切り替える";
             case "Switch to voice input": return "音声入力に切り替える";
             case "System": return "システム";
+            case "System: delegated tasks finished; continuing the assignment": return "システム：委任タスクが完了し、元の作業を続行します";
             case "Table": return "テーブル";
             case "Tailscale": return "Tailscale";
             case "Tailscale HTTPS address": return "Tailscale HTTPSアドレス";
@@ -1958,13 +1960,13 @@ final class NativeText {
             case "This MCP transport is not supported by this agent": return "この Agent はこの MCP 接続方式に対応していません";
             case "This Office file cannot be previewed. Download it to open locally.": return "この Office ファイルはプレビューできません。ダウンロードしてローカルで開いてください。";
             case "This PDF cannot be previewed. Download it to open locally.": return "この PDF はプレビューできません。ダウンロードして開いてください。";
-            case "This Tailscale node is already registered. No Auth Key is required.": return "この Tailscale ノードは登録済みです。Auth Key は不要です。";
             default: return null;
         }
     }
 
     private static String japanese4(String key) {
         switch (key) {
+            case "This Tailscale node is already registered. No Auth Key is required.": return "この Tailscale ノードは登録済みです。Auth Key は不要です。";
             case "This directory is empty.": return "このフォルダーは空です。";
             case "This directory is not a Git repository.": return "このディレクトリは Git リポジトリではありません。";
             case "This file cannot be previewed as an image": return "このファイルは画像として表示できません";
@@ -2164,13 +2166,13 @@ final class NativeText {
             case "meetings.localRecordingsEmpty": return "このアカウントに処理待ちのローカル録音はありません。";
             case "meetings.localUploadPending": return "アップロード待ち";
             case "meetings.meeting": return "会議";
-            case "meetings.microphoneLevel": return "マイク入力レベル";
             default: return null;
         }
     }
 
     private static String japanese5(String key) {
         switch (key) {
+            case "meetings.microphoneLevel": return "マイク入力レベル";
             case "meetings.missingAudio": return "録音に欠けている区間があります。";
             case "meetings.noAudio": return "利用できる録音はまだありません。";
             case "meetings.noMatches": return "一致する区間がありません。";

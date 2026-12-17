@@ -560,6 +560,7 @@ func (s *Store) antigravityForkPoint(ctx context.Context, source chatmodel.Sessi
 	if native := aliases[id]; native != "" && counts[native] == 1 {
 		id = native
 	}
+	history.Turns = groupAntigravityPromptTurns(history, records, claims)
 	last := ""
 	for _, turn := range history.Turns {
 		if turn.ForkMessageID != "" {

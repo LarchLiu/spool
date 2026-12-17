@@ -54,6 +54,9 @@ func migrateTurnActorSchema(db *sql.DB) error {
 			}
 		}
 	}
+	if _, err := tx.Exec(nativePromptSchema); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 

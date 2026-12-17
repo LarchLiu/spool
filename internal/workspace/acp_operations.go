@@ -184,6 +184,9 @@ func (s *Store) copyACPFullFork(ctx context.Context, sourceID, nativeID, user, d
 	if err = s.saveAntigravityBinding(tx, chat, native, cwd); err != nil {
 		return chat, err
 	}
+	if err = copyNativePrompts(tx, sourceID, chat.ID); err != nil {
+		return chat, err
+	}
 	if err = copyChatMCPSelection(tx, sourceID, &chat); err != nil {
 		return chat, err
 	}

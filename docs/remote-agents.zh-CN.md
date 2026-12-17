@@ -98,7 +98,7 @@ MCP 创建的委派和用户 `@` 发起的远端调用都能在父会话的「Ag
 
 ## 任务、重试与审批
 
-委派返回持久化的 `task_id`、`conversation_id`、状态与结果。状态包括 `running`、`awaiting_approval`、`completed`、`failed`、`stopped` 和 `interrupted`。并行时，主 Agent 先启动所有可并行的任务，再按各自的 `task_id` 调用 `federation.task`，每次最多等 25 秒。两次等待之间也可以查收留言。串行交接和返修由主 Agent 根据结果显式发起。
+委派返回持久化的 `task_id`、`conversation_id`、状态与结果。状态包括 `running`、`awaiting_approval`、`completed`、`failed`、`stopped` 和 `interrupted`。并行时，主 Agent 先启动所有可并行的任务，再按各自的 `task_id` 调用 `federation.task`，每次最多等 25 秒。两次等待之间也可以查收留言。主 Agent 应保持当前回合运行，直到本轮委派全部结束并检查结果后再交付；`awaiting_approval` 仍是未完成状态。如果主 Agent 提前返回，Spool 会在当前回合内等待尚未完成的委派，再将终态结果交回同一 Agent 继续处理，不另开主回合。用户可停止等待。串行交接和返修由主 Agent 根据结果显式发起。
 
 重试相同任务时保留相同的 `request_id`。远端按来源服务器、来源用户和请求 ID 去重。内容一致时恢复原任务，内容不同则拒绝。若 B 的确认响应丢失而写权限和目标线路仍有效，A 用同一请求 ID 自动重试一次。重新取得访问授权后可用同一请求 ID 找回任务，不恢复旧登录或旧对端配置下的组内通信授权。若任务因 B 正在更新或目标会话正忙而在启动前被拒绝，可用同一请求 ID 重试。B 重启后失去运行进程的任务标记为 `interrupted`，不会自动重新执行。
 

@@ -464,7 +464,7 @@ func (a *App) executeACPTurn(ctx context.Context, chat chatmodel.Session, turn c
 		}
 		return a.requestScopedApproval(ctx, chat.ID, turn.ID, turn.UserID, approval)
 	}
-	result, runErr := a.runner.Run(ctx, request, func(event agent.AgentEvent) error {
+	result, runErr := a.runAgentWithDelegations(ctx, request, func(event agent.AgentEvent) error {
 		// OnEvent 已保存 canonical 流；这里只传递给显式的前台 Go 消费方。
 		if event.Type == "session" && event.SessionID == "" {
 			return errors.New("ACP session identity is missing")

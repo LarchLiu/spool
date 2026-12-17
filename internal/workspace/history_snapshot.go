@@ -96,7 +96,7 @@ func (s *Store) readNativeHistory(ctx context.Context, chat chatmodel.Session, a
 					if info, err := os.Stat(path); err == nil {
 						chat.NativeSessionPath = path
 						if native, ok := s.readCodexHistory(ctx, chat, info, nil); ok {
-							return native, nil
+							return s.projectNativePrompts(ctx, native)
 						}
 					}
 				}
@@ -108,7 +108,7 @@ func (s *Store) readNativeHistory(ctx context.Context, chat chatmodel.Session, a
 		if nativePaging {
 			if native, ok := s.readCodexHistory(ctx, chat, source.Info(), source); ok {
 				_ = source.Close()
-				return native, nil
+				return s.projectNativePrompts(ctx, native)
 			}
 		}
 		snapshot := chat
@@ -132,7 +132,7 @@ func (s *Store) readNativeHistory(ctx context.Context, chat chatmodel.Session, a
 				snapshot.Title = title
 			}
 		}
-		return snapshot, nil
+		return s.projectNativePrompts(ctx, snapshot)
 	}
 	chat.NativeSessionPath = ""
 	return chat, errHistoryChanged

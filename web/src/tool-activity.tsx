@@ -312,6 +312,10 @@ export function activitiesFromParts(
       else out.push({ kind: "user", label: "", detail: "", use: part, input: [part] });
       continue;
     }
+    if (part.role === "system" && part.kind === "continuation") {
+      out.push({ use: part, kind: "other", label: t("System: delegated tasks finished; continuing the assignment"), detail: "", noDetails: true });
+      continue;
+    }
     if (part.role === "assistant" && part.kind === "text") {
       if (part.text.trim())
         out.push({ use: part, kind: "message", label: "", detail: part.text });
@@ -421,14 +425,14 @@ function groupActivities(activities: Activity[], t: Translator): ActivityGroup[]
   const groups: ActivityGroup[] = [];
   for (const activity of activities) {
     const last = groups[groups.length - 1];
-    if (activity.noDetails) {
+    if (activity.noDetails && activity.use?.kind !== "continuation") {
       if (last?.compound && last.activities[0].use === activity.use) {
         last.activities.push(activity);
         last.label = compoundLabel(last.activities, t);
       } else groups.push({ kind: activity.kind, label: compoundLabel([activity], t), activities: [activity], compound: true });
       continue;
     }
-    if (last && !last.compound && last.kind === activity.kind && activity.kind !== "message" && activity.kind !== "user" && activity.kind !== "task") {
+    if (last && !last.compound && last.kind === activity.kind && activity.kind !== "message" && activity.kind !== "user" && activity.kind !== "task" && !activity.noDetails && !last.activities[0].noDetails) {
       last.activities.push(activity);
       last.label = groupLabel(last.activities, t);
       continue;

@@ -25,6 +25,28 @@ public class NativeTurnPresentationTest {
         return new JSONObject().put("transcript", new JSONObject().put("parts", parts)).put("turns", turns);
     }
 
+    @Test public void systemContinuationIsAnActivityAndSeparatesFinalAnswers() throws Exception {
+        JSONObject system = new JSONObject().put("role", "system").put("kind", "continuation")
+                .put("text", "System: delegated tasks finished; continuing the assignment");
+        JSONArray parts = new JSONArray().put(part("user", "Original assignment"))
+                .put(part("assistant", "Waiting for child").put("phase", "final_answer"))
+                .put(system).put(part("assistant", "Verified final result").put("phase", "final_answer"));
+        NativeTurnPresentation value = NativeTurnPresentation.turn(parts, turn("one", 0, parts.length()));
+        assertEquals("Original assignment", value.input);
+        assertEquals("Verified final result", value.answer);
+        assertEquals(2, value.process.size());
+        NativeUi ui = new NativeUi(org.robolectric.RuntimeEnvironment.getApplication(), false, true);
+        List<NativeActivityModel.Activity> activities = NativeActivityModel.fromParts(ui, value.process, "codex");
+        assertEquals("message", activities.get(0).kind);
+        assertEquals("other", activities.get(1).kind);
+        assertTrue(activities.get(1).noDetails);
+        assertEquals("系统：委派任务已完成，继续处理原任务", activities.get(1).label);
+        assertEquals("", activities.get(1).detail);
+        List<NativeActivityModel.Group> groups = NativeActivityModel.groups(ui, activities);
+        assertEquals("系统：委派任务已完成，继续处理原任务", groups.get(1).label);
+        assertFalse(groups.get(1).compound);
+    }
+
     @Test public void unchangedTurnsReuseTheirPresentationWithoutReadingTheirParts() throws Exception {
         class CountedParts extends JSONArray {
             int reads;

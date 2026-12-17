@@ -188,8 +188,8 @@ func (a *App) delegateLocalAgent(ctx context.Context, grant agentMCPGrant, in lo
 	if err != nil {
 		return empty, err
 	}
-	// Do not hold the MCP request open to keep the child alive. The task has its
-	// own turn, deadline and cancellation; its completion never starts a turn.
+	// 子任务有独立回合、期限和取消机制；主回合在收尾前等待其结果，
+	// 子任务的完成本身不会创建新的主回合。
 	runCtx, cancel := context.WithTimeout(context.Background(), localTaskTimeout)
 	runContext := context.WithValue(runCtx, localDelegationExecutionKey{}, localDelegationExecution{
 		directory: workspace.Directory,

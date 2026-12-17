@@ -76,7 +76,11 @@ final class NativeActivityModel {
                 continue;
             }
             String kind = part.optString("kind"), text = part.optString("text");
-            if (part.optString("role").equals("assistant") && kind.equals("text")) {
+            if (part.optString("role").equals("system") && kind.equals("continuation")) {
+                Activity item = new Activity(); item.use = part; item.kind = "other";
+                item.label = ui.t("System: delegated tasks finished; continuing the assignment");
+                item.detail = ""; item.stats = ""; item.noDetails = true; activities.add(item);
+            } else if (part.optString("role").equals("assistant") && kind.equals("text")) {
                 if (!text.trim().isEmpty()) {
                     Activity item = new Activity();
                     item.use = part;
@@ -421,7 +425,7 @@ final class NativeActivityModel {
         List<Group> groups = new ArrayList<>();
         for (Activity activity : activities) {
             Group last = groups.isEmpty() ? null : groups.get(groups.size() - 1);
-            if (activity.noDetails) {
+            if (activity.noDetails && (activity.use == null || !activity.use.optString("kind").equals("continuation"))) {
                 if (last != null && last.compound && last.activities.get(0).use == activity.use) {
                     last.activities.add(activity); last.label = compoundLabel(ui, last.activities);
                 } else {
@@ -430,7 +434,7 @@ final class NativeActivityModel {
                 }
                 continue;
             }
-            if (last != null && !last.compound && last.kind.equals(activity.kind) && !activity.kind.equals("message") && !activity.kind.equals("user") && !activity.kind.equals("task")) {
+            if (last != null && !last.compound && last.kind.equals(activity.kind) && !activity.kind.equals("message") && !activity.kind.equals("user") && !activity.kind.equals("task") && !activity.noDetails && !last.activities.get(0).noDetails) {
                 last.activities.add(activity);
                 last.label = groupLabel(ui, last.kind);
             } else {

@@ -570,6 +570,10 @@ func (s *Store) codexHistoryPageWithLimit(ctx context.Context, chat chatmodel.Se
 		return chat, err
 	}
 	chat = s.codexHistorySessionContext(ctx, chat, turns, cursor, true, nil)
+	chat, err := s.projectNativePrompts(ctx, chat)
+	if err != nil {
+		return chat, err
+	}
 	if err := s.attributeTurnsContext(ctx, &chat); err != nil {
 		return chat, err
 	}

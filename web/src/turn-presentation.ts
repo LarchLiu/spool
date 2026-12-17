@@ -21,9 +21,9 @@ export function turnPresentation(parts: TranscriptPart[], running: boolean) {
     part.role === "assistant" && part.kind === "text" && !!part.text.trim();
   const isActivity = (part: TranscriptPart) =>
     part.role !== "user" &&
-    ["tool_use", "tool_result", "thinking"].includes(part.kind);
+    ["tool_use", "tool_result", "thinking", "continuation"].includes(part.kind);
   let lastUser = -1;
-  parts.forEach((part, index) => { if (part.role === "user") lastUser = index; });
+  parts.forEach((part, index) => { if (part.role === "user" || part.role === "system" && part.kind === "continuation") lastUser = index; });
   let final = parts.filter((part, index) => index > lastUser && isText(part) && part.phase === "final_answer");
   if (!final.length && !running) {
     // Older Claude/Codex sessions may lack phases: only text after the last

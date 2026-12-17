@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -156,20 +157,82 @@ func (s *Store) antigravityTurnRecords(ctx context.Context, chat string) ([]acpN
 	return records, rows.Err()
 }
 
-func antigravityBindingTurn(value acpNativeTurn, history antigravityHistorySnapshot, claims map[int64]int) (string, bool) {
+func antigravityBindingTurns(value acpNativeTurn, history antigravityHistorySnapshot, claims map[int64]int) ([]string, bool) {
 	if value.native != history.SessionID || (value.identity != history.Identity && !(value.identity == "" && value.before == -1)) || len(value.steps) == 0 {
-		return "", false
+		return nil, false
 	}
-	id := ""
+	var ids []string
 	for _, index := range value.steps {
 		step, ok := history.Steps[index]
-		if !ok || step.TurnID == "" || index <= value.before || claims[index] != 1 || id != "" && id != step.TurnID {
-			return "", false
+		user, hasUser := history.TurnSteps[step.TurnID]
+		if !ok || step.TurnID == "" || index <= value.before || claims[index] != 1 || !hasUser || user <= value.before {
+			return nil, false
 		}
-		id = step.TurnID
+		if !slices.Contains(ids, step.TurnID) {
+			ids = append(ids, step.TurnID)
+		}
 	}
-	user, ok := history.TurnSteps[id]
-	return id, ok && user > value.before
+	return ids, true
+}
+
+func antigravityBindingTurn(value acpNativeTurn, history antigravityHistorySnapshot, claims map[int64]int) (string, bool) {
+	ids, ok := antigravityBindingTurns(value, history, claims)
+	if !ok {
+		return "", false
+	}
+	return ids[0], true
+}
+
+// 合并的每个原生回合都必须有 observer 验证的消息身份；不能仅按范围吞入外部 CLI 回合。
+func groupAntigravityPromptTurns(history antigravityHistorySnapshot, records []acpNativeTurn, claims map[int64]int) []chatmodel.Turn {
+	var groups [][]string
+	counts := map[string]int{}
+	for _, record := range records {
+		if ids, ok := antigravityBindingTurns(record, history, claims); ok && len(ids) > 1 {
+			groups = append(groups, ids)
+			for _, id := range ids {
+				counts[id]++
+			}
+		}
+	}
+	ownerByNative := map[string]string{}
+	for _, ids := range groups {
+		if slices.ContainsFunc(ids, func(id string) bool { return counts[id] != 1 }) {
+			continue
+		}
+		for _, id := range ids {
+			ownerByNative[id] = ids[0]
+		}
+	}
+	if len(ownerByNative) == 0 {
+		return history.Turns
+	}
+	var out []chatmodel.Turn
+	for _, turn := range history.Turns {
+		owner := ownerByNative[turn.ID]
+		if owner == "" {
+			out = append(out, turn)
+			continue
+		}
+		if turn.NativeTurnID == "" {
+			turn.NativeTurnID = turn.ID
+		}
+		if !slices.Contains(turn.NativeTurnIDs, turn.NativeTurnID) {
+			turn.NativeTurnIDs = append(slices.Clone(turn.NativeTurnIDs), turn.NativeTurnID)
+		}
+		if len(out) > 0 && out[len(out)-1].ID == owner {
+			last := &out[len(out)-1]
+			last.Parts = append(slices.Clone(last.Parts), turn.Parts...)
+			last.NativeTurnIDs = append(slices.Clone(last.NativeTurnIDs), turn.NativeTurnIDs...)
+			last.Status, last.FinishedAt, last.Error = turn.Status, turn.FinishedAt, turn.Error
+			last.ForkMode, last.ForkMessageID = turn.ForkMode, turn.ForkMessageID
+			populateTurnContent(last)
+		} else {
+			turn.ID = owner
+			out = append(out, turn)
+		}
+	}
+	return out
 }
 
 // 内容只用于已绑定回合的落盘覆盖检查，不用于猜测归属。
@@ -190,7 +253,7 @@ func antigravityNativeCovers(native, live chatmodel.Turn, memory *acpMemoryHisto
 			continue
 		}
 		step, ok := history.Steps[index]
-		if !ok || step.TurnID != native.ID {
+		if !ok || step.TurnID != native.ID && !slices.Contains(native.NativeTurnIDs, step.TurnID) {
 			return false
 		}
 		var text strings.Builder
@@ -234,6 +297,7 @@ func (s *Store) reconcileAntigravityTransient(ctx context.Context, chat chatmode
 			counts[id]++
 		}
 	}
+	chat.Turns = groupAntigravityPromptTurns(history, records, claims)
 	memory := s.acpMemory[chat.ID]
 	current, hasCurrent := s.runtimeTurn(chat.ID)
 	var generation string
@@ -385,6 +449,16 @@ func (s *Store) reconcileAntigravityTransient(ctx context.Context, chat chatmode
 	}
 	s.mu.Unlock()
 	chat.Turns = kept
+	prompts, projectErr := nativePrompts(ctx, s.db, chat.ID)
+	if projectErr != nil {
+		return chat, false, projectErr
+	}
+	if len(prompts) > 0 {
+		matched := map[string]bool{}
+		for i := range chat.Turns {
+			projectContinuationInputs(&chat.Turns[i], prompts, matched)
+		}
+	}
 	indexChatTranscript(&chat, false)
 	if pending && !nativeView && chat.NativeHistory != nil && chat.NativeHistory.Status == "complete" {
 		chat.NativeHistory.Status = "pending"

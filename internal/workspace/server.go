@@ -1635,6 +1635,7 @@ func (a *App) runTurn(ctx context.Context, id, prompt string, emit func(agent.Ag
 	return a.executeTurn(ctx, id, prompt, turn, emit, nil, nil)
 }
 func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel.Turn, emit func(agent.AgentEvent) error, files []uploadedAttachment, writableDirectories []string) (agent.AgentResult, error) {
+	ctx = context.WithValue(ctx, agentDelegationWaitKey{}, &agentDelegationWait{})
 	chat, _ := a.store.Get(id)
 	if chat.Backend.IsACP() {
 		return a.executeACPTurn(ctx, chat, turn, emit, files, writableDirectories)
@@ -1944,7 +1945,7 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 			return finish(agent.AgentResult{}, err)
 		}
 	}
-	result, runErr := a.runner.Run(ctx, request, func(event agent.AgentEvent) error {
+	result, runErr := a.runAgentWithDelegations(ctx, request, func(event agent.AgentEvent) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
