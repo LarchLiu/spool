@@ -3,6 +3,7 @@ package agent
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"testing"
 
@@ -341,7 +342,7 @@ func TestDSHStreamRawChunksAndPartialError(t *testing.T) {
 func TestDSHStreamAttachmentWaitsForCompleteBlock(t *testing.T) {
 	chunks := dshTestJSON(
 		`{"type":"block-start","index":0,"blockType":"image"}`,
-		`{"type":"block-end","index":0,"block":{"type":"image","attachment":{"attachmentId":"opaque","name":"photo.png"}}}`,
+		`{"type":"block-end","index":0,"block":{"type":"image","attachment":{"attachmentId":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","name":"photo.png","mediaType":"image/png","bytes":12,"width":1,"height":1}}}`,
 	)
 	parts, err := dshStreamParts("a", chunks[:1])
 	if err != nil || len(parts) != 0 {
@@ -350,6 +351,40 @@ func TestDSHStreamAttachmentWaitsForCompleteBlock(t *testing.T) {
 	parts, err = dshStreamParts("a", chunks)
 	if err != nil || len(parts) != 1 || parts[0].Text != "[image] photo.png" || parts[0].ImageURL != "" || parts[0].FilePath != "" {
 		t.Fatalf("attachment err=%v parts=%+v", err, parts)
+	}
+}
+
+func TestDSHProjectionUnsupportedNativeAttachmentsRemainReadable(t *testing.T) {
+	for _, test := range []struct {
+		name, kind string
+		ref        chatmodel.AttachmentNative
+	}{
+		{"oversize-file", "file", chatmodel.AttachmentNative{ID: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Name: "large.txt", Bytes: 20 << 20}},
+		{"oversize-image", "image", chatmodel.AttachmentNative{ID: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Name: "large.png", MediaType: "image/png", Bytes: 100, Width: 6000, Height: 6000}},
+		{"image-without-dimensions", "image", chatmodel.AttachmentNative{ID: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Name: "photo.png", MediaType: "image/png", Bytes: 100}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			block, err := json.Marshal(map[string]any{"type": test.kind, "attachment": test.ref})
+			if err != nil {
+				t.Fatal(err)
+			}
+			records := []dshRecord{
+				dshTestRecord(0, "turn/start", `{"turn":0}`),
+				dshTestRecord(1, "user/message", fmt.Sprintf(`{"id":"human","role":"user","source":{"kind":"user"},"content":[%s]}`, block)),
+				dshTestRecord(2, "assistant/message", `{"turn":0,"step":0,"message":{"id":"call-message","role":"assistant","content":[{"type":"tool-call","id":"call","name":"read","arguments":"{}"}]}}`),
+				dshTestRecord(3, "tool/result", fmt.Sprintf(`{"turn":0,"step":0,"message":{"id":"result","role":"tool","toolCallId":"call","content":[%s]}}`, block)),
+				dshTestRecord(4, "assistant/message", `{"turn":0,"step":1,"message":{"id":"answer","role":"assistant","content":[{"type":"text","text":"done"}]}}`),
+				dshTestRecord(5, "turn/end", `{"turn":0,"reason":{"kind":"completed"}}`),
+			}
+			turns, parts, err := projectDSHHistory("native-session", records)
+			if err != nil || len(turns) != 1 || len(parts) != 4 || turns[0].Status != chatmodel.StatusCompleted || turns[0].Reply != "done" {
+				t.Fatalf("unsupported attachment interrupted history: err=%v turns=%+v parts=%+v", err, turns, parts)
+			}
+			want := "[" + test.kind + "] " + test.ref.Name
+			if parts[0].Text != want || parts[0].NativeAttachment != nil || parts[0].Attachment != nil || parts[2].Text != want {
+				t.Fatalf("unsupported attachment placeholder was lost or became downloadable: %+v", parts)
+			}
+		})
 	}
 }
 

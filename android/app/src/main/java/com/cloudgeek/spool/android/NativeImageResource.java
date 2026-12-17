@@ -5,19 +5,23 @@ import java.util.function.Consumer;
 
 /** One source identity for thumbnails, full previews and downloads. */
 final class NativeImageResource {
-    final String name, source, id;
+    final String name, source, downloadSource, id;
     final NativeFileData local;
-    private NativeImageResource(String name, String source, String id, NativeFileData local) {
-        this.name = name; this.source = source; this.id = id; this.local = local;
+    private NativeImageResource(String name, String source, String downloadSource, String id, NativeFileData local) {
+        this.name = name; this.source = source; this.downloadSource = downloadSource; this.id = id; this.local = local;
     }
 
     static NativeImageResource source(String name, String source) {
+        return source(name, source, "");
+    }
+
+    static NativeImageResource source(String name, String source, String downloadSource) {
         if (!NativeFileData.inlineImage(source) && !NativeFileData.allowedPath(source)) return null;
-        return new NativeImageResource(name, source, "", null);
+        return new NativeImageResource(name, source, NativeFileData.allowedPath(downloadSource) ? downloadSource : "", "", null);
     }
 
     static NativeImageResource local(String name, String id, NativeFileData data) {
-        return new NativeImageResource(name, "", id, data);
+        return new NativeImageResource(name, "", "", id, data);
     }
 
     static NativeImageResource transcript(String project, String chat, String path, String source, String name) {

@@ -238,8 +238,12 @@ func (c *dshClient) call(ctx context.Context, method string, args any, out any) 
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("DSH request rejected (%d)", resp.StatusCode)
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, dshMaxMessage+1))
-	if err != nil || len(data) > dshMaxMessage {
+	responseLimit := dshMaxMessage
+	if method == "session/attachment" {
+		responseLimit = dshMaxAttachmentResponse
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, int64(responseLimit)+1))
+	if err != nil || len(data) > responseLimit {
 		return errors.New("DSH response limit exceeded")
 	}
 	var envelope struct {

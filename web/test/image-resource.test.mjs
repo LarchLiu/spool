@@ -42,6 +42,19 @@ test("image resources retain server-provided download and relay scope", () => {
   } finally { if (previous === undefined) delete globalThis.location; else globalThis.location = previous; }
 });
 
+test("chat-scoped image resources reject another chat's thumbnail or download", () => {
+  const preview = "/api/chats/chat/attachments?id=file", download = preview + "&download=1";
+  assert.equal(imageResource("picture", preview, download, "chat").downloadURL, download);
+  assert.equal(imageResource("picture", "/api/chats/other/attachments?id=file", download, "chat"), undefined);
+  assert.equal(imageResource("picture", preview, "/api/chats/other/attachments?id=file&download=1", "chat").downloadURL, preview);
+  const html = renderToStaticMarkup(createElement(AttachmentCards, {
+    files: [{ id: "file", name: "screen.png", media_type: "image/png", preview_url: "/api/chats/other/attachments?id=file" }],
+    chatID: "chat", t: key => key, onPreview() {},
+  }));
+  assert.doesNotMatch(html, /other\/attachments/);
+  assert.match(html, /src="\/api\/chats\/chat\/attachments\?id=file"/);
+});
+
 test("missing, denied, unsupported and transport failures have distinct messages", () => {
   for (const status of [404, 410]) assert.equal(imageFailureMessage(status), "File not found");
   for (const status of [401, 403]) assert.equal(imageFailureMessage(status), "Image access denied");

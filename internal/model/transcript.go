@@ -18,18 +18,20 @@ type Part struct {
 	ClientMessageID string `json:"client_message_id,omitempty"`
 	// Pending marks a steering message its model has yet to take in. It is
 	// shown after the turn's output for now, and may still be withdrawn.
-	Pending  bool          `json:"pending,omitempty"`
-	Role     string        `json:"role"`
-	Kind     string        `json:"kind"`
-	Name     string        `json:"name,omitempty"`
-	Text     string        `json:"text"`
-	Cut      int           `json:"cut,omitempty"`
-	Model    string        `json:"model,omitempty"`
-	ImageURL string        `json:"image_url,omitempty"`
-	FilePath string        `json:"file_path,omitempty"`
-	Images   []string      `json:"images,omitempty"`
-	Voice    *VoiceMessage `json:"voice,omitempty"`
-	Tool     *ToolSummary  `json:"tool,omitempty"`
+	Pending          bool              `json:"pending,omitempty"`
+	Role             string            `json:"role"`
+	Kind             string            `json:"kind"`
+	Name             string            `json:"name,omitempty"`
+	Text             string            `json:"text"`
+	Cut              int               `json:"cut,omitempty"`
+	Model            string            `json:"model,omitempty"`
+	ImageURL         string            `json:"image_url,omitempty"`
+	FilePath         string            `json:"file_path,omitempty"`
+	Attachment       *Attachment       `json:"attachment,omitempty"`
+	NativeAttachment *AttachmentNative `json:"-"`
+	Images           []string          `json:"images,omitempty"`
+	Voice            *VoiceMessage     `json:"voice,omitempty"`
+	Tool             *ToolSummary      `json:"tool,omitempty"`
 	// Native is what the provider itself said about a tool call. It never
 	// leaves the server: clients receive it through Tool.
 	Native *ToolNative `json:"-"`

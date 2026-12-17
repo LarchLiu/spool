@@ -35,6 +35,12 @@ func (r *Runner) DSHHistory(ctx context.Context, id string) (DSHHistory, error) 
 	}
 	return r.DSH.History(ctx, id)
 }
+func (r *Runner) DSHAttachment(ctx context.Context, id, partID, cwd string) (chatmodel.Part, []byte, error) {
+	if r.DSH == nil {
+		return chatmodel.Part{}, nil, errors.New("DSH adapter is unavailable")
+	}
+	return r.DSH.Attachment(ctx, id, partID, cwd)
+}
 func (r *Runner) DSHConfigCatalog(ctx context.Context, cwd string, settings ...chatmodel.AgentConfigSettings) ([]chatmodel.AgentConfigOption, error) {
 	if r.DSH == nil {
 		return nil, errors.New("DSH adapter is unavailable")

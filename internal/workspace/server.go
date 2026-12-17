@@ -880,9 +880,15 @@ func (a *App) chatRoute(w http.ResponseWriter, r *http.Request, id authIdentity,
 		if !isBrowserMediaAction(r, action) && !requireClientBackend(w, r, meta.Backend) {
 			return
 		}
-		if meta.Backend == chatmodel.BackendDSH && (action == "agent" || action == "agent/config") {
-			a.dshAgentResponse(w, r, id, meta, action)
-			return
+		if meta.Backend == chatmodel.BackendDSH {
+			if action == "agent" || action == "agent/config" {
+				a.dshAgentResponse(w, r, id, meta, action)
+				return
+			}
+			if action == "attachments" && (r.Method == http.MethodGet || r.Method == http.MethodHead) && strings.HasPrefix(r.URL.Query().Get("id"), "dsh:") {
+				a.dshAttachmentResponse(w, r, meta)
+				return
+			}
 		}
 	}
 	chat, ok := a.accessibleChatContext(r.Context(), id.User.ID, chatID)
@@ -1694,6 +1700,9 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 				inputCount := max(0, min(terminal.InputEnd-terminal.PartStart, len(terminal.Parts)))
 				terminal.Parts = append(append([]chatmodel.Part(nil), terminal.Parts[:inputCount]...), result.Parts...)
 				for i := inputCount; i < len(terminal.Parts); i++ {
+					if chat.Backend == chatmodel.BackendDSH {
+						decorateDSHAttachment(id, &terminal.Parts[i])
+					}
 					if toolPart(terminal.Parts[i]) {
 						terminal.Parts[i].Tool = summarizeTool(terminal.Parts[i])
 					}
@@ -1948,6 +1957,11 @@ func (a *App) executeTurn(ctx context.Context, id, prompt string, turn chatmodel
 			if err := a.store.setTurnNativeSession(id, turn.ID, event.SessionID, event.WorkingDirectory); err != nil {
 				return err
 			}
+		}
+		if event.Part != nil && chat.Backend == chatmodel.BackendDSH {
+			part := *event.Part
+			decorateDSHAttachment(id, &part)
+			event.Part = &part
 		}
 		var replacement *chatmodel.Session
 		if event.Type == "history" && chat.Backend == chatmodel.BackendDSH {

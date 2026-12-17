@@ -901,6 +901,20 @@ test("partial 或未知 Agent 状态按不支持处理，正常空聊天渲染�
   }
 });
 
+test("DeepSeek Harness media follows catalog capabilities until connected, then follows the session", () => {
+  const backend = "deepseek-harness";
+  const catalogWithMedia = { capabilities: { media: true } };
+  const catalogWithoutMedia = { capabilities: { media: false } };
+  assert.equal(agentControl(backend, undefined, "media", catalogWithMedia), true);
+  assert.equal(agentControl(backend, undefined, "media", catalogWithoutMedia), false);
+  for (const status of ["not_prepared", "native_history", "auth_required", "unavailable", "disconnected", "ready"]) {
+    assert.equal(agentControl(backend, { status, connected: false, capabilities: { media: false } }, "media", catalogWithMedia), true);
+    assert.equal(agentControl(backend, { status, connected: false, capabilities: { media: true } }, "media", catalogWithoutMedia), false);
+  }
+  assert.equal(agentControl(backend, { status: "ready", connected: true, capabilities: { media: true } }, "media", catalogWithoutMedia), true);
+  assert.equal(agentControl(backend, { status: "ready", connected: true, capabilities: { media: false } }, "media", catalogWithMedia), false);
+});
+
 test("ACP media 能力在未准备与原生历史占位时回退目录，已连接后以会话实测为准，禁用粘贴不吞事件", () => {
   const catalogWithMedia = { capabilities: { media: true } };
   const catalogWithoutMedia = { capabilities: { media: false } };

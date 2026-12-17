@@ -339,13 +339,20 @@ final class NativeWikiQuestions extends NativeFloatingWindow {
             for(int i=0;i<attachments.length();i++){
                 JSONObject file=attachments.optJSONObject(i);if(file==null||file.optString("id").isEmpty())continue;
                 String name=file.optString("name"),media=file.optString("media_type");
-                NativeImageResource resource=NativeImageResource.source(name,NativeFileData.attachmentPath(chatID,file.optString("id")));
+                NativeImageResource resource=NativeImageResource.source(name,NativeFileData.attachmentAction(chatID,file,"image"),NativeFileData.attachmentAction(chatID,file,"download"));
                 result.add(sentFile(file.optString("id"),name,media,file.optString("excerpt"),resource));
             }
         }else for(int i=exchange.start;i<exchange.inputEnd;i++){
             JSONObject part=parts.optJSONObject(i);if(part==null||!part.optString("role").equals("user"))continue;
+            JSONObject file=part.optJSONObject("attachment");
+            if(file!=null&&!file.optString("id").trim().isEmpty()&&!chatID.isEmpty()){
+                String name=file.optString("name"),media=file.optString("media_type");
+                NativeImageResource resource=NativeImageResource.source(name,NativeFileData.attachmentAction(chatID,file,"image"),NativeFileData.attachmentAction(chatID,file,"download"));
+                result.add(sentFile(file.optString("id"),name,media,file.optString("excerpt"),resource));
+                continue;
+            }
             String kind=part.optString("kind"),name=part.optString("name"),source=part.optString("image_url"),filePath=part.optString("file_path");
-            if(!kind.equals("image")&&!kind.equals("context"))continue;
+            if(!kind.equals("image")&&!kind.equals("context")&&!kind.equals("file"))continue;
             String media=NativeFileData.imageType(name);NativeImageResource resource=null;
             if(kind.equals("image")&&NativeFileData.inlineImage(source)){
                 if(name.isEmpty())name="image";media=source.substring(5,source.indexOf(';'));resource=NativeImageResource.source(name,source);

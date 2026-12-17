@@ -26,20 +26,24 @@ type dshFixtureStream struct {
 	id, session string
 }
 type dshFixture struct {
-	t             *testing.T
-	server        *httptest.Server
-	mu            sync.Mutex
-	writes        sync.Mutex
-	streams       map[string]dshFixtureStream
-	records       map[string][]dshRecord
-	cwd           string
-	requests      []string
-	args          []map[string]json.RawMessage
-	promptMode    string
-	promptRecords func(string, int64, string) []dshRecord
-	pending       map[string]bool
-	sockets       []*websocket.Conn
-	eventResults  chan map[string]json.RawMessage
+	t              *testing.T
+	server         *httptest.Server
+	mu             sync.Mutex
+	writes         sync.Mutex
+	streams        map[string]dshFixtureStream
+	records        map[string][]dshRecord
+	cwd            string
+	requests       []string
+	args           []map[string]json.RawMessage
+	promptMode     string
+	uploads        map[string]dshFixtureUpload
+	uploadFailure  bool
+	uploadStarted  chan struct{}
+	selectedModels map[string]string
+	promptRecords  func(string, int64, string) []dshRecord
+	pending        map[string]bool
+	sockets        []*websocket.Conn
+	eventResults   chan map[string]json.RawMessage
 }
 
 func newDSHFixture(t *testing.T) *dshFixture {
@@ -155,6 +159,10 @@ func (f *dshFixture) serve(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "cookie", 403)
 		return
 	}
+	if r.URL.Path == "/api/session/uploadFileBinary" {
+		f.serveAttachmentUpload(w, r)
+		return
+	}
 	if r.URL.Path == "/api/remote.mux" {
 		socket, err := websocket.Accept(w, r, nil)
 		if err != nil {
@@ -242,6 +250,11 @@ func (f *dshFixture) serve(w http.ResponseWriter, r *http.Request) {
 	switch envelope.Method {
 	case "models/catalog":
 		value = map[string]any{"default": map[string]any{"provider": "fixture", "model": "first"}, "groups": []any{map[string]any{"id": "fixture", "name": "Fixture", "models": []any{map[string]any{"id": "first", "name": "First", "reasoning": map[string]any{"defaultEffort": "medium", "efforts": []any{map[string]any{"id": "medium", "name": "Medium"}, map[string]any{"id": "high", "name": "High"}}}}, map[string]any{"id": "second", "name": "Second"}}}}}
+	case "session/attachment":
+		value = f.fixtureImageRead(id, request["attachment"])
+		if value == nil {
+			failure = map[string]any{"code": "not-found", "message": "image missing"}
+		}
 	case "permissionPresets/catalog":
 		value = map[string]any{"options": []any{map[string]any{"value": "read-only", "name": "Read only"}, map[string]any{"value": "workspace-write", "name": "Workspace write"}, map[string]any{"value": "auto", "name": "Auto"}}, "defaultPreset": "workspace-write"}
 	case "session/projections":
@@ -259,6 +272,12 @@ func (f *dshFixture) serve(w http.ResponseWriter, r *http.Request) {
 		f.mu.Unlock()
 		value = map[string]any{"cursor": len(records) - 1, "active": true, "running": running, "queue": []any{}, "pendingInput": []any{}}
 	case "session/selectModel":
+		f.mu.Lock()
+		if f.selectedModels == nil {
+			f.selectedModels = make(map[string]string)
+		}
+		f.selectedModels[id] = text("model")
+		f.mu.Unlock()
 		value = map[string]any{"selected": map[string]any{"provider": text("provider"), "model": text("model"), "reasoningEffort": text("reasoningEffort")}}
 	case "permissionPresets/set":
 		value = map[string]any{"currentValue": text("preset")}
@@ -271,6 +290,22 @@ func (f *dshFixture) serve(w http.ResponseWriter, r *http.Request) {
 		f.pending[id] = mode == "pending" || mode == "tools"
 		f.mu.Unlock()
 		rpc, _ := json.Marshal(map[string]any{"id": "input-" + id, "role": "user", "source": map[string]any{"kind": "user", "rpcId": text("requestId")}, "content": []any{map[string]any{"type": "text", "text": "hello"}}})
+		if content := f.nativeUploadedContent(id, request["content"]); len(content) > 0 {
+			f.mu.Lock()
+			textOnly := f.selectedModels[id] == "second"
+			f.mu.Unlock()
+			if textOnly {
+				for _, block := range content {
+					if item, ok := block.(map[string]any); ok && item["type"] == "image" {
+						failure = map[string]any{"code": "session/attachment-invalid", "message": "Model does not support image input", "details": map[string]any{"reason": "MODEL_DOES_NOT_SUPPORT_IMAGES"}}
+					}
+				}
+				if failure != nil {
+					break
+				}
+			}
+			rpc, _ = json.Marshal(map[string]any{"id": "input-" + id, "role": "user", "source": map[string]any{"kind": "user", "rpcId": text("requestId")}, "content": content})
+		}
 		records := []dshRecord{dshTestRecord(start, "turn/start", `{"turn":0}`), dshTestRecord(start+1, "user/message", string(rpc))}
 		if mode == "context" {
 			records = append(records, dshTestRecord(start+2, "user/message", `{"id":"injected","role":"user","source":{"kind":"context"},"content":[{"type":"text","text":"<system-reminder>session, skills and time</system-reminder>"}]}`))
@@ -327,7 +362,7 @@ func (f *dshFixture) runner(t *testing.T) *DSHRunner {
 	binary, _ := os.Executable()
 	r.ConfigureDSH(binary, "")
 	done := make(chan struct{})
-	r.host = &dshHost{client: client, clientID: "generation-1", done: done, control: agentProcessControl{stop: func() error { close(done); return nil }}}
+	r.host = &dshHost{client: client, clientID: "generation-1", home: f.cwd, done: done, control: agentProcessControl{stop: func() error { close(done); return nil }}}
 	r.hostBinary = binary
 	r.connection = client.ctx
 	t.Cleanup(func() {
@@ -497,7 +532,7 @@ func TestDSHRunnerCompletesNativeTurnAndHistory(t *testing.T) {
 	if err != nil || history.Status != "available" || len(history.Turns) != 1 || len(history.Parts) != 3 {
 		t.Fatalf("history=%+v err=%v", history, err)
 	}
-	if history.Turns[0].Prompt != "hello" || strings.Contains(history.Turns[0].Prompt, "system-reminder") || history.Version != "1:4:projection:2" {
+	if history.Turns[0].Prompt != "hello" || strings.Contains(history.Turns[0].Prompt, "system-reminder") || history.Version != "1:4:projection:"+dshHistoryProjectionVersion {
 		t.Fatalf("history includes context or has a stale projection version: %+v", history)
 	}
 	if len(events) < 3 || events[0].Type != "session" {
@@ -688,13 +723,41 @@ func TestDSHInstalledCLI(t *testing.T) {
 	var modelCalls int
 	var modelMu sync.Mutex
 	var askQuestion bool
+	var modelUserInputs []string
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
-		_, _ = io.Copy(io.Discard, request.Body)
+		body, _ := io.ReadAll(request.Body)
 		request.Body.Close()
+		var payload struct {
+			Messages []struct {
+				Role    string          `json:"role"`
+				Content json.RawMessage `json:"content"`
+			} `json:"messages"`
+		}
+		_ = json.Unmarshal(body, &payload)
 		modelMu.Lock()
+		questionInput := false
+		for _, message := range payload.Messages {
+			if message.Role != "user" {
+				continue
+			}
+			modelUserInputs = append(modelUserInputs, string(message.Content))
+			var blocks []struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			}
+			if json.Unmarshal(message.Content, &blocks) == nil {
+				for _, block := range blocks {
+					if block.Type == "text" && block.Text == "Ask the test question" {
+						questionInput = true
+					}
+				}
+			}
+		}
 		modelCalls++
-		question := askQuestion
-		askQuestion = false
+		question := askQuestion && questionInput
+		if question {
+			askQuestion = false
+		}
 		modelMu.Unlock()
 		w.Header().Set("Content-Type", "text/event-stream")
 		if question {
@@ -725,7 +788,8 @@ func TestDSHInstalledCLI(t *testing.T) {
 	defer r.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
-	if _, err := r.Catalog(ctx); err != nil {
+	catalog, err := r.Catalog(ctx)
+	if err != nil {
 		t.Fatal(err)
 	}
 	state, err := r.Prepare(ctx, AgentRequest{ChatID: chatmodel.NewID(), Backend: chatmodel.BackendDSH, WorkingDirectory: filepath.Join(root, "workspace")})
@@ -775,5 +839,89 @@ func TestDSHInstalledCLI(t *testing.T) {
 	}
 	if !answered || result.Text != "local fixture reply" {
 		t.Fatalf("question answered=%v text=%q", answered, result.Text)
+	}
+	var nativeAttachments []struct{ sessionID, partID, kind string }
+	for _, prompt := range []string{"Inspect the synthetic attachments", ""} {
+		t.Run(fmt.Sprintf("attachments-text=%t", prompt != ""), func(t *testing.T) {
+			image := dshTestAttachment(t, "photo.png", "image/png", dshTestPNG(t))
+			file := dshTestAttachment(t, "notes.txt", "text/plain", []byte("synthetic notes"))
+			file.Name = "notes?.txt" // 通过上传元数据测试规范化，不创建 Windows 非法磁盘文件名。
+			files := []chatmodel.AgentAttachment{image, file}
+			modelMu.Lock()
+			before := len(modelUserInputs)
+			modelMu.Unlock()
+			result, err := r.Run(ctx, AgentRequest{ChatID: chatmodel.NewID(), TurnID: chatmodel.NewID(), Backend: chatmodel.BackendDSH, WorkingDirectory: filepath.Join(root, "workspace"), Prompt: prompt, Files: files, Attachments: files}, nil)
+			if err != nil {
+				t.Fatal("installed native attachment turn", err)
+			}
+			history, err := r.History(ctx, result.SessionID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var attachments []chatmodel.Part
+			for _, part := range history.Parts {
+				if part.Role == "user" && part.NativeAttachment != nil {
+					attachments = append(attachments, part)
+				}
+			}
+			if len(attachments) != 2 || attachments[0].Kind != "image" || attachments[1].Kind != "file" {
+				t.Fatalf("native attachment order %+v", attachments)
+			}
+			for _, part := range attachments {
+				nativeAttachments = append(nativeAttachments, struct{ sessionID, partID, kind string }{result.SessionID, part.ID, part.Kind})
+				loaded, data, err := r.Attachment(ctx, result.SessionID, part.ID, filepath.Join(root, "workspace"))
+				if err != nil || loaded.ID != part.ID || len(data) == 0 {
+					t.Fatalf("installed attachment read: %v", err)
+				}
+				if part.Kind == "file" && string(data) != "synthetic notes" {
+					t.Fatal("native file bytes changed")
+				}
+			}
+			modelMu.Lock()
+			inputs := append([]string(nil), modelUserInputs[before:]...)
+			modelMu.Unlock()
+			visible := strings.Join(inputs, "\n")
+			if !strings.Contains(visible, `"image"`) || !strings.Contains(visible, "notes_.txt") {
+				t.Fatal("native model request did not receive image and file handle")
+			}
+		})
+	}
+	t.Run("text-only-model", func(t *testing.T) {
+		file := dshTestAttachment(t, "photo.png", "image/png", dshTestPNG(t))
+		modelID := ""
+		for _, entry := range catalog.Models {
+			var selection []string
+			if json.Unmarshal([]byte(entry.Model), &selection) == nil && len(selection) == 2 && selection[1] == "deepseek-v4-pro" {
+				modelID = entry.Model
+				break
+			}
+		}
+		if modelID == "" {
+			t.Skip("installed catalog does not expose the built-in text-only model")
+		}
+		model, _ := json.Marshal(modelID)
+		result, err := r.Run(ctx, AgentRequest{ChatID: chatmodel.NewID(), TurnID: chatmodel.NewID(), Backend: chatmodel.BackendDSH, WorkingDirectory: filepath.Join(root, "workspace"), Files: []chatmodel.AgentAttachment{file}, ConfigOptions: chatmodel.AgentConfigSettings{"model": model}}, nil)
+		if err == nil || !strings.Contains(err.Error(), "does not support image input") {
+			t.Fatalf("native text-only admission: %v", err)
+		}
+		history, err := r.History(ctx, result.SessionID)
+		if err != nil || len(history.Parts) != 0 || len(history.Turns) != 0 {
+			t.Fatalf("rejected image persisted: parts=%d turns=%d err=%v", len(history.Parts), len(history.Turns), err)
+		}
+	})
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	restarted := NewDSHRunner()
+	restarted.ConfigureDSH(binary, "")
+	defer restarted.Close()
+	for _, ref := range nativeAttachments {
+		_, data, err := restarted.Attachment(ctx, ref.sessionID, ref.partID, filepath.Join(root, "workspace"))
+		if err != nil || len(data) == 0 {
+			t.Fatalf("attachment after Host restart: %v", err)
+		}
+		if ref.kind == "file" && string(data) != "synthetic notes" {
+			t.Fatal("file changed after Host restart")
+		}
 	}
 }

@@ -97,6 +97,7 @@ export function WikiQuestionWindow({
   const [preview, setPreview] = useState<{
     file: Attachment;
     url: string;
+    chatID?: string;
   } | null>(null);
   const draftEpoch = useRef(0),
     preparing = useRef(false);
@@ -554,7 +555,7 @@ export function WikiQuestionWindow({
                   files={message.files}
                   chatID={chat!.id}
                   t={t}
-                  onPreview={(file, url) => setPreview({ file, url })}
+                  onPreview={(file, url) => setPreview({ file, url, chatID: chat!.id })}
                 />
               )}
               {message.role === "user" ? (

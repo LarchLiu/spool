@@ -35,6 +35,12 @@ final class NativeFileData {
         return "/api/chats/" + Uri.encode(chatID) + "/attachments?id=" + Uri.encode(fileID);
     }
 
+    static String attachmentAction(String chatID, JSONObject file, String mode) {
+        String fallback = attachmentPath(chatID, file.optString("id"));
+        String address = file.optString(mode.equals("download") ? "download_url" : "preview_url");
+        return allowedPath(address) && address.startsWith("/api/chats/" + Uri.encode(chatID) + "/attachments?") ? address : fallback;
+    }
+
     static String projectPath(String project, String path, String mode) {
         return filePath(project, "", path, mode);
     }
@@ -68,7 +74,9 @@ final class NativeFileData {
             java.util.Set<String> keys = uri.getQueryParameterNames();
             for (String key : keys) if (uri.getQueryParameters(key).size() != 1) return false;
             if (uri.getPath().endsWith("/attachments"))
-                return keys.equals(java.util.Set.of("id")) && !uri.getQueryParameter("id").isEmpty();
+                return keys.contains("id") && java.util.Set.of("id", "download").containsAll(keys)
+                        && !uri.getQueryParameter("id").isEmpty()
+                        && (!keys.contains("download") || "1".equals(uri.getQueryParameter("download")));
             if (!keys.contains("path") || uri.getQueryParameter("path").isEmpty()) return false;
             if (!java.util.Set.of("path", "image", "download", "workspace").containsAll(keys)) return false;
             if (keys.contains("image") && keys.contains("download")) return false;

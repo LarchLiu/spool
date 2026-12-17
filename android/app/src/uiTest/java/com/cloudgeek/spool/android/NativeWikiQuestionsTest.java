@@ -253,6 +253,46 @@ public class NativeWikiQuestionsTest {
             window.close();
         }
     }
+    @Test public void nativeAttachmentOnlyHistoryKeepsScopedPreviewAndDownloadCards() throws Exception {
+        try (var controller = Robolectric.buildActivity(Activity.class).setup()) {
+            JSONObject conversation = ready();
+            String base = "/api/chats/conversation-123/attachments?id=dsh%3A";
+            JSONObject document = json("id", "dsh:document", "name", "native.txt", "media_type", "text/plain", "size", 42,
+                    "preview_url", base + "document", "download_url", base + "document&download=1");
+            JSONObject picture = json("id", "dsh:picture", "name", "native.png", "media_type", "image/png", "size", 42,
+                    "preview_url", base + "picture", "download_url", base + "picture&download=1");
+            JSONArray parts = new JSONArray().put(json("role", "user", "kind", "file", "attachment", document))
+                    .put(json("role", "assistant", "kind", "text", "text", "Document response"))
+                    .put(json("role", "user", "kind", "image", "attachment", picture))
+                    .put(json("role", "assistant", "kind", "text", "text", "Image response"))
+                    .put(json("role", "user", "kind", "file", "name", "legacy.txt", "file_path", "/work/legacy.txt"))
+                    .put(json("role", "assistant", "kind", "text", "text", "Legacy response"));
+            NativeChatState.put(conversation, "transcript", json("parts", parts));
+            NativeChatState.put(conversation, "turns", new JSONArray().put(json("id", "native-turn", "part_start", 0, "part_end", parts.length(), "attachments", new JSONArray())));
+            String original = parts.toString();
+            NativeWikiQuestions window = new NativeWikiQuestions(new NativeUi(controller.get(), false, "en"), "/api/project-plugins/project-123/wiki",
+                    (path, done) -> done.done(path.contains("/permissions?") ? permissions() : path.contains("/agents?") ? agents() : conversation, null),
+                    (path, body, done) -> done.done(conversation, null), link -> {});
+            List<String> loaded = new ArrayList<>(); List<NativeImageResource> opened = new ArrayList<>(); List<Boolean> imageActions = new ArrayList<>();
+            window.attachmentAssets(new NativeWikiQuestions.Assets() {
+                public void load(NativeImageResource resource, ImageView target) { loaded.add(resource.source); }
+                public void open(NativeImageResource resource, boolean image) { opened.add(resource); imageActions.add(image); }
+            });
+            controller.get().setContentView(window); window.bind("index.md", "Overview", "version-1");
+            window.editor.setText("Load native history"); window.send.performClick(); layout(window, 390);
+            List<NativeAttachmentCard> cards = views(window.log, NativeAttachmentCard.class); assertEquals(3, cards.size());
+            assertNotNull(text(window.log, "native.txt")); assertNotNull(text(window.log, "legacy.txt"));
+            assertNotNull(text(window.log, "Document response")); assertNotNull(text(window.log, "Image response"));
+            assertEquals(List.of(base + "picture"), loaded);
+            for (NativeAttachmentCard card : cards) { assertNull(card.remove); assertTrue(card.getHeight() > 0); card.open.performClick(); }
+            assertEquals(List.of(false, true, false), imageActions);
+            assertEquals(base + "document", opened.get(0).source); assertEquals(base + "document&download=1", opened.get(0).downloadSource);
+            assertEquals(base + "picture", opened.get(1).source); assertEquals(base + "picture&download=1", opened.get(1).downloadSource);
+            assertEquals("/api/chats/conversation-123/file?path=%2Fwork%2Flegacy.txt&download=1", opened.get(2).source);
+            assertEquals(original, parts.toString()); window.close();
+        }
+    }
+
     @Test public void attachmentOnlyQuestionsAndProviderFilesKeepTheirCardsWithoutToolOutput() throws Exception {
         try(var controller=Robolectric.buildActivity(Activity.class).setup()){
             JSONObject conversation=ready();

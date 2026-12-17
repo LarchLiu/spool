@@ -284,14 +284,17 @@ func (r *DSHRunner) Snapshot(id string) *chatmodel.AgentState {
 	return state
 }
 func dshCapabilities() chatmodel.AgentCapabilities {
-	return chatmodel.AgentCapabilities{Config: true, ConfigCatalog: true, Resume: true, Rename: true}
+	return chatmodel.AgentCapabilities{Config: true, ConfigCatalog: true, Resume: true, Rename: true, Media: true}
 }
 func validateDSHRequest(q AgentRequest) error {
 	if q.Backend != chatmodel.BackendDSH || !chatmodel.ValidID(q.ChatID) {
 		return errors.New("invalid DSH chat")
 	}
-	if q.StageReadOnly || q.SummaryOnly || q.NotesOnly || q.ReapAfterTurn || q.SystemPrompt != "" || q.MeetingReceiver != "" || len(q.Attachments) > 0 || len(q.Files) > 0 || len(q.WritableDirectories) > 0 || q.MCP != nil || len(q.Library.MCPs) > 0 || len(q.Library.Skills) > 0 {
+	if q.StageReadOnly || q.SummaryOnly || q.NotesOnly || q.ReapAfterTurn || q.SystemPrompt != "" || q.MeetingReceiver != "" || len(q.WritableDirectories) > 0 || q.MCP != nil || len(q.Library.MCPs) > 0 || len(q.Library.Skills) > 0 {
 		return errors.New("DSH does not support this input or isolation requirement")
+	}
+	if err := validateDSHAttachments(q); err != nil {
+		return err
 	}
 	if q.Model != "" || q.ReasoningEffort != "" || q.PermissionMode != "" {
 		return errors.New("DSH requires dynamic configuration options")
@@ -419,6 +422,7 @@ func (r *DSHRunner) prepare(ctx context.Context, q AgentRequest, chat *dshChat, 
 	return stream, opening, nil
 }
 func (r *DSHRunner) Prepare(ctx context.Context, q AgentRequest) (*chatmodel.AgentState, error) {
+	q.prepareOnly = true
 	chat, ctx, release, err := r.reserve(ctx, q)
 	if err != nil {
 		return nil, err
@@ -530,6 +534,10 @@ func (r *DSHRunner) Run(ctx context.Context, q AgentRequest, emit func(AgentEven
 		return result, err
 	}
 	defer release()
+	uploads, err := readDSHAttachments(q)
+	if err != nil {
+		return result, err
+	}
 	h, unref, err := r.acquire(ctx)
 	if err != nil {
 		return result, err
@@ -590,11 +598,19 @@ func (r *DSHRunner) Run(ctx context.Context, q AgentRequest, emit func(AgentEven
 		}
 		result.AgentState = r.Snapshot(q.ChatID)
 	}()
+	content, err := dshPromptContent(ctx, c, id, q.Prompt, uploads)
+	if err != nil {
+		return result, err
+	}
+	if err = q.checkBeforeTranscript(ctx); err != nil {
+		return result, err
+	}
+	// rc.3 的图片模型能力由原生 prompt 准入按实际生效模型校验；拒绝时不重发。
 	attempted = true
 	var receipt struct {
 		Accepted bool `json:"accepted"`
 	}
-	if err = c.call(ctx, "session/prompt", dshArgs(map[string]any{"requestId": requestID, "sessionId": id, "mode": "queue", "content": []any{map[string]any{"type": "text", "text": q.Prompt}}}), &receipt); err != nil {
+	if err = c.call(ctx, "session/prompt", dshArgs(map[string]any{"requestId": requestID, "sessionId": id, "mode": "queue", "content": content}), &receipt); err != nil {
 		return result, err
 	}
 	if !receipt.Accepted {

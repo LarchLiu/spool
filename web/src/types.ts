@@ -230,9 +230,10 @@ export type TranscriptPart = {
   pending?: boolean;
   phase?: "commentary" | "final_answer";
   role: "user" | "assistant" | "tool";
-  kind: "text" | "thinking" | "tool_use" | "tool_result" | "context" | "image";
+  kind: "text" | "thinking" | "tool_use" | "tool_result" | "context" | "image" | "file";
   image_url?: string;
   file_path?: string;
+  attachment?: Attachment;
   images?: string[];
   name?: string;
   text: string;

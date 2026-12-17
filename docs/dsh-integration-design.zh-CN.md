@@ -133,6 +133,9 @@ rc.3 的 `$events.ready` 仅提供 clientId 和 `host.home`，没有完整版本
 | MCP 按需加载 | 不具备新版契约 | 插件可选；加载状态属于当前 Agent |
 | 会话自动续跑 | 无该组件 | experimental，可选且默认关闭 |
 | rewind | 不开放 | 实验组件已移除，不开放 |
+| 图片与通用文件附件 | 原生支持；图片上传可返回 receipt | 原生支持；Spool 已接通上传、发送和历史读取 |
+
+附件还已按固定标签核对 `0.2.0-rc.2`、`0.2.2-rc.5`、`0.2.3-alpha.4`：三者都支持 PNG／JPEG／WebP／GIF 和通用文件；0.2.0 的图片直接内联到 prompt，通用文件使用上传 receipt，图片读取使用 `attachmentId`，而后期 0.2 的图片上传也可返回 receipt，读取改为完整引用。这些是源码契约证据，不代表 Spool 已完成对应版本的运行适配或实机验收。
 
 该矩阵是已核对的上游差异，不是当前 Spool 功能开关表。完整／截点 fork 与 side 分别门控；即便某方法名两版都存在，也必须确认新增参数的语义，防止旧版忽略后执行另一种操作。
 
@@ -231,8 +234,10 @@ CUA 的默认 30 秒审批超时属于挂载 `ui-cua` 的 Web／Desktop 组合�
 - `permissionPresets/catalog` 本机旧版返回 read-only、workspace-write、danger-full-access，默认 workspace-write；这些只是该配置的目录证据。rc.3 已核对的原生写入接口是 `permissionPresets/set`，参数为 `args.request = {sessionId, preset}`，返回 `{currentValue}`；仅接受当前 Host 持有的 live session，离线历史不能直接修改。读取 `permissions` projection 确认当前值；`custom` 只表示现有组合，不作为可选项，`auto` 仅在对应 integration 存活时可选且不能当未来会话默认值。旧版的写入方法另行核对，不能据新版推断。原生 `/permission <preset>` 是命令路径，只有档案确认等价且命令可用时才作为明确选定的适配方式，不在写入结果未知时自动切换重试。
 - DSH permission preset 不映射为 Claude bypassPermissions／Codex fullAccess，也不被视为满足 Spool 强制隔离工作流。未知旧选择明确失效，不自动提高权限。
 - `commands/list` 与 `commands/execute` 处理真实原生命令，`skills/list` 单独发现。命令目录与执行在实际 session 作用域；未知命令不转普通 prompt，不把所有 slash command 当 Skill。
-- 原生内容协议支持的图片／附件按当前模型、MIME、大小、上传／持久引用和权限契约分别验证；仅在完整验证后发布公共 media=true。
-- `session/attachment` 的原生权限范围不能证明图片属于目标 chat。Spool 必须验证附件引用来自该可读 session 的真实事件，只代理允许的引用；不提供任意附件 ID 查询入口。
+- 当前 rc.3 接线发布公共 `media=true`，接受图片与通用文件，保持 Spool 的最多 6 个、单个 4 MiB、合计 16 MiB 限制；PNG／JPEG／WebP／GIF 图片另有 2500 万像素限制。图片能力由原生 `session/prompt` 准入按实际生效模型的 `inputModalities` 核验，已知 text-only 模型会在持久化消息前明确拒绝，Spool 原样报告错误且不重发；普通文件不依赖图片能力。rc.3 的 `models/catalog` 不公开此字段，内置 DeepSeek adapter 也没有注册 `llm/discoverModels`，因此不猜测模型白名单、不把目录缺字段等同于不支持，也不读取私有配置补造能力。未知能力沿用 DSH 的原生准入规则。
+- 图片与通用文件统一经认证的 `POST /api/session/uploadFileBinary` 上传原始字节，再把该 session 的 receipt 按原顺序提交给 `session/prompt`；普通文件省略 `mediaType`。图片由 DSH 归一化，GIF 仅保留首帧；通用文件保留原始字节，名字沿用原生跨平台规范化结果。所有成员先完成本地预检，失败不发送 prompt，结果不确定不自动重发。普通文件由 DSH 提供只读文件句柄供模型工具读取，不代表原生解析 PDF／Office 等任意格式。
+- `session/attachment` 的原生权限范围不能证明图片属于目标 chat。Spool 的附件资源路由只接受该 chat 的 transcript part ID；在同一 Host generation 的完整原生历史中确认引用和目录归属后，才代理图片读取。普通文件没有按引用的原生 Remote 下载接口，因此仅在钉住的 rc.3 adapter 内使用经核对的本地 storage codec，从同一 Host 的固定启动环境（`DSH_HOME`）与 `ready.host.home` 的 OS home 解析存储根，通过 `os.OpenRoot` 读取精确对象，响应前校验大小、摘要与文件身份。不接受客户端提交的原生 ID 或 host path，也不保存另一份附件正文。
+- 公开历史使用 `Part.attachment` 的名称、MIME、大小及 chat-scoped 预览／下载 URL，下载 URL 携带 `download=1`；原生引用和 DSH 存储路径不下发。原生历史资源读取允许最多 16 MiB（图片 HTTP 响应另预留 base64 与 JSON 开销），不套用新上传的单个 4 MiB 限制；超出读取大小、像素或元数据范围的既有附件保留文本占位，不阻断历史或续聊。Desktop、Web/PWA 和 Android 复用既有附件卡与 `media` 门控，并按当前 chat 校验预览／下载地址。
 - ASR 后文本继续走普通文本路径；原生音频、额外目录、任意系统提示等在独立验证前不开放。
 
 ## 10. MCP、Code Mode 与 Library

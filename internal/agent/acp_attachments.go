@@ -1,22 +1,12 @@
 package agent
 
 import (
-	"bytes"
 	"encoding/base64"
 	"errors"
-	"image"
-	_ "image/gif"
-	_ "image/jpeg"
-	_ "image/png"
-	"io"
-	"net/http"
 	"net/url"
-	"os"
 	"path/filepath"
 	"strings"
 	"unicode"
-
-	_ "golang.org/x/image/webp"
 
 	chatmodel "spool/internal/model"
 	"spool/sdk/acp"
@@ -88,42 +78,10 @@ func acpFileURI(path string) string {
 	return (&url.URL{Scheme: "file", Path: slashed}).String()
 }
 
-func validateSafeImageBytes(claimedType string, data []byte) (string, error) {
-	if len(data) == 0 || len(data) > acpMaxAttachmentBytes {
-		return "", errors.New("ACP image attachment must be nonempty and at most 4 MB; no message was sent")
-	}
-	detected := http.DetectContentType(data)
-	if !strings.HasPrefix(detected, "image/") && !strings.HasPrefix(claimedType, "image/") {
-		return "", errors.New("ACP image attachment has invalid content type; no message was sent")
-	}
-	config, format, err := image.DecodeConfig(bytes.NewReader(data))
-	if err != nil || config.Width <= 0 || config.Height <= 0 || int64(config.Width)*int64(config.Height) > acpMaxImagePixels {
-		return "", errors.New("Images must be valid PNG, JPEG, GIF or WebP, up to 25 megapixels")
-	}
-	switch format {
-	case "png", "jpeg", "gif", "webp":
-		return "image/" + format, nil
-	default:
-		return "", errors.New("Images must be valid PNG, JPEG, GIF or WebP, up to 25 megapixels")
-	}
-}
-
 func readACPImageAttachment(file chatmodel.AgentAttachment) (string, []byte, error) {
-	lstat, err := os.Lstat(file.Path)
-	if err != nil || !lstat.Mode().IsRegular() {
-		return "", nil, errors.New("ACP image attachment is unavailable; no message was sent")
-	}
-	f, err := os.Open(file.Path)
+	data, err := readAgentAttachment(file)
 	if err != nil {
-		return "", nil, errors.New("ACP image attachment is unavailable; no message was sent")
-	}
-	defer f.Close()
-	if fstat, err := f.Stat(); err != nil || !fstat.Mode().IsRegular() || !os.SameFile(lstat, fstat) {
-		return "", nil, errors.New("ACP image attachment is unavailable; no message was sent")
-	}
-	data, err := io.ReadAll(io.LimitReader(f, acpMaxAttachmentBytes+1))
-	if err != nil {
-		return "", nil, errors.New("ACP image attachment could not be read; no message was sent")
+		return "", nil, err
 	}
 	mediaType, err := validateSafeImageBytes(file.MediaType, data)
 	if err != nil {

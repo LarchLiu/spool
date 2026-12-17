@@ -72,7 +72,7 @@ func (r *Registry) refreshDSH(ctx context.Context, info AgentInfo) error {
 			info.Catalog = catalog
 			info.DiscoveryState = "ready"
 			info.LastSuccessAt = time.Now().UnixMilli()
-			info.Capabilities = &chatmodel.AgentCapabilities{Config: true, ConfigCatalog: true, Resume: true, Rename: true}
+			info.Capabilities = &chatmodel.AgentCapabilities{Config: true, ConfigCatalog: true, Resume: true, Rename: true, Media: true}
 		}
 	}
 	if err != nil {
@@ -194,6 +194,9 @@ func (s *Store) projectDSHHistory(chat chatmodel.Session, native agent.DSHHistor
 		return chat, errors.New("DSH history source is incomplete")
 	}
 	native.Parts = ownedParts(native.Parts)
+	for i := range native.Parts {
+		decorateDSHAttachment(chat.ID, &native.Parts[i])
+	}
 	native.Turns = append([]chatmodel.Turn{}, native.Turns...)
 	for i := range native.Turns {
 		turn := &native.Turns[i]
@@ -292,7 +295,7 @@ func (a *App) validateDSHInput(chat chatmodel.Session, input messageInput, optio
 	if err := chatmodel.ValidateAgentConfigOptions(options); err != nil {
 		return agentInputError{err: err}
 	}
-	if chat.ProjectPlugin != "" || chat.AutomationChat || chat.OriginKind == localAgentOrigin || len(input.writableDirectories) > 0 || len(input.KanbanThreadIDs) > 0 || len(chat.KanbanThreadIDs) > 0 || len(input.MCPServers) > 0 || input.Delivery == "steer" || len(input.files) > 0 {
+	if chat.ProjectPlugin != "" || chat.AutomationChat || chat.OriginKind == localAgentOrigin || len(input.writableDirectories) > 0 || len(input.KanbanThreadIDs) > 0 || len(chat.KanbanThreadIDs) > 0 || len(input.MCPServers) > 0 || input.Delivery == "steer" {
 		return agentInputError{err: errors.New("DeepSeek Harness does not support this input or workflow")}
 	}
 	if chatmodel.ParseSlashCommand(input.Message) != nil {

@@ -1,4 +1,5 @@
-import { appURL } from "./app-path";
+import { appBasePath, appURL } from "./app-path";
+import { imageSource } from "./image-source";
 import type { Attachment } from "./types";
 
 export type DraftAttachment = Attachment & { file: File };
@@ -73,11 +74,28 @@ export function validateAttachments(files: { size: number }[]): string | null {
   return null;
 }
 
+function attachmentSource(chatID: string, file: Attachment, address?: string): string | undefined {
+  if (!address) return;
+  const source = imageSource(address, chatID || undefined);
+  if (!source) return;
+  if (source.startsWith("data:") || source.startsWith("blob:")) return source;
+  if (!chatID) return;
+  const base = appBasePath();
+  const canonical = base !== "/" && source.startsWith(base) ? "/" + source.slice(base.length) : source;
+  const path = new URL(canonical, "http://spool.invalid").pathname;
+  const chat = `/api/chats/${encodeURIComponent(chatID)}`;
+  if (path === `${chat}/attachments` || file.file_path && path === `${chat}/file`) return source;
+}
+
 export function attachmentURL(chatID: string, file: Attachment): string {
-  return appURL(
-    file.preview_url ||
-      `/api/chats/${encodeURIComponent(chatID)}/attachments?id=${encodeURIComponent(file.id)}`,
-  );
+  return attachmentSource(chatID, file, file.preview_url) ||
+    (chatID && file.id?.trim()
+      ? appURL(`/api/chats/${encodeURIComponent(chatID)}/attachments?id=${encodeURIComponent(file.id)}`)
+      : "");
+}
+
+export function attachmentDownloadURL(chatID: string, file: Attachment): string {
+  return attachmentSource(chatID, file, file.download_url) || attachmentURL(chatID, file);
 }
 
 export function releaseAttachments(files: DraftAttachment[]) {

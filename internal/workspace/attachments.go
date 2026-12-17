@@ -71,6 +71,10 @@ func validateAttachment(name, claimedType string, data []byte) (uploadedAttachme
 }
 
 func (a *App) attachmentResponse(w http.ResponseWriter, r *http.Request, chat chatmodel.Session) {
+	if chat.Backend == chatmodel.BackendDSH && strings.HasPrefix(r.URL.Query().Get("id"), "dsh:") {
+		a.dshAttachmentResponse(w, r, chat)
+		return
+	}
 	id := r.URL.Query().Get("id")
 	a.filesMu.Lock()
 	file, ok := a.uploads[id]

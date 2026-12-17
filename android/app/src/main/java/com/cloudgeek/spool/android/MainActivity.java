@@ -4566,18 +4566,31 @@ public final class MainActivity extends Activity {
             for (int i = 0; i < files.length(); i++) {
                 JSONObject file = at(files, i);
                 if (ownerChat.isEmpty() || file.optString("id").isEmpty()) continue;
-                String path = NativeFileData.attachmentPath(ownerChat, file.optString("id"));
+                String path = NativeFileData.attachmentAction(ownerChat, file, "image");
+                String downloadPath = NativeFileData.attachmentAction(ownerChat, file, "download");
                 String name = file.optString("name"), media = file.optString("media_type");
-                NativeImageResource resource = NativeImageResource.source(name, path);
+                NativeImageResource resource = NativeImageResource.source(name, path, downloadPath);
                 items.add(new NativeAttachmentCards.Item(file.optString("id"), name, media, file.optString("excerpt"), "remote:" + path,
                         () -> { if (current.getAsBoolean()) {
-                            if (NativeFileData.image(media)) previewImage(resource); else downloadFile(path, name);
+                            if (NativeFileData.image(media)) previewImage(resource); else downloadFile(downloadPath, name);
                         } }, image -> { if (resource != null) resource.load(fileImages, image, Math.min(512, dp(120)), null); }));
             }
         } else {
             for (int i = start; i < end; i++) {
                 JSONObject part = at(parts, i);
                 if (!part.optString("role").equals("user")) continue;
+                JSONObject file = part.optJSONObject("attachment");
+                if (file != null && !ownerChat.isEmpty() && !file.optString("id").isEmpty()) {
+                    String name = file.optString("name"), media = file.optString("media_type");
+                    String path = NativeFileData.attachmentAction(ownerChat, file, "image");
+                    String downloadPath = NativeFileData.attachmentAction(ownerChat, file, "download");
+                    NativeImageResource resource = NativeImageResource.source(name, path, downloadPath);
+                    items.add(new NativeAttachmentCards.Item(file.optString("id"), name, media, file.optString("excerpt"), "remote:" + path,
+                            () -> { if (current.getAsBoolean()) {
+                                if (NativeFileData.image(media) && resource != null) previewImage(resource); else downloadFile(downloadPath, name);
+                            } }, image -> { if (resource != null) resource.load(fileImages, image, Math.min(512, dp(120)), null); }));
+                    continue;
+                }
                 String source = part.optString("image_url"), name = part.optString("name", "image");
                 if ((part.optString("kind").equals("context") || part.optString("kind").equals("image") && !NativeFileData.inlineImage(source)) && !part.optString("name").isEmpty()) {
                     String filePath = part.optString("file_path");
@@ -8463,7 +8476,7 @@ public final class MainActivity extends Activity {
                 public void open(NativeImageResource resource, boolean image) {
                     if (projectPluginWindow != reader || !reader.isShowing()) return;
                     if (image) previewImage(resource);
-                    else downloadFile(resource.source, resource.name);
+                    else downloadFile(resource.downloadSource.isEmpty() ? resource.source : resource.downloadSource, resource.name);
                 }
             };
         }
@@ -8548,6 +8561,7 @@ public final class MainActivity extends Activity {
         final Client captured = client;
         NativeImagePreview preview = showImagePreview(resource.name, () -> {
             if (resource.local == null && !NativeFileData.inlineImage(resource.source) && !NativeFileData.toolImagePath(resource.source)) {
+                if (!resource.downloadSource.isEmpty()) { downloadFile(resource.downloadSource, resource.name); return; }
                 Uri uri = Uri.parse(resource.source);
                 if (uri.getPath().endsWith("/file")) {
                     Uri.Builder original = uri.buildUpon().clearQuery();

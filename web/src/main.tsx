@@ -829,6 +829,7 @@ function App() {
   const [preview, setPreview] = useState<{
     file: Attachment;
     url: string;
+    chatID?: string;
   } | null>(null);
   const localFileContext = useMemo(
     () => ({
@@ -839,6 +840,7 @@ function App() {
       previewImage: (name: string, url: string) => setPreview({
         file: { id: url, name, media_type: "image/unknown", size: 0 },
         url,
+        chatID: fileChatID || undefined,
       }),
     }),
     [project, fileChatID, openLocalFile, meetingNotes],
@@ -3795,7 +3797,7 @@ function App() {
                             files={turnFiles}
                             chatID={chat.id}
                             t={t}
-                            onPreview={(file, url) => setPreview({ file, url })}
+                            onPreview={(file, url) => setPreview({ file, url, chatID: chat.id })}
                           />
                         )}
                         {userVoice ? (
@@ -3886,7 +3888,7 @@ function App() {
                       (value.turnID === turn.id || (!chat.turns.some(item => item.id === value.turnID) && turn === chat.turns.at(-1)))
                     ).map(value => <div className="user-row local-delivery" key={value.id}>
                       <div className="user-message">
-                        {!!value.files.length && <AttachmentCards files={value.files} chatID={chat.id} t={t} onPreview={(file, url) => setPreview({ file, url })} />}
+                        {!!value.files.length && <AttachmentCards files={value.files} chatID={chat.id} t={t} onPreview={(file, url) => setPreview({ file, url, chatID: chat.id })} />}
                         {value.voice ? (
                           <VoiceMessageBubble voice={value.voice} text={value.message} t={t} transcribing={value.status === "sending" && !value.message.trim()} />
                         ) : (
@@ -4386,6 +4388,7 @@ function App() {
         <ImagePreview
           file={preview.file}
           url={preview.url}
+          chatID={preview.chatID}
           t={t}
           onClose={() => setPreview(null)}
         />

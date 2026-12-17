@@ -128,6 +128,41 @@ public class MainActivityTranscriptTest {
         }
     }
 
+    @Test public void attachmentOnlyDSHHistoryRendersCardsAndDownloadsOriginalAttachments() throws Exception {
+        for (String kind : new String[]{"image", "file"}) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true, false)) {
+            JSONObject page = chat();
+            String name = kind.equals("image") ? "native.png" : "native.txt";
+            String previewPath = "/api/chats/chat-one/attachments?id=dsh%3Anative", downloadPath = previewPath + "&download=1";
+            JSONObject attachment = new JSONObject().put("id", "dsh:native").put("name", name)
+                    .put("media_type", kind.equals("image") ? "image/png" : "text/plain").put("size", 42)
+                    .put("preview_url", previewPath).put("download_url", downloadPath);
+            JSONArray parts = new JSONArray().put(new JSONObject().put("role", "user").put("kind", kind).put("attachment", attachment))
+                    .put(new JSONObject().put("role", "assistant").put("kind", "text").put("phase", "final_answer").put("text", "Native response"));
+            JSONObject turn = page.getJSONArray("turns").getJSONObject(0);
+            turn.put("part_start", 0).put("input_end", 1).put("part_end", parts.length()).put("attachments", new JSONArray()).put("backend", "dsh");
+            page.put("backend", "dsh").put("turns", new JSONArray().put(turn)).getJSONObject("transcript").put("parts", parts);
+            List<Runnable> jobs = new ArrayList<>();
+            h.set("fileImages", new NativeImages(jobs::add, path -> { throw new AssertionError("The scoped thumbnail is queued, not fetched by this test"); }));
+            String original = parts.toString(); show(h, page);
+            List<NativeUserRow> users = views(h.get("historyContent"), NativeUserRow.class);
+            assertEquals(1, users.size()); NativeUserRow row = users.get(0);
+            assertEquals(View.VISIBLE, row.getVisibility()); assertTrue(row.getHeight() > 0);
+            assertNotNull(row.attachments); assertEquals(1, row.attachments.getChildCount());
+            NativeAttachmentCard card = (NativeAttachmentCard) row.attachments.getChildAt(0);
+            assertTrue(card.getWidth() > 0); assertTrue(card.getHeight() > 0);
+            if (kind.equals("file")) assertNotNull(text(card, name)); else assertEquals(1, jobs.size());
+            card.open.performClick();
+            if (kind.equals("image")) {
+                NativeImagePreview preview = h.get("imagePreview"); assertNotNull(preview);
+                assertEquals("Preview " + name, preview.content.getContentDescription());
+                preview.content.download.performClick();
+            }
+            Object pending = h.get("pendingDownload"); assertNotNull(pending);
+            assertEquals(downloadPath, ReflectionHelpers.<String>getField(pending, "path"));
+            assertEquals(original, parts.toString());
+        }
+    }
+
     @Test public void toolImageFileURLsUseDecodedLocalPathsForThumbnailsAndPreview() throws Exception {
         try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true, false)) {
             android.graphics.Bitmap bitmap = android.graphics.Bitmap.createBitmap(16, 8, android.graphics.Bitmap.Config.ARGB_8888);

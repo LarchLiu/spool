@@ -36,7 +36,7 @@ var errDSHPartialStream = errors.New("partial DeepSeek Harness assistant stream"
 const dshMaxSafeInteger int64 = 1<<53 - 1
 
 // 同一原生日志的可见正文发生变化时递增，使客户端丢弃旧视图。
-const dshHistoryProjectionVersion = "2"
+const dshHistoryProjectionVersion = "3"
 
 type dshMessage struct {
 	ID         string            `json:"id"`
@@ -393,16 +393,13 @@ func dshMessageParts(sessionID string, event dshEvent, message dshMessage) ([]ch
 
 func dshBlockPart(raw json.RawMessage) (chatmodel.Part, error) {
 	var block struct {
-		Type       string  `json:"type"`
-		Text       *string `json:"text"`
-		Thinking   *string `json:"thinking"`
-		ID         string  `json:"id"`
-		Name       string  `json:"name"`
-		Arguments  *string `json:"arguments"`
-		Attachment struct {
-			ID   string `json:"attachmentId"`
-			Name string `json:"name"`
-		} `json:"attachment"`
+		Type       string                     `json:"type"`
+		Text       *string                    `json:"text"`
+		Thinking   *string                    `json:"thinking"`
+		ID         string                     `json:"id"`
+		Name       string                     `json:"name"`
+		Arguments  *string                    `json:"arguments"`
+		Attachment chatmodel.AttachmentNative `json:"attachment"`
 	}
 	if err := json.Unmarshal(raw, &block); err != nil {
 		return chatmodel.Part{}, err
@@ -431,8 +428,17 @@ func dshBlockPart(raw json.RawMessage) (chatmodel.Part, error) {
 		if block.Attachment.ID == "" {
 			return part, errors.New("attachment block lacks durable identity")
 		}
-		// References are opaque IDs, never host paths or browser URLs. The
-		// attachment endpoint belongs to the host, so retain a readable marker.
+		// 既有原生附件超出代理读取能力时保留文本占位，不阻断历史或后续回合。
+		if validateDSHNativeAttachment(block.Type, block.Attachment) == nil {
+			// 原生引用只留在服务端；Workspace 按 chat 授权生成公开资源 URL。
+			ref := block.Attachment
+			part.NativeAttachment = &ref
+			mediaType := ref.MediaType
+			if block.Type == "file" {
+				mediaType = "application/octet-stream"
+			}
+			part.Attachment = &chatmodel.Attachment{Name: ref.Name, MediaType: mediaType, Size: int(ref.Bytes)}
+		}
 		part.Name = block.Attachment.Name
 		part.Text = "[" + block.Type + "]"
 		if part.Name != "" {

@@ -94,6 +94,64 @@ public class NativeAttachmentsTest {
         assertThrows(java.io.IOException.class, () -> NativeFileData.inline("data:image/png;base64,%%%"));
     }
 
+    @Test public void transcriptAttachmentMetadataUsesScopedUrlsWithoutMutatingHistory() throws Exception {
+        String chatID = "chat/id", id = "stable part?id";
+        String path = "/api/chats/chat%2Fid/attachments?id=stable%20part%3Fid";
+        for (String media : new String[] {"image/png", "text/plain"}) {
+            JSONObject file = new JSONObject().put("id", id).put("name", "附件").put("media_type", media).put("size", 42)
+                    .put("preview_url", path).put("download_url", path);
+            JSONObject part = new JSONObject().put("role", "user").put("kind", media.startsWith("image/") ? "image" : "file")
+                    .put("attachment", file).put("image_url", "data:image/png;base64,AQID").put("file_path", "/tmp/legacy.png");
+            String original = part.toString();
+            assertEquals(path, NativeFileData.attachmentAction(chatID, part.getJSONObject("attachment"), "image"));
+            assertEquals(path, NativeFileData.attachmentAction(chatID, part.getJSONObject("attachment"), "download"));
+            assertTrue(NativeFileData.allowedPath(path));
+            assertEquals(original, part.toString());
+            assertFalse(file.has("file_path"));
+            file.remove("preview_url"); file.remove("download_url");
+            assertEquals(path, NativeFileData.attachmentAction(chatID, file, "image"));
+            assertEquals(path, NativeFileData.attachmentAction(chatID, file, "download"));
+            for (String forbidden : new String[] {"https://example.com/attachment", "/api/chats/other/attachments?id=file", "/api/chats/chat%2Fid/file?path=legacy&image=1"}) {
+                file.put("preview_url", forbidden).put("download_url", forbidden);
+                assertEquals(path, NativeFileData.attachmentAction(chatID, file, "image"));
+                assertEquals(path, NativeFileData.attachmentAction(chatID, file, "download"));
+            }
+        }
+    }
+
+    @Test public void nativeAttachmentDownloadsKeepTheirExplicitModeAndRejectUntrustedQueries() throws Exception {
+        String chat = "chat/id", preview = "/api/chats/chat%2Fid/attachments?id=dsh%3Afile", download = preview + "&download=1";
+        JSONObject file = new JSONObject().put("id", "dsh:file").put("name", "screen.png").put("preview_url", preview).put("download_url", download);
+        assertTrue(NativeFileData.allowedPath(download));
+        assertEquals(preview, NativeFileData.attachmentAction(chat, file, "image"));
+        assertEquals(download, NativeFileData.attachmentAction(chat, file, "download"));
+        NativeImageResource resource = NativeImageResource.source("screen.png", preview, download);
+        assertEquals(preview, resource.source); assertEquals(download, resource.downloadSource);
+        for (String invalid : new String[]{download + "&download=1", preview + "&download=0", preview + "&download=", download + "&redirect=1", download + "#fragment", preview + "&id=other"}) {
+            assertFalse(invalid, NativeFileData.allowedPath(invalid));
+            file.put("download_url", invalid);
+            assertEquals(preview, NativeFileData.attachmentAction(chat, file, "download"));
+        }
+        file.put("download_url", "/api/chats/other/attachments?id=dsh%3Afile&download=1");
+        assertEquals(preview, NativeFileData.attachmentAction(chat, file, "download"));
+    }
+
+    @Test public void attachmentOnlyHistoryHasContentOnlyForValidUserAttachmentIdentities() throws Exception {
+        JSONArray empty = new JSONArray();
+        for (String kind : new String[]{"image", "file"}) {
+            JSONObject part = new JSONObject().put("role", "user").put("kind", kind).put("attachment", new JSONObject().put("id", "dsh:file"));
+            JSONArray parts = new JSONArray().put(part);
+            assertTrue(NativeUserRow.hasContent("", empty, parts, 0, 1));
+            assertFalse(NativeUserRow.hasContent("", empty, parts, 1, 1));
+            part.put("role", "assistant"); assertFalse(NativeUserRow.hasContent("", empty, parts, 0, 1));
+            part.put("role", "user");
+            for (String invalid : new String[]{"", " \t"}) {
+                part.getJSONObject("attachment").put("id", invalid);
+                assertFalse(NativeUserRow.hasContent("", empty, parts, 0, 1));
+            }
+        }
+    }
+
     @Test public void imageLoadingCoalescesCachesScopesAndNeverRequestsAnArbitraryUrl() throws Exception {
         byte[] png = picture();
         List<Runnable> jobs = new ArrayList<>();

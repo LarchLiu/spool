@@ -8,7 +8,9 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -26,6 +28,7 @@ type dshHost struct {
 	startup    *url.URL // 含 token，只留在服务端内存，不写诊断。
 	client     *dshClient
 	clientID   string
+	home       string // 同一 Host 的启动环境与 OS home 解析出的 DSH 存储根，仅供服务端使用。
 	once       sync.Once
 	closeErr   error
 	eventsDone chan struct{}
@@ -68,6 +71,13 @@ func dshBinary(override string) (string, error) {
 func startDSHHost(ctx context.Context, binary, home string) (*dshHost, error) {
 	// 进程寿命由共享 Host 管理，启动请求结束不能终止其他聊天。
 	cmd := dshCommand(context.Background(), binary, home, dshHostArgs...)
+	// 固定启动目录与实际继承环境，后续相对 DSH_HOME 解析不受进程状态变化影响。
+	var err error
+	cmd.Dir, err = os.Getwd()
+	if err != nil {
+		return nil, errors.New("DSH host working directory is unavailable")
+	}
+	cmd.Env = cmd.Environ()
 	cmd.WaitDelay = 2 * time.Second
 	control, err := configureDSHCommand(cmd)
 	if err != nil {
@@ -162,6 +172,9 @@ func (h *dshHost) connect(ctx context.Context) (*dshStream, error) {
 	var ready struct {
 		Type     string `json:"type"`
 		ClientID string `json:"clientId"`
+		Host     struct {
+			Home string `json:"home"`
+		} `json:"host"`
 	}
 	if err = events.next(ctx, &ready); err != nil || ready.Type != "ready" || !validDSHID(ready.ClientID) {
 		events.close()
@@ -169,8 +182,44 @@ func (h *dshHost) connect(ctx context.Context) (*dshStream, error) {
 		return nil, errors.New("DSH event generation is not ready")
 	}
 	h.client, h.clientID = client, ready.ClientID
+	h.home = dshAttachmentHome(h.cmd, ready.Host.Home)
 	return events, nil
 }
+
+// rc.3 的 ready.host.home 是 OS home，不是 DSH_HOME；原生存储另按启动环境解析。
+func dshAttachmentHome(cmd *exec.Cmd, userHome string) string {
+	if cmd == nil || !filepath.IsAbs(userHome) {
+		return ""
+	}
+	home := ""
+	for _, entry := range cmd.Environ() {
+		key, value, ok := strings.Cut(entry, "=")
+		if ok && (key == "DSH_HOME" || runtime.GOOS == "windows" && strings.EqualFold(key, "DSH_HOME")) {
+			home = value
+		}
+	}
+	home = strings.TrimSpace(home)
+	if home == "" {
+		home = filepath.Join(userHome, ".dsh")
+	}
+	if home == "~" {
+		home = userHome
+	} else if strings.HasPrefix(home, "~/") || strings.HasPrefix(home, "~\\") {
+		home = filepath.Join(userHome, home[2:])
+	}
+	if !filepath.IsAbs(home) {
+		if !filepath.IsAbs(cmd.Dir) {
+			return ""
+		}
+		home = filepath.Join(cmd.Dir, home)
+	}
+	home, err := filepath.Abs(home)
+	if err != nil || strings.ContainsAny(home, "\x00\r\n") {
+		return ""
+	}
+	return home
+}
+
 func (h *dshHost) Close() error {
 	h.once.Do(func() {
 		if h.client != nil {

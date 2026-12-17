@@ -8,7 +8,7 @@ import {
 import { Download, FileCode2, FileText, X } from "lucide-react";
 import type { Attachment } from "./types";
 import type { Translator } from "./i18n";
-import { attachmentURL } from "./attachment-selection.js";
+import { attachmentDownloadURL, attachmentURL } from "./attachment-selection.js";
 import { LocalFileContext } from "./local-file-context.js";
 import { imageResource } from "./image-resource";
 import { ResourceImage } from "./resource-image";
@@ -35,7 +35,8 @@ export function AttachmentCards({
       {files.map((file) => {
         const image = file.media_type.startsWith("image/");
         const url = attachmentURL(chatID, file);
-        const resource = image ? imageResource(file.name, url) : undefined;
+        const resource = image ? imageResource(file.name, url, undefined, chatID || undefined) : undefined;
+        const downloadURL = attachmentDownloadURL(chatID, file);
         const code = /\.(json|go|rs|ts|tsx|js|py|yaml|yml|toml)$/i.test(
           file.name,
         );
@@ -105,7 +106,7 @@ export function AttachmentCards({
             ) : (
               <a
                 className="attachment-open"
-                href={url}
+                href={downloadURL || undefined}
                 download={file.name}
                 title={t("Download {name}", { name: file.name })}
               >
@@ -132,11 +133,13 @@ export function AttachmentCards({
 export function ImagePreview({
   file,
   url,
+  chatID,
   t,
   onClose,
 }: {
   file: Attachment;
   url: string;
+  chatID?: string;
   t: Translator;
   onClose: () => void;
 }) {
@@ -149,7 +152,10 @@ export function ImagePreview({
     url: string;
     picture: HTMLImageElement;
   } | null>(null);
-  const resource = imageResource(file.name, url, file.download_url);
+  const downloadURL = file.download_url && chatID
+    ? attachmentDownloadURL(chatID, { ...file, preview_url: url })
+    : file.download_url;
+  const resource = imageResource(file.name, url, downloadURL, chatID);
   const picture =
     loaded?.url === resource?.url && loaded?.picture === mounted
       ? mounted

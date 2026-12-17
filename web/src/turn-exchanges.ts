@@ -33,6 +33,7 @@ export function turnExchanges(parts: readonly TranscriptPart[]): TurnExchange[] 
 export function exchangeFiles(parts: readonly TranscriptPart[], turnID: string, chatID: string, start: number): Attachment[] {
   return parts.flatMap((part, index) => {
     if (part.role !== "user") return [];
+    if (part.attachment?.id?.trim()) return [{ ...part.attachment }];
     if (part.kind === "image" && part.image_url) return [{
       id: `${turnID}-image-${start + index}`, name: part.name || "image",
       media_type: part.image_url.slice(5, part.image_url.indexOf(";")),
