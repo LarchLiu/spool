@@ -2053,4 +2053,120 @@ public class NativeAgentConfigTest {
             assertNotNull(prepareResults.get(0));
         }
     }
+
+    @Test @Config(shadows = {MainActivityGoalTest.ShadowClient.class, MainActivityGoalTest.ShadowSeq.class})
+    @GraphicsMode(GraphicsMode.Mode.NATIVE) @LooperMode(LooperMode.Mode.PAUSED)
+    public void connectedThinkingDragKeepsSliderMountedDuringRemoteSave() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            JSONObject option = thinkingOption();
+            JSONObject state = new JSONObject("{status:'ready',connected:true,capabilities:{config:true}}")
+                    .put("config_options", new JSONArray().put(option));
+            h.<JSONObject>get("chat").put("agent_state", state); catalogAgent(h, false);
+            h.<View>get("modelButton").performClick();
+            NativeAgentModelMenu menu = h.get("modelMenu");
+            NativeReasoningSlider slider = views(menu, NativeReasoningSlider.class).get(0);
+            android.view.ViewParent parent = slider.getParent();
+            int[] detachments = {0};
+            slider.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+                public void onViewAttachedToWindow(View view) {}
+                public void onViewDetachedFromWindow(View view) { detachments[0]++; }
+            });
+            layout(menu, 320);
+            long down = android.os.SystemClock.uptimeMillis();
+            float start = slider.getPaddingLeft(), travel = slider.getWidth() - start - slider.getPaddingRight();
+            android.view.MotionEvent press = android.view.MotionEvent.obtain(down, down, android.view.MotionEvent.ACTION_DOWN,
+                    start + travel / 2f, slider.getHeight() / 2f, 0);
+            android.view.MotionEvent move = android.view.MotionEvent.obtain(down, down + 20, android.view.MotionEvent.ACTION_MOVE,
+                    start + travel, slider.getHeight() / 2f, 0);
+            android.view.MotionEvent up = android.view.MotionEvent.obtain(down, down + 40, android.view.MotionEvent.ACTION_UP,
+                    start + travel, slider.getHeight() / 2f, 0);
+            try {
+                assertTrue(slider.dispatchTouchEvent(press));
+                assertTrue(slider.dispatchTouchEvent(move));
+                assertSame(slider, views(menu, NativeReasoningSlider.class).get(0));
+                assertSame(parent, slider.getParent());
+                assertTrue(texts(menu).contains("Saving…"));
+                slider.dispatchTouchEvent(up);
+            } finally {
+                press.recycle(); move.recycle(); up.recycle();
+            }
+            JSONObject updated = NativeChatState.copy(state);
+            updated.getJSONArray("config_options").getJSONObject(0).put("current_value", "teal");
+            MainActivityGoalTest.ShadowClient.response = response(updated);
+            h.io.run();
+            assertEquals(0, detachments[0]);
+            assertSame(slider, views(menu, NativeReasoningSlider.class).get(0));
+            assertSame(parent, slider.getParent());
+            assertEquals(2, slider.getProgress());
+            assertTrue(slider.isEnabled());
+            assertFalse(texts(menu).contains("Saving…"));
+            assertTrue(texts(menu).contains("Deep"));
+            assertTrue(h.<NativePopover>get("modelPopover").isShowing());
+            JSONObject payload = new JSONObject(MainActivityGoalTest.ShadowClient.calls.get(0).get(2));
+            assertEquals("teal", payload.getJSONObject("config_options").getString("actual/thought"));
+        }
+    }
+
+    @Test public void reasoningSliderReleaseAfterParentRemovalDoesNotCrashAndUnlocksPreviousParent() {
+        NativeUi ui = new NativeUi(RuntimeEnvironment.getApplication(), false, "en");
+        List<Boolean> disallowHistory = new ArrayList<>();
+        android.widget.LinearLayout parent = new android.widget.LinearLayout(ui.context) {
+            @Override public void requestDisallowInterceptTouchEvent(boolean disallowIntercept) {
+                disallowHistory.add(disallowIntercept);
+                super.requestDisallowInterceptTouchEvent(disallowIntercept);
+            }
+        };
+        parent.setOrientation(android.widget.LinearLayout.VERTICAL);
+        NativeReasoningSlider slider = NativeReasoningSlider.addSection(ui, parent, "Low", "Reasoning level", "", "Less", "More", 3, 0, true, progress -> {
+            parent.removeAllViews();
+            return null;
+        });
+        layout(parent, 320);
+        long down = android.os.SystemClock.uptimeMillis();
+        float start = slider.getPaddingLeft(), travel = slider.getWidth() - start - slider.getPaddingRight();
+        android.view.MotionEvent press = android.view.MotionEvent.obtain(down, down, android.view.MotionEvent.ACTION_DOWN,
+                start, slider.getHeight() / 2f, 0);
+        android.view.MotionEvent move = android.view.MotionEvent.obtain(down, down + 20, android.view.MotionEvent.ACTION_MOVE,
+                start + travel, slider.getHeight() / 2f, 0);
+        android.view.MotionEvent up = android.view.MotionEvent.obtain(down, down + 40, android.view.MotionEvent.ACTION_UP,
+                start + travel, slider.getHeight() / 2f, 0);
+        try {
+            assertTrue(slider.dispatchTouchEvent(press));
+            assertTrue(disallowHistory.contains(Boolean.TRUE));
+            assertTrue(slider.dispatchTouchEvent(move));
+            assertNull(slider.getParent());
+            assertTrue(slider.dispatchTouchEvent(up));
+        } finally {
+            press.recycle(); move.recycle(); up.recycle();
+        }
+        assertEquals(Boolean.FALSE, disallowHistory.get(disallowHistory.size() - 1));
+    }
+
+    @Test public void nativeModelMenuSliderDragWhenChangeTriggersRebindDoesNotCrash() throws Exception {
+        NativeUi ui = new NativeUi(RuntimeEnvironment.getApplication(), false, "en");
+        JSONArray agents = new JSONArray("[{backend:'codex',installed:true,enabled:true,catalog:{models:[{model:'gpt-5',displayName:'GPT-5',supportedReasoningEfforts:[{reasoningEffort:'low'},{reasoningEffort:'medium'},{reasoningEffort:'high'}]}]}}]");
+        NativeModelSelection initial = new NativeModelSelection("codex", "gpt-5", "low");
+        NativeAgentModelMenu[] holder = new NativeAgentModelMenu[1];
+        holder[0] = new NativeAgentModelMenu(ui, agents, initial, "codex", next -> holder[0].bind(initial));
+        NativeAgentModelMenu menu = holder[0];
+        NativeReasoningSlider slider = views(menu, NativeReasoningSlider.class).get(0);
+        layout(menu, 320);
+        long down = android.os.SystemClock.uptimeMillis();
+        float start = slider.getPaddingLeft(), travel = slider.getWidth() - start - slider.getPaddingRight();
+        android.view.MotionEvent press = android.view.MotionEvent.obtain(down, down, android.view.MotionEvent.ACTION_DOWN,
+                start, slider.getHeight() / 2f, 0);
+        android.view.MotionEvent move = android.view.MotionEvent.obtain(down, down + 20, android.view.MotionEvent.ACTION_MOVE,
+                start + travel, slider.getHeight() / 2f, 0);
+        android.view.MotionEvent up = android.view.MotionEvent.obtain(down, down + 40, android.view.MotionEvent.ACTION_UP,
+                start + travel, slider.getHeight() / 2f, 0);
+        try {
+            assertTrue(slider.dispatchTouchEvent(press));
+            assertTrue(slider.dispatchTouchEvent(move));
+            assertNull(slider.getParent());
+            assertTrue(slider.dispatchTouchEvent(up));
+        } finally {
+            press.recycle(); move.recycle(); up.recycle();
+        }
+        assertEquals(0, views(menu, NativeReasoningSlider.class).get(0).getProgress());
+    }
 }

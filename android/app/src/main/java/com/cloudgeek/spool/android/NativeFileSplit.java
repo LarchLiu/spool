@@ -50,7 +50,7 @@ final class NativeFileSplit extends ViewGroup {
                 gestures.onTouchEvent(event);
                 switch (event.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN:
-                        getParent().requestDisallowInterceptTouchEvent(true);
+                        if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
                         startY = event.getRawY(); startFraction = current(); dragging = true; invalidate(); return true;
                     case MotionEvent.ACTION_MOVE:
                         if (dragging) update(startFraction + (event.getRawY() - startY) / Math.max(1, NativeFileSplit.this.getHeight() - ui.dp(8)));

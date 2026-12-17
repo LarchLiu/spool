@@ -53,7 +53,7 @@ class NativeFloatingWindow extends FrameLayout {
             float x, y; Bounds initial;
             public boolean onTouch(View target, MotionEvent event) {
                 switch (event.getActionMasked()) {
-                    case MotionEvent.ACTION_DOWN: x = event.getRawX(); y = event.getRawY(); initial = bounds; target.getParent().requestDisallowInterceptTouchEvent(true); return true;
+                    case MotionEvent.ACTION_DOWN: x = event.getRawX(); y = event.getRawY(); initial = bounds; if (target.getParent() != null) target.getParent().requestDisallowInterceptTouchEvent(true); return true;
                     case MotionEvent.ACTION_MOVE: if (initial != null) update(transform(initial, (event.getRawX() - x) / density(), (event.getRawY() - y) / density(), getWidth() / density(), getHeight() / density(), operation)); return true;
                     case MotionEvent.ACTION_UP: target.performClick(); initial = null; return true;
                     case MotionEvent.ACTION_CANCEL: initial = null; return true;

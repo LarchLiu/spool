@@ -3,9 +3,11 @@ package com.cloudgeek.spool.android;
 import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Consumer;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -27,14 +29,15 @@ final class NativeAgentConfigMenu extends LinearLayout {
     private JSONObject state, directory, draft = new JSONObject();
     private boolean busy, invoking, enabled, loading, externalModelChoices, modelChoicesOnly;
     LinearLayout modelChoicesHost;
-    private String operationError = "", error = "", shown = "", structure = "";
+    private String operationError = "", error = "", shown = "";
     private final Map<String, ThinkingSection> thinkingSections = new LinkedHashMap<>();
 
     private static final class ThinkingSection {
         final LinearLayout host, feedback;
         final NativeReasoningSlider slider;
-        ThinkingSection(LinearLayout host, LinearLayout feedback, NativeReasoningSlider slider) {
-            this.host = host; this.feedback = feedback; this.slider = slider;
+        final String signature;
+        ThinkingSection(LinearLayout host, LinearLayout feedback, NativeReasoningSlider slider, String signature) {
+            this.host = host; this.feedback = feedback; this.slider = slider; this.signature = signature;
         }
     }
 
@@ -54,14 +57,12 @@ final class NativeAgentConfigMenu extends LinearLayout {
 
     void bind(JSONObject value, JSONObject directory, JSONObject draft, boolean loading, String error, boolean enabled) {
         JSONObject normalized = NativeAgentConfig.normalizedChoices(value, loading || !error.isEmpty() ? null : directory, draft);
-        String nextStructure = String.valueOf(value) + "|" + directory + "|" + loading + "|" + error + "|" + enabled;
-        String next = nextStructure + "|" + normalized;
-        boolean preserveInputs = !busy && nextStructure.equals(structure);
+        String next = String.valueOf(value) + "|" + directory + "|" + loading + "|" + error + "|" + enabled + "|" + normalized;
         this.state = value; this.directory = directory; this.draft = normalized;
         this.loading = loading; this.error = error; this.enabled = enabled;
         if (next.equals(shown)) return;
-        shown = next; structure = nextStructure;
-        render(preserveInputs);
+        shown = next;
+        render();
     }
 
     boolean hasConfigOptions() { return options().length() > 0; }
@@ -98,12 +99,12 @@ final class NativeAgentConfigMenu extends LinearLayout {
     private void invoke(boolean local, Consumer<Consumer<Exception>> operation) {
         if (invoking || busy || !enabled) return;
         operationError = ""; invoking = true;
-        // 本地回调可能同步绑定 composer；整个过程保持输入控件挂载。
+        // 整个过程按签名保留思考等级滑块挂载，避免触摸拖动或焦点被销毁。
         if (!local) { busy = true; render(); }
         operation.accept(failure -> {
             invoking = false; busy = false;
             if (failure != null) operationError = failure.getMessage() == null ? failure.toString() : failure.getMessage();
-            render(local);
+            render();
             if (failure != null) failed.accept(failure);
         });
     }
@@ -140,14 +141,12 @@ final class NativeAgentConfigMenu extends LinearLayout {
         addView(heading);
     }
 
-    private void render() { render(false); }
-
-    private void render(boolean preserveInputs) {
-        if (!preserveInputs) { thinkingSections.clear(); removeAllViews(); }
-        else for (int i = getChildCount() - 1; i >= 0; i--) {
+    private void render() {
+        for (int i = getChildCount() - 1; i >= 0; i--) {
             View child = getChildAt(i);
             if (thinkingSections.values().stream().noneMatch(section -> section.host == child)) removeViewAt(i);
         }
+        Set<String> kept = new LinkedHashSet<>();
         if (modelChoicesHost != null) modelChoicesHost.removeAllViews();
         JSONArray options = options();
         if (partition == NativeAgentConfig.Partition.PERMISSION) {
@@ -188,11 +187,18 @@ final class NativeAgentConfigMenu extends LinearLayout {
                 } else if (modelChoicesOnly && category.equals("thought_level")) {
                     continue;
                 } else if (category.equals("thought_level")) {
-                    thinking(option);
+                    thinking(option, kept);
                 } else {
                     heading(option.optString("name", id));
                     choices(this, option, false, true);
                 }
+            }
+        }
+        for (Iterator<Map.Entry<String, ThinkingSection>> it = thinkingSections.entrySet().iterator(); it.hasNext(); ) {
+            Map.Entry<String, ThinkingSection> entry = it.next();
+            if (!kept.contains(entry.getKey())) {
+                removeView(entry.getValue().host);
+                it.remove();
             }
         }
     }
@@ -255,7 +261,7 @@ final class NativeAgentConfigMenu extends LinearLayout {
         }
     }
 
-    private void thinking(JSONObject option) {
+    private void thinking(JSONObject option, Set<String> kept) {
         JSONArray choices = NativeAgentConfig.selectChoices(option);
         LinkedHashSet<String> groups = new LinkedHashSet<>();
         for (int i = 0; i < choices.length(); i++) groups.add(choices.optJSONObject(i).optString("group"));
@@ -273,22 +279,25 @@ final class NativeAgentConfigMenu extends LinearLayout {
             return;
         }
         int offset = candidate ? 1 : 0;
+        String name = option.optString("name", ui.t("Thought level"));
         String first = candidate ? NativeAgentConfig.defaultLabel(ui, backend) : choices.optJSONObject(0).optString("name", choices.optJSONObject(0).optString("value"));
         String last = choices.optJSONObject(choices.length() - 1).optString("name", choices.optJSONObject(choices.length() - 1).optString("value"));
         String id = option.optString("id");
+        String signature = candidate + "\u0000" + name + "\u0000" + first + "\u0000" + last + "\u0000" + choices;
         boolean editable = enabled && !busy && NativeAgentConfig.editable(state, directory);
         ThinkingSection section = thinkingSections.get(id);
-        if (section == null) {
+        if (section == null || !section.signature.equals(signature) || section.host.getParent() != this) {
+            if (section != null) removeView(section.host);
             LinearLayout host = ui.column(), feedback = ui.column();
             NativeReasoningSlider slider = NativeReasoningSlider.addSection(ui, host, NativeAgentConfig.choiceLabel(ui, backend, option, value),
-                    option.optString("name", ui.t("Thought level")), details(option, ""), first, last,
+                    name, details(option, ""), first, last,
                     choices.length() + offset, index + offset, editable, progress -> {
                         if (candidate && progress == 0) resetDraft(id);
                         else choose(id, choices.optJSONObject(progress - offset).optString("value"));
                         return null;
                     });
             host.addView(feedback, new LinearLayout.LayoutParams(-1, -2));
-            section = new ThinkingSection(host, feedback, slider); thinkingSections.put(id, section);
+            section = new ThinkingSection(host, feedback, slider, signature); thinkingSections.put(id, section);
             addView(host, new LinearLayout.LayoutParams(-1, -2));
         } else {
             // 调整兄弟视图顺序，不移除等级区域或中断焦点与触摸追踪。
@@ -296,6 +305,7 @@ final class NativeAgentConfigMenu extends LinearLayout {
             section.slider.bindValue(NativeAgentConfig.choiceLabel(ui, backend, option, value), details(option, ""), index + offset, editable);
             section.feedback.removeAllViews();
         }
+        kept.add(id);
     }
 
     private void choose(String id, Object value) {

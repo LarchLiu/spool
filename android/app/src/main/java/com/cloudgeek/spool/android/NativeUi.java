@@ -796,7 +796,7 @@ final class NativeUi extends WebPalette {
                     case MotionEvent.ACTION_DOWN:
                         if (voiceHold != null || !voiceMic && !voiceFinishing
                                 || view == voiceBar && !view.isClickable()) return false;
-                        view.getParent().requestDisallowInterceptTouchEvent(true);
+                        if (view.getParent() != null) view.getParent().requestDisallowInterceptTouchEvent(true);
                         voiceHold = view;
                         view.setPressed(true);
                         if (voiceMic) start.run();

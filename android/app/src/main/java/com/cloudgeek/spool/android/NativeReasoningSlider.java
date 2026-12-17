@@ -5,6 +5,7 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
+import android.view.ViewParent;
 import android.widget.LinearLayout;
 import android.widget.SeekBar;
 import android.widget.TextView;
@@ -16,6 +17,24 @@ final class NativeReasoningSlider extends SeekBar {
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path track = new Path();
     private TextView valueLabel;
+    private ViewParent lockedParent;
+
+    private void lockParentTouch() {
+        lockedParent = getParent();
+        if (lockedParent != null) lockedParent.requestDisallowInterceptTouchEvent(true);
+    }
+
+    private void unlockParentTouch() {
+        ViewParent parent = getParent();
+        if (parent != null) parent.requestDisallowInterceptTouchEvent(false);
+        if (lockedParent != null && lockedParent != parent) lockedParent.requestDisallowInterceptTouchEvent(false);
+        lockedParent = null;
+    }
+
+    @Override protected void onDetachedFromWindow() {
+        unlockParentTouch();
+        super.onDetachedFromWindow();
+    }
 
     void bindValue(String value, String tooltip, int selected, boolean enabled) {
         if (valueLabel != null) {
@@ -74,8 +93,8 @@ final class NativeReasoningSlider extends SeekBar {
                     if (android.os.Build.VERSION.SDK_INT >= 30) view.setStateDescription(next);
                 }
             }
-            @Override public void onStartTrackingTouch(SeekBar view) { view.getParent().requestDisallowInterceptTouchEvent(true); }
-            @Override public void onStopTrackingTouch(SeekBar view) { view.getParent().requestDisallowInterceptTouchEvent(false); }
+            @Override public void onStartTrackingTouch(SeekBar view) { slider.lockParentTouch(); }
+            @Override public void onStopTrackingTouch(SeekBar view) { slider.unlockParentTouch(); }
         });
         LinearLayout.LayoutParams sliderParams = new LinearLayout.LayoutParams(-1, ui.dp(26));
         sliderParams.topMargin = ui.dp(18); sliderParams.bottomMargin = ui.dp(12);

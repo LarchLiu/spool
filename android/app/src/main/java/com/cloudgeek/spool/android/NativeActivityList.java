@@ -576,12 +576,23 @@ final class NativeActivityList extends LinearLayout {
             }
         };
         viewport.setNestedScrollingEnabled(true);
-        viewport.setOnTouchListener((view, event) -> {
-            if (event.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) {
-                if (view.canScrollVertically(-1) || view.canScrollVertically(1)) view.getParent().requestDisallowInterceptTouchEvent(true);
-            } else if (event.getActionMasked() == android.view.MotionEvent.ACTION_UP || event.getActionMasked() == android.view.MotionEvent.ACTION_CANCEL)
-                view.getParent().requestDisallowInterceptTouchEvent(false);
-            return false;
+        viewport.setOnTouchListener(new View.OnTouchListener() {
+            private android.view.ViewParent lockedParent;
+            @Override public boolean onTouch(View view, android.view.MotionEvent event) {
+                int action = event.getActionMasked();
+                if (action == android.view.MotionEvent.ACTION_DOWN) {
+                    if (view.canScrollVertically(-1) || view.canScrollVertically(1)) {
+                        lockedParent = view.getParent();
+                        if (lockedParent != null) lockedParent.requestDisallowInterceptTouchEvent(true);
+                    }
+                } else if (action == android.view.MotionEvent.ACTION_UP || action == android.view.MotionEvent.ACTION_CANCEL) {
+                    android.view.ViewParent parent = view.getParent();
+                    if (parent != null) parent.requestDisallowInterceptTouchEvent(false);
+                    if (lockedParent != null && lockedParent != parent) lockedParent.requestDisallowInterceptTouchEvent(false);
+                    lockedParent = null;
+                }
+                return false;
+            }
         });
         viewport.addView(content, new ScrollView.LayoutParams(-1, -2));
         return viewport;

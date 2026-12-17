@@ -4,6 +4,7 @@ import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewParent;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -121,11 +122,21 @@ final class NativeAgentModelMenu extends LinearLayout {
         scroll.setVerticalScrollBarEnabled(false);
         scroll.setDefaultFocusHighlightEnabled(false);
         scroll.setNestedScrollingEnabled(true);
-        scroll.setOnTouchListener((view, event) -> {
-            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) view.getParent().requestDisallowInterceptTouchEvent(true);
-            else if (event.getActionMasked() == MotionEvent.ACTION_UP || event.getActionMasked() == MotionEvent.ACTION_CANCEL)
-                view.getParent().requestDisallowInterceptTouchEvent(false);
-            return false;
+        scroll.setOnTouchListener(new View.OnTouchListener() {
+            private ViewParent lockedParent;
+            @Override public boolean onTouch(View view, MotionEvent event) {
+                int action = event.getActionMasked();
+                if (action == MotionEvent.ACTION_DOWN) {
+                    lockedParent = view.getParent();
+                    if (lockedParent != null) lockedParent.requestDisallowInterceptTouchEvent(true);
+                } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                    ViewParent parent = view.getParent();
+                    if (parent != null) parent.requestDisallowInterceptTouchEvent(false);
+                    if (lockedParent != null && lockedParent != parent) lockedParent.requestDisallowInterceptTouchEvent(false);
+                    lockedParent = null;
+                }
+                return false;
+            }
         });
         return scroll;
     }
