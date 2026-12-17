@@ -834,8 +834,15 @@ func TestAntigravityLocatorUsesEffectiveProfileAndRejectsAmbiguity(t *testing.T)
 	if err != nil || found != path || source.SessionID != "located" || source.Directory != cwd || source.Instance == "" || source.Identity == "" {
 		t.Fatal(found, source, err)
 	}
-	if _, _, err := LocateAntigravityHistory(t.Context(), profile, "located", t.TempDir()); !errors.Is(err, ErrAntigravityHistoryUnavailable) {
-		t.Fatal("wrong cwd accepted", err)
+	if _, _, err := LocateAntigravityHistory(t.Context(), profile, "located", t.TempDir()); !errors.Is(err, ErrAntigravityDirectoryMismatch) {
+		t.Fatal("wrong cwd accepted or misclassified", err)
+	}
+	linkParent := t.TempDir()
+	symlinkCWD := filepath.Join(linkParent, "cwd-link")
+	if err := os.Symlink(cwd, symlinkCWD); err == nil {
+		if gotPath, _, err := LocateAntigravityHistory(t.Context(), profile, "located", symlinkCWD); err != nil || gotPath != path {
+			t.Fatalf("symlinked cwd rejected: path=%q err=%v", gotPath, err)
+		}
 	}
 	for _, id := range []string{"../located", "public:opaque", ".located", "located.db"} {
 		if _, _, err := LocateAntigravityHistory(t.Context(), profile, id, cwd); err == nil {
@@ -850,6 +857,76 @@ func TestAntigravityLocatorUsesEffectiveProfileAndRejectsAmbiguity(t *testing.T)
 	cancel()
 	if _, _, err := LocateAntigravityHistory(ctx, profile, "located", cwd); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
+	}
+}
+
+func TestAntigravityLocatorTreatsUnindexedConversationAsUnavailable(t *testing.T) {
+	root, cwd := t.TempDir(), t.TempDir()
+	parent := filepath.Join(root, "antigravity-cli", "conversations")
+	if err := os.MkdirAll(parent, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(parent, "unindexed.db")
+	db := agyTestDB(t, path)
+	agyTestExec(t, db, `CREATE TABLE steps(idx INTEGER PRIMARY KEY,step_payload BLOB)`)
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	profile := ACPProfile{Backend: chatmodel.BackendAntigravity, Executable: "/does/not/exist/agy", Env: []string{"GEMINI_HOME=" + root}}
+	if _, err := StatAntigravityHistory(t.Context(), path); err == nil {
+		t.Fatal("StatAntigravityHistory accepted unindexed conversation without verified directory")
+	}
+	if _, _, err := LocateAntigravityHistory(t.Context(), profile, "unindexed", cwd); !errors.Is(err, ErrAntigravityHistoryUnavailable) || !errors.Is(err, ErrAntigravityHistoryUnindexed) {
+		t.Fatalf("expected ErrAntigravityHistoryUnavailable+Unindexed for unindexed conversation, got %v", err)
+	}
+	// 摘要存在损坏或冲突目录时必须 fail-closed，不能被当作尚未建索引的首轮空库放行。
+	summaryPath := filepath.Join(root, "antigravity-cli", "conversation_summaries.db")
+	summary := agyTestDB(t, summaryPath)
+	agyTestExec(t, summary, `CREATE TABLE conversation_summaries(conversation_id TEXT,title TEXT,workspace_uris TEXT)`)
+	uriA, _ := json.Marshal([]string{(&url.URL{Scheme: "file", Path: cwd}).String()})
+	uriB, _ := json.Marshal([]string{(&url.URL{Scheme: "file", Path: t.TempDir()}).String()})
+	agyTestExec(t, summary, `INSERT INTO conversation_summaries VALUES('conflict-id','A',?),('conflict-id','B',?),('corrupt-id','Bad','not-json')`, string(uriA), string(uriB))
+	if err := summary.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"conflict-id", "corrupt-id"} {
+		badDB := agyTestDB(t, filepath.Join(parent, id+".db"))
+		agyTestExec(t, badDB, `CREATE TABLE steps(idx INTEGER PRIMARY KEY,step_payload BLOB)`)
+		if err := badDB.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := LocateAntigravityHistory(t.Context(), profile, id, cwd); err == nil || errors.Is(err, ErrAntigravityHistoryUnavailable) {
+			t.Fatalf("invalid/conflicting summary %q should fail closed without ErrAntigravityHistoryUnavailable, got %v", id, err)
+		}
+	}
+	// 旧格式 .meta 缺少或包含相对 cwd 时同样必须 fail-closed。
+	legacyParent := filepath.Join(root, "antigravity-acp", "conversations")
+	if err := os.MkdirAll(legacyParent, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ id, cwd string }{{"legacy-empty", ""}, {"legacy-rel", "relative/dir"}} {
+		dbPath := filepath.Join(legacyParent, tc.id+".db")
+		legacyDB := agyTestDB(t, dbPath)
+		agyTestExec(t, legacyDB, `CREATE TABLE steps(idx INTEGER PRIMARY KEY,step_payload BLOB)`)
+		if err := legacyDB.Close(); err != nil {
+			t.Fatal(err)
+		}
+		metaBody, _ := json.Marshal(map[string]string{"cwd": tc.cwd, "session_id": tc.id})
+		if err := os.WriteFile(filepath.Join(legacyParent, tc.id+".meta"), metaBody, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := LocateAntigravityHistory(t.Context(), profile, tc.id, cwd); err == nil || errors.Is(err, ErrAntigravityHistoryUnavailable) {
+			t.Fatalf("legacy meta %q should fail closed without ErrAntigravityHistoryUnavailable, got %v", tc.id, err)
+		}
+	}
+	// 即使 antigravity-cli 侧存在损坏摘要或未索引，只要双格式并存就必须先报告冲突。
+	agyTestLegacyHistory(t, root, "unindexed", cwd)
+	if _, _, err := LocateAntigravityHistory(t.Context(), profile, "unindexed", cwd); !errors.Is(err, ErrAntigravityHistoryConflict) {
+		t.Fatalf("expected ErrAntigravityHistoryConflict when legacy format also exists, got %v", err)
+	}
+	agyTestLegacyHistory(t, root, "corrupt-id", cwd)
+	if _, _, err := LocateAntigravityHistory(t.Context(), profile, "corrupt-id", cwd); !errors.Is(err, ErrAntigravityHistoryConflict) {
+		t.Fatalf("expected ErrAntigravityHistoryConflict even when cli summary is invalid, got %v", err)
 	}
 }
 

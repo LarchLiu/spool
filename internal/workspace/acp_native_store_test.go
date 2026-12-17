@@ -3,7 +3,10 @@ package workspace
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
+	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -300,6 +303,147 @@ func TestAntigravityPreparedChatWithoutNativeFileIsPending(t *testing.T) {
 	}
 	if _, err := s.readAntigravityHistory(t.Context(), got); err != nil {
 		t.Fatalf("readAntigravityHistory should allow prepared chat before first turn: %v", err)
+	}
+}
+
+func TestAntigravityFirstTurnAllowsUnindexedNativeConversation(t *testing.T) {
+	root := t.TempDir()
+	s := testStore(t)
+	chat := acpStoreChat(t, s)
+	t.Setenv("GEMINI_HOME", root)
+	t.Setenv("HOME", t.TempDir())
+	project, err := s.Project(chat.ProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nativeID := "first-turn-unindexed"
+	parent := filepath.Join(root, "antigravity-cli", "conversations")
+	if err := os.MkdirAll(parent, 0700); err != nil {
+		t.Fatal(err)
+	}
+	convPath := filepath.Join(parent, nativeID+".db")
+	convDB, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: convPath}).String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = convDB.Exec(`CREATE TABLE steps(idx INTEGER PRIMARY KEY,step_payload BLOB)`); err != nil {
+		_ = convDB.Close()
+		t.Fatal(err)
+	}
+	if err = convDB.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// 模拟选择模型时先创建了 conversations/<id>.db，但 conversation_summaries.db 尚未登记该会话。
+	if err = s.setACPState(chat.ID, nativeID, &chatmodel.AgentState{Status: "ready", Connected: true}); err != nil {
+		t.Fatal(err)
+	}
+	turn, err := s.BeginTurn(chat.ID, "hello after model switch")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.captureAntigravityTurn(t.Context(), chat.ID, turn.ID); err != nil {
+		t.Fatalf("unbound first turn should tolerate unindexed native db: %v", err)
+	}
+	got, ok := s.Get(chat.ID)
+	if !ok {
+		t.Fatal("chat missing")
+	}
+	if got.History != nil {
+		t.Fatalf("running first turn should not report History.Error: %+v", got.History)
+	}
+	if got.NativeHistory == nil || got.NativeHistory.Status != "pending" {
+		t.Fatalf("running first turn should stay pending: %+v", got.NativeHistory)
+	}
+	if len(got.Turns) != 1 || got.Turns[0].ID != turn.ID {
+		t.Fatalf("running first turn lost transient view: %+v", got.Turns)
+	}
+	// 首轮若在原生库未入索引时就结束：即使 runtimeTurns 仍保留已结束回合，Get 必须报 unavailable，且第二轮捕获必须 fail-closed。
+	if err = s.FinishTurn(chat.ID, turn.ID, agent.AgentResult{SessionID: nativeID}, nil, chatmodel.StatusFailed); err != nil {
+		t.Fatal(err)
+	}
+	got, ok = s.Get(chat.ID)
+	if !ok || got.NativeHistory == nil || got.NativeHistory.Status != "unavailable" || got.History == nil || got.History.Error == "" {
+		t.Fatalf("finished unindexed first turn should be unavailable even while cached in runtimeTurns: %+v %+v", got.NativeHistory, got.History)
+	}
+	turnAfterFail, err := s.BeginTurn(chat.ID, "retry without summary")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.captureAntigravityTurn(t.Context(), chat.ID, turnAfterFail.ID); err == nil {
+		t.Fatal("second turn accepted unindexed native db after prior finished turn")
+	}
+	// 摘要写入正确目录并完成回合后应可绑定；一旦绑定，若摘要缺失则后续捕获仍必须 fail-closed。
+	summaryPath := filepath.Join(root, "antigravity-cli", "conversation_summaries.db")
+	summaryDB, err := sql.Open("sqlite", (&url.URL{Scheme: "file", Path: summaryPath}).String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	uris, _ := json.Marshal([]string{(&url.URL{Scheme: "file", Path: project.Path}).String()})
+	if _, err = summaryDB.Exec(`CREATE TABLE conversation_summaries(conversation_id TEXT,title TEXT,workspace_uris TEXT); INSERT INTO conversation_summaries VALUES(?,?,?)`, nativeID, "First turn", string(uris)); err != nil {
+		_ = summaryDB.Close()
+		t.Fatal(err)
+	}
+	if err = summaryDB.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.FinishTurn(chat.ID, turnAfterFail.ID, agent.AgentResult{SessionID: nativeID}, nil, chatmodel.StatusCompleted); err != nil {
+		t.Fatal(err)
+	}
+	got, ok = s.Get(chat.ID)
+	if !ok || got.NativeHistory == nil || got.NativeHistory.Status != "complete" {
+		t.Fatalf("completed turn should bind verified native db: %+v", got.NativeHistory)
+	}
+	if err = os.Remove(summaryPath); err != nil {
+		t.Fatal(err)
+	}
+	turn2, err := s.BeginTurn(chat.ID, "second prompt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.captureAntigravityTurn(t.Context(), chat.ID, turn2.ID); err == nil {
+		t.Fatal("bound chat accepted native db after summary verification disappeared")
+	}
+}
+
+func TestAntigravityWrongDirectoryFailsClosedAndUnavailableKeepsSourceID(t *testing.T) {
+	// 1. 跨项目目录不匹配不得被未绑定会话误判为 pending。
+	root := t.TempDir()
+	s := testStore(t)
+	chat := acpStoreChat(t, s)
+	t.Setenv("GEMINI_HOME", root)
+	t.Setenv("HOME", t.TempDir())
+	nativeAgyFixture(t, root, "other-project-native", t.TempDir(), 1)
+	if err := s.setACPState(chat.ID, "other-project-native", &chatmodel.AgentState{Status: "ready", Connected: true}); err != nil {
+		t.Fatal(err)
+	}
+	turn, err := s.BeginTurn(chat.ID, "cross project prompt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.captureAntigravityTurn(t.Context(), chat.ID, turn.ID); err == nil {
+		t.Fatal("unbound chat accepted native db belonging to another project directory")
+	}
+	got, ok := s.Get(chat.ID)
+	if !ok || got.NativeHistory == nil || got.NativeHistory.Status != "unavailable" {
+		t.Fatalf("directory mismatch should report unavailable, got %+v", got.NativeHistory)
+	}
+
+	// 2. 通过 bindAntigravityHistory 绑定的会话在底层文件消失变为 unavailable 时必须保留原始 SourceID。
+	bs, u, p, source, path := nativeAgyStore(t, 1)
+	view, _ := bs.Get(source.ID)
+	boundChat, err := bs.bindAntigravityHistory(t.Context(), u.ID, p.ID, source.ID, view.NativeHistory.Version, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if boundChat.ID == source.ID {
+		t.Fatal("expected bound chat ID to differ from source ID")
+	}
+	if err = os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	broken, ok := bs.Get(boundChat.ID)
+	if !ok || broken.NativeHistory == nil || broken.NativeHistory.Status != "unavailable" || broken.NativeHistory.SourceID != source.ID {
+		t.Fatalf("unavailable bound chat lost source_id: got=%+v want=%q", broken.NativeHistory, source.ID)
 	}
 }
 

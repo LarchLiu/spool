@@ -1,18 +1,24 @@
 package com.cloudgeek.spool.android;
 
 import static org.junit.Assert.*;
+import android.app.Activity;
 import android.os.Looper;
+import android.os.SystemClock;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.Shadows;
+import org.robolectric.android.controller.ActivityController;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.LooperMode;
 import org.robolectric.util.ReflectionHelpers;
@@ -95,6 +101,50 @@ public class NativeAntigravityHistoryTest {
         for (NativeSlashCommand item : options) {
             if (item.name.equals("library-mcp:stdio")) { assertTrue(item.enabled); assertEquals("This MCP transport is not supported by this agent", item.description); }
             if (item.name.equals("library-mcp:legacy")) assertFalse(item.enabled);
+        }
+    }
+
+    private static void tapChild(ViewGroup root, View target) {
+        float x = target.getWidth() / 2f, y = target.getHeight() / 2f;
+        for (View current = target; current != null && current != root; current = current.getParent() instanceof View ? (View) current.getParent() : null) {
+            x += current.getLeft(); y += current.getTop();
+        }
+        long now = SystemClock.uptimeMillis();
+        MotionEvent down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, x, y, 0);
+        MotionEvent up = MotionEvent.obtain(now, now + 20, MotionEvent.ACTION_UP, x, y, 0);
+        try {
+            assertTrue(root.dispatchTouchEvent(down));
+            assertTrue(root.dispatchTouchEvent(up));
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+        } finally {
+            down.recycle(); up.recycle();
+        }
+    }
+
+    @Test public void nativeChatLinkTapOnTitleAndAgeOpensAntigravityHistory() throws Exception {
+        ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup();
+        try {
+            NativeUi ui = new NativeUi(controller.get(), false, "en");
+            JSONObject item = chat().put("title", "Antigravity history session").put("can_edit", true).put("updated_at", System.currentTimeMillis() - 60_000L);
+            AtomicInteger opened = new AtomicInteger();
+            NativeChatLink row = new NativeChatLink(ui, item, false, false, "", id -> new JSONObject(), opened::incrementAndGet);
+            controller.get().setContentView(row);
+            row.measure(View.MeasureSpec.makeMeasureSpec(900, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(120, View.MeasureSpec.EXACTLY));
+            row.layout(0, 0, 900, 120);
+            assertNotNull(row.open.getTooltipText());
+            assertFalse("editable local native history must not be labeled Read only", row.open.getTooltipText().toString().contains("Read only"));
+            assertFalse(row.open.getContentDescription().toString().contains("Read only"));
+            assertNull(row.title.getTooltipText());
+            assertNotNull(row.age);
+            assertNull(row.age.getTooltipText());
+            tapChild(row, row.title);
+            assertEquals("tapping native history title must open chat", 1, opened.get());
+            tapChild(row, row.age);
+            assertEquals("tapping native history timestamp must open chat", 2, opened.get());
+            NativeChatLink readOnly = new NativeChatLink(ui, chat().put("title", "Read only history").put("can_edit", false), false, false, "", id -> new JSONObject(), () -> {});
+            assertTrue(readOnly.open.getTooltipText().toString().contains("Read only"));
+        } finally {
+            controller.destroy();
         }
     }
 }

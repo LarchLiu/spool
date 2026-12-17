@@ -24,6 +24,7 @@ final class NativeChatLink extends LinearLayout {
     final String chatID;
     private final NativeUi ui;
     private final String description;
+    private final boolean hasNativeHistory;
     private final long updatedAt;
     private String updatedTitle = "", notificationLabel = "";
     private java.util.TimeZone timestampZone;
@@ -37,7 +38,12 @@ final class NativeChatLink extends LinearLayout {
         List<JSONObject> members = new ArrayList<>(); JSONArray participants = chat.optJSONArray("participants"); if (participants != null) for (int i = 0; i < participants.length(); i++) members.add(person.apply(participants.optJSONObject(i).optString("id")));
         operators = members.isEmpty() ? null : new NativeChatOperators(ui, members);
         if (operators != null) { addView(operators); }
-        open = ui.row(); open.setFocusable(true); open.setOnClickListener(view -> select.run());
+        // 被动子视图可能带悬停 tooltip，拦截触摸由 open 统一处理点击与长按。
+        open = new LinearLayout(ui.context) {
+            @Override public boolean onInterceptTouchEvent(MotionEvent event) { return true; }
+        };
+        open.setOrientation(HORIZONTAL); open.setGravity(Gravity.CENTER_VERTICAL);
+        open.setFocusable(true); open.setOnClickListener(view -> select.run());
         LayoutParams button = new LayoutParams(0, -1, 1); if (operators != null) button.setMarginStart(ui.dp(9)); addView(open, button);
         if (operators == null) {
             agent = new FrameLayout(ui.context); String backend = selected && !activeBackend.isEmpty() ? activeBackend : chat.optString("backend"); android.widget.ImageView icon = ui.decorativeIcon(NativeAgentPresentation.icon(backend), 14); icon.setColorFilter(ui.text); agent.addView(icon, new FrameLayout.LayoutParams(ui.dp(14), ui.dp(14), Gravity.CENTER)); open.addView(agent, new LayoutParams(ui.dp(16), ui.dp(16)));
@@ -48,11 +54,11 @@ final class NativeChatLink extends LinearLayout {
         spinner = chat.optString("status").equals("running") ? new NativeSpinner(ui, 11, ui.t("Working"), true) : null;
         if (spinner != null) { LayoutParams at = new LayoutParams(ui.dp(11), ui.dp(11)); at.setMarginStart(ui.dp(13)); at.setMarginEnd(ui.dp(4)); open.addView(spinner, at); }
         JSONObject source = chat.optJSONObject("native_history");
+        hasNativeHistory = source != null;
         String origin = source == null ? chat.optBoolean("local_session") ? ui.t("Local session") : ""
-                : ui.t(chat.optBoolean("local_session") ? "Native history · Read only" : "Native history")
+                : ui.t(chat.optBoolean("local_session") && !NativeChatState.canEdit(chat) ? "Native history · Read only" : "Native history")
                     + (NativeChatState.nativeHistoryStatusKey(source).isEmpty() ? "" : ", " + ui.t(NativeChatState.nativeHistoryStatusKey(source)));
         description = label + (origin.isEmpty() ? "" : ", " + origin) + (spinner == null ? "" : ", " + ui.t("Working"));
-        if (source != null) title.setTooltipText(description);
         age = NativeMessageTime.sidebarAge(updatedAt, System.currentTimeMillis()) == null ? null : ui.text("", 11, ui.muted);
         if (age != null) {
             age.setTag("chat-updated-at"); age.setSingleLine(true); age.setGravity(Gravity.CENTER_VERTICAL); age.setFontFeatureSettings("tnum");
@@ -74,7 +80,6 @@ final class NativeChatLink extends LinearLayout {
                 timestampZone = zone;
                 NativeMessageTime time = NativeMessageTime.format(updatedAt, ui.locale, now, zone);
                 updatedTitle = time == null ? "" : time.title;
-                age.setTooltipText(updatedTitle);
             }
         }
         updateAgeVisibility();
@@ -90,7 +95,10 @@ final class NativeChatLink extends LinearLayout {
         boolean idle = spinner == null && notificationKind.isEmpty();
         if (age != null) age.setVisibility(idle && !pointerHovered ? VISIBLE : GONE);
         String detail = notificationLabel.isEmpty() ? idle ? updatedTitle : "" : notificationLabel;
-        open.setContentDescription(description + (detail.isEmpty() ? "" : ", " + detail));
+        String full = description + (detail.isEmpty() ? "" : ", " + detail);
+        open.setContentDescription(full);
+        if (hasNativeHistory) open.setTooltipText(full);
+        else open.setTooltipText(idle && !updatedTitle.isEmpty() ? updatedTitle : null);
     }
 
     void notification(String kind) {

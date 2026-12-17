@@ -357,31 +357,52 @@ func (s *Store) attachTurnActions(ctx context.Context, chat *chatmodel.Session) 
 	return rows.Err()
 }
 
+func antigravitySourceID(chat chatmodel.Session) string {
+	if chat.NativeHistory != nil && chat.NativeHistory.SourceID != "" {
+		return chat.NativeHistory.SourceID
+	}
+	return chat.ID
+}
+
+func (s *Store) antigravityPendingFirstTurn(ctx context.Context, chatID string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var boundOrDone, hasRunning bool
+	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM antigravity_native_bindings WHERE chat_id=?) OR EXISTS(SELECT 1 FROM acp_turn_metadata WHERE chat_id=? AND status<>?), EXISTS(SELECT 1 FROM acp_turn_metadata WHERE chat_id=? AND status=?)`, chatID, chatID, chatmodel.StatusRunning, chatID, chatmodel.StatusRunning).Scan(&boundOrDone, &hasRunning); err != nil {
+		return false, err
+	}
+	live, ok := s.runtimeTurn(chatID)
+	liveRunning := ok && live.Status == chatmodel.StatusRunning
+	return !boundOrDone && (!hasRunning || liveRunning), nil
+}
+
 func (s *Store) readAntigravityHistory(ctx context.Context, chat chatmodel.Session) (chatmodel.Session, error) {
+	sourceID := antigravitySourceID(chat)
 	chat.Turns = []chatmodel.Turn{}
 	chat.Transcript = chatmodel.Transcript{Parts: []chatmodel.Part{}, Source: "antigravity-native", SourceID: chat.ID}
 	resolved, err := s.resolveAntigravitySession(ctx, chat)
 	if err != nil {
-		// Prepare 可以先返回 ACP 身份，再创建原生记录；仅在尚未绑定且从未运行过回合时视为 pending。
+		// Prepare 或首轮配置可以先返回 ACP 身份并在摘要落盘前创建原生库；仅在尚未绑定且从未完成过回合时视为 pending。
 		if !chat.LocalSession && chat.NativeSessionPath == "" && errors.Is(err, agent.ErrAntigravityHistoryUnavailable) {
-			var hasHistory bool
-			if checkErr := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM antigravity_native_bindings WHERE chat_id=?) OR EXISTS(SELECT 1 FROM acp_turn_metadata WHERE chat_id=?)`, chat.ID, chat.ID).Scan(&hasHistory); checkErr != nil {
-				chat.NativeHistory = &chatmodel.NativeHistorySource{SourceID: chat.ID, Status: "unavailable"}
+			pending, checkErr := s.antigravityPendingFirstTurn(ctx, chat.ID)
+			if checkErr != nil {
+				chat.NativeHistory = &chatmodel.NativeHistorySource{SourceID: sourceID, Status: "unavailable"}
 				return chat, checkErr
 			}
-			if !hasHistory {
-				chat.NativeHistory = &chatmodel.NativeHistorySource{SourceID: chat.ID, Status: "pending"}
+			if pending {
+				chat.NativeHistory = &chatmodel.NativeHistorySource{SourceID: sourceID, Status: "pending"}
 				return s.withACPTransient(ctx, chat)
 			}
 		}
-		chat.NativeHistory = &chatmodel.NativeHistorySource{SourceID: chat.ID, Status: "unavailable"}
+		chat.NativeHistory = &chatmodel.NativeHistorySource{SourceID: sourceID, Status: "unavailable"}
 		return chat, err
 	}
 	chat = resolved
+	sourceID = antigravitySourceID(chat)
 	chat.Turns = []chatmodel.Turn{}
 	chat.Transcript = chatmodel.Transcript{Parts: []chatmodel.Part{}, Source: "antigravity-native", SourceID: chat.ID}
 	if chat.NativeSessionID == "" {
-		chat.NativeHistory = &chatmodel.NativeHistorySource{SourceID: chat.ID, Status: "pending"}
+		chat.NativeHistory = &chatmodel.NativeHistorySource{SourceID: sourceID, Status: "pending"}
 		return s.withACPTransient(ctx, chat)
 	}
 	revision, generation, err := s.antigravityReadStamp(chat.ID)
@@ -390,7 +411,7 @@ func (s *Store) readAntigravityHistory(ctx context.Context, chat chatmodel.Sessi
 	}
 	history, err := s.readAntigravityLocal(ctx, chat)
 	if err != nil {
-		chat.NativeHistory = &chatmodel.NativeHistorySource{SourceID: chat.ID, Status: "unavailable"}
+		chat.NativeHistory = &chatmodel.NativeHistorySource{SourceID: sourceID, Status: "unavailable"}
 		return chat, err
 	}
 	history.liveRevision, history.liveGeneration = revision, generation
@@ -488,6 +509,7 @@ func setAntigravityForkModes(history *agent.AntigravityHistory, caps chatmodel.A
 
 func isAntigravityForkStateError(err error) bool {
 	return errors.Is(err, agent.ErrAntigravityHistoryUnavailable) ||
+		errors.Is(err, agent.ErrAntigravityDirectoryMismatch) ||
 		errors.Is(err, errAntigravitySourceChanged) ||
 		errors.Is(err, os.ErrPermission) ||
 		errors.Is(err, os.ErrNotExist)

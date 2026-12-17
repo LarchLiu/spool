@@ -60,7 +60,8 @@ public class NativeSessionNotificationsTest {
                 assertEquals(View.VISIBLE, row.age.getVisibility());
                 assertTrue(row.title.getRight() <= row.age.getLeft());
                 assertEquals(row.open.getWidth(), row.age.getRight());
-                assertTrue(row.open.getContentDescription().toString().contains(row.age.getTooltipText()));
+                assertTrue(row.open.getContentDescription().toString().contains(row.open.getTooltipText()));
+                assertNull(row.age.getTooltipText());
                 if (row.chatID.equals("chat-one")) copies++;
             }
             assertEquals(3, copies);
@@ -108,14 +109,14 @@ public class NativeSessionNotificationsTest {
             Shadows.shadowOf(Looper.getMainLooper()).idle();
             NativeChatLink row = sidebar.chatRows.get(0);
             String age = row.age.getText().toString();
-            assertEquals("1/2/2025, 03:04:05", row.age.getTooltipText());
+            assertEquals("1/2/2025, 03:04:05", row.open.getTooltipText());
 
             TimeZone.setDefault(TimeZone.getTimeZone("Asia/Tokyo"));
             activity.sendBroadcast(new Intent(Intent.ACTION_TIMEZONE_CHANGED));
             Shadows.shadowOf(Looper.getMainLooper()).idle();
             assertSame(row, sidebar.chatRows.get(0));
             assertEquals(age, row.age.getText().toString());
-            assertEquals("1/2/2025, 12:04:05", row.age.getTooltipText());
+            assertEquals("1/2/2025, 12:04:05", row.open.getTooltipText());
             assertTrue(row.open.getContentDescription().toString().endsWith("1/2/2025, 12:04:05"));
         } finally { TimeZone.setDefault(previous); }
     }

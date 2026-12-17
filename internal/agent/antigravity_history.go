@@ -39,7 +39,10 @@ const (
 var (
 	ErrAntigravityHistoryChanged     = errors.New("Antigravity history changed during reading")
 	ErrAntigravityHistoryUnavailable = errors.New("Antigravity native history is unavailable")
+	ErrAntigravityHistoryUnindexed   = errors.New("Antigravity history has no verified working directory")
 	ErrAntigravityHistoryConflict    = errors.New("Antigravity native history has conflicting sources")
+	ErrAntigravityDirectoryMismatch  = errors.New("Antigravity history working directory does not match")
+	errAntigravitySummaryInvalid     = errors.New("Antigravity history summary is invalid or conflicting")
 )
 
 // AntigravityHistorySource 只供可信宿主使用；路径、目录和实例指纹不直接下发客户端。
@@ -135,7 +138,7 @@ func (l AntigravitySessionLister) ListSessions(ctx context.Context, options List
 				continue
 			}
 			seen[format+"\x00"+source.SessionID] = true
-			if options.Directory != "" && filepath.Clean(options.Directory) != source.Directory {
+			if options.Directory != "" && canonicalAntigravityDirectory(options.Directory) != canonicalAntigravityDirectory(source.Directory) {
 				continue
 			}
 			candidates = append(candidates, LocalSession{ID: source.SessionID, Path: file.path, Directory: source.Directory, Title: source.Title,
@@ -366,8 +369,8 @@ func LocateAntigravityHistory(ctx context.Context, profile ACPProfile, nativeID,
 	if err != nil {
 		return "", AntigravityHistorySource{}, err
 	}
-	var selected string
-	var source AntigravityHistorySource
+	var paths []string
+	var statErr error
 	for _, format := range []string{"antigravity-cli", "antigravity-acp"} {
 		if err := ctx.Err(); err != nil {
 			return "", AntigravityHistorySource{}, err
@@ -376,21 +379,46 @@ func LocateAntigravityHistory(ctx context.Context, profile ACPProfile, nativeID,
 		if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
 			continue
 		} else if err != nil {
-			return "", AntigravityHistorySource{}, ErrAntigravityHistoryUnavailable
+			statErr = err
+			continue
 		}
-		candidate, err := StatAntigravityHistory(ctx, path)
-		if err != nil {
-			return "", AntigravityHistorySource{}, err
-		}
-		if selected != "" {
-			return "", AntigravityHistorySource{}, ErrAntigravityHistoryConflict
-		}
-		selected, source = path, candidate
+		paths = append(paths, path)
 	}
-	if selected == "" || source.SessionID != nativeID || source.Directory != filepath.Clean(cwd) || source.Instance == "" || source.Identity == "" {
+	if len(paths) > 1 {
+		return "", AntigravityHistorySource{}, ErrAntigravityHistoryConflict
+	}
+	if statErr != nil {
+		return "", AntigravityHistorySource{}, statErr
+	}
+	if len(paths) == 0 {
 		return "", AntigravityHistorySource{}, ErrAntigravityHistoryUnavailable
 	}
-	return selected, source, nil
+	path := paths[0]
+	source, err := StatAntigravityHistory(ctx, path)
+	if err != nil {
+		if errors.Is(err, ErrAntigravityHistoryUnindexed) {
+			return "", AntigravityHistorySource{}, fmt.Errorf("%w: %w", ErrAntigravityHistoryUnavailable, err)
+		}
+		return "", AntigravityHistorySource{}, err
+	}
+	if source.SessionID != nativeID || source.Instance == "" || source.Identity == "" {
+		return "", AntigravityHistorySource{}, ErrAntigravityHistoryUnavailable
+	}
+	if canonicalAntigravityDirectory(source.Directory) != canonicalAntigravityDirectory(cwd) {
+		return "", AntigravityHistorySource{}, ErrAntigravityDirectoryMismatch
+	}
+	return path, source, nil
+}
+
+func canonicalAntigravityDirectory(path string) string {
+	if path == "" {
+		return ""
+	}
+	clean := filepath.Clean(path)
+	if resolved, err := filepath.EvalSymlinks(clean); err == nil {
+		return filepath.Clean(resolved)
+	}
+	return clean
 }
 
 func antigravityRoot(root string) (string, error) {
@@ -460,7 +488,10 @@ func rejectAntigravitySymlinks(root, path string) error {
 	return nil
 }
 
-type antigravitySummary struct{ directory, title string }
+type antigravitySummary struct {
+	directory, title string
+	invalid          bool
+}
 
 type antigravitySummaryCacheEntry struct {
 	fingerprint string
@@ -534,14 +565,18 @@ func loadAntigravitySummary(ctx context.Context, root, format string) (map[strin
 		}
 		var uris []string
 		if len(workspace.String) > antigravityMaxMetadataBytes || json.Unmarshal([]byte(workspace.String), &uris) != nil || len(uris) == 0 {
+			out[id] = antigravitySummary{invalid: true}
+			conflicting[id] = true
 			continue
 		}
 		directory := antigravityFileURI(uris[0])
 		if directory == "" {
+			out[id] = antigravitySummary{invalid: true}
+			conflicting[id] = true
 			continue
 		}
 		if previous, exists := out[id]; exists && previous.directory != directory {
-			delete(out, id)
+			out[id] = antigravitySummary{invalid: true}
 			conflicting[id] = true
 			continue
 		}
@@ -602,13 +637,18 @@ func statAntigravityHistory(ctx context.Context, path string, summaries map[stri
 		if err != nil || len(sidecar) > antigravityMaxMetadataBytes || json.Unmarshal(sidecar, &meta) != nil || meta.SessionID != "" && meta.SessionID != id || meta.ParentID != "" || meta.Parent != "" {
 			return AntigravityHistorySource{}, errors.New("invalid Antigravity legacy metadata")
 		}
-		if filepath.IsAbs(meta.CWD) && !strings.ContainsAny(meta.CWD, "\x00\r\n") {
-			metadata.directory = filepath.Clean(meta.CWD)
+		if !filepath.IsAbs(meta.CWD) || strings.ContainsAny(meta.CWD, "\x00\r\n") {
+			return AntigravityHistorySource{}, errors.New("invalid Antigravity legacy metadata")
 		}
+		metadata.directory = filepath.Clean(meta.CWD)
 		metadata.title = chatmodel.Clip(strings.Join(strings.Fields(meta.Title), " "), 200)
+		metadata.invalid = false
+	}
+	if metadata.invalid {
+		return AntigravityHistorySource{}, errAntigravitySummaryInvalid
 	}
 	if metadata.directory == "" {
-		return AntigravityHistorySource{}, errors.New("Antigravity history has no verified working directory")
+		return AntigravityHistorySource{}, ErrAntigravityHistoryUnindexed
 	}
 	h := sha256.New()
 	_, _ = fmt.Fprintf(h, "%s\x00%s\x00%s\x00%s\x00%s\x00", path, id, format, metadata.directory, metadata.title)

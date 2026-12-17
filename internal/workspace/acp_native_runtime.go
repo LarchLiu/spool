@@ -22,8 +22,8 @@ func (s *Store) captureAntigravityTurn(ctx context.Context, chatID, turnID strin
 	if chat.Backend != chatmodel.BackendAntigravity {
 		return nil
 	}
-	var bound bool
-	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM antigravity_native_bindings WHERE chat_id=?)`, chatID).Scan(&bound); err != nil {
+	var bound, hasFinishedTurn bool
+	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM antigravity_native_bindings WHERE chat_id=?), EXISTS(SELECT 1 FROM acp_turn_metadata WHERE chat_id=? AND status<>?)`, chatID, chatID, chatmodel.StatusRunning).Scan(&bound, &hasFinishedTurn); err != nil {
 		return err
 	}
 	before := int64(-1)
@@ -44,8 +44,9 @@ func (s *Store) captureAntigravityTurn(ctx context.Context, chatID, turnID strin
 		}
 		before, identity = history.LastIndex, history.Identity
 	} else if err != nil {
-		// Prepare 可以先返回 ACP 身份，再创建原生记录；这不等于已有历史绑定。
-		if bound || chat.NativeSessionPath != "" || !errors.Is(err, agent.ErrAntigravityHistoryUnavailable) {
+		// Prepare 可以先返回 ACP 身份，再创建原生记录；首轮前允许 .db 尚未写入摘要，
+		// 但若已有结束回合仍停留在未索引 .db，则必须 fail-closed 避免以 before_step=-1 破坏步骤归属。
+		if bound || chat.NativeSessionPath != "" || !errors.Is(err, agent.ErrAntigravityHistoryUnavailable) || hasFinishedTurn && errors.Is(err, agent.ErrAntigravityHistoryUnindexed) {
 			return err
 		}
 	}
