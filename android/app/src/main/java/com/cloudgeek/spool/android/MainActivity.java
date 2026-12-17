@@ -214,6 +214,7 @@ public final class MainActivity extends Activity {
     private final List<Delivery> localDeliveries = new ArrayList<>();
     private NativeUi.Header workspaceHeader;
     private NativeChatMenu chatMenu;
+    private NativeArchivedChatsDialog archivedChatsDialog;
     private String chatMenuTarget = "";
     private String chatActionPending = "";
     private NativeAgentModelMenu modelMenu;
@@ -3940,6 +3941,7 @@ public final class MainActivity extends Activity {
         target.meetingRecording(visibleMeeting());
         target.localRecordingsAvailable(!meetingCapture.pendingRecordings(meetingLogin()).isEmpty());
         target.notifications(showWorkspace ? sessionNotifications : new NativeSessionNotifications());
+        target.archivedChats(signedIn && archiveAvailable(), this::openArchivedChats);
         target.bind(signedIn ? person(user.optString("id")) : new JSONObject(), showWorkspace ? projects : new JSONArray(),
                 showWorkspace ? chats : new JSONArray(), showWorkspace ? projectID : "", showWorkspace ? chatID : "",
                 showWorkspace && chat != null && array(chat, "turns").length() == 0 ? backend : "", busy, !signedIn && showWorkspace);
@@ -4137,6 +4139,8 @@ public final class MainActivity extends Activity {
     }
 
     private void closeChatMenu() {
+        if (archivedChatsDialog != null) archivedChatsDialog.dismiss();
+        archivedChatsDialog = null;
         if (chatMenu != null) chatMenu.dismiss();
         chatMenu = null;
         chatMenuTarget = "";
@@ -4174,7 +4178,8 @@ public final class MainActivity extends Activity {
             public boolean canRename() {
                 JSONObject value = current();
                 return canManage() && (NativeAgentPresentation.supportsAgentConfig(value.optString("backend"))
-                        ? NativeChatOperations.canRename(value) : NativeAgentPresentation.control(value, "rename"));
+                        ? NativeChatOperations.canRename(value, agentByBackend(value.optString("backend")))
+                        : NativeAgentPresentation.control(value, agentByBackend(value.optString("backend")), "rename"));
             }
             public boolean operationsEnabled() { return !busy && !delivering() && chatActionPending.isEmpty() && NativeChatOperations.idle(current()); }
             private boolean agentSettingsAvailable() {
@@ -4187,7 +4192,28 @@ public final class MainActivity extends Activity {
                 if (!canPrepareAgent() || !operationsEnabled()) { done.accept(new IOException(ui.t("Chat session changed. Try again."))); return; }
                 agentConfig.prepare(done);
             }
-            public boolean canArchive() { return canManage() && current() != null && !NativeAgentPresentation.supportsAgentConfig(current().optString("backend")); }
+            public boolean canArchive() { return canManage() && NativeChatOperations.canArchive(current(), agentByBackend(current().optString("backend"))); }
+            public boolean canFork() { return canManage() && NativeChatOperations.canFork(current(), agentByBackend(current().optString("backend")), projectCanCreate(current())); }
+            private boolean projectCanCreate(JSONObject value) {
+                if (value == null) return false;
+                for (int i = 0; i < projects.length(); i++) if (at(projects, i).optString("id").equals(value.optString("project_id")))
+                    return at(projects, i).optBoolean("can_create", true);
+                return false;
+            }
+            public void fork(java.util.function.Consumer<Exception> done) {
+                if (!canFork() || !operationsEnabled()) { done.accept(new IOException(ui.t("Chat session changed. Try again."))); return; }
+                final int selected = selectionEpoch;
+                chatActionPending = target; updateComposer();
+                api("/chats/" + Uri.encode(target) + "/fork", NativeChatOperations.chatForkRequest(current()), value -> {
+                    chatActionPending = ""; updateComposer();
+                    if (current() == null) { done.accept(null); return; }
+                    if (workspaceData != null) workspaceData.navigationChanged();
+                    JSONObject fork = (JSONObject) value;
+                    chats = NativeChatState.prependList(chats, fork);
+                    if (selected == selectionEpoch) openChat(fork.optString("id")); else renderNavigation();
+                    done.accept(null);
+                }, failure -> { chatActionPending = ""; updateComposer(); done.accept(failure); });
+            }
             public boolean canDelete() {
                 JSONObject current = current();
                 return NativeChatState.canDelete(current) && (NativeChatState.delegatedChild(current) || canManage());
@@ -4206,7 +4232,7 @@ public final class MainActivity extends Activity {
                     return;
                 }
                 chatActionPending = target;
-                updateChatOptions();
+                updateComposer();
                 api("/chats/" + Uri.encode(target) + "/" + action, body, value -> {
                     chatActionPending = "";
                     // Fence older fallback GETs before accepting the native mutation response.
@@ -4224,12 +4250,44 @@ public final class MainActivity extends Activity {
                     done.accept(null);
                 }, error -> {
                     chatActionPending = "";
-                    updateChatOptions();
+                    updateComposer();
                     done.accept(error);
                 });
             }
         }, this::toast);
         chatMenu.show(anchor);
+    }
+
+    private boolean archiveAvailable() {
+        for (int i = 0; i < agents.length(); i++) {
+            JSONObject agent = at(agents, i), capabilities = agent.optJSONObject("capabilities");
+            if ("deepseek-harness".equals(agent.optString("backend")) && NativeAgentPresentation.available(agent)
+                    && capabilities != null && capabilities.optBoolean("archive")) return true;
+        }
+        return false;
+    }
+    private void openArchivedChats(JSONObject project) {
+        if (user == null || routeLoginRequired || !connected || !archiveAvailable()) return;
+        if (archivedChatsDialog != null) archivedChatsDialog.dismiss();
+        final String projectID = project.optString("id");
+        archivedChatsDialog = new NativeArchivedChatsDialog(ui, project.optString("name"), new NativeArchivedChatsDialog.Actions() {
+            public boolean canRestore(JSONObject target) {
+                return target.optBoolean("can_control") && NativeAgentPresentation.control(target, agentByBackend(target.optString("backend")), "archive");
+            }
+            public void read(java.util.function.Consumer<JSONArray> done, java.util.function.Consumer<Exception> failed) {
+                api("/projects/" + Uri.encode(projectID) + "/archived-chats", null, value -> done.accept((JSONArray) value), failed);
+            }
+            public void restore(JSONObject target, java.util.function.Consumer<Exception> done) {
+                if (!canRestore(target) || !target.optBoolean("archived") || !"deepseek-harness".equals(target.optString("backend"))) {
+                    done.accept(new IOException(ui.t("Could not restore chat"))); return;
+                }
+                api("/chats/" + Uri.encode(target.optString("id")) + "/unarchive", object(), value -> {
+                    if (workspaceData != null) workspaceData.navigationChanged();
+                    acceptNavigation((JSONObject) value); done.accept(null);
+                }, done);
+            }
+        });
+        archivedChatsDialog.show();
     }
 
     private void restoreSidebarPreferences() {
@@ -4324,7 +4382,7 @@ public final class MainActivity extends Activity {
         historyScroll.changing(anchor);
         transcriptViews.begin();
         if (NativeChatState.nativeHistoryNoticeVisible(chat)) transcriptViews.use("native-history-source",
-                chat.optJSONObject("native_history"), () -> nativeHistoryNotice(chat));
+                new JSONArray().put(chat.optJSONObject("native_history")).put(canImportNativeChat(chat)).put(busy).put(connected), () -> nativeHistoryNotice(chat));
         JSONObject agentState = chat == null ? null : chat.optJSONObject("agent_state");
         JSONObject approval = agentState == null ? null : agentState.optJSONObject("pending_approval");
         if (approval != null) transcriptViews.use("agent-approval", new JSONArray().put(approval).put(canRespondToApproval()),
@@ -4373,9 +4431,40 @@ public final class MainActivity extends Activity {
         updateComposer();
     }
 
+    private boolean canImportNativeChat(JSONObject target) {
+        return target != null && canCreateInProject() && NativeChatOperations.canImport(target, agentByBackend(target.optString("backend")));
+    }
+    private void importNativeChat(String targetID) {
+        if (chat == null || !targetID.equals(chatID) || !targetID.equals(chat.optString("id")) || user == null || routeLoginRequired || !connected
+                || busy || delivering() || !chatActionPending.isEmpty() || !canImportNativeChat(chat)) return;
+        NativeGoalRequest origin = new NativeGoalRequest(authEpoch, selectionEpoch, selectionKey(), "");
+        JSONObject body = NativeChatOperations.bindRequest(chat, projectID);
+        busy = true; goalError = ""; renderChat();
+        api("/chats/native-bind", body, value -> {
+            busy = false;
+            if (!origin.current(authEpoch, selectionEpoch, selectionKey())) { renderChat(); return; }
+            JSONObject bound = ((JSONObject) value).optJSONObject("chat");
+            if (bound == null) { goalError = ui.t("Could not import chat"); renderChat(); return; }
+            if (workspaceData != null) workspaceData.navigationChanged();
+            chats = NativeChatState.prependList(chats, bound); openChat(bound.optString("id"));
+            if (bound.optString("id").equals(chatID) && NativeChatState.isChatSnapshot(bound)) { chat = bound; renderChat(); }
+        }, failure -> {
+            busy = false;
+            if (origin.current(authEpoch, selectionEpoch, selectionKey())) commandFailed(failure);
+            renderChat();
+        });
+    }
     private View nativeHistoryNotice(JSONObject target) {
-        TextView view = ui.text(NativeChatState.nativeHistoryNoticeText(ui, target), 12, ui.muted);
+        LinearLayout view = ui.column();
         view.setPadding(ui.dp(12), ui.dp(8), ui.dp(12), ui.dp(8));
+        view.addView(ui.text(NativeChatState.nativeHistoryNoticeText(ui, target), 12, ui.muted));
+        if (canImportNativeChat(target)) {
+            Button bind = ui.quietButton(ui.t(busy ? "Importing…" : "Import chat"), () -> importNativeChat(target.optString("id")));
+            ui.setButtonIcon(bind, "download", 15, false);
+            bind.setContentDescription(ui.t("Import chat"));
+            bind.setEnabled(!busy && connected && !delivering() && chatActionPending.isEmpty());
+            view.addView(bind);
+        }
         return view;
     }
 
@@ -4384,7 +4473,7 @@ public final class MainActivity extends Activity {
         updateHistoryLoading();
         recycler.begin();
         if (NativeChatState.nativeHistoryNoticeVisible(chat)) recycler.chrome("native-history-source", true,
-                children -> children.use("source", chat.optJSONObject("native_history"), () -> nativeHistoryNotice(chat)));
+                children -> children.use("source", new JSONArray().put(chat.optJSONObject("native_history")).put(canImportNativeChat(chat)).put(busy).put(connected), () -> nativeHistoryNotice(chat)));
         JSONObject agentState = chat == null ? null : chat.optJSONObject("agent_state");
         JSONObject approval = agentState == null ? null : agentState.optJSONObject("pending_approval");
         if (approval != null) recycler.chrome("agent-approval", true, children -> children.use("approval",
@@ -6761,9 +6850,14 @@ public final class MainActivity extends Activity {
         if (!name.equals("rename") && !name.equals("archive") && !name.equals("delete") && !name.equals("fork")) {
             goalError = ui.t("No matching agent commands"); updateComposer(); return;
         }
+        if (name.equals("fork") && (!NativeChatOperations.canFork(chat, canCreateInProject()) || !NativeChatOperations.idle(chat))
+                || name.equals("archive") && !NativeChatOperations.canArchive(chat, agentByBackend(chat.optString("backend")))) {
+            goalError = ui.t("Chat session changed. Try again."); updateComposer(); return;
+        }
         String target = chatID;
         JSONObject body = name.equals("rename") ? object("title", argument) : name.equals("fork")
-                ? composerOptions(backend, object("backend", backend, "model", model, "reasoning_effort", effort)) : object();
+                ? NativeAgentPresentation.supportsAgentConfig(backend) ? NativeChatOperations.chatForkRequest(chat)
+                    : composerOptions(backend, object("backend", backend, "model", model, "reasoning_effort", effort)) : object();
         busy = true; updateComposer();
         api("/chats/" + Uri.encode(target) + "/" + name, body, value -> {
             busy = false;

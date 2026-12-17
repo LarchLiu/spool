@@ -123,7 +123,7 @@ final class NativeChatState {
 
     static boolean delegatedChild(JSONObject chat) { return chat != null && "agent_delegation".equals(chat.optString("origin_kind")); }
 
-    static boolean canEdit(JSONObject chat) { return capability(chat, "can_edit"); }
+    static boolean canEdit(JSONObject chat) { return chat != null && !chat.optBoolean("archived") && !NativeChatOperations.unboundDSH(chat) && capability(chat, "can_edit"); }
 
     /** REST/SSE 初始化成功前验证快照，空数组是合法状态。 */
     static boolean isChatSnapshot(JSONObject value) {
@@ -133,7 +133,7 @@ final class NativeChatState {
         return transcript != null && transcript.optJSONArray("parts") != null;
     }
     // 动态配置 Agent 的删除只处理 Spool 本地聊天，不能用 Agent 原生 delete 能力代替应用权限。
-    static boolean canDelete(JSONObject chat) { return chat != null && (NativeAgentPresentation.supportsAgentConfig(chat.optString("backend"))
+    static boolean canDelete(JSONObject chat) { return chat != null && !"deepseek-harness".equals(chat.optString("backend")) && (NativeAgentPresentation.supportsAgentConfig(chat.optString("backend"))
             ? chat.optBoolean("can_delete") : chat.optBoolean("can_delete", canEdit(chat))); }
     static boolean canStop(JSONObject chat) { return capability(chat, "can_stop"); }
 
@@ -167,6 +167,7 @@ final class NativeChatState {
         if (next.has("library_mcp_selection")) nullable(result, next, "library_mcp_selection");
         if (next.has("command_results")) nullable(result, next, "command_results");
         if (next.has("agent_state")) nullable(result, next, "agent_state");
+        if (next.has("archived")) nullable(result, next, "archived");
         copyNativeHistoryMetadata(result, next);
         // 缺失兼容旧服务端；显式空字符串清除上一次控制命令的设置。
         for (String key : new String[] {"backend", "model", "reasoning_effort", "permission_mode"})
@@ -229,6 +230,7 @@ final class NativeChatState {
                 if (data.has("library_mcp_selection")) nullable(next, data, "library_mcp_selection");
                 if (data.has("agent_state")) nullable(next, data, "agent_state");
                 if (data.has("native_history")) nullable(next, data, "native_history");
+                if (data.has("archived")) nullable(next, data, "archived");
                 copyCapabilities(next, data);
             } else if (kind.equals("turn") && previous.optString("id").equals(chatID)
                     && previous.optDouble("updated_at", 0) <= data.optDouble("updated_at", 0)) {
@@ -236,6 +238,7 @@ final class NativeChatState {
                 for (String key : new String[] {"title", "backend", "model", "reasoning_effort", "status", "updated_at"}) nullable(next, data, key);
                 if (data.has("agent_state")) nullable(next, data, "agent_state");
                 if (data.has("native_history")) nullable(next, data, "native_history");
+                if (data.has("archived")) nullable(next, data, "archived");
             }
             result.put(next);
         }
@@ -566,6 +569,7 @@ final class NativeChatState {
     static String nativeHistoryStatusKey(JSONObject source) {
         if (source == null) return "Native history is unavailable";
         switch (source.optString("status")) {
+            case "available":
             case "complete": return "";
             case "partial": return "Some history steps could not be read";
             case "pending": return "Native history is waiting to sync";
@@ -575,13 +579,15 @@ final class NativeChatState {
 
     static boolean nativeHistoryNoticeVisible(JSONObject chat) {
         JSONObject source = chat == null ? null : chat.optJSONObject("native_history");
-        return source != null && ("partial".equals(source.optString("status")) || "unavailable".equals(source.optString("status")));
+        return source != null && (NativeChatOperations.unboundDSH(chat) || "partial".equals(source.optString("status")) || "unavailable".equals(source.optString("status")));
     }
 
     static String nativeHistoryNoticeText(NativeUi ui, JSONObject chat) {
         JSONObject source = chat == null ? null : chat.optJSONObject("native_history");
         if (!nativeHistoryNoticeVisible(chat)) return "";
-        return ui.t(nativeHistoryStatusKey(source))
+        String status = nativeHistoryStatusKey(source);
+        return (NativeChatOperations.unboundDSH(chat) ? ui.t("Native history · Read only") + (status.isEmpty() ? "" : " · ") : "")
+                + (status.isEmpty() ? "" : ui.t(status))
                 + ("partial".equals(source.optString("status")) && source.optInt("skipped_steps") > 0
                     ? " · " + source.optInt("skipped_steps") : "");
     }

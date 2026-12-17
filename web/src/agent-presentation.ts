@@ -53,6 +53,7 @@ export function chatAgentControl(
   capability: keyof NonNullable<AgentState["capabilities"]>,
   agent?: Pick<Agent, "capabilities">,
 ): boolean {
+  if (chat.archived && capability !== "archive" || unboundDSHChat(chat) && ["rename", "fork", "archive"].includes(capability)) return false;
   if (supportsAgentConfig(chat.backend) && ["rename", "fork"].includes(capability) &&
     (chat.automation_chat || chat.project_plugin || capability === "rename" && (chat.local_session || chat.origin_kind === "local"))) return false;
   return agentControl(chat.backend, chat.agent_state, capability, agent);
@@ -63,7 +64,7 @@ export function chatHasPendingApproval(chat?: Pick<Chat, "agent_state" | "turns"
 }
 
 export function turnForkMode(chat: Chat, turn: Turn): "reply" | "session" | undefined {
-  if (chat.automation_chat || turn.status === "running") return;
+  if (chat.archived || unboundDSHChat(chat) || chat.automation_chat || turn.status === "running") return;
   if (supportsAgentConfig(chat.backend)) {
     if (chat.project_plugin || !agentControl(chat.backend, chat.agent_state, "fork")) return;
     // The server resolves capability and the real tail before pagination.
@@ -72,6 +73,20 @@ export function turnForkMode(chat: Chat, turn: Turn): "reply" | "session" | unde
   if (agentControl(chat.backend, chat.agent_state, "fork") && turn.native_turn_id && !turn.native_turn_id.startsWith("record-")) return "reply";
 }
 
+export function unboundDSHChat(chat: Pick<Chat, "backend" | "local_session" | "origin_kind">): boolean {
+  return chat.backend === "deepseek-harness" && (chat.local_session === true || chat.origin_kind === "local");
+}
+export function canImportNativeChat(chat: Chat, agent?: Pick<Agent, "capabilities">): boolean {
+  return unboundDSHChat(chat) && !chat.archived && !!chat.native_history?.version &&
+    ["available", "complete", "partial"].includes(chat.native_history.status) && agentControl(chat.backend, chat.agent_state, "history_bind", agent);
+}
+export function nativeBindRequest(chat: Chat, projectID: string) {
+  return { project_id: projectID, source_id: chat.id, source_version: chat.native_history!.version };
+}
+export function chatForkRequest(chat: Chat) {
+  return supportsAgentConfig(chat.backend) ? { backend: chat.backend } :
+    { backend: chat.backend, model: chat.model || "", reasoning_effort: chat.reasoning_effort || "" };
+}
 export function turnForkRequest(chat: Chat, turn: Turn) {
   if (supportsAgentConfig(chat.backend)) return { backend: chat.backend, ...(turnForkMode(chat, turn) === "reply" ? { turn_id: turn.id } : {}) };
   return { backend: chat.backend, model: chat.model || "", reasoning_effort: chat.reasoning_effort || "", turn_id: turn.id };

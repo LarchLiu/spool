@@ -7,6 +7,161 @@ import { createTestViteServer } from "./vite-fixture.mjs";
 import { turnForkMode, turnForkRequest, chatHasPendingApproval, chatAgentControl } from "../src/agent-presentation.ts";
 
 const t = key => key;
+
+async function dshBrowserFixture(context, { local = false, archive = true, readOnlyArchive = false, navigationOnly = false, enabled = true, installed = true, canCreate = true, backend = "deepseek-harness" } = {}) {
+  const fixture = await browserFixture(context);
+  const capabilities = { fork: true, rename: true, history_bind: true, ...(archive ? { archive: true } : {}) };
+  const current = { ...chat, backend, local_session: local, origin_kind: local ? "local" : "user", title: "DSH conversation",
+    agent_state: { status: local ? "native_history" : "ready", connected: !local, capabilities },
+    native_history: { source_id: "source", version: "v1", status: "available" } };
+  if (navigationOnly) delete current.agent_state;
+  const canonical = { ...current, id: "canonical", title: "Imported conversation", local_session: false, origin_kind: "user" };
+  const fork = { ...canonical, id: "forked", title: "Forked conversation" };
+  const archived = { id: "archived", title: "Archived conversation", backend: current.backend, updated_at: 2, archived: true, can_control: true };
+  const projects = [{ id: "project", name: "Project", archived: false, can_create: canCreate }];
+  const requests = [], errors = [];
+  let active = current, importFailed = false, forkFailed = false;
+  fixture.page.on("pageerror", error => errors.push(error.message));
+  await fixture.page.addInitScript(initial => {
+    window.current = initial;
+    window.EventSource = class {
+      constructor(url) { this.listeners = {}; if (url.includes("/chats/")) queueMicrotask(() => this.emit("snapshot", window.current)); }
+      addEventListener(name, handler) { (this.listeners[name] ||= []).push(handler); }
+      emit(name, value) { for (const handler of this.listeners[name] || []) handler({ data: JSON.stringify(value) }); }
+      close() {}
+    };
+  }, current);
+  await fixture.page.route("**/api/**", async route => {
+    const request = route.request(), path = new URL(request.url()).pathname, body = request.method() === "POST" ? request.postDataJSON() : undefined;
+    requests.push({ method: request.method(), path, body });
+    let result = {}, status = 200;
+    if (path === "/api/version") result = { version: "test" };
+    else if (path === "/api/me") result = { user: { id: "owner", nickname: "Owner" }, csrf: "fixture" };
+    else if (path === "/api/navigation") result = { projects, chats: active.archived ? [] : [active], sidebar: {} };
+    else if (path === "/api/agents") result = [{ backend: current.backend, enabled, installed, capabilities, catalog: { models: [], commands: [{ name: "fork", kind: "client" }] } }];
+    else if (path === "/api/profiles") result = { revision: 1, people: [] };
+    else if (path === "/api/permissions") result = { backend, default: "ask", current: "ask", modes: [{ id: "ask", available: true }] };
+    else if (path === "/api/chats/native-bind") {
+      if (importFailed) { status = 409; result = { error: "Native source changed" }; }
+      else { active = canonical; result = { chat: canonical, binding: { status: "complete", skipped_steps: 0 } }; }
+    } else if (path.endsWith("/fork")) {
+      if (forkFailed) { status = 502; result = { error: "Native fork created; import it from Local history", code: "dsh_fork_partial", recovery_id: "opaque" }; }
+      else { active = fork; result = fork; }
+    } else if (path.endsWith("/archived-chats")) result = [{ ...archived, can_control: !readOnlyArchive }];
+    else if (path.endsWith("/unarchive")) result = { projects, chats: [{ ...canonical, id: archived.id, title: archived.title, archived: false }], sidebar: {} };
+    else if (path.endsWith("/archive")) { active = { ...active, archived: true }; result = { projects, chats: [], sidebar: {} }; }
+    else if (/\/api\/chats\/[^/]+$/.test(path)) result = active;
+    else if (path.endsWith("/workspace")) result = { path: "/fixture", kind: "main", available: true, workspaces: [] };
+    else if (path.endsWith("/files")) result = { path: ".", entries: [] };
+    else if (path === "/api/federation/agents" || /\/(?:online|people|federation|remote-agents|commands|kanban-items)$/.test(path)) result = [];
+    if (request.method() === "POST" && status === 200 && /\/(?:fork|native-bind)$/.test(path)) await fixture.page.evaluate(next => window.current = next, active);
+    await route.fulfill({ status, contentType: "application/json", body: JSON.stringify(result) });
+  });
+  await fixture.page.goto(fixture.url + "/?chat=chat");
+  await fixture.page.getByText("Retained answer", { exact: true }).waitFor();
+  return { ...fixture, requests, errors, failImport: value => importFailed = value, failFork: value => forkFailed = value };
+}
+
+test("导航型 DSH 会话的标题和侧边栏菜单使用后台 Agent 能力", { timeout: 60_000, skip: !process.env.CHROME_BIN && "需要 CHROME_BIN" }, async context => {
+  const { page, requests, errors } = await dshBrowserFixture(context, { navigationOnly: true });
+  await page.getByRole("button", { name: "Chat options: DSH conversation", exact: true }).click();
+  for (const name of ["Rename", "Fork conversation"]) assert.equal(await page.getByRole("menuitem", { name, exact: true }).count(), 1);
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Open sidebar", exact: true }).click();
+  await page.locator(".nav-chat-open").filter({ hasText: "DSH conversation" }).first().click({ button: "right" });
+  for (const name of ["Rename", "Fork conversation"]) assert.equal(await page.getByRole("menuitem", { name, exact: true }).count(), 1);
+  await page.getByRole("menuitem", { name: "Fork conversation", exact: true }).click();
+  await page.getByRole("button", { name: "Chat options: Forked conversation", exact: true }).waitFor();
+  assert.deepEqual(requests.find(r => r.path.endsWith("/fork")).body, { backend: "deepseek-harness" });
+  assert.deepEqual(errors, []);
+});
+
+for (const availability of [{ enabled: false }, { installed: false }]) {
+  test(`不可用 DSH Agent 不显示项目归档入口 ${JSON.stringify(availability)}`, { timeout: 60_000, skip: !process.env.CHROME_BIN && "需要 CHROME_BIN" }, async context => {
+    const { page, requests } = await dshBrowserFixture(context, availability);
+    await page.getByRole("button", { name: "Open sidebar", exact: true }).click();
+    assert.equal(await page.getByRole("button", { name: "Archived chats: Project", exact: true }).count(), 0);
+    assert.equal(requests.some(r => r.path.endsWith("/archived-chats")), false);
+  });
+}
+
+test("没有创建权限的 Local DSH 历史仍解释只读状态", { timeout: 60_000, skip: !process.env.CHROME_BIN && "需要 CHROME_BIN" }, async context => {
+  const { page } = await dshBrowserFixture(context, { local: true, canCreate: false });
+  await page.locator(".native-history-notice").getByText("Native history · Read only", { exact: true }).waitFor();
+  assert.equal(await page.getByRole("button", { name: "Import chat", exact: true }).count(), 0);
+});
+
+test("客户端 fork 命令被项目权限拒绝时显示错误并保留草稿", { timeout: 60_000, skip: !process.env.CHROME_BIN && "需要 CHROME_BIN" }, async context => {
+  const { page, requests } = await dshBrowserFixture(context, { backend: "codex", canCreate: false });
+  await page.locator("#chat-message").fill("/fork");
+  await page.getByRole("button", { name: "Send message", exact: true }).click();
+  await page.getByText("You cannot create a chat in this project", { exact: true }).waitFor();
+  assert.equal(await page.locator("#chat-message").inputValue(), "/fork");
+  assert.equal(requests.some(r => r.path.endsWith("/fork") || r.path.endsWith("/messages")), false);
+});
+
+test("DSH Local history imports explicitly, preserves failures and never prompts automatically", { timeout: 60_000, skip: !process.env.CHROME_BIN && "需要 CHROME_BIN" }, async context => {
+  const { page, requests, errors, failImport } = await dshBrowserFixture(context, { local: true });
+  assert.equal(await page.locator("#chat-message").isDisabled(), true);
+  await page.getByRole("button", { name: "Chat options: DSH conversation", exact: true }).click();
+  for (const name of ["Rename", "Fork conversation", "Archive", "Delete", "Prepare agent"]) assert.equal(await page.getByRole("menuitem", { name, exact: true }).count(), 0);
+  await page.keyboard.press("Escape");
+  assert.equal(requests.some(r => /\/(?:messages|native-bind|agent|fork)$/.test(r.path)), false);
+  failImport(true); await page.getByRole("button", { name: "Import chat", exact: true }).click();
+  await page.getByText("Native source changed", { exact: true }).waitFor();
+  assert.equal(await page.locator("#chat-message").isDisabled(), true);
+  failImport(false); await page.getByRole("button", { name: "Import chat", exact: true }).click();
+  await page.getByRole("button", { name: "Chat options: Imported conversation", exact: true }).waitFor();
+  assert.equal(await page.locator("#chat-message").isEnabled(), true);
+  const imports = requests.filter(r => r.path.endsWith("/native-bind")); assert.equal(imports.length, 2);
+  for (const request of imports) assert.deepEqual(request.body, { project_id: "project", source_id: "chat", source_version: "v1" });
+  assert.equal(requests.some(r => /\/(?:messages|agent)$/.test(r.path)), false);
+  assert.deepEqual(errors, []);
+});
+
+test("DSH whole fork exposes partial failure without retry, archive list restores using an empty body", { timeout: 60_000, skip: !process.env.CHROME_BIN && "需要 CHROME_BIN" }, async context => {
+  const { page, requests, errors, failFork } = await dshBrowserFixture(context);
+  await page.getByRole("button", { name: "Chat options: DSH conversation", exact: true }).click();
+  failFork(true); await page.getByRole("menuitem", { name: "Fork conversation", exact: true }).click();
+  await page.getByText("Native fork created; import it from Local history", { exact: true }).waitFor();
+  assert.equal(requests.filter(r => r.path.endsWith("/fork")).length, 1);
+  failFork(false); await page.getByRole("button", { name: "Chat options: DSH conversation", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Fork conversation", exact: true }).click();
+  await page.getByRole("button", { name: "Chat options: Forked conversation", exact: true }).waitFor();
+  for (const request of requests.filter(r => r.path.endsWith("/fork"))) assert.deepEqual(request.body, { backend: "deepseek-harness" });
+  await page.getByRole("button", { name: "Chat options: Forked conversation", exact: true }).click();
+  assert.equal(await page.getByRole("menuitem", { name: "Delete", exact: true }).count(), 0);
+  await page.getByRole("menuitem", { name: "Archive", exact: true }).click();
+  await page.getByRole("button", { name: "Open sidebar", exact: true }).click();
+  await page.locator(".project-row").hover();
+  await page.getByRole("button", { name: "Archived chats: Project", exact: true }).click();
+  await page.getByRole("button", { name: "Restore chat: Archived conversation", exact: true }).click();
+  await page.getByText("No archived chats", { exact: true }).waitFor();
+  assert.deepEqual(requests.find(r => r.path.endsWith("/archive")).body, {});
+  assert.deepEqual(requests.find(r => r.path.endsWith("/unarchive")).body, {});
+  assert.equal(requests.some(r => r.path === "/api/chats/archived"), false);
+  assert.deepEqual(errors, []);
+});
+
+test("Read-only archived metadata stays visible but cannot restore", { timeout: 60_000, skip: !process.env.CHROME_BIN && "需要 CHROME_BIN" }, async context => {
+  const { page, requests } = await dshBrowserFixture(context, { readOnlyArchive: true });
+  await page.getByRole("button", { name: "Open sidebar", exact: true }).click();
+  await page.locator(".project-row").hover();
+  await page.getByRole("button", { name: "Archived chats: Project", exact: true }).click();
+  const restore = page.getByRole("button", { name: "Restore chat: Archived conversation", exact: true });
+  await restore.waitFor(); assert.equal(await restore.isDisabled(), true);
+  assert.equal(requests.some(r => r.path.endsWith("/unarchive")), false);
+});
+
+test("Older DSH servers do not expose archive UI or receive archive-list requests", { timeout: 60_000, skip: !process.env.CHROME_BIN && "需要 CHROME_BIN" }, async context => {
+  const { page, requests } = await dshBrowserFixture(context, { archive: false });
+  await page.getByRole("button", { name: "Chat options: DSH conversation", exact: true }).click();
+  assert.equal(await page.getByRole("menuitem", { name: "Archive", exact: true }).count(), 0);
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Open sidebar", exact: true }).click();
+  assert.equal(await page.getByRole("button", { name: "Archived chats: Project", exact: true }).count(), 0);
+  assert.equal(requests.some(r => r.path.endsWith("/archived-chats")), false);
+});
 const chat = { id: "chat", project_id: "project", backend: "acp:antigravity", title: "ACP operations", status: "ready", updated_at: 1, can_edit: true, can_delete: true,
   agent_state: { status: "ready", connected: true, capabilities: { fork: true } },
   transcript: { source: "acp-spool", parts: [{ id: "p1", kind: "text", role: "assistant", text: "Retained answer" }] },

@@ -284,7 +284,7 @@ func (r *DSHRunner) Snapshot(id string) *chatmodel.AgentState {
 	return state
 }
 func dshCapabilities() chatmodel.AgentCapabilities {
-	return chatmodel.AgentCapabilities{Config: true, ConfigCatalog: true, Resume: true, Rename: true, Media: true}
+	return chatmodel.AgentCapabilities{Config: true, ConfigCatalog: true, Resume: true, Rename: true, Media: true, Fork: true, ForkFromReply: true, HistoryBind: true, Archive: true}
 }
 func validateDSHRequest(q AgentRequest) error {
 	if q.Backend != chatmodel.BackendDSH || !chatmodel.ValidID(q.ChatID) {
@@ -312,7 +312,7 @@ func (r *DSHRunner) reserve(ctx context.Context, q AgentRequest) (*dshChat, cont
 	}
 	chat := r.chats[q.ChatID]
 	if chat == nil {
-		chat = &dshChat{state: chatmodel.AgentState{Status: "not_prepared", ConfigOptions: []chatmodel.AgentConfigOption{}}}
+		chat = &dshChat{state: chatmodel.AgentState{Status: "not_prepared", Capabilities: dshCapabilities(), ConfigOptions: []chatmodel.AgentConfigOption{}}}
 		r.chats[q.ChatID] = chat
 	}
 	if chat.busy {

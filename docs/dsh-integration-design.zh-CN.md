@@ -1,6 +1,6 @@
 # DeepSeek Harness／DSH 原生 API 集成设计
 
-状态：基础原生接线已实现，验证持续收敛。2026-12-16 采用 **Go 服务端直连 DSH 原生 HTTP RPC／WebSocket**；独立 backend 已接入文本、动态配置、原生历史、审批与停止，仅精确放行 `0.3.0-rc.3`。隔离 rc.3 的 Catalog／Prepare／History、原生 Adapter 对本地模型 SSE fixture 的完整 Run／stream／历史回读和协议／生命周期测试已通过，外部真实模型与完整三端流程按实际验收结果记录；MCP／Library、分支、外部历史导入和 CUA 仍关闭。本文是 DSH 集成的唯一实施设计。本文中的 DSH 专指 DeepSeek Harness。
+状态：基础原生接线已实现，验证持续收敛。2026-12-16 采用 **Go 服务端直连 DSH 原生 HTTP RPC／WebSocket**；独立 backend 已接入文本、动态配置、原生历史、审批与停止，仅精确放行 `0.3.0-rc.3`。隔离 rc.3 的 Catalog／Prepare／History、原生 Adapter 对本地模型 SSE fixture 的完整 Run／stream／历史回读和协议／生命周期测试已通过，外部真实模型与完整三端流程按实际验收结果记录；2026-12-17 补齐整会话／指定回复 fork、归档／取消归档、外部 DSH 会话发现与显式导入，以及 Spool 语音消息的原生身份绑定；验证范围见第 13 节。side fork、永久删除、MCP／Library／Skills、模型原生音频和 CUA 仍关闭。本文是 DSH 集成的唯一实施设计。本文中的 DSH 专指 DeepSeek Harness。
 
 ## 1. 路线与目标
 
@@ -55,7 +55,7 @@ Host 只监听 loopback，API 不直接暴露给 Spool 客户端。普通聊天�
 
 首期由一个 `DSHRunner` 共享一个受管 Host，以原生 session 区分 chat；启动与连接操作串行，executable 或显式测试 home 改变时，须等旧实例排空并确认退出后切换。同一原生 session 的多个 Spool 入口只能持有一个执行租约。不同 chat 共享 Host，不共享审批、正文缓存、输入队列或业务 grant。当前不提供多 home 管理，也不能约束其他 Spool 进程或外部 DSH 实例。
 
-生产默认使用 DSH 正常环境：不覆写 `DSH_HOME`、`HOME` 或 XDG，不在 Spool data 目录创建专用 home；尊重已有显式 `DSH_HOME`，否则由 DSH 使用默认 `~/.dsh`。不新增 home／profile 设置 UI，不自动复制凭据、导入全部会话或改写原配置。Spool 只记录自身创建会话的原生 ID 和有效 home 的不透明绑定；home 变化时拒绝恢复，避免跨来源串读。与外部 DSH Desktop／CLI 对同一 home 或 session 的并发兼容性仍须验证；Spool 的执行租约不能约束外部程序。测试必须显式传入独立 home，并在退出时清理。
+生产默认使用 DSH 正常环境：不覆写 `DSH_HOME`、`HOME` 或 XDG，不在 Spool data 目录创建专用 home；尊重已有显式 `DSH_HOME`，否则由 DSH 使用默认 `~/.dsh`。不新增 home／profile 设置 UI，不自动复制凭据、导入全部会话或改写原配置。Spool 记录自身创建／显式导入会话的原生 ID，以及只读 Local 来源元信息和有效 home 的不透明绑定；home 变化时拒绝恢复，避免跨来源串读。与外部 DSH Desktop／CLI 对同一 home 或 session 的并发兼容性仍须验证；Spool 的执行租约不能约束外部程序。测试必须显式传入独立 home，并在退出时清理。
 
 - Host 管理器持有进程、mux、认证、重连及引用计数；chat runner 持有 session／turn 所有权。
 - 普通 Stop 只取消目标 chat 及已确认属于它的工作，不终止共享 Host。Host 级故障或强制回收会影响所有关联 chat，必须逐一结算为 interrupted／failed。
@@ -258,7 +258,7 @@ rc.3 的 `mcpManager.watch/restart/probe` 是 Remote；`mcpManager.register` 是
 
 ## 11. 分支、子 Agent 与 Computer Use
 
-普通／截点 fork 使用 `session/fork`：`atSeq` 为包含端点的真实事件位置，省略选最近已完成轮次；无需客户端提交 parentSource 或完整历史。只有经过验证的回复 → 原生 seq 映射才能开放“从此回复分支”。side 使用 `origin: 'side'`，禁止从 subagent／side 再创建 side；不能静默降为普通 fork。新会话独立绑定资源和授权，不复制 grants／审批／执行租约。
+普通／截点 fork 已接通，使用 `session/fork`：`atSeq` 为包含端点的真实事件位置，省略选最近已完成轮次；无需客户端提交 parentSource 或完整历史。只有经过验证的回复 → 原生 seq 映射才能开放“从此回复分支”。side 的上游契约使用 `origin: 'side'`，本批仍不开放，不能静默降为普通 fork。新会话独立绑定资源和授权，不复制 grants／审批／执行租约。
 
 子 Agent 的 prompt／interrupt 旧版已存在；独立选模为新版能力。投影到共享任务卡，child 输出不追加 root reply。`interruptByUser` 回执仅表示已发信号；独立选模返回不确定持久化时先读取状态。`parentSession` 也用于 side，不能仅凭它把会话分类为 subagent。
 
@@ -278,7 +278,7 @@ CUA 放在后续阶段，Spool 不修改用户默认配置；在相应授权和�
 | 层 | 设计变更 |
 | --- | --- |
 | `internal/model/session.go` | 注册 `deepseek-harness`；审查 Native／HasAgentConfig 的使用点，不能把所有 native 都送入 CLIRunner |
-| `internal/agent/dispatch.go` | 独立 DSHRunner，显式转发 Run／Stop／Close、配置、历史和 rename，保持跨 backend 的 chat 准入；fork 等能力关闭 |
+| `internal/agent/dispatch.go` | 独立 DSHRunner，显式转发 Run／Stop／Close、配置、历史、rename、fork 和归档／取消归档，保持跨 backend 的 chat 准入；不扩大 CLI Native 语义 |
 | `internal/agent/dsh_*.go` | transport、精确版本门控、Host manager、session／事件、交互和基础能力接线 |
 | `internal/workspace/registry.go` 等 | 安装／就绪状态、版本／配置身份、能力快照、普通消息与配置路由、历史 provider、队列和来源锁 |
 | `internal/model/agent_state.go` | 复用 AgentCapabilities／AgentState，增量定义能力原因、问答 timeout 与新功能字段，不直接暴露 DSH 对象 |
@@ -292,6 +292,15 @@ CUA 放在后续阶段，Spool 不修改用户默认配置；在相应授权和�
 - 新客户端连接旧 Spool 服务端不发送 DSH 请求。现有 JSON／multipart 拒绝未知字段的规则保持；新增请求 key 在空／默认时省略，显式清除仅发给确认兼容的服务端。
 - 三端只消费服务端能力，不比较 DSH 版本。稳定不支持隐藏；支持但未启用显示原因；当前 session 条件不符禁用；unknown 不自动放行。服务端执行时再校验。
 - 后端新增原因码须有共享文案，界面以用户可处理的信息为主，不在聊天流程展示 Cookie、RPC 或插件内部结构。
+
+### 12.1 会话管理、外部导入与语音
+
+- fork 只开放普通 root chat；指定回复由服务端在完整原生日志中确认 turn 的真实 `turn/end` 包含式 seq，整会话省略 `atSeq`。固定 `allowMigration:false`，被动读取并验证空闲状态、cwd、来源 home 与继承前缀，不激活源 Agent、不修改源配置。原生创建后本地失败返回 `dsh_fork_partial` 与不透明 recovery ID；原生 ID 只留在受保护的 `dsh_fork_recovery`，不重放、不永久删除，可从外部目录恢复导入。
+- 归档／取消归档使用 `workspace/archiveSession`／`workspace/unarchiveSession`，不传 `stopActivity:true`，拒绝运行、队列及待处理输入。状态取自完整 `archivedSessionIds`，没有 Spool 独立归档 flag。`GET /api/projects/{id}/archived-chats` 返回严格授权的元信息；`POST /api/chats/{id}/unarchive` 恢复后回读目录。普通归档 chat 仍禁止读取、发送与 fork。
+- 外部发现使用 `session/list` 的 `args._request:{}` 与 `workspace/follow` 的无参 baseline，不猜造分页游标。仅发布匹配项目／worktree、共享设置及来源 home 的普通 root 会话；Local chat 只读。用户通过 `/api/chats/native-bind` 显式提交 `project_id/source_id/source_version`，原生历史 revision、权限和来源复核后幂等创建 canonical chat，不发 prompt、不复制正文。不自动迁移旧格式；目录遇到需要迁移的格式明确报错，而不把它当作空列表。
+- 来源 home 参与 Local ID、generation 和去重；home 变化立即撤下旧 Local 可见性和 DSH 目录缓存，旧 canonical 绑定不可继续，新 home 的同名 native ID 不与旧来源合并。
+- 语音复用录音→Spool ASR→普通文本消息、语音气泡与受控音频读取。DSH 不保存语音转写正文旁路，音频按已确认 turn／原生输入身份绑定；fork 仅复制事件身份映射证明继承的录音，缺失旧 WAV 不阻断文字分支。升级前空 turn 的记录仅凭同一用户／会话的 receipt 和 native actor 修复，不按重复文字猜测。
+- Desktop／Web/PWA 共用会话菜单、回复分支、Local 导入和项目归档列表；Android 同步原生菜单、状态、文案及生成资源。永久删除、side fork、跨 Agent 转换、MCP／Skills 和模型原生 audio 不因这些能力开放而启用。
 
 ## 13. 分阶段实施与验收
 
@@ -314,6 +323,8 @@ CUA 放在后续阶段，Spool 不修改用户默认配置；在相应授权和�
 | 交互 | 旧 attachWait 与新 deadline、watch 不 hold、超时与迟到批准、跨 chat／generation 回答、后台问题、敏感／超限详情 |
 | MCP／授权 | 当前验证不默认注入、显式／项目／停用／缺失选择均拒绝；未来接线须另测真实 dispatcher、不可变 grant、跨项目／chat 边界、scope 清理与撤销 |
 | 三端与兼容 | 选择 → 两轮发送 → 审批／问答 → 停止 → 重开历史；未知 backend、原因码、JSON／multipart 默认省略、旧服务器、SSE／WS、图标与 Android 原生菜单 |
+
+2026-12-17 新增能力的验证范围：Agent 核心全包普通测试与 race、Workspace DSH 行为矩阵与全包普通测试通过；最终 Agent／Workspace vet 通过。最后补充的被动导入 validator、请求／事务复核的定向回归因磁盘 `ENOSPC` 未能编译／链接执行，仍需补跑，不能用此前通过结果替代。Web 七个相关文件 94 例、语音相关检查、TypeScript check 与当前源码 build 通过，Desktop 使用同一份生成前端。Android 相关五类 87 例曾通过，最后恢复权限用例 API 26 的 5 例通过；API 35 的对应 5 例与 Workspace race 因磁盘 `ENOSPC` 阻断，不能当作通过。真实 Desktop 原生运行、Android 真机／APK、麦克风端到端和外部真实模型未在本批验收。
 
 遵循 [AGENTS.md](../AGENTS.md) 的 scoped 检查与临时目录规则：Go 先测受影响包并 vet，连接／进程／共享状态变更加相关 race；前端选相关测试文件并 type check；Android、浏览器和 Desktop 包装仅按影响运行。业务边界矩阵调用生产 dispatcher，不每项新建 guest；browser smoke 保持短流程。
 

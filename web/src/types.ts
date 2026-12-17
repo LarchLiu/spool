@@ -2,7 +2,7 @@ import type { AvatarConfig } from "./avatar";
 import type { NamedPerson } from "./user-name";
 
 export type Backend = "codex" | "claude" | "deepseek-harness" | `acp:${string}`;
-export type AgentCapabilities = { config?: boolean; config_catalog?: boolean; resume?: boolean; rename?: boolean; delete?: boolean; mcp?: boolean; media?: boolean; steering?: boolean; fork?: boolean; fork_from_reply?: boolean; history_bind?: boolean; library_mcp?: boolean; library_stdio?: boolean; library_sse?: boolean; library_skills?: boolean };
+export type AgentCapabilities = { config?: boolean; config_catalog?: boolean; resume?: boolean; rename?: boolean; delete?: boolean; archive?: boolean; mcp?: boolean; media?: boolean; steering?: boolean; fork?: boolean; fork_from_reply?: boolean; history_bind?: boolean; library_mcp?: boolean; library_stdio?: boolean; library_sse?: boolean; library_skills?: boolean };
 export type AgentConfigOption = { id: string; name: string; description?: string; category?: string; type: string; current_value: string | boolean | null; options?: { value: string; name: string; group?: string; description?: string }[] };
 export type AgentConfigCatalog = { source: "confirmed" | "candidate" | "unavailable"; config_options: AgentConfigOption[]; scope?: string };
 export type AgentConfigSelection = {
@@ -360,11 +360,12 @@ export type TurnAction = {
 export type NativeHistory = {
   source_id: string;
   version: string;
-  status: "complete" | "partial" | "unavailable" | "pending";
+  status: "available" | "complete" | "partial" | "unavailable" | "pending";
   skipped_steps?: number;
   /** Legacy metadata only; does not imply a stored copy of history bodies. */
 };
 export type Chat = {
+  archived?: boolean;
   native_history?: NativeHistory | null;
   agent_state?: AgentState;
   library_mcp_selection?: LibraryMCPSelection | null;
@@ -434,6 +435,7 @@ export type ChatMetadata = Pick<
   | "command_results"
   | "agent_state"
   | "native_history"
+  | "archived"
 > & Partial<Pick<Chat, "backend" | "model" | "reasoning_effort" | "permission_mode">> & { title?: string };
 export type Online = {
   id: string;

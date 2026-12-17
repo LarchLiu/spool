@@ -311,9 +311,12 @@ type DSHHistory struct {
 	Version, Status                    string
 }
 type dshHeader struct {
-	ID      string `json:"id"`
-	Version int    `json:"version"`
-	CWD     string `json:"cwd"`
+	ID            string `json:"id"`
+	Version       int    `json:"version"`
+	CWD           string `json:"cwd"`
+	CreatedAt     int64  `json:"createdAt"`
+	Origin        string `json:"origin"`
+	ParentSession string `json:"parentSession"`
 }
 type dshFollowFrame struct {
 	Type    string          `json:"type"`

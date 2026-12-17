@@ -25,6 +25,10 @@ type dshFixtureStream struct {
 	socket      *websocket.Conn
 	id, session string
 }
+type dshFixtureOpen struct {
+	Endpoint string
+	Args     map[string]json.RawMessage
+}
 type dshFixture struct {
 	t              *testing.T
 	server         *httptest.Server
@@ -44,6 +48,8 @@ type dshFixture struct {
 	pending        map[string]bool
 	sockets        []*websocket.Conn
 	eventResults   chan map[string]json.RawMessage
+	opens          []dshFixtureOpen
+	metadata       *dshSessionFixture
 }
 
 func newDSHFixture(t *testing.T) *dshFixture {
@@ -180,13 +186,7 @@ func (f *dshFixture) serve(w http.ResponseWriter, r *http.Request) {
 			var frame struct {
 				Type, StreamID, Endpoint string
 				Payload                  struct {
-					Args struct {
-						Request struct {
-							Address struct {
-								SessionID string `json:"sessionId"`
-							} `json:"address"`
-						} `json:"request"`
-					} `json:"args"`
+					Args map[string]json.RawMessage `json:"args"`
 				} `json:"payload"`
 			}
 			if json.Unmarshal(body, &frame) != nil {
@@ -202,7 +202,14 @@ func (f *dshFixture) serve(w http.ResponseWriter, r *http.Request) {
 			if frame.Type != "open" {
 				continue
 			}
+			f.mu.Lock()
+			f.opens = append(f.opens, dshFixtureOpen{Endpoint: frame.Endpoint, Args: frame.Payload.Args})
+			f.mu.Unlock()
 			s := dshFixtureStream{socket: socket, id: frame.StreamID}
+			if frame.Endpoint == "workspace/follow" && f.metadata != nil {
+				f.send(s, f.metadata.workspaceBaseline())
+				continue
+			}
 			if frame.Endpoint == "$events" {
 				f.send(s, map[string]any{"type": "ready", "clientId": "generation-1", "host": map[string]any{"home": f.cwd}})
 				f.mu.Lock()
@@ -213,7 +220,13 @@ func (f *dshFixture) serve(w http.ResponseWriter, r *http.Request) {
 			if frame.Endpoint != "session/follow" {
 				continue
 			}
-			s.session = frame.Payload.Args.Request.Address.SessionID
+			var request struct {
+				Address struct {
+					SessionID string `json:"sessionId"`
+				} `json:"address"`
+			}
+			_ = json.Unmarshal(frame.Payload.Args["request"], &request)
+			s.session = request.Address.SessionID
 			f.mu.Lock()
 			records := append([]dshRecord{}, f.records[s.session]...)
 			f.streams[key] = s
@@ -222,7 +235,11 @@ func (f *dshFixture) serve(w http.ResponseWriter, r *http.Request) {
 			if len(records) > 0 {
 				cursor = records[len(records)-1].Event.Seq
 			}
-			f.send(s, map[string]any{"type": "snapshot", "header": map[string]any{"id": s.session, "version": 1, "cwd": f.cwd}, "cursor": cursor, "records": records, "hasMore": false})
+			opening := map[string]any{"type": "snapshot", "header": map[string]any{"id": s.session, "version": 1, "cwd": f.cwd}, "cursor": cursor, "records": records, "hasMore": false}
+			if f.metadata != nil {
+				opening = f.metadata.follow(s.session, opening)
+			}
+			f.send(s, opening)
 		}
 	}
 	var envelope struct {
@@ -248,6 +265,12 @@ func (f *dshFixture) serve(w http.ResponseWriter, r *http.Request) {
 	var value any = map[string]any{}
 	var failure any
 	switch envelope.Method {
+	case "session/list", "session/fork", "session/events", "workspace/archiveSession", "workspace/unarchiveSession":
+		if f.metadata == nil {
+			failure = map[string]any{"code": "unknown", "message": "metadata fixture is not configured"}
+		} else {
+			value, failure = f.metadata.rpc(envelope.Method, envelope.Payload.Args)
+		}
 	case "models/catalog":
 		value = map[string]any{"default": map[string]any{"provider": "fixture", "model": "first"}, "groups": []any{map[string]any{"id": "fixture", "name": "Fixture", "models": []any{map[string]any{"id": "first", "name": "First", "reasoning": map[string]any{"defaultEffort": "medium", "efforts": []any{map[string]any{"id": "medium", "name": "Medium"}, map[string]any{"id": "high", "name": "High"}}}}, map[string]any{"id": "second", "name": "Second"}}}}}
 	case "session/attachment":
@@ -271,6 +294,9 @@ func (f *dshFixture) serve(w http.ResponseWriter, r *http.Request) {
 		running := f.pending[id]
 		f.mu.Unlock()
 		value = map[string]any{"cursor": len(records) - 1, "active": true, "running": running, "queue": []any{}, "pendingInput": []any{}}
+		if f.metadata != nil {
+			value = f.metadata.state(id, value)
+		}
 	case "session/selectModel":
 		f.mu.Lock()
 		if f.selectedModels == nil {

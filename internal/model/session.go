@@ -129,6 +129,7 @@ type Session struct {
 	OriginKind          string               `json:"origin_kind"`
 	Delegated           bool                 `json:"-"`
 	LocalSession        bool                 `json:"local_session,omitempty"`
+	Archived            *bool                `json:"archived,omitempty"` // DSH 原生目录的完整归档状态，不单独持久化。
 	CanControl          *bool                `json:"can_control,omitempty"`
 	CanEdit             *bool                `json:"can_edit,omitempty"`
 	CanStop             *bool                `json:"can_stop,omitempty"`

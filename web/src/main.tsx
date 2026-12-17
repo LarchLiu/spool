@@ -122,9 +122,10 @@ import type { FloatingWindowBounds } from "./floating-window";
 import { PeopleGroupPicker } from "./people-group-picker";
 import { OnlinePeopleMenu } from "./online-people-menu";
 import { ChatTitleMenu } from "./chat-title-menu";
-import { turnForkMode, turnForkRequest, chatHasPendingApproval, agentControl, chatAgentControl, agentName, isACP, supportsAgentConfig, nativeMessageOptions } from "./agent-presentation";
+import { chatForkRequest, canImportNativeChat, nativeBindRequest, turnForkMode, turnForkRequest, chatHasPendingApproval, agentControl, chatAgentControl, agentName, isACP, supportsAgentConfig, nativeMessageOptions, availableAgent } from "./agent-presentation";
 import { nativeHistoryMetadata } from "./native-history";
 import { NativeHistoryNotice } from "./native-history-notice";
+import { ArchivedChatsDialog } from "./archived-chats";
 import { useAgentLibrary } from "./use-agent-library";
 import { useAgentConfig } from "./use-agent-config";
 import { agentConfigScopesMatch, isAgentConfigCatalog, normalizeAgentConfigSelection, optionalAgentConfigOptions, resolveAgentConfigSelection } from "./agent-config";
@@ -278,6 +279,7 @@ function App() {
   }, [preferences]);
   const [appearanceOpen, setAppearanceOpen] = useState(false);
   const [avatarOpen, setAvatarOpen] = useState(false);
+  const [archivedProject, setArchivedProject] = useState<Project>();
   const [adbPairings, setADBPairings] = useState<ADBPairingInvitation[]>([]);
   const [version, setVersion] = useState("");
   const [serverName, setServerName] = useState("Home");
@@ -1036,6 +1038,7 @@ function App() {
       setChatID("");
       setAppearanceOpen(false);
       setAvatarOpen(false);
+      setArchivedProject(undefined);
       composerSession.current++;
       pendingComposer.current = null;
       voiceSessionRequests.current.abort();
@@ -2120,11 +2123,10 @@ function App() {
           await removeChat(target, name);
         } else if (name === "fork") {
           if (argument) throw new Error("Usage: /fork");
-          const fork = await api<Chat>(`/chats/${target.id}/fork`, {
-            backend,
-            model,
-            reasoning_effort: effort,
-          });
+          if (!canCreate) throw new Error(t("You cannot create a chat in this project"));
+          if (!chatAgentControl(target, "fork", agents.find(agent => agent.backend === target.backend)) || !canEditChat(target, user!.id))
+            throw new Error(`${t("Fork conversation")}: ${t("Unavailable")}`);
+          const fork = await api<Chat>(`/chats/${target.id}/fork`, chatForkRequest({ ...target, model, reasoning_effort: effort }));
           consume();
           if (!current()) return;
           setChats((old) => [
@@ -2141,6 +2143,42 @@ function App() {
       submission.current = false;
       setPosting(false);
     }
+  }
+  async function forkChat(target: Chat) {
+    if (!user || submission.current || posting || delivering || !chatAgentControl(target, "fork", agents.find(agent => agent.backend === target.backend)) || !canEditChat(target, user.id) ||
+      projects.find(p => p.id === target.project_id)?.can_create === false || target.status === "running" || hasRunningTurn(target) || target.queued_messages?.length || chatHasPendingApproval(target)) return;
+    const owner = user.id, session = composerSession.current, selected = activeID.current;
+    submission.current = true; setPosting(true);
+    try {
+      const fork = await api<Chat>(`/chats/${target.id}/fork`, chatForkRequest(target));
+      if (activeUser.current !== owner || composerSession.current !== session) return;
+      setChats(old => [fork, ...old.filter(item => item.id !== fork.id)]);
+      if (composerSession.current === session && activeID.current === selected) openChat(fork);
+    } finally { submission.current = false; setPosting(false); }
+  }
+  async function importNativeChat(target: Chat) {
+    if (!user || posting || submission.current || !canCreate || !canImportNativeChat(target, agents.find(agent => agent.backend === target.backend))) return;
+    const owner = user.id, session = composerSession.current;
+    const current = () => activeUser.current === owner && composerSession.current === session && activeID.current === target.id;
+    submission.current = true; setPosting(true); setError("");
+    try {
+      const result = await api<{ chat: Chat; binding: { status: string; skipped_steps?: number } }>("/chats/native-bind", nativeBindRequest(target, project));
+      if (activeUser.current !== owner || composerSession.current !== session) return;
+      setChats(old => [result.chat, ...old.filter(item => item.id !== result.chat.id)]);
+      if (current()) openChat(result.chat);
+    } catch (error) { if (current()) fail(error instanceof Error ? error : new Error(t("Could not import chat"))); }
+    finally { submission.current = false; setPosting(false); }
+  }
+  const archivedChatsAvailable = agents.some(agent => agent.backend === "deepseek-harness" && availableAgent(agent) && agent.capabilities?.archive === true);
+  async function restoreChat(target: ChatMetadata) {
+    if (!user || target.can_control !== true || !target.archived || target.backend !== "deepseek-harness" || !archivedChatsAvailable)
+      throw new Error(t("Could not restore chat"));
+    const owner = user.id, session = composerSession.current;
+    const navigation = await api<Navigation>(`/chats/${encodeURIComponent(target.id)}/unarchive`, {});
+    if (activeUser.current !== owner || session !== composerSession.current) return;
+    sidebarPreferences.accept(navigation.sidebar);
+    setProjects(navigation.projects);
+    setChats(old => mergeNavigationChats(old, navigation.chats));
   }
   async function forkFromTurn(target: Chat, turn: Turn) {
     if (submission.current || posting || delivering || !turnForkMode(target, turn) || target.status === "running" || hasRunningTurn(target) || target.queued_messages?.length || chatHasPendingApproval(target) || target.automation_chat || !user || !canCreate || !canEditChat(target, user.id)) return;
@@ -3252,7 +3290,7 @@ function App() {
     setSidebar(false);
   }
   async function renameChat(chat: Chat, title: string) {
-    if (!chatAgentControl(chat, "rename")) return;
+    if (!chatAgentControl(chat, "rename", agents.find(agent => agent.backend === chat.backend))) return;
     const owner = user!.id;
     const renamed = await api<ChatMetadata>("/chats/" + chat.id + "/rename", { title });
     if (activeUser.current !== owner) return;
@@ -3260,10 +3298,10 @@ function App() {
     setChats((old) => old.map((item) => reconcileMetadata(item, renamed) ?? item));
   }
   async function removeChat(chat: Chat, action: "archive" | "delete") {
-    if (action === "archive" ? supportsAgentConfig(chat.backend) : !canDeleteChat(chat, user?.id || "")) return;
-    const owner = user!.id;
+    if (action === "archive" ? !chatAgentControl(chat, "archive", agents.find(agent => agent.backend === chat.backend)) || !canEditChat(chat, user?.id || "") : !canDeleteChat(chat, user?.id || "")) return;
+    const owner = user!.id, session = composerSession.current;
     const navigation = await api<Navigation>("/chats/" + chat.id + "/" + action, {});
-    if (activeUser.current !== owner) return;
+    if (activeUser.current !== owner || composerSession.current !== session) return;
     sidebarPreferences.accept(navigation.sidebar);
     pruneComposerDrafts(navigation.projects, navigation.chats, navigation.chats.some(item => item.id === chat.id) ? undefined : chat);
     setProjects(navigation.projects);
@@ -3482,6 +3520,10 @@ function App() {
         onTogglePin={sidebarPreferences.togglePin}
         onRename={renameChat}
         onArchive={(chat) => removeChat(chat, "archive")}
+        onFork={forkChat}
+        agents={agents}
+        archivedChatsAvailable={archivedChatsAvailable}
+        onArchivedChats={setArchivedProject}
         onDelete={(chat) => removeChat(chat, "delete")}
         onError={(error) => {
           if (activeUser.current === user!.id) fail(error);
@@ -3526,11 +3568,12 @@ function App() {
                     pinned={hasSidebarPin(sidebarPreferences, selectedChat.id)}
                     onTogglePin={() => sidebarPreferences.togglePin(selectedChat.id)}
                     canManage={canEditChat(selectedChat, user!.id)}
-                    canRename={canEditChat(selectedChat, user!.id) && chatAgentControl(selectedChat, "rename")}
-                    canArchive={canEditChat(selectedChat, user!.id) && !supportsAgentConfig(selectedChat.backend)}
+                    canRename={canEditChat(selectedChat, user!.id) && chatAgentControl(selectedChat, "rename", agents.find(agent => agent.backend === selectedChat.backend))}
+                    canArchive={canEditChat(selectedChat, user!.id) && chatAgentControl(selectedChat, "archive", agents.find(agent => agent.backend === selectedChat.backend))}
+                    onFork={canCreate && canEditChat(selectedChat, user!.id) && chatAgentControl(selectedChat, "fork", agents.find(agent => agent.backend === selectedChat.backend)) ? () => forkChat(selectedChat) : undefined}
                     canDelete={canDeleteChat(selectedChat, user!.id)}
                     onPrepareAgent={supportsAgentConfig(selectedChat.backend) && selectedChat.backend === backend && composerWritable ? prepareAgent : undefined}
-                    agentActionDisabled={posting || hasRunningTurn(selectedChat) || agentConfig.saving}
+                    agentActionDisabled={posting || hasRunningTurn(selectedChat) || !!selectedChat.queued_messages?.length || chatHasPendingApproval(selectedChat) || agentConfig.saving}
                     onRename={(title) => renameChat(selectedChat, title)}
                     onArchive={() => removeChat(selectedChat, "archive")}
                     onDelete={() => removeChat(selectedChat, "delete")}
@@ -3657,7 +3700,9 @@ function App() {
             )}
           </div>}
         </header>
-        {chat && <NativeHistoryNotice chat={chat} t={t} />}
+        {chat && <NativeHistoryNotice chat={chat} t={t} onImport={canImportNativeChat(chat, agents.find(agent => agent.backend === chat.backend)) && canCreate && projects.some(p => p.id === project) ? () => void importNativeChat(chat) : undefined} importing={posting} />}
+        {archivedProject && user && archivedChatsAvailable && <ArchivedChatsDialog
+          key={`${serverSelection}:${user.id}:${archivedProject.id}`} project={archivedProject} t={t} onRestore={restoreChat} onClose={() => setArchivedProject(undefined)} />}
         {supportsAgentConfig(backend) && agentLibrary.error && <div role="alert" className="native-history-notice">{agentLibrary.error}<button onClick={agentLibrary.retry}>{t("Retry")}</button></div>}
         {serverStart ? (
           <DesktopServerWelcome t={t} name={desktopServerName} state={desktopConnectionState} onConnect={connectServer} />

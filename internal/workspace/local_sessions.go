@@ -183,6 +183,12 @@ func (s *Store) localSessionSources() (map[chatmodel.Backend]agent.SessionLister
 			sources[provider.Backend] = s.localClaude
 		case chatmodel.BackendAntigravity:
 			sources[provider.Backend] = agent.AntigravitySessionLister{}
+		case chatmodel.BackendDSH:
+			if host, ok := s.dshRunner().(interface {
+				DSHListSessions(context.Context, agent.ListSessionsOptions) ([]agent.LocalSession, error)
+			}); ok {
+				sources[provider.Backend] = agent.SessionListerFunc(host.DSHListSessions)
+			}
 		}
 	}
 	return sources, nil
@@ -198,6 +204,25 @@ func (s *Store) syncLocalSessionsContext(ctx context.Context, force bool) error 
 		return nil
 	}
 	defer s.localScanMu.Unlock()
+	dshSource := s.dshSourceEnvironment()
+	if s.dshDiscoverySource != dshSource {
+		s.localIndex.ResetBackend(chatmodel.BackendDSH)
+		if _, err := s.db.ExecContext(ctx, `UPDATE local_sessions SET visible=0 WHERE session_id IN (SELECT id FROM sessions WHERE backend=?)`, chatmodel.BackendDSH); err != nil {
+			return err
+		}
+		s.dshDiscoverySource = dshSource
+		s.changes.publish(changeNavigation)
+		s.nativeMu.Lock()
+		for key, native := range s.nativeSessions {
+			if native.Backend == chatmodel.BackendDSH {
+				delete(s.nativeSessions, key)
+			}
+		}
+		s.nativeMu.Unlock()
+		s.localMu.Lock()
+		s.localScanAt = time.Time{}
+		s.localMu.Unlock()
+	}
 	s.localMu.Lock()
 	fresh := !force && time.Since(s.localScanAt) < localSessionInterval
 	s.localMu.Unlock()
@@ -232,6 +257,10 @@ func (s *Store) syncLocalSessionsContext(ctx context.Context, force bool) error 
 	native := make(map[string]agent.LocalSession)
 	for _, session := range s.localIndex.Snapshot() {
 		native[string(session.Backend)+":"+session.ID] = session
+		// 归档来源仍可在受授权的归档列表中恢复；普通导航会按原生集合过滤。
+		if session.Backend == chatmodel.BackendDSH && session.Archived {
+			local = append(local, session)
+		}
 	}
 	pinned, complete := s.localIndex.PinnedSnapshot(chatmodel.BackendCodex)
 	s.acceptNativeCatalogue(native, pinned, complete, epoch, stable, local)
@@ -312,7 +341,7 @@ func (s *Store) syncLocalSessionsContext(ctx context.Context, force bool) error 
 	}
 	defer tx.Rollback()
 	known := map[string]bool{}
-	rows, err := tx.Query(`SELECT backend,native_session_id FROM spool_native_sessions UNION SELECT backend,native_session_id FROM sessions WHERE NOT EXISTS(SELECT 1 FROM local_sessions WHERE session_id=sessions.id)`)
+	rows, err := tx.Query(`SELECT backend,native_session_id FROM spool_native_sessions WHERE backend<>'deepseek-harness' UNION SELECT backend,native_session_id FROM sessions WHERE NOT EXISTS(SELECT 1 FROM local_sessions WHERE session_id=sessions.id) AND (backend<>'deepseek-harness' OR EXISTS(SELECT 1 FROM dsh_chat_bindings WHERE chat_id=sessions.id AND source=?))`, dshSource)
 	if err != nil {
 		return err
 	}
@@ -324,7 +353,11 @@ func (s *Store) syncLocalSessionsContext(ctx context.Context, force bool) error 
 		if backend != string(chatmodel.BackendAntigravity) {
 			// Antigravity sources stay indexed; their complete provenance is
 			// deduplicated only in the current viewer's list projection.
-			known[backend+":"+id] = true
+			key := backend + ":" + id
+			if backend == string(chatmodel.BackendDSH) {
+				key = backend + ":" + dshSource + ":" + id
+			}
+			known[key] = true
 		}
 	}
 	if err == nil {
@@ -367,6 +400,8 @@ func (s *Store) syncLocalSessionsContext(ctx context.Context, force bool) error 
 		key := string(native.Backend) + ":" + native.ID
 		if native.Backend == chatmodel.BackendAntigravity {
 			key = antigravitySourceKey(native.ID, native.Path)
+		} else if native.Backend == chatmodel.BackendDSH {
+			key = string(native.Backend) + ":" + dshSource + ":" + native.ID
 		}
 		if known[key] {
 			continue
@@ -380,7 +415,7 @@ func (s *Store) syncLocalSessionsContext(ctx context.Context, force bool) error 
 			match = matchLocalSessionProject(directory, mappings)
 			matches[directory] = match
 		}
-		if match.ID == "" || match.Archived || !match.SharedChats || !match.SharedLocalChats || !native.Pinned && counts[match.ID] >= localSessionLimit {
+		if match.ID == "" || match.Archived || !match.SharedChats || !match.SharedLocalChats || !native.Pinned && !native.Archived && counts[match.ID] >= localSessionLimit {
 			continue
 		}
 		known[key] = true
@@ -395,7 +430,7 @@ func (s *Store) syncLocalSessionsContext(ctx context.Context, force bool) error 
 				native.Title = clean(native.Title)
 			}
 		}
-		if !native.Pinned {
+		if !native.Pinned && !native.Archived {
 			counts[match.ID]++
 		}
 		var generation string
@@ -419,6 +454,11 @@ func (s *Store) syncLocalSessionsContext(ctx context.Context, force bool) error 
 		delete(previous, id)
 		if _, err = tx.Exec(`INSERT INTO local_sessions(session_id,visible,directory) VALUES(?,1,?) ON CONFLICT(session_id) DO UPDATE SET visible=1,directory=excluded.directory`, id, directory); err != nil {
 			return err
+		}
+		if native.Backend == chatmodel.BackendDSH {
+			if err := s.recordDSHBinding(tx, chatmodel.Session{ID: id, Backend: native.Backend}); err != nil {
+				return err
+			}
 		}
 		if native.Backend == chatmodel.BackendAntigravity {
 			var bound bool

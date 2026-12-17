@@ -130,7 +130,7 @@ type LocalSessionIndex struct {
 // Failing reports providers whose latest listing failed, for diagnostics.
 func (index *LocalSessionIndex) Failing() []chatmodel.Backend {
 	var failing []chatmodel.Backend
-	for _, backend := range []chatmodel.Backend{chatmodel.BackendCodex, chatmodel.BackendClaude, chatmodel.BackendAntigravity} {
+	for _, backend := range []chatmodel.Backend{chatmodel.BackendCodex, chatmodel.BackendClaude, chatmodel.BackendAntigravity, chatmodel.BackendDSH} {
 		if provider := index.providers[backend]; provider != nil && !provider.failedAt.IsZero() {
 			failing = append(failing, backend)
 		}
@@ -146,7 +146,7 @@ func (index *LocalSessionIndex) Discover(ctx context.Context, sources map[chatmo
 	if index.now != nil {
 		now = index.now()
 	}
-	for _, backend := range []chatmodel.Backend{chatmodel.BackendCodex, chatmodel.BackendClaude, chatmodel.BackendAntigravity} {
+	for _, backend := range []chatmodel.Backend{chatmodel.BackendCodex, chatmodel.BackendClaude, chatmodel.BackendAntigravity, chatmodel.BackendDSH} {
 		source := sources[backend]
 		if source == nil {
 			// A provider that is no longer listed (disabled) owns no snapshot.
@@ -207,7 +207,11 @@ func (index *LocalSessionIndex) Discover(ctx context.Context, sources map[chatmo
 	var sessions []LocalSession
 	for backend, provider := range index.providers {
 		for _, v := range provider.catalogue() {
-			if v.Archived || !chatmodel.ValidID(v.ID) || !filepath.IsAbs(v.Directory) || (v.Path != "" && !filepath.IsAbs(v.Path)) {
+			validID := chatmodel.ValidID(v.ID)
+			if backend == chatmodel.BackendDSH {
+				validID = validDSHID(v.ID)
+			}
+			if v.Archived || !validID || !filepath.IsAbs(v.Directory) || (v.Path != "" && !filepath.IsAbs(v.Path)) {
 				continue
 			}
 			if v.Title == "" {
@@ -224,7 +228,7 @@ func (index *LocalSessionIndex) Discover(ctx context.Context, sources map[chatmo
 			}
 			cached, ok := index.files[key]
 			sameFile := info == nil && cached.info == nil || info != nil && cached.info != nil && info.Size() == cached.info.Size() && info.ModTime().Equal(cached.info.ModTime()) && os.SameFile(info, cached.info)
-			if backend != chatmodel.BackendAntigravity {
+			if backend != chatmodel.BackendAntigravity && backend != chatmodel.BackendDSH {
 				if ok && sameFile && v.Path == cached.session.Path && v.UpdatedAt == cached.session.UpdatedAt {
 					v.Generation = cached.session.Generation
 				} else {
@@ -269,6 +273,17 @@ func (index *LocalSessionIndex) PinnedSnapshot(backend chatmodel.Backend) ([]Loc
 		return nil, false
 	}
 	return provider.pins, true
+}
+
+// ResetBackend withdraws one provider's catalogue and file generations after a
+// source-home change. Callers serialize this with Discover and Snapshot.
+func (index *LocalSessionIndex) ResetBackend(backend chatmodel.Backend) {
+	delete(index.providers, backend)
+	for key, file := range index.files {
+		if file.session.Backend == backend {
+			delete(index.files, key)
+		}
+	}
 }
 
 func (index *LocalSessionIndex) RetryNow() {

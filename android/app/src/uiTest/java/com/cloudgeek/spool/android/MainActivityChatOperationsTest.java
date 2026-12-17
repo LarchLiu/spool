@@ -52,12 +52,12 @@ public class MainActivityChatOperationsTest {
     private String envelope(int status,JSONObject body) throws Exception {return new JSONObject().put("status",status).put("body",body.toString()).toString();}
     private Set<String> keys(JSONObject value) {java.util.HashSet<String> keys=new java.util.HashSet<>();value.keys().forEachRemaining(keys::add);return keys;}
 
-    @Test public void fullForkOnlyOnLastReplyAndTitleHasNoFork() throws Exception {
+    @Test public void fullForkOnlyOnLastReplyAndTitleOffersWholeFork() throws Exception {
         for(boolean markwon:new boolean[]{false,true}) for(boolean local:new boolean[]{false,true}) try(MainActivityGoalTest.Harness h=new MainActivityGoalTest.Harness(true, markwon)) {
             seed(h,false,local);
             assertEquals(0,buttons(h,"Fork from here").size()); assertEquals(1,buttons(h,"Fork conversation").size());
             h.<NativeUi.Header>get("workspaceHeader").titleAction.performClick(); NativeChatMenu menu=h.get("chatMenu");
-            assertEquals(0,labeled(menu.popup.content,h.<NativeUi>get("ui").t("Fork conversation")).size()); menu.dismiss();
+            assertEquals(1,labeled(menu.popup.content,h.<NativeUi>get("ui").t("Fork conversation")).size()); menu.dismiss();
             assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty());
         }
     }

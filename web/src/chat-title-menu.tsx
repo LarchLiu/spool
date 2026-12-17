@@ -8,6 +8,7 @@ import {
   Pin,
   PinOff,
   RefreshCw,
+  Split,
   Trash2,
   X,
 } from "lucide-react";
@@ -28,6 +29,7 @@ type ChatActionProps = {
   canRename?: boolean;
   canArchive?: boolean;
   onPrepareAgent?: () => Promise<void>;
+  onFork?: () => Promise<void>;
   agentActionDisabled?: boolean;
   tooltipSide?: "below" | "right";
   tooltipSession?: ChatTitleTooltipSession;
@@ -77,6 +79,7 @@ export function ChatActionMenu({
   canRename = canManage,
   canArchive = canManage,
   onPrepareAgent,
+  onFork,
   agentActionDisabled = false,
   tooltipSide,
   tooltipSession,
@@ -196,6 +199,8 @@ export function ChatActionMenu({
             )}
             {t(pinned ? "Unpin chat" : "Pin chat")}
           </button>
+          {canManage && onFork && <button type="button" role="menuitem" disabled={busy || agentActionDisabled}
+            onClick={() => void agentAction(onFork)}><Split size={15} aria-hidden="true" />{t("Fork conversation")}</button>}
           {canManage && onPrepareAgent && <div className="chat-title-menu-separator" role="separator" />}
           {canManage && onPrepareAgent && <button type="button" role="menuitem" disabled={busy || agentActionDisabled}
             aria-busy={agentBusy} title={t("Prepare creates or resumes an agent session.")}

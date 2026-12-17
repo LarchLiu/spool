@@ -16,6 +16,8 @@ final class NativeChatMenu {
         default boolean canRename() { return canManage(); }
         default boolean canArchive() { return canManage(); }
         default boolean operationsEnabled() { return true; }
+        default boolean canFork() { return false; }
+        default void fork(Consumer<Exception> done) {}
         default boolean canPrepareAgent() { return false; }
         default void prepareAgent(Consumer<Exception> done) {}
         boolean canDelete();
@@ -39,6 +41,8 @@ final class NativeChatMenu {
         if (actions.canRename()) option("Rename", "pencil", false, this::rename);
         boolean hasPin = actions.hasPin();
         option(hasPin ? "Unpin chat" : "Pin chat", hasPin ? "pin-off" : "pin", false, actions::togglePin);
+        if (actions.canFork()) popup.actionOption(ui.t("Fork conversation"), "split", false, actions.operationsEnabled(),
+                () -> actions.fork(error -> { if (error != null) failed.accept(error); }));
         if (actions.canPrepareAgent()) {
             LinearLayout prepare = popup.selectOption(ui.t("Prepare agent"), ui.t("Prepare creates or resumes an agent session."), false,
                     () -> { popup.dismiss(); actions.prepareAgent(error -> { if (error != null) failed.accept(error); }); });

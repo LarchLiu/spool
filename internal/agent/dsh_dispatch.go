@@ -23,6 +23,23 @@ func (r *Runner) DSHPrepare(ctx context.Context, q AgentRequest) (*chatmodel.Age
 	q.prepareOnly = true
 	return r.DSH.Prepare(ctx, q)
 }
+func (r *Runner) DSHValidateSession(ctx context.Context, q AgentRequest) error {
+	if r.DSH == nil {
+		return errors.New("DSH adapter is unavailable")
+	}
+	ctx, release, err := r.admit(ctx, q)
+	if err != nil {
+		return err
+	}
+	defer release()
+	return r.DSH.ValidateSession(ctx, q)
+}
+func (r *Runner) DSHListSessions(ctx context.Context, opts ListSessionsOptions) ([]LocalSession, error) {
+	if r.DSH == nil {
+		return nil, errors.New("DSH adapter is unavailable")
+	}
+	return r.DSH.ListSessions(ctx, opts)
+}
 func (r *Runner) DSHSnapshot(id string) *chatmodel.AgentState {
 	if r.DSH == nil {
 		return nil

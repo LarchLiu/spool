@@ -8,7 +8,7 @@ import type {
 import type { AvatarIdentity } from "./avatar";
 import { libraryMCPMetadata } from "./chat-library";
 import { nativeHistoryMetadata } from "./native-history";
-import { supportsAgentConfig } from "./agent-presentation";
+import { supportsAgentConfig, unboundDSHChat } from "./agent-presentation";
 
 export function turnOperator(
   chat: Chat,
@@ -38,6 +38,7 @@ export function canControlChat(chat: Chat | null, userID: string): boolean {
 }
 
 export function canEditChat(chat: Chat, userID: string): boolean {
+  if (chat.archived || unboundDSHChat(chat)) return false;
   return chat.can_edit ?? canControlChat(chat, userID);
 }
 
@@ -46,6 +47,7 @@ export function canStopChat(chat: Chat, userID: string): boolean {
 }
 
 export function canDeleteChat(chat: Chat, userID: string): boolean {
+  if (chat.backend === "deepseek-harness") return false;
   // 动态配置 Agent 的删除是 Spool 本地操作，不依赖 Agent 原生 delete 能力。
   if (supportsAgentConfig(chat.backend)) return chat.can_delete === true;
   return chat.can_delete ?? canEditChat(chat, userID);
@@ -76,6 +78,7 @@ export function reconcileMetadata(
     can_edit: next.can_edit ?? previous.can_edit,
     can_stop: next.can_stop ?? previous.can_stop,
     can_delete: next.can_delete ?? previous.can_delete,
+    ...(next.archived !== undefined && { archived: next.archived }),
     // 旧服务端缺少这些字段时保留本地快照；显式空值则清除旧设置。
     ...(next.backend !== undefined && { backend: next.backend }),
     ...(next.model !== undefined && { model: next.model }),

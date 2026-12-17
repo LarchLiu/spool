@@ -23,8 +23,9 @@ const dshMaxMessage = 16 << 20
 
 // dshRemoteError 保留上游错误码；业务失败不能被 HTTP 200 掩盖。
 type dshRemoteError struct {
-	Code    string `json:"code"`
-	Message string `json:"message"`
+	Code    string          `json:"code"`
+	Message string          `json:"message"`
+	Details json.RawMessage `json:"details,omitempty"`
 }
 
 func (e *dshRemoteError) Error() string { return "DSH " + e.Code + ": " + e.Message }

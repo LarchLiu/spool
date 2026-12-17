@@ -45,6 +45,12 @@ final class NativeSidebar extends LinearLayout {
     private void scheduleKanban(){removeCallbacks(refreshKanban);if(active&&kanban!=null&&isAttachedToWindow()&&isShown())postDelayed(refreshKanban,5000);}
     private BiConsumer<String,String> projectPlugins = (plugin, project) -> {};
     void projectPlugins(BiConsumer<String,String> action) { projectPlugins = action; }
+    private boolean archivesAvailable;
+    private Consumer<JSONObject> openArchives = value -> {};
+    void archivedChats(boolean available, Consumer<JSONObject> open) {
+        openArchives = open;
+        if (archivesAvailable != available) { archivesAvailable = available; signature = ""; }
+    }
     private NativeMeetingCapture.Snapshot meetingRecording;
     private boolean localRecordingsAvailable;
     private Runnable openLocalRecordings = () -> {};
@@ -252,7 +258,7 @@ final class NativeSidebar extends LinearLayout {
         if (!active) return;
         StringBuilder next = new StringBuilder().append(serverID).append(serverLabel).append('\0').append(serverName).append(ServerProfiles.displayAccount(user)).append(project).append('\0').append(chat).append('\0').append(backend).append(posting).append(cached).append(state.projectLimit).append(state.recentLimit).append(state.expanded).append(state.chatLimits);
         next.append(state.threadProjects).append(state.expandedThreads);
-        next.append(state.pinned).append(state.collapsed).append(localRecordingsAvailable);
+        next.append(state.pinned).append(state.collapsed).append(localRecordingsAvailable).append(archivesAvailable);
         if (user.optString("id").isEmpty() && !cached) next.append(connectionAction);
         // Metadata signatures must never serialize transcript payloads or hidden agent catalogs.
         for (int i = 0; i < projects.length(); i++) {
@@ -314,6 +320,12 @@ final class NativeSidebar extends LinearLayout {
                 int endInset = actionSize - glyphSize - inset;
                 for (NativeUi.IconButton action : new NativeUi.IconButton[] {mode, kanban, meetings})
                     action.setPadding(inset, inset, endInset, endInset);
+                if (archivesAvailable) {
+                    NativeUi.IconButton archives = ui.icon("archive", 14, ui.t("Archived chats") + ": " + value.optString("name"),
+                            () -> { if (active && !cached) openArchives.accept(value); });
+                    archives.setPadding(inset, inset, endInset, endInset); archives.setEnabled(!cached);
+                    row.actions.addView(archives, 0, new LayoutParams(actionSize, actionSize));
+                }
                 row.actions.addView(mode, 0, new LayoutParams(actionSize, actionSize));
                 row.actions.addView(kanban, new LayoutParams(actionSize, actionSize));
                 row.actions.addView(meetings, new LayoutParams(actionSize, actionSize));

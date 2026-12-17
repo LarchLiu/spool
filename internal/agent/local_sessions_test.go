@@ -110,6 +110,55 @@ func TestSessionIndexBoundsFailedAndDisabledProviders(t *testing.T) {
 	}
 }
 
+func TestSessionIndexDSHGenerationArchivesAndResetBackend(t *testing.T) {
+	directory := t.TempDir()
+	generation := "effective-home-one"
+	var failure error
+	sources := map[chatmodel.Backend]SessionLister{
+		chatmodel.BackendDSH: SessionListerFunc(func(context.Context, ListSessionsOptions) ([]LocalSession, error) {
+			return []LocalSession{
+				{ID: "native-session", Directory: directory, UpdatedAt: 100, Generation: generation},
+				{ID: "native-archive", Directory: directory, Archived: true, Generation: generation},
+			}, failure
+		}),
+		chatmodel.BackendCodex: SessionListerFunc(func(context.Context, ListSessionsOptions) ([]LocalSession, error) {
+			return []LocalSession{{ID: "codex-session", Directory: directory, UpdatedAt: 10}}, nil
+		}),
+	}
+	var index LocalSessionIndex
+	first, err := index.Discover(t.Context(), sources)
+	if err != nil || len(first) != 2 || first[0].Generation != generation || len(index.Snapshot()) != 3 {
+		t.Fatalf("DSH catalogue or archives were lost: %+v %v", first, err)
+	}
+	generation = "effective-home-two"
+	second, err := index.Discover(t.Context(), sources)
+	if err != nil || second[0].Generation != generation || second[0].Generation == first[0].Generation {
+		t.Fatalf("DSH provider generation was overwritten: %+v %v", second, err)
+	}
+	failure = errors.New("DSH source unavailable")
+	if _, err := index.Discover(t.Context(), sources); err != nil || len(index.Failing()) != 1 || index.Failing()[0] != chatmodel.BackendDSH {
+		t.Fatalf("DSH discovery failure was not reported: %v %v", index.Failing(), err)
+	}
+	index.ResetBackend(chatmodel.BackendDSH)
+	if len(index.Snapshot()) != 1 || !index.ListingSucceeded(chatmodel.BackendCodex) || index.ListingSucceeded(chatmodel.BackendDSH) || len(index.files) != 1 {
+		t.Fatalf("source reset affected unrelated provider or retained DSH files: %+v %+v", index.Snapshot(), index.files)
+	}
+}
+
+func TestSessionIndexDSHOpaqueIDsDoNotRelaxOtherProviders(t *testing.T) {
+	directory := t.TempDir()
+	rows := []LocalSession{
+		{ID: "session:/opaque", Directory: directory, Generation: "native-generation"},
+		{ID: "bad\x00id", Directory: directory},
+	}
+	source := SessionListerFunc(func(context.Context, ListSessionsOptions) ([]LocalSession, error) { return rows, nil })
+	var index LocalSessionIndex
+	sessions, err := index.Discover(t.Context(), map[chatmodel.Backend]SessionLister{chatmodel.BackendDSH: source, chatmodel.BackendCodex: source, chatmodel.BackendClaude: source})
+	if err != nil || len(sessions) != 1 || sessions[0].Backend != chatmodel.BackendDSH || sessions[0].ID != "session:/opaque" || sessions[0].Generation != "native-generation" {
+		t.Fatalf("DSH opaque ID was dropped or another provider was relaxed: %+v %v", sessions, err)
+	}
+}
+
 func TestSessionIndexCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()

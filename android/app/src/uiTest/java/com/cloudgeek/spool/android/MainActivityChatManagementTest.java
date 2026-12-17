@@ -42,17 +42,19 @@ public class MainActivityChatManagementTest {
         NativeChatMenu menu = h.get("chatMenu");
         Shadows.shadowOf(Looper.getMainLooper()).idle();
         assertTrue(menu.popup.isShowing());
-        assertEquals(5, menu.popup.content.getChildCount());
         NativeUi ui = h.get("ui");
-        assertEquals(ui.t("Rename"), menu.popup.content.getChildAt(0).getContentDescription());
-        assertEquals(ui.t(h.<NativeSidebarState>get("sidebarState").hasPin(h.<String>get("chatID")) ? "Unpin chat" : "Pin chat"), menu.popup.content.getChildAt(1).getContentDescription());
-        assertFalse(menu.popup.content.getChildAt(2).isFocusable());
-        assertFalse(menu.popup.content.getChildAt(2).isClickable());
-        assertEquals(ui.dp(1), menu.popup.content.getChildAt(2).getHeight());
-        assertEquals(ui.t("Archive"), menu.popup.content.getChildAt(3).getContentDescription());
-        assertEquals(ui.t("Delete"), menu.popup.content.getChildAt(4).getContentDescription());
-        if (option >= 0) assertTrue(menu.popup.content.getChildAt(option < 2 ? option : option + 1).performClick());
+        String pin = h.<NativeSidebarState>get("sidebarState").hasPin(h.<String>get("chatID")) ? "Unpin chat" : "Pin chat";
+        for (String action : new String[] {"Rename", pin, "Archive", "Delete"}) assertNotNull(menuAction(menu, ui.t(action)));
+        if (option >= 0) assertTrue(menuAction(menu, ui.t(new String[] {"Rename", pin, "Archive", "Delete"}[option])).performClick());
         return menu;
+    }
+
+    private View menuAction(NativeChatMenu menu, String label) {
+        for (int i = 0; i < menu.popup.content.getChildCount(); i++) {
+            View action = menu.popup.content.getChildAt(i);
+            if (label.contentEquals(action.getContentDescription() == null ? "" : action.getContentDescription())) return action;
+        }
+        throw new AssertionError("Missing menu action: " + label);
     }
 
     @Test public void acpPrepareRemainsExplicitWithoutTechnicalClearActions() throws Exception {
@@ -308,12 +310,13 @@ public class MainActivityChatManagementTest {
             h.<JSONArray>get("chats").put(other);
             h.composer().input.setText("Keep this draft");
             NativeChatMenu menu = longPress(h, "recent");
-            assertEquals(5, menu.popup.content.getChildCount());
+            assertEquals(6, menu.popup.content.getChildCount());
             assertEquals("Rename", menu.popup.content.getChildAt(0).getContentDescription());
             assertEquals("Pin chat", menu.popup.content.getChildAt(1).getContentDescription());
-            assertFalse(menu.popup.content.getChildAt(2).isFocusable());
-            assertEquals("Archive", menu.popup.content.getChildAt(3).getContentDescription());
-            assertEquals("Delete", menu.popup.content.getChildAt(4).getContentDescription());
+            assertEquals("Fork conversation", menu.popup.content.getChildAt(2).getContentDescription());
+            assertFalse(menu.popup.content.getChildAt(3).isFocusable());
+            assertEquals("Archive", menu.popup.content.getChildAt(4).getContentDescription());
+            assertEquals("Delete", menu.popup.content.getChildAt(5).getContentDescription());
             int requests = MainActivityGoalTest.ShadowClient.calls.size();
             menu.popup.content.getChildAt(1).performClick();
             assertTrue(h.<NativeSidebarState>get("sidebarState").pinned.contains("chat-two"));
@@ -373,7 +376,7 @@ public class MainActivityChatManagementTest {
             h.composer().input.setText("Keep this draft");
             NativeChatMenu menu = longPress(h, "project");
             int requests = MainActivityGoalTest.ShadowClient.calls.size();
-            menu.popup.content.getChildAt(action.equals("archive") ? 3 : 4).performClick();
+            menuAction(menu, action.equals("archive") ? "Archive" : "Delete").performClick();
             if (action.equals("delete")) {
                 assertTrue("Deletion still needs confirmation", h.io.jobs.isEmpty());
                 menu.dialog.submit.performClick();
@@ -529,11 +532,15 @@ public class MainActivityChatManagementTest {
                 state.toggleSection("pinned");
                 assertTrue("Section state stays local", h.io.jobs.isEmpty());
                 NativeChatMenu menu = open(h, -1);
-                View pin = menu.popup.content.getChildAt(1), archive = menu.popup.content.getChildAt(3);
+                View pin = menuAction(menu, "Pin chat"), fork = menuAction(menu, "Fork conversation"), archive = menuAction(menu, "Archive");
                 pin.requestFocus();
                 pin.dispatchKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DPAD_DOWN));
+                assertTrue(fork.hasFocus());
+                fork.dispatchKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DPAD_DOWN));
                 assertTrue("Keyboard navigation skips the separator", archive.hasFocus());
                 archive.dispatchKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DPAD_UP));
+                assertTrue(fork.hasFocus());
+                fork.dispatchKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_DPAD_UP));
                 assertTrue(pin.hasFocus());
                 pin.performClick();
                 assertFalse(menu.popup.isShowing()); assertTrue(state.pinned.contains("chat-one"));
@@ -619,7 +626,7 @@ public class MainActivityChatManagementTest {
                 assertEquals(13, header.titleChevron.getWidth());
                 assertTrue(header.titleChevron.getLeft() >= header.title.getRight());
                 assertTrue(header.titleChevron.getRight() <= header.titleAction.getWidth());
-                View last = menu.popup.content.getChildAt(4);
+                View last = menuAction(menu, h.<NativeUi>get("ui").t("Delete"));
                 assertTrue(last.getHeight() >= 48);
                 assertTrue("All four menu actions fit without clipping", last.getBottom() <= ((View) menu.popup.content.getParent()).getHeight());
                 if (language.equals("zh-CN")) {
@@ -627,7 +634,7 @@ public class MainActivityChatManagementTest {
                     snapshot(menu.popup.content, "menu-320" + (dark ? "-dark" : "-light"));
                     snapshotOpenMenu(h, menu, "dropdown-320" + (dark ? "-dark" : "-light"));
                 }
-                menu.popup.content.getChildAt(4).performClick();
+                menuAction(menu, h.<NativeUi>get("ui").t("Delete")).performClick();
                 View modal = menu.dialog.modal;
                 modal.measure(View.MeasureSpec.makeMeasureSpec(320, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(600, View.MeasureSpec.AT_MOST));
                 modal.layout(0, 0, modal.getMeasuredWidth(), modal.getMeasuredHeight());

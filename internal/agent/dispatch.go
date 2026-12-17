@@ -365,6 +365,17 @@ func (r *Runner) PermissionModesWithLibrary(ctx context.Context, b chatmodel.Bac
 	return chatmodel.PermissionCatalog{Backend: b, Modes: []chatmodel.PermissionMode{}, Commands: commands}, nil
 }
 func (r *Runner) ForkNativeSession(ctx context.Context, q AgentRequest) (ForkedSession, error) {
+	if q.Backend == chatmodel.BackendDSH {
+		if r.DSH == nil {
+			return ForkedSession{}, errors.New("DSH adapter is unavailable")
+		}
+		ctx, release, err := r.admit(ctx, q)
+		if err != nil {
+			return ForkedSession{}, err
+		}
+		defer release()
+		return r.DSH.ForkNativeSession(ctx, q)
+	}
 	if !q.Backend.Native() {
 		return ForkedSession{}, errors.New("ACP forking is unavailable")
 	}
@@ -387,10 +398,32 @@ func (r *Runner) DeleteSession(ctx context.Context, q AgentRequest) error {
 	return r.Native.DeleteSession(ctx, q)
 }
 func (r *Runner) ArchiveSession(ctx context.Context, q AgentRequest) error {
+	if q.Backend == chatmodel.BackendDSH {
+		if r.DSH == nil {
+			return errors.New("DSH adapter is unavailable")
+		}
+		ctx, release, err := r.admit(ctx, q)
+		if err != nil {
+			return err
+		}
+		defer release()
+		return r.DSH.ArchiveSession(ctx, q)
+	}
 	if !q.Backend.Native() {
 		return errors.New("ACP archiving is unavailable")
 	}
 	return r.Native.ArchiveSession(ctx, q)
+}
+func (r *Runner) UnarchiveSession(ctx context.Context, q AgentRequest) error {
+	if q.Backend != chatmodel.BackendDSH || r.DSH == nil {
+		return errors.New("DSH unarchiving is unavailable")
+	}
+	ctx, release, err := r.admit(ctx, q)
+	if err != nil {
+		return err
+	}
+	defer release()
+	return r.DSH.UnarchiveSession(ctx, q)
 }
 func (r *Runner) RenameSession(ctx context.Context, q AgentRequest, title string) error {
 	if q.Backend.Native() {

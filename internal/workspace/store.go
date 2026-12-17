@@ -49,15 +49,16 @@ type Store struct {
 	// localScanMu serializes provider discovery and owns localIndex,
 	// localClaude and localFailing. localMu guards localScanAt and the
 	// projection of discovered sessions; it is never held during discovery.
-	localScanMu  sync.Mutex
-	localMu      sync.Mutex
-	localScanAt  time.Time
-	localIndex   agent.LocalSessionIndex
-	localClaude  agent.ClaudeSessionLister
-	localFailing string
-	localSources map[chatmodel.Backend]agent.SessionLister
-	localContext context.Context
-	localCancel  context.CancelFunc
+	localScanMu        sync.Mutex
+	localMu            sync.Mutex
+	localScanAt        time.Time
+	localIndex         agent.LocalSessionIndex
+	localClaude        agent.ClaudeSessionLister
+	localFailing       string
+	dshDiscoverySource string // 由 localScanMu 保护；home 变化时撤销旧 DSH 快照。
+	localSources       map[chatmodel.Backend]agent.SessionLister
+	localContext       context.Context
+	localCancel        context.CancelFunc
 	// ACP 正文仅属于当前进程的有界运行视图，重启后只读原生记录。
 	acpMemory    map[string]*acpMemoryHistory
 	dshMu        sync.RWMutex
@@ -125,6 +126,8 @@ CREATE TABLE IF NOT EXISTS session_workspaces(session_id TEXT PRIMARY KEY REFERE
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS agents(backend TEXT PRIMARY KEY,body TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS dsh_chat_bindings(chat_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,source TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS dsh_fork_recovery(id TEXT PRIMARY KEY,user_id TEXT NOT NULL,source_chat_id TEXT NOT NULL,source TEXT NOT NULL,native_session_id TEXT NOT NULL,created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS dsh_history_bindings(source_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,chat_id TEXT NOT NULL UNIQUE REFERENCES sessions(id) ON DELETE CASCADE,source_version TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS entity_summaries(kind TEXT NOT NULL,target TEXT NOT NULL,body TEXT NOT NULL,PRIMARY KEY(kind,target));
 CREATE TABLE IF NOT EXISTS project_automations(project_id TEXT PRIMARY KEY REFERENCES projects(id),body TEXT NOT NULL,next_run_at INTEGER NOT NULL,last_run_at INTEGER NOT NULL DEFAULT 0,last_error TEXT NOT NULL DEFAULT '',last_chat_id TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS automation_runs(id TEXT PRIMARY KEY,project_id TEXT NOT NULL REFERENCES projects(id),instance TEXT NOT NULL,chat_id TEXT NOT NULL DEFAULT '',status TEXT NOT NULL,started_at INTEGER NOT NULL,finished_at INTEGER NOT NULL DEFAULT 0,error TEXT NOT NULL DEFAULT '');
@@ -664,7 +667,7 @@ func (s *Store) beginSubmittedTurn(ctx context.Context, id string, backend chatm
 	if _, err = tx.Exec(`INSERT INTO turn_actors(session_id,turn_id,user_id,actor_kind,native_session_id,source_offset,source_path,source_anchor,started_at) VALUES(?,?,NULLIF(?,''),?,?,?,?,?,?)`, id, t.ID, actorUser, actorKind, v.NativeSessionID, t.SourceOffset, t.SourcePath, t.SourceAnchor, t.StartedAt); err != nil {
 		return chatmodel.Turn{}, err
 	}
-	if voice != nil && !backend.HasAgentConfig() {
+	if voice != nil && (!backend.HasAgentConfig() || backend == chatmodel.BackendDSH) {
 		record := storedVoiceRecord{voice: *voice, turnID: t.ID, transcript: prompt, digest: inputDigest(t.Parts), occurrence: 1}
 		if err = saveVoiceRecord(tx, id, actorUser, record); err != nil {
 			return chatmodel.Turn{}, err

@@ -132,11 +132,11 @@ func (s *Store) UserNavigation(user string) (Navigation, error) {
 		chats, err = s.filterAntigravityNavigation(chats)
 	}
 	if err == nil {
+		err = populateParticipants(s.db, chats)
+		s.setSessionControls(user, chats)
 		for i := range chats {
 			chats[i].NativeSessionID = ""
 		}
-		err = populateParticipants(s.db, chats)
-		s.setSessionControls(user, chats)
 	}
 	var sidebar SidebarPreferences
 	if err == nil {
@@ -153,7 +153,7 @@ const mainSessionSQL = `NOT EXISTS(SELECT 1 FROM project_plugin_chats WHERE sess
 
 // Antigravity handles remain addressable regardless of a counterpart. Its
 // viewer/source-aware secondary-entry filter runs only on navigation lists.
-const visibleSessionSQL = `(NOT EXISTS(SELECT 1 FROM local_sessions WHERE session_id=s.id) OR (p.shared_chats=1 AND EXISTS(SELECT 1 FROM project_local_sharing WHERE project_id=p.id AND enabled=1) AND EXISTS(SELECT 1 FROM local_sessions WHERE session_id=s.id AND visible=1) AND (s.backend='acp:antigravity' OR NOT EXISTS(SELECT 1 FROM spool_native_sessions owned WHERE owned.backend=s.backend AND owned.native_session_id=s.native_session_id))))`
+const visibleSessionSQL = `(NOT EXISTS(SELECT 1 FROM local_sessions WHERE session_id=s.id) OR (p.shared_chats=1 AND EXISTS(SELECT 1 FROM project_local_sharing WHERE project_id=p.id AND enabled=1) AND EXISTS(SELECT 1 FROM local_sessions WHERE session_id=s.id AND visible=1) AND (s.backend='acp:antigravity' OR (s.backend='deepseek-harness' AND NOT EXISTS(SELECT 1 FROM sessions owned JOIN dsh_chat_bindings ob ON ob.chat_id=owned.id JOIN dsh_chat_bindings lb ON lb.chat_id=s.id AND lb.source=ob.source WHERE owned.backend=s.backend AND owned.native_session_id=s.native_session_id AND NOT EXISTS(SELECT 1 FROM local_sessions WHERE session_id=owned.id))) OR (s.backend NOT IN ('acp:antigravity','deepseek-harness') AND NOT EXISTS(SELECT 1 FROM spool_native_sessions owned WHERE owned.backend=s.backend AND owned.native_session_id=s.native_session_id)))))`
 
 // Ownership selects the independent personal-chat permission, so project-wide
 // sharing cannot bypass a personal read-only policy. Task assignment is separate.
@@ -161,6 +161,7 @@ const controllableSessionSQL = `(CASE WHEN s.user_id=u.id AND NOT EXISTS(SELECT 
 
 func (s *Store) setSessionControls(user string, chats []chatmodel.Session) {
 	for i := range chats {
+		s.setDSHArchivedMetadata(&chats[i])
 		_ = populateAntigravityHistory(s.db, &chats[i])
 		sessionCapabilities(chats[i], user, false).apply(&chats[i])
 	}

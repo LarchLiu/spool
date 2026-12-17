@@ -135,6 +135,10 @@ type chatMetadata struct {
 	CanDelete       *bool                       `json:"can_delete,omitempty"`
 	Participants    []chatmodel.ChatParticipant `json:"participants,omitempty"`
 	ID              string                      `json:"id"`
+	ProjectID       string                      `json:"project_id"`
+	LocalSession    bool                        `json:"local_session,omitempty"`
+	Archived        *bool                       `json:"archived,omitempty"`
+	Status          chatmodel.SessionStatus     `json:"status"`
 	// 空值表示恢复 CLI 默认设置，必须显式发送以清除客户端的旧选择。
 	Backend         chatmodel.Backend              `json:"backend"`
 	Model           string                         `json:"model"`
@@ -156,7 +160,7 @@ func sessionMetadata(chat chatmodel.Session) chatMetadata {
 		CommandResults:      append([]chatmodel.CommandResult{}, chat.CommandResults...),
 		LibraryMCPSelection: chat.LibraryMCPSelection,
 		CanControl:          chat.CanControl, CanEdit: chat.CanEdit, CanStop: chat.CanStop, CanDelete: chat.CanDelete,
-		Participants: chat.Participants, ID: chat.ID, Title: chat.Title, UpdatedAt: max(chat.UpdatedAt, chat.SnapshotUpdatedAt),
+		Participants: chat.Participants, ID: chat.ID, ProjectID: chat.ProjectID, LocalSession: chat.LocalSession, Archived: chat.Archived, Status: chat.Status, Title: chat.Title, UpdatedAt: max(chat.UpdatedAt, chat.SnapshotUpdatedAt),
 		AgentState: chat.AgentState, NativeHistory: chat.NativeHistory,
 		Backend: chat.Backend, Model: chat.Model, ReasoningEffort: chat.ReasoningEffort, PermissionMode: chat.PermissionMode,
 		AutomationChat: chat.AutomationChat, ProjectPlugin: chat.ProjectPlugin, CollaboratorIDs: chat.CollaboratorIDs,
@@ -179,6 +183,9 @@ func sessionCapabilities(chat chatmodel.Session, user string, allowed bool) chat
 	case chat.Backend == chatmodel.BackendAntigravity && chat.LocalSession:
 		return chatCapabilities{control: allowed, edit: allowed, stop: allowed}
 	case chat.Backend == chatmodel.BackendDSH:
+		if chat.LocalSession {
+			return chatCapabilities{}
+		}
 		return chatCapabilities{control: allowed, edit: allowed, stop: allowed}
 	case chat.Backend.IsACP():
 		return chatCapabilities{control: allowed, edit: allowed, stop: allowed, delete: allowed && chat.UserID == user}
@@ -518,6 +525,8 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 		apiJSON(w, 200, projects)
 	case strings.HasPrefix(path, "/api/project-plugins/"):
 		a.projectPluginRoute(w, r, id, path)
+	case strings.HasPrefix(path, "/api/projects/") && strings.HasSuffix(path, "/archived-chats"):
+		a.dshArchivedChatsResponse(w, r, id, path)
 	case strings.HasPrefix(path, "/api/projects/"):
 		a.projectFileRoute(w, r, id.User.ID, path)
 	case path == "/api/permissions" && (r.Method == "GET" || r.Method == "POST"):
@@ -688,7 +697,10 @@ func (a *App) chatSnapshot(chat chatmodel.Session, viewer string, projectApprova
 			chat.AgentState = host.DSHSnapshot(chat.ID)
 		}
 		if chat.AgentState == nil {
-			chat.AgentState = &chatmodel.AgentState{Status: "not_prepared", ConfigOptions: []chatmodel.AgentConfigOption{}}
+			chat.AgentState = &chatmodel.AgentState{Status: "not_prepared", Capabilities: dshSessionCapabilities(), ConfigOptions: []chatmodel.AgentConfigOption{}}
+		}
+		if chat.LocalSession {
+			chat.AgentState = &chatmodel.AgentState{Status: "native_history", Capabilities: chatmodel.AgentCapabilities{HistoryBind: true}, ConfigOptions: []chatmodel.AgentConfigOption{}}
 		}
 	}
 	if chat.Backend.IsACP() {
@@ -872,6 +884,15 @@ func (a *App) chatRoute(w http.ResponseWriter, r *http.Request, id authIdentity,
 		apiError(w, 404, "聊天不存在")
 		return
 	}
+	if action == "unarchive" {
+		chat, ok := a.store.getSession(chatID)
+		if !ok || chat.Backend != chatmodel.BackendDSH {
+			apiError(w, 404, "聊天不存在")
+			return
+		}
+		a.dshArchiveResponse(w, r, id, chat, true)
+		return
+	}
 	if action == "kanban-items" && r.Method == http.MethodGet {
 		a.kanbanChatThreadsResponse(w, r, id.User.ID, chatID)
 		return
@@ -925,7 +946,11 @@ func (a *App) chatAction(w http.ResponseWriter, r *http.Request, id authIdentity
 		a.dshAgentResponse(w, r, id, chat, action)
 		return
 	}
-	if chat.Backend == chatmodel.BackendDSH && (action == "fork" || action == "delete" || action == "archive") {
+	if chat.Backend == chatmodel.BackendDSH && chat.LocalSession && r.Method != http.MethodGet && r.Method != http.MethodHead {
+		apiError(w, 409, "Import this DeepSeek Harness session before continuing")
+		return
+	}
+	if chat.Backend == chatmodel.BackendDSH && action == "delete" {
 		apiError(w, 409, "DeepSeek Harness session management is unavailable")
 		return
 	}
@@ -1053,6 +1078,10 @@ func (a *App) chatAction(w http.ResponseWriter, r *http.Request, id authIdentity
 		return
 	}
 	if action == "archive" && r.Method == "POST" {
+		if chat.Backend == chatmodel.BackendDSH {
+			a.dshArchiveResponse(w, r, id, chat, false)
+			return
+		}
 		a.archiveChatResponse(w, r, id.User.ID, chat)
 		return
 	}
@@ -1066,10 +1095,11 @@ func (a *App) chatAction(w http.ResponseWriter, r *http.Request, id authIdentity
 			return
 		}
 		var input struct {
-			Backend chatmodel.Backend `json:"backend"`
-			Model   string            `json:"model"`
-			Effort  string            `json:"reasoning_effort"`
-			TurnID  string            `json:"turn_id"`
+			Backend       chatmodel.Backend             `json:"backend"`
+			Model         string                        `json:"model"`
+			Effort        string                        `json:"reasoning_effort"`
+			TurnID        string                        `json:"turn_id"`
+			ConfigOptions chatmodel.AgentConfigSettings `json:"config_options,omitempty"`
 		}
 		if !decodeJSON(w, r, &input) {
 			return
@@ -1082,6 +1112,31 @@ func (a *App) chatAction(w http.ResponseWriter, r *http.Request, id authIdentity
 		selection.Backend = input.Backend
 		options := chatmodel.CodexOptions{Model: input.Model, ReasoningEffort: input.Effort}
 		if !requireClientBackend(w, r, input.Backend) {
+			return
+		}
+		if chat.Backend == chatmodel.BackendDSH || input.Backend == chatmodel.BackendDSH {
+			if chat.Backend != input.Backend || input.Model != "" || input.Effort != "" {
+				apiError(w, 409, "DeepSeek Harness conversion is unavailable")
+				return
+			}
+			options.ConfigOptions = input.ConfigOptions
+			fork, err := a.forkDSHChat(r.Context(), chat, options, id, input.TurnID)
+			if err != nil {
+				var partial dshForkPartialError
+				if errors.As(err, &partial) {
+					apiJSON(w, 502, map[string]any{"error": partial.Error(), "code": "dsh_fork_partial", "recovery_id": partial.RecoveryID})
+				} else {
+					apiError(w, 409, "DeepSeek Harness fork failed; refresh the conversation and retry")
+				}
+				return
+			}
+			fork.NativeSessionID = ""
+			a.store.setChatCapabilities(&fork, id.User.ID)
+			apiJSON(w, 201, transportWindow(r, fork))
+			return
+		}
+		if len(input.ConfigOptions) > 0 {
+			apiError(w, 400, "Agent configuration is unavailable")
 			return
 		}
 		if input.Backend.HasAgentConfig() {

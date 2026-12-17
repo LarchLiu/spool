@@ -277,10 +277,10 @@ func saveVoiceRecord(db voiceRecordWriter, chatID, userID string, record storedV
 	if err != nil {
 		return err
 	}
-	// ACP 转写仍可用于当前输入，但不能作为完成历史的旁路副本保存。
+	// ACP／DSH 转写仍可用于当前输入，但不能作为完成历史的旁路副本保存。
 	result, err := db.Exec(
 		`INSERT INTO voice_messages(id,session_id,turn_id,input_id,native_input_id,user_id,media_type,size_bytes,duration_ms,waveform,transcript,language,digest,occurrence,created_at)
-		 SELECT ?,?,?,?,?,?,?,?,?,?,CASE WHEN substr(backend,1,4)='acp:' THEN '' ELSE ? END,?,?,?,? FROM sessions WHERE id=?
+		 SELECT ?,?,?,?,?,?,?,?,?,?,CASE WHEN substr(backend,1,4)='acp:' OR backend='deepseek-harness' THEN '' ELSE ? END,?,?,?,? FROM sessions WHERE id=?
 		 ON CONFLICT(id) DO UPDATE SET turn_id=excluded.turn_id,input_id=excluded.input_id,
 		 native_input_id=excluded.native_input_id,transcript=excluded.transcript,digest=excluded.digest,occurrence=excluded.occurrence
 		 WHERE voice_messages.session_id=excluded.session_id AND voice_messages.turn_id=''`,
@@ -502,6 +502,22 @@ func (v *storedVoiceRecord) belongsTo(turn *chatmodel.Turn) bool {
 // readVoiceRecords uses the actor's persisted digest/occurrence where available:
 // it includes attachments, and a crash may precede the separate voice update.
 func (s *Store) readVoiceRecords(chat chatmodel.Session) ([]*storedVoiceRecord, error) {
+	if chat.Backend == chatmodel.BackendDSH {
+		if err := s.checkDSHBinding(chat); err != nil {
+			return nil, err
+		}
+		tx, err := s.db.Begin()
+		if err != nil {
+			return nil, err
+		}
+		if err = repairDSHVoiceBindings(tx, chat.ID); err != nil {
+			_ = tx.Rollback()
+			return nil, err
+		}
+		if err = tx.Commit(); err != nil {
+			return nil, err
+		}
+	}
 	rows, err := s.db.Query(
 		`SELECT v.id,v.turn_id,COALESCE(t.native_turn_id,''),v.input_id,
 		 COALESCE(NULLIF(i.native_input_id,''),v.native_input_id),v.media_type,v.size_bytes,v.duration_ms,v.waveform,v.language,v.transcript,

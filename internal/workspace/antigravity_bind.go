@@ -240,6 +240,10 @@ func (a *App) antigravityBindResponse(w http.ResponseWriter, r *http.Request, id
 	if !decodeJSON(w, r, &input) {
 		return
 	}
+	if source, ok := a.store.getSession(input.SourceID); ok && source.Backend == chatmodel.BackendDSH {
+		a.dshBindResponse(w, r, identity, input.ProjectID, input.SourceID, input.SourceVersion)
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
 	chat, err := a.store.bindAntigravityHistory(ctx, identity.User.ID, input.ProjectID, input.SourceID, input.SourceVersion, func() error {

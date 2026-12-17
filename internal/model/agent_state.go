@@ -13,6 +13,7 @@ type AgentCapabilities struct {
 	ConfigCatalog bool `json:"config_catalog,omitempty"`
 	Resume        bool `json:"resume"`
 	Rename        bool `json:"rename"`
+	Archive       bool `json:"archive,omitempty"`
 	Delete        bool `json:"delete"`
 	MCP           bool `json:"mcp"`
 	Media         bool `json:"media"`

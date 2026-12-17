@@ -72,7 +72,8 @@ func (r *Registry) refreshDSH(ctx context.Context, info AgentInfo) error {
 			info.Catalog = catalog
 			info.DiscoveryState = "ready"
 			info.LastSuccessAt = time.Now().UnixMilli()
-			info.Capabilities = &chatmodel.AgentCapabilities{Config: true, ConfigCatalog: true, Resume: true, Rename: true, Media: true}
+			capabilities := dshSessionCapabilities()
+			info.Capabilities = &capabilities
 		}
 	}
 	if err != nil {
@@ -99,6 +100,32 @@ func (r *Registry) saveDSHDiscovery(info AgentInfo) error {
 		}
 	}
 	return nil
+}
+
+func dshSessionCapabilities() chatmodel.AgentCapabilities {
+	return chatmodel.AgentCapabilities{Config: true, ConfigCatalog: true, Resume: true, Rename: true, Archive: true, Media: true, Fork: true, ForkFromReply: true, HistoryBind: true}
+}
+
+func (s *Store) setDSHArchivedMetadata(chat *chatmodel.Session) {
+	if chat.Backend != chatmodel.BackendDSH {
+		return
+	}
+	chat.Archived = nil
+	if chat.NativeSessionID == "" {
+		archived := false
+		chat.Archived = &archived
+		return
+	}
+	if s.checkDSHBinding(*chat) != nil {
+		return
+	}
+	s.nativeMu.RLock()
+	native, known := s.nativeSessions[string(chat.Backend)+":"+chat.NativeSessionID]
+	s.nativeMu.RUnlock()
+	if known {
+		archived := native.Archived
+		chat.Archived = &archived
+	}
 }
 
 func dshNativeID(value string) bool {
@@ -154,7 +181,7 @@ func (s *Store) readDSHHistory(ctx context.Context, chat chatmodel.Session) (cha
 		chat.AgentState = host.DSHSnapshot(chat.ID)
 	}
 	if chat.AgentState == nil {
-		chat.AgentState = &chatmodel.AgentState{Status: "not_prepared", ConfigOptions: []chatmodel.AgentConfigOption{}}
+		chat.AgentState = &chatmodel.AgentState{Status: "not_prepared", Capabilities: dshSessionCapabilities(), ConfigOptions: []chatmodel.AgentConfigOption{}}
 	}
 	if chat.NativeSessionID == "" {
 		return chat, nil
@@ -213,6 +240,9 @@ func (s *Store) projectDSHHistory(chat chatmodel.Session, native agent.DSHHistor
 		}
 		turn.Parts = native.Parts[turn.PartStart:turn.PartEnd]
 		populateTurnContent(turn)
+		if turn.Status == chatmodel.StatusCompleted && strings.TrimSpace(turn.Reply) != "" {
+			turn.ForkMode = "reply"
+		}
 		if turn.Status == chatmodel.StatusRunning {
 			turn.Status = chatmodel.StatusInterrupted
 		}
@@ -221,6 +251,13 @@ func (s *Store) projectDSHHistory(chat chatmodel.Session, native agent.DSHHistor
 	chat.Transcript.Captured = len(native.Parts)
 	chat.Turns = native.Turns
 	chat.NativeHistory = &chatmodel.NativeHistorySource{SourceID: chat.Transcript.SourceID, Version: native.Version, Status: "available"}
+	s.setDSHArchivedMetadata(&chat)
+	if chat.AgentState == nil {
+		chat.AgentState = &chatmodel.AgentState{Status: "not_prepared", Capabilities: dshSessionCapabilities(), ConfigOptions: []chatmodel.AgentConfigOption{}}
+	}
+	if chat.LocalSession {
+		chat.AgentState = &chatmodel.AgentState{Status: "native_history", Capabilities: chatmodel.AgentCapabilities{HistoryBind: true}, ConfigOptions: []chatmodel.AgentConfigOption{}}
+	}
 	if native.Title != "" {
 		chat.Title = native.Title
 	}
@@ -266,6 +303,9 @@ func (s *Store) finishDSHTurnLocked(chat chatmodel.Session, turn chatmodel.Turn,
 	if _, err = tx.Exec(`UPDATE turn_actors SET native_session_id=?,native_turn_id=?,source_offset=-1,source_path='',source_anchor='' WHERE session_id=? AND turn_id=?`, chat.NativeSessionID, turn.NativeTurnID, chat.ID, turn.ID); err != nil {
 		return err
 	}
+	if err = repairDSHVoiceBindings(tx, chat.ID); err != nil {
+		return err
+	}
 	if err = s.recordDSHBinding(tx, chat); err != nil {
 		return err
 	}
@@ -288,6 +328,9 @@ func (s *Store) finishDSHTurnLocked(chat chatmodel.Session, turn chatmodel.Turn,
 func (a *App) validateDSHInput(chat chatmodel.Session, input messageInput, options chatmodel.CodexOptions) error {
 	if chat.Backend != chatmodel.BackendDSH {
 		return nil
+	}
+	if chat.LocalSession {
+		return agentInputError{err: errors.New("Import this DeepSeek Harness session before continuing")}
 	}
 	if err := a.store.checkDSHBinding(chat); err != nil {
 		return agentInputError{err: err}
@@ -422,7 +465,10 @@ func (a *App) dshAgentResponse(w http.ResponseWriter, r *http.Request, identity 
 			state = host.DSHSnapshot(chat.ID)
 		}
 		if state == nil {
-			state = &chatmodel.AgentState{Status: "not_prepared", ConfigOptions: []chatmodel.AgentConfigOption{}}
+			state = &chatmodel.AgentState{Status: "not_prepared", Capabilities: dshSessionCapabilities(), ConfigOptions: []chatmodel.AgentConfigOption{}}
+		}
+		if chat.LocalSession {
+			state = &chatmodel.AgentState{Status: "native_history", Capabilities: chatmodel.AgentCapabilities{HistoryBind: true}, ConfigOptions: []chatmodel.AgentConfigOption{}}
 		}
 		apiJSON(w, 200, state)
 		return
@@ -437,7 +483,7 @@ func (a *App) dshAgentResponse(w http.ResponseWriter, r *http.Request, identity 
 	if !decodeJSON(w, r, &input) {
 		return
 	}
-	if !a.store.CanControlChat(identity.User.ID, chat.ID) {
+	if chat.LocalSession || !a.store.CanControlChat(identity.User.ID, chat.ID) {
 		apiError(w, 403, "Chat is read-only")
 		return
 	}

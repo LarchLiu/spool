@@ -19,10 +19,10 @@ import {
   X,
 } from "lucide-react";
 import type { Translator } from "./i18n";
-import type { Backend, Chat, Project, User } from "./types";
+import type { Agent, Backend, Chat, Project, User } from "./types";
 import type { AvatarIdentity } from "./avatar";
 import { AgentIcon } from "./agent-icon";
-import { chatAgentControl, supportsAgentConfig } from "./agent-presentation";
+import { chatAgentControl } from "./agent-presentation";
 import { nativeHistoryStatusKey } from "./native-history";
 import { UserAvatar } from "./user-avatar";
 import { ChatOperatorAvatars } from "./turn-identity";
@@ -74,6 +74,7 @@ type Props = SidebarPins & {
   serverName: string;
   projects: Project[];
   chats: Chat[];
+  agents?: Agent[];
   notifications: SessionNotifications;
   localMeeting?: LocalMeetingState;
   onDiscardLocalMeeting: () => void;
@@ -95,6 +96,9 @@ type Props = SidebarPins & {
   onTogglePin: (id: string) => void;
   onRename: (chat: Chat, title: string) => Promise<void>;
   onArchive: (chat: Chat) => Promise<void>;
+  onFork?: (chat: Chat) => Promise<void>;
+  archivedChatsAvailable?: boolean;
+  onArchivedChats?: (project: Project) => void;
   onDelete: (chat: Chat) => Promise<void>;
   onError: (error: unknown) => void;
   onNew: (project?: string) => void;
@@ -160,8 +164,9 @@ export function Sidebar(props: Props) {
     const sourceStatus = chat.native_history && nativeHistoryStatusKey(chat.native_history);
     const sourceLabel = chat.native_history ? `${title} · ${t(chat.local_session && !canManage ? "Native history · Read only" : "Native history")}${sourceStatus ? ` · ${t(sourceStatus)}` : ""}` : undefined;
     const pinned = hasSidebarPin(props, chat.id);
-    const canRename = canManage && chatAgentControl(chat, "rename");
-    const canArchive = canManage && !supportsAgentConfig(chat.backend);
+    const agent = props.agents?.find(agent => agent.backend === chat.backend);
+    const canRename = canManage && chatAgentControl(chat, "rename", agent);
+    const canArchive = canManage && chatAgentControl(chat, "archive", agent);
     const notification = props.notifications[chat.id];
     const backend =
       chat.id === chatID && props.activeBackend
@@ -188,6 +193,8 @@ export function Sidebar(props: Props) {
         onTogglePin={() => props.onTogglePin(chat.id)}
         onRename={(title) => props.onRename(chat, title)}
         onArchive={() => props.onArchive(chat)}
+        onFork={canManage && chatAgentControl(chat, "fork", agent) && props.onFork && projects.find(p => p.id === chat.project_id)?.can_create !== false ? () => props.onFork!(chat) : undefined}
+        agentActionDisabled={props.posting || chat.status === "running" || !!chat.queued_messages?.length}
         onDelete={() => props.onDelete(chat)}
         onError={props.onError}
       >
@@ -407,6 +414,8 @@ export function Sidebar(props: Props) {
                         t={t}
                       />
                       <div className="project-actions">
+                        {props.archivedChatsAvailable && <button type="button" className="project-plugin icon" disabled={!authenticated}
+                          title={t("Archived chats")} aria-label={`${t("Archived chats")}: ${p.name}`} onClick={() => props.onArchivedChats?.(p)}><Archive size={14} /></button>}
                         <button
                           type="button"
                           className="project-plugin icon"
