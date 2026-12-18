@@ -24,6 +24,7 @@ func (r *deleteTestRunner) DeleteSession(ctx context.Context, request agent.Agen
 }
 
 func TestDeleteChatRefreshesNativeNavigationAfterSuccess(t *testing.T) {
+	t.Parallel()
 	for _, backend := range []chatmodel.Backend{chatmodel.BackendCodex, chatmodel.BackendClaude} {
 		t.Run(string(backend), func(t *testing.T) {
 			store := testStore(t)
@@ -97,6 +98,7 @@ func TestDeleteChatRefreshesNativeNavigationAfterSuccess(t *testing.T) {
 }
 
 func TestDeleteChatPermissionsBusyAndEmptySession(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	owner, viewer := testUser(t, store, "owner"), testUser(t, store, "viewer")
 	project := testProject(t, store, owner, viewer)
@@ -146,6 +148,7 @@ func TestDeleteChatPermissionsBusyAndEmptySession(t *testing.T) {
 }
 
 func TestDeleteChatReservesSessionAndCancelsOnShutdown(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	owner := testUser(t, store, "owner")
 	project := testProject(t, store, owner)

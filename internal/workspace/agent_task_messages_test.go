@@ -96,6 +96,7 @@ func childTaskMessageSchemas(t *testing.T, config *agent.MCPServer) map[string]m
 }
 
 func TestAgentTaskMessagesViaMCP(t *testing.T) {
+	t.Parallel()
 	for _, location := range []string{"local", "signed_remote"} {
 		t.Run(location, func(t *testing.T) {
 			runner := &agentTaskMessageTestRunner{started: make(chan agent.AgentRequest, 2), advance: make(chan struct{}, 2)}
@@ -252,6 +253,7 @@ func assertTaskMessageTexts(t *testing.T, data json.RawMessage, want ...string) 
 }
 
 func TestAgentTaskMessagesPaginationAndLimits(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	u := testUser(t, s, "task-message-user")
 	project := testProject(t, s, u)

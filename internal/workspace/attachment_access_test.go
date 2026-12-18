@@ -81,6 +81,7 @@ func TestDesktopAttachmentAccessRequiresCurrentChatUserAndExplicitFile(t *testin
 }
 
 func TestSessionFileOSDenialIsDistinctFromProjectPolicy(t *testing.T) {
+	t.Parallel()
 	for _, denied := range []error{os.ErrPermission, syscall.EPERM} {
 		w := httptest.NewRecorder()
 		w.Header().Set("Content-Language", "zh-CN")

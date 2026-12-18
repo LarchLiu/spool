@@ -12,6 +12,7 @@ import (
 )
 
 func TestLazyTaskSnapshotKeepsEmptyTranscriptArray(t *testing.T) {
+	t.Parallel()
 	// A fork can emit task events before a native user record exists. An
 	// empty lazy snapshot must keep the same array contract as other frames.
 	data, err := json.Marshal(slimToolDetails(chatmodel.Session{Transcript: chatmodel.Transcript{Parts: []chatmodel.Part{}}}))
@@ -21,6 +22,7 @@ func TestLazyTaskSnapshotKeepsEmptyTranscriptArray(t *testing.T) {
 }
 
 func TestTaskTitleAndSummaryNeverClassifyItsRow(t *testing.T) {
+	t.Parallel()
 	diff := "Inspect\ndiff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+new\n+12 -3"
 	for _, title := range []string{"Think", "patch", "fix.patch", "bash", "Read config.json"} {
 		task := &chatmodel.TaskProgress{ID: "child"}
@@ -255,6 +257,7 @@ func TestCancelledLiveTasksDoNotKeepRunningInTerminalSnapshot(t *testing.T) {
 }
 
 func TestTaskStepsAreSummarizedLikeTheCallsTheyAre(t *testing.T) {
+	t.Parallel()
 	task := &chatmodel.TaskProgress{ID: "child", Steps: []chatmodel.TaskStep{
 		{Kind: chatmodel.TaskStepMessage, Text: "Reading the grammar"},
 		{ID: "read", Name: "Read", Input: `{"file_path":"/repo/internal/parser/grammar.go"}`, Status: "completed"},

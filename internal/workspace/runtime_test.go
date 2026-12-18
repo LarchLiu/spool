@@ -15,6 +15,7 @@ import (
 )
 
 func TestLoopbackAddressUsesMatchingIPFamily(t *testing.T) {
+	t.Parallel()
 	for address, want := range map[string]string{
 		"127.0.0.1:8787": "127.0.0.1:8787",
 		"127.0.0.2:1234": "127.0.0.2:1234",
@@ -32,6 +33,7 @@ func TestLoopbackAddressUsesMatchingIPFamily(t *testing.T) {
 }
 
 func TestLocalWebURLUsesLiveListenerNotSavedSettingsOrProxy(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	settings := DefaultSettings()
 	settings.PublicURL = "https://chat.example.test"

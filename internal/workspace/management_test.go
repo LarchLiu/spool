@@ -14,6 +14,7 @@ import (
 )
 
 func TestSettingsUsersProjectsAndAgentsPersistInSQLite(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	u := testUser(t, s, "alice")
 	p := testProject(t, s, u)
@@ -64,6 +65,7 @@ func TestSettingsUsersProjectsAndAgentsPersistInSQLite(t *testing.T) {
 }
 
 func TestWebEnablementDefaultsForExistingSettingsAndPersistsDisable(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	// Settings saved before the Web switch existed must retain their listener.
 	if _, err := store.db.Exec(`INSERT INTO settings VALUES('server',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, `{"host":"0.0.0.0","port":8787}`); err != nil {
@@ -84,6 +86,7 @@ func TestWebEnablementDefaultsForExistingSettingsAndPersistsDisable(t *testing.T
 }
 
 func TestWebTrustedProxySettingsValidateAndPersist(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	for _, value := range []string{"", "127.0.0.1/32, ::1/128", "192.0.2.10/32,2001:db8::10/128"} {
 		settings := DefaultSettings()
@@ -106,6 +109,7 @@ func TestWebTrustedProxySettingsValidateAndPersist(t *testing.T) {
 }
 
 func TestPublicOriginRemainsEditableAcrossTailnetSettings(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	settings := DefaultSettings()
 	for _, tc := range []struct {
@@ -135,6 +139,7 @@ func TestPublicOriginRemainsEditableAcrossTailnetSettings(t *testing.T) {
 }
 
 func TestHistoryCacheSettingsDefaultAndValidation(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	settings, err := s.Settings()
 	if err != nil || settings.HistoryCacheMiB != 64 || s.historyCache.maxBytes != 64*1024*1024 {
@@ -167,6 +172,7 @@ func TestHistoryCacheSettingsDefaultAndValidation(t *testing.T) {
 }
 
 func TestHistoryCacheSettingsResizeImmediatelyEvictsWholeSessions(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	settings := DefaultSettings()
 	settings.HistoryCacheMiB = 2
@@ -229,6 +235,7 @@ func TestHistoryCacheSettingsResizeImmediatelyEvictsWholeSessions(t *testing.T) 
 }
 
 func TestHistoryCacheSettingsConcurrentSavesAndReads(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	root := t.TempDir()
 	paths := []string{filepath.Join(root, "first.jsonl"), filepath.Join(root, "second.jsonl")}
@@ -265,6 +272,7 @@ func TestHistoryCacheSettingsConcurrentSavesAndReads(t *testing.T) {
 }
 
 func TestSharedProjectSessionsAreVisibleToMembers(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	alice := testUser(t, s, "alice")
 	bob := testUser(t, s, "bob")
@@ -297,6 +305,7 @@ func TestSharedProjectSessionsAreVisibleToMembers(t *testing.T) {
 	}
 }
 func TestRegistrySavesDynamicModelsWithoutUserPromptAndRetainsOnFailure(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	codex := newAgentFixture(t, chatmodel.BackendCodex)
 	claude := newAgentFixture(t, chatmodel.BackendClaude)
@@ -346,6 +355,7 @@ func TestRegistrySavesDynamicModelsWithoutUserPromptAndRetainsOnFailure(t *testi
 	}
 }
 func TestSQLiteTurnWriteRollsBackAtomically(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	v, err := s.createSession("", "", chatmodel.BackendCodex)
 	if err != nil {
@@ -385,6 +395,7 @@ func TestServiceLeasePreventsConcurrentManagers(t *testing.T) {
 	service.Close()
 }
 func TestLongTaskDisconnectAndResumeUseProjectCWD(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	u := testUser(t, s, "alice")
 	project := testProject(t, s, u)

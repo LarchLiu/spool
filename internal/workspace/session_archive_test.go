@@ -24,6 +24,7 @@ func (r *archiveTestRunner) ArchiveSession(ctx context.Context, request agent.Ag
 }
 
 func TestArchiveChatUpdatesNavigationOnlyAfterNativeSuccess(t *testing.T) {
+	t.Parallel()
 	for _, backend := range []chatmodel.Backend{chatmodel.BackendCodex, chatmodel.BackendClaude} {
 		t.Run(string(backend), func(t *testing.T) {
 			store := testStore(t)
@@ -111,6 +112,7 @@ func TestArchiveChatUpdatesNavigationOnlyAfterNativeSuccess(t *testing.T) {
 }
 
 func TestArchiveChatPermissionsAndBusySession(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	owner, viewer := testUser(t, store, "owner"), testUser(t, store, "viewer")
 	project := testProject(t, store, owner, viewer)
@@ -160,6 +162,7 @@ func TestArchiveChatPermissionsAndBusySession(t *testing.T) {
 }
 
 func TestArchiveChatReservesSessionAndCancelsOnShutdown(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	owner := testUser(t, store, "owner")
 	project := testProject(t, store, owner)
@@ -235,6 +238,7 @@ func TestArchiveLocalClaudeSessionRemainsHiddenAfterDiscovery(t *testing.T) {
 }
 
 func TestArchiveChatReportsNativeListRefreshFailure(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	owner := testUser(t, store, "owner")
 	project := testProject(t, store, owner)

@@ -119,6 +119,7 @@ func TestDetectWebProxyVerifiesTLSAndUpdatesAppliedTrustWithoutRestart(t *testin
 }
 
 func TestDetectWebProxyFailuresKeepSettings(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		rewrite func(*httputil.ProxyRequest)
@@ -315,6 +316,7 @@ func TestWebProxyStartupProbeStopsWithItsEntry(t *testing.T) {
 }
 
 func TestSavingPublicURLAutomaticallyDetectsAndCancelsOlderAddress(t *testing.T) {
+	t.Parallel()
 	service, settings := settingsService(t)
 	first := make(chan struct{})
 	var calls atomic.Int64
@@ -360,6 +362,7 @@ func TestSavingPublicURLAutomaticallyDetectsAndCancelsOlderAddress(t *testing.T)
 }
 
 func TestSavingPublicURLWhileStoppedWaitsForStart(t *testing.T) {
+	t.Parallel()
 	service, settings := settingsService(t)
 	if err := service.Stop(); err != nil {
 		t.Fatal(err)
@@ -394,6 +397,7 @@ func TestSavingPublicURLWhileStoppedWaitsForStart(t *testing.T) {
 }
 
 func TestDetectWebProxyRejectsRedirectReflectionAndWrongServer(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"redirect", "reflect", "wrong-server", "alter-response"} {
 		t.Run(mode, func(t *testing.T) {
 			service, before := settingsService(t)
@@ -524,6 +528,7 @@ func TestDetectWebProxyConcurrentSettingsAndLifecycle(t *testing.T) {
 }
 
 func TestWebProxyProbeOnlyPermitsOneActiveOrdinaryEntryCallback(t *testing.T) {
+	t.Parallel()
 	a := &App{settings: DefaultSettings()}
 	probe := &webProxyProbe{path: webProxyProbePath + "random", origin: "https://chat.example.test", proof: "independent-proof", expires: time.Now().Add(time.Minute)}
 	a.webProxyProbe = probe
@@ -562,6 +567,7 @@ func TestWebProxyProbeOnlyPermitsOneActiveOrdinaryEntryCallback(t *testing.T) {
 }
 
 func TestDetectWebProxyRequiresRunningWebAndHTTPSOrigin(t *testing.T) {
+	t.Parallel()
 	service, _ := settingsService(t)
 	for _, address := range []string{"", "http://chat.example.test", "https://user:password@chat.example.test", "https://chat.example.test/path", "https://chat.example.test?", "https://chat.example.test#fragment"} {
 		if err := service.DetectWebProxy(t.Context(), address); err == nil || err.Error() != webProxyNeedsHTTPS {
@@ -782,6 +788,7 @@ func TestWebProxyApplyWaitsForPreflightPortCleanup(t *testing.T) {
 }
 
 func TestWebProxyPreflightReusesOwnListenerForLANScopeChange(t *testing.T) {
+	t.Parallel()
 	service, settings := settingsService(t)
 	proxy := detectionProxy(t, service, nil)
 	appliedWebProxyOrigin(t, service, proxy.URL)
@@ -800,6 +807,7 @@ func TestWebProxyPreflightReusesOwnListenerForLANScopeChange(t *testing.T) {
 }
 
 func TestWebProxyDelayedCancellationCannotStopNewCheck(t *testing.T) {
+	t.Parallel()
 	service, settings := settingsService(t)
 	settings.PublicURL = "https://chat.example.test"
 	service.webProxyTransport = probeRoundTripper(func(r *http.Request) (*http.Response, error) {
@@ -826,6 +834,7 @@ func TestWebProxyDelayedCancellationCannotStopNewCheck(t *testing.T) {
 }
 
 func TestWebProxyStartupCheckCannotOverwriteAlreadyPendingOrigin(t *testing.T) {
+	t.Parallel()
 	service, settings := settingsService(t)
 	appliedWebProxyOrigin(t, service, "https://active.example.test")
 	settings.PublicURL = "https://pending.example.test"
@@ -853,6 +862,7 @@ func TestWebProxyStartupCheckCannotOverwriteAlreadyPendingOrigin(t *testing.T) {
 }
 
 func TestWebProxyTimeoutPublishesFailureAndKeepsInput(t *testing.T) {
+	t.Parallel()
 	service, _ := settingsService(t)
 	appliedWebProxyOrigin(t, service, "https://chat.example.test")
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)

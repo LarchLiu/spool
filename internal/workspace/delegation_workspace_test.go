@@ -29,6 +29,7 @@ func setupDelegationWorktree(t *testing.T, project Project, name string) string 
 }
 
 func TestDelegationWorkspaceListingDistinguishesEmptyFromGitFailure(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	project := testProject(t, s)
 	ctx := t.Context()
@@ -146,6 +147,7 @@ func TestLocalDelegationSelectsAndKeepsExistingWorktree(t *testing.T) {
 }
 
 func TestLocalDelegationRejectsDirectoryReplacementAfterApproval(t *testing.T) {
+	t.Parallel()
 	m := newLocalDelegationFixture(t, &fakeRunner{})
 	project, _ := m.a.store.Project(m.project)
 	response := m.execute(t, "delegate", map[string]string{"server": "local", "project": m.project, "agent": "codex", "message": "Implement", "request_id": "replaced-dir"}, func(chatmodel.ApprovalRequest) bool {

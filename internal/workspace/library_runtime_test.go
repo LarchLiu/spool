@@ -115,6 +115,7 @@ func TestLibraryRuntimeMessagesAndNativeControlsUseCurrentProject(t *testing.T) 
 }
 
 func TestBusyChatQueuesLibrarySkillsBoundAndExplicit(t *testing.T) {
+	t.Parallel()
 	for _, backend := range []chatmodel.Backend{chatmodel.BackendCodex, chatmodel.BackendClaude} {
 		for _, bound := range []bool{false, true} {
 			name := string(backend) + "/explicit-unbound"
@@ -163,6 +164,7 @@ func TestBusyChatQueuesLibrarySkillsBoundAndExplicit(t *testing.T) {
 }
 
 func TestLibraryRuntimeQueueReloadsWithoutInterruptingSteer(t *testing.T) {
+	t.Parallel()
 	f := newQueueFixture(t, chatmodel.BackendCodex)
 	old := bindLibraryForTest(t, f.store, f.chat.ProjectID, runtimeMCPEntry("old-tools"))[0]
 	f.run(t, "steer-wait")
@@ -191,6 +193,7 @@ func TestLibraryRuntimeQueueReloadsWithoutInterruptingSteer(t *testing.T) {
 }
 
 func TestLibraryRuntimeFederationUsesTargetServerResources(t *testing.T) {
+	t.Parallel()
 	runner := &fakeRunner{text: "target result"}
 	f := remoteFixtureForTest(t, runner)
 	origin, _ := f.a.store.Get(f.origin)
@@ -229,6 +232,7 @@ func TestLibraryRuntimeAutomationIndependentFromHostGrants(t *testing.T) {
 }
 
 func TestLibraryChatMCPSelectionAPIAndCreation(t *testing.T) {
+	t.Parallel()
 	f := newQueueFixture(t, chatmodel.BackendCodex)
 	bound := bindLibraryForTest(t, f.store, f.chat.ProjectID, runtimeMCPEntry("default"))[0]
 	extra := saveLibraryMCP(t, f.store, "extra")
@@ -317,6 +321,7 @@ func TestLibraryChatMCPSelectionAPIAndCreation(t *testing.T) {
 }
 
 func TestLibraryChatMCPSelectionRevisionMonotonic(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	user := testUser(t, s, "alice")
 	project := testProject(t, s, user)
@@ -370,6 +375,7 @@ func TestLibraryChatMCPSelectionRevisionMonotonic(t *testing.T) {
 }
 
 func TestLibraryChatMCPAuthorizationAndBatchMetadata(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	alice := testUser(t, s, "alice")
 	bob := testUser(t, s, "bob")
@@ -432,6 +438,7 @@ func TestLibraryChatMCPAuthorizationAndBatchMetadata(t *testing.T) {
 }
 
 func TestLibraryChatMCPQueueAndSteerSafeBoundary(t *testing.T) {
+	t.Parallel()
 	f := newQueueFixture(t, chatmodel.BackendCodex)
 	old := bindLibraryForTest(t, f.store, f.chat.ProjectID, runtimeMCPEntry("default"))[0]
 	extra := saveLibraryMCP(t, f.store, "extra")
@@ -466,6 +473,7 @@ func TestLibraryChatMCPQueueAndSteerSafeBoundary(t *testing.T) {
 }
 
 func TestLibraryChatFederationSkillUsesTargetLibrary(t *testing.T) {
+	t.Parallel()
 	runner := &fakeRunner{text: "target result"}
 	f := remoteFixtureForTest(t, runner)
 	source := saveLibrarySkill(t, f.a.store)
@@ -487,6 +495,7 @@ func TestLibraryChatFederationSkillUsesTargetLibrary(t *testing.T) {
 }
 
 func TestLibraryChatMCPMergeRestartDisabledAndDeleted(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	u := testUser(t, s, "alice")
 	p := testProject(t, s, u)
@@ -577,6 +586,7 @@ func TestLibraryChatMCPMergeRestartDisabledAndDeleted(t *testing.T) {
 }
 
 func TestLibraryChatSkillExplicitUnboundAndNotInvocable(t *testing.T) {
+	t.Parallel()
 	f := newQueueFixture(t, chatmodel.BackendCodex)
 	skill := saveLibrarySkill(t, f.store)
 	catalog, err := f.app.permissionCatalog(t.Context(), f.chat)
@@ -685,6 +695,7 @@ func TestLibraryChatSelectionNativeForkIndependent(t *testing.T) {
 }
 
 func TestLibraryRuntimeProjectCatalogAndPublicSummary(t *testing.T) {
+	t.Parallel()
 	f := newQueueFixture(t, chatmodel.BackendCodex)
 	skill := library.Entry{Kind: library.KindSkill, Name: "项目检查", Enabled: true, Skill: &library.Skill{Files: []library.File{{Path: "SKILL.md", Content: []byte("---\nname: inspect-library\ndescription: Inspect on demand\n---\nPRIVATE_SKILL_BODY\n")}}}}
 	items := bindLibraryForTest(t, f.store, f.chat.ProjectID, skill, runtimeMCPEntry("project-tools"))

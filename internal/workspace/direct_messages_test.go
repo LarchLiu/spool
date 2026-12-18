@@ -12,6 +12,7 @@ import (
 )
 
 func TestDirectMessageUnicodeBoundaries(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"direct_message", "group_message"} {
 		for name, text := range map[string]string{
 			"ascii":     strings.Repeat("a", maxDirectMessageCharacters),
@@ -34,6 +35,7 @@ func TestDirectMessageUnicodeBoundaries(t *testing.T) {
 }
 
 func TestPeopleChatGroupQuotaIsPerCreatorAcrossConnections(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	a := NewApp(s, &fakeRunner{}, "", "")
 	t.Cleanup(func() { a.Close() })
@@ -109,6 +111,7 @@ func TestPeopleChatGroupQuotaIsPerCreatorAcrossConnections(t *testing.T) {
 }
 
 func TestPeopleChatGroupQuotaIsAtomicAcrossConcurrentConnections(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	a := NewApp(s, &fakeRunner{}, "", "")
 	t.Cleanup(func() { a.Close() })
@@ -241,6 +244,7 @@ func TestRealtimeDirectMessagesArePrivateEphemeralAndNotStored(t *testing.T) {
 }
 
 func TestRealtimeDirectMessageValidationAndRateLimit(t *testing.T) {
+	t.Parallel()
 	a, server, alice, _, cookie, csrf := realtimeFixture(t)
 	conn := realtimeConnect(t, server, cookie, csrf, true)
 	realtimeReady(t, conn)
@@ -279,6 +283,7 @@ func TestRealtimeDirectMessageValidationAndRateLimit(t *testing.T) {
 }
 
 func TestDirectMessageHubDisconnectsSlowClientsAndHasNoReplay(t *testing.T) {
+	t.Parallel()
 	var hub directMessageHub
 	origin := hub.subscribe("alice")
 	defer hub.unsubscribe(origin)
@@ -397,6 +402,7 @@ func readGroupResult(t *testing.T, conn *websocket.Conn) peopleChatGroup {
 }
 
 func TestRealtimeSelectedGroupsEnforceMembershipInvitesAndCleanup(t *testing.T) {
+	t.Parallel()
 	// Leave enough time to read all four clients; artificially fast heartbeats
 	// otherwise build up old pongs behind later test commands under -race.
 	a, server, alice, _, cookie, csrf := realtimeFixture(t, func(a *App) { a.realtimePing = 500 * time.Millisecond })

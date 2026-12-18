@@ -382,6 +382,7 @@ func TestNativeTranscriptPathDoesNotOverwriteChangedSession(t *testing.T) {
 }
 
 func TestNativeSessionAnnouncementInvalidatesOldPath(t *testing.T) {
+	t.Parallel()
 	for _, running := range []bool{false, true} {
 		t.Run(map[bool]string{false: "session", true: "running turn"}[running], func(t *testing.T) {
 			store := testStore(t)

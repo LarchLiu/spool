@@ -93,6 +93,7 @@ func waitNativeCommandDrain(t *testing.T, a *App, runner *nativeCommandResultRun
 }
 
 func TestQueuedPlanInheritsPermissionButKeepsExplicitOverride(t *testing.T) {
+	t.Parallel()
 	for _, override := range []bool{false, true} {
 		t.Run(map[bool]string{false: "inherited", true: "explicit-override"}[override], func(t *testing.T) {
 			a, s, u, _, chat, runner := nativeCommandFixture(t, chatmodel.BackendClaude)
@@ -143,6 +144,7 @@ func TestQueuedPlanInheritsPermissionButKeepsExplicitOverride(t *testing.T) {
 }
 
 func TestQueuedNativeCommandUsesSubmittedDefaultSettings(t *testing.T) {
+	t.Parallel()
 	for _, options := range []chatmodel.CodexOptions{{}, {Model: "new-model"}} {
 		t.Run(map[bool]string{false: "cli-defaults", true: "new-model-default-effort"}[options.Model != ""], func(t *testing.T) {
 			a, s, u, _, chat, runner := nativeCommandFixture(t, chatmodel.BackendClaude)
@@ -167,6 +169,7 @@ func TestQueuedNativeCommandUsesSubmittedDefaultSettings(t *testing.T) {
 }
 
 func TestQueuedNativeCommandAdmissionFailureSkipsOnlyInvalidEntry(t *testing.T) {
+	t.Parallel()
 	for _, invalid := range []string{"revoked-sender", "invalid-model", "invalid-permission"} {
 		t.Run(invalid, func(t *testing.T) {
 			a, s, u, p, chat, runner := nativeCommandFixture(t, chatmodel.BackendCodex)
@@ -208,6 +211,7 @@ func TestQueuedNativeCommandAdmissionFailureSkipsOnlyInvalidEntry(t *testing.T) 
 }
 
 func TestQueuedNativeCommandBusyAndShutdownRemainRetryable(t *testing.T) {
+	t.Parallel()
 	for _, state := range []string{"busy", "closing", "updating"} {
 		t.Run(state, func(t *testing.T) {
 			a, _, u, _, chat, runner := nativeCommandFixture(t, chatmodel.BackendCodex)
@@ -240,6 +244,7 @@ func TestQueuedNativeCommandBusyAndShutdownRemainRetryable(t *testing.T) {
 }
 
 func TestQueuedGoalTimeoutReleasesSlotAndDrainsNextMessage(t *testing.T) {
+	t.Parallel()
 	a, s, u, _, chat, runner := nativeCommandFixture(t, chatmodel.BackendCodex)
 	if err := s.SetNativeSession(chat.ID, "native-session-123"); err != nil {
 		t.Fatal(err)
@@ -275,6 +280,7 @@ func TestQueuedGoalTimeoutReleasesSlotAndDrainsNextMessage(t *testing.T) {
 }
 
 func TestQueuedNativeCommandFeedbackIsIndependentAndReconnectable(t *testing.T) {
+	t.Parallel()
 	for _, prompt := range []string{"/plan", "/goal", "/goal clear"} {
 		for _, native := range []bool{false, true} {
 			t.Run(prompt+map[bool]string{false: "-new", true: "-resumed"}[native], func(t *testing.T) {
@@ -324,6 +330,7 @@ func TestQueuedNativeCommandFeedbackIsIndependentAndReconnectable(t *testing.T) 
 }
 
 func TestQueuedNativeCommandFeedbackStreamsWithoutModelTurns(t *testing.T) {
+	t.Parallel()
 	a, _, _, _, chat, _ := nativeCommandFixture(t, chatmodel.BackendClaude)
 	cookie, csrf := loginRequest(t, a, "alice")
 	ctx, cancel := context.WithCancel(t.Context())
@@ -354,6 +361,7 @@ func TestQueuedNativeCommandFeedbackStreamsWithoutModelTurns(t *testing.T) {
 }
 
 func TestQueuedNativeCommandFeedbackSurvivesRenameAndStopResponses(t *testing.T) {
+	t.Parallel()
 	a, s, _, _, chat, _ := nativeCommandFixture(t, chatmodel.BackendClaude)
 	if err := s.SetNativeSession(chat.ID, "native-session-123"); err != nil {
 		t.Fatal(err)
@@ -378,6 +386,7 @@ func TestQueuedNativeCommandFeedbackSurvivesRenameAndStopResponses(t *testing.T)
 }
 
 func TestQueuedNativeCommandFeedbackKeepsBoundedWindowAndDeletesWithChat(t *testing.T) {
+	t.Parallel()
 	a, _, _, _, chat, _ := nativeCommandFixture(t, chatmodel.BackendClaude)
 	for i := range maxQueuedMessages + 1 {
 		a.publishCommandResult(chat.ID, &queuedMessage{id: string(rune('a' + i)), input: messageInput{Message: "/goal"}}, "No goal set.")
@@ -397,6 +406,7 @@ func TestQueuedNativeCommandFeedbackKeepsBoundedWindowAndDeletesWithChat(t *test
 }
 
 func TestQueuedAutomationGoalUsesControlBeforeIssueFollowup(t *testing.T) {
+	t.Parallel()
 	for _, delivery := range []string{"queue", "steer"} {
 		for _, prompt := range []string{"/goal", "/goal clear"} {
 			t.Run(delivery+prompt, func(t *testing.T) {

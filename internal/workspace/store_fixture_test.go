@@ -27,8 +27,8 @@ var testStoreSchema = sync.OnceValues(func() (data []byte, err error) {
 	return os.ReadFile(store.DatabasePath())
 })
 
-// openTestStore seeds a private database, then retains the production connection
-// setup and migration checks. First-start and migration tests use OpenStore.
+// openTestStore 复用当前测试进程通过 OpenStore 生成的空库模板，并保留生产连接
+// PRAGMA 与配置校验；首次启动、迁移和恢复测试仍直接调用 OpenStore。
 func openTestStore(root string) (*Store, error) {
 	data, err := testStoreSchema()
 	if err != nil {
@@ -46,7 +46,7 @@ func openTestStore(root string) (*Store, error) {
 	if err := errors.Join(writeErr, file.Close()); err != nil {
 		return nil, err
 	}
-	return OpenStore(root)
+	return openStore(root, true)
 }
 
 func TestStoreFixtureCopiesKeepIndependentDataAndSchema(t *testing.T) {

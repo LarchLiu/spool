@@ -24,6 +24,7 @@ import (
 )
 
 func TestQueuedMessageMovePreservesTheQueue(t *testing.T) {
+	t.Parallel()
 	f := newQueueFixture(t, chatmodel.BackendCodex)
 	for _, id := range []string{"a", "b", "c", "d"} {
 		f.app.restoreQueued(f.chat.ID, &queuedMessage{id: id, input: messageInput{Message: id}})
@@ -58,6 +59,7 @@ func TestQueuedMessageMovePreservesTheQueue(t *testing.T) {
 }
 
 func TestQueuedMessageMoveChangesAutomaticSendOrder(t *testing.T) {
+	t.Parallel()
 	f := newQueueFixture(t, chatmodel.BackendCodex)
 	f.run(t, "steer-wait")
 	f.post(t, "messages", map[string]string{"message": "second", "delivery": "queue"}, 202)
@@ -74,6 +76,7 @@ func TestQueuedMessageMoveChangesAutomaticSendOrder(t *testing.T) {
 }
 
 func TestQueuedMessageEditRestoresOriginalInput(t *testing.T) {
+	t.Parallel()
 	f := newQueueFixture(t, chatmodel.BackendCodex)
 	data := []byte{0, 255, 42, 13, 10}
 	f.app.restoreQueued(f.chat.ID, &queuedMessage{id: "edit", input: messageInput{Message: "  Original\nmessage  ", files: []uploadedAttachment{
@@ -115,6 +118,7 @@ func (r queueTranscriberFunc) Transcribe(context.Context, string, int) (asr.Resu
 }
 
 func TestVoiceUploadRechecksSessionAfterTranscription(t *testing.T) {
+	t.Parallel()
 	f := newQueueFixture(t, chatmodel.BackendCodex)
 	f.app.asr = asr.New(filepath.Join(f.store.Root(), "asr"), nil)
 	f.app.asr.SetTranscriber(queueTranscriberFunc(func() (asr.Result, error) {
@@ -136,6 +140,7 @@ func TestVoiceUploadRechecksSessionAfterTranscription(t *testing.T) {
 }
 
 func TestQueuedVoiceEditPreservesRecordingAndOrder(t *testing.T) {
+	t.Parallel()
 	f := newQueueFixture(t, chatmodel.BackendCodex)
 	transcriber := &stubTranscriber{res: asr.Result{Text: "original transcript"}}
 	f.app.asr = asr.New(filepath.Join(f.store.Root(), "asr"), nil)
@@ -209,6 +214,7 @@ func TestQueuedVoiceEditPreservesRecordingAndOrder(t *testing.T) {
 }
 
 func TestQueuedVoiceEditRepairsDeletedKanbanReference(t *testing.T) {
+	t.Parallel()
 	for _, replace := range []bool{false, true} {
 		name := "clear"
 		if replace {
@@ -315,6 +321,7 @@ func TestQueuedVoiceEditRepairsDeletedKanbanReference(t *testing.T) {
 
 // A written steer is owned by the server even after its HTTP wait expires.
 func TestSteeringAcknowledgementTimeoutKeepsTheMessage(t *testing.T) {
+	t.Parallel()
 	f := newQueueFixture(t, chatmodel.BackendCodex)
 	// Agent tests exercise the actual acknowledgement timer with virtual time.
 	// Here the provider returns that outcome after writing the real request;
@@ -373,6 +380,7 @@ func (f *queueFixture) releaseSteer(t *testing.T) {
 }
 
 func TestCancelledSteeringRequestKeepsItsProviderOutcome(t *testing.T) {
+	t.Parallel()
 	for _, outcome := range []string{"accepted", "rejected", "stopped"} {
 		t.Run(outcome, func(t *testing.T) {
 			f := newQueueFixture(t, chatmodel.BackendCodex)
@@ -477,6 +485,7 @@ func (r *gatedQueuedSkillDiscoveryRunner) PermissionModesWithLibrary(ctx context
 }
 
 func TestInternalSkillQueueDiscoversBeforeTurnLock(t *testing.T) {
+	t.Parallel()
 	f := newQueueFixture(t, chatmodel.BackendClaude)
 	f.run(t, "steer-wait")
 	runner := &gatedQueuedSkillDiscoveryRunner{CLIRunner: f.app.runner.(*agent.CLIRunner), started: make(chan struct{}), release: make(chan struct{})}
@@ -518,6 +527,7 @@ func TestInternalSkillQueueDiscoversBeforeTurnLock(t *testing.T) {
 }
 
 func TestBusyChatQueuesNativeSkillsWithCurrentLibrary(t *testing.T) {
+	t.Parallel()
 	for _, backend := range []chatmodel.Backend{chatmodel.BackendCodex, chatmodel.BackendClaude} {
 		for _, withLibrary := range []bool{false, true} {
 			name := string(backend) + "/native-only"
@@ -576,6 +586,7 @@ func TestBusyChatQueuesNativeSkillsWithCurrentLibrary(t *testing.T) {
 }
 
 func TestBusyChatQueuesNativeControlsGoalsAndPrompts(t *testing.T) {
+	t.Parallel()
 	for _, backend := range []chatmodel.Backend{chatmodel.BackendCodex, chatmodel.BackendClaude} {
 		t.Run(string(backend), func(t *testing.T) {
 			f := newQueueFixture(t, backend)
@@ -678,6 +689,7 @@ func (r *queuedControlGateRunner) Run(ctx context.Context, request agent.AgentRe
 }
 
 func TestQueuedNativeControlDoesNotOverlapAndDrainsAfterFailure(t *testing.T) {
+	t.Parallel()
 	for _, fail := range []bool{false, true} {
 		t.Run(map[bool]string{false: "success", true: "failure"}[fail], func(t *testing.T) {
 			s := testStore(t)
@@ -824,6 +836,7 @@ type queueFixture struct {
 }
 
 func TestSteeringKeepsTheActualSender(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		backend chatmodel.Backend
 		starter string
@@ -973,6 +986,7 @@ func parentNativeSession(t *testing.T, store *Store, chatID string) string {
 }
 
 func TestIdleQueueDeliveryPreservesOlderMessages(t *testing.T) {
+	t.Parallel()
 	for _, backend := range []chatmodel.Backend{chatmodel.BackendCodex, chatmodel.BackendClaude} {
 		t.Run(string(backend), func(t *testing.T) {
 			f := newQueueFixture(t, backend)
@@ -994,6 +1008,7 @@ func TestIdleQueueDeliveryPreservesOlderMessages(t *testing.T) {
 }
 
 func TestMessageDeliveryCorrelationSurvivesUploadsAndStartingATurn(t *testing.T) {
+	t.Parallel()
 	f := newQueueFixture(t, chatmodel.BackendCodex)
 	f.post(t, "messages", map[string]string{"message": "steer-wait", "delivery": "queue", "client_message_id": "starting"}, 202)
 	live := waitLiveTurn(t, f.app, f.chat.ID, func(turn chatmodel.Turn) bool { return turn.Reply == "Hello world" })
@@ -1107,6 +1122,7 @@ func messageTexts(chat chatmodel.Session) []string {
 }
 
 func TestBusyChatQueuesMessagesForTheNextTurn(t *testing.T) {
+	t.Parallel()
 	for _, backend := range []chatmodel.Backend{chatmodel.BackendCodex, chatmodel.BackendClaude} {
 		t.Run(string(backend), func(t *testing.T) {
 			f := newQueueFixture(t, backend)
@@ -1146,6 +1162,7 @@ func TestBusyChatQueuesMessagesForTheNextTurn(t *testing.T) {
 }
 
 func TestSteeringMessageJoinsTheTurnWhereTheModelTookIt(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name    string
 		backend chatmodel.Backend
@@ -1187,6 +1204,7 @@ func TestSteeringMessageJoinsTheTurnWhereTheModelTookIt(t *testing.T) {
 
 // A queued message can be handed to the running turn.
 func TestQueuedMessageCanSteerTheRunningTurn(t *testing.T) {
+	t.Parallel()
 	f := newQueueFixture(t, chatmodel.BackendCodex)
 	f.run(t, "steer-wait")
 	queued := f.post(t, "messages", map[string]string{"message": "change course", "delivery": "queue"}, 202)
@@ -1204,6 +1222,7 @@ func TestQueuedMessageCanSteerTheRunningTurn(t *testing.T) {
 // message waits after the turn's output, and a turn that stops first gives it
 // back rather than losing it.
 func TestStoppedTurnReturnsUnseenSteeringToTheQueue(t *testing.T) {
+	t.Parallel()
 	for _, backend := range []chatmodel.Backend{chatmodel.BackendCodex, chatmodel.BackendClaude} {
 		t.Run(string(backend), func(t *testing.T) {
 			f := newQueueFixture(t, backend)
@@ -1241,6 +1260,7 @@ func TestStoppedTurnReturnsUnseenSteeringToTheQueue(t *testing.T) {
 // Claude Code can drop a message it had queued. The model never saw it, so
 // it is sent as the next turn instead.
 func TestSteeringMessageNoTurnTookIsSentNext(t *testing.T) {
+	t.Parallel()
 	f := newQueueFixture(t, chatmodel.BackendClaude)
 	f.run(t, "steer-wait steer-cancelled")
 	f.post(t, "messages", map[string]string{"message": "never mind", "delivery": "steer"}, 202)
@@ -1253,6 +1273,7 @@ func TestSteeringMessageNoTurnTookIsSentNext(t *testing.T) {
 // A message no turn could start with would stay at the head of the queue and
 // hold back every message behind it, so it is refused when it is sent.
 func TestMessageThatCannotStartATurnIsNotQueued(t *testing.T) {
+	t.Parallel()
 	f := newQueueFixture(t, chatmodel.BackendCodex)
 	f.run(t, "steer-wait")
 	for _, delivery := range []string{"queue", "steer"} {
@@ -1278,6 +1299,7 @@ func TestMessageThatCannotStartATurnIsNotQueued(t *testing.T) {
 // A message that follows the prompt, or another message, with nothing in
 // between must still be told apart from it.
 func TestSteeringMessageIsToldApartFromTheInputBeforeIt(t *testing.T) {
+	t.Parallel()
 	prompt := []chatmodel.Part{{Role: "user", Kind: "text", Text: "prompt"}, {Role: "user", Kind: "image", Text: "[image]"}}
 	message := func(text string, at int64) []chatmodel.Part {
 		return []chatmodel.Part{{Role: "user", Kind: "text", Text: text, Timestamp: at}}
@@ -1302,6 +1324,7 @@ func TestSteeringMessageIsToldApartFromTheInputBeforeIt(t *testing.T) {
 // A provider may record a steering message as a turn of its own. The turn
 // that ran here then covers several native turns until they are all written.
 func TestCompletedTurnSpansTheNativeTurnsOfItsSteering(t *testing.T) {
+	t.Parallel()
 	user := func(text string) chatmodel.Part { return chatmodel.Part{Role: "user", Kind: "text", Text: text} }
 	reply := func(text string) chatmodel.Part {
 		return chatmodel.Part{Role: "assistant", Kind: "text", Text: text}

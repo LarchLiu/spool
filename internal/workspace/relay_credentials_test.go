@@ -323,6 +323,7 @@ func TestRelayCredentialsScopeEnvironmentTokenToStartupOrigin(t *testing.T) {
 }
 
 func TestRelayOriginUsesSchemeHostnameAndEffectivePort(t *testing.T) {
+	t.Parallel()
 	for input, want := range map[string]string{
 		" https://Relay.Example.com:443/ ":      "https://relay.example.com",
 		"https://relay.example.com:28080":       "https://relay.example.com:28080",

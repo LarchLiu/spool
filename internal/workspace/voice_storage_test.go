@@ -161,6 +161,7 @@ func TestVoiceStorageCleanupFailureKeepsTextChatAndRecovers(t *testing.T) {
 }
 
 func TestVoiceStorageCleanupRejectsInvalidLeaseAndDatabaseFailure(t *testing.T) {
+	t.Parallel()
 	service, err := OpenAdministration(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

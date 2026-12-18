@@ -117,6 +117,7 @@ func (s *nativePinSource) SetSessionPinned(ctx context.Context, id string, pinne
 }
 
 func TestNativePinsMigrateOnceAndFollowExternalChanges(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	owner, other := testUser(t, s, "owner"), testUser(t, s, "other")
 	p := testProject(t, s, owner, other)
@@ -172,6 +173,7 @@ func TestNativePinsMigrateOnceAndFollowExternalChanges(t *testing.T) {
 }
 
 func TestNativePinSharedAccountChoicesSurviveRestart(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	alice, bob := testUser(t, s, "alice"), testUser(t, s, "bob")
 	project := testProject(t, s, alice, bob)
@@ -241,6 +243,7 @@ func TestNativePinSharedAccountChoicesSurviveRestart(t *testing.T) {
 }
 
 func TestNativePinConcurrentUnpinsRemoveNativePinOnce(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	alice, bob := testUser(t, s, "alice"), testUser(t, s, "bob")
 	project := testProject(t, s, alice, bob)
@@ -281,6 +284,7 @@ func TestNativePinConcurrentUnpinsRemoveNativePinOnce(t *testing.T) {
 }
 
 func TestNativePinPermanentlyRemovedAccountDoesNotKeepNativePin(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	alice, bob := testUser(t, s, "alice"), testUser(t, s, "bob")
 	project := testProject(t, s, alice, bob)
@@ -307,6 +311,7 @@ func TestNativePinPermanentlyRemovedAccountDoesNotKeepNativePin(t *testing.T) {
 }
 
 func TestNativePinLegacyProjectionIsNotOwnership(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	alice, bob := testUser(t, s, "alice"), testUser(t, s, "bob")
 	project := testProject(t, s, alice, bob)
@@ -367,6 +372,7 @@ func TestNativePinLegacyProjectionIsNotOwnership(t *testing.T) {
 }
 
 func TestNativePinLegacyMarkerDoesNotRestoreExternalUnpin(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	owner := testUser(t, s, "owner")
 	project := testProject(t, s, owner)
@@ -391,6 +397,7 @@ func TestNativePinLegacyMarkerDoesNotRestoreExternalUnpin(t *testing.T) {
 }
 
 func TestNativePinRefreshDoesNotBlockWritesOrOverwriteThem(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	owner := testUser(t, s, "owner")
 	p := testProject(t, s, owner)
@@ -433,6 +440,7 @@ func TestNativePinRefreshDoesNotBlockWritesOrOverwriteThem(t *testing.T) {
 }
 
 func TestNativePinDraftMigratesAndLastUnpinCanBeRetried(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	owner := testUser(t, s, "owner")
 	p := testProject(t, s, owner)
@@ -479,6 +487,7 @@ func TestNativePinDraftMigratesAndLastUnpinCanBeRetried(t *testing.T) {
 }
 
 func TestNativePinnedLocalChatStaysVisibleOutsideRecentWindow(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	owner := testUser(t, s, "owner")
 	p := testProject(t, s, owner)
@@ -529,6 +538,7 @@ func TestNativePinnedLocalChatStaysVisibleOutsideRecentWindow(t *testing.T) {
 }
 
 func TestNativePinReadOnlyPersonalAndPluginExcluded(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	owner, viewer := testUser(t, s, "owner"), testUser(t, s, "viewer")
 	p := testProject(t, s, owner, viewer)
@@ -583,6 +593,7 @@ func TestNativePinReadOnlyPersonalAndPluginExcluded(t *testing.T) {
 }
 
 func TestNativePinDiscoveryFailureDoesNotLoseRecentOrArchiveUpdates(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	owner := testUser(t, s, "owner")
 	p := testProject(t, s, owner)
@@ -609,6 +620,7 @@ func TestNativePinDiscoveryFailureDoesNotLoseRecentOrArchiveUpdates(t *testing.T
 }
 
 func TestNativePinImportMergesRevisionsAndRetriesEachThread(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	owner, other := testUser(t, s, "owner"), testUser(t, s, "other")
 	p := testProject(t, s, owner, other)
@@ -665,6 +677,7 @@ func TestNativePinImportMergesRevisionsAndRetriesEachThread(t *testing.T) {
 }
 
 func TestNativePinLargePersonalListCanShrink(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	owner := testUser(t, s, "owner")
 	p := testProject(t, s, owner)
@@ -704,6 +717,7 @@ func TestNativePinLargePersonalListCanShrink(t *testing.T) {
 }
 
 func TestNativePinSectionQueueDoesNotBlockNavigationOrPersonalEdits(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	owner := testUser(t, s, "owner")
 	p := testProject(t, s, owner)
@@ -765,6 +779,7 @@ func TestNativePinSectionQueueDoesNotBlockNavigationOrPersonalEdits(t *testing.T
 }
 
 func TestNativePinLostResponseReconcilesAfterRestart(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	owner := testUser(t, s, "owner")
 	p := testProject(t, s, owner)
@@ -788,6 +803,7 @@ func TestNativePinLostResponseReconcilesAfterRestart(t *testing.T) {
 }
 
 func TestNativePinRecoveryDoesNotBlockAnotherAccount(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	alice, bob := testUser(t, s, "alice"), testUser(t, s, "bob")
 	p := testProject(t, s, alice, bob)
@@ -823,6 +839,7 @@ func TestNativePinRecoveryDoesNotBlockAnotherAccount(t *testing.T) {
 }
 
 func TestNativePinConfirmedEvenIfSQLiteProjectionFails(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	owner := testUser(t, s, "owner")
 	p := testProject(t, s, owner)

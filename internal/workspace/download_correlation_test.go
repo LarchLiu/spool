@@ -9,6 +9,7 @@ import (
 )
 
 func TestDesktopDownloadCorrelationDoesNotChangeFileResponse(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "report.bin")
 	if err := os.WriteFile(path, []byte("streamed file"), 0o600); err != nil {
 		t.Fatal(err)

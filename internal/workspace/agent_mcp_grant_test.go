@@ -13,6 +13,7 @@ import (
 )
 
 func TestCodeModeCommitRequiresCurrentWriteGrant(t *testing.T) {
+	t.Parallel()
 	f := remoteFixtureForTest(t, &fakeRunner{})
 	m := newFederationCodeModeFixture(t, f)
 	runtime := &f.a.agentMCP
@@ -36,6 +37,7 @@ func TestCodeModeCommitRequiresCurrentWriteGrant(t *testing.T) {
 }
 
 func TestCodeModeNewGrantInheritsPendingSteering(t *testing.T) {
+	t.Parallel()
 	f := remoteFixtureForTest(t, &fakeRunner{})
 	turn, err := f.a.store.beginTurnBy(f.origin, "Original message", chatmodel.BackendCodex, "ask", nil, f.identity.User.ID)
 	if err != nil {
@@ -63,6 +65,7 @@ func TestCodeModeNewGrantInheritsPendingSteering(t *testing.T) {
 }
 
 func TestCodeModeClaudeRejectedSteeringRestoresGrant(t *testing.T) {
+	t.Parallel()
 	f := newQueueFixture(t, chatmodel.BackendClaude)
 	f.run(t, "steer-wait steer-cancelled steer-ack-gate steer-finish-gate")
 	identity, err := f.store.authenticate(f.cookie.Value)

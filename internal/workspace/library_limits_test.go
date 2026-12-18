@@ -8,6 +8,7 @@ import (
 )
 
 func TestLibraryRuntimeRejectsOversizeBeforeReadingBody(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	user := testUser(t, store, "library-limit-user")
 	project := testProject(t, store, user)

@@ -192,6 +192,7 @@ func waitACPBackgroundApproval(t *testing.T, a *App, chat string) *pendingApprov
 }
 
 func TestACPBackgroundApprovalActorAuditAndOneShot(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	chat := acpMetadataChat(t, s)
 	a := NewApp(s, &publicACPRunner{}, "", "")
@@ -262,6 +263,7 @@ func TestACPBackgroundApprovalActorAuditAndOneShot(t *testing.T) {
 }
 
 func TestACPBackgroundApprovalCancelledOnRevocationGenerationAndStop(t *testing.T) {
+	t.Parallel()
 	for _, scenario := range []string{"logout", "disable", "generation", "stop"} {
 		t.Run(scenario, func(t *testing.T) {
 			s := testStore(t)

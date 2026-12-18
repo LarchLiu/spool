@@ -162,6 +162,7 @@ func TestMeetingNotesLongRecording(t *testing.T) {
 }
 
 func TestMeetingNotesSectionStreamBudget(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name      string
 		extra     agent.AgentEvent
@@ -275,6 +276,7 @@ func TestMeetingNotesLongBudget(t *testing.T) {
 }
 
 func TestMeetingNotesLongEvidenceCap(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	owner := testUser(t, s, "long-notes-cap")
 	project := testProject(t, s, owner)

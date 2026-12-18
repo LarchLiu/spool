@@ -635,33 +635,35 @@ func (s *Store) CanAccessProject(user, project string) bool {
 // Task assignees retain access without project-wide sharing. Local sessions are
 // only available while explicitly shared and in the latest discovery window.
 func (s *Store) CanAccessChat(user, chat string) bool {
-	var owner, project string
-	var shared bool
-	var backend chatmodel.Backend
-	var nativeID string
-	var delegated bool
-	err := s.db.QueryRow(`SELECT COALESCE(s.user_id,''),s.project_id,p.shared_chats,s.backend,s.native_session_id,EXISTS(SELECT 1 FROM local_delegation_chats WHERE chat_id=s.id) FROM sessions s JOIN projects p ON p.id=s.project_id LEFT JOIN users u ON u.id=s.user_id WHERE s.id=? AND p.archived=0 AND `+visibleSessionSQL+` AND (u.disabled=0 OR EXISTS(SELECT 1 FROM automation_chats WHERE session_id=s.id) OR EXISTS(SELECT 1 FROM local_sessions WHERE session_id=s.id))`, chat).Scan(&owner, &project, &shared, &backend, &nativeID, &delegated)
-	if err != nil || s.nativeSessionArchived(backend, nativeID) || !s.CanAccessProject(user, project) {
-		return false
-	}
-	if delegated {
-		return owner == user
-	}
-	if owner == user || shared {
-		return true
-	}
-	var n int
-	err = s.db.QueryRow(`SELECT count(*) FROM chat_collaborators WHERE session_id=? AND user_id=?`, chat, user).Scan(&n)
-	return err == nil && n == 1
+	return s.canChatPermission(user, chat, false)
 }
 
 func (s *Store) CanControlChat(user, chat string) bool {
-	if !s.CanAccessChat(user, chat) {
+	return s.canChatPermission(user, chat, true)
+}
+
+func (s *Store) canChatPermission(user, chat string, control bool) bool {
+	var backend chatmodel.Backend
+	var nativeID string
+	query := `SELECT s.backend,s.native_session_id
+		FROM sessions s
+		JOIN projects p ON p.id=s.project_id
+		JOIN project_members m ON m.project_id=p.id AND m.user_id=?
+		JOIN users u ON u.id=m.user_id AND u.disabled=0
+		LEFT JOIN users owner ON owner.id=s.user_id
+		WHERE s.id=? AND p.archived=0 AND ` + visibleSessionSQL + `
+		  AND (owner.disabled=0 OR EXISTS(SELECT 1 FROM automation_chats WHERE session_id=s.id) OR EXISTS(SELECT 1 FROM local_sessions WHERE session_id=s.id))
+		  AND (CASE WHEN EXISTS(SELECT 1 FROM local_delegation_chats WHERE chat_id=s.id)
+		       THEN COALESCE(s.user_id,'')=u.id
+		       ELSE COALESCE(s.user_id,'')=u.id OR p.shared_chats=1 OR EXISTS(SELECT 1 FROM chat_collaborators WHERE session_id=s.id AND user_id=u.id)
+		       END)`
+	if control {
+		query += ` AND ` + controllableSessionSQL
+	}
+	if err := s.db.QueryRow(query, user, chat).Scan(&backend, &nativeID); err != nil {
 		return false
 	}
-	var n int
-	err := s.db.QueryRow(`SELECT count(*) FROM sessions s JOIN projects p ON p.id=s.project_id JOIN users u ON u.id=? WHERE s.id=? AND u.disabled=0 AND `+controllableSessionSQL, user, chat).Scan(&n)
-	return err == nil && n == 1
+	return !s.nativeSessionArchived(backend, nativeID)
 }
 
 func (s *Store) CanCreateChat(user, project string) bool {

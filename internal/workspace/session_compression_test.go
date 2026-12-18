@@ -35,6 +35,7 @@ func compressNativeTranscript(t *testing.T, path string) []byte {
 }
 
 func TestCompressedHistoryAndMaterializedResume(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	chat, path := nativeCodexChat(t, s, &fakeCodexHistory{legacy: true})
 	chat, _ = s.getSession(chat.ID)
@@ -76,6 +77,7 @@ func TestCompressedHistoryAndMaterializedResume(t *testing.T) {
 }
 
 func TestCompressedNativeHistoryPageKeepsSourceAcrossStorageChanges(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	fake := &fakeCodexHistory{count: 40, turnBytes: 60000, idPrefix: "native-"}
 	chat, path := nativeCodexChat(t, s, fake)
@@ -96,6 +98,7 @@ func TestCompressedNativeHistoryPageKeepsSourceAcrossStorageChanges(t *testing.T
 }
 
 func TestCompressedResumeRecoversActorAndApproval(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"materialized", "unrelated bytes at the same path", "legacy offset followed by compression"} {
 		t.Run(mode, func(t *testing.T) {
 			legacy := mode == "legacy offset followed by compression"

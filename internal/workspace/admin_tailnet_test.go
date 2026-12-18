@@ -11,6 +11,7 @@ import (
 )
 
 func TestAdminTailnetLoginRequiresAppliedHostnameAndPort(t *testing.T) {
+	t.Parallel()
 	for _, enabled := range []bool{false, true} {
 		name := "disabled-login-only"
 		if enabled {
@@ -90,6 +91,7 @@ func TestAdminTailnetLoginRequiresAppliedHostnameAndPort(t *testing.T) {
 }
 
 func TestAdminTailnetLoginRechecksRuntimeAfterApproval(t *testing.T) {
+	t.Parallel()
 	f := newAdminCodeModeFixture(t)
 	f.service.openTailnet = func(ctx context.Context, _ string, _ tailnet.Options, report func(tailnet.Status)) (tailnetConnection, error) {
 		report(tailnet.Status{State: "NeedsLogin", AuthURL: "https://login.tailscale.com/a/runtime-check"})

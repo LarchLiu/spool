@@ -69,6 +69,7 @@ func readAdminStartupFixture(t *testing.T, f adminCodeModeFixture) map[string]an
 }
 
 func TestAdminStartupReadSupportAndDedicatedRevision(t *testing.T) {
+	t.Parallel()
 	f := newAdminCodeModeFixture(t)
 	state := readAdminStartupFixture(t, f)
 	if state["supported"] != false || state["enabled"] != false {
@@ -108,6 +109,7 @@ func TestAdminStartupReadSupportAndDedicatedRevision(t *testing.T) {
 }
 
 func TestAdminStartupTransportToggleAndIdempotency(t *testing.T) {
+	t.Parallel()
 	f := newAdminCodeModeFixture(t)
 	native := &adminStartupFixture{}
 	f.service.ConfigureAdminHost(native.host())
@@ -160,6 +162,7 @@ func TestAdminStartupTransportToggleAndIdempotency(t *testing.T) {
 }
 
 func TestAdminStartupSchemaDeclineAndStaleApproval(t *testing.T) {
+	t.Parallel()
 	f := newAdminCodeModeFixture(t)
 	native := &adminStartupFixture{}
 	f.service.ConfigureAdminHost(native.host())
@@ -211,6 +214,7 @@ func TestAdminStartupSchemaDeclineAndStaleApproval(t *testing.T) {
 }
 
 func TestAdminStartupExecutionGuardAndRedactedFailure(t *testing.T) {
+	t.Parallel()
 	for _, scenario := range []string{"native-error", "unapplied", "changed-at-execution", "revoked-at-execution", "settings-at-execution", "replaced-at-execution"} {
 		t.Run(scenario, func(t *testing.T) {
 			f := newAdminCodeModeFixture(t)
@@ -258,6 +262,7 @@ func TestAdminStartupExecutionGuardAndRedactedFailure(t *testing.T) {
 }
 
 func TestAdminStartupChineseDiscovery(t *testing.T) {
+	t.Parallel()
 	f := newAdminCodeModeFixture(t)
 	for _, query := range []string{"开机自启", "启动项"} {
 		raw, _ := json.Marshal(map[string]any{"query": query, "include_schema": true})
@@ -281,6 +286,7 @@ func TestAdminStartupChineseDiscovery(t *testing.T) {
 }
 
 func TestAdminStartupExecutionResourcesRejectContentionPromptly(t *testing.T) {
+	t.Parallel()
 	for _, resource := range []string{"settings-lock", "host-lock", "database-connection"} {
 		t.Run(resource, func(t *testing.T) {
 			f := newAdminCodeModeFixture(t)
@@ -342,6 +348,7 @@ func TestAdminStartupExecutionResourcesRejectContentionPromptly(t *testing.T) {
 }
 
 func TestAdminStartupExecutionProtectsAuthorizationSettingsAndHostThroughWrite(t *testing.T) {
+	t.Parallel()
 	f := newAdminCodeModeFixture(t)
 	native := &adminStartupFixture{}
 	host := native.host()
@@ -399,6 +406,7 @@ func TestAdminStartupExecutionProtectsAuthorizationSettingsAndHostThroughWrite(t
 }
 
 func TestAdminStartupCanceledProtectionKeepsConnectionUntilWriteReturns(t *testing.T) {
+	t.Parallel()
 	f := newAdminCodeModeFixture(t)
 	f.service.ConfigureAdminHost((&adminStartupFixture{}).host())
 	before, err := f.service.readAdminOperationSettings(t.Context(), "startup.set")
@@ -429,6 +437,7 @@ func TestAdminStartupCanceledProtectionKeepsConnectionUntilWriteReturns(t *testi
 }
 
 func TestAdminStartupHostGenerationInvalidatesRevisionAndReadback(t *testing.T) {
+	t.Parallel()
 	f := newAdminCodeModeFixture(t)
 	native := &adminStartupFixture{}
 	f.service.ConfigureAdminHost(native.host())
@@ -468,6 +477,7 @@ func TestAdminStartupHostGenerationInvalidatesRevisionAndReadback(t *testing.T) 
 }
 
 func TestAdminStartupRejectsHostReplacementDuringRead(t *testing.T) {
+	t.Parallel()
 	f := newAdminCodeModeFixture(t)
 	host := (&adminStartupFixture{}).host()
 	host.StartupGet = func(context.Context) (bool, error) {
@@ -481,6 +491,7 @@ func TestAdminStartupRejectsHostReplacementDuringRead(t *testing.T) {
 }
 
 func TestAdminStartupPlanModeAndRevocationDuringApproval(t *testing.T) {
+	t.Parallel()
 	for _, scenario := range []string{"plan", "revoked"} {
 		t.Run(scenario, func(t *testing.T) {
 			f := newAdminCodeModeFixture(t)

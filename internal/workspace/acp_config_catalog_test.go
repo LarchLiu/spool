@@ -36,6 +36,7 @@ func assertACPConfigCandidate(t *testing.T, got agentConfigCatalog, state *chatm
 }
 
 func TestACPConfigurationCatalogScopeAndReadOnly(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	chat := acpMetadataChat(t, s)
 	state := configCatalogState()
@@ -386,6 +387,7 @@ func TestACPConfigurationCatalogScansPastInvalidSources(t *testing.T) {
 }
 
 func TestACPConfigurationCatalogPublicScopeRevisions(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	chat := acpMetadataChat(t, s)
 	if err := s.setACPState(chat.ID, "catalog-root", configCatalogState()); err != nil {
@@ -465,6 +467,7 @@ func TestACPConfigurationCatalogPublicScopeRevisions(t *testing.T) {
 }
 
 func TestACPConfigurationCatalogRejectsOldConnectionAndMovedDirectory(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	chat := acpMetadataChat(t, s)
 	state := &agent.ACPStateSnapshot{Connected: true, Capabilities: chatmodel.AgentCapabilities{Config: true}, ConfigOptions: []acp.ConfigOption{{ID: "speed", Name: "Speed", Type: "boolean", CurrentValue: acp.BooleanValue(false)}}}
@@ -630,6 +633,7 @@ func TestACPConfigurationCatalogCrossScopeInvalidation(t *testing.T) {
 }
 
 func TestACPConfigurationCatalogRejectsGenerationMismatch(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	chat := acpMetadataChat(t, s)
 	if err := s.saveAgent(AgentInfo{Backend: chat.Backend, Enabled: true, Installed: true, Version: "v1"}); err != nil {
@@ -941,6 +945,7 @@ func TestAgentCachedModelsForHostLatestAcrossProjectsDeduplicatedAndReadOnly(t *
 }
 
 func TestAgentCachedModelsForHostExactLegacyModelFallback(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	chat := acpMetadataChat(t, s)
 	if err := s.saveAgent(AgentInfo{Backend: chat.Backend, Enabled: true, Installed: true, Executable: filepath.Join(t.TempDir(), "agy")}); err != nil {

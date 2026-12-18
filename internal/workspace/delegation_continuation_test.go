@@ -18,6 +18,7 @@ func savePromptReceipt(t *testing.T, s *Store, chat chatmodel.Session, turn, inp
 }
 
 func TestDelegationContinuationCodexHistoryProjectionAndRestart(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	reader := &responseHistory{turns: []agent.CodexHistoryTurn{{ID: "older", RootID: "older", Status: chatmodel.StatusCompleted}}}
 	chat, _ := nativeCodexChat(t, s, reader)
@@ -65,6 +66,7 @@ func TestDelegationContinuationCodexHistoryProjectionAndRestart(t *testing.T) {
 }
 
 func TestDelegationContinuationOnlyProjectsVerifiedReceiptOnce(t *testing.T) {
+	t.Parallel()
 	prompt := "[Spool system continuation input=internal]\nprivate JSON"
 	receipt := nativePrompt{turn: "app", input: "internal", source: delegationInputSource, digest: inputDigest([]chatmodel.Part{{Kind: "text", Text: prompt}})}
 	for _, tc := range []struct {
@@ -148,6 +150,7 @@ func TestDelegationContinuationAntigravityMultiPromptHandoffAndRestart(t *testin
 }
 
 func TestDelegationContinuationForkCopiesReceiptsWithoutActorForgery(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	u := testUser(t, s, "fork-metadata")
 	p := testProject(t, s, u)

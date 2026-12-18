@@ -339,6 +339,7 @@ func TestACPNativeHTTPReloadDoesNotResurrectUnmappedOverlay(t *testing.T) {
 }
 
 func TestACPNativeBindingRequiresCanonicalUniqueConsistentSteps(t *testing.T) {
+	t.Parallel()
 	for _, id := range []string{"step--1", "step-01", "step-+1", "step-1:chunk", "step-9223372036854775808", "message-1", "step-"} {
 		if _, ok := antigravityMessageStep(id); ok {
 			t.Fatal("非 canonical step 被接纳", id)

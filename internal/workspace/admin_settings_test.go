@@ -22,6 +22,7 @@ import (
 )
 
 func TestAdminSettingsNamespaceAndRemoteAppearance(t *testing.T) {
+	t.Parallel()
 	f := newAdminCodeModeFixture(t)
 	var refreshed atomic.Int32
 	f.service.ConfigureAdminHost(AdminHost{DesktopSettings: true, Version: "1.2.3-test", SettingsChanged: func() { refreshed.Add(1) }})
@@ -104,6 +105,7 @@ func TestAdminSettingsNamespaceAndRemoteAppearance(t *testing.T) {
 }
 
 func TestAdminSettingsAppearanceRevisionAndAtomicSave(t *testing.T) {
+	t.Parallel()
 	f := newAdminCodeModeFixture(t)
 	read, _ := f.service.adminSettings()
 	if _, err := f.call(t.Context(), "update", map[string]any{"request_id": "headless", "revision": read["revision"], "patch": map[string]any{"theme": "dark"}}); err == nil {
@@ -234,6 +236,7 @@ func prepareAdminASRRepair(t *testing.T, f adminCodeModeFixture) {
 }
 
 func TestAdminSettingsASRSwitchesAndUninstall(t *testing.T) {
+	t.Parallel()
 	f := newAdminCodeModeFixture(t)
 	approve := func(*chatmodel.ApprovalRequest) approvalInput { return approvalInput{Allow: true} }
 	value, err := f.execute(t, "asr.set", map[string]any{"request_id": "enable-uninstalled", "enabled": true}, approve, false)

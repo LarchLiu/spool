@@ -124,6 +124,7 @@ func TestKanbanChatReferencesInjectContextAndAggregate(t *testing.T) {
 }
 
 func TestKanbanContextBoundsEncodedPreviewsAndKeepsEveryCard(t *testing.T) {
+	t.Parallel()
 	items := make([]kanban.Thread, maxChatKanbanThreads)
 	for i := range items {
 		items[i] = kanban.Thread{ID: chatmodel.NewID(), Number: i + 1, Title: strings.Repeat("<", 640),
@@ -155,6 +156,7 @@ func TestKanbanContextBoundsEncodedPreviewsAndKeepsEveryCard(t *testing.T) {
 }
 
 func TestKanbanReferencesRejectUnavailableWithoutStartingTurn(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	owner := testUser(t, s, "kanban-invalid")
 	p := testProject(t, s, owner)
@@ -204,6 +206,7 @@ func TestKanbanReferencesRejectUnavailableWithoutStartingTurn(t *testing.T) {
 }
 
 func TestKanbanActiveNavigationFilters(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	owner := testUser(t, s, "kanban-active")
 	p := testProject(t, s, owner)
@@ -240,6 +243,7 @@ func TestKanbanActiveNavigationFilters(t *testing.T) {
 }
 
 func TestKanbanSteeringPreservesUserMessageAndAssociations(t *testing.T) {
+	t.Parallel()
 	for _, backend := range []chatmodel.Backend{chatmodel.BackendCodex, chatmodel.BackendClaude} {
 		t.Run(string(backend), func(t *testing.T) {
 			f := newQueueFixture(t, backend)
@@ -411,6 +415,7 @@ func TestKanbanSteeringHistoryUsesConsumedNativeIdentity(t *testing.T) {
 }
 
 func TestKanbanReferenceLimitRollsBackAllNewLinks(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	owner := testUser(t, s, "kanban-limit")
 	p := testProject(t, s, owner)

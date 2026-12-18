@@ -258,6 +258,7 @@ func (c *adbBridgeClient) expectClosed() {
 }
 
 func TestADBBridgeNeedsTheHostSwitchAndAUserGrant(t *testing.T) {
+	t.Parallel()
 	f := newADBBridgeFixture(t)
 	alice := f.user("alice", true)
 	bob := f.user("bob", false)
@@ -445,6 +446,7 @@ func TestADBBridgeNoticesAccessThatEndsWithoutANotification(t *testing.T) {
 }
 
 func TestADBBridgeOldStreamsDoNotSurviveReauthorization(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"host switch", "user grant"} {
 		t.Run(kind, func(t *testing.T) {
 			f := newADBBridgeFixture(t)
@@ -486,6 +488,7 @@ func TestADBBridgeOldStreamsDoNotSurviveReauthorization(t *testing.T) {
 }
 
 func TestADBBridgePairsAPhoneWithTheServersADB(t *testing.T) {
+	t.Parallel()
 	f := newADBBridgeFixture(t)
 	f.user("alice", true)
 	cookie, csrf := loginRequest(t, f.app, "alice")

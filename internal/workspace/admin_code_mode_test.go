@@ -156,6 +156,7 @@ func (f adminCodeModeFixture) wait(t *testing.T, id string) adminOperation {
 }
 
 func TestAdminCodeModeRemoteSettingsAndIdempotency(t *testing.T) {
+	t.Parallel()
 	f := newAdminCodeModeFixture(t)
 	if f.grant.identity.privateDesktopIngress {
 		t.Fatal("test must use a remote-client login")
@@ -213,6 +214,7 @@ func TestAdminCodeModeRemoteSettingsAndIdempotency(t *testing.T) {
 }
 
 func TestAdminCodeModeAuthorizationAndApprovalBoundaries(t *testing.T) {
+	t.Parallel()
 	f := newAdminCodeModeFixture(t)
 	for _, tc := range []struct {
 		name string
@@ -339,6 +341,7 @@ func TestAdminCodeModeStaleConfirmationAndSecrets(t *testing.T) {
 }
 
 func TestAdminCodeModeApplyPreservesAppAndRejectsRevokedApproval(t *testing.T) {
+	t.Parallel()
 	f := newAdminCodeModeFixture(t)
 	if err := f.service.UpdateSettings(func(v *Settings) error { v.WebEnabled = false; return nil }); err != nil {
 		t.Fatal(err)
@@ -371,6 +374,7 @@ func TestAdminCodeModeApplyPreservesAppAndRejectsRevokedApproval(t *testing.T) {
 // Keep the ordinary HTTP client contract: new management operations are MCP
 // capabilities, not a new unprotected settings endpoint.
 func TestAdminCodeModeHasNoHTTPManagementFallback(t *testing.T) {
+	t.Parallel()
 	f := newAdminCodeModeFixture(t)
 	for _, path := range []string{"/api/admin/settings", "/api/admin/updates"} {
 		r := localRequest(http.MethodGet, path, nil)
@@ -383,6 +387,7 @@ func TestAdminCodeModeHasNoHTTPManagementFallback(t *testing.T) {
 }
 
 func TestAdminCodeModeNativePoliciesAndNotificationScope(t *testing.T) {
+	t.Parallel()
 	f := newAdminCodeModeFixture(t)
 	if _, err := f.call(t.Context(), "updates.check", map[string]any{"request_id": "unsupported"}); err == nil {
 		t.Fatal("headless updater did not report unavailable")
@@ -428,6 +433,7 @@ func TestAdminCodeModeNativePoliciesAndNotificationScope(t *testing.T) {
 }
 
 func TestAdminCodeModeQueuedUpgradeWaitsForRequestingChat(t *testing.T) {
+	t.Parallel()
 	f := newAdminCodeModeFixture(t)
 	var installed atomic.Int32
 	c := appupdate.New(appupdate.Options{Enabled: true, Events: f.service.UpdateEvents(), Preferences: func() (appupdate.Preferences, error) { return appupdate.Preferences{}, nil }, Check: func(context.Context) (*appupdate.Release, error) {
@@ -468,6 +474,7 @@ func TestAdminCodeModeQueuedUpgradeWaitsForRequestingChat(t *testing.T) {
 }
 
 func TestAdminCodeModeShutdownCancelsOwnedBackgroundWork(t *testing.T) {
+	t.Parallel()
 	f := newAdminCodeModeFixture(t)
 	started := make(chan struct{})
 	f.service.ConfigureAdminHost(AdminHost{NotificationsSupported: true, NotificationsChanged: func(bool) {}, TestNotification: func(ctx context.Context) error { close(started); <-ctx.Done(); return ctx.Err() }})
@@ -501,6 +508,7 @@ func TestAdminCodeModeShutdownCancelsOwnedBackgroundWork(t *testing.T) {
 }
 
 func TestAdminCodeModeRoleRevocationCancelsSlowOperation(t *testing.T) {
+	t.Parallel()
 	f := newAdminCodeModeFixture(t)
 	started := make(chan struct{})
 	f.service.ConfigureAdminHost(AdminHost{NotificationsSupported: true, NotificationsChanged: func(bool) {}, TestNotification: func(ctx context.Context) error { close(started); <-ctx.Done(); return ctx.Err() }})
@@ -523,6 +531,7 @@ func TestAdminCodeModeRoleRevocationCancelsSlowOperation(t *testing.T) {
 }
 
 func TestAdminCodeModeTailscaleEnrollmentUsesPrivateField(t *testing.T) {
+	t.Parallel()
 	f := newAdminCodeModeFixture(t)
 	if err := f.service.UpdateSettings(func(v *Settings) error { v.TSNetEnabled = true; return nil }); err != nil {
 		t.Fatal(err)

@@ -116,6 +116,10 @@ func openService(root string, mode serviceMode) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
+	return openServiceWithStore(store, mode)
+}
+
+func openServiceWithStore(store *Store, mode serviceMode) (*Service, error) {
 	fail := func(e error) (*Service, error) { store.Close(); return nil, e }
 	cleanupRetiredTasks, err := store.lockRetiredTaskCleanup()
 	if err != nil {

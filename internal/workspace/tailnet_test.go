@@ -77,6 +77,7 @@ func enableTestTailnet(t *testing.T, service *Service, settings Settings, open t
 }
 
 func TestTailnetEnrollmentDoesNotBlockLocalServiceAndStopCancelsIt(t *testing.T) {
+	t.Parallel()
 	service, settings := settingsService(t)
 	canceled := make(chan struct{})
 	enableTestTailnet(t, service, settings, func(ctx context.Context, _ string, options tailnet.Options, report func(tailnet.Status)) (tailnetConnection, error) {
@@ -120,6 +121,7 @@ func TestTailnetEnrollmentDoesNotBlockLocalServiceAndStopCancelsIt(t *testing.T)
 }
 
 func TestTailnetAuthKeyIsMemoryOnlyAndConsumedAfterEnrollment(t *testing.T) {
+	t.Parallel()
 	service, settings := settingsService(t)
 	const publicOrigin = "https://chat.example.test"
 	settings.PublicURL = publicOrigin
@@ -311,6 +313,7 @@ func TestTailnetAuthKeyFailureIsRedactedAndCanBeCleared(t *testing.T) {
 }
 
 func TestTailnetAuthKeyValidationDoesNotEchoInput(t *testing.T) {
+	t.Parallel()
 	service, _ := settingsService(t)
 	for _, key := range []string{tsNetAuthKeyPrefix, "not-an-auth-key", testTailnetAuthKey() + "\nbreak", tsNetAuthKeyPrefix + strings.Repeat("s", 512)} {
 		err := service.SetTSNetAuthKey(key)
@@ -321,6 +324,7 @@ func TestTailnetAuthKeyValidationDoesNotEchoInput(t *testing.T) {
 }
 
 func TestTailnetLegacySettingsDefaultToDisabled(t *testing.T) {
+	t.Parallel()
 	service, _ := settingsService(t)
 	_, err := service.Store.db.Exec(`UPDATE settings SET value='{"host":"127.0.0.1","port":8787,"idle_minutes":15,"history_cache_mib":64,"auto_start":true}' WHERE key='server'`)
 	if err != nil {
@@ -333,6 +337,7 @@ func TestTailnetLegacySettingsDefaultToDisabled(t *testing.T) {
 }
 
 func TestTailnetLoginRequestCanGenerateMissingLinkAndIsCanceledOnStop(t *testing.T) {
+	t.Parallel()
 	service, settings := settingsService(t)
 	enableTestTailnet(t, service, settings, func(ctx context.Context, _ string, _ tailnet.Options, report func(tailnet.Status)) (tailnetConnection, error) {
 		report(tailnet.Status{State: "NeedsLogin"})
@@ -392,6 +397,7 @@ func TestTailnetLoginRequestCanGenerateMissingLinkAndIsCanceledOnStop(t *testing
 }
 
 func TestTailnetLoginRequestValidatesLinksAndReportsTimeout(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	runtime := &tailnetRuntime{ctx: ctx, cancel: cancel, status: tailnet.Status{State: "NeedsLogin"}}
@@ -437,6 +443,7 @@ func (c *testTailnetLoginConnection) ReauthenticateURL(ctx context.Context) (str
 func (c *testTailnetLoginConnection) Close() error { c.close(); return nil }
 
 func TestTailnetDisabledLoginPreservesOffStateAndActivatesExplicitly(t *testing.T) {
+	t.Parallel()
 	service, settings := settingsService(t)
 	app, runner, web := service.app, service.runner, service.web
 	closed := make(chan struct{})
@@ -495,6 +502,7 @@ func TestTailnetDisabledLoginPreservesOffStateAndActivatesExplicitly(t *testing.
 }
 
 func TestFederationTailnetLoginEnablesOutboundWithoutPublishingHTTPS(t *testing.T) {
+	t.Parallel()
 	for _, running := range []bool{true, false} {
 		t.Run(fmt.Sprint(running), func(t *testing.T) {
 			service, settings := settingsService(t)
@@ -612,6 +620,7 @@ func TestFederationOutboundTailnetRestartsForSavedRoutes(t *testing.T) {
 }
 
 func TestTailnetDisabledLoginIsCanceledOnStop(t *testing.T) {
+	t.Parallel()
 	service, _ := settingsService(t)
 	started, closed := make(chan struct{}), make(chan struct{})
 	service.openTailnetLogin = func(context.Context, string, tailnet.Options, func(tailnet.Status)) (tailnetLoginConnection, error) {
@@ -722,6 +731,7 @@ func TestTailnetAuthKeyRegistersImmediatelyWithoutRestartingLocalService(t *test
 }
 
 func TestTailnetImmediateRegistrationFailureIsRedactedAndCanRetry(t *testing.T) {
+	t.Parallel()
 	service, settings := settingsService(t)
 	settings.TSNetEnabled = true
 	if err := service.SaveSettings(settings); err != nil {
@@ -746,6 +756,7 @@ func TestTailnetImmediateRegistrationFailureIsRedactedAndCanRetry(t *testing.T) 
 }
 
 func TestTailnetImmediateRegistrationCancelsWhenDisabled(t *testing.T) {
+	t.Parallel()
 	service, settings := settingsService(t)
 	settings.TSNetEnabled = true
 	if err := service.SaveSettings(settings); err != nil {

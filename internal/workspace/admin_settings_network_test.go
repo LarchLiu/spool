@@ -45,6 +45,7 @@ func adminSettingsWrite(t *testing.T, f adminCodeModeFixture, name string, field
 }
 
 func TestAdminSettingsWebAndTailscaleSwitchFlows(t *testing.T) {
+	t.Parallel()
 	f := newAdminCodeModeFixture(t)
 	app := f.app
 	private, _ := f.service.LocalWebURL()
@@ -118,6 +119,7 @@ func TestAdminSettingsWebAndTailscaleSwitchFlows(t *testing.T) {
 }
 
 func TestAdminSettingsADBStatesAndDetach(t *testing.T) {
+	t.Parallel()
 	f := newAdminCodeModeFixture(t)
 	manager := adbbridge.NewWith(nil)
 	f.service.adb, f.app.adb = manager, manager
@@ -172,6 +174,7 @@ func TestAdminSettingsADBStatesAndDetach(t *testing.T) {
 }
 
 func TestAdminSettingsWebProxyDetectionFlow(t *testing.T) {
+	t.Parallel()
 	f := newAdminCodeModeFixture(t)
 	proxy := detectionProxy(t, f.service, nil)
 	appliedWebProxyOrigin(t, f.service, proxy.URL)

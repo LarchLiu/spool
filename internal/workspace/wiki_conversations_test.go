@@ -19,6 +19,7 @@ import (
 )
 
 func TestWikiConversationUsesHostSessionsAndValidatesContext(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	u := testUser(t, s, "wiki-ask")
 	p := testProject(t, s, u)
@@ -162,6 +163,7 @@ func TestWikiConversationUsesHostSessionsAndValidatesContext(t *testing.T) {
 }
 
 func TestWikiQuestionJSONMatchesChatDecoder(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name, contentType, body string
 		status                  int
@@ -185,6 +187,7 @@ func TestWikiQuestionJSONMatchesChatDecoder(t *testing.T) {
 }
 
 func TestWikiQuestionAcceptsAndroidEscapedBase64AtUploadLimit(t *testing.T) {
+	t.Parallel()
 	// 0xff uses almost exclusively '/' in base64. Android may escape each slash.
 	data := bytes.Repeat([]byte{0xff}, maxAttachmentBytes)
 	encoded := strings.ReplaceAll(base64.StdEncoding.EncodeToString(data), "/", `\/`)
@@ -227,6 +230,7 @@ func TestWikiQuestionAcceptsAndroidEscapedBase64AtUploadLimit(t *testing.T) {
 }
 
 func TestWikiConversationHistoryUsesHostPaging(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	s.codexHistory.reader = &fakeCodexHistory{legacy: true} // Use the file fixture rather than real Codex.
 	u := testUser(t, s, "wiki-history")
@@ -322,6 +326,7 @@ func TestWikiConversationMarkerPersistsAcrossAgentSwitchAndDeletion(t *testing.T
 }
 
 func TestWikiConversationEnforcesAccountProjectOwnershipAndCSRF(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	u := testUser(t, s, "wiki-owner")
 	other := testUser(t, s, "wiki-member")

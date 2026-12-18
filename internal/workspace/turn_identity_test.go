@@ -10,6 +10,7 @@ import (
 )
 
 func TestCodexFinishTurnUsesTheRolloutIdentityOfAnAnnouncedLegacyTurn(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	chat, err := store.createSession("", "", chatmodel.BackendCodex)
 	if err != nil {

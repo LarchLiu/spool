@@ -14,6 +14,7 @@ import (
 )
 
 func TestNativeCommandEndpointIsAuthorizedAndDoesNotCreateTurns(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	alice, bob := testUser(t, s, "alice"), testUser(t, s, "bob")
 	p := testProject(t, s, alice, bob)
@@ -127,6 +128,7 @@ func TestCodexFirstMessageReusesThreadAndMCPAfterNativePlanCommand(t *testing.T)
 }
 
 func TestNativeCommandBlocksTurnsAndShutdownCancelsCommand(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	u := testUser(t, s, "alice")
 	p := testProject(t, s, u)
@@ -172,6 +174,7 @@ func TestNativeCommandBlocksTurnsAndShutdownCancelsCommand(t *testing.T) {
 }
 
 func TestBusyChatRejectsUnavailableAndClientSlashCommands(t *testing.T) {
+	t.Parallel()
 	for _, backend := range []chatmodel.Backend{chatmodel.BackendCodex, chatmodel.BackendClaude} {
 		t.Run(string(backend), func(t *testing.T) {
 			f := newQueueFixture(t, backend)
@@ -235,6 +238,7 @@ func (r *queuedSkillCatalogRunner) PermissionModes(ctx context.Context, backend 
 }
 
 func TestQueuedCommandClassificationUsesCatalogKindsAndAliases(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	u := testUser(t, s, "alice")
 	p := testProject(t, s, u)
@@ -270,6 +274,7 @@ func TestQueuedCommandClassificationUsesCatalogKindsAndAliases(t *testing.T) {
 }
 
 func TestQueuedMCPCommandClassificationUsesRealCatalogKind(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	u := testUser(t, s, "alice")
 	p := testProject(t, s, u)
@@ -296,6 +301,7 @@ func TestQueuedMCPCommandClassificationUsesRealCatalogKind(t *testing.T) {
 }
 
 func TestBusyChatSkillDeliveryKeepsAuthorizationAndAttachmentProtection(t *testing.T) {
+	t.Parallel()
 	f := newQueueFixture(t, chatmodel.BackendCodex)
 	writeQueuedNativeSkills(t, f, map[string]any{"name": "inspect", "path": filepath.Join(f.request.WorkingDirectory, "inspect", "SKILL.md"), "enabled": true})
 	f.run(t, "steer-wait")
@@ -337,6 +343,7 @@ func TestBusyChatSkillDeliveryKeepsAuthorizationAndAttachmentProtection(t *testi
 }
 
 func TestBusyChatSkillCatalogFailureFailsClosed(t *testing.T) {
+	t.Parallel()
 	f := newQueueFixture(t, chatmodel.BackendCodex)
 	writeQueuedNativeSkills(t, f, map[string]any{"name": "inspect", "path": filepath.Join(f.request.WorkingDirectory, "inspect", "SKILL.md"), "enabled": true})
 	skill := saveLibrarySkill(t, f.store)
@@ -358,6 +365,7 @@ func TestBusyChatSkillCatalogFailureFailsClosed(t *testing.T) {
 }
 
 func TestNativeForkCreatesIndependentSessionWithoutInference(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	u, other := testUser(t, s, "alice"), testUser(t, s, "bob")
 	p := testProject(t, s, u, other)
@@ -401,6 +409,7 @@ func TestNativeForkCreatesIndependentSessionWithoutInference(t *testing.T) {
 }
 
 func TestNativeCommandModelAndPlanSettingsPersist(t *testing.T) {
+	t.Parallel()
 	for _, backend := range []chatmodel.Backend{chatmodel.BackendCodex, chatmodel.BackendClaude} {
 		t.Run(string(backend), func(t *testing.T) {
 			s := testStore(t)

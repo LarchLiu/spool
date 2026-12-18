@@ -58,6 +58,7 @@ func assertAdminLibraryCounts(t *testing.T, f adminCodeModeFixture, items, opera
 }
 
 func TestAdminLibraryHTTPTransportPrivateCredentialsAndRecovery(t *testing.T) {
+	t.Parallel()
 	f := newAdminCodeModeFixture(t)
 	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { requests.Add(1); w.WriteHeader(http.StatusTeapot) }))
@@ -141,6 +142,7 @@ func TestAdminLibraryHTTPTransportPrivateCredentialsAndRecovery(t *testing.T) {
 }
 
 func TestAdminLibraryPartialUpdateCredentialsAndTransportSwitch(t *testing.T) {
+	t.Parallel()
 	f := newAdminCodeModeFixture(t)
 	entry, err := f.service.Store.SaveLibraryItem(library.Entry{Kind: library.KindMCP, Name: "Original", Description: "description", Enabled: true, MCP: &library.MCPConfig{Transport: "http", URL: "https://example.test/mcp?token=private-query", Headers: map[string]string{"Authorization": "private-token", "X-Key": "private-old", "X-Keep": "private-keep"}}})
 	if err != nil {
@@ -189,6 +191,7 @@ func TestAdminLibraryPartialUpdateCredentialsAndTransportSwitch(t *testing.T) {
 }
 
 func TestAdminLibraryPrivateEnvironmentAndCredentialDigest(t *testing.T) {
+	t.Parallel()
 	f := newAdminCodeModeFixture(t)
 	args := map[string]any{"request_id": "private-environment", "item": map[string]any{"name": "Local tools", "mcp": map[string]any{"transport": "stdio", "command": "never-executed-local-command"}, "private_credentials": map[string]any{"env": []string{"API_KEY"}}}}
 	value, err := f.execute(t, "library.mcp.create", args, func(p *chatmodel.ApprovalRequest) approvalInput {
@@ -222,6 +225,7 @@ func TestAdminLibraryPrivateEnvironmentAndCredentialDigest(t *testing.T) {
 }
 
 func TestAdminLibrarySchemaAndMCPOnlyBoundaries(t *testing.T) {
+	t.Parallel()
 	f := newAdminCodeModeFixture(t)
 	invalid := []map[string]any{
 		{"request_id": "bad", "item": map[string]any{"name": "bad", "mcp": map[string]any{"transport": "http", "url": "https://example.test/mcp", "unknown": true}}},
@@ -261,6 +265,7 @@ func TestAdminLibrarySchemaAndMCPOnlyBoundaries(t *testing.T) {
 }
 
 func TestAdminLibraryConfirmationRevisionAndAtomicRollback(t *testing.T) {
+	t.Parallel()
 	f := newAdminCodeModeFixture(t)
 	args := adminLibraryCreateArguments("rejected", "Rejected", "https://example.test/mcp")
 	if _, err := f.execute(t, "library.mcp.create", args, func(*chatmodel.ApprovalRequest) approvalInput { return approvalInput{} }, false); err == nil {
@@ -324,6 +329,7 @@ func TestAdminLibraryConfirmationRevisionAndAtomicRollback(t *testing.T) {
 }
 
 func TestAdminLibraryDeleteReferencesAndRetry(t *testing.T) {
+	t.Parallel()
 	f := newAdminCodeModeFixture(t)
 	entry := saveLibraryMCP(t, f.service.Store, "Referenced")
 	project, err := f.service.Store.SaveProject(Project{Name: "Archived reference", Path: t.TempDir(), Archived: true, LibraryBindings: &library.Bindings{MCPs: []string{entry.ID}}})
@@ -354,6 +360,7 @@ func TestAdminLibraryDeleteReferencesAndRetry(t *testing.T) {
 }
 
 func TestAdminLibraryConcurrentRequestAndDigest(t *testing.T) {
+	t.Parallel()
 	f := newAdminCodeModeFixture(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
@@ -386,6 +393,7 @@ func TestAdminLibraryConcurrentRequestAndDigest(t *testing.T) {
 }
 
 func TestAdminLibraryPlanRevocationAndSteerBoundaries(t *testing.T) {
+	t.Parallel()
 	for _, state := range []string{"plan", "revoked", "expired", "steer", "canceled"} {
 		t.Run(state, func(t *testing.T) {
 			f := newAdminCodeModeFixture(t)
@@ -429,6 +437,7 @@ func TestAdminLibraryPlanRevocationAndSteerBoundaries(t *testing.T) {
 }
 
 func TestAdminLibraryDiscoveryPaginationAndOrdinaryMember(t *testing.T) {
+	t.Parallel()
 	f := newAdminCodeModeFixture(t)
 	for _, name := range []string{"Alpha", "Beta", "Gamma"} {
 		saveLibraryMCP(t, f.service.Store, name)

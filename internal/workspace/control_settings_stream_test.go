@@ -34,6 +34,7 @@ func readControlSettingsFrame(t *testing.T, stream *streamRecorder) (string, cha
 }
 
 func TestChatMetadataIncludesExplicitEmptyControlSettings(t *testing.T) {
+	t.Parallel()
 	body, err := json.Marshal(sessionMetadata(chatmodel.Session{ID: "empty", Backend: chatmodel.BackendClaude}))
 	if err != nil {
 		t.Fatal(err)
@@ -53,6 +54,7 @@ func TestChatMetadataIncludesExplicitEmptyControlSettings(t *testing.T) {
 }
 
 func TestQueuedNativeControlSettingsStreamWithoutTurnsAndSurviveReconnect(t *testing.T) {
+	t.Parallel()
 	for _, command := range []string{"/plan", "/model new-model"} {
 		t.Run(command, func(t *testing.T) {
 			a, s, _, _, chat, runner := nativeCommandFixture(t, chatmodel.BackendClaude)

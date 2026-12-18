@@ -46,6 +46,7 @@ func (f *imageCodexHistory) Item(_ context.Context, _ string, turn, item string)
 }
 
 func TestCodexNativeImageViewPreviewsSavedPixelsAfterFileRemovalAndWindowEviction(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	owner, member := testUser(t, s, "owner"), testUser(t, s, "member")
 	project := testProject(t, s, owner, member)
@@ -225,6 +226,7 @@ func TestCodexLiveImageViewFallsBackToSessionFile(t *testing.T) {
 }
 
 func TestCodexLiveImageViewUsesSavedPixelsBeforeAndAfterCompletion(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	owner, member := testUser(t, s, "owner"), testUser(t, s, "member")
 	project := testProject(t, s, owner, member)
@@ -323,6 +325,7 @@ func TestCodexLiveImageViewUsesSavedPixelsBeforeAndAfterCompletion(t *testing.T)
 }
 
 func TestViewedImagePathsPreserveFullNativePathsAndRecognizeBothProviders(t *testing.T) {
+	t.Parallel()
 	path := "/work/project/build/artifacts/render/page 1.png"
 	for _, name := range []string{"view_image", "functions.view_image", "mcp__tools__view_image", "imageView", "Read"} {
 		body, _ := json.Marshal(map[string]string{"file_path": path})
@@ -358,6 +361,7 @@ func TestViewedImagePathsPreserveFullNativePathsAndRecognizeBothProviders(t *tes
 }
 
 func TestClaudeToolImagesUseAuthorizedURLsWithoutInlineHistoryPayloads(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	owner, member := testUser(t, s, "owner"), testUser(t, s, "member")
 	project := testProject(t, s, owner, member)
@@ -416,6 +420,7 @@ func TestClaudeToolImagesUseAuthorizedURLsWithoutInlineHistoryPayloads(t *testin
 }
 
 func TestToolImageRejectsNonRasterPayload(t *testing.T) {
+	t.Parallel()
 	part := chatmodel.Part{Role: "tool", Kind: "tool_result", Text: "[image]", Images: []string{"data:image/png;base64," + base64.StdEncoding.EncodeToString([]byte("not an image"))}}
 	turn := chatmodel.Turn{ID: "turn", PartEnd: 1}
 	chat := chatmodel.Session{ID: "chat", Turns: []chatmodel.Turn{turn}, Transcript: chatmodel.Transcript{Parts: []chatmodel.Part{part}}}

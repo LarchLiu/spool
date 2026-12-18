@@ -106,6 +106,7 @@ func decryptAndroidFixture(t *testing.T, route, key, payload string) map[string]
 	return note
 }
 func TestAndroidPushRevocationUsesPersistentServerIdentity(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	app := NewApp(store, &fakeRunner{}, "", "")
 	t.Cleanup(func() { app.Close() })
@@ -149,6 +150,7 @@ func TestAndroidPushRevocationUsesPersistentServerIdentity(t *testing.T) {
 }
 
 func TestAndroidPushEncryptedCrossClientWireContract(t *testing.T) {
+	t.Parallel()
 	data, err := os.ReadFile("../../android/app/src/test/resources/push-notification.json")
 	if err != nil {
 		t.Fatal(err)
@@ -173,6 +175,7 @@ func TestAndroidPushEncryptedCrossClientWireContract(t *testing.T) {
 	}
 }
 func TestAndroidPushConfigRequiresAuthAndFollowsActiveRelay(t *testing.T) {
+	t.Parallel()
 	const endpoint = "/api/push/android/config"
 	const pkg = "com.cloudgeek.spool.android.dev"
 	const body = `{"package":"` + pkg + `"}`
@@ -238,6 +241,7 @@ func TestAndroidPushConfigRequiresAuthAndFollowsActiveRelay(t *testing.T) {
 }
 
 func TestAndroidPushProjectBindingRefreshAndDelivery(t *testing.T) {
+	t.Parallel()
 	const endpoint = "/api/push/android/subscribe"
 	const header = "X-Spool-Push-Project"
 	const first = "first-project"
@@ -314,6 +318,7 @@ func TestAndroidPushProjectBindingRefreshAndDelivery(t *testing.T) {
 }
 
 func TestAndroidPushProjectBindingMigratesExistingStore(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	store, err := OpenStore(root)
 	if err != nil {
@@ -355,6 +360,7 @@ func TestAndroidPushProjectBindingMigratesExistingStore(t *testing.T) {
 }
 
 func TestAndroidPushSubscriptionsAuthorizeEventsAndShareDesktopIDs(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	alice, bob := testUser(t, store, "alice"), testUser(t, store, "bob")
 	project := testProject(t, store, alice, bob)
@@ -452,6 +458,7 @@ func TestAndroidPushSubscriptionsAuthorizeEventsAndShareDesktopIDs(t *testing.T)
 	}
 }
 func TestAndroidPushInvalidTokenRemovedAndMessagesReachRecipient(t *testing.T) {
+	t.Parallel()
 	f := newMessagePushFixture(t)
 	a := f.app
 	a.androidPush.queue = make(chan pushJob, 16)
@@ -534,6 +541,7 @@ func androidPushRequest(t *testing.T, r *http.Request) (relay.PushMessage, map[s
 }
 
 func TestAndroidPushRateLimitedDeliveryDoesNotDelayOtherRoutesOrEvents(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		const slow = "a-slow-route-001"
 		const healthy = "b-healthy-route-001"
@@ -606,6 +614,7 @@ func TestAndroidPushRateLimitedDeliveryDoesNotDelayOtherRoutesOrEvents(t *testin
 }
 
 func TestAndroidPushAttemptBoundedByRemainingLifetime(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		const route = "expiry-test-route"
 		attempts := make(chan time.Duration, 4)
@@ -645,6 +654,7 @@ func TestAndroidPushAttemptBoundedByRemainingLifetime(t *testing.T) {
 }
 
 func TestAndroidPushRetryRechecksApprovalAndRegistration(t *testing.T) {
+	t.Parallel()
 	for _, change := range []string{"approval decided", "logout", "registration refreshed during 410"} {
 		t.Run(change, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -705,6 +715,7 @@ func TestAndroidPushRetryRechecksApprovalAndRegistration(t *testing.T) {
 }
 
 func TestAndroidPushShutdownCancelsAttemptsAndDelayedRetries(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		const waiting = "waiting-device-01"
 		const blocked = "blocked-device-01"

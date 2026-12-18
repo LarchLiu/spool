@@ -153,6 +153,7 @@ func newVoiceTestHarness(t *testing.T, runner agent.AgentRunner, transcriber asr
 }
 
 func TestASRReportsDialogueCapabilitySeparately(t *testing.T) {
+	t.Parallel()
 	_, app, _, _, _, cookie, _ := newVoiceTestHarness(t, nil, nil)
 	binaries, models := t.TempDir(), t.TempDir()
 	for _, name := range []string{"sherpa-onnx-offline", "sherpa-onnx-offline-speaker-diarization"} {
@@ -262,6 +263,7 @@ func TestVoiceACPSubmissionDoesNotPersistTranscript(t *testing.T) {
 }
 
 func TestVoiceMessagePureAndWithImageAndPlaybackAndReload(t *testing.T) {
+	t.Parallel()
 	runner := &voiceCaptureRunner{}
 	stub := &stubTranscriber{res: asr.Result{Text: "帮我检查一下接口超时", Language: "zh"}}
 	store, app, _, other, chat, cookie, csrf := newVoiceTestHarness(t, runner, stub)
@@ -313,20 +315,16 @@ func TestVoiceMessagePureAndWithImageAndPlaybackAndReload(t *testing.T) {
 		t.Fatalf("unexpected voice metadata: %+v", voicePart)
 	}
 
-	// Wait for turn to finish and confirm runner received transcribed prompt.
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		got, _ := store.Get(chat.ID)
-		if got.Status != chatmodel.StatusRunning {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
+	// 等待轮次完成，并在解锁后检查 runner 收到的转写请求。
+	if got := waitChat(t, store, chat.ID); got.Status != chatmodel.StatusCompleted {
+		t.Fatalf("voice turn status = %s", got.Status)
 	}
 	runner.mu.Lock()
-	if len(runner.reqs) != 1 || runner.reqs[0].Prompt != "帮我检查一下接口超时" {
-		t.Fatalf("runner reqs = %+v", runner.reqs)
-	}
+	requests := slices.Clone(runner.reqs)
 	runner.mu.Unlock()
+	if len(requests) != 1 || requests[0].Prompt != "帮我检查一下接口超时" {
+		t.Fatalf("runner reqs = %+v", requests)
+	}
 
 	// 3. Audio playback supports Range (206) and rejects unauthorized users.
 	playReq := localRequest(http.MethodGet, voicePart.URL, nil)
@@ -384,19 +382,15 @@ func TestVoiceMessagePureAndWithImageAndPlaybackAndReload(t *testing.T) {
 		t.Fatalf("expected both voice and image parts, foundVoice=%v foundImage=%v parts=%+v", foundVoice, foundImage, imgSession.Transcript.Parts)
 	}
 
-	deadline = time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		got, _ := store.Get(chat.ID)
-		if got.Status != chatmodel.StatusRunning {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
+	if got := waitChat(t, store, chat.ID); got.Status != chatmodel.StatusCompleted {
+		t.Fatalf("voice+image turn status = %s", got.Status)
 	}
 	runner.mu.Lock()
-	if len(runner.reqs) != 2 || len(runner.reqs[1].Attachments) != 1 || runner.reqs[1].Prompt != "帮我看这张报错截图" {
-		t.Fatalf("voice+image runner req = %+v", runner.reqs)
-	}
+	requests = slices.Clone(runner.reqs)
 	runner.mu.Unlock()
+	if len(requests) != 2 || len(requests[1].Attachments) != 1 || requests[1].Prompt != "帮我看这张报错截图" {
+		t.Fatalf("voice+image runner req = %+v", requests)
+	}
 
 	// 5. Simulate native transcript reload -> attachVoiceMessages reattaches Part.Voice!
 	native := filepath.Join(t.TempDir(), "rollout.jsonl")
@@ -443,6 +437,7 @@ func TestVoiceMessagePureAndWithImageAndPlaybackAndReload(t *testing.T) {
 }
 
 func TestVoiceErrorsAndQueueSteerCleanup(t *testing.T) {
+	t.Parallel()
 	// Error codes: unavailable, busy, empty, invalid wav.
 	runner := &voiceCaptureRunner{block: make(chan struct{}), started: make(chan struct{}, 1)}
 	stub := &stubTranscriber{err: asr.ErrBusy}
@@ -552,6 +547,7 @@ func TestVoiceErrorsAndQueueSteerCleanup(t *testing.T) {
 }
 
 func TestVoiceHistoryExactIDsBeforeOccurrences(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	owner := testUser(t, store, "alice")
 	project := testProject(t, store, owner)
@@ -618,6 +614,7 @@ func saveVoiceFixture(t *testing.T, store *Store, chatID, user string, record st
 }
 
 func TestVoiceRestartReclaimsTransientRecordingsUnderLease(t *testing.T) {
+	t.Parallel()
 	svc, err := OpenAdministration(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -753,6 +750,7 @@ func TestVoiceConversionPreservesForkPlaybackAndAttachment(t *testing.T) {
 }
 
 func TestForkVoiceInputsUsesScopedNativeIdentities(t *testing.T) {
+	t.Parallel()
 	input := func(turn, id string) voiceInput {
 		return voiceInput{turn: &chatmodel.Turn{NativeTurnID: turn}, nativeID: id, digest: "duplicate",
 			parts: []chatmodel.Part{{Kind: "text", Text: "spoken words"}}}
@@ -863,6 +861,7 @@ func TestVoiceNativeForkRebindsDestinationTurn(t *testing.T) {
 }
 
 func TestSetASREnabledSyncsServiceAndAppSettings(t *testing.T) {
+	t.Parallel()
 	svc, err := OpenAdministration(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

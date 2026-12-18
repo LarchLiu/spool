@@ -13,6 +13,7 @@ import (
 )
 
 func TestRemoteAgentFinalAnswerBoundary(t *testing.T) {
+	t.Parallel()
 	text := func(id, phase, value string) chatmodel.Part {
 		return chatmodel.Part{ID: id, Role: "assistant", Kind: "text", Phase: phase, Text: value}
 	}
@@ -71,6 +72,7 @@ func (r *remoteResultRunner) Run(ctx context.Context, request agent.AgentRequest
 }
 
 func TestRemoteAgentMCPReturnsOnlyFinalAnswer(t *testing.T) {
+	t.Parallel()
 	runner := &remoteResultRunner{started: make(chan struct{}), release: make(chan struct{})}
 	f := remoteFixtureForTest(t, runner)
 	m := newFederationCodeModeFixture(t, f)
@@ -114,6 +116,7 @@ func TestRemoteAgentMCPReturnsOnlyFinalAnswer(t *testing.T) {
 }
 
 func TestRemoteAgentMCPExcludesUnfinishedTextAndApprovalDetails(t *testing.T) {
+	t.Parallel()
 	for _, status := range []string{"running", "awaiting_approval", "failed", "stopped", "interrupted"} {
 		for _, operation := range []string{"delegate", "task", "cancel", "calls"} {
 			t.Run(status+"/"+operation, func(t *testing.T) {
@@ -136,6 +139,7 @@ func TestRemoteAgentMCPExcludesUnfinishedTextAndApprovalDetails(t *testing.T) {
 }
 
 func TestRemoteAgentFailedTaskHasNoFinalAnswer(t *testing.T) {
+	t.Parallel()
 	runner := &remoteResultRunner{started: make(chan struct{}), release: make(chan struct{}), failure: errors.New("fixture failure")}
 	close(runner.release)
 	f := remoteFixtureForTest(t, runner)

@@ -15,6 +15,7 @@ import (
 )
 
 func TestGitHubCLIPathPersistsAndRejectsInvalidChanges(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	if path, err := s.GitHubCLIPath(); err != nil || path != "" {
 		t.Fatalf("new installation should auto-detect: %q, %v", path, err)
@@ -93,12 +94,20 @@ func TestRunIssueCommandUsesLiveSavedGitHubCLIPath(t *testing.T) {
 	if err != nil || !strings.HasPrefix(prompt, hint) {
 		t.Fatalf("scheduled agent prompt omitted the executable hint: %v", err)
 	}
+	// 使用私有临时根目录，确认辅助进程退出后没有遗留 homes 或 launcher 模板。
+	helperTemp := t.TempDir()
+	for _, variable := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(variable, helperTemp)
+	}
 	status := issues.CheckCLI(context.Background(), func(ctx context.Context, directory, name string, args ...string) ([]byte, error) {
 		args = append([]string{"-test.run=^TestSavedGitHubCLIProcess$", "--"}, args...)
 		return run(ctx, directory, name, args...)
 	})
 	if status != (issues.CLIStatus{State: issues.CLIReady, Login: "configured-user"}) {
 		t.Fatalf("checks/scheduled commands did not use saved executable: %+v", status)
+	}
+	if entries, err := os.ReadDir(helperTemp); err != nil || len(entries) != 0 {
+		t.Fatalf("GitHub CLI 辅助进程遗留临时文件：%v, %v", entries, err)
 	}
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
@@ -109,6 +118,7 @@ func TestRunIssueCommandUsesLiveSavedGitHubCLIPath(t *testing.T) {
 }
 
 func TestSavedGitHubCLIProcess(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("SPOOL_TEST_SAVED_GH_PROCESS") != "1" {
 		return
 	}

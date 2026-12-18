@@ -162,6 +162,10 @@ CREATE INDEX IF NOT EXISTS voice_submission_receipts_target ON voice_submission_
 `
 
 func OpenStore(root string) (*Store, error) {
+	return openStore(root, false)
+}
+
+func openStore(root string, initialized bool) (*Store, error) {
 	abs, err := filepath.Abs(root)
 	if err != nil {
 		return nil, err
@@ -194,53 +198,19 @@ func OpenStore(root string) (*Store, error) {
 	}
 	db.SetMaxOpenConns(1)
 	fail := func(e error) (*Store, error) { db.Close(); return nil, e }
-	if _, err = db.Exec(`PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;`); err != nil {
+	pragmas := `PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;`
+	if initialized {
+		// 测试私有临时库在用例结束时即销毁，使用内存日志并跳过磁盘同步以消除 WAL SHM fcntl 锁开销，
+		// 同时仍允许部分用例在打开期间以 OpenStore 二次重开验证持久化。
+		pragmas = `PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; PRAGMA journal_mode=MEMORY; PRAGMA synchronous=OFF;`
+	}
+	if _, err = db.Exec(pragmas); err != nil {
 		return fail(err)
 	}
-	if _, err = db.Exec(schema + acpSchema + antigravityWorkspaceSchema + federationSchema + kanban.Schema + meetingSchema + meetingDraftSchema + meetingDialogueSchema + meetingDialogueReviewSchema); err != nil {
-		return fail(err)
-	}
-	if err = migrateAgentConfigSchema(db); err != nil {
-		return fail(fmt.Errorf("migrate Agent configuration: %w", err))
-	}
-	if err = kanban.InitializeNumbers(db); err != nil {
-		return fail(err)
-	}
-	if err = migrateUserAdministrators(db); err != nil {
-		return fail(fmt.Errorf("migrate user administrators: %w", err))
-	}
-	if _, err = db.Exec(kanbanChatLinkSchema); err != nil {
-		return fail(err)
-	}
-	if err = migrateHistorySchema(db); err != nil {
-		return fail(err)
-	}
-	if err = migrateTurnActorSchema(db); err != nil {
-		return fail(fmt.Errorf("migrate turn actors: %w", err))
-	}
-	if err = migrateWebPushSchema(db); err != nil {
-		return fail(fmt.Errorf("migrate web push: %w", err))
-	}
-	if err = migrateAndroidPushSchema(db); err != nil {
-		return fail(fmt.Errorf("migrate Android push: %w", err))
-	}
-	if err = migrateMeetingNotesChatSelection(db); err != nil {
-		return fail(fmt.Errorf("migrate meeting notes selection: %w", err))
-	}
-	if err = migrateMeetingDialogueSchema(db); err != nil {
-		return fail(fmt.Errorf("migrate meeting dialogue: %w", err))
-	}
-	if err = migrateMeetingDialogueReviewLeases(db); err != nil {
-		return fail(fmt.Errorf("migrate meeting dialogue review leases: %w", err))
-	}
-	// Retain every known Spool origin, even after a chat adopts another ID.
-	if _, err = db.Exec(`INSERT OR IGNORE INTO spool_native_sessions SELECT backend,native_session_id FROM sessions WHERE native_session_id<>'' AND NOT EXISTS(SELECT 1 FROM local_sessions WHERE session_id=sessions.id);
-		INSERT OR IGNORE INTO spool_native_sessions SELECT s.backend,t.native_session_id FROM turn_actors t JOIN sessions s ON s.id=t.session_id WHERE t.native_session_id<>'' AND NOT EXISTS(SELECT 1 FROM local_sessions WHERE session_id=s.id);`); err != nil {
-		return fail(err)
-	}
-	// Retired avatar styles adopt Clay without losing automatic or picked seeds.
-	if _, err = db.Exec(`UPDATE user_avatars SET style=? WHERE style IN ('bottts-neutral','shapes','initials')`, DefaultAvatar().Style); err != nil {
-		return fail(err)
+	if !initialized {
+		if err = initializeStoreSchema(db); err != nil {
+			return fail(err)
+		}
 	}
 	store := &Store{
 		root: root, db: db, runtimeTurns: make(map[string]chatmodel.Turn), updateEvents: make(chan struct{}, 1), localClaude: agent.NewClaudeSessionLister(),
@@ -258,6 +228,74 @@ func OpenStore(root string) (*Store, error) {
 	store.historyCache.setMaxBytes(settings.HistoryCacheMiB * 1024 * 1024)
 	store.codexHistory.setMaxBytes(settings.HistoryCacheMiB * 1024 * 1024)
 	return store, nil
+}
+
+func execInTransaction(db *sql.DB, fn func(*sql.Tx) error) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err = fn(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func initializeStoreSchema(db *sql.DB) error {
+	// 将建表 DDL 合并到单事务执行，避免每条语句各自触发 WAL 锁与磁盘同步。
+	if err := execInTransaction(db, func(tx *sql.Tx) error {
+		_, err := tx.Exec(schema + acpSchema + antigravityWorkspaceSchema + federationSchema + kanban.Schema + meetingSchema + meetingDraftSchema + meetingDialogueSchema + meetingDialogueReviewSchema)
+		return err
+	}); err != nil {
+		return err
+	}
+	if err := migrateAgentConfigSchema(db); err != nil {
+		return fmt.Errorf("migrate Agent configuration: %w", err)
+	}
+	if err := kanban.InitializeNumbers(db); err != nil {
+		return err
+	}
+	if err := migrateUserAdministrators(db); err != nil {
+		return fmt.Errorf("migrate user administrators: %w", err)
+	}
+	if err := execInTransaction(db, func(tx *sql.Tx) error {
+		_, err := tx.Exec(kanbanChatLinkSchema)
+		return err
+	}); err != nil {
+		return err
+	}
+	if err := migrateHistorySchema(db); err != nil {
+		return err
+	}
+	if err := migrateTurnActorSchema(db); err != nil {
+		return fmt.Errorf("migrate turn actors: %w", err)
+	}
+	if err := migrateWebPushSchema(db); err != nil {
+		return fmt.Errorf("migrate web push: %w", err)
+	}
+	if err := migrateAndroidPushSchema(db); err != nil {
+		return fmt.Errorf("migrate Android push: %w", err)
+	}
+	if err := migrateMeetingNotesChatSelection(db); err != nil {
+		return fmt.Errorf("migrate meeting notes selection: %w", err)
+	}
+	if err := migrateMeetingDialogueSchema(db); err != nil {
+		return fmt.Errorf("migrate meeting dialogue: %w", err)
+	}
+	if err := migrateMeetingDialogueReviewLeases(db); err != nil {
+		return fmt.Errorf("migrate meeting dialogue review leases: %w", err)
+	}
+	return execInTransaction(db, func(tx *sql.Tx) error {
+		// Retain every known Spool origin, even after a chat adopts another ID.
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO spool_native_sessions SELECT backend,native_session_id FROM sessions WHERE native_session_id<>'' AND NOT EXISTS(SELECT 1 FROM local_sessions WHERE session_id=sessions.id);
+			INSERT OR IGNORE INTO spool_native_sessions SELECT s.backend,t.native_session_id FROM turn_actors t JOIN sessions s ON s.id=t.session_id WHERE t.native_session_id<>'' AND NOT EXISTS(SELECT 1 FROM local_sessions WHERE session_id=s.id);`); err != nil {
+			return err
+		}
+		// Retired avatar styles adopt Clay without losing automatic or picked seeds.
+		_, err := tx.Exec(`UPDATE user_avatars SET style=? WHERE style IN ('bottts-neutral','shapes','initials')`, DefaultAvatar().Style)
+		return err
+	})
 }
 func (s *Store) Close() error {
 	s.localCancel()

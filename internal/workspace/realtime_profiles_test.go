@@ -13,6 +13,7 @@ import (
 )
 
 func TestRealtimeProfileIDsIgnoreOrderDevicesAndVisibility(t *testing.T) {
+	t.Parallel()
 	want := realtimeProfileIDs([]PresenceUser{{ID: "a"}, {ID: "b"}})
 	got := realtimeProfileIDs([]PresenceUser{{ID: "b", Devices: 2, State: "away"}, {ID: "a", State: "online"}, {ID: "a"}})
 	if got != want || realtimeProfileIDs([]PresenceUser{{ID: "a"}}) == want {
@@ -134,6 +135,7 @@ func TestRealtimeProfilesInvalidationRequeriesSQL(t *testing.T) {
 }
 
 func TestRealtimeProfilesRefreshAfterOfflineAvatarAndAccessChanges(t *testing.T) {
+	t.Parallel()
 	a, server, alice, project, cookie, csrf := realtimeFixture(t)
 	bob := testUser(t, a.store, "bob")
 	project.Members = append(project.Members, bob.ID)

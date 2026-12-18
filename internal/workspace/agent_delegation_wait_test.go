@@ -215,6 +215,7 @@ func waitDelegationSignal[T any](t *testing.T, channel <-chan T) T {
 }
 
 func TestAgentDelegationWaitKeepsParentRunningAndContinues(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name    string
 		backend chatmodel.Backend
@@ -270,6 +271,7 @@ func TestAgentDelegationWaitKeepsParentRunningAndContinues(t *testing.T) {
 }
 
 func TestAgentDelegationWaitACPRefreshesReconciledConfiguration(t *testing.T) {
+	t.Parallel()
 	f := newDelegationWaitFixture(t, chatmodel.BackendAntigravity, false)
 	if err := f.a.store.saveAgentConfigChoices(f.chat.ID, chatmodel.AgentConfigSettings{
 		"gone": json.RawMessage(`"old"`), "speed": json.RawMessage(`false`),
@@ -406,6 +408,7 @@ func TestAgentDelegationWaitACPProductionRunnerContinuesBoundSession(t *testing.
 }
 
 func TestAgentDelegationWaitStopsWithParent(t *testing.T) {
+	t.Parallel()
 	f := newDelegationWaitFixture(t, chatmodel.BackendCodex, false)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -425,6 +428,7 @@ func TestAgentDelegationWaitStopsWithParent(t *testing.T) {
 }
 
 func TestAgentDelegationWaitDoesNotRepeatObservedResult(t *testing.T) {
+	t.Parallel()
 	f := newDelegationWaitFixture(t, chatmodel.BackendCodex, false)
 	f.runner.readResult = true
 	close(f.runner.childRelease)
@@ -442,6 +446,7 @@ func TestAgentDelegationWaitDoesNotRepeatObservedResult(t *testing.T) {
 }
 
 func TestAgentDelegationWaitIncludesFailedResult(t *testing.T) {
+	t.Parallel()
 	f := newDelegationWaitFixture(t, chatmodel.BackendCodex, false)
 	f.runner.failure = errors.New("child execution failed")
 	ctx, cancel := context.WithCancel(t.Context())
@@ -459,6 +464,7 @@ func TestAgentDelegationWaitIncludesFailedResult(t *testing.T) {
 }
 
 func TestAgentDelegationWaitTreatsApprovalAsPending(t *testing.T) {
+	t.Parallel()
 	f := newDelegationWaitFixture(t, chatmodel.BackendCodex, false)
 	f.runner.childApproval = true
 	ctx, cancel := context.WithCancel(t.Context())

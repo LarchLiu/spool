@@ -60,6 +60,7 @@ func realtimeConnectWithHello(t *testing.T, server *httptest.Server, cookie *htt
 }
 
 func TestRealtimeExplicitReadKeepsBackgroundStatusWhenFocusReturns(t *testing.T) {
+	t.Parallel()
 	a, server, alice, project, cookie, csrf := realtimeFixture(t)
 	chat, _ := a.store.CreateChat(alice.ID, project.ID, chatmodel.BackendCodex)
 	other, _ := a.store.CreateChat(alice.ID, project.ID, chatmodel.BackendCodex)
@@ -137,6 +138,7 @@ func realtimeReady(t *testing.T, conn *websocket.Conn) {
 }
 
 func TestRealtimeFederationTargetsFollowTheSignedInAccount(t *testing.T) {
+	t.Parallel()
 	a, server, alice, _, aliceCookie, aliceCSRF := realtimeFixture(t)
 	bob := testUser(t, a.store, "bob")
 	bobCookie, bobCSRF := loginRequest(t, a, bob.Username)
@@ -192,6 +194,7 @@ func TestRealtimeFederationTargetsFollowTheSignedInAccount(t *testing.T) {
 }
 
 func TestRealtimePublishesAuthorizedNavigationAndActors(t *testing.T) {
+	t.Parallel()
 	a, server, alice, project, cookie, csrf := realtimeFixture(t)
 	bob := testUser(t, a.store, "bob")
 	project.Members = append(project.Members, bob.ID)
@@ -250,6 +253,7 @@ func TestRealtimePublishesAuthorizedNavigationAndActors(t *testing.T) {
 }
 
 func TestRealtimePresenceTracksConnectionsVisibilityAndClose(t *testing.T) {
+	t.Parallel()
 	a, server, alice, _, cookie, csrf := realtimeFixture(t)
 	first := realtimeConnect(t, server, cookie, csrf, true)
 	realtimeReady(t, first)
@@ -286,6 +290,7 @@ func TestRealtimePresenceTracksConnectionsVisibilityAndClose(t *testing.T) {
 }
 
 func TestRealtimeRejectsUnauthenticatedCrossOriginAndInvalidCSRF(t *testing.T) {
+	t.Parallel()
 	a, server, _, _, cookie, csrf := realtimeFixture(t)
 	for _, tc := range []struct {
 		cookie *http.Cookie
@@ -323,6 +328,7 @@ func TestRealtimeRejectsUnauthenticatedCrossOriginAndInvalidCSRF(t *testing.T) {
 }
 
 func TestRealtimeRevocationAndShutdownCloseConnections(t *testing.T) {
+	t.Parallel()
 	for _, action := range []string{"logout", "disable", "shutdown"} {
 		t.Run(action, func(t *testing.T) {
 			a, server, alice, _, cookie, csrf := realtimeFixture(t)
@@ -391,6 +397,7 @@ func TestRealtimeHeartbeatTimeoutAndReconnectSnapshot(t *testing.T) {
 }
 
 func TestChangeHubCoalescesAndNotifiesOnlyCommittedChanges(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	sub := s.changes.subscribe()
 	defer sub.close()
@@ -441,6 +448,7 @@ func TestRealtimeHeartbeatPongsKeepPresenceAndExpiredSessionsClose(t *testing.T)
 }
 
 func TestRealtimeAllowsExactPublicProxyOriginAndCSP(t *testing.T) {
+	t.Parallel()
 	// Simulate an HTTPS reverse proxy rewriting the upstream Host.
 	a, server, _, _, cookie, csrf := realtimeFixture(t, func(a *App) {
 		a.settings.PublicURL = "https://chat.example.test"
@@ -478,6 +486,7 @@ func TestRealtimeAllowsExactPublicProxyOriginAndCSP(t *testing.T) {
 }
 
 func TestRealtimeFinishingAndApprovalPublishNavigation(t *testing.T) {
+	t.Parallel()
 	a, server, alice, project, cookie, csrf := realtimeFixture(t)
 	chat, _ := a.store.CreateChat(alice.ID, project.ID, chatmodel.BackendCodex)
 	turn, err := a.store.beginTurnBy(chat.ID, "hello", chatmodel.BackendCodex, "", nil, alice.ID)
@@ -510,6 +519,7 @@ func waitNotificationView(t *testing.T, a *App, token, chat string, focused bool
 }
 
 func TestRealtimeSessionNotificationsWithoutPushOptIn(t *testing.T) {
+	t.Parallel()
 	a, server, alice, project, cookie, csrf := realtimeFixture(t)
 	viewed, _ := a.store.CreateChat(alice.ID, project.ID, chatmodel.BackendCodex)
 	other, _ := a.store.CreateChat(alice.ID, project.ID, chatmodel.BackendCodex)
@@ -553,6 +563,7 @@ func TestRealtimeSessionNotificationsWithoutPushOptIn(t *testing.T) {
 }
 
 func TestRealtimeSessionNotificationsAuthorizeEachEvent(t *testing.T) {
+	t.Parallel()
 	a, server, alice, project, cookie, csrf := realtimeFixture(t)
 	bob := testUser(t, a.store, "bob")
 	project.Members = append(project.Members, bob.ID)
@@ -609,6 +620,7 @@ func TestRealtimeSessionNotificationsAuthorizeEachEvent(t *testing.T) {
 }
 
 func TestRealtimeSessionNotificationsReplayUnreadStateOnConnect(t *testing.T) {
+	t.Parallel()
 	a, server, alice, project, cookie, csrf := realtimeFixture(t)
 	completed, _ := a.store.CreateChat(alice.ID, project.ID, chatmodel.BackendCodex)
 	failed, _ := a.store.CreateChat(alice.ID, project.ID, chatmodel.BackendCodex)
@@ -705,6 +717,7 @@ func TestRealtimeSessionNotificationsFromAgentHooks(t *testing.T) {
 }
 
 func TestRealtimeSessionNotificationReplayUsesEventAndRecipient(t *testing.T) {
+	t.Parallel()
 	a, server, owner, project, cookie, csrf := realtimeFixture(t)
 	chat, err := a.store.CreateChat(owner.ID, project.ID, chatmodel.BackendCodex)
 	if err != nil {
@@ -761,6 +774,7 @@ func TestRealtimeSessionNotificationReplayUsesEventAndRecipient(t *testing.T) {
 }
 
 func TestRealtimeSessionNotificationReplayRevalidatesAccessAndApprovals(t *testing.T) {
+	t.Parallel()
 	a, server, alice, project, cookie, csrf := realtimeFixture(t)
 	resolved, _ := a.store.CreateChat(alice.ID, project.ID, chatmodel.BackendCodex)
 	a.enqueuePush(pushJob{chatID: resolved.ID, kind: "approval", approvalID: "already-resolved"})

@@ -365,6 +365,7 @@ func TestCodexConversionConfigFailureLeavesSourceIntact(t *testing.T) {
 }
 
 func TestAgentConversionDoesNotReplaceActiveTurnControl(t *testing.T) {
+	t.Parallel()
 	app := NewApp(testStore(t), &historyRunner{}, "", "")
 	t.Cleanup(func() { app.Close() })
 	id := chatmodel.NewID()

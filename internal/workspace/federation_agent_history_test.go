@@ -38,6 +38,7 @@ func historyRemoteParts(t *testing.T) []chatmodel.Part {
 }
 
 func TestRemoteCallsFromNativeHistoryRecoverFinalSnapshots(t *testing.T) {
+	t.Parallel()
 	parts := historyRemoteParts(t)
 	calls := remoteCallsFromHistory(chatmodel.Session{ID: "local-copy", Transcript: chatmodel.Transcript{Parts: parts}})
 	if len(calls) != 2 || calls[0].Task.ID != "newer-task" || calls[1].Task.ID != "remote-task" {
@@ -57,6 +58,7 @@ func TestRemoteCallsFromNativeHistoryRecoverFinalSnapshots(t *testing.T) {
 }
 
 func TestRemoteHistoryEnvelopesAndBounds(t *testing.T) {
+	t.Parallel()
 	task := remoteAgentTask{ID: "remote-task", Conversation: "conversation", Project: "remote-project", Backend: "claude", Status: "completed", Text: strings.Repeat("界", 4000)}
 	for _, envelope := range []any{
 		task,
@@ -86,6 +88,7 @@ func TestRemoteHistoryEnvelopesAndBounds(t *testing.T) {
 }
 
 func TestRemoteAgentCallCannotWriteAfterParentDeletion(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	user := testUser(t, s, "caller")
 	project := testProject(t, s, user)
@@ -114,6 +117,7 @@ func TestRemoteAgentCallCannotWriteAfterParentDeletion(t *testing.T) {
 }
 
 func TestRemoteAgentCallsKeepActionableLocalTasksBeyondRecentHistory(t *testing.T) {
+	t.Parallel()
 	f := remoteFixtureForTest(t, &fakeRunner{})
 	store, user := f.a.store, f.identity.User
 	project := testProject(t, store, user)
@@ -181,6 +185,7 @@ func TestRemoteAgentCallsKeepActionableLocalTasksBeyondRecentHistory(t *testing.
 }
 
 func TestRemoteAgentDisplayCallsKeepLocalChildReachableForCleanup(t *testing.T) {
+	t.Parallel()
 	f := remoteFixtureForTest(t, &fakeRunner{})
 	store, user := f.a.store, f.identity.User
 	owner := testUser(t, store, "other-parent-member")

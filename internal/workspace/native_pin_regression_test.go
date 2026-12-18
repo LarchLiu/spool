@@ -15,6 +15,7 @@ import (
 )
 
 func TestNativePinLastAccountUnpinsRegardlessOfNativeOrigin(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	owner := testUser(t, s, "owner")
 	p := testProject(t, s, owner)
@@ -41,6 +42,7 @@ func TestNativePinLastAccountUnpinsRegardlessOfNativeOrigin(t *testing.T) {
 }
 
 func TestNativePinRegressionLateAccountMigrationDoesNotReplay(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name                   string
 		importBeforeAccessLoss bool
@@ -110,6 +112,7 @@ func TestNativePinRegressionLateAccountMigrationDoesNotReplay(t *testing.T) {
 }
 
 func TestNativePinRegressionClearInactiveSelectionViaAPI(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	owner := testUser(t, s, "owner")
 	p := testProject(t, s, owner)
@@ -148,6 +151,7 @@ func TestNativePinRegressionClearInactiveSelectionViaAPI(t *testing.T) {
 }
 
 func TestNativePinRegressionReadOnlyUnpinWinsOverInFlightMigration(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	alice, bob := testUser(t, s, "alice"), testUser(t, s, "bob")
 	p := testProject(t, s, alice, bob)
@@ -181,6 +185,7 @@ func TestNativePinRegressionReadOnlyUnpinWinsOverInFlightMigration(t *testing.T)
 }
 
 func TestNativePinRegressionInFlightRebindKeepsPersonalSelection(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	owner := testUser(t, s, "owner")
 	p := testProject(t, s, owner)
@@ -203,6 +208,7 @@ func TestNativePinRegressionInFlightRebindKeepsPersonalSelection(t *testing.T) {
 }
 
 func TestNativePinRegressionLocalRemapKeepsAccountSelection(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	alice, bob := testUser(t, s, "alice"), testUser(t, s, "bob")
 	oldProject, newProject := testProject(t, s, alice, bob), testProject(t, s, alice, bob)
@@ -245,6 +251,7 @@ func TestNativePinRegressionLocalRemapKeepsAccountSelection(t *testing.T) {
 }
 
 func TestNativePinRegressionFailedThreadIsAttemptedOncePerMigrationPass(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	alice, bob := testUser(t, s, "alice"), testUser(t, s, "bob")
 	p := testProject(t, s, alice, bob)

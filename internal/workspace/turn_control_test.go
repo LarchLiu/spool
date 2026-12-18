@@ -32,6 +32,7 @@ func waitLiveTurn(t *testing.T, a *App, chatID string, ready func(chatmodel.Turn
 }
 
 func TestStopResponseCancelsOnlyOwnedTurnAndPreservesResume(t *testing.T) {
+	t.Parallel()
 	for _, backend := range []chatmodel.Backend{chatmodel.BackendCodex, chatmodel.BackendClaude} {
 		t.Run(string(backend), func(t *testing.T) {
 			fixture := newAgentFixture(t, backend)
@@ -142,6 +143,7 @@ func TestStopResponseCancelsOnlyOwnedTurnAndPreservesResume(t *testing.T) {
 }
 
 func TestStopResponseCancelsPendingApproval(t *testing.T) {
+	t.Parallel()
 	for _, backend := range []chatmodel.Backend{chatmodel.BackendCodex, chatmodel.BackendClaude} {
 		t.Run(string(backend), func(t *testing.T) {
 			fixture := newAgentFixture(t, backend)

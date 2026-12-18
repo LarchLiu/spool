@@ -24,6 +24,7 @@ func projectSearchResult(t *testing.T, m federationCodeModeFixture, args map[str
 }
 
 func TestFederationCodeModeProjectSearch(t *testing.T) {
+	t.Parallel()
 	f := remoteFixtureForTest(t, &fakeRunner{text: "target confirmed"})
 	m := newFederationCodeModeFixture(t, f)
 	root, ok := f.a.store.getSession(f.origin)
@@ -126,6 +127,7 @@ func TestFederationCodeModeProjectSearch(t *testing.T) {
 }
 
 func TestFederationCodeModeProjectSearchReportsPartialDirectories(t *testing.T) {
+	t.Parallel()
 	f := remoteFixtureForTest(t, &fakeRunner{})
 	m := newFederationCodeModeFixture(t, f)
 	unavailable := federationPairForTest(t, f.a.store, testStore(t), "https://offline.example.test", false, []string{f.identity.User.ID}, nil)
@@ -186,6 +188,7 @@ func TestFederationCodeModeProjectSearchReportsPartialDirectories(t *testing.T) 
 }
 
 func TestFederationCodeModeProjectSearchDoesNotResolveWhenDirectoryAdded(t *testing.T) {
+	t.Parallel()
 	f := remoteFixtureForTest(t, &fakeRunner{})
 	root, ok := f.a.store.getSession(f.origin)
 	if !ok {
@@ -227,6 +230,7 @@ func TestFederationCodeModeProjectSearchDoesNotResolveWhenDirectoryAdded(t *test
 }
 
 func TestFederationCodeModeProjectSearchDiscardsRevokedDirectory(t *testing.T) {
+	t.Parallel()
 	f := remoteFixtureForTest(t, &fakeRunner{})
 	m := newFederationCodeModeFixture(t, f)
 	other := testUser(t, f.a.store, "revocation-search-user")

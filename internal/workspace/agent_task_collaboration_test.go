@@ -127,6 +127,7 @@ func assertCollaborationSenders(t *testing.T, body json.RawMessage, want ...test
 }
 
 func TestAgentTaskCollaborationViaMCP(t *testing.T) {
+	t.Parallel()
 	for _, location := range []string{"local", "signed_remote"} {
 		t.Run(location, func(t *testing.T) {
 			runner := &agentTaskMessageTestRunner{started: make(chan agent.AgentRequest, 1)}
@@ -264,6 +265,7 @@ func TestAgentTaskCollaborationViaMCP(t *testing.T) {
 }
 
 func TestAgentTaskCollaborationIsolatesParentChatsTurnsAndUsers(t *testing.T) {
+	t.Parallel()
 	runner := &agentTaskMessageTestRunner{started: make(chan agent.AgentRequest, 1)}
 	first := newLocalDelegationFixture(t, runner)
 	first.direct = true
@@ -344,6 +346,7 @@ func nextCollaborationTurn(t *testing.T, previous federationCodeModeFixture, ide
 }
 
 func TestAgentTaskCollaborationRecoversWithoutReauthorizingGroup(t *testing.T) {
+	t.Parallel()
 	for _, test := range []string{"later_turn", "relogin", "peer_generation"} {
 		t.Run(test, func(t *testing.T) {
 			runner := &agentTaskMessageTestRunner{started: make(chan agent.AgentRequest, 4)}
@@ -456,6 +459,7 @@ func assertRemoteCollaborationReservation(t *testing.T, f remoteFixture, request
 }
 
 func TestAgentTaskCollaborationReservationOutcomes(t *testing.T) {
+	t.Parallel()
 	runner := &agentTaskMessageTestRunner{started: make(chan agent.AgentRequest, 2)}
 	f := remoteFixtureForTest(t, runner)
 	m := newFederationCodeModeFixture(t, f)
@@ -522,6 +526,7 @@ func TestAgentTaskCollaborationReservationOutcomes(t *testing.T) {
 }
 
 func TestAgentCallsCountsOnlyAuthorizedReceiptsTowardRecentLimit(t *testing.T) {
+	t.Parallel()
 	f := remoteFixtureForTest(t, &fakeRunner{})
 	allowed := testProject(t, f.a.store, f.identity.User)
 	archived := testProject(t, f.a.store, f.identity.User)
@@ -571,6 +576,7 @@ func TestAgentCallsCountsOnlyAuthorizedReceiptsTowardRecentLimit(t *testing.T) {
 }
 
 func TestAgentTaskCollaborationFallsBackForLegacyRemote(t *testing.T) {
+	t.Parallel()
 	runner := &agentTaskMessageTestRunner{started: make(chan agent.AgentRequest, 1)}
 	f := remoteFixtureForTest(t, runner)
 	sourceKey, err := f.a.store.federationKey()

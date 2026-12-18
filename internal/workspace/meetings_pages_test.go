@@ -10,6 +10,7 @@ import (
 )
 
 func TestMeetingDetailIncrementalRevisions(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	owner := testUser(t, s, "delta-owner")
 	project := testProject(t, s, owner)
@@ -83,6 +84,7 @@ func TestMeetingDetailIncrementalRevisions(t *testing.T) {
 }
 
 func TestMeetingDetailPagesAndSmallFinishAcknowledgment(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	owner, member := testUser(t, s, "paging-owner"), testUser(t, s, "paging-member")
 	project := testProject(t, s, owner, member)

@@ -15,6 +15,7 @@ import (
 )
 
 func TestKanbanOnlyExplicitSelectionsInjectContext(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	u := testUser(t, s, "kanban-explicit")
 	p := testProject(t, s, u)
@@ -76,6 +77,7 @@ func TestKanbanOnlyExplicitSelectionsInjectContext(t *testing.T) {
 }
 
 func TestKanbanLiteralNumbersInBusyMessages(t *testing.T) {
+	t.Parallel()
 	for _, delivery := range []string{"queue", "steer"} {
 		t.Run(delivery, func(t *testing.T) {
 			f := newQueueFixture(t, chatmodel.BackendCodex)
@@ -103,6 +105,7 @@ func TestKanbanLiteralNumbersInBusyMessages(t *testing.T) {
 }
 
 func TestMultipartKanbanSelections(t *testing.T) {
+	t.Parallel()
 	for _, selection := range []string{`["selected"]`, `[]`, `"selected"`} {
 		var body bytes.Buffer
 		form := multipart.NewWriter(&body)

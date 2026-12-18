@@ -15,6 +15,7 @@ import (
 )
 
 func TestProjectFilesRequireMembershipAndStayInsideProject(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	alice, bob := testUser(t, s, "alice"), testUser(t, s, "bob")
 	p := testProject(t, s, alice)

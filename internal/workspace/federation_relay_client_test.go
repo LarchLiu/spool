@@ -86,6 +86,7 @@ func federationRelayHostForTest(t *testing.T, store *Store, app *App) (string, *
 }
 
 func TestFederationRelayAutomaticAdmissionBindsTheClientAndRevokes(t *testing.T) {
+	t.Parallel()
 	sa, sb := testStore(t), testStore(t)
 	testAgent(t, sb)
 	project := testProject(t, sb)

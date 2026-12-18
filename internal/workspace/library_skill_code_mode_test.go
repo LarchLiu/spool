@@ -145,6 +145,7 @@ func librarySkillCodeModeArgs(entry library.Entry, file string) string {
 }
 
 func TestLibrarySkillCodeModeBoundAndExplicitOnDemand(t *testing.T) {
+	t.Parallel()
 	f := newLibrarySkillCodeModeFixture(t, "work")
 	items := bindLibraryForTest(t, f.store, f.project.ID,
 		librarySkillCodeModeEntry("bound", false, library.File{Path: "scripts/run.sh", Content: []byte("#!/bin/sh\nexit 7\n"), Executable: true}),
@@ -224,6 +225,7 @@ func TestLibrarySkillCodeModeBoundAndExplicitOnDemand(t *testing.T) {
 }
 
 func TestLibrarySkillCodeModeChunksBinaryAndBoundedFiles(t *testing.T) {
+	t.Parallel()
 	f := newLibrarySkillCodeModeFixture(t, "read resources")
 	text := strings.Repeat("a", 4095) + "世" + strings.Repeat("界", 1000)
 	binary := []byte(strings.Repeat("\x00\xff\x01", 2000))
@@ -277,6 +279,7 @@ func TestLibrarySkillCodeModeChunksBinaryAndBoundedFiles(t *testing.T) {
 }
 
 func TestLibrarySkillCodeModeStrictSchemaAndPaths(t *testing.T) {
+	t.Parallel()
 	f := newLibrarySkillCodeModeFixture(t, "read")
 	entry := bindLibraryForTest(t, f.store, f.project.ID, librarySkillCodeModeEntry("safe", true))[0]
 	f.runner.materialize(t, entry)
@@ -305,6 +308,7 @@ func TestLibrarySkillCodeModeStrictSchemaAndPaths(t *testing.T) {
 }
 
 func TestLibrarySkillCodeModeRevisionRefreshAndUnavailable(t *testing.T) {
+	t.Parallel()
 	f := newLibrarySkillCodeModeFixture(t, "read")
 	entry := bindLibraryForTest(t, f.store, f.project.ID, librarySkillCodeModeEntry("revised", true))[0]
 	f.runner.materialize(t, entry)
@@ -369,6 +373,7 @@ func TestLibrarySkillCodeModeRevisionRefreshAndUnavailable(t *testing.T) {
 }
 
 func TestLibrarySkillCodeModeExplicitNonInvocableRejected(t *testing.T) {
+	t.Parallel()
 	f := newLibrarySkillCodeModeFixture(t, "read")
 	entry := bindLibraryForTest(t, f.store, f.project.ID, librarySkillCodeModeEntry("not-invocable", false))[0]
 	f.runner.materialize(t, entry)
@@ -383,6 +388,7 @@ func TestLibrarySkillCodeModeExplicitNonInvocableRejected(t *testing.T) {
 }
 
 func TestLibrarySkillCodeModeRevocationAndTurnEnd(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"grant", "turn", "project", "binding", "revision", "prompt", "materialization"} {
 		t.Run(kind, func(t *testing.T) {
 			f := newLibrarySkillCodeModeFixture(t, "read")
@@ -438,6 +444,7 @@ func TestLibrarySkillCodeModeRevocationAndTurnEnd(t *testing.T) {
 }
 
 func TestLibrarySkillCodeModeCatalogPaginationAndLargeResource(t *testing.T) {
+	t.Parallel()
 	f := newLibrarySkillCodeModeFixture(t, "read catalog")
 	entries := []library.Entry{}
 	for i := range 10 {
@@ -463,6 +470,7 @@ func TestLibrarySkillCodeModeCatalogPaginationAndLargeResource(t *testing.T) {
 }
 
 func TestLibrarySkillCodeModeRegistrationRequiresOrdinaryActiveACP(t *testing.T) {
+	t.Parallel()
 	f := newLibrarySkillCodeModeFixture(t, "read")
 	entry := bindLibraryForTest(t, f.store, f.project.ID, librarySkillCodeModeEntry("ordinary", true))[0]
 	f.runner.materialize(t, entry)

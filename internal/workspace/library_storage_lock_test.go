@@ -412,6 +412,7 @@ func TestLibraryStorageContextCrossProcessCancel(t *testing.T) {
 }
 
 func TestLibraryStorageLockProcessHelper(t *testing.T) {
+	t.Parallel()
 	path := os.Getenv("SPOOL_TEST_LIBRARY_LOCK")
 	if path == "" {
 		return

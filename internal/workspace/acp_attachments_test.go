@@ -319,6 +319,7 @@ func TestACPDisconnectedMediaUsesCurrentProbe(t *testing.T) {
 }
 
 func TestRegistryRefreshACPPublishesMediaCapability(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
 		t.Skip("requires an executable POSIX process fixture")
 	}

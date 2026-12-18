@@ -67,6 +67,7 @@ func (f remoteFixture) call(t *testing.T, operation string, request federationAg
 }
 
 func TestRemoteAgentDiscoveryDelegationAndDurableResults(t *testing.T) {
+	t.Parallel()
 	runner := &fakeRunner{text: "Remote analysis result"}
 	f := remoteFixtureForTest(t, runner)
 	if err := f.b.store.SaveDescriptions(DescriptionUpdate{DescriptionTarget: DescriptionTarget{"project", f.project}, Items: []DescriptionEdit{{ID: "project", Text: "Remote project purpose"}}}); err != nil {
@@ -158,6 +159,7 @@ func TestRemoteAgentDiscoveryDelegationAndDurableResults(t *testing.T) {
 }
 
 func TestRemoteAgentWorkspaceSelectionAndContinuation(t *testing.T) {
+	t.Parallel()
 	runner := &fakeRunner{text: "done"}
 	f := remoteFixtureForTest(t, runner)
 	project, err := f.b.store.Project(f.project)
@@ -246,6 +248,7 @@ func TestRemoteAgentWorkspaceSelectionAndContinuation(t *testing.T) {
 }
 
 func TestRemoteAgentWorkspaceSelectionDoesNotFallBack(t *testing.T) {
+	t.Parallel()
 	f := remoteFixtureForTest(t, &fakeRunner{})
 	key, err := f.b.store.federationKey()
 	if err != nil {
@@ -335,6 +338,7 @@ func (r *federationWorkspaceGuardRunner) Run(ctx context.Context, request agent.
 }
 
 func TestRemoteAgentWorkspaceRechecksDirectoryBeforePrompt(t *testing.T) {
+	t.Parallel()
 	runner := &federationWorkspaceGuardRunner{}
 	f := remoteFixtureForTest(t, runner)
 	project, err := f.b.store.Project(f.project)
@@ -364,6 +368,7 @@ func TestRemoteAgentWorkspaceRechecksDirectoryBeforePrompt(t *testing.T) {
 }
 
 func TestRemoteAgentPermissionsAndSourceRevocation(t *testing.T) {
+	t.Parallel()
 	f := remoteFixtureForTest(t, &fakeRunner{text: "done"})
 	f.call(t, "projects", federationAgentPayload{})
 	otherProject := testProject(t, f.b.store)
@@ -408,6 +413,7 @@ func TestRemoteAgentPermissionsAndSourceRevocation(t *testing.T) {
 }
 
 func TestRemoteAgentPermissionDefaultsAndOverrides(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		backend chatmodel.Backend
 		mode    string
@@ -484,6 +490,7 @@ func TestRemoteAgentPermissionDefaultsAndOverrides(t *testing.T) {
 }
 
 func TestRemoteAgentRejectsUnavailableDefaultPermission(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		backend chatmodel.Backend
@@ -532,6 +539,7 @@ func TestRemoteAgentRejectsUnavailableDefaultPermission(t *testing.T) {
 }
 
 func TestRemoteAgentNativeHistoryPagination(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name                               string
 		count, limit, turnBytes, growAfter int
@@ -606,6 +614,7 @@ func TestRemoteAgentNativeHistoryPagination(t *testing.T) {
 }
 
 func TestRemoteAgentNativeCommandsUseTheRemoteSession(t *testing.T) {
+	t.Parallel()
 	for _, backend := range []chatmodel.Backend{chatmodel.BackendCodex, chatmodel.BackendClaude} {
 		t.Run(string(backend), func(t *testing.T) {
 			fixture := newAgentFixture(t, backend)
@@ -685,6 +694,7 @@ func TestRemoteAgentNativeCommandsUseTheRemoteSession(t *testing.T) {
 }
 
 func TestRemoteAgentCancellationAndRestartRecovery(t *testing.T) {
+	t.Parallel()
 	runner := &gatedRunner{started: make(chan struct{}), release: make(chan struct{})}
 	f := remoteFixtureForTest(t, runner)
 	request := remoteAgentOperation{Server: f.peer, federationAgentPayload: federationAgentPayload{Operation: "delegate", Project: f.project, Backend: chatmodel.BackendCodex, Message: "Wait", RequestID: chatmodel.NewID()}}
@@ -714,6 +724,7 @@ func TestRemoteAgentCancellationAndRestartRecovery(t *testing.T) {
 }
 
 func TestRemoteAgentUserRoutingAndOldTaskCannotCancelFollowup(t *testing.T) {
+	t.Parallel()
 	runner := &fakeRunner{text: "Direct user result"}
 	f := remoteFixtureForTest(t, runner)
 	cookie, csrf := loginRequest(t, f.a, f.identity.User.Username)
@@ -768,6 +779,7 @@ func TestRemoteAgentUserRoutingAndOldTaskCannotCancelFollowup(t *testing.T) {
 }
 
 func TestAgentMCPToolsCapabilitiesAndLifecycle(t *testing.T) {
+	t.Parallel()
 	f := remoteFixtureForTest(t, &fakeRunner{text: "MCP result"})
 	m := newFederationCodeModeFixture(t, f)
 	if response := m.rpc(t.Context(), "invalid", "tools/list", nil); response.Code != http.StatusUnauthorized {
@@ -816,6 +828,7 @@ func TestAgentMCPToolsCapabilitiesAndLifecycle(t *testing.T) {
 }
 
 func TestRemoteAgentReadOnlyProjectsRejectUserAndMCPDelegation(t *testing.T) {
+	t.Parallel()
 	runner := &fakeRunner{text: "Existing result remains readable"}
 	f := remoteFixtureForTest(t, runner)
 	request := federationAgentPayload{Operation: "delegate", Project: f.project, Backend: chatmodel.BackendCodex, Message: "Initial task", RequestID: chatmodel.NewID()}
@@ -899,6 +912,7 @@ func TestRemoteAgentReadOnlyProjectsRejectUserAndMCPDelegation(t *testing.T) {
 }
 
 func TestRemoteAgentHumanApprovalRequiresCurrentPermission(t *testing.T) {
+	t.Parallel()
 	runner := &elicitationRunner{response: make(chan chatmodel.ApprovalResponse, 1)}
 	f := remoteFixtureForTest(t, runner)
 	var task remoteAgentTask
@@ -961,6 +975,7 @@ func TestRemoteAgentHumanApprovalRequiresCurrentPermission(t *testing.T) {
 }
 
 func TestRemoteAgentValidationReplayAndDeletion(t *testing.T) {
+	t.Parallel()
 	f := remoteFixtureForTest(t, &preferencePermissionRunner{fakeRunner: fakeRunner{text: "durable result"}, unavailable: "auto"})
 	f.call(t, "projects", federationAgentPayload{})
 	request := federationAgentPayload{Operation: "delegate", Project: f.project, Backend: chatmodel.BackendCodex, Model: "test-model", Message: "Do work", RequestID: chatmodel.NewID()}
@@ -1011,6 +1026,7 @@ func TestRemoteAgentValidationReplayAndDeletion(t *testing.T) {
 }
 
 func TestAgentMCPAutomaticallyUsesTheTurnActorAndExpires(t *testing.T) {
+	t.Parallel()
 	f := remoteFixtureForTest(t, &fakeRunner{text: "remote"})
 	runner := f.a.runner.(*fakeRunner)
 	send := func() agent.AgentRequest {

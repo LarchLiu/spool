@@ -16,6 +16,7 @@ import (
 )
 
 func TestWikiSkillCodeModeReturnsBundledInstructionsOnly(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	u := testUser(t, s, "wiki-skill")
 	p := testProject(t, s, u)
@@ -75,6 +76,7 @@ func TestWikiSkillCodeModeReturnsBundledInstructionsOnly(t *testing.T) {
 }
 
 func TestWikiSkillCodeModePlanAndProjectScope(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	owner := testUser(t, s, "wiki-owner")
 	u := testUser(t, s, "wiki-member")

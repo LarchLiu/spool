@@ -17,6 +17,7 @@ import (
 )
 
 func TestAdminLibraryExecutableApprovalShowsActualChanges(t *testing.T) {
+	t.Parallel()
 	f := newAdminCodeModeFixture(t)
 	entry, err := f.service.Store.SaveLibraryItem(library.Entry{Kind: library.KindMCP, Name: "Bound tools", Enabled: true, MCP: &library.MCPConfig{Transport: "stdio", Command: "original-tool", Args: []string{"--mode", "read"}, Env: map[string]string{"API_KEY": "private-env-value"}}})
 	if err != nil {
@@ -93,6 +94,7 @@ func assertAdminLibraryApprovalStillPending(t *testing.T, f adminCodeModeFixture
 }
 
 func TestAdminLibraryInvalidPrivateAnswersRemainCorrectable(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"token", "unicode"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newAdminCodeModeFixture(t)
@@ -134,6 +136,7 @@ func TestAdminLibraryInvalidPrivateAnswersRemainCorrectable(t *testing.T) {
 }
 
 func TestAdminLibraryPrivateApprovalRequestBudgetAndMultiline(t *testing.T) {
+	t.Parallel()
 	for _, count := range []int{5, 33} {
 		t.Run(fmt.Sprint(count), func(t *testing.T) {
 			f := newAdminCodeModeFixture(t)
@@ -181,6 +184,7 @@ func TestAdminLibraryPrivateApprovalRequestBudgetAndMultiline(t *testing.T) {
 }
 
 func TestAdminLibraryPrivateBudgetDoesNotExpandOrdinaryApproval(t *testing.T) {
+	t.Parallel()
 	f := newAdminCodeModeFixture(t)
 	done := startAdminCall(t.Context(), f, "library.mcp.create", adminLibraryCreateArguments("ordinary-budget", "Tools", "https://example.test/mcp"))
 	p := waitAdminApproval(t, f)
@@ -196,6 +200,7 @@ func TestAdminLibraryPrivateBudgetDoesNotExpandOrdinaryApproval(t *testing.T) {
 }
 
 func TestAdminLibraryEncodedPaginationAndRecoverableResults(t *testing.T) {
+	t.Parallel()
 	f := newAdminCodeModeFixture(t)
 	// Exercise the production dispatcher for the boundary matrix; dedicated
 	// transport tests cover the guest without repeating its wall-time budget.
@@ -292,6 +297,7 @@ func TestAdminLibraryEncodedPaginationAndRecoverableResults(t *testing.T) {
 }
 
 func TestAdminLibrarySingleOversizedKeyIsExplicitlyOmitted(t *testing.T) {
+	t.Parallel()
 	f := newAdminCodeModeFixture(t)
 	entry, err := f.service.Store.SaveLibraryItem(library.Entry{Kind: library.KindMCP, Name: "Oversized key", Enabled: true, MCP: &library.MCPConfig{Transport: "stdio", Command: "unused-tool", Env: map[string]string{strings.Repeat("K", 300<<10): "private-value"}}})
 	if err != nil {
@@ -309,6 +315,7 @@ func TestAdminLibrarySingleOversizedKeyIsExplicitlyOmitted(t *testing.T) {
 }
 
 func TestAdminLibraryLoginExpiresDuringTransaction(t *testing.T) {
+	t.Parallel()
 	f := newAdminCodeModeFixture(t)
 	// 真实 SQL 触发器使事务在登录仍有效时进入，随后跨过原始期限。
 	if _, err := f.service.Store.db.Exec(`CREATE TRIGGER slow_library_save BEFORE INSERT ON library_items BEGIN
@@ -327,6 +334,7 @@ func TestAdminLibraryLoginExpiresDuringTransaction(t *testing.T) {
 }
 
 func TestAdminLibraryCancelWhileWaitingForResourceLock(t *testing.T) {
+	t.Parallel()
 	f := newAdminCodeModeFixture(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()

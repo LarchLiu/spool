@@ -153,6 +153,7 @@ func (m federationCodeModeFixture) delegationRPC(t *testing.T, code string, appr
 }
 
 func TestLocalDelegationParallelThenReviewInSameParentTurn(t *testing.T) {
+	t.Parallel()
 	runner := &localDelegationTestRunner{started: make(chan agent.AgentRequest, 4), first: make(chan struct{}), second: make(chan struct{})}
 	m := newLocalDelegationFixture(t, runner)
 	board := m.a.kanbanStore()
@@ -304,6 +305,7 @@ func TestLocalDelegationParallelThenReviewInSameParentTurn(t *testing.T) {
 }
 
 func TestFederationCodeModeMixesLocalProjectsAndRemoteChildren(t *testing.T) {
+	t.Parallel()
 	f := remoteFixtureForTest(t, &fakeRunner{text: "Remote answer"})
 	testAgent(t, f.a.store)
 	f.a.runner = &fakeRunner{text: "Local answer"}
@@ -374,6 +376,7 @@ func TestFederationCodeModeMixesLocalProjectsAndRemoteChildren(t *testing.T) {
 }
 
 func TestLocalDelegationDeclinedDoesNotCreateChild(t *testing.T) {
+	t.Parallel()
 	m := newLocalDelegationCapabilityFixture(t, &fakeRunner{})
 	response := m.execute(t, "delegate", map[string]string{"server": "local", "project": m.project, "agent": "codex", "message": "Implement", "request_id": "local-declined"}, func(chatmodel.ApprovalRequest) bool { return false })
 	if !response.Result.IsError || !strings.Contains(response.Result.Content[0].Text, "declined") {
@@ -427,6 +430,7 @@ func TestLocalDelegationContinuationKeepsHistoryAndWaitsBeyondRemoteHop(t *testi
 }
 
 func TestLocalDelegationCannotResumeWhileSameConversationIsReaping(t *testing.T) {
+	t.Parallel()
 	runner := &localDelegationTestRunner{started: make(chan agent.AgentRequest, 2), first: make(chan struct{}), reaping: make(chan struct{}), reap: make(chan struct{})}
 	m := newLocalDelegationCapabilityFixture(t, runner)
 	t.Cleanup(func() {
@@ -471,6 +475,7 @@ func (r *localDelegationTestRunner) DeleteSession(context.Context, agent.AgentRe
 }
 
 func TestLocalDelegationParentDeletionWaitsAndKeepsWorkspace(t *testing.T) {
+	t.Parallel()
 	runner := &localDelegationTestRunner{started: make(chan agent.AgentRequest, 1), first: make(chan struct{}), reaping: make(chan struct{}), reap: make(chan struct{})}
 	m := newLocalDelegationCapabilityFixture(t, runner)
 	project, err := m.a.store.Project(m.project)
@@ -540,6 +545,7 @@ func TestLocalDelegationParentDeletionWaitsAndKeepsWorkspace(t *testing.T) {
 }
 
 func TestLocalDelegationOwnersCanDeleteTheirOwnChildrenOfSharedChat(t *testing.T) {
+	t.Parallel()
 	runner := &localDelegationTestRunner{started: make(chan agent.AgentRequest, 2), first: make(chan struct{}), reaping: make(chan struct{}), reap: make(chan struct{})}
 	m := newLocalDelegationCapabilityFixture(t, runner)
 	t.Cleanup(func() {
@@ -709,6 +715,7 @@ func TestLocalDelegationCLIUsesProjectPermissionsAndHumanApproval(t *testing.T) 
 }
 
 func TestLocalDelegationRejectsPermissionChangedDuringConfirmation(t *testing.T) {
+	t.Parallel()
 	m := newLocalDelegationCapabilityFixture(t, &fakeRunner{})
 	response := m.execute(t, "delegate", map[string]string{"server": "local", "project": m.project, "agent": "codex", "message": "Implement", "request_id": "changed-mode"}, func(approval chatmodel.ApprovalRequest) bool {
 		if !strings.Contains(approval.Detail, `permission mode: "ask"`) {
@@ -728,6 +735,7 @@ func TestLocalDelegationRejectsPermissionChangedDuringConfirmation(t *testing.T)
 }
 
 func TestLocalDelegationUnstartedContinuationRequiresFreshApprovalAndCanRetry(t *testing.T) {
+	t.Parallel()
 	runner := &localDelegationTestRunner{started: make(chan agent.AgentRequest, 3)}
 	m := newLocalDelegationCapabilityFixture(t, runner)
 	readTask := func(result federationCodeModeResponse) remoteAgentMCPTask {
@@ -829,6 +837,7 @@ func TestLocalDelegationRejectsTightenedPermissionsBeforeSendingPrompt(t *testin
 }
 
 func TestLocalDelegationAdmissionFailureDoesNotTouchProject(t *testing.T) {
+	t.Parallel()
 	m := newLocalDelegationCapabilityFixture(t, &fakeRunner{})
 	project, err := m.a.store.Project(m.project)
 	if err != nil {

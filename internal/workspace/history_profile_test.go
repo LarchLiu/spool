@@ -30,6 +30,7 @@ func (w *historyProfileWriter) Write(data []byte) (int, error) {
 // Opt-in, read-only profiling of a user-selected provider transcript. Only
 // timings/counts are logged; native content is never copied into the report.
 func TestNativeHistoryProfile(t *testing.T) {
+	// TotalAlloc 属于整个进程，采样期间不能与其他测试并行。
 	path := os.Getenv("SPOOL_HISTORY_PROFILE")
 	if path == "" {
 		t.Skip("set SPOOL_HISTORY_PROFILE to an explicitly selected native transcript")

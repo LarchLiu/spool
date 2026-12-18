@@ -164,6 +164,7 @@ func TestLibrarySkillDiskSQLFailureRestoresFiles(t *testing.T) {
 }
 
 func TestLibrarySkillDiskInterruptedPublicationRecovery(t *testing.T) {
+	t.Parallel()
 	for _, commit := range []bool{false, true} {
 		t.Run(fmt.Sprintf("commit=%t", commit), func(t *testing.T) {
 			store := testStore(t)
@@ -220,6 +221,7 @@ func TestLibrarySkillDiskInterruptedPublicationRecovery(t *testing.T) {
 }
 
 func TestLibrarySkillDiskInterruptedCleanupKeepsRecovery(t *testing.T) {
+	t.Parallel()
 	for _, commit := range []bool{false, true} {
 		t.Run(fmt.Sprintf("commit=%t", commit), func(t *testing.T) {
 			store := testStore(t)
@@ -297,6 +299,7 @@ func TestLibrarySkillDiskFailedInsertRestoresEmptyState(t *testing.T) {
 }
 
 func TestLibrarySkillDiskMissingTamperedAndLinkedFilesFailClosed(t *testing.T) {
+	t.Parallel()
 	for _, change := range []string{"missing", "tampered", "extra", "symlink-file", "symlink-root"} {
 		t.Run(change, func(t *testing.T) {
 			if strings.HasPrefix(change, "symlink") && runtime.GOOS == "windows" {
@@ -375,6 +378,7 @@ func TestLibrarySkillDiskMaximumFilesWithNestedDirectories(t *testing.T) {
 }
 
 func TestLibrarySkillDiskConcurrentStoresReadWriteDelete(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	item, err := store.SaveLibraryItem(diskSkillEntry("concurrent-skill", "original"))
 	if err != nil {

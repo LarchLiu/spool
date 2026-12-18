@@ -6,7 +6,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -32,10 +31,12 @@ func TestRestartDuringUpdateDoesNotStopTheRunningService(t *testing.T) {
 func settingsService(t *testing.T) (*Service, Settings) {
 	t.Helper()
 	root := t.TempDir()
-	t.Setenv("SPOOL_CODEX_BIN", filepath.Join(root, "no-codex"))
-	t.Setenv("SPOOL_CLAUDE_BIN", filepath.Join(root, "no-claude"))
-	// 设置与入口生命周期测试无需后台发现，避免真实 CLI 探测介入端口重绑。
-	service, err := OpenAdministration(root)
+	// TestMain 已默认禁用真实 CLI；复用空库模板减少重复建表开销，并允许调用方并行。
+	store, err := openTestStore(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	service, err := openServiceWithStore(store, serviceAdministration)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,6 +53,7 @@ func settingsService(t *testing.T) (*Service, Settings) {
 }
 
 func TestSavingServiceSettingsOnlyMarksChangesThatNeedRestart(t *testing.T) {
+	t.Parallel()
 	service, settings := settingsService(t)
 	app, runner := service.app, service.runner
 	address, _ := service.LocalWebURL()

@@ -124,6 +124,7 @@ func TestACPPreparedEmptyChatHTTPAndSSE(t *testing.T) {
 }
 
 func TestACPTransportNormalizesEmptyArrays(t *testing.T) {
+	t.Parallel()
 	for _, lazy := range []bool{false, true} {
 		path := "/api/chats/empty"
 		if lazy {

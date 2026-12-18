@@ -162,6 +162,7 @@ func (r federationCodeModeResponse) data(t *testing.T) json.RawMessage {
 func allowFederationCodeMode(chatmodel.ApprovalRequest) bool { return true }
 
 func TestFederationCodeModeDiscoveryUsesOutboundControlRoutes(t *testing.T) {
+	t.Parallel()
 	m := newFederationCodeModeFixture(t, remoteFixtureForTest(t, &fakeRunner{}))
 	store := m.a.store
 	available := mustFederationPeer(t, store, m.peer)
@@ -198,6 +199,7 @@ func TestFederationCodeModeDiscoveryUsesOutboundControlRoutes(t *testing.T) {
 }
 
 func TestFederationCodeModeCallsWithoutRoute(t *testing.T) {
+	t.Parallel()
 	f := remoteFixtureForTest(t, &fakeRunner{text: "persisted result"})
 	f.call(t, "delegate", federationAgentPayload{Project: f.project, Backend: chatmodel.BackendCodex, Message: "Review", RequestID: chatmodel.NewID()})
 	m := newFederationCodeModeFixture(t, f)
@@ -227,6 +229,7 @@ func isFederationCodeModeDelegation(body []byte) bool {
 }
 
 func TestFederationCodeModeReauthorizesDelegationRetries(t *testing.T) {
+	t.Parallel()
 	for _, revoke := range []string{"plan", "steer", "turn", "login", "parent", "route"} {
 		t.Run(revoke, func(t *testing.T) {
 			f := remoteFixtureForTest(t, &fakeRunner{})
@@ -276,6 +279,7 @@ func TestFederationCodeModeReauthorizesDelegationRetries(t *testing.T) {
 }
 
 func TestFederationCodeModePollRemainsReadOnlyAfterPlanSwitch(t *testing.T) {
+	t.Parallel()
 	runner := &gatedRunner{started: make(chan struct{}), release: make(chan struct{})}
 	f := remoteFixtureForTest(t, runner)
 	m := newFederationCodeModeFixture(t, f)
@@ -404,6 +408,7 @@ func federationTestPage[T any](t *testing.T, body json.RawMessage) ([]T, string)
 }
 
 func TestFederationCodeModeDirectoryPages(t *testing.T) {
+	t.Parallel()
 	for _, legacy := range []bool{false, true} {
 		t.Run(fmt.Sprintf("legacy=%v", legacy), func(t *testing.T) {
 			f := remoteFixtureForTest(t, &fakeRunner{})
@@ -546,6 +551,7 @@ func mustFederationServerID(t *testing.T, store *Store) string {
 }
 
 func TestFederationCodeModeHistoryFitsSingleLargeTurn(t *testing.T) {
+	t.Parallel()
 	const conversation, next = "conversation-reference", "native-opaque-continuation"
 	messages := make([]map[string]string, 1600)
 	for i := range messages {
@@ -580,6 +586,7 @@ func TestFederationCodeModeHistoryFitsSingleLargeTurn(t *testing.T) {
 }
 
 func TestFederationCodeModeHistoryKeepsNativeContinuation(t *testing.T) {
+	t.Parallel()
 	f := remoteFixtureForTest(t, &fakeRunner{text: "done"})
 	body := f.call(t, "delegate", federationAgentPayload{Project: f.project, Backend: chatmodel.BackendCodex, Message: "Review", RequestID: chatmodel.NewID()})
 	var task remoteAgentTask

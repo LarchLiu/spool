@@ -255,6 +255,7 @@ func TestACPMemoryBoundsChildBodiesAndReleasesOnClose(t *testing.T) {
 }
 
 func TestACPSchemaUpgradeDropsLegacyBodyTables(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	s, err := OpenStore(root)
 	if err != nil {

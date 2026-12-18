@@ -58,6 +58,7 @@ func projectCapabilityMap(a *App, grant agentMCPGrant) map[string]codeModeCapabi
 }
 
 func TestProjectCodeModeWikiReadsPublishedSnapshots(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	u := testUser(t, s, "code-mode-wiki")
 	p := testProject(t, s, u)
@@ -158,6 +159,7 @@ func TestProjectCodeModeWikiReadsPublishedSnapshots(t *testing.T) {
 }
 
 func TestProjectCodeModeWikiLegacyContinuationPinsContent(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	u := testUser(t, s, "code-mode-legacy-wiki")
 	p := testProject(t, s, u)
@@ -220,6 +222,7 @@ func TestProjectCodeModeWikiLegacyContinuationPinsContent(t *testing.T) {
 }
 
 func TestProjectCodeModeKanbanCards(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	u := testUser(t, s, "code-mode-board")
 	p, other := testProject(t, s, u), testProject(t, s, u)
@@ -316,6 +319,7 @@ func TestProjectCodeModeKanbanCards(t *testing.T) {
 }
 
 func TestProjectCodeModeCardEditsRecheckPermissionsInsideWriteTransaction(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		revoke func(context.Context, *sql.Tx, Project, agentMCPGrant) error
@@ -373,6 +377,7 @@ func TestProjectCodeModeCardEditsRecheckPermissionsInsideWriteTransaction(t *tes
 }
 
 func TestProjectCodeModeFeatureDraftContract(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	u := testUser(t, s, "code-mode-execute")
 	p := testProject(t, s, u)
@@ -467,6 +472,7 @@ func TestProjectCodeModeFeatureDraftContract(t *testing.T) {
 }
 
 func TestProjectCodeModeCardListBoundsEscapedText(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	u := testUser(t, s, "code-mode-large-page")
 	p := testProject(t, s, u)
@@ -512,6 +518,7 @@ func TestProjectCodeModeCardListBoundsEscapedText(t *testing.T) {
 }
 
 func TestProjectCodeModeFiltersCardsAndReadsVersionedRequirements(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	u := testUser(t, s, "code-mode-read-drafts")
 	p := testProject(t, s, u)
@@ -573,6 +580,7 @@ func TestProjectCodeModeFiltersCardsAndReadsVersionedRequirements(t *testing.T) 
 }
 
 func TestProjectCodeModeChecksCurrentProjectPermissions(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	owner := testUser(t, s, "code-mode-owner")
 	member := testUser(t, s, "code-mode-member")

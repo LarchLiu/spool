@@ -428,6 +428,7 @@ func TestProjectReadOnlyOnlyRestrictsSharedAccessNotOwnChatsOrAssignedTasks(t *t
 }
 
 func TestProjectMemberAccessIsScopedAndRemovedWithMembership(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	alice, bob := testUser(t, s, "alice"), testUser(t, s, "bob")
 	readOnly, writable := testProject(t, s, alice, bob), testProject(t, s, alice, bob)
@@ -480,6 +481,7 @@ func TestProjectMemberAccessIsScopedAndRemovedWithMembership(t *testing.T) {
 }
 
 func TestOwnSpoolChatPermissionsAreIndependentPerProjectAndFromSharing(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	alice, bob := testUser(t, s, "alice"), testUser(t, s, "bob")
 	p, other := testProject(t, s, alice, bob), testProject(t, s, alice, bob)

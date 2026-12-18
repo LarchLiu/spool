@@ -11,6 +11,7 @@ import (
 )
 
 func TestAgentMCPDefaultInjectionAcceptsOlderComposerMetadata(t *testing.T) {
+	t.Parallel()
 	f := remoteFixtureForTest(t, &fakeRunner{text: "remote"})
 	testAgent(t, f.a.store)
 	cookie, csrf := loginRequest(t, f.a, f.identity.User.Username)
@@ -51,6 +52,7 @@ func TestAgentMCPDefaultInjectionAcceptsOlderComposerMetadata(t *testing.T) {
 }
 
 func TestAgentMCPSelectionRejectsUnknownAndDuplicateServers(t *testing.T) {
+	t.Parallel()
 	f := remoteFixtureForTest(t, &fakeRunner{text: "remote"})
 	cookie, csrf := loginRequest(t, f.a, f.identity.User.Username)
 	for _, value := range []string{`["other"]`, `["spool_federation","spool_federation"]`, `"spool_federation"`, `["http://other/mcp"]`} {
@@ -68,6 +70,7 @@ func TestAgentMCPSelectionRejectsUnknownAndDuplicateServers(t *testing.T) {
 }
 
 func TestAgentMCPSelectionMultipartContract(t *testing.T) {
+	t.Parallel()
 	for _, value := range []string{"", `[]`, `["spool_federation"]`, `"spool_federation"`, `["other"]`, `["spool_federation","spool_federation"]`} {
 		t.Run(value, func(t *testing.T) {
 			var body bytes.Buffer

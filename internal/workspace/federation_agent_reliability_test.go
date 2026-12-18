@@ -32,6 +32,7 @@ func observeAgentExchanges(f remoteFixture, inspect func(body []byte) error) {
 }
 
 func TestRemoteAgentWatchingATaskNeitherLogsInNorResendsTheMessage(t *testing.T) {
+	t.Parallel()
 	runner := &gatedRunner{started: make(chan struct{}), release: make(chan struct{})}
 	f := remoteFixtureForTest(t, runner)
 	// The first access provisions the remote account through the ordinary login.
@@ -84,6 +85,7 @@ func TestRemoteAgentWatchingATaskNeitherLogsInNorResendsTheMessage(t *testing.T)
 }
 
 func TestRemoteAgentDelegationRecoversFromALostAnswer(t *testing.T) {
+	t.Parallel()
 	runner := &fakeRunner{text: "ran once"}
 	f := remoteFixtureForTest(t, runner)
 	lose := 1
@@ -121,6 +123,7 @@ func TestRemoteAgentDelegationRecoversFromALostAnswer(t *testing.T) {
 }
 
 func TestRemoteAgentRefusedStartLeavesNothingBehindAndCanBeRetried(t *testing.T) {
+	t.Parallel()
 	gate := &gatedRunner{started: make(chan struct{}), release: make(chan struct{})}
 	f := remoteFixtureForTest(t, gate)
 	request := remoteAgentOperation{Server: f.peer, federationAgentPayload: federationAgentPayload{Operation: "delegate", Project: f.project, Backend: chatmodel.BackendCodex, Message: "First", RequestID: chatmodel.NewID()}}
@@ -189,6 +192,7 @@ func (r *slowDiscoveryRunner) PermissionModes(ctx context.Context, backend chatm
 }
 
 func TestRemoteAgentSlowDiscoveryDoesNotBlockOtherDelegations(t *testing.T) {
+	t.Parallel()
 	runner := &slowDiscoveryRunner{fakeRunner: fakeRunner{text: "done"}, entered: make(chan struct{}), release: make(chan struct{})}
 	f := remoteFixtureForTest(t, runner)
 	delegate := func() (remoteAgentTask, error) {
@@ -232,6 +236,7 @@ func TestRemoteAgentSlowDiscoveryDoesNotBlockOtherDelegations(t *testing.T) {
 }
 
 func TestAgentMCPKeepsPermissionChoiceAndRequestSizeOutOfTheModelsHands(t *testing.T) {
+	t.Parallel()
 	runner := &fakeRunner{text: "MCP result"}
 	f := remoteFixtureForTest(t, runner)
 	m := newFederationCodeModeFixture(t, f)

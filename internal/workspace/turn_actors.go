@@ -16,6 +16,8 @@ func migrateTurnActorSchema(db *sql.DB) error {
 		return err
 	}
 	defer tx.Rollback()
+	// 每张表仅查询一次 table_info，避免重复扫描同一表的列定义。
+	tableColumns := map[string]map[string]bool{}
 	for _, column := range []struct{ table, name, definition string }{
 		{"turn_actors", "actor_kind", "TEXT NOT NULL DEFAULT 'user'"},
 		{"turn_actors", "source_path", "TEXT NOT NULL DEFAULT ''"},
@@ -25,33 +27,38 @@ func migrateTurnActorSchema(db *sql.DB) error {
 		{"kanban_steer_contexts", "alias_input_id", "TEXT NOT NULL DEFAULT ''"},
 		{"kanban_steer_contexts", "alias_turn_id", "TEXT NOT NULL DEFAULT ''"},
 	} {
-		rows, err := tx.Query(`PRAGMA table_info(` + column.table + `)`)
-		if err != nil {
-			return err
-		}
-		exists := false
-		for rows.Next() {
-			var index, notNull, primaryKey int
-			var name, kind string
-			var defaultValue any
-			if err = rows.Scan(&index, &name, &kind, &notNull, &defaultValue, &primaryKey); err != nil {
-				break
+		cols, loaded := tableColumns[column.table]
+		if !loaded {
+			rows, err := tx.Query(`PRAGMA table_info(` + column.table + `)`)
+			if err != nil {
+				return err
 			}
-			exists = exists || name == column.name
-		}
-		if err == nil {
-			err = rows.Err()
-		}
-		rows.Close()
-		if err != nil {
-			return err
+			cols = map[string]bool{}
+			for rows.Next() {
+				var index, notNull, primaryKey int
+				var name, kind string
+				var defaultValue any
+				if err = rows.Scan(&index, &name, &kind, &notNull, &defaultValue, &primaryKey); err != nil {
+					break
+				}
+				cols[name] = true
+			}
+			if err == nil {
+				err = rows.Err()
+			}
+			rows.Close()
+			if err != nil {
+				return err
+			}
+			tableColumns[column.table] = cols
 		}
 		// Existing identities and decisions retain their bindings. Old actions
 		// have no request summary; do not invent one during migration.
-		if !exists {
+		if !cols[column.name] {
 			if _, err = tx.Exec(`ALTER TABLE ` + column.table + ` ADD COLUMN ` + column.name + ` ` + column.definition); err != nil {
 				return err
 			}
+			cols[column.name] = true
 		}
 	}
 	if _, err := tx.Exec(nativePromptSchema); err != nil {

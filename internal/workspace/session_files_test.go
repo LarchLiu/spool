@@ -47,6 +47,7 @@ func writeSessionFile(t *testing.T, directory, path, body string) string {
 }
 
 func TestFileReadPathKeepsPOSIXDriveLikePaths(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX path semantics")
 	}
@@ -56,6 +57,7 @@ func TestFileReadPathKeepsPOSIXDriveLikePaths(t *testing.T) {
 }
 
 func TestFilePreviewsAcceptWindowsDriveLinks(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "windows" {
 		t.Skip("Windows filesystem required")
 	}
@@ -133,6 +135,7 @@ func TestFilePreviewsAcceptWindowsDriveLinks(t *testing.T) {
 }
 
 func TestSessionFilesFollowWorktreeAndProtectBoundaries(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	owner, member := testUser(t, s, "owner"), testUser(t, s, "member")
 	p := testProject(t, s, owner, member)
@@ -363,6 +366,7 @@ func TestSessionFilesFollowLatestNativeTurn(t *testing.T) {
 }
 
 func TestIssueSessionFilesReadExistingTaskProgress(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	u := testUser(t, s, "owner")
 	p := testProject(t, s, u)
@@ -401,6 +405,7 @@ func TestIssueSessionFilesReadExistingTaskProgress(t *testing.T) {
 }
 
 func TestSessionWorkspaceChoicesProtectProjectBoundaries(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	u := testUser(t, s, "owner")
 	p := testProject(t, s, u)

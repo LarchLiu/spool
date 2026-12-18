@@ -14,6 +14,7 @@ import (
 )
 
 func TestAgentCodeModeSeparatesLoginIngressAndSteering(t *testing.T) {
+	t.Parallel()
 	f := remoteFixtureForTest(t, &fakeRunner{})
 	m := newFederationCodeModeFixture(t, f)
 	other := f.identity
@@ -68,6 +69,7 @@ func TestAgentCodeModeSeparatesLoginIngressAndSteering(t *testing.T) {
 }
 
 func TestScopedCodeModeApprovalRequiresOriginatingActor(t *testing.T) {
+	t.Parallel()
 	f := remoteFixtureForTest(t, &fakeRunner{})
 	m := newFederationCodeModeFixture(t, f)
 	collaborator := testUser(t, f.a.store, "other-controller")
@@ -142,6 +144,7 @@ func TestScopedCodeModeApprovalRequiresOriginatingActor(t *testing.T) {
 }
 
 func TestCodeModePlanningRestrictionAppliesToCallsAndDiscovery(t *testing.T) {
+	t.Parallel()
 	f := remoteFixtureForTest(t, &fakeRunner{})
 	m := newFederationCodeModeFixture(t, f)
 	f.a.restrictAgentMCPWrites(m.config, m.turn)
@@ -158,6 +161,7 @@ func TestCodeModePlanningRestrictionAppliesToCallsAndDiscovery(t *testing.T) {
 }
 
 func TestAgentCodeModeMCPControlHandshakeAndMetadata(t *testing.T) {
+	t.Parallel()
 	f := remoteFixtureForTest(t, &fakeRunner{})
 	m := federationCodeModeFixture{remoteFixture: f}
 	config, err := f.a.prepareInactiveAgentMCP(f.identity, f.origin)
@@ -192,6 +196,7 @@ func TestAgentCodeModeMCPControlHandshakeAndMetadata(t *testing.T) {
 }
 
 func TestScopedChatApprovalsWaitAndKeepInvalidFormOpen(t *testing.T) {
+	t.Parallel()
 	f := remoteFixtureForTest(t, &fakeRunner{})
 	m := newFederationCodeModeFixture(t, f)
 	chat, _ := f.a.store.getSession(f.origin)
@@ -258,6 +263,7 @@ func TestScopedChatApprovalsWaitAndKeepInvalidFormOpen(t *testing.T) {
 }
 
 func TestAgentCodeModeClosingCancelsDetachedRequest(t *testing.T) {
+	t.Parallel()
 	f := remoteFixtureForTest(t, &fakeRunner{})
 	m := newFederationCodeModeFixture(t, f)
 	f.a.agentMCP.mu.Lock()

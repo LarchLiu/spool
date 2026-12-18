@@ -12,6 +12,7 @@ import (
 )
 
 func TestAgentDelegationWaitJoinsParallelChildren(t *testing.T) {
+	t.Parallel()
 	f := newDelegationWaitFixture(t, chatmodel.BackendCodex, false)
 	f.runner.children = 2
 	ctx, cancel := context.WithCancel(t.Context())
@@ -34,6 +35,7 @@ func TestAgentDelegationWaitJoinsParallelChildren(t *testing.T) {
 }
 
 func TestAgentDelegationWaitRechecksLogin(t *testing.T) {
+	t.Parallel()
 	f := newDelegationWaitFixture(t, chatmodel.BackendCodex, false)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -55,6 +57,7 @@ func TestAgentDelegationWaitRechecksLogin(t *testing.T) {
 }
 
 func TestAgentDelegationWaitRechecksCompletedTargetsBeforeDelivery(t *testing.T) {
+	t.Parallel()
 	for _, revoke := range []string{"target access", "remote route"} {
 		t.Run(revoke, func(t *testing.T) {
 			f := remoteFixtureForTest(t, &fakeRunner{text: "private completed result"})
@@ -139,6 +142,7 @@ func TestAgentDelegationWaitRechecksCompletedTargetsBeforeDelivery(t *testing.T)
 }
 
 func TestAgentDelegationWaitFailureDoesNotLeakAcrossTurns(t *testing.T) {
+	t.Parallel()
 	f := newDelegationWaitFixture(t, chatmodel.BackendCodex, false)
 	ctx, cancel := context.WithCancel(t.Context())
 	done := f.start(t, ctx)

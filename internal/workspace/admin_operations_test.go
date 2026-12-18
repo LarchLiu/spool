@@ -71,6 +71,7 @@ func awaitAdminCall(t *testing.T, done <-chan adminCallResult) adminCallResult {
 }
 
 func TestAdminOperationConcurrentRequestCoalescesApprovalAndEffect(t *testing.T) {
+	t.Parallel()
 	f := newAdminCodeModeFixture(t)
 	var effects atomic.Int32
 	f.service.ConfigureAdminHost(AdminHost{NotificationsSupported: true, NotificationsChanged: func(bool) {}, TestNotification: func(context.Context) error {
@@ -119,6 +120,7 @@ func TestAdminOperationConcurrentRequestCoalescesApprovalAndEffect(t *testing.T)
 }
 
 func TestAdminOperationStopUnwindsCoalescedApproval(t *testing.T) {
+	t.Parallel()
 	f := newAdminCodeModeFixture(t)
 	var effects atomic.Int32
 	f.service.ConfigureAdminHost(AdminHost{NotificationsSupported: true, NotificationsChanged: func(bool) {}, TestNotification: func(context.Context) error { effects.Add(1); return nil }})
@@ -156,6 +158,7 @@ func TestAdminOperationStopUnwindsCoalescedApproval(t *testing.T) {
 }
 
 func TestAdminOperationTransactionRecoversBeforeRevisionAndActiveChecks(t *testing.T) {
+	t.Parallel()
 	f := newAdminCodeModeFixture(t)
 	settings, err := f.service.adminSettings()
 	if err != nil {
@@ -231,6 +234,7 @@ func waitAdminTerminalAttempts(t *testing.T, f adminCodeModeFixture, want int) {
 }
 
 func TestAdminOperationTerminalRetriesDoNotRepeatEffect(t *testing.T) {
+	t.Parallel()
 	f := newAdminCodeModeFixture(t)
 	rejectAdminTerminalUpdates(t, f, 2, false)
 	var effects atomic.Int32
@@ -246,6 +250,7 @@ func TestAdminOperationTerminalRetriesDoNotRepeatEffect(t *testing.T) {
 }
 
 func TestAdminOperationTerminalExhaustionRecoversViaCapabilities(t *testing.T) {
+	t.Parallel()
 	for _, recovery := range []string{"operations.get", "operations.list", "new-request"} {
 		t.Run(recovery, func(t *testing.T) {
 			f := newAdminCodeModeFixture(t)
@@ -313,6 +318,7 @@ func TestAdminOperationTerminalExhaustionRecoversViaCapabilities(t *testing.T) {
 }
 
 func TestAdminOperationShutdownReportsUnpersistedTerminalSafely(t *testing.T) {
+	t.Parallel()
 	f := newAdminCodeModeFixture(t)
 	rejectAdminTerminalUpdates(t, f, 100, true)
 	f.service.ConfigureAdminHost(AdminHost{NotificationsSupported: true, NotificationsChanged: func(bool) {}, TestNotification: func(context.Context) error { return nil }})
@@ -339,6 +345,7 @@ func TestAdminOperationShutdownReportsUnpersistedTerminalSafely(t *testing.T) {
 }
 
 func TestAdminOperationShutdownFlushesExhaustedTerminal(t *testing.T) {
+	t.Parallel()
 	f := newAdminCodeModeFixture(t)
 	rejectAdminTerminalUpdates(t, f, 4, true)
 	f.service.ConfigureAdminHost(AdminHost{NotificationsSupported: true, NotificationsChanged: func(bool) {}, TestNotification: func(context.Context) error { return nil }})

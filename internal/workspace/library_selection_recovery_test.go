@@ -12,6 +12,7 @@ import (
 )
 
 func TestLibraryPermissionCatalogRecoversOversizedMCPSelection(t *testing.T) {
+	t.Parallel()
 	f := newQueueFixture(t, chatmodel.BackendCodex)
 	skill := library.Entry{Kind: library.KindSkill, Enabled: true, Skill: &library.Skill{Files: []library.File{{Path: "SKILL.md", Content: []byte("---\nname: recovery-skill\ndescription: Check recovery\n---\nPRIVATE_RECOVERY_SKILL\n")}}}}
 	bound := bindLibraryForTest(t, f.store, f.chat.ProjectID, skill)[0]
@@ -58,6 +59,7 @@ func TestLibraryPermissionCatalogRecoversOversizedMCPSelection(t *testing.T) {
 }
 
 func TestFederationPermissionsPrunesLargeLibraryBeforeWireLimit(t *testing.T) {
+	t.Parallel()
 	f := remoteFixtureForTest(t, &fakeRunner{})
 	for i := range 170 {
 		entry := runtimeMCPEntry(fmt.Sprintf("unbound-%03d", i))

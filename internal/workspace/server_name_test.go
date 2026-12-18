@@ -7,6 +7,7 @@ import (
 )
 
 func TestServerNameDefaultsAndNormalizesSavedNames(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	for _, body := range []string{`{"host":"127.0.0.1"}`, `{"server_name":""}`, `{"server_name":" \t "}`} {
 		if _, err := store.db.Exec(`INSERT INTO settings VALUES('server',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, body); err != nil {
@@ -29,6 +30,7 @@ func TestServerNameDefaultsAndNormalizesSavedNames(t *testing.T) {
 }
 
 func TestServerNameChangesReachConnectedClientsWithoutRestart(t *testing.T) {
+	t.Parallel()
 	service, settings := settingsService(t)
 	app := service.app
 	user := testUser(t, service.Store, "alice")

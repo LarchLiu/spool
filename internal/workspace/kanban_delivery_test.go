@@ -13,6 +13,7 @@ import (
 )
 
 func TestQueuedDeletedKanbanReferenceDoesNotBlockLaterMessages(t *testing.T) {
+	t.Parallel()
 	f := newQueueFixture(t, chatmodel.BackendCodex)
 	board := f.app.kanbanStore()
 	thread, err := board.SaveThread(f.chat.UserID, f.chat.ProjectID, kanban.Thread{Title: "Temporary card"})
@@ -49,6 +50,7 @@ func TestQueuedDeletedKanbanReferenceDoesNotBlockLaterMessages(t *testing.T) {
 }
 
 func TestKanbanSteeringReservesCapacityUntilConsumption(t *testing.T) {
+	t.Parallel()
 	s := testStore(t)
 	owner := testUser(t, s, "kanban-steer-reservation")
 	project := testProject(t, s, owner)

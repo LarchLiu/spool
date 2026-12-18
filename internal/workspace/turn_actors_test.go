@@ -22,6 +22,7 @@ func participantIDs(chat chatmodel.Session) []string {
 }
 
 func TestFederatedChatFollowupsKeepTheirSenders(t *testing.T) {
+	t.Parallel()
 	for _, backend := range []chatmodel.Backend{chatmodel.BackendCodex, chatmodel.BackendClaude} {
 		t.Run(string(backend), func(t *testing.T) {
 			store, source := testStore(t), testStore(t)
@@ -158,6 +159,7 @@ func TestTurnActorsSurviveRestartWithLegacyOwnerFallback(t *testing.T) {
 }
 
 func TestTurnActorsRecoverUnannouncedNativeTurnAndAuditActions(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	alice, bob := testUser(t, store, "alice"), testUser(t, store, "bob")
 	project := testProject(t, store, alice, bob)
@@ -218,6 +220,7 @@ func TestTurnActorsRecoverUnannouncedNativeTurnAndAuditActions(t *testing.T) {
 }
 
 func TestTurnActorRejectsClientSpoofing(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	alice := testUser(t, store, "alice")
 	project := testProject(t, store, alice)
@@ -239,6 +242,7 @@ func TestTurnActorRejectsClientSpoofing(t *testing.T) {
 }
 
 func TestTurnActorSchemaUpgradePreservesExistingMetadata(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	alice, bob := testUser(t, store, "alice"), testUser(t, store, "bob")
 	project := testProject(t, store, alice, bob)

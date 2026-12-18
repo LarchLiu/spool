@@ -183,6 +183,7 @@ func TestRelayEgressRollbackUsesLatestSavedAuthorization(t *testing.T) {
 }
 
 func TestRelayEgressRequiresDedicatedConsent(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	const origin = "https://relay.example.test"
 	_, err := store.db.Exec(`INSERT INTO settings(key,value) VALUES('server',?)`, `{"relay_url":"https://relay.example.test","relay_enabled":true,"relay_egress_enabled":true}`)

@@ -21,6 +21,7 @@ import (
 )
 
 func TestAntigravityReplyForkModesBeforePagination(t *testing.T) {
+	t.Parallel()
 	for _, subagents := range []bool{false, true} {
 		for _, replies := range []bool{false, true} {
 			history := agent.AntigravityHistory{Status: "complete", InvokedSubagents: subagents, Turns: []chatmodel.Turn{

@@ -14,6 +14,7 @@ import (
 )
 
 func TestProviderOnlyHistoryHidesEmptyTurnsButKeepsAutomaticOutput(t *testing.T) {
+	t.Parallel()
 	raw := strings.Join([]string{
 		`{"type":"event_msg","payload":{"type":"task_started","turn_id":"first"}}`,
 		`{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Real prompt"}]}}`,
@@ -95,6 +96,7 @@ func (r *compactingFailureRunner) Run(_ context.Context, _ agent.AgentRequest, e
 }
 
 func TestFailedCompactionClearsRuntimeAndCompletedState(t *testing.T) {
+	t.Parallel()
 	store := testStore(t)
 	chat, _ := store.createSession("", "", chatmodel.BackendCodex)
 	app := NewApp(store, &compactingFailureRunner{}, "", "")

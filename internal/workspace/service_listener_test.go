@@ -115,6 +115,7 @@ func TestReservedServiceListenersStayBoundUntilStartup(t *testing.T) {
 }
 
 func TestUnusedServicePortReservationIsCleanedUp(t *testing.T) {
+	t.Parallel()
 	var reserved net.Listener
 	t.Run("unused", func(t *testing.T) {
 		service, settings := settingsService(t)
@@ -155,6 +156,7 @@ func TestServiceListenerImmediateCloseReleasesPort(t *testing.T) {
 }
 
 func TestServiceListenerPreservesPrivateDesktopIdentity(t *testing.T) {
+	t.Parallel()
 	private, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -195,6 +197,7 @@ func TestServiceListenerPreservesPrivateDesktopIdentity(t *testing.T) {
 }
 
 func TestServiceListenerClosedServerDoesNotBlockStartup(t *testing.T) {
+	t.Parallel()
 	service := &Service{}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

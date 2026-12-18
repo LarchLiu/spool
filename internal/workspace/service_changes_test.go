@@ -100,6 +100,7 @@ func TestApplyWebChangesKeepsDesktopTailnetAndActiveWork(t *testing.T) {
 }
 
 func TestCancelServiceChangesRestoresOnlySelectedFields(t *testing.T) {
+	t.Parallel()
 	service, original := settingsService(t)
 	next := original
 	next.Port = reserveServicePort(t, service, next.Host)
@@ -273,6 +274,7 @@ func TestFailedWebApplyRestoresOldListenerWithoutStoppingCore(t *testing.T) {
 }
 
 func TestApplyTailnetChangesKeepsWebAndCoreAndSerializesNodes(t *testing.T) {
+	t.Parallel()
 	service, settings := settingsService(t)
 	first, second := newTestTailnetConnection(t), newTestTailnetConnection(t)
 	opens := 0
@@ -596,6 +598,7 @@ func TestFailedRelayApplyRestoresPreviousConnection(t *testing.T) {
 }
 
 func TestCancelTailnetActivationAfterRegistration(t *testing.T) {
+	t.Parallel()
 	service, settings := settingsService(t)
 	enableTestTailnet(t, service, settings, func(ctx context.Context, _ string, _ tailnet.Options, report func(tailnet.Status)) (tailnetConnection, error) {
 		report(tailnet.Status{State: "NeedsLogin"})

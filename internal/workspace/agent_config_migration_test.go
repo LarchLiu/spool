@@ -9,6 +9,7 @@ import (
 )
 
 func TestAgentConfigMigrationPreservesSelections(t *testing.T) {
+	t.Parallel()
 	for _, layout := range []string{"new", "legacy", "both"} {
 		t.Run(layout, func(t *testing.T) {
 			root := t.TempDir()
@@ -86,6 +87,7 @@ func TestAgentConfigMigrationPreservesSelections(t *testing.T) {
 }
 
 func TestAgentConfigMigrationConflictRollsBack(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	s, err := OpenStore(root)
 	if err != nil {
