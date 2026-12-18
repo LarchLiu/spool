@@ -9,9 +9,9 @@ import org.json.JSONObject;
 
 /** The same catalog, parsing and suggestion order as Web slash-commands.ts. */
 final class NativeSlashCommand {
-    final String name, displayName, description, argumentHint, kind, scope, pluginId;
+    final String name, displayName, description, argumentHint, argumentPolicy, kind, scope, pluginId;
     final boolean local, enabled, next;
-    private final boolean nativePlan;
+    private final boolean nativeControl;
     private final String localIcon;
     private String localSource = "";
     final List<String> aliases = new ArrayList<>();
@@ -19,10 +19,11 @@ final class NativeSlashCommand {
     NativeSlashCommand(JSONObject value) { this(value, false); }
 
     private NativeSlashCommand(JSONObject value, boolean nativeControls) {
-        nativePlan = nativeControls && "control".equals(value.optString("kind")) && "native".equals(value.optString("scope")) && value.optBoolean("builtin");
-        local = false; enabled = true; next = !nativePlan && value.optString("name").equals("wiki"); localIcon = "";
+        nativeControl = nativeControls && "control".equals(value.optString("kind")) && "native".equals(value.optString("scope")) && value.optBoolean("builtin");
+        local = false; enabled = true; next = !nativeControl && value.optString("name").equals("wiki"); localIcon = "";
         name = value.optString("name"); displayName = value.optString("displayName");
         description = value.optString("description"); argumentHint = value.optString("argumentHint");
+        argumentPolicy = value.optString("argumentPolicy");
         kind = value.optString("kind"); scope = value.optString("scope"); pluginId = value.optString("pluginId");
         JSONArray values = value.optJSONArray("aliases");
         if (values != null) for (int i = 0; i < values.length(); i++) aliases.add(values.optString(i));
@@ -30,8 +31,8 @@ final class NativeSlashCommand {
 
     NativeSlashCommand(String name, String title, String detail, String icon, boolean enabled, boolean next) {
         this.name = name; displayName = title; description = detail; localIcon = icon;
-        this.enabled = enabled; this.next = next; local = true; nativePlan = false;
-        argumentHint = scope = pluginId = ""; kind = "client";
+        this.enabled = enabled; this.next = next; local = true; nativeControl = false;
+        argumentHint = argumentPolicy = scope = pluginId = ""; kind = "client";
     }
 
     NativeSlashCommand(String name, String title, String detail, String icon, boolean enabled, boolean next, String source) {
@@ -47,9 +48,55 @@ final class NativeSlashCommand {
             if (value == null) continue;
             String name = value.optString("name");
             NativeSlashCommand command = new NativeSlashCommand(value, nativeControls);
-            if (!name.isEmpty() && (command.nativePlan || !name.equalsIgnoreCase("mcp"))) commands.add(command);
+            if (!name.isEmpty() && (command.nativeControl || !name.equalsIgnoreCase("mcp"))) commands.add(command);
         }
         return commands;
+    }
+
+    static boolean supportedPolicy(String policy) {
+        return "optional_off".equals(policy) || "optional_token".equals(policy) || "required_text".equals(policy);
+    }
+
+    private boolean isNativePlan() {
+        return nativeControl && (argumentPolicy.isEmpty() || "optional_off".equals(argumentPolicy));
+    }
+
+    private static String stripLeadingHorizontalSpace(String value) {
+        int start = 0;
+        while (start < value.length() && (value.charAt(start) == ' ' || value.charAt(start) == '\t')) start++;
+        return value.substring(start);
+    }
+
+    String validateNativeControl(String message, Input slash) {
+        String trimmed = NativeGoalCommand.trim(message);
+        String rawInput = trimmed.length() > slash.name.length() + 1 ? trimmed.substring(slash.name.length() + 1) : "";
+        String policy = argumentPolicy.isEmpty() ? "optional_off" : argumentPolicy;
+        if ("optional_off".equals(policy)) {
+            if (!rawInput.isEmpty() && ((rawInput.charAt(0) != ' ' && rawInput.charAt(0) != '\t')
+                    || !stripLeadingHorizontalSpace(rawInput).equals("off"))) {
+                return "DSH plan mode only supports no argument or off.";
+            }
+            return "";
+        }
+        if ("optional_token".equals(policy)) {
+            if (message.indexOf('\r') >= 0 || message.indexOf('\n') >= 0) {
+                return "This command accepts at most one argument.";
+            }
+            if (!rawInput.isEmpty() && rawInput.charAt(0) != ' ' && rawInput.charAt(0) != '\t') {
+                return "This command accepts at most one argument.";
+            }
+            // 预设 key 可以包含内部空白，具体有效值交给服务端的原生目录验证。
+            return "";
+        }
+        if ("required_text".equals(policy)) {
+            if (rawInput.isEmpty()) return "This command requires an argument.";
+            char first = rawInput.charAt(0);
+            if ((first != ' ' && first != '\t' && first != '\r' && first != '\n') || slash.arguments.isEmpty()) {
+                return "This command requires an argument.";
+            }
+            return "";
+        }
+        return "This command's argument policy is unsupported.";
     }
 
     static final class Input {
@@ -115,7 +162,11 @@ final class NativeSlashCommand {
 
     String title(NativeUi ui) {
         if (local) return displayName;
-        if (nativePlan) return ui.t("Plan mode");
+        if (nativeControl) {
+            if (isNativePlan()) return ui.t("Plan mode");
+            String fallback = name.equals("permission") ? "Permission preset" : name.equals("feedback") ? "Feedback" : "/" + name;
+            return ui.t(displayName.isEmpty() ? fallback : displayName);
+        }
         if (NativeWikiCommands.wiki(name)) return ui.t(displayName);
         if (skill()) return displayName.isEmpty() ? name : displayName;
         switch (name) {
@@ -127,9 +178,16 @@ final class NativeSlashCommand {
             default: return "/" + name;
         }
     }
+    String usage(NativeUi ui) {
+        return "/" + name + (argumentHint.isEmpty() ? "" : " " + (nativeControl ? ui.t(argumentHint) : argumentHint));
+    }
     String detail(NativeUi ui) {
         if (local) return description;
-        if (nativePlan) return "/" + name + (argumentHint.isEmpty() ? "" : " " + argumentHint) + " · " + ui.t("Turn plan mode on");
+        if (nativeControl) {
+            String usage = usage(ui);
+            if (isNativePlan()) return usage + " · " + ui.t("Turn plan mode on");
+            return description.isEmpty() ? usage : usage + " · " + ui.t(description);
+        }
         if (NativeWikiCommands.wiki(name)) return ui.t(description);
         if (!skill()) switch (name) {
             case "goal": return ui.t("Set a goal to keep pursuing");
@@ -156,7 +214,10 @@ final class NativeSlashCommand {
     }
     String icon() {
         if (local) return localIcon;
-        if (nativePlan) return "lightbulb";
+        if (nativeControl) {
+            if (isNativePlan()) return "lightbulb";
+            return "optional_token".equals(argumentPolicy) ? "shield-check" : "command-terminal";
+        }
         if (NativeWikiCommands.wiki(name)) return "book-open";
         if (skill()) return "package";
         switch (name) {

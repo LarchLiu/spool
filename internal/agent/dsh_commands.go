@@ -15,16 +15,72 @@ import (
 	chatmodel "spool/internal/model"
 )
 
-const dshPlanDefinition = "@deepseek-ai/dsh-plan-mode"
-const dshCommandCacheLimit = 128
+const (
+	dshPlanDefinition       = "@deepseek-ai/dsh-plan-mode"
+	dshPermissionDefinition = "@deepseek-ai/dsh-permission-presets"
+	dshFeedbackDefinition   = "@deepseek-ai/dsh-command-feedback"
+	dshCommandCacheLimit    = 128
+
+	dshArgPolicyOptionalOff   = "optional_off"
+	dshArgPolicyOptionalToken = "optional_token"
+	dshArgPolicyRequiredText  = "required_text"
+)
 
 var dshSkillName = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*$`)
 var dshNativeCommandName = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)
 
 // DSHCommandResult 是已由真实原生日志确认的控制结果，不创建模型回合。
 type DSHCommandResult struct {
-	Text      string
-	CommandID string
+	Text                  string
+	CommandID             string
+	AgentState            *chatmodel.AgentState
+	PermissionUpdated     bool
+	PermissionValue       string
+	PermissionPersistable bool
+}
+
+type dshCommandSpec struct {
+	definitionID   string
+	displayName    string
+	argumentHint   string
+	argumentPolicy string
+	aliases        []string
+	recordInput    bool
+	refreshState   bool
+}
+
+var dshVerifiedCommands = []dshCommandSpec{
+	{
+		definitionID:   dshPlanDefinition,
+		argumentHint:   "[off]",
+		argumentPolicy: dshArgPolicyOptionalOff,
+		aliases:        []string{"plan", "计划"},
+		recordInput:    true,
+	},
+	{
+		definitionID:   dshPermissionDefinition,
+		displayName:    "Permission preset",
+		argumentHint:   "[preset]",
+		argumentPolicy: dshArgPolicyOptionalToken,
+		recordInput:    true,
+		refreshState:   true,
+	},
+	{
+		definitionID:   dshFeedbackDefinition,
+		displayName:    "Feedback",
+		argumentHint:   "<text>",
+		argumentPolicy: dshArgPolicyRequiredText,
+		recordInput:    false,
+	},
+}
+
+func dshCommandSpecFor(definitionID string) (dshCommandSpec, bool) {
+	for _, spec := range dshVerifiedCommands {
+		if spec.definitionID == definitionID {
+			return spec, true
+		}
+	}
+	return dshCommandSpec{}, false
 }
 
 type dshCommandDescriptor struct {
@@ -164,6 +220,9 @@ func dshReadSkills(ctx context.Context, c *dshClient, id string) ([]dshSkillDesc
 	return result.Skills, nil
 }
 
+// ErrDSHCommandRejected 表示命令在调用原生 commands/execute 前已被拒绝，未发生原生写入。
+var ErrDSHCommandRejected = errors.New("DSH native command rejected before execution")
+
 // 别名只映射固定内置身份；任何 exact scoped name 都优先于别名。
 func dshResolveCommand(descriptors []dshCommandDescriptor, name string) (*dshCommandDescriptor, error) {
 	for i := range descriptors {
@@ -171,12 +230,24 @@ func dshResolveCommand(descriptors []dshCommandDescriptor, name string) (*dshCom
 			return &descriptors[i], nil
 		}
 	}
-	if name != "plan" && name != "计划" {
+	var definitionID string
+	for _, spec := range dshVerifiedCommands {
+		for _, alias := range spec.aliases {
+			if alias == name {
+				definitionID = spec.definitionID
+				break
+			}
+		}
+		if definitionID != "" {
+			break
+		}
+	}
+	if definitionID == "" {
 		return nil, nil
 	}
 	var found *dshCommandDescriptor
 	for i := range descriptors {
-		if descriptors[i].DefinitionID == dshPlanDefinition {
+		if descriptors[i].DefinitionID == definitionID {
 			if found != nil {
 				return nil, errors.New("DSH builtin command alias is ambiguous")
 			}
@@ -199,7 +270,8 @@ func dshReservedSkill(name string) bool {
 func dshDirectory(descriptors []dshCommandDescriptor, skills []dshSkillDescriptor) []chatmodel.SlashCommand {
 	commands := []chatmodel.SlashCommand{}
 	for _, descriptor := range descriptors {
-		if descriptor.DefinitionID != dshPlanDefinition || !dshNativeCommandName.MatchString(descriptor.Name) {
+		spec, ok := dshCommandSpecFor(descriptor.DefinitionID)
+		if !ok || !dshNativeCommandName.MatchString(descriptor.Name) {
 			continue
 		}
 		ambiguous := false
@@ -209,8 +281,18 @@ func dshDirectory(descriptors []dshCommandDescriptor, skills []dshSkillDescripto
 		if ambiguous {
 			continue
 		}
-		command := chatmodel.SlashCommand{Name: descriptor.Name, NativeName: descriptor.Name, Description: descriptor.Description, ArgumentHint: "[off]", Builtin: true, Kind: "control", Scope: "native"}
-		for _, alias := range []string{"plan", "计划"} {
+		command := chatmodel.SlashCommand{
+			Name:           descriptor.Name,
+			DisplayName:    spec.displayName,
+			NativeName:     descriptor.Name,
+			Description:    descriptor.Description,
+			ArgumentHint:   spec.argumentHint,
+			ArgumentPolicy: spec.argumentPolicy,
+			Builtin:        true,
+			Kind:           "control",
+			Scope:          "native",
+		}
+		for _, alias := range spec.aliases {
 			resolved, err := dshResolveCommand(descriptors, alias)
 			conflict := false
 			for _, skill := range skills {
@@ -472,32 +554,115 @@ type dshNativeCommandResult struct {
 	SourceEventSeq *int64  `json:"sourceEventSeq,omitempty"`
 }
 
-func dshControlLine(line string, descriptors []dshCommandDescriptor, skills []dshSkillDescriptor) (string, string, error) {
-	input := chatmodel.ParseSlashCommand(line)
-	if input == nil || len(line) > 8192 || !utf8.ValidString(line) || strings.ContainsAny(line, "\x00\r\n") || line != strings.TrimSpace(line) || input.Arguments != "" && input.Arguments != "off" {
-		return "", "", errors.New("DSH supports only /plan or /plan off without attachments")
+func dshValidateControlArgs(spec dshCommandSpec, rawInput string) (bool, error) {
+	switch spec.argumentPolicy {
+	case dshArgPolicyOptionalOff:
+		if strings.ContainsAny(rawInput, "\r\n") {
+			return false, fmt.Errorf("%w: DSH supports only /plan or /plan off without attachments", ErrDSHCommandRejected)
+		}
+		if rawInput == "" {
+			return false, nil
+		}
+		if rawInput[0] != ' ' && rawInput[0] != '\t' || strings.TrimLeft(rawInput, " \t") != "off" {
+			return false, fmt.Errorf("%w: DSH requires native command separators and the exact off argument", ErrDSHCommandRejected)
+		}
+		return true, nil
+	case dshArgPolicyOptionalToken:
+		if strings.ContainsAny(rawInput, "\r\n") {
+			return false, fmt.Errorf("%w: DSH command accepts at most one single-line argument", ErrDSHCommandRejected)
+		}
+		if rawInput == "" {
+			return false, nil
+		}
+		if rawInput[0] != ' ' && rawInput[0] != '\t' {
+			return false, fmt.Errorf("%w: DSH requires native command separators", ErrDSHCommandRejected)
+		}
+		// preset 是完整名称，不按内部空白拆分；有效性由实时原生目录确认。
+		return strings.TrimSpace(rawInput) != "", nil
+	case dshArgPolicyRequiredText:
+		if rawInput == "" {
+			return false, fmt.Errorf("%w: DSH command requires an argument", ErrDSHCommandRejected)
+		}
+		if rawInput[0] != ' ' && rawInput[0] != '\t' && rawInput[0] != '\n' && rawInput[0] != '\r' {
+			return false, fmt.Errorf("%w: DSH requires native command separators", ErrDSHCommandRejected)
+		}
+		if strings.TrimSpace(rawInput) == "" {
+			return false, fmt.Errorf("%w: DSH command requires an argument", ErrDSHCommandRejected)
+		}
+		return true, nil
+	default:
+		return false, fmt.Errorf("%w: DSH command argument policy is unsupported", ErrDSHCommandRejected)
 	}
-	rawInput := line[len(input.Name)+1:]
-	if rawInput != "" && strings.TrimLeft(rawInput, " \t") != "off" {
-		return "", "", errors.New("DSH requires native command separators and the exact off argument")
+}
+
+func dshControlLine(line string, descriptors []dshCommandDescriptor, skills []dshSkillDescriptor) (string, string, dshCommandSpec, bool, error) {
+	input := chatmodel.ParseSlashCommand(line)
+	if input == nil || len(line) > 8192 || !utf8.ValidString(line) || strings.ContainsRune(line, '\x00') || line != strings.TrimSpace(line) {
+		return "", "", dshCommandSpec{}, false, fmt.Errorf("%w: invalid DSH native command", ErrDSHCommandRejected)
 	}
 	descriptor, err := dshResolveCommand(descriptors, input.Name)
 	if err != nil {
-		return "", "", err
+		return "", "", dshCommandSpec{}, false, fmt.Errorf("%w: %v", ErrDSHCommandRejected, err)
 	}
-	if descriptor == nil || descriptor.DefinitionID != dshPlanDefinition {
-		return "", "", errors.New("DSH command producer is unsupported or no longer available")
+	if descriptor == nil {
+		return "", "", dshCommandSpec{}, false, fmt.Errorf("%w: DSH command producer is unsupported or no longer available", ErrDSHCommandRejected)
+	}
+	spec, ok := dshCommandSpecFor(descriptor.DefinitionID)
+	if !ok {
+		return "", "", dshCommandSpec{}, false, fmt.Errorf("%w: DSH command producer is unsupported or no longer available", ErrDSHCommandRejected)
 	}
 	for _, skill := range skills {
 		if skill.Name == input.Name || skill.Name == descriptor.Name {
-			return "", "", errors.New("DSH command and native Skill names are ambiguous")
+			return "", "", dshCommandSpec{}, false, fmt.Errorf("%w: DSH command and native Skill names are ambiguous", ErrDSHCommandRejected)
 		}
 	}
 	// 原生 parser 仅接受 ASCII 名称，别名替换只改 token，保留参数原文。
 	if !dshNativeCommandName.MatchString(descriptor.Name) {
-		return "", "", errors.New("DSH command has an unsupported native name")
+		return "", "", dshCommandSpec{}, false, fmt.Errorf("%w: DSH command has an unsupported native name", ErrDSHCommandRejected)
 	}
-	return "/" + descriptor.Name + line[len(input.Name)+1:], descriptor.Name, nil
+	rawInput := line[len(input.Name)+1:]
+	hasArgs, err := dshValidateControlArgs(spec, rawInput)
+	if err != nil {
+		return "", "", dshCommandSpec{}, false, err
+	}
+	return "/" + descriptor.Name + rawInput, descriptor.Name, spec, hasArgs, nil
+}
+
+func dshValidatePermissionPreset(ctx context.Context, c *dshClient, preset string) error {
+	var catalog dshPermissionCatalog
+	if err := c.call(ctx, "permissionPresets/catalog", map[string]any{}, &catalog); err != nil {
+		return err
+	}
+	for _, option := range catalog.Options {
+		if option.Value == preset && option.Value != "custom" {
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: DSH permission preset is unavailable", ErrDSHCommandRejected)
+}
+
+// 公共回执不得透传原生 session ID 或宿主匿名身份。
+func dshPublicCommandText(spec dshCommandSpec, nativeSessionID string, receipt dshNativeCommandResult) string {
+	raw := ""
+	if receipt.Text != nil {
+		raw = *receipt.Text
+	}
+	if spec.definitionID == dshFeedbackDefinition {
+		if receipt.Kind == "success" {
+			return "Feedback recorded for this session."
+		}
+		if raw == "" || nativeSessionID != "" && strings.Contains(raw, nativeSessionID) || strings.Contains(strings.ToLower(raw), "anonymous user") {
+			return "Feedback could not be recorded."
+		}
+		return raw
+	}
+	if nativeSessionID != "" && strings.Contains(raw, nativeSessionID) {
+		if receipt.Kind == "error" {
+			return "DSH command failed."
+		}
+		return "DSH command completed."
+	}
+	return raw
 }
 
 func (r *DSHRunner) Command(ctx context.Context, q AgentRequest, command string) (result DSHCommandResult, err error) {
@@ -507,11 +672,15 @@ func (r *DSHRunner) Command(ctx context.Context, q AgentRequest, command string)
 	}
 	defer lease.release()
 	ctx, h := lease.ctx, lease.host
-	stream, _, err := r.prepare(ctx, q, lease.chat, h.client)
+	stream, _, err := r.activateSession(ctx, q, lease.chat, h.client)
 	if err != nil {
 		return result, err
 	}
 	defer stream.close()
+	r.mu.Lock()
+	lease.chat.state.Status = "ready"
+	lease.chat.state.Connected = true
+	r.mu.Unlock()
 	if err = lease.check(ctx, false); err != nil {
 		return result, err
 	}
@@ -523,9 +692,15 @@ func (r *DSHRunner) Command(ctx context.Context, q AgentRequest, command string)
 	if err != nil {
 		return result, err
 	}
-	line, name, err := dshControlLine(command, descriptors, skills)
+	line, name, spec, hasArgs, err := dshControlLine(command, descriptors, skills)
 	if err != nil {
 		return result, err
+	}
+	permissionWrite := spec.definitionID == dshPermissionDefinition && hasArgs
+	if permissionWrite {
+		if err = dshValidatePermissionPreset(ctx, h.client, strings.TrimSpace(line[len(name)+1:])); err != nil {
+			return result, err
+		}
 	}
 	if err = lease.check(ctx, false); err != nil {
 		return result, err
@@ -540,6 +715,26 @@ func (r *DSHRunner) Command(ctx context.Context, q AgentRequest, command string)
 	if err = q.checkBeforeTranscript(ctx); err != nil {
 		return result, err
 	}
+	if permissionWrite {
+		// 原生写入可能部分成功或结果未知；先失效旧覆盖，禁止后续消息重放它。
+		if q.ReconcileConfig != nil {
+			if err = q.ReconcileConfig(ctx, []string{"permission"}); err != nil {
+				return result, err
+			}
+		}
+		if err = lease.check(ctx, false); err != nil {
+			return result, err
+		}
+		if err = dshCommandIdle(ctx, h.client, q.NativeSessionID, true); err != nil {
+			return result, err
+		}
+		if err = q.checkBeforeTranscript(ctx); err != nil {
+			return result, err
+		}
+		r.mu.Lock()
+		lease.chat.state = chatmodel.AgentState{NativeSessionID: q.NativeSessionID, Status: "not_prepared", Connected: true, Capabilities: dshCapabilities(), ConfigOptions: []chatmodel.AgentConfigOption{}}
+		r.mu.Unlock()
+	}
 	var receipt struct {
 		CommandID string                 `json:"commandId"`
 		Result    dshNativeCommandResult `json:"result"`
@@ -552,14 +747,27 @@ func (r *DSHRunner) Command(ctx context.Context, q AgentRequest, command string)
 	if !validDSHID(receipt.CommandID) || receipt.Result.Kind != "success" && receipt.Result.Kind != "error" || receipt.Result.Kind == "error" && receipt.Result.Text == nil || receipt.Result.SourceEventSeq != nil && (*receipt.Result.SourceEventSeq < 0 || *receipt.Result.SourceEventSeq > dshMaxSafeInteger) {
 		return result, errors.New("DSH command result is unconfirmed; command was not retried")
 	}
-	if err = dshConfirmCommand(ctx, h.client, q.NativeSessionID, before.Cursor, name, line, receipt.CommandID, receipt.Result); err != nil {
+	if err = dshConfirmCommand(ctx, h.client, q.NativeSessionID, before.Cursor, name, line, receipt.CommandID, spec.recordInput, receipt.Result); err != nil {
 		return result, err
+	}
+	result.Text = dshPublicCommandText(spec, q.NativeSessionID, receipt.Result)
+	if spec.refreshState {
+		options, permission, readErr := dshReadSessionOptions(ctx, h.client, q.NativeSessionID)
+		if readErr != nil {
+			return result, readErr
+		}
+		r.mu.Lock()
+		lease.chat.state = chatmodel.AgentState{NativeSessionID: q.NativeSessionID, Status: "ready", Connected: true, Capabilities: dshCapabilities(), ConfigOptions: options}
+		r.mu.Unlock()
+		result.AgentState = r.Snapshot(q.ChatID)
+		if receipt.Result.Kind == "success" && hasArgs {
+			result.PermissionUpdated = true
+			result.PermissionValue = permission
+			result.PermissionPersistable = dshConfigAccepts(options, "permission", permission)
+		}
 	}
 	if err = lease.check(ctx, false); err != nil {
 		return result, err
-	}
-	if receipt.Result.Text != nil {
-		result.Text = *receipt.Result.Text
 	}
 	if receipt.Result.Kind == "error" {
 		return result, fmt.Errorf("DSH command failed: %s", result.Text)
@@ -568,7 +776,7 @@ func (r *DSHRunner) Command(ctx context.Context, q AgentRequest, command string)
 }
 
 // appendLogOnly 可能延迟落盘；有限回读关联真实 run/done，不使用旧游标相等检查。
-func dshConfirmCommand(ctx context.Context, c *dshClient, id string, before int64, name, line, commandID string, expected dshNativeCommandResult) error {
+func dshConfirmCommand(ctx context.Context, c *dshClient, id string, before int64, name, line, commandID string, recordInput bool, expected dshNativeCommandResult) error {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	ticker := time.NewTicker(50 * time.Millisecond)
@@ -600,7 +808,11 @@ func dshConfirmCommand(ctx context.Context, c *dshClient, id string, before int6
 				continue
 			}
 			if record.Event.Type == "command/run" {
-				if run >= 0 || data.Name != name || data.Args != nil && *data.Args != line[len(name)+1:] {
+				argsMatch := data.Args == nil
+				if recordInput {
+					argsMatch = data.Args != nil && *data.Args == line[len(name)+1:]
+				}
+				if run >= 0 || data.Name != name || !argsMatch {
 					return errors.New("DSH command run does not match the submitted command")
 				}
 				run = record.Event.Seq

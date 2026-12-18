@@ -101,14 +101,19 @@ func TestDSHInstalledCommandsHTTP(t *testing.T) {
 		t.Fatal("客户端缺少原生来源身份")
 	}
 	request("GET", path, "", &catalog)
-	found := false
+	found := map[string]chatmodel.SlashCommand{}
 	for _, command := range catalog.Commands {
-		found = found || command.Name == "plan" && command.Kind == "control" && command.Scope == "native" && command.Builtin && command.ArgumentHint == "[off]"
+		if command.Kind == "control" && command.Scope == "native" && command.Builtin {
+			found[command.Name] = command
+		}
 	}
-	if catalog.CommandsReady == nil || !*catalog.CommandsReady || !found {
-		t.Fatal("真实 HTTP 目录未发布可供客户端展示的 /plan")
+	if catalog.CommandsReady == nil || !*catalog.CommandsReady ||
+		found["plan"].ArgumentHint != "[off]" || found["plan"].ArgumentPolicy != "optional_off" ||
+		found["permission"].ArgumentHint != "[preset]" || found["permission"].ArgumentPolicy != "optional_token" ||
+		found["feedback"].ArgumentHint != "<text>" || found["feedback"].ArgumentPolicy != "required_text" {
+		t.Fatalf("真实 HTTP 目录未发布已核实命令: ready=%v commands=%+v", catalog.CommandsReady, catalog.Commands)
 	}
-	t.Log("真实 /permissions 已返回 ready=true、/plan [off]、native control")
+	t.Log("真实 /permissions 已返回 ready=true 及 /plan、/permission、/feedback")
 	for _, line := range []string{"/plan", "/plan off"} {
 		body, err := json.Marshal(map[string]string{"command": line})
 		if err != nil {
@@ -124,6 +129,38 @@ func TestDSHInstalledCommandsHTTP(t *testing.T) {
 		}
 		t.Logf("真实 HTTP %s: %s", line, result.Message)
 	}
+	var permResult struct {
+		Message    string                `json:"message"`
+		CommandID  string                `json:"command_id"`
+		AgentState *chatmodel.AgentState `json:"agent_state"`
+	}
+	request("POST", "/api/chats/"+chat.ID+"/commands", `{"command":"/permission read-only"}`, &permResult)
+	if permResult.CommandID == "" || permResult.AgentState == nil {
+		t.Fatalf("真实 HTTP /permission 缺少回读状态: %+v", permResult)
+	}
+	permSynced := false
+	for _, opt := range permResult.AgentState.ConfigOptions {
+		if opt.ID == "permission" && opt.CurrentValue == "read-only" {
+			permSynced = true
+		}
+	}
+	if !permSynced {
+		t.Fatalf("真实 HTTP /permission 响应未同步权限: %+v", permResult.AgentState.ConfigOptions)
+	}
+	savedChoices, err := s.agentConfigChoices(chat.ID)
+	if err != nil || string(savedChoices["permission"]) != `"read-only"` {
+		t.Fatalf("真实 HTTP /permission 未同步 agent_chat_config: choices=%v err=%v", savedChoices, err)
+	}
+	t.Logf("真实 HTTP /permission read-only: %s", permResult.Message)
+	var fbResult struct {
+		Message   string `json:"message"`
+		CommandID string `json:"command_id"`
+	}
+	request("POST", "/api/chats/"+chat.ID+"/commands", `{"command":"/feedback isolated http note"}`, &fbResult)
+	if fbResult.CommandID == "" || fbResult.Message != "Feedback recorded for this session." {
+		t.Fatalf("真实 HTTP /feedback 失败或未脱敏: %+v", fbResult)
+	}
+	t.Logf("真实 HTTP /feedback: %s", fbResult.Message)
 	request("GET", "/api/chats/"+chat.ID, "", &connected)
 	var actors int
 	if err := s.db.QueryRow(`SELECT COUNT(*) FROM turn_actors WHERE session_id=?`, chat.ID).Scan(&actors); err != nil || actors != 0 || len(connected.Turns) != 0 {
@@ -133,14 +170,15 @@ func TestDSHInstalledCommandsHTTP(t *testing.T) {
 
 type workspaceDSHCommandRunner struct {
 	workspaceDSHSessionsRunner
-	commandMu     sync.Mutex
-	catalogReads  int
-	commands      []string
-	validations   []string
-	prompts       []string
-	catalogErr    error
-	commandsReady bool
-	afterCommand  func()
+	commandMu      sync.Mutex
+	catalogReads   int
+	commands       []string
+	validations    []string
+	prompts        []string
+	catalogErr     error
+	commandsReady  bool
+	afterCommand   func()
+	commandHandler func(context.Context, agent.AgentRequest, string) (agent.DSHCommandResult, error)
 }
 
 func (r *workspaceDSHCommandRunner) DSHCommands(ctx context.Context, q agent.AgentRequest) ([]chatmodel.SlashCommand, bool, error) {
@@ -157,8 +195,20 @@ func (r *workspaceDSHCommandRunner) DSHCommand(ctx context.Context, q agent.Agen
 	if err := q.BeforeTranscript(ctx); err != nil {
 		return agent.DSHCommandResult{}, err
 	}
+	if r.commandHandler != nil {
+		r.commandMu.Lock()
+		r.commands = append(r.commands, command)
+		handler := r.commandHandler
+		after := r.afterCommand
+		r.commandMu.Unlock()
+		res, err := handler(ctx, q, command)
+		if after != nil {
+			after()
+		}
+		return res, err
+	}
 	if command != "/plan" && command != "/plan off" {
-		return agent.DSHCommandResult{}, errors.New("unsupported command")
+		return agent.DSHCommandResult{}, agent.ErrDSHCommandRejected
 	}
 	if q.MCP != nil || q.Prompt != "" || len(q.Library.Skills) != 0 || len(q.Library.MCPs) != 0 {
 		return agent.DSHCommandResult{}, errors.New("unexpected injected configuration")
@@ -458,4 +508,85 @@ func TestDSHCommandsBusyAndUnavailableDirectory(t *testing.T) {
 			t.Fatal("directory failure became empty success", w.Code, w.Body.String())
 		}
 	})
+}
+
+func TestDSHCommandsPermissionSyncsConfigAndReturnsAgentState(t *testing.T) {
+	s, _, chat, runner, request := dshCommandsHarness(t)
+	if err := s.saveAgentConfigChoices(chat.ID, chatmodel.AgentConfigSettings{"permission": json.RawMessage(`"workspace-write"`)}); err != nil {
+		t.Fatal(err)
+	}
+	runner.commandHandler = func(ctx context.Context, q agent.AgentRequest, command string) (agent.DSHCommandResult, error) {
+		if command == "/permission read-only" || command == "/permission auto" {
+			if q.ReconcileConfig == nil {
+				t.Fatal("缺少权限写入检查点")
+			}
+			if err := q.ReconcileConfig(ctx, []string{"permission"}); err != nil {
+				return agent.DSHCommandResult{}, err
+			}
+		}
+		switch command {
+		case "/permission read-only":
+			return agent.DSHCommandResult{
+				Text:                  "preset read-only",
+				CommandID:             "cmd-perm-1",
+				PermissionUpdated:     true,
+				PermissionValue:       "read-only",
+				PermissionPersistable: true,
+				AgentState: &chatmodel.AgentState{
+					Status:    "ready",
+					Connected: true,
+					ConfigOptions: []chatmodel.AgentConfigOption{
+						{ID: "permission", Name: "Permissions", Category: "permission", Type: "select", CurrentValue: "read-only"},
+					},
+				},
+			}, nil
+		case "/permission auto":
+			return agent.DSHCommandResult{
+				Text:                  "preset auto",
+				CommandID:             "cmd-perm-2",
+				PermissionUpdated:     true,
+				PermissionValue:       "auto",
+				PermissionPersistable: false,
+				AgentState: &chatmodel.AgentState{
+					Status:    "ready",
+					Connected: true,
+					ConfigOptions: []chatmodel.AgentConfigOption{
+						{ID: "permission", Name: "Permissions", Category: "permission", Type: "select", CurrentValue: "auto"},
+					},
+				},
+			}, nil
+		default:
+			return agent.DSHCommandResult{}, agent.ErrDSHCommandRejected
+		}
+	}
+	w := request("POST", "/api/chats/"+chat.ID+"/commands", `{"command":"/permission read-only"}`)
+	if w.Code != 200 {
+		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	}
+	var res struct {
+		Message    string                `json:"message"`
+		CommandID  string                `json:"command_id"`
+		AgentState *chatmodel.AgentState `json:"agent_state"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil || res.AgentState == nil || len(res.AgentState.ConfigOptions) != 1 || res.AgentState.ConfigOptions[0].CurrentValue != "read-only" {
+		t.Fatalf("unexpected response: %s, err=%v", w.Body.String(), err)
+	}
+	saved, err := s.agentConfigChoices(chat.ID)
+	if err != nil || string(saved["permission"]) != `"read-only"` {
+		t.Fatalf("permission choice not synced: %v, %v", saved, err)
+	}
+	// 非持久预设（如 auto）不应写入 agent_chat_config，并清除旧 permission 覆盖。
+	w = request("POST", "/api/chats/"+chat.ID+"/commands", `{"command":"/permission auto"}`)
+	if w.Code != 200 {
+		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	}
+	saved, err = s.agentConfigChoices(chat.ID)
+	if err != nil || len(saved["permission"]) != 0 {
+		t.Fatalf("non-persistable permission should clear saved override: %v, %v", saved, err)
+	}
+	// 提交前被拒绝的命令返回 400。
+	w = request("POST", "/api/chats/"+chat.ID+"/commands", `{"command":"/permission too many args"}`)
+	if w.Code != 400 {
+		t.Fatalf("expected 400 for rejected input, got %d: %s", w.Code, w.Body.String())
+	}
 }

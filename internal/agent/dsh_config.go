@@ -197,6 +197,29 @@ func dshConfigAccepts(options []chatmodel.AgentConfigOption, id, value string) b
 	return false
 }
 
+func dshReadSessionOptions(ctx context.Context, c *dshClient, id string) ([]chatmodel.AgentConfigOption, string, error) {
+	models, permissions, err := dshReadCatalogs(ctx, c)
+	if err != nil {
+		return nil, "", err
+	}
+	var projection dshProjection
+	if err = c.call(ctx, "session/projections", dshArgs(map[string]any{"sessionId": id}), &projection); err != nil {
+		return nil, "", err
+	}
+	if projection.Kind != "sequenced" || projection.Values.Permissions.CurrentValue == "" {
+		return nil, "", errors.New("DSH session projections are unavailable")
+	}
+	current := models.Default
+	if projection.Values.ModelSelection.LastUsed != nil {
+		current = *projection.Values.ModelSelection.LastUsed
+	}
+	if projection.Values.ModelSelection.Next != nil {
+		current = *projection.Values.ModelSelection.Next
+	}
+	permission := projection.Values.Permissions.CurrentValue
+	return models.options(permissions, current, permission), permission, nil
+}
+
 func dshConfigureSession(ctx context.Context, c *dshClient, id string, request AgentRequest) ([]chatmodel.AgentConfigOption, error) {
 	models, permissions, err := dshReadCatalogs(ctx, c)
 	if err != nil {

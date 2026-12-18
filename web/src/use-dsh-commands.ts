@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import { parseSlashCommand, findSlashCommand } from "./slash-commands";
-import type { AgentCapabilities, AgentCommand, Backend, Chat, PermissionCatalog } from "./types";
+import type { AgentCapabilities, AgentCommand, AgentState, Backend, Chat, PermissionCatalog } from "./types";
 
 export function canReadDSHCommands(chat: Chat | null | undefined, backend: Backend, capabilities?: AgentCapabilities) {
   return backend === "deepseek-harness" && chat?.backend === backend && chat.can_control === true &&
@@ -11,6 +11,7 @@ export function canReadDSHCommands(chat: Chat | null | undefined, backend: Backe
 }
 
 const reservedSkills = new Set(["wiki", "mcp", "mcps", "goal", "plan"]);
+const supportedPolicies = new Set(["optional_off", "optional_token", "required_text"]);
 const nativeControl = (command: AgentCommand) => command.kind === "control" && command.scope === "native" && command.builtin === true;
 const nativeSkill = (command: AgentCommand) => command.kind === "skill" && command.scope === "native" &&
   [command.name, ...(command.aliases || [])].every(token => !reservedSkills.has(token.toLowerCase()));
@@ -29,9 +30,26 @@ export function dshCommandAction(message: string, commands: AgentCommand[], atta
   const definition = matches.length === 1 ? findSlashCommand(commands, slash.name) : undefined;
   if (!definition) return { kind: "error" as const, error: "No matching agent commands" as const };
   if (definition.kind === "control") {
-    if (!nativeControl(definition) || (slash.arguments !== "" && slash.arguments !== "off"))
-      return { kind: "error" as const, error: "DSH plan mode only supports no argument or off." as const };
-    return { kind: "control" as const, command: message };
+    if (!nativeControl(definition)) return { kind: "error" as const, error: "No matching agent commands" as const };
+    const trimmed = message.trim();
+    const rawInput = trimmed.slice(slash.name.length + 1);
+    const policy = definition.argumentPolicy || "optional_off";
+    if (policy === "optional_off") {
+      if (rawInput !== "" && (rawInput[0] !== " " && rawInput[0] !== "\t" || rawInput.replace(/^[ \t]+/, "") !== "off"))
+        return { kind: "error" as const, error: "DSH plan mode only supports no argument or off." as const };
+      return { kind: "control" as const, command: message };
+    }
+    if (policy === "optional_token") {
+      if (/[\r\n]/.test(message) || rawInput !== "" && rawInput[0] !== " " && rawInput[0] !== "\t")
+        return { kind: "error" as const, error: "This command accepts at most one argument." as const };
+      return { kind: "control" as const, command: message };
+    }
+    if (policy === "required_text") {
+      if (rawInput === "" || !/^[ \t\r\n]/.test(rawInput) || slash.arguments === "")
+        return { kind: "error" as const, error: "This command requires an argument." as const };
+      return { kind: "control" as const, command: message };
+    }
+    return { kind: "error" as const, error: "This command's argument policy is unsupported." as const };
   }
   return nativeSkill(definition)
     ? { kind: "message" as const }
@@ -52,6 +70,7 @@ export async function readDSHCommands(projectID: string, chatID: string, signal:
     catalog.modes.length !== 0 || !Array.isArray(catalog.commands) || catalog.library !== undefined ||
     catalog.commands.some(command => !command || typeof command.name !== "string" || !command.name ||
       typeof command.description !== "string" || command.aliases !== undefined && (!Array.isArray(command.aliases) || command.aliases.some(alias => typeof alias !== "string")) ||
+      command.argumentPolicy !== undefined && (typeof command.argumentPolicy !== "string" || !supportedPolicies.has(command.argumentPolicy)) ||
       !(nativeControl(command) || command.kind === "skill" && command.scope === "native")))
     throw new Error("Invalid DSH command catalog");
   if (catalog.commands_ready !== undefined && typeof catalog.commands_ready !== "boolean") throw new Error("Invalid DSH command catalog");
@@ -65,10 +84,24 @@ export async function readDSHCommands(projectID: string, chatID: string, signal:
   accept(catalog);
 }
 
-export async function executeDSHControl(chatID: string, command: string, request = api<{ message: string }>) {
+export async function executeDSHControl(chatID: string, command: string, request = api<{ message: string; agent_state?: AgentState }>) {
   const result = await request("/chats/" + encodeURIComponent(chatID) + "/commands", { command });
   if (typeof result.message !== "string") throw new Error("The server returned an invalid response");
   return result;
+}
+
+// 命令已经成功，只读刷新失败不能变成命令失败，也不能触发重发。
+export async function refreshDSHControlChat(chatID: string, signal: AbortSignal,
+  current: () => boolean, accept: (snapshot: Chat) => void, request = api<Chat>) {
+  if (signal.aborted || !current()) return;
+  let snapshot: Chat;
+  try {
+    snapshot = await request("/chats/" + encodeURIComponent(chatID), undefined, signal);
+  } catch {
+    return;
+  }
+  if (signal.aborted || !current() || snapshot?.id !== chatID) return;
+  accept(snapshot);
 }
 
 // 原生目录独立于 Library，只读请求不准备或恢复 Agent。

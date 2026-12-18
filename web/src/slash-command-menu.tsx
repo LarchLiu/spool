@@ -7,6 +7,7 @@ import {
   Package,
   Repeat2,
   ScanSearch,
+  ShieldCheck,
   Terminal,
   ChevronRight,
   BookOpen,
@@ -16,6 +17,31 @@ import {
 } from "lucide-react";
 import type { MessageKey, Translator } from "./i18n";
 import type { AgentCommand, LibrarySummary } from "./types";
+
+function isNativePlanCommand(command: AgentCommand) {
+  return command.argumentPolicy === "optional_off" || !command.argumentPolicy;
+}
+
+function nativeControlTitle(command: AgentCommand, t: Translator) {
+  if (isNativePlanCommand(command)) return t("Plan mode");
+  // 旧服务端没有展示名时，仍本地化已知命令；改名 producer 使用服务端的稳定展示名。
+  const fallback = command.name === "permission" ? "Permission preset" : command.name === "feedback" ? "Feedback" : `/${command.name}`;
+  return t((command.displayName || fallback) as MessageKey);
+}
+
+function nativeControlUsage(command: AgentCommand, t: Translator) {
+  return `/${command.name}${command.argumentHint ? ` ${t(command.argumentHint as MessageKey)}` : ""}`;
+}
+
+function nativeControlDescription(command: AgentCommand, t: Translator) {
+  return isNativePlanCommand(command) ? t("Turn plan mode on") : t(command.description as MessageKey);
+}
+
+function nativeControlDetail(command: AgentCommand, t: Translator) {
+  const usage = nativeControlUsage(command, t);
+  const description = nativeControlDescription(command, t);
+  return description ? `${usage} · ${description}` : usage;
+}
 
 export function SlashCommandMenu({
   t,
@@ -89,7 +115,7 @@ export function SlashCommandMenu({
             ref={index === activeIndex ? active : undefined}
             id={`slash-command-${index}`}
             data-command={command.name}
-            title={`/${command.name}${command.argumentHint ? " " + command.argumentHint : ""}`}
+            title={nativeControls && command.kind === "control" ? nativeControlUsage(command, t) : `/${command.name}${command.argumentHint ? " " + command.argumentHint : ""}`}
             type="button"
             role="option"
             aria-selected={
@@ -111,7 +137,13 @@ export function SlashCommandMenu({
             onClick={() => onSelect(command)}
           >
             {nativeControls && command.kind === "control" ? (
-              <Lightbulb size={18} aria-hidden="true" />
+              isNativePlanCommand(command) ? (
+                <Lightbulb size={18} aria-hidden="true" />
+              ) : command.argumentPolicy === "optional_token" ? (
+                <ShieldCheck size={18} aria-hidden="true" />
+              ) : (
+                <Terminal size={18} aria-hidden="true" />
+              )
             ) : mcps || command.name === "mcps" ? (
               <MCP size={18} aria-hidden="true" focusable="false" />
             ) : command.name === "wiki" || wiki ? (
@@ -136,7 +168,7 @@ export function SlashCommandMenu({
                 {mcps
                   ? command.displayName
                   : nativeControls && command.kind === "control"
-                    ? t("Plan mode")
+                    ? nativeControlTitle(command, t)
                     : command.name === "mcps"
                     ? t("MCPs")
                     : command.name === "wiki" || wiki
@@ -156,13 +188,13 @@ export function SlashCommandMenu({
                                   ? t("Deep research")
                                   : `/${command.name}`}
               </strong>
-              <small title={command.description}>
+              <small title={nativeControls && command.kind === "control" ? nativeControlDescription(command, t) : command.description}>
                 {mcps &&
                 !mcps.items.find((item) => item.id === command.pluginId)
                   ?.enabled
                   ? t("Unavailable")
                   : nativeControls && command.kind === "control"
-                    ? `/${command.name}${command.argumentHint ? ` ${command.argumentHint}` : ""} · ${t("Turn plan mode on")}`
+                    ? nativeControlDetail(command, t)
                     : command.name === "mcps"
                     ? t("Select MCPs for this chat")
                     : command.name === "wiki" || wiki

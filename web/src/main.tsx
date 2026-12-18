@@ -127,7 +127,7 @@ import { nativeHistoryMetadata } from "./native-history";
 import { NativeHistoryNotice } from "./native-history-notice";
 import { ArchivedChatsDialog } from "./archived-chats";
 import { useAgentLibrary } from "./use-agent-library";
-import { canReadDSHCommands, dshCatalogCommands, dshCommandAction, dshCommandsRefreshKey, executeDSHControl, useDSHCommands } from "./use-dsh-commands";
+import { canReadDSHCommands, dshCatalogCommands, dshCommandAction, dshCommandsRefreshKey, executeDSHControl, refreshDSHControlChat, useDSHCommands } from "./use-dsh-commands";
 import { canPrepareDSHCommands, prepareDSHCommands, type DSHPreparation } from "./dsh-preparation";
 import { useAgentConfig } from "./use-agent-config";
 import { agentConfigScopesMatch, isAgentConfigCatalog, normalizeAgentConfigSelection, optionalAgentConfigOptions, resolveAgentConfigSelection } from "./agent-config";
@@ -2397,6 +2397,10 @@ function App() {
           });
       if (!current()) return;
       if (target.backend === "deepseek-harness") {
+        void refreshDSHControlChat(target.id, voiceSessionRequests.current.signal, current, snapshot => {
+          setChat(previous => current() ? reconcile(previous, snapshot) : previous);
+          setChats(values => current() ? values.map(previous => reconcileMetadata(previous, snapshot) || previous) : values);
+        });
         dshCommands.retry();
       } else if ("model" in result && "reasoning_effort" in result && "permission_mode" in result) {
         const config = result as { model: string; reasoning_effort: string; permission_mode: string };

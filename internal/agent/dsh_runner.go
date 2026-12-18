@@ -363,7 +363,9 @@ func (r *DSHRunner) bind(q AgentRequest, chat *dshChat, id string) error {
 	r.sessions[id] = q.ChatID
 	return nil
 }
-func (r *DSHRunner) prepare(ctx context.Context, q AgentRequest, chat *dshChat, c *dshClient) (*dshStream, dshFollowFrame, error) {
+
+// activateSession 只激活并核验会话，不重放模型或权限配置。
+func (r *DSHRunner) activateSession(ctx context.Context, q AgentRequest, chat *dshChat, c *dshClient) (*dshStream, dshFollowFrame, error) {
 	var empty dshFollowFrame
 	cwd, err := WorkingDirectory(q.WorkingDirectory)
 	if err != nil {
@@ -416,10 +418,19 @@ func (r *DSHRunner) prepare(ctx context.Context, q AgentRequest, chat *dshChat, 
 		stream.close()
 		return nil, empty, errors.New("DSH session already has pending work")
 	}
+	return stream, opening, nil
+}
+
+func (r *DSHRunner) prepare(ctx context.Context, q AgentRequest, chat *dshChat, c *dshClient) (*dshStream, dshFollowFrame, error) {
+	stream, opening, err := r.activateSession(ctx, q, chat, c)
+	if err != nil {
+		return nil, dshFollowFrame{}, err
+	}
+	id := opening.Header.ID
 	options, err := dshConfigureSession(ctx, c, id, q)
 	if err != nil {
 		stream.close()
-		return nil, empty, err
+		return nil, dshFollowFrame{}, err
 	}
 	r.mu.Lock()
 	chat.state = chatmodel.AgentState{NativeSessionID: id, Status: "ready", Connected: true, Capabilities: dshCapabilities(), ConfigOptions: options}

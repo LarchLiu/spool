@@ -5783,13 +5783,17 @@ public final class MainActivity extends Activity {
         if ("deepseek-harness".equals(backend)) {
             JSONArray commands = catalog.optJSONArray("commands");
             if (!backend.equals(catalog.optString("backend")) || !"native".equals(catalog.optString("commandSource"))
-                    || modes == null || modes.length() != 0 || commands == null || catalog.has("library"))
+                    || modes == null || modes.length() != 0 || commands == null || catalog.has("library")
+                    || catalog.has("commands_ready") && !(catalog.opt("commands_ready") instanceof Boolean))
                 throw new IOException("Invalid DSH command catalog");
             java.util.Set<String> tokens = new java.util.HashSet<>();
             for (int i = 0; i < commands.length(); i++) {
                 JSONObject command = commands.optJSONObject(i);
                 if (command == null || !(command.opt("name") instanceof String) || command.optString("name").isEmpty()
-                        || !(command.opt("description") instanceof String) || !(nativeDSHControl(command)
+                        || !(command.opt("description") instanceof String)
+                        || command.has("argumentPolicy") && (!(command.opt("argumentPolicy") instanceof String)
+                            || !NativeSlashCommand.supportedPolicy(command.optString("argumentPolicy")))
+                        || !(nativeDSHControl(command)
                         || "skill".equals(command.optString("kind")) && "native".equals(command.optString("scope"))))
                     throw new IOException("Invalid DSH command catalog");
                 JSONArray aliases = command.optJSONArray("aliases");
@@ -6917,8 +6921,9 @@ public final class MainActivity extends Activity {
             if (!command.action.equals("set")) { runGoalControl(command.action, submitted); return; }
         }
         if ("deepseek-harness".equals(backend) && definition != null && definition.kind.equals("control")) {
-            if (!slash.arguments.isEmpty() && !slash.arguments.equals("off")) {
-                goalError = ui.t("DSH plan mode only supports no argument or off."); updateComposer(); return;
+            String issue = definition.validateNativeControl(submitted.text, slash);
+            if (!issue.isEmpty()) {
+                goalError = ui.t(issue); updateComposer(); return;
             }
             runAgentControl(submitted.text, submitted); return;
         }
@@ -7184,10 +7189,11 @@ public final class MainActivity extends Activity {
     }
 
     private void sendAgentControl(JSONObject options, Draft submitted, NativeGoalRequest origin) {
-        final String commandBackend = backend;
-        api("/chats/" + Uri.encode(chatID) + "/commands", options, value -> {
+        final String commandBackend = backend, targetID = chatID;
+        api("/chats/" + Uri.encode(targetID) + "/commands", options, value -> {
             busy = false;
-            if (!commandBackend.equals(backend) || !origin.current(authEpoch, selectionEpoch, selectionKey())) { updateComposer(); return; }
+            if (!commandBackend.equals(backend) || !targetID.equals(chatID)
+                    || !origin.current(authEpoch, selectionEpoch, selectionKey())) { updateComposer(); return; }
             JSONObject result = (JSONObject) value;
             if ("deepseek-harness".equals(backend)) {
                 if (!(result.opt("message") instanceof String)) { commandFailed(new IOException(ui.t("The server returned an invalid response"))); return; }
@@ -7196,10 +7202,21 @@ public final class MainActivity extends Activity {
                 NativeChatState.put(chat, "model", model); NativeChatState.put(chat, "reasoning_effort", effort); NativeChatState.put(chat, "permission_mode", permission);
             }
             goalNotice = result.optString("message"); clearCommandDraft(submitted, origin);
-            renderChat(); loadPermissions();
+            renderChat();
+            if ("deepseek-harness".equals(commandBackend)) {
+                // 命令结果没有聊天版本；只从带 updated_at 围栏的完整快照刷新原生状态。
+                api("/chats/" + Uri.encode(targetID), null, fresh -> {
+                    if (!commandBackend.equals(backend) || !targetID.equals(chatID)
+                            || !origin.current(authEpoch, selectionEpoch, selectionKey())
+                            || !(fresh instanceof JSONObject next) || !targetID.equals(next.optString("id"))) return;
+                    reconcileChatUpdate("snapshot", next, false);
+                }, failure -> { /* 命令已成功，刷新失败不能重发命令或将成功改为失败。 */ });
+            }
+            loadPermissions();
         }, failure -> {
             busy = false;
-            if (commandBackend.equals(backend) && origin.current(authEpoch, selectionEpoch, selectionKey())) commandFailed(failure); else updateComposer();
+            if (commandBackend.equals(backend) && targetID.equals(chatID)
+                    && origin.current(authEpoch, selectionEpoch, selectionKey())) commandFailed(failure); else updateComposer();
         });
     }
 

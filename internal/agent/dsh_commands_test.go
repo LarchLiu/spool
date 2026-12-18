@@ -57,12 +57,16 @@ func TestDSHInstalledCommands(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	found := false
+	found := map[string]chatmodel.SlashCommand{}
 	for _, command := range commands {
-		found = found || command.Name == "plan" && command.Kind == "control" && command.ArgumentHint == "[off]"
+		if command.Kind == "control" {
+			found[command.Name] = command
+		}
 	}
-	if !ready || !found {
-		t.Fatalf("真实命令目录缺少已就绪的 plan: ready=%t", ready)
+	if !ready || found["plan"].ArgumentHint != "[off]" || found["plan"].ArgumentPolicy != dshArgPolicyOptionalOff ||
+		found["permission"].ArgumentHint != "[preset]" || found["permission"].ArgumentPolicy != dshArgPolicyOptionalToken ||
+		found["feedback"].ArgumentHint != "<text>" || found["feedback"].ArgumentPolicy != dshArgPolicyRequiredText {
+		t.Fatalf("真实命令目录缺少已核实命令: ready=%t commands=%+v", ready, commands)
 	}
 	for _, line := range []string{"/plan", "/plan off"} {
 		result, err := r.Command(ctx, q, line)
@@ -71,6 +75,33 @@ func TestDSHInstalledCommands(t *testing.T) {
 		}
 		t.Logf("真实命令 %s: %s", line, result.Text)
 	}
+	readPerm, err := r.Command(ctx, q, "/permission")
+	if err != nil || readPerm.CommandID == "" || readPerm.Text == "" || readPerm.AgentState == nil || readPerm.PermissionUpdated {
+		t.Fatalf("真实命令 /permission 只读查询失败: %+v, %v", readPerm, err)
+	}
+	t.Logf("真实命令 /permission: %s", readPerm.Text)
+	setPerm, err := r.Command(ctx, q, "/permission read-only")
+	if err != nil || setPerm.CommandID == "" || setPerm.AgentState == nil || !setPerm.PermissionUpdated || setPerm.PermissionValue != "read-only" || !setPerm.PermissionPersistable {
+		t.Fatalf("真实命令 /permission read-only 失败: %+v, %v", setPerm, err)
+	}
+	t.Logf("真实命令 /permission read-only: %s", setPerm.Text)
+	permConfirmed := false
+	for _, option := range setPerm.AgentState.ConfigOptions {
+		if option.ID == "permission" && option.CurrentValue == "read-only" {
+			permConfirmed = true
+		}
+	}
+	if !permConfirmed {
+		t.Fatalf("真实命令 /permission 回读状态未反映新权限: %+v", setPerm.AgentState.ConfigOptions)
+	}
+	fb, err := r.Command(ctx, q, "/feedback isolated test note\nsecond line")
+	if err != nil || fb.CommandID == "" || fb.Text != "Feedback recorded for this session." {
+		t.Fatalf("真实命令 /feedback 失败: %+v, %v", fb, err)
+	}
+	if strings.Contains(fb.Text, q.NativeSessionID) || strings.Contains(strings.ToLower(fb.Text), "anonymous user") {
+		t.Fatalf("真实命令 /feedback 泄露原生宿主身份: %q", fb.Text)
+	}
+	t.Logf("真实命令 /feedback: %s", fb.Text)
 	history, err := r.History(ctx, q.NativeSessionID)
 	if err != nil || len(history.Turns) != 0 {
 		t.Fatalf("原生控制不应创建模型回合: turns=%d err=%v", len(history.Turns), err)
@@ -79,22 +110,27 @@ func TestDSHInstalledCommands(t *testing.T) {
 
 // 夹具使用真实 Remote transport，只拥有测试私有目录与本地 HTTP 服务。
 type dshCommandsFixture struct {
-	f             *dshFixture
-	metadata      *dshSessionFixture
-	descriptors   []dshCommandDescriptor
-	skills        []dshSkillDescriptor
-	cold          map[string]bool
-	listFailure   bool
-	listWait      <-chan struct{}
-	skillFailure  bool
-	businessError bool
-	wrongLog      bool
-	noLogs        bool
-	httpFailure   bool
-	stall         bool
-	planContext   bool
-	queueOverride json.RawMessage
-	started       chan struct{}
+	f                  *dshFixture
+	metadata           *dshSessionFixture
+	descriptors        []dshCommandDescriptor
+	skills             []dshSkillDescriptor
+	cold               map[string]bool
+	listFailure        bool
+	listWait           <-chan struct{}
+	skillFailure       bool
+	businessError      bool
+	wrongLog           bool
+	noLogs             bool
+	httpFailure        bool
+	stall              bool
+	planContext        bool
+	queueOverride      json.RawMessage
+	started            chan struct{}
+	permission         string
+	permissionPresets  []string
+	modelsFailure      bool
+	projectionOverride json.RawMessage
+	commandResult      func(id, line string, input *chatmodel.SlashCommandInput) (text, kind string, recordInput bool)
 }
 
 func newDSHCommandsFixture(t *testing.T) (*dshCommandsFixture, *DSHRunner) {
@@ -113,7 +149,12 @@ func newDSHCommandsFixture(t *testing.T) (*dshCommandsFixture, *DSHRunner) {
 
 func (m *dshCommandsFixture) serve(w http.ResponseWriter, r *http.Request) {
 	method := strings.TrimPrefix(r.URL.Path, "/api/")
-	if method != "commands/list" && method != "commands/execute" && method != "skills/list" && method != "session/state" {
+	m.f.mu.Lock()
+	handled := method == "commands/list" || method == "commands/execute" || method == "skills/list" || method == "session/state" ||
+		method == "session/projections" && (m.permission != "" || m.projectionOverride != nil) ||
+		method == "models/catalog" && m.modelsFailure || method == "permissionPresets/catalog" && m.permissionPresets != nil
+	m.f.mu.Unlock()
+	if !handled {
 		m.f.serve(w, r)
 		return
 	}
@@ -150,7 +191,7 @@ func (m *dshCommandsFixture) serve(w http.ResponseWriter, r *http.Request) {
 	var id string
 	if method == "commands/list" || method == "commands/execute" {
 		_ = json.Unmarshal(args["agentId"], &id)
-	} else {
+	} else if method != "models/catalog" && method != "permissionPresets/catalog" {
 		var request struct {
 			SessionID string `json:"sessionId"`
 		}
@@ -160,6 +201,19 @@ func (m *dshCommandsFixture) serve(w http.ResponseWriter, r *http.Request) {
 		id = request.SessionID
 	}
 	switch method {
+	case "models/catalog":
+		bad()
+	case "permissionPresets/catalog":
+		options := []any{}
+		for _, preset := range m.permissionPresets {
+			options = append(options, map[string]any{"value": preset, "name": preset})
+		}
+		value = map[string]any{"options": options, "defaultPreset": "workspace-write"}
+	case "session/projections":
+		value = map[string]any{"kind": "sequenced", "asOfSeq": 0, "values": map[string]any{"workingDirectory": m.f.cwd, "permissions": map[string]any{"currentValue": m.permission}, "modelSelection": map[string]any{"lastUsed": nil, "next": nil}}}
+		if m.projectionOverride != nil {
+			value = m.projectionOverride
+		}
 	case "commands/list":
 		if len(args) != 1 || id == "" || m.listFailure {
 			bad()
@@ -227,23 +281,32 @@ func (m *dshCommandsFixture) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		start := int64(len(m.f.records[id]))
 		commandID := fmt.Sprintf("command-%s-%d", id, start)
-		text, kind := "Native plan changed", "success"
+		text, kind, recordInput := "Native plan changed", "success", true
 		if m.businessError {
 			text, kind = "Native plan rejected", "error"
 		}
-		result := dshNativeCommandResult{Kind: kind, Text: &text}
-		value = map[string]any{"commandId": commandID, "result": result}
 		input := chatmodel.ParseSlashCommand(line)
 		if input == nil {
 			bad()
-		} else if !m.noLogs {
-			run, _ := json.Marshal(map[string]any{"commandId": commandID, "name": input.Name, "source": map[string]any{"kind": "user"}, "args": line[len(input.Name)+1:]})
-			logID := commandID
-			if m.wrongLog {
-				logID += "-wrong"
+		} else {
+			if m.commandResult != nil {
+				text, kind, recordInput = m.commandResult(id, line, input)
 			}
-			done, _ := json.Marshal(map[string]any{"commandId": logID, "kind": kind, "text": text})
-			m.f.records[id] = append(m.f.records[id], dshTestRecord(start, "command/run", string(run)), dshTestRecord(start+1, "command/done", string(done)))
+			result := dshNativeCommandResult{Kind: kind, Text: &text}
+			value = map[string]any{"commandId": commandID, "result": result}
+			if !m.noLogs {
+				runPayload := map[string]any{"commandId": commandID, "name": input.Name, "source": map[string]any{"kind": "user"}}
+				if recordInput {
+					runPayload["args"] = line[len(input.Name)+1:]
+				}
+				run, _ := json.Marshal(runPayload)
+				logID := commandID
+				if m.wrongLog {
+					logID += "-wrong"
+				}
+				done, _ := json.Marshal(map[string]any{"commandId": logID, "kind": kind, "text": text})
+				m.f.records[id] = append(m.f.records[id], dshTestRecord(start, "command/run", string(run)), dshTestRecord(start+1, "command/done", string(done)))
+			}
 		}
 	}
 	m.f.mu.Unlock()
@@ -607,16 +670,38 @@ func TestDSHCommandsControlRestoresOnlyVerifiedColdIdentity(t *testing.T) {
 
 func TestDSHCommandsNativeNameAndAliasPrecedence(t *testing.T) {
 	descriptors := []dshCommandDescriptor{{DefinitionID: dshPlanDefinition, Name: "planning"}, {DefinitionID: "plugin/plan", Name: "plan"}}
-	if _, _, err := dshControlLine("/plan off", descriptors, nil); err == nil {
+	if _, _, _, _, err := dshControlLine("/plan off", descriptors, nil); err == nil {
 		t.Fatal("English alias bypassed exact scoped producer")
 	}
-	line, name, err := dshControlLine("/计划   off", descriptors, nil)
-	if err != nil || name != "planning" || line != "/planning   off" {
-		t.Fatalf("definition alias did not preserve native line: %q, %q, %v", line, name, err)
+	line, name, spec, hasArgs, err := dshControlLine("/计划   off", descriptors, nil)
+	if err != nil || name != "planning" || line != "/planning   off" || spec.definitionID != dshPlanDefinition || !hasArgs {
+		t.Fatalf("definition alias did not preserve native line: %q, %q, %+v, %v, %v", line, name, spec, hasArgs, err)
 	}
 	commands := dshDirectory(descriptors, nil)
-	if len(commands) != 1 || commands[0].ArgumentHint != "[off]" || !reflect.DeepEqual(commands[0].Aliases, []string{"计划"}) {
+	if len(commands) != 1 || commands[0].ArgumentHint != "[off]" || commands[0].ArgumentPolicy != dshArgPolicyOptionalOff || !reflect.DeepEqual(commands[0].Aliases, []string{"计划"}) {
 		t.Fatalf("directory advertised unsupported prompt input/alias: %+v", commands)
+	}
+}
+
+func TestDSHCommandsDisplayNamesFollowVerifiedProducers(t *testing.T) {
+	descriptors := []dshCommandDescriptor{
+		{DefinitionID: dshPermissionDefinition, Name: "access", Description: "Custom permission description"},
+		{DefinitionID: dshFeedbackDefinition, Name: "report", Description: "Record feedback about this session"},
+		{DefinitionID: "plugin/feedback", Name: "feedback", Description: "Plugin-owned description"},
+	}
+	commands := dshDirectory(descriptors, []dshSkillDescriptor{{Name: "custom-skill", Description: "Skill-owned description"}})
+	if len(commands) != 3 {
+		t.Fatalf("unexpected directory: %+v", commands)
+	}
+	for i, expected := range []struct{ name, displayName, description string }{
+		{"access", "Permission preset", "Custom permission description"},
+		{"report", "Feedback", "Record feedback about this session"},
+		{"custom-skill", "", "Skill-owned description"},
+	} {
+		if command := commands[i]; command.Name != expected.name || command.NativeName != expected.name ||
+			command.DisplayName != expected.displayName || command.Description != expected.description {
+			t.Fatalf("display name changed native identity or description: %+v", command)
+		}
 	}
 }
 
@@ -869,5 +954,95 @@ func TestDSHCommandsStopPreservesHostAndOtherChat(t *testing.T) {
 	q.ChatID, q.NativeSessionID = "other-chat", "other-session"
 	if _, err := r.Command(context.Background(), q, "/plan off"); err != nil {
 		t.Fatalf("other chat lost Host: %v", err)
+	}
+}
+
+func TestDSHCommandsPermissionReadWriteAndStateSync(t *testing.T) {
+	f, r := newDSHCommandsFixture(t)
+	f.descriptors = append(f.descriptors, dshCommandDescriptor{
+		DefinitionID: dshPermissionDefinition,
+		Name:         "permission",
+		Description:  "Switch the permission preset",
+	})
+	f.permission = "workspace-write"
+	f.commandResult = func(id, line string, input *chatmodel.SlashCommandInput) (string, string, bool) {
+		if input.Arguments == "" {
+			return "current preset " + f.permission, "success", true
+		}
+		f.permission = input.Arguments
+		return "preset " + input.Arguments, "success", true
+	}
+	q := dshMetadataRequest(f.f)
+	if _, err := r.Prepare(context.Background(), q); err != nil {
+		t.Fatal(err)
+	}
+	commands, ready, err := r.Commands(context.Background(), q)
+	if err != nil || !ready {
+		t.Fatalf("commands ready=%t err=%v", ready, err)
+	}
+	var permCmd *chatmodel.SlashCommand
+	for i := range commands {
+		if commands[i].Name == "permission" {
+			permCmd = &commands[i]
+		}
+	}
+	if permCmd == nil || permCmd.ArgumentHint != "[preset]" || permCmd.ArgumentPolicy != dshArgPolicyOptionalToken || len(permCmd.Aliases) != 0 {
+		t.Fatalf("unexpected permission descriptor: %+v", permCmd)
+	}
+	readRes, err := r.Command(context.Background(), q, "/permission")
+	if err != nil || readRes.AgentState == nil || readRes.PermissionUpdated || readRes.Text != "current preset workspace-write" {
+		t.Fatalf("read /permission failed: %+v, %v", readRes, err)
+	}
+	writeRes, err := r.Command(context.Background(), q, "/permission read-only")
+	if err != nil || writeRes.AgentState == nil || !writeRes.PermissionUpdated || writeRes.PermissionValue != "read-only" || !writeRes.PermissionPersistable {
+		t.Fatalf("write /permission read-only failed: %+v, %v", writeRes, err)
+	}
+	autoRes, err := r.Command(context.Background(), q, "/permission auto")
+	if err != nil || autoRes.AgentState == nil || !autoRes.PermissionUpdated || autoRes.PermissionValue != "auto" || autoRes.PermissionPersistable {
+		t.Fatalf("write /permission auto should be non-persistable: %+v, %v", autoRes, err)
+	}
+	for _, invalid := range []string{"/permission read-only extra", "/permission\nread-only", "/permission read-only"} {
+		before := dshCountRPC(f.f, "commands/execute")
+		if _, err := r.Command(context.Background(), q, invalid); !errors.Is(err, ErrDSHCommandRejected) || dshCountRPC(f.f, "commands/execute") != before {
+			t.Fatalf("invalid permission %q was not rejected before execute: err=%v", invalid, err)
+		}
+	}
+}
+
+func TestDSHCommandsFeedbackRedactionAndRecordInputFalse(t *testing.T) {
+	f, r := newDSHCommandsFixture(t)
+	f.descriptors = append(f.descriptors, dshCommandDescriptor{
+		DefinitionID: dshFeedbackDefinition,
+		Name:         "feedback",
+		Description:  "Record feedback about this session",
+	})
+	q := dshMetadataRequest(f.f)
+	for _, bad := range []string{"/feedback", "/feedback   ", "/feedback note"} {
+		if _, err := r.Command(context.Background(), q, bad); !errors.Is(err, ErrDSHCommandRejected) {
+			t.Fatalf("invalid feedback %q was not rejected: %v", bad, err)
+		}
+	}
+	if dshCountRPC(f.f, "commands/execute") != 0 {
+		t.Fatal("invalid feedback reached commands/execute")
+	}
+
+	// recordInput=false 严格要求 command/run 不包含 args；如果日志违规记录了 args，必须拒绝确认。
+	f.commandResult = func(id, line string, input *chatmodel.SlashCommandInput) (string, string, bool) {
+		return "Feedback recorded for session " + id + "\nAnonymous user: anon-secret-123.", "success", true
+	}
+	if _, err := r.Command(context.Background(), q, "/feedback unexpected logged args"); err == nil {
+		t.Fatal("accepted feedback command/run that violated recordInput:false by recording args")
+	}
+
+	// 正常 recordInput=false：确认原始日志，且公共回执不得泄露原生 session ID 或 anonymous user ID。
+	f.commandResult = func(id, line string, input *chatmodel.SlashCommandInput) (string, string, bool) {
+		return "Feedback recorded for session " + id + "\nAnonymous user: anon-secret-123.", "success", false
+	}
+	res, err := r.Command(context.Background(), q, "/feedback line one\nline two")
+	if err != nil || res.CommandID == "" || res.Text != "Feedback recorded for this session." {
+		t.Fatalf("feedback failed or leaked raw text: %+v, %v", res, err)
+	}
+	if strings.Contains(res.Text, q.NativeSessionID) || strings.Contains(res.Text, "anon-secret-123") {
+		t.Fatalf("feedback public output leaked host identity: %q", res.Text)
 	}
 }

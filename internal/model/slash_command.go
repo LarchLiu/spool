@@ -10,16 +10,17 @@ import (
 // SlashCommand describes an agent command and its execution route. Native
 // descriptions remain provider-owned.
 type SlashCommand struct {
-	Name         string   `json:"name"`
-	DisplayName  string   `json:"displayName,omitempty"`
-	Description  string   `json:"description"`
-	ArgumentHint string   `json:"argumentHint,omitempty"`
-	Aliases      []string `json:"aliases,omitempty"`
-	Builtin      bool     `json:"builtin"`
-	Kind         string   `json:"kind"` // control, prompt, client, or skill
-	Scope        string   `json:"scope,omitempty"`
-	PluginID     string   `json:"pluginId,omitempty"`
-	NativeName   string   `json:"-"` // 仅供服务端将消歧 token 映射回原生命令。
+	Name           string   `json:"name"`
+	DisplayName    string   `json:"displayName,omitempty"`
+	Description    string   `json:"description"`
+	ArgumentHint   string   `json:"argumentHint,omitempty"`
+	ArgumentPolicy string   `json:"argumentPolicy,omitempty"`
+	Aliases        []string `json:"aliases,omitempty"`
+	Builtin        bool     `json:"builtin"`
+	Kind           string   `json:"kind"` // control, prompt, client, or skill
+	Scope          string   `json:"scope,omitempty"`
+	PluginID       string   `json:"pluginId,omitempty"`
+	NativeName     string   `json:"-"` // 仅供服务端将消歧 token 映射回原生命令。
 }
 
 type SlashCommandInput struct {

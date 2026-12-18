@@ -63,6 +63,21 @@ public class MainActivityDSHCommandsTest {
         ReflectionHelpers.callInstanceMethod(h.activity, "receiveChatEvent", ReflectionHelpers.ClassParameter.from(String.class, kind), ReflectionHelpers.ClassParameter.from(JSONObject.class, value));
     }
 
+    private JSONObject permissionCatalog() throws Exception {
+        JSONObject value = catalog();
+        value.getJSONArray("commands").put(new JSONObject().put("name", "permission").put("kind", "control")
+                .put("scope", "native").put("builtin", true).put("argumentPolicy", "optional_token")
+                .put("description", "Switch the permission preset (sandbox mode + approval policy)"));
+        return value;
+    }
+    private JSONObject permissionSnapshot(JSONObject source, int revision, String preset, String label) throws Exception {
+        JSONArray config = dynamicConfig();
+        config.getJSONObject(2).put("current_value", preset).put("options", new JSONArray().put(
+                new JSONObject().put("value", preset).put("name", label)));
+        return NativeChatState.copy(source).put("updated_at", revision).put("permission_mode", preset)
+                .put("agent_state", NativeChatState.copy(source.getJSONObject("agent_state")).put("config_options", config));
+    }
+
     @Test public void menuUsesNativeSkillsGroupingAndNeverOpensLibrary() throws Exception {
         try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
             seed(h, true); h.composer().input.requestFocus(); h.composer().input.setText("/"); h.call("updateComposer");
@@ -550,13 +565,17 @@ public class MainActivityDSHCommandsTest {
     @Test public void renamedPlanningAndPlanAliasBeatPluginTokensWithoutOpeningOtherProducers() throws Exception {
         for (String token : List.of("planning", "plan", "wiki", "mcp", "goal"))
             try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
-                seed(h, true);
+                JSONObject chat = seed(h, true);
                 JSONObject control = new JSONObject().put("name", token.equals("plan") ? "planning" : token).put("kind", "control").put("scope", "native").put("builtin", true)
                         .put("description", "Native planning").put("aliases", token.equals("plan") ? new JSONArray().put("plan") : new JSONArray());
                 JSONArray commands = new JSONArray().put(control).put(new JSONObject().put("name", "plan").put("kind", "skill").put("scope", "native").put("pluginId", "plugin").put("description", "Shadowed plugin"))
                         .put(new JSONObject().put("name", "other").put("kind", "control").put("scope", "plugin").put("builtin", true).put("description", "Not native"));
                 h.set("permissionCatalog", catalog().put("commands", commands)); h.call("updateComposer");
-                MainActivityGoalTest.ShadowClient.response = response(200, new JSONObject().put("message", "Planning changed"));
+                MainActivityGoalTest.ShadowClient.responder = call -> {
+                    try { return response(200, call.get(1).endsWith("/commands") ? new JSONObject().put("message", "Planning changed")
+                            : call.get(1).equals("/api/chats/chat-one") ? chat : catalog().put("commands", commands)); }
+                    catch (Exception error) { throw new AssertionError(error); }
+                };
                 h.send("/" + token + " off"); complete(h);
                 List<String> call = MainActivityGoalTest.ShadowClient.calls.get(0);
                 assertEquals("/api/chats/chat-one/commands", call.get(1)); assertEquals("/" + token + " off", new JSONObject(call.get(2)).getString("command"));
@@ -568,7 +587,8 @@ public class MainActivityDSHCommandsTest {
         for (String command : List.of("/plan", "/plan off")) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
             JSONObject chat = seed(h, true);
             MainActivityGoalTest.ShadowClient.responder = call -> {
-                try { return response(200, call.get(1).endsWith("/commands") ? new JSONObject().put("message", "Native plan changed").put("command_id", "native-result") : catalog()); }
+                try { return response(200, call.get(1).endsWith("/commands") ? new JSONObject().put("message", "Native plan changed").put("command_id", "native-result")
+                        : call.get(1).equals("/api/chats/chat-one") ? chat : catalog()); }
                 catch (Exception error) { throw new AssertionError(error); }
             };
             h.send(command); complete(h);
@@ -648,6 +668,229 @@ public class MainActivityDSHCommandsTest {
             assertEquals(1, MainActivityGoalTest.ShadowClient.calls.stream().filter(call -> call.get(1).endsWith("/commands")).count());
             assertFalse(h.<String>get("goalError").isEmpty()); assertEquals("/plan", h.composer().input.getText().toString());
             assertDynamicConfigUnchanged(h, h.get("chat"));
+        }
+    }
+
+    @Test public void completePresetKeysPostOnceWithoutRewritingAndRefreshWithoutSSE() throws Exception {
+        for (String preset : List.of("read only", "read\tonly", "read only preset suffix", "权限预设".repeat(40)))
+            try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+                JSONObject original = seed(h, true).put("updated_at", 1), controls = permissionCatalog();
+                JSONObject fresh = permissionSnapshot(original, 2, preset, "Selected preset");
+                h.set("permissionCatalog", controls); h.call("updateComposer");
+                MainActivityGoalTest.ShadowClient.responder = call -> {
+                    try { return response(200, call.get(1).endsWith("/commands")
+                            ? new JSONObject().put("message", "Permission preset switched.").put("agent_state", original.getJSONObject("agent_state"))
+                            : call.get(1).equals("/api/chats/chat-one") ? fresh : controls); }
+                    catch (Exception error) { throw new AssertionError(error); }
+                };
+                String command = "/permission\t" + preset;
+                h.send(command); complete(h);
+                List<List<String>> writes = MainActivityGoalTest.ShadowClient.calls.stream().filter(call -> call.get(0).equals("POST")).toList();
+                assertEquals(preset, 1, writes.size());
+                assertEquals("/api/chats/chat-one/commands", writes.get(0).get(1));
+                JSONObject body = new JSONObject(writes.get(0).get(2));
+                assertEquals(Set.of("command"), keys(body)); assertEquals(command, body.getString("command"));
+                assertEquals(1, MainActivityGoalTest.ShadowClient.calls.stream().filter(call -> call.get(0).equals("GET") && call.get(1).equals("/api/chats/chat-one")).count());
+                assertEquals("Selected preset", h.<NativeUi.ChoiceButton>get("permissionButton").label.getText().toString());
+                assertEquals(preset, h.<JSONObject>get("chat").getString("permission_mode"));
+                assertEquals(2, h.<JSONObject>get("chat").getInt("updated_at"));
+                assertEquals("Permission preset switched.", h.<String>get("goalNotice"));
+                assertEquals("", h.<String>get("goalError")); assertEquals("", h.composer().input.getText().toString());
+                assertNull(MainActivityGoalTest.ShadowClient.chatListener);
+            }
+    }
+
+    @Test public void newerSSEStateSurvivesLateUnversionedCommandAndOlderSnapshot() throws Exception {
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            JSONObject original = seed(h, true).put("updated_at", 1), controls = permissionCatalog();
+            JSONObject older = permissionSnapshot(original, 2, "read only", "Read only");
+            JSONObject newer = permissionSnapshot(original, 3, "workspace write", "Workspace write");
+            h.set("permissionCatalog", controls); h.call("updateComposer");
+            MainActivityGoalTest.ShadowClient.responder = call -> {
+                try { return response(200, call.get(1).endsWith("/commands")
+                        ? new JSONObject().put("message", "Permission preset switched.").put("agent_state", older.getJSONObject("agent_state"))
+                        : call.get(1).equals("/api/chats/chat-one") ? older : controls); }
+                catch (Exception error) { throw new AssertionError(error); }
+            };
+            h.send("/permission read only"); h.io.jobs.remove(0).run();
+            // POST 的主线程回调仍在排队，先注入更高版本的 SSE。
+            receive(h, "snapshot", newer); Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertEquals("Permission preset switched.", h.<String>get("goalNotice"));
+            assertEquals("Workspace write", h.<NativeUi.ChoiceButton>get("permissionButton").label.getText().toString());
+            assertEquals(3, h.<JSONObject>get("chat").getInt("updated_at"));
+            complete(h);
+            assertEquals("Workspace write", h.<NativeUi.ChoiceButton>get("permissionButton").label.getText().toString());
+            assertEquals("workspace write", h.<JSONObject>get("chat").getString("permission_mode"));
+            assertEquals(3, h.<JSONObject>get("chat").getInt("updated_at"));
+            assertEquals(3, h.<JSONArray>get("chats").getJSONObject(0).getInt("updated_at"));
+            assertEquals(1, MainActivityGoalTest.ShadowClient.calls.stream().filter(call -> call.get(0).equals("POST")).count());
+            assertEquals(1, MainActivityGoalTest.ShadowClient.calls.stream().filter(call -> call.get(0).equals("GET") && call.get(1).equals("/api/chats/chat-one")).count());
+            assertEquals("", h.<String>get("goalError"));
+        }
+    }
+
+    @Test public void failedOrWrongChatSnapshotKeepsSuccessfulCommandAndNeverRetries() throws Exception {
+        for (boolean failed : new boolean[] {true, false}) try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            JSONObject original = seed(h, true).put("updated_at", 1), controls = permissionCatalog();
+            JSONObject wrongChat = permissionSnapshot(original, 2, "read only", "Read only").put("id", "chat-two");
+            h.set("permissionCatalog", controls); h.call("updateComposer");
+            MainActivityGoalTest.ShadowClient.responder = call -> {
+                try {
+                    if (call.get(1).endsWith("/commands")) return response(200, new JSONObject().put("message", "Permission preset switched.")
+                            .put("agent_state", wrongChat.getJSONObject("agent_state")));
+                    if (call.get(1).equals("/api/chats/chat-one")) return failed ? response(503, new JSONObject().put("error", "Refresh unavailable")) : response(200, wrongChat);
+                    return response(200, controls);
+                } catch (Exception error) { throw new AssertionError(error); }
+            };
+            h.send("/permission read only"); complete(h); h.call("updateComposer"); complete(h);
+            assertEquals("Permission preset switched.", h.<String>get("goalNotice"));
+            assertEquals("", h.<String>get("goalError")); assertFalse(h.<Boolean>get("busy"));
+            assertEquals("", h.composer().input.getText().toString());
+            assertEquals("chat-one", h.<JSONObject>get("chat").getString("id"));
+            assertEquals(1, h.<JSONObject>get("chat").getInt("updated_at"));
+            assertEquals("Custom preset", h.<NativeUi.ChoiceButton>get("permissionButton").label.getText().toString());
+            assertEquals(1, MainActivityGoalTest.ShadowClient.calls.stream().filter(call -> call.get(0).equals("POST")).count());
+            assertEquals(1, MainActivityGoalTest.ShadowClient.calls.stream().filter(call -> call.get(0).equals("GET") && call.get(1).equals("/api/chats/chat-one")).count());
+        }
+    }
+
+    @Test public void lateCommandAndSnapshotResponsesStayWithinChatBackendAndSelection() throws Exception {
+        for (String phase : List.of("command-response", "snapshot-response"))
+            for (String change : List.of("chat", "backend", "auth", "selection"))
+                try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+                    JSONObject original = seed(h, true).put("updated_at", 1), controls = permissionCatalog();
+                    JSONObject fresh = permissionSnapshot(original, 2, "read only", "Read only");
+                    h.set("permissionCatalog", controls); h.call("updateComposer");
+                    MainActivityGoalTest.ShadowClient.responder = call -> {
+                        try { return response(200, call.get(1).endsWith("/commands")
+                                ? new JSONObject().put("message", "Late command notice").put("agent_state", fresh.getJSONObject("agent_state"))
+                                : call.get(1).equals("/api/chats/chat-one") ? fresh : controls); }
+                        catch (Exception error) { throw new AssertionError(error); }
+                    };
+                    h.send("/permission read only"); h.io.jobs.remove(0).run();
+                    if (phase.equals("snapshot-response")) {
+                        Shadows.shadowOf(Looper.getMainLooper()).idle(); h.io.jobs.remove(0).run();
+                        assertEquals(List.of("GET", "/api/chats/chat-one"), MainActivityGoalTest.ShadowClient.calls.get(1).subList(0, 2));
+                    }
+                    JSONObject selected = original;
+                    if (change.equals("chat")) {
+                        selected = permissionSnapshot(original, 10, "other", "Other chat").put("id", "chat-two");
+                        h.set("chatID", "chat-two"); h.set("chat", selected);
+                        h.set("selectionEpoch", h.<Integer>get("selectionEpoch") + 1);
+                    } else if (change.equals("backend")) h.set("backend", "codex");
+                    else if (change.equals("auth")) h.set("authEpoch", h.<Integer>get("authEpoch") + 1);
+                    else h.set("selectionEpoch", h.<Integer>get("selectionEpoch") + 1);
+                    h.composer().input.setText("Current selection draft"); h.set("goalNotice", "Current selection notice"); h.set("goalError", "");
+                    complete(h);
+                    String context = phase + "/" + change;
+                    assertEquals(context, selected.toString(), h.<JSONObject>get("chat").toString());
+                    assertEquals(context, "Current selection notice", h.<String>get("goalNotice"));
+                    assertEquals(context, "Current selection draft", h.composer().input.getText().toString());
+                    assertEquals(context, "", h.<String>get("goalError"));
+                    assertEquals(context, 1, MainActivityGoalTest.ShadowClient.calls.stream().filter(call -> call.get(0).equals("POST")).count());
+                    assertEquals(context, phase.equals("snapshot-response") ? 1 : 0,
+                            MainActivityGoalTest.ShadowClient.calls.stream().filter(call -> call.get(0).equals("GET") && call.get(1).equals("/api/chats/chat-one")).count());
+                }
+    }
+
+    @Test public void permissionAndFeedbackControlsRenderOwnLabelsEnforcePoliciesAndRefreshSnapshot() throws Exception {
+        JSONObject expandedCatalog = new JSONObject(
+                "{backend:'deepseek-harness',modes:[],commandSource:'native',commands:["
+                        + "{name:'plan',kind:'control',scope:'native',description:'Toggle native plan mode',builtin:true,argumentHint:'[off]',argumentPolicy:'optional_off'},"
+                        + "{name:'permission',kind:'control',scope:'native',description:'Switch the permission preset (sandbox mode + approval policy)',builtin:true,argumentHint:'[preset]',argumentPolicy:'optional_token'},"
+                        + "{name:'feedback',kind:'control',scope:'native',description:'Record feedback about this session',builtin:true,argumentHint:'<text>',argumentPolicy:'required_text'},"
+                        + "{name:'inspect-project',displayName:'Inspect project',kind:'skill',scope:'native',description:'Inspect project health',builtin:false}"
+                        + "]}");
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            JSONObject chat = seed(h, true);
+            h.set("permissionCatalog", expandedCatalog);
+            h.composer().input.requestFocus(); h.composer().input.setText("/"); h.call("updateComposer");
+            assertEquals(4, options(h).size());
+            java.util.Map<String, NativeSlashCommandMenu> byTitle = new java.util.HashMap<>();
+            for (NativeSlashCommandMenu row : options(h)) byTitle.put(row.title.getText().toString(), row);
+            assertTrue(byTitle.containsKey("Plan mode"));
+            assertTrue(byTitle.containsKey("Permission preset"));
+            assertTrue(byTitle.containsKey("Feedback"));
+            assertTrue(byTitle.containsKey("Inspect project"));
+            assertEquals("/permission [preset] · View or switch the permission preset (sandbox mode + approval policy)",
+                    byTitle.get("Permission preset").detail.getText().toString());
+            assertEquals("/feedback <text> · Record feedback about this session",
+                    byTitle.get("Feedback").detail.getText().toString());
+            assertFalse(byTitle.get("Permission preset").detail.getText().toString().contains("Turn plan mode on"));
+            assertFalse(byTitle.get("Feedback").detail.getText().toString().contains("Turn plan mode on"));
+
+            // 无效的命令边界在联网前拒绝；预设内部空白不是参数分隔符。
+            for (String bad : List.of("/permission\nread-only", "/permission\rread-only", "/permission read\r\nonly", "/permission read-only")) {
+                h.send(bad);
+                assertEquals(bad, "This command accepts at most one argument.", h.<String>get("goalError"));
+                assertTrue(h.io.jobs.isEmpty());
+                assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty());
+            }
+            for (String bad : List.of("/feedback", "/feedback   ", "/feedback note")) {
+                h.send(bad);
+                assertEquals(bad, "This command requires an argument.", h.<String>get("goalError"));
+                assertTrue(h.io.jobs.isEmpty());
+                assertTrue(MainActivityGoalTest.ShadowClient.calls.isEmpty());
+            }
+
+            // 没有 SSE 时只从后续 GET 快照刷新权限按钮，不应用命令返回的无版本状态。
+            JSONArray updatedOptions = new JSONArray(
+                    "[{id:'model',category:'model',type:'select',current_value:'dynamic-model',options:[{value:'dynamic-model',name:'Selected DSH model'}]},"
+                            + "{id:'effort',category:'thought_level',type:'select',current_value:'dynamic-effort',options:[{value:'dynamic-effort',name:'Deliberate thinking'}]},"
+                            + "{id:'permission',category:'permission',type:'select',current_value:'read-only',options:[{value:'read-only',name:'Read only'},{value:'workspace-write',name:'Workspace write'}]}]");
+            JSONObject updatedState = NativeChatState.copy(chat.getJSONObject("agent_state")).put("config_options", updatedOptions);
+            JSONObject refreshed = NativeChatState.copy(chat).put("updated_at", 2).put("agent_state", updatedState);
+            MainActivityGoalTest.ShadowClient.responder = call -> {
+                try {
+                    return response(200, call.get(1).endsWith("/commands")
+                            ? new JSONObject().put("message", "Permission preset switched to read-only.").put("command_id", "cmd-perm").put("agent_state", updatedState)
+                            : call.get(1).equals("/api/chats/chat-one") ? refreshed : expandedCatalog);
+                } catch (Exception error) { throw new AssertionError(error); }
+            };
+            h.send("/permission read-only"); h.io.jobs.remove(0).run(); Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertFalse(h.<Boolean>get("busy")); assertEquals("", h.composer().input.getText().toString());
+            assertEquals("Permission preset switched to read-only.", h.<String>get("goalNotice"));
+            assertEquals("Custom preset", h.<NativeUi.ChoiceButton>get("permissionButton").label.getText().toString());
+            assertEquals(dynamicConfig().toString(), h.<JSONObject>get("chat").getJSONObject("agent_state").getJSONArray("config_options").toString());
+            assertEquals(1, MainActivityGoalTest.ShadowClient.calls.size());
+            complete(h);
+            List<List<String>> writes = MainActivityGoalTest.ShadowClient.calls.stream().filter(call -> call.get(0).equals("POST")).toList();
+            assertEquals(1, writes.size());
+            assertEquals("/api/chats/chat-one/commands", writes.get(0).get(1));
+            JSONObject body = new JSONObject(writes.get(0).get(2));
+            assertEquals(Set.of("command"), keys(body));
+            assertEquals("/permission read-only", body.getString("command"));
+            assertEquals("Permission preset switched to read-only.", h.<String>get("goalNotice"));
+            assertEquals("Read only", h.<NativeUi.ChoiceButton>get("permissionButton").label.getText().toString());
+            assertEquals(2, h.<JSONObject>get("chat").getInt("updated_at"));
+            assertEquals(1, MainActivityGoalTest.ShadowClient.calls.stream().filter(call -> call.get(0).equals("GET") && call.get(1).equals("/api/chats/chat-one")).count());
+            assertEquals("", h.<String>get("permission"));
+
+            // /feedback with multiline text uses /commands without rewriting dynamic config.
+            MainActivityGoalTest.ShadowClient.calls.clear();
+            MainActivityGoalTest.ShadowClient.responder = call -> {
+                try {
+                    return response(200, call.get(1).endsWith("/commands")
+                            ? new JSONObject().put("message", "Feedback recorded.").put("command_id", "cmd-fb")
+                            : call.get(1).equals("/api/chats/chat-one") ? refreshed : expandedCatalog);
+                } catch (Exception error) { throw new AssertionError(error); }
+            };
+            h.send("/feedback line one\nline two"); complete(h);
+            List<List<String>> feedbackWrites = MainActivityGoalTest.ShadowClient.calls.stream().filter(call -> call.get(0).equals("POST")).toList();
+            assertEquals(1, feedbackWrites.size());
+            assertEquals("/feedback line one\nline two", new JSONObject(feedbackWrites.get(0).get(2)).getString("command"));
+            assertEquals("Feedback recorded.", h.<String>get("goalNotice"));
+        }
+
+        // Unknown argumentPolicy in catalog fails closed.
+        try (MainActivityGoalTest.Harness h = new MainActivityGoalTest.Harness(true)) {
+            seed(h, true); directory(h);
+            JSONObject badCatalog = new JSONObject(
+                    "{backend:'deepseek-harness',modes:[],commandSource:'native',commands:[{name:'permission',kind:'control',scope:'native',description:'Bad',builtin:true,argumentPolicy:'arbitrary_exec'}]}");
+            MainActivityGoalTest.ShadowClient.response = response(200, badCatalog);
+            h.io.run(); Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertTrue(h.<Boolean>get("permissionFailed"));
+            assertNull(h.get("permissionCatalog"));
         }
     }
 }

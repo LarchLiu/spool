@@ -49,8 +49,8 @@ final class NativeSlashCommandMenu extends LinearLayout {
         }
         setFocusable(true); setActive(active);
         setEnabled(command.enabled); setAlpha(command.enabled ? 1 : .45f);
-        setContentDescription((command.local ? command.displayName : "/" + command.name) + (command.argumentHint.isEmpty() ? "" : " " + command.argumentHint)
-                + ": " + detail.getText() + (source.getText().length() == 0 ? "" : ", " + source.getText()));
+        setContentDescription((command.local ? command.displayName + (command.argumentHint.isEmpty() ? "" : " " + command.argumentHint) : command.usage(ui))
+                + ": " + title.getText() + ", " + detail.getText() + (source.getText().length() == 0 ? "" : ", " + source.getText()));
         setAccessibilityDelegate(new View.AccessibilityDelegate() {
             @Override public void onInitializeAccessibilityNodeInfo(View view, android.view.accessibility.AccessibilityNodeInfo info) {
                 super.onInitializeAccessibilityNodeInfo(view, info);

@@ -1,0 +1,259 @@
+# DSH 剩余批次交接
+
+更新日期：2026-12-18。基线提交：`22144cb2`（`feat(dsh): add native commands, skills, and local model drafts`）。
+
+本文将剩余工作拆成可单独交付、验证和回退的批次，供下一次实施直接接手。协议、授权与数据设计以 [DSH 原生 API 集成设计](dsh-integration-design.zh-CN.md) 为准；测试、缓存和临时目录规则以 [AGENTS.md](../AGENTS.md) 为准。下文的“拟议”接口和方案尚未实现，不能当成已有协议使用。
+
+## 1. 接手时的完成基线
+
+| 能力 | 当前状态 | 边界 |
+| --- | --- | --- |
+| 原生文本、thinking、工具流、审批／结构化问答、停止 | 已接线 | Go 直连 HTTP RPC／WebSocket；共享 Host，按 chat／session 隔离操作 |
+| 模型、思考等级、权限、rename | 已接线 | 模型／思考先改本地草稿，发送或准备时应用；权限独立保存 |
+| 图片／文件、Spool 语音消息 | 已接线 | 语音为录音 → ASR → 普通文本；不等于模型原生音频 |
+| 普通整会话 fork、指定回复 fork | 已接线 | 不包含 side fork；原生历史是正文权威 |
+| 归档／取消归档、外部会话发现／只读浏览／显式导入 | 已接线 | 不包含永久删除；Local 导入后才能继续 |
+| DSH 原生 Skills 发现与调用 | 已接线 | 原生 slash 随普通消息发送，提交前重验；不等于 Spool Library Skills |
+| DSH 原生命令 | 框架＋`/plan`、`/permission`、`/feedback` 已接线 | 无附件、无模型回合；`/compact`、`/goal`、带正文 `/plan`、`/export`、`/timeline` 尚未开放 |
+| 运行中 steering、DSH 原生队列编辑、side fork | 未接线 | 不能据已有普通消息排队或普通 fork 宣称已支持 |
+| Spool 内置 MCP／Code Mode、Library MCP／Skills | 未接线 | 显式资源选择仍在发送前拒绝 |
+| DSH 工作流、子 Agent 产品接线、federation 委派 | 未开放完整支持 | 分项实现后再开放，不能合并解除门控 |
+| 活跃回合断线续接、pending 交互重建 | 未接线 | 当前故障后尝试取消并确认，不自动重发 |
+
+以上基线对应提交 `22144cb2`；后续实施仍先检查 `git status` 和实际 HEAD，不覆盖并行修改。源码存在和已安装运行中的服务是两回事，不能据提交状态声称用户当前安装包已更新。
+
+### 必须保留的已修复行为
+
+- DSH 仅精确放行 `0.3.0-rc.3`；上游固定 tag 为 `dsh-v0.3.0-rc.3`，commit 为 `181d6850adc0aee018af2e4d66def7f42f23e3be`。版本扩展须单独验证，不改成未来版本通配。
+- 模型／思考选择不立即 POST `/agent/config`，不显示 Saving 或留下顶部占位；摘要显示模型名与实际思考等级，按内容自然测宽。目标模型 schema 未就绪时不能用旧模型 schema 放行执行。
+- 新聊天或命令缓存缺失时，首次 `/` 按需自动准备；普通文本输入不提前创建会话。失败才提供 Retry，不能恢复成要求用户先点击“准备 Agent”。
+- `commands_ready=false` 表示目录尚未发现；成功发现的空目录为 true。旧服务端缺字段不触发额外自动准备。一次发现后仍 false 不循环；目录 GET 失败只重 GET；准备成功后身份 GET 失败不重放 Prepare。普通 prompt 不同步等待可选命令目录发现，保留 `TestDSHCommandsOrdinaryPromptDoesNotWaitForDiscovery` 回归。
+- 原生命令的真实 wire 字段是 `agentId`：`commands/list` 使用 `{agentId}`，`commands/execute` 使用 `{agentId,line,submittedAttachments:[]}`。源码形参 `agent` 不能当成 wire 字段，`signal` 由 transport 注入。
+- plan 留下的合法 `placement=context` 通知不会唤醒模型。准备、命令空闲检查和完成检查不能把它一律判为用户待执行消息；queued／steering／未知或损坏条目仍必须拦截。Stop 仍清空并确认全部队列。
+- 命令缓存仅用于展示。执行前重读真实目录并检查 producer、来源、权限与空闲状态；结果未知不能自动重试或降为普通 prompt。
+- 不增加 Spool 的 DSH 正文副本，不把原生 ID、home、凭据或 Host Cookie 暴露给客户端。生产沿用既有 DSH 环境，不自动安装、升级、登录、重置 profile 或启用实验插件；测试使用独立 home，不读取开发者的真实 provider 数据。
+
+### 已有验证及实际限制
+
+真实安装的 rc.3 已在隔离 home／cwd／session 中通过 DSHRunner 的命令发现、`/plan`／`/plan off`、`/permission`／`/permission read-only` 与 `/feedback` 执行及原生日志确认；真实 Spool HTTP 服务通过未准备目录 → Prepare → 原生来源身份 → `/permissions` 返回 `/plan [off]`、`/permission [preset]`、`/feedback <text>` → `/commands` 执行的短流程，无模型调用或模型回合。对应入口为：
+
+- [Agent 安装包检查](../internal/agent/dsh_commands_test.go)：`TestDSHInstalledCommands`。
+- [Workspace HTTP 检查](../internal/workspace/dsh_commands_test.go)：`TestDSHInstalledCommandsHTTP`。
+
+2026-12-18 批次 1A 第一子批（通用原生命令路由框架 + `/permission` + `/feedback`）完成后，已运行并通过：
+- `internal/model`、`internal/agent`、`internal/workspace` 三包无过滤普通测试与 `go vet`；`internal/agent` 与 `internal/workspace` 的 `TestDSH` 定向 `-race`；以及基于本机 `/Users/alex/.local/bin/dsh`（`0.3.0-rc.3`）的 `TestDSHInstalledCommands` 与 `TestDSHInstalledCommandsHTTP`（`-count=1`）。
+- Web 非浏览器命令测试 33 例、真实 Chrome 浏览器发现／准备回归、`bun run --bun --cwd web check` 与 `make web` 生成资源构建。
+- Android `sync-web-ui.mjs --text-only`／`--check`（170 项）及 API 26／35 上 `MainActivityDSHCommandsTest` 与 `NativeComposerCommandsTest`。
+
+详细历史验证范围见设计文档第 13 节。上述结果不代表外部真实模型、当前运行中的用户服务、Desktop 原生包装或 Android 真机已经验收。
+
+## 2. 批次顺序与依赖
+
+| 批次 | 交付目标 | 前置条件 | 何时可独立交付 |
+| --- | --- | --- | --- |
+| 1A | 补全原生命令框架与逐项核实的命令 | 当前基线 | 每个 producer 完成真实协议和三端验证即可开放 |
+| 2A | steering 与队列状态／编辑 | 当前基线；与 1A 共用生命周期变更需协调 | 投递、消费、编辑、停止语义均可确认 |
+| 2B | side fork | 普通 fork 基线 | side 身份、历史关系和隔离验证完成；不强依赖 MCP |
+| 3 | session-scoped MCP 桥接基础 | 明确装配方案及 Host 启用流程 | 能证明两个 session 工具隔离、授权失效与清理 |
+| 4A | Spool 内置 MCP／Code Mode | 批次 3 | 生产 dispatcher、授权与审批贯通，能力逐域开放 |
+| 4B | Library MCP／Library Skills | 批次 3；Skills loader 依赖可用的 Code Mode 路径 | 按 transport／资源类型逐项开放 |
+| 5A | DSH 原生子 Agent 产品接线 | 可靠的子树归属与生命周期 | 任务卡、审批、选模和停止不串 root／child |
+| 5B | Spool 工作流与 federation | 所需的 4A 能力；可验证的工作流隔离 | 各工作流和协议协商分别通过，不一次全开 |
+| 6 | 活跃回合恢复与 pending 交互重建 | 稳定的会话、队列、交互状态机 | 不重放副作用，能够确认缺口与所有权 |
+| 独立候选 | 永久删除、原生音频、CUA、OAuth／连接器、远端 Host 等 | 各自独立契约 | 不计入当前可承诺的交付范围 |
+
+建议下一次先完成 **1A 的通用路由与低依赖命令**，再推进 2A／2B；MCP 先做批次 3 的最小隔离原型，验证通过后再接 4A／4B。1A 中会启动长任务的 goal 操作与 2A／后续生命周期工作协调，不能因共用 `commands/execute` 就全部按无模型控制处理。
+
+## 3. 批次 1A：补全原生命令
+
+### 交付与拆分
+
+批次 1A 第一子批已落地按已核实 producer（`definitionId`）驱动的通用路由表、`SlashCommand.argumentPolicy` 增量响应契约、三端按命令名称／参数提示／描述／图标展示与本地参数策略校验，以及 `/plan`、`/permission`、`/feedback` 三项无模型回合控制命令。其余候选仍保持白名单门控，需逐项核实后再开放，不能移除白名单将所有注册命令原样执行。
+
+命令菜单名称、说明与参数占位提示已支持中文／英文／日文；服务端通过既有 `displayName` 发布稳定展示名，三端本地化，实际命令 token 不变。未知原生说明及 Skill 自定义名称／说明保留原文；Android 生成器显式纳入动态命令词条。补充验证通过 Agent 无过滤测试与 vet、Workspace 命令回归、Web 30 例与真实 Chrome 三语菜单，以及 Android API 26／35 两类共 108 例和 170 项生成资源一致检查。
+
+以下候选在 rc.3 发布包源码中存在注册；其中前两项已随第一子批完成接线与真实安装包验收，其余候选**仍未通过 Spool 验收**：
+
+| 候选 | 上游 producer／依据 | 当前状态与实施要点 |
+| --- | --- | --- |
+| `/permission [preset]` | `@deepseek-ai/dsh-permission-presets` | **已完成**（`optional_token`，`refreshState=true`）：无参数读当前预设且不重放配置；完整单行目录 key 可含内部空白；写入前 CAS 清除旧权限覆盖，失败不恢复；成功确认后回读真实权限并同步可持久化选择，三端通过完整 chat GET 与 `updated_at` 协调刷新权限按钮 |
+| `/feedback <text>` | `@deepseek-ai/dsh-command-feedback` | **已完成**（`required_text`，`recordInput=false`）：仅写本地 `feedback/record` 日志，无模型回合；确认阶段强制校验 `command/run` 无 `args`；公共回执脱敏原生 `session.id` 与 `Anonymous user` ID |
+| `/compact` | `@deepseek-ai/dsh-command-compact` | **待实施**：会调用 compaction，可能调用模型；核对耗时、取消、历史 revision、部分成功和原生摘要，不能沿用当前无模型控制的统一假设 |
+| `/goal` 及各子操作 | `@deepseek-ai/dsh-command-goal` | **待实施**：先区分查看、清除、编辑、暂停、恢复和目标创建；核对是否唤醒后续轮次、预算和终态；与 Spool `/goal` 路由冲突必须明确消解 |
+| `/plan <message>` 及附件 | `@deepseek-ai/dsh-plan-mode` | **待实施**：当前仅开放空参数／off；正文或附件可能改变投递行为，须独立验证并更新契约 |
+| `/export` | `@deepseek-ai/dsh-session-log-export` | **待实施**：命令回执与实际文件下载是两步；需受控下载代理、所属 chat 校验、大小限制及三端保存／分享，不把文本成功回执当成下载完成 |
+| `/timeline …` | `@deepseek-ai/dsh-timeline` 的命令注册 | **待实施（依赖门控）**：涉及文件读取和任务树导入／继续；先记录契约与依赖，放到子树／恢复能力具备后再开放，不能按无副作用控制执行 |
+
+后续子批继续按“compact”“goal／带正文的 plan”“export”独立审阅和验收；timeline 保留依赖门控。每项只有在有效目录实际存在且验证通过时才展示。
+
+### 改动入口
+
+| 位置 | 后续子批需处理的边界 |
+| --- | --- |
+| [internal/agent/dsh_commands.go](../internal/agent/dsh_commands.go) | 已具备 `dshVerifiedCommands` 路由表与 `dshArgPolicy*`／`recordInput`／`refreshState`；`DSHCommandResult` 与 `dshConfirmCommand` 目前仍针对同步无模型控制，新增异步／模型／下载类需扩展结果与取消边界 |
+| [internal/workspace/dsh_commands.go](../internal/workspace/dsh_commands.go) | 已改为通用边界校验、透传可选 `agent_state` 与同步权限持久化；保留严格解析、授权、租约、执行前后复核和结果未知不重试 |
+| [web/src/use-dsh-commands.ts](../web/src/use-dsh-commands.ts)、[web/src/slash-command-menu.tsx](../web/src/slash-command-menu.tsx)、[web/src/main.tsx](../web/src/main.tsx) | 已消费服务端 `argumentPolicy`、安全展示原生文本，并在命令成功后 GET 完整 chat 按 `updated_at` 协调状态；后续引入新策略或下载／异步结果时按增量契约扩展 |
+| [Android NativeSlashCommand](../android/app/src/main/java/com/cloudgeek/spool/android/NativeSlashCommand.java)、[MainActivity](../android/app/src/main/java/com/cloudgeek/spool/android/MainActivity.java) | 已同步完整预设参数校验、按命令展示图标／名称／描述，并在命令成功后 GET 完整 chat 按 `updated_at` 协调状态；后续新命令类别同步保持三端一致 |
+| [internal/model/slash_command.go](../internal/model/slash_command.go)、[web/src/types.ts](../web/src/types.ts) | 已增量发布可选 `argumentPolicy`（旧服务端缺失回退 `optional_off`，未知值 fail-closed）；后续若新增异步／下载执行类别须先定义增量响应字段 |
+
+### 原生命令出口条件
+
+1. 命令不存在、producer 被替换、同名 Skill／插件、别名遮蔽、失效缓存均不能绕过真实目录。保留 exact scoped name 优先及实际 NativeName 路由。
+2. 空参数、非法参数、正文、多行、附件按每项已核实契约处理；新增可选请求字段在不用时省略，不能破坏旧服务端。
+3. 参数正确性同时对照生成的 wire 描述符与真实安装包；mock 不再独立充当原生支持证据。保留原生 `recordInput:false` 语义，不能为便于日志匹配而补存 feedback 等命令参数。
+4. 控制、模型任务、状态变更、下载等返回分别可确认；`command/done` 仅代表 handler 已结算，不能据此断言其发起的所有后台工作都已结束或日志已 flush。长任务支持停止并记录结果未知，不自动重试。权限和历史有变更时刷新对应权威状态。
+5. 真实 Spool HTTP 至少验证目录发现与一项命令执行；Web 生产 Main 和 Android 分别验证名称／描述／参数／结果，不能把所有命令都显示为“计划模式”。
+
+## 4. 批次 2A：steering 与队列
+
+目标是让运行中的普通 DSH chat 可确认地追加 steering，并在产品中区分 Spool 待发队列与 DSH 已接受的原生队列。**现有 Spool 普通消息排队、编辑、排序、取回和删除已支持 DSH**，见 [message_queue.go](../internal/workspace/message_queue.go) 的 `queueWhileRunningContext`／`editQueued`／`moveQueued`／`queueResponse`。这是随进程存活的 Spool 内存队列，不是持久化的 DSH inbox；当前回合成功后才启动下一条，停止／失败保留待发队列，不能把它重写为待新增能力。
+
+[Runner.Steer](../internal/agent/dispatch.go) 当前没有 DSH 分发，[validateDSHInput](../internal/workspace/dsh.go) 明确拒绝 steer，[DSHRunner.Run](../internal/agent/dsh_runner.go) 仅提交 `mode:"queue"`。`session/updateQueue` 的现有调用用于取消清理，不是用户队列编辑入口。普通 queue 能力不等于原生 queue 编辑，也不能据 slash 队列分支推断运行中 Skill 已可排队。
+
+实施时先为 rc.3 建立投递状态表：提交前、原生已接受、待消费、已消费、已移除、失败／未知。核对 `session/prompt`、队列状态与 `session/updateQueue` 的真实参数和事件；不要仅看字段名猜投递位置。已有 `client_message_id` 用于去重，必须和原生输入身份建立可证明的映射，禁止按文本相等判断消费。
+
+改动应覆盖：DSHRunner 的投递／消费／完成状态、公共 Runner 的 steering 分发、Workspace 的消息准入与排队／编辑／删除、Web composer／queued messages、Android 对应原生队列。保留来源用户身份、配置归属和服务端执行租约；审批／问答等待不能被新消息无意解除。
+
+出口条件：同一输入不进入两个队列、同一内容两次发送不错误合并；编辑／移除与原生消费并发时能确认结果；Stop 后没有已接受输入自行续跑；context 通知不显示成用户消息，也不被编辑用户队列误删；两个 chat 互不影响。之后接 MCP 时，还须按真实 steer 来源暂停／重验 grant。
+
+## 5. 批次 2B：side fork
+
+基于已有普通／指定回复 fork 增加独立的 side 操作，使用已核对的 `session/fork` 与 `origin:'side'`，不能静默回退成普通 fork。
+
+主要入口为 [dsh_sessions.go](../internal/agent/dsh_sessions.go) 的 `ForkNativeSession`／`dshSourceSnapshot`、[session_dsh_fork.go](../internal/workspace/session_dsh_fork.go) 的 `forkDSHChat` 和 [server.go](../internal/workspace/server.go) 的 fork 请求解析。当前请求没有 side 字段，源检查、目录过滤和创建后目标验证均只接受 root；仅增加 `origin:'side'` 会被后验检查拒绝。
+
+需要明确 side 的产品身份、父会话关系、创建截点、导航归属和关闭／归档行为；当前普通 root 过滤、外部导入和原生事件路由也要评估。只有经过服务端验证的父子关系才可显示，不能把所有带 `parentSession` 的记录当成 subagent。
+
+复用普通 fork 的来源 home／cwd／历史 revision 检查、回复到原生 seq 映射和部分成功恢复。side 获得独立执行租约与后续授权，不复制审批或 grant。创建失败但原生可能已创建时保留可恢复身份，禁止重放创建或自动删除。
+
+出口条件：普通 fork 既有行为不变；side 的 origin、父子关系和继承前缀可回读验证；源 chat／side 并发、停止、归档不串状态；Web／Desktop 和 Android 动作语义一致，新请求字段只在执行 side 时发送。
+
+## 6. 批次 3：session-scoped MCP 桥接
+
+### 先解决装配契约
+
+rc.3 的 `mcpManager.watch/restart/probe` 是 Remote，`mcpManager.register` 是宿主插件 API，不能虚构 HTTP register。默认 manager 属于 Host，不能向全局 profile 写入某个 chat 的资源和凭据。
+
+本批先产出一个最小方案与原型：固定版本、管理员明确启用的桥接组件，或经实际证据证明可行的等价 session scope 装配。安装／启用步骤、版本身份、每个 Agent 的挂载点、卸载与重连行为必须写入主设计；如果 rc.3 不能提供所需隔离，本批止于明确阻塞，不退化为 Host 全局注入。
+
+### 改动与复用
+
+- 在 DSH 的 Host／session 生命周期上增加桥接握手、能力确认、按 session 装配／替换／卸载；基础文本不依赖桥接可用。
+- 复用 [agent_mcp.go](../internal/workspace/agent_mcp.go) 的来源身份、活跃 turn、撤销与写入提交顺序；DSH 的授权有效期必须与真实工作一致。现有其他 backend 可能复用 transport 凭证，不要求为 DSH 改写其全局策略。
+- 仅传递服务端已核实的资源描述与受限身份；资源／凭据 revision 变化时空闲替换，并确认旧调用结束。token 不进入 prompt、命令行、公共状态或报告。
+- 当前 [validateDSHRequest](../internal/agent/dsh_runner.go) 与 [validateDSHInput](../internal/workspace/dsh.go) 仍拒绝 MCP／Library；只在对应路径完整可用后按资源类型解除，不能直接删除全部防线。
+
+### MCP 桥接出口条件
+
+真实隔离环境中创建 A／B 两个 session，证明 A 的工具／目录／身份不能用于 B；停止、终态、权限撤销、登出、来源失效后旧调用被拒绝；fork／resume／child 重新装配并重验授权；失败不残留全局资源、不静默省略用户选中的资源。检查原生日志是否持久化凭据，只保留必要且脱敏的证据。
+
+本批完成仅表示桥接可用，尚不表示 Wiki、会议、管理员能力或所有 Library 资源已开放。
+
+## 7. 批次 4A／4B：内置能力与 Library
+
+### 4A：Spool 内置 MCP／Code Mode
+
+从普通用户 chat 开始，将真实 DSH 工作关联到现有 grant 和 capability dispatcher，再按能力域开放。主要入口为 [agent_code_mode.go](../internal/workspace/agent_code_mode.go) 的 `allowsAgentCodeMode`／`codeModeSession`／`callCodeModeCapability`、[agent_mcp.go](../internal/workspace/agent_mcp.go) 与各领域能力实现。
+
+当前 `allowsAgentCodeMode` 明确排除 DSH，移除该判断会同时涉及项目、会议、管理员、federation、父子消息等能力发现，不能仅靠这一行启用全部能力。保持原有用户确认、schema、revision、request_id 和审批规则；plan 与只读约束必须依据 DSH 真实状态，不能借用其他 backend 的权限标签。
+
+验收以真实 production dispatcher、真实 grants／存储／审批为主，覆盖跨 chat／turn／用户、撤销与 commit 竞争、只读计划模式和过期调用；保留少量 MCP／JavaScript transport 集成测试，不为每项业务断言新建 guest。
+
+### 4B：Library MCP 与 Library Skills
+
+复用 [library.go](../internal/workspace/library.go) 的资源选择／revision、[agent/library.go](../internal/agent/library.go) 的运行时资源身份，以及 [library_skill_code_mode.go](../internal/workspace/library_skill_code_mode.go) 和共享资源选择 UI。[agent/library_mcp.go](../internal/agent/library_mcp.go) 可参考启动就绪和失败处理，但其 Codex／Claude 协议路径不能直接用于 DSH。按 HTTP／stdio／SSE 的已验证支持分别发布能力，不能一个 `library_mcp=true` 代表所有 transport。
+
+Library Skills 优先沿 MCP-backed loader 按需读元信息／文件；当前 `codeModeLibrarySkillTurn` 仅接受普通 ACP 活跃回合，须通过明确的通用适用条件扩展 DSH，同时保留活跃 prompt、用户选择、禁用／删除资源与 revision 的重验。原生 Skills 的 `/name` 路由继续独立，不能把整个 Skill 正文拼进普通用户 prompt。
+
+验收包括显式／项目默认选择、缺失／禁用资源不静默消失、同名冲突、凭据更新、资源卸载、fork／resume 的重新授权、三端选择与旧服务端兼容。只有该类型端到端通过，才解除对应输入拒绝并发布对应能力。
+
+## 8. 批次 5A／5B：子 Agent、工作流与 federation
+
+### 5A：DSH 原生子 Agent
+
+先证明 child 属于当前 root、当前 Host 和来源，再接任务卡、child 状态／输出、审批路由、用户中断和独立选模。DSH 自己能运行工具或子 Agent，不代表 Spool 已有可操作的子树产品支持。当前 [dsh_events.go](../internal/agent/dsh_events.go) 没有 child → root 授权路由，[dsh_projection.go](../internal/agent/dsh_projection.go) 对若干 subagent／team／tool-workflow 日志名的识别也未形成任务控制；接线后可复用 [live_tasks.go](../internal/agent/live_tasks.go) 的共享任务投影。
+
+child 输出不能追加 root reply，未知 child 审批不能投给当前前台 chat；`interruptByUser` 回执只表示已发信号，停止必须继续确认。父回合完成时要跟踪属于本次工作的 child，不能提前释放资源或结束授权；同时保持其他 chat／无关 child 运行。原生 `session_send_message` 是模型工具，不能虚构独立 Remote 发送接口。
+
+### 5B：Spool 工作流与 federation
+
+分别处理自动化、项目插件／Wiki、会议／摘要、看板上下文、委派和 federation；每项列出实际依赖的系统提示、读写目录、MCP 资源、回调与身份。当前请求防线同时保护这些不同工作流，不能一次移除 DSH 的统一拒绝分支。
+
+需要 `StageReadOnly` 或可写目录隔离的流程，必须有可验证的执行策略；DSH preset 不等于 Spool 的强制隔离。federation 还需独立协商 DSH backend、动态配置和能力，处理远端来源身份、配置默认省略、审批归属和协议不兼容；不伪装 Codex／Claude。
+
+已知目标发现与准入差异：当前 [local_delegation.go](../internal/workspace/local_delegation.go) 的 Agent 列表可能按启用／安装状态列出 DSH，`delegateLocalAgent` 也未提前排除，但 child 的 `agent_delegation` 来源最终会被 DSH 输入检查拒绝。本批需对齐目录与前置准入，不能把“可列出”视为“可执行”。[federation_agents.go](../internal/workspace/federation_agents.go) 的远端目录与委派另有限制；用户从 DSH 父会话手动投递远端 Codex／Claude 的通用入口不等于 DSH 模型自主委派，也不等于 DSH 可作为目标。
+
+出口条件分别覆盖工作流开始／完成／取消回调、父子等待、跨用户／项目消息、失联、重复请求、旧对端拒绝和授权终止。只开放已通过的工作流，普通 chat 的文本／命令不因此依赖远端服务。
+
+## 9. 批次 6：高级恢复
+
+目标是在可确认的原生状态上恢复观察和交互，而不是遇到断线就重新发送。沿 [dsh_transport.go](../internal/agent/dsh_transport.go)、[dsh_events.go](../internal/agent/dsh_events.go)、[dsh_runner.go](../internal/agent/dsh_runner.go) 与 [dsh_history.go](../internal/workspace/dsh_history.go) 实施。
+
+当前已有能力是历史重开、使用已有 native session 准备下一次输入，以及空闲后的按需重连；已有 ID 恢复失败不静默创建替代 session。`Resume:true` 不代表活跃回合自动续跑。[store.go](../internal/workspace/store.go) 的 `SetInterrupted` 会在 Spool 启动时结算遗留 running 状态；`cleanup_unverified` 会阻止当前 runner 对该 chat 继续执行。生产 Host 沿用用户环境，Spool 不主动启用自动续跑，也未强制关闭用户自行安装启用的上游组件，不能宣称已控制其全部后台行为。
+
+需要分别设计 mux 断线但 Host 存活、Cookie 撤销、Host 重启、Spool 重启和原生持久化缺口。重新交换认证并建立新 generation 后，先读取持久历史水位、运行状态、输入身份与 pending 交互，再决定恢复观察、重新发布可回答卡片或报告结果未知。旧 generation 的答案全部失效；emit 本身不能作为可回放日志。
+
+出口条件：已接受 prompt、命令、审批和 CUA 输入均不自动重发；完成／失败／取消都有终态；历史缺口不靠正文副本补造；pending 卡片不重复回答；两个 chat 恢复互不串路由；拥有的进程退出后才清临时文件。实验性自动续跑是另一项能力，不随断线恢复启用。
+
+## 10. 暂不承诺的独立候选
+
+| 能力 | 接手前必须补齐的契约 |
+| --- | --- |
+| 永久删除 | 原生删除／子树／引用与附件的语义、失败恢复和 Spool 元数据一致性；不直接删原生存储文件 |
+| 模型原生音频 | 输入／输出格式、模型能力、上传／历史／播放、费用与停止；ASR 文本已支持不构成证据 |
+| CUA | macOS／Windows 宿主权限、审批、截图、同一物理桌面仲裁和取消；Android 只作为远程客户端 |
+| MCP OAuth／官方连接器 | 独立身份与明确授权流程；不能自动复用 Spool Library 账号或 probe 时发起登录 |
+| 远端 DSH Host／多 home | TLS、版本与宿主身份、信任、所有权、来源绑定和跨实例隔离 |
+| timeline 导入／实验性自动续跑 | 文件／子树／继续运行的完整副作用与恢复契约；不顺带打开实验插件 |
+| rewind／任意版本兼容 | 当前无可直接开放的 rewind；旧 origin 或相近版本不能替代实际 API 证据 |
+
+## 11. 验证入口与交付要求
+
+以下命令是接手后的检查入口，按实际改动选择，不要求每批机械执行全部检查。命令从仓库根运行；Make 检查已通过 wrapper 隔离 scratch，其他命令显式使用 wrapper。
+
+```sh
+export PATH="$HOME/.bun/bin:$PATH"
+
+# Go 迭代：先相关用例，再受影响包无过滤；不默认全仓。
+make test-go GO_PACKAGES='./internal/agent ./internal/workspace' GO_TEST_FLAGS='-run TestDSH'
+make test-go GO_PACKAGES='./internal/agent ./internal/workspace'
+make vet-go GO_PACKAGES='./internal/agent ./internal/workspace'
+# 队列、连接、停止、grant／子树生命周期变化时增加相关 race。
+make test-race GO_PACKAGES='./internal/agent ./internal/workspace' GO_TEST_FLAGS='-run TestDSH'
+
+# 使用实际已安装、受支持的 DSH 绝对路径；检查自身隔离 home，不调用外部模型。
+SPOOL_DSH_TEST_BIN=/absolute/path/to/dsh make test-go \
+  GO_PACKAGES='./internal/agent ./internal/workspace' \
+  GO_TEST_FLAGS='-run TestDSHInstalledCommands -v -count=1'
+
+# 命令／准备相关 Web 测试；test-web 会重新编译 fixtures。浏览器用例需要 CHROME_BIN 与可用 Playwright。
+make test-web WEB_TESTS='./test/dsh-commands.test.mjs ./test/dsh-preparation.test.mjs'
+CHROME_BIN=/absolute/path/to/chrome make test-web \
+  WEB_TESTS='./test/dsh-preparation-browser.test.mjs ./test/dsh-command-discovery-browser.test.mjs'
+sh tools/run.sh dsh-web-check bun run --bun --cwd web check
+# 需要刷新 Desktop／Web 资源时运行；不借用其他 source tree 生成物。
+sh tools/run.sh dsh-web-build make web
+
+# Android 测试环境和既有 AAR 就绪时使用 scoped Gradle；资源变化另做生成／检查。
+sh android/tools/run.sh sh android/tools/gradle.sh :app:testDebugUnitTest \
+  --tests '*MainActivityDSHCommandsTest' --tests '*NativeComposerCommandsTest'
+sh android/tools/run.sh bun android/tools/sync-web-ui.mjs --check
+
+git diff --check
+```
+
+浏览器测试必须配置仓库测试所需的 Chrome／Playwright，使用自有 profile；未运行或跳过就写明，不能以 fixture、源码断言或 type check 代替真实应用验证。新增功能从真实安装包验证最小链路，必要时使用本地模型 fixture；外部真实模型和真实用户数据不作为默认测试依赖。Android 按受影响类检查 API 26／35，涉及平台能力时再增加相应环境验收。
+
+保留标准 GOCACHE／GOMODCACHE／Gradle 缓存与 caller override，不创建任务专用缓存。临时 app data、provider home、浏览器 profile 和辅助进程全部归当前 run 所有，停止并等待进程后清理；诊断只留最新必要内容到 `build/artifacts/<task>/`。不清历史目录或其他任务的数据。
+
+涉及客户端时，Desktop 与 Web/PWA 共用前端源码和本 checkout 的生成资源；Android 同步原生模型、菜单、图标和文案。修改 `locales/en.json`、`locales/ja.json`、`locales/zh-CN.json` 后通过既有同步工具生成 NativeText 并检查，不手改生成文件补差异。菜单浏览器验证保持短流程，协议／权限组合放后端测试。
+
+每批交付说明应包含：用户可见变化、实际开放的能力与保留门控、API／数据契约及旧客户端行为、三端对应改动与剩余差异、实际测试范围／失败／跳过、运行中服务是否更新。更新本 handoff 的状态和主设计中的最终契约；不把实现日志追加到 README，也不把本文的计划当作已完成能力。
+
+## 12. 下一次实施的起点
+
+批次 1A 第一子批（通用命令路由框架＋`/permission`、`/feedback`）已完成。下一次默认接手项为 **1A 剩余子批（`/compact`、`/goal`／带正文 `/plan`、`/export`）** 或 **批次 2A（steering 与原生队列）**：
+- 若继续 1A：按第 3 节逐项核实 `/compact`（模型调用、耗时、取消与历史 revision）、`/goal`（子操作与 Spool `/goal` 冲突消解）或 `/export`（受控下载代理与三端保存／分享）；`/timeline` 继续保留依赖门控。
+- 若转向 2A／2B：先核对 `session/prompt` 与 `session/updateQueue` 的真实投递／消费状态表（2A），或补齐 `origin:'side'` 的身份与父子关系验收（2B）。
+
+若接手目标明确为 MCP，则从批次 3 的 session 隔离原型开始，先证明隔离和撤销，再改变产品能力。本文提供后续实施范围与顺序，不要求一次执行所有批次，也不授权发布、安装插件、修改真实 Host 配置或调用外部模型。

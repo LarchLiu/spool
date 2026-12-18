@@ -196,6 +196,15 @@ for (const key of [
  'Wiki response is too large',
  'Enter a question of up to 16000 UTF-16 code units.',
 ]) textKeys.add(key);
+// DSH 原生命令的展示名、说明和参数提示来自服务端目录，不能依赖 UI 字面量扫描。
+for (const key of [
+ 'Permission preset',
+ 'Feedback',
+ 'Switch the permission preset (sandbox mode + approval policy)',
+ 'Record feedback about this session',
+ '[preset]',
+ '<text>',
+]) textKeys.add(key);
 // 会议及 DSH 接口错误来自 Go 响应，不会出现在 Android UI 的字面量扫描中。
 for (const file of ['meetings.go', 'meetings_store.go', 'meeting_notes.go', 'meeting_drafts.go', 'meetings_detail_revisions.go', 'meeting_dialogue.go', 'meeting_code_mode.go', 'admin_operations.go', 'dsh.go', 'dsh_commands.go', 'agent_profiles_client.go']) {
  const source=fs.readFileSync(path.join(root,'internal/workspace',file),'utf8');

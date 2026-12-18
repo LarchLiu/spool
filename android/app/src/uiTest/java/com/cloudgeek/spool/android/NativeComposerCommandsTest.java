@@ -90,6 +90,75 @@ public class NativeComposerCommandsTest {
         }
     }
 
+    @Test public void nativeControlsLocalizeNamesDescriptionsAndHintsWithoutChangingCommandTokens() throws Exception {
+        String[][] expected = {
+                {"zh-CN", "权限预设", "反馈", "[预设]", "<内容>", "查看或切换权限预设（沙箱模式与审批策略）", "记录当前会话的反馈"},
+                {"en", "Permission preset", "Feedback", "[preset]", "<text>", "View or switch the permission preset (sandbox mode + approval policy)", "Record feedback about this session"},
+                {"ja", "権限プリセット", "フィードバック", "[プリセット]", "<内容>", "権限プリセットを確認・切り替え（サンドボックスモードと承認ポリシー）", "このセッションのフィードバックを記録"},
+        };
+        try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {
+            for (String[] language : expected) {
+                NativeUi ui = new NativeUi(controller.get(), false, language[0]);
+                for (boolean renamed : new boolean[] {false, true}) {
+                    JSONObject permission = command(renamed ? "access" : "permission", "control").put("scope", "native").put("builtin", true)
+                            .put("argumentPolicy", "optional_token").put("argumentHint", "[preset]")
+                            .put("description", "Switch the permission preset (sandbox mode + approval policy)");
+                    JSONObject feedback = command(renamed ? "report" : "feedback", "control").put("scope", "native").put("builtin", true)
+                            .put("argumentPolicy", "required_text").put("argumentHint", "<text>").put("description", "Record feedback about this session");
+                    if (renamed) { permission.put("displayName", "Permission preset"); feedback.put("displayName", "Feedback"); }
+                    java.util.List<NativeSlashCommand> commands = NativeSlashCommand.catalog(new JSONArray().put(permission).put(feedback), true);
+                    for (int i = 0; i < commands.size(); i++) {
+                        NativeSlashCommand command = commands.get(i);
+                        NativeSlashCommandMenu row = new NativeSlashCommandMenu(ui, command, false, () -> {});
+                        String usage = "/" + command.name + " " + language[3 + i];
+                        assertEquals(language[1 + i], row.title.getText().toString());
+                        assertEquals(usage + " · " + language[5 + i], row.detail.getText().toString());
+                        assertTrue(row.getContentDescription().toString().contains(usage));
+                        assertTrue(row.getContentDescription().toString().contains(language[1 + i]));
+                        assertTrue(row.getContentDescription().toString().contains(language[5 + i]));
+                        assertEquals(i == 0 ? "shield-check" : "command-terminal", command.icon());
+                    }
+                }
+            }
+            NativeUi ui = new NativeUi(controller.get(), false, "zh-CN");
+            NativeSlashCommand custom = NativeSlashCommand.catalog(new JSONArray().put(command("custom", "control").put("scope", "native").put("builtin", true)
+                    .put("argumentPolicy", "required_text").put("displayName", "Custom control").put("argumentHint", "<custom>").put("description", "Custom description")), true).get(0);
+            assertEquals("Custom control", custom.title(ui));
+            assertEquals("/custom <custom> · Custom description", custom.detail(ui));
+            NativeSlashCommand skill = NativeSlashCommand.catalog(new JSONArray().put(command("custom-skill", "skill").put("scope", "native")
+                    .put("displayName", "Feedback").put("description", "Record feedback about this session")), true).get(0);
+            assertEquals("Feedback", skill.title(ui));
+            assertEquals("Record feedback about this session", skill.detail(ui));
+        }
+    }
+
+    @Test public void optionalTokenAcceptsCompletePresetKeysAndKeepsCommandBoundaries() throws Exception {
+        JSONObject definition = command("permission", "control").put("scope", "native").put("builtin", true)
+                .put("argumentPolicy", "optional_token");
+        NativeSlashCommand permission = NativeSlashCommand.catalog(new JSONArray().put(definition), true).get(0);
+        String longPreset = "权限预设".repeat(40);
+        assertTrue(longPreset.getBytes(StandardCharsets.UTF_8).length > 128);
+        for (String preset : java.util.List.of("", "read only", "read\tonly", "read only preset suffix", longPreset)) {
+            String text = " \t/permission \t" + preset + "　 ";
+            NativeSlashCommand.Input parsed = NativeSlashCommand.parse(text);
+            assertNotNull(text, parsed);
+            assertEquals(preset, parsed.arguments);
+            assertEquals(text, "", permission.validateNativeControl(text, parsed));
+        }
+        // 只接受 ASCII 命令分隔符，CR/LF 即使位于 trim 的边界也不能放行。
+        for (String text : java.util.List.of("/permission read-only", "/permission read-only",
+                "/permission\nread-only", "/permission read\ronly", "/permission read-only\r\n", "\n/permission")) {
+            NativeSlashCommand.Input parsed = NativeSlashCommand.parse(text);
+            assertNotNull(text, parsed);
+            assertEquals(text, "This command accepts at most one argument.", permission.validateNativeControl(text, parsed));
+        }
+        NativeSlashCommand unknown = NativeSlashCommand.catalog(new JSONArray().put(
+                NativeChatState.copy(definition).put("argumentPolicy", "arbitrary_exec")), true).get(0);
+        assertFalse(NativeSlashCommand.supportedPolicy(unknown.argumentPolicy));
+        assertEquals("This command's argument policy is unsupported.", unknown.validateNativeControl(
+                "/permission read only", NativeSlashCommand.parse("/permission read only")));
+    }
+
     @Test public void mcpSubmenuKeepsDraftFocusAndChecksIndependentOfActiveSelection() throws Exception {
         RuntimeEnvironment.setQualifiers("w360dp-h800dp-mdpi");
         try (ActivityController<Activity> controller = Robolectric.buildActivity(Activity.class).setup()) {

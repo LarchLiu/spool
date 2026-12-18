@@ -2,10 +2,12 @@ package workspace
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"spool/internal/agent"
 	chatmodel "spool/internal/model"
@@ -149,7 +151,7 @@ func (a *App) dshCommandResponse(w http.ResponseWriter, r *http.Request, chat ch
 		return
 	}
 	slash := chatmodel.ParseSlashCommand(input.Command)
-	if slash == nil || len(input.Command) > chatmodel.MaxMessageBytes || slash.Arguments != "" && slash.Arguments != "off" {
+	if slash == nil || len(input.Command) > chatmodel.MaxMessageBytes || !utf8.ValidString(input.Command) || strings.ContainsRune(input.Command, '\x00') {
 		apiError(w, http.StatusBadRequest, "Invalid native control command")
 		return
 	}
@@ -185,10 +187,28 @@ func (a *App) dshCommandResponse(w http.ResponseWriter, r *http.Request, chat ch
 		apiError(w, http.StatusConflict, "DeepSeek Harness command or Skill is unavailable")
 		return
 	}
-	request.ConfigDefaults, err = a.store.agentConfigChoices(chat.ID)
+	saved, err := a.store.agentConfigChoices(chat.ID)
 	if err != nil {
 		apiError(w, http.StatusInternalServerError, "Could not read Agent configuration")
 		return
+	}
+	request.ConfigDefaults = saved
+	permissionInvalidated := false
+	request.ReconcileConfig = func(ctx context.Context, invalid []string) error {
+		if err := request.BeforeTranscript(ctx); err != nil {
+			return err
+		}
+		if err := a.store.reconcileAgentConfigChoices(ctx, chat.ID, saved, nil, invalid); err != nil {
+			return err
+		}
+		// 只推进本次成功的 CAS 基线，不能把并发写入当作自己的快照。
+		next := mergeAgentConfigChoices(saved, nil)
+		for _, id := range invalid {
+			delete(next, id)
+			permissionInvalidated = permissionInvalidated || id == "permission"
+		}
+		saved = next
+		return nil
 	}
 	if err := request.BeforeTranscript(ctx); err != nil {
 		apiError(w, http.StatusForbidden, "Conversation access denied")
@@ -196,6 +216,16 @@ func (a *App) dshCommandResponse(w http.ResponseWriter, r *http.Request, chat ch
 	}
 	result, err := runner.DSHCommand(ctx, request, strings.TrimSpace(input.Command))
 	if err != nil {
+		if permissionInvalidated {
+			if saveErr := a.store.touchSession(chat.ID); saveErr != nil {
+				apiError(w, http.StatusInternalServerError, "Could not save Agent state")
+				return
+			}
+		}
+		if errors.Is(err, agent.ErrDSHCommandRejected) {
+			apiError(w, http.StatusBadRequest, "Invalid native control command")
+			return
+		}
 		// 原生写入可能已经发生，客户端不得把错误当作可自动重试的请求。
 		apiError(w, http.StatusConflict, "DeepSeek Harness command failed; the native session may have changed")
 		return
@@ -204,11 +234,33 @@ func (a *App) dshCommandResponse(w http.ResponseWriter, r *http.Request, chat ch
 		apiError(w, http.StatusForbidden, "Conversation access denied")
 		return
 	}
+	if result.PermissionUpdated {
+		var requested chatmodel.AgentConfigSettings
+		var invalid []string
+		if result.PermissionPersistable {
+			encoded, marshalErr := json.Marshal(result.PermissionValue)
+			if marshalErr != nil {
+				apiError(w, http.StatusInternalServerError, "Could not save Agent state")
+				return
+			}
+			requested = chatmodel.AgentConfigSettings{"permission": encoded}
+		} else {
+			invalid = []string{"permission"}
+		}
+		if err := a.store.reconcileAgentConfigChoices(ctx, chat.ID, saved, requested, invalid); err != nil {
+			apiError(w, http.StatusInternalServerError, "Could not save Agent state")
+			return
+		}
+	}
 	if err := a.store.touchSession(chat.ID); err != nil {
 		apiError(w, http.StatusInternalServerError, "Could not save Agent state")
 		return
 	}
-	apiJSON(w, http.StatusOK, map[string]any{"message": result.Text, "command_id": result.CommandID})
+	response := map[string]any{"message": result.Text, "command_id": result.CommandID}
+	if result.AgentState != nil {
+		response["agent_state"] = result.AgentState
+	}
+	apiJSON(w, http.StatusOK, response)
 }
 
 func (a *App) validateDSHSkill(ctx context.Context, chat chatmodel.Session, input messageInput) error {

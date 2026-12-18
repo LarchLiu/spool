@@ -104,6 +104,7 @@ export type AgentCommand = {
   displayName?: string;
   description: string;
   argumentHint?: string;
+  argumentPolicy?: string;
   aliases?: string[];
   builtin: boolean;
   kind: "control" | "prompt" | "client" | "skill";

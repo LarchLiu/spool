@@ -6,7 +6,14 @@ import { createTestViteServer } from "./vite-fixture.mjs";
 const backend = "deepseek-harness";
 const caps = { config: true, config_catalog: true, commands: true, native_skills: true };
 const plan = { name: "plan", description: "Native plan", builtin: true, kind: "control", scope: "native", argumentHint: "[off]" };
+const permission = { name: "permission", displayName: "Permission preset", description: "Switch the permission preset (sandbox mode + approval policy)", builtin: true, kind: "control", scope: "native", argumentHint: "[preset]", argumentPolicy: "optional_token" };
+const feedback = { name: "feedback", displayName: "Feedback", description: "Record feedback about this session", builtin: true, kind: "control", scope: "native", argumentHint: "<text>", argumentPolicy: "required_text" };
 const skill = { name: "inspect-project", description: "Inspect project", kind: "skill", scope: "native" };
+const localized = {
+  "zh-CN": { menu: "聊天指令", permission: "权限预设", feedback: "反馈", hint: "[预设]", description: "查看或切换权限预设（沙箱模式与审批策略）", feedbackDescription: "记录当前会话的反馈" },
+  en: { menu: "Chat commands", permission: "Permission preset", feedback: "Feedback", hint: "[preset]", description: "View or switch the permission preset (sandbox mode + approval policy)", feedbackDescription: "Record feedback about this session" },
+  ja: { menu: "チャットコマンド", permission: "権限プリセット", feedback: "フィードバック", hint: "[プリセット]", description: "権限プリセットを確認・切り替え（サンドボックスモードと承認ポリシー）", feedbackDescription: "このセッションのフィードバックを記録" },
+};
 const options = [{ id: "model", name: "Model", category: "model", type: "select", current_value: "alpha", options: [{ value: "alpha", name: "Alpha" }] }];
 
 test("已连接 DSH 缺失命令缓存时自动发现 slash，真实空目录不重试，发现失败仅显式重试", {
@@ -18,12 +25,13 @@ test("已连接 DSH 缺失命令缓存时自动发现 slash，真实空目录不
   const { chromium } = await import("playwright");
   const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN, headless: true });
   context.after(() => browser.close());
-  for (const scenario of ["missing", "empty", "failed", "legacy", "read-error", "reconnect"]) await context.test(scenario, async check => {
-    const page = await browser.newPage();
+  for (const scenario of ["missing", "empty", "failed", "legacy", "read-error", "reconnect", ...Object.keys(localized)]) await context.test(scenario, async check => {
+    const labels = localized[scenario];
+    const page = await browser.newPage({ locale: labels ? scenario : "en" });
     page.setDefaultTimeout(6000);
     check.after(() => page.close());
     const writes = [], errors = [];
-    let discovered = scenario === "empty" || scenario === "read-error", identityFails = false, directoryReads = 0, identityReads = 0;
+    let discovered = !!labels || scenario === "empty" || scenario === "read-error", identityFails = false, directoryReads = 0, identityReads = 0;
     let holdDirectory = false, releaseDirectory;
     const directoryGate = new Promise(resolve => { releaseDirectory = resolve; });
     check.after(() => releaseDirectory());
@@ -71,7 +79,7 @@ test("已连接 DSH 缺失命令缓存时自动发现 slash，真实空目录不
         if (holdDirectory) await directoryGate;
         value = { backend, commandSource: "native", modes: [],
           ...(scenario === "legacy" ? {} : { commands_ready: discovered }),
-          commands: scenario === "empty" ? [] : discovered ? [plan, skill] : [skill] };
+          commands: labels ? [plan, permission, feedback, skill] : scenario === "empty" ? [] : discovered ? [plan, skill] : [skill] };
       }
       else if (path.endsWith("/workspace")) value = { path: "/fixture", available: true, kind: "main", branch: "main", workspaces: [] };
       else if (path.endsWith("/files")) value = { path: ".", entries: [] };
@@ -81,8 +89,20 @@ test("已连接 DSH 缺失命令缓存时自动发现 slash，真实空目录不
     await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/?project=project&chat=chat`);
     const editor = page.locator("#chat-message");
     await editor.fill("/");
-    const menu = page.getByRole("listbox", { name: "Chat commands", exact: true });
-    if (scenario === "missing") {
+    const menu = page.getByRole("listbox", { name: labels?.menu || "Chat commands", exact: true });
+    if (labels) {
+      const permissionRow = menu.locator('[data-command="permission"]');
+      const feedbackRow = menu.locator('[data-command="feedback"]');
+      await permissionRow.waitFor();
+      assert.equal(await permissionRow.locator("strong").innerText(), labels.permission);
+      assert.equal(await permissionRow.locator("small").innerText(), `/permission ${labels.hint} · ${labels.description}`);
+      assert.equal(await permissionRow.locator("small").getAttribute("title"), labels.description);
+      assert.equal(await permissionRow.getAttribute("title"), `/permission ${labels.hint}`);
+      assert.equal(await feedbackRow.locator("strong").innerText(), labels.feedback);
+      assert.equal(await feedbackRow.locator("small").getAttribute("title"), labels.feedbackDescription);
+      await feedbackRow.click();
+      assert.deepEqual(writes, [], "本地化菜单选择只插入原始命令，不发写请求");
+    } else if (scenario === "missing") {
       const retry = menu.getByRole("option", { name: "Retry", exact: true });
       await retry.waitFor();
       assert.equal(writes.length, 1);
@@ -134,7 +154,7 @@ test("已连接 DSH 缺失命令缓存时自动发现 slash，真实空目录不
       if (scenario === "legacy") await menu.locator('[data-command="inspect-project"]').waitFor();
       assert.deepEqual(writes, [], "已发现空目录与旧服务器缺字段均不触发准备");
     }
-    assert.equal(await editor.inputValue(), "/");
+    assert.equal(await editor.inputValue(), labels ? "/feedback " : "/");
     assert.deepEqual(errors, []);
     assert.ok(writes.every(write => write.path === "/api/chats/chat/agent" && Object.keys(write.body).length === 0));
   });
