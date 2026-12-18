@@ -1,6 +1,6 @@
 # DSH 剩余批次交接
 
-更新日期：2026-12-19。基线提交：`22144cb2`（`feat(dsh): add native commands, skills, and local model drafts`）。
+更新日期：2026-12-19。历史基础提交：`22144cb2`；goal 短控制与 steering 的源码状态已更新，是否已提交或发布须核对当前 checkout 与安装版本。
 
 本文将剩余工作拆成可单独交付、验证和回退的批次，供下一次实施直接接手。协议、授权与数据设计以 [DSH 原生 API 集成设计](dsh-integration-design.zh-CN.md) 为准；测试、缓存和临时目录规则以 [AGENTS.md](../AGENTS.md) 为准。下文的“拟议”接口和方案尚未实现，不能当成已有协议使用。
 
@@ -14,13 +14,14 @@
 | 普通整会话 fork、指定回复 fork | 已接线 | 不包含 side fork；原生历史是正文权威 |
 | 归档／取消归档、外部会话发现／只读浏览／显式导入 | 已接线 | 不包含永久删除；Local 导入后才能继续 |
 | DSH 原生 Skills 发现与调用 | 已接线 | 原生 slash 随普通消息发送，提交前重验；不等于 Spool Library Skills |
-| DSH 原生命令 | 框架＋`/plan`、`/permission`、`/feedback`、`/compact` 已接线 | 均无附件；前三项为短控制，compact 为可调用摘要模型的独立维护操作；`/goal`、带正文 `/plan`、`/export`、`/timeline` 尚未开放 |
-| 运行中 steering、DSH 原生队列编辑、side fork | 未接线 | 不能据已有普通消息排队或普通 fork 宣称已支持 |
+| DSH 原生命令 | 框架＋`/plan`、`/permission`、`/feedback`、`/compact`、goal 短控制已接线 | 均无附件；goal 仅查看／clear／pause，创建／编辑／恢复仍门控；带正文 `/plan`、`/export`、`/timeline` 尚未开放 |
+| 运行中 steering | 已接线 | 精确输入／原生 turn 归属，accepted 不等于 consumed，未知不重放；Stop 仅清理所属 Run |
+| DSH 原生队列编辑、side fork | 未接线 | 普通 Spool 队列和普通 fork 不等于这些能力 |
 | Spool 内置 MCP／Code Mode、Library MCP／Skills | 未接线 | 显式资源选择仍在发送前拒绝 |
 | DSH 工作流、子 Agent 产品接线、federation 委派 | 未开放完整支持 | 分项实现后再开放，不能合并解除门控 |
 | 活跃回合断线续接、pending 交互重建 | 未接线 | 当前故障后尝试取消并确认，不自动重发 |
 
-以上基线对应提交 `22144cb2`；后续实施仍先检查 `git status` 和实际 HEAD，不覆盖并行修改。源码存在和已安装运行中的服务是两回事，不能据提交状态声称用户当前安装包已更新。
+后续实施仍先检查 `git status` 和实际 HEAD，不覆盖并行修改。上表是源码能力状态，不代表已安装运行中的服务；不能据实现或提交状态声称用户当前安装包已更新。
 
 ### 必须保留的已修复行为
 
@@ -30,7 +31,7 @@
 - `commands_ready=false` 表示目录尚未发现；成功发现的空目录为 true。旧服务端缺字段不触发额外自动准备。GET 仅读取同作用域缓存，不调用可能恢复冷会话的 `commands/list`，独立 active 预检不能消除外部停用竞态。缓存缺失仅返回 Skills 与 false，由显式准备或原生命令执行重新发现；一次发现后仍 false 不循环。目录 GET 对网络、5xx、`409 + dsh_session_busy` 以 1 秒／3 秒有界重读两次，权限／其他冲突／无效目录不自动重试，`invalid_permission_catalog` 与 `dsh_source_rejected` 均优先按错误码排除重读及 Android 连接健康检查；准备成功后身份 GET 或可选目录复核失败不重放 Prepare。Host 关闭时清除目录缓存，不保留逐聊天的 Host 准备引用。普通 prompt 不同步等待可选命令目录发现，保留 `TestDSHCommandsOrdinaryPromptDoesNotWaitForDiscovery` 回归。
 - 已绑定会话的校验与操作不依赖全局 `session/list`：目标 `session/projections` 先拒绝迁移、缺失及未知结果，再被动 follow 验证 v4／root／cwd／投影；执行前仍重验权限、generation、归档与空闲状态。全局列表只由外部会话的集中发现使用，复用现有缓存。已识别的 `migration-required` 仅保留头部与归档元信息，不进入可打开、导入或恢复的 Local 列表，不阻断当前格式会话，也不自动迁移。未知格式及不完整归档集合仍失败。归档写操作独立回读完整集合后合并同来源的单条内存观察，响应直接读导航投影；归档列表只读原生归档 ID 集合与受授权的已绑定元信息，并在同来源的串行缓存边界合并完整归档真值，不因全局发现失败沿用旧的未归档状态。两条 HTTP 路径均不触发全局发现。仅已确认当前格式的条目进入可恢复列表，未知格式不以零值当作可恢复；成功归档观察同步清除已被目标格式预检否定的迁移标记。缺少绝对 cwd 的旧格式条目仍保留身份与归档状态，但不用于 Local 展示。Local 分享模式若在发现期间变化，不发布不完整的可见性重建。完整发现替代观察，失败缓存保留有界上限，home 变化撤销旧观察。
 - 原生命令的真实 wire 字段是 `agentId`：`commands/list` 使用 `{agentId}`，`commands/execute` 使用 `{agentId,line,submittedAttachments:[]}`。源码形参 `agent` 不能当成 wire 字段，`signal` 由 transport 注入。
-- plan 留下的合法 `placement=context` 通知不会唤醒模型。准备、命令空闲检查和完成检查不能把它一律判为用户待执行消息；queued／steering／未知或损坏条目仍必须拦截。Stop 仍清空并确认全部队列。
+- plan 留下的合法 `placement=context` 通知不会唤醒模型。准备、命令空闲检查和完成检查不能把它一律判为用户待执行消息；queued／steering／未知或损坏条目仍必须拦截。普通 Run 的 Stop 仅清理所属用户输入并保留 context；compact maintenance 的取消沿用自身完整队列清理契约。
 - 命令缓存仅用于展示。执行前重读真实目录并检查 producer、来源、权限与空闲状态；结果未知不能自动重试或降为普通 prompt。
 - 不增加 Spool 的 DSH 正文副本，不把原生 ID、home、凭据或 Host Cookie 暴露给客户端。生产沿用既有 DSH 环境，不自动安装、升级、登录、重置 profile 或启用实验插件；测试使用独立 home，不读取开发者的真实 provider 数据。
 
@@ -80,7 +81,7 @@
 | `/permission [preset]` | `@deepseek-ai/dsh-permission-presets` | **已完成**（`optional_token`，`refreshState=true`）：无参数读当前预设且不重放配置；完整单行目录 key 可含内部空白；写入前 CAS 清除旧权限覆盖，失败不恢复；成功确认后回读真实权限并同步可持久化选择，三端通过完整 chat GET 与 `updated_at` 协调刷新权限按钮 |
 | `/feedback <text>` | `@deepseek-ai/dsh-command-feedback` | **已完成**（`required_text`，`recordInput=false`）：仅写本地 `feedback/record` 日志，无模型回合；确认阶段强制校验 `command/run` 无 `args`；公共回执脱敏原生 `session.id` 与 `Anonymous user` ID |
 | `/compact` | `@deepseek-ai/dsh-command-compact` | **已完成**：无参数／附件，独立 202 operation 与公开 Stop 身份；原生调用仍 blocking，maintenance 可调用摘要模型；10 分钟执行与独立 10 秒取消确认；成功／失败／取消／未知均刷新权威历史，清理未确认保持写入门控；`dsh-compact-v1` 仅门控该目录项，旧端保留既有命令 |
-| `/goal` 及各子操作 | `@deepseek-ai/dsh-command-goal` | **待实施**：先区分查看、清除、编辑、暂停、恢复和目标创建；核对是否唤醒后续轮次、预算和终态；与 Spool `/goal` 路由冲突必须明确消解 |
+| `/goal` 及各子操作 | `@deepseek-ai/dsh-command-goal` | **短控制已实现**：只开放查看、`clear`、`pause`；独立 `dsh-goal-v1`、`goal_control` 参数策略与 operation/Stop。创建／恢复及编辑继续门控，见下方边界；DSH 不回退 Spool 本地 goal |
 | `/plan <message>` 及附件 | `@deepseek-ai/dsh-plan-mode` | **待实施**：当前仅开放空参数／off；正文或附件可能改变投递行为，须独立验证并更新契约 |
 | `/export` | `@deepseek-ai/dsh-session-log-export` | **待实施**：命令回执与实际文件下载是两步；需受控下载代理、所属 chat 校验、大小限制及三端保存／分享，不把文本成功回执当成下载完成 |
 | `/timeline …` | `@deepseek-ai/dsh-timeline` 的命令注册 | **待实施（依赖门控）**：涉及文件读取和任务树导入／继续；先记录契约与依赖，放到子树／恢复能力具备后再开放，不能按无副作用控制执行 |
@@ -107,17 +108,29 @@ compact 子批验证通过：受影响三包 Go 普通测试、最终 Agent 全�
 4. 控制、模型任务、状态变更、下载等返回分别可确认；`command/done` 仅代表 handler 已结算，不能据此断言其发起的所有后台工作都已结束或日志已 flush。长任务支持停止并记录结果未知，不自动重试。权限和历史有变更时刷新对应权威状态。
 5. 真实 Spool HTTP 至少验证目录发现与一项命令执行；Web 生产 Main 和 Android 分别验证名称／描述／参数／结果，不能把所有命令都显示为“计划模式”。
 
+### goal 短控制子批的最终边界
+
+固定 rc.3 的 producer 为 @deepseek-ai/dsh-command-goal；wire 沿用 commands/execute {agentId,line,submittedAttachments:[]}。实际子操作是 show／clear／edit／pause／resume／create，控制词忽略大小写；Spool 本地 goal 的 stop／off／reset 等别名不适用于 DSH。DSH 客户端必须优先使用原生命令目录，旧 /goal 专用 endpoint 明确拒绝 DSH；其他 backend 保持原路由。
+
+本子批只开放无参数查看、clear 和 pause，不能凭已完成的 handler 推断模型工作或子树已结束。create／resume 会 armed 自动模型轮次；edit 保留激活状态且 complete 目标上的 edit 会创建新目标，前置 get 与 handler 之间的状态竞争也会触发隐式创建，故 edit 一并门控。原生默认预算是 256 个 goal round，并非 token 预算；slash 未提供预算参数。真实隔离 fixture 验证了显式一轮上限耗尽后的 round-limit blocked 与 pause/cancel。
+
+goal 复用 compact 的执行槽、公开操作 UUID、授权／来源复核、shutdown 等待与 Stop 发布机制，原生确认独立：关联 command/run、command/done，再通过 goals/get 核对短控制的确切状态变化；不使用 maintenance 取消去清空不属于本操作的模型输入。Stop 在执行前可报告 stopped，提交后取消或回执／状态未确认则 unknown，保留该 chat 的 cleanup_unverified 写入门控且不重放。此处“控制完成”仅表示短控制已确认。未建立跨 Spool 重启的 operation 恢复契约。
+
+客户端用独立 dsh-goal-v1（流可用 dsh_goal=1），仅实际执行时发送 execution_mode=operation；公共 operation／result 的可选 kind=goal 区分改名 producer 的文案与图标。旧端目录和 GET／SSE 不暴露其不理解的 goal operation／result，compact 和原有短命令继续保持原协议。Desktop/Web/PWA 共用前端源；Android 原生目录、参数与图标对应更新，共享 Main／资源与 Android transport 能力协商已对齐。长工作、子树／模型后续观察和完整 Stop 归属尚未开放。
+
 ## 4. 批次 2A：steering 与队列
 
 目标是让运行中的普通 DSH chat 可确认地追加 steering，并在产品中区分 Spool 待发队列与 DSH 已接受的原生队列。**现有 Spool 普通消息排队、编辑、排序、取回和删除已支持 DSH**，见 [message_queue.go](../internal/workspace/message_queue.go) 的 `queueWhileRunningContext`／`editQueued`／`moveQueued`／`queueResponse`。这是随进程存活的 Spool 内存队列，不是持久化的 DSH inbox；当前回合成功后才启动下一条，停止／失败保留待发队列，不能把它重写为待新增能力。
 
-[Runner.Steer](../internal/agent/dispatch.go) 当前没有 DSH 分发，[validateDSHInput](../internal/workspace/dsh.go) 明确拒绝 steer，[DSHRunner.Run](../internal/agent/dsh_runner.go) 仅提交 `mode:"queue"`。`session/updateQueue` 的现有调用用于取消清理，不是用户队列编辑入口。普通 queue 能力不等于原生 queue 编辑，也不能据 slash 队列分支推断运行中 Skill 已可排队。
+运行中 steering 已接线：[Runner.Steer](../internal/agent/dispatch.go) 分发至 [DSHRunner.Steer](../internal/agent/dsh_steer.go)，普通活跃 chat 通过 `session/prompt(mode:"steer")` 追加输入。Spool UUID → 固定 requestId → 原生 item/message ID → 消费所属 turn 的映射不依赖正文；accepted／claim 不等于消费，只有持久 `user/message` 确认 consumed。Run 使用确证拥有的多 turn 集合，不按最后历史 turn 结算。
 
-实施时先为 rc.3 建立投递状态表：提交前、原生已接受、待消费、已消费、已移除、失败／未知。核对 `session/prompt`、队列状态与 `session/updateQueue` 的真实参数和事件；不要仅看字段名猜投递位置。已有 `client_message_id` 用于去重，必须和原生输入身份建立可证明的映射，禁止按文本相等判断消费。
+Stop 先关闭新投递并等待已入场 RPC，再取消该 session、移除属于当前 Run 的用户队列项，保留 context，确认 running／用户队列／pending 收敛。不确认则 `cleanup_unverified` 门控，未知不重放、不自动回队；仅确证拒绝或安全移除的输入可回 Spool 队列。共享 Host 和其他 chat 不受普通 Stop 影响。
 
-改动应覆盖：DSHRunner 的投递／消费／完成状态、公共 Runner 的 steering 分发、Workspace 的消息准入与排队／编辑／删除、Web composer／queued messages、Android 对应原生队列。保留来源用户身份、配置归属和服务端执行租约；审批／问答等待不能被新消息无意解除。
+Workspace 复用来源用户、input actor、voice receipt、grant 暂停／结算，取消后最终 `SteeringEvents` 按 ID 幂等应用。receipt 元数据保留 steering ID → 原客户端 correlation，并以 chat／session／actor／native item 联查恢复最终与重载的 `client_message_id`。缺少可见 root 的未知输入使用进程内仅展示 anchor，不回队、不新增崩溃后正文恢复；安全恢复的多条输入保持原提交顺序。内部 `NativeTurnIDs`／`SteeringEvents` 不进入 JSON 请求；投影修订为 4，精确历史回执可修复已消费 actor／voice 和旧 pending 展示。两端复用 steering capability 和既有发送／pending／Stop UI，控制命令和 Skill 不穿过 mid-turn 文本通道。
 
-出口条件：同一输入不进入两个队列、同一内容两次发送不错误合并；编辑／移除与原生消费并发时能确认结果；Stop 后没有已接受输入自行续跑；context 通知不显示成用户消息，也不被编辑用户队列误删；两个 chat 互不影响。之后接 MCP 时，还须按真实 steer 来源暂停／重验 grant。
+历史重读将普通 journal cursor 前进与 surface 替换分开：完整投影才提供内部 session／cursor／owned replacement 序号，partial 不提供证据；这些字段不进入 JSON，也不保存正文。完成结果的有界 bridge 在 exact terminal 与正文覆盖后退休；可信来源／session 切换或 final cursor 之后的 owned surface 替换可提前使其失效，避免旧正文复活。Owner 缺失本身不证明压缩，不能向无 anchor 快照补造旧正文；取消后的完整重读成功时保留 Runner 最终 cursor，不以较早 live callback 的状态冒充最终边界；重读／投影失败的分支不能声称已有可信 final proof。
+
+剩余的**原生 inbox 编辑**是独立子批：`session/updateQueue` 目前只用于取消清理，不是用户编辑入口。后续需验证编辑／删除与消费并发的结果、两套队列身份、context 不误删、来源授权和双 chat 隔离；不能把已接受的原生输入放进可编辑 Spool 队列。MCP、side 和完整后台目标工作仍门控。
 
 ## 5. 批次 2B：side fork
 
@@ -255,8 +268,8 @@ git diff --check
 
 ## 12. 下一次实施的起点
 
-批次 1A 第一子批（通用命令路由框架＋`/permission`、`/feedback`）及 `/compact` 独立子批已完成。下一次默认接手项为 **1A 剩余子批（`/goal`／带正文 `/plan`、`/export`）** 或 **批次 2A（steering 与原生队列）**：
-- 若继续 1A：按第 3 节逐项核实 `/goal`（子操作、长任务与 Spool `/goal` 冲突消解）或 `/export`（受控下载代理与三端保存／分享），复用 compact 已建立的操作身份／取消边界但不假设原生执行语义相同；`/timeline` 继续保留依赖门控。
-- 若转向 2A／2B：先核对 `session/prompt` 与 `session/updateQueue` 的真实投递／消费状态表（2A），或补齐 `origin:'side'` 的身份与父子关系验收（2B）。
+批次 1A 的通用命令、`/permission`、`/feedback`、`/compact` 与 goal 短控制，以及运行中 steering 已接线。下一次默认接手项为 **1A 剩余子批（goal 创建／编辑／恢复、带正文 `/plan`、`/export`）** 或 **2A 原生 inbox 编辑／2B side fork**：
+- 若继续 1A：goal 长工作先建立自动模型轮次／子树的归属、观察和完整 Stop 契约；不能因为 steering 已接线就解除其门控。`/export` 需受控下载代理与三端保存／分享；`/timeline` 继续保留依赖门控。
+- 若转向 2A／2B：复用已验证的 steering 身份和取消状态机，单独核实 `session/updateQueue` 的原生编辑／删除及消费竞态；或补齐 `origin:'side'` 的身份与父子关系验收。
 
 若接手目标明确为 MCP，则从批次 3 的 session 隔离原型开始，先证明隔离和撤销，再改变产品能力。本文提供后续实施范围与顺序，不要求一次执行所有批次，也不授权发布、安装插件、修改真实 Host 配置或调用外部模型。
